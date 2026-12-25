@@ -1535,7 +1535,7 @@ stayed in the service's group, and a new instance started it with no call. Not y
 
 **A job's own unit** (`jobunit`; config `job_units=on`, default off). `jobs.spawn_runner` starts the runner by `systemd-run --user`
 as `ccb-job-<job id>.service` in `ccb-jobs.slice` instead of a double fork in the starter's control group. Command line,
-environment, folder, umask, session, output and files of the runner are the same either way.
+environment, folder, umask, session, output, files and the limit of open files (a unit's own: 1024) of the runner are the same either way.
 - **Nothing secret on the way.** `systemd-run --setenv` would show in `systemctl show`. Command, environment, folder and umask go in a
   file `$XDG_RUNTIME_DIR/ccbridge-jobs/<id>.<random>` (0600 in 0700, in memory). The unit's one line of Python (`_BOOT`) removes it,
   writes runner.pid and becomes the runner.
@@ -1554,7 +1554,8 @@ environment, folder, umask, session, output and files of the runner are the same
 - **What must outlive it.** The broker's server of `ccbridge test` cleans up after its runner, so it may not die with it: `Broker.start` in a
   job's unit starts it by `systemd-run --scope` as `ccb-test-<runner's pid>-<random>.scope` in the same slice (a child of the runner all the
   same). It ends by its pipe, and the scope with it. No scope within 10 s (`SCOPE_S`): it runs in the unit, runner.log says so, and after
-  a hard kill of the unit `ccbridge cleanup` or the next run removes what is left. Tests: `tests/test_broker_units.py`.
+  a hard kill of the unit `ccbridge cleanup` or the next run removes what is left. Tests: `tests/test_broker_units.py`;
+  with the box on too, and both switches changing while a job runs (it keeps what it started with): `tests/test_box_units.py`.
 - **Strays.** The runner's sweep at the end and that of `jobs.stop` take all in the unit but the runner and its helpers, also a daemon that
   shed session, environment and folder. The stop's must: a daemon that holds the worker's stdout keeps the runner reading, and `finish`
   would end it before it recorded answer and cost.

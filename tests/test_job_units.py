@@ -4,6 +4,7 @@
 control group still ties to the job."""
 import json
 import os
+import resource
 import signal
 import subprocess
 import sys
@@ -195,14 +196,16 @@ def test_the_runner_is_the_same_program_either_way(world, sd):
         env = sorted(x for x in p.joinpath("environ").read_bytes().split(b"\0") if x)
         status = dict(ln.split(":\t", 1) for ln in p.joinpath("status").read_text().splitlines() if ":\t" in ln)
         return {"argv": p.joinpath("cmdline").read_bytes().replace(job.id.encode(), b"ID"), "env": env, "umask": status["Umask"],
+                "open files": next(x.split()[3] for x in p.joinpath("limits").read_text().splitlines() if x.startswith("Max open files")),
                 "cwd": os.readlink(p / "cwd").replace(job.id, "ID"), "leads": os.getsid(job.runner_pid) == job.runner_pid,
                 # SIGINT, SIGQUIT left out: a shell's `&` starts a test with them ignored
                 "ignored": int(status["SigIgn"], 16) & ~0b110, "blocked": status["SigBlk"], "in": os.readlink(p / "fd/0"),
                 "out": os.readlink(p / "fd/1").replace(job.id, "ID"), "err": os.readlink(p / "fd/2").replace(job.id, "ID"),
                 "files": {x.name for x in job.dir.iterdir()}}
     os.environ["CCB_TEST_ODD"] = "a $HOME %h \udcff\nb"
-    before = os.umask(0o027)
+    before, files = os.umask(0o027), resource.getrlimit(resource.RLIMIT_NOFILE)
     try:
+        resource.setrlimit(resource.RLIMIT_NOFILE, (2222, files[1]))        # systemd gives a unit 1024
         got = []
         for v in ("off", "on"):
             world.set(job_units=v)
@@ -212,8 +215,9 @@ def test_the_runner_is_the_same_program_either_way(world, sd):
             jobs.stop(job, 0, 0)
     finally:
         os.umask(before)
+        resource.setrlimit(resource.RLIMIT_NOFILE, files)
         os.environ.pop("CCB_TEST_ODD")
-    assert got[0] == got[1]
+    assert got[0] == got[1] and got[0]["open files"] == "2222"
 
 
 @units

@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """Typing through an input method, and a held Backspace. The event sequences are the ones recorded from ibus-unikey (Telex)
-in Chrome, on Wayland (compositions only) and X11 (a keydown 229 before each), and the rewrite of a word already put in
+in Chrome, on Wayland (compositions only) and X11 (a keydown 229 before each), and in the app's WebKitGTK, and the rewrite of a word already put in
 that other input methods do. The vendored xterm.js through the tab's own adapter in Chrome: each case is what the program
 gets, played onto a line. The held key goes through a card (fake DOM) to programs that answer each key, answer several with
 one output (as Claude Code does), or are stalled."""
@@ -41,6 +41,22 @@ PAGE = """<!doctype html><meta charset="utf-8"><link rel="stylesheet" href="%(we
     }
     if (end) comp("compositionend", steps[steps.length - 1]);
   };
+  const nbsp = () => { const e = a.selectionEnd; a.value = a.value.replace(/\\u00a0/g, " ").replace(/ $/, "\\u00a0"); a.setSelectionRange(e, e); };
+  /** An edit as WebKitGTK does it: a space at the end of the textarea is U+00A0 until text follows. */
+  const wkPut = (data, inputType, from) => {
+    const o = { data, inputType, isComposing: true, bubbles: true, cancelable: true, composed: true };
+    a.dispatchEvent(new InputEvent("beforeinput", o));
+    a.setRangeText(data || "", from, a.selectionEnd, "end"); nbsp();
+    a.dispatchEvent(new InputEvent("input", o));
+  };
+  /** One word in WebKitGTK, recorded: keydown 229 each; at the end the word is deleted and put in again, with what ended it. */
+  const wk = async (steps, last) => {
+    const from = a.selectionStart;
+    steps.forEach((s, i) => { key("Unidentified", 229); if (!i) comp("compositionstart", ""); comp("compositionupdate", s); wkPut(s, "insertCompositionText", from); });
+    key("Unidentified", 229);
+    if (steps.length) wkPut(null, "deleteCompositionText", from);
+    wkPut(last, "insertFromComposition", from); comp("compositionend", last); await wait(5);
+  };
   const plain = (c) => { press(c); put(c, "insertText", false); };         // a key the input method lets through, on Wayland
   const rewrite = (value) => { key("Process", 229); a.value = value; };    // the word replaced in the textarea
   const select = () => { a.value = SELECTED; a.select(); };                // xterm: the mouse selection, on Linux
@@ -67,6 +83,12 @@ PAGE = """<!doctype html><meta charset="utf-8"><link rel="stylesheet" href="%(we
     await run("select_in_word" + n, async () => { await compose(VIET.slice(0, 5), { x11, end: false }); select(); await wait(5); await compose(["việt", "việt,"], { x11 }); plain(" "); });
     await run("select_in_word_dot" + n, async () => { await compose(TIENG, { x11, end: false }); select(); await wait(5); if (x11) key("Process", 229); put("tiếng.", "insertText", false); await wait(5); plain(" "); });
   }
+  await run("webkit_sentence", async () => { await wk(TIENG, "tiếng "); await wk([], ","); await wk([], " "); await wk(VIET, "việt."); await wk([], " "); return out; });
+  await run("webkit_select", async () => { await wk(TIENG, "tiếng "); select(); await wk([], ","); await wk([], " "); await wk(VIET, "việt "); return out; });
+  await run("webkit_backspace", async () => { await wk(TIENG, "tiếng "); await wk(VIET, "việt "); for (let i = 0; i < 2; i++) key("Backspace", 8, { repeat: i > 0 }); await wk(["n"], "n, "); return out; });
+  await run("webkit_nbsp", async () => { await wk(["10"], "10\\u00a0km "); await wk([], ","); await wk([], "\\u00a0"); await wk([], "a"); await wk([], " "); await wk(["b"], "b"); return out; });
+  await run("nbsp", async () => { await compose(["10\\u00a0km"]); key("Process", 229); put("\\u00a0", "insertText", false); await compose(["a b\\u00a0"]); return out; });
+  await run("nbsp_rewrite", async () => { await compose(["10\\u00a0km"]); key("Process", 229); put("10 km", "insertReplacementText", false, 0); await wait(5); return out; });
   await run("busy_page", async () => { await compose(["rất", "rất "], { gap: 0 }); plain(","); await compose(["hay", "hay "], { gap: 0 }); });
   await run("preedit", async () => { await new Promise((r) => t.write("abc", r)); await wait(50); await compose(TIENG, { end: false }); const v = view(), r = [out.slice(), v.textContent, getComputedStyle(v).display, parseFloat(v.style.left) > 0 && v.style.left === a.style.left];
     comp("compositionend", "tiếng"); await wait(5); return [...r, out, getComputedStyle(v).display]; });
@@ -94,6 +116,10 @@ WANT = {
     "select_then_word_wayland": "tiếng việt,", "select_then_word_x11": "tiếng việt,",
     "select_in_word_wayland": "việt, ", "select_in_word_x11": "việt, ",
     "select_in_word_dot_wayland": "tiếng. ", "select_in_word_dot_x11": "tiếng. ",
+    "webkit_sentence": ["tiếng ", ",", " ", "việt.", " "], "webkit_select": ["tiếng ", ",", " ", "việt "],
+    "webkit_backspace": ["tiếng ", "việt ", "\x7f", "\x7f", "n, "],
+    "webkit_nbsp": ["10\u00a0km ", ",", "\u00a0", "a", " ", "b"], "nbsp": ["10\u00a0km", "\u00a0", "a b\u00a0"],
+    "nbsp_rewrite": ["10\u00a0km", "\x7f\x7f\x7f km"],
     "busy_page": "rất ,hay ", "preedit": [[], "tiếng", "block", True, ["tiếng"], "none"],
     "enter_in_word": ["tiếng", "\r"], "blur_in_word": "tiếnga ",
     "backspace": ["tiếng ", "\x7f", "s "], "backspace_held": [41, ""], "backspace_229": "t", "backspace_229_empty": ["\x7f"] * 3,

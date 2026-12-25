@@ -833,11 +833,30 @@ for a Terminal pane (a verify run from a pane is worker code: `worker`), `shell`
 What to log (workers are told this in their contract, orchestrators in their rules): a stage that is done, or what only
 you can do. Decisions and problems go into the task's evidence and notes; never secrets or raw sample text.
 
-Workers may run `ccbridge log` although they may run no other orchestrator command: it writes only under
+Workers may run `ccbridge log` although they may run no orchestrator command (their other one is `ccbridge read`): it writes only under
 `~/.ccbridge/logs/`, and nothing in ccbridge reads these lines as instructions.
 A `--mast` worker is the exception: its sandbox denies writes to `~/.ccbridge/logs/`, so the command is refused there
 (exit 2). That is by design: a worker that handles untrusted content must not be able to edit log files directly. Its
 tool calls are in Mast's own audit files (`~/.mast/audit`).
+
+## `ccbridge read`
+
+```
+ccbridge read -- CMD ARG...     run it, print the short of its output, keep the whole in a file
+ccbridge read FILE              the short of an output that exists
+```
+
+For test runs, builds and container logs. The answer: exit code, number of lines, path of the whole, counts, failed tests with line numbers and
+first reason, other error lines, the last lines (5 when a failure was found, else 30). At most 60 lines are printed whole. Plain code, no model; it
+never says that all is well. The exit code is the command's own (a signal: 128 + n). There is no shell: for a pipe use `-- sh -c '...'`.
+The whole is in `~/.ccbridge/jobs/<id>/out/` (outside a job, or in a `--mast` task: a folder of its own under the temporary folder), 0600, at most 50 MB a file
+(then the middle is left out and the answer says so), the newest 50 files.
+
+Workers may run it: it does only what they can do themselves. What a deny or ask rule or a hook refuses is refused behind the prefix too, before
+anything runs. When it cannot tell, it refuses as well: run the command without the prefix then. TERM and INT reach the command and all its processes (one in a session of its own, like the runner of a job it started, goes on and is named, as Ctrl-C does not reach it without the prefix either);
+to find them it adds one variable to the command's environment, `CCBRIDGE_READ_TAG`.
+Config `helpers_read: false` switches it off (the command runs as without it); after three errors of its own in a day it does that itself until the next day.
+macOS: not tested.
 
 ## Eureka (research and experiments)
 
@@ -922,6 +941,11 @@ change, a finding about the other's repo). Workers never send; Ve does not send.
   (reads only). An identity is an address, never a privilege. New tasks, plans and reviews record it as `owner`.
   A job's descendants are `unknown` (a runner above, or its session), even with a scrubbed environment; a fully
   detached daemon (double fork + setsid + `env -i`) is not seen.
+- **Several people**: another person's names have that person's id in front (`ana:ccbridge/p1`, `ana:app:x`); names without one are the
+  first person's. So two people have a pane 1 of one repository, each with an own inbox, status, plans and tasks. `all` and
+  `repo:<name>` reach everybody's orchestrators. Another person's plans and tasks can be read, and changed by nobody else, a plain shell
+  included; one moves only by `ccbridge plan give PLAN PERSON`: any orchestrator of that person then adopts it, and until
+  one did, `plan give PLAN <your id>` takes it back. The board shows the person only when there is more than one.
 - `ccbridge orch list [--json]`: every orchestrator seen in 24 h or owning an open task: alive, plans, tasks, jobs,
   holds held / waited for, queued tasks, merge-queue entries, status line. `ccbridge orch status "<text>"` (200
   chars) / `--clear`: what you do and need; `--repo <path>`: an app chat's repo (plan adopt, orphan lines).
@@ -961,13 +985,13 @@ even a brand-new one, may adopt it. Never another repo's.
   belong to its repo: a pane of it, or an app chat that declared it (`ccbridge orch status --repo <path>`) or owns an
   open task there. The plan and its open tasks / reviews move to you; `decisions.md` and a message to the
   old owner and to `repo:<name>`. Two adopters at once: one wins. Afterwards the old owner's writes on the plan and its
-  tasks are refused with one line (`refused: plan <id> adopted by <X> at <T> ...`); Ve's own shell never is.
+  tasks are refused with one line (`refused: plan <id> adopted by <X> at <T> ...`); the owner's person in a plain shell never is.
 - `ccbridge plan next PLAN "<text>"`: the plan's next action (one line, at most 300 characters, control characters
   stripped; the last 5 kept), shown by `plan show`, the orphan line and `plan adopt`. Keep it current: it is what a
   new owner reads first.
 
 **Hand over your own plans now**: `ccbridge plan handoff --mine PLAN [PLAN ...] [--note-file F] [--dry-run]`, by the
-plans' owner or Ve in a plain shell; anybody else is refused. All plans must be of one repository; they go to ONE new
+plans' owner or that person in a plain shell; anybody else is refused. All plans must be of one repository; they go to ONE new
 pane (first free slot 1-5).
 
 - The pane's first message names the plans, each one's next action and open tasks, and your note (at most 4,000
@@ -1059,6 +1083,7 @@ a task; with `--allow-mac` the job holds `mac-desktop` and is refused while it i
 | `plan decide PLAN P<n> (--req REQ-<n> \| --no-req "<reason>" \| --build) --why W` / `plan decisions PLAN [--md]` | a plan step's decision marker / every step's marker, REQ state and warnings |
 | `plan priority PLAN high\|normal\|low --ve-words W` | the plan's priority (Ve's words required): its tasks' order for slots, holds, merges |
 | `plan show PLAN` / `plan next PLAN "<text>"` / `plan adopt PLAN --why W` | a plan's owner, orphan state and next action / set the next action (300 chars) / take over an orphan plan of your repo |
+| `plan give PLAN PERSON [--why W]` | give your open plan, with its open tasks and reviews, to another person (a person's id, or a name like `ana:app:x`) |
 | `plan handoff --mine PLAN ... [--note-file F] [--dry-run]` / `--mine --back PLAN ...` | hand your own plans of one repo to one new pane / Ve gives them back to the owner before |
 | `task list [--all]` / `task show [TASK]` | tasks / one task's dossier, jobs, questions, what it needs |
 | `task continue TASK [--note] [--model M]` / `task finish TASK [--message\|--message-file] [--trailer] [--no-commit [--in COMMIT]] [--force]` / `task abandon TASK --why` / `task note TASK TEXT` | |
@@ -1080,7 +1105,8 @@ a task; with `--allow-mac` the job holds `mac-desktop` and is refused while it i
 | `app` / `app install \| uninstall \| status` | Linux: the run board in its own full-screen window, logged in, without a browser (F11: a normal window) / its launcher in the app menu and icon on the desktop; refused inside a worker, `status` excepted (see "The run board as a desktop app") |
 | `serve` | start the run board on `graph_port` if it is not up (a board running other code is replaced from the main checkout) and exit; exit 1 when it could not start (port taken by another program); refused inside a worker |
 | `autostart install \| uninstall \| status` | the login LaunchAgent `com.vahpem.ccbridge.board` that runs `ccbridge serve` at every login (`launchctl bootstrap` / `bootout gui/<uid>`; log `~/.ccbridge/autostart.log`) / whether its plist exists, it is loaded and the board answers; install / uninstall refused inside a worker. On Linux: the systemd user service `ccbridge-board.service` (see Install on Linux); `status` also says whether it starts without a login |
-| `log [--repo PATH] --kind needs-ve\|milestone [--level info\|warn\|error] [--source NAME] [--about TASK] [-v] MESSAGE`, `log --done ID` | one line for Ve; other kinds are not kept; the one command a worker may run (see "`ccbridge log`") |
+| `log [--repo PATH] --kind needs-ve\|milestone [--level info\|warn\|error] [--source NAME] [--about TASK] [-v] MESSAGE`, `log --done ID` | one line for Ve; other kinds are not kept; a worker may run it (see "`ccbridge log`") |
+| `read -- CMD ARG...` / `read FILE` | the short of a long output, the whole in a file; exit code: the command's own; a worker may run it (see "`ccbridge read`") |
 | `rules show ROLE` / `rules step STEP [--node ROLE]` / `rules list` / `rules check` | the rules one role gets at the start of a session (`orchestrator`, `app`, `builder`, `small`, `reviewer`, `eureka`, `reader`) / those of one step (the step's own command prints them once per conversation, later only a pointer to this command) / every rule block: id, roles, step, characters / exit 1 with every fault of the source, a lost file or block too. Without `ccbridge/orchestrator_rules/src/` a session starts on a short built-in text: `show` and `step` say so and exit 1 |
 | `cleanup [--dry-run]` | close the Terminal windows of jobs that no longer run (older ccbridge's too), remove `ccbridge log` day files older than `log_keep_days` and what a killed `ccbridge test` left; exit 0 also when there is nothing to close, 1 when a window could not be closed or the check could not run (see Notes), 2 inside a worker |
 | `test [--repo DIR] [--env-from-tree] [-- ARGS...]` | a repository's tests in a container without a network (see "Tests in a container"); the exit code is the tests' own |
@@ -1274,11 +1300,13 @@ run|status|reset|ack`, config `token_audit*`. Without the plugin core keeps work
 | `frozen_source` | `labhand` beside the main ccbridge checkout, else `~/labhand` (the text `~/labhand` counts as this default; so do `mast_policy`, `coach_root` and `plugins`) | the repo `refresh-frozen` copies `beacon/` and `labhand/` from |
 | `lab_free_mode` | `true` | a worker acts freely in the lab machines its task holds while the lab is sealed (ccbridge-mast); `false`: strict |
 | `traces_otlp_url` / `traces_page_url` | `""` / `""` | where traces go (loopback only; `""`: off) / the Langfuse project's pages for the board's links (see "Traces in Langfuse") |
+| `person` | `""` | whose ccbridge this is (without the store): a person's id, `""` the first person (see "Orchestrators talk"); with the store the table `people` says it |
 | `graph_port` | `8765` | the local server of the run board |
 | `prometheus_url` | `http://127.0.0.1:9090` | where the board's Machine page reads its charts (node, dcgm and smartctl exporters); only `http(s)://host[:port]`; `""`: no charts, the page shows what the machine itself says |
 | `support_model_url` | `""` | a vLLM server the Machine page shows under Services; "Put to sleep" / "Wake up" appear only when it was started with `--enable-sleep-mode` and `VLLM_SERVER_DEV_MODE=1` (keep such a server on loopback: its development endpoints have no login) |
 | `test_env` | `[]` | names of the repositories whose tests `ccbridge test` may run in a container, e.g. `test_env='["product"]'` (see "Tests in a container") |
 | `log_max_per_min` / `log_max_day_bytes` / `log_keep_days` | `60` / `5000000` / `14` | `ccbridge log` (see "`ccbridge log`"): lines per writer per minute / bytes per day file, and per writer and day over all repos / days kept by `cleanup` |
+| `helpers_read` | `true` | `ccbridge read` shortens; `false`: it runs the command and shows everything |
 | `eureka_budget_sessions` / `eureka_budget_usd` | `6` / `20.0` | default budget of a REQ (see "Eureka") |
 | `term_notify` / `term_notify_idle` | `true` / `true` | macOS (Linux: `notify-send`) notifications when a Claude pane waits for you / when a repo has gone quiet; `term_notify` `false` turns both off |
 | `term_chrome` | `true` | the Terminal tab's Claude Code panes start with `--chrome` (Claude in Chrome); `true` or `false` only |

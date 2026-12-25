@@ -19,6 +19,7 @@ from ccbridge.runner import main as runner_main
 
 pytestmark = real_box
 OK = "\necho '{\"type\": \"result\", \"subtype\": \"success\", \"is_error\": false, \"session_id\": \"s\", \"result\": \"ok\"}'\n"
+JOB = '20260101-000000-x%d' % os.getpid()
 
 
 def mark(w):
@@ -30,7 +31,7 @@ def started(w, script, **meta):
     """A job of a stand-in Claude Code (a shell script), run by the real runner in this process -> the job."""
     prog = w.file(w.user / "venvs" / "claude", "#!/bin/sh\n" + script)
     prog.chmod(0o755)
-    d = w.H / "jobs" / "20260101-000000-x"
+    d = w.H / "jobs" / JOB
     d.mkdir(parents=True)
     (d / "brief.md").write_text("hello")
     m = dict({"id": d.name, "kind": "claude", "status": "starting", "cwd": str(w.wt), "repo": str(w.repo), "claude": str(prog),

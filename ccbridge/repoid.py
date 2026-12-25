@@ -222,6 +222,12 @@ def label(path):
     return name(path) + (f"-{rid}" if rid and t.second(t.rows[rid]) else "")
 
 
+def folder_names(rid):
+    """The names its folders on this machine have: the panes in them are called so (`orch_ident.pane_of_dir`)."""
+    t = table()
+    return {os.path.basename(p) or p for p in t.clones(t.rows.get(rid) or {})}
+
+
 def labels_left(path):
     """The names the files of a deleted folder may have had, for its restore: with and without the id, for a restore that was killed may have
     changed the mark already."""

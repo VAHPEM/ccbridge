@@ -23,7 +23,7 @@ class TokenDiscipline(unittest.TestCase):
 
     def test_token_discipline_in_beacon_prompt(self):
         text = contract.beacon_prompt("t9", "the spec", note="a note")
-        rules = ("Read files by line range after `rg -n`", "send long output to a file", "At a third of your context window",
+        rules = ("Read files by line range after `rg -n`", "go through `ccbridge read -- CMD`", "At a third of your context window",
                  "end at a checkpoint", "never the whole suite: it runs once, before the merge")
         long = norm(contract.beacon_prompt("t9", "x" * 50000, limit=100))
         for rule in rules:          # before the spec, so a spec cut at the limit never cuts the rules

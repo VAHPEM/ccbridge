@@ -7,6 +7,7 @@ Factory side (`req ack` / `reply` / `cancel` stay open to any Factory caller): a
 `--owner NAME` on `req new` is an alias of the global `--as` (same argparse dest; `normalise` is its type), so
 `orch_ident.set_as` validates it. Under a pane, the pane's ancestry is the identity: a claim there is refused, not
 silently ignored, so an orchestrator never believes it filed a REQ for someone else."""
+import argparse
 import re
 
 from . import orch_ident
@@ -17,9 +18,14 @@ BARE_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,39}$")
 
 
 def normalise(name):
-    """argparse `type` of `--owner` / `--as`: a bare `<name>` -> `app:<name>`; anything else unchanged (`set_as`
-    then accepts `app:<name>` or refuses, exit 2)."""
-    return f"app:{name}" if isinstance(name, str) and BARE_RE.match(name) else name
+    """argparse `type` of `--owner` / `--as`: a bare `<name>` -> one's own chat `app:<name>` (with the caller's person in front when
+    that is not the first); anything else unchanged (`set_as` then accepts `app:<name>` or refuses, exit 2)."""
+    if not isinstance(name, str) or not BARE_RE.match(name):
+        return name
+    try:
+        return orch_ident.join(orch_ident.person(), f"app:{name}")
+    except Exception as e:  # noqa: BLE001 - whose process this is cannot be told: never the first person's name
+        raise argparse.ArgumentTypeError(str(e)) from None
 
 
 def owner_of(r):

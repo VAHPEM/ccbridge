@@ -330,9 +330,9 @@ def new_task(title, task_id=None, draft=False, **data):
     if "owner" not in data:
         from . import orch_ident
         try:
-            data["owner"] = orch_ident.identity()
+            data["owner"] = orch_ident.owner_now()
         except Exception:  # noqa: BLE001 - `ps` failed: the dossier still gets made
-            data["owner"] = orch_ident.UNKNOWN
+            data["owner"] = orch_ident.nobody()
     base = task_id or new_id_base(title)
     if on():
         t = _store().new_task(Task, title, base, bool(task_id), dict(data, status="new", jobs=[], created=jobs.now_iso(), created_ts=time.time()),

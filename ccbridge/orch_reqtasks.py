@@ -280,9 +280,10 @@ def release_waiting(cfg, only_req=None) -> list:
     acking). An unknown or deleted REQ never releases: nothing can ack it, and the task must not start without the
     Factory's decision; it stays `waiting_req` and the board's attention (`req_gone`) says to abandon it.
     `only_req`: that REQ's tasks only (the ack's hook). Lines for tick."""
+    from . import orch_person
     lines = []
     for t in tasks.all_tasks():
-        if t.data.get("status") != WAITING:
+        if t.data.get("status") != WAITING or not orch_person.mine(t):
             continue
         rid = t.data.get("after_req")
         if only_req is not None and rid != only_req:

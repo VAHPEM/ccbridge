@@ -112,6 +112,11 @@ def cmd_plan_adopt(args):
     return 0
 
 
+def cmd_plan_give(args):
+    print("\n".join(orchestrator.plan_give(args.plan, args.person, args.why)))
+    return 0
+
+
 def cmd_plan_next(args):
     print("\n".join(orchestrator.plan_next(args.plan, args.text)))
     return 0
@@ -184,6 +189,11 @@ def add_plan_parsers(psub):
     p.add_argument("plan")
     p.add_argument("--why", required=True, help="logged in the plan's decisions.md (at least 8 characters)")
     p.set_defaults(fn=cmd_plan_adopt)
+    p = psub.add_parser("give", help="give your open plan, with its open tasks and reviews, to another person")
+    p.add_argument("plan")
+    p.add_argument("person", help="a person's id (any orchestrator of theirs then adopts it) or a name of theirs, like ana:app:x")
+    p.add_argument("--why", help="told to the new owner, logged in decisions.md")
+    p.set_defaults(fn=cmd_plan_give)
     p = psub.add_parser("next", help="set the plan's next action (one line, at most 300 characters): what to do next")
     p.add_argument("plan")
     p.add_argument("text")

@@ -3,7 +3,7 @@
 import os
 import time
 
-from . import (config, digest, eureka_sleep, eureka_store, ext, jobs, jobtokens, ledgerio, logs, orch_decisions, orch_quiet,
+from . import (config, digest, eureka_sleep, eureka_store, ext, helper_quiet, jobs, jobtokens, ledgerio, logs, orch_decisions, orch_quiet,
                orch_reqclose, orch_reqtasks, names, orch_headsup, pause, pause_step, repoid, resources, review_need, small_path, stopall, stream, tasks, watch_round)
 from .orch_base import OrchestratorError, ledger_state
 from .orch_tasks import start_task
@@ -55,7 +55,7 @@ def task_view(cfg, t, held=None, queued=None, st=None, info=None):
          "worktree": bool(d.get("worktree")), "job": j.id if j else None, "job_status": j.status() if j else None,
          "elapsed": digest.fmt_dur(j.elapsed()) if j else "", "why": (j.result or {}).get("why") if j else None,
          "questions": [], "pending": [], "proposed": [], "problems": [], "ctx": 0, "error": d.get("finish_error") or d.get("error"),
-         "usage": None, "usage_ended": None, "billing": j.meta.get("billing") if j else None,
+         "usage": None, "usage_ended": None, "quiet": None, "billing": j.meta.get("billing") if j else None,
          "tokens": jobtokens.of_view(t), "token_alerts": []}
     if d.get("mode") != "plan" and st not in tasks.FINAL:
         v["token_alerts"] = jobtokens.alerts(cfg, t.id, j, v["job_status"], v["tokens"])
@@ -63,6 +63,7 @@ def task_view(cfg, t, held=None, queued=None, st=None, info=None):
     if run and j and j.meta.get("kind") == "beacon":
         if st == "running":
             v["usage"] = digest.usage_limit(run)             # a live job waiting for the usage limit's reset
+            v["quiet"] = helper_quiet.mark(cfg, j.dir, j.meta, run)      # shown on its row, never an item or a signal
         elif st == "needs_orchestrator" and (v["why"] or "").endswith("usage_limit"):
             v["usage_ended"] = digest.usage_limit(run, ended=True)
     if d.get("beacon_run") and os.path.exists(os.path.join(d["beacon_run"], "ledger.db")) and st not in tasks.FINAL:
@@ -184,6 +185,7 @@ def _line(v, indent="  "):
             + (f" · {v['arb']}" if v.get("arb") else "")
             + (f" · prio {v['prio']}" if v.get("prio", "normal") != "normal" else "")
             + (f" · {digest.usage_text(v['usage'])}" if v.get("usage") else "")
+            + (f" · {helper_quiet.text(v['quiet'])}" if v.get("quiet") else "")
             + (" · ended at the usage limit" if v.get("usage_ended") else ""))
 
 
@@ -240,7 +242,7 @@ def board_items(cfg, include_done=3, factory=None):
 
 
 def _board_items(cfg, include_done, factory):
-    from . import next_step
+    from . import next_step, orch_person
     quiet, show_rows = orch_quiet.current()
     ts = tasks.all_tasks()
     sts = {t.id: t.status() for t in ts}
@@ -269,7 +271,7 @@ def _board_items(cfg, include_done, factory):
         rn = review_need.of_view(cfg, t, v, ts, rcache)
         if rn:      # REVIEW-STEP: one non-blocking line (signal per tree state); `review skip` silences it
             a, sig = (f"{a}; {rn['part']}" if a else rn["part"]), sorted(set(sig) | {rn["sig"]})
-        a = a and a + next_step.say(cfg, t, v, ts)      # what a rule does next with it, and when
+        a = a and orch_person.mine(t) and a + next_step.say(cfg, t, v, ts)      # what a rule does next with it, and when
         if a and factory and v["req"]:
             eurekas = _eurekas(states) if eurekas is None else eurekas
             if v["req"] in eurekas:
@@ -285,6 +287,8 @@ def _board_items(cfg, include_done, factory):
     from .recover import board_items as recovered      # `recover:capped|refused|waits|held:...` after a restart
     for i in (followups + (token_audit_items(cfg) if factory else []) + merge_items() + _stuck_panes() + orphans(cfg)
               + recovered(ts) + next_step.items(live)):
+        if not orch_person.item_is_mine(i):
+            continue
         todo.append((f"  {i['attention']}", i))
         items.append(i)
     todo = orch_quiet.needs_you(todo, cfg) if quiet else [ln for ln, _ in todo]
@@ -378,11 +382,12 @@ def _tick_items(cfg, window, only=None, factory=True):
         from .orch_auto import rounds
         more, extra = rounds(cfg, window)       # `task new --small`'s second try; REQ-16's auto_round (off by default)
         started += more
+    from . import orch_person
     # a live job waiting for the usage limit: a job started now would hit the same wall, so start none
     limited = usage_waits(cfg)
     wall = digest.usage_text(max((w["usage"] for w in limited), key=lambda u: u["until"])) if limited else None
     for t in [] if held else resources.queued_ordered(cfg=cfg):     # arbiter's order; a start re-checks under the lock
-        if t.status() != "queued" or (only is not None and not only(t)):
+        if t.status() != "queued" or (only is not None and not only(t)) or not orch_person.mine(t):
             continue
         if wall:
             started.append(f"still queued {t.id}: {wall}{named(t.id, True)}")

@@ -11,16 +11,16 @@ from .contract import beacon_prompt, task_node
 from .runner import beacon_command, beacon_env, display_command
 from .orch_base import (
     OperationFailed, OrchestratorError, WORKER_OPEN, beacon_paths, fail_job, init_steps, inside, ledger_state,
-    refuse_inside_worker, refuse_mac_access, run_steps, setup_step, write_graph
-)
+    refuse_inside_worker, refuse_mac_access, run_steps, setup_step, write_graph)
 from .orch_finish import backups_in, is_wired
 from .untrusted import auto_log, kept_on_failure
-from . import eureka_pane, labcheck, localmodel, names_store, orch_problems, orch_reqtasks, orch_trigger, store_routes, watch_round, worktree
+from . import eureka_pane, labcheck, localmodel, names_store, orch_person, orch_problems, orch_reqtasks, orch_trigger, store_routes, watch_round, worktree
 
 
 # --- Mast: only through the plugin (`ext`, `untrusted`), FAIL CLOSED -------------------------------------------
 def _mast(t):
-    """A start / continue is refused: --mast, the plugin absent or broken; direct lab access, no labhand server."""
+    """A start / continue is refused: --mast, the plugin absent or broken; direct lab access, no labhand server; another person's task."""
+    orch_person.refuse(t)
     if t.data.get("mast"):
         return _mast_hook(f"task {t.id} runs with Mast", None)
     if why := labcheck.refusal(t.data.get("allow_labhand"), None, t.data.get("workdir")):

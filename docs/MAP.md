@@ -18,6 +18,7 @@ A new `ccbridge/*.py` gets a row here and there (`tests/test_claude_md.py`).
 | `orch_tasks.py` | lifecycle |
 | `orch_finish.py` `orch_trailers.py` `orch_incommit.py` | finish, abandon, teardown / trailers / `--in` |
 | `orch_plans.py` `orch_decisions.py` `orch_owner.py` `orch_adopt.py` `orch_handoff.py` `orch_give.py` | plans, config, decisions; orphans, adopt/next/handoff, `--mine` |
+| `orch_person.py` | whose a plan or task is; `plan give` |
 | `names.py` `names_store.py` `cli_names.py` | short names (P3 · T2), `rename` |
 | `orch_board.py` `orch_quiet.py` | board, signals, tick, quiet |
 | `orch_problems.py` `orch_review.py` `cli_review.py` `review_check.py` `review_snap.py` `review_need.py` `review_delta.py` | ledger review, `problem`; `review` |
@@ -38,6 +39,7 @@ A new `ccbridge/*.py` gets a row here and there (`tests/test_claude_md.py`).
 | `traceon.py` `otlp.py` `otlp_metrics.py` `otlp_usage.py` `otlp_traces.py` `otlp_spans.py` `tracetree.py` | metrics, traces out; off |
 | `runner.py` | detached: `claude -p` / `beacon watch` child, `result.json` |
 | `stream.py` `digest.py` `view.py` | stream-json, digest, viewer |
+| `helper_quiet.py` | mark "quiet for n min": a job without a record |
 | `windows.py` | closes its Terminal windows |
 | `winstart.py` `winprofile.py` | opens them (nothing typed) / checks |
 | `eureka_store.py` `eureka_role.py` `eureka_analyze.py` `eureka_owner.py` `eureka_names.py` `req_titles.py` `req_plan.py` `req_live.py` | role gate, owner, names; REQ plan, sleeping worker |
@@ -62,7 +64,9 @@ A new `ccbridge/*.py` gets a row here and there (`tests/test_claude_md.py`).
 | `harness.py` | wired files, test snapshots |
 | `testenv.py` `testenv_setup.py` `testenv_files.py` `cli_test.py` | `ccbridge test`: image, run; env.json; snapshot filter |
 | `jobkill.py` `jobstray.py` | job kill at stop/end; strays |
+| `jobunit.py` | a job in its own systemd unit, config `job_units`; off |
 | `logs.py` `cli_log.py` `logread.py` `logfile.py` `logrow.py` `logwho.py` | `ccbridge log` |
+| `cli_read.py` `helper_stop.py` `helper_read.py` `helper_judge.py` | `ccbridge read`: run; signals; the short, its patterns, the file; what is refused |
 | `overview_feed.py` `overview_logs.py` `overview_watch.py` `cli_overview.py` `cli_parser_overview.py` | Overview |
 | `repoid.py` `repoid_rows.py` `repoaddr.py` `store_repos.py` `mergeq_clones.py` | a repository's fixed id, its clones: rows, rules, `origin`; in the store; one queue |
 | `store.py` `store_schema.py` `store_migrate.py` `store_people.py` `store_tasks.py` `store_plans.py` `store_names.py` `store_routes.py` `store_public.py` `store_spool.py` `store_intake.py` `cli_store.py` | PostgreSQL, off |

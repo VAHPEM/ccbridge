@@ -143,17 +143,18 @@ def owner_part(repo, owner):
     here = repo_name(repo)
     if owner is None:
         return here
-    if owner.startswith("app:"):
-        app = owner[4:]
-        return app + " (app)" if app == here else app
+    from . import orch_ident
+    if orch_ident.is_app(owner):
+        app = orch_ident.bare(owner)[4:]
+        return orch_ident.shown(owner, app + " (app)" if app == here else app)
     try:
         plans = names.open_plans(owner)
     except Exception:  # noqa: BLE001 - a broken store: the slot, never a failed view
         plans = []
     if plans:
         return " + ".join(plans)
-    orepo, _, n = owner.rpartition("/p")
-    return f"pane {n}" if orepo == here else f"{orepo} · pane {n}"
+    orepo, _, n = orch_ident.bare(owner).rpartition("/p")
+    return orch_ident.shown(owner, f"pane {n}" if orepo == here else f"{orepo} · pane {n}")
 
 
 def name(repo, owner=None, reqs=None, found=None, plans=None):
@@ -188,7 +189,8 @@ def pane_name(repo, pid, reqs=None):
 
 def identity_name(identity):
     """The name of an Eureka orchestrator identity `<repo>/eureka` (the shared Eureka), else None."""
-    ident = identity if isinstance(identity, str) else ""
+    from . import orch_ident
+    ident = orch_ident.bare(identity)
     if not ident.endswith("/eureka") or len(ident) <= 7:
         return None
-    return name(ident[:-7], None)
+    return orch_ident.shown(identity, name(ident[:-7], None))

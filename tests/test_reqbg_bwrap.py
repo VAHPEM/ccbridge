@@ -212,14 +212,14 @@ def refused(argv, *says, **envs):
 
 def test_bwrap_escape_session_bus_and_systemd_user_manager(user):
     bus = {"XDG_RUNTIME_DIR": RUN, "DBUS_SESSION_BUS_ADDRESS": f"unix:path={RUN}/bus"}
-    refused(["systemd-run", "--user", "true"], **bus)
-    refused(["busctl", "--user", "list"], **bus)
-    # by path: PATH has the suite's refusing shim first, which would prove nothing about the sandbox (only a query)
+    # by path: PATH has the suite's refusing shims first, which would prove nothing about the sandbox (harmless commands)
+    refused(["/usr/bin/systemd-run", "--user", "true"], **bus)
+    refused(["/usr/bin/busctl", "--user", "list"], **bus)
     refused(["/usr/bin/systemctl", "--user", "list-units"], **bus)
 
 
 def test_bwrap_escape_system_bus(user):
-    refused(["busctl", "--system", "list"])
+    refused(["/usr/bin/busctl", "--system", "list"])
 
 
 def test_bwrap_escape_docker(user):

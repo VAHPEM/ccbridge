@@ -191,7 +191,7 @@ def cmd_req_show(args):
 
 def _owner(args):
     """`--owner X` -> X (an orchestrator identity, else exit 2); `--shared` or neither -> None (the shared Eureka)."""
-    owner = None if getattr(args, "shared", False) else getattr(args, "owner", None)
+    owner = None if getattr(args, "shared", False) else orch_ident.canon(getattr(args, "owner", None))
     if owner is not None and not orch_ident.valid(owner):
         raise UsageError(f"--owner {owner!r} is no orchestrator identity (app:NAME, NAME or <repo>/p<N>)")
     return owner

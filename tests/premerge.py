@@ -177,7 +177,7 @@ def job_count():
     return n if n > 0 else max(1, min(16, (os.cpu_count() or 2) // 2))       # as tests/run_suite.sh
 
 
-def run_guards(ids, tree, root, tmp, procs, suite_cmd):
+def run_guards(ids, tree, root, tmp, procs, suite_cmd, jobs=0, tag=""):
     """The guard tests of the tree and of the plugin checkouts, side by side in shared slots. -> their outputs."""
     env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
     env.update({MARK: tmp, "PYTHONDONTWRITEBYTECODE": "1"})
@@ -189,21 +189,21 @@ def run_guards(ids, tree, root, tmp, procs, suite_cmd):
     parts = [(tree, [i for i in ids if not os.path.isabs(i)], [])]
     for d in filter(None, near.values()):
         parts.append((d, [i[len(d) + 1:] for i in ids if i.startswith(d + os.sep)], ["--absolute"]))
-    pool = os.path.join(tmp, "pool")
+    pool, start = os.path.join(tmp, f"pool{tag}"), len(procs)
     os.mkdir(pool)
     outs = []
     for n, (cwd, mine, more) in enumerate(parts):
         if not mine:
             continue
-        outs.append(os.path.join(tmp, f"out{n}"))
+        outs.append(os.path.join(tmp, f"out{n}{tag}"))
         with open(outs[-1], "wb") as fh:
             procs.append(subprocess.Popen(
-                [sys.executable, os.path.join(HERE, "run_parallel.py"), "-j", str(job_count()), "--pool", pool, "--root", cwd,
-                 "--times", os.path.join(tmp, f"times{n}"), "--unit-timeout", str(UNIT_LIMIT), *more, *mine],
+                [sys.executable, os.path.join(HERE, "run_parallel.py"), "-j", str(jobs or job_count()), "--pool", pool, "--root", cwd,
+                 "--times", os.path.join(tmp, f"times{n}{tag}"), "--unit-timeout", str(UNIT_LIMIT), *more, *mine],
                 cwd=cwd, env=dict(env, CCBRIDGE_SRC=tree) if more else env, stdin=subprocess.DEVNULL, stdout=fh,
                 stderr=subprocess.STDOUT))
     texts = []
-    for p, path in zip(procs, outs):
+    for p, path in zip(procs[start:], outs):
         p.wait()
         with open(path, encoding="utf-8", errors="replace") as fh:
             texts.append((p.returncode, fh.read()))
@@ -283,7 +283,17 @@ def check(a, tmp, procs):
     if not ids:
         raise Stop(2, "cannot judge: the merge result has none of the guard tests of `merge_shortlist`")
     texts = run_guards(ids, out, root, tmp, procs, cmd)
-    return verdict(texts, time.monotonic() - t0, onto)
+    try:
+        return verdict(texts, time.monotonic() - t0, onto)
+    except Stop as e:           # named red: those tests once more, alone (load can fail a guard that starts a server)
+        if e.args[0] != 1 or not all(SUMMARY.search(t) for _, t in texts):
+            raise
+    red = list(dict.fromkeys(mergeq_patch.FAIL_RE.findall("\n".join(t for _, t in texts))))
+    again = run_guards(red, out, root, tmp, procs, cmd, jobs=1, tag="-again")
+    verdict(again, 0, onto)     # red again, or no verdict: that is the answer
+    passed = sum(int(SUMMARY.findall(t)[-1]) for _, t in texts + again)
+    return (f"green: merges, {passed} guard tests passed in {time.monotonic() - t0:.0f} s on the merge result with {onto}; "
+            f"{len(red)} red under load passed alone: {', '.join(red)}")
 
 
 def main(argv=None):

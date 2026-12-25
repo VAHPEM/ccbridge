@@ -136,7 +136,7 @@ def waiting_work(dirs):
     who = {}
     for d in dirs:
         hit = orch_ident.pane_of_dir(d)
-        if hit and hit[0] != orch_ident.UNKNOWN:
+        if hit and not orch_ident.is_unknown(hit[0]):
             who[hit[0]] = d
     if not who:
         return {}
@@ -216,8 +216,8 @@ def no_watch(key=None, now=None):
 
 def no_watch_lines(now=None):
     """`ccbridge board`: one line per such pane."""
-    from . import orch_board
+    from . import orch_board, orch_ident
     now = time.time() if now is None else now
-    return [f"{os.path.basename(w['repo'])}/p{w['pane']}: no watch armed for {int((now - w['since']) // 60)} min; ended or "
+    return [f"{orch_ident.pane_name(os.path.basename(w['repo']), w['pane'])}: no watch armed for {int((now - w['since']) // 60)} min; ended or "
             "waiting: " + ", ".join(orch_board.named(t) for t in w["tasks"][:3])
             + (f" and {len(w['tasks']) - 3} more" if len(w["tasks"]) > 3 else "") for w in no_watch(now=now)]

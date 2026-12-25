@@ -19,7 +19,7 @@ A plan's run also carries `owner` (task.json `owner`, else derived), `next` (its
 import os
 import time
 
-from . import (billing, config, pause, proctree, repoid, resources, tasks, termguard, termwait, traceon, webcache,
+from . import (billing, config, helper_quiet, pause, proctree, repoid, resources, tasks, termguard, termwait, traceon, webcache,
                webparts, webread, webusage)
 from .webparts import (ACTIVE, FINAL, RUN_ID, _day, _num, board_route, iso, kind_of, labels, parse_ts,  # noqa: F401
                        project_of, repo_now, route_of, run_name, task_status, ts_of)                # - re-exported
@@ -364,14 +364,15 @@ def plan_views():
 
 def plan_fields(tid, d, views):
     """{owner, next, orphan} of plan `tid` (task.json `d`) for its run."""
-    from . import orch_owner
+    from . import orch_ident, orch_owner
     orphans, derived = views
     own = d.get("owner")
     if not (isinstance(own, str) and own):
         if tid not in derived:
             derived[tid] = orch_owner.derived_owner(tasks.Task(config.tasks_dir() / tid))[0]
         own = derived[tid]
-    return {"owner": own[:TEXT_MAX], "next": orch_owner.next_text(d) or None, "orphan": tid in orphans}
+    seen = orch_ident.shown(own)            # more than one person: whose it is, for the page
+    return {**({"owner_shown": seen[:TEXT_MAX]} if seen != own else {}), "owner": own[:TEXT_MAX], "next": orch_owner.next_text(d) or None, "orphan": tid in orphans}
 
 
 def runs_doc(root, now=None):
@@ -437,6 +438,7 @@ def _runs_doc(root, board, now):
         x["plan_order"] = sorted(order, key=lambda i: i not in live) if live else order
     usage = webusage.annotate(root, runs, repos, now, reals)
     traceon.annotate(cfg := config.load(), rows, states, ACTIVE, jobs)      # `live` while a job runs, `trace`
+    helper_quiet.annotate(cfg, root, rows, jobs, now)
     usage["api"] = billing.board(cfg)         # the usage box: API billing on/off, today's API jobs and spend
     from . import termidle                # it imports this module
     used, names = slots(jobs, states)

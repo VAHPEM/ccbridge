@@ -18,7 +18,7 @@ import pytest
 import store_cluster
 import test_merge_queue as mq
 from ccbridge import (box, cli, config, logread, logs, mergeq, mergeq_run, names, names_store, orch_base, orch_ident, repoaddr, repoid,
-                      repoid_rows, store, store_people, store_repos, store_tasks, tasks, termalias, termback, termdelete, termforget, termlaunch, termpoll, termrepos, webparts)
+                      overview_feed, repoid_rows, store, store_people, store_repos, store_tasks, tasks, termalias, termback, termdelete, termforget, termlaunch, termpoll, termrepos, webparts)
 from ccbridge.orch_base import OrchestratorError
 
 ROOT = str(Path(__file__).resolve().parent.parent)
@@ -326,6 +326,18 @@ def test_repo_id_clones_share_short_names_log_and_board_row(home, tmp_path):
         logs.write(text, repo=r, by="t", kind="milestone")
     msgs = lambda r: sorted(x["msg"] for x in logread.query("claude", logs.repo_key(r))["lines"])
     assert (msgs(a), msgs(b), msgs(z)) == (["from a", "from b"], ["from a", "from b"], ["from z"])
+
+
+def test_repo_id_the_board_finds_the_pane_of_an_owner_by_its_folder(home, tmp_path, monkeypatch):
+    """A pane is called after its folder, a repository's row after its label: the first clone's name, or `<name>-<id>`."""
+    a, b, z = checkout(tmp_path / "x" / "proj", URL), checkout(tmp_path / "y" / "mine", URL), checkout(tmp_path / "z" / "proj")
+    for r in (a, b, z):
+        repoid.meet(r)
+    pane = lambda who, r: (overview_feed.owner_pane(who, repoid.label(r), repoid.key(r)) or {}).get("pane")
+    assert [pane("proj/p1", a), pane("mine/p2", a), pane("mine/p2", b), pane("proj/p3", z), pane("proj/eureka", z)] == [1, 2, 2, 3, 7]
+    assert pane("mine/p2", z) is None and pane("other/p1", a) is None and pane("ana:proj/p3", z) is None
+    monkeypatch.setattr(orch_ident, "person", lambda: "ana")
+    assert pane("ana:proj/p3", z) == 3 and pane("ana:mine/p2", b) == 2 and pane("proj/p3", z) is None
 
 
 def two_clones(tmp_path, first="proj", second="mine"):

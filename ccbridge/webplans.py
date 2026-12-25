@@ -8,7 +8,7 @@ GET /api/task/<id>.json   {id, plan: {id, task} or None, row: ROW, jobs, from: {
 `id` is a run id. A plan's `task` is its task id, the name its tasks know it by: another one after `plan new --run`.
 
 ROW       {id (a run id; None: a step no task is linked to), steps: [ledger ids], ref ("T2" / "S5"), title, repo, state
-          (`STATES`), why, done, total, worked (seconds), tokens, live (`Facts.used`), reviews: [REVIEW]}
+          (`STATES`), why, done, total, worked (seconds), tokens, live (`Facts.used`), quiet (`helper_quiet.mark` or None), reviews: [REVIEW]}
 REVIEW    {id, n (1 = the first), state ("running" / "done" / "stopped"), findings, fixed, items: [{id, title, severity,
           where, criterion, result ("fixed" / "open" / "not taken")}], worked, tokens, live, at, end}
 events    [{at, ref, run, text}] newest first; decisions [{at, ref, run, kind, text, more, why}]: what an orchestrator
@@ -24,7 +24,7 @@ import stat
 import threading
 import time
 
-from . import config, mergeq, webparts, webplans_git, webread, webruns
+from . import config, mergeq, orch_ident, webparts, webplans_git, webread, webruns
 from .webparts import parse_ts, ts_of
 
 STATES = ("working", "review", "merging", "merge", "done", "needs_you", "hold", "waiting", "dropped")
@@ -260,7 +260,7 @@ class Facts:
         state, why = self.state(run)
         return {"id": run["id"], "steps": list(steps), "ref": short(run), "title": run["title"],
                 "repo": run["project"], "state": state, "why": why, "done": run.get("done") or 0, "total": run.get("total"),
-                "worked": self.worked(run), **self.used(run),
+                "worked": self.worked(run), **self.used(run), "quiet": run.get("quiet"),
                 "reviews": self.review_rows(self.tid.get(run["id"]))}
 
     # ---- one plan
@@ -290,7 +290,7 @@ class Facts:
         return {"id": None, "steps": [n["id"]], "ref": plan["steps"].get(n["id"]) or n["id"], "title": STEP.sub("", _s(n.get("title"))),
                 "repo": plan["project"], "state": "done" if st == "done" else "waiting",
                 "why": "finished" if st == "done" else "" if st == "inconclusive" else "a task", "done": 0, "total": None,
-                "worked": 0, "tokens": 0, "live": False, "reviews": []}
+                "worked": 0, "tokens": 0, "live": False, "quiet": None, "reviews": []}
 
     def sums(self, plan, members=None):
         """The list's row of a plan: its tasks by state (no review files read)."""
@@ -411,7 +411,7 @@ class Facts:
         plan = self.of_task.get(of) or self.runs.get(of)
         return {"id": run["id"], "plan": {"id": plan["id"], "task": self.tid.get(plan["id"])} if plan else None, "row": row, "from": came, "jobs": self.jobs(run), "talk": talk, "changes": webplans_git.changes(tid, d),
                 "review_of": self.of_task[d["review_of"]]["id"] if d.get("review_of") in self.of_task else None,
-                "owner": _s(d.get("owner"))[:80], "events": events[:LIST_MAX], "decisions": decisions[:LIST_MAX]}
+                "owner": orch_ident.shown(_s(d.get("owner")))[:80], "events": events[:LIST_MAX], "decisions": decisions[:LIST_MAX]}
 
 
 def _full(root, rid):

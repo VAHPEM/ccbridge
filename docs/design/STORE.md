@@ -31,6 +31,7 @@ ever held across a subprocess, a network call or a sleep.**
 | `tasks/<id>/local-attempt.patch` | small_path | the orchestrator, by hand | at most once per `task new --small`: the failed local attempt's edits | - | for ever | file: a git patch, binary parts in it |
 | `tasks/<id>/reviews/<rev>/*` | orch_review | verifies, the implementer | once per review | 1.8k / 92k | for ever | file: written by a reviewer worker, holds demos that run |
 | `tasks/<id>/reviews/<rev>/findings.json` | orch_review | orch_auto, review_check, orch_review | once per review | 1.8k | for ever | file: verifies read this copy by path; its rows copied to table `findings` |
+| `tasks/<id>/reviews/<rev>/steps.json` | orch_review (a copy; the reviewer worker writes it in its own folder) | people; review_steps reads the reviewer's own one | once per review of a task with steps without a check command | - | for ever | file, with its review folder; the verdicts are in task.json `step_verdicts` |
 | `tasks/<id>/handoff-verify.sh` | handoff_wrap | beacon verify, by path and digest | once per script text | - | for ever | file: executed; pinned by digest |
 | `tasks/<id>/handoff-<hex>.sh` | handoff_wrap | as above | as above | - | for ever | file: as above |
 | `tasks/<id>/join/*` | (an orchestrator) | an orchestrator | when tasks are joined by hand | 150k | for ever | file: patches of the joined tasks |

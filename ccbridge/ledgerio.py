@@ -58,6 +58,11 @@ try:
                "verify_timeout": dict(L.config()).get("verify_timeout"),
                "proposed": [p for p in probs if p["status"] == "proposed"],
                "integrity": list(L.verify_integrity()), "last_change_ts": last_change_ts(L, probs)}
+    elif op == "evidence_of":    # {problem: its and its nodes' evidence: how many, the last ones}
+        out = {}
+        for pid in a["problems"]:
+            got = {e["id"]: e for n in L.subtree_ids(pid) for e in rows(L.evidence(n))}
+            out[pid] = {"all": len(got), "last": [got[i] for i in sorted(got)[-int(a["last"]):]]}
     elif op == "answer":
         out = L.answer(int(a["qid"]), a["text"], actor="orchestrator")
     elif op == "verify":
@@ -107,7 +112,7 @@ try:
     else:
         raise LedgerError("unknown op " + str(op))
     graph = None
-    if op not in ("state", "config", "set_config"):
+    if op not in ("state", "config", "set_config", "evidence_of"):
         try:  # keep <run>/graph.json current after the orchestrator's write: the run board reads it
             from beacon.board import write_board
             graph = write_board(L)

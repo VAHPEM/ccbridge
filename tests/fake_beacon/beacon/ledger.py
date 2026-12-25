@@ -138,7 +138,7 @@ class Ledger:
         p = self.problem(pid)
         if p["status"] != "pending_verification":
             raise LedgerError(f"{pid} is {p['status']}, not pending_verification")
-        p["status"] = "done" if accept else "in_progress"
+        p.update(status="done" if accept else "in_progress", reason=note or ("verified" if accept else "verification failed"))
         self._save(actor, "verify")
         return {}
 
@@ -189,6 +189,17 @@ class Ledger:
         ev.append({"id": eid, "node": nid, "summary": summary, "content": content, "ref": ref, "kind": kind})
         self._save(actor, "evidence")
         return eid, dup is None
+
+    def subtree_ids(self, nid):
+        out = [nid]
+        for i in out:
+            out += [n["id"] for n in self.data["nodes"] if n["parent"] == i]
+        return out
+
+    def evidence(self, node_id=None):
+        """beacon's columns; the excerpt is a clip of the content."""
+        return [{"id": e["id"], "node_id": e["node"], "kind": e["kind"], "summary": e["summary"], "ref": e["ref"],
+                 "excerpt": e["content"] or ""} for e in self.data.get("evidence", ()) if node_id in (None, e["node"])]
 
     @_tx
     def set_status(self, nid, status, reason="", assumption="", evidence_ids=(), actor="worker"):

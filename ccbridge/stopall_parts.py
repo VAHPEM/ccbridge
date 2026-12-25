@@ -215,15 +215,15 @@ def stop_own(x):
     termsess.stop(x["key"], x["pane"])
 
 
-def first_message(pane, when, armed, mid, asked=None):
-    """The boot restore's first message (`termrestore.first_message`), for Stop all: fixed text + ISO time only."""
-    from . import termrestart
+def first_message(pane, when, armed, mid, asked=None, d=None):
+    """The boot restore's first message (`termrestore.first_message`), for Stop all: fixed text, ISO time, own ids (`d`)."""
+    from . import termrecord, termrestart
     extra = " It was in the middle of a turn when Stop all stopped it." if mid else ""
     if armed:
-        return termrestart.rearm(pane, f"Restart all at {when}, after Stop all", asked) + extra
+        return termrestart.rearm(pane, f"Restart all at {when}, after Stop all", asked, d) + extra
     if mid:
         return (f"[ccbridge] Stop all stopped this pane; Restart all at {when} started it again with the same "
-                f"conversation.{extra} Continue where you were.")
+                f"conversation.{extra} {termrecord.go_on(d, brief=True)}")
     return None
 
 
@@ -249,7 +249,7 @@ def start_pane(x, cfg, by, when):
     asked = termrestart._asked(d) or asked
     eureka = termsess.kind(pane) == "eureka"
     armed = bool(eureka or x.get("armed") or left)
-    note = first_message(pane, when, armed, x.get("mid"), asked)
+    note = first_message(pane, when, armed, x.get("mid"), asked, d)
     spec = dict({"mode": "resume"}, **({"message": note} if note else {}))
     sep = termrestart._sep("Restart all", "same conversation")
     if eureka:                                 # its open path's guard: never into a checkout with worker wiring

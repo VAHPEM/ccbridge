@@ -31,7 +31,7 @@ class PlanNamesServer(Base):
         self.plan("three", "ccbridge/p2")
         rows = [{"key": "k1", "path": str(self.repo)}, {"key": "k2", "path": "/x/other"}, {"key": "k3"}, {"key": "k4", "path": "/y"}]
         got = termpoll.names_of(rows, {"k1": {"0": "open", "1": "idle", "2": "working", "3": "stopped"}, "k2": {"1": "idle"}, "k3": {"1": "idle"}})
-        self.assertEqual(got, {"k1": {"1": {"name": "P1: " + LONG, "plans": []}, "2": {"name": "P2 + P3", "plans": ["P2: two", "P3: three"]},
+        self.assertEqual(got, {"k1": {"1": {"name": "P1: " + LONG, "plans": []}, "2": {"name": "P2: two +1", "plans": ["P2: two", "P3: three"]},
                                       "3": {"name": "ccbridge · pane 3", "plans": []}}, "k2": {"1": {"name": "other · pane 1", "plans": []}}})
         doc = termpoll.markers_answer(rows)[1]
         self.assertEqual((doc["slots"], doc["names"]), ({}, {}))            # no pane on disk: no name

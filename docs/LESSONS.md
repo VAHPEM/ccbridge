@@ -1920,6 +1920,17 @@ Task t1210-101819-ccbridge-terminal-window; code `ccbridge/winstart.py` (opens),
 - **Now:** `test_public_text_names_no_machine` fails on this machine's name or home path in a tracked text file; the scan
   of outgoing commits stays the orchestrator's. **Rule:** a spec names no machine.
 
+## A red batch that the worker could have seen (25 Dec 2026)
+- **Trap:** a worker runs only the tests related to its change, and a guard that looks at the whole repository (a table of
+  files, a line cap, a size limit of a document, a quoted rule text) is not one of them. Main moves on meanwhile.
+- **Showed up:** 13 of 42 batches merged nothing: 4 conflicts with main, 9 red suites; at least 5 of the 9 were such
+  guards, 2 were tests that fail under load. A batch takes about 3 minutes, but each miss also costs a round:
+  orchestrator, worker, verify, queue again.
+- **Now:** `tests/premerge.py` tries the merge and runs the guards on its result in seconds; `merge enqueue` refuses a sure
+  conflict at once. Both and the queue's short run read one list, `mergeq_guards.GUARDS`.
+- **Rule:** a new test that looks at the whole repository goes into that list, if it is fast and stable. Not for a test
+  that fails only under load: no such check finds it.
+
 ## Typing through an input method, and a held Backspace (25 Dec 2026)
 
 - **Trap:** xterm.js (6.0.0 and 6.1.0-beta.340) reads input-method text back from its hidden textarea in a timer, as

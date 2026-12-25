@@ -274,8 +274,11 @@ def _said(p, r):
 
 
 def _end(p):
-    p.kill()
-    p.wait()
+    try:
+        p.wait(timeout=1)
+    except subprocess.TimeoutExpired:
+        p.kill()
+        p.wait()
     for fh in (p.stdin, p.stdout, p.stderr):
         if fh:
             fh.close()

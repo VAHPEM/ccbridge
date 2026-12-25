@@ -306,7 +306,7 @@
         context_tokens: count(x.context_tokens), tokens_today: count(x.tokens_today) || 0 };
       if (x.started !== undefined) e.started = startedWith(x.started);
       e.rules = rulesOf(x.rules);
-      if (x.pane > 0) Object.assign(e, nameOf(x));           // names.owner_label; the shell keeps "Terminal"
+      if (x.pane > 0) Object.assign(e, nameOf(x), L.noWatchOf(x));  // names.owner_label (the shell keeps "Terminal"), term_poll.js
       by.set(x.pane, e);
     }
     if (!Array.from(by.keys()).some((n) => n > 0)) for (const n of AUTOSTART) by.set(n, blankPane(n));

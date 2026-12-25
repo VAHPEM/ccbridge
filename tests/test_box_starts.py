@@ -220,6 +220,16 @@ def test_a_box_that_never_answers_is_ended(world, monkeypatch, tmp_path):  # noq
         run(box.suite(cfg(), str(world.wt)), ["true"])
 
 
+def test_box_own_exit_code_is_reported(world, monkeypatch):  # noqa: F811
+    fake = world.file(world.tmp / "fake-bwrap.sh",
+                      "#!/bin/sh\nexec /usr/bin/python3 -c 'import os, sys, time; os.closerange(3, 256); "
+                      "time.sleep(0.2); sys.exit(3)'\n")
+    fake.chmod(0o755)
+    monkeypatch.setattr(box, "BWRAP", str(fake))
+    with pytest.raises(box.BoxError, match="exit 3"):
+        box.popen(box.suite(cfg(), str(world.wt)), ["true"], str(world.wt))
+
+
 def test_the_exit_code_and_a_signal_reach_the_program_alone(world):  # noqa: F811
     old = signal.signal(signal.SIGINT, signal.default_int_handler)      # a suite in a shell's background has it ignored, and children inherit that
     try:

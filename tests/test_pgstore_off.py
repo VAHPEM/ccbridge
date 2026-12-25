@@ -73,4 +73,4 @@ def test_pgstore_off_no_other_module_uses_the_store():
     assert found == {"store.py", "store_migrate.py", "store_people.py", "cli_store.py", "cli_repo.py", "cli.py", "cli_parser.py", "cli_admin.py", "config.py",
                      "termrepos.py", "termrename.py", "store_spool.py", "store_intake.py", "logs.py", "cli_log.py", "store_tasks.py", "store_plans.py",
                      "tasks.py", "orch_decisions.py", "store_names.py", "names.py", "names_store.py", "logwho.py", "termalias.py", "termforget.py",
-                     "termdelete.py", "termback.py", "store_routes.py", "orch_tasks.py", "localmodel.py", "box.py"}
+                     "termdelete.py", "termback.py", "store_routes.py", "orch_tasks.py", "localmodel.py", "box.py", "termwait.py"}

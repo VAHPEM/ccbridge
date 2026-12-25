@@ -95,6 +95,18 @@ def question(d):
     return (q, webparts.parse_ts(ve.get("since"))) if q else None
 
 
+def queues(st):
+    """Of one merge queue `st`: ({task id of its batch: since}, {waiting task id: its place})."""
+    batch, queue = {}, {}
+    run = st.get("running") if isinstance(st.get("running"), dict) else {}
+    for tid in run.get("tasks") or [e.get("task") for e in run.get("entries") or () if isinstance(e, dict)]:
+        if isinstance(tid, str):
+            batch[tid] = ts_of(run.get("since_ts"))
+    for i, tid in enumerate([e["task"] for e in st.get("queue") or () if isinstance(e, dict) and _s(e.get("task"))]):
+        queue.setdefault(tid, i + 1)
+    return batch, queue
+
+
 class Facts:
     """One look at the files: runs.json, the dossiers behind it, the merge queues. `now`: tests."""
 
@@ -119,14 +131,10 @@ class Facts:
 
     def _queues(self):
         for name in mergeq.names():
-            st = mergeq.read(name)
-            run = st.get("running") if isinstance(st.get("running"), dict) else {}
-            for tid in run.get("tasks") or [e.get("task") for e in run.get("entries") or () if isinstance(e, dict)]:
-                if isinstance(tid, str):
-                    self.batch[tid] = ts_of(run.get("since_ts"))
-            waiting = [e["task"] for e in st.get("queue") or () if isinstance(e, dict) and _s(e.get("task"))]
-            for i, tid in enumerate(waiting):
-                self.queue.setdefault(tid, i + 1)
+            batch, queue = queues(mergeq.read(name))
+            self.batch.update(batch)
+            for tid, place in queue.items():
+                self.queue.setdefault(tid, place)
 
     def who(self, owner):
         """An orchestrator's name as the Terminal shows it: the plan(s) it works on, an Eureka by its REQ; its repository

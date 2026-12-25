@@ -12,7 +12,7 @@ import signal
 import subprocess
 from pathlib import Path
 
-from . import box, config, worktree
+from . import box, config, mergeq_guards, worktree
 
 SUITE_REC = "suite.json"
 FAIL_RE = re.compile(r"^(?:FAILED|ERROR) (\S+)", re.M)
@@ -176,9 +176,10 @@ CULPRIT_IDS = 20            # failed tests re-run per task: one is enough to nam
 NOT_FOUND_RE = re.compile(r"^ERROR: (?:not found|file or directory not found): (\S+)", re.M)
 
 
-def shortlist(cfg, wt):
-    """Config `merge_shortlist`: the listed test files that exist in the tree (none: no short run)."""
-    return [f for f in cfg.get("merge_shortlist") or () if os.path.isfile(os.path.join(str(wt), f))]
+def shortlist(cfg, wt, cmd="", env=None):
+    """Config `merge_shortlist` (default `mergeq_guards.GUARDS`): the listed files and single tests that the tree, or a
+    plugin checkout the suite command `cmd` names, has (none: no short run). `tests/premerge.py` runs the same."""
+    return mergeq_guards.present(cfg.get("merge_shortlist") or (), wt, cmd, env)
 
 
 def clean(wt, head):
@@ -188,10 +189,10 @@ def clean(wt, head):
 
 
 def short_then_suite(run, cmd, limit, base, merged, head):
-    """The short list's files the tree has, then the whole suite; a red short list ends it there. Stop all: Halt, the
+    """The short list's tests the tree has, then the whole suite; a red short list ends it there. Stop all: Halt, the
     batch goes back. -> (passed, failing ids); `run.out` = the output of the run that decided."""
     from . import stopall
-    short = shortlist(run.cfg, run.wt)
+    short = shortlist(run.cfg, run.wt, cmd)
     if short:
         run.show(base, merged, "-short")
         ok, ids = stopall.halting(run_suite, cmd, run.wt, run.out, limit, short)

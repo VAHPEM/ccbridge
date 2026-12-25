@@ -9,11 +9,20 @@ config `store` is "on". What a number is and how a renamed repository keeps its 
 - What asks a process or the disk (`names_store.Repos`: the rename record) is read before the transaction opens."""
 import contextlib
 import json
+import threading
 import time
 
 from . import logs, store, store_people, store_tasks, tasks, watch_round
 
 COUNT = "names"                     # its row in `counters`
+WORK = ("status", "created", "updated", "jobs", "plan", "review_of")        # what `works` gives of a document
+
+
+class _Look(threading.local):
+    kept = None
+
+
+_look = _Look()
 
 
 # --- reading -----------------------------------------------------------------------------------------------------------
@@ -29,9 +38,36 @@ def read(everybody=False):
     return {"v": 1, "items": {r["item_id"]: json.loads(r["doc"]) for r in got}}
 
 
+@contextlib.contextmanager
+def looking():
+    """Within it, in this thread, `stamp` and `states` ask once and keep the answer: one poll of a page. What this thread writes, and what it
+    asks inside a transaction, is asked anew. Nested: the outer one."""
+    if _look.kept is not None:
+        yield
+        return
+    _look.kept = {}
+    try:
+        yield
+    finally:
+        _look.kept = None
+
+
+def _kept():
+    return _look.kept if store_tasks._now.tx is None else None
+
+
 def stamp():
     """Another one whenever `read` may give something else: the count of changes, whose repositories are private, and which database of which
     server it is (a restored one counts from an older number). In a round it holds as long as its look at the tasks (`store_tasks.LOOK`)."""
+    look = _kept()
+    if look is not None:
+        if "stamp" not in look:
+            look["stamp"] = _stamp()
+        return look["stamp"]
+    return _stamp()
+
+
+def _stamp():
     kept = watch_round.kept() if store_tasks._now.tx is None else None
     if kept is not None and "names" in kept and time.monotonic() - kept["names"][0] <= store_tasks.LOOK:
         return kept["names"][1]
@@ -47,6 +83,18 @@ def stamp():
 
 def states(ids):
     """{id: what `names` asks of a plan} for those of `ids` that are on this person's lists. In a round its look answers, else one question."""
+    look = _kept()
+    if look is None:
+        return _states(ids)
+    have = look.setdefault("states", {})            # id -> its state, None: on no list
+    new = [i for i in ids if i not in have]
+    if new:
+        got = _states(new)
+        have.update((i, got.get(i)) for i in new)
+    return {i: dict(have[i]) for i in ids if have[i] is not None}
+
+
+def _states(ids):
     if watch_round.on() and store_tasks._now.tx is None:
         shown = set(store_tasks.ids())
         return {i: tasks.Task(i).data for i in ids if i in shown}
@@ -54,6 +102,26 @@ def states(ids):
     got = store_tasks.rows("SELECT id, " + ", ".join(f"doc ->> '{k}' AS {k}" for k in keys) + f" FROM tasks WHERE id = ANY(%(ids)s) AND {store_tasks.SHOWN}",
                            {"ids": list(ids), "person": _me()})
     return {r["id"]: {k: r[k] for k in keys} for r in got}
+
+
+def works(plans):
+    """{plan id: [(id, {`WORK`})]}: the tasks of `plans` and their reviews (a review has its task's plan) that are on this person's lists."""
+    out = {p: [] for p in plans}
+    got = store_tasks.rows(
+        "SELECT * FROM (SELECT tasks.id, CASE WHEN o.id IS NULL THEN tasks.plan_id ELSE o.plan_id END AS of_plan, " +
+        ", ".join(f"tasks.doc -> '{k}' AS {k}" for k in WORK) + " FROM tasks LEFT JOIN tasks o ON o.id = tasks.review_of WHERE (tasks.plan_id = "
+        "ANY(%(ids)s) OR tasks.review_of IN (SELECT id FROM tasks WHERE plan_id = ANY(%(ids)s))) AND tasks." + store_tasks.SHOWN +
+        ") w WHERE of_plan = ANY(%(ids)s) ORDER BY id COLLATE \"C\"", {"ids": list(plans), "person": _me()})
+    for r in got:
+        out[r["of_plan"]].append((r["id"], {k: r[k] for k in WORK if r[k] is not None}))
+    return out
+
+
+def open_docs():
+    """{id: document} of the tasks and reviews, no plans, that are not over and on this person's lists, in one question."""
+    got = store_tasks.rows("SELECT id, (doc - 'review_need')::text AS doc FROM tasks WHERE kind <> 'plan' AND state <> ALL(%(final)s) AND "
+                           f"{store_tasks.SHOWN} ORDER BY id COLLATE \"C\"", {"final": list(store_tasks.FINAL), "person": _me()})
+    return {r["id"]: json.loads(r["doc"]) for r in got}
 
 
 # --- writing -----------------------------------------------------------------------------------------------------------
@@ -66,6 +134,7 @@ def changing():
             yield tx, read(everybody=True)
         finally:
             (watch_round.kept() or {}).pop("names", None)
+            (_look.kept or {}).clear()
 
 
 def _save(tx, tid, e, text, role):

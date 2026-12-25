@@ -1,21 +1,21 @@
 # -*- coding: utf-8 -*-
-"""Orchestrators talk (README "Orchestrators talk"): the store under `config.orch_dir()` (`~/.ccbridge/orch/`).
+"""Orchestrators talk (README "Orchestrators talk"): messages, status lines, read marks. Config `store` "on": tables (`store_messages`, and
+`orch.status` in `store_kv`; docs/design/STORE.md); "off": the files under `config.orch_dir()` (`~/.ccbridge/orch/`).
 
-Contract (`logread` and the board read it; change it only with the orchestrator's consent):
-- `messages.jsonl`: append-only, one JSON object per line, appended under `fcntl.flock` on `messages.lock`, never
-  rewritten: {"v": 1, "id": "m-<yyyymmddTHHMMSS>-<6 hex>", "ts": ISO 8601 with offset, "from": identity | "ccbridge",
-  "to": [identity | "repo:<name>" | "all", ...], "re": id | null, "urgent": bool, "kind": "msg" | "system",
-  "text": at most 1000 chars; additive: "subject", "needs_reply": [identity, ...], "from_plans": [plan id, ...] (a
-  "msg" not from ccbridge: the sender's open plans at send time, `orch_owner.open_plans_of`; absent when that lookup
-  failed), "moved" / "moved_from": a copy for a plan's new owner of that unread message id (`orch_give.move_mail`),
-  which its old recipient's reader then skips}. Past `ROTATE_BYTES` it is renamed to `messages-<yyyymmdd>[-N].jsonl`
-  (readers read every `messages*.jsonl`).
+Contract (the board reads it; change it only with the orchestrator's consent):
+- `messages.jsonl`: append-only, one JSON object per line, appended under `fcntl.flock` on `messages.lock`, never rewritten: {"v": 1, "id":
+  "m-<yyyymmddTHHMMSS>-<6 hex>", "ts": ISO 8601 with offset, "from": identity | "ccbridge", "to": [identity | "repo:<name>" | "all", ...],
+  "re": id | null, "urgent": bool, "kind": "msg" | "system", "text": at most 1000 chars; additive: "subject", "needs_reply": [identity, ...],
+  "from_plans": [plan id, ...] (a "msg" not from ccbridge: the sender's open plans at send time, `orch_owner.open_plans_of`; absent when that
+  lookup failed), "moved" / "moved_from": a copy for a plan's new owner of that unread message id (`orch_give.move_mail`), which its old
+  recipient's reader then skips}. Past `ROTATE_BYTES` it is renamed to `messages-<yyyymmdd>[-N].jsonl` (readers read every `messages*.jsonl`).
 - `status.json`: {identity: {"text", "ts", "last_seen", "repo"}}, `write_json` under `status.lock`.
-- `reads.json`: {identity: {"ino", "off"}}: a high-water mark (the active file's inode and the byte offset read up to),
-  `write_json` under `reads.lock`. Everything addressed to the identity before the mark counts as read.
-Readers ignore unknown keys, skip and count malformed lines (of those read in full: `inbox --all`, `thread`). A read
-starts at a byte offset and parses only lines that may concern the reader (a byte test first)."""
+- `reads.json`: {identity: {"ino", "off"}}: a high-water mark (the active file's inode and the byte offset read up to), `write_json` under
+  `reads.lock`. Everything addressed to the identity before the mark counts as read.
+Readers ignore unknown keys, skip and count malformed lines (of those read in full: `inbox --all`, `thread`). A read starts at a byte offset
+and parses only lines that may concern the reader (a byte test first)."""
 import datetime
+import hashlib
 import json
 import os
 import secrets
@@ -23,13 +23,27 @@ import time
 
 from . import config, jobs, orch_base, orch_ident, repoid
 from .orch_base import OrchestratorError
+from .orch_files import MSG, _ino, _read_fh, _read_from, files
 
 TEXT_MAX = 1000
 STATUS_MAX = 200
 SUBJECT_MAX = 120
 ROTATE_BYTES = 5 * 1024 * 1024
 SEEN_EVERY = 60.0               # seconds between two `last_seen` writes of one identity
-MSG = "messages.jsonl"
+STATUS = "orch.status"          # store on: the document in `kv`
+
+
+def _db():
+    """Store on: the module `store_messages`; off: None."""
+    from . import tasks
+    if tasks.on():
+        from . import store_messages
+        return store_messages
+
+
+def _kv():
+    from . import store_kv
+    return store_kv
 
 
 def root():
@@ -63,8 +77,7 @@ def check_to(to):
         ok = t == "all" or orch_ident.valid(orch_ident.canon(t)) or (
             isinstance(t, str) and t.startswith("repo:") and 0 < len(t) - 5 <= 200 and "/" not in t)
         if not ok:
-            raise OrchestratorError(f"refused: bad recipient {t!r} (an identity like app:<name> or <repo>/p<N>, "
-                                    "repo:<name>, or all)")
+            raise OrchestratorError(f"refused: bad recipient {t!r} (an identity like app:<name> or <repo>/p<N>, repo:<name>, or all)")
     return list(dict.fromkeys(orch_ident.canon(t) for t in to))
 
 
@@ -92,9 +105,9 @@ def _rotate(d):
             return
 
 
-def append(sender, to, text, *, re=None, urgent=False, kind="msg", subject=None, needs_reply=None, ve_relay=None):
-    """Append one message under the flock. -> the stored message (dict). `subject` / `needs_reply` / `ve_relay`
-    (only from `send` when overview_relay's guard passed): additive."""
+def append(sender, to, text, *, re=None, urgent=False, kind="msg", subject=None, needs_reply=None, ve_relay=None, hold=None):
+    """Store one message. -> it (dict). `subject` / `needs_reply` / `ve_relay` (only from `send` when overview_relay's guard passed): additive.
+    `hold`: a list it is put on instead, for a caller that stores them later (`store`)."""
     msg = {"v": 1, "id": new_id(), "ts": now_iso(), "from": sender, "to": check_to(to),
            "re": re or None, "urgent": bool(urgent), "kind": kind, "text": check_text(text)}
     if ve_relay:
@@ -109,12 +122,14 @@ def append(sender, to, text, *, re=None, urgent=False, kind="msg", subject=None,
             msg["from_plans"] = orch_owner.open_plans_of(sender)
         except Exception:  # noqa: BLE001
             pass
-    store([msg])
+    store([msg]) if hold is None else hold.append(msg)
     return msg
 
 
 def store(msgs):
-    """Append messages under the flock in one write: all of them or (a full disk: OSError) none."""
+    """Append messages under the flock in one write (store on: one transaction): all of them or (a full disk: OSError) none."""
+    if _db():
+        return _db().put(msgs)
     d, data = _dir(), "".join(_dumps(m) + "\n" for m in msgs).encode("utf-8")
     with jobs.locked(d / "messages.lock"):
         _rotate(d)
@@ -128,17 +143,16 @@ def store(msgs):
             os.close(fd)
 
 
-def post(to, text, *, kind="system", urgent=False, re=None, subject=None, needs_reply=None):
-    """A message from ccbridge itself (other modules: heads-ups; a collision's root: `subject`, `needs_reply`, the
-    identities that must answer in its thread). -> the stored message."""
-    return append(orch_ident.SYSTEM, to, text, re=re, urgent=urgent, kind=kind, subject=subject,
-                  needs_reply=needs_reply)
+def post(to, text, *, kind="system", urgent=False, re=None, subject=None, needs_reply=None, hold=None):
+    """A message from ccbridge itself (other modules: heads-ups; a collision's root: `subject`, `needs_reply`, the identities that must answer in
+    its thread). -> the stored message (`hold`: `append`)."""
+    return append(orch_ident.SYSTEM, to, text, re=re, urgent=urgent, kind=kind, subject=subject, needs_reply=needs_reply, hold=hold)
 
 
 def send(to, text, *, re=None, urgent=False, from_ve=False, why=None):
-    """`orch msg`: from the caller's identity (workers, `unknown`, a plain Overview refused). -> the message. `from_ve`
-    (`--from-ve`): marked as Ve's words (`ve_relay`, from the Overview pane) only when `overview_relay`'s guard
-    passes; else plain information, `why["why"]` tells why (never makes a refused send pass; Overview: refused)."""
+    """`orch msg`: from the caller's identity (workers, `unknown`, a plain Overview refused). -> the message. `from_ve` (`--from-ve`): marked as
+    Ve's words (`ve_relay`, from the Overview pane) only when `overview_relay`'s guard passes; else plain information, `why["why"]` tells why
+    (never makes a refused send pass; Overview: refused)."""
     if re is not None and find(re) is None:
         raise OrchestratorError(f"refused: no message {re!r} to answer")
     if not from_ve:
@@ -161,71 +175,26 @@ def send(to, text, *, re=None, urgent=False, from_ve=False, why=None):
 
 
 # --- reading ----------------------------------------------------------------------------------------------------
-def files():
-    """Every messages*.jsonl, oldest first (rotated ones by name, the active one last)."""
-    d = root()
-
-    def order(p):                       # messages-<day>.jsonl, then -1, -2, ...: the order they were rotated in
-        day, _, n = p.name[len("messages-"):-len(".jsonl")].partition("-")
-        return day, int(n) if n.isdigit() else 0, p.name
-    try:
-        rotated = sorted(d.glob("messages-*.jsonl"), key=order)
-    except OSError:
-        rotated = []
-    return rotated + ([d / MSG] if (d / MSG).exists() else [])
-
-
-def parse(raw, stats=None):
-    """One line (bytes) -> a message dict, or None (malformed: counted in stats["bad"])."""
-    try:
-        m = json.loads(raw)
-    except ValueError:
-        m = None
-    if not (isinstance(m, dict) and isinstance(m.get("id"), str) and isinstance(m.get("to"), list)
-            and isinstance(m.get("text"), str) and isinstance(m.get("from"), str)):
-        if stats is not None:
-            stats["bad"] = stats.get("bad", 0) + 1
-        return None
-    return m
-
-
-def _read_from(path, off, keep=None, stats=None):
-    """Messages of `path` from byte `off` on (only whole lines) -> (messages, offset after the last whole line).
-    `keep(raw bytes)`: a cheap byte test before json.loads (False: skipped unparsed)."""
-    try:
-        with open(path, "rb") as fh:
-            return _read_fh(fh, off, keep, stats)
-    except OSError:
-        return [], off
-
-
-def _read_fh(fh, off, keep=None, stats=None):
-    fh.seek(off)
-    data = fh.read()
-    end = data.rfind(b"\n") + 1
-    out = []
-    for raw in data[:end].split(b"\n"):
-        if raw.strip() and (keep is None or keep(raw)):
-            m = parse(raw, stats)
-            if m is not None:
-                out.append(m)
-    return out, off + end
-
-
 def read_all(stats=None):
+    if _db():
+        return _db().read_all()
     return [m for p in files() for m in _read_from(p, 0, stats=stats)[0]]
 
 
 def find(mid):
+    if _db():
+        return _db().find(mid)
     return next((m for m in read_all() if m["id"] == mid), None)
 
 
 def thread(mid):
     """Every message of `mid`'s thread (its root and every answer below it), in store order."""
-    msgs = read_all()
+    msgs = _db().thread(mid) if _db() else read_all()
     by_id = {m["id"]: m for m in msgs}
     if mid not in by_id:
         raise LookupError(f"no message {mid!r}")
+    if _db():
+        return msgs
     top, seen = mid, set()
     while by_id.get(top, {}).get("re") in by_id and top not in seen:
         seen.add(top)
@@ -238,8 +207,8 @@ def thread(mid):
 
 
 class Reader:
-    """What concerns one identity: messages to it, to `all`, or to `repo:<name>` of one of its repos (`repos()`:
-    called once, only when a candidate line names a repo), never its own."""
+    """What concerns one identity: messages to it, to `all`, or to `repo:<name>` of one of its repos (`repos()`: called once, only when a
+    candidate line names a repo), never its own."""
 
     def __init__(self, me, repos=None):
         self.me, self._repos, self._names = me, repos, None
@@ -250,8 +219,7 @@ class Reader:
 
     def names(self):
         if self._names is None:
-            self._names = {f"repo:{repoid.name(os.path.realpath(r))}" for r in (self._repos() if self._repos
-                                                                                    else ()) if r}
+            self._names = {f"repo:{repoid.name(os.path.realpath(r))}" for r in (self._repos() if self._repos else ()) if r}
         return self._names
 
     def mine(self, m):
@@ -265,8 +233,11 @@ class Reader:
         return [m for m in msgs if self.mine(m) and m["id"] not in gone]
 
     def since(self, mark, stats=None):
-        """-> (messages for me after `mark` {"ino", "off"}, the new mark). No mark (or an empty store's, ino None):
-        every file from its start, rotated ones first (F2: an identity that never read keeps its unread)."""
+        """-> (messages for me after `mark` {"ino", "off"}, the new mark). No mark (or an empty store's, ino None): every file from its start,
+        rotated ones first (F2: an identity that never read keeps its unread). Store on: `store_messages.since` and its mark."""
+        if _db():
+            msgs, mark = _db().since(mark, self.me or None)
+            return self._mine(msgs), mark
         act = root() / MSG
         try:
             fh = open(act, "rb")        # the inode of what is read, not of a path a rotation may move meanwhile
@@ -295,13 +266,6 @@ class Reader:
                 fh.close()
 
 
-def _ino(p):
-    try:
-        return os.stat(p).st_ino
-    except OSError:
-        return None
-
-
 def reader(me):
     """A Reader whose repos are the identity's pane repo, or for an app the repos of its open dossiers."""
     def repos():
@@ -315,10 +279,13 @@ def reader(me):
 
 
 def follow(me, mark=None, rd=None, stats=None):
-    """`watch`: messages for `me` after `mark` (None: after its stored read mark: the unread ones). Never marks read.
-    -> (messages, the mark to pass next time). `rd`: a Reader kept by the caller (its repos looked up once)."""
+    """`watch`: messages for `me` after `mark` (None: after its stored read mark: the unread ones). Never marks read. -> (messages, the mark to
+    pass next time). `rd`: a Reader kept by the caller (its repos looked up once)."""
     if orch_ident.is_unknown(me):
         return [], mark
+    if _db():
+        rd = rd or reader(me)
+        return _db().follow(me, mark, lambda m: rd.since(m, stats))
     if mark is None:
         m = _marks().get(me)
         mark = m if isinstance(m, dict) else None
@@ -348,35 +315,47 @@ def _mark_locked(d, me, mark):
 
 def mark_read(me, mark):
     """Move `me`'s high-water mark to `mark` (never backwards in the same file)."""
+    if _db():
+        return _db().mark_read(me, mark)
     d = _dir()
     with jobs.locked(d / "reads.lock"):
         _mark_locked(d, me, mark)
 
 
-def inbox(me, *, peek=False, every=False, stats=None):
-    """`orch inbox`: unread messages for `me`, marked read unless `peek` (read and marked under reads.lock: two
-    inboxes of one identity never both show a message); `every`: all ever addressed to it. Each gets `ve_marked`
-    (computed here, a stored value overwritten): Ve's words relayed by the Overview pane, still proven."""
-    return [dict(m, ve_marked=ve_marked(m)) for m in _inbox(me, peek=peek, every=every, stats=stats)]
+def _hash(me):
+    return hashlib.sha256(me.encode("utf-8", "surrogateescape")).hexdigest()[:24]
 
 
-def _inbox(me, *, peek=False, every=False, stats=None):
-    if orch_ident.is_unknown(me):
-        return []
-    if peek:
-        if every:
-            rd = reader(me)
-            return [m for m in read_all(stats) if rd.mine(m)]
-        return unread(me, stats)[0]
-    d = _dir()
-    with jobs.locked(d / "reads.lock"):
+def inbox(me, *, peek=False, every=False, stats=None, show=None):
+    """`orch inbox`: unread messages for `me`, marked read unless `peek` (read and marked under a lock file: two inboxes of one identity never both
+    show a message); `every`: all ever addressed to it. Each gets `ve_marked` (computed here, a stored value overwritten): Ve's words relayed by
+    the Overview pane, still proven. `show(messages)` prints them: with the store on they are marked read after it; off, as ever, before."""
+    def told(msgs):
+        msgs = [dict(m, ve_marked=ve_marked(m)) for m in msgs]
+        if show:
+            show(msgs)
+        return msgs
+
+    def look():
         msgs, mark = unread(me, None if every else stats)
         if every:
             rd = reader(me)
             msgs = [m for m in read_all(stats) if rd.mine(m)]
+        return msgs, mark
+    if orch_ident.is_unknown(me):
+        return told([])
+    if peek:
+        return told(look()[0])
+    d = _dir()
+    with jobs.locked(d / (f"reads-{_hash(me)}.lock" if _db() else "reads.lock")):       # held while it prints: nobody else's inbox waits for it
+        msgs, mark = look()
+        if _db():
+            msgs = told(msgs)
+            mark_read(me, mark)
+            return msgs
         if mark:
             _mark_locked(d, me, mark)
-    return msgs
+    return told(msgs)
 
 
 def ve_marked(m):
@@ -390,11 +369,13 @@ def ve_marked(m):
 
 # --- status and last_seen ---------------------------------------------------------------------------------------
 def statuses():
-    doc = jobs.read_json(root() / "status.json", {})
+    doc = _kv().read(STATUS) if _db() else jobs.read_json(root() / "status.json", {})
     return {k: v for k, v in doc.items() if isinstance(v, dict)} if isinstance(doc, dict) else {}
 
 
 def _update_status(me, **fields):
+    if _db():
+        return _kv().change(STATUS, lambda doc: dict(doc or {}, **{me: dict((doc or {}).get(me) or {}, **fields)}))[me]
     d = _dir()
     with jobs.locked(d / "status.lock"):
         doc = statuses()
@@ -404,8 +385,8 @@ def _update_status(me, **fields):
 
 
 def set_status(text=None, clear=False, repo=None):
-    """`orch status "<text>"` / `--clear` / `--repo <path>` (an app chat declares its repo: `plan adopt`, orphan
-    lines; a pane's repo is its pane's). -> the caller's record."""
+    """`orch status "<text>"` / `--clear` / `--repo <path>` (an app chat declares its repo: `plan adopt`, orphan lines; a pane's repo is its
+    pane's). -> the caller's record."""
     me = orch_ident.require()
     _ident, own, _src = orch_ident.whoami()
     if repo is not None:

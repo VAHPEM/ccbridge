@@ -47,6 +47,9 @@ class Base(unittest.TestCase):
         self.feed = Feed()
         self.w = overview_watch.Watch(self.cfg, build=self.feed)
 
+    def saved(self, name):
+        return json.loads((self.tmp / f"home/overview/{name}.json").read_text())
+
 
 class OverviewWatchRounds(Base):
     def test_nothing_notable_no_line_in_100_rounds(self):
@@ -57,7 +60,7 @@ class OverviewWatchRounds(Base):
     def test_first_start_marks_backlog_seen(self):
         self.feed.events = [ev(i, "merge_failed") for i in range(5)]
         self.assertIsNone(self.w.round(T0))
-        cur = json.loads((self.tmp / "home/overview/watch.json").read_text())
+        cur = self.saved("watch")
         self.assertEqual((cur["v"], cur["last_wake"], cur["started"]), (1, 0, T0))
         self.assertEqual(len(cur["seen"]), 5)
         self.assertIsNone(self.w.round(T0 + 30))
@@ -92,7 +95,7 @@ class OverviewWatchRounds(Base):
         self.assertTrue(line.startswith("overview: 0 needs Ve, 1 incident, 1 stage done: r: event 3 (job_lost)"), line)
         self.assertLessEqual(len(line), 240)
         self.assertIsNone(self.w.round(T0 + 120))       # all marked seen
-        cur = json.loads((self.tmp / "home/overview/watch.json").read_text())
+        cur = self.saved("watch")
         self.assertEqual(cur["last_wake"], T0 + 90)
 
     def test_line_capped(self):
@@ -204,7 +207,7 @@ class OverviewWatchNotify(Base):
         self.assertEqual(len(posted), 1)
         self.assertEqual(posted[0][-2:], ["--", "Overview: r: event 2 (merge_conflict)"])   # argv after --
         self.assertEqual(self.notify(T0 + 10), ([], []))       # never twice
-        st = json.loads((self.tmp / "home/overview/notified.json").read_text())
+        st = self.saved("notified")
         self.assertEqual(st["v"], 1)
         self.assertNotIn("step_closed:q:4", st["ids"])
 

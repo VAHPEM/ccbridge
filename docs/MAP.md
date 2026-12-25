@@ -50,7 +50,7 @@ A new `ccbridge/*.py` gets a row here and there (`tests/test_claude_md.py`).
 | `contract.py` `rulepack.py` `cli_rules.py` | worker text; rules per role (`orchestrator_rules/src/`) |
 | `termlaunch.py` `termnotes.py` | `pane_command`: 0 shell, 1-6 claude, 7 Eureka; Ve's repo notes in its prompt |
 | `termrepos.py` `termrename.py` `termalias.py` `termproject.py` `termdelete.py` `termguard.py` `termforget.py` `termback.py` `cli_repo.py` | repos, pane data |
-| `cli_watch.py` `watch_cursor.py` `watch_round.py` `cli_orch.py` `orch_ident.py` `orch_comm.py` `orch_aware.py` `orch_headsup.py` `overview_relay.py` | talk |
+| `cli_watch.py` `watch_cursor.py` `watch_round.py` `cli_orch.py` `orch_ident.py` `orch_comm.py` `orch_files.py` `orch_aware.py` `orch_headsup.py` `overview_relay.py` | talk |
 | `mergeq.py` `mergeq_patch.py` `mergeq_run.py` `mergeq_yield.py` `orch_merge.py` `cli_merge.py` | queue: git, run, yield |
 | `merge_rule.py` `merge_own.py` `merge_checks.py` `merge_gate.py` | may a task merge by rule? its own patch, its checks again, the queue's looks |
 | `next_merge.py` `next_shadow.py` `merge_marks.py` | into the queue by rule; `merge shadow`; `--hold-merge`, `allow_passing` |
@@ -72,7 +72,7 @@ A new `ccbridge/*.py` gets a row here and there (`tests/test_claude_md.py`).
 | `cli_read.py` `helper_stop.py` `helper_read.py` `helper_judge.py` | `ccbridge read`: run; signals; the short, its patterns, the file; what is refused |
 | `overview_feed.py` `overview_logs.py` `overview_watch.py` `cli_overview.py` `cli_parser_overview.py` | Overview |
 | `repoid.py` `repoid_rows.py` `repoid_now.py` `repoaddr.py` `store_repos.py` `mergeq_clones.py` | a repository's fixed id, its clones: rows, rules, whose a document is now, `origin`; in the store; one queue |
-| `store.py` `store_schema.py` `store_migrate.py` `store_people.py` `store_tasks.py` `store_plans.py` `store_names.py` `store_eureka.py` `store_routes.py` `store_public.py` `store_spool.py` `store_intake.py` `cli_store.py` | PostgreSQL, off |
+| `store.py` `store_schema.py` `store_migrate.py` `store_people.py` `store_tasks.py` `store_plans.py` `store_names.py` `store_eureka.py` `store_routes.py` `store_public.py` `store_kv.py` `store_messages.py` `store_spool.py` `store_intake.py` `cli_store.py` | PostgreSQL, off |
 | `boardfacts.py` `plan_notice.py` | Home's facts; notices |
 | `box.py` `box_check.py` `box_job.py` `box_login.py` `box_seal.py` `labside.py` `lab_relay.py` | the box: workers, verifies, suites; lab beside it; off |
 | `ccbridge/web/` | board; pages `home.js` `plans.js` `term.js` `eureka.js` `map.js` `machine.js`; Ctrl K `finder.js` |

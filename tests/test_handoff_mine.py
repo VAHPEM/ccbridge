@@ -11,7 +11,7 @@ import pytest
 
 from store_both import BOTH, setting
 
-from ccbridge import (cli, logs, orch_adopt, orch_aware, orch_base, orch_comm, orch_give, orch_handoff, orch_ident, orch_owner,
+from ccbridge import (cli, logs, orch_adopt, orch_aware, orch_base, orch_comm, orch_give, orch_handoff, orch_headsup, orch_ident, orch_owner,
                       proctree, tasks, termsess, watch_cursor)
 
 OLD, PANE = "app:chat", "repoA/p1"
@@ -556,7 +556,7 @@ def test_handoff_mine_collision_threads_wait_for_the_new_owner(w):
     a = w.plan()
     th = {"root": "m-1", "ids": ["m-1"], "kind": "hold", "tasks": [a[1].id, "t-x"], "owners": [OLD, "app:other"],
           "answered": [], "subject": "both", "ts": time.time()}
-    (orch_comm.root() / "headsup.json").write_text(json.dumps({"threads": {"k": th}}))
+    orch_headsup.save({"threads": {"k": th}})
     hand(w, a[0])
     adopt(a[0])
     assert [p["root"] for p in orch_aware.pending(PANE)] == ["m-1"] and orch_aware.pending(OLD) == []
@@ -568,13 +568,12 @@ def test_handoff_mine_answered_collision_thread_asks_nobody_again(w, scanned):
     root = orch_comm.post([OLD, "app:other"], "agree", needs_reply=[OLD, "app:other"])["id"]
     th = {"root": root, "ids": [root], "kind": "overlap", "tasks": [a[1].id, "t-x"], "owners": [OLD, "app:other"],
           "answered": [OLD] if scanned else [], "subject": "both", "ts": time.time()}
-    f = orch_comm.root() / "headsup.json"
-    f.write_text(json.dumps({"threads": {"k": th}, "scan": orch_aware._mark_now()}))
+    orch_headsup.save({"threads": {"k": th}, "scan": orch_aware._mark_now()})
     if not scanned:
         orch_comm.append(OLD, "app:other", "you first", re=root)
     hand(w, a[0])
     adopt(a[0])
-    st = json.loads(f.read_text())["threads"]["k"]
+    st = orch_headsup.raw()["threads"]["k"]
     assert st["owners"] == [PANE, "app:other"] and orch_aware.missing(st) == ["app:other"]
     assert orch_aware.pending(PANE) == orch_aware.pending(OLD) == []
 
@@ -583,10 +582,11 @@ def test_handoff_mine_events_an_earlier_watch_of_the_slot_printed_come_again(w):
     a, other = w.plan("alpha"), w.plan("other")
     sigs = [(watch_cursor.sig_key(a[1].id, "merge:done:7"), "hist", "merged"),
             (watch_cursor.sig_key(other[1].id, "merge:done:8"), "hist", "merged too")]
-    assert len(watch_cursor.File(PANE, "s:1").claim(sigs)) == 2
+    kind = watch_cursor.Row if tasks.on() else watch_cursor.File
+    assert len(kind(PANE, "s:1").claim(sigs)) == 2
     hand(w, a[0])
     adopt(a[0])
-    assert watch_cursor.File(PANE, "s:2").claim(sigs) == ["merged"]
+    assert kind(PANE, "s:2").claim(sigs) == ["merged"]
 
 
 # --- afterwards ---------------------------------------------------------------------------------------------------

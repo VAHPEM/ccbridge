@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """One notice when a plan begins to need Ve and one when it finishes (screen and phone, `termnotify.post`), once each:
 what was told is kept in `~/.ccbridge/plan-notices.json` (single writer: the board server's notification thread), so a
-reload of the page, a restart of the board or a second look never repeats one.
+reload of the page, a restart of the board or a second look never repeats one. Config `store` "on": a row of `cursors` (`<person>/plan-notices`).
 
 - **Begins to need Ve**: a plan, or an open task of it, carries a question flagged with `ccbridge task ask-ve`
   (`boardfacts.question`). A second question while an earlier told one is still open is not a new beginning;
@@ -18,7 +18,16 @@ from . import config, jobs, names, webparts
 
 EVERY = 10.0                    # seconds between two looks (the loop ticks every 5 s)
 KEEP = 500                      # told ids kept
+ROW = "plan-notices"            # store on: the reader's name
 _PLAN = re.compile(r"P\d+")
+
+
+def _rows():
+    """Store on: the module `store_kv`; off: None."""
+    from . import tasks
+    if tasks.on():
+        from . import store_kv
+        return store_kv
 
 
 def path():
@@ -26,7 +35,7 @@ def path():
 
 
 def _read(p):
-    d = jobs.read_json(p, None)
+    d = _rows().cursor(_rows().mine(ROW))["doc"] if _rows() else jobs.read_json(p, None)
     return d if isinstance(d, dict) and d.get("v") == 1 and isinstance(d.get("told"), list) else None
 
 
@@ -77,7 +86,8 @@ def notify_round(root=None, now=None, post=None, on=True):
     new, ids = texts(look(root, now), told)
     if st is None or set(ids) - told:
         # what is there now goes last: KEEP cuts the oldest, never an open question
-        jobs.write_json(p, {"v": 1, "told": ([i for i in (st["told"] if st else []) if i not in set(ids)] + ids)[-max(KEEP, len(ids)):]})
+        doc = {"v": 1, "told": ([i for i in (st["told"] if st else []) if i not in set(ids)] + ids)[-max(KEEP, len(ids)):]}
+        _rows().move(_rows().mine(ROW), lambda cur: dict(cur, doc=doc)) if _rows() else jobs.write_json(p, doc)
     if st is None or not on:
         return []
     sent = []

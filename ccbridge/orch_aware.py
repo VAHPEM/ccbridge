@@ -210,6 +210,8 @@ class _Answers(orch_comm.Reader):
 
 def _mark_now():
     """The active message file's end: where the answers' scan starts (nothing before a first thread answers it)."""
+    if orch_comm._db():
+        return orch_comm._db().end()
     try:
         s = os.stat(orch_comm.root() / orch_comm.MSG)
         return {"ino": s.st_ino, "off": s.st_size}
@@ -263,7 +265,7 @@ def pending(me):
     if orch_ident.is_unknown(me):
         return []
     from . import orch_headsup
-    st = jobs.read_json(config.orch_dir() / orch_headsup.STATE, {})
+    st = orch_headsup.raw()
     threads = st.get("threads") if isinstance(st, dict) else None
     mine = {k: dict(t) for k, t in (threads if isinstance(threads, dict) else {}).items()
             if isinstance(t, dict) and isinstance(t.get("root"), str) and me in missing(t)}

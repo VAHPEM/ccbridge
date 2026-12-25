@@ -38,7 +38,7 @@ SHOWN = f"hidden_at IS NULL AND {store_people.sees_sql('tasks.repo')}"      # wh
 
 
 class _Now(threading.local):
-    tx = who = head = None
+    tx, who, head, looks = None, None, None, 0          # looks: how many reading connections this thread has opened (`_look`)
 
 
 _now = _Now()
@@ -148,7 +148,7 @@ def _look():
         except BaseException:
             c.close()
             raise
-        mine[key] = c
+        mine[key], _now.looks = c, _now.looks + 1
         for k in [k for k in list(_docs) if k[:2] == key[:2]]:          # a server that came back may be a restored one
             _docs.pop(k, None)
     return c

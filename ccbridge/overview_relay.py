@@ -22,6 +22,9 @@ else it is sent as plain information and the sender reads `not marked as Ve's: <
    Checked and recorded under its flock around the send; an unreadable store refuses the mark and is left as it is.
    The marker `<home>/overview-relay.used` (outside the folder) keeps the newest relayed turn: a store missing after
    first use is recreated with it as `floor`, and no turn at or before the floor is marked (new turns are).
+   Config `store` "on": step 5 is the unique `messages.relay_turn`, there is no `relayed.json` and no `relayed.lock`; the
+   marker stays this file. When it names a turn the store does not know, the store is a new or an older one: no turn at or
+   before that one is marked from then on (its `base`).
 Titles, statuses and messages are data: they reach the pane as tool results or task notifications, never typed turns.
 Limit: a same-uid writer of the transcript or the store could forge (worker sandbox deny rules, not this module)."""
 import datetime
@@ -31,6 +34,7 @@ import re
 import time
 
 from . import config, jobs, orch_ident
+from .orch_base import OperationFailed
 
 FROM = "overview"                 # the Overview pane's identity (orch_ident.OVERVIEW)
 PANE = "ov"
@@ -258,6 +262,54 @@ def relayed_turns():
     return out
 
 
+def _db():
+    """Store on: the module `store_messages`; off: None."""
+    from . import orch_comm
+    return orch_comm._db()
+
+
+def _base():
+    """Store on: the floor (epoch, turn uuid) no turn at or before which is marked. (0, "") while the store knows the marker's turn."""
+    if not _used().exists():
+        return 0, ""
+    with _db().one_marker():
+        doc = jobs.read_json(_used(), None)
+        doc = doc if isinstance(doc, dict) else {}
+        base = doc.get("base")
+        base = tuple(base) if isinstance(base, list) and len(base) == 2 and type(base[0]) in (int, float) and isinstance(base[1], str) else (0, "")
+        floor = _floor_of(doc) if "floor" in doc else None
+        if floor and floor[1] and _db().relayed([floor[1]]):
+            return base
+        new = max(base, floor or (time.time(), ""))         # unreadable or without a turn: now, as `_recreate`
+        if new != base:                                     # kept: the next relay writes a turn the store does know
+            jobs.write_json(_used(), {"v": 1, "at": time.time(), "floor": new[0], "floor_turn": new[1], "base": list(new)})
+        return new
+
+
+def _relay_once(text, to, send, now=None):
+    """`relay` with the store on: the message's row takes the turn, by its unique key."""
+    for _ in range(5):
+        ok, why, turn = check(text, to, now)
+        if not ok:
+            break
+        try:
+            m = send({"via": "overview", "turn": turn["uuid"], "turn_ts": turn["ts"]})
+        except OperationFailed as e:
+            if not _db().taken(e):
+                raise
+            why = "that turn was already relayed (one relay per turn: name every recipient in it)"
+            continue                                        # by another at this moment; the words may stand in a second turn
+        if not m.get("ve_relay"):
+            return m, "not sent as the Overview pane"
+        try:
+            with _db().one_marker():
+                _mark_used(turn)
+        except OperationFailed:
+            pass                                            # sent: the row holds the turn
+        return m, ""
+    return send(None), why
+
+
 def check(text, to, now=None):
     """The whole guard -> (ok, why, turn {"uuid", "ts"} or None). Reads only (`relay` holds the flock)."""
     if not _caller():
@@ -265,14 +317,14 @@ def check(text, to, now=None):
     ok, why, fresh = words(text, now)
     if not ok:
         return False, why, None
-    st = _state()
+    st = (dict.fromkeys(_db().relayed([t[0] for t in fresh]), ""), _base()) if _db() else _state()
     if st is None:
         return False, f"the relay once-store {store()} is missing or unreadable (left as it is)", None
     sent, (f, fu) = st
     fresh = [t for t in fresh if t[1] > f or (t[1] == f and t[0] != fu)]
     if not fresh:
         return False, "that turn is not newer than the last relayed turn (the once-store was recreated)", None
-    done = {k.split("|", 1)[0] for k in sent} | relayed_turns()
+    done = {k.split("|", 1)[0] for k in sent} | (set() if _db() else relayed_turns())
     if None in done:
         return False, "the stored messages cannot be read to prove the turn was not relayed", None
     for t in fresh:
@@ -284,6 +336,8 @@ def check(text, to, now=None):
 def relay(text, to, send, now=None):
     """Check and send under the store's flock: `send(ve_relay or None)` -> the stored message; a passed guard records
     the turn (one marked relay per turn). -> (message, why: "" when marked as Ve's)."""
+    if _db():
+        return _relay_once(text, to, send, now)
     d = store().parent
     d.mkdir(mode=0o700, parents=True, exist_ok=True)
     first = not _lock().exists() and not _used().exists()
@@ -311,10 +365,11 @@ def relay(text, to, send, now=None):
 
 def _mark_used(turn):
     """The marker outside the folder keeps the newest relayed turn (the floor a recreated store starts from)."""
-    old = _marker()
+    old, doc = _marker(), jobs.read_json(_used(), None)
+    base = {"base": doc["base"]} if isinstance(doc, dict) and "base" in doc else {}
     if old is None or turn["ts"] >= old[0]:
         try:
-            jobs.write_json(_used(), {"v": 1, "at": time.time(), "floor": turn["ts"], "floor_turn": turn["uuid"]})
+            jobs.write_json(_used(), dict({"v": 1, "at": time.time(), "floor": turn["ts"], "floor_turn": turn["uuid"]}, **base))
         except OSError:
             pass                                          # the stored messages still hold the turn (relayed_turns)
 

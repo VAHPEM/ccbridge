@@ -80,7 +80,8 @@ ever held across a subprocess, a network call or a sleep.**
 | `orch/status.json` | orch_comm | board, `orch who` | each status line, RMW | 324 | rewritten | table `kv` (`orch.status`) |
 | `orch/headsup.json` | orch_headsup, orch_give (a handoff: the new owner in the threads) | itself | watch rounds, RMW | 151 | rewritten | table `kv` (`orch.headsup`) |
 | `orch/messages.lock` | orch_comm | - | each send | 0 | for ever | dropped: transaction |
-| `orch/reads.lock` | orch_comm | - | each read | 0 | for ever | dropped: transaction |
+| `orch/reads.lock` | orch_comm | - | each read, store off | 0 | for ever | file: keeps `reads.json` to one writer |
+| `orch/reads-<identity>.lock` | orch_comm | - | each read, store on | 0 | for ever | file: held while that identity's inbox prints, before its cursor moves |
 | `orch/status.lock` | orch_comm | - | each status | 0 | for ever | dropped: transaction |
 | `orch/headsup.lock` | orch_headsup | - | held over a scan of transcripts | 0 | for ever | file: held across slow work |
 | `orch/handoff.lock` | orch_handoff | - | held while a pane starts | - | for ever | file: held across subprocesses |
@@ -93,7 +94,7 @@ ever held across a subprocess, a network call or a sleep.**
 | `overview-relay.used` | overview_relay | overview_relay | each relay | - | rewritten | file: must survive a deleted store (its purpose) |
 | `overview/home/*` | overview_ids | the Overview pane's working folder | - | 0 | for ever | file: a working folder |
 | `watch/<conversation>.json` | watch_cursor | `ccbridge watch` | each watch round | - | newest keys | table `cursors` |
-| `watch/<conversation>.lock` | watch_cursor | - | held for the watch's life | - | for ever | file: a process's life |
+| `watch/<conversation>.lock` | watch_cursor | - | held while new lines are printed | - | for ever | file: held from the look to the move |
 | `rulecards.json` | cli_rules (which step's card each conversation was shown) | cli_rules | each command or `watch` event with a card, RMW | - | 14 days after a conversation's last card | table `cursors` |
 | `rulecards.lock` | cli_rules | - | each RMW | 0 | for ever | dropped: transaction |
 | `repos.json`, `repos.json.lock` | repoid | whoever asks whose a folder is | when a folder is met, renamed, joined | 200 per repository | for ever | table `repos`: `key` and `doc`; the import takes the ids as they are, the lock is dropped: transaction |
@@ -746,7 +747,7 @@ SELECT doc->>'kind' AS kind, doc->>'difficulty' AS difficulty, used AS model, co
 | merge queue | rows locked with `FOR UPDATE SKIP LOCKED`; `merge_one_running` allows one open batch per repo; every write names `runner`, so a replaced runner changes nothing. The runner's `flock` stays: it outlives a server restart, an advisory lock does not |
 | advisory locks | only inside a transaction (`pg_advisory_xact_lock`), never over a subprocess |
 | live board | the server keeps one connection with `LISTEN events`; on a signal, and every 30 s, it reads the list again. A lost signal costs 30 s, never a row |
-| a reader's cursor (`watch`) | `(tx, id) > (last_tx, last_id) AND tx < pg_snapshot_xmin(pg_current_snapshot()) ORDER BY tx, id`: a plain `id >` skips rows whose transaction commits late. After a dump and load `cursors` starts anew (keys seen are in `doc`) |
+| a reader's cursor (`watch`) | `(tx, id) > (last_tx, last_id) AND tx < pg_snapshot_xmin(pg_current_snapshot()) ORDER BY tx, id`: a plain `id >` skips rows whose transaction commits late. Messages do not wait for the oldest open transaction: see "Step 7b in two halves". After a dump and load `cursors` starts anew (keys seen are in `doc`) |
 
 As built in step 1b, for holds without an amount:
 
@@ -1151,8 +1152,8 @@ today's file code beside its own. A step's number is its name; the order is the 
 | 4 | the views, last: `boardfacts.py` (`plans()`, `needs_you()`, `just_finished()`, `map_counts(since, until)`) from the tables when `store=on`, from the files when off, same shapes; the board server's intake each second, `LISTEN`, red bar and `public/*.json`; "done"; what is left of the Log tab goes (`logread.py`, once the Mast plugin's repo reads nothing through it) | `boardfacts.py`, `mapfacts.py`, `webplans.py`, `graphserver.py`, `webapi.py`, `webparts.py`, `webruns.py`, `webeureka.py`, `webterm.py`, `logread.py`, `overview_logs.py`, `overview_feed.py` | 3, 5, 6, 7a, 7b | C |
 | 5 | (from here on each step fills `person`) tasks, texts, notes, decisions, findings, names, repos behind the functions that exist (`Task.data`, `update`, `read`, `append`), with their events; `routes`; forget, restore, undone start; in the box `task list` / `show` print `public/*.json` | new `store_tasks.py`, `store_plans.py`, `store_names.py`, `store_routes.py`, `store_public.py`, `termback.py`, `repoid.py`, `repoid_rows.py`, `store_repos.py`; `tasks.py`, `box.py`, `localmodel.py`, `cli_parser.py`, `cli_tasks.py`, `cli_ledger.py`, `cli_plans.py`, `cli_repo.py`, `orch_tasks.py`, `orch_plans.py`, `orch_decisions.py`, `orch_adopt.py`, `orch_give.py`, `orch_owner.py`, `orch_review.py`, `orch_trigger.py`, `merge_rule.py`, `next_step.py`, `orch_reqtasks.py`, `review_need.py`, `review_snap.py`, `req_plan.py`, `names.py`, `names_store.py`, `logwho.py`, `termalias.py`, `termforget.py`, `termdelete.py` | 1b, 2 | A |
 | 6 | jobs (`Job.meta`, `update`, `result`), holds with amount and capacity and their claim (`sql step 6`, schema version 4), merge queue, with their events and usage; no new recovery (2.2): today's `recover` takes the spool in first; in the box `merge status` and `resources` print `public/*.json` | new `store_jobs.py`; `store_people.py`, `store_schema.py`, `jobs.py`, `jobunit.py`, `jobtokens.py`, `runner.py`, `resources.py`, `recover.py`, `recover_jobs.py`, `orch_base.py`, `orch_finish.py`, `orch_merge.py`, `mergeq.py`, `mergeq_patch.py`, `cli_merge.py`, `cli_board.py`, `termidle.py`, `termpoll.py`, `windows.py`, `winstart.py`, `jobversion.py`, `otlp_metrics.py`, `otlp_usage.py`, `tracetree.py`, `helper_quiet.py` (reads a running job's kind, start and folder from its meta) | 2, 3, 5 | B |
-| 7a | goals, REQs, ideas, background runs, with their events | new `store_eureka.py`; `eureka_store.py`, `eureka_sched.py`, `eureka_release.py`, `eureka_guard.py`, `eureka_names.py`, `eureka_pane.py`, `orch_goals.py`, `orch_reqs.py`, `req_live.py`, `webterm_eurekas.py`, `billing.py` | 1b, 5 | A |
-| 7b | messages, cursors, single documents (`kv`) | new `store_kv.py`; `orch_comm.py`, `orch_headsup.py`, `plan_notice.py`, `overview_watch.py`, `overview_relay.py`, `watch_cursor.py`, `cli_rules.py`, `pause*.py`, `stopall.py`, `launchlog.py`, `jobstray.py`, `ab_experiment.py` | 1b | C |
+| 7a | goals, REQs, ideas, background runs, with their events | new `store_eureka.py`; `eureka_store.py`, `eureka_names.py`, `eureka_pane.py`, `orch_goals.py`, `orch_reqs.py`, `req_live.py`, `webterm_eurekas.py` | 1b, 5 | A |
+| 7b | first half: messages, cursors, `orch.status`, `orch.headsup`; second half: the other single documents (`kv`), Eureka's too | new `store_kv.py`, `store_messages.py`, `orch_files.py`; first half: `orch_comm.py`, `orch_headsup.py`, `orch_aware.py`, `plan_notice.py`, `overview_watch.py`, `overview_relay.py`, `watch_cursor.py`, `cli_rules.py`, `cli_orch.py`, `cli_watch.py`; second half: `pause*.py`, `stopall.py`, `launchlog.py`, `jobstray.py`, `ab_experiment.py`, `eureka_sched.py`, `eureka_release.py`, `eureka_guard.py`, `billing.py` | 1b | C |
 | 8 | Barman on `/backup`, its timer, the first restore drill; the freeze in every write path; import, export, proofs; tests, both directions: a running job or batch refuses and leaves no marker, one that ends meanwhile keeps its end, a waiting spool file is in the export, a bad one stops; import on the Linux workstation, then the Mac; `store=on` | new `store_import.py`, `store_backup.py`, `store_freeze.py`; `cli_store.py`, and the guard's one line where a file is written | 2-7b | A |
 | 9 | two weeks later: the file code and `store=off` go; request lines out of `graph-server.log` | the modules above | 8 | A |
 | 10 | **the split**, still in **one** account: terminal server and board are two servers, core and runner two services of Ve's; the person is an argument in every request and cache key; commands go through the door; `plan give` between two runners (the command and the right to change only what is one's own: stage **names**); sign-in per person, approvals (`sql step 10`, schema version 5); the check for workers in three parts; what 3.2 lists per person; tested with two accounts in a container | new `store_door.py`, `person_runner.py`, `term_server.py`, `deploy/factory/*`; `orch_base.py`, `orch_board.py`, `cli_ledger.py`, `cli_tasks.py`, `cli_merge.py`, `store.py`, `store_people.py`, `store_schema.py`, `runner.py`, `recover.py`, `pause*.py`, `stopall.py`, `graphserver.py`, `webruns.py`, `webterm.py`, `webremote.py`, `termauth.py`, `termws.py`, `cli_plans.py` | 4, 8 | B |
@@ -1234,6 +1235,35 @@ What 5b does otherwise, or decided where nothing was written above:
   the look of the round around it never decides.
 - **Readers left**: the board's pages (`webeureka.py`, `mapfacts.py`, `webapi.py`) read files until step 4. `eureka_release.py`, `eureka_guard.py` and `billing.py` needed no
   change: they get their REQs through `eureka_pane` and `eureka_sched`, and what they write themselves is `kv` (7b).
+
+**Step 7b in two halves.** First half (built): `store_kv.py`, messages, the cursors of `watch`, `inbox`, the Overview, the plan notices and the rule cards, the relays,
+`orch.status`, `orch.headsup`. Second half: `pause`, `stopall`, `launchlog`, `jobstray`, `ab_experiment`, and Eureka's single documents (`eureka/sched*.json`,
+`eureka/pane_wait/`, `eureka_billing.json`), which stood in 7a; so `eureka_sched.py`, which 7a changed too, stands in 7b's row. What the first half does otherwise, or decided where nothing was written above:
+
+- **A new key is locked too**: a row that says null is inserted first, so two who make a document at once run one after the other. A `change` that changes nothing
+  writes nothing. A document writes no event: only its caller knows whether people should see the change.
+- **A message has its place from its event** (`ref` = `msg:<id>`, kind `system`, same transaction): `messages` has no column for it, so no new schema version is needed.
+- **A message is told as soon as it is saved**, not when the oldest open transaction has ended: a long transaction elsewhere would hold back every message. The
+  cursor is the oldest transaction still open at the look (`last_tx`); what had ended after it was told too, and those ids are in `doc` (`seen`) until the cursor
+  is past them. None is missed, none told twice. A message whose event was pruned counts as older than every cursor.
+- **Print, then move** where a reader would otherwise miss content: `watch`, `overview watch`, `orch inbox`. Killed in between, they say it once more. Two watches or
+  two inboxes of one caller are kept apart by lock files, held over the printing (an inbox's is its identity's own, so one that waits in a pager holds up nobody else); the transaction is only the move. What only draws attention is marked first,
+  as in the files, so a crash never repeats it: the rule cards and the two notices to screen and phone (`overview-notified`, `plan-notices`).
+- **A server that is down** is said once by `watch` and `overview watch`, which go on; it is no event, so `--once` does not end. What was printed meanwhile is kept
+  in the process and saved later. An event, a message or a "task done" counts as told only once its line was given out: a server that goes away
+  in the middle of a round costs none. The row gets only what this process printed, so what a hand-over takes out of it meanwhile is told again.
+- **After a restore** transaction numbers come again too: the mark a running `watch` keeps goes with its reading connection. With a new one it is read from
+  `cursors` again, and the keys keep lines from repeating. An inbox saves its mark only while the connection it read on still
+  stands, and never one the server has not reached: else it shows the messages once more.
+- **The heads-ups of a round** and their state are saved in one transaction at its end, after the slow look; `headsup.lock` stays the file held over it.
+- **`overview-relay.used`** also tells a new or older store: does the store not know the turn the file names, then no turn at or before it is marked, and the file
+  keeps that floor (`base`). Whether a turn is taken is decided by the unique `relay_turn` alone: the second of two relays goes out as plain information.
+- **Whose a row is** says the name it belongs to (`orch_ident.person_of`): a message is its sender's (one of ccbridge itself: the process's), an `inbox` or `watch` cursor
+  its pane's or chat's, also when somebody else's process writes it (a plan given away). What has no name in it (the Overview, the plan notices, the rule cards) is the process's.
+- **`orch.status` and `orch.headsup` are everybody's.** A round sees only the lists of its own person, so it looks up by id what the heads-ups' state names beyond
+  them, and never drops what is about somebody else's private repository.
+- No document or cursor of this half belongs to a repository; messages to `repo:<name>` find it by its id (`repoid.name`).
+- Rows of tasks are locked before documents, documents before cursors.
 
 ### 5.1 The core gets its own account
 
@@ -1365,7 +1395,8 @@ SQL uses `%(name)s` parameters and no psycopg2-only helper outside `store.py`, s
 `store.py` puts that folder at the end of `sys.path` when it first connects. So `bin/ccbridge`, board, hooks and merge runner find it
 whatever started them, with the same `python3`; another Python version gets its own folder. Tried with `/usr/bin/python3` 3.14. If
 the folder is missing: one sentence naming `ccbridge store setup`, and a `doctor` row. Wheels exist for Python 3.10 and newer; modules must
-still *import* on 3.9 (the import is inside the function).
+still *import* on 3.9 (the import is inside the function): `store=on` runs on the Linux machine with its own Python, 3.9 matters only so that
+the code with `store=off` runs under macOS's system Python.
 
 ### 6.4 The suite
 

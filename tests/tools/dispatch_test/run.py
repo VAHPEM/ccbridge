@@ -18,8 +18,9 @@ import re
 import subprocess
 import sys
 
-sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+sys.path[:0] = [str(pathlib.Path(__file__).resolve().parent), str(pathlib.Path(__file__).resolve().parents[1])]
 import common  # noqa: E402
+import dossier  # noqa: E402
 import score  # noqa: E402
 import ways  # noqa: E402
 
@@ -62,13 +63,9 @@ def checkout(repo):
 def sources(q, all_questions):
     """What stood written before the question: [(place, passage)]."""
     d, out = pathlib.Path(q["folder"] or "/nonexistent"), []
-    try:
-        t = json.loads((d / "task.json").read_text())
-    except (OSError, ValueError):
-        t = {}
+    t = dossier.data(d)
     for name in ("spec.md", "checklist.md"):
-        if (d / name).exists():
-            text = (d / name).read_text()
+        if text := dossier.text(d, name):
             out += ways.paragraphs(name, spec_before(text, q["asked"]) if name == "spec.md" else text)
     repo = checkout(t.get("repo"))
     if t.get("base_commit") and repo:

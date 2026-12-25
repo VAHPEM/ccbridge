@@ -3,7 +3,7 @@
 default view's importance rule.
 
 `who(by, cache)`: a task id `t<mmdd>-<hhmmss>-<slug>[/<job>]` -> "Worker · <task title>" (the dossier's
-`task.json`, `config.tasks_dir()`), "Reviewer · <title>" for a review task (`review_of` set, or a title starting
+`task.json` or its row, `config.tasks_dir()`), "Reviewer · <title>" for a review task (`review_of` set, or a title starting
 "review"), "Worker · <slug, dashes as spaces>" without a dossier; "pane 7" -> "Eureka"; "pane N" ->
 "Orchestrator pane N"; "shell" -> "Shell"; anything else as is. Titles cut to TITLE_MAX characters with "…".
 `cache` is per request: one dossier read per distinct task, whatever the number of rows.
@@ -14,7 +14,7 @@ import json
 import os
 import re
 
-from . import config
+from . import config, tasks
 
 TASK_RE = re.compile(r"(t\d{4}-\d{6}-([a-z0-9][a-z0-9-]{0,80}))(?:/.*)?")
 TASK_ID_RE = re.compile(r"t\d{4}-\d{6}-[a-z0-9][a-z0-9-]{0,80}")
@@ -30,11 +30,18 @@ def _cut(s):
 
 
 def _task(task_id, slug):
-    try:
-        with open(config.tasks_dir() / task_id / "task.json", encoding="utf-8") as f:
-            d = json.load(f)
-    except (OSError, ValueError):
-        d = None
+    if tasks.on():
+        from . import store
+        try:
+            d = tasks.Task(task_id).data
+        except store.StoreError:            # a server that is away: the name from the id
+            d = None
+    else:
+        try:
+            with open(config.tasks_dir() / task_id / "task.json", encoding="utf-8") as f:
+                d = json.load(f)
+        except (OSError, ValueError):
+            d = None
     title = d.get("title") if isinstance(d, dict) else None
     if not isinstance(title, str) or not title.strip():
         return "Worker" + SEP + _cut(slug.replace("-", " "))

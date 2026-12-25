@@ -291,7 +291,7 @@ class TestStoreTasksRaceDown(Fails):
         self.assertTrue(os.path.isdir(self.repo))
         before, real = self.left(), store_tasks.save
 
-        def save(t):
+        def save(t, asked=""):
             self.assertTrue(t.dir.is_dir())
             raise store.Down("the store is down")
         store_tasks.save = save

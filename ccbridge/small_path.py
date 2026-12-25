@@ -329,7 +329,7 @@ def _second_try(cfg, t, j, s, why, window):
                    "the short path: one local try, then sonnet; what comes after is the orchestrator's decision")
     _settle_ledger(cfg, t, s)
     with orch_trigger.given("small path: local attempt failed", job=j.id):
-        job, out = orchestrator.continue_task(t, cfg, note=NOTE, window=window, apply=localmodel.change(t, cfg, SECOND))
+        job, out = orchestrator.continue_task(t, cfg, note=NOTE, window=window, apply=localmodel.change(t, cfg, SECOND, rule="the short path: the local attempt failed"))
     return f"auto: the local attempt did not pass ({why}); continued with {SECOND}" + (
         f": job {job.id}" if job else ": " + "; ".join(out)[:200])
 

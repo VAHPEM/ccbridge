@@ -16,10 +16,11 @@ import re
 import shlex
 import shutil
 import subprocess
+import sys
 import threading
 import time
 
-from . import config, orchestrator, proctree, termauth, termdevice, webremote
+from . import boardproof, config, orchestrator, proctree, termauth, termdevice, webremote
 
 APP_CLI = "/Applications/Tailscale.app/Contents/MacOS/Tailscale"
 INSTALL = """tailscale is not installed on this Mac. To use the board from your iPhone:
@@ -190,6 +191,12 @@ def remote_setup(args):
     if not name:
         print(f"cannot read this Mac's tailnet name: {err}")
         return 1
+    if not args.dry_run:
+        try:
+            boardproof.host(port)     # Serve hands a phone's login to whatever holds the port; a refusal changes nothing
+        except boardproof.NotOwn as e:
+            print(f"{e} Nothing was changed; then run `ccbridge remote setup` again.", file=sys.stderr)
+            return 1
     serve = [cli, "serve", "--bg", serve_target(port)]
     print(f"config remote_host = {name}")
     print("running: " + " ".join(shlex.quote(a) for a in serve))

@@ -3,7 +3,7 @@
 import argparse
 import os
 
-from . import ab_experiment, billing, cli_names, cli_next, config, digest, jobs, jobtokens, localmodel, next_step, orchestrator, resources, small_path, tasks, untrusted
+from . import ab_experiment, billing, cli_names, cli_next, config, digest, jobs, jobtokens, localmodel, next_step, orchestrator, resources, small_path, store_public, tasks, untrusted
 from .cli_base import UsageError, check_mode, read_text_arg, title_of
 from .cli_board import cmd_tick
 from .runner import chrome_fields
@@ -93,16 +93,24 @@ def _billing_check(bill, args, holds, mast):
 
 
 def cmd_task_list(args):
-    ts = tasks.all_tasks()
+    if store_public.in_box() and (doc := store_public.listed()):
+        print(store_public.age(doc))
+        rows = doc["tasks"]
+    else:
+        rows = [{"final": t.status() in tasks.FINAL, "line": t} for t in tasks.all_tasks()]
     if not args.all:
-        ts = [t for t in ts if t.status() not in tasks.FINAL] + [t for t in ts if t.status() in tasks.FINAL][-3:]
-    if not ts:
-        print("no tasks")
-    for t in ts:
-        d = t.data
-        print(f"{t.id:<36} {_status(t):<18} {os.path.basename(d.get('repo') or '')}"
-              f"{' (wt)' if d.get('worktree') else ''} · {len(d.get('jobs') or [])} job(s) · {d.get('title')}")
+        rows = [r for r in rows if not r["final"]] + [r for r in rows if r["final"]][-3:]
+    if not rows:
+        print("no tasks" + store_public.nothing())
+    for r in rows:
+        print(r["line"] if isinstance(r["line"], str) else list_line(r["line"]))
     return 0
+
+
+def list_line(t):
+    d = t.data
+    return (f"{t.id:<36} {_status(t):<18} {os.path.basename(d.get('repo') or '')}"
+            f"{' (wt)' if d.get('worktree') else ''} · {len(d.get('jobs') or [])} job(s) · {d.get('title')}")
 
 
 def _status(t):
@@ -119,77 +127,89 @@ def _tail(text, n):
 
 
 def cmd_task_show(args):
-    cfg = config.load()
-    t = tasks.resolve(args.task)
-    d = t.data
-    print(f"TASK {t.id} · {_status(t)} · {d.get('title')}")
+    if store_public.in_box() and (doc := store_public.shown(args.task)):
+        print(store_public.age(doc))
+    else:
+        t = tasks.resolve(args.task)
+        doc = dict(show_parts(config.load(), t), **{k: t.read(k + ".md") for k in store_public.TEXTS})
+    print(doc["head"])
+    print("\nSPEC (head):\n" + "\n".join(doc["spec"].splitlines()[:args.spec_lines]))
+    print("\nDECISIONS (tail):\n" + _tail(doc["decisions"], args.tail))
+    print("\nPROGRESS (tail):\n" + _tail(doc["progress"], args.tail))
+    if doc["end"]:
+        print(doc["end"])
+    return 0
+
+
+def show_parts(cfg, t):
+    """What `task show` prints of a task before and after its texts. -> {"head", "end"}; `store_public.write` keeps them for the box."""
+    d, head, end = t.data, [], []
+    say, last = head.append, end.append
+    say(f"TASK {t.id} · {_status(t)} · {d.get('title')}")
     if d.get("req") or d.get("after_req") or d.get("base_req_commit"):
-        print(" · ".join(x for x in (d.get("req") and f"Eureka task of {d['req']} (finishes --no-commit)",
+        say(" · ".join(x for x in (d.get("req") and f"Eureka task of {d['req']} (finishes --no-commit)",
                                       d.get("after_req") and f"after {d['after_req']}",
                                       d.get("base_req_commit") and f"base {d['base_req_commit'][:10]}") if x))
-    print(f"repo {d.get('repo')} · workdir {d.get('workdir')}"
+    say(f"repo {d.get('repo')} · workdir {d.get('workdir')}"
           + (f" · branch {d.get('branch')} from {d.get('base_branch')} ({d.get('worktree_reason')})"
              if d.get("worktree") else ""))
-    print(f"run {d.get('beacon_run')} · mode {d.get('permission_mode')} · model {d.get('model') or 'default'}"
+    say(f"run {d.get('beacon_run')} · mode {d.get('permission_mode')} · model {d.get('model') or 'default'}"
           f" · wired {bool(d.get('wired'))}"
           + (" (was wired before)" if d.get("pre_wired") else ""))
-    print(f"run board: {orchestrator.board_url(cfg, t.id)}")
+    say(f"run board: {orchestrator.board_url(cfg, t.id)}")
     if d.get("plan"):
-        print(f"plan {d['plan']}")
+        say(f"plan {d['plan']}")
     if small_path.show(d):
-        print(small_path.show(d))
+        say(small_path.show(d))
     for ln in ab_experiment.lines(d):            # one line per experiment the task is in
-        print(ln)
+        say(ln)
     links = d.get("links") if isinstance(d.get("links"), dict) else {}
     if d.get("mode") == "plan":
-        print("links " + (", ".join(f"{k} -> {v}" for k, v in sorted(
+        say("links " + (", ".join(f"{k} -> {v}" for k, v in sorted(
             links.items(), key=lambda kv: (len(kv[0]), kv[0]))) if links else "none") + " (`ccbridge plan link`)")
     if low := next_step.low_left(d):
-        print(low)
+        say(low)
     ve = d.get("needs_ve") if isinstance(d.get("needs_ve"), dict) else None
     if ve:
-        print(f"NEEDS VE: {ve.get('question')} (since {ve.get('since')}; `ccbridge task ask-ve {t.id} --clear`)")
+        say(f"NEEDS VE: {ve.get('question')} (since {ve.get('since')}; `ccbridge task ask-ve {t.id} --clear`)")
     holds = list(d.get("holds") or [])
-    print("holds " + (", ".join(holds) if holds else "nothing") + " (exclusive resources, for each new job)")
+    say("holds " + (", ".join(holds) if holds else "nothing") + " (exclusive resources, for each new job)")
     access = (["labhand (the lab VMs)"] if d.get("allow_labhand") else []) + \
         (["mac: labhand-mac (this Mac's mouse, keyboard, screen)"] if d.get("allow_mac") else [])
     if d.get("mast"):
         access[0:1] = [f"labhand through Mast (policy {d['mast'].get('policy')}"
                        + (f"; audit and taint {d['mast_dir']}/audit" if d.get("mast_dir") else "") + ")"]
     if access:
-        print("access " + "; ".join(access))
+        say("access " + "; ".join(access))
     if untrusted.auto_show(d.get("mast_auto"), d):
-        print(untrusted.auto_show(d.get("mast_auto"), d))
+        say(untrusted.auto_show(d.get("mast_auto"), d))
     if d.get("mode") != "plan":
         off = chrome_fields(cfg, d)["chrome_off"]      # what the next job gets
-        print("browser " + (f"off: {off}" if off else "on (--chrome)"))
-        print("billing " + billing.label(billing.with_chrome(cfg, d)) + " (next job; `task continue --billing`)")
+        say("browser " + (f"off: {off}" if off else "on (--chrome)"))
+        say("billing " + billing.label(billing.with_chrome(cfg, d)) + " (next job; `task continue --billing`)")
     if t.status() == "queued":
         why = resources.reason(resources.blockers(t.id, holds)) if holds else ""
-        print("queued: " + (why or "waiting for a free slot (`ccbridge tick` starts it)"))
+        say("queued: " + (why or "waiting for a free slot (`ccbridge tick` starts it)"))
     if t.status() == tasks.HELD:
-        print(f"held: not started; read its spec, then `ccbridge task continue {t.id}`")
+        say(f"held: not started; read its spec, then `ccbridge task continue {t.id}`")
     tok = jobtokens.line(jobtokens.of_view(t))         # a plan: its linked tasks' jobs
     if tok:
-        print(tok + (" (linked tasks)" if d.get("mode") == "plan" else ""))
+        say(tok + (" (linked tasks)" if d.get("mode") == "plan" else ""))
     for j in t.jobs:
         r, st = j.result or {}, j.status()
         held = jobs.holds_now(j)
         short = jobtokens.short(jobtokens.of_job(j, st))
-        print(f"  job {j.id} · {st} · {digest.fmt_dur(j.elapsed())}" + (f" · {r['why']}" if r.get("why") else "")
+        say(f"  job {j.id} · {st} · {digest.fmt_dur(j.elapsed())}" + (f" · {r['why']}" if r.get("why") else "")
               + (f" · {short}" if short else "") + (f" · holds {', '.join(held)}" if held else "")
               + (f" · billing {billing.label(j.meta)}" if j.meta.get("billing") else ""))
-    print("\nSPEC (head):\n" + "\n".join(t.read("spec.md").splitlines()[:args.spec_lines]))
-    print("\nDECISIONS (tail):\n" + _tail(t.read("decisions.md"), args.tail))
-    print("\nPROGRESS (tail):\n" + _tail(t.read("progress.md"), args.tail))
     if t.status() not in tasks.FINAL:
         try:
-            print("\n" + untrusted.withheld(t, orchestrator.questions_text(cfg, t)))     # plugin absent: withheld
+            last("\n" + untrusted.withheld(t, orchestrator.questions_text(cfg, t)))      # plugin absent: withheld
         except Exception as e:  # noqa: BLE001 - the run may not exist yet
-            print(f"\n(ledger not readable: {e})")
+            last(f"\n(ledger not readable: {e})")
         a = orchestrator.attention(orchestrator.task_view(cfg, t))
-        print("\nNEEDS YOU: " + (a or "nothing"))
-    return 0
+        last("\nNEEDS YOU: " + (a or "nothing"))
+    return {"head": "\n".join(head), "end": "\n".join(end)}
 
 
 def cmd_task_continue(args):

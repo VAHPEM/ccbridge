@@ -738,7 +738,7 @@ class TestRunGraph(WebBase):
         self.assertEqual(sorted(n["kind"] for n in doc["needs"]), ["proposal", "question", "question", "verify"])
         cached = webread._cache[path][1]
         self.assertLess(len(json.dumps(cached)), 2000)
-        self.assertEqual(set(cached), {"nodes", "questions"})
+        self.assertEqual(set(cached), {"nodes", "questions", "last"})
         self.assertNotIn("evidence", json.dumps(cached))
 
     def test_run_graph_missing_404(self):

@@ -49,7 +49,7 @@
         if (!alive(p) || seq !== p.startSeq) return;
         const s = paneState(normalizePanes(j), p.def.pane);
         p.started = s.started;
-        p.rules = s.rules || null;                  // the new session's: a stale marker is gone
+        p.rules = s.rules || null; p.noWatch = null;   // the new session's: a stale marker is gone
         paint(p);
       }, () => null);                               // the next poll reads it
     }
@@ -306,6 +306,7 @@
         p.offData = p.term.onData((data) => send(p, { type: "input", data: String(data) }));
         if (RO) { p.ro = new RO(() => scheduleFit(p)); p.ro.observe(p.body); }
         p.body.addEventListener("focusin", () => { if (p.follow) takeSize(p); });   // tapped / clicked into: its size
+        p.offHeld = A.holdBack(p);                           // a held Backspace and a stalled pane (term_keys.js)
         p.offTouch = A.touchScroll(p);                       // a finger swipe scrolls it (term_touch.js)
       } else p.body.append(el("div", "tnone", NOT_INSTALLED));
     }
@@ -318,6 +319,7 @@
       if (p.ro) { try { p.ro.disconnect(); } catch (e) { /* gone */ } p.ro = null; }
       if (p.offData) { p.offData(); p.offData = null; }
       if (p.offTouch) { p.offTouch(); p.offTouch = null; }
+      if (p.offHeld) { p.offHeld(); p.offHeld = null; }
       if (p.term) { try { p.term.dispose(); } catch (e) { /* gone */ } p.term = null; }
       if ((p.fixed || p.follow) && p.body) p.body.setAttribute("data-fixed", "");   // a sized replay / a PTY size: ends with its terminal
       if (p.bFit && p.bFit.parentNode) p.bFit.parentNode.removeChild(p.bFit);
@@ -354,7 +356,9 @@
         p.def = Object.assign({}, p.def, { title: s.name });
       }
       if (p.tt) {
-        p.tt.textContent = s.name;
+        const more = / \+\d+$/.exec(s.name);             // "+2" stays in sight when the header cuts the title
+        if (more) p.tt.replaceChildren(el("span", "tpre", s.name.slice(0, more.index)), el("span", "tmore", more[0]));
+        else p.tt.textContent = s.name;
         p.tt.setAttribute("title", nameTip(p.named));
       }
     }
@@ -363,7 +367,7 @@
     function apply(p, s, keep, keepRun) {
       paintName(p, s);
       if (!keep) { p.model = s.model; p.effort = s.effort; }
-      if (!keepRun) { p.started = s.started; p.rules = s.rules || null; }
+      if (!keepRun) { p.started = s.started; p.rules = s.rules || null; p.noWatch = s.noWatch || null; }
       p.ctx = s.context_tokens;
       p.today = s.tokens_today;
       if (p.selModel) { p.selModel.value = p.model || "default"; p.selEffort.value = p.effort || "default"; }

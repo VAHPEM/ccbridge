@@ -232,6 +232,7 @@
             return;
           }
           const b = bytes(d);
+          if (b && p.held) p.held.answered(Date.now());
           if (b) out.write(b);
         });
         ws.addEventListener("close", () => {
@@ -258,7 +259,7 @@
         p.exitCode = null;
         setMsg(p, "");
         p.started = undefined;
-        p.rules = null;
+        p.rules = p.noWatch = null;
         A.refreshStarted(p);
         if (p.hint) p.hint.className = "thint hidden";   // the saved model / effort now applies
         return true;
@@ -310,7 +311,7 @@
         p.exitCode = null;
         setMsg(p, "");
         p.started = undefined;
-        p.rules = null;
+        p.rules = p.noWatch = null;
         ok = p.state === "running";
       } catch (e) {
         if (alive(p)) setMsg(p, "Restart failed: " + String(e && e.message || e));

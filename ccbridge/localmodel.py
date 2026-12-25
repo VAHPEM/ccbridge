@@ -192,10 +192,10 @@ def context_of(cfg, d):
     return next((str(v) for k, v in reversed(every) if k == CTX_KEY), None)
 
 
-def change(t, cfg, model=None, choice=None):
+def change(t, cfg, model=None, choice=None, rule=None):
     """`task continue --model / --billing`: checks what the task would have after both (Refused, billing.Refused,
     ValueError) and writes nothing. -> a function for `continue_task(apply=)`, which writes both once nothing refuses
-    the continue any more, -> lines."""
+    the continue any more, -> lines. `rule`: why no person chose the model (the short path)."""
     from . import billing, config, jobs
     from .orch_base import OrchestratorError
     d = t.data
@@ -211,14 +211,14 @@ def change(t, cfg, model=None, choice=None):
     def apply():
         if (model or choice) and (busy := jobs.active_job_in(d["workdir"])):       # the start would refuse it
             raise OrchestratorError(f"job {busy.id} already runs in {d['workdir']}")
-        lines = [set_model(t, cfg, model, choice)] if model else []       # first: its ledger write can fail
+        lines = [set_model(t, cfg, model, choice, rule)] if model else []       # first: its ledger write can fail
         return ([billing.task_set(t, choice)] if choice else []) + lines
     return apply
 
 
-def set_model(t, cfg, model, choice=None):
+def set_model(t, cfg, model, choice=None, rule=None):
     """The model of the task's next jobs (`choice`: their new billing), with the session limit that fits it. -> a line."""
-    from . import config
+    from . import config, store_routes, tasks
     from .orch_base import ledger_op
     d = t.data
     if d.get("review_of"):
@@ -229,8 +229,10 @@ def set_model(t, cfg, model, choice=None):
         size = context_of(cfg, new)
         if size and size != context_of(cfg, d):
             ledger_op(cfg, t, "set_config", pairs=[(CTX_KEY, size)])
-    t.update(model=model)
-    t.log_decision("task model", t.id, f"model={model}", "task continue --model")
+    what = store_routes.facts(t) if tasks.on() else None        # files and maybe a `ps`: never inside the transaction
+    with tasks.together([t]):
+        store_routes.again(t, model, rule, what)
+        t.log_decision("task model", t.id, f"model={model}", "task continue --model")
     return f"model: {model} for the next jobs"
 
 

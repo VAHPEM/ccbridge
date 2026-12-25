@@ -16,6 +16,7 @@ A failed or partial rename is in none of them.
 Time-aware: a rename moves only what was created in [since, ts), so a new repo at the old path, and one deleted there
 before, keep their own runs; the renames are applied in order, so chains end at the last name and a rename back works.
 Reading creates nothing and never raises. Standard library only."""
+import contextlib
 import ctypes
 import json
 import math
@@ -334,7 +335,7 @@ def spellings(real, known):
     eureka = (eureka_store.all_goals, eureka_store.all_reqs, eureka_store.all_ideas)        # they create the folder
     for read in (lambda: [t.data for t in tasks.all_tasks()], lambda: ext.call("tokaudit", "all_states", default=[]),
                  *(eureka if (config.home() / "eureka").is_dir() else ()),
-                 lambda: [read_json(str(p)) for p in logs.root().glob("*/repo.json")],
+                 lambda: _met(), lambda: [read_json(str(p)) for p in logs.root().glob("*/repo.json")],
                  lambda: [{"repo": r[1]} for r in renames()]):
         try:
             paths |= {os.path.normpath(d["repo"]) for d in read() if isinstance(d, dict) and _abs(d.get("repo"))}
@@ -345,6 +346,38 @@ def spellings(real, known):
             p = os.path.dirname(p)
             paths.add(p)
     return [real, *sorted({*known, *(p for p in paths if want and termguard.ident(p) == want)} - {real})]
+
+
+def _met():
+    """[{"repo": path}] of the store's table `repos`, [] with the store off."""
+    from . import tasks
+    if not tasks.on():
+        return []
+    from . import store_names
+    return [{"repo": p} for p in store_names.repo_paths()]
+
+
+def _left_behind():
+    """[(its key in rename_status.json, the status)] of the renames that died after the move and before the store followed."""
+    doc = read_json(str(config.home() / "term" / "rename_status.json")) or {}
+    return [(k, r) for k, r in doc.items() if isinstance(r, dict) and r.get("state") == "renaming" and not r.get("followed")
+            and _abs(r.get("old_path")) and _abs(r.get("path")) and _died_moved(r) and not os.path.lexists(r["old_path"])]
+
+
+def follow(asked=None, locked=False):
+    """Store on: the repository's row and tasks go along with a rename that was killed right after the move; else it would count as shared, its tasks as
+    another repository's. Done once per rename: its status says so (`followed`). Not while something lies at the old path: whose the
+    tasks are cannot be told then. `locked`: the caller holds the start lock and `termrepos._locked()`."""
+    from . import resources, store_names, termrepos
+    if not _left_behind():
+        return
+    with contextlib.ExitStack() as held:
+        if not locked:
+            held.enter_context(resources.lock())
+            held.enter_context(termrepos._locked())
+        for key, r in _left_behind():                       # again under the locks
+            store_names.finish_rename(r["old_path"], r["path"], asked)
+            termrepos.put_status(key, **dict(r, followed=True))
 
 
 def _save(more=()):

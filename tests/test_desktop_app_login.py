@@ -6,6 +6,7 @@ import os
 import subprocess
 import sys
 import threading
+import time
 import unittest
 from unittest import mock
 
@@ -13,7 +14,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import deskapp_fakes as f  # noqa: E402
 from ports import own_port  # noqa: E402
-from ccbridge import cli_app, deskapp, deskapp_win, graphserver, orch_base, termauth  # noqa: E402
+from ccbridge import boardproof, cli_app, deskapp, deskapp_win, graphserver, orch_base, termauth  # noqa: E402
 
 
 def valid(value, port=f.PORT):
@@ -39,7 +40,8 @@ class Login(f.Case):
         self.addCleanup(srv.server_close)
         self.addCleanup(srv.shutdown)
         threading.Thread(target=srv.serve_forever, daemon=True).start()
-        self.patch(mock.patch.object(deskapp, "OWN_WAIT", 0))
+        real = boardproof.listeners                                               # another account's, as the kernel says
+        self.patch(mock.patch.object(boardproof, "listeners", lambda p: [(a, uid + 1) for a, uid in real(p)]))
         return srv.server_port
 
     def pid_file(self, pid):
@@ -47,6 +49,7 @@ class Login(f.Case):
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(f"{pid}\n")
 
+    @unittest.skipUnless(sys.platform.startswith("linux"), "reads /proc")
     def test_desktop_app_login_not_given_to_a_program_with_a_copied_mark(self):
         port = self.impostor()
         self.assertTrue(deskapp.answers(port))
@@ -58,8 +61,9 @@ class Login(f.Case):
         mint.assert_not_called()
         self.assertIsNone(a.login)
         a.web.load_uri.assert_not_called()
-        self.assertIn("another program", a.detail.set_text.call_args[0][0])
+        self.assertIn("not by your own board", a.detail.set_text.call_args[0][0])
 
+    @unittest.skipUnless(sys.platform.startswith("linux"), "reads /proc")
     def test_desktop_app_login_dropped_when_another_program_holds_the_port(self):
         port = self.impostor()
         other = termauth.new_login(port, termauth.ensure_secret())
@@ -69,7 +73,7 @@ class Login(f.Case):
         old = a.login
         self.assertTrue(valid(old, port))
         a.reload()                                                                # another program has the port now
-        self.assertIn("another program", a.detail.set_text.call_args[0][0])
+        self.assertIn("not by your own board", a.detail.set_text.call_args[0][0])
         self.assertIsNone(a.login)
         self.assertFalse(valid(old, port))
         self.assertTrue(valid(other, port))                                       # a browser's login is not ours to end
@@ -78,21 +82,6 @@ class Login(f.Case):
         self.assertNotEqual(a.login, old)
         self.assertTrue(valid(a.login, port))
         self.assertEqual(a.g.Soup.Cookie.new.call_args[0][1], a.login)            # and replaces the old cookie
-
-    @unittest.skipUnless(sys.platform.startswith("linux"), "reads /proc")
-    def test_desktop_app_login_needs_the_named_process_to_hold_the_port(self):
-        port = self.impostor()
-        # a reused pid with the board's command line, not the one that listens
-        p = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)", "-m", "ccbridge.graphserver",
-                              str(port), "/x"])
-        self.addCleanup(p.wait)
-        self.addCleanup(p.kill)
-        self.pid_file(p.pid)
-        self.assertEqual(graphserver.own_server(deskapp.config.home() / "graph-server.pid", port), p.pid)
-        self.assertFalse(deskapp.own_board(port))
-        self.assertIn("another program", deskapp.ensure_board(port))
-        self.assertTrue(deskapp.listens(os.getpid(), port))
-        self.assertFalse(deskapp.listens(os.getpid(), 1))
 
     @unittest.skipUnless(sys.platform.startswith("linux"), "reads /proc")
     def test_desktop_app_login_real_board_server_passes(self):
@@ -108,7 +97,7 @@ class Login(f.Case):
         for _ in range(100):
             if deskapp.answers(port):
                 break
-            deskapp.time.sleep(0.1)
+            time.sleep(0.1)
         self.assertIsNone(deskapp.ensure_board(port))
 
     @unittest.skipUnless(sys.platform.startswith("linux"), "reads /proc")

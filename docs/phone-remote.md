@@ -15,6 +15,7 @@ only devices signed in to your tailnet can even reach it, and each phone must al
    ccbridge remote setup
    ```
 
+   The board must be running: the command first checks that the port is your own board's, and changes nothing if not.
    It reads the Mac's tailnet name, saves it as config `remote_host`, runs
    `tailscale serve --bg http://127.0.0.1:8765` (the board's port) and prints a link
    `https://<mac>.<tailnet>.ts.net/#/terminal?k=...`. The part after `k=` is the board's login secret: send the link

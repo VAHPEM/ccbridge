@@ -13,7 +13,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from ccbridge import deskapp, deskapp_win, proctree  # noqa: E402
 
 PORT = 18765
-FULL, MAX, CTRL, SHIFT, F11 = 16, 4, 4, 1, 0xffc8
+FULL, MAX, CTRL, SHIFT, F11, F5, BACK = 16, 4, 4, 1, 0xffc8, 0xffc2, 0xff08
 
 
 class Case(unittest.TestCase):
@@ -47,7 +47,7 @@ def fake_gi():
     for name in ("Box", "Button", "HeaderBar", "Label", "Spinner", "Stack", "ApplicationWindow"):
         setattr(Gtk, name, widgets())
     Gtk.accelerator_get_default_mod_mask.return_value = CTRL | SHIFT | 8
-    Gdk.KEY_F11 = F11
+    Gdk.KEY_F11, Gdk.KEY_F5, Gdk.KEY_BackSpace = F11, F5, BACK
     Gdk.ModifierType = SimpleNamespace(CONTROL_MASK=CTRL, SHIFT_MASK=SHIFT)
     Gdk.EventType = SimpleNamespace(BUTTON_PRESS=4, DOUBLE_BUTTON_PRESS=5, TRIPLE_BUTTON_PRESS=6, BUTTON_RELEASE=7)
     Gdk.WindowState = SimpleNamespace(FULLSCREEN=FULL, MAXIMIZED=MAX)
@@ -68,4 +68,4 @@ def window(case, board=None, login="c" * 64):
 
 
 def key(keyval, state=0):
-    return SimpleNamespace(keyval=keyval, state=state)
+    return SimpleNamespace(keyval=keyval, state=state, hardware_keycode=keyval & 0xff)

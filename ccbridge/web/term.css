@@ -76,6 +76,7 @@ padding:.53rem .27rem .53rem .8rem;background:none;box-shadow:none;color:var(--t
 .term .tch{gap:.35rem .5rem;padding:.35rem .45rem .35rem .8rem;border-bottom-color:var(--t-line);background:var(--t-panel)}
 /* the name takes the line's whole room and no more than it needs, before anything wraps */
 .term .tch .tt{flex:1000 1 0;min-width:0;max-width:max-content;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;color:var(--t-hi)}
+.term .tch .tt:has(.tmore){display:flex}.tt .tpre{min-width:0;overflow:hidden;text-overflow:ellipsis}.tt .tmore{flex:none;white-space:pre}
 .term .tdot{width:.67rem;height:.67rem;background:var(--t-idle)}
 .term [data-act="working"] .tdot{background:var(--t-run)}.term [data-act="needs"] .tdot{background:var(--t-needc)}
 .term [data-act="idle"] .tdot,.term [data-act="running"] .tdot{background:none;border:2px solid var(--t-idle)}.term [data-act="running"] .tdot{border-color:var(--ok)}

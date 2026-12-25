@@ -100,7 +100,7 @@ def log_events(since, now):
                 if not ts or ts < since or not isinstance(d.get("msg"), str):
                     continue
                 repo = f.repo_name(d.get("repo"))
-                out.append(f._event(kind, f"{kind}:log:{key}:{day}:{off}", ts, repo, "",
+                out.append(f._event(kind, f"{kind}:log:{key}:{day}:{off}", ts, repo, f.plan_short(d["about"]) if isinstance(d.get("about"), str) else "",
                                     f"{(repo + ': ') if repo else ''}{f.quote(d['msg'], 180)}"))
     return out
 

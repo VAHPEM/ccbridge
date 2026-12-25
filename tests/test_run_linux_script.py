@@ -98,7 +98,8 @@ class TestRunLinuxScript(unittest.TestCase):
         write(self.out / "cbin" / "python3", FAKE_PYTHON, 0o755)
         # a tree of its own: a test sees exactly the files it made
         self.tree = self.repo(self.home / "wt")
-        for rel in ("tests/run_linux.sh", "tests/sibling.sh", "tests/run_linux.Dockerfile", "ccbridge/harness.py"):
+        for rel in ("tests/run_linux.sh", "tests/sibling.sh", "tests/run_linux.Dockerfile", "ccbridge/harness.py",
+                    "ccbridge/testenv_files.py"):
             (self.tree / rel).parent.mkdir(exist_ok=True)
             shutil.copy2(str(ROOT / rel), str(self.tree / rel))
         write(self.tree / ".gitignore", "ignored/\n")
@@ -291,6 +292,16 @@ class TestRunLinuxScript(unittest.TestCase):
         self.assertTrue((inside / "ccbridge_mast" / "__init__.py").is_file())
         self.assertFalse((inside / "scratch.txt").exists())
         self.assertIn("no ccbridge-tokaudit checkout", p.stderr)
+
+    def test_a_linked_plugin_checkout_goes_in(self):
+        """The caller names the checkout: a link there is followed, unlike one inside a tree."""
+        mast = self.repo(self.tmp / "real-mast")
+        write(mast / "a.py", "x = 1\n")
+        self.git(mast, "add", "-A")
+        os.symlink(str(mast), str(self.home / "ccbridge-mast"))
+        p = self.run_it()
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertTrue((self.out / "container-home" / "src" / "ccbridge-mast" / "a.py").is_file())
 
     def stopped(self):
         p = subprocess.Popen([str(self.tree / "tests" / "run_linux.sh")], env=self.env(FAKE_HANG="1"), cwd="/",

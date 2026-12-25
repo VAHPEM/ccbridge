@@ -4,8 +4,8 @@
 # No pytest args: `tests`. The exit code is pytest's; 2 (and one line) when docker is missing or not running, or on bad
 # usage; 125 when docker could not build the image or start the container.
 # The container gets a filtered snapshot, read-only, and copies it: tracked and new files as they are now, without
-# ignored files, files named like keys / tokens / env files and a run's wiring (ccbridge/harness.py). A file that git
-# does not track goes in only with a source file's ending (NEW below; `git add` takes any other in). Plugin checkouts
+# ignored files, files named like keys / tokens / env files and a run's wiring (ccbridge/testenv_files.py). A file that
+# git does not track goes in only with a source file's ending (NEW there; `git add` takes any other in). Plugin checkouts
 # (CCBRIDGE_MAST_SRC, CCBRIDGE_TOKAUDIT_SRC, default: beside the main checkout, else in ~) go in the same way, tracked
 # files only, when they exist.
 # No variable of this shell, no other folder and no network reaches it.
@@ -61,41 +61,18 @@ stop() {        # Ctrl-C / a kill: the container does not outlive this script
 trap 'rm -rf "$STAGE"' EXIT
 trap stop INT TERM HUP
 
-COPY='
-import fnmatch, os, shutil, sys
-src, dst, kind = sys.argv[1:]
-SECRET = ("*.env", "*.env.*", "*.env~", ".envrc*", "*.pem", "*.pem.*", "*.key", "*.p12", "*.pfx", "*.ppk",
-          "*.jks", "*.kdbx", "id_rsa*", "id_dsa*", "id_ecdsa*", "id_ed25519*", "*_ed25519", ".docker", ".kube",
-          "hosts.yml", ".pgpass", ".token", "*secret*.json", ".ssh", ".ssh_keys", ".gnupg", ".aws", ".netrc",
-          ".npmrc", ".pypirc", ".git-credentials", "credentials*.json", ".credentials*.json", "board.secret")
-NEW = (".py", ".js", ".css", ".html", ".md", ".sh", ".toml", ".webmanifest", ".dockerfile", ".gitignore")
-for p in filter(None, sys.stdin.buffer.read().split(b"\0")):
-    p = os.fsdecode(p)
-    a, b = os.path.join(src, p), os.path.join(dst, p)
-    if any(fnmatch.fnmatch(part.lower(), s) for part in p.split("/") for s in SECRET):
-        print("run_linux: left out (looks like a secret): " + p, file=sys.stderr)
-    elif kind == "new" and not p.lower().endswith(NEW):
-        print("run_linux: left out (new and not a source file; git add takes it in): " + p, file=sys.stderr)
-    elif os.path.islink(a) or os.path.isfile(a):        # else: deleted in the tree, or a nested repository
-        os.makedirs(os.path.dirname(b), exist_ok=True)
-        shutil.copy2(a, b, follow_symlinks=False)
-'
-copy() {        # checkout, folder in the stage, tracked|new, git ls-files options
-    local src=$1 dst=$2 kind=$3
-    shift 3
-    (set -o pipefail
-     git -C "$src" ls-files -z "$@" | (cd "$src" && python3 -I "$TREE/ccbridge/harness.py" paths) |
-         python3 -I -c "$COPY" "$src" "$dst" "$kind")
+copy() {        # checkout, folder in the stage, tracked|new: the one snapshot filter, also `ccbridge test`'s
+    python3 -I "$TREE/ccbridge/testenv_files.py" "$1" "$2" "$3" run_linux
 }
-mkdir "$STAGE/ccbridge" && copy "$TREE" "$STAGE/ccbridge" tracked -c &&
-    copy "$TREE" "$STAGE/ccbridge" new -o --exclude-standard || die "could not copy the files of $TREE (a git checkout?)"
+mkdir "$STAGE/ccbridge" && copy "$TREE" "$STAGE/ccbridge" tracked &&
+    copy "$TREE" "$STAGE/ccbridge" new || die "could not copy the files of $TREE (a git checkout?)"
 for plugin in mast tokaudit; do
     case $plugin in
         mast) dir=${CCBRIDGE_MAST_SRC:-$(sibling "$TREE" ccbridge-mast)} ;;
         *) dir=${CCBRIDGE_TOKAUDIT_SRC:-$(sibling "$TREE" ccbridge-tokaudit)} ;;
     esac
     if [ -d "$dir" ]; then
-        mkdir "$STAGE/ccbridge-$plugin" && copy "$dir" "$STAGE/ccbridge-$plugin" tracked -c || die "could not copy the files of $dir"
+        mkdir "$STAGE/ccbridge-$plugin" && copy "$dir" "$STAGE/ccbridge-$plugin" tracked || die "could not copy the files of $dir"
     else
         echo "run_linux: no ccbridge-$plugin checkout at $dir: the tests that need it will fail" >&2
     fi

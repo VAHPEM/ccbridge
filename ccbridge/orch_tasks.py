@@ -5,7 +5,7 @@ import json
 import os
 import time
 
-from . import ab_experiment, billing, config, ext, jobs, ledgerio, pause, resources, stopall, tasks, untrusted, view
+from . import ab_experiment, billing, config, ext, jobs, leanstart, ledgerio, pause, resources, stopall, tasks, untrusted, view
 from .contract import beacon_prompt, task_node
 from .runner import beacon_command, beacon_env, display_command
 from .orch_base import (
@@ -195,7 +195,7 @@ def _new_task_job(t, d, wd, run, bhome, bpy, cfg):
         orch_reqtasks.apply_caps(cfg, t, d)
     me, more = os.getpid(), dict(billing.with_chrome(cfg, d), **({"holds": holds} if holds else {}))
     # as a bare job's meta: `worker_sandbox.worker_mcp_servers` keeps labhand only for allow_labhand without Mast
-    more.update(allow_labhand=bool(d.get("allow_labhand")), mast=d.get("mast") or None)
+    more.update(allow_labhand=bool(d.get("allow_labhand")), mast=d.get("mast") or None, **leanstart.task_meta(d))
     return jobs.new_job(d["title"], "beacon", cwd=wd, beacon_home=bhome, beacon_python=bpy, beacon_run=run,
                         permission_mode=d.get("permission_mode"), model=d.get("model"), session_id=None, task=t.id,
                         repo=d.get("repo"), starter_pid=me, starter_start=jobs.proc_start(me), **more), None

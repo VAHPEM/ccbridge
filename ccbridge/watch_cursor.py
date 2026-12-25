@@ -118,6 +118,18 @@ class File(Memory):
         return new
 
 
+def forget(ident, ids):
+    """A plan was handed to `ident`: what an earlier watch of that caller printed about the board items `ids` is new to
+    it again."""
+    f = File(ident, None)
+    with jobs.locked(f.lock):
+        doc = jobs.read_json(f.path, None)
+        if isinstance(doc, dict) and isinstance(doc.get("keys"), dict):
+            keys = {k: v for k, v in doc["keys"].items() if k[:2] not in ("s\t", "d\t") or k.split("\t")[1] not in ids}
+            if keys != doc["keys"]:
+                jobs.write_json(f.path, dict(doc, keys=keys))
+
+
 def _num(v):
     """A stored time as a float; a damaged one counts as 0 (oldest, long gone)."""
     try:

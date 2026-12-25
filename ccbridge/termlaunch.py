@@ -32,7 +32,7 @@ import uuid
 from pathlib import Path
 from urllib.parse import quote
 
-from . import config, eureka_ids, proctree, rulepack, termclose
+from . import config, eureka_ids, leanstart, proctree, rulepack, termclose
 
 RULES_DIR = Path(__file__).resolve().parent / "orchestrator_rules"
 PLUGIN_DIR = RULES_DIR / "plugin"
@@ -199,14 +199,14 @@ def _forms(path):
     return [a] if os.path.realpath(a) == a else [a, os.path.realpath(a)]
 
 
-def settings():
+def settings(cfg=None, role="orchestrator"):
     """The `--settings` object: edits under briefs / scratch / reports allowed without asking; no deny rule (the
     panes may edit files when needed, `rules.md` section 1 says when). File rules are `Edit(path)` only: Claude Code
     matches every file write check (Edit, Write, NotebookEdit) against Edit rules and warns at startup about each
     `Write(path)` rule ("not matched by file permission checks")."""
     home = config.home()
     allow = [p for d in (home / "briefs", home / "scratch", home / "reports") for p in _forms(d)]
-    return {"permissions": {"allow": _rules(("Edit",), allow)}, "hooks": hooks()}
+    return {**leanstart.pane_settings(role, cfg), "permissions": {"allow": _rules(("Edit",), allow)}, "hooks": hooks()}
 
 
 # Claude Code hook events -> `termhook.py` event (idle tracking for `termrestart`). SessionStart not for `compact`
@@ -432,7 +432,7 @@ def describe(repo_path, pane, *, fresh=False, model=None, effort=None, restart=N
             d.mkdir(parents=True, exist_ok=True)
         sid, resume = session_for(repo, pane, fresh=fresh)
         argv = [find_claude(cfg), "--permission-mode", PERMISSION_MODE,
-                "--settings", json.dumps(settings(), separators=(",", ":")),
+                "--settings", json.dumps(settings(cfg), separators=(",", ":")),
                 *plugin_args("orchestrator"), "--append-system-prompt", build_prompt(repo, pane, cfg)]
         argv += ["--resume", sid] if resume else ["--session-id", sid]
         # a resumed conversation keeps its old model unless told otherwise: no choice has to be said

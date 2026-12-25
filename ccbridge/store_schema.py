@@ -238,7 +238,19 @@ GRANT SELECT (person) ON jobs TO factory_read;
 GRANT INSERT, UPDATE ON people TO factory;
 GRANT UPDATE (person) ON routes TO factory;
 """
-MIGRATIONS = ((1, V1), (2, V2))
+# a hidden task is no open work: nobody sees it and nothing ends it
+V3 = r"""
+CREATE OR REPLACE FUNCTION repo_private() RETURNS trigger LANGUAGE plpgsql AS $$
+  BEGIN
+    PERFORM pg_advisory_xact_lock(hashtextextended('repo ' || r, 0)) FROM unnest(ARRAY[NEW.key, NEW.path]) r;   -- waits for new work under way
+    IF EXISTS (SELECT 1 FROM tasks WHERE repo IN (NEW.key, NEW.path) AND ended IS NULL AND hidden_at IS NULL AND person <> NEW.person) THEN
+      RAISE EXCEPTION 'repository % has open work of somebody else than %', NEW.key, NEW.person; END IF;
+    RETURN NEW; END $$;
+DROP TRIGGER private_repo ON tasks;
+CREATE TRIGGER private_repo BEFORE INSERT OR UPDATE OF person, repo, ended, hidden_at ON tasks FOR EACH ROW     -- also reopened, or shown again
+  WHEN (NEW.ended IS NULL AND NEW.hidden_at IS NULL AND NEW.repo IS NOT NULL) EXECUTE FUNCTION private_repo();
+"""
+MIGRATIONS = ((1, V1), (2, V2), (3, V3))
 LATEST = MIGRATIONS[-1][0]
 
 # run once by the superuser of a new, empty server; %(role)s is a quoted SCRAM verifier (`store_migrate.verifier`), never the password

@@ -12,7 +12,7 @@ import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from ccbridge import contract, runner, worker_sandbox  # noqa: E402
+from ccbridge import contract, leanstart, runner, worker_sandbox  # noqa: E402
 
 
 def norm(text):
@@ -70,14 +70,20 @@ class ContractSubagentsText(unittest.TestCase):
 class ContractSubagentsRunnerArgs(unittest.TestCase):
     META = {"beacon_python": "/b/py", "beacon_home": "/b", "beacon_run": "/runs/r", "cwd": "/w",
             "permission_mode": "auto", "claude": "claude", "session_id": "s"}
-    LOOSENING = ("--allowedTools", "--allowed-tools", "--dangerously-skip-permissions",
-                 "--disallowedTools", "--disallowed-tools", "bypassPermissions")
+    LOOSENING = ("--allowedTools", "--allowed-tools", "--dangerously-skip-permissions", "--disallowed-tools",
+                 "bypassPermissions")
+    LEAN = {"syncClaudeAiSkills": False, "syncClaudeAiPlugins": False, "disableBundledSkills": True}
 
     def assert_deny_only(self, cmd):
         # the one --settings ccbridge passes holds deny rules only (the Terminal secrets dir): no allow, no mode
         self.assertEqual(cmd.count("--settings"), 1)
         st = json.loads(cmd[cmd.index("--settings") + 1])
+        self.assertEqual({k: st.pop(k) for k in list(st) if k in self.LEAN}, self.LEAN)      # lean start: no guard
         self.assertEqual([k for k in st if k != "hooks"], ["permissions"])    # T3: + the launch log's Bash hook
+        # the only tools denied by flag are the lean start's; the Agent tool is not among them
+        self.assertEqual(cmd.count("--disallowedTools"), 1)
+        self.assertEqual(cmd[cmd.index("--disallowedTools") + 1], ",".join(leanstart.WORKER_TOOLS))
+        self.assertNotIn("Agent", leanstart.WORKER_TOOLS)
         self.assertEqual(st["hooks"], {ev: [{"matcher": "Bash", "hooks": [
             {"type": "command", "command": worker_sandbox.launchlog_hook("job")}]}]
             for ev in ("PreToolUse", "PostToolUse", "PostToolUseFailure")})

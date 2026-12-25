@@ -927,6 +927,21 @@ even a brand-new one, may adopt it. Never another repo's.
   stripped; the last 5 kept), shown by `plan show`, the orphan line and `plan adopt`. Keep it current: it is what a
   new owner reads first.
 
+**Hand over your own plans now**: `ccbridge plan handoff --mine PLAN [PLAN ...] [--note-file F] [--dry-run]`, by the
+plans' owner or Ve in a plain shell; anybody else is refused. All plans must be of one repository; they go to ONE new
+pane (first free slot 1-5).
+
+- The pane's first message names the plans, each one's next action and open tasks, and your note (at most 4,000
+  characters, shown as text from you; `plan show` shows it later).
+- You stay the owner until the pane has run `plan adopt`; then the plans, their open tasks and reviews and your unread
+  messages that name them (or answer one that does) move at once, or nothing does; other messages stay with you. A pane
+  that does not come up changes nothing (exit 1). A pane started again before it adopted cannot adopt any more: hand the
+  plans over again (`board` says so).
+- Running jobs and the merge queue go on. Your `board` then says who has the plans; your writes on them are refused
+  with that name.
+- `--dry-run` names the slot and what would move. `ccbridge plan handoff --mine --back PLAN ...` (Ve only) gives plans
+  back to the owner before, at once, without a pane.
+
 **Where Ve and every orchestrator see it** (read-only). `ccbridge orch list` starts with an `orphan plans` block (plan
 id, title, repo, owner, last seen, next action, the adopt hint) and lists under each identity its `orphaned` plan ids
 and its plans' next actions; a dossier without an `owner` is listed under its derived owner (`legacy-unknown` when
@@ -996,6 +1011,7 @@ a task; with `--allow-mac` the job holds `mac-desktop` and is refused while it i
 |---|---|
 | `task new --repo DIR --spec F --checklist F [--worktree auto\|yes\|no] [--hold R[,R...]] [--link P] [--set K=V] [--allow-labhand] [--allow-mac] [--wait S]` | create + start (or queue) a task; `--allow-mac`: the labhand-mac server (this Mac's mouse, keyboard, screen) + the hold `mac-desktop` |
 | `task new ... --allow-passing P<n>[,P<n>]` | the verify lint: every checklist `verify:` runs once on the base before anything is created; one that already passes refuses the task (exit 2, nothing created) unless named here. Every `task continue` is logged in decisions.md as `continue` with its trigger (`trigger=answer #1; mode=manual; job_end_s=..; trigger_s=..; pane=..`) |
+| `task new ... --review-focus TEXT` / `--review-focus-file F` | what the reviewers of a review that starts by itself hunt for (config `next_step`) |
 | `task hold TASK R [R ...]` / `task hold TASK --clear` / `ccbridge resources` | change the exclusive resources a task holds (next job on) / who holds and who waits for each |
 | `task ask-ve TASK "QUESTION"` / `task ask-ve TASK --clear` | flag a decision only Ve can make (the run board's "Needs you", `task show`'s `NEEDS VE:`) / remove it once Ve decided |
 | `plan new --checklist F [--workdir D] [--run R] [--set K=V]` / `plan start\|add\|evidence\|close\|propose PLAN …` / `graph [TASK]` | the orchestrator's own plan; graph URL and run board link |
@@ -1003,6 +1019,7 @@ a task; with `--allow-mac` the job holds `mac-desktop` and is refused while it i
 | `plan decide PLAN P<n> (--req REQ-<n> \| --no-req "<reason>" \| --build) --why W` / `plan decisions PLAN [--md]` | a plan step's decision marker / every step's marker, REQ state and warnings |
 | `plan priority PLAN high\|normal\|low --ve-words W` | the plan's priority (Ve's words required): its tasks' order for slots, holds, merges |
 | `plan show PLAN` / `plan next PLAN "<text>"` / `plan adopt PLAN --why W` | a plan's owner, orphan state and next action / set the next action (300 chars) / take over an orphan plan of your repo |
+| `plan handoff --mine PLAN ... [--note-file F] [--dry-run]` / `--mine --back PLAN ...` | hand your own plans of one repo to one new pane / Ve gives them back to the owner before |
 | `task list [--all]` / `task show [TASK]` | tasks / one task's dossier, jobs, questions, what it needs |
 | `task continue TASK [--note] [--model M]` / `task finish TASK [--message\|--message-file] [--trailer] [--no-commit [--in COMMIT]] [--force]` / `task abandon TASK --why` / `task note TASK TEXT` | |
 | `questions [TASK]` / `answer TASK QID TEXT --why` / `verify TASK P --accept\|--reject R --why` / `pick` / `reopen` / `lead TASK PARENT TITLE` | the orchestrator in the ledger |
@@ -1186,8 +1203,10 @@ run|status|reset|ack`, config `token_audit*`. Without the plugin core keeps work
 | `eureka_budget_sessions` / `eureka_budget_usd` | `6` / `20.0` | default budget of a REQ (see "Eureka") |
 | `term_notify` / `term_notify_idle` | `true` / `true` | macOS (Linux: `notify-send`) notifications when a Claude pane waits for you / when a repo has gone quiet; `term_notify` `false` turns both off |
 | `term_chrome` | `true` | the Terminal tab's Claude Code panes start with `--chrome` (Claude in Chrome); `true` or `false` only |
+| `lean_starts` | `true` | sessions leave out what their role never uses (see "Lean starts"); `false`: the start as before |
 | `worker_chrome` | `false` | `true`: every worker job starts with `--chrome` (never lab / `--mast` work, nor a `task new --no-chrome` task); off: opt in with `task new --chrome` |
 | `auto_round` / `auto_round_grace` | `{}` / `120` | REQ-16's automatic round per repo name (`{"ccbridge": true}`; off by default): every `tick` / `watch` round applies a settled review (`review apply`) and continues a task whose only next step is `continue` once its last decision is `auto_round_grace` s old; never verifies, accepts or rejects. One `auto: ...` watch line per action (docs/ARCHITECTURE.md "Automatic round") |
+| `next_step` | `"review"` | the next step starts by itself when there is only one right one, in every `tick` / `watch` round: `off`; `review`: a settled task that needs a review gets it (the focus given at creation, a fix round `--since-review`), a review with nothing that counts is closed (in a late round only low findings: listed in decisions.md, `N low findings left` on the task). Then the task waits for its orchestrator. Never accepts, rejects, answers, merges or pushes; Pause, Stop all, limits, held tasks and a command by hand win. The board says what comes next and when; each step is a `by rule: ...` line in decisions.md and in `watch` / `tick` / `board` (docs/ARCHITECTURE.md "The next step by rule") |
 | `review_min_lines` / `review_risk_paths` / `review_late_rounds` | `100` / ccbridge, mast, labhand globs / `true` | a task needs an independent review at >= this many changed lines (added + deleted, `*.md` not counted, untracked files in) or when it touches a glob of its repo (repo name -> globs, `**/` any folders; a repo set here replaces only its own defaults; others: lines only). `review_late_rounds` (`true`; `false`: every round alike): from the third round on, the line count asks for a review only when the last one left a high or medium finding (unknown counts as medium), a risk path always does. Never blocking: one `review needed` line in `tick` / `watch` / `board`, a warning at `task finish` / `merge enqueue` (docs/ARCHITECTURE.md "Review loop") |
 | `pane_ctx_restart` | `{}` | REQ-22: repo name or `<repo>:<pane>` -> context tokens (>= 50000, or false, or a schedule `{"YYYY-MM-DD": tokens \| false}` by pane-day: 06:00-to-06:00 local, a date not listed = off): an idle Claude pane (1-6) at or above it restarts with a handoff summary; off by default; a handoff that fails never repeats in that conversation ("Restart at a context size" above) |
 
@@ -1210,7 +1229,20 @@ but cannot be set up, or the Mast plugin is absent or broken, the start is refus
 marking and repo-test mode live in the Mast plugin (`ccbridge_mast/`, its own PRIVATE repository `~/ccbridge-mast`,
 loaded through `ccbridge/ext.py`, config `plugins.mast`); the full text: `~/ccbridge-mast/README.md`.
 
+## Lean starts
+
+Sessions that ccbridge starts leave out what their role never uses. Measured on 2026-12-25 (Claude Code 2.1.358): a
+worker's first request had 43,756 tokens, now 29,836 (32 % less). Workers and reviewers start without the skills and
+plugins synced from claude.ai, without the bundled skills and without 15 tools (Workflow, Cron, notebook, worktree and
+others); Terminal and Eureka panes only without the synced skills and plugins (about 6,800 tokens, estimated from the
+worker's numbers). Permissions, deny rules and hooks are the same as before. Lab, untrusted and `--allow-mac` tasks keep
+the synced plugins, and `--chrome` works as before. `ccbridge config lean_starts=false` brings the old start back;
+`ccbridge doctor` (row `rules`) says which one is on.
+
 ## Subagents and workflows in worker sessions
+
+With `lean_starts` on (the default) a worker has no Workflow tool; subagents stay. What follows about workflows holds
+with `lean_starts=false`.
 
 A task session may go deeper as well as wider: subagents (the Agent tool) and dynamic workflows (the
 Workflow tool) run inside the one task, so beacon still guards the work at the problem / verify level.

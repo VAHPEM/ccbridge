@@ -24,5 +24,6 @@ paths:
   or kill-tagged process (job, ledger helper, verify) passes only under a known pane's PTY host (pid + start time), with
   no tag but its own; no env secret counts. Jobs are found by runner command line / session (`ps`), never env.
 - The exception is `ccbridge log`: it writes only `~/.ccbridge/logs/`, and what it wrote is never read as instructions.
-- `ccbridge test`: only `testenv.py` calls Docker, never for a job. No key of `env.json` may open the container (network,
+- `ccbridge test`: only `testenv.py` calls Docker; a job or a verify reaches it through its broker (`testenv_broker.py`), which
+  takes arguments only and reads nothing that a worker can write. No key of `env.json` may open the container (network,
   mount, user); the setup comes from main's git objects; a container is removed only when its owner is gone.

@@ -31,6 +31,10 @@ tells what went wrong before: read it before you write tests. Never read `ccbrid
 
 Web pages (WebFetch, curl): save to a file under the run dir and `rg -n` it; never read a page over 20k characters whole.
 
+Any file or command: `rg -n` first, then line ranges; never read or `cat` a file over 600 lines whole. Bound
+Bash output (`| tail -n 20`, `| head -n 60`; longer goes to a file; in a verify, never pipe the test).
+A worker past about 150k tokens of context records its evidence and ends at a checkpoint.
+
 ## Invariants for every change
 
 - **Standard library only**, under plain `python3` (macOS has 3.9). beacon runs through its own python.
@@ -47,7 +51,8 @@ Web pages (WebFetch, curl): save to a file under the run dir and `rg -n` it; nev
 ## Test
 
 Run the tests of what you touched, also with `/usr/bin/python3`, and name the targets you ran. The whole suite is
-`tests/run_suite.sh` (core and plugins), on Linux `tests/run_linux.sh`.
+`tests/run_suite.sh` (core and plugins), on Linux `tests/run_linux.sh`. Last step before your last candidate: run
+`python3 tests/premerge.py` (does it merge into main, do the repository-wide guards pass there?) and fix what it names.
 
 ## Git
 

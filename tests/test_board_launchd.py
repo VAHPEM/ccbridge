@@ -18,7 +18,7 @@ from mac_only import mac_only  # noqa: E402
 from ports import closed_port  # noqa: E402
 from test_ccbridge import DETACH, Base  # noqa: E402
 
-from ccbridge import boardserver, cli_autostart, config, graphserver  # noqa: E402
+from ccbridge import boardproof, boardserver, cli_autostart, config, graphserver  # noqa: E402
 
 LABEL = "com.vahpem.ccbridge.board"
 FAKE_LAUNCHCTL = """#!/usr/bin/env python3
@@ -178,6 +178,7 @@ class TestBoardViaLaunchd(LaunchdBase):
                     mock.patch.object(graphserver, "main_checkout", return_value=True):
                 _, what = boardserver.ensure_server(cfg)
             self.assertEqual(what, f"took over the board launchd did not start (pid {old}); started (by launchd)")
+            boardproof.host(cfg["graph_port"], wait=0)       # graph-server.pid names it by now: it gets the login
             self.assertNotEqual(self.server_pid(), old)
             self.assertTrue(self.start()["launchd"])
             with mock.patch.dict(os.environ, {"XPC_SERVICE_NAME": LABEL}), \

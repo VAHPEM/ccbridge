@@ -13,7 +13,7 @@ from unittest import mock
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import deskapp_fakes as f  # noqa: E402
-from ccbridge import boardserver, cli_app, deskapp, deskapp_win, orch_base, proctree  # noqa: E402
+from ccbridge import boardproof, boardserver, cli_app, deskapp, deskapp_win, orch_base, proctree  # noqa: E402
 from ccbridge.cli_base import UsageError  # noqa: E402
 
 BOARD = f"http://127.0.0.1:{f.PORT}"
@@ -103,6 +103,70 @@ class Window(f.Case):
         for ch, cmd in (("C", "Copy"), ("V", "Paste")):
             self.assertTrue(a.on_key(None, f.key(ord(ch), f.CTRL | f.SHIFT)))
             a.web.execute_editing_command.assert_called_with(cmd)
+
+    def test_desktop_app_window_f5_reloads_once_per_press(self):
+        a = self.opened()
+        a.stack.get_visible_child_name.return_value = "web"
+        a.web.get_uri.return_value = BOARD + "/#/log"
+        a.on_cookie(mock.Mock(), None)
+        a.web.reload.reset_mock()
+        self.ensure.reset_mock()
+        for _ in range(3):                                  # held: one reload, and none of it reaches the pane
+            self.assertTrue(a.on_key(None, f.key(f.F5)))
+        self.assertEqual(self.ensure.call_count, 1)         # the Reload button's way: the board and the login first
+        a.on_cookie(mock.Mock(), None)
+        a.web.reload.assert_called_once_with()
+        self.assertFalse(a.on_key_up(None, f.key(f.F5)))
+        self.assertTrue(a.on_key(None, f.key(f.F5)))
+        self.assertEqual(self.ensure.call_count, 2)
+        self.assertFalse(a.on_key(None, f.key(f.F5, f.SHIFT)))
+        self.assertFalse(a.on_key(None, f.key(ord("r"), f.CTRL)))       # the shell's history search
+
+    def test_desktop_app_window_a_held_backspace_waits_for_the_page(self):
+        a = self.opened()
+        now, js = [100.0], a.web.call_async_javascript_function
+        clock = mock.patch.object(deskapp_win.time, "monotonic", lambda: now[0])
+        clock.start()
+        self.addCleanup(clock.stop)
+
+        def held(n):                                        # n repeats, 30 ms apart -> how many went to the page
+            got = 0
+            for _ in range(n):
+                now[0] += 0.03
+                got += not a.on_key(None, f.key(f.BACK))
+            return got
+        self.assertFalse(a.on_key(None, f.key(f.BACK)))     # the press
+        self.assertEqual(held(20), 1)                       # a busy page: two on the way, none queues behind them
+        taken = js.call_args[0][-1]
+        taken(a.web, None)
+        self.assertEqual(held(5), 1)
+        self.assertEqual(js.call_count, 3)                  # one waiter for each that went
+        a.on_key_up(None, f.key(f.BACK))
+        self.assertFalse(a.on_key(None, f.key(f.BACK)))     # a new press always goes through
+        a.on_focus_out(None, None)                          # its release went to another window
+        self.assertFalse(a.on_key(None, f.key(f.BACK)))
+        self.assertEqual(held(1), 0)
+        a.on_crash(a.web, "gone")
+        self.assertEqual(held(1), 1)
+        self.assertEqual(held(20), 1)
+        now[0] += deskapp_win.ANSWER_S                      # no answer at all: it is not blocked for good
+        self.assertEqual(held(1), 1)
+        for _ in range(9):
+            taken(a.web, None)                              # late answers do not count below none
+        self.assertEqual(held(20), 2)
+        for other in (ord("x"), 0xff51):                    # other keys: untouched
+            self.assertEqual([a.on_key(None, f.key(other)) for _ in range(5)], [False] * 5)
+
+    def test_desktop_app_window_a_page_that_keeps_up_gets_every_backspace(self):
+        a = self.opened()
+        for _ in range(52):
+            self.assertFalse(a.on_key(None, f.key(f.BACK)))
+            a.web.call_async_javascript_function.call_args[0][-1](a.web, None)
+
+    def test_desktop_app_window_a_webkit_that_cannot_answer_gets_every_backspace(self):
+        a = self.opened()
+        del a.web.call_async_javascript_function            # WebKitGTK before 2.40
+        self.assertEqual([a.on_key(None, f.key(f.BACK)) for _ in range(52)], [False] * 52)
 
     def test_desktop_app_window_middle_click_pastes_the_selection_once(self):
         a = self.opened()
@@ -218,31 +282,20 @@ class Window(f.Case):
 
 class Board(f.Case):
     def test_desktop_app_window_board_started_only_when_nothing_answers(self):
-        self.patch(mock.patch.object(deskapp, "OWN_WAIT", 0))
-
-        def run(answers, serve=(0, ""), own=True):
-            with mock.patch.object(deskapp, "own_board", return_value=own), \
+        def run(answers, serve=(0, ""), proof=None):
+            with mock.patch.object(boardproof, "host", side_effect=proof, return_value="127.0.0.1"), \
                     mock.patch.object(boardserver, "_answers", side_effect=answers), \
                     mock.patch.object(deskapp, "serve", return_value=serve) as s:
                 return deskapp.ensure_board(f.PORT), s.call_count
+        no = boardproof.NotOwn("held by another account")
         self.assertEqual(run([True]), (None, 0))
-        why, n = run([False])
-        self.assertEqual(n, 0)
-        self.assertIn("another program", why)
         self.assertEqual(run([None, True]), (None, 1))
         self.assertEqual(run([None, None], (1, "not started: see graph-server.log")),
                          ("not started: see graph-server.log", 1))
         self.assertIn("nothing answers", run([None, None])[0])
-        why, n = run([True], own=False)                     # the mark header alone is no proof
-        self.assertEqual(n, 0)
-        self.assertIn("another program", why)
-        self.assertIn("no login", run([None, True], own=False)[0])
-
-    def test_desktop_app_window_board_just_started_may_still_write_its_pid(self):
-        with mock.patch.object(boardserver, "_answers", return_value=True), \
-                mock.patch.object(deskapp.time, "sleep"), \
-                mock.patch.object(deskapp, "own_board", side_effect=[False, True]):
-            self.assertIsNone(deskapp.ensure_board(f.PORT))
+        self.assertEqual(run([True], proof=no), ("held by another account", 0))     # the mark header alone is no proof
+        self.assertEqual(run([False], proof=no), ("held by another account", 0))
+        self.assertEqual(run([None, True], proof=no), ("held by another account", 1))
 
     def test_desktop_app_window_serve_is_this_checkouts_with_the_users_environment(self):
         os.environ.update(CCBRIDGE_KILL_TAG="t", WEBKIT_DISABLE_DMABUF_RENDERER="1", DESKTOP_STARTUP_ID="x")

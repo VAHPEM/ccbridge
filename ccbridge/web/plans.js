@@ -62,6 +62,8 @@
     if (of("dropped").length) out.push(tile("dropped", "stopped", of("dropped"), "", ""));
     return out;
   }
+  /** A running job that records nothing (`helper_quiet`): "quiet for 34 min"; "" without the mark. */
+  const quiet = (t) => (t.quiet ? "quiet for " + t.quiet.min + " min" : "");
   /** What the chosen task is doing, as a sentence or two. */
   function saying(t) {
     const met = t.total ? (t.done === t.total ? "Every criterion is met." : t.done + " of " + t.total + " criteria are met.") : "";
@@ -526,7 +528,7 @@
         const w = of(t), a = taskLink(d, t, "pl-row", "t:", row === t);
         const st = stateWord(t);
         a.append(mono(t.ref || "–", "pl-no"), el("span", "pl-name", t.title, w !== null ? el("small", "", "wave " + w) : null), el("span", "pl-repo", t.repo),
-          tip(el("span", "pl-state", dot(t.state), el("span", "", st)), t.why),
+          tip(el("span", "pl-state", dot(t.state), el("span", "", st, quiet(t) ? el("small", "pl-quiet", quiet(t)) : null)), t.why),
           el("span", "pl-crit", bar(t.done, t.total), mono(t.total ? t.done + "/" + t.total : "–")), el("span", "pl-num", el("em", "", "worked "), mono(worked(t.worked))),
           el("span", "pl-num", el("em", "", "tokens "), mono(used(t))), el("span", "pl-num", el("em", "", "reviews "), mono(String(t.reviews.length))));
         out.push(a);
@@ -555,6 +557,7 @@
       const review = !!((run && run.kind === "review") || (d && d.review_of));
       const out = [el("div", "pl-sh", t && t.ref ? mono(t.ref, "pl-no") : null, tip(el("h2", "", title), id), review ? el("span", "pl-chip", "review") : null, traceLink(run))];
       if (t) out.push(el("p", "pl-say", dot(t.state), el("b", "", stateWord(t)), " ", saying(t)));
+      if (t && quiet(t)) out.push(el("p", "pl-mu", "Nothing recorded: " + quiet(t) + (t.quiet.step ? ", at: " + t.quiet.step : "")));
       if (d && d.review_of && S.byId.get(d.review_of)) out.push(el("p", "pl-mu", "It reads ", link(runRoute(S.byId.get(d.review_of)), "", runName(S.byId.get(d.review_of)))));
       if (!id) return out.concat(stepPart(t, v));
       const open = g ? g.questions.length : 0, n = { criteria: t && t.total !== null ? t.done + "/" + t.total : null, changes: d && d.changes && d.changes.count, talk: d && (d.talk.length + open),

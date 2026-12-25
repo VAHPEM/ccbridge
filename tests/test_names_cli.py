@@ -13,7 +13,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from test_plan_link import PlanLinkBase  # noqa: E402
 from test_tasks import DETACH, git  # noqa: E402
 
-from ccbridge import names, tasks  # noqa: E402
+from ccbridge import names, names_store, tasks  # noqa: E402
 
 
 class NamesCliBase(PlanLinkBase):
@@ -156,7 +156,7 @@ class TestNamesCmd(NamesCliBase):
         self.assertNotIn("warning", out)
         self.assertEqual(self.data(p.id)["title"], "demo off when idle")
         self.assertIn("rename", p.read("decisions.md"))
-        self.assertEqual(json.loads((self.home / "names.json").read_text())["items"][p.id]["title"],
+        self.assertEqual(names_store.read()["items"][p.id]["title"],
                          "demo off when idle")
         long = "x" * 49
         p2 = self.cc("rename", p.id, long)

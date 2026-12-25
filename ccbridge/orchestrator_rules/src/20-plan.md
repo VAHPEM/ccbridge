@@ -44,10 +44,11 @@ step: spec
 ## write-checklist
 nodes: orchestrator, app, eureka
 step: spec
-- Write `- [ ] P<n>: <what must be true>` with `verify: <command>` and `note:` lines, one problem per done criterion that can be checked alone, at least two unless it is a probe. One without a `verify:` waits for your own check.
-- A verify exits 0 when the result is right and prints why it fails. It must fail on today's code, for the right reason: a crash or a missing file is no signal. Ask for a test the worker must add, and run only targeted tests; an empty test list must fail, or pytest runs the whole suite.
-- `$BEACON_CANDIDATE` is empty before there is a candidate, so write `${BEACON_CANDIDATE:-$PWD}`. Do not pipe pytest into `tail`: that hides its exit code. Use `grep`, not `rg`, and check behaviour or an anchored line, never a broad pattern. Keep check scripts in `~/.ccbridge/briefs/checks/`, and let a verify that runs a worker's tests use a temporary `HOME`.
-- The time limit is 100 seconds; raise it with `ccbridge config <full task id> verify_timeout=<s> --why "..."`.
+- Write `- [ ] P<n>: <what must be true>` with `verify: <command>` and `note:` lines, one per done criterion that can be checked alone, at least two unless a probe. No `verify:`: it waits for your check.
+- A verify exits 0 when right and prints why not. It must fail on today's code for the right reason: a crash or missing file is no signal. Ask for a test the worker must add; run only targeted tests. An empty test list must fail, or pytest runs the whole suite.
+- `$BEACON_CANDIDATE` is empty before a candidate: write `${BEACON_CANDIDATE:-$PWD}`. Never pipe pytest into `tail`: it hides the exit code. Use `grep`, not `rg`, and check behaviour or an anchored line, no broad pattern. Keep check scripts in `~/.ccbridge/briefs/checks/`; a verify that runs a worker's tests uses a temporary `HOME`.
+- If the repository has a pre-merge check, make it the checklist's last verify.
+- Time limit: 100 seconds; raise it with `ccbridge config <full task id> verify_timeout=<s> --why "..."`.
 
 ## short-path
 nodes: orchestrator, app

@@ -87,7 +87,7 @@ import argparse, contextlib, io, json, os, sys
 from pathlib import Path
 from unittest import mock
 sys.path.insert(0, sys.argv[1])
-from ccbridge import cli_remote, cli_term, jobs, orch_base, proctree, ptyhost, termauth
+from ccbridge import boardproof, cli_remote, cli_term, jobs, orch_base, proctree, ptyhost, termauth
 state = Path(sys.argv[3]) / "state.json"
 for name in ("CLAUDECODE", proctree.TAG_VAR):
     os.environ.pop(name, None)
@@ -110,6 +110,7 @@ def ask(label, *patches):
             for mod, name, only in patches:
                 st.enter_context(mock.patch.object(mod, name, failing(getattr(mod, name), only)))
             st.enter_context(mock.patch.object(cli_term, "open_in_browser", lambda url, hidden=False: None))
+            st.enter_context(mock.patch.object(boardproof, "host", lambda *a, **k: "127.0.0.1"))     # no board runs here
             st.enter_context(mock.patch.object(cli_remote, "find_tailscale", lambda: "tailscale"))
             st.enter_context(mock.patch.object(cli_remote, "dns_name", lambda cli: ("mac.example.ts.net", None)))
             st.enter_context(mock.patch.object(cli_remote, "run_serve", lambda *a, **k: (0, "", "", "", False)))

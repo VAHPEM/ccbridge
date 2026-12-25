@@ -195,6 +195,7 @@ class Endpoint(FakeMixin, ServerBase):
 
     def setUp(self):
         super().setUp()
+        (self.home / "graph-server.pid").write_text(f"{os.getpid()}\n")       # the board runs in this process
         self.fake_setup()
 
     def eureka(self, op="open", **headers):
@@ -545,7 +546,8 @@ class Endpoint(FakeMixin, ServerBase):
         with mock.patch("ccbridge.boardserver.ensure_server", return_value=("x", "not started")):
             with self.assertRaises(eureka_pane.PaneError) as cm:
                 eureka_pane.ensure_open(dict(config.load(), graph_port=dead), str(self.repo))
-        self.assertIn("not reachable", str(cm.exception))
+        self.assertIn("No ccbridge board answers", str(cm.exception))
+        self.assertIn("(not started)", str(cm.exception))
         self.assertEqual(self.logins(), before)
         with mock.patch("ccbridge.boardserver.ensure_server", side_effect=OSError("boom")):
             with self.assertRaises(eureka_pane.PaneError):

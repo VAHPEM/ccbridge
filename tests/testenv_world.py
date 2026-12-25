@@ -69,6 +69,7 @@ elif what == "run":
     with open(mine + ".new", "w") as fh: json.dump(labels(args), fh)
     os.rename(mine + ".new", mine)
     print("tests say hello", flush=True)
+    if flag("big"): sys.stdout.write("".join("%%07d\n" %% i for i in range(int(open(path("big")).read())))); sys.stdout.flush()
     while flag("hang") and os.path.exists(mine):
         if select.select([0], [], [], 0.05)[0] and not os.read(0, 1): os._exit(1)     # ccbridge is gone: a leftover
     if not os.path.exists(mine): sys.exit(137)

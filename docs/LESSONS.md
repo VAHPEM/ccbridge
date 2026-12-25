@@ -1920,6 +1920,17 @@ Task t1210-101819-ccbridge-terminal-window; code `ccbridge/winstart.py` (opens),
 - **Now:** `test_public_text_names_no_machine` fails on this machine's name or home path in a tracked text file; the scan
   of outgoing commits stays the orchestrator's. **Rule:** a spec names no machine.
 
+## A red batch that the worker could have seen (25 Dec 2026)
+- **Trap:** a worker runs only the tests related to its change, and a guard that looks at the whole repository (a table of
+  files, a line cap, a size limit of a document, a quoted rule text) is not one of them. Main moves on meanwhile.
+- **Showed up:** 13 of 42 batches merged nothing: 4 conflicts with main, 9 red suites; at least 5 of the 9 were such
+  guards, 2 were tests that fail under load. A batch takes about 3 minutes, but each miss also costs a round:
+  orchestrator, worker, verify, queue again.
+- **Now:** `tests/premerge.py` tries the merge and runs the guards on its result in seconds; `merge enqueue` refuses a sure
+  conflict at once. Both and the queue's short run read one list, `mergeq_guards.GUARDS`.
+- **Rule:** a new test that looks at the whole repository goes into that list, if it is fast and stable. Not for a test
+  that fails only under load: no such check finds it.
+
 ## Typing through an input method, and a held Backspace (25 Dec 2026)
 
 - **Trap:** xterm.js (6.0.0 and 6.1.0-beta.340) reads input-method text back from its hidden textarea in a timer, as
@@ -1940,11 +1951,48 @@ Task t1210-101819-ccbridge-terminal-window; code `ccbridge/winstart.py` (opens),
   **Rule:** measure each event kind on its own before it joins a rule ("xterm sends this itself").
 - **Rule:** record the real events first: `gnome-shell --headless` with its own HOME, XDG_RUNTIME_DIR and session bus (also
   as the system bus, or it follows the desktop's login session), keys through mutter's RemoteDesktop D-Bus interface.
-- **Not reproduced:** deleting that goes on after Backspace is released. Chrome, the WebSocket and the PTY host keep no
-  backlog, and an idle Claude Code (one DEL per 30 ms for 2 s, up to 3000 characters, long history) did 68 of 68 and was
+- **Not reproduced in Chrome:** deleting that goes on after Backspace is released. Chrome, the WebSocket and the PTY host
+  keep no backlog, and an idle Claude Code (one DEL per 30 ms for 2 s, up to 3000 characters, long history) did 68 of 68 and was
   quiet 3 to 14 ms after the release. Not measured: Claude Code while it answers, or with its event loop blocked.
 - **Trap:** a made-up program that needs 50 ms per key did go on for 1.0 s, and was taken for the cause. The fix counted one
   output as the answer to one key; Claude Code draws once for several, so it lost up to two thirds of the repeats.
 - **Now:** `holdBack` in `term_keys.js` is only a guard against a stalled pane: with no output at all, at most 16 repeats in
   2 s. A program that draws each key slower than the repeat still keeps its backlog.
 - **Rule:** a stand-in shows what could happen, not what did: measure the program of the report before you name the cause.
+- **Trap:** all of the above was measured in Chrome, but the report came from the desktop app, which is WebKitGTK. **Rule:**
+  ask which window the user has, and reproduce there first.
+- **Trap (WebKitGTK):** it writes a space at the end of the textarea as U+00A0 and makes it a space again when text follows.
+  xterm's `replace(oldValue, "")` then finds nothing: part of the line again at nearly every comma or full stop, all of it
+  for a comma after a space. The first fix sent that U+00A0 to the program, and a DEL before each next word.
+  **Now:** `val` in `imeInput`.
+- **Trap:** turning every U+00A0 of the textarea into a space also changed the ones an input method really commits ("10 km"
+  with a fixed space). **Rule:** the event's own text says which one it is.
+- **Trap (WebKitGTK):** its window process hands the page one key at a time and keeps the rest. GTK had the release after
+  1 ms, but a busy page (load, 4K) still got up to 27 Backspaces in the next 1.6 s. No script can see those keys, so
+  `holdBack` could not help. **Now:** the window (`too_fast` in `deskapp_win.py`) drops a repeat while two are on their way.
+- **Trap:** a script sent after a key (`evaluate_javascript`) is not queued behind the keys that wait: as an answer it came
+  too early after fast typing (1.7 s again). The page must answer from its own keydown (`TAKEN_JS`).
+- **Trap:** mouse events made by a script do not end a composition as a real click does: text seemed lost in WebKitGTK only
+  because of that. The lab moves a real pointer (mutter's `NotifyPointerMotionRelative`).
+
+## A real finding recorded as not reproduced (25 Dec 2026)
+- **Trap:** `review apply` ran a reviewer's demo with ccbridge's own checkout on `PYTHONPATH`
+  (`bin/ccbridge` puts it there), while the demo sets `PYTHONPATH` only when none is set: it found
+  no pytest and printed no `DEFECT`; it could also have imported main's code instead of the tree
+  under review.
+- **Showed up:** two real findings of medium severity were recorded as `not reproduced`; run by
+  hand on the same tree both printed `DEFECT`.
+- **Now:** `orch_review.run_demo` runs a demo in `runner.child_env()`; test
+  `test_review_demo_env_without_ccbridges_checkout`.
+- **Rule:** a finding that was not reproduced is run once by hand before it is dropped.
+
+## A broker's socket in the box, and its server's data (2026-12-25)
+- **What happened:** the socket was a mount of its own in the box, so nobody could remove it. The folder around it was no mount: a job renamed
+  the folder and could have put its own socket at the old path. **Now:** the folder is the mount, read-only, and its parent is one, too.
+  **Rule:** for "cannot be replaced" try to rename every folder of the path, not only the file.
+- **Trap:** `os.memfd_create` is missing in a Python built against an old glibc (uv's 3.9), also on a new Linux. A child's stdin carries data as well.
+- **Trap:** a name used only in a `finally` (`_unlink`, defined in another module) failed there without a word, as the server's stderr is
+  /dev/null; only the tests that count what is left saw it.
+- **What happened:** the broker's server ignored SIGTERM while it cleaned up; a run it was just starting inherited that through exec, could not
+  be ended, and its container outlived the job. **Now:** a handler that does nothing, which exec resets to the default.
+  **Rule:** `SIG_IGN` is inherited by every program started after it, by any thread: use an empty handler where a child may still start.

@@ -19,6 +19,7 @@ from ccbridge.runner import main as runner_main
 
 pytestmark = real_box
 OK = "\necho '{\"type\": \"result\", \"subtype\": \"success\", \"is_error\": false, \"session_id\": \"s\", \"result\": \"ok\"}'\n"
+JOB = '20260101-000000-x%d' % os.getpid()
 
 
 def mark(w):
@@ -30,7 +31,7 @@ def started(w, script, **meta):
     """A job of a stand-in Claude Code (a shell script), run by the real runner in this process -> the job."""
     prog = w.file(w.user / "venvs" / "claude", "#!/bin/sh\n" + script)
     prog.chmod(0o755)
-    d = w.H / "jobs" / "20260101-000000-x"
+    d = w.H / "jobs" / JOB
     d.mkdir(parents=True)
     (d / "brief.md").write_text("hello")
     m = dict({"id": d.name, "kind": "claude", "status": "starting", "cwd": str(w.wt), "repo": str(w.repo), "claude": str(prog),
@@ -218,6 +219,16 @@ def test_a_box_that_never_answers_is_ended(world, monkeypatch, tmp_path):  # noq
     monkeypatch.setattr(box, "START_S", 0.5)
     with pytest.raises(box.BoxError, match="no word"):
         run(box.suite(cfg(), str(world.wt)), ["true"])
+
+
+def test_box_own_exit_code_is_reported(world, monkeypatch):  # noqa: F811
+    fake = world.file(world.tmp / "fake-bwrap.sh",
+                      "#!/bin/sh\nexec /usr/bin/python3 -c 'import os, sys, time; os.closerange(3, 256); "
+                      "time.sleep(0.2); sys.exit(3)'\n")
+    fake.chmod(0o755)
+    monkeypatch.setattr(box, "BWRAP", str(fake))
+    with pytest.raises(box.BoxError, match="exit 3"):
+        box.popen(box.suite(cfg(), str(world.wt)), ["true"], str(world.wt))
 
 
 def test_the_exit_code_and_a_signal_reach_the_program_alone(world):  # noqa: F811

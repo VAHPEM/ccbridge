@@ -11,7 +11,7 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import test_merge_queue as mq  # noqa: E402
 
-from ccbridge import (cli, config, mergeq, mergeq_patch as mp, mergeq_run, orch_ident, orch_merge,  # noqa: E402
+from ccbridge import (cli, config, mergeq, mergeq_guards, mergeq_patch as mp, mergeq_run, orch_ident, orch_merge,  # noqa: E402
                       orchestrator, tasks)
 from ccbridge.orch_base import OrchestratorError  # noqa: E402
 
@@ -125,8 +125,8 @@ class TestShortlist(Base):
         self.assertEqual(self.whole()[0]["tree"], self.main_tree())
 
     def test_mergeq_shortlist_config(self):
-        self.assertEqual(config.DEFAULTS["merge_shortlist"],
-                         ["tests/test_store_inventory.py", "tests/test_store_schema.py"])
+        self.assertEqual(config.DEFAULTS["merge_shortlist"], mergeq_guards.GUARDS)
+        self.assertLessEqual({"tests/test_store_inventory.py", "tests/test_store_schema.py"}, set(mergeq_guards.GUARDS))
         for bad in (SHORT, [1], {"proj": []}):
             with self.assertRaisesRegex(SystemExit, "merge_shortlist"):
                 self.write_cfg(merge_shortlist=bad)

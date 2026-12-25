@@ -833,6 +833,7 @@ class TestLinuxOpenUrl(Base):
         self.patch(cli_term, "PAGE_S", 5.0)
         self.slept = []
         self.patch(cli_term, "_sleep", self.slept.append)
+        self.patch(cli_term.boardproof, "host", lambda port, v6=False: "127.0.0.1")     # no board runs here
 
     def xdg(self, text=FAKE_XDG):
         (self.bin / "xdg-open").write_text(text)

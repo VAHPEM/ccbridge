@@ -8,12 +8,13 @@ import json
 import pathlib
 import sys
 
-sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+sys.path[:0] = [str(pathlib.Path(__file__).resolve().parent), str(pathlib.Path(__file__).resolve().parents[1])]
 import common  # noqa: E402
+import dossier  # noqa: E402
 
 
 def folder(task):
-    return next((h / "tasks" / task for h in common.homes() if (h / "tasks" / task / "task.json").exists()), None)
+    return next((h / "tasks" / task for h in common.homes() if dossier.data(h / "tasks" / task)), None)
 
 
 def every(rows, n):
@@ -28,7 +29,7 @@ def load():
         if q["kind"] != "need_info" or q["status"] != "answered" or not q["answer"]:
             continue
         f = folder(q["run"])
-        t = json.loads((f / "task.json").read_text()) if f else {}
+        t = dossier.data(f) if f else {}
         out.append({"id": hashlib.sha256(f"{q['run']}#{q['id']}".encode()).hexdigest()[:10], "task": q["run"], "qid": q["id"],
                     "repo": pathlib.Path(str(t.get("repo") or "unknown")).name, "asked": q["asked_ts"], "answered": q["answered_ts"],
                     "node": f"{q['node_id'] or ''} {q['node_title'] or ''}".strip(), "kind": q["kind"], "question": q["question"],

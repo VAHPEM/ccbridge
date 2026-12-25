@@ -10,16 +10,22 @@ and logged in to the Terminal tab. No browser takes part. On a Mac the command s
   not trusted), `app uninstall` removes them and the icon files. After moving the checkout, install again.
 - **Full screen:** F11 switches; the bar at the top has "Exit full screen", "Minimize", "Close" and "Reload". The
   last state is remembered (`~/.ccbridge/app/window.json`).
-- **Keys:** Ctrl+Shift+C copies, Ctrl+Shift+V pastes, a middle click pastes the selected text. All other keys go to the
-  page.
+- **Keys:** F5 does what "Reload" does: it checks the board and the login, then loads the page again with every changed
+  script. Ctrl+Shift+C copies, Ctrl+Shift+V pastes, a middle click pastes the selected text. All other keys go to the
+  page; Ctrl+R too, it is the shell's history search.
+- **A held Backspace** goes to the page only as fast as the page takes it, so deleting stops with the key. On a busy page
+  it deletes more slowly. A WebKitGTK before 2.40 cannot tell how fast that is: every repeat goes to the page there, and
+  deleting can go on after the release (tested only with a stand-in for such a version).
+- **After an update of ccbridge** a window that is already open keeps its old page until F5 or "Reload"; changes to the
+  window itself (its keys) need the app closed and opened again.
 - **One window per user:** a second click brings the open one to the front. Closing it ends only the window: the board,
   its panes and all jobs go on.
 - **Links** to other addresses open in the default browser; only the board itself loads in the window. Downloads and
   requests for camera, location or notifications are refused.
 - **The board does not answer:** the app runs `ccbridge serve` and shows "Starting the board…"; a failure shows its
-  reason and "Try again". A login is given only when the port is held by the board
-  you started: the process that `~/.ccbridge/graph-server.pid` names, checked at the start and at every "Reload".
-  Another program on the port gets none, even one that answers like the board.
+  reason and "Try again". A login is given only when the board answers and the port is held by a
+  process of your own account that `~/.ccbridge/graph-server.pid` names, checked at the start and at every "Reload".
+  Any other program gets none, even one that answers like the board.
 - **The window does not open:** run `ccbridge app` in a terminal, it prints the reason; the window's output is in
   `~/.ccbridge/app/app.log`.
 
@@ -57,13 +63,21 @@ same way for it: the launcher's own command, `ccbridge app`, ran live only up to
 
 - **Window:** starts full screen; F11, the bar's buttons, resize (the shell saw 198x55, then 132x44 characters);
   remembered state; a click on the launcher restores a minimized window; own icon in the dock.
-- **Terminal:** typing with all punctuation, Vietnamese through ibus-unikey ("tiếng Việt đây là thử nghiệm"), copy,
-  paste with accents and several lines, middle-click paste, long output.
+- **Terminal:** typing with all punctuation, Vietnamese through ibus-unikey ("tiếng Việt đây là thử nghiệm": one phrase
+  with no comma or full stop, so this run missed the faults found on 25 Dec, see below), copy, paste with accents and several lines, middle-click paste, long output.
 - **Login:** present at the start; gone after the close button and after the process was told to end; a new one after
   `term logout` and Reload; none given to another program on the port.
 - **Board:** started when none ran (through the test script's `serve`); its failure page and "Try again"; board and
   pane live on after closing.
 - **Launcher:** installed into a scratch home, trusted, accepted by `desktop-file-validate`.
+
+**25 Dec 2026, Vietnamese and a held Backspace** (WebKitGTK 2.52.6, ibus-unikey Telex, GNOME 50 on Wayland without a
+screen, keys through mutter, a recording program in the pane, a machine under heavy load): whole sentences with commas and
+full stops, normal and fast, reach the program exactly. Backspace held for 2 s: the last one reached the program 0 to
+0.15 s after the release in all runs but one (0.26 s, the window itself was late then), also at 3840x2160, with a page kept
+busy for 60 of every 65 ms, and after 300 typed keys; before, up to 1.6 s. Not counted: two runs on such a page that had not
+finished the 300 typed keys at the end of the hold (keys typed before still come first). An idle page gets every repeat.
+F5 fetched changed scripts. Not tested: Claude Code itself in the pane, X11.
 
 **Not tested:** a click on the icon in the real desktop session (with `ccbridge app` and `ccbridge serve` themselves),
 the two real screens, and the board with real Claude Code panes in this window.

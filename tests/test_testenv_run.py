@@ -392,12 +392,12 @@ def command(*argv):
     return code, out.getvalue()
 
 
-def test_env_run_a_job_gets_no_broker_yet_and_never_docker():
+def test_env_run_a_job_without_a_broker_never_gets_docker():
     with mock.patch.object(cli_test.logs, "identity", lambda: ("t1/j1", "j1")), \
             mock.patch.object(testenv, "run", side_effect=AssertionError), \
             mock.patch.object(orchestrator, "refuse_inside_worker", side_effect=AssertionError):
         code, out = command()
-    assert code == 125 and out.startswith("ccbridge test: no broker yet") and len(out.splitlines()) == 1
+    assert code == 125 and out.startswith("ccbridge test: no broker: ") and len(out.splitlines()) == 1
 
 
 def test_env_run_a_worker_without_a_job_is_refused_before_anything_else():

@@ -5,7 +5,7 @@ import os
 import re
 from pathlib import Path
 
-from . import siblings
+from . import mergeq_guards, siblings
 
 DEFAULTS = {       # a `~/<repo>` of siblings.REPOS: the folder beside the main checkout when it exists
     "permission_mode": "auto",          # how Claude Code starts; "auto" = its classifier reviews each action
@@ -85,9 +85,9 @@ DEFAULTS = {       # a `~/<repo>` of siblings.REPOS: the folder beside the main 
     "merge_suite": {"ccbridge": "tests/run_suite.sh --"},   # repo name -> suite command (`--`: rerun_argv keeps the script)
     "merge_timeout": 3600, "stopall_grace_min": 5,  # s per suite run (group killed after); safe Stop all's limit, min
     "pause_apps": [], "pause_app_quiet_min": 10, "pause_unload_models": True,   # pause.py: [{"name", "path"}]: no new work while one is open + min; pause_ollama.py
-    "merge_shortlist": ["tests/test_store_inventory.py", "tests/test_store_schema.py"], "merge_batch": 3, "mergeq_restore_wait_max_min": 20,   # test files run before a batch's whole suite (those the tree has); tasks per suite run; mergeq_yield: min a batch waits for panes
+    "merge_shortlist": list(mergeq_guards.GUARDS), "merge_batch": 3, "mergeq_restore_wait_max_min": 20,   # tests run before a batch's whole suite (those the tree has); tasks per suite run; mergeq_yield: min a batch waits for panes
     "auto_round": {},                   # REQ-16's automatic round (`orch_auto`, every tick / watch), per repo: off unless true
-    "heads_up": True, "heads_up_slot_wait_min": 20, "heads_up_overlap_min": 5,     # orch_headsup: who collides
+    "heads_up": True, "heads_up_slot_wait_min": 20, "heads_up_overlap_min": 5, "helpers_quiet_min": 20,     # orch_headsup: who collides; helper_quiet: a running job without a record this long is marked (0 = off)
     "heads_up_reply_min": 15, "heads_up_reply_repeat_min": 60, "auto_round_grace": 120, "next_step": "review",  # reminders; auto round; next_step.py: off | review
     "overview_batch_min": 15, "overview_event_hours": 24, "overview_events_max": 50, "overview_notify": True,  # docs/overview.md
     "overview_model": "sonnet", "overview_relay_max_age_min": 240,      # the Overview pane's model; a relay's max age
@@ -326,9 +326,9 @@ def validate(cfg):
     if isinstance(rl, bool) or not isinstance(rl, int) or rl < 1 or not isinstance(rp, dict) or not all(
             isinstance(v, list) and all(isinstance(g, str) and g for g in v) for v in rp.values()):
         raise SystemExit("ccbridge: review_min_lines must be a whole number >= 1, review_risk_paths an object: repo name -> a list of path globs")
-    from . import box, ext, localmodel, orch_headsup, overview_watch, resources, small_path, store, traceon, webmachine        # late: they import config
+    from . import box, ext, helper_quiet, localmodel, orch_headsup, overview_watch, resources, small_path, store, traceon, webmachine        # late: they import config
     ext.validate_plugins(cfg)
-    for m in (resources, orch_headsup, overview_watch, traceon, store, box, localmodel, small_path, webmachine):
+    for m in (resources, orch_headsup, overview_watch, traceon, store, box, helper_quiet, localmodel, small_path, webmachine):
         m.check_config(cfg)
     for key in ("worktree_links", "commit_trailers", "finish_exclude", "merge_shortlist", "test_env"):
         if not isinstance(cfg[key], list) or not all(isinstance(x, str) for x in cfg[key]):

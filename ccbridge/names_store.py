@@ -13,12 +13,13 @@
 REPO is the repo root path at numbering time; its identity is that path now, through `termalias` (rename aliases),
 so a renamed repo keeps its numbers and two repos with one folder name never share them. Numbers are never reused:
 an entry is never removed, the next number is the highest one ever given in its counter + 1 (plans per repo, tasks
-per plan / REQ / repo for no-plan tasks, reviews per implementation task). Standard library only."""
+per plan / REQ / repo for no-plan tasks, reviews per implementation task). Config `store` "on": the items are rows of the
+table `names` (`store_names`), behind the same functions. Standard library only."""
 import os
 import re
 import time
 
-from . import config, jobs, termalias
+from . import config, jobs, termalias, watch_round
 
 ID_TS = re.compile(r"^t(\d\d)(\d\d)-(\d\d)(\d\d)(\d\d)")
 FINAL = ("done", "abandoned")
@@ -33,11 +34,33 @@ def lock_path():
     return config.home() / "names.lock"
 
 
+def _store():
+    """The module `store_names` with the store on, else None."""
+    from . import tasks
+    if not tasks.on():
+        return None
+    from . import store_names
+    return store_names
+
+
 def read():
+    if _store():
+        return _store().read()
     doc = jobs.read_json(path(), None)
     if not isinstance(doc, dict) or not isinstance(doc.get("items"), dict):
         return {"v": 1, "items": {}}
     return doc
+
+
+def stamp():
+    """Changes whenever `read` may give something else."""
+    if _store():
+        return _store().stamp()
+    try:
+        st = os.stat(path())
+    except OSError:
+        return None
+    return st.st_mtime_ns, st.st_size, st.st_ino
 
 
 def repo_root(p):
@@ -249,6 +272,8 @@ def allocate(t, want=None):
     plan link (`want=("tp", plan id)`). Never raises: a failure leaves it unnumbered (backfill numbers it). -> bool."""
     try:
         d = t.data
+        if _store():
+            return bool(_store().assign([(t.id, d, want)], Alloc, Repos()))
         config.home().mkdir(parents=True, exist_ok=True, mode=0o700)
         with jobs.locked(lock_path()):
             doc = read()
@@ -262,6 +287,8 @@ def allocate(t, want=None):
 
 def retitle(tid, title):
     """`ccbridge rename`: the stored display title of a numbered item (the caller wrote task.json). -> bool."""
+    if _store():
+        return _store().retitle(tid, title)
     config.home().mkdir(parents=True, exist_ok=True, mode=0o700)
     with jobs.locked(lock_path()):
         doc = read()
@@ -278,7 +305,11 @@ def backfill(dry_run=False):
     Deterministic and idempotent; touches only the store (dry run: nothing). -> (newly numbered ids, kept count)."""
     root = config.tasks_dir()
     dossiers = []
-    if root.is_dir():
+    if _store():
+        from . import tasks
+        with watch_round.one():         # all documents in one answer
+            dossiers = [(created_of(t.id, d), t.id, d) for t in tasks.all_tasks() for d in [t.data]]
+    elif root.is_dir():
         for e in os.scandir(root):
             d = jobs.read_json(os.path.join(e.path, "task.json"), None) if e.is_dir() else None
             if isinstance(d, dict):
@@ -291,6 +322,11 @@ def backfill(dry_run=False):
         return new, len(dossiers) - len(new)
     if dry_run:
         return run(read())
+    if _store():
+        have = read()["items"]
+        todo = [(tid, d, None) for _ts, tid, d in dossiers if tid not in have]
+        new = _store().assign(todo, Alloc, Repos()) if todo else []
+        return new, len(dossiers) - len(new)
     config.home().mkdir(parents=True, exist_ok=True, mode=0o700)
     with jobs.locked(lock_path()):
         doc = read()

@@ -16,7 +16,7 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from test_graph_host import GraphBase, direct  # noqa: E402
 
-from ccbridge import graphserver, ledgerio  # noqa: E402
+from ccbridge import boardproof, graphserver, ledgerio  # noqa: E402
 
 REAL_MAIN_CHECKOUT = graphserver.main_checkout
 
@@ -82,6 +82,7 @@ class TestGraphRestart(GraphBase):
 
     def test_graph_restart_same_code_kept(self):
         self.assertEqual(direct(ledgerio.ensure_server(self.cfg)[1]), "started")
+        boardproof.host(self.port, wait=0)       # graph-server.pid names it by now: it gets the login
         pid = self.pid()
         self.assertEqual(ledgerio.ensure_server(self.cfg)[1], "already running")
         self.assertEqual(self.pid(), pid)
@@ -132,6 +133,7 @@ class TestGraphRestart(GraphBase):
         with mock.patch.object(graphserver, "current_code", return_value="0" * 16):   # the checkout changed
             _, what = ledgerio.ensure_server(self.cfg)
         self.assertEqual(direct(what), f"replaced the graph server running other code (pid {old}); started")
+        boardproof.host(self.port, wait=0)       # graph-server.pid names the new one
         self.assertTrue(gone(old))
         self.assertNotEqual(self.pid(), old)
         self.assertEqual(self.get(f"127.0.0.1:{self.port}")[0], 200)

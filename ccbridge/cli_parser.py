@@ -11,7 +11,7 @@ from .cli_board import add_board_parsers, add_recover_parser, cmd_board, cmd_res
 from .cli_frozen import cmd_refresh_frozen
 from .cli_stray import cmd_stray
 from .cli_term import cmd_term
-from .cli_repo import add_share_parsers, cmd_repo
+from .cli_repo import add_repo_parsers, add_share_parsers, cmd_repo
 from .cli_review import add_review_parsers
 from .cli_watch import cmd_watch
 from .cli_jobs import (cmd_beacon, cmd_digest, cmd_list, cmd_result, cmd_resume, cmd_run, cmd_status, cmd_stop,
@@ -410,7 +410,7 @@ def build_parser():
     p.add_argument("job_dir")
     p.set_defaults(fn=lambda a: __import__("ccbridge.runner", fromlist=["main"]).main(a.job_dir))
 
-    p = sub.add_parser("repo", help="Terminal tab repos: new (new-repository[-N], git init, Ve's empty commit), list, "
+    p = sub.add_parser("repo", help="Terminal tab repos: new (new-repository[-N], git init, Ve's empty commit), add (existing repositories), list, "
                        "rename (once Ve agreed the product's name), delete (to the Trash)")
     rsub, one = p.add_subparsers(dest="op", required=True), "its path, or the name of a registered repo"
     rsub.add_parser("new", help="create the first free DIR/new-repository[-N] and register it").add_argument(
@@ -428,7 +428,7 @@ def build_parser():
                         "(no --confirm: only shows what would move)")
     r.add_argument("path", help="the repo path as runs.json gives it")
     r.add_argument("--confirm", metavar="NAME", help="the folder's name, typed again")
-    add_share_parsers(rsub, one), p.set_defaults(fn=cmd_repo)
+    add_repo_parsers(rsub), add_share_parsers(rsub, one), p.set_defaults(fn=cmd_repo)
 
     p = sub.add_parser("watch", help="one line per event that needs the orchestrator, silent otherwise, "
                        "never twice; starts queued tasks like tick; exits when everything watched is over")

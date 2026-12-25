@@ -14,7 +14,9 @@
      "slowest": the id of the link of measure "wait" with the largest median (then longest), or None}
 
 Every row but `total` also has `used`: somebody worked there in the range (True / False; None: cannot be known). `count` alone
-does not say it: a run that began before the range works in it, a merge queue with only red results was used.
+does not say it: a run that began before the range works in it, a merge queue with only red results was used. The roles
+`postgresql` and `langfuse` count nothing: their `used` is the setting as it is now (`store` on, `traces_otlp_url` set), in any
+range. The address itself never leaves this module.
 Times are unix seconds. **None = cannot be known from the files; 0 = looked, and there was none.** `partial`: at least one
 part of a sum is unknown (a stopped run without a price, an unreadable ledger), so tokens / usd / count are "at least".
 Roles add up; links do not: the value of a hand-over is the value of the work behind it (`finding`: of the reviews).
@@ -52,7 +54,7 @@ LINKS = (                                        # id, from, to, kind (STORE.md'
 ROLES = {                                        # role -> its own fields beside FIELDS
     "ve": (), "orchestrator": ("handovers",), "eureka": (), "decider": (), "builder": ("tasks",),
     "reviewer": ("findings",), "gate": ("passed", "failed"), "merge_queue": ("red",), "github": ("queued", "direct"),
-    "mast": (), "lab": (), "ccbridge": ()}
+    "mast": (), "lab": (), "ccbridge": (), "postgresql": (), "langfuse": ()}
 MODELS = ("local", "haiku", "sonnet", "opus", "fable", "other")
 TOTAL = ("count", "running", "tokens", "usd")
 NAMES = frozenset([f"link.{x[0]}.{f}" for x in LINKS for f in FIELDS]
@@ -321,6 +323,7 @@ class _Facts:
         b, r, every = c["builder"], c["reviewer"], [x for v in q.values() for x in v]
         mine, waits, ready = q.get("builder", []), [x[1] for x in every], self.ready_waits()
         build, review = self.work("builder"), self.work("reviewer")
+        cfg = config.load()
         lab = sum(s["lab"] for x in self.mine if self.within(x["start"]) for s in x["seen"])
         took, red = [x[2] for x in self.batches], self.red
         queued = sum(1 for v in self.merges.values() if v[1] is not None)
@@ -341,6 +344,7 @@ class _Facts:
         eureka.update(count=reqs)
         roles = {
             "ve": unknown, "decider": unknown, "eureka": eureka,
+            "postgresql": dict(unknown, used=cfg["store"] == "on"), "langfuse": dict(unknown, used=bool(cfg["traces_otlp_url"])),
             "mast": _row(lab, used=any(s["lab"] for x in self.mine if self.busy(x) for s in x["seen"])),
             "lab": _row(None if lab else 0),
             "orchestrator": _row(len(every) - waits.count(None), waits, open=waits.count(None),

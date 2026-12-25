@@ -195,6 +195,10 @@ None here yet; layout from `eureka_store.py`.
 | `scratch/*` (any other name) | (a pane, a plugin's suite) | the same | - | 30,000 files | for ever | file: trial checkouts and drafts |
 | `reports/<repo>/*` | (a pane) | Ve | - | 0 | for ever | file: documents for Ve |
 | `briefs/*` | (an orchestrator) | tasks at creation | - | 1.2k / 5.0k | for ever | file: a person's or orchestrator's drafts |
+| `testenv/run-<pid>-<start>-<random>/src/*` | testenv, testenv_files | the test container (read-only) | per `ccbridge test` | at most 512M | the run; a killed run's: until the next one or `ccbridge cleanup` | file: the snapshot that Docker mounts |
+| `testenv/build-<repo>.lock` | testenv | - | held over an image build | 0 | for ever | file: held across subprocesses |
+| `testenv/build-<repo>.log` | testenv | testenv (a failed build's end), a person | per image build | - | rewritten | file: raw output of a child |
+| `testenv/used/<image>@<hash>` | testenv | testenv (its time is the image's last use) | per `ccbridge test` | 0 | until its image goes, 14 days unused | file: only its time counts, and Docker owns the image |
 | `worktrees/<id>/*` | worktree, orch_tasks, harness | workers | per task | 524M in all | until teardown | file: git worktrees |
 | `audits/*` | (plugin tokaudit) | the plugin | per audit | 1.2k / 15k | for ever | file: the plugin owns it |
 | `mast-stage/<task>/*` | (plugin mast) | the plugin | per Mast task | - | per task | file: the plugin owns it |
@@ -261,13 +265,15 @@ wait for one another; a run folder can be moved or deleted whole. The store hold
 ### 1.8 For the scanner
 
 Modules that call a write function but own no row above (helpers used by the owners, or writers outside `H`):
-`proctree`, `cli_repo`, `untrusted`.
+`proctree`, `cli_repo`, `untrusted`, `testenv_setup` (an image build's input, a tar in testenv's nameless temporary file).
 Names in the code that are no state of ccbridge: `AGENTS.md`, `CLAUDE.md`, `.mcp.json`, `.claude.json`, `settings.json`,
 `settings.local.json`, `SUMMARY.md`, `_demo.sh`, `rules.md`, `tokens.md`, `eureka.md`, `overview.md`, `handoff.md`, `index.html`,
 `map.json` (`web/`, the Map's drawing), `requirements-store.txt`, `CLAUDE.local.md`, `addon-fit.js`, `xterm.js`, `xterm.css`, `__init__.py`, `__main__.py`, `termask.py`, `termhook.py`, `ext.py`, `jobkill.py`,
 `ledgerio.py`, `mergeq*.py`, `orch_base.py`, `orch_finish.py`, `orch_merge.py`, `orch_trailers.py`, `proctree.py`, `pty*.py`,
 `resources.py`, `tasks.py`, `term*.py`, `termauth.py`, `untrusted.py`, `webterm*.py`, `worker_sandbox.py`, `worktree.py`,
-`launchlog.py`, `_test.py`, `box_seal.py`, `seal.py`, `lab_relay.py`, `keybindings.json` (Claude Code's), `direct_url.json` (pip's), `docker.sock`.
+`launchlog.py`, `_test.py`, `box_seal.py`, `seal.py`, `lab_relay.py`, `keybindings.json` (Claude Code's), `direct_url.json` (pip's), `docker.sock`,
+`harness.py`, `env.json` (`<repo>/tests/container/`, a person's; only read). `testenv_files.py`'s patterns of names, for what a snapshot leaves
+out: `*.key`, `*secret*.json`, `credentials*.json`; for the new files that go in: `*.css`, `*.js`, `*.sh`.
 Paths of other repos in `config.py`'s review rules: `mast*.py`, `orch_mast.py`, `policy.py`, `envelope.py`, `remote.py`, `jobs.py`,
 `safety.py`, `output.py`, `gate*.py`, `hooks.py`. URL paths and hosts: `runs.json`, `runs-delta.json`, `eureka.json`, `overview.json`,
 `home.json`, `plans.json`, `machine.json`, `machine-live.json`, `pair.js`, `ntfy.sh`. `Node.js` is a label on the Machine page. `run_parallel.py` is matched in a command line.

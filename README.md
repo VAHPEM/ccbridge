@@ -478,6 +478,7 @@ The run board (`http://127.0.0.1:8765/`, port `graph_port`) has a **Terminal tab
 Mac, plus the repos made with **+ New**); click one and the right side shows its Claude Code
 panes, full height. Opening a repo starts only **Claude Code 1** (if it does not run yet); a plain shell opens only
 when you ask for it (**+** → **Terminal**).
+To put repositories you already have on the list, run `ccbridge repo add PATH [PATH ...]` with their top folders.
 
 **Claude in Chrome.** Every Claude Code pane starts with `--chrome`, so its orchestrator can drive your real Chrome
 (your sign-ins; each session works in its own tab group) for live checks of the UI; the Terminal pane never gets it.

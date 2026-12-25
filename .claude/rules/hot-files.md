@@ -9,8 +9,14 @@ paths:
   - "tests/test_eureka_cli.py"
   - "tests/test_web_board.py"
   - "tests/test_web_terminal.py"
+  - "ccbridge/termlaunch.py"
+  - "tests/test_termlaunch.py"
+  - "tests/test_req_bg.py"
+  - "tests/test_watch_round_cost.py"
+  - "tests/test_term_e2e.py"
+  - "tests/test_plugin_checkouts.py"
 ---
-# Hot files (re-read 35-49x per run)
+# Hot files (named or re-read many times per run)
 - `rg -n NAME FILE` first, then Read with offset/limit (<= 120 lines). Never re-Read a file you just Edited.
 - Keep the line numbers from the first `rg -n` and reuse them; do not re-Read to "check" an edit.
 - Run only `-k <keyword>` on these tests, with `| tail -n 20`. Send anything longer to a file and quote the path.

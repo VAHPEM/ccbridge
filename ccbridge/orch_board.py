@@ -242,7 +242,7 @@ def board_items(cfg, include_done=3, factory=None):
 
 
 def _board_items(cfg, include_done, factory):
-    from . import next_step
+    from . import next_merge, next_step
     quiet, show_rows = orch_quiet.current()
     ts = tasks.all_tasks()
     sts = {t.id: t.status() for t in ts}
@@ -271,14 +271,15 @@ def _board_items(cfg, include_done, factory):
         rn = review_need.of_view(cfg, t, v, ts, rcache)
         if rn:      # REVIEW-STEP: one non-blocking line (signal per tree state); `review skip` silences it
             a, sig = (f"{a}; {rn['part']}" if a else rn["part"]), sorted(set(sig) | {rn["sig"]})
-        a = a and a + next_step.say(cfg, t, v, ts)      # what a rule does next with it, and when
+        a, wait = a and a + next_step.say(cfg, t, v, ts), next_merge.signals(cfg, t) if a else {}     # what a rule does next, or why none does
+        sig = sorted(set(sig) | set(wait))
         if a and factory and v["req"]:
             eurekas = _eurekas(states) if eurekas is None else eurekas
             if v["req"] in eurekas:
                 a = None
         if a:
             items.append({"id": v["id"], "status": v["status"], "attention": a, "waits_for_finish": waits_for_finish(v),
-                          "signals": sig, "decisions": dict(dw), "lines": {rn["sig"]: rn["line"]} if rn else {},
+                          "signals": sig, "decisions": dict(dw), "lines": dict({rn["sig"]: rn["line"]} if rn else {}, **wait),
                           "pending": [{"id": p["id"], "pending_ts": p.get("pending_ts")} for p in v["pending"]]})
             todo.append((f"  {named(v['id'])}: {a}", items[-1]))
     from .orch_merge import merge_items     # merge queue results (24 h); next: held follow-ups (their repo's orchestrator; auto_off / Ask-Ve: per repo)

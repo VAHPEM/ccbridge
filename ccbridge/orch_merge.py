@@ -10,6 +10,8 @@ from .orch_base import OrchestratorError, refuse_inside_worker
 from .orch_finish import finish_checks
 
 STATUS_RESULTS = 8
+BY_HAND = object()         # `enqueue`'s `rule` when a person or orchestrator queues it
+PARTS = ("tree", "patch", "review", "since")
 
 
 def merge_refusal(t, cfg):
@@ -32,11 +34,15 @@ def refuse_conflict(t, cfg, name):
                                 "again. Nothing was changed")
 
 
-def enqueue(t, cfg, trailers=None, message=None, rule=None):
+def enqueue(t, cfg, trailers=None, message=None, rule=BY_HAND):
     """Queue task `t` for its repo's merge queue after the owner's own verify. -> output lines. `rule`: by rule, what
-    `merge_checks.run_again` gave; refused unless `merge_rule.why_not` still has no reason. By hand on a rule's entry: it
-    becomes one by hand."""
+    `merge_checks.run_again` gave; refused unless `merge_rule.why_not` still has no reason, and also when it gave nothing (None:
+    the checks refused the task): only leaving `rule` out means by hand. By hand on a rule's entry: it becomes one by hand."""
     refuse_inside_worker()
+    if rule is BY_HAND:
+        rule = None
+    elif not isinstance(rule, dict) or not all(rule.get(k) for k in PARTS):
+        raise OrchestratorError(f"refused: {t.id} was to be queued by rule without the work its checks passed on; nothing was queued")
     began = time.time()
     d = t.data
     if d.get("mode") == "plan":
@@ -69,8 +75,10 @@ def enqueue(t, cfg, trailers=None, message=None, rule=None):
         return [f"{t.id} was in the merge queue of {name} by rule; its entry is one by hand now" + (
             " (its batch runs already: the commit message stays)" if where == "batch" and (message or trailers) else "")
                 ] + mergeq.ensure_runner(name) + warn
+    from . import next_shadow
     refuse_conflict(t, cfg, name)
     warn = warned()
+    queued = (lambda: None) if rule else next_shadow.before_queue(cfg, t)
     entry = {"task": t.id, "trailers": list(trailers or []), "message": message,
              "enqueued": jobs.now_iso(), "enqueued_ts": began if rule else time.time()}
     if rule:
@@ -88,22 +96,38 @@ def enqueue(t, cfg, trailers=None, message=None, rule=None):
     pos = mergeq.update(name, fn)
     if pos is False:
         raise OrchestratorError(f"task {t.id} is already in the merge queue of {name}")
+    queued()
     t.note(f"merge queue: enqueued in {name} (position {pos})")
     t.log_decision(("by rule: " if rule else "") + "merge enqueue", t.id, f"queue={name}; position={pos}", "")
     return [f"queued {t.id} in the merge queue of {name} (position {pos}); `ccbridge watch --task {t.id}` says "
             "merge_done / merge_failed / merge_conflict"] + mergeq.ensure_runner(name) + warn
 
 
-def dequeue(t, why=None):
-    """Take the queued task `t` out of its repo's merge queue: its owner (or Ve's shell) only, and only while no batch
-    holds it. One read-modify-write under the state's flock, the lock `take` starts a batch under. -> output lines."""
+def would_refuse(t, cfg, rule):
+    """Raise what `enqueue(rule=rule)` would raise now; queue nothing (`next_step` = `shadow`)."""
+    from . import merge_rule
+    if why := merge_refusal(t, cfg):
+        raise OrchestratorError(f"refused: {why}")
+    refuse_conflict(t, cfg, mergeq.name_of(t.data["repo"]))
+    if why := merge_rule.why_not(cfg, t, {"task": t.id, "rule": dict(rule), "enqueued_ts": time.time()}):
+        raise OrchestratorError(f"refused: {t.id} does not merge by rule: {why}")
+
+
+def owners_only(t, what):
+    """Refuse a worker, and everybody but the owner of `t` (or Ve's shell). -> who calls."""
     refuse_inside_worker()
     orch_owner.refuse_not_owner(t)
     me, _repo, src = orch_ident.whoami()
     owner = orch_owner.effective_owner(t)
     if src == "worker" or (owner and me not in (owner, orch_ident.UNKNOWN)):
-        raise OrchestratorError(f"refused: only the owner of task {t.id} ({owner or 'unknown'}) takes it out of the "
-                                f"merge queue, this caller is {me}")
+        raise OrchestratorError(f"refused: only the owner of task {t.id} ({owner or 'unknown'}) {what}, this caller is {me}")
+    return me
+
+
+def dequeue(t, why=None):
+    """Take the queued task `t` out of its repo's merge queue: its owner (or Ve's shell) only, and only while no batch
+    holds it. One read-modify-write under the state's flock, the lock `take` starts a batch under. -> output lines."""
+    me = owners_only(t, "takes it out of the merge queue")
     if not t.data.get("repo"):
         raise OrchestratorError(f"refused: {t.id} has no repository, so it is in no merge queue")
     name = mergeq.name_of(t.data["repo"])

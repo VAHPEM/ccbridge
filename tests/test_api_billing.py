@@ -523,7 +523,7 @@ class TestApiBillingChoice(ChoiceBase):
                 mock.patch.object(cli_tasks.orchestrator, "board_url", return_value="u"), \
                 contextlib.redirect_stdout(io.StringIO()):
             cli_tasks.cmd_task_new(args)
-        self.assertEqual(ct.call_args.kwargs["extra"], {"billing": "api"})
+        self.assertEqual(ct.call_args.kwargs["extra"], {"billing": "api", "allow_passing": []})
         t2 = self.task(billing="api")
         m = self.task_job(t2).meta
         self.assertEqual((m["billing"], m["billing_why"]), ("api", "task"))

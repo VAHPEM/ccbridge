@@ -8,7 +8,12 @@
 A model is an entry of models.json: another one needs one more entry there. `gpu` is its card: the models of one card
 run one after the other, the cards at the same time. `container` names a server that exists (started and stopped, never
 changed); the others run as containers `trial-<label>` on 127.0.0.1, ports 8010 to 8019, and are removed. `builder` starts Claude Code: run that part from a shell that may do so, not from a worker. Everything can
-be stopped and started again; what has its line in DIR is not repeated."""
+be stopped and started again; what has its line in DIR is not repeated.
+
+An entry with `claude` is no server but Claude Code's own model, on the plan of whoever starts it; it is only run when named:
+  bakeoff.py run --out DIR --part builder --model sonnet
+No card, no container is touched. Each run starts only when the login lives for its 20 minutes and 10 more. Stop with
+Ctrl-C (or SIGTERM), go on with the same command; what a refused login, a used-up limit or an overload ended is repeated."""
 import argparse
 import concurrent.futures as cf
 import fcntl
@@ -40,8 +45,13 @@ def read_models():
     models = json.loads((HERE / "models.json").read_text())
     home = next(m["gpu"] for m in models.values() if m.get("container") == EVERYDAY)
     for m in models.values():
-        m["everyday_card"] = m["gpu"] == home
+        m["everyday_card"] = m.get("gpu") == home
     return models
+
+
+def on_the_plan(models):
+    """The entries that are Claude Code's own models: no server, no card."""
+    return {k for k, m in models.items() if "claude" in m}
 
 
 def sh(*a, check=True):
@@ -389,12 +399,62 @@ def lanes(models, labels, parts, out, items, runs, before):
     return bad
 
 
+def own_models(models, labels, out, runs):
+    """The builder part of Claude Code's own models, one after the other: the same limit, processors and number at once."""
+    def ended(sig, _):
+        for g in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT):
+            signal.signal(g, signal.SIG_IGN)            # the login's copies go before this process does
+        raise SystemExit(f"ended by signal {sig}")
+    for g in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT):
+        signal.signal(g, ended)
+    run_builder.sandbox.CPUS, bad = ROOM_CPUS, 0
+    for label in labels:
+        if not todo_of(label, ["builder"], out, None, runs):
+            say(f"{label}: nothing to do")
+            continue
+        say(f"{label}: {run_builder.MINUTES} minutes per run")
+        bad += run_builder.main(["--model", label, "--claude-model", models[label]["claude"], "--out", str(out), "--runs",
+                                 str(runs), "--at-once", "4", "--minutes", str(run_builder.MINUTES)])
+    if bad:
+        say("not every run was done; start the same command again")
+    return 1 if bad else 0
+
+
 def table(rows):
     if not rows:
         return "(nothing yet)\n"
     keys = list(dict.fromkeys(k for r in rows for k in r))
     lines = [keys, ["---"] * len(keys)] + [["" if r.get(k) is None else str(r[k]) for k in keys] for r in rows]
     return "\n".join("| " + " | ".join(x) + " |" for x in lines) + "\n"
+
+
+LIMITS = ("time", "turns", "tokens")
+
+
+def cost(rows):
+    """What the runs cost by Claude Code's own count; a run cut off by time tells no total or only a part of it."""
+    known = sum(r.get("cost_usd", 0) or 0 for r in rows)
+    part = sum(not r.get("cost_whole", True) for r in rows)
+    return f"{known:.2f}" + (f" (not whole: {part} runs)" if part else "") if known or part else 0
+
+
+def versus(rows, labels):
+    """These models side by side: all runs, by difficulty, by task."""
+    rows = [r for r in rows if r["model"] in labels and not run_builder.void(r)]
+    lines = [("all", rows)] + [(lv, [r for r in rows if r["difficulty"] == lv]) for lv in ("easy", "medium", "hard")]
+    lines += [(t, [r for r in rows if r["task"] == t]) for t in sorted({r["task"] for r in rows})]
+    out = []
+    for what, part in lines:
+        row = {"runs": what}
+        for x in labels:
+            mine = [r for r in part if r["model"] == x]
+            good = [r["minutes"] for r in mine if r["solved"]]
+            row[f"{x} solved"] = f"{len(good)}/{len(mine)}" if mine else None
+            row[f"{x} median min (solved)"] = round(statistics.median(good), 1) if good else None
+            row[f"{x} ended by the limit"] = sum(r["end"] in LIMITS for r in mine) if mine else None
+            row[f"{x} cost_usd"] = cost(mine) if mine else None
+        out.append(row)
+    return out
 
 
 def builder_table(rows):
@@ -412,7 +472,8 @@ def builder_table(rows):
         counted = [r["output_tokens"] for r in mine if r["output_tokens"]]      # a run cut off by time tells no total
         row["median_output_tokens"] = f"{int(statistics.median(counted))} ({len(counted)} runs)" if counted else None
         row["limit_min"] = mine[0].get("limit_min")
-        row["cut_off"] = sum(r["end"] in ("time", "turns", "tokens") for r in mine)
+        row["cut_off"] = sum(r["end"] in LIMITS for r in mine)
+        row["cost_usd"] = cost(mine)
         out.append(row)
     return out
 
@@ -439,15 +500,33 @@ def pick_builder(rows):
 
 
 def report(out, items):
-    rows = rows_of(out / "builder.jsonl")
+    rows, models = rows_of(out / "builder.jsonl"), read_models()
+    own = on_the_plan(models)
     print("## Builder\n" + table(builder_table(rows)))
-    if rows:
-        print("By the rule: %s (%s)\n" % pick_builder(rows))
+    if local := [r for r in rows if r["model"] not in own]:
+        print("By the rule, of the local models: %s (%s)\n" % pick_builder(local))
+    everyday = next(k for k, m in models.items() if m.get("container") == EVERYDAY)
+    for x in sorted(own & {r["model"] for r in rows}):
+        print(f"### {everyday} against {x}\n" + table(versus(rows, [everyday, x])))
+        mine = [r for r in rows if r["model"] == x]
+        left = {(r["task"], r["run"]) for r in mine} - {(r["task"], r["run"]) for r in mine if not run_builder.void(r)}
+        print(f"Cost in dollars as Claude Code counts it (the plan pays). No try, to be repeated: "
+              f"{len(left)}. Tried to look something up: {sum(bool(r.get('looked')) for r in mine)}, "
+              f"to reach another host: {sum(bool(r.get('refused_hosts')) for r in mine)} runs.\n")
     print("Thinking (Claude Code's estimate) and answers cut off at the output limit\n" + table(streams.summary(out)))
     print("## Decider\n" + (table(decider.score(json.loads(items.read_text()), rows_of(out / "decider.jsonl")))
                             if items else "(no items)\n"))
     load = json.loads((out / "everyday-load.json").read_text()) if (out / "everyday-load.json").exists() else {}
     print("## Speed\n" + table([{**r, "load_s": r["load_s"] or load.get(r["model"])} for r in rows_of(out / "speed.jsonl")]))
+
+
+def lock_of(out):
+    lock = (out / "run.lock").open("w")
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        raise SystemExit(f"a bake-off already runs in {out}")
+    return lock
 
 
 def main(argv=None):
@@ -467,6 +546,16 @@ def main(argv=None):
         return report(out, items)
     if bad := set(a.model or []) - set(models):
         raise SystemExit(f"not in models.json: {', '.join(sorted(bad))}")
+    own = on_the_plan(models)
+    labels = a.model or [x for x in models if x not in own]     # the plan is only used when its model is named
+    if a.what == "run" and own & set(labels):
+        if set(labels) - own:
+            raise SystemExit("start Claude Code's own models alone: the local ones stop and start servers")
+        if a.part != ["builder"]:
+            raise SystemExit("Claude Code's own models have the builder part only: --part builder")
+        with lock_of(out):
+            return own_models(models, labels, out, a.runs)
+    models = {k: m for k, m in models.items() if k not in own}
     saved = out / f"{EVERYDAY}.before.json"
     if not saved.exists():
         saved.write_text(json.dumps(settings(EVERYDAY), indent=1))
@@ -479,15 +568,10 @@ def main(argv=None):
         raise SystemExit(f"ended by signal {sig}")
     for g in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT):
         signal.signal(g, ended)
-    labels, parts = a.model or list(models), a.part or list(PARTS)
+    parts = a.part or list(PARTS)
     if a.what == "lane":
         return lane(a.gpu, models, labels, parts, out, items, a.runs)
-    lock = (out / "run.lock").open("w")
-    try:
-        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-    except OSError:
-        raise SystemExit(f"a bake-off already runs in {out}")
-    bad = 0
+    lock, bad = lock_of(out), 0         # held as long as `lock` lives
     try:
         if "builder" in parts and "speed" in parts and any(todo_of(x, ["speed"], out, items, a.runs) for x in labels):
             bad += lanes(models, labels, ["speed"], out, items, a.runs, before)      # the time limits need every speed

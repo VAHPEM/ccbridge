@@ -316,6 +316,8 @@ def cmd_doctor(args):
     if not (os.environ.get("BEACON_API_KEY") or os.environ.get("BEACON_API_KEY_FILE")):
         row("INFO", "BEACON_API_KEY", "not set: beacon's lighthouse / decider / classifier fall back; "
                                      "the orchestrator answers what reaches it")
+    from . import rulepack
+    row(*rulepack.doctor_row())
     from .cli_store import doctor_rows as store_rows
     store_rows(cfg, row)
     hold_rows(cfg, row)

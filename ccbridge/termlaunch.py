@@ -32,7 +32,7 @@ import uuid
 from pathlib import Path
 from urllib.parse import quote
 
-from . import config, eureka_ids, proctree, termclose
+from . import config, eureka_ids, proctree, rulepack, termclose
 
 RULES_DIR = Path(__file__).resolve().parent / "orchestrator_rules"
 PLUGIN_DIR = RULES_DIR / "plugin"
@@ -127,7 +127,7 @@ def _read(path):
         return ""
 
 
-def facts(repo, pane, cfg):
+def facts(repo, pane, cfg, packed=False):
     name = repo_name(repo)
     known = known_repos().get(name, {})
     check = known.get("check")
@@ -141,27 +141,28 @@ def facts(repo, pane, cfg):
         f"# Facts for this session (generated at launch)",
         f"- Repository: **{name}** at `{repo}` (your working directory).",
         f"- You are orchestrator pane **{pane}** of up to {termclose.LIMIT} for this repo; sibling "
-        f"orchestrator panes ({siblings}) may run at the same time (plus pane 0, Ve's plain shell). They are other orchestrators: section 5 applies.",
+        f"orchestrator panes ({siblings}) may run at the same time (plus pane 0, Ve's plain shell). They are other orchestrators" + ("." if packed else ": section 5 applies."),
         f"- Standard check: {check_line}.",
         f"- Run board for this repo: {board_link(cfg, name)} (plans: `.../plan/<plan id>`).",
         f"- ccbridge: `{ccbridge_bin()}`.",
         f"- Your notes file (task / plan ids you own, state, next actions): `{notes_path(name, pane)}`.",
         f"- Reports: `{reports_dir(name)}/`.",
-        f"- Mechanics skill: `{SKILL}` (plugin `ccbridge-orchestrator`, this session only).",
-    ]
+    ] + ([] if packed else [f"- Mechanics skill: `{SKILL}` (plugin `ccbridge-orchestrator`, this session only)."])
     if known.get("notes"):
         lines.append(f"- About {name}: {known['notes']}")
     return "\n".join(lines)
 
 
 def build_prompt(repo_path, pane=1, cfg=None):
-    """The generated instructions for orchestrator pane 1-6 of a repo: rules + facts + optional override."""
+    """The generated instructions for orchestrator pane 1-6 of a repo: rules (the pack, `rulepack`; without
+    one `rules.md`) + facts + optional override."""
     repo = _check(repo_path, pane, panes=CLAUDE_PANES)
     cfg = cfg if cfg is not None else config.load()
-    rules = _read(RULES_DIR / "rules.md")
+    pack = rulepack.pack("orchestrator")
+    rules = pack or _read(RULES_DIR / "rules.md")
     if not rules:
         raise RuntimeError(f"orchestrator rules missing: {RULES_DIR / 'rules.md'}")
-    parts = [rules, facts(repo, pane, cfg)]
+    parts = [rules, facts(repo, pane, cfg, bool(pack))]
     over = _read(override_path(repo_name(repo)))
     if len(over) > OVERRIDE_MAX:
         over = over[:OVERRIDE_MAX] + f"\n[override cut at {OVERRIDE_MAX} characters]"
@@ -174,6 +175,11 @@ def build_prompt(repo_path, pane=1, cfg=None):
 
 
 # --- permissions --------------------------------------------------------------------------------
+def plugin_args(node):
+    """The mechanics skill's plugin, only beside the old texts: a pack and the cards say what it said."""
+    return [] if rulepack.pack(node) else ["--plugin-dir", str(PLUGIN_DIR)]
+
+
 def _glob_escape(path):
     return re.sub(r"([*?\[\]\\])", r"\\\1", path)
 
@@ -228,6 +234,9 @@ def hooks():
     for event in ("PreToolUse", "PostToolUse", "PostToolUseFailure"):     # Pre notes, Post records the new jobs
         out.setdefault(event, []).append({"matcher": "Bash", "hooks": [{"type": "command", "timeout": 10,
                                                                         "command": launchlog_hook("pane", DIR_SLOT)}]})
+    if rulepack.present():                           # a compaction forgets the cards (`cli_rules.caller`)
+        out["SessionStart"].append({"matcher": "compact", "hooks": [{"type": "command", "timeout": 10,
+                                                                     "command": f"touch {DIR_SLOT}/compacted"}]})
     return out
 
 
@@ -424,8 +433,7 @@ def describe(repo_path, pane, *, fresh=False, model=None, effort=None, restart=N
         sid, resume = session_for(repo, pane, fresh=fresh)
         argv = [find_claude(cfg), "--permission-mode", PERMISSION_MODE,
                 "--settings", json.dumps(settings(), separators=(",", ":")),
-                "--plugin-dir", str(PLUGIN_DIR),
-                "--append-system-prompt", build_prompt(repo, pane, cfg)]
+                *plugin_args("orchestrator"), "--append-system-prompt", build_prompt(repo, pane, cfg)]
         argv += ["--resume", sid] if resume else ["--session-id", sid]
         # a resumed conversation keeps its old model unless told otherwise: no choice has to be said
         argv += ["--model", model or "default"] if model or resume else []

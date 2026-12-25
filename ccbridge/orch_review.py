@@ -11,7 +11,7 @@ import re
 import shlex
 import shutil
 
-from . import config, jobs, ledgerio, localmodel, review_check, review_need, review_snap, tasks
+from . import config, jobs, ledgerio, localmodel, review_check, review_need, review_snap, rulepack, tasks
 from .orch_base import OperationFailed, OrchestratorError, refuse_inside_worker
 from .orch_finish import droppings_in, finish_task
 from .orch_problems import _norm, _state, add_problem, set_verify
@@ -36,6 +36,16 @@ CONTRACT_TEXT = """## Findings contract (`ccbridge review apply` reads exactly t
   prints `FIXED` and exits 1 once it is fixed.
   It must print that line on the implementer's tree today: `review apply` runs it with a throw-away copy of that tree
   as `$1` (the rsync excludes above; `git init` it if needed) and only such a line becomes a problem."""
+
+# The rules of a review, for a reviewer without a pack (which holds them): in its spec, else added at the job's start.
+RULES_TEXT = f"""\
+Run only these and the existing tests of every changed file, in your copy; never the whole suite.
+
+{CONTRACT_TEXT}
+
+## Constraints
+Do not commit; never push; do not edit the implementer's worktree or its repo checkout. Never open the \
+board's Terminal tab. You may propose problems (`propose_problem`): they wait for the orchestrator."""
 
 CHECKLIST = """# Independent review
 - [ ] P1: review/SUMMARY.md lists every finding (or says "no findings") and what was checked
@@ -86,8 +96,8 @@ def _scope(impl, base="", since=None):
 
 
 def review_spec(impl, focus="", tests=(), base="", since=None):
-    d = impl.data
-    wd = d["workdir"]
+    """The review task's spec: the facts, and RULES_TEXT without a `reviewer` pack (gone at a start: `missing_rules`)."""
+    d, wd = impl.data, impl.data["workdir"]
     tl = " ".join(tests) if tests else "(none named: find them with `grep -rl` of the changed files' names in tests/)"
     return "\n".join([
         f"# Independent review of task {impl.id}: {d.get('title') or ''}", "",
@@ -103,12 +113,13 @@ def review_spec(impl, focus="", tests=(), base="", since=None):
         "## Focus", (focus or "").strip() or "Correctness bugs against the implementer's spec: edge cases, refusals "
         "that change something, lost work, races, invariants of the project's CLAUDE.md, tests that pass without "
         "the change, 3.9 compatibility.", "",
-        f"## Related tests\n{tl}\nRun only these and the existing tests of every changed file, in your copy; never "
-        "the whole suite.", "",
-        CONTRACT_TEXT, "",
-        "## Constraints",
-        "Do not commit; never push; do not edit the implementer's worktree or its repo checkout. Never open the "
-        "board's Terminal tab. You may propose problems (`propose_problem`): they wait for the orchestrator.", ""])
+        f"## Related tests\n{tl}", *([] if rulepack.pack("reviewer") else [RULES_TEXT]), ""])
+
+
+def missing_rules(spec):
+    """What `contract.beacon_prompt` adds after `spec` for a reviewer without a pack; "" when the spec has the rules."""
+    has = any(line.startswith("## Findings contract (") for line in (spec or "").splitlines())
+    return "" if has else "\n\n## Rules of this review (\"these\": the related tests above)\n" + RULES_TEXT
 
 
 def stable_checker():

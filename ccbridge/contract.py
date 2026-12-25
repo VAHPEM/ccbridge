@@ -4,7 +4,8 @@
 import os
 from pathlib import Path
 
-from . import config
+from . import config, rulepack
+from .rulepack import task_node  # noqa: F401
 
 # Token discipline: every turn re-reads the whole context (cache reads count against Ve's usage limit), so a
 # long session costs more per turn; measured by the orchestrator 2026-11-22/23 (one session at 658k tokens cost
@@ -123,6 +124,17 @@ log) answers the run's questions and verifies candidates that have no verify com
 {spec}
 """
 
+# The same with a rule pack: the role's rules, the run's facts, the specification.
+PACKED = """\
+{pack}
+
+# This run
+Task {task_id}, started by ccbridge for Ve.
+
+# Task specification
+{spec}
+"""
+
 # When and how a task session uses subagents (Agent tool) and workflows (Workflow tool). Follows facts
 # measured on Claude Code 2.1.325 in a ccbridge task session (claude -p, --permission-mode auto, beacon's
 # settings.local.json), 2026-11-16, see README "Subagents and workflows in worker sessions": beacon's
@@ -203,17 +215,22 @@ def spec_text(spec, limit=16000):
         spec[:limit] + f"\n… (cut at {limit} characters; the rest is in the task's spec.md)"
 
 
-def beacon_prompt(task_id, spec, limit=16000, note="", handoff="", logfilter=False, advice="", mast="", holds=()):
-    """The contract + spec appended to a task session; then `mast` (the --repo-test rules,
+def beacon_prompt(task_id, spec, limit=16000, note="", handoff="", logfilter=False, advice="", mast="", holds=(), node="builder"):
+    """The contract (`node`'s pack, `rulepack`; without one BEACON_CONTRACT) + spec appended to a task session; then `mast` (the --repo-test rules,
     `orch_mast.repo_test_paragraph`), the log filter section (`logfilter`: A/B feature applied to this job), `advice` (the coach's `pretask advise`, A/B feature advice), `handoff` (the coach's `handoff
     status`, A/B feature handoff) and `note` (from `task continue --note`) go last; empty ones add nothing."""
-    spec, rule = spec_text(spec, limit), log_rule()
-    out = BEACON_CONTRACT.format(task_id=task_id, spec=spec, subagents=SUBAGENT_RULES,
+    pack, more = rulepack.pack(node), ""
+    if node == "reviewer" and not pack:
+        from .orch_review import missing_rules
+        more = missing_rules(spec)          # the spec of a review made while there was a pack: without the rules
+    spec, rule = spec_text(spec, limit) + more, log_rule()
+    out = PACKED.format(pack=pack, task_id=task_id, spec=spec) if pack else BEACON_CONTRACT.format(task_id=task_id, spec=spec, subagents=SUBAGENT_RULES,
                                  tokens=BEACON_TOKEN_RULES, browser=BROWSER_RULES, log=rule, tests=TEST_RULE)
     if holds:
         out = out.rstrip("\n") + "\n\n" + PAUSE_WAIT_RULE.format(path=_BIN) + "\n"
     if (mast or "").strip():
-        out = out.replace(rule, rule + MAST_LOG_LINE, 1)
+        out = out.rstrip("\n") + "\n\n- `ccbridge log`: n" + MAST_LOG_LINE.strip()[1:] + "\n" if pack else \
+            out.replace(rule, rule + MAST_LOG_LINE, 1)
         out = out.rstrip("\n") + "\n\n" + mast.strip() + "\n"
     if logfilter:
         out = out.rstrip("\n") + f"\n\n{LOGFILTER_HEADING}\n{LOGFILTER_TEXT}\n"

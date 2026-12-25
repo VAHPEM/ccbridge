@@ -6,7 +6,7 @@ There is one person until somebody adds a second: `people` has the row `ve`, the
 to be called for that one to work. Every function takes an open transaction `tx` (`store.writer(...).transaction()`, for `people`,
 `me`, `sees` and the two `check_*` a reader's too), so the caller writes its own rows and events in the same one; a refusal is a
 `StoreError` and rolls all of it back. `person`, `by` and `to` are ids of `people`.
-The private repositories are order, not secrecy: both people are administrators."""
+There is one administrator (3.2); private repositories stay unused for now, and are order, not secrecy."""
 import os
 import pwd
 
@@ -109,9 +109,9 @@ def _task(tx, task_id):
 
 
 def check_change(tx, person, task_id):
-    """Refuse a change (answer, note, accept, merge ...) of a task or plan in another's private repository. In a shared one both
-    may, whoever's it is. -> the task's row {"id", "kind", "repo", "plan_id", "person", "ended", "hidden_why",
-    "name"}."""
+    """Refuse a change (answer, note, accept, merge ...) of a task or plan in another's private repository. In a shared one it
+    still lets everybody: decided since is that only the owner may (3.2), step 10 changes it here. -> the task's row {"id", "kind",
+    "repo", "plan_id", "person", "ended", "hidden_why", "name"}."""
     row = _task(tx, task_id)
     if row["repo"] is not None and not sees(tx, person, row["repo"]):
         raise store.StoreError(f"{task_id} is in a private repository of somebody else: nothing was changed")
@@ -170,7 +170,8 @@ def parse_slots(words):
 # --- a plan changes hands ----------------------------------------------------------------------------------------------
 def give(tx, plan, to, by):
     """Give a plan to `to`: its open tasks, their reviews and queued jobs go along, a running job ends under the old owner. `by` is
-    the owner (he gives it) or `to` (he takes it). False: it is `to`'s already. The caller has looked for the worktree and the run."""
+    the owner; `to` is still let through, until step 10 (3.2: nobody takes a plan). False: it is `to`'s already. The
+    caller has looked for the worktree and the run."""
     tx.run("SELECT 1 FROM tasks WHERE id = %(id)s FOR UPDATE", {"id": plan})        # two at once take turns
     row, new = _task(tx, plan), person(tx, to)
     if row["kind"] != "plan" or row["ended"] is not None:

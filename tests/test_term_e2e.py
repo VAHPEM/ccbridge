@@ -56,6 +56,7 @@ class TestTermE2E(unittest.TestCase):
         self.srv = subprocess.Popen([sys.executable, "-m", "ccbridge.graphserver", str(self.port), str(self.runs)],
                                     cwd=str(ROOT), env=env, stdin=subprocess.DEVNULL, stdout=log, stderr=log,
                                     start_new_session=True)
+        (self.home / "graph-server.pid").write_text(f"{self.srv.pid}\n")      # as `boardserver` names the board it starts
         self.addCleanup(self._stop_server)
         self.addCleanup(stop_all_hosts, self.home)          # runs first: no pane host outlives the test
         if not wait_until(lambda: self._up(), timeout=TIMEOUT):

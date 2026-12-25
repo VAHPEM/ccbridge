@@ -217,6 +217,9 @@ def _reviews(t, d, reviews, last):
         yield "a review of it is not closed yet"
     if last is None:
         yield "no independent review of it is closed"
+    from . import next_back
+    if next_back.unreviewed(t, last):
+        yield "it went back to its worker after its last review: the new work has none"
     trees = {review_need.pre_tree(t, r.id) or r.id for r in reviews if r.status() == "done"}
     if len(trees) > MAX_ROUNDS:
         yield f"it took {len(trees)} review rounds, more than {MAX_ROUNDS}"

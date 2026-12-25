@@ -53,6 +53,7 @@ A new `ccbridge/*.py` gets a row here and there (`tests/test_claude_md.py`).
 | `cli_watch.py` `watch_cursor.py` `watch_round.py` `cli_orch.py` `orch_ident.py` `orch_comm.py` `orch_files.py` `orch_aware.py` `orch_headsup.py` `overview_relay.py` | talk |
 | `mergeq.py` `mergeq_patch.py` `mergeq_run.py` `mergeq_yield.py` `orch_merge.py` `cli_merge.py` | queue: git, run, yield |
 | `merge_rule.py` `merge_own.py` `merge_checks.py` `merge_gate.py` | may a task merge by rule? its own patch, its checks again, the queue's looks |
+| `next_back.py` | what a rule queued and did not merge goes back to its worker |
 | `next_merge.py` `next_shadow.py` `merge_marks.py` | into the queue by rule; `merge shadow`; `--hold-merge`, `allow_passing` |
 | `mergeq_guards.py` `mergetry.py` | the list of guard tests; does a task merge now? (`tests/premerge.py`) |
 | `ab_experiment.py` `cli_ab.py` `handoff_wrap.py` | `docs/ab-experiment.md`; handoff |

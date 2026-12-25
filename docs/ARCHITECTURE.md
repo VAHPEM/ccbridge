@@ -62,6 +62,7 @@ invariant and of the test notes. CLAUDE.md is what every session loads, `.claude
 | `ccbridge/review_steps.py` | steps without a check command, judged by the independent review (section "Automatic round", "Steps without a check command"): `steps` / `without` / `asked` (which), `ask` (the review's spec), `read` (task.json `step_verdicts`), `settle` (only with `next_step=all`), `say` / `show` |
 | `ccbridge/next_step.py` | the next step by rule (section "Automatic round", "The next step by rule"): `run(cfg)` -> tick lines, `next_of` (the one step now), `by_hand` / `_rule_lock` (flocks), `items` / `say` (board), `low_left` |
 | `ccbridge/next_merge.py` | into the merge queue by rule (section "Automatic round", "Into the queue by rule"): `turn` (one task in a round), `main` / `work` (the detached process: checks, then the queue), `said` / `say` / `signals` / `show` (what comes next, or why it waits), `by_hand` (the decisions that are no rule's) |
+| `ccbridge/next_back.py` | back to the worker by rule (section "Automatic round", "Back to the worker by rule"): `turn` (one task in a round), `work` (in the process of `next_merge`: whose red is it), `stuck` (no rule queues it again meanwhile), `need` / `unreviewed` (the fix wants a new review), `said` (board) |
 | `ccbridge/next_shadow.py` | `next_step` = `shadow`: `add` (a case), `edited` / `before_queue` (what its orchestrator did), `report` (`merge shadow`) |
 | `ccbridge/merge_marks.py` | task.json `hold_merge` (`hold`) and `allow_passing` (`adding` / `setting`, around `problem add` / `set-verify`) |
 | `ccbridge/cli_next.py` | `task new --review-focus / --review-focus-file / --hold-merge`, `hand` (rules held off a task while a command by hand runs) |
@@ -937,7 +938,7 @@ REQ-16 measured the flow (237 tasks) and cut only waiting, never a check step (C
     task.json `low_left` (`task show` and the board: `N low findings left`), `review apply` by hand still works. Findings
     that count: the automatic round, as before.
   - Then the task waits for its orchestrator (`off`, `review`), or `next_merge` has it (next item). A task a rule queued that does not
-    merge (a conflict, a red suite) waits for its orchestrator too: no rule sends work back.
+    merge (a conflict, a red suite) goes back to its worker with `all` when it is its fault ("Back to the worker by rule").
   - What wins: Pause, Stop all, the usage limit (`blocked`, asked again under the lock), `orch_auto.held_back`, the start lock and
     `max_parallel`, `auto_round_grace` s after the last decision that is not a rule's own. A command by hand (`cli_next.BY_HAND`,
     around every handler in `cli.main`) holds the flocks `step.want` (first) and `step.lock`, both shared (commands never wait for each other); a rule needs `step.lock`
@@ -978,6 +979,30 @@ REQ-16 measured the flow (237 tasks) and cut only waiting, never a check step (C
     `problem add`, `problem set-verify`): no list while a problem is being added, so a command that dies there leaves a task that waits.
   - Seen (`said`): board, `task show`, `tick`, `watch`: `goes into the merge queue by rule: ...`, or `waits for its orchestrator: <why_not's
     sentence>`, signal `auto:waits:<task>:<digest of the reason>`: once per task and reason. Tests `test_next_merge.py`, `test_next_shadow.py`.
+- **Back to the worker by rule** (`next_back`), only with `next_step` = `all` and only for what a rule queued or was about to queue
+  (a result with `rule`, or the conflict refused at `enqueue(rule=...)`); work queued by hand once that did not merge stays its orchestrator's.
+  - `conflict`: looked at again against main (`mergetry.conflict`) once the batch it left is over: files -> back; none that is sure (the other
+    task of the batch did not merge, main moved) -> the orchestrator. `red`: `merge_checks.whose_red` for the result's failing tests, in the detached
+    process and the slots of `next_merge` (no free slot: a later round; until somebody decides or works, `stuck` keeps `next_merge` from queueing
+    the same work again; Stop all, Pause and the limit of two hold; an answer cut by them is no answer). Only "yes" goes
+    back. No test named, "no", "not clear", `STARTS` ends without a word -> the orchestrator, with the reason on the board.
+  - A red main is said once per commit of main (`red_main` in the queue's state: head, the step that said it): one event, one line in the
+    queue's and the factory's log; the other tasks' records say `(said already)` in decisions.md, without an event.
+  - Once per task and cause: task.json `sent_back` {cause: {key, ts}}, written in one write with the step's `plan`. The second time: the orchestrator.
+  - The step: record `back:<cause>:<event>` in `next_steps`: `n`, `verdict`, `plan` (title, rationale, note, the ledger's ids before), `pid`, `text`. Under
+    the task's `step.lock`; a later round goes on from any of them: a problem with the plan's title and a new id is adopted, another last
+    job than the plan's means the worker was started, by the rule or by hand: "back to its worker" only when that problem is in the ledger. A
+    decision by hand after the event, or since the plan, ends it; `sent_back` stays, so the next time is the orchestrator's
+    too: who took the task by hand keeps it.
+  - The problem has no check command, so the review of the fix judges it ("Steps without a check command"); a file or test name with the word
+    `orchestrator`, `human` or `Ve` in it leaves that to the orchestrator. Test output: at most 30 lines / 1,500 characters, quoted, marked as data, without
+    lines that hold such a word; a test's parameters are not in its name. The note names main's commits since the own base (at most 10).
+  - Whose and where: the queue is found with `mergeq.folder_of` (one for all clones), main is the first clone's (`mergeq_clones.main_of`); for a task
+    of another clone the problem and the note name main's commit, fetched there, as `orch_merge.refuse_conflict` does. Another person's task is
+    never touched: `_held` asks before the process, after its tests, under the lock and before the worker's start; given away meanwhile
+    there is no verdict, and its new person's round goes on from the record.
+  - After it: `need` asks for a review however small the fix (a fix round, or the whole when no own line changed), until one is newer than
+    `sent_back`; `merge_rule` refuses while none is, also after a `review skip`. Tests `test_next_back.py`.
 - **Steps without a check command** (`review_steps`): the independent review judges them. A step is a candidate
   (`pending_verification`) without a verify command whose title and note have none of the words `Ve`, `orchestrator`, `human`
   (any case, plural, in quotes or `_emphasis_` too; not "we've" or `orchestrator_rules`); in doubt it stays theirs. It holds

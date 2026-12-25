@@ -51,6 +51,7 @@ A new `ccbridge/*.py` gets a row here and there (`tests/test_claude_md.py`).
 | `termrepos.py` `termrename.py` `termalias.py` `termproject.py` `termdelete.py` `termguard.py` `termforget.py` `termback.py` `cli_repo.py` | repos, pane data |
 | `cli_watch.py` `watch_cursor.py` `watch_round.py` `cli_orch.py` `orch_ident.py` `orch_comm.py` `orch_aware.py` `orch_headsup.py` `overview_relay.py` | talk |
 | `mergeq.py` `mergeq_patch.py` `mergeq_run.py` `mergeq_yield.py` `orch_merge.py` `cli_merge.py` | queue: git, run, yield |
+| `merge_rule.py` `merge_own.py` `merge_checks.py` `merge_gate.py` | may a task merge by rule? its own patch, its checks again, the queue's looks |
 | `mergeq_guards.py` `mergetry.py` | the list of guard tests; does a task merge now? (`tests/premerge.py`) |
 | `ab_experiment.py` `cli_ab.py` `handoff_wrap.py` | `docs/ab-experiment.md`; handoff |
 | `config.py` `siblings.py` `billing.py` | defaults, `~/.ccbridge/config.json`, `CCBRIDGE_*` env |
@@ -63,6 +64,7 @@ A new `ccbridge/*.py` gets a row here and there (`tests/test_claude_md.py`).
 | `harness.py` | wired files, test snapshots |
 | `testenv.py` `testenv_setup.py` `testenv_files.py` `cli_test.py` | `ccbridge test`: image, run; env.json; snapshot filter |
 | `jobkill.py` `jobstray.py` | job kill at stop/end; strays |
+| `jobunit.py` | a job in its own systemd unit, config `job_units`; off |
 | `logs.py` `cli_log.py` `logread.py` `logfile.py` `logrow.py` `logwho.py` | `ccbridge log` |
 | `cli_read.py` `helper_stop.py` `helper_read.py` `helper_judge.py` | `ccbridge read`: run; signals; the short, its patterns, the file; what is refused |
 | `overview_feed.py` `overview_logs.py` `overview_watch.py` `cli_overview.py` `cli_parser_overview.py` | Overview |

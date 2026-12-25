@@ -5,7 +5,7 @@ queue holds work and none runs (a batch whose runner died is re-run from the sta
 import os
 import time
 
-from . import jobs, mergeq, mergetry, orch_ident, orch_owner, review_need
+from . import jobs, merge_gate, mergeq, mergetry, orch_ident, orch_owner, review_need
 from .orch_base import OrchestratorError, refuse_inside_worker
 from .orch_finish import finish_checks
 
@@ -32,9 +32,12 @@ def refuse_conflict(t, cfg, name):
                                 "again. Nothing was changed")
 
 
-def enqueue(t, cfg, trailers=None, message=None):
-    """Queue task `t` for its repo's merge queue after the owner's own verify. -> output lines."""
+def enqueue(t, cfg, trailers=None, message=None, rule=None):
+    """Queue task `t` for its repo's merge queue after the owner's own verify. -> output lines. `rule`: by rule, what
+    `merge_checks.run_again` gave; refused unless `merge_rule.why_not` still has no reason. By hand on a rule's entry: it
+    becomes one by hand."""
     refuse_inside_worker()
+    began = time.time()
     d = t.data
     if d.get("mode") == "plan":
         raise OrchestratorError(f"{t.id} is a plan: plans have nothing to merge")
@@ -53,10 +56,28 @@ def enqueue(t, cfg, trailers=None, message=None):
     why = merge_refusal(t, cfg)
     if why:
         raise OrchestratorError(f"refused: {why}")
+
+    def warned():
+        """Printed, never a refusal; before the runner may start."""
+        rn = review_need.warning(cfg, t, fresh=True)
+        return [f"WARNING (not blocking): {rn['line']}"] if rn and rn["kind"] != "none" else []
+    where = None if rule else merge_gate.take_over(name, t.id, trailers, message)
+    if where:
+        t.note(f"merge queue: its entry in {name} is one by hand now")
+        t.log_decision("merge enqueue", t.id, f"queue={name}; the rule's entry is one by hand now", "")
+        warn = warned()
+        return [f"{t.id} was in the merge queue of {name} by rule; its entry is one by hand now" + (
+            " (its batch runs already: the commit message stays)" if where == "batch" and (message or trailers) else "")
+                ] + mergeq.ensure_runner(name) + warn
     refuse_conflict(t, cfg, name)
-    rn = review_need.warning(cfg, t, fresh=True)       # printed, never a refusal; before the runner may start
+    warn = warned()
     entry = {"task": t.id, "trailers": list(trailers or []), "message": message,
-             "enqueued": jobs.now_iso(), "enqueued_ts": time.time()}
+             "enqueued": jobs.now_iso(), "enqueued_ts": began if rule else time.time()}
+    if rule:
+        from . import merge_rule
+        entry["rule"] = dict(rule)
+        if why := merge_rule.why_not(cfg, t, entry):
+            raise OrchestratorError(f"refused: {t.id} does not merge by rule: {why}")
 
     def fn(st):
         st["repo"] = st.get("repo") or str(repo)
@@ -68,10 +89,9 @@ def enqueue(t, cfg, trailers=None, message=None):
     if pos is False:
         raise OrchestratorError(f"task {t.id} is already in the merge queue of {name}")
     t.note(f"merge queue: enqueued in {name} (position {pos})")
-    t.log_decision("merge enqueue", t.id, f"queue={name}; position={pos}", "")
+    t.log_decision(("by rule: " if rule else "") + "merge enqueue", t.id, f"queue={name}; position={pos}", "")
     return [f"queued {t.id} in the merge queue of {name} (position {pos}); `ccbridge watch --task {t.id}` says "
-            "merge_done / merge_failed / merge_conflict"] + mergeq.ensure_runner(name) + (
-        [f"WARNING (not blocking): {rn['line']}"] if rn and rn["kind"] != "none" else [])
+            "merge_done / merge_failed / merge_conflict"] + mergeq.ensure_runner(name) + warn
 
 
 def dequeue(t, why=None):
@@ -103,8 +123,13 @@ def dequeue(t, why=None):
         st["queue"] = [e for e in st["queue"] if e["task"] != t.id]
         return pos
     find(mergeq.read(name))                 # a repo without a queue: refused before its folder is made
-    pos = mergeq.update(name, fn)           # fn raises: nothing written
     why = " ".join((why or "").split())
+    undo = merge_gate.hold(t, name, why)    # before it leaves: a rule never finds it free and unmarked
+    try:
+        pos = mergeq.update(name, fn)       # fn raises: nothing written
+    except BaseException:
+        undo()
+        raise
     mergeq.log_quiet(name, f"{t.id} dequeued by {me} (was position {pos})" + (f": {why}" if why else ""))
     t.note(f"merge queue: taken out of {name} (was position {pos})" + (f": {why}" if why else ""))
     t.log_decision("merge dequeue", t.id, f"queue={name}; position={pos}", why)

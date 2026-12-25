@@ -280,16 +280,18 @@ def spawn_runner(job):
     """Start the detached runner for `job` (new session, no inherited pipes, double fork: launchd's child); records
     runner.pid. A pane's stop kills what descends from its host or carries its tag: a job started from a pane outlives
     it, so the runner gets a tag of its own (no killer knows it; `refuse_inside_worker` still refuses) for the host's."""
-    from . import ledgerio, ptyhost, termlaunch   # here: the board server must start without them
+    from . import jobunit, ledgerio, ptyhost, termlaunch   # here: the board server must start without them
     drop = termlaunch.SESSION_MARKERS + termlaunch.API_KEYS + ledgerio.PANE_VARS   # a worker can ps -E its parent
     env = {k: v for k, v in os.environ.items() if k not in drop}
     tags, host = env.get(proctree.TAG_VAR, "").split(","), os.environ.get(ptyhost.HOST_TAG_VAR)
     if host and host in tags:
         env[proctree.TAG_VAR] = ",".join([t for t in tags if t != host] + [proctree.new_tag()])
     env["PYTHONPATH"] = os.pathsep.join(x for x in (str(config.repo_root()), env.get("PYTHONPATH")) if x)
+    argv = [sys.executable, "-m", "ccbridge", "_runner", str(job.dir)]
+    if jobunit.start(job, argv, env):       # config job_units: a control group of its own
+        return job.runner_pid
     with open(job.p("runner.log"), "ab") as log:
-        p = subprocess.Popen([sys.executable, "-I", "-S", "-c", _DETACH, str(job.p("runner.pid")),
-                              sys.executable, "-m", "ccbridge", "_runner", str(job.dir)], cwd=str(job.dir),
+        p = subprocess.Popen([sys.executable, "-I", "-S", "-c", _DETACH, str(job.p("runner.pid")), *argv], cwd=str(job.dir),
                              stdin=subprocess.DEVNULL, stdout=log, stderr=log, env=env, start_new_session=True)
     if cut := proctree.wait_through(p):     # an interrupt waits until the runner's pid is known: it runs all the same
         raise cut
@@ -411,10 +413,9 @@ def _signal_group(pid, sig):
 
 
 def stop(job, grace_int=20.0, grace_term=10.0):
-    """Stop a job: SIGINT to the child (Claude Code ends its turn; beacon watch ends cleanly and
-    writes its report), then SIGTERM to its process group, then SIGKILL to it and every
-    descendant. Returns a list of what was done."""
-    from . import jobkill
+    """Stop a job: SIGINT to the child (Claude Code ends its turn; beacon watch ends cleanly and writes its report), then
+    SIGTERM to its group, SIGKILL to it and every descendant, then the job's unit if any. Returns a list of what was done."""
+    from . import jobkill, jobunit
     job.p("stop.requested").write_text(now_iso() + "\n")
     done = []
     child = job.child_pid
@@ -437,14 +438,13 @@ def stop(job, grace_int=20.0, grace_term=10.0):
     if runner and pid_alive(runner, fresh=True) and not _wait_gone(runner, 10) and _kill(runner, signal.SIGTERM):
         done.append(f"SIGTERM -> runner {runner}")
     # G1: what the job started and left behind (background shells re-parented to pid 1, their groups)
-    done += [x for x in jobkill.sweep(job, seen, why="ccbridge stop") if "killed pid" in x]
+    done += [x for x in jobkill.sweep(job, seen, why="ccbridge stop") if "killed pid" in x] + jobunit.finish(job)
     return done or ["nothing was running"]
 
 
 def _kill(pid, sig):
     """Signal `pid`; False when it is already gone (it can end between the liveness check and the signal)."""
     try:
-        os.kill(pid, sig)
-        return True
+        return os.kill(pid, sig) is None
     except ProcessLookupError:
         return False

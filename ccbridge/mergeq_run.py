@@ -17,7 +17,7 @@ import sys
 import time
 import traceback
 
-from . import config, jobs, mergeq, mergeq_yield, orchestrator, pause, resources, stopall, tasks, worktree
+from . import config, jobs, merge_gate, mergeq, mergeq_yield, orchestrator, pause, resources, stopall, tasks, worktree
 from . import mergeq_patch as mp
 from .mergeq import requeue_front
 from .orch_base import identity
@@ -98,7 +98,7 @@ class Run:
 
 
 def _result(name, e, state, detail, **extra):
-    mergeq.update(name, lambda st: mergeq.add_result(st, e["task"], state, detail, **extra))
+    mergeq.update(name, lambda st: mergeq.add_result(st, e["task"], state, detail, **merge_gate.mark(st, e), **extra))
 
 
 def take(name, n):
@@ -188,7 +188,7 @@ def _prepare(run, entries):
     its branch; again on a prepared task: nothing new). A refusal or an error: that task leaves the batch with its
     reason, its work as finish left it (finishable later), main untouched. -> entries with the commit to merge."""
     out = []
-    for e in entries:
+    for e in merge_gate.staying(run, entries):      # a rule's entry is asked again first; one by hand passes
         try:
             t = tasks.resolve(e["task"])
             lines, res = orchestrator.finish_prepare(t, run.cfg, commit=True, message=e.get("message"),
@@ -249,11 +249,11 @@ def _isolate(run, base, ok, ok_tested, cands, fail):
     return ok2, tested2, culprits, rest + right
 
 
+@merge_gate.locking
 def _merge(run, base, entries, tested):
-    """The gate, then main moves once. Only while main is still `base`, every task still passes finish's checks
-    and its branch and worktree are as prepared, and the tested commit holds the tree the suite ran on, main is
-    fast-forwarded to that commit (a fast-forward: nothing else can land with it) and each task closed. Otherwise
-    main stays as it was: a refused task leaves with its reason, the rest are re-tested.
+    """The gate, then main moves once. Only while main is still `base`, every task still passes finish's checks, its branch and
+    worktree are as prepared, and the tested commit holds the tree the suite ran on, main is fast-forwarded to it (nothing else
+    can land with it) and each task closed. Else main stays: a refused task leaves with its reason, the rest are re-tested.
     -> entries still to (re-)test, [] when done."""
     if mp.rev(run.repo, run.branch) != base:
         run.note(f"{run.branch} moved since the test: re-test ({run.branch} not moved by the queue)")
@@ -261,7 +261,7 @@ def _merge(run, base, entries, tested):
     refused, changed = [], []
     for e in entries:
         t = tasks.resolve(e["task"])
-        why = orchestrator.merge_refusal(t, run.cfg)
+        why = orchestrator.merge_refusal(t, run.cfg) or merge_gate.why(run, e, t)
         if why:
             _result(run.name, e, "refused", f"finish refused ({run.branch} unchanged; the task stays finishable): "
                     f"{why}")
@@ -272,11 +272,12 @@ def _merge(run, base, entries, tested):
         run.note(f"not merged ({run.branch} unchanged), re-test: " + "; ".join(
             [f"{e['task']} refused" for e in refused] + [f"{x} changed after the test" for x in changed]))
         return [e for e in entries if e not in refused]
-    got = mp.rev(run.repo, f"{tested['head']}^{{tree}}")
-    if got != tested["tree"]:
+    if (got := mp.rev(run.repo, f"{tested['head']}^{{tree}}")) != tested["tree"]:
         run.note(f"the merge result's tree {got[:10]} is not the tested tree {tested['tree'][:10]}: {run.branch} "
                  "unchanged, re-test")
         return entries
+    if len(stay := merge_gate.last_call(run, entries)) < len(entries):
+        return stay
     cur = worktree.current_branch(run.repo)         # right before: a fast-forward moves the checked-out branch
     p = worktree.git(["merge", "--ff-only", "-q", tested["head"]], run.repo, check=False) if cur == run.branch else None
     if p is None or p.returncode != 0:
@@ -292,10 +293,9 @@ def _merge(run, base, entries, tested):
         return []
     if mp.rev(run.repo, run.branch) != tested["head"]:
         run.note(f"{run.branch} is not the tested {tested['head'][:10]} after the fast-forward: check {run.branch}")
-    ff = {"head": tested["head"], "tree": tested["tree"], "ts": time.time(), "repo": str(run.repo),
-          "branch": run.branch, "out": tested["out"], "commits": {e["task"]: e["commit"] for e in entries}}
-    run.ff = ff                         # a runner error from here on: finish, never `failed` (`_work`)
-    try:
+    ff = run.ff = {"head": tested["head"], "tree": tested["tree"], "ts": time.time(), "repo": str(run.repo),
+                   "branch": run.branch, "out": tested["out"], "commits": {e["task"]: e["commit"] for e in entries}}
+    try:                                # `run.ff`: a runner error from here on: finish, never `failed` (`_work`)
         mergeq.update(run.name, lambda st: st["running"] and st["running"].update(ff=ff))  # a restart: finish
     except Exception as ex:  # noqa: BLE001 - the record only serves crash recovery: close now all the same
         mergeq.log_quiet(run.name, f"{run.id}: fast-forward record not written ({ex}): closing the batch now")

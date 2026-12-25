@@ -101,7 +101,7 @@
           if (c && c !== S.openCmd) {
             S.openCmd = c;
             if (S.shown && S.locked) A.sync();
-            if (S.locked && A.onOpenCmd) A.onOpenCmd();   // a second view draws its own locked note
+            if (S.locked) A.onOpenCmd();   // a second view draws its own locked note
           }
         }).catch(() => {});
       }
@@ -228,7 +228,8 @@
       return row;
     }
 
-    Object.assign(A, { S, doc, setDisabled, bNewRepo, api, el, button, main, list, mach, alive, paneBy, copyText, lockedCmd, WS,
+    const onOpenCmd = () => {};
+    Object.assign(A, { onOpenCmd, S, doc, setDisabled, bNewRepo, api, el, button, main, list, mach, alive, paneBy, copyText, lockedCmd, WS,
       getToken, win, ensureAdapter, theme, font, RO, login, host, paintSide });
   });
 })();

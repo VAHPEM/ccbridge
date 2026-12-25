@@ -272,6 +272,22 @@ def monitoring_row(rows, away, off=False):
     return row
 
 
+def watch_late(row, watch, now):
+    """The row also says it when the watch backup (`machine_local.watch_backup`) is too old."""
+    if not watch:
+        return row
+    at, since = watch
+    if now - (since if at is None else at) <= ALERTS["backup_age"]:
+        return row
+    last = "there is none yet" if at is None else f"the last one is from {clock(at, now)}"
+    note = f"{row['note']}; watch backup older than 36 hours: {last}"
+    if row["state"] in ("down", "busy"):
+        return dict(row, note=note)
+    if row["state"] != "warn":              # the machine's own backup is fine: the command is for this one
+        row = dict(row, command="systemctl --user start watch-backup.service", command_label="Back up now")
+    return dict(row, state="warn", note=note)
+
+
 def backup_row(at, unit, next_backup, now, away, late=False):
     """`at`: the last good backup; `unit`: the systemd states its service is in; `late`: Prometheus answers, but the
     reading of `at` did not arrive, so None does not mean that there was none."""
@@ -312,7 +328,7 @@ def build(name, cfg=None, now=None):
             jobs.update({(group, k): ask("query_range", {"query": q % w, "start": start, "end": end, "step": step})
                          for k, q in table.items()})
     own = {("own", "programs"): machine_local.programs, ("own", "cards"): machine_local.cards.get,
-           ("own", "next"): machine_local.next_backup.get}
+           ("own", "next"): machine_local.next_backup.get, ("own", "watch"): machine_local.watch_backup}
     if model:
         own["own", "model"] = lambda: webterm_machine.state(model)
     res = in_time({**own, **jobs}, LIMIT)
@@ -337,8 +353,9 @@ def build(name, cfg=None, now=None):
         series.update({f"gpu{n}_{k}": points(rows[i]) if i in rows else [] for n, i in enumerate(order)})
     unit = {str(r["metric"].get("state")) for r in got.get("backup_unit") or ()}
     services = [monitoring_row(got.get("up") or [], away, off=not base),
-                backup_row(val["backup_at"], unit, res.get(("own", "next")), now, away,
-                           late=not away and ("now", "backup_at") in missing)]
+                watch_late(backup_row(val["backup_at"], unit, res.get(("own", "next")), now, away,
+                                      late=not away and ("now", "backup_at") in missing),
+                           res.get(("own", "watch")), now)]
     if model:
         services.insert(0, support_row(res.get(("own", "model")) or dict(webterm_machine.NO_ANSWER), cards, now))
     return {"at": int(now), "ok": not away, "error": (AWAY if base else OFF) if away else PARTLY if missing else None,

@@ -199,7 +199,7 @@ def _per_name_files(old_name, new_name, owner=None, undos=None):
     return undos, kept
 
 
-def _migrate(real, dest, new_name, others):
+def _migrate(real, dest, new_name, others, asked=None):
     """Move the folder and everything keyed by its path / name. -> (undos, kept); on failure the exception
     carries the undos done so far as `.undos`."""
     undo, old_name = [], os.path.basename(real)
@@ -223,7 +223,7 @@ def _migrate(real, dest, new_name, others):
         for a in ordered:
             _migrate_pane_dirs(a, dest, undo)
         kept = _per_name_files(old_name, new_name, owner, undo)[1]
-        store_people.renamed(real, dest, undo)
+        store_people.renamed(real, dest, undo, asked)
         return undo, left + kept
     except BaseException as e:
         e.undos = undo
@@ -240,8 +240,9 @@ def _undo_all(undos):
     return failed
 
 
-def _do_rename(real, new_name):
-    """Check, mark, stop the panes, re-check, move, migrate (all or nothing). -> result dict; ValueError."""
+def _do_rename(real, new_name, asked=None):
+    """Check, mark, stop the panes, re-check, move, migrate (all or nothing). -> result dict; ValueError. `asked`: who runs the command
+    (`store_people.asks`), for the detached helper."""
     dest = os.path.join(os.path.dirname(real), new_name)
     rec = {"old_path": real, "path": dest, "name": new_name}
     with resources.lock(), tr._locked():
@@ -270,7 +271,7 @@ def _do_rename(real, new_name):
             tr.put_status(real, state="renaming", inode=os.stat(real).st_ino, **termguard.owner_fields(),
                           **dict(rec, at=time.time()))
             try:
-                undos, kept = _migrate(real, dest, new_name, others)
+                undos, kept = _migrate(real, dest, new_name, others, asked)
             except BaseException as e:
                 failed = _undo_all(getattr(e, "undos", []))
                 if failed:
@@ -329,24 +330,24 @@ def rename(path, new_name, *, detach=None):
             raise
         tr._log(f"ok {real} -> {dest}" + (f" (kept: {'; '.join(out['kept'])})" if out.get("kept") else ""))
         return out
-    root = str(Path(__file__).resolve().parent.parent)
+    root, asked = str(Path(__file__).resolve().parent.parent), store_people.asks()
     with open(tr.term_dir() / "rename.log", "ab") as log:
         p = subprocess.Popen([sys.executable, "-m", "ccbridge.termrename", "--helper", str(os.getpid()), real,
-                              new_name], cwd=root, env=tr.helper_env(), stdin=subprocess.DEVNULL, stdout=log,
+                              new_name] + ([asked] if asked else []), cwd=root, env=tr.helper_env(), stdin=subprocess.DEVNULL, stdout=log,
                              stderr=log, start_new_session=True, close_fds=True)
     tr.set_status(real, state="renaming", pid=p.pid, pstart=termguard.pstart(p.pid), old_path=real, path=dest, name=new_name)
     tr._log(f"scheduled {real} -> {dest} (detached helper pid {p.pid}; the panes stop, then start again in the new path)")
     return {"name": new_name, "path": dest, "old_path": real, "detached": True}
 
 
-def helper_main(caller, real, new_name, wait=tr.HELPER_WAIT, grace=tr.HELPER_GRACE):
+def helper_main(caller, real, new_name, wait=tr.HELPER_WAIT, grace=tr.HELPER_GRACE, asked=None):
     deadline = time.time() + wait
     while caller > 1 and time.time() < deadline and tr._alive(caller):
         time.sleep(0.05)
     time.sleep(grace)
     dest = os.path.join(os.path.dirname(real), new_name)
     try:
-        out = _do_rename(real, new_name)
+        out = _do_rename(real, new_name, asked)
     except Exception as e:  # noqa: BLE001 - the log and the repo's status are the only readers
         tr._log(f"FAILED {real} -> {dest}: {e}")
         st = tr.rename_status(real) or {}
@@ -358,8 +359,8 @@ def helper_main(caller, real, new_name, wait=tr.HELPER_WAIT, grace=tr.HELPER_GRA
 
 
 if __name__ == "__main__":
-    if len(sys.argv) == 5 and sys.argv[1] == "--helper":
+    if len(sys.argv) in (5, 6) and sys.argv[1] == "--helper":
         sys.exit(helper_main(int(sys.argv[2]), sys.argv[3], sys.argv[4],
                              wait=float(os.environ.get("CCBRIDGE_RENAME_WAIT", tr.HELPER_WAIT)),
-                             grace=float(os.environ.get("CCBRIDGE_RENAME_GRACE", tr.HELPER_GRACE))))
-    sys.exit("usage: python -m ccbridge.termrename --helper CALLER_PID PATH NEW_NAME")
+                             grace=float(os.environ.get("CCBRIDGE_RENAME_GRACE", tr.HELPER_GRACE)), asked=(sys.argv[5:] or [None])[0]))
+    sys.exit("usage: python -m ccbridge.termrename --helper CALLER_PID PATH NEW_NAME [WHO_ASKED]")

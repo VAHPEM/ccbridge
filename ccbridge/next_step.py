@@ -297,6 +297,7 @@ def _stamp(t, m):
 
 def run(cfg, window=True):
     """One round: at most one step per task, reviews first (a closed one frees its implementer). -> tick lines."""
+    from . import orch_person
     m = mode(cfg)
     if m == "off" or blocked(cfg):
         return []
@@ -309,8 +310,9 @@ def run(cfg, window=True):
         if _SEEN.get(k, 0) > now:
             continue
         try:
-            step = next_of(cfg, t, ts)
-            if step is None and m in next_merge.ASKED and (line := next_merge.turn(cfg, t, ts, lambda t=t: _ledger(cfg, t))):
+            mine = orch_person.mine(t)
+            step = next_of(cfg, t, ts) if mine else None
+            if step is None and mine and m in next_merge.ASKED and (line := next_merge.turn(cfg, t, ts, lambda t=t: _ledger(cfg, t))):
                 out.append(line)
                 continue
             if step is None or step.when > now:

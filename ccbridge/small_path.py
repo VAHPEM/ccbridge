@@ -336,8 +336,8 @@ def _second_try(cfg, t, j, s, why, window):
 
 def fallback(cfg, window=True):
     """One round of the second try. -> (tick lines, watch items). One task's trouble never stops the round."""
-    from . import orch_auto, orch_board, stopall
-    lines, items, ready = [], [], [(t, j) for t in tasks.all_tasks() if (j := _ended(t))]
+    from . import orch_auto, orch_board, orch_person, stopall
+    lines, items, ready = [], [], [(t, j) for t in tasks.all_tasks() if (j := _ended(t)) and orch_person.mine(t)]
     if not ready or _held(cfg) or orch_board.usage_waits(cfg):    # later: nothing is claimed
         return lines, items
     for t, j in ready:

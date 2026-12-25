@@ -28,9 +28,9 @@ PATH = "/usr/bin:/bin:/usr/sbin:/sbin"
 
 
 def key_of(path):
-    """The Terminal's repo key of `path` (`webterm.repos`: sha256 of the real path, 12 hex)."""
-    import hashlib
-    return hashlib.sha256(os.path.realpath(str(path)).encode()).hexdigest()[:12]
+    """The Terminal's repo key of `path` (`webterm.repos`): its repository's id, which a rename keeps."""
+    from ccbridge import repoid
+    return repoid.key(str(path))
 
 
 def sh(script):

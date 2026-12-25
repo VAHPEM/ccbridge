@@ -34,7 +34,7 @@ import threading
 import time
 from datetime import datetime
 
-from . import config, eureka_ids, eureka_release, eureka_sleep, jobs, tasks, termsess
+from . import config, eureka_ids, eureka_release, eureka_sleep, jobs, repoid_now, tasks, termsess
 from .orch_base import OrchestratorError
 
 IDLE_CLOSE = 600.0                       # s without an open REQ before `reap` closes the pane
@@ -90,6 +90,11 @@ def _same(path, real):
     return isinstance(path, str) and bool(path) and os.path.realpath(path) == os.path.realpath(real)
 
 
+def of_repo(r, real):
+    """REQ `r` is worked by the Eurekas of the folder `real`: its repository's first clone now."""
+    return repoid_now.of(r) == os.path.realpath(real)
+
+
 def mine(r, pid=None):
     """REQ `r` is for the Eureka `pid`: any REQ for None; for the shared pane 7 every REQ of its repo until the role
     gate knows owners (`eureka_ids.gate_ready`), then those without a (valid) owner; for `e:<owner>` its owner's."""
@@ -103,7 +108,7 @@ def mine(r, pid=None):
 def open_reqs(real=None, pid=None, awake=False):
     """The open REQs (state submitted | working | input_required), of the repo at `real` when given (of the Eureka
     `pid`'s owner when given: `mine`); `awake`: without those asleep (`eureka_sleep`)."""
-    return [r for r in reqs() if r.get("state") in OPEN_STATES and (real is None or _same(r["repo"], real))
+    return [r for r in reqs() if r.get("state") in OPEN_STATES and (real is None or of_repo(r, real))
             and mine(r, pid) and not (awake and eureka_sleep.asleep(r))]
 
 
@@ -123,7 +128,7 @@ def _ts(iso):
 def last_activity(real, docs=None, pid=None):
     """The newest `updated` (else `created`) of the repo's REQs (`mine` of `pid`) as epoch seconds, or None."""
     times = [_ts(r.get("updated")) or _ts(r.get("created")) for r in (reqs() if docs is None else docs)
-             if _same(r.get("repo"), real) and mine(r, pid)]
+             if of_repo(r, real) and mine(r, pid)]
     times = [t for t in times if t is not None]
     return max(times) if times else None
 
@@ -350,7 +355,7 @@ def open_panes():
 def _busy(rp, launched, now, pid=None):
     """The repo at `rp` has an open REQ that is not asleep (`mine` of `pid`), or such REQ activity (or the pane's launch) younger than
     IDLE_CLOSE (fresh scan)."""
-    docs = [r for r in reqs() if _same(r.get("repo"), rp) and mine(r, pid)]
+    docs = [r for r in reqs() if of_repo(r, rp) and mine(r, pid)]
     if any(eureka_sleep.wants(r) for r in docs):
         return True
     return now - max(t for t in (last_activity(rp, docs), launched) if t is not None) < IDLE_CLOSE

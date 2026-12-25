@@ -134,7 +134,7 @@ def resume_run(x):
 
 # --- after it -----------------------------------------------------------------------------------------------------------
 def _drain(cfg):
-    from . import jobs, orch_board, orch_merge, orch_reqtasks, orch_tasks, recover, resources, stopall
+    from . import jobs, orch_board, orch_merge, orch_person, orch_reqtasks, orch_tasks, recover, resources, stopall
     from .orch_base import OrchestratorError
     out, last, failed = [], None, set()
     lost = recover.run(cfg, "step")
@@ -143,7 +143,7 @@ def _drain(cfg):
     if orch_board.usage_waits(cfg):             # a job started now would hit the same wall, as in `tick`
         return out + ["queued tasks wait for the usage limit's reset"]
     for t in resources.queued_ordered(cfg=cfg):
-        if t.status() != "queued":
+        if t.status() != "queued" or not orch_person.mine(t):
             continue
         if len(jobs.active_jobs()) >= cfg["max_parallel"]:
             break

@@ -5,7 +5,7 @@ queue holds work and none runs (a batch whose runner died is re-run from the sta
 import os
 import time
 
-from . import jobs, merge_gate, mergeq, mergetry, orch_ident, orch_owner, review_need
+from . import jobs, merge_gate, mergeq, mergeq_clones, mergetry, orch_ident, orch_owner, orch_person, repoid, review_need
 from .orch_base import OrchestratorError, refuse_inside_worker
 from .orch_finish import finish_checks
 
@@ -26,11 +26,13 @@ def refuse_conflict(t, cfg, name):
     ahead = [e["task"] for e in mergeq.in_batch(st) + list(st["queue"])]
     got = None if t.id in ahead else mergetry.conflict(t, cfg, ahead)
     if got:
-        main = t.data["base_branch"]
+        main, home = t.data["base_branch"], mergeq_clones.first(t.data["repo"])
+        other = home != t.data["repo"]                      # this clone's own branch says nothing: the commit does, it is here now
+        ref, of = (got[0][:12], f" of {home}") if other else (main, "")
         more = f" (+{len(got[1]) - 10} more)" if len(got[1]) > 10 else ""
-        raise OrchestratorError(f"refused: {t.id} does not merge on {main} {got[0][:10]}, conflict in "
-                                f"{', '.join(got[1][:10])}{more}. Merge {main} in its worktree (`git merge --no-commit "
-                                f"--no-ff {main}`, resolve, leave it staged), then `ccbridge merge enqueue {t.id}` "
+        raise OrchestratorError(f"refused: {t.id} does not merge on {main}{of} {got[0][:10]}, conflict in "
+                                f"{', '.join(got[1][:10])}{more}. Merge {ref} in its worktree (`git merge --no-commit "
+                                f"--no-ff {ref}`, resolve, leave it staged), then `ccbridge merge enqueue {t.id}` "
                                 "again. Nothing was changed")
 
 
@@ -39,6 +41,7 @@ def enqueue(t, cfg, trailers=None, message=None, rule=BY_HAND):
     `merge_checks.run_again` gave; refused unless `merge_rule.why_not` still has no reason, and also when it gave nothing (None:
     the checks refused the task): only leaving `rule` out means by hand. By hand on a rule's entry: it becomes one by hand."""
     refuse_inside_worker()
+    orch_person.refuse(t)
     if rule is BY_HAND:
         rule = None
     elif not isinstance(rule, dict) or not all(rule.get(k) for k in PARTS):
@@ -50,8 +53,13 @@ def enqueue(t, cfg, trailers=None, message=None, rule=BY_HAND):
     if d.get("req"):
         raise OrchestratorError(f"task {t.id} is an Eureka task ({d['req']}): it finishes only with --no-commit")
     repo = d.get("repo")
+    repoid.meet(repo or ".")                 # the queue is the repository's: whose clone this is must be written down
     name = mergeq.name_of(repo or "")
-    if not mergeq.queue_on(cfg, repo):
+    try:
+        on = mergeq.queue_on(cfg, repo) and (mergeq.suite_command(cfg, repo) or True)
+    except repoid.Ambiguous as e:
+        raise OrchestratorError(f"refused: {e}") from e
+    if not on:
         raise OrchestratorError(f"the merge queue is off for {name} (config merge_queue): `ccbridge task finish "
                                 f"{t.id}` merges directly")
     if not d.get("worktree") or not d.get("base_branch"):
@@ -62,6 +70,7 @@ def enqueue(t, cfg, trailers=None, message=None, rule=BY_HAND):
     why = merge_refusal(t, cfg)
     if why:
         raise OrchestratorError(f"refused: {why}")
+    name = mergeq.folder_of(repo, record=True)
 
     def warned():
         """Printed, never a refusal; before the runner may start."""
@@ -88,7 +97,8 @@ def enqueue(t, cfg, trailers=None, message=None, rule=BY_HAND):
             raise OrchestratorError(f"refused: {t.id} does not merge by rule: {why}")
 
     def fn(st):
-        st["repo"] = st.get("repo") or str(repo)
+        if not st.get("repo") or not os.path.isdir(st["repo"]) or repoid.further(st["repo"]):
+            st["repo"] = str(mergeq_clones.first(repo))
         if any(e["task"] == t.id for e in list(st["queue"]) + mergeq.in_batch(st)):   # told: it left its batch
             return False
         st["queue"].append(entry)
@@ -106,15 +116,16 @@ def enqueue(t, cfg, trailers=None, message=None, rule=BY_HAND):
 def would_refuse(t, cfg, rule):
     """Raise what `enqueue(rule=rule)` would raise now; queue nothing (`next_step` = `shadow`)."""
     from . import merge_rule
+    orch_person.refuse(t)
     if why := merge_refusal(t, cfg):
         raise OrchestratorError(f"refused: {why}")
-    refuse_conflict(t, cfg, mergeq.name_of(t.data["repo"]))
+    refuse_conflict(t, cfg, mergeq.folder_of(t.data["repo"]))
     if why := merge_rule.why_not(cfg, t, {"task": t.id, "rule": dict(rule), "enqueued_ts": time.time()}):
         raise OrchestratorError(f"refused: {t.id} does not merge by rule: {why}")
 
 
 def owners_only(t, what):
-    """Refuse a worker, and everybody but the owner of `t` (or Ve's shell). -> who calls."""
+    """Refuse a worker, and everybody but the owner of `t` (or a plain shell of the owner's person). -> who calls."""
     refuse_inside_worker()
     orch_owner.refuse_not_owner(t)
     me, _repo, src = orch_ident.whoami()
@@ -125,12 +136,12 @@ def owners_only(t, what):
 
 
 def dequeue(t, why=None):
-    """Take the queued task `t` out of its repo's merge queue: its owner (or Ve's shell) only, and only while no batch
+    """Take the queued task `t` out of its repo's merge queue: its owner (or a plain shell of the owner's person) only, and only while no batch
     holds it. One read-modify-write under the state's flock, the lock `take` starts a batch under. -> output lines."""
     me = owners_only(t, "takes it out of the merge queue")
     if not t.data.get("repo"):
         raise OrchestratorError(f"refused: {t.id} has no repository, so it is in no merge queue")
-    name = mergeq.name_of(t.data["repo"])
+    name = mergeq.folder_of(t.data["repo"])
 
     def find(st):
         """Position in the queue; refused: in the running batch, or not queued."""
@@ -178,7 +189,7 @@ def merge_items():
 
 def merge_status(repo=None):
     """`merge status [--repo R]`: each queue, its running batch and its last results. -> text."""
-    names = [mergeq.name_of(repo)] if repo else mergeq.names()
+    names = [mergeq.folder_from(repo)] if repo else mergeq.names()
     if not names:
         return "no merge queue has been used yet"
     out = []

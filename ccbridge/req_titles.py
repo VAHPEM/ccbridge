@@ -107,7 +107,9 @@ def find_req(ref):
     from . import eureka_store as store
     rid = store.resolve_req(m.group(2))
     if m.group(1):
-        repo = os.path.basename((store.read_req(rid).get("repo") or "").rstrip("/"))
-        if repo != m.group(1):
+        from . import repoid_now
+        r = store.read_req(rid)
+        repo = repoid_now.name(r)
+        if m.group(1) not in (repo, os.path.basename(repoid_now.of(r)), os.path.basename((r.get("repo") or "").rstrip("/"))):
             raise LookupError(f"{rid} is a REQ of {repo}, not of {m.group(1)}")
     return rid

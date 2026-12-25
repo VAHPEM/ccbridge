@@ -37,10 +37,11 @@ class TestServerVersion(ListingBase):
             termrepos.rename(made["path"], "shiny", detach=False)
         v2 = self.version(self.key)
         self.assertNotEqual(v2, v1)                                     # a rename
-        st, doc = self.panes(made["key"])                               # the old key is gone: 404, with the version
-        self.assertEqual((st, doc.get("repos_version")), (404, v2))
+        st, doc = self.panes(made["key"])                               # the key is the repository's and stays, with the new version
+        self.assertEqual((st, doc.get("repos_version")), (200, v2))
         dest = os.path.join(os.path.dirname(made["path"]), "shiny")
         row = next(r for r in self.listing() if r["key"] == key_of(dest))
+        self.assertEqual(row["key"], made["key"])
         self.assertEqual(row["renamed_from"], made["path"])             # what the page follows
 
     def test_term_repos_live_version_needs_the_login(self):

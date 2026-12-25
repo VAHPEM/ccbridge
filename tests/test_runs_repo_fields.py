@@ -83,7 +83,8 @@ class TestRunsRepoFields(unittest.TestCase):
         self.assertEqual(calls, [str(real)])
 
     def test_repo_fields_cost_one_os_stat_per_project(self):
-        """F4: listable + repo_key of a listable project: one os.stat; and a home / missing row too."""
+        """F4: listable + repo_key of a listable project: one os.stat; and a home / missing row too. The two files
+        that say which repository it is (`repoid.table`: config.json, repos.json) are looked at once more each."""
         real = Path(self.tmp) / "real"
         real.mkdir()
         gone = str(Path(self.tmp) / "gone")
@@ -94,7 +95,9 @@ class TestRunsRepoFields(unittest.TestCase):
             with mock.patch("os.stat", lambda *a, **k: n.append(a) or orig(*a, **k)):
                 ok = termguard.listable(path)
                 termguard.repo_key(path) if ok else termguard.unlisted_why(path, ok)
-            self.assertLessEqual(len(n), 1, (path, n))
+            ours = [a for a in n if os.path.basename(str(a[0])) in ("config.json", "repos.json")]
+            self.assertLessEqual(len(n) - len(ours), 1, (path, n))
+            self.assertLessEqual(len(ours), 2, (path, n))
         self.assertEqual(termguard.repo_key(str(real)), webterm.repo_key(str(real)))
         self.assertFalse(termguard.listable(self.tmp))           # the fake home: still "home"
         self.assertEqual(termguard.unlisted_why(self.tmp, False), "home")

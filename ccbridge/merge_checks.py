@@ -10,7 +10,7 @@ import shlex
 import shutil
 import time
 
-from . import config, handoff_wrap, jobs, ledgerio, merge_own, merge_rule, mergeq, mergeq_patch, mergetry, orch_problems, review_need
+from . import config, handoff_wrap, jobs, ledgerio, merge_own, merge_rule, mergeq, mergeq_clones, mergeq_patch, mergetry, orch_problems, review_need
 from .orch_base import ledger_state, refuse_inside_worker
 
 FAILED = "its checks could not run again"      # no answer: `next_merge` tries it again
@@ -106,7 +106,7 @@ def whose_red(cfg, t, ids, seconds=WHOLE):
             return "not clear", "its repository has no suite command"
         top = _scratch(t)
         run = _Alone(cfg, repo, top, seconds)
-        base = mergeq_patch.rev(repo, f"refs/heads/{main}")
+        base = mergeq_clones.main_of(repo, main)
         entry = {"task": t.id, "head": mergetry.commit_of(d["workdir"], d, cfg), "msg": f"try {t.id}"}
         bad = mergeq_patch._failing_on(run, base, [entry], ids)[0]
         if bad is None:

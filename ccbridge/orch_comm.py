@@ -21,7 +21,7 @@ import os
 import secrets
 import time
 
-from . import config, jobs, orch_base, orch_ident
+from . import config, jobs, orch_base, orch_ident, repoid
 from .orch_base import OrchestratorError
 
 TEXT_MAX = 1000
@@ -60,12 +60,12 @@ def check_to(to):
     if not to:
         raise OrchestratorError("refused: no recipient (an identity, repo:<name> or all)")
     for t in to:
-        ok = t == "all" or orch_ident.valid(t) or (
+        ok = t == "all" or orch_ident.valid(orch_ident.canon(t)) or (
             isinstance(t, str) and t.startswith("repo:") and 0 < len(t) - 5 <= 200 and "/" not in t)
         if not ok:
             raise OrchestratorError(f"refused: bad recipient {t!r} (an identity like app:<name> or <repo>/p<N>, "
                                     "repo:<name>, or all)")
-    return list(dict.fromkeys(to))
+    return list(dict.fromkeys(orch_ident.canon(t) for t in to))
 
 
 def check_text(text, limit=TEXT_MAX, what="text"):
@@ -149,8 +149,8 @@ def send(to, text, *, re=None, urgent=False, from_ve=False, why=None):
 
     def one(vr):                        # a failed guard: plain information, never the Overview pane's own text
         if vr and orch_ident.whoami()[2] != "worker":
-            return append(overview_relay.FROM, to, text, re=re, urgent=urgent, ve_relay=vr)
-        if orch_ident.require() == orch_ident.OVERVIEW:
+            return append(orch_ident.join(orch_ident.person(), overview_relay.FROM), to, text, re=re, urgent=urgent, ve_relay=vr)
+        if orch_ident.is_overview(orch_ident.require()):
             raise OrchestratorError("refused: --from-ve, but not Ve's typed words (%s); the Overview pane only relays "
                                     "Ve's own words" % (overview_relay.check(text, to)[1] or "a worker runs above"))
         return append(orch_ident.require_sender(), to, text, re=re, urgent=urgent)
@@ -250,7 +250,7 @@ class Reader:
 
     def names(self):
         if self._names is None:
-            self._names = {f"repo:{os.path.basename(os.path.realpath(r))}" for r in (self._repos() if self._repos
+            self._names = {f"repo:{repoid.name(os.path.realpath(r))}" for r in (self._repos() if self._repos
                                                                                     else ()) if r}
         return self._names
 
@@ -317,7 +317,7 @@ def reader(me):
 def follow(me, mark=None, rd=None, stats=None):
     """`watch`: messages for `me` after `mark` (None: after its stored read mark: the unread ones). Never marks read.
     -> (messages, the mark to pass next time). `rd`: a Reader kept by the caller (its repos looked up once)."""
-    if me in (orch_ident.UNKNOWN, None):
+    if orch_ident.is_unknown(me):
         return [], mark
     if mark is None:
         m = _marks().get(me)
@@ -332,7 +332,7 @@ def _marks():
 
 def unread(me, stats=None):
     """-> (unread messages for `me`, the mark that would make them read). Never writes."""
-    if me in (orch_ident.UNKNOWN, None):
+    if orch_ident.is_unknown(me):
         return [], None
     return follow(me, None, stats=stats)
 
@@ -361,7 +361,7 @@ def inbox(me, *, peek=False, every=False, stats=None):
 
 
 def _inbox(me, *, peek=False, every=False, stats=None):
-    if me in (orch_ident.UNKNOWN, None):
+    if orch_ident.is_unknown(me):
         return []
     if peek:
         if every:
@@ -412,7 +412,7 @@ def set_status(text=None, clear=False, repo=None):
         repo = os.path.realpath(os.path.expanduser(repo))
         if not os.path.isdir(repo):
             raise OrchestratorError(f"refused: --repo {repo} is no directory")
-        if own and os.path.realpath(own) != repo:
+        if own and not repoid.same(own, repo):
             raise OrchestratorError(f"refused: a pane's repo is its pane's ({own})")
     if not clear and (text or repo is None):
         check_text(text, STATUS_MAX, "status")
@@ -425,7 +425,7 @@ def touch(me=None):
     """Stamp `last_seen` of `me` (default: `orch_ident.cheap()`), at most once per SEEN_EVERY. Never raises."""
     try:
         me = me or orch_ident.cheap()
-        if not me or me == orch_ident.UNKNOWN:
+        if orch_ident.is_unknown(me):
             return False
         cur = statuses().get(me) or {}
         if time.time() - float(cur.get("last_seen") or 0) < SEEN_EVERY:

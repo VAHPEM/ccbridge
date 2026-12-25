@@ -19,7 +19,7 @@ import stat
 import threading
 import time
 
-from . import config, logs, logwho, tasks, termalias, termctx
+from . import config, logs, logwho, repoid, tasks, termalias, termctx
 from .logfile import LINE_MAX, _open, _size, count_lines, read_back  # noqa: F401  (re-exported)
 from .logrow import FIELD_MAX, NO_MAST, mast_hook, parsed, text  # noqa: F401  (re-exported for the Mast plugin)
 
@@ -189,7 +189,7 @@ def known_keys():
     """Keys of the repos ccbridge knows (tasks', the Terminal's; `ccbridge log --repo` cannot add to them), `kept`."""
     def build():
         paths = [t.data.get("repo") for t in tasks.all_tasks()] + termctx.known_repos()
-        return frozenset(logs.repo_key(p) for p in paths if isinstance(p, str) and p and "\0" not in p)
+        return frozenset(repoid.log_folder(p) for p in paths if isinstance(p, str) and p and "\0" not in p)
     return kept("known_keys", build)
 
 
@@ -295,15 +295,21 @@ def _stretches(path, p, renames):
 
 
 def claude_views(key=None):
+    """`_views` by the repositories' ids (`repoid.log_ids`: the folders go by the path)."""
+    ids = repoid.log_ids()
+    return {ids.get(k, k): v for k, v in _views(key and {v: k for k, v in ids.items()}.get(key, key)).items()}
+
+
+def _views(key=None):
     """The "claude" stream by where the repos are now (`termalias`) -> {repo key: {"name", "dir", "files"}}. `dir`: the
     repo's folder when all of it, and nothing else, is the repo's. Else None, and `files` = [(file id, path, keep)] newest
     first: the parts of the folders that are. `key`: for that repo's page."""
-    renames = termalias.renames()
+    renames = sorted(termalias.renames() + repoid.handed(), key=lambda r: r[2])
     if key is not None and not renames:
         raw = {key: claude_repo(key)}
     else:
         raw = claude_repos()
-        for k in [key] + [logs.repo_key(o) for r in renames for o in r[0]]:
+        for k in [key] + [repoid.log_folder(o) for r in renames for o in r[0]]:
             if k is not None and k not in raw:
                 raw[k] = claude_repo(k)
     out, at = {}, {}                           # at: repo key -> its path
@@ -321,9 +327,9 @@ def claude_views(key=None):
         """Adds the parts of the day file `p` of the repo folder `k`, logged as `path`."""
         used, found, last = _stretches(path, p, renames)
         for i, start, end, home in used:
-            hk = logs.repo_key(home)
+            hk = repoid.log_folder(home)
             at[hk] = home
-            out.setdefault(hk, {"name": text(os.path.basename(home), 120), "dir": None, "files": []})
+            out.setdefault(hk, {"name": text(repoid.name(home), 120), "dir": None, "files": []})
             fid = (day if hk == k else f"{k}/{day}") + (f"@{start}" if i else "")           # a cursor names its part
             parts.setdefault(hk, []).append((day, int(end), hk == k, start, fid, p,
                                              keeper(path, found, i, last, all(u[0] <= i or u[3] != home for u in used))

@@ -297,6 +297,11 @@ class Facts:
         return sorted(out, key=lambda p: rank[p["state"]])         # stable: newest first inside each
 
     # ---- what waits for Ve, what ended
+    def governs(self, run):
+        """Who governs a run: its plan's owner, else its own."""
+        plan = self.of_task.get(run["plan"]) or {}
+        return _s(self.data.get(plan.get("id"), {}).get("owner")) or _s(self.data.get(run["id"], {}).get("owner"))
+
     def _answer_at(self, run):
         """Where Ve answers a run's question: its orchestrator's pane, else the run's page."""
         from . import overview_feed
@@ -306,11 +311,13 @@ class Facts:
         pane = (overview_feed.owner_pane(own, run["project"], key) or {}).get("pane")
         return ("Answer", f"#/terminal/{key}/{pane}") if pane in (1, 2, 3) else ("Open", run["graph"])
 
-    def needs_you(self):
-        out = []
+    def needs_you(self, person=None):
+        """What waits for `person` (default: whose process this is): a question of another person's plan or task is that person's."""
+        from . import orch_ident
+        out, person = [], orch_ident.person() if person is None else person
         for run in self.doc["runs"]:
             q = self.ve_question(run)
-            if not q:
+            if not q or orch_ident.person_of(self.governs(run)) != person:
                 continue
             cmd = COMMAND.search(q[0])
             action, link = self._answer_at(run)

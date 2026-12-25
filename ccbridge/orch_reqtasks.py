@@ -11,7 +11,8 @@ import os
 import shutil
 import time
 
-from . import bootinfo, config, eureka_pane, eureka_store as store, jobs, jobtokens, recover_jobs, tasks, watch_round, worktree
+from . import (bootinfo, config, eureka_pane, eureka_store as store, jobs, jobtokens, recover_jobs, repoid, repoid_now, tasks, watch_round,
+               worktree)
 from .orch_base import OrchestratorError
 from .orch_reqs import link_task  # noqa: F401 - a REQ's record; re-exported for orchestrator.py
 
@@ -166,12 +167,12 @@ def on_create(cfg, req=None, after=None, base=None, sets=(), worktree_mode="auto
     for flag, val in (("--req", req), ("--base", base)):
         if val and worktree_mode == "no":
             raise OrchestratorError(f"{flag} needs a worktree: drop --worktree no")
-    real = os.path.realpath(repo) if repo else None
+    real = repoid.main(repo) if repo else None
     if req:
         rid, r = _req(req)
         if r.get("state") not in store.OPEN:
             raise OrchestratorError(f"refused: {rid} is {r.get('state')}: `task new --req` needs an open REQ")
-        if real and os.path.realpath(r.get("repo") or "") != real:
+        if real and repoid_now.of(r) != real:
             raise OrchestratorError(f"refused: {rid} is a REQ of {r.get('repo')}, not of {repo}")
         if _rule_missing(r):
             raise OrchestratorError(f"refused: {rid} is an experiment without a locked rule: `ccbridge req rule "
@@ -282,9 +283,10 @@ def release_waiting(cfg, only_req=None) -> list:
     acking). An unknown or deleted REQ never releases: nothing can ack it, and the task must not start without the
     Factory's decision; it stays `waiting_req` and the board's attention (`req_gone`) says to abandon it.
     `only_req`: that REQ's tasks only (the ack's hook). Lines for tick."""
+    from . import orch_person
     lines = []
     for t in tasks.all_tasks():
-        if t.data.get("status") != WAITING:
+        if t.data.get("status") != WAITING or not orch_person.mine(t):
             continue
         rid = t.data.get("after_req")
         if only_req is not None and rid != only_req:
@@ -340,7 +342,7 @@ def req_task_filter(repo, owner=None):
         if rid not in cache:
             try:
                 r = store.read_req(rid)
-                cache[rid] = os.path.realpath(r.get("repo") or "") == real and owner_of(r) == owner
+                cache[rid] = repoid_now.of(r) == real and owner_of(r) == owner
             except LookupError:
                 cache[rid] = False
         return cache[rid]

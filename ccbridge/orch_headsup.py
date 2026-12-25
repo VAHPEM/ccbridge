@@ -26,7 +26,7 @@ import subprocess
 import sys
 import time
 
-from . import config, harness, jobs, mergeq, names, orch_aware, orch_comm, orch_ident, resources, review_need, tasks
+from . import config, harness, jobs, mergeq, names, orch_aware, orch_comm, orch_ident, repoid, resources, review_need, tasks
 
 STATE = "headsup.json"
 HEAVY = 3                       # an owner running this many slots hears about a long slot wait
@@ -127,12 +127,10 @@ def who(owner):
     """An owner as a fixed label: `alpha · pane 3`, `app chat · name`, `Eureka · alpha` (never a plan title)."""
     if not addressable(owner):
         return "no owner"
-    if owner.startswith("app:"):
-        return f"app chat · {owner[4:]}"
-    if owner.endswith("/eureka") and len(owner) > 7:
-        return f"Eureka · {owner[:-7]}"
-    m = names.PANE.match(owner)
-    return f"{m.group('repo')} · pane {m.group('n')}" if m else owner
+    name = orch_ident.bare(owner)
+    m = names.PANE.match(name)
+    return orch_ident.shown(owner, f"app chat · {name[4:]}" if orch_ident.is_app(owner) else f"Eureka · {name[:-7]}"
+                            if name.endswith("/eureka") else f"{m.group('repo')} · pane {m.group('n')}" if m else name)
 
 
 class Round:
@@ -317,7 +315,7 @@ class Round:
                  and not self.data[t.id].get("review_of") and os.path.isdir(self.data[t.id].get("workdir") or "")]
         by_repo = {}
         for t in open_:
-            by_repo.setdefault(os.path.realpath(self.data[t.id].get("repo") or ""), []).append(t.id)
+            by_repo.setdefault(repoid.main(self.data[t.id].get("repo") or ""), []).append(t.id)
         files, last = {}, None
         for repo, tids in sorted(by_repo.items()):
             if len({self.owner(x) for x in tids}) < 2:
@@ -349,7 +347,7 @@ class Round:
     def merge_first(self, repo, x, y, last):
         """The task of x, y the merge queue's arbiter would take first (since: its enqueue time, else now)."""
         try:
-            q = mergeq.read(mergeq.name_of(repo)).get("queue") or []
+            q = mergeq.read(mergeq.folder_of(repo)).get("queue") or []
         except (ValueError, OSError):
             q = []
         enq = {e.get("task"): e.get("enqueued_ts") for e in q if isinstance(e, dict)}

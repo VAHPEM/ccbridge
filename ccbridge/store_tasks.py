@@ -25,7 +25,7 @@ import os
 import threading
 import time
 
-from . import config, jobs, logs, orch_base, orch_ident, store, store_people, watch_round
+from . import config, jobs, orch_base, orch_ident, store, store_people, watch_round
 from .store_spool import clean
 
 BOOKS = {"decisions.md": "decisions", "progress.md": "progress"}        # append only: table `notes`
@@ -299,10 +299,8 @@ def _repo(tx, path):
     """The key of the repository in the folder `path`; its row is made when the store has not met it."""
     if not isinstance(path, str) or not path:
         return None
-    key, real = logs.repo_key(path), os.path.realpath(path)
-    tx.run("INSERT INTO repos (key, path, name) VALUES (%(key)s, %(path)s, %(name)s) ON CONFLICT DO NOTHING",
-           {"key": key, "path": real, "name": os.path.basename(real) or real})
-    return key
+    from . import store_repos              # it reads through this module
+    return store_repos.meet_in(tx, path)
 
 
 # --- a new task --------------------------------------------------------------------------------------------------------

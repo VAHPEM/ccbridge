@@ -11,13 +11,12 @@ neither be nor contain (the standard macOS user folders, `/Applications`, `/Syst
 `owner_alive(rec)`: the process of a "renaming" / "deleting" record still runs: same pid and, when recorded, the same
 start time (`jobs.proc_start`), so a reused pid never keeps a dead owner's mark alive. `owner_fields()`: what a new
 record stores (pid, pstart, a per-call token). Standard library only."""
-import hashlib
 import os
 import stat
 import time
 import uuid
 
-from . import config, proctree, siblings
+from . import config, proctree, repoid, siblings
 
 USER_FOLDERS = ("Library", "Documents", "Desktop", "Downloads", "Movies", "Music", "Pictures", "Public",
                 "Applications")
@@ -225,15 +224,16 @@ def unlisted_why(path, ok):
 
 
 def repo_key(path):
-    """The Terminal tab's repo key: sha256 of the real path, first 12 hex. After `listable(path)` the real path is
-    only recomputed when the folder's identity changed (or after ~10 s: a moved parent)."""
+    """The Terminal tab's repo key: the repository's id (`repoid.key`). After `listable(path)` it is only looked up again
+    when the folder's identity or the list of repositories changed (or after ~10 s: a moved parent)."""
     seen = _SEEN.get(path)
     hit = _KEYS.get(path)
-    if seen is not None and hit is not None and hit[0] == seen[0] and time.monotonic() - hit[2] < 10:
+    now = repoid.table()
+    if seen is not None and hit is not None and hit[0] == seen[0] and hit[3] is now and time.monotonic() - hit[2] < 10:
         return hit[1]
-    k = hashlib.sha256(os.path.realpath(path).encode("utf-8", "surrogateescape")).hexdigest()[:12]
+    k = now.find(path)[0]
     if seen is not None:
-        _KEYS[path] = (seen[0], k, time.monotonic())
+        _KEYS[path] = (seen[0], k, time.monotonic(), now)
     return k
 
 

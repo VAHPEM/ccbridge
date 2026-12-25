@@ -1,9 +1,8 @@
 # -*- coding: utf-8 -*-
 """`goal new|note|brief|lock|show|list`: the brainstorm's goal brief (docs/design/EUREKA.md)."""
 import json
-import os
 
-from . import config, eureka_store, orchestrator
+from . import config, eureka_store, orchestrator, repoid_now
 from .cli_base import read_text_arg
 
 
@@ -42,8 +41,8 @@ def cmd_goal_show(args):
     if args.json:
         print(json.dumps(d, indent=2, ensure_ascii=False))
         return
-    print(f"{d['id']} {d['state']} · {os.path.basename(d['repo'])} · {d['title']}")
-    print(f"repo: {d['repo']}")
+    print(f"{d['id']} {d['state']} · {repoid_now.name(d)} · {d['title']}")
+    print(f"repo: {repoid_now.of(d)}")
     print(f"created {d['created']}" + (f" · locked {d['locked_at']} by {d['approved_by']}: {d['approval_words']}"
                                        if d.get("locked_at") else ""))
     if d.get("brief_sha256"):
@@ -61,6 +60,6 @@ def cmd_goal_list(args):
         print(json.dumps(gs, indent=2, ensure_ascii=False))
         return
     for g in gs:
-        print(f"{g['id']} {g.get('state')} {os.path.basename(g.get('repo') or '')} {g.get('title')}")
+        print(f"{g['id']} {g.get('state')} {repoid_now.name(g)} {g.get('title')}")
     if not gs:
         print("no goals")

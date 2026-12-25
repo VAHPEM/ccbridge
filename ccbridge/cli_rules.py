@@ -82,7 +82,7 @@ def caller():
         if orch_ident.valid_app(me):
             return "app", me
         hit = watch_cursor.session()
-    if not hit or hit[0] == orch_ident.OVERVIEW:
+    if not hit or orch_ident.is_overview(hit[0]):
         return None
     ident, conv, d = hit
     try:
@@ -99,6 +99,7 @@ def _num(v):
 def claim(conv, steps, now=None):
     """The `steps` whose card this conversation has not had yet, recorded. A state file that cannot be read or written
     costs a repeated card, never a missing one."""
+    from . import orch_ident
     now = time.time() if now is None else now
     try:
         home = config.home()
@@ -110,7 +111,7 @@ def claim(conv, steps, now=None):
                      if isinstance(v, dict) and now - _num(v.get("at")) < KEEP_S}
             had = convs.get(conv, {}).get("steps")
             had = {s: at for s, at in (had if isinstance(had, dict) else {}).items()
-                   if not conv.startswith("app:") or now - _num(at) < APP_S}
+                   if not orch_ident.is_app(conv) or now - _num(at) < APP_S}
             new = [s for s in steps if s not in had]
             convs[conv] = {"at": now, "steps": dict(had, **{s: now for s in new})}
             jobs.write_json(home / "rulecards.json", {"v": 1, "conv": convs})

@@ -22,7 +22,7 @@ import os
 import re
 import time
 
-from . import config, eureka_ids, eureka_names, jobs, names, names_store, proctree, termclose, termctx, termidle, \
+from . import config, eureka_ids, eureka_names, jobs, names, names_store, orch_ident, proctree, repoid, termclose, termctx, termidle, \
     termrestart, termscan, termsess, termwait, webparts, webread
 
 
@@ -164,6 +164,12 @@ def _repo_name(rp):
     return os.path.basename(real) or real
 
 
+def _plans_of(rp):
+    """The name, for `names.plans_order`; the path where a name says too little: a further clone, or two repositories of that name."""
+    name = _repo_name(rp)
+    return rp if repoid.further(rp) or repoid.name(rp) != name or len(repoid.named(name)) > 1 else name
+
+
 def pane_name(rp, pane):
     """{"name", "plans"} of an orchestrator pane (1-6: `<repo>/p<N>`, 7: `<repo>/eureka`, the identity `orch_ident`
     gives it), from `names` (index + task.json files, each cached by its stat): `name` = `owner_label` with its plan's
@@ -179,8 +185,8 @@ def pane_name(rp, pane):
     if not isinstance(pane, int) or not 1 <= pane <= 7:
         return {}
     repo = _repo_name(rp)
-    ident = f"{repo}/" + ("eureka" if pane == 7 else f"p{pane}")
     try:
+        ident = orch_ident.pane_name(repo, pane)
         name = names.owner_label(ident)
         if _JOINED.match(name):
             return _several(ident, repo)
@@ -298,6 +304,6 @@ def plan_labels(rp):
     """The Terminal plans panel's rows: [{"id", "label": "P<n>: <title>"}] of the repo in `names.plans_order` (running
     first, then newest P first), at most PLANS_MAX; a names failure: []."""
     try:
-        return [{"id": t, "label": names.label(t)} for t in names.plans_order(_repo_name(rp))[:PLANS_MAX]]
+        return [{"id": t, "label": names.label(t)} for t in names.plans_order(_plans_of(rp))[:PLANS_MAX]]
     except Exception:  # noqa: BLE001 - the poll goes on; the panel then shows the board's titles
         return []

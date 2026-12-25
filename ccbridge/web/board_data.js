@@ -81,7 +81,7 @@
       duration_s: count(r.duration_s), tokens: normTokens(r.tokens), live: normLive(r.live), trace: traceHref(r.trace),
       req: reqId(r.req), after_req: reqId(r.after_req),
       // a plan's owner, next action (one line, as text) and whether it is orphaned (`webruns.plan_fields`)
-      owner: kind === "plan" ? str(r.owner).slice(0, 80) : "",
+      owner: kind === "plan" ? (str(r.owner_shown) || str(r.owner)).slice(0, 80) : "",
       next: kind === "plan" ? str(r.next).replace(/\s+/g, " ").trim().slice(0, 300) : "",
       orphan: kind === "plan" && r.orphan === true,
       // short names (`names`, P49 · T4): ref "P3.T2" (routes accept it), label "P3 · T2: <title>", the same with its

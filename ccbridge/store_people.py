@@ -10,7 +10,7 @@ There is one administrator (3.2); private repositories stay unused for now, and 
 import os
 import pwd
 
-from . import logs, orch_base, orch_ident, store
+from . import orch_base, orch_ident, repoid, store, store_repos
 
 # take a queued job, if a slot of its person's share or an idle one is free and nobody holds what it wants (2.2)
 CLAIM = r"""
@@ -61,6 +61,18 @@ def me(tx):
     raise store.StoreError(f"the Linux account {login} is no active person of this store: nothing was changed")
 
 
+def whose():
+    """`me`, asked by itself: `orch_ident.person`, once per process."""
+    with store.reader() as r:
+        return me(r)
+
+
+def several():
+    """Is there more than one active person?"""
+    with store.reader() as r:
+        return sum(p["state"] == "active" for p in people(r)) > 1
+
+
 def person(tx, pid):
     """The row of an active person; StoreError names those there are."""
     rows = {p["id"]: p for p in people(tx) if p["state"] == "active"}
@@ -81,7 +93,7 @@ def writer(what):
 
 def _actor(who, asked=None):
     name = asked or orch_ident.identity()
-    return who if name == orch_ident.UNKNOWN else name
+    return who if orch_ident.is_unknown(name) else name
 
 
 def _note(tx, by, text, **more):
@@ -194,8 +206,8 @@ def give(tx, plan, to, by):
 # --- repositories ------------------------------------------------------------------------------------------------------
 def _repo(tx, path, lock="FOR UPDATE"):
     """The locked row of the repository in the folder `path` (its real path), or None: the store has not met it, so it is shared."""
-    return tx.one("SELECT key, path, name, person, doc FROM repos WHERE key = %(key)s OR path = %(path)s "
-                  f"ORDER BY key <> %(key)s LIMIT 1 {lock}", {"key": logs.repo_key(path), "path": path})
+    key = store_repos.find(tx, path)
+    return key and tx.one(f"SELECT key, path, name, person, doc FROM repos WHERE key = %(key)s {lock}", {"key": key})
 
 
 def _set_repo(tx, row, person, by, text):
@@ -221,9 +233,7 @@ def share_repo(tx, path, by):
 
 def private_repo(tx, path, by):
     """Make a repository private to `by`; refused while somebody else has open work in it. False: it was."""
-    if _repo(tx, path) is None:
-        tx.run("INSERT INTO repos (key, path, name) VALUES (%(key)s, %(path)s, %(name)s) ON CONFLICT DO NOTHING",
-               {"key": logs.repo_key(path), "path": path, "name": os.path.basename(path)})
+    store_repos.meet_in(tx, path)
     row = _repo(tx, path)
     _not_anothers(tx, row, by)
     if row["person"] == by:
@@ -237,43 +247,33 @@ def private_repo(tx, path, by):
 
 
 def move_repo(tx, old, new, by):
-    """The repository of the folder `old` lies in `new` now (`repo rename`): its row, so whose it is, and its tasks go along. A row
-    that `new` had is of a folder that is gone: it is written over, and the old one is left shared. -> what `put_back` needs."""
+    """The repository of the folder `old` lies in `new` now (`repo rename`): its row keeps its key, so whose it is and its tasks, goals and requests stay; the
+    path in its list of clones changes. What lay in `new` before is gone: that repository's row loses the path. -> what `put_back` needs."""
     row, there = _repo(tx, old), _repo(tx, new)
+    there = None if row and there and there["key"] == row["key"] else there
     for r in (row, there):
         if r:
             _not_anothers(tx, r, by)
-    now = {"key": logs.repo_key(new), "path": new, "name": os.path.basename(new), "person": row and row["person"], "doc": row["doc"] if row else {}}
-    if row and there:
-        tx.run("UPDATE repos SET person = NULL WHERE key = %(key)s", {"key": row["key"]})
-    if row or there:                                                # `person` is always set: the trigger `repo_private` looks at the new key
-        tx.run("UPDATE repos SET key = %(key)s, path = %(path)s, name = %(name)s, person = %(person)s, doc = %(doc)s WHERE key = %(at)s",
-               dict(now, at=(there or row)["key"]))
-    tasks = tx.all("UPDATE tasks SET repo = CASE repo WHEN %(old)s THEN %(new)s ELSE %(key)s END, version = version + 1, updated = now() "
-                   "WHERE repo IN (%(old)s, %(was)s) RETURNING id, old.repo, old.updated",
-                   {"old": old, "new": new, "key": now["key"], "was": row["key"] if row else logs.repo_key(old)})
-    from . import store_eureka
-    reqs = store_eureka.moved(tx, [row["key"] if row else logs.repo_key(old)], now["key"])
+    key = store_repos.change_in(tx, lambda rows: repoid.move_in(rows, old, new))
+    tasks = tx.all("UPDATE tasks SET repo = %(key)s, version = version + 1, updated = now() WHERE repo = %(old)s RETURNING id, old.repo, old.updated",
+                   {"old": old, "key": key})
     if row:
-        _note(tx, by, f"{row['name']}: renamed to {now['name']}", repo=now["key"])
-    return {"row": row, "there": there, "key": now["key"], "name": now["name"], "tasks": tasks, "eureka": reqs, "was": logs.repo_key(old)}
+        _note(tx, by, f"{row['name']}: renamed to {os.path.basename(new)}", repo=key)
+    return {"row": row, "there": there, "key": key, "name": os.path.basename(new), "tasks": tasks, "old": old, "new": new}
 
 
 def put_back(tx, moved, by):
     """Undo a `move_repo` (its result): its rows and its tasks are as they were, also those of a repository that `new` was once."""
-    row, there = moved["row"], moved["there"]
-    if row or there:                                                # private again only at the end: until then tasks of both lie here
-        tx.run("UPDATE repos SET key = %(key)s, path = %(path)s, name = %(name)s, person = NULL, doc = %(doc)s WHERE key = %(at)s",
-               dict(there or row, at=moved["key"]))
+    if not moved["row"]:                                            # `move_repo` made it: it stays, for the folder where it was
+        store_repos.change_in(tx, lambda rows: repoid.move_in(rows, moved["new"], moved["old"]))
+    for r in (moved["row"], moved["there"]):
+        if r:
+            tx.run("UPDATE repos SET path = %(path)s, name = %(name)s, doc = %(doc)s WHERE key = %(key)s",
+                   {"path": r["path"], "name": r["name"], "key": r["key"], "doc": r["doc"]})
     for t in moved["tasks"]:
         tx.run("UPDATE tasks SET repo = %(repo)s, updated = %(updated)s, version = version + 1 WHERE id = %(id)s", t)
-    from . import store_eureka
-    store_eureka.moved_back(tx, moved["eureka"], row["key"] if row else moved["was"])
-    for r in (row, there):
-        if r and r["person"]:
-            tx.run("UPDATE repos SET person = %(person)s WHERE key = %(key)s", {"person": r["person"], "key": r["key"]})
-    if row:
-        _note(tx, by, f"{row['name']}: not renamed to {moved['name']} after all", repo=row["key"])
+    if moved["row"]:
+        _note(tx, by, f"{moved['row']['name']}: not renamed to {moved['name']} after all", repo=moved["key"])
 
 
 def rename_refusal(old, new):

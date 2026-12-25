@@ -9,7 +9,7 @@ import os
 import threading
 import time
 
-from . import config, jobs, mergeq, overview_logs, tasks, webparts, webread
+from . import config, jobs, mergeq, overview_logs, repoid, repoid_now, tasks, webparts, webread
 from .orch_adopt import clean_text
 
 SCHEMA = "ccbridge.overview/1"
@@ -81,7 +81,7 @@ def plan_short(tid):
 
 def repo_name(path):
     """The repo folder's name as data (control characters stripped)."""
-    return clean_text(mergeq.name_of(path))[:TEXT_MAX] if isinstance(path, str) and path else ""
+    return clean_text(repoid.label(path))[:TEXT_MAX] if isinstance(path, str) and path else ""
 
 
 def _queues():
@@ -191,14 +191,14 @@ def _owner(t, d):
 
 
 def owner_pane(owner, repo, key):
-    """{repo_key, pane} of a pane identity `<repo>/p<N>` / `<repo>/eureka` (7) of the plan's repo; None else."""
-    if not isinstance(owner, str) or owner.startswith("app:") or "/" not in owner:
+    """{repo_key, pane} of a pane identity `<repo>/p<N>` / `<repo>/eureka` (7) of the plan's repo; None else, and for a pane
+    of another person than this process's: the board cannot open it."""
+    from . import orch_ident
+    name, _, slot = orch_ident.bare(owner).rpartition("/")
+    if not key or not orch_ident.is_pane(owner) or (name != repo and name not in repoid.folder_names(key)) \
+            or orch_ident.person_of(owner) != orch_ident.person():
         return None
-    name, _, slot = owner.rpartition("/")
-    pane = 7 if slot == "eureka" else int(slot[1:]) if slot[:1] == "p" and slot[1:].isdigit() else None
-    if pane is None or not 1 <= pane <= 7 or name != repo or not key:
-        return None
-    return {"repo_key": key, "pane": pane}
+    return {"repo_key": key, "pane": 7 if slot == "eureka" else int(slot[1:])}
 
 
 def _repo_key(path):
@@ -387,7 +387,7 @@ def req_events(reqs, since):
         if not ts or ts < since:
             continue
         rid, tid = r["id"], _s(r.get("from_task"))
-        repo = repo_name(r.get("repo"))
+        repo = repo_name(repoid_now.of(r))
         word = "inconclusive" if kind == "req_inconclusive" else f"done, verdict {r['verdict']}"
         out.append(_event(kind, f"{kind}:{rid}:{at}", ts, repo, plan_short(tid),
                           f"{(repo + ': ') if repo else ''}{rid} {word}: {quote(r.get('question'))}"))

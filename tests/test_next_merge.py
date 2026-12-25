@@ -15,8 +15,8 @@ import test_merge_rule as base  # noqa: E402
 import test_merge_rule_queue as queue_base  # noqa: E402
 
 from ccbridge import (cli_next, cli_parser, jobs, merge_checks, merge_gate, merge_marks, merge_rule, mergeq,  # noqa: E402
-                      next_merge, next_step, orch_board, orch_merge, orch_problems, orchestrator, pause, reqbg_stopall, stopall, stopall_bg,
-                      stopall_parts, stopall_safe, tasks, watch_round)
+                      next_merge, next_step, orch_board, orch_merge, orch_problems, orchestrator, pause, repoid, reqbg_stopall, stopall,
+                      stopall_bg, stopall_parts, stopall_safe, tasks, watch_round)
 from ccbridge.orch_base import OperationFailed, OrchestratorError  # noqa: E402
 
 # the detached process loads this before anything else: the ledger and the runner's start are the test's fakes there too
@@ -752,4 +752,69 @@ class TestSaid(NextBase):
             self.assertIn("could not be checked", " ".join(self.tick()))
             self.assertEqual(self.tick(), [])                   # said once
         self.tick()
+        self.assertEqual(self.queued(), [t.id])
+
+
+class TestWhoseAndWhichRepository(NextBase):
+    """The id of a repository and the person of a task (`repoid`, `orch_person`) in the step."""
+
+    def other(self, name):
+        p = self.tmp / "other" / name
+        p.mkdir(parents=True)
+        base.git("init", "-q", "-b", "main", cwd=p)
+        base.git("commit", "-q", "--allow-empty", "-m", "x", cwd=p)
+        repoid.meet(str(p))
+        return str(p)
+
+    def test_clean_review_merges_the_second_repository_of_a_name(self):
+        """Its queue lies in `<name>-<id>`: the entry a dead process made is found there, and the other repository's queue stays empty."""
+        self.other("proj")
+        rid = repoid.meet(str(self.repo))
+        self.write_cfg(merge_queue={rid: True}, merge_suite={rid: f"{sys.executable} {self.suite}"}, review_risk_paths={rid: ["risky/**"]})
+        t = self.ready("a")
+        self.assertEqual(mergeq.folder_of(str(self.repo)), f"proj-{rid}")
+        with mock.patch.object(mergeq, "ensure_runner", side_effect=Died), self.assertRaises(Died):
+            self.tick()
+        self.go(t, self.step(t)["key"])
+        self.assertEqual((self.step(t)["text"], self.step(t)["ok"]), ("queued for the merge", True))
+        self.assertEqual(([e["task"] for e in mergeq.read(f"proj-{rid}")["queue"]], self.queued()), ([t.id], []))
+
+    def test_clean_review_merges_shadow_looks_at_its_own_queue(self):
+        self.other("proj")
+        rid = repoid.meet(str(self.repo))
+        self.write_cfg(merge_queue={rid: True}, merge_suite={rid: "true"}, review_risk_paths={rid: ["risky/**"]})
+        t = self.ready("a")
+        with mock.patch.object(orch_merge, "refuse_conflict") as asked, mock.patch.object(merge_rule, "why_not", return_value=""):
+            orch_merge.would_refuse(t, self.cfg, {})
+        self.assertEqual(asked.call_args[0][2], f"proj-{rid}")
+
+    def test_clean_review_merges_a_joined_clone_is_asked_again(self):
+        """The settings are found by the repository's name, which `repo join` changes without a word in task.json."""
+        lone = self.other("lone")
+        self.write_cfg(merge_queue={"lone": True}, merge_suite={"lone": "true"}, review_risk_paths={"lone": ["risky/**"]})
+        t = self.ready("a")
+        self.inline = False
+        self.tick()
+        self.assertIn("no merge queue with a suite", self.board(t))
+        inputs = lambda: next_merge._inputs(self.cfg, tasks.resolve(t.id), [], self.states[t.id])
+        was = inputs()
+        self.assertEqual(inputs(), was)
+        repoid.join(str(self.repo), lone)
+        self.assertNotEqual(inputs(), was)
+        self.tick()
+        self.assertNotIn("no merge queue with a suite", self.board(t))
+
+    def test_clean_review_merges_never_another_persons_task(self):
+        t = self.ready("a")
+        with mock.patch.object(orch_merge.orch_owner, "effective_owner", return_value="ana:app:x"):
+            self.assertEqual((self.tick(), self.began, self.queued()), ([], [], []))
+            with self.assertRaisesRegex(OrchestratorError, "is ana's"):
+                orch_merge.would_refuse(t, self.cfg, {})
+        self.inline = False                     # given away while its checks run: neither queued nor refused for good
+        self.tick()
+        key = self.began[0][1]
+        with mock.patch.object(orch_merge.orch_owner, "effective_owner", return_value="ana:app:x"):
+            self.go(t, key)
+        self.assertEqual((self.queued(), self.step(t).get("text"), self.step(t)["n"]), ([], None, 0))
+        self.go(t, key)                         # and given back
         self.assertEqual(self.queued(), [t.id])

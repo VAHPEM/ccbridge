@@ -21,7 +21,7 @@ import re
 import secrets
 import time
 
-from . import config, eureka_store as store, jobs, orch_base, watch_round
+from . import config, eureka_store as store, jobs, orch_base, repoid_now, watch_round
 from .orch_base import OrchestratorError
 
 NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,39}$")
@@ -74,7 +74,7 @@ def after(rid, name, what, by, why="", ve_words="", actor="factory"):
         pass
     try:
         from . import logs
-        repo = store.read_req(rid).get("repo")
+        repo = repoid_now.of(store.read_req(rid)) or None
         verb = {"ended": "ended", "start": "was started", "pause": "was paused", "resume": "was resumed",
                 "stop": "was stopped"}.get(what, what)
         msg = f"{rid}'s background run {name} {verb}" + (f" by {by}" if what != "ended" else "") + (
@@ -98,7 +98,7 @@ def _owner(r):
 
 
 def _is_its_eureka(r, c):
-    return c[0] == "eureka" and c[1] == os.path.realpath(r.get("repo") or "") and c[2] == _owner(r)
+    return c[0] == "eureka" and c[1] == repoid_now.of(r) and c[2] == _owner(r)
 
 
 def _eureka_name(r):

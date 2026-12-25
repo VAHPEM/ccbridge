@@ -20,7 +20,6 @@ one writer writes at most that many bytes a day over ALL repos and makes at most
 (`logs/.day.json`; the UTC day, so a caller's TZ does not start a new one); `cleanup` removes day files
 older than `log_keep_days`. The repo key is the Terminal's (`webterm.repo_key`) so the board maps both."""
 import datetime
-import hashlib
 import json
 import os
 import re
@@ -29,7 +28,7 @@ import subprocess
 import time
 from pathlib import Path
 
-from . import config, jobs, proctree
+from . import config, jobs, proctree, repoid
 
 LEVELS = ("info", "warn", "error")
 KINDS = ("merge", "decision", "problem", "milestone", "needs-ve", "progress")   # progress: taken for old prompts, never kept
@@ -73,8 +72,8 @@ def intake(cfg):
 
 
 def repo_key(path):
-    """= `webterm.repo_key` (tests check they agree): the board's key of a repo path."""
-    return hashlib.sha256(os.path.realpath(path).encode("utf-8", "surrogateescape")).hexdigest()[:12]
+    """= `webterm.repo_key` (tests check they agree): the id of the repository in a folder (`repoid.key`)."""
+    return repoid.key(path)
 
 
 def limits(cfg=None):
@@ -330,7 +329,7 @@ def write(message, repo=None, level="info", source="claude", cfg=None, by=None, 
             raise LogError(f"refused: {by} wrote {lim['log_max_per_min']} lines in the last minute "
                            "(log_max_per_min); log notable events only")
         state, (spent, made) = _day_spent(by, now)
-        d = base / repo_key(repo)
+        d = base / repoid.log_folder(repo)
         new = not os.path.lexists(d)
         over = spent + len(line) > lim["log_max_day_bytes"]
         if new and (over or made >= NEW_DIRS_MAX):
@@ -339,8 +338,10 @@ def write(message, repo=None, level="info", source="claude", cfg=None, by=None, 
         _private_dir(d)
         meta = d / "repo.json"
         old = jobs.read_json(meta, {})
-        if not isinstance(old, dict) or old.get("repo") != repo:
-            jobs.write_json(meta, {"repo": repo, "name": os.path.basename(repo)})
+        first = repoid.log_home(repo)
+        first = repo if first == os.path.realpath(repo) else first
+        if not isinstance(old, dict) or old.get("repo") != first:
+            jobs.write_json(meta, {"repo": first, "name": repoid.name(first)})
             os.chmod(meta, 0o600)
         path = d / f"{stamp.strftime('%Y-%m-%d')}.jsonl"
         if os.path.islink(path):

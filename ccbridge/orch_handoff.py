@@ -20,7 +20,7 @@ import re
 import time
 
 from . import config, jobs, orch_comm, tasks, termclose
-from .orch_base import refuse_inside_worker
+from .orch_base import OrchestratorError, refuse_inside_worker
 
 _ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$")
 _BY = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:/ -]{0,63}$")
@@ -44,7 +44,7 @@ def orphans(cfg=None, now=None):
     for o in orch_owner.orphans(cfg, now=now):
         seen = o.get("last_seen")
         # only a pane owner whose host is gone (an app chat survives a restart: quiet, not gone)
-        fresh = bool(orch_ident.PANE_RE.match(o.get("owner") or ""))
+        fresh = orch_ident.is_pane(o.get("owner"))
         if fresh:
             hosts = orch_owner.pane_hosts() if hosts is None else hosts
             fresh = hosts.get(o["owner"], False) is False
@@ -173,7 +173,7 @@ def stopped_why():
 def slots(key, repo, name):
     """The Claude panes of `repo`, one row each: {"pane", "who", "dir" (None: no such pane), "runs", "waits" (to be restored),
     "plans", "tasks" (the open ones its name owns), "offered" (open plans it was started for and has not adopted)}."""
-    from . import orch_owner, termrepos, termsess
+    from . import orch_ident, orch_owner, termrepos, termsess
     keys, back = list(dict.fromkeys([key] + termrepos.pane_keys(repo))), recorded(key, repo)
     plans, others, offers = {}, {}, {}
     for t in tasks.all_tasks():
@@ -182,7 +182,7 @@ def slots(key, repo, name):
             (plans if t.data.get("mode") == "plan" else others).setdefault(orch_owner.effective_owner(t), []).append(t)
     out = []
     for n in termclose.CLAUDE:
-        who, runs = f"{name}/p{n}", pane_running(key, repo, n)
+        who, runs = orch_ident.pane_name(name, n), pane_running(key, repo, n)
         at = next((termsess.pane_path(k, n) for k in keys if termclose.exists(k, n)), None)
         out.append({"pane": n, "who": who, "dir": at, "runs": runs, "waits": n in back and not runs,
                     "plans": plans.get(who, []), "tasks": others.get(who, []),
@@ -303,12 +303,17 @@ def handoff(plan, by, *, dry_run=False, now=None, after_restart=False):
     res["plan"] = p.id
     if p.data.get("mode") != "plan":
         return dict(res, why=f"refused: {p.id} is a task, not a plan")
+    from . import orch_person
+    try:
+        orch_person.refuse(p)
+    except OrchestratorError as e:
+        return dict(res, why=str(e))
     with jobs.locked(orch_comm._dir() / "handoff.lock"):
         return _handoff(p, by, dry_run, res, time.time() if now is None else now, dry_run and after_restart)
 
 
 def _handoff(p, by, dry_run, res, now, lock_ends=False):
-    from . import orch_owner
+    from . import orch_ident, orch_owner
     p = tasks.Task(p.dir)                               # read again under the lock
     d, cfg = p.data, config.load()
     if not (d.get("repo") or d.get("workdir")):
@@ -322,7 +327,7 @@ def _handoff(p, by, dry_run, res, now, lock_ends=False):
         from . import orch_give                         # (`done`: a `--mine` offer that is used up)
         if orch_give.same_host(h) and pane_running(h["key"], h.get("repo") or repo, h["pane"]):
             return dict(res, pane=h["pane"], why=f"refused: plan {p.id} was handed off to "
-                        f"{os.path.basename(repo)}/p{h['pane']} at {h.get('ts')}, and that pane still runs")
+                        f"{orch_ident.pane_name(os.path.basename(repo), h['pane'])} at {h.get('ts')}, and that pane still runs")
     yes, how = orch_owner.orphaned(p, now, orch_owner.boot_ts(), cfg)
     if not yes:
         return dict(res, why=f"refused: plan {p.id} is not orphaned ({how})")
@@ -337,14 +342,13 @@ def _handoff(p, by, dry_run, res, now, lock_ends=False):
         return dict(res, why=f"refused: {repo} is not a repo of the Terminal tab")
     free = free_slots(key, repo)
     owner = orch_owner.derived_owner(p)[0]
-    from . import orch_ident
     from .termlaunch import repo_name
     name = repo_name(repo)
     # the gone owner's own slot gives the new pane the owner's identity (`plan adopt`: "already yours"): last choice
-    pane = next((n for n in free if f"{name}/p{n}" != owner), free[0] if free else None)
+    pane = next((n for n in free if orch_ident.pane_name(name, n) != owner), free[0] if free else None)
     if pane is None:
         return dict(res, why=f"no free pane in {repo} (1-5 run or wait to be restored)")
-    who = f"{name}/p{pane}"
+    who = orch_ident.pane_name(name, pane)
     seen = orch_owner.last_seen(owner, p) if orch_ident.valid(owner) else orch_owner.plan_activity(p)
     msg = first_message(p.id, d.get("title") or "", owner, _iso(seen), by, who == owner)
     if dry_run:

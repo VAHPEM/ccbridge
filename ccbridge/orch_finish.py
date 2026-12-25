@@ -192,7 +192,7 @@ def finish_task(t, cfg, commit=True, message=None, trailers=None, force=False, n
     the same steps (`finish_prepare`, its own one fast-forward of every tested merge, `finish_close`)."""
     rn = review_need.warning(cfg, t, fresh=True) if commit else None      # printed, never a refusal
     out, res = finish_prepare(t, cfg, commit, message, trailers, force, no_queue_why, into=into)
-    out[:0] = [f"WARNING (not blocking): {rn['line']}"] if rn else []
+    out[:0] = [f"WARNING (not blocking): {rn['line']}"] if rn and rn["kind"] != "none" else []
     d = t.data
     if commit and d.get("worktree") and d.get("base_branch"):
         ok, detail = worktree.merge_into(d["repo"], d["branch"], d["base_branch"], merge_message(t, res["trailers"]),

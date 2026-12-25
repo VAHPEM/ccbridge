@@ -8,8 +8,10 @@ never cross `/`). Docs-only changes, plans, review tasks (`review_of`), `--req` 
 Never blocking: `tick` / `watch` / `board` show one attention line while a settled task needs a review and has none
 (no task with `review_of` = it) and no `review skip` for its tree; `merge enqueue` / `task finish` print it. After a
 review (or a skip), only the change since its pre-review snapshot (`pre/TREE`) or the skipped tree counts: a fix
-round meeting the threshold gets `review new <task> --since-review <rev>`. Every count is the task's OWN change: a
-merge of main brought into the task never counts (`review_delta`).
+round meeting the threshold gets `review new <task> --since-review <rev>`. From the third round on (two
+reviewed trees, `late_round`; `review_late_rounds`) the line count asks for one only when the last finished review left
+a high or medium finding (`left_severe`); a risk path always does; else one "no further review needed" line per
+review. Every count is the task's OWN change: a merge of main brought into the task never counts (`review_delta`).
 
 The tree state is a git tree object: a copy of the worktree's index, everything staged into the copy (only changed files
 are hashed: the copy keeps the index's stat data), `git write-tree`; never the real index. Cost per `tick` / `watch`
@@ -252,9 +254,49 @@ def reviews_of(tid, all_t=None):
     return [r for r in (tasks.all_tasks() if all_t is None else all_t) if r.data.get("review_of") == tid]
 
 
+def left_severe(t, rid):
+    """Why review `rid`'s findings still ask for another round, or "" (only low ones, or none, became problems):
+    the worst high / medium finding that `review apply` turned into a problem. What cannot be read (no or a broken
+    `findings.json`, an unknown severity, a finding not applied yet) counts as medium: never less review for it."""
+    try:
+        found = jobs.read_json(t.p("reviews") / rid / "findings.json", None)
+    except OSError:
+        found = None
+    if not isinstance(found, list) or not all(isinstance(f, dict) and isinstance(f.get("id"), str) for f in found):
+        return "the last review's findings are unreadable, counted as medium"
+    rec = (t.data.get("reviews") or {}).get(rid)
+    done = rec.get("findings") if isinstance(rec, dict) else None
+    done = done if isinstance(done, dict) else {}
+    sev = {f["id"]: f.get("severity") for f in found}
+    # a finding with no result yet may still become a problem; a skipped / not reproduced one never did
+    left = [fid for fid in {**sev, **done} if re.match(r"P\d", str(done.get(fid, "P0")))]
+    worst = {sev.get(fid) if sev.get(fid) in ("high", "medium", "low") else "unknown" for fid in left}
+    for s in ("high", "medium"):
+        if s in worst:
+            return f"the last review left a {s} finding"
+    return "the last review left a finding of unknown severity, counted as medium" if "unknown" in worst else ""
+
+
+def late_round(t, reviews):
+    """None before the late rounds, else (the last finished review, why another one is needed or ""). A round is one
+    reviewed tree: finished reviews of the same tree (two focuses) count once and the worst of their findings decides;
+    an unfinished or abandoned review is no round. Unreadable snapshots count as one tree together."""
+    trees = {}                                      # tree -> [(when, review id)]
+    for r in reviews:
+        if r.status() == "done":
+            taken = t.p("reviews") / r.id / "pre" / "TAKEN"
+            when = taken.stat().st_mtime if taken.is_file() else 0
+            trees.setdefault(pre_tree(t, r.id), []).append((when, r.id))
+    if len(trees) < 2:
+        return None
+    last = max(trees.values(), key=max)
+    whys = [left_severe(t, rid) for _when, rid in last]
+    return max(last)[1], max(whys, key=lambda w: (" high " in w, " medium finding" in w, w))
+
+
 def check(cfg, t, reviews=None, fresh=False):
-    """None, or {"kind": "need" | "fix", "rev", "lines", "risk", "tree", "line", "part", "sig"}. GitError / OSError
-    propagate (`warning` swallows them)."""
+    """None, or {"kind": "need" | "fix" | "none" (the late-round rule: no further review), "rev", "lines", "risk",
+    "tree", "line", "part", "sig"}. GitError / OSError propagate (`warning` swallows them)."""
     d = t.data
     if exempt(d) or not d.get("workdir") or not d.get("base_commit") or not os.path.isdir(d["workdir"]):
         return None
@@ -288,6 +330,14 @@ def check(cfg, t, reviews=None, fresh=False):
         return None
     since = "" if last is None else f" since {last[1]}" if last[1] else " since the skip"
     why = f"{m['lines']} changed lines{since}" + (f"; risk: {m['risk']}" if m["risk"] else "")
+    late = late_round(t, reviews) if rev and cfg.get("review_late_rounds", True) else None
+    if late:
+        judged, severe = late                       # `rev` may be a later review that never finished
+        if not severe and not m["risk"]:            # one signal per review, not per tree: said once
+            part = f"no further review needed (only low findings left by {judged}, {m['lines']} changed lines{since})"
+            return {"kind": "none", "rev": judged, "lines": m["lines"], "risk": "", "tree": now, "part": part,
+                    "line": f"{t.id}: {part}", "sig": f"review:none:{judged}"}
+        why += f", {severe}" if severe else ""
     if rev:
         part = f"fix round needs review ({why}) -> ccbridge review new {t.id} --since-review {rev}"
     else:

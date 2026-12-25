@@ -53,9 +53,16 @@ RULES = {
     "pane-wake": (PANE, "supervise", ["run_in_background", "naming only your own ids", "start the watch again"]),
     "app-shell": (APP, "always", ["`hostname` first", "ccbridge_orch=app:", "under 120 seconds", "`sudo` is blocked",
                                   "never work around it"]),
-    "app-memory": (APP, "always", ["ccbridge plan next", "ccbridge orch status", "send_later", "tiếp tục",
+    "app-memory": (APP, "always", ["a pane runs the plan, not this chat", "reporting is the pane's part",
+                                   "only when the hand-over failed or ve asks you to stay", "ccbridge plan next", "ccbridge orch status", "send_later", "tiếp tục",
                                    r"never add files to the claude\.ai project"]),
-    "app-wake": (APP, "supervise", ["exactly one check-in", "list_triggers", "readnotifications",
+    "app-hand-over": (APP, "hand-over", [
+        "settle the goal and every question with ve first", "specs of the first wave", "at most 4,000 characters",
+        "ve's words and answers, what is decided, what runs, next steps in order, promises",
+        "ccbridge plan handoff --mine", "ccbridge tick --wait 110", "ccbridge plan show", "at most 5 minutes",
+        "one line that names the pane", "start no wave and set no check-in", "keep the plan, set your check-in",
+        "only ve frees a pane"]),
+    "app-wake": (APP, "supervise", ["only for a plan you kept", "exactly one check-in", "list_triggers", "readnotifications",
                                     "ccbridge tick --wait 110", "stands alone"]),
     # plan and spec
     "make-plan": (ORCH, "plan", ["prior art", "`max_parallel`", "ccbridge plan new --checklist", "contract file first"]),
@@ -105,7 +112,7 @@ RULES = {
                                  "git push <remote> <commit>:main", "never with force", "do not push, tell ve",
                                  "do not create one"]),
     "run-docs": (ORCH, "push", ["--model sonnet", r"claude\.md", r"docs/lessons\.md", "skip it if there is nothing new"]),
-    "final-report": (ORCH, "report", ["chat only, never as a file", "which were not", "what ve must decide", "the cost"]),
+    "final-report": (ORCH, "report", ["whoever ran the plan reports", "an app chat only when it kept the plan", "chat only, never as a file", "which were not", "what ve must decide", "the cost"]),
     # lab, a new repository's name
     "lab-start": (ALL3, "lab", ["not ours", "another operating system", "desktop program", "harm this machine",
                                 "`labhand` must be ok", "the rest goes on", "--allow-labhand --hold",

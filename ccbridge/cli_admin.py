@@ -304,6 +304,8 @@ def cmd_doctor(args):
             row(level, "board started by launchd", detail)
     except Exception as e:  # noqa: BLE001 - a doctor row never breaks doctor
         row("WARN", f"board started by {boardserver.manager()}", f"could not tell: {e}")
+    from . import jobunit
+    jobunit.doctor_rows(cfg, row)
     if not linux:
         _mac_row(row)
     from .ext import doctor_rows        # Mast plugin FAIL when absent / broken, token audit INFO

@@ -10,7 +10,9 @@
   mode "summary": a new conversation whose first message is the text; nothing typed): fixed text and validated
   values only. task.json `handoff` {repo, key, pane, by, ts}: a second handoff while that pane lives is refused.
   Logged in decisions.md and the log (kind decision). Pane names: main has no pane-name mechanism yet: none set.
-- `handoff --mine PLAN...`, a LIVE owner's plans of one repo to one new pane: `orch_give`, over the seams here.
+- `handoff --mine PLAN...`, a LIVE owner's plans of one repo to one new pane: `orch_give`, over the seams here. Its slot
+  (`new_pane`): one where no pane exists, else a stopped pane that waits for no restore and owns no open plan, never one in
+  use; none: `all_taken` names the panes.
 Lock order: `<orch dir>/handoff.lock`, `adopt.lock` (`--mine`), then the plan's flock (`Task.update`)."""
 import datetime
 import os
@@ -107,6 +109,53 @@ def started_ours(key, pane, message):
     return isinstance(started, dict) and started.get("first") == termsess.first_mark(message)
 
 
+def trust(repo):
+    """Will Claude Code ask in `repo` whether to trust the folder? -> "yes" (trusted: no question), "no" (it asks), "may", or
+    None: not known. Reads only `projects[<path>].hasTrustDialogAccepted` of its user file. Its documentation ("Project allow
+    rules and workspace trust"): in a repository trust hangs on the main checkout's root and a folder above does not cover
+    it; elsewhere a folder above does, though the question can come again; for the home folder it is never stored."""
+    try:
+        from . import logs, worker_sandbox
+        rows = worker_sandbox.user_config().get("projects")
+        if not isinstance(rows, dict):
+            return None
+        root = logs.resolve_repo(repo)
+        said = rows.get(root, {}).get("hasTrustDialogAccepted", False)
+        if not isinstance(said, bool):
+            return None
+        if repo == os.path.realpath(os.path.expanduser("~")):
+            return "no"
+        if said:
+            return "yes"
+        above, at = [repo] if root != repo else [], repo
+        if not os.path.lexists(os.path.join(root, ".git")):
+            while at != os.path.dirname(at):
+                at = os.path.dirname(at)
+                above.append(at)
+        return "may" if any(isinstance(rows.get(x), dict) and rows[x].get("hasTrustDialogAccepted") is True for x in above
+                            ) else "no"
+    except Exception:  # noqa: BLE001 - another format, no git: not known, and never a failed hand-over
+        return None
+
+
+def trust_lines(known, to):
+    """What the giver reads about `trust`'s answer for the pane `to`."""
+    if known in ("no", "may"):
+        must, waits = ("must", "waits") if known == "no" else ("may have to", "may wait")
+        return [f"  Ve {must} answer first: Claude Code does not know this folder as trusted, so {to} {waits} on its folder trust "
+                "prompt. Only Ve answers it, in the board's Terminal tab; before that nothing is adopted"]
+    return []
+
+
+def log_trust(known, name, pane, repo):
+    """One needs-ve line for "no" and "may". -> lines for the giver."""
+    if known not in ("no", "may"):
+        return []
+    ok = _log(f"Pane {pane} of {_clean(name, 40)} {'waits' if known == 'no' else 'may wait'} for you: Claude Code asks there "
+              "whether to trust the folder. Answer it in the Terminal tab; until then the plan does not go on.", repo, "needs-ve")
+    return ["  the log tells Ve" if ok else "  the log could not be written: tell Ve yourself, now"]
+
+
 def stopped_why():
     """Stop all's refusal while it holds, else None (T1's `stopall`; absent: never stopped)."""
     try:
@@ -118,6 +167,103 @@ def stopped_why():
     except Exception as e:  # noqa: BLE001 - its state unreadable: fail closed
         return f"refused: Stop all's state could not be read ({type(e).__name__})"
     return "refused: Stop all holds every start: run `ccbridge restart-all` first" if held else None
+
+
+# --- the slot of `--mine` -----------------------------------------------------------------------------------------
+def slots(key, repo, name):
+    """The Claude panes of `repo`, one row each: {"pane", "who", "dir" (None: no such pane), "runs", "waits" (to be restored),
+    "plans", "tasks" (the open ones its name owns), "offered" (open plans it was started for and has not adopted)}."""
+    from . import orch_owner, termrepos, termsess
+    keys, back = list(dict.fromkeys([key] + termrepos.pane_keys(repo))), recorded(key, repo)
+    plans, others, offers = {}, {}, {}
+    for t in tasks.all_tasks():
+        if t.status() not in tasks.FINAL:
+            offers.setdefault(_offered_pane(t, keys), []).append(t)
+            (plans if t.data.get("mode") == "plan" else others).setdefault(orch_owner.effective_owner(t), []).append(t)
+    out = []
+    for n in termclose.CLAUDE:
+        who, runs = f"{name}/p{n}", pane_running(key, repo, n)
+        at = next((termsess.pane_path(k, n) for k in keys if termclose.exists(k, n)), None)
+        out.append({"pane": n, "who": who, "dir": at, "runs": runs, "waits": n in back and not runs,
+                    "plans": plans.get(who, []), "tasks": others.get(who, []),
+                    "offered": offers.get(n, [])})
+    return out
+
+
+def _offered_pane(p, keys):
+    """The pane number (of the repo with `keys`) that was started for plan `p` and may still adopt it, else None."""
+    from . import orch_give, orch_owner
+    h = p.data.get("handoff")
+    if not isinstance(h, dict) or h.get("key") not in keys or h.get("done"):
+        return None
+    if orch_give._offer_of(p):
+        return h.get("pane") if orch_give._waits(p) and orch_give.same_host(h) else None
+    return h.get("pane") if orch_owner.derived_owner(p)[0] == h.get("from") else None      # an orphan's handoff
+
+
+def _there(row):
+    return bool(row["dir"] or row["runs"] or row["waits"])
+
+
+def new_pane(rows, givers):
+    """The row of `slots` a hand-over starts, None: all are taken. `givers`: who gives the plans (a pane of that name could
+    not adopt them). A slot whose old name still owns something comes after one that owns nothing."""
+    mine = [r for r in rows if r["pane"] in SLOTS and r["who"] not in givers]
+    unused = [r for r in mine if not _there(r)] if sum(map(_there, rows)) < termclose.LIMIT else []
+    stopped = [r for r in mine if r["dir"] and not r["runs"] and not r["waits"] and not r["plans"]]
+    return min(unused or stopped, key=lambda r: bool(r["plans"] or r["tasks"]), default=None)
+
+
+def _owns(row, n=3):
+    ps = [f'plan {p.id} "{_clean(p.data.get("title") or "", 60)}"' for p in row["plans"]]
+    out = ps[:n] + ([f"{len(ps) - n} more plans"] if len(ps) > n else [])
+    return ", ".join(out + ([f"{len(row['tasks'])} open task(s)"] if row["tasks"] else []))
+
+
+def slot_lines(row):
+    """What Ve and the giver should know of the slot that was chosen."""
+    out = [f"  no slot was unused: {row['who']} is a stopped pane that owned no open plan; it begins a new conversation"
+           ] if row["dir"] else []
+    return out + ([f"  the name {row['who']} already owns {_owns(row)}: that is the new pane's too"] if _owns(row) else [])
+
+
+def left_lines(row, n=20):
+    """For the new pane's first message: what its name owns already, left by the pane that was in the slot before."""
+    out = [f'- plan {p.id} "{_clean(p.data.get("title") or "", 80)}"' for p in row["plans"]]
+    out += [f'- open task {t.id} ({t.status()}) "{_clean(t.data.get("title") or "", 80)}"' for t in row["tasks"]]
+    if len(out) > n:
+        out[n:] = [f"- and {len(out) - n} more: `ccbridge orch list`"]
+    return out and [f"You are {row['who']}, and that name already owns what the pane here before you left open. It is yours now, "
+                    "without an adopt: read each (`ccbridge plan show <plan>`, `ccbridge task show <task>`) and go on with it "
+                    "too:"] + out
+
+
+def _doing(row):
+    """What the pane of `row` does, for the refusal."""
+    from . import termrestart
+    owns = f"owns {_owns(row)}" if _owns(row) else "owns nothing open"
+    if not _there(row):
+        return "no pane, but not usable: the limit is reached, or this name gives the plan; " + owns
+    if not row["runs"]:
+        return ("stopped, waits to be restored; " if row["waits"] else "stopped; ") + owns
+    try:
+        busy = termrestart.busy(row["dir"]) if row["dir"] else None
+    except Exception:  # noqa: BLE001 - its files are unreadable: not known
+        busy = None
+    ids = [p.id for p in row["offered"]]
+    offer = f"was started to take over {', '.join(ids[:3])}{' and more' if ids[3:] else ''}, not adopted yet" if ids else ""
+    if busy == "" and not _owns(row) and not offer:
+        return "runs, idle, owns nothing open: only Ve may free it (Close in the Terminal tab)"
+    said = _clean((orch_comm.statuses().get(row["who"]) or {}).get("text") or "", 100)
+    return "; ".join(x for x in ("runs, " + (busy or ("idle" if busy == "" else "not known whether idle")),
+                                 f'its status: "{said}"' if said else "", offer, owns) if x)
+
+
+def all_taken(rows, repo):
+    """The refusal's text: every pane of `repo` with what it does."""
+    head = (f"no free pane in {repo}: all {termclose.LIMIT} slots are taken; nothing was changed, the plans stay where they "
+            "are")
+    return "\n".join([head] + [f"  {r['who']}: {_doing(r)}" for r in rows if r["pane"] in SLOTS or _there(r)])
 
 
 # --- the first message --------------------------------------------------------------------------------------------
@@ -220,9 +366,11 @@ def _handoff(p, by, dry_run, res, now, lock_ends=False):
     return dict(res, pane=pane, ok=True, why=f"started {who} for plan {p.id}")
 
 
-def _log(text, repo):
+def _log(text, repo, kind="decision"):
+    """-> False when it could not be written."""
     try:
         from . import logs
-        logs.write(text[:200], repo=repo or None, source="ccbridge", kind="decision")
+        logs.write(text[:200], repo=repo or None, source="ccbridge", kind=kind)
     except Exception:  # noqa: BLE001 - the log is a view: decisions.md holds the record
-        pass
+        return False
+    return True

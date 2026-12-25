@@ -29,6 +29,8 @@ NOTE_MAX = 4000
 TASKS_SHOWN = 40                # open tasks named per plan in the first message (`plan show` lists all)
 VE = "Ve"
 BACK = "given back by Ve"
+PROMPT = ("if it runs but does not adopt, it may wait on Claude Code's folder trust prompt: ask Ve to answer it in the board's "
+          "Terminal tab")
 
 
 # --- checks -------------------------------------------------------------------------------------------------------
@@ -113,20 +115,22 @@ def void(p, me):
 
 
 # --- 1. the offer -------------------------------------------------------------------------------------------------
-def first_message(plans, by, note):
+def first_message(plans, by, note, left=()):
+    """`left`: the lines on what the pane's name owns already (`orch_handoff.left_lines`)."""
     ids = ", ".join(p.id for p in plans)
     many = f"{len(plans)} plans" if len(plans) > 1 else "a plan"
     out = [f"[ccbridge] {by} hands you {many} of this repository: {ids}. First run `ccbridge plan adopt {plans[0].id} --why "
            f"\"handed over by {by}\"`: it moves all of it to you at once, with the open tasks and the waiting messages; until "
-           "then nothing is yours. Then read `ccbridge orch inbox`, run `ccbridge tick --wait 0`, arm your watch, read each "
-           "plan (`ccbridge plan show <plan>`, `ccbridge task show <plan>`) and run it to its end under its rules. Jobs that "
-           "run go on: do not start them again. Ask Ve only at a plan's stop conditions."]
+           f"then {'they are' if len(plans) > 1 else 'it is'} not yours. Then read `ccbridge orch inbox`, run "
+           "`ccbridge tick --wait 0`, arm your watch, read each plan (`ccbridge plan show <plan>`, "
+           "`ccbridge task show <plan>`) and run it to its end under its rules. Jobs that run go on: do not start them again. Ask Ve only at a plan's stop conditions."]
     for p in plans:
         out.append(f'Plan {p.id} "{_title(p, orch_handoff.TITLE_MAX)}"; ' + orch_adopt.next_line(p.data))
         members = orch_adopt.plan_members(p)
         out += [f'- open task {t.id} ({t.status()}) "{_title(t)}"' for t in members[:TASKS_SHOWN]] or ["- no open tasks"]
         if len(members) > TASKS_SHOWN:
             out.append(f"- and {len(members) - TASKS_SHOWN} more: `ccbridge plan show {p.id}`")
+    out += left
     if note:
         out += [f"A note, text from {by}:"] + _quoted(note)
     return "\n".join(out)
@@ -167,20 +171,24 @@ def mine(refs, *, note=None, dry_run=False):
         if stop:
             raise OrchestratorError(stop)
         try:
-            key = orch_handoff.terminal_repos().get(repo)
+            key = orch_handoff.terminal_repos().get(repo)       # an open plan's own repo is always listed
         except Exception as e:  # noqa: BLE001 - the Terminal tab's list unreadable: no start
             raise OrchestratorError(f"refused: the Terminal tab's repos could not be read ({type(e).__name__}: {e})"[:300])
         if not key:
             raise OrchestratorError(f"refused: {repo} is not a repo of the Terminal tab")
         name = os.path.basename(repo) or repo               # as `orch_ident.pane_of_dir`: who the pane will be
         owners = {_owner(p) for p in plans}
-        pane = next((n for n in orch_handoff.free_slots(key, repo) if f"{name}/p{n}" not in owners), None)
-        if pane is None:
-            raise OperationFailed(f"no free pane in {repo} (1-5 run or wait to be restored): nothing was changed")
+        rows = orch_handoff.slots(key, repo, name)
+        row = orch_handoff.new_pane(rows, owners)
+        if row is None:
+            raise OperationFailed(orch_handoff.all_taken(rows, repo))
+        pane, about = row["pane"], orch_handoff.slot_lines(row)
         to, n = f"{name}/p{pane}", f"{len(plans)} plan{'s' if len(plans) > 1 else ''}"
+        known = orch_handoff.trust(repo)                    # before the start: the pane itself may write that file
+        asks = orch_handoff.trust_lines(known, to)
         if dry_run:
-            return [f"would start {to} for {n} (dry run: nothing started, nothing changed)"] + _preview(plans)
-        msg = first_message(plans, who, note)
+            return [f"would start {to} for {n} (dry run: nothing started, nothing changed)"] + asks + about + _preview(plans)
+        msg = first_message(plans, who, note, orch_handoff.left_lines(row))
         try:
             got = orch_handoff.start_pane(key, repo, pane, msg)
         except Exception as e:  # noqa: BLE001 - TermError, OSError: it did not come up
@@ -198,7 +206,10 @@ def mine(refs, *, note=None, dry_run=False):
             p.log_decision("handoff", p.id, f"offered to {to} by {who}: it owns the plan once it has adopted it", "",
                            attr=False)
     orch_handoff._log(f"{who} hands {n} of {name} to a new orchestrator in pane {pane}.", repo)
-    return [f"started {to} for {n}: " + ", ".join(p.id for p in plans),
+    asks += orch_handoff.log_trust(known, name, pane, repo)
+    if known is None:
+        asks = [f"  not known whether Claude Code trusts this folder: {PROMPT}"]
+    return [f"started {to} for {n}: " + ", ".join(p.id for p in plans), *asks, *about,
             f"  the owner stays {', '.join(sorted(owners))} until {to} has adopted; then `ccbridge board` says so"]
 
 
@@ -403,7 +414,7 @@ def show_lines(p):
     h, to = _offer_of(p), _waits(p)
     if not h:
         return []
-    out = [f"offered to {to} at {h.get('ts')}, not adopted yet"] if to else []
+    out = [f"offered to {to} at {h.get('ts')}, not adopted yet" + (f"; {PROMPT}" if same_host(h) else "")] if to else []
     return out + ([f"note of the handoff at {h.get('ts')}, text from {h.get('by')}:"] + _quoted(h["note"])
                   if isinstance(h.get("note"), str) and h["note"] else [])
 
@@ -427,7 +438,7 @@ def board_lines(me):
             hosts = orch_owner.pane_hosts() if hosts is None else hosts
             out.append(f"offered: {name} to {to}, " + (
                 "whose pane ended without adopting it: it stays yours" if hosts.get(to, False) is False else
-                "which has not adopted it yet: still yours" if same_host(_offer_of(t)) else
+                f"which has not adopted it yet: still yours; {PROMPT}" if same_host(_offer_of(t)) else
                 "whose pane was started again before it adopted: it stays yours, hand it over again"))
         elif gave and owner != me:
             out.append(f"handed over: {name} is {owner}'s now (since {(d.get('adopted') or {}).get('ts')})")

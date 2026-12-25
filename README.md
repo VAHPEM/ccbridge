@@ -981,10 +981,19 @@ even a brand-new one, may adopt it. Never another repo's.
 
 **Hand over your own plans now**: `ccbridge plan handoff --mine PLAN [PLAN ...] [--note-file F] [--dry-run]`, by the
 plans' owner or Ve in a plain shell; anybody else is refused. All plans must be of one repository; they go to ONE new
-pane (first free slot 1-5).
+pane.
 
+- The pane is new, never one in use: a slot (1-5) where no pane exists; only if there is none, a stopped pane that waits
+  for no restore and owns no open plan (the output says so). It works in a repository that never had a pane, and
+  while the desktop app is closed (the app shows the pane when it opens). In a folder Claude Code does not know as
+  trusted, the pane starts and waits on its folder trust prompt: the output says so at once and a line for Ve goes to the
+  log. Only Ve answers it, in the Terminal tab; until then nothing is adopted. (Read from `hasTrustDialogAccepted` in
+  Claude Code's own `.claude.json`, never written; unreadable: the output says "not known".)
+- All five slots taken: the command names the panes with what they do and changes nothing (exit 1). Only Ve frees a pane.
+- An app chat hands over every plan it agreed with Ve; the pane then runs it and reports (`ccbridge rules show app`).
 - The pane's first message names the plans, each one's next action and open tasks, and your note (at most 4,000
-  characters, shown as text from you; `plan show` shows it later).
+  characters, shown as text from you; `plan show` shows it later). It also names what the slot's name owns already, left
+  by a pane closed before.
 - You stay the owner until the pane has run `plan adopt`; then the plans, their open tasks and reviews and your unread
   messages that name them (or answer one that does) move at once, or nothing does; other messages stay with you. A pane
   that does not come up changes nothing (exit 1). A pane started again before it adopted cannot adopt any more: hand the

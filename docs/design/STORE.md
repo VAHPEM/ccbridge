@@ -493,13 +493,16 @@ CREATE TRIGGER job_stays BEFORE UPDATE OF person ON jobs FOR EACH ROW
   WHEN (OLD.state <> 'queued' AND NEW.person <> OLD.person) EXECUTE FUNCTION job_stays();
 CREATE FUNCTION private_repo() RETURNS trigger LANGUAGE plpgsql AS $$       -- nobody owns open work in another's private repository
   DECLARE whose text; BEGIN
-    SELECT person INTO whose FROM repos WHERE NEW.repo IN (key, path) FOR SHARE;        -- waits for a change of `repos.person` under way
+    PERFORM pg_advisory_xact_lock_shared(hashtextextended('repo ' || NEW.repo, 0));     -- waits for `repo_private` under way, also of a new row
+    SELECT person INTO whose FROM repos WHERE NEW.repo IN (key, path);
     IF whose <> NEW.person THEN RAISE EXCEPTION 'repository % is private to %: share it first', NEW.repo, whose; END IF;
     RETURN NEW; END $$;
 CREATE TRIGGER private_repo BEFORE INSERT OR UPDATE OF person, repo ON tasks FOR EACH ROW
   WHEN (NEW.ended IS NULL AND NEW.repo IS NOT NULL) EXECUTE FUNCTION private_repo();
 CREATE FUNCTION repo_private() RETURNS trigger LANGUAGE plpgsql AS $$
-  BEGIN IF EXISTS (SELECT 1 FROM tasks WHERE repo IN (NEW.key, NEW.path) AND ended IS NULL AND person <> NEW.person) THEN
+  BEGIN
+    PERFORM pg_advisory_xact_lock(hashtextextended('repo ' || r, 0)) FROM unnest(ARRAY[NEW.key, NEW.path]) r;   -- waits for new work under way
+    IF EXISTS (SELECT 1 FROM tasks WHERE repo IN (NEW.key, NEW.path) AND ended IS NULL AND person <> NEW.person) THEN
       RAISE EXCEPTION 'repository % has open work of somebody else than %', NEW.key, NEW.person; END IF;
     RETURN NEW; END $$;
 CREATE TRIGGER repo_private BEFORE INSERT OR UPDATE OF person ON repos FOR EACH ROW
@@ -523,6 +526,19 @@ GRANT UPDATE (person) ON routes TO factory;
 | private | the other person's lists leave it out and his runner starts nothing in it (the claim looks too). Nobody can own open work there but its person: the triggers refuse a `give`, a `take` or a new task, and refuse to make a repository private while another has open work in it. Both people are administrators: this is order, **not secrecy** |
 | single documents (`kv`), `cursors` | what one person has of his own (`pause`, a `watch` cursor) begins with `<person>/` |
 | **version 3** (step 11) | takes the defaults `'ve'` away, also in `usage_person`: with two people a forgotten `person` is an error, not Ve's |
+
+**As built in step 1b** (`store_people.py`; each function takes the caller's open transaction, so rows and events are saved together):
+
+| what | how |
+|---|---|
+| who asks | the only active person while his `account` is NULL; else the one whose `account` is this Linux user. Nobody fits: refused, never guessed. So both rows need their `account` before the second person uses a command |
+| `repos.key` | `logs.repo_key`: the board's and the logs' key (hash of the real path). A repository without a row is shared; `repo private` writes the row |
+| `repo rename` | the row (new key, path and name) and `tasks.repo` go along in one transaction, the last step of the rename: it fails, the rename is rolled back. An error while saving does not tell whether it was saved: the undo asks the server (`pg_xact_status`) and moves the row and the tasks back; the store is still away: "partially rolled back", with what to do. Another person's private repository is not renamed, and with the store away nothing is: both are said before a pane stops |
+| new work and `repo private` at once | an advisory lock per repository, taken by the two triggers, not a lock on the row: the first `repo private` writes the row itself, and nobody else sees it before the commit |
+| who may turn it | only the person a repository is private to makes it shared again; `give` works on an open plan only, a task goes along with its plan |
+| `ccbridge share` | without arguments it shows the slots; all of them 0 is refused. It, `repo share`, `repo private` and `give` write a `decision` event when something changed |
+| `store=off` | the three commands exit 2, say so and look at no server |
+| left to later steps | `check_start` before a job is queued (6), `repo new --private`, the row of a deleted repository (5), a rename killed between the move of the folder and the store's transaction (5: `termalias._died_moved` knows it, the row must follow there; until then the repository counts as shared, `repo private` again mends it), the old key in `merge_*` (6), `reqs` (7a) and `events` (4: a reader goes by the event's task) after a rename, `plan give` / `take` as commands (10). `cli_store.py` is at its 450 lines: the next step that adds to it splits it first |
 
 **Taking over a plan:** `ccbridge plan give P3 PERSON` by its owner, `ccbridge plan take P3` by the other; both write a `decision` event.
 In a private repository the statement fails and changes nothing (trigger `private_repo`); the command says `ccbridge repo share NAME` first.

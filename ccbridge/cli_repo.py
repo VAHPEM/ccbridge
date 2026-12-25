@@ -10,12 +10,14 @@ the same conversations in the new path; the outcome is the repo's rename status,
 Terminal tab, and a line in ~/.ccbridge/term/rename.log). `repo delete <path-or-name> --confirm <name>` moves the
 folder to the macOS Trash (`termdelete`: refusals, panes stopped, registry and pane state cleaned; refused from one of
 the repo's own panes), and moves the repo's task history too. `repo forget <path> [--confirm NAME]` moves the task
-history of a repo whose folder is gone (`termforget`; no --confirm: prints what would move). `new`, `rename`, `delete`
+history of a repo whose folder is gone (`termforget`; no --confirm: prints what would move). `repo private <path-or-name>` and
+`repo share` set in the store whose a repository is (`store_people`; refused while config store is off). `new`, `rename`, `delete`
 and `forget` write, so they are guarded like every orchestrator command that
 writes (`refuse_inside_worker`)."""
 import json
+import os
 
-from . import orchestrator, proctree, termdelete, termforget, termrepos
+from . import orchestrator, proctree, store_people, termdelete, termforget, termrepos
 from .cli_base import UsageError
 
 
@@ -38,6 +40,8 @@ def cmd_repo(args):
             r = termrepos.create(args.parent)
             print(f"created {r['name']}: {r['path']}")
             return 0
+        if args.op in ("share", "private"):
+            return _share(args.repo, args.op == "private")
         if args.op == "delete":
             r = termdelete.delete(args.repo, confirm_name=args.confirm, from_cli=True)
             print(f"deleted {r['name']}: {r['path']} moved to the Trash ({r['trashed_to']})")
@@ -71,3 +75,22 @@ def cmd_repo(args):
         for k in r.get("kept") or []:
             print(f"  note: {k}")
     return 0
+
+
+def _share(ref, private):
+    w, me = store_people.writer("private repositories")
+    path = termrepos.resolve(ref)
+    if not termrepos.known(path):
+        raise ValueError(f"no repo ccbridge knows is {ref}: nothing was changed")
+    with w.transaction() as tx:
+        new = (store_people.private_repo if private else store_people.share_repo)(tx, path, me)
+        whose = store_people.person(tx, me)["name"]
+    now = f"private to {whose}: on nobody else's lists, and nobody else works in it" if private else "shared: everybody here sees it and works in it"
+    print(f"{os.path.basename(path)} {'is' if new else 'was already'} {now}")
+    return 0
+
+
+def add_share_parsers(rsub, one):
+    """`repo share` and `repo private` (`cli_parser.build_parser` calls it)."""
+    for op, text in (("share", "everybody's again"), ("private", "yours alone: on nobody else's lists")):
+        rsub.add_parser(op, help=f"make a repo {text} (store on)").add_argument("repo", help=one)

@@ -182,7 +182,63 @@ GRANT INSERT, DELETE ON holds TO factory;
 GRANT DELETE ON merge_queue, kv, cursors TO factory;
 GRANT EXECUTE ON FUNCTION prune_events(interval, int) TO factory;
 """
-MIGRATIONS = ((1, V1),)
+# two people: `people`, whose each row is, private repositories
+V2 = r"""
+CREATE TABLE people (                                  -- never deleted; `id` never changes
+  id text PRIMARY KEY CHECK (id ~ '^[a-z][a-z0-9]{0,15}$'), name text NOT NULL,
+  account text UNIQUE,                                 -- the Linux account; NULL: the only one there is
+  git_name text, git_mail text,                        -- his commits' author; NULL: what git is set to
+  state text NOT NULL DEFAULT 'active' CHECK (state IN ('active','left')),
+  slots int NOT NULL CHECK (slots >= 0),               -- worker slots that are his for sure; the machine's total is the sum
+  seen timestamptz,                                    -- his runner's last call
+  doc jsonb NOT NULL DEFAULT '{}', version int NOT NULL DEFAULT 1,       -- doc: where his notices go, his choices
+  CHECK (state = 'active' OR slots = 0));
+INSERT INTO people (id, name, slots) VALUES ('ve', 'Ve', 24);
+
+ALTER TABLE repos ADD person text REFERENCES people;   -- NULL: shared; else private to him
+ALTER TABLE tasks ADD person text NOT NULL DEFAULT 've' REFERENCES people;         -- whose plan or task it is
+ALTER TABLE jobs ADD person text NOT NULL DEFAULT 've' REFERENCES people;          -- whose runner, login and Claude plan
+ALTER TABLE bg_runs ADD person text NOT NULL DEFAULT 've' REFERENCES people;
+ALTER TABLE goals ADD person text NOT NULL DEFAULT 've' REFERENCES people;
+ALTER TABLE reqs ADD person text NOT NULL DEFAULT 've' REFERENCES people;
+ALTER TABLE ideas ADD person text NOT NULL DEFAULT 've' REFERENCES people;
+ALTER TABLE messages ADD person text NOT NULL DEFAULT 've' REFERENCES people;      -- the sender's
+ALTER TABLE routes ADD person text NOT NULL DEFAULT 've' REFERENCES people;        -- whose Claude plan was used
+ALTER TABLE events ADD person text REFERENCES people;  -- who must act or did it; `usage`: whose Claude plan. NULL: the owner of its plan, task or REQ
+CREATE INDEX tasks_person ON tasks (person, state) WHERE ended IS NULL;
+CREATE INDEX jobs_person ON jobs (person, state) WHERE ended IS NULL;
+
+CREATE FUNCTION job_stays() RETURNS trigger LANGUAGE plpgsql AS $$          -- a job that began ends under the one who began it
+  BEGIN RAISE EXCEPTION 'job % runs as %', OLD.id, OLD.person; END $$;
+CREATE TRIGGER job_stays BEFORE UPDATE OF person ON jobs FOR EACH ROW
+  WHEN (OLD.state <> 'queued' AND NEW.person <> OLD.person) EXECUTE FUNCTION job_stays();
+CREATE FUNCTION private_repo() RETURNS trigger LANGUAGE plpgsql AS $$       -- nobody owns open work in another's private repository
+  DECLARE whose text; BEGIN
+    PERFORM pg_advisory_xact_lock_shared(hashtextextended('repo ' || NEW.repo, 0));     -- waits for `repo_private` under way, also of a new row
+    SELECT person INTO whose FROM repos WHERE NEW.repo IN (key, path);
+    IF whose <> NEW.person THEN RAISE EXCEPTION 'repository % is private to %: share it first', NEW.repo, whose; END IF;
+    RETURN NEW; END $$;
+CREATE TRIGGER private_repo BEFORE INSERT OR UPDATE OF person, repo ON tasks FOR EACH ROW
+  WHEN (NEW.ended IS NULL AND NEW.repo IS NOT NULL) EXECUTE FUNCTION private_repo();
+CREATE FUNCTION repo_private() RETURNS trigger LANGUAGE plpgsql AS $$
+  BEGIN
+    PERFORM pg_advisory_xact_lock(hashtextextended('repo ' || r, 0)) FROM unnest(ARRAY[NEW.key, NEW.path]) r;   -- waits for new work under way
+    IF EXISTS (SELECT 1 FROM tasks WHERE repo IN (NEW.key, NEW.path) AND ended IS NULL AND person <> NEW.person) THEN
+      RAISE EXCEPTION 'repository % has open work of somebody else than %', NEW.key, NEW.person; END IF;
+    RETURN NEW; END $$;
+CREATE TRIGGER repo_private BEFORE INSERT OR UPDATE OF person ON repos FOR EACH ROW
+  WHEN (NEW.person IS NOT NULL) EXECUTE FUNCTION repo_private();
+CREATE FUNCTION usage_person() RETURNS trigger LANGUAGE plpgsql AS $$       -- tokens count for the one whose job used them, for ever
+  BEGIN NEW.person := coalesce((SELECT person FROM jobs WHERE id = NEW.job_id), 've'); RETURN NEW; END $$;
+CREATE TRIGGER usage_person BEFORE INSERT ON events FOR EACH ROW WHEN (NEW.kind = 'usage' AND NEW.person IS NULL)
+  EXECUTE FUNCTION usage_person();
+
+GRANT SELECT ON people TO factory, factory_read;
+GRANT SELECT (person) ON jobs TO factory_read;
+GRANT INSERT, UPDATE ON people TO factory;
+GRANT UPDATE (person) ON routes TO factory;
+"""
+MIGRATIONS = ((1, V1), (2, V2))
 LATEST = MIGRATIONS[-1][0]
 
 # run once by the superuser of a new, empty server; %(role)s is a quoted SCRAM verifier (`store_migrate.verifier`), never the password

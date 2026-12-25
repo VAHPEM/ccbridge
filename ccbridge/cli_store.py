@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """CLI: `store setup | start | status | migrate | product NAME`: the PostgreSQL server that can hold ccbridge's state
-(docs/design/STORE.md 6), and `doctor_rows`. Nothing reads or writes the store while config `store` is "off" (the default).
+(docs/design/STORE.md 6), `share` (2.2), and `doctor_rows`. Nothing reads or writes the store while config `store` is "off" (the default).
 
 `setup` can be run again at any time: it installs the client for this Python, writes the server's files into the stack folder (from
 deploy/postgres/), the passwords into `H/store/<role>.pass` (0600), and makes the database cluster once, in a container of its own
@@ -17,7 +17,7 @@ import sys
 import tempfile
 import time
 
-from . import config, jobs, orch_base, store, store_migrate, store_schema
+from . import config, jobs, orch_base, store, store_migrate, store_people, store_schema
 
 STACK = "/srv/stacks/postgres"
 BACKUP, RESTIC = "/backup/postgres", "/etc/restic-excludes"
@@ -410,6 +410,14 @@ def cmd_store(args):
             "product": cmd_product}[args.store_cmd](args)
 
 
+def cmd_share(args):
+    slots, (w, me) = store_people.parse_slots(args.slots), store_people.writer("shares")
+    with w.transaction() as tx:
+        rows = store_people.set_slots(tx, slots, me)
+    print(store_people.slots_text(rows))
+    return 0
+
+
 def doctor_rows(cfg, row):
     """`doctor`: while the store is off one INFO row, without a look at the server or the client."""
     if not store.enabled(cfg):
@@ -436,6 +444,7 @@ def add_parser(sub):
     ssub.add_parser("start", help="start the server's container and wait for it")
     ssub.add_parser("status", help="server, schema version, memory, files; exit 1 when something is wrong")
     ssub.add_parser("migrate", help="bring the tables to this ccbridge's version, after a dump")
-    s = ssub.add_parser("product", help="a database and a role of its own for a product")
-    s.add_argument("name", metavar="NAME")
+    ssub.add_parser("product", help="a database and a role of its own for a product").add_argument("name", metavar="NAME")
     p.set_defaults(fn=cmd_store)
+    p = sub.add_parser("share", help="worker slots per person (store on): show them, or set them with ve=12 bo=12")
+    p.add_argument("slots", nargs="*", metavar="PERSON=N"), p.set_defaults(fn=cmd_share)

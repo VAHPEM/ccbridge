@@ -1954,6 +1954,9 @@ Task t1210-101819-ccbridge-terminal-window; code `ccbridge/winstart.py` (opens),
 - **Trap:** a changed rule or worker text, or a deleted name, with only the touched test files run.
 - **Showed up:** the queue's whole suite caught seven such tests.
 - **Rule:** run every test that names the sentence, file or function (`rg -l` in `tests/`).
+- **Showed up again (26 Dec 2026):** a new mark on every task (`allow_passing`) broke a test that compares the exact
+  `extra` of `task new` (`test_api_billing_choice_task_new_stores_the_choice`): the named tests were green, the queue's whole
+  suite was red. So after a change to a CLI module, run every test file that names it, not only those of its area.
 - **Trap:** a verify by the orchestrator that guesses: `ccbridge rules step X` without `--node` asks for the caller's own
   role (`cli_rules._own_node`), so a correct tree failed it.
 - **Rule:** use only words, files and options that the spec names, and run it once in thought on the author's tree.
@@ -2069,3 +2072,29 @@ Task t1210-101819-ccbridge-terminal-window; code `ccbridge/winstart.py` (opens),
   the awaited line, and the read without a limit held the queue for 900 s.
 - **Rule:** a stand-in package has an `__init__.py` and an environment without `PYTHON*`; a wait for a child's output has a
   bound that ends the child. Run such a test once with PYTHONPATH naming a checkout.
+
+## Merge by rule: from hand-out to merge in under an hour (26 Dec 2026)
+- **Trap:** a faked ledger state had a shape the real one never has. `merge_rule` took `integrity` for a fault text; the real
+  one is a list, `[True, "ok (n events)"]`, so every task was refused while the tests were green.
+- **Now:** `test_merge_rule_reads_the_ledgers_real_integrity_answer` takes the answer from the fake beacon's ledger code.
+  **Rule:** before a gate is switched on, ask it about real tasks, read only.
+- **Trap:** `HOME=$tmp PATH=$HOME/venvs/... cmd` on one line: bash has replaced `HOME` when it expands `PATH`, so the venv is
+  gone ("No module named pytest"). **Rule:** put the path into a variable first.
+- **Trap:** a test helper that took "the latest" task (`tasks.resolve()` without an id). Ids begin with the second, so two
+  of one second sort by their title.
+- **Showed up:** green alone, red in a queue batch: another task's work did not merge.
+- **Now:** `only_new_task(before)`, defined in `tests/test_tasks.py` and used by `tests/test_problem_cmds.py`.
+  **Rule:** compare the ids before and after.
+- **Trap:** a task was enqueued before its review. A batch that has begun cannot be dequeued (`orch_merge.dequeue`), and
+  `merge enqueue` by hand only warns about a missing review.
+- **Showed up:** only the fix round that had begun kept the work off main: the queue refuses a running task.
+- **Rule:** before every `merge enqueue`, look in `tick` for `review needed` or `fix round needs review`.
+- **Trap:** a step was recorded as done by an effect that somebody else can cause too: the way back to the worker took any
+  newer job for its own start.
+- **Now:** it asks for its own mark, `pid` or its problem in the ledger (`next_back._go`, `_found`;
+  `test_queue_sends_back_by_hand_continue_before_the_problem`). **Rule:** after a crash or a wait, know your own act by
+  your own mark, never by "something has changed".
+- **Trap:** a merge without a conflict can still be wrong. Main gave the queue's folder its own function (`mergeq.folder_of`;
+  `name_of` is the config's name) and added `orch_person.mine`; a module that only the branch had still did it the old way.
+- **Now:** `test_queue_sends_back_in_a_second_clone`, `test_queue_sends_back_never_another_persons_task`. **Rule:** after
+  merging main, look in the files that only your branch has for callers of what main changed.

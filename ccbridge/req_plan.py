@@ -21,13 +21,13 @@ import os
 import threading
 from datetime import datetime
 
-from . import config, names, names_store
+from . import config, names, names_store, tasks
 from .req_titles import req_label
 
 _lock = threading.Lock()
 _best = None                # (the markers' identities, {req id: plan id}) of the last look
 _serial = itertools.count(1)  # one number per read of a decisions.json: never repeats
-_marks = {}               # plan id -> ((mtime_ns, size, ino) | None, {req id: (at sort key, at)})
+_marks = {}               # plan id -> ((mtime_ns, size, ino) | store on: the hash of `store_plans.marked` | None, {req id: (at sort key, at)})
 
 
 def _sig(p):
@@ -49,8 +49,18 @@ def _when(at):
 def _read_marks(p):
     try:
         with open(p, encoding="utf-8") as f:
-            doc = json.load(f)
-        steps = doc["steps"]
+            return _req_marks(json.load(f)["steps"])
+    except (OSError, ValueError, UnicodeDecodeError, KeyError, TypeError, AttributeError):
+        return {}
+
+
+def _stored(tid):
+    return tasks.store_plans().marks(tasks.Task(config.tasks_dir() / tid))
+
+
+def _req_marks(steps):
+    """{REQ id: (at sort key, at)} of a plan's markers."""
+    try:
         out = {}
         for e in steps.values():
             if isinstance(e, dict) and e.get("kind") == "req" and isinstance(e.get("req"), str):
@@ -59,26 +69,28 @@ def _read_marks(p):
                 if e["req"] not in out or key < out[e["req"]]:
                     out[e["req"]] = key
         return out
-    except (OSError, ValueError, UnicodeDecodeError, KeyError, TypeError, AttributeError):
+    except (TypeError, AttributeError):
         return {}
 
 
-def _plan_marks(tid, base=None):
-    p = (base or config.tasks_dir()) / tid / "decisions.json"
-    sig = _sig(p)
+def _plan_marks(tid, base, revs):
+    p = base / tid / "decisions.json"
+    sig = _sig(p) if revs is None else revs.get(tid)
     with _lock:
         hit = _marks.get(tid)
         if hit is None or hit[0] != sig:
-            hit = (sig, _read_marks(p) if sig else {}, next(_serial))
+            hit = (sig, {} if not sig else _read_marks(p) if revs is None else _req_marks(_stored(tid)), next(_serial))
             _marks[tid] = hit
         return hit[1], hit[2]
 
 
 def _earliest(plan_ids):
-    """{req id: plan id} of the earliest marker, kept while no plan's decisions.json changed (one stat per plan)."""
+    """{req id: plan id} of the earliest marker, kept while no plan's decisions.json changed (one stat per plan;
+    store on: one query for all)."""
     global _best
     base = config.tasks_dir()
-    per = [(tid,) + _plan_marks(tid, base) for tid in plan_ids]
+    revs = tasks.store_plans().marked() if tasks.on() else None
+    per = [(tid,) + _plan_marks(tid, base, revs) for tid in plan_ids]
     stamp = tuple((tid, n) for tid, _m, n in per)
     with _lock:
         if _best is not None and _best[0] == stamp:

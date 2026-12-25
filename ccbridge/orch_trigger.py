@@ -233,11 +233,12 @@ class Logger:
 
     def log(self, job, lines):
         """Log the continue (once), -> (job, lines) unchanged."""
+        from .orch_base import OperationFailed
         try:
             self.t.log_decision("continue", self.t.id, self.line(),
                                 "restart recovery (config recover_after_boot)" if self.given else
                                 "automatic round (config auto_round)" if self.auto else "", attr=False)
-        except OSError:
+        except (OSError, OperationFailed):      # it is started or queued by now; the store may be down
             pass
         return job, lines
 

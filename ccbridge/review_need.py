@@ -228,23 +228,29 @@ def _key(cfg, t):
             wt_sig(d["workdir"], _exclude(cfg))]
 
 
+def _kept(t):
+    return tasks.store_plans().need(t) if tasks.on() else jobs.read_json(t.p("review_need.json"), {}) or {}
+
+
+def _keep(t, c):
+    tasks.store_plans().set_need(t, c) if tasks.on() else jobs.write_json(t.p("review_need.json"), c)
+
+
 def now_tree(cfg, t, fresh=False):
     """The task's tree now: cached in `review_need.json` by `_key` unless `fresh`."""
-    key, f = _key(cfg, t), t.p("review_need.json")
-    c = jobs.read_json(f, {}) or {}
+    key, c = _key(cfg, t), _kept(t)
     if not fresh and c.get("key") == key and c.get("tree"):
         return c["tree"]
     tree = tree_of(t.data["workdir"], _exclude(cfg))
-    jobs.write_json(f, {"key": key, "tree": tree})      # atomic: two panes' ticks write the same content
+    _keep(t, {"key": key, "tree": tree})      # atomic: two panes' ticks write the same content
     return tree
 
 
 def _measured(cfg, t, obase, frm, cbase, to):
     """measure() of the own-change delta (`review_delta.rows`), cached beside the tree (commits and trees are
     immutable: the four shas are the whole key)."""
-    f, pair = t.p("review_need.json"), f"{frm}..{to}" if obase == cbase else f"{obase}:{frm}..{cbase}:{to}"
-    c = jobs.read_json(f, {}) or {}
-    m = (c.get("m") or {}).get(pair)
+    pair = f"{frm}..{to}" if obase == cbase else f"{obase}:{frm}..{cbase}:{to}"
+    m = (_kept(t).get("m") or {}).get(pair)
     if m is None:
         rows = review_delta.rows(t.data["workdir"], obase, frm, cbase, to)
         if small_path.is_small(t.data):
@@ -252,10 +258,9 @@ def _measured(cfg, t, obase, frm, cbase, to):
         m = measure(cfg, t.data.get("repo") or t.data["workdir"], rows)
         if small_path.is_small(t.data):
             m["binary"] = small_path.binaries(t.data["workdir"], frm, to, rows)
-        c = jobs.read_json(f, {}) or {}
+        c = _kept(t)
         if c.get("tree") == to:
-            c["m"] = {pair: m}
-            jobs.write_json(f, c)
+            _keep(t, dict(c, m={pair: m}))
     return m
 
 
@@ -396,9 +401,10 @@ def skip(cfg, t, why):
     if d.get("mode") == "plan" or not d.get("workdir") or not os.path.isdir(d["workdir"]):
         raise ValueError(f"{t.id} has no working tree to skip a review of")
     tree = now_tree(cfg, t, fresh=True)
-    t.update(review_skip={"tree": tree, "base": review_delta.own_base(d), "ts": time.time(), "at": jobs.now_iso(),
-                          "why": why})
-    t.log_decision("review skip", t.id, f"no independent review for tree {tree[:12]}", why)
+    base = review_delta.own_base(d)
+    with tasks.together([t]):
+        t.update(review_skip={"tree": tree, "base": base, "ts": time.time(), "at": jobs.now_iso(), "why": why})
+        t.log_decision("review skip", t.id, f"no independent review for tree {tree[:12]}", why)
     return [f"{t.id}: review skipped for its current tree ({tree[:12]}); a later change meeting the threshold "
             "warns again"]
 

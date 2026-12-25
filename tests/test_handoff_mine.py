@@ -9,6 +9,8 @@ import time
 
 import pytest
 
+from store_both import BOTH, setting
+
 from ccbridge import (cli, logs, orch_adopt, orch_aware, orch_base, orch_comm, orch_give, orch_handoff, orch_ident, orch_owner,
                       proctree, tasks, termsess, watch_cursor)
 
@@ -56,8 +58,8 @@ class World:
         return out
 
 
-@pytest.fixture
-def w(tmp_path, monkeypatch):
+@pytest.fixture(params=BOTH)
+def w(request, tmp_path, monkeypatch):
     monkeypatch.setenv("CCBRIDGE_HOME", str(tmp_path / "ccb"))
     for v in ("BEACON_RUN", "BEACON_WATCHDOG", "CLAUDECODE", proctree.TAG_VAR, orch_ident.ENV):
         monkeypatch.delenv(v, raising=False)
@@ -67,7 +69,8 @@ def w(tmp_path, monkeypatch):
         (tmp_path / r).mkdir()
     for who in (OLD, "app:other"):
         orch_comm._update_status(who, last_seen=time.time())
-    yield World(tmp_path, monkeypatch)
+    with setting(request.param, tmp_path / "ccb"):
+        yield World(tmp_path, monkeypatch)
     orch_ident.forget()
 
 
@@ -208,10 +211,10 @@ def test_handoff_mine_killed_halfway_the_same_adopt_moves_the_rest(w, monkeypatc
             raise OSError("killed")
         return real(t, _change, **f)
     monkeypatch.setattr(tasks.Task, "update", update)
-    with pytest.raises(orch_base.OperationFailed, match="run the same command again"):
+    with pytest.raises(OSError if tasks.on() else orch_base.OperationFailed, match="killed" if tasks.on() else "run the same command again"):
         adopt(a[0])
     monkeypatch.setattr(tasks.Task, "update", real)
-    assert orch_owner.effective_owner(a[1]) == PANE and orch_owner.effective_owner(b[1]) == OLD
+    assert orch_owner.effective_owner(a[1]) == (OLD if tasks.on() else PANE) and orch_owner.effective_owner(b[1]) == OLD
     adopt(a[0])
     assert owners(a + b) == {PANE}
 
@@ -240,15 +243,17 @@ def killed_after(monkeypatch, nth, fn):
 
 @pytest.mark.parametrize("nth", range(1, 9))
 def test_handoff_mine_killed_after_the_plans_before_the_messages_the_rest_still_moves(w, monkeypatch, nth):
-    """2 plans of 3 open tasks: writes 4 and 8 are the plans. Whatever was written, a second adopt makes it whole."""
+    """2 plans of 3 open tasks: writes 4 and 8 are the plans. Whatever was written, a second adopt makes it whole.
+    Store on: they are one transaction, so a kill anywhere in it leaves nothing written."""
     a, b = w.plan("alpha"), w.plan("beta")
     for t in (a[1], b[1]):
         orch_comm.append("app:other", OLD, f"about {t.id}")
     hand(w, a[0], b[0])
     killed_after(monkeypatch, nth, lambda: adopt(a[0]))
-    assert a[0].data["owner"] == (PANE if nth >= 4 else OLD) and b[0].data["owner"] == (PANE if nth == 8 else OLD)
+    moved = 0 if tasks.on() else nth
+    assert a[0].data["owner"] == (PANE if moved >= 4 else OLD) and b[0].data["owner"] == (PANE if moved == 8 else OLD)
     assert "not finished" in orch_give.board_lines(PANE)[0]
-    if nth >= 4:
+    if moved >= 4:
         w.host = [77, "later"]                          # the pane came back with another host: it had adopted
     out = adopt(a[0])
     assert owners(a + b) == {PANE} and sum("(handed over)" in x for x in out) == 2
@@ -256,6 +261,25 @@ def test_handoff_mine_killed_after_the_plans_before_the_messages_the_rest_still_
         sorted(f"about {t.id}" for t in (a[1], b[1]))
     assert not any("about" in x for x in texts(OLD)) and orch_adopt.moving() is None
     assert [len(p.data["handed"]) for p in (a[0], b[0])] == [1, 1] and a[0].data["owner_prev"] == OLD
+
+
+def test_handoff_mine_killed_between_the_plans_and_the_messages(w, monkeypatch):
+    """The plans are saved, the messages (files, also with the store on: step 7b) are not: the same command again sends them."""
+    a = w.plan()
+    orch_comm.append("app:other", OLD, f"about {a[1].id}")
+    hand(w, a[0])
+
+    with monkeypatch.context() as m:
+        def die(*_a, **_kw):
+            m.setattr(tasks.Task, "update", die)                        # no undo either
+            raise Killed()
+        m.setattr(orch_give, "move_mail", die)
+        m.setattr(orch_adopt, "_unlink", lambda path: None)
+        with pytest.raises((Killed, orch_base.OperationFailed)):
+            adopt(a[0])
+    assert owners(a) == {PANE} and orch_adopt.moving()
+    adopt(a[0])
+    assert owners(a) == {PANE} and sum("about" in x for x in texts(PANE)) == 1 and orch_adopt.moving() is None
 
 
 def test_handoff_mine_killed_after_the_messages_copies_none_twice(w, monkeypatch):
@@ -277,7 +301,7 @@ def test_handoff_mine_killed_give_back_run_again_goes_back_only(w, monkeypatch):
     orch_comm.append("app:other", PANE, f"about {a[1].id}")
     w.be(orch_ident.UNKNOWN)
     killed_after(monkeypatch, 5, lambda: orch_give.back([a[0].id, b[0].id]))
-    assert a[0].data["owner"] == OLD and b[0].data["owner"] == PANE
+    assert a[0].data["owner"] == (PANE if tasks.on() else OLD) and b[0].data["owner"] == PANE
     out = orch_give.back([a[0].id, b[0].id])
     assert owners(a + b) == {OLD} and len(out) == 2 and f"about {a[1].id}" in texts(OLD)
 

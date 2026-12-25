@@ -318,7 +318,7 @@ def _second_try(cfg, t, j, s, why, window):
                 raise orchestrator.OrchestratorError(f"job {(busy or t.last_job).id} was started meanwhile")
         if held := _held(cfg):
             raise _NotNow(held)
-        if not _free(t.data):
+        if not _free(t.data_now):
             raise _NotNow("the task waits for Ve or is being finished")
         patch, nested = keep_and_reset(cfg, t)
     t.update(lambda d: d["small"]["fallback"].update(patch=patch))

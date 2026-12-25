@@ -8,7 +8,7 @@ import re
 import time
 from datetime import datetime
 
-from . import config, jobs, orch_comm, orch_ident, tasks
+from . import config, orch_comm, orch_ident, tasks
 
 LEGACY = "legacy-unknown"
 QUIET_MIN = 30                  # orch_aware's APP_ALIVE: an app silent longer reads "quiet", not yet orphaned
@@ -36,7 +36,7 @@ def epoch(iso):
 def data_of(tid):
     if not isinstance(tid, str) or not tid or "/" in tid or tid.startswith("."):
         return {}
-    d = jobs.read_json(config.tasks_dir() / tid / "task.json", {})
+    d = tasks.Task(config.tasks_dir() / tid).data
     return d if isinstance(d, dict) else {}
 
 
@@ -132,12 +132,7 @@ def claim(t, me=None):
 
 def plan_activity(t):
     """The plan's last activity (epoch): the newer of decisions.md's mtime and task.json `updated`."""
-    best = epoch(t.data.get("updated")) or 0.0
-    try:
-        best = max(best, os.path.getmtime(t.p("decisions.md")))
-    except OSError:
-        pass
-    return best
+    return max(epoch(t.data.get("updated")) or 0.0, t.logged_at())
 
 
 def last_seen(o, t=None, seen=None):

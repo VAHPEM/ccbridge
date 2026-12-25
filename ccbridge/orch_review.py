@@ -158,7 +158,7 @@ def review_new(cfg, impl, focus="", tests=(), model="", window=True, base="", si
     if since:
         since["path"] = impl.p("reviews") / rid / "pre" / f"since-{since['rev']}.patch"
     spec = review_spec(impl, focus, tests, base, since and dict(since, patch=since["path"]),
-                       spec=impl.p("reviews") / rid / "pre" / "spec.md" if box.on(cfg) else None)      # the box shows no other task's dossier
+                       spec=impl.p("reviews") / rid / "pre" / "spec.md" if box.on(cfg) or tasks.on() else None)     # no path to it: the box, the store
     try:        # REQ-20: the implementer's pre-review state, before the review job starts
         review_snap.take(impl, rid, spec, droppings_in(cfg, d["workdir"]))
         if since:
@@ -287,8 +287,7 @@ def _check_pair(impl, rev, skips):
         raise OrchestratorError("refused: a task cannot review itself")
     of = rev.data.get("review_of")
     if not of:
-        raise OrchestratorError(f"refused: {rev.id} is not a review task (no review_of; `ccbridge review new "
-                                f"{impl.id}` starts one); nothing was changed")
+        raise OrchestratorError(f"refused: {rev.id} is not a review task (no review_of; `ccbridge review new {impl.id}` starts one); nothing was changed")
     if of != impl.id:
         raise OrchestratorError(f"refused: {rev.id} reviews {of}, not {impl.id}; nothing was changed")
     if rev.status() == "running":
@@ -313,8 +312,7 @@ def review_apply(cfg, impl, rev, skips=None, window=True):
         raise OrchestratorError(f"refused: no review folder of {rev.id} ({src or 'it has no working directory'})")
     found, errs = review_check.check(src)
     if errs:
-        raise OrchestratorError(f"refused: {src} breaks the findings contract; nothing was changed:\n  "
-                                + "\n  ".join(errs))
+        raise OrchestratorError(f"refused: {src} breaks the findings contract; nothing was changed:\n  " + "\n  ".join(errs))
     unknown = sorted(set(skips) - {f["id"] for f in found})
     if unknown:
         raise OrchestratorError(f"refused: --skip {', '.join(unknown)}: no such finding in {rev.id}; nothing was changed")
@@ -353,16 +351,16 @@ def _apply(cfg, impl, rev, src, dest, found, skips, window):
                 res, line = pid, f"{fid}: DEFECT -> {pid} {head}" + (f" ({note})" if note else "") + (f" [demo: {said}]" if said != "DEFECT" else "")
                 if live:
                     added.append(pid)
-        _record(impl, rev, fid, res)
+        _record(impl, rev, f, res)
         new.append((f, res))
         out.append(line)
     if new:
         n = _round_no(impl.read("spec.md"))
-        impl.append("spec.md", _round_text(n, rev, dest, tree, new))
-        _record(impl, rev, None, None, round_no=n)
-        impl.log_decision("review apply", rev.id, f"Round {n}: " + "; ".join(f"{f['id']} {res}" for f, res in new),
-                          f"independent review {rev.id}")
-        out.append(f"## Round {n} appended to {impl.p('spec.md')}")
+        with tasks.together([impl]):
+            impl.append("spec.md", _round_text(n, rev, dest, tree, new))
+            _record(impl, rev, None, None, round_no=n)
+            impl.log_decision("review apply", rev.id, f"Round {n}: " + "; ".join(f"{f['id']} {res}" for f, res in new), f"independent review {rev.id}")
+        out.append(f"## Round {n} appended to {impl.where('spec.md')}")
     elif found and not failed:
         out.append(f"{rev.id}: every finding was already applied; no new round")
     return _after(cfg, impl, rev, out, added, failed, n if new else None, window)
@@ -401,14 +399,17 @@ def _add(cfg, impl, head, rat, verify, why):
     return p["id"], note, live
 
 
-def _record(impl, rev, fid, res, round_no=None):
+def _record(impl, rev, f, res, round_no=None):
     def change(d):
         r = d.setdefault("reviews", {}).setdefault(rev.id, {})
-        if fid:
-            r.setdefault("findings", {})[fid] = res
+        if f:
+            r.setdefault("findings", {})[f["id"]] = res
         if round_no:
             r["round"] = round_no
-    impl.update(change)
+    with tasks.together([impl]):
+        impl.update(change)
+        if f:
+            impl.finding(rev, f, res)
 
 
 def _round_text(n, rev, dest, tree, new):
@@ -427,7 +428,7 @@ def _after(cfg, impl, rev, out, added, failed, n, window):
     nxt = []
     if added:
         note = (f"Round {n}: the independent review {rev.id} added {', '.join(added)}. Read `## Round {n}` in "
-                f"{impl.p('spec.md')}; each verify runs the review's demo (it must print FIXED) and the named tests.")
+                f"{'your spec' if tasks.on() else impl.p('spec.md')}; each verify runs the review's demo (it must print FIXED) and the named tests.")
         if impl.status() == "running":
             out.append(f"{impl.id} is running: its worker sees {', '.join(added)} in its ledger")
         else:
@@ -442,8 +443,7 @@ def _after(cfg, impl, rev, out, added, failed, n, window):
         except OrchestratorError as e:
             nxt.append(f"`ccbridge task finish {rev.id} --no-commit` ({' '.join(str(e).split())[:300]})")
     if failed:
-        nxt.append(f"retry {', '.join(failed)}: `ccbridge review apply {impl.id} --review {rev.id}` (applied ones "
-                   "are kept)")
+        nxt.append(f"retry {', '.join(failed)}: `ccbridge review apply {impl.id} --review {rev.id}` (applied ones are kept)")
     if nxt:
         raise OperationFailed("\n".join(out + ["next: " + x for x in nxt]))
     return out + [f"next: wait for {impl.id} (`ccbridge tick --wait`), then verify its new problems" if added

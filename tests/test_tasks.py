@@ -480,7 +480,7 @@ class TestLifecycleFixes(TaskBase):
         self.assertIn(f"work on branch {t.data['branch']} not touched", out)
         self.assertEqual((git("for-each-ref", cwd=self.repo), git("status", "--porcelain", cwd=self.repo)), before)
         self.assertEqual(t.status(), "abandoned")
-        self.assertIn(f"task abandon {t.id}", t.p("decisions.md").read_text())
+        self.assertIn(f"task abandon {t.id}", t.read("decisions.md"))
 
     def test_abandon_missing_workdir_of_a_checkout_task(self):
         t = self._lose_workdir("no")

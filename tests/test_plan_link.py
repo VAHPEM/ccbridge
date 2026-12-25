@@ -83,14 +83,14 @@ class TestPlanLink(PlanLinkBase):
         self.assertIn(f"P1 -> {t.id}", out)
         self.assertEqual(self.data(p.id)["links"], {"P1": t.id})
         self.assertEqual(self.data(t.id)["plan"], p.id)
-        dec = (self.home / "tasks" / p.id / "decisions.md").read_text()
+        dec = p.read("decisions.md")
         self.assertIn(f"plan link {p.id} P1", dec)
         self.assertIn("worker for step 1", dec)
         self.assertIn(f"P1 -> {t.id}", self.cc("task", "show", p.id).stdout)
         out = self.cc("plan", "link", p.id, "P1", "--clear").stdout
         self.assertIn("no longer linked", out)
         self.assertEqual(self.data(p.id)["links"], {})
-        self.assertIn("cleared P1", (self.home / "tasks" / p.id / "decisions.md").read_text())
+        self.assertIn("cleared P1", p.read("decisions.md"))
         self.assertEqual(self.cc("plan", "link", p.id, "P1", "--clear", check=False).returncode, 2)
 
     def test_plan_link_clear_and_repoint_release_the_task(self):
@@ -110,7 +110,7 @@ class TestPlanLink(PlanLinkBase):
         out = self.cc("plan", "link", p.id, "P2", "--clear").stdout
         self.assertIn(f"{t2.id} no longer in plan {p.id}", out)
         self.assertNotIn("plan", self.data(t2.id))
-        dec = (self.home / "tasks" / p.id / "decisions.md").read_text()
+        dec = p.read("decisions.md")
         self.assertIn(f"{t1.id} no longer in plan {p.id}", dec)
         self.assertIn(f"{t2.id} no longer in plan {p.id}", dec)
         self.cc("plan", "link", p2.id, "P1", t1.id)               # free to join another plan now

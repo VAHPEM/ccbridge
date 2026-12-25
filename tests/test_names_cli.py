@@ -52,7 +52,7 @@ class TestNamesCli(NamesCliBase):
         p, _ = self.plan()
         t, _ = self.new_task(None, None, "--plan", p.id)
         self.cc("task", "note", "repo P1 · T1", "a note through its short name")
-        self.assertIn("a note through its short name", (self.home / "tasks" / t.id / "progress.md").read_text())
+        self.assertIn("a note through its short name", t.read("progress.md"))
         self.assertIn(f"task {t.id}", self.cc("task", "show", "repo:P1.T1").stdout)
         self.assertIn(f"plan {p.id}", self.cc("graph", "repo:P1").stdout + self.cc("plan", "show", "repo:P1").stdout)
         out = self.cc_in(self.repo, "plan", "link", "P1", "S2", "P1.T1", "--why", "short names").stdout
@@ -155,7 +155,7 @@ class TestNamesCmd(NamesCliBase):
         self.assertIn(f"{p.id}: P1: demo off when idle", out)
         self.assertNotIn("warning", out)
         self.assertEqual(self.data(p.id)["title"], "demo off when idle")
-        self.assertIn("rename", (self.home / "tasks" / p.id / "decisions.md").read_text())
+        self.assertIn("rename", p.read("decisions.md"))
         self.assertEqual(json.loads((self.home / "names.json").read_text())["items"][p.id]["title"],
                          "demo off when idle")
         long = "x" * 49

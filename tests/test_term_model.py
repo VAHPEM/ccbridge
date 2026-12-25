@@ -102,7 +102,7 @@ class ModelPage(unittest.TestCase):
     def test_model_apply_now_pane_ended_meanwhile_is_not_started(self):
         out = run_node(PAGE + """
           await pick(sm, "opus");
-          t.WS.all[1].recv(JSON.stringify({type: "exit", code: 1}));
+          t.wsOf(1).recv(JSON.stringify({type: "exit", code: 1}));
           await press("Restart");
           return {calls: done(), hint: hint()[1], run: run()[1]};
         """)

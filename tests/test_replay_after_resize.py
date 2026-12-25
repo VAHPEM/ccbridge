@@ -144,7 +144,7 @@ class ReplayAfterResizePage(ReplayBase):
           const frames = %s;
           const t = await H.boot({shell: true, hash: "#/terminal/mast", realXterm: true});
           await t.openAll();
-          const w = t.WS.all[1], x = t.xt()[1];
+          const w = t.wsOf(1), x = t.xOf(1);
           x.el._size = [100, 30]; x.el.offsetWidth = 800; x.el.offsetHeight = 480; t.win.innerWidth = 840;
           for (const f of frames) { if (f[0] === "size") w.recv(JSON.stringify({type: "pty_size", cols: f[1], rows: f[2]})); else w.bin(f[1]); }
           await new Promise((r) => setTimeout(r, 100));

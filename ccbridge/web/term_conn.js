@@ -25,6 +25,7 @@
     function clearTimers(p) {
       if (p.timer !== null) { env.clearTimeout(p.timer); p.timer = null; }
       if (p.fitTimer !== null) { env.clearTimeout(p.fitTimer); p.fitTimer = null; }
+      noFollowFit(p);
     }
     function send(p, obj) {
       if (obj.type === "input" && p.follow && !p.wheeling) sendSize(p, true);   // typing here (no swipe, term_touch.js): this screen's size first (G-16 J)
@@ -109,21 +110,30 @@
       p.term.write(new Uint8Array(0), () => {
         if (!mine() || !p.term) return;
         const own = p.last;
-        if (own && own.cols === m.cols && own.rows === m.rows) { unfollow(p, true); return; }
+        if (own && own.cols === m.cols && own.rows === m.rows) {
+          if (p.follow) p.term.resize(m.cols, m.rows);            // also in a card without a size (hidden, kept): no fit there
+          unfollow(p, true);
+          return;
+        }
         p.follow = { cols: m.cols, rows: m.rows };
         if (p.body) p.body.setAttribute("data-fixed", "1");
         if (p.bFit && p.hd && !p.bFit.parentNode) {               // "Fit here": before Maximize / the close button
           p.bFit.setAttribute("aria-label", "fit " + p.tt.textContent + " to this screen");
           p.hd.insertBefore(p.bFit, p.bMax || p.bClose || null);
         }
-        fitFollow(p);
+        // The grid at once (the bytes after this need it), the font once the sizes stop coming: a replay goes through every
+        // size its buffer was drawn at, and one font size more costs a page of terminals about 65 ms (docs/desktop-app.md)
+        p.term.resize(m.cols, m.rows);
+        noFollowFit(p);
+        p.followTimer = env.setTimeout(() => { p.followTimer = null; if (!p.dead) fitFollow(p); }, FIT_MS);
       });
     }
+    function noFollowFit(p) { if (p.followTimer) { env.clearTimeout(p.followTimer); p.followTimer = null; } }
     /** The followed grid shown whole: the largest font that fits the card now (its size may have changed since
      *  this screen last sent one), else 8 px and the card scrolls. */
     function fitFollow(p) {
       const m = p.follow;
-      if (!m || !p.term) return;
+      if (!m || !p.term || (p.body && p.body.offsetWidth === 0)) return;     // not shown: nothing to measure against
       if (p.term.fitGrid) { p.term.fitGrid(m.cols, m.rows); return; }
       const own = p.last;
       if (p.term.zoom) p.term.zoom(own ? Math.min(1, own.cols / m.cols, own.rows / m.rows) : 1);
@@ -131,6 +141,7 @@
     }
     function unfollow(p, refit) {
       if (!p.follow) return;
+      noFollowFit(p);
       p.follow = null;
       if (p.body && !p.fixed) p.body.setAttribute("data-fixed", "");
       if (p.bFit && p.bFit.parentNode) p.bFit.parentNode.removeChild(p.bFit);
@@ -196,7 +207,7 @@
       closeView(p);
       if (p.timer !== null) { env.clearTimeout(p.timer); p.timer = null; }
       const seq = ++p.seq;
-      getToken().then(() => {                       // the socket itself carries no token: cookie + Origin
+      return getToken().then(() => {                // the socket itself carries no token: cookie + Origin
         if (!alive(p) || p.ws || p.state !== "running" || seq !== p.seq) return;
         let ws;
         try { ws = new WS(wsUrl(win.location, p.key, p.def.pane)); } catch (e) { scheduleReconnect(p); return; }
@@ -211,7 +222,7 @@
           // still on (ptymodes: mouse tracking, so the wheel reaches Claude). The page adds no mode of its own: it
           // cannot know what the program turned off while the repo was not open.
           unfix(p);
-          p.term.reset();
+          if (p.wroteAt !== null) p.term.reset();             // a new terminal is empty
           p.shown = ws;
           setMsg(p, "");
           sendSize(p, true);
@@ -331,6 +342,6 @@
     // the Eureka page (eureka.js) replaces this with its own row read
     const eurekaState = async () => ({ state: "stopped", exit_code: null });
     const takeSize = (p) => sendSize(p, true);      // "Fit here", focus in a following card (term_card.js)
-    Object.assign(A, { eurekaState, scheduleFit, takeSize, doStart, restartEureka, reattach, doStop, setMsg, attach, view, closeWs, send, clearTimers });
+    Object.assign(A, { eurekaState, scheduleFit, takeSize, reconnect, doStart, restartEureka, reattach, doStop, setMsg, attach, view, closeWs, send, clearTimers });
   });
 })();

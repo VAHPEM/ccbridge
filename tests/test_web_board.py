@@ -45,7 +45,7 @@ BOARD_JS = ["board_base.js", "board_data.js", "board_model.js", "board_core.js",
 # window.ccbControl only when present): control.js is the header's Stop all / Restart all on every tab
 ADDON_JS = ["control.js", "devices.js", "machine_live.js", "home_model.js", "home.js"]
 TERM_PARTS = ["term_base.js", "term_core.js", "term_menu.js", "term_repos.js", "term_top.js", "term_conn.js", "term_keys.js", "term_touch.js",
-              "term_card.js", "term_poll.js"]
+              "term_pace.js", "term_card.js", "term_poll.js", "term_keep.js"]
 TERM_JS = TERM_PARTS + ["term.js"]
 
 
@@ -1082,7 +1082,8 @@ class Rail(unittest.TestCase):
           Object.assign(win, {document: doc, fetch: srv.fetch, setTimeout: timers.setTimeout, clearTimeout: timers.clearTimeout, navigator: {},
             AbortController, ResizeObserver: RO, WebSocket: class { close() {} }, innerWidth: 1440, innerHeight: 900, devicePixelRatio: 1,
             getComputedStyle: () => ({getPropertyValue: () => ""}), matchMedia: () => ({matches: false, addEventListener() {}, removeEventListener() {}})});
-          const cx = vm.createContext({window: win, document: doc, console, URLSearchParams, URL, AbortController, TextEncoder, TextDecoder});
+          const cx = vm.createContext({window: win, document: doc, console, URLSearchParams, URL, AbortController, TextEncoder, TextDecoder, queueMicrotask,
+            setTimeout: timers.setTimeout, clearTimeout: timers.clearTimeout, navigator: {userAgent: "", platform: "", language: "en"}});
           const run = (url) => { ran.push(url); vm.runInContext(fs.readFileSync(path.join(WEB, url.replace("/web/", "")), "utf8"), cx, {filename: url}); };
           doc.head = {append(e) {
             const url = e.src || e.href; e.parentNode = {removeChild() {}};

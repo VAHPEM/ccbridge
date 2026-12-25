@@ -87,6 +87,7 @@ from .cli_log import (  # noqa: F401
     cmd_log
 )
 from .cli_rules import cmd_rules  # noqa: F401
+from .cli_test import cmd_test  # noqa: F401
 from .cli_orch import cmd_orch_list, cmd_orch_status, cmd_orch_msg, cmd_orch_inbox, cmd_orch_thread  # noqa: F401
 from .cli_parser import (  # noqa: F401
     build_parser
@@ -130,7 +131,7 @@ def main(argv=None):
         print(f"ccbridge: {e}", file=sys.stderr)
         return 2 if type(e) is LookupError else 1      # a stray KeyError / IndexError is a failure, not a refusal
     except BrokenPipeError:     # before OSError, its base class
-        return 0
+        return 125 if args.command == "test" else 0     # never 0 without the tests' own 0
     except (GitError, subprocess.TimeoutExpired, OSError) as e:    # a git, timeout or file failure: no traceback
         msg = " ".join(str(e).split())
         print(f"ccbridge: {msg if isinstance(e, GitError) else type(e).__name__ + ': ' + msg}", file=sys.stderr)

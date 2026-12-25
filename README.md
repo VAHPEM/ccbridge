@@ -935,6 +935,11 @@ change, a finding about the other's repo). Workers never send; Ve does not send.
   (reads only). An identity is an address, never a privilege. New tasks, plans and reviews record it as `owner`.
   A job's descendants are `unknown` (a runner above, or its session), even with a scrubbed environment; a fully
   detached daemon (double fork + setsid + `env -i`) is not seen.
+- **Several people**: another person's names have that person's id in front (`ana:ccbridge/p1`, `ana:app:x`); names without one are the
+  first person's. So two people have a pane 1 of one repository, each with an own inbox, status, plans and tasks. `all` and
+  `repo:<name>` reach everybody's orchestrators. Another person's plans and tasks can be read, and changed by nobody else, a plain shell
+  included; one moves only by `ccbridge plan give PLAN PERSON`: any orchestrator of that person then adopts it, and until
+  one did, `plan give PLAN <your id>` takes it back. The board shows the person only when there is more than one.
 - `ccbridge orch list [--json]`: every orchestrator seen in 24 h or owning an open task: alive, plans, tasks, jobs,
   holds held / waited for, queued tasks, merge-queue entries, status line. `ccbridge orch status "<text>"` (200
   chars) / `--clear`: what you do and need; `--repo <path>`: an app chat's repo (plan adopt, orphan lines).
@@ -974,13 +979,13 @@ even a brand-new one, may adopt it. Never another repo's.
   belong to its repo: a pane of it, or an app chat that declared it (`ccbridge orch status --repo <path>`) or owns an
   open task there. The plan and its open tasks / reviews move to you; `decisions.md` and a message to the
   old owner and to `repo:<name>`. Two adopters at once: one wins. Afterwards the old owner's writes on the plan and its
-  tasks are refused with one line (`refused: plan <id> adopted by <X> at <T> ...`); Ve's own shell never is.
+  tasks are refused with one line (`refused: plan <id> adopted by <X> at <T> ...`); the owner's person in a plain shell never is.
 - `ccbridge plan next PLAN "<text>"`: the plan's next action (one line, at most 300 characters, control characters
   stripped; the last 5 kept), shown by `plan show`, the orphan line and `plan adopt`. Keep it current: it is what a
   new owner reads first.
 
 **Hand over your own plans now**: `ccbridge plan handoff --mine PLAN [PLAN ...] [--note-file F] [--dry-run]`, by the
-plans' owner or Ve in a plain shell; anybody else is refused. All plans must be of one repository; they go to ONE new
+plans' owner or that person in a plain shell; anybody else is refused. All plans must be of one repository; they go to ONE new
 pane (first free slot 1-5).
 
 - The pane's first message names the plans, each one's next action and open tasks, and your note (at most 4,000
@@ -1072,6 +1077,7 @@ a task; with `--allow-mac` the job holds `mac-desktop` and is refused while it i
 | `plan decide PLAN P<n> (--req REQ-<n> \| --no-req "<reason>" \| --build) --why W` / `plan decisions PLAN [--md]` | a plan step's decision marker / every step's marker, REQ state and warnings |
 | `plan priority PLAN high\|normal\|low --ve-words W` | the plan's priority (Ve's words required): its tasks' order for slots, holds, merges |
 | `plan show PLAN` / `plan next PLAN "<text>"` / `plan adopt PLAN --why W` | a plan's owner, orphan state and next action / set the next action (300 chars) / take over an orphan plan of your repo |
+| `plan give PLAN PERSON [--why W]` | give your open plan, with its open tasks and reviews, to another person (a person's id, or a name like `ana:app:x`) |
 | `plan handoff --mine PLAN ... [--note-file F] [--dry-run]` / `--mine --back PLAN ...` | hand your own plans of one repo to one new pane / Ve gives them back to the owner before |
 | `task list [--all]` / `task show [TASK]` | tasks / one task's dossier, jobs, questions, what it needs |
 | `task continue TASK [--note] [--model M]` / `task finish TASK [--message\|--message-file] [--trailer] [--no-commit [--in COMMIT]] [--force]` / `task abandon TASK --why` / `task note TASK TEXT` | |
@@ -1288,6 +1294,7 @@ run|status|reset|ack`, config `token_audit*`. Without the plugin core keeps work
 | `frozen_source` | `labhand` beside the main ccbridge checkout, else `~/labhand` (the text `~/labhand` counts as this default; so do `mast_policy`, `coach_root` and `plugins`) | the repo `refresh-frozen` copies `beacon/` and `labhand/` from |
 | `lab_free_mode` | `true` | a worker acts freely in the lab machines its task holds while the lab is sealed (ccbridge-mast); `false`: strict |
 | `traces_otlp_url` / `traces_page_url` | `""` / `""` | where traces go (loopback only; `""`: off) / the Langfuse project's pages for the board's links (see "Traces in Langfuse") |
+| `person` | `""` | whose ccbridge this is (without the store): a person's id, `""` the first person (see "Orchestrators talk"); with the store the table `people` says it |
 | `graph_port` | `8765` | the local server of the run board |
 | `prometheus_url` | `http://127.0.0.1:9090` | where the board's Machine page reads its charts (node, dcgm and smartctl exporters); only `http(s)://host[:port]`; `""`: no charts, the page shows what the machine itself says |
 | `support_model_url` | `""` | a vLLM server the Machine page shows under Services; "Put to sleep" / "Wake up" appear only when it was started with `--enable-sleep-mode` and `VLLM_SERVER_DEV_MODE=1` (keep such a server on loopback: its development endpoints have no login) |

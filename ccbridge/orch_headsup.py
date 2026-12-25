@@ -127,12 +127,10 @@ def who(owner):
     """An owner as a fixed label: `alpha · pane 3`, `app chat · name`, `Eureka · alpha` (never a plan title)."""
     if not addressable(owner):
         return "no owner"
-    if owner.startswith("app:"):
-        return f"app chat · {owner[4:]}"
-    if owner.endswith("/eureka") and len(owner) > 7:
-        return f"Eureka · {owner[:-7]}"
-    m = names.PANE.match(owner)
-    return f"{m.group('repo')} · pane {m.group('n')}" if m else owner
+    name = orch_ident.bare(owner)
+    m = names.PANE.match(name)
+    return orch_ident.shown(owner, f"app chat · {name[4:]}" if orch_ident.is_app(owner) else f"Eureka · {name[:-7]}"
+                            if name.endswith("/eureka") else f"{m.group('repo')} · pane {m.group('n')}" if m else name)
 
 
 class Round:

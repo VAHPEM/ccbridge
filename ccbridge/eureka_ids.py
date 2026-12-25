@@ -25,7 +25,8 @@ OWNER_RE = re.compile(r"[^\s/#\x00-\x1f\x7f][^/#\x00-\x1f\x7f]{0,199}/p[1-6]|app
 
 
 def valid_owner(owner):
-    return isinstance(owner, str) and OWNER_RE.fullmatch(owner) is not None
+    from . import orch_ident            # another person's has `<person>:` in front
+    return isinstance(owner, str) and orch_ident.canon(owner) == owner and OWNER_RE.fullmatch(orch_ident.bare(owner)) is not None
 
 
 def is_owned(pid):

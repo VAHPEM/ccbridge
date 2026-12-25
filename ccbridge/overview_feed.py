@@ -193,14 +193,13 @@ def _owner(t, d):
 
 
 def owner_pane(owner, repo, key):
-    """{repo_key, pane} of a pane identity `<repo>/p<N>` / `<repo>/eureka` (7) of the plan's repo; None else."""
-    if not isinstance(owner, str) or owner.startswith("app:") or "/" not in owner:
+    """{repo_key, pane} of a pane identity `<repo>/p<N>` / `<repo>/eureka` (7) of the plan's repo; None else, and for a pane
+    of another person than this process's: the board cannot open it."""
+    from . import orch_ident
+    name, _, slot = orch_ident.bare(owner).rpartition("/")
+    if not key or name != repo or not orch_ident.is_pane(owner) or orch_ident.person_of(owner) != orch_ident.person():
         return None
-    name, _, slot = owner.rpartition("/")
-    pane = 7 if slot == "eureka" else int(slot[1:]) if slot[:1] == "p" and slot[1:].isdigit() else None
-    if pane is None or not 1 <= pane <= 7 or name != repo or not key:
-        return None
-    return {"repo_key": key, "pane": pane}
+    return {"repo_key": key, "pane": 7 if slot == "eureka" else int(slot[1:])}
 
 
 def _repo_key(path):

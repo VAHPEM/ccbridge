@@ -82,9 +82,10 @@ def label(owner):
     """None -> "shared"; `<repo-name>/p2` -> "pane 2"; `app:ve-chat` -> "app: ve-chat"."""
     if owner is None:
         return "shared"
-    if owner.startswith("app:"):
-        return "app: " + owner[4:]
-    return "pane " + owner.rsplit("/p", 1)[1]
+    from . import orch_ident
+    if orch_ident.is_app(owner):
+        return orch_ident.shown(owner, "app: " + orch_ident.bare(owner)[4:])
+    return orch_ident.shown(owner, "pane " + owner.rsplit("/p", 1)[1])
 
 
 def open_reqs():

@@ -5,7 +5,7 @@ queue holds work and none runs (a batch whose runner died is re-run from the sta
 import os
 import time
 
-from . import jobs, mergeq, mergetry, orch_ident, orch_owner, review_need
+from . import jobs, mergeq, mergetry, orch_ident, orch_owner, orch_person, review_need
 from .orch_base import OrchestratorError, refuse_inside_worker
 from .orch_finish import finish_checks
 
@@ -35,6 +35,7 @@ def refuse_conflict(t, cfg, name):
 def enqueue(t, cfg, trailers=None, message=None):
     """Queue task `t` for its repo's merge queue after the owner's own verify. -> output lines."""
     refuse_inside_worker()
+    orch_person.refuse(t)
     d = t.data
     if d.get("mode") == "plan":
         raise OrchestratorError(f"{t.id} is a plan: plans have nothing to merge")
@@ -75,7 +76,7 @@ def enqueue(t, cfg, trailers=None, message=None):
 
 
 def dequeue(t, why=None):
-    """Take the queued task `t` out of its repo's merge queue: its owner (or Ve's shell) only, and only while no batch
+    """Take the queued task `t` out of its repo's merge queue: its owner (or a plain shell of the owner's person) only, and only while no batch
     holds it. One read-modify-write under the state's flock, the lock `take` starts a batch under. -> output lines."""
     refuse_inside_worker()
     orch_owner.refuse_not_owner(t)

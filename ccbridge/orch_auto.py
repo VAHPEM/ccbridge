@@ -43,7 +43,7 @@ def auto_round(cfg, window=True):
     from . import stopall
     if not any(v is True for v in (cfg.get("auto_round") or {}).values()) or stopall.stopped():   # Stop all: none
         return [], []
-    from . import orch_board        # late, looked up at call time (tests patch orch_board.usage_waits)
+    from . import orch_board, orch_person        # late, looked up at call time (tests patch orch_board.usage_waits)
     if orch_board.usage_waits(cfg):     # a live job waits for the usage limit: start none, as tick's queue
         return [], []
     lines, items = [], []
@@ -51,6 +51,8 @@ def auto_round(cfg, window=True):
         if not orch_trigger.repo_on(cfg, t) or t.data.get("mode") == "plan":
             continue
         try:
+            if not orch_person.mine(t):
+                continue
             got = _review(cfg, t, window) if t.data.get("review_of") and t.status() == "review" \
                 else _continue(cfg, t, window)
         except Exception as e:  # noqa: BLE001 - one task's trouble never stops the tick: a watch line once, no tick line

@@ -61,6 +61,18 @@ def me(tx):
     raise store.StoreError(f"the Linux account {login} is no active person of this store: nothing was changed")
 
 
+def whose():
+    """`me`, asked by itself: `orch_ident.person`, once per process."""
+    with store.reader() as r:
+        return me(r)
+
+
+def several():
+    """Is there more than one active person?"""
+    with store.reader() as r:
+        return sum(p["state"] == "active" for p in people(r)) > 1
+
+
 def person(tx, pid):
     """The row of an active person; StoreError names those there are."""
     rows = {p["id"]: p for p in people(tx) if p["state"] == "active"}
@@ -81,7 +93,7 @@ def writer(what):
 
 def _actor(who, asked=None):
     name = asked or orch_ident.identity()
-    return who if name == orch_ident.UNKNOWN else name
+    return who if orch_ident.is_unknown(name) else name
 
 
 def _note(tx, by, text, **more):

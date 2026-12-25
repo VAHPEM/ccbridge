@@ -30,7 +30,7 @@ import os
 import re
 import time
 
-from . import config, jobs
+from . import config, jobs, orch_ident
 
 FROM = "overview"                 # the Overview pane's identity (orch_ident.OVERVIEW)
 PANE = "ov"
@@ -343,7 +343,7 @@ def recheck(m):
 def marked(m):
     """True only for a message from the Overview pane whose `ve_relay` passes `recheck`; never raises."""
     try:
-        return isinstance(m, dict) and m.get("from") == FROM and isinstance(m.get("ve_relay"), dict) \
+        return isinstance(m, dict) and orch_ident.is_overview(m.get("from")) and isinstance(m.get("ve_relay"), dict) \
             and m["ve_relay"].get("via") == "overview" and recheck(m)
     except Exception:  # noqa: BLE001 - any doubt: plain information
         return False

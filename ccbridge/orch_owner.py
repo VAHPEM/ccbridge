@@ -72,7 +72,7 @@ def entries(t):
         if pm and 1 <= int(pm.group(2)) <= 7:
             n = int(pm.group(2))
             ident = f"{pm.group(1).strip()}/{'eureka' if n == 7 else f'p{n}'}"
-            ident = ident if orch_ident.PANE_RE.match(ident) else None
+            ident = orch_ident.canon(ident) if orch_ident.is_pane(ident) else None
         out.append((epoch(m.group(1)), ident))
     return out
 
@@ -121,7 +121,7 @@ def claim(t, me=None):
             return
         o, src = derived_owner(t)
         if src == "none":
-            if not me or me == orch_ident.UNKNOWN:
+            if orch_ident.is_unknown(me):
                 return
             o, src = me, "first command"
         d["owner"], d["owner_source"] = o, src
@@ -143,7 +143,7 @@ def last_seen(o, t=None, seen=None):
         best = float((seen.get(o) or {}).get("last_seen") or 0) or None
     except (TypeError, ValueError):
         best = None
-    if t is not None and not o.startswith("app:"):
+    if t is not None and not orch_ident.is_app(o):
         for ts, ident in entries(t):
             if ident == o and ts and ts > (best or 0):
                 best = ts
@@ -190,12 +190,14 @@ def age(sec):
 
 
 # --- the orphan rule ----------------------------------------------------------------------------------------------
-def orphaned(t, now, boot_ts, cfg, hosts=None, seen=None):
+def orphaned(t, now, boot_ts, cfg, hosts=None, seen=None, pid=None):
     """-> (orphaned?, why). An open plan's owner `o` (`derived_owner`):
     - missing / unknown / legacy-unknown / no valid identity: the plan's own silence > `orphan_app_silence_min`;
     - a pane: its PTY host gone (a failed `ps`: not orphaned) AND no action from that slot (any host of it) for
       `orphan_pane_silence_min`;
     - an app: no command for `orphan_app_silence_min` (30 min up to that: quiet, not orphaned).
+    Another person's (than `pid`, default: whose process this is): never. One given to this person that no orchestrator of
+    theirs has yet (`orch_person.give`): at once.
     A known owner last seen before this boot: also not before `boot_ts + orphan_boot_grace_min`."""
     d = t.data
     if d.get("mode") != "plan" or t.status() in tasks.FINAL:
@@ -204,14 +206,19 @@ def orphaned(t, now, boot_ts, cfg, hosts=None, seen=None):
     grace = float(cfg.get("orphan_boot_grace_min", 45)) * 60
     pane_s = float(cfg.get("orphan_pane_silence_min", 120)) * 60
     o, _src = derived_owner(t)
-    if o in (orch_ident.UNKNOWN, LEGACY) or not orch_ident.valid(o):
+    from . import orch_person
+    if orch_ident.person_of(o) != (orch_ident.person() if pid is None else pid):
+        return False, f"{orch_ident.person_of(o)}'s plan: it moves only by `ccbridge plan give`"
+    if orch_person.waits(d):
+        return True, f"given by {d['given'].get('from')}, no orchestrator has it yet"
+    if orch_ident.is_unknown(o) or o == LEGACY or not orch_ident.valid(o):
         q = now - plan_activity(t)
         return q > app_s, f"no known owner ({o}); the plan quiet {age(q)}"
     from . import bootinfo
     last, boot_ts = last_seen(o, t, seen), bootinfo.wall(boot_ts)
     if boot_ts is not None and (last or 0) < boot_ts and now - boot_ts <= grace:
         return False, f"owner {o} last seen before this boot; boot grace until {age(boot_ts + grace - now)} from now"
-    if o.startswith("app:"):
+    if orch_ident.is_app(o):
         q = now - (last if last is not None else plan_activity(t))
         if q > app_s:
             return True, f"app owner {o} silent {age(q)}"
@@ -226,8 +233,9 @@ def orphaned(t, now, boot_ts, cfg, hosts=None, seen=None):
     return True, f"pane {o} host gone, slot silent {age(None if last is None else now - last)}"
 
 
-def orphans(cfg, repo=None, now=None):
-    """[{"plan", "title", "repo", "owner", "last_seen", "next", "why"}] of the open plans orphaned now (of `repo`)."""
+def orphans(cfg, repo=None, now=None, pid=None):
+    """[{"plan", "title", "repo", "owner", "last_seen", "next", "why"}] of the open plans orphaned now (of `repo`), as person `pid` sees it."""
+    pid = orch_ident.person() if pid is None else pid
     now = time.time() if now is None else now
     want = os.path.realpath(repo) if repo else None
     boot, seen, hosts, out = False, None, None, []      # looked up at the first open plan (no plan: no `sysctl`)
@@ -240,9 +248,9 @@ def orphans(cfg, repo=None, now=None):
         if boot is False:
             boot, seen = boot_ts(), orch_comm.statuses()
         o = derived_owner(t)[0]
-        if hosts is None and orch_ident.PANE_RE.match(o or ""):
+        if hosts is None and orch_ident.is_pane(o):
             hosts = pane_hosts()
-        yes, why = orphaned(t, now, boot, cfg, hosts=hosts or {}, seen=seen)
+        yes, why = orphaned(t, now, boot, cfg, hosts=hosts or {}, seen=seen, pid=pid)
         if yes:
             out.append({"plan": t.id, "title": d.get("title") or "", "repo": d.get("repo") or "", "owner": o,
                         "last_seen": last_seen(o, t, seen) if orch_ident.valid(o) else plan_activity(t),

@@ -22,7 +22,7 @@ import os
 import re
 import time
 
-from . import config, eureka_ids, eureka_names, jobs, names, names_store, proctree, termclose, termctx, termidle, \
+from . import config, eureka_ids, eureka_names, jobs, names, names_store, orch_ident, proctree, termclose, termctx, termidle, \
     termrestart, termscan, termsess, termwait, webparts, webread
 
 
@@ -179,8 +179,8 @@ def pane_name(rp, pane):
     if not isinstance(pane, int) or not 1 <= pane <= 7:
         return {}
     repo = _repo_name(rp)
-    ident = f"{repo}/" + ("eureka" if pane == 7 else f"p{pane}")
     try:
+        ident = orch_ident.pane_name(repo, pane)
         name = names.owner_label(ident)
         if _JOINED.match(name):
             return _several(ident, repo)

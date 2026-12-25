@@ -288,6 +288,7 @@ def _stamp(t, m):
 
 def run(cfg, window=True):
     """One round: at most one step per task, reviews first (a closed one frees its implementer). -> tick lines."""
+    from . import orch_person
     m = mode(cfg)
     if m == "off" or blocked(cfg):
         return []
@@ -299,7 +300,7 @@ def run(cfg, window=True):
         if _SEEN.get(k, 0) > now:
             continue
         try:
-            step = next_of(cfg, t, ts)
+            step = next_of(cfg, t, ts) if orch_person.mine(t) else None
             if step is None or step.when > now:
                 _SEEN[k] = now + RECHECK if step is None else min(step.when, now + RECHECK)
                 continue

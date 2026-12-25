@@ -7,7 +7,7 @@ keeps the worktree); a task that cannot be abandoned gets a line saying why and 
 import os
 import time
 
-from . import eureka_store as store, proctree, tasks
+from . import eureka_store as store, orch_person, proctree, tasks
 
 CLAIM = "reqclose_claim"      # task.json: {"pid", "ts"} of the process abandoning the task for its canceled REQ
 # A claim older than this is a crashed holder's: an abandon takes at most ~40 s to stop a job (jobs.stop: SIGINT 20 s,
@@ -74,6 +74,9 @@ def abandon_req_tasks(cfg, rid, why) -> list:
     from . import orchestrator      # late: orchestrator re-exports this module; tests patch orchestrator.abandon_task
     reason, lines = f"{rid} canceled: {why}", []
     for t in _open_tasks(rid):
+        if not orch_person.mine(t):
+            lines.append(f"task {t.id} of {rid} left alone: it is {orch_person.of(t)}'s")
+            continue
         # Claimed once, before any stop / teardown: a concurrent `req cancel` or tick / watch round skips it. The
         # flock is NOT held across abandon_task (it takes the same flock in t.update: deadlock).
         if not _claim(t):
@@ -94,7 +97,7 @@ def abandon_canceled(cfg) -> list:
     lines, seen = [], set()
     for t in tasks.all_tasks():
         rid = t.data.get("req")
-        if not rid or rid in seen or t.status() in tasks.FINAL:
+        if not rid or rid in seen or t.status() in tasks.FINAL or not orch_person.mine(t):
             continue
         seen.add(rid)
         try:

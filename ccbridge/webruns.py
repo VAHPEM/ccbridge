@@ -364,14 +364,15 @@ def plan_views():
 
 def plan_fields(tid, d, views):
     """{owner, next, orphan} of plan `tid` (task.json `d`) for its run."""
-    from . import orch_owner
+    from . import orch_ident, orch_owner
     orphans, derived = views
     own = d.get("owner")
     if not (isinstance(own, str) and own):
         if tid not in derived:
             derived[tid] = orch_owner.derived_owner(tasks.Task(config.tasks_dir() / tid))[0]
         own = derived[tid]
-    return {"owner": own[:TEXT_MAX], "next": orch_owner.next_text(d) or None, "orphan": tid in orphans}
+    seen = orch_ident.shown(own)            # more than one person: whose it is, for the page
+    return {**({"owner_shown": seen[:TEXT_MAX]} if seen != own else {}), "owner": own[:TEXT_MAX], "next": orch_owner.next_text(d) or None, "orphan": tid in orphans}
 
 
 def runs_doc(root, now=None):

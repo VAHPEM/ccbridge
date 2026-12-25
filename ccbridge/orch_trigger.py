@@ -151,13 +151,15 @@ def label():
 
 def attribution():
     """The decision entry's attribution, one line of `key=value`: `pane=<repo name>:<n>; pane_id=<pane dir name>`
+    (another person's: `pane=<person>:<repo name>:<n>`)
     when a Terminal pane runs this process (its PTY host an ancestor, as `refuse_inside_worker` finds it), `pane=-`
     otherwise (the board, a job's runner, a shell outside the Terminal tab)."""
     got = _caller()
     if not got:
         return "pane=-"
     name, num, pid = got
-    return f"pane={name}:{'?' if num is None else num}; pane_id={pid}"
+    from . import orch_ident
+    return f"pane={orch_ident.join(orch_ident.person(), name)}:{'?' if num is None else num}; pane_id={pid}"
 
 
 def capture(t, auto=False, trigger=None):

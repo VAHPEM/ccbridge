@@ -355,6 +355,7 @@ def _ignore():
 def _signals():
     """A signal ends the run by Stopped, so every `finally` runs; one the caller ignores (nohup) stays ignored."""
     def stop(signum, _frame):
+        _ignore()                                   # a second one now would skip the `finally` that the first has begun
         raise Stopped(signum)
     old = {s: signal.getsignal(s) for s in SIGNALS}
     try:

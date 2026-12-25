@@ -40,6 +40,8 @@ paths:
   is written. Lock order: start lock, then a file's own flock. Order of starts: plan priority, aging 30 min, FIFO inside a
   level (`priority_rr`, `fifo`: opt-in); ARCHITECTURE "Arbiter".
 - **No job gets Mac control without the hold `mac-desktop`** (`mac_leak`).
+- **A job's unit** (config `job_units`, off): only the one in its meta (`unit_cgroup`), never the slice or a pattern; the
+  environment never in a unit's properties. ARCHITECTURE "A job's own unit".
 - **Jobs started from a pane outlive it**, still refused by `refuse_inside_worker`.
 - **beacon_home never reaches the worker env** (`runner.BEACON_BOOT`, no PYTHONPATH).
 - **Never `--bare`**; permission mode `auto`.

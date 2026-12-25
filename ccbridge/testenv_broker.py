@@ -4,7 +4,8 @@
 - `Broker`, in the job's runner (`for_job`) or in the ccbridge that checks something (`beside`): it resolves tree, repository and main's
   setup, opens the socket, and gives the server all of it through its stdin. Nothing is read again from a file that a worker can write.
 - the server (testenv_server.py), one process: it lives by that pipe from the `Broker`. The pipe's end, also by a SIGKILL there, ends the
-  run in progress with its container, the image's build and the socket.
+  run in progress with its container, the image's build and the socket. A job's unit (jobunit.py) ends by a SIGKILL to all in its control
+  group: there the server gets a scope of its own, or that clean-up would die with the runner.
 - the client (testenv_wire.py), `ccbridge test` itself: it finds the socket by the variable CCBRIDGE_TEST_SOCK. Not by a name in the job's
   folder: a worker can write there, and a check by an orchestrator has no job."""
 import contextlib
@@ -14,7 +15,7 @@ import socket
 import subprocess
 import sys
 
-from . import box, config, jobkill, testenv
+from . import autostart_linux, box, config, jobkill, jobunit, testenv
 from .testenv_setup import Setup, SetupError, locate, main_commit, say
 from .testenv_wire import VAR, at, hand, unlink
 
@@ -22,6 +23,7 @@ from .testenv_wire import VAR, at, hand, unlink
 LIMITS = {"wait": 60, "read": 10, "send": 60, "head": 1 << 20, "tail": 4 << 20}
 WAITING = 16                            # connections the kernel holds
 END_S = 60                              # the server's end: a container that is still being created takes a while to remove
+SCOPE_S = 10                            # for systemd to make the server's scope
 KINDS = "--mast, --allow-labhand or --untrusted"
 
 
@@ -30,6 +32,7 @@ class Broker:
 
     def __init__(self):
         self.p = self.sock = None
+        self.why = ""                   # no scope of its own although this process is in a job's unit
 
     def start(self, tree, repo, setup, sock, allowed_root_pid, note="", problem=None):
         """`setup`: main's (`testenv_setup.Setup`), or None with `problem`, (why, exit code), the answer to every request. `sock`: a path in
@@ -44,9 +47,8 @@ class Broker:
             at(door.bind, sock)
             os.chmod(sock, 0o600)
             door.listen(WAITING)
-            self.p = subprocess.Popen([sys.executable, "-m", "ccbridge.testenv_server", "serve", str(door.fileno())],
-                                      cwd="/", env=env, pass_fds=[door.fileno()], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                                      stderr=subprocess.DEVNULL, start_new_session=True)
+            if not (jobunit.in_unit(os.getpid()) and self._in_scope(door, env)):
+                self._serve(door, env)
             hand(self.p.stdin, job)
         except BaseException:
             self.stop()
@@ -54,6 +56,34 @@ class Broker:
         finally:
             door.close()
         return self
+
+    def _serve(self, door, env, before=(), after=()):
+        self.p = subprocess.Popen([*before, sys.executable, "-m", "ccbridge.testenv_server", "serve", str(door.fileno()), *after],
+                                  cwd="/", env=env, pass_fds=[door.fileno()], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                  stderr=subprocess.DEVNULL, start_new_session=True)
+
+    def _in_scope(self, door, env):
+        """Start the server outside this job's unit. systemd-run moves itself into the scope and then becomes the server: the same pid, a
+        child of this process, with the same pipes. -> did it come up? If not, it is gone, and `why` says so."""
+        env = dict(env)
+        if at_run := autostart_linux.session_env().get("XDG_RUNTIME_DIR"):
+            env["XDG_RUNTIME_DIR"] = at_run
+        try:
+            self._serve(door, env, [os.environ.get("CCBRIDGE_SYSTEMD_RUN") or "systemd-run", "--user", "--scope", "--quiet", "--collect",
+                                    "--no-ask-password", f"--unit=ccb-test-{os.getpid()}-{os.urandom(4).hex()}.scope",
+                                    "--slice=ccb-jobs.slice", "--description=ccbridge test: a job's broker", "--"], ["up"])
+        except OSError as e:
+            self.why = str(e)
+            return False
+        if select.select([self.p.stdout], [], [], SCOPE_S)[0] and os.read(self.p.stdout.fileno(), 1):
+            return True
+        self.why = f"systemd-run --scope: {'no answer' if self.p.poll() is None else f'exit {self.p.returncode}'}"
+        self.p.kill()                   # it was told nothing yet
+        self.p.wait()
+        self.p.stdin.close()
+        self.p.stdout.close()
+        self.p = None
+        return False
 
     def ready(self, seconds):
         """Wait until the image is there or cannot be -> True; False when the server ended; None when `seconds` are over."""
@@ -137,6 +167,8 @@ def for_job(job, state, env):
             tree, note, lab = subject(meta, box.task(meta.get("task")))
             if tree and not lab:
                 broker = _open(cfg, tree, note, os.getpid())
+            if broker and broker.why:
+                jobkill.log(job, [f"the broker of `ccbridge test` has no scope of its own, it shares the job's unit: {broker.why}"])
         except Exception as e:      # noqa: BLE001 - the job runs all the same
             jobkill.log(job, [f"no broker for `ccbridge test`: {type(e).__name__}: {' '.join(str(e).split())}"])
     give(broker, env)

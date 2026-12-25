@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""The server of a broker of `ccbridge test` (testenv_broker.py): `python -m ccbridge.testenv_server serve SOCKET_FD`;
+"""The server of a broker of `ccbridge test` (testenv_broker.py): `python -m ccbridge.testenv_server serve SOCKET_FD [up]`;
 what it knows comes on stdin.
 
 It has the image built at once, then serves the processes of its job, one run at a time. A build and each run are a child of it
@@ -304,6 +304,8 @@ def _whole(fn):
 
 def main(argv):
     if argv[0] == "serve":
+        if argv[2:]:                    # "up": the owner waits to hear that systemd-run has become this program
+            os.write(1, b"\n")
         Server(taken(), socket.socket(fileno=int(argv[1]))).run()
     signal.signal(signal.SIGTERM, signal.SIG_DFL)       # the signal that ends it, whatever it inherited
     try:

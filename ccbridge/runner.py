@@ -13,7 +13,7 @@ import sys
 import time
 
 from . import (
-    billing, config, jobkill, jobs, jobtokens, jobversion, localmodel, proctree, stream, traceon, worker_sandbox
+    billing, config, jobkill, jobs, jobtokens, jobversion, leanstart, localmodel, proctree, stream, traceon, worker_sandbox
 )
 from .contract import CONTRACT
 from .ledgerio import PANE_VARS
@@ -86,12 +86,12 @@ def claude_command(meta, cfg, prompt):
     cmd += mcp_args(meta, cfg)
     if meta.get("setting_sources") is not None:  # "" = no user / project / local settings can widen the job
         cmd += ["--setting-sources", str(meta["setting_sources"])]
-    for flag, key in (("--allowedTools", "allowed_tools"), ("--disallowedTools", "disallowed_tools")):
-        if meta.get(key):
-            cmd += [flag, ",".join(meta[key])]
+    if meta.get("allowed_tools"):
+        cmd += ["--allowedTools", ",".join(meta["allowed_tools"])]
+    cmd += leanstart.tool_args(meta, cfg)        # its own `disallowed_tools` and what its role never uses
     cmd.append(chrome_flag(meta))
     cmd += ["--settings", worker_sandbox.worker_settings(mcp_opt_in(meta), repo=meta.get("repo") or meta.get("cwd"),
-                                                         api_helper=meta.get("api_key_helper"))]   # deny-only (+ helper)
+                                                         api_helper=meta.get("api_key_helper"), meta=meta)]   # deny-only (+ helper, lean)
     if meta.get("contract", True):
         cmd += ["--append-system-prompt", CONTRACT]
     return cmd
@@ -123,7 +123,8 @@ def beacon_command(meta, append_prompt=None, cfg=None):
     # A task with the A/B feature `logfilter` has them in a file with its hook (`meta.settings_file`, orch_problems).
     cmd += ["--extra", "--settings", meta.get("settings_file") or
             worker_sandbox.worker_settings(mcp_opt_in(meta), repo=meta.get("repo") or meta.get("cwd"),
-                                           api_helper=meta.get("api_key_helper")), chrome_flag(meta), *turns]
+                                           api_helper=meta.get("api_key_helper"), meta=meta),
+            *leanstart.tool_args(meta, cfg), chrome_flag(meta), *turns]
     cmd += watch_mcp(meta, cfg)[0]
     if append_prompt:
         cmd += ["--append-system-prompt", append_prompt]
@@ -339,7 +340,7 @@ def fresh_settings(meta):
     if meta.get("settings_file"):
         try:
             worker_sandbox.write_worker_settings(meta["settings_file"], mcp_opt_in(meta), meta.get("settings_hook"),
-                                                meta.get("repo") or meta.get("cwd"), meta.get("api_key_helper"))
+                                                meta.get("repo") or meta.get("cwd"), meta.get("api_key_helper"), meta)
         except OSError:
             return dict(meta, settings_file=None)
     return meta

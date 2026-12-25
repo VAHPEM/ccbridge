@@ -1180,6 +1180,7 @@ run|status|reset|ack`, config `token_audit*`. Without the plugin core keeps work
 | `eureka_budget_sessions` / `eureka_budget_usd` | `6` / `20.0` | default budget of a REQ (see "Eureka") |
 | `term_notify` / `term_notify_idle` | `true` / `true` | macOS (Linux: `notify-send`) notifications when a Claude pane waits for you / when a repo has gone quiet; `term_notify` `false` turns both off |
 | `term_chrome` | `true` | the Terminal tab's Claude Code panes start with `--chrome` (Claude in Chrome); `true` or `false` only |
+| `lean_starts` | `true` | sessions leave out what their role never uses (see "Lean starts"); `false`: the start as before |
 | `worker_chrome` | `false` | `true`: every worker job starts with `--chrome` (never lab / `--mast` work, nor a `task new --no-chrome` task); off: opt in with `task new --chrome` |
 | `auto_round` / `auto_round_grace` | `{}` / `120` | REQ-16's automatic round per repo name (`{"ccbridge": true}`; off by default): every `tick` / `watch` round applies a settled review (`review apply`) and continues a task whose only next step is `continue` once its last decision is `auto_round_grace` s old; never verifies, accepts or rejects. One `auto: ...` watch line per action (docs/ARCHITECTURE.md "Automatic round") |
 | `review_min_lines` / `review_risk_paths` / `review_late_rounds` | `100` / ccbridge, mast, labhand globs / `true` | a task needs an independent review at >= this many changed lines (added + deleted, `*.md` not counted, untracked files in) or when it touches a glob of its repo (repo name -> globs, `**/` any folders; a repo set here replaces only its own defaults; others: lines only). `review_late_rounds` (`true`; `false`: every round alike): from the third round on, the line count asks for a review only when the last one left a high or medium finding (unknown counts as medium), a risk path always does. Never blocking: one `review needed` line in `tick` / `watch` / `board`, a warning at `task finish` / `merge enqueue` (docs/ARCHITECTURE.md "Review loop") |
@@ -1204,7 +1205,20 @@ but cannot be set up, or the Mast plugin is absent or broken, the start is refus
 marking and repo-test mode live in the Mast plugin (`ccbridge_mast/`, its own PRIVATE repository `~/ccbridge-mast`,
 loaded through `ccbridge/ext.py`, config `plugins.mast`); the full text: `~/ccbridge-mast/README.md`.
 
+## Lean starts
+
+Sessions that ccbridge starts leave out what their role never uses. Measured on 2026-12-25 (Claude Code 2.1.358): a
+worker's first request had 43,756 tokens, now 29,836 (32 % less). Workers and reviewers start without the skills and
+plugins synced from claude.ai, without the bundled skills and without 15 tools (Workflow, Cron, notebook, worktree and
+others); Terminal and Eureka panes only without the synced skills and plugins (about 6,800 tokens, estimated from the
+worker's numbers). Permissions, deny rules and hooks are the same as before. Lab, untrusted and `--allow-mac` tasks keep
+the synced plugins, and `--chrome` works as before. `ccbridge config lean_starts=false` brings the old start back;
+`ccbridge doctor` (row `rules`) says which one is on.
+
 ## Subagents and workflows in worker sessions
+
+With `lean_starts` on (the default) a worker has no Workflow tool; subagents stay. What follows about workflows holds
+with `lean_starts=false`.
 
 A task session may go deeper as well as wider: subagents (the Agent tool) and dynamic workflows (the
 Workflow tool) run inside the one task, so beacon still guards the work at the problem / verify level.

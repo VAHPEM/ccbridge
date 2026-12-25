@@ -317,7 +317,7 @@ def cmd_doctor(args):
         row("INFO", "BEACON_API_KEY", "not set: beacon's lighthouse / decider / classifier fall back; "
                                      "the orchestrator answers what reaches it")
     from . import rulepack
-    row(*rulepack.doctor_row())
+    row(*rulepack.doctor_row(cfg))
     from .cli_store import doctor_rows as store_rows
     store_rows(cfg, row)
     hold_rows(cfg, row)

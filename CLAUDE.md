@@ -61,7 +61,7 @@ tasks, ledger review, finish. `docs/ARCHITECTURE.md`: internals, invariants in f
 | `ccbridge-mast` / `ccbridge-tokaudit` | plugin repos beside it; API v1 via `ext.py` |
 | `localmodel.py` | `--model local`: loopback only |
 | `untrusted.py` | who needs Mast; fail-closed gates |
-| `worker_sandbox.py` `labcheck.py` | worker settings; deny; labhand |
+| `worker_sandbox.py` `leanstart.py` `labcheck.py` | worker settings; deny; what a role leaves out; labhand |
 | `ext.py` | plugin loader (`mast()` `tokaudit()`), config `plugins` |
 | `harness.py` | wired files, test snapshots |
 | `jobkill.py` `jobstray.py` | job kill at stop/end; strays |

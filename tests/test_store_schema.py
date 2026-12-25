@@ -294,18 +294,30 @@ finally:
 '''
 
 
-@pytest.fixture(scope="module")
-def checks(tmp_path_factory):
+def bench():
     sys.path.insert(0, TOOLS)
     try:
         import store_bench
     finally:
         sys.path.remove(TOOLS)
+    return store_bench
+
+
+def with_driver(b):
+    """(argv, env) of a Python that has psycopg2. This process may have it only from a folder an earlier test put on its own
+    sys.path (`store_cluster.client`), which a child does not inherit: name that folder to it."""
+    if b.psycopg2 is None:
+        return ["uv", "run", "-q", "--no-project", "--python", sys.executable, "--with", b.CLIENT, "python"], dict(os.environ)
+    lib = os.path.dirname(os.path.dirname(os.path.abspath(b.psycopg2.__file__)))
+    return [sys.executable], dict(os.environ, PYTHONPATH=os.pathsep.join(filter(None, [os.environ.get("PYTHONPATH"), lib])))
+
+
+@pytest.fixture(scope="module")
+def checks(tmp_path_factory):
     d = str(tmp_path_factory.mktemp("pg"))
-    argv = [sys.executable] if store_bench.psycopg2 else ["uv", "run", "-q", "--no-project", "--python", sys.executable, "--with",
-                                                          store_bench.CLIENT, "python"]
+    argv, env = with_driver(bench())
     try:
-        r = subprocess.run(argv + ["-c", CHECKS, TOOLS, d], capture_output=True, text=True, timeout=180)
+        r = subprocess.run(argv + ["-c", CHECKS, TOOLS, d], env=env, capture_output=True, text=True, timeout=180)
     except FileNotFoundError:
         pytest.skip("no psycopg2, and no uv to fetch it for this run")
     if "no PostgreSQL 18 here" in r.stderr:
@@ -317,6 +329,41 @@ def checks(tmp_path_factory):
 def test_store_schema_loads_and_its_rules_hold(checks):
     assert len(checks) == 54
     assert {k: v for k, v in checks.items() if v is not True} == {}
+
+
+def test_store_schema_waits_for_the_server_without_psycopg2(monkeypatch):
+    b, looks, logins = bench(), [], []
+    monkeypatch.setattr(b, "psycopg2", None)
+    monkeypatch.setattr(b.time, "sleep", lambda s: None)
+
+    def logs(argv, **kw):
+        looks.append(argv)
+        return subprocess.CompletedProcess(argv, 0, stdout=b"init process complete" if len(looks) > 2 else b"")
+
+    monkeypatch.setattr(b.subprocess, "run", logs)
+    s = b.Server.__new__(b.Server)
+    s.kind, s.name, s.d = "docker", "x", "/nowhere"
+    monkeypatch.setattr(s, "connect", lambda *a: logins.append(a) or open(os.devnull), raising=False)
+    s.wait("postgres", first=True)
+    assert len(looks) == 3 and logins == [("postgres", "postgres")]
+    monkeypatch.undo()
+    monkeypatch.setattr(b, "psycopg2", None)
+    s.run, s.pw = "/nowhere", {}
+    for call in (lambda: s.wait("postgres"), s.wait_rules):             # no driver at all: said so, no AttributeError
+        with pytest.raises(b.CannotRun, match="no psycopg2"):
+            call()
+
+
+def test_store_schema_child_gets_the_driver_of_this_process(tmp_path, monkeypatch):
+    b = bench()
+    (tmp_path / "psycopg2").mkdir()
+    init = tmp_path / "psycopg2" / "__init__.py"
+    init.write_text("here = 1\n")
+    monkeypatch.setattr(b, "psycopg2", type(sys)("psycopg2"))
+    b.psycopg2.__file__ = str(init)
+    argv, env = with_driver(b)
+    r = subprocess.run(argv + ["-c", "import psycopg2; print(psycopg2.__file__)"], env=env, capture_output=True, text=True)
+    assert r.stdout.strip() == str(init), r.stderr
 
 
 def doc():

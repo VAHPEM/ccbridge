@@ -87,6 +87,15 @@ def docker_ok():
         return False
 
 
+class NotYet(Exception):
+    """The server is still starting."""
+
+
+def no_answer():
+    """What a look at a server that is not ready raises; psycopg2 may be missing here."""
+    return (NotYet, psycopg2.OperationalError) if psycopg2 else (NotYet,)
+
+
 class Server:
     """One temporary PostgreSQL in `d`, with the document's roles, rules and (unless `fast`) settings."""
 
@@ -137,10 +146,10 @@ class Server:
             try:
                 if first and self.kind == "docker" and b"init process complete" not in subprocess.run(
                         ["docker", "logs", self.name], capture_output=True).stdout:
-                    raise psycopg2.OperationalError("still initialising")
+                    raise NotYet("still initialising")
                 self.connect(role, "postgres" if role == "postgres" else "factory").close()
                 return
-            except psycopg2.OperationalError as e:
+            except no_answer() as e:
                 why = str(e).strip()
                 time.sleep(0.05)
         raise CannotRun(f"the temporary server did not start: {self.d}: {why[-200:]}")
@@ -166,7 +175,7 @@ class Server:
         for _ in range(100):                                 # a reload is a signal: wait until the new rules bite
             try:
                 self.connect("postgres", "postgres").close()
-            except psycopg2.OperationalError:
+            except no_answer():
                 return
             time.sleep(0.02)
         raise CannotRun("the access rules did not take effect")
@@ -175,6 +184,8 @@ class Server:
         return {"host": self.run, "user": role, "dbname": db, "password": pw or self.pw.get(role, "x"), "connect_timeout": 5}
 
     def connect(self, role="factory", db="factory", pw=None):
+        if psycopg2 is None:
+            raise CannotRun("no psycopg2 for this Python")
         return psycopg2.connect(**self.dsn(role, db, pw))
 
     def kill9(self):

@@ -175,6 +175,10 @@ None here yet; layout from `eureka_store.py`.
 | `app/web/*`, `app/web-cache/*` | (WebKit, for the desktop window) | WebKit | while the window is open | 68 / 1.0M | for ever | file: a browser's own folder |
 | `store/server.json` | cli_store | store, `doctor` | per `store setup` | 130 | for ever | file: says where the store is |
 | `store/<role>.pass` | cli_store | store | once | 49 | for ever | file: a secret |
+| `store/freeze`, `store/freeze.lock` | (new: store_freeze) | every write path | per import / `store off` | - | the marker: until its end; the lock: for ever | file: stops every write, also while the server is down |
+| `before-store-<date>/*`, `replaced-<date>/*` | (new: store_import) | a person; the way back | per import; per `store off` | - | until Ve deletes them | file: the originals |
+| `public/*.json` | (new: the board server) | read commands in the box | after a change | - | rewritten | file: for who cannot reach the store (section 3) |
+| `orders/<id>.json` | (new: person_runner) | person_runner | per order of the other person | - | a week | file: an order's result, asked for again when the core or the store was away (3.2) |
 | `ab/<name>.json` | ab_experiment | ab_experiment | each draw, RMW | - | for ever | table `kv` (`ab.<name>`) |
 | `ab/<name>.lock` | ab_experiment | - | each RMW | - | for ever | dropped: transaction |
 | `cleanup/<stamp>.json`, `cleanup/<stamp>.command` | windows | windows | macOS only, per cleanup | - | minutes | file: executed / its answer |
@@ -459,7 +463,7 @@ row closes the row it answers. There is no Log tab and no `ccbridge log` line of
 | a first start that was refused (`first_start`) | the task gets `hidden_why = 'start undone'`; worktree and branch go as today |
 | hidden | on no list, in no count of a plan, not in the export; names and numbers are never given again; the Map still counts what happened |
 
-**Two people** (version 2; version 1 above is installed and never edited). One row in `people` is the one-person case: the migration writes it (`ve`, all
+**Two people** (versions 2 and 3; an older version is never edited). One row in `people` is the one-person case: the migration writes it (`ve`, all
 24 slots), the defaults fill `person`, nobody types anything. Existing rows and the import are Ve's.
 
 ```sql v2
@@ -518,14 +522,28 @@ GRANT INSERT, UPDATE ON people TO factory;
 GRANT UPDATE (person) ON routes TO factory;
 ```
 
+A hidden task is no open work: nobody sees it, nothing ends it and no job starts for it (`check_start` and the claim look).
+
+```sql v3
+CREATE OR REPLACE FUNCTION repo_private() RETURNS trigger LANGUAGE plpgsql AS $$
+  BEGIN
+    PERFORM pg_advisory_xact_lock(hashtextextended('repo ' || r, 0)) FROM unnest(ARRAY[NEW.key, NEW.path]) r;   -- waits for new work under way
+    IF EXISTS (SELECT 1 FROM tasks WHERE repo IN (NEW.key, NEW.path) AND ended IS NULL AND hidden_at IS NULL AND person <> NEW.person) THEN
+      RAISE EXCEPTION 'repository % has open work of somebody else than %', NEW.key, NEW.person; END IF;
+    RETURN NEW; END $$;
+DROP TRIGGER private_repo ON tasks;
+CREATE TRIGGER private_repo BEFORE INSERT OR UPDATE OF person, repo, ended, hidden_at ON tasks FOR EACH ROW     -- also reopened, or shown again
+  WHEN (NEW.ended IS NULL AND NEW.hidden_at IS NULL AND NEW.repo IS NOT NULL) EXECUTE FUNCTION private_repo();
+```
+
 | rule | how |
 |---|---|
 | who is meant | `actor` (`texts`, `notes`, `decisions`, `events`) names the person's id where it said `ve`; the role `ve` on the Map means "a person", `events.person` says which |
 | a question | belongs to the owner of its plan, task or REQ, whoever that is when it is read; `person` is set only to ask somebody else |
 | `tasks.repo` | holds `repos.key`; where each person's clone lies is in `repos.doc` (`paths`). A new repository is shared unless `--private` is given |
-| private | the other person's lists leave it out and his runner starts nothing in it (the claim looks too). Nobody can own open work there but its person: the triggers refuse a `give`, a `take` or a new task, and refuse to make a repository private while another has open work in it. Both people are administrators: this is order, **not secrecy** |
+| private | the other person's lists leave it out and his runner starts nothing in it (the claim looks too). Nobody can own open work there but its person: the triggers refuse a `give`, a `take`, a new, a reopened or a restored task (`repo restore`), and refuse to make a repository private while another has open work in it; a hidden task is none. Both people are administrators: this is order, **not secrecy** |
 | single documents (`kv`), `cursors` | what one person has of his own (`pause`, a `watch` cursor) begins with `<person>/` |
-| **version 3** (step 11) | takes the defaults `'ve'` away, also in `usage_person`: with two people a forgotten `person` is an error, not Ve's |
+| **version 4** (step 11) | takes the defaults `'ve'` away, also in `usage_person`: with two people a forgotten `person` is an error, not Ve's |
 
 **As built in step 1b** (`store_people.py`; each function takes the caller's open transaction, so rows and events are saved together):
 
@@ -680,7 +698,8 @@ SELECT doc->>'kind' AS kind, doc->>'difficulty' AS difficulty, used AS model, co
 ```sql claim
 SELECT pg_advisory_xact_lock(hashtextextended('slots', 0));
 WITH free AS (SELECT * FROM jobs j WHERE state = 'queued' AND NOT EXISTS (SELECT 1 FROM holds h WHERE h.resource = ANY (j.wants))
-     AND NOT EXISTS (SELECT 1 FROM tasks t JOIN repos r ON t.repo IN (r.key, r.path) WHERE t.id = j.task_id AND r.person <> j.person)),
+     AND NOT EXISTS (SELECT 1 FROM tasks t JOIN repos r ON t.repo IN (r.key, r.path) WHERE t.id = j.task_id AND r.person <> j.person)
+     AND NOT EXISTS (SELECT 1 FROM tasks t WHERE t.id = j.task_id AND t.hidden_at IS NOT NULL)),
  share AS (
   SELECT p.id, p.slots, (SELECT count(*) FROM jobs j WHERE j.person = p.id AND j.state <> 'queued' AND j.ended IS NULL) AS used,
          (SELECT count(*) FROM free f WHERE f.person = p.id AND p.seen > now() - interval '1 minute') AS waiting FROM people p),
@@ -709,7 +728,7 @@ A unique error on `holds` (two claims at the same moment) means "not yours": rol
 | version | highest row in `migrations`. Migrations are numbered SQL files, forward only, each one transaction under `pg_advisory_xact_lock`, run by `ccbridge store migrate` after `SET ROLE factory_owner`; never on the fly in a normal command |
 | before a migration | a named restore point (`pg_create_restore_point`) and a `pg_dump -Fc`; the newest two dumps are kept |
 | newer database, older code | refused with one line ("the store is version 4, this ccbridge knows 3") |
-| compatible step | add first, use later, drop a release later: open panes with the old code keep working |
+| compatible step | add first, use later, drop a release later: a connection that old code has open keeps working; a new one is refused (the row above) |
 | retention | `events` 400 days (floor in the function: 365), an open question, proposal or "Needs you" row never; everything else for ever. Daily from `tick` by `prune_events`, 5,000 rows a time |
 | size | an event about 300 B: 1,000 a day are 110 MB a year; a task with texts and jobs about 25 kB: 10,000 tasks are 250 MB |
 
@@ -913,7 +932,7 @@ the clones up to date when they are clean. To GitHub each person pushes himself,
 |---|---|
 | 1. freeze | takes `resources.lock`, writes `H/store/freeze` (who, why, since), then takes `H/store/freeze.lock` exclusive, which waits for every write under way. Each write path (commands, board, hooks, `Task.append`, `write_json`, `locked`) holds that lock shared and looks for the marker first; while it is there **every write is refused** with one sentence naming the import; only a job runner's and a merge runner's write waits, without the lock, until the marker is gone. Only `term/` goes on: it stays files |
 | 2. quiet | **after** the marker, so nothing can start unseen: looks for a job (also one that is starting), a merge batch, a pane's watch. One found: the marker goes, refused, nothing changed (`stopall` first) |
-| 3. list | every file under the source is matched to a row of section 1, the most exact one; the rows "any other name" are printed with their counts; **a file no row names stops the import** and is printed; each gets its sha256 |
+| 3. list | every file under the source is matched to a row of section 1, the most exact one; the rows "any other name" are printed with their counts; **a file no row names stops the import** and is printed; each gets its sha256. Left out, here and in steps 4 and 7: what import and `store off` make themselves (`store/freeze`, `store/freeze.lock`, `before-store-*`, `replaced-*`) |
 | 4. copy | the old state is copied to `H/before-store-<YYYY-MM-DD>/` (folders 0500, files 0400) with `MANIFEST.sha256`; the import never edits an original |
 | 5. load | a restore point, then **one transaction per source**; each file writes its `imports` row (sha256, bytes, rows) |
 | 6. prove | the proofs below run inside that transaction; any difference rolls all of it back |
@@ -992,7 +1011,7 @@ today's file code beside its own. A step's number is its name; the order is the 
 | 8 | Barman on `/backup`, its timer, the first restore drill; the freeze in every write path; import, export, proofs; tests, both directions: a running job or batch refuses and leaves no marker, one that ends meanwhile keeps its end, a waiting spool file is in the export, a bad one stops; import on the Linux workstation, then the Mac; `store=on` | new `store_import.py`, `store_backup.py`, `store_freeze.py`; `cli_store.py`, and the guard's one line where a file is written | 2-7b | A |
 | 9 | two weeks later: the file code and `store=off` go; request lines out of `graph-server.log` | the modules above | 8 | A |
 | 10 | door and runner, still in **one** account: core and runner are two services of Ve's, commands go through the door; `plan give` / `take`; the caller check in three parts; commands on the other's task; tested with two accounts in a container | new `store_door.py`, `person_runner.py`, `owner_ops.py`, `deploy/factory/*`; `orch_base.py`, `cli_ledger.py`, `cli_tasks.py`, `cli_merge.py`, `store.py`, `store_people.py`, `runner.py`, `recover.py`, `graphserver.py`, `webruns.py`, `termws.py`, `cli_plans.py` | 4, 8 | B |
-| 11 | **the switch** (5.1): core to `factory` with its programs in `/srv/factory/app/`, `factory update`, shared repositories, a login per person, schema version 3; then the second person | new `store_move.py`; `box.py`, `cli_store.py`, `cli_parser.py`, `cli_admin.py`, `config.py`, `store_schema.py`, `termauth.py`, `webterm.py`, `worktree.py`, `mergeq.py`, `mergeq_patch.py`, `orch_finish.py`, `ntfy.py` | 10 | A |
+| 11 | **the switch** (5.1): core to `factory` with its programs in `/srv/factory/app/`, `factory update`, shared repositories, a login per person, schema version 4; then the second person | new `store_move.py`; `box.py`, `cli_store.py`, `cli_parser.py`, `cli_admin.py`, `config.py`, `store_schema.py`, `termauth.py`, `webterm.py`, `worktree.py`, `mergeq.py`, `mergeq_patch.py`, `orch_finish.py`, `ntfy.py` | 10 | A |
 
 At once: 1 and 2; then 1b and 3; then 5; then 6, 7a and 7b; then 4. After that 8, 10, 11, one by one; 9 whenever its two weeks are over. Step 1 stays as it is built. Steps side by side share no file, step 4 needs every step that fills a table its queries read, and
 every module that names a file with fate `table` is in a step (`tests/test_store_schema.py` checks all three; only in a help text: `cli_parser_eureka`). Step 8 has a
@@ -1009,7 +1028,7 @@ test of the same kind: each write site the inventory's scan finds has the guard.
 | `/srv/stacks/postgres`, `/backup/postgres`; the containers' user id | same place | `factory` |
 | the core's programs: all in Ve's home today, closed to `factory` from now on | `/srv/factory/app/` (below) | `factory`, `0755`: readable for all, writable for no person |
 | his choices, where his notices go | `people.doc` | - |
-| `jobs/`, `worktrees/`, `tasks/<id>/` (what stays files), the beacon runs, `logs/inbox/`, `spool/`, `lab/`, `term/`, `app/`, `before-store-*` | **stay** in the person's `~/.ccbridge`: verify commands and Claude sessions name these paths | the person |
+| `jobs/`, `worktrees/`, `tasks/<id>/` (what stays files), the beacon runs, `logs/inbox/`, `spool/`, `lab/`, `orders/`, `term/`, `app/`, `before-store-*`, `replaced-*` | **stay** in the person's `~/.ccbridge`: verify commands and Claude sessions name these paths | the person |
 
 | `/srv/factory/app/` | what | made by |
 |---|---|---|
@@ -1021,9 +1040,22 @@ test of the same kind: each write site the inventory's scan finds has the guard.
 
 For a merge suite `{tools}` means this folder and nothing in a home; config `box_tools` adds what a repository's suite needs besides, outside the homes. The
 core's config names these paths. Unlike other lines of the box, a missing or unreadable one is not left out: the suite does not start, the batch waits,
-and the sentence and a `doctor` row name the path. **Updates:** `ccbridge factory update` (orchestrator only, asks the core): makes the new folders beside the old from merged `main`,
-starts the new code once (`--version`, imports, one read), then moves the link and ends itself; systemd starts it again. `--back` moves the link back. A runner that meets
-a newer core restarts itself; its unit has `KillMode=process`, so jobs and panes go on. The ccbridge checkouts in the homes are for work only.
+and the sentence and a `doctor` row name the path. The ccbridge checkouts in the homes are for work only.
+
+**Updates:** `ccbridge factory update` (orchestrator only, asks the core). Code opens the store only at its own schema version (2.3), so the core does, as `factory`:
+
+| step | what |
+|---|---|
+| 1. try | makes the new folders beside the old from merged `main`, starts the new code without the store (`--version`, imports). No new migration in it: step 4 |
+| 2. stop, dump | the door refuses with "an update is under way", ends wait in the spools, the core closes its connections. Then a dump with `/srv/factory/app/pg-18.7/`'s `pg_dump --role=factory_owner`, and the WAL position (`pg_current_wal_lsn()`, for Barman's `--target-lsn`): `store migrate`'s own way (2.3) needs Docker and the superuser, which `factory` has not |
+| 3. migrate | with the **new** code |
+| 4. read | one read with the new code, then the link moves and the core ends itself; systemd starts it again |
+
+A failure before a migration is saved: the old core opens the door again, nothing changed. After one: the link stays, the door stays shut except for `factory update`,
+which goes on where it stopped, and the message names the dump. A runner that meets a newer core restarts itself; its unit has `KillMode=process`, so jobs and panes go on.
+
+**`factory update --back`** moves the link back only when the old code knows the store's schema version; else it is refused, nothing moves, and the message
+names both versions and the dump. The way out is a newer version that repairs the fault, or Ve has the dump loaded (what was written since is lost), then `--back`.
 
 The files are copied and compared by hash, the old ones stay until Ve deletes them. **Back:** stop the services, `switch.sh --back` gives the server's folders to Ve again,
 start the old board: the database is the same one, nothing is converted. Once the second person has plans, they go to Ve first (`plan give`).

@@ -259,6 +259,7 @@ def load_schema(server, db="factory"):
     k.execute("SET ROLE factory_owner")
     k.execute(block("sql"))
     k.execute(block("sql v2"))
+    k.execute(block("sql v3"))
     c.commit()
     c.close()
 

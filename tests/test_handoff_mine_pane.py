@@ -5,9 +5,12 @@ prints the commands and what they printed."""
 import json
 import os
 import shlex
+import shutil
 import subprocess
 import sys
+import tempfile
 import time
+from pathlib import Path
 
 import pytest
 from term_helpers import ROOT, stop_all_hosts, wait_until
@@ -36,22 +39,30 @@ while time.time() < end:
 
 
 @pytest.fixture
-def home(tmp_path, monkeypatch):
-    monkeypatch.setenv("CCBRIDGE_HOME", str(tmp_path / "h"))
+def short():
+    """Directly under /tmp: a pane's socket path must stay <= 103 bytes, and the suite's own TMPDIR is deep."""
+    d = Path(tempfile.mkdtemp(prefix="ccbhm", dir="/tmp"))
+    yield d
+    shutil.rmtree(d, ignore_errors=True)
+
+
+@pytest.fixture
+def home(short, monkeypatch):
+    monkeypatch.setenv("CCBRIDGE_HOME", str(short / "h"))
     monkeypatch.setattr(orch_ident, "worker_above", lambda host_tag=None: False)   # this suite may run under a job
     monkeypatch.setattr(orch_owner, "boot_ts", lambda: time.time() - 36000)
-    fake = tmp_path / "claude"
-    fake.write_text(CLAUDE % (sys.executable, str(tmp_path), str(ROOT)))
+    fake = short / "claude"
+    fake.write_text(CLAUDE % (sys.executable, str(short), str(ROOT)))
     fake.chmod(0o755)
-    (tmp_path / "h").mkdir()
-    (tmp_path / "h" / "config.json").write_text(json.dumps({"claude": str(fake), "beacon_runs": str(tmp_path / "runs"),
-                                                            "term_chrome": False}))
-    repo = tmp_path / "shop"
+    (short / "h").mkdir()
+    (short / "h" / "config.json").write_text(json.dumps({"claude": str(fake), "beacon_runs": str(short / "runs"),
+                                                         "term_chrome": False}))
+    repo = short / "shop"
     repo.mkdir()
     subprocess.run(["git", "init", "-q", str(repo)], check=True)
     termrepos.register(str(repo))
-    yield tmp_path
-    stop_all_hosts(tmp_path / "h")
+    yield short
+    stop_all_hosts(short / "h")
     orch_ident.forget()
 
 

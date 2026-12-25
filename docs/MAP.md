@@ -38,6 +38,7 @@ A new `ccbridge/*.py` gets a row here and there (`tests/test_claude_md.py`).
 | `traceon.py` `otlp.py` `otlp_metrics.py` `otlp_usage.py` `otlp_traces.py` `otlp_spans.py` `tracetree.py` | metrics, traces out; off |
 | `runner.py` | detached: `claude -p` / `beacon watch` child, `result.json` |
 | `stream.py` `digest.py` `view.py` | stream-json, digest, viewer |
+| `helper_quiet.py` | mark "quiet for n min": a job without a record |
 | `windows.py` | closes its Terminal windows |
 | `winstart.py` `winprofile.py` | opens them (nothing typed) / checks |
 | `eureka_store.py` `eureka_role.py` `eureka_analyze.py` `eureka_owner.py` `eureka_names.py` `req_titles.py` `req_plan.py` `req_live.py` | role gate, owner, names; REQ plan, sleeping worker |

@@ -124,7 +124,8 @@ def _ledger(s):
         yield "a question of its worker is open"
     if s["pending"] or s["proposed"]:
         yield "a candidate or a proposed problem waits for a decision"
-    if s.get("integrity"):
+    integrity = s.get("integrity")
+    if not (isinstance(integrity, (list, tuple)) and integrity and integrity[0] is True):
         yield "its ledger does not pass its own integrity check"
     left = [f"{p['id']} is {p['status']}" for p in probs if p["status"] != "done"]
     if left:

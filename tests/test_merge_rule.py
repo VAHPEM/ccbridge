@@ -82,7 +82,8 @@ class RuleBase(MQBase):
         t.update(status="active")
         self.job(t)
         t.update(allow_passing=[])
-        self.states[t.id] = {"questions": [], "problems": [problem()], "pending": [], "proposed": [], "integrity": []}
+        self.states[t.id] = {"questions": [], "problems": [problem()], "pending": [], "proposed": [],
+                             "integrity": [True, "ok (1 events)"]}
         if review:
             self.review(t)
         return tasks.resolve(t.id)
@@ -144,11 +145,33 @@ class TestWork(RuleBase):
 
     def test_merge_rule_open_in_the_ledger(self):
         t = self.ready("a")
-        for key, rx in (("questions", "question"), ("pending", "waits for a decision"), ("proposed", "waits for a decision"),
-                        ("integrity", "integrity")):
+        for key, rx in (("questions", "question"), ("pending", "waits for a decision"), ("proposed", "waits for a decision")):
             self.states[t.id][key] = [{"id": "P9"}]
             self.refused(t, rx)
             self.states[t.id][key] = []
+        self.states[t.id]["integrity"] = [False, "x"]
+        self.refused(t, "integrity")
+        self.states[t.id]["integrity"] = [True, "ok (1 events)"]
+        self.free(t)
+
+    def test_merge_rule_reads_the_ledgers_real_integrity_answer(self):
+        t = self.ready("a")
+        fake_home = str(Path(__file__).resolve().parent / "fake_beacon")   # the tests' fake beacon
+        sys.path.insert(0, fake_home)
+        try:
+            from beacon import ledger as fake_ledger
+        finally:
+            sys.path.pop(0)
+        run = self.tmp / "runs" / "real-integrity"
+        fake_ledger.create(str(run), ["x"], {})
+        # the answer as ledgerio's helper takes it: list(L.verify_integrity())
+        self.states[t.id]["integrity"] = list(fake_ledger.Ledger.open(str(run)).verify_integrity())
+        self.free(t)
+        for bad in ([False, "x"], [], None, ["ok"], [1, "x"], "True", {"ok": True}):
+            self.states[t.id]["integrity"] = bad
+            self.refused(t, "integrity")
+        del self.states[t.id]["integrity"]                                 # a missing key is no yes either
+        self.refused(t, "integrity")
 
     def test_merge_rule_waits_for_ve_or_an_error(self):
         t = self.ready("a")
@@ -241,7 +264,8 @@ class TestWork(RuleBase):
                 self.assertNotIn("\n", said)
         self.states[t.id] = {}
         self.assertRegex(self.why(t), "could not be checked")
-        self.states[t.id] = {"questions": [], "problems": [problem()], "pending": [], "proposed": []}
+        self.states[t.id] = {"questions": [], "problems": [problem()], "pending": [], "proposed": [],
+                             "integrity": [True, "ok (1 events)"]}
         self.free(t)
         t.p("decisions.md").write_text("")
         self.assertRegex(self.why(t), "decisions cannot be read")

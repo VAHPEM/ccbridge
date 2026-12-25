@@ -11,7 +11,7 @@ import re
 import shlex
 import shutil
 
-from . import box, config, jobs, ledgerio, localmodel, review_check, review_need, review_snap, review_steps, tasks, testenv_broker
+from . import box, config, jobs, ledgerio, localmodel, orch_owner, review_check, review_need, review_snap, review_steps, tasks, testenv_broker
 from .orch_base import OperationFailed, OrchestratorError, refuse_inside_worker
 from .orch_finish import droppings_in, finish_task
 from .orch_problems import _norm, _state, add_problem, set_verify
@@ -143,10 +143,12 @@ def review_new(cfg, impl, focus="", tests=(), model="", window=True, base="", si
     except OSError as e:
         review_snap.drop(impl, rid)
         raise OrchestratorError(f"refused: the pre-review snapshot failed ({e}); nothing was created")
+    owner = orch_owner.effective_owner(impl)      # the review belongs to the reviewed task's owner, not the caller
     try:
         t, lines = create_task(cfg, d.get("repo") or d["workdir"], title, spec, review_checklist(ids), worktree_mode="yes",
                                model=model or "", window=window, plan=d.get("plan"), no_ab=True, task_id=rid,
-                               extra={"review_of": impl.id, **({"review_base": base} if base else {}),
+                               extra={"review_of": impl.id, **({"owner": owner} if owner else {}),
+                                      **({"review_base": base} if base else {}),
                                       **({"review_since": since["rev"]} if since else {}),
                                       **({"billing": billing} if billing else {}), **({review_steps.ASKED: rec} if rec else {})})
     except BaseException:

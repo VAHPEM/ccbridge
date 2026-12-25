@@ -5,7 +5,7 @@ import os
 import subprocess
 import time
 
-from . import config, jobs, ledgerio, proctree, watch_round
+from . import config, jobs, leanstart, ledgerio, proctree, watch_round
 from .harness import WIRED_FILES   # noqa: F401  (the files beacon's setup-project changes)
 from .runner import beacon_env
 
@@ -183,6 +183,8 @@ def run_steps(job, steps, env, cwd):
     with open(job.p("setup.log"), "a", encoding="utf-8") as log:
         for cmd in steps:
             name = cmd[3]
+            if name == "setup-project":
+                cmd = cmd + leanstart.supervised_args(job.meta, cmd, env, cwd)
             log.write("$ " + " ".join(cmd) + "\n")
             try:
                 p = subprocess.run(cmd, cwd=cwd, env=env, capture_output=True, text=True, timeout=180)

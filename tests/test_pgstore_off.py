@@ -58,9 +58,10 @@ def test_pgstore_off_doctor_says_so_and_looks_no_further(tmp_path, monkeypatch):
 
 
 def test_pgstore_off_no_other_module_uses_the_store():
-    """The modules that name it are the commands (`store`, `share`, `repo share` / `private`), `repo rename`, doctor, the parser and config's check."""
+    """The modules that name it are the commands (`store`, `share`, `repo share` / `private`), `repo rename`, doctor,
+    the parser and config's check; the log (only with store=on)."""
     d = os.path.join(store_cluster.ROOT, "ccbridge")
-    ours, found = {"store", "store_migrate", "store_schema", "store_people", "cli_store"}, set()
+    ours, found = {"store", "store_migrate", "store_schema", "store_people", "cli_store", "store_spool", "store_intake"}, set()
     for f in os.listdir(d):
         if f.endswith(".py"):
             with open(os.path.join(d, f), encoding="utf-8") as fh:
@@ -69,4 +70,4 @@ def test_pgstore_off_no_other_module_uses_the_store():
                 if isinstance(n, ast.ImportFrom) and n.level and ((n.module or "") in ours or not n.module and ours & {a.name for a in n.names}):
                     found.add(f)
     assert found == {"store.py", "store_migrate.py", "store_people.py", "cli_store.py", "cli_repo.py", "cli.py", "cli_parser.py", "cli_admin.py", "config.py",
-                     "termrepos.py", "termrename.py"}
+                     "termrepos.py", "termrename.py", "store_spool.py", "store_intake.py", "logs.py", "cli_log.py"}

@@ -22,7 +22,7 @@
       locked: false, loginP: null, loginErr: "", grid: null, plus: null, menu: null, dlg: null,
       pollTimer: null, pollGen: null, newBusy: false, newErr: "", ready: false, renameSeen: new Set(), reposVer: null, at: null, gone: 0,
       waiting: new Map(), quiet: new Map(), running: new Map(), marksBusy: false, want: null, wantSeen: null,
-      listOpen: false, listFor: null, slots: new Map(), names: new Map(), marksSig: "", solo: null, strip: null, count: null, machBusy: false, machGone: false,
+      listOpen: false, listFor: null, slots: new Map(), names: new Map(), marksSig: "", solo: null, strip: null, count: null, machBusy: false, machGone: false, machDoc: null, machAt: 0, machOff: null, machSig: "",
       listed: [], paneSeq: 0, readErr: "", retry: null, note: null };   // listed: the Claude panes the server has (poll)
 
     function el(tag, cls, text) {

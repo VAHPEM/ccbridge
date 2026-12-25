@@ -133,7 +133,7 @@ class TestThreshold(unittest.TestCase):
 class NeedBase(ReviewBase):
     def setUp(self):
         super().setUp()
-        self.cc("config", "review_min_lines=100")
+        self.cc("config", "review_min_lines=100", "next_step=off")     # the lines themselves; the rule: test_next_step
 
     def change(self, t, n, name="big.py"):
         """Write `n` lines into the task's tree; the cache key moves like after a job (here: the index's mtime)."""

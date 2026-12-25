@@ -144,13 +144,14 @@
       if (!first && key === S.key) { focusWanted(); return; }
       S.key = key;
       renderList();
-      if (first) { A.readMachine(); loadRepos(); getToken().catch(() => {}); }   // a 401 here shows the locked note at once
+      if (first) { A.watchMachine(true); A.readMachine(); loadRepos(); getToken().catch(() => {}); }   // a 401 here shows the locked note at once
       sync();
     }
     /** Leaving the Terminal route: every socket is closed (the panes keep running on the server). */
     function hide() {
       if (!S.shown) return;
       S.shown = false;
+      A.watchMachine(false);
       S.key = null;
       S.want = S.wantSeen = null;
       if (S.reposTimer !== null) { env.clearTimeout(S.reposTimer); S.reposTimer = null; }

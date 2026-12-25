@@ -94,7 +94,7 @@
     function homePage(page) {
       if (!H && env.home && typeof env.home.createHome === "function") {
         H = env.home.createHome({ document: doc, fetch: env.fetch, setTimeout: env.setTimeout, clearTimeout: env.clearTimeout,
-          now: env.now, tools: $("tools"), copy: env.copy, runs: () => S.runs, repos: () => S.repos, go: (hash) => navigate(parseRoute(hash), true),
+          now: env.now, live: env.live, tools: $("tools"), copy: env.copy, runs: () => S.runs, repos: () => S.repos, go: (hash) => navigate(parseRoute(hash), true),
           onTop: (name, sum) => {
             if (S.homeName === name && S.homeSum === sum) return;
             S.homeName = name; S.homeSum = sum; S.dirty = true; render();
@@ -317,8 +317,8 @@
     loadPlans: () => own("plans").then(() => window.PlansPage), loadEurekaPage: () => own("eureka").then(() => window.EurekaPage),
     loadMap: () => own("map").then(() => window.MapPage), loadMachine: () => own("machine").then(() => window.MachinePage),
     copy: (t) => (window.navigator.clipboard ? window.navigator.clipboard.writeText(t) : Promise.reject(new Error("no clipboard"))),
-    home: window.ccbHome, control: window.ccbControl, devices: window.ccbDevices,
-    termEnv: { loadAsset, WebSocket: window.WebSocket, ResizeObserver: window.ResizeObserver,
+    home: window.ccbHome, live: window.ccbLive, control: window.ccbControl, devices: window.ccbDevices,
+    termEnv: { loadAsset, live: window.ccbLive, WebSocket: window.WebSocket, ResizeObserver: window.ResizeObserver,
       getComputedStyle: (e) => window.getComputedStyle(e),
     },
   }).start();

@@ -3,7 +3,7 @@
 import argparse
 import os
 
-from . import ab_experiment, billing, cli_names, config, digest, jobs, jobtokens, localmodel, orchestrator, resources, small_path, tasks, untrusted
+from . import ab_experiment, billing, cli_names, cli_next, config, digest, jobs, jobtokens, localmodel, next_step, orchestrator, resources, small_path, tasks, untrusted
 from .cli_base import UsageError, check_mode, read_text_arg, title_of
 from .cli_board import cmd_tick
 from .runner import chrome_fields
@@ -53,7 +53,7 @@ def cmd_task_new(args):
     except untrusted.MastRefused as e:     # ext.MastUnavailable too: the plugin absent or broken
         raise UsageError(str(e))
     _billing_check(bill, args, holds, mast_policy is not None)     # ... nor for work Mast was chosen for
-    extra = {"billing": bill} if bill else {}
+    extra = dict({"billing": bill} if bill else {}, **cli_next.fields(args))
     if args.small:
         if mast_policy is not None:      # a lab hold
             raise UsageError("--small does not go with work that needs Mast (a lab hold): use --spec and --checklist")
@@ -144,6 +144,8 @@ def cmd_task_show(args):
     if d.get("mode") == "plan":
         print("links " + (", ".join(f"{k} -> {v}" for k, v in sorted(
             links.items(), key=lambda kv: (len(kv[0]), kv[0]))) if links else "none") + " (`ccbridge plan link`)")
+    if low := next_step.low_left(d):
+        print(low)
     ve = d.get("needs_ve") if isinstance(d.get("needs_ve"), dict) else None
     if ve:
         print(f"NEEDS VE: {ve.get('question')} (since {ve.get('since')}; `ccbridge task ask-ve {t.id} --clear`)")

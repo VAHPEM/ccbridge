@@ -149,15 +149,16 @@ def check():
     return faults
 
 
-def doctor_row():
+def doctor_row(cfg=None):
     """(level, "rules", detail): which texts are in use, their sizes, the faults."""
-    from . import termlaunch
+    from . import leanstart, termlaunch
+    lean = leanstart.doctor_text(cfg)
     if not present():
         old = ", ".join(f"{n} {len(termlaunch._read(termlaunch.RULES_DIR / n))}" for n in ("rules.md", "eureka.md"))
-        return "OK", "rules", f"old texts ({old} characters); no packs in {src()}"
+        return "OK", "rules", f"old texts ({old} characters); no packs in {src()}; {lean}"
     sizes = {n: len(pack(n)) for n in NODES}
     faults = [f"no pack for {n}" for n in NODES if not sizes[n]] + check()
     more = f"; and {len(faults) - 5} more" if len(faults) > 5 else ""
     return ("WARN" if faults else "OK", "rules",
-            "packs, characters / cap: " + ", ".join(f"{n} {sizes[n]}/{PACK_MAX[n]}" for n in NODES if sizes[n])
+            "packs, characters / cap: " + ", ".join(f"{n} {sizes[n]}/{PACK_MAX[n]}" for n in NODES if sizes[n]) + f"; {lean}"
             + (f"; {len(faults)} fault(s) (`ccbridge rules check`): " + "; ".join(faults[:5]) + more if faults else ""))

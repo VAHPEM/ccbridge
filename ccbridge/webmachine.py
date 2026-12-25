@@ -33,7 +33,8 @@ DEFAULT_RANGE = "2h"
 ALERTS = {"cpu_temp": 93, "gpu_temp": 85, "ram_free": 6_000_000_000, "disk": 80, "backup_age": 129_600}
 
 CPU_CHIPS = 'node_hwmon_chip_names{chip_name=~"k10temp|zenpower|coretemp|cpu_thermal"}'
-OWN_NET = 'device!~"lo|docker.*|veth.*|br-.*|virbr.*|vnet.*|tailscale.*|wg.*|tun.*|tap.*|cni.*|flannel.*|cali.*"'
+NOT_OWN_NET = "lo|docker.*|veth.*|br-.*|virbr.*|vnet.*|tailscale.*|wg.*|tun.*|tap.*|cni.*|flannel.*|cali.*"
+OWN_NET = f'device!~"{NOT_OWN_NET}"'
 BACKUP_FS = 'mountpoint=~"/(.*/)?backups?",fstype!~"tmpfs|autofs"'
 NOW = {                                 # instant queries
     "up": "up",
@@ -224,7 +225,7 @@ def gpus(got, local):
         labels = next(r[i]["metric"] for r in rows.values() if i in r)
         val = {k: number(r[i]["value"][1]) if i in r else None for k, r in rows.items()}
         mine = known.get(labels.get("UUID"), {})
-        out.append({"name": card_name(labels.get("modelName")), "used": whole(val["used"]), "total": whole(val["total"]),
+        out.append({"card": i, "name": card_name(labels.get("modelName")), "used": whole(val["used"]), "total": whole(val["total"]),
                     "load": val["load"], "power": val["power"], "power_limit": mine.get("power_limit"),
                     "temp": val["temp"], "programs": mine.get("programs", [])})
     if not order:

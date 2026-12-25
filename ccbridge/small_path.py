@@ -20,7 +20,8 @@ a task with work that was accepted already (a done problem, an earlier job that 
 
 Size (`over`, asked by `review_need.check`): the change has at most `small_max_lines` changed lines in at most
 `small_max_files` files, `*.md` counted, no binary file (it has no lines to count), and
-touches no `review_risk_paths`; else it needs the normal path's review."""
+touches no `review_risk_paths`; else it needs the normal path's review, which only the orchestrator starts (`next_step`
+leaves these tasks out)."""
 import difflib
 import os
 import shutil
@@ -38,7 +39,8 @@ NOTE = ("A first attempt by the local model ended without passing the check. Its
 # (argparse name, the option as typed): the normal path's, never with --small
 REFUSED = (("spec", "--spec"), ("checklist", "--checklist"), ("allow_labhand", "--allow-labhand"),
            ("untrusted", "--untrusted"), ("chrome", "--chrome"), ("req", "--req"), ("allow_mac", "--allow-mac"),
-           ("mast", "--mast"), ("repo_test", "--repo-test"), ("allow_passing", "--allow-passing"))
+           ("mast", "--mast"), ("repo_test", "--repo-test"), ("allow_passing", "--allow-passing"),
+           ("review_focus", "--review-focus"), ("review_focus_file", "--review-focus-file"))
 
 
 def is_small(d):

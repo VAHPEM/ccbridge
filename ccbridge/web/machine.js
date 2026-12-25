@@ -1,5 +1,6 @@
 /* ccbridge board, Machine page: window.MachinePage = {mount(el), unmount()}. Reads GET /api/machine.json?range=... every
-   POLL_MS while it is mounted and the page is visible, at no other time. The DOM is built once and then updated in place,
+   POLL_MS while it is mounted and the page is visible, at no other time. The numbers of the last second and the right
+   end of the lines come from machine_live.js (env.live), laid over it. The DOM is built once and then updated in place,
    so a reading never takes the focus, the crosshair or a selection away. Charts are SVG drawn here; the crosshair follows
    the mouse, a finger or the arrow keys. Every text from the server goes in with textContent.
    "Put to sleep" / "Wake up" (POST /api/term/machine {op}) uses board_repo_dialog.js's makeApi (login cookie +
@@ -7,7 +8,7 @@
    (`module` defined) `create(env)` and the pure helpers are exported for tests/test_web_machine.py. */
 (function () {
   "use strict";
-  const POLL_MS = 5000;
+  const POLL_MS = 5000, SLOW_MS = 15000;           // SLOW_MS: with live numbers, as often as Prometheus reads
   const SVG = "http://www.w3.org/2000/svg";
   const W = 580, H = 100;                          // the charts' own units; the SVG stretches to its box
   const GB = 1073741824;
@@ -127,7 +128,8 @@
   // ---- the page
   function create(env) {
     const doc = env.document;
-    const S = { host: null, range: "2h", timer: null, seq: 0, abort: null, last: null, api: null, acting: "" };
+    // range: the pressed one; of: the one `last` was asked for, which is what is drawn
+    const S = { host: null, range: "2h", timer: null, seq: 0, abort: null, last: null, of: "2h", shown: null, off: null, api: null, acting: "" };
     let R = null;                                  // the mounted page's parts
     function el(tag, cls, text) {
       const e = doc.createElement(tag);
@@ -233,10 +235,11 @@
       box.append(title, big, bar, keys, three);
       let sig = "";
       return { el: box, update(card, n) {
-        const d = S.last, of = (s) => pointsOf(d.series["gpu" + n + "_" + s]);
+        const d = S.shown, of = (s) => pointsOf(d.series["gpu" + n + "_" + s]);
         const base = { start: d.start, end: d.end, step: d.step }, long = d.end - d.start > 86400;
         setText(name, str(card.name));
         setText(role, gpuRole(card));
+        used.style.minWidth = isNum(card.total) && card.total < 10 * GB ? "3ch" : "4ch";      // "of" stands still
         setText(used, isNum(card.used) ? short(card.used / GB) : "–");
         setText(cap, (isNum(card.total) ? "of " + short(card.total / GB) + " GB" : "GB") + " memory in use");
         const parts = gpuParts(card), text = parts.map((p) => p.label + " " + bytes(p.v)), now = JSON.stringify([text, parts.map((p) => p.cls)]);
@@ -246,7 +249,7 @@
           bar.replaceChildren(...parts.map((p) => { const s = el("span", p.cls); s.style.width = (100 * p.v / card.total).toFixed(2) + "%"; return s; }));
           keys.replaceChildren(...parts.map((p, j) => { const s = el("span"); s.append(el("i", p.cls), el("span", null, text[j])); return s; }));
         }
-        const words = RANGES.find((r) => r[0] === S.range)[3], when = (p) => " at " + clock(p[0], long);
+        const words = RANGES.find((r) => r[0] === S.of)[3], when = (p) => " at " + clock(p[0], long);
         const m = of("mem"), mh = highest(m), low = m.length ? Math.min(...m.map((p) => p[1])) : 0;
         const total = isNum(card.total) && card.total > 0 ? card.total : niceMax(mh ? mh[1] : GB);
         mem.update(Object.assign({ value: bytes(card.used), pts: m, max: total, fmt: bytes, note: !mh ? "" : mh[1] < total * 0.02 ? "nothing loaded"
@@ -268,10 +271,11 @@
         box.append(card);
         return { card, ch };
       });
+      const hold = (key, max) => (env.live ? env.live.hold("machine" + S.of + key, max) : max);
       return (d) => {
         const n = d.now, base = { start: d.start, end: d.end, step: d.step }, long = d.end - d.start > 86400;
         const put = (i, key, value, fmt, max, extra, limit, known) => {
-          const pts = pointsOf(d.series[key]), h = highest(pts), top = max(h ? h[1] : 0);
+          const pts = pointsOf(d.series[key]), h = highest(pts), top = hold(key, max(h ? h[1] : 0));
           const note = !h ? "" : (extra ? "scale to " + extra(top) + ", " : "") + "highest " + fmt(h[1]) + " at " + clock(h[0], long);
           c[i].card.hidden = !known && !pts.length && d.ok;      // a sensor this machine does not have
           c[i].ch.update(Object.assign({ value, pts, max: top, fmt, note, limit }, base));
@@ -369,8 +373,9 @@
 
     function render() {
       if (!R || !S.last) return;
-      const d = S.last, r = RANGES.find((x) => x[0] === S.range);
-      setText(R.sub, r[2] + ", one reading every " + every(d.step) + ".");
+      const d = S.shown = env.live ? env.live.merge(S.last, S.of === "today") : S.last, r = RANGES.find((x) => x[0] === S.of);
+      if (R.mark) R.mark.paint();
+      setText(R.sub, r[2] + ", one reading every " + every(S.last.step) + ".");
       R.gpus.hidden = !list(d.now.gpus).length;
       R.syncGpus(list(d.now.gpus), (g, i) => i);
       R.host(d);
@@ -391,15 +396,16 @@
     async function load() {
       stop();
       if (!shown()) return;
-      const mine = S.seq, ab = env.AbortController ? new env.AbortController() : null;
+      const mine = S.seq, range = S.range, ab = env.AbortController ? new env.AbortController() : null;
       S.abort = ab;
       let err = "";
       try {
-        const res = await env.fetch("/api/machine.json?range=" + S.range, { cache: "no-cache", credentials: "same-origin", signal: ab ? ab.signal : undefined });
+        const res = await env.fetch("/api/machine.json?range=" + range, { cache: "no-cache", credentials: "same-origin", signal: ab ? ab.signal : undefined });
         const j = await res.json();
         if (mine !== S.seq) return;
         if (!res.ok || !j || typeof j.now !== "object" || !j.now || typeof j.series !== "object" || !j.series) throw new Error(str(j && j.error) || "HTTP " + res.status);
         S.last = j;
+        S.of = range;
         err = str(j.error);
         render();
       } catch (e) {
@@ -408,7 +414,7 @@
       }
       S.abort = null;
       complain(err);
-      S.timer = env.setTimeout(() => { S.timer = null; load(); }, POLL_MS);
+      S.timer = env.setTimeout(() => { S.timer = null; load(); }, env.live && env.live.has() && !err ? SLOW_MS : POLL_MS);
     }
     const onVisible = () => { if (doc.hidden) stop(); else load(); };
 
@@ -430,7 +436,8 @@
         return b;
       });
       ranges.append(...btns);
-      head.append(el("h1", null, "Machine"), sub, ranges);
+      const mark = env.live ? env.live.mark() : null;
+      head.append(...[el("h1", null, "Machine"), sub, mark && mark.el, ranges].filter(Boolean));
       const err = el("div", "mach-err");
       err.setAttribute("role", "status");
       err.hidden = true;
@@ -444,17 +451,19 @@
       host.append(root);
       S.host = host;
       S.last = null;
-      R = { root, sub, err, body, gpus, host: hostCharts(hostBox), syncGpus: keyed(gpus, gpuCard), syncTables: keyed(tabs, table), syncServices: keyed(rows, service) };
+      R = { root, sub, mark, err, body, gpus, host: hostCharts(hostBox), syncGpus: keyed(gpus, gpuCard), syncTables: keyed(tabs, table), syncServices: keyed(rows, service) };
       doc.addEventListener("visibilitychange", onVisible);
+      if (env.live) S.off = env.live.watch(() => { if (S.last) render(); else mark.paint(); });
       load();
     }
     function unmount() {
       if (S.host === null) return;
       stop();
+      if (S.off) { S.off(); S.off = null; }
       doc.removeEventListener("visibilitychange", onVisible);
       R.root.remove();
       R = null;
-      S.host = S.last = null;
+      S.host = S.last = S.shown = null;
     }
     return { mount, unmount };
   }
@@ -463,7 +472,7 @@
     module.exports = { create, POLL_MS, niceMax, bytes, duration, linePath, nearest, gpuParts, tables, every };
     return;
   }
-  window.MachinePage = create({ document, fetch: (u, o) => window.fetch(u, o), AbortController: window.AbortController,
+  window.MachinePage = create({ document, live: window.ccbLive, fetch: (u, o) => window.fetch(u, o), AbortController: window.AbortController,
     setTimeout: (f, ms) => window.setTimeout(f, ms), clearTimeout: (t) => window.clearTimeout(t),
     clipboard: () => window.navigator.clipboard, makeApi: () => window.ccbRepoDialog.makeApi((u, o) => window.fetch(u, o)) });
 })();

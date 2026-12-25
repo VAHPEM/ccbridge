@@ -27,6 +27,7 @@ def env(tmp_path, monkeypatch):
     home = tmp_path / "home"
     home.mkdir()
     monkeypatch.setenv("CCBRIDGE_HOME", str(home))
+    monkeypatch.setattr("ccbridge.logs.READ", (None,))          # written, so that these tests see what is said
     monkeypatch.setattr(orch_base, "_known_pane_hosts", lambda: {})
     e = Env()
     e.home, e.repo, e.mem, e.opened, e.closed = home, tmp_path / "repo", [MEM_OK], [], []

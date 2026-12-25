@@ -1,6 +1,7 @@
 /* Home (#/): machine tiles, plans, machine and work on one time axis, what needs Ve, what ended, what runs. Reads
    /api/home.json (every 3 s) and /api/machine.json?range= (10 s, 30 s for the long ranges) while it is on the page and
-   no longer; either may fail without the other. The words and numbers come from home_model.js; this file only draws.
+   no longer; either may fail without the other. The machine's numbers of the last second come through env.live
+   (machine_live.js), laid over machine.json's. The words and numbers come from home_model.js; this file only draws.
    Every text from the data goes in with textContent / setAttribute, every link through B.safeHref. */
 (function () {
   "use strict";
@@ -18,6 +19,9 @@
     const S = { on: false, range: "2h", home: null, homeText: "", homeErr: "", machine: null, machineErr: "", plan: null, cross: null,
       runs: { home: { timer: null, gen: 0, errors: 0, etag: null }, machine: { timer: null, gen: 0, errors: 0, etag: null } },
       sigs: new Map(), hits: [], hit: -1, copied: null };
+
+    const live = env.live || null, mark = live ? live.mark() : null;
+    let unwatch = null, returns = 0;
 
     function el(tag, cls, text) {
       const e = doc.createElement(tag);
@@ -68,15 +72,22 @@
     const none = (t) => el("div", "hnone", t);
     const wait = () => none(S.homeErr || "Loading…");
 
+    function put(e, t, tip) {
+      if (e.textContent !== t) e.textContent = t;
+      if (tip && e.getAttribute("title") !== t) e.setAttribute("title", t);
+    }
+
     // ---- parts
     function paintTiles(m, now) {
       const ts = M.tiles(m, S.home, now);
-      part("tiles", tiles, ts, () => ts.map((t) => {
-        const bar = add(deco("hbar"), el("i", "f-" + t.tone));
-        bar.childNodes[0].style.width = pc(t.fill);
-        return add(el("div", "htile"), attr(el("div", "htn", t.name), { title: t.name }),
-          add(el("div", "htv"), el("b", null, t.value), el("span", null, t.unit)), bar, attr(el("div", "htnote", t.note), { title: t.note }));
+      part("tiles", tiles, ts.map((t) => [t.id, t.tone, t.w || 0]), () => ts.map((t) => {
+        return add(el("div", "htile"), el("div", "htn"), add(el("div", "htv"), el("b", t.w ? "w" + t.w : null), el("span")), add(deco("hbar"), el("i", "f-" + t.tone)), el("div", "htnote"));
       }));
+      ts.forEach((t, i) => {                             // in place: only the figures change, no tile moves
+        const [name, v, bar, note] = tiles.childNodes[i].childNodes;
+        put(name, t.name, true); put(v.childNodes[0], t.value); put(v.childNodes[1], t.unit); put(note, t.note, true);
+        bar.childNodes[0].style.width = pc(t.fill);
+      });
       tiles.style.setProperty("--n", String(ts.length));
       // no plans yet: the parts say it themselves (wait); after a good read only this line tells that they are old
       const text = [S.home ? S.homeErr : "", S.machine || S.machineErr ? m.error : ""].filter(Boolean).join(" ");
@@ -103,9 +114,9 @@
 
     function paintLanes(m, plans, now) {
       const [t0, t1] = M.span(S.range, now);
-      S.axis = { t0, t1, m, lanes: M.lanes(m) };
+      S.axis = { t0, t1, m, lanes: M.lanes(m, live ? (k, max) => live.hold(S.range + k, max) : null) };
       const t = S.axis;
-      part("charts", charts, [S.range, Math.round(now / 10), S.machine && S.machine.at, m.ok, m.step], () => t.lanes.map((l) => {
+      part("charts", charts, [S.range, Math.round(now / 10), S.machine && S.machine.at, m.ok, m.step, live ? t.lanes.map((l) => [l.max, l.lines.map((x) => x.pts[x.pts.length - 1])]) : 0], () => t.lanes.map((l) => {
         const paths = l.lines.map((x) => M.path(x.pts, t0, t1, l.max, m.step));
         const g = svg("svg", { viewBox: "0 0 1000 100", preserveAspectRatio: "none", role: "img", "aria-label": l.name + ", " + (paths.some((p) => p.line) ? "scale 0 to " + l.max + " " + l.unit : "no data") });
         g.append(svg("path", { d: "M0 0H1000M0 50H1000M0 100H1000", class: "hgrid" }));
@@ -274,9 +285,26 @@
       });
       seg.append(b);
     }
+    /** The machine's document with the last second's numbers over it. */
+    function machineNow() {
+      const m = M.machine(S.machine, S.machineErr);
+      return live ? live.merge(m) : m;
+    }
+    const openPlans = () => (S.home ? M.list(S.home.plans).map((p) => Object.assign({}, p, { tasks: M.list(p.tasks) })) : []);
+    /** A new reading: only what shows the machine. */
+    function paintLive() {
+      if (!S.on) return;
+      if (live.returns() !== returns) {                // the board is back: what failed meanwhile is asked now, not after its wait
+        returns = live.returns();
+        for (const k of ["home", "machine"]) if (S.runs[k].errors) again(k);
+      }
+      const now = nowS(), m = machineNow();
+      mark.paint(); paintTiles(m, now); paintLanes(m, openPlans(), now);
+    }
     function paint() {
       if (!S.on) return;
-      const now = nowS(), m = M.machine(S.machine, S.machineErr), plans = S.home ? M.list(S.home.plans).map((p) => Object.assign({}, p, { tasks: M.list(p.tasks) })) : [];
+      const now = nowS(), m = machineNow(), plans = openPlans();
+      if (mark) mark.paint();
       if (time.textContent !== M.today(now)) time.textContent = M.today(now);
       seg.childNodes.forEach((b) => { const on = b.getAttribute("data-k") === S.range; b.className = on ? "on" : ""; b.setAttribute("aria-pressed", on ? "true" : "false"); });
       paintTiles(m, now); paintPlans(plans, now); paintLanes(m, plans, now); paintNeeds(now); paintDone(now); paintWork(now); paintMerges(); paintRepos();
@@ -320,13 +348,15 @@
     function show() {
       if (S.on || doc.hidden) return;                  // a render behind a hidden tab starts no poll; visibilitychange shows it
       S.on = true;
-      if (env.tools) env.tools.replaceChildren(time, seg);
+      if (env.tools) env.tools.replaceChildren(...[mark && mark.el, time, seg].filter(Boolean));
+      if (live) unwatch = live.watch(paintLive);
       paint();
       again("home"); again("machine");
     }
     function hide() {
       if (!S.on) return;
       S.on = false;
+      if (unwatch) { unwatch(); unwatch = null; }
       for (const k of ["home", "machine"]) again(k);   // off: only drops the timers and the answers on their way
       if (env.tools) env.tools.replaceChildren();
       closeFind();

@@ -10,7 +10,7 @@ import os
 import subprocess
 import time
 
-from . import proctree, termlaunch
+from . import box, config, proctree, termlaunch
 
 HELPER = r'''
 import json, sys
@@ -216,11 +216,12 @@ def _ps_table():
     return proctree.ps_table()
 
 
-def _popen_tagged(args, env, **kw):
+def _popen_tagged(args, env, inside=None, **kw):
     """Popen in its own session with a fresh kill tag in its environment (inherited by its descendants: how
-    `_kill_group` finds one re-parented to pid 1)."""
+    `_kill_group` finds one re-parented to pid 1). `inside`: the box it starts in (`box.Box`; None: none)."""
     tag = proctree.new_tag()
-    p = subprocess.Popen(args, env=proctree.tagged_env(env, tag), start_new_session=True, **kw)
+    kw.update(env=proctree.tagged_env(env, tag), start_new_session=True)
+    p = box.popen(inside, args, **kw) if inside else subprocess.Popen(args, **kw)
     p.ccb_kill_tag = tag
     return p
 
@@ -259,17 +260,21 @@ def helper_env(beacon_home, base=None):
     return env
 
 
-def run_check(cmd, cwd, timeout, env=None):
+def run_check(cmd, cwd, timeout, env=None, tree=None):
     """Run a verify command once the way beacon runs it (beacon/shellrun.py: `/bin/sh -c CMD`, stdout and stderr
     merged, the candidate only in BEACON_CANDIDATE: empty here, there is no candidate yet), in `cwd`, with `env`
     (the environment beacon's verify will get; ours by default), in its own session with a kill tag; on timeout its whole process
     group and tree are killed and reaped (`_kill_group`) and the output written so far is kept (beacon: "its output so far").
+    With the box on it runs in one that writes only `tree` (default: `cwd`); no box: BoxError (an OSError), nothing ran.
     -> {"exit": int or None, "timed_out": bool, "tail": last CHECK_TAIL lines, "seconds": float}."""
     env = {k: v for k, v in (os.environ if env is None else env).items() if k not in PANE_VARS}
     env["BEACON_CANDIDATE"] = ""
+    cfg = config.load()
+    inside = box.checked(cfg, tree or cwd, cwd) if box.on(cfg) else None
     t0 = time.monotonic()
-    p = _popen_tagged(cmd, env, shell=True, cwd=cwd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                      stderr=subprocess.STDOUT, text=True, encoding="utf-8", errors="replace")
+    p = _popen_tagged(["/bin/sh", "-c", cmd] if inside else cmd, env, inside, shell=not inside, cwd=cwd,
+                      stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding="utf-8",
+                      errors="replace")
     try:
         out, _ = p.communicate(timeout=timeout)
         code, timed_out = p.returncode, False
@@ -289,8 +294,11 @@ def _run(beacon_python, beacon_home, run, op, args, timeout, vt=None, task=None)
     env = helper_env(beacon_home)
     payload = json.dumps(dict(args, op=op, run=run))
     try:
-        # its own session, so its own process group, and a kill tag: a timeout kills everything it started
-        p = _popen_tagged([beacon_python, "-c", HELPER, payload], env, stdin=subprocess.DEVNULL,
+        # its own session, so its own process group, and a kill tag: a timeout kills everything it started. An op that runs
+        # a verify command runs what a worker wrote: with the box on the whole helper goes in one
+        cfg = config.load() if op in VERIFY_OPS else None
+        inside = box.helper(cfg, box.run_tree(run), run) if cfg and box.on(cfg) else None
+        p = _popen_tagged([beacon_python, "-c", HELPER, payload], env, inside, stdin=subprocess.DEVNULL,
                           stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, cwd=run)
     except (OSError, subprocess.SubprocessError) as e:
         raise LedgerOpError(f"ledger op '{op}' could not start beacon's python {beacon_python!r}: {e}. Check "

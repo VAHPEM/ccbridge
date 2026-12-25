@@ -1,25 +1,33 @@
 # -*- coding: utf-8 -*-
-"""`ccbridge log --kind K` stores `kind` (default progress, others refused) and the plain-language lint
+"""`ccbridge log --kind K` writes a line of a kind that is read, drops the others (unknown: refused), and the plain-language lint
 (`logs.lint`, config `log_lint`) refuses internal ids: P<n>/F<n>, task ids, git hashes; REQ-<n> stays allowed."""
 import json
 
 import pytest
 
-from ccbridge import logs
+from ccbridge import cli, logs
 from test_log_write_cli import home, lines, repo, run_cli  # noqa: F401  (fixtures)
 
 
-@pytest.mark.parametrize("kind", ["merge", "decision", "problem", "milestone", "needs-ve", "progress"])
-def test_log_kind_stored(home, repo, kind):
+@pytest.mark.parametrize("kind", ["needs-ve", "milestone"])
+def test_log_kind_with_a_reader_is_written(home, repo, kind):
     r = run_cli(["log", "--kind", kind, "The merge queue now survives a restart"], home, repo)
-    assert r.returncode == 0, r.stderr
+    assert (r.returncode, r.stdout) == (0, ""), r.stderr
     [ln] = lines(home, repo)
     assert ln["kind"] == kind
 
 
-def test_log_kind_default_progress(home, repo):
-    assert run_cli(["log", "Tests pass on python 3.9"], home, repo).returncode == 0
-    assert lines(home, repo)[0]["kind"] == "progress"
+@pytest.mark.parametrize("kind", [None, "progress", "merge", "decision", "problem"])
+def test_log_kind_nobody_reads_is_not_written(home, repo, kind):
+    r = run_cli(["log", *(["--kind", kind] if kind else []), "--level", "error", "Tests pass on python 3.9"], home, repo)
+    assert r.returncode == 0 and r.stdout.startswith("not written: nobody reads a"), r.stderr
+    assert not (home / "logs").exists()
+    assert logs.write("hello", repo=str(repo), kind=kind, by="shell") is None and not (home / "logs").exists()
+
+
+def test_log_done_needs_the_store(home, capsys):
+    assert cli.main(["log", "--done", "3"]) == 2
+    assert "needs the store" in capsys.readouterr().err and not (home / "logs").exists()
 
 
 def test_log_kind_invalid_refused(home, repo):
@@ -58,7 +66,7 @@ def test_log_lint_clean_sentence_passes(home, repo, msg):
 
 def test_log_lint_off_by_config(home, repo):
     (home / "config.json").write_text(json.dumps({"log_lint": False}))
-    r = run_cli(["log", "P13 merged as 3db4104"], home, repo)
+    r = run_cli(["log", "--kind", "milestone", "P13 merged as 3db4104"], home, repo)
     assert r.returncode == 0, r.stderr
     assert lines(home, repo)[0]["msg"] == "P13 merged as 3db4104"
 

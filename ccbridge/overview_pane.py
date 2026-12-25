@@ -97,7 +97,7 @@ def command(cfg=None, resume=True, first=None, model=None, effort=None):
     argv = [find_claude(cfg), "--permission-mode", termlaunch.PERMISSION_MODE, "--model", model_of(cfg, model)]
     argv += [termlaunch.EFFORT_FLAG, effort] if effort and termlaunch.EFFORT_FLAG else []
     argv += ["--disallowedTools", NO_TOOLS]          # report + relay only: the pane never asks (overview.md)
-    argv += ["--settings", json.dumps(termlaunch.settings(), separators=(",", ":")),
+    argv += ["--settings", json.dumps(termlaunch.settings(cfg, "overview"), separators=(",", ":")),
              "--plugin-dir", str(termlaunch.PLUGIN_DIR), "--append-system-prompt", build_prompt(cfg)]
     if resume and stored:
         return argv + ["--resume", sid, first or rearm("opened again")]

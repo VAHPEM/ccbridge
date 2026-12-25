@@ -13,6 +13,12 @@ def arg(argv, flag, default=None):
 
 def main(argv):
     cmd = argv[0]
+    if "--help" in argv:        # argparse's help; FAKE_BEACON_SUPERVISED: a beacon whose setup knows --supervised
+        print(f"usage: beacon {cmd} [-h]" + (" [--supervised]" if os.environ.get("FAKE_BEACON_SUPERVISED") else ""))
+        return 0
+    if "--supervised" in argv and not os.environ.get("FAKE_BEACON_SUPERVISED"):
+        print("beacon: error: unrecognized arguments: --supervised", file=sys.stderr)
+        return 2
     log = os.environ.get("FAKE_BEACON_LOG")
     if log:
         with open(log, "a") as fh:

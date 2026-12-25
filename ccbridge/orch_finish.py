@@ -15,7 +15,7 @@ from .orch_base import (
     OperationFailed, OrchestratorError, WIRED_FILES, beacon_paths, identity, ledger_state, refuse_inside_worker
 )
 from .orch_trailers import (  # noqa: F401 - re-exported (orchestrator, tests)
-    TRAILER_RE, _default_message, _ends_in_trailer_block, _trailer_key, dedupe_trailers, with_trailers
+    TRAILER_RE, _default_message, _ends_in_trailer_block, _trailer_key, dedupe_trailers, tilde, with_trailers
 )
 
 
@@ -212,7 +212,7 @@ def finish_task(t, cfg, commit=True, message=None, trailers=None, force=False, n
 
 
 def merge_message(t, trailers):
-    return f"Merge ccbridge task {t.id}: {t.data['title'][:60]}\n\n" + "\n".join(trailers)
+    return f"Merge ccbridge task {t.id}: {tilde(t.data['title'])[:60]}\n\n" + tilde("\n".join(trailers))
 
 
 def finish_prepare(t, cfg, commit=True, message=None, trailers=None, force=False, no_queue_why=None, queued=False, into=None):
@@ -228,11 +228,11 @@ def finish_prepare(t, cfg, commit=True, message=None, trailers=None, force=False
     d = t.data
     if commit and (no_queue_why or "").strip() and mergeq.queue_on(cfg, d.get("repo")):
         t.note(f"finished outside the merge queue (--no-queue): {no_queue_why.strip()}")
-    trailers = dedupe_trailers(list(cfg.get("commit_trailers") or []) + list(trailers or []))
-    msg = with_trailers(message, trailers) if message else _default_message(t, s, trailers)
+    trailers = dedupe_trailers([tilde(x) for x in list(cfg.get("commit_trailers") or []) + list(trailers or [])])
+    msg = with_trailers(tilde(message), trailers) if message else _default_message(t, s, trailers)
     out = teardown(cfg, t)
     wd, repo, ident = d["workdir"], d["repo"], identity(cfg)
-    res = {"commit": None, "merged": False, "trailers": trailers, "merged_in": orch_incommit.find(t, into)[0]}
+    res = {"commit": None, "merged": False, "trailers": trailers, "merged_in": orch_incommit.find(t, into)[0], "no_commit": not commit}
     if d.get("worktree") and not commit:
         # --no-commit never creates a commit (no merge commit either) and never discards work: the worktree
         # and its branch stay for Ve when they hold any, else they are removed (_kept_worktree). The symlinked links go, so a later `git add -A` there cannot sweep them in.
@@ -278,7 +278,7 @@ def finish_close(t, cfg, out, res, queued=False):
                            f"`git worktree remove --force {wd}` and `git branch -d {d['branch']}`")
     t.update(status="done", finished=jobs.now_iso(), finish_error=None, commit=res["commit"], merged=res["merged"],
              merged_in=res.get("merged_in"))
-    out += orch_incommit.lines(res)
+    out = [tilde(x) if res.get("no_commit") else x for x in out + orch_incommit.lines(res)]     # --no-commit's message
     if not queued and (res["merged"] or (res["commit"] and not d.get("worktree"))):     # new commits
         out += restart_board(cfg, repo)
     t.note("finished:\n" + "\n".join(out))

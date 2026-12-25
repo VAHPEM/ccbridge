@@ -1,0 +1,46 @@
+# -*- coding: utf-8 -*-
+"""A job's child in its box (`runner.spawn_child`, only when the box is on): the lab side first (`labside`), then the login's copy
+(`box_login`), then the worker (`box.worker`). One of them missing: nothing is started, what stands is taken down (fail closed)."""
+import os
+
+from . import box, box_login, labside
+
+
+class Beside:
+    """What runs for the job beside its child; `stop` at the job's end."""
+
+    def __init__(self):
+        self.parts = []
+
+    def stop(self):
+        while self.parts:
+            try:
+                self.parts.pop().stop()
+            except Exception:       # noqa: BLE001 - the end of a job never waits for one of its helpers
+                pass
+
+
+def start(job, cmd, state, **kw):
+    """`subprocess.Popen` of the worker's `cmd` in its box; `state["beside"]`: what to stop later."""
+    meta, cfg = job.meta, state["cfg"]
+    up = state["beside"] = Beside()
+    try:
+        lab = login = None
+        if labside.needed(meta):
+            lab = labside.Lab(job, meta, cfg)
+            up.parts.append(lab)
+            lab.start(kw["env"])
+            cmd = labside.with_relay(cmd, meta, job.id)
+        if os.path.exists(os.path.join(box_login.claude_dir(), box_login.NAME)):
+            login = box_login.Login(job.id, meta.get("claude"))
+            up.parts.append(login)
+            login.start()
+        b = box.worker(job, meta, cfg, login, lab)
+        if lab:
+            b.symlinks[os.path.join(os.path.expanduser("~"), labside.DOWNLOADS)] = str(job.p("downloads"))
+        return box.popen(b, cmd, leader=True, **kw)
+    except BaseException as e:
+        up.stop()
+        if isinstance(e, OSError) and not isinstance(e, box.BoxError):
+            raise box.BoxError(f"the box did not start: {e}") from e
+        raise

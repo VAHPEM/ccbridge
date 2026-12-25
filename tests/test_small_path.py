@@ -13,7 +13,7 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from test_local_model import AWAY, LocalBase  # noqa: E402
 
-from ccbridge import (cli_watch, config, harness, jobs, orch_auto, orch_base, orch_board, orch_tasks, orch_trigger,  # noqa: E402
+from ccbridge import (cli_watch, config, harness, jobs, next_step, orch_auto, orch_base, orch_board, orch_tasks, orch_trigger,  # noqa: E402
                       orchestrator, review_need, small_path, stopall, tasks, termlaunch, webparts)
 
 ASK = {"FAKE_BEACON_SCENARIO": "ask"}            # the session ends blocked on a question
@@ -92,7 +92,8 @@ class TestSmallStart(SmallBase):
                            (["--allow-labhand"], "--allow-labhand"), (["--untrusted", "a sample"], "--untrusted"),
                            (["--chrome"], "--chrome"), (["--req", "REQ-1"], "--req"), (["--allow-mac"], "--allow-mac"),
                            (["--mast"], "--mast"), (["--worktree", "no"], "--worktree no"),
-                           (["--allow-passing", "P1"], "--allow-passing"), (["--do", " "], "--do"),
+                           (["--allow-passing", "P1"], "--allow-passing"), (["--review-focus", "x"], "--review-focus"),
+                           (["--review-focus-file", "x"], "--review-focus-file"), (["--do", " "], "--do"),
                            (["--verify", "a\nb"], "one line")):
             with self.subTest(name):
                 t, out = self.small(*more, check=False)
@@ -432,6 +433,19 @@ class TestSmallLimit(SmallBase):
         self.assertIn(f"the normal path's review) -> ccbridge review new {t.id}", rn["line"])
         self.assertIn("review needed (small path: 41 changed lines", self.cc("tick", "--no-window").stdout)
         self.assertIsNone(self.warn(t, small_max_lines=41))
+
+    def test_small_limit_no_review_starts_by_itself(self):
+        self.cc("config", "next_step=review", "auto_round_grace=0")
+        t = self.finished(lambda wd: (wd / "a.py").write_text("x\n" * 300))
+        cfg = config.load()
+        self.assertEqual(review_need.check(cfg, t, fresh=True)["kind"], "need")
+        self.assertIsNone(next_step.next_of(cfg, t, tasks.all_tasks()))
+        out = self.cc("tick", "--no-window").stdout
+        self.assertIn("review needed (small path: 300 changed lines", out)
+        self.assertNotIn("by rule", out)
+        self.assertEqual([x.id for x in tasks.all_tasks()], [t.id])         # no review task
+        t.update(node="builder")                                            # the same change on the normal path gets one
+        self.assertEqual(next_step.next_of(cfg, t, tasks.all_tasks()).key.split(":")[0], "review")
 
     def test_small_limit_too_many_files(self):
         t = self.finished(lambda wd: [(wd / f"{i}.py").write_text("x\n") for i in range(4)])

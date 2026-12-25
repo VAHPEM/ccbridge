@@ -39,11 +39,11 @@ def node_bin():
 NODE = node_bin()
 # the board's scripts in load order: index.html lists exactly these
 BOARD_JS = ["board_base.js", "board_data.js", "board_model.js", "board_core.js", "board_parts.js", "board_repo_dialog.js", "control.js", "devices.js", "board_repo.js",
-            "board_plan.js", "board_dialog.js", "home_model.js", "home.js", "board.js"]
+            "board_plan.js", "board_dialog.js", "machine_live.js", "home_model.js", "home.js", "board.js"]
 # the Terminal tab's parts in load order: board.js loads term.js on the tab's first visit, which loads these
 # add-ons among BOARD_JS: listed and small like the board's files, but the board boots without them (board.js uses
 # window.ccbControl only when present): control.js is the header's Stop all / Restart all on every tab
-ADDON_JS = ["control.js", "devices.js", "home_model.js", "home.js"]
+ADDON_JS = ["control.js", "devices.js", "machine_live.js", "home_model.js", "home.js"]
 TERM_PARTS = ["term_base.js", "term_core.js", "term_menu.js", "term_repos.js", "term_top.js", "term_conn.js", "term_keys.js", "term_touch.js",
               "term_card.js", "term_poll.js"]
 TERM_JS = TERM_PARTS + ["term.js"]
@@ -173,7 +173,8 @@ class CspStatic(unittest.TestCase):
     def test_csp_fetch_only_api(self):
         js = code_only(board_src())
         sites = re.findall(r"\bfetch\s*\(([^,)]*)", js)
-        self.assertEqual(sites, ["path", "job.url("], "fetchJSON's env.fetch(path, ...) and Home's two polls")
+        self.assertEqual(sites, ["path", "liveUrl(", "job.url("], "fetchJSON's env.fetch(path, ...), the live numbers and Home's two polls")
+        self.assertIn('const URL_ = "/api/machine-live.json";', js)
         self.assertEqual(re.findall(r"\burl: \(\) => ([^,]+),", js), ['"/api/home.json"', '"/api/machine.json?range=" + S.range'])
         self.assertIn('if (!isStr(path) || !path.startsWith("/api/")) throw', js)
         self.assertIn("window.fetch.bind(window)", js)

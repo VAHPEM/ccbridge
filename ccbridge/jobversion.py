@@ -67,7 +67,7 @@ def instructions(job, cwd):
             tid = str(meta.get("task") or "")
             parts.append(template(append, tid, _read(config.tasks_dir() / tid / "spec.md") if tid else ""))
         elif meta.get("kind") != "beacon" and meta.get("contract", True):
-            parts.append(contract.CONTRACT)
+            parts.append(contract.job_contract())
         if meta.get("setting_sources") is None:             # "" = the job loads no such file
             seen = set()
             for path in rule_files(cwd):

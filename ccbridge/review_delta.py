@@ -4,7 +4,8 @@
 When main moved, a worker merges it into the task (a staged `git merge --no-commit --no-ff main`: MERGE_HEAD), or the
 merge queue's finish_prepare commits that merge on the task branch. The tree then holds main's code too, so a plain
 tree diff since the last review would count it. The task's own patch is its tree against its OWN base (`own_base`):
-MERGE_HEAD while a merge is staged, else the merge-base of HEAD with the task's base branch when the branch already
+MERGE_HEAD while a merge of the base branch is staged (a merge of anything else, a side branch of the worker's own, is the
+task's change), else the merge-base of HEAD with the task's base branch when the branch already
 holds a merge of it, else the task's base commit. A review records that base in `pre/BASE` (older snapshots: the base
 commit, the base of their `diff.patch`), a `review skip` in `review_skip.base`.
 
@@ -29,9 +30,10 @@ def own_base(d):
         with open(os.path.join(os.path.dirname(review_need.index_path(wd)), "MERGE_HEAD"), encoding="ascii",
                   errors="replace") as fh:
             mh = fh.readline().strip()
-        if _SHA.match(mh):
+        if _SHA.match(mh) and d.get("base_branch"):
+            review_need._git(["merge-base", "--is-ancestor", mh, d["base_branch"]], wd)     # else: not main's code
             return mh
-    except OSError:
+    except OSError:                     # no merge, not of the base branch, or git cannot say: count more, never less
         pass
     if not (base and d.get("worktree") and d.get("base_branch")):
         return base

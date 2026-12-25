@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""CLI: `ccbridge log` (logs.py). The one command a worker may run: it calls no `refuse_inside_worker()` for a line, writes only
+"""CLI: `ccbridge log` (logs.py). One of the two commands a worker may run (the other: `ccbridge read`): it calls no `refuse_inside_worker()` for a line, writes only
 under `<CCBRIDGE_HOME>/logs/`, and whose line it is, ccbridge finds out itself.
 
     store=off   a needs-ve or milestone line goes to the day file `ccbridge overview` reads; the other kinds have no reader: not written

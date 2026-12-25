@@ -38,6 +38,8 @@ Orphans that pid 1 or the user's `systemd --user` took are judged as ever: `proc
 Killing is `proctree.kill_found`: frozen by SIGSTOP, then identity-checked (pid + start time) before SIGKILL, so a
 reused pid is never killed. Never killed: this process, its group, the runner, pid 0 / 1. Each kill is logged in the
 job's runner.log."""
+import fcntl
+import functools
 import os
 import threading
 import time
@@ -46,6 +48,25 @@ from . import bootinfo, jobstray, jobunit, proctree
 
 WATCH_EVERY = 3.0
 LOOKS = 20                       # a sweep's looks, at most
+
+
+def alone(main):
+    """`main(job_dir)` of a runner, for one runner of a job at a time. A second one shares the first one's meta, kill tag and
+    result.json, so it ends here, before it writes, signals or sweeps anything: one plain line, exit code 1. The lock is
+    `runner.lock` in the job's folder, never unlinked; the child does not inherit it, and the kernel drops it with the runner."""
+    @functools.wraps(main)
+    def run(job_dir):
+        fd = os.open(os.path.join(job_dir, "runner.lock"), os.O_RDWR | os.O_CREAT, 0o600)
+        try:
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                print(f"not started: another runner of the job {os.path.basename(os.path.abspath(job_dir))} lives", flush=True)
+                return 1
+            return main(job_dir)
+        finally:
+            os.close(fd)
+    return run
 
 
 def _group_mates(table, pids, spare):

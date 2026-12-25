@@ -65,6 +65,7 @@ A new `ccbridge/*.py` gets a row here and there (`tests/test_claude_md.py`).
 | `jobkill.py` `jobstray.py` | job kill at stop/end; strays |
 | `jobunit.py` | a job in its own systemd unit, config `job_units`; off |
 | `logs.py` `cli_log.py` `logread.py` `logfile.py` `logrow.py` `logwho.py` | `ccbridge log` |
+| `cli_read.py` `helper_stop.py` `helper_read.py` `helper_judge.py` | `ccbridge read`: run; signals; the short, its patterns, the file; what is refused |
 | `overview_feed.py` `overview_logs.py` `overview_watch.py` `cli_overview.py` `cli_parser_overview.py` | Overview |
 | `store.py` `store_schema.py` `store_migrate.py` `store_people.py` `store_tasks.py` `store_plans.py` `store_names.py` `store_routes.py` `store_public.py` `store_spool.py` `store_intake.py` `cli_store.py` | PostgreSQL, off |
 | `boardfacts.py` `plan_notice.py` | Home's facts; notices |

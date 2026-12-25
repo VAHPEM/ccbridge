@@ -391,6 +391,7 @@ def _end_sweep(job, state, status):
         jobkill.log(job, untrusted.strip_job(job, f"bare --mast job {status}"))     # never raises: cleanup retries
 
 
+@jobkill.alone
 def main(job_dir):
     job = jobs.Job(job_dir)
     meta = job.meta

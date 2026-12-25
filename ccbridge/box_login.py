@@ -7,7 +7,10 @@ The login. Claude Code renews `.credentials.json` by a rename (seen on 2.1.358: 
 renewal in the box could use up the refresh token all panes share. So the box reads a copy with the access token ALONE, in memory (a folder
 per box in the user's runtime folder, 0700, gone with the box), bound read-only; `Login` puts a new copy there when the real file changed.
 Renewing stays outside: when the token is about to end and no session renewed it, one tiny headless run does (one try per end time, under a
-lock; a failure is one line for Ve). Nothing of the content reaches a log, an error or a command line."""
+lock; a failure is one line for Ve). Nothing of the content reaches a log, an error or a command line.
+
+`<job>.lock` says that the folder's runner lives. The folder is made and removed, and the lock file unlinked, only by who holds the lock on
+the file that is at that path now (`_locked`): a lock on a file without a name keeps nobody out."""
 import fcntl
 import json
 import os
@@ -21,6 +24,7 @@ import time
 from . import config
 
 LOOK_S = 3.0                    # how often the real file is looked at
+HELD_S = 5.0                    # how long a start tries for its lock: another runner's sweep holds it for a moment
 RENEW_S = 240                   # Claude Code itself renews in the last 5 minutes
 NAME = ".credentials.json"
 INSIDE = "/run/ccbridge-login"
@@ -69,6 +73,22 @@ def memory():
     return d
 
 
+def _locked(fh, path):
+    """Lock `fh` now (BlockingIOError: somebody holds it) -> True when it is still the file at `path`, not one that was unlinked."""
+    fcntl.flock(fh, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    try:
+        return os.path.samestat(os.fstat(fh.fileno()), os.lstat(path))
+    except FileNotFoundError:
+        return False
+
+
+def _remove(folder):
+    """The folder, then its lock file; the caller holds the lock. A folder that stays keeps its lock file, for the next sweep."""
+    shutil.rmtree(folder, ignore_errors=True)
+    if not os.path.lexists(folder):
+        os.unlink(folder + ".lock")
+
+
 class Login:
     """The copy for one job, kept fresh by a thread of its runner."""
 
@@ -80,13 +100,31 @@ class Login:
 
     def start(self):
         self._sweep()
+        self.lock = self._take()
         os.makedirs(self.folder, mode=0o700, exist_ok=True)
-        self.lock = open(self.folder + ".lock", "w")
-        fcntl.flock(self.lock, fcntl.LOCK_EX)
         self.look()
         self._thread = threading.Thread(target=self._run, daemon=True)
         self._thread.start()
         return self
+
+    def _take(self):
+        """This job's lock file, open and held; OSError when another runner keeps it."""
+        path, end = self.folder + ".lock", time.monotonic() + HELD_S
+        while True:
+            fh = open(path, "a")
+            try:
+                if _locked(fh, path):
+                    return fh
+                why = "its lock file does not stay"
+            except BlockingIOError:
+                why = "another runner of this job lives"
+            except BaseException:
+                fh.close()
+                raise
+            fh.close()
+            if time.monotonic() > end:
+                raise OSError(f"no copy of the login for this job: {why}")
+            time.sleep(0.02)
 
     def _sweep(self):
         """The copies of runners that were killed: their lock is free."""
@@ -95,10 +133,9 @@ class Login:
                 continue
             p = os.path.join(self.top, n)
             try:
-                with open(p, "a") as fh:
-                    fcntl.flock(fh, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                    shutil.rmtree(p[:-5], ignore_errors=True)
-                    os.unlink(p)
+                with open(p) as fh:             # not made here when it just went
+                    if _locked(fh, p):
+                        _remove(p[:-5])
             except OSError:
                 pass                            # held: its box lives
 
@@ -171,13 +208,13 @@ class Login:
 
     def stop(self):
         self._stop.set()
-        shutil.rmtree(self.folder, ignore_errors=True)
-        if self.lock:
+        if self.lock:                           # else the folder is another runner's, or none
             try:
-                os.unlink(self.folder + ".lock")
+                _remove(self.folder)
             except OSError:
                 pass
             self.lock.close()
+            self.lock = None
 
 
 def own_config(meta):

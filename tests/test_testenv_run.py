@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
 """`ccbridge test`: whose setup counts, what the image is built from, the exact container, the exit codes, who may ask. A
 fake docker (testenv_world.py); the real one: test_testenv_live.py."""
+import argparse
 import contextlib
 import io
 import json
@@ -452,3 +453,15 @@ def test_env_run_doctor(w, monkeypatch):
     git(w.repo, "commit", "-qm", "none")
     w.flag("down")
     assert [r[0] for r in look(test_env=["product"], box="on")] == ["WARN", "WARN"]
+
+
+def test_help_says_what_is_copied_whose_image_and_the_exit_codes():
+    ap = argparse.ArgumentParser(prog="ccbridge")
+    p = cli_test.add_parser(ap.add_subparsers())
+    text = p.format_help()
+    for want in ("tracked files as they are now", "uncommitted edits included", "untracked source files", '"new" in env.json', "main's image",
+                 "--env-from-tree", "orchestrator only", "2 (usage, no setup)", "124 (timeout)", "125 (Docker, refused, no broker)",
+                 "128 + the signal",
+                 "What follows -- is a whole command", '(["env"])'):
+        assert want in text, want
+    assert len(cli_test.HELP.splitlines()) <= 8

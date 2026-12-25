@@ -8,6 +8,7 @@ import time
 from pathlib import Path
 
 from . import config, jobs
+from .orch_trailers import tilde
 
 
 EXIT_RUNNING = 3
@@ -52,7 +53,7 @@ def title_of(text, fallback):
     for line in (text or "").splitlines():
         line = line.strip().lstrip("#").strip()
         if line:
-            return line[:70]
+            return tilde(line)[:70]     # before the cut: a cut home path keeps the name in commit messages
     return fallback
 
 

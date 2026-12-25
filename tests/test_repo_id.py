@@ -710,6 +710,13 @@ def test_repo_id_the_broker_and_doctor_find_the_containers_of_a_clone(home, tmp_
     assert got[1:] == [a] and [r[0] for r in said] == ["OK", "OK", "WARN"]          # once, for its first clone
 
 
+def test_repo_id_the_session_of_a_clone_is_told_of_the_containers(home, tmp_path, monkeypatch):
+    a, b = two_clones(tmp_path)
+    monkeypatch.setattr(testenv_broker.sys, "platform", "linux")
+    told = lambda name, tree: testenv_broker.told({"test_env": [name]}, {"workdir": tree})
+    assert [told("proj", a), told("proj", b), told("mine", b)] == [True, True, False]           # as its job gets a broker
+
+
 def test_repo_id_goals_and_requests_are_listed_for_every_clone(home, tmp_path):
     a, b = two_clones(tmp_path)
     gid = orch_goals.goal_new({}, b, "T")[0]["id"]
@@ -816,56 +823,127 @@ def of_doc(p, at):
     return repoid_now.of({"repo": p, "created_ts": at})
 
 
-def test_repo_id_a_restored_clone_that_leaves_takes_its_tasks_along(home, tmp_path, bin_):
+def state(on, *paths):
+    """All that a refused leave or join must not change: the rows, whose the work is, the log's pages, the files of the lists and queues."""
+    def lines(p):
+        try:
+            return sorted(x["msg"] for x in logread.query("claude", logs.repo_key(p))["lines"])
+        except logread.BadRequest:
+            return []
+
+    def named(p, n):
+        try:
+            return names.resolve(n, repo=p)
+        except names.RefError as e:                                                 # the work counts for a clone whose folder is missing
+            return str(e)
+    files = {str(f): f.read_bytes() for f in [config.home() / "repos.json", *(config.home() / "mergeq").rglob("*")] if f.is_file()}
+    kept = [on.admin(f"SELECT * FROM {t} ORDER BY 1") for t in ("repos", "tasks", "goals", "ideas", "reqs")] if on else None
+    return json.dumps(repoid.table().rows, sort_keys=True), files, kept, [
+        (repoid.key(p), listed(p), [named(p, n) for n in ("P1", "P2")], on or lines(p)) for p in paths]
+
+
+def with_notes(tmp_path, how):
+    """Two clones whose first one was deleted and is there again: put back, or a new checkout at its path."""
     a, b = two_clones(tmp_path)
-    old, theirs, want = plan(a, "one"), plan(b, "two"), made_in(a)
-    old.update(status="done"), theirs.update(status="done"), close_reqs()
-    termback.restore(delete(a, tmp_path))
-    assert listed(a) == listed(b) == want and names_store.Repos().key(a, old.data.get("created_ts")) == b
-    termrepos.rename(a, "later", detach=False)                                      # its notes are found after a rename too
-    a = str(tmp_path / "x" / "later")
-    assert ccb("repo", "leave", a)[0] == 0
-    assert listed(a) == want and listed(b) == [[], [], []] and names.resolve("P1", repo=a) == old.id
-    assert names.resolve("P2", repo=b) == theirs.id and repoid.handed() == []
+    ps, _want = [plan(a, "one"), plan(b, "two")], made_in(a)
+    for p in ps:
+        p.update(status="done")
+    close_reqs()
+    logs.write("from b", repo=b, by="t", kind="milestone")
+    m = delete(a, tmp_path)
+    if how == "restore":
+        termback.restore(m)
+    else:
+        git_repo(a, URL)
+        termrepos.register(a)
+    assert repoid.clones(a) == [b, a] and len(repoid.handed()) == 1
+    return a, b
 
 
-def test_repo_id_a_leave_changes_only_its_own_notes(tmp_path):
+def no_leave(tmp_path, how, on=None):
+    a, b = with_notes(tmp_path, how)
+    was = state(on, a, b)
+    for clone in (a, b):
+        code, _, err = ccb("repo", "leave", clone)
+        assert code == 2 and "was once deleted or moved by hand" in err and f"git clone {clone} <new folder>" in err, err
+        for fn in (repoid.leave, lambda p: repoid._by(repoid_rows.leave_in, p, tasks_go=True)):        # no other caller goes round it
+            with pytest.raises(ValueError, match="Nothing was changed"):
+                fn(clone)
+    assert state(on, a, b) == was
+    new, c = str(tmp_path / "new"), git_repo(tmp_path / "c")                        # what the refusal says works
+    mq.git("clone", "-q", a, new, cwd=tmp_path)
+    termrepos.register(c)
+    assert repoid.key(new) not in (repoid.key(a), repoid.key(c))
+    assert ccb("repo", "join", new, c)[0] == 0 and repoid.key(new) == repoid.key(c)
+    assert ccb("repo", "leave", new)[0] == 0 and repoid.key(new) != repoid.key(c)   # no note in that one
+
+
+def no_join(tmp_path, on=None):
+    a, b = with_notes(tmp_path, "restore")
+    r, d = git_repo(tmp_path / "r"), git_repo(tmp_path / "d")                       # `r` is not on the list: nor is it after the refusal
+    os.rename(b, b + "-away")                                                       # else `join` wants a leave first
+    was = state(on, a)
+    code, _, err = ccb("repo", "join", a, r)
+    assert code == 2 and "was once deleted or moved by hand" in err, err
+    for fn in (lambda: repoid.join(a, r), lambda: repoid._by(lambda rows, p: repoid_rows.join_in(rows, p, next(iter(rows))) if repoid_rows.leave_in(rows, p)
+                                                              else None, a, tasks_go=True)):
+        with pytest.raises(ValueError, match="Nothing was changed"):
+            fn()
+    assert state(on, a) == was
+    os.rename(b + "-away", b)
+    mine = plan(d, "of d")
+    assert ccb("repo", "join", d, a)[0] == 0 and repoid.key(d) == repoid.key(a)     # into a repository with notes: allowed
+    assert mine.id in [t.id for t in tasks.all_tasks() if repoid.key(t.data["repo"]) == repoid.key(a)]
+
+
+@pytest.mark.parametrize("how", ["restore", "new checkout"])
+def test_repo_id_no_leave_from_a_repository_with_notes(home, tmp_path, bin_, how):
+    no_leave(tmp_path, how)
+
+
+def test_repo_id_no_join_to_another_from_a_repository_with_notes(home, tmp_path, bin_):
+    no_join(tmp_path)
+
+
+@pytest.mark.parametrize("gone", [False, True])
+def test_repo_id_no_join_of_a_first_clone_while_others_are_on_the_list(home, tmp_path, bin_, gone):
+    a, b = two_clones(tmp_path)
+    r = git_repo(tmp_path / "r")                                                    # not on the list: nor is it after the refusal
+    pa, pb = plan(a, "one"), plan(b, "two")
+    for p in (pa, pb):
+        p.update(status="done")
+    if gone:
+        shutil.rmtree(b)
+    was = state(None, a, b)
+    code, _, err = ccb("repo", "join", a, r)
+    assert code == 2 and "is the first clone of its repository" in err and b in err, err
+    under_lock = lambda rows, p: repoid_rows.join_in(rows, p, rows.setdefault("other", repoid_rows.new_row(r, repoid_rows.machine())) and "other")
+    for fn in (lambda: repoid.join(a, r), lambda: repoid._by(under_lock, a, tasks_go=True)):        # no other caller goes round it
+        with pytest.raises(ValueError, match="Nothing was changed"):
+            fn()
+    assert state(None, a, b) == was
+    new = str(tmp_path / "new")                                                     # everything the refusal names works
+    mq.git("clone", "-q", a, new, cwd=tmp_path)
+    assert ccb("repo", "join", new, r)[0] == 0 and repoid.key(new) == repoid.key(r)
+    code, _, err = ccb("repo", "forget", b, "--confirm", "mine") if gone else ccb("repo", "leave", b)
+    assert code == 0 and repoid.clones(a) == [a] and repoid.handed() == [], err
+    assert ccb("repo", "join", a, r)[0] == 0 and repoid.key(a) == repoid.key(r)     # alone: as before
+
+
+def test_repo_id_the_rule_on_the_rows(tmp_path):
     a, b, c = (checkout(tmp_path / n) for n in "abc")
     clone = lambda m, p: {"machine": m, "path": p}
-    rows = {"r": {"clones": [clone("m1", p) for p in (a, b, c)] + [clone("m2", b), clone("m2", c)]}}
-    repoid_rows.drop_in(rows, b, "m2")
-    repoid_rows.drop_in(rows, a, "m1"), repoid_rows.drop_in(rows, b, "m1")
-    repoid_rows.meet_in(rows, b, "m1", back=True)
-    notes = lambda: [(h["machine"], h["old"], h["new"]) for h in rows["r"].get("handed", ())]
-    assert notes() == [("m2", b, c), ("m1", a, b), ("m1", b, c)]
-    repoid_rows.leave_in(rows, b, "m1")
-    assert notes() == [("m2", b, c), ("m1", a, c)]                                  # what was in the first one stays with the repository
-    repoid_rows.meet_in(rows, a, "m1", back=True)
-    repoid_rows.leave_in(rows, a, "m1")
-    assert notes() == [("m2", b, c)]
-
-
-def test_repo_id_a_note_is_not_of_another_clone_that_has_the_path_now(tmp_path):
-    a, b, c = (checkout(tmp_path / n) for n in "abc")
-    rows = {"r": {"clones": [{"machine": "m1", "path": p} for p in (a, b, c)]}}
-    repoid_rows.drop_in(rows, a, "m1")
-    repoid_rows.move_in(rows, c, a, "m1")
-    repoid_rows.leave_in(rows, a, "m1")
-    assert [(h["old"], h["new"]) for h in rows["r"]["handed"]] == [(a, b)]
-
-
-def test_repo_id_the_notes_of_a_deleted_clone_go_along_with_a_join(home, tmp_path, bin_):
-    b, a = joined(tmp_path)
-    c = git_repo(tmp_path / "z" / "third")
-    termrepos.register(c)
-    termback.restore(delete(b, tmp_path))                                           # `a` is the first one now, the id is of the other's path
-    want = made_in(a)
-    close_reqs()
-    m = delete(a, tmp_path)
-    assert ccb("repo", "join", b, c)[0] == 0
-    termback.restore(m)
-    assert repoid.key(a) == repoid.key(c) and listed(c) == want
-    assert ccb("repo", "leave", a)[0] == 0 and listed(a) == want and listed(c) == [[], [], []]
+    note = lambda m: {"machine": m, "old": "/x/old", "new": a, "at": 1.0}
+    rows = {"r": {"clones": [clone("m1", a), clone("m1", b)], "handed": [note("m1")]}, "s": {"clones": [clone("m1", c)]}}
+    was = json.dumps(rows)
+    with pytest.raises(ValueError):
+        repoid_rows.leave_in(rows, b, "m1")
+    with pytest.raises(ValueError):
+        repoid_rows.join_in(rows, b, "s", "m1")
+    assert json.dumps(rows) == was
+    rows["r"]["handed"] = [note("m2")]                                              # of another machine: says nothing about the clones here
+    assert repoid_rows.leave_in(rows, b, "m1") and repoid_rows.join_in(rows, a, "s", "m1")
+    assert rows["s"]["handed"] == [note("m2")] and "handed" not in rows["r"]        # all of it is the other's now
 
 
 def test_repo_id_a_killed_rename_is_seen_by_a_process_that_read_before(home, tmp_path):
@@ -1224,15 +1302,13 @@ def test_store_repo_id_goals_and_requests_stay_when_the_first_clone_is_gone(on, 
     assert orch_goals.goal_new({}, b, "better", supersedes=want[1][0])[0]["id"] in listed(b)[1]
 
 
-def test_store_repo_id_a_restored_clone_that_leaves_takes_its_tasks_along(on, tmp_path, bin_):
-    a, b = two_clones(tmp_path)
-    t, want = plan(a, "one"), made_in(a)
-    t.update(status="done"), close_reqs()
-    termback.restore(delete(a, tmp_path))
-    assert [h["machine"] for h in rows(on)[sha(a)][2]["handed"]] == [repoid_rows.machine()] and listed(b) == want
-    assert ccb("repo", "leave", a)[0] == 0
-    assert on.admin(f"SELECT repo FROM tasks WHERE id = '{t.id}'") == [(repoid.key(a),)] and repoid.key(a) != repoid.key(b)
-    assert names_store.Repos().key(a, t.data.get("created_ts")) == a and listed(a) == want and listed(b) == [[], [], []]
+@pytest.mark.parametrize("how", ["restore", "new checkout"])
+def test_store_repo_id_no_leave_from_a_repository_with_notes(on, tmp_path, bin_, how):
+    no_leave(tmp_path, how, on)
+
+
+def test_store_repo_id_no_join_to_another_from_a_repository_with_notes(on, tmp_path, bin_):
+    no_join(tmp_path, on)
 
 
 def test_store_repo_id_private_goes_for_every_clone(on, tmp_path):

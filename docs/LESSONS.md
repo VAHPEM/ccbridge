@@ -74,6 +74,16 @@ or splitting a run into parallel tasks. One section per trap. Add one only when 
 - **Rule:** test such rules under a real PTY host too (`tests/test_term_pane_exemption.py`). A script that simulates a
   pane from inside a job removes `CCBRIDGE_KILL_TAG` first.
 
+## One recording of a program does not say how the running ones behave (26 Dec 2026)
+- **Trap:** Claude Code, started once for a recording, came up in its fullscreen renderer. We took that for every pane and
+  looked for the moving input box in the page.
+- **Showed up:** a read-only probe of the running panes: 2 of 14 were in the classic renderer, where the input box scrolls
+  away. The first idea had been right.
+- **Rule:** when a program chooses its own mode, look at the instances that show the fault, and set the mode instead of
+  relying on the choice.
+- **Trap:** a fullscreen program draws nothing on a SIGWINCH at an unchanged size, nor when the size changes and is back at
+  once. A redraw needs a size that differs for about 0.1 s (`termframe.Redraw` waits 0.25 s).
+
 ## Secrets leak through channels nobody thinks of
 - **Trap:** a secret in an env variable, argv, URL query, log or printed output.
 - **Showed up:** `ps -Eww` showed the pane token to any worker; the token reached a 0644 server log; `term open` in a
@@ -2024,6 +2034,15 @@ Task t1210-101819-ccbridge-terminal-window; code `ccbridge/winstart.py` (opens),
 - **Now:** `orch_review.run_demo` runs a demo in `runner.child_env()`; test
   `test_review_demo_env_without_ccbridges_checkout`.
 - **Rule:** a finding that was not reproduced is run once by hand before it is dropped.
+
+## A clean-up that must outlive its job cannot run in the job's unit (26 Dec 2026)
+- **Trap:** a hard kill of a job's systemd unit takes every process in it along, also the one that was to remove the job's containers.
+- **Now:** the server of the broker of `ccbridge test` gets a scope of its own.
+- **Rule:** what cleans up after a job runs outside the job's unit; test it by killing the whole unit.
+
+## A test id with a space cannot be run again alone (26 Dec 2026)
+- **Trap:** a reader of pytest's `FAILED` lines that stops at the first space cuts an id like `x[unit stopped]`, and the re-run finds no test (the merge queue's did, 26 Dec 2026).
+- **Rule:** parameter values with spaces get `ids=` without any.
 
 ## A broker's socket in the box, and its server's data (2026-12-25)
 - **What happened:** the socket was a mount of its own in the box, so nobody could remove it. The folder around it was no mount: a job renamed

@@ -20,7 +20,7 @@ import time
 
 from . import config
 from .repoaddr import top
-from .repoid_rows import Table, drop_in, join_in, leave_in, machine, meet_in, move_in, name_in, new_row, path_hash
+from .repoid_rows import Table, drop_in, fixed, join_in, leave_in, machine, meet_in, move_in, name_in, new_row, path_hash
 
 FILE = "repos.json"
 FRESH = 5.0                    # seconds the rows of the store are kept
@@ -365,9 +365,22 @@ def _by(fn, path, tasks_go=False):
     return _change(lambda rows: fn(rows, real))
 
 
+def may_go(clone, join=False):
+    """ValueError when `clone` cannot be taken out of its repository (`fixed`; `join`: to another one). Asked before `join` and
+    `leave` write anything; what counts is the same question under the lock (`join_in`, `leave_in`)."""
+    t, real = table(), top(clone)
+    rid, had = t.find(real)
+    why = had and fixed(t.rows[rid], real, t.here, join)
+    if why:
+        raise ValueError(why)
+
+
 def join(clone, repo):
     """`ccbridge repo join`: -> whether something changed."""
-    rid, real = meet(repo), top(clone)
+    real = top(clone)
+    if key(real) != key(repo):
+        may_go(real, join=True)
+    rid = meet(repo)
     if key(real) == rid and table().find(real)[1]:
         return False
     return _by(lambda rows, p: join_in(rows, p, rid), clone, tasks_go=True)
@@ -375,6 +388,7 @@ def join(clone, repo):
 
 def leave(clone):
     """`ccbridge repo leave`: -> the new id."""
+    may_go(clone)
     _keep_queue(clone)
     return _by(leave_in, clone, tasks_go=True)
 

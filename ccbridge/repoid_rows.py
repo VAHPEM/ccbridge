@@ -8,6 +8,7 @@ Settings, notes and pages lie in one home, so one machine never changes what ano
 import hashlib
 import os
 import re
+import shlex
 import time
 
 from . import config
@@ -200,32 +201,26 @@ def _hand(r, was, now, here, name=None):
             _call(r, here, name)
 
 
-def _moved(r, old, new, here):
-    """The clone `old` lies in `new` now: `is` in its notes of `handed` says so, for `_take_back`. The times are read with the path they have."""
-    for h in r.get("handed") or ():
-        if h.get("machine") in (None, here):
-            lies = h.get("is", h["old"])
-            if lies == old:
-                h["is"] = new
-            elif lies == new:
-                h["is"] = None                              # it was deleted; another one has its path
+def fixed(r, clone, here, join=False):
+    """Why `clone` cannot be taken out of its repository `r` (`leave_in`, `join_in`), or None. Once `handed` has a note of this machine, what
+    was made in one clone counts for another, and nothing tells whose a goal, a task or a log line would be after a parting. `join`: to another
+    repository, which the first clone cannot while others are on the list: they would be handed its work (`repo leave` never takes it)."""
+    if any(h.get("machine") in (None, here) for h in r.get("handed") or ()):
+        return (f"{clone} cannot be taken out of its repository: the first clone of it was once deleted or moved by hand, so what was made in one clone "
+                f"counts for another now. Nothing was changed. What works: `git clone {shlex.quote(clone)} <new folder>` makes a repository of its own, "
+                "which can be joined to another one")
+    mine = Table({}, here).clones(r)
+    if join and len(mine) > 1 and mine[0] == clone:
+        return (f"{clone} is the first clone of its repository, and others are on its list: {', '.join(mine[1:])}. Nothing was changed. What works: "
+                "take those out first, with `ccbridge repo leave <clone>`, or with `ccbridge repo forget <clone>` when its folder is gone and it has "
+                f"plans or tasks; or `git clone {shlex.quote(clone)} <new folder>` makes a repository of its own, which can be joined")
+    return None
 
 
-def _take_back(r, clone, here):
-    """`clone` leaves the repository, with what was made in it: what `handed` gave from it to the next first clone is its own again, and what
-    an earlier one had given to it goes to that next one."""
-    out, after = [], None
-    for h in reversed(r.pop("handed", None) or ()):
-        if h.get("machine") in (None, here):
-            if h.get("is", h["old"]) == clone:
-                after = h["new"]
-                continue
-            if after:                                       # each one's `new` is the `old` of the next
-                h, after = dict(h, new=after), None
-        if h["old"] != h["new"]:
-            out.insert(0, h)
-    if out:
-        r["handed"] = out
+def _may_go(r, clone, here, join=False):
+    why = fixed(r, clone, here, join)
+    if why:
+        raise ValueError(why)
 
 
 def meet_in(rows, real, here=None, back=False):
@@ -280,6 +275,8 @@ def join_in(rows, clone, rid, here=None):
     was, had = t.find(clone)
     if was == rid and had:
         return False
+    if had:
+        _may_go(rows[was], clone, t.here, join=True)
     r = rows[rid]
     for other in rows.values():
         if other is not r:
@@ -288,6 +285,7 @@ def join_in(rows, clone, rid, here=None):
             if had and not other["clones"]:                   # all of it is `rid` now, as its tasks are: also what a restore brings back
                 for c in other.pop("left", None) or ():
                     _left(r, c["path"], c.get("machine") or t.here, add=True)
+                # notes of other machines only: with one of this machine `clone` had to stay
                 more = [*(r.get("handed") or ()), *(other.pop("handed", None) or ())]
                 if more:
                     r["handed"] = sorted(more, key=lambda h: h["at"])[-WAS_MAX:]
@@ -302,8 +300,8 @@ def leave_in(rows, clone, here=None):
     rid = t.paths.get(clone)
     if rid is None or len(rows[rid].get("clones") or ()) < 2:
         raise ValueError(f"{clone} is not one of several clones of a repository: nothing was changed")
+    _may_go(rows[rid], clone, t.here)
     _without(rows[rid], clone, t.here)
-    _take_back(rows[rid], clone, t.here)
     new, n = path_hash(clone), 2
     while new in rows and not (rows[new].get("gone") and not rows[new].get("clones") and not rows[new].get("left")):
         new, n = hashlib.sha256(f"{clone}\0{n}".encode("utf-8", "surrogateescape")).hexdigest()[:12], n + 1
@@ -347,7 +345,6 @@ def move_in(rows, old, new, here=None):
                       ([] if known else [{"machine": t.here, "path": new}])
         r["was"] = ([p for p in r.get("was") or () if p not in (old, new)] + [old])[-WAS_MAX:]
         r.pop("gone", None)
-        _moved(r, old, new, t.here)
         name_in(rows, rid, here)
     return rid
 

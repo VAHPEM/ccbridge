@@ -16,7 +16,8 @@ history of a repo whose folder is gone (`termforget`; no --confirm: prints what 
 back (`termback`: every path of the manifest is checked, nothing is written over). `repo private <path-or-name>` and
 `repo share` set in the store whose a repository is (`store_people`; refused while config store is off). `repo clones [REPO]` prints the
 folders of each repository on this machine with its id, `repo join <clone> <repo>` makes a folder a clone of a repository, `repo leave <clone>`
-takes it out again (`repoid`). `add`, `new`, `rename`, `delete`,
+takes it out again (`repoid`; both are refused for a clone whose repository's first clone was once deleted or moved by hand,
+and for the first clone while others are on the list). `add`, `new`, `rename`, `delete`,
 `forget`, `restore`, `join` and `leave` write, so they are guarded like every orchestrator command that
 writes (`refuse_inside_worker`)."""
 import json
@@ -25,6 +26,10 @@ import shlex
 
 from . import mergeq, orchestrator, orch_ident, proctree, repoid, store_people, termback, termdelete, termforget, termguard, termrepos
 from .cli_base import UsageError
+
+
+FIXED = ("Refused when the first clone of the repository it is in now was once deleted or moved by hand: whose the work is could not be told. A "
+         "`git clone` of the folder at a new path works instead. Refused too for the first clone while others are on its repository's list.")
 
 
 def cmd_repo(args):
@@ -176,6 +181,7 @@ def _idle(clone):
 def _join(ref, repo):
     clone, first = _checkout(ref), _checkout(repo)
     if repoid.key(clone) != repoid.key(first):
+        repoid.may_go(clone, join=True)
         if len(repoid.clones(clone)) > 1:
             raise ValueError(f"{clone} is one of several clones already: `ccbridge repo leave` first")
         _idle(clone)
@@ -188,6 +194,7 @@ def _join(ref, repo):
 
 def _leave(ref):
     clone = _checkout(ref)
+    repoid.may_go(clone)
     if not repoid.further(clone):
         raise ValueError(f"{clone} is the first or only clone of its repository: take another one out. Nothing was changed")
     _idle(clone)
@@ -221,9 +228,10 @@ def add_more_parsers(rsub, one):
     p = rsub.add_parser("clones", help="every repository's fixed id and its folders")
     p.add_argument("repo", nargs="?", help=one)
     p.add_argument("--json", action="store_true")
-    p = rsub.add_parser("join", help="make a folder a clone of a repository: one id, one merge queue, one set of short names")
+    p = rsub.add_parser("join", help="make a folder a clone of a repository: one id, one merge queue, one set of short names",
+                       description="Make a folder a clone of a repository. " + FIXED)
     p.add_argument("clone", help="the folder of the clone")
     p.add_argument("repo", help=one)
-    rsub.add_parser("leave", help="make a clone a repository of its own again").add_argument("clone", help="the folder of the clone")
+    rsub.add_parser("leave", help="make a clone a repository of its own again", description="Make a clone a repository of its own again. " + FIXED).add_argument("clone", help="the folder of the clone")
     for op, text in (("share", "everybody's again"), ("private", "yours alone: on nobody else's lists")):
         rsub.add_parser(op, help=f"make a repo {text} (store on)").add_argument("repo", help=one)

@@ -101,6 +101,21 @@ class TestFastSuite(unittest.TestCase):
         rc, out, _ = self.suite("--", "tests/test_bad.py::test_good")
         self.assertEqual(rc, 0, out)
 
+    def test_fastsuite_ids_with_a_space_in_the_brackets_are_whole(self):
+        self.put(self.tree, "test_spaced.py",
+                 "import pytest\n"
+                 "@pytest.mark.parametrize('case', ['unit stopped-on', 'x - y', '[a b]', 'x[0] is y', 'a] b'])\n"
+                 "def test_spaced(case):\n    assert case == 'never'\n")
+        want = ["tests/test_spaced.py::test_spaced[unit stopped-on]", "tests/test_spaced.py::test_spaced[x - y]",
+                "tests/test_spaced.py::test_spaced[[a b]]", "tests/test_spaced.py::test_spaced[x[0] is y]",
+                "tests/test_spaced.py::test_spaced[a] b]"]
+        rc, out, ids = self.suite("--")
+        self.assertEqual((rc, ids), (1, want), out)
+        rc, out, ids = self.suite("--", *want)     # each id one argument: the re-run finds them
+        self.assertEqual((rc, ids), (1, want), out)
+        self.assertNotIn("not found", out)
+        self.assertEqual(mergeq_patch.FAIL_RE.findall(f"ERROR [worker\nFAILED {want[0]}\n"), ["[worker", want[0]])
+
     def test_fastsuite_a_file_that_does_not_import_names_itself(self):
         self.put(self.mast, "test_noimport.py", "import no_such_module_here\n")
         rc, out, ids = self.suite()

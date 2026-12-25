@@ -13,6 +13,9 @@ and logged in to the Terminal tab. No browser takes part. On a Mac the command s
 - **Keys:** F5 does what "Reload" does: it checks the board and the login, then loads the page again with every changed
   script. Ctrl+Shift+C copies, Ctrl+Shift+V pastes, a middle click pastes the selected text. All other keys go to the
   page; Ctrl+R too, it is the shell's history search.
+- **Scrolling a Claude pane:** the wheel scrolls the conversation, the input box stays at the bottom and takes what you
+  type. To select text for Ctrl+Shift+C or a middle click, hold Shift while you drag; without Shift the drag is Claude
+  Code's own selection. A pane started before 26 Dec 2026 may still lose the box: restart it (it keeps the conversation).
 - **A held Backspace** goes to the page only as fast as the page takes it, so deleting stops with the key. On a busy page
   it deletes more slowly. A WebKitGTK before 2.40 cannot tell how fast that is: every repeat goes to the page there, and
   deleting can go on after the release (tested only with a stand-in for such a version).

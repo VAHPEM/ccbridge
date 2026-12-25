@@ -127,6 +127,17 @@ def subject(d, task):
     return tree or "", f"this tests the tree under review, {tree}" if of else "", any(_lab(x) for x in (d, task, impl))
 
 
+def told(cfg, d):
+    """Is a session of the task with data `d` told of `ccbridge test`? Where its job gets a broker: see `for_job`."""
+    if not _wanted(cfg):
+        return False
+    try:
+        tree, _, lab = subject({**d, "cwd": d.get("workdir")}, d)
+        return bool(tree) and not lab and repoid.listed(cfg["test_env"], locate(tree)[1])
+    except Exception:       # noqa: BLE001 - a sentence never keeps a task from its start
+        return False
+
+
 def _open(cfg, tree, note, root):
     """-> a started Broker; None where the tree's repository is not in config test_env. SetupError: that repository is in it, but the
     tree is refused."""

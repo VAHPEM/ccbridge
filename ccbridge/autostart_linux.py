@@ -51,13 +51,17 @@ def unit_path():
     return Path(os.path.expanduser("~")) / ".config" / "systemd" / "user" / UNIT
 
 
-def _run(argv, timeout):
+def session_env():
     env = dict(os.environ)
     if not env.get("XDG_RUNTIME_DIR") and os.path.isdir(f"/run/user/{os.getuid()}"):
         env["XDG_RUNTIME_DIR"] = f"/run/user/{os.getuid()}"       # how systemctl finds the user's systemd
+    return env
+
+
+def _run(argv, timeout):
     try:
         p = subprocess.run(argv, capture_output=True, text=True, errors="replace", timeout=timeout,
-                           stdin=subprocess.DEVNULL, env=env)
+                           stdin=subprocess.DEVNULL, env=session_env())
     except (OSError, subprocess.SubprocessError) as e:
         return 1, str(e)
     return p.returncode, (p.stdout + p.stderr).strip()

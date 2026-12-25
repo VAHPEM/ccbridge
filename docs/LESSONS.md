@@ -1999,3 +1999,11 @@ Task t1210-101819-ccbridge-terminal-window; code `ccbridge/winstart.py` (opens),
 - **Showed up:** `bwrap: Can't find source path .../ccbridge-box/<job>`, now and then, when test files ran side by side.
 - **Rule:** after the lock compare the open file with the one at the path (`box_login._locked`), in the starter and in the
   sweeper; touch what the lock guards only after that. Simplest: never unlink a lock file.
+
+## A stand-in package without `__init__.py` loses to PYTHONPATH (26 Dec 2026)
+- **Trap:** a test ran `python -m ccbridge` in a folder with a fake `ccbridge/__main__.py` only. That is a namespace
+  package: a real `ccbridge` anywhere later on the path wins over it, though the folder comes first.
+- **Showed up:** green by hand; in the merge queue, which sets PYTHONPATH, the real `watch --once` started, never printed
+  the awaited line, and the read without a limit held the queue for 900 s.
+- **Rule:** a stand-in package has an `__init__.py` and an environment without `PYTHON*`; a wait for a child's output has a
+  bound that ends the child. Run such a test once with PYTHONPATH naming a checkout.

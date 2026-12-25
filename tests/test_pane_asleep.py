@@ -7,6 +7,7 @@ import json
 import os
 import subprocess
 import sys
+import threading
 import time
 
 import pytest
@@ -71,6 +72,7 @@ def test_turn_end_unwatched_as_the_real_hook_command(owner):
     """`python3 -I termhook.py`, a real `ps`: a watch under the pane's process lets the turn end, none refuses it."""
     fake = config.home() / "fake"
     (fake / "ccbridge").mkdir(parents=True)
+    (fake / "ccbridge" / "__init__.py").write_text("")            # without it a ccbridge on PYTHONPATH wins
     (fake / "ccbridge" / "__main__.py").write_text("import time\nprint('up', flush=True)\ntime.sleep(120)\n")
     ptyhost.write_json(str(owner / "state.json"), dict(termsess.read_state(owner), child_pid=os.getpid()))
 
@@ -79,11 +81,16 @@ def test_turn_end_unwatched_as_the_real_hook_command(owner):
                            input=json.dumps({"hook_event_name": "Stop", "last_assistant_message": "Done."}), timeout=30)
         assert r.returncode == 0 and r.stderr == ""
         return r.stdout
-    watch = subprocess.Popen([sys.executable, "-m", "ccbridge", "watch", "--once"], cwd=str(fake), stdout=subprocess.PIPE)
+    watch = subprocess.Popen([sys.executable, "-m", "ccbridge", "watch", "--once"], cwd=str(fake), stdout=subprocess.PIPE,
+                             env={k: v for k, v in os.environ.items() if not k.startswith("PYTHON")})
+    hang = threading.Timer(60, watch.kill)                         # only a hang gets there: the line is then b""
+    hang.start()
     try:
         assert watch.stdout.readline() == b"up\n"
+        hang.cancel()
         assert stop() == ""
     finally:
+        hang.cancel()
         watch.kill()
         watch.wait()
         watch.stdout.close()

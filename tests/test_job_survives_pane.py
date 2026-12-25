@@ -40,6 +40,9 @@ STARTER = ("import sys, time; from ccbridge import jobs; jobs.spawn_runner(jobs.
            "time.sleep(60 if sys.argv[2] == 'stays' else 0)")
 
 
+OLD_START = mock.patch("ccbridge.jobunit.on", lambda cfg=None: False)     # a test of the double fork itself
+
+
 class TestJobSurvivesPane(RestartBase):
     def job_in_pane(self, starter):
         """-> (pane dir, job) once the job's worker runs; the job was started by a process of pane 1."""
@@ -88,6 +91,7 @@ class TestJobSurvivesPane(RestartBase):
         self.assertNotIn(ptyhost.HOST_TAG_VAR, got["env"])
         self.finishes(job)
 
+    @OLD_START
     def test_job_survives_pane_runner_is_still_refused(self):
         """The runner's own environment has no CLAUDECODE: its fresh tag refuses, as the pane's tag did before."""
         host, outer = proctree.new_tag(), proctree.new_tag()
@@ -115,12 +119,14 @@ class TestJobSurvivesPane(RestartBase):
         self.assertNotEqual(host, self.host())
         self.finishes(job)
 
+    @OLD_START
     def test_job_survives_pane_failed_start_is_reported(self):
         job = jobs.new_job("broken", "claude")
         with mock.patch.object(jobs, "_DETACH", "raise SystemExit(3)"), self.assertRaisesRegex(OSError, "exit 3"):
             jobs.spawn_runner(job)
         self.assertIsNone(job.runner_pid)
 
+    @OLD_START
     def test_job_failed_start_ends_the_command_cleanly(self):
         """Review round 2 F4: `ccbridge run` says it in one line, exit 1, and the job is recorded as failed."""
         fake = self.tmp / "claude"
@@ -136,6 +142,7 @@ class TestJobSurvivesPane(RestartBase):
         self.assertRegex(err.getvalue(), r"\Accbridge: .*the runner did not start \(exit 3\).*\n\Z")
         self.assertEqual([j.meta["status"] for j in jobs.all_jobs()], ["failed"])
 
+    @OLD_START
     def test_job_start_interrupts_wait_for_the_runner_pid(self):
         """Review round 2 F3: interrupts (two here) during the start are raised only once the runner's pid is known."""
         job, real, fired = jobs.new_job("interrupted", "claude"), jobs.subprocess.Popen.wait, []

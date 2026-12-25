@@ -181,10 +181,10 @@ def _cards():
     if text is None:
         return None
     out = []
-    for line in text.splitlines():
+    for i, line in enumerate(text.splitlines()):
         c = [x.strip() for x in line.split(",")]
         if len(c) == 8:
-            out.append({"uuid": c[0], "name": c[1], "used": _mib(c[2]), "total": _mib(c[3]), "load": _num(c[4]),
+            out.append({"card": i, "uuid": c[0], "name": c[1], "used": _mib(c[2]), "total": _mib(c[3]), "load": _num(c[4]),
                         "power": _num(c[5]), "power_limit": _num(c[6]), "temp": _num(c[7]), "programs": {}})
     by = {g["uuid"]: g["programs"] for g in out}
     text = _out(["nvidia-smi", "--query-compute-apps=gpu_uuid,pid,used_memory", "--format=csv,noheader,nounits"]) or ""

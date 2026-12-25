@@ -165,6 +165,11 @@ class Handler(http.server.BaseHTTPRequestHandler):
         sys.stderr.write(scrub("%s - - [%s] %s" % (self.address_string(), self.log_date_time_string(),
                                                     format % args)).translate(CONTROL) + "\n")
 
+    def log_request(self, code="-", size="-"):
+        from . import webapi
+        if str(getattr(code, "value", code)) not in ("200", "304") or self.path.split("?", 1)[0] != webapi.LIVE:
+            super().log_request(code, size)              # a page's question of every second fills no log
+
     def refuse(self):
         self.send_error(403, "Forbidden: unknown Host")
 

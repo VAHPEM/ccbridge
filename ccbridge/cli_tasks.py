@@ -3,7 +3,7 @@
 import argparse
 import os
 
-from . import ab_experiment, billing, cli_names, config, digest, jobs, jobtokens, localmodel, orchestrator, resources, tasks, untrusted
+from . import ab_experiment, billing, cli_names, cli_next, config, digest, jobs, jobtokens, localmodel, next_step, orchestrator, resources, tasks, untrusted
 from .cli_base import UsageError, check_mode, read_text_arg, title_of
 from .cli_board import cmd_tick
 from .runner import chrome_fields
@@ -51,7 +51,7 @@ def cmd_task_new(args):
     _billing_check(bill, args, holds, mast_policy is not None)     # ... nor for work Mast was chosen for
     spec = read_text_arg(args.spec, "spec")
     checklist = read_text_arg(args.checklist, "checklist")
-    title = args.title or title_of(spec, "task")
+    title, nxt = args.title or title_of(spec, "task"), cli_next.fields(args)
     # REQ-16 C3: a verify that already passes on the base refuses the task before anything exists
     mast_lines = mast_lines + orchestrator.verify_lint(
         cfg, args.repo, checklist, getattr(args, "allow_passing", None), args.worktree, args.link or [],
@@ -61,7 +61,7 @@ def cmd_task_new(args):
         model=args.model or "", mode=check_mode(args.permission_mode) if args.permission_mode else None,
         sets=args.set or [], allow_labhand=args.allow_labhand, allow_mac=allow_mac, window=not args.no_window,
         holds=holds, mast_policy=mast_policy, mast_auto=mast_rec, plan=plan, chrome=args.chrome,
-        no_ab=bool(getattr(args, "no_ab", False)), extra={"billing": bill} if bill else None, **rq)
+        no_ab=bool(getattr(args, "no_ab", False)), extra=dict({"billing": bill} if bill else {}, **nxt) or None, **rq)
     print("\n".join(mast_lines + lines))
     print(f"  dossier {t.dir}")
     print(cli_names.line(t))
@@ -131,6 +131,8 @@ def cmd_task_show(args):
     if d.get("mode") == "plan":
         print("links " + (", ".join(f"{k} -> {v}" for k, v in sorted(
             links.items(), key=lambda kv: (len(kv[0]), kv[0]))) if links else "none") + " (`ccbridge plan link`)")
+    if low := next_step.low_left(d):
+        print(low)
     ve = d.get("needs_ve") if isinstance(d.get("needs_ve"), dict) else None
     if ve:
         print(f"NEEDS VE: {ve.get('question')} (since {ve.get('since')}; `ccbridge task ask-ve {t.id} --clear`)")

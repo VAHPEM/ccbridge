@@ -362,6 +362,20 @@ def warning(cfg, t, reviews=None, fresh=False):
         return None
 
 
+def of_view(cfg, t, v, ts, rcache):
+    """`warning` of a settled task, else None. `ts`: every task; {impl id: its reviews} is built once
+    per board into `rcache` (one task.json read per task, only when a task is settled)."""
+    if not settled(v) or exempt(t.data):
+        return None
+    if "reviews_of" not in rcache:
+        rcache["reviews_of"] = {}
+        for r in ts:
+            of = r.data.get("review_of")
+            if of:
+                rcache["reviews_of"].setdefault(of, []).append(r)
+    return warning(cfg, t, rcache["reviews_of"].get(t.id, []))
+
+
 def skip(cfg, t, why):
     """`review skip`: record the decision for the current tree (task.json `review_skip`, decisions.md). -> lines."""
     why = (why or "").strip()

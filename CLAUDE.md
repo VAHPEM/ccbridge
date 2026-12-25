@@ -27,7 +27,7 @@ tasks, ledger review, finish. `docs/ARCHITECTURE.md`: internals, invariants in f
 | `names.py` `names_store.py` `cli_names.py` | short names (P3 · T2), `rename` |
 | `orch_board.py` `orch_quiet.py` | board, signals, tick, quiet |
 | `orch_problems.py` `orch_review.py` `cli_review.py` `review_check.py` `review_snap.py` `review_need.py` `review_delta.py` | ledger review, `problem`; `review` |
-| `orch_auto.py` `orch_trigger.py` `orch_vlint.py` | auto round, `continue` log, verify lint |
+| `orch_auto.py` `orch_trigger.py` `orch_vlint.py` `next_step.py` `cli_next.py` | auto round, `continue` log, verify lint; next step by rule |
 | `resources.py` | `--hold`, THE start lock `lock()`, `arbiter_order` |
 | `tasks.py` `ledgerio.py` | task dossier; channel into beacon's ledger |
 | `boardserver.py` `proctree.py` `procenv.py` | `ensure_server`; tree kill, env |

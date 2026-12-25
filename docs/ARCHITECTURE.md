@@ -50,6 +50,8 @@ invariant and of the test notes. CLAUDE.md is the map read on every turn; open t
 | `ccbridge/review_check.py` | the findings contract's checker, standard library only, no ccbridge import: `check(review_dir)` -> (findings, errors); run as a script by the review checklist's P3 (`python3 <path> review`), imported by `orch_review` (one rule set) |
 | `ccbridge/review_snap.py` | `review new`'s pre-review snapshot (Eureka REQ-20), taken before the review task exists: `take(impl, rid, review_spec, droppings)` -> `<impl dossier>/reviews/<rid>/pre/` (`diff.patch` = `git diff <base_commit> -- .` of the implementer's workdir, `untracked/` = `git ls-files -o --exclude-standard` minus wiring (`WIRING`) and `finish_exclude` droppings, `spec.md`, `review-spec.md`, `TAKEN`); `drop` when no review task was created. Section "Automatic round". |
 | `ccbridge/orch_auto.py` | REQ-16's automatic round (section "Automatic round"): `auto_round(cfg, window)` -> (tick lines, watch items), called by the Factory `tick`; `_review` (a settled review -> `orchestrator.review_apply`, claim `auto_review`), `continue_ready` / `_continue` (only `continue` left -> `orchestrator.continue_task`, claim `auto_continue` = the job id). |
+| `ccbridge/next_step.py` | the next step by rule (section "Automatic round", "The next step by rule"): `run(cfg)` -> tick lines, `next_of` (the one step now), `by_hand` / `_rule_lock` (flocks), `items` / `say` (board), `low_left` |
+| `ccbridge/cli_next.py` | `task new --review-focus / --review-focus-file`, `hand` (rules held off a task while a command by hand runs) |
 | `ccbridge/orch_trigger.py` | the logged `continue` (REQ-16 C1): `capture(t)` before the start -> `Logger.log(job, lines)` after it writes `## <time> · continue <id>` + one `key=value; ...` line; `trigger(t, since)` (the last `TRIGGERS` op since the job end), `last_decision`, `pane()` (pane number / dir from the PTY-host ancestry), `auto_mode()` (a thread-local: continues inside are `mode=auto`), `repo_on(cfg, t)` (config `auto_round`). |
 | `ccbridge/orch_vlint.py` | `task new`'s verify lint (REQ-16 C3): `parse` (beacon's checklist numbering, `orch_decisions._ITEM` / `_INNER`), `allowed` (`--allow-passing P<n>[,P<n>]`, an id without a verify refused), `timeout_of` (`--set verify_timeout=`, `beacon_defaults`, beacon's 100 s), `lint` (scratch detached worktree at `--base` / HEAD with `worktree_links` / `--link`, or the checkout for `--worktree no` / no git; each verify through `ledgerio.run_check`; a pass not allowed -> `OrchestratorError`, nothing created). |
 | `ccbridge/resources.py` | exclusive lab resources (`--hold`, scheduling only): `parse` (`NAME_RE`, `WELL_KNOWN` incl. `mac-desktop`; `MAC` = `mac-desktop`, implied by `--allow-mac`), `lock()` (exclusive `fcntl.flock` on `<home>/resources.lock`: THE start lock, taken by every job start, task (`orch_tasks.start_task`) or single (`cli_jobs._new_job`), from its checks until the job's meta is written; `_race_hook` = the race tests' FIFO seam, "checked" called by every start), `holders` (from live jobs: `jobs.holds_now`), `blockers` (live holders + reservations by queued tasks ahead in `arbiter_order`) / `reason` ("waiting for R (held by TASK, job JOB)" / "waiting for R: behind TASK (high)"; fifo: "TASK queued earlier"), the arbiter (`arbiter_order`, `effective_level`, `lift`, `task_priority`, `owner_last_starts`, `queued_view` / `queued_ordered`, `explain`, `check_config`; section "Arbiter"), `report` (`ccbridge resources`, under one `jobs.ps_snapshot()`), `queued_oldest_first(ts=, statuses=)`; `orchestrator.set_holds` = `task hold`; tests `tests/test_resources.py` (`test_resource_lock_*`, `test_resource_cli_*`, `test_resource_race_*`, `test_resource_fifo_*`), `tests/test_arbiter_{order,slots_holds,mergeq}.py`, `tests/test_start_lock.py` (`test_start_lock_*`) |
@@ -686,7 +688,7 @@ The orchestrator's independent review of a task in two commands. Owner orchestra
   round runs one stat-only `git status` for an unchanged settled task and sees an edit made after the job (review
   F2); finish / enqueue / skip measure afresh.
 - Own change only (`review_delta`): every count (need, fix round, risk paths, `--since-review`) is the task's OWN
-  change, never code a merge of main brought in. Its own base: MERGE_HEAD while a merge is staged, else the
+  change, never code a merge of main brought in. Its own base: MERGE_HEAD while a merge of the base branch is staged (any other staged merge is the task's change), else the
   merge-base of HEAD with `base_branch` when the branch holds a committed merge of it (worktree tasks), else
   `base_commit`. A review stores its own base in `pre/BASE` (older snapshots: `base_commit`), a skip in
   `review_skip.base`. Same base on both sides: the tree diff as before; different bases: an interdiff by file of the
@@ -722,6 +724,35 @@ REQ-16 measured the flow (237 tasks) and cut only waiting, never a check step (C
   line says what to do. It never verifies, accepts or rejects anything. Output: a tick line and a watch line
   `<task>: auto: applied review ... / continued <id> (trigger ..., N s ago) / could not continue ...` (signal
   `auto:review:<rev>` / `auto:continue:<job>`; a read error: `auto:error:<task>`, watch only).
+- **The next step by rule** (`next_step`, `cli_next`), config `next_step` = `off` | `review` (default). Every
+  Factory `tick` (so every pane's `watch` round), the place that already notices a job's end, runs `next_step.run` before
+  the merge queue's step and the automatic round; no daemon, no model. A task is looked at when its last job ended by
+  itself (`done` / `needs_human` / `ended`), every problem is settled, and no question, candidate or proposed problem is open.
+  - Rule 1: `review_need.check` asks for a review -> `review_new` with task.json `review_focus` (else the standard focus); a fix
+    round with `--since-review`. Rule 2: a review with nothing that counts is closed: no finding -> `review_apply`; from the third
+    reviewed tree on (`review_late_rounds`) only low findings -> finished, the findings listed in decisions.md, their number in
+    task.json `low_left` (`task show` and the board: `N low findings left`), `review apply` by hand still works. Findings
+    that count: the automatic round, as before.
+  - Then the task waits for its orchestrator: no rule puts a task into the merge queue or sends one back from it. A rule that merged
+    marked tasks was built, reviewed three times and taken out: orchestrators wake within a minute, so it saved little and risked
+    much. What a later one would have to solve:
+    1. The decision goes stale: between queueing and main moving the mark can be cleared, the work can change, a review can open or
+       the task can start to wait for Ve; each is asked again right before main moves.
+    2. A finding above low stays a doubt until a problem or a skip settles it: over all rounds (a clean later review does not
+       settle it), and also when its demo did not run.
+    3. A red suite is the task's fault only when the base alone passes the same tests; else every marked task goes back at once.
+    4. A step has several writes (problem, note, start of the worker): a restart between any two of them finishes it, once.
+    5. What counts as the task's change: a side branch the worker merged in is its own, main's code and the wiring a finish removes are not.
+    6. A refused step stays refused only until the orchestrator decides anew: a new mark starts afresh, a command by hand takes over.
+  - What wins: Pause, Stop all, the usage limit (`blocked`, asked again under the lock), `orch_auto.held_back`, the start lock and
+    `max_parallel`, `auto_round_grace` s after the last decision that is not a rule's own. A command by hand (`cli_next.BY_HAND`,
+    around every handler in `cli.main`) holds the flocks `step.want` (first) and `step.lock`, both shared (commands never wait for each other); a rule needs `step.lock`
+    alone, at once, and `step.want` free, else it leaves the round to it. A command waits up to 120 s for a step already running.
+  - At most once: task.json `next_steps` holds a record per step key, written under `step.lock` before the step; a record without
+    `text` is a process that died in it: the step looks at what exists and finishes it. A refused step is recorded and
+    left to the orchestrator, never retried.
+  - Seen: decisions.md `by rule: <what> (instead of waiting for <command>)`, a board / tick / watch item with the signal
+    `auto:next:<task>:<key>` for 60 min, and on the board `by rule, <when>: <what>` before it happens. Tests `test_next_step.py`.
 - **Logged continue** (`orch_trigger`): `continue_task` captures the last job's end and trigger before it starts
   anything and, once the start or queueing succeeded, logs `## <time> · continue <id>` with ONE body line
   `trigger=<op>; mode=auto|manual; job_end_s=<n>; trigger_s=<n>; pane=<repo>:<n>; pane_id=<dir>` (or `pane=-`, G-11 F) (`-` for none;

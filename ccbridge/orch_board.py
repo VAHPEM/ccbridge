@@ -3,7 +3,7 @@
 import os
 import time
 
-from . import (config, digest, eureka_sleep, eureka_store, ext, jobs, jobtokens, ledgerio, logs, orch_decisions, orch_quiet,
+from . import (config, digest, eureka_sleep, eureka_store, ext, helper_quiet, jobs, jobtokens, ledgerio, logs, orch_decisions, orch_quiet,
                orch_reqclose, orch_reqtasks, names, orch_headsup, pause, pause_step, resources, review_need, small_path, stopall, stream, tasks, watch_round)
 from .orch_base import OrchestratorError, ledger_state
 from .orch_tasks import start_task
@@ -55,7 +55,7 @@ def task_view(cfg, t, held=None, queued=None, st=None, info=None):
          "worktree": bool(d.get("worktree")), "job": j.id if j else None, "job_status": j.status() if j else None,
          "elapsed": digest.fmt_dur(j.elapsed()) if j else "", "why": (j.result or {}).get("why") if j else None,
          "questions": [], "pending": [], "proposed": [], "problems": [], "ctx": 0, "error": d.get("finish_error") or d.get("error"),
-         "usage": None, "usage_ended": None, "billing": j.meta.get("billing") if j else None,
+         "usage": None, "usage_ended": None, "quiet": None, "billing": j.meta.get("billing") if j else None,
          "tokens": jobtokens.of_view(t), "token_alerts": []}
     if d.get("mode") != "plan" and st not in tasks.FINAL:
         v["token_alerts"] = jobtokens.alerts(cfg, t.id, j, v["job_status"], v["tokens"])
@@ -63,6 +63,7 @@ def task_view(cfg, t, held=None, queued=None, st=None, info=None):
     if run and j and j.meta.get("kind") == "beacon":
         if st == "running":
             v["usage"] = digest.usage_limit(run)             # a live job waiting for the usage limit's reset
+            v["quiet"] = helper_quiet.mark(cfg, j.dir, j.meta, run)      # shown on its row, never an item or a signal
         elif st == "needs_orchestrator" and (v["why"] or "").endswith("usage_limit"):
             v["usage_ended"] = digest.usage_limit(run, ended=True)
     if d.get("beacon_run") and os.path.exists(os.path.join(d["beacon_run"], "ledger.db")) and st not in tasks.FINAL:
@@ -184,6 +185,7 @@ def _line(v, indent="  "):
             + (f" · {v['arb']}" if v.get("arb") else "")
             + (f" · prio {v['prio']}" if v.get("prio", "normal") != "normal" else "")
             + (f" · {digest.usage_text(v['usage'])}" if v.get("usage") else "")
+            + (f" · {helper_quiet.text(v['quiet'])}" if v.get("quiet") else "")
             + (" · ended at the usage limit" if v.get("usage_ended") else ""))
 
 
@@ -194,7 +196,7 @@ def _req_mark(rid, state):
 
 def _req_states():
     """{REQ id: state}; no goal / REQ ever: nothing is read or created."""
-    if not (config.home() / "eureka").is_dir():
+    if not eureka_store.here():
         return {}
     return {r["id"]: r.get("state") for r in eureka_store.all_reqs()}
 

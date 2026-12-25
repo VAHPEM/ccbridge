@@ -58,6 +58,9 @@ class TestSubreaper(Base):
     def start(self, prompt, shed_in=None, nested=False):
         """The job, started under a subreaper; `shed_in`: its claude first leaves a daemon with that working dir;
         `nested`: that subreaper (`inner`: its pid) runs under another one."""
+        # the old start: a job in a unit of its own is `systemd --user`'s child, not the starter's subreaper's (test_job_units)
+        self.home.mkdir(exist_ok=True)
+        (self.home / "config.json").write_text('{"job_units": "off"}')
         self.orph, self.shed = self.tmp / "orphans.txt", self.tmp / "shed.pid"
         env = dict(self.env, FAKE_CLAUDE_ORPHANS=str(self.orph))
         if shed_in:

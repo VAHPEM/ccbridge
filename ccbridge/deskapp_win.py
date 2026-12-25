@@ -4,13 +4,15 @@ fake one). Everything that needs no window is in `deskapp`.
 
 One `Gtk.Application` per user (`APP_ID` on the session bus): a second start only activates the first, which comes to
 the front. The page is WebKit's only one; other origins never load (`on_policy`). In full screen a slim bar at the
-top holds Reload, Exit full screen, Minimize and Close; a normal window has them in its title bar. Keys: F11, and
-Ctrl+Shift+C / Ctrl+Shift+V as in every Linux terminal; all others go to the page. Closing the window ends only this
+top holds Reload, Exit full screen, Minimize and Close; a normal window has them in its title bar. Keys: F11, F5 (Reload;
+Ctrl+R stays the shell's) and Ctrl+Shift+C / Ctrl+Shift+V as in every Linux terminal; all others go to the page, a held
+Backspace only as fast as the page takes it (`too_fast`). Closing the window ends only this
 process: the board is a process of its own."""
 import os
 import signal
 import sys
 import threading
+import time
 
 from . import config, deskapp, orchestrator
 
@@ -39,6 +41,19 @@ data.setData("text/plain", text);
 box.dispatchEvent(new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true }));
 """
 
+# Resolves when the page gets the Backspace sent after it: one waiter for each, in order. Sent before the key itself
+TAKEN_JS = """
+if (!window.ccbTaken) {
+  window.ccbTaken = [];
+  addEventListener("keydown", (e) => {        // `code`: also one the input method took (keydown 229)
+    if ((e.code === "Backspace" || e.key === "Backspace") && ccbTaken.length) ccbTaken.shift()();
+  }, true);
+}
+await new Promise((taken) => ccbTaken.push(taken));
+"""
+UNTAKEN = 2           # this many Backspaces on the way to the page: a repeat more would only queue
+ANSWER_S = 1.0
+
 
 def load_gi():
     """-> the GObject modules the window uses, as one namespace."""
@@ -61,6 +76,8 @@ class App:
         self.state = deskapp.load_state()
         self.win = self.web = self.login = None
         self.busy = self.closing = self.on_link = self.pasting = False
+        self.down = set()                 # F5 and Backspace while held, by hardware code
+        self.untaken, self.sent_at = 0, 0.0         # Backspaces the page has not taken yet, when the last one went
         self.app = g.Gtk.Application(application_id=deskapp.APP_ID)
         self.app.connect("activate", self.on_activate)
         self.app.connect("shutdown", self.on_shutdown)
@@ -111,6 +128,8 @@ class App:
         box.pack_start(self.stack, True, True, 0)
         win.add(box)
         win.connect("key-press-event", self.on_key)
+        win.connect("key-release-event", self.on_key_up)
+        win.connect("focus-out-event", self.on_focus_out)
         win.connect("window-state-event", self.on_window_state)
         win.connect("delete-event", self.on_delete)
         if self.state["maximized"]:
@@ -233,6 +252,7 @@ class App:
         return True
 
     def on_crash(self, _web, reason):
+        self.untaken = 0
         self.status("The page's process ended", str(getattr(reason, "value_nick", reason)), failed=True)
 
     # ---- only the board loads here
@@ -274,11 +294,45 @@ class App:
         if ev.keyval == Gdk.KEY_F11 and not mods:
             self.toggle()
             return True
+        if ev.keyval == Gdk.KEY_F5 and not mods:
+            if ev.hardware_keycode not in self.down:        # held: one reload
+                self.down.add(ev.hardware_keycode)
+                self.reload()
+            return True
         if mods == (Gdk.ModifierType.CONTROL_MASK | Gdk.ModifierType.SHIFT_MASK):
             cmd = {"c": "Copy", "v": "Paste"}.get(chr(Gdk.keyval_to_unicode(ev.keyval)).lower())
             if cmd and self.stack.get_visible_child_name() == "web":
                 self.web.execute_editing_command(cmd)
                 return True
+        return ev.keyval == Gdk.KEY_BackSpace and self.too_fast(ev.hardware_keycode in self.down, ev.hardware_keycode)
+
+    def too_fast(self, repeat, code):
+        """-> True: this repeat of a held Backspace is dropped, the page has not taken the ones before it. WebKit keeps
+        the keys a busy page has no time for and hands them over later: it went on deleting for 1.5 s after the release.
+        A press always goes through; all do in a WebKit before 2.40, which cannot tell. After
+        ANSWER_S with no answer the count starts again: a lost one never blocks."""
+        call = getattr(self.web, "call_async_javascript_function", None)
+        if call is None:
+            return False
+        now = time.monotonic()
+        if now - self.sent_at > ANSWER_S:
+            self.untaken = 0
+        if repeat and self.untaken >= UNTAKEN:
+            return True
+        self.down.add(code)
+        self.untaken, self.sent_at = self.untaken + 1, now
+        call(TAKEN_JS, -1, None, None, None, None, self.on_taken)
+        return False
+
+    def on_taken(self, _web, _result):    # also when the page went away meanwhile: an error is an answer too
+        self.untaken = max(0, self.untaken - 1)
+
+    def on_key_up(self, _win, ev):
+        self.down.discard(ev.hardware_keycode)
+        return False
+
+    def on_focus_out(self, *_a):          # the release goes to another window
+        self.down.clear()
         return False
 
     def on_target(self, _web, hit, _mods):

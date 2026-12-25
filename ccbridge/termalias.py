@@ -334,7 +334,7 @@ def spellings(real, known):
     paths, want = set(), termguard.ident(real)
     eureka = (eureka_store.all_goals, eureka_store.all_reqs, eureka_store.all_ideas)        # they create the folder
     for read in (lambda: [t.data for t in tasks.all_tasks()], lambda: ext.call("tokaudit", "all_states", default=[]),
-                 *(eureka if (config.home() / "eureka").is_dir() else ()),
+                 *(eureka if eureka_store.here() else ()),
                  lambda: _met(), lambda: [read_json(str(p)) for p in logs.root().glob("*/repo.json")],
                  lambda: [{"repo": r[1]} for r in renames()]):
         try:

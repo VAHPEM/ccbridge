@@ -104,6 +104,70 @@ class Window(f.Case):
             self.assertTrue(a.on_key(None, f.key(ord(ch), f.CTRL | f.SHIFT)))
             a.web.execute_editing_command.assert_called_with(cmd)
 
+    def test_desktop_app_window_f5_reloads_once_per_press(self):
+        a = self.opened()
+        a.stack.get_visible_child_name.return_value = "web"
+        a.web.get_uri.return_value = BOARD + "/#/log"
+        a.on_cookie(mock.Mock(), None)
+        a.web.reload.reset_mock()
+        self.ensure.reset_mock()
+        for _ in range(3):                                  # held: one reload, and none of it reaches the pane
+            self.assertTrue(a.on_key(None, f.key(f.F5)))
+        self.assertEqual(self.ensure.call_count, 1)         # the Reload button's way: the board and the login first
+        a.on_cookie(mock.Mock(), None)
+        a.web.reload.assert_called_once_with()
+        self.assertFalse(a.on_key_up(None, f.key(f.F5)))
+        self.assertTrue(a.on_key(None, f.key(f.F5)))
+        self.assertEqual(self.ensure.call_count, 2)
+        self.assertFalse(a.on_key(None, f.key(f.F5, f.SHIFT)))
+        self.assertFalse(a.on_key(None, f.key(ord("r"), f.CTRL)))       # the shell's history search
+
+    def test_desktop_app_window_a_held_backspace_waits_for_the_page(self):
+        a = self.opened()
+        now, js = [100.0], a.web.call_async_javascript_function
+        clock = mock.patch.object(deskapp_win.time, "monotonic", lambda: now[0])
+        clock.start()
+        self.addCleanup(clock.stop)
+
+        def held(n):                                        # n repeats, 30 ms apart -> how many went to the page
+            got = 0
+            for _ in range(n):
+                now[0] += 0.03
+                got += not a.on_key(None, f.key(f.BACK))
+            return got
+        self.assertFalse(a.on_key(None, f.key(f.BACK)))     # the press
+        self.assertEqual(held(20), 1)                       # a busy page: two on the way, none queues behind them
+        taken = js.call_args[0][-1]
+        taken(a.web, None)
+        self.assertEqual(held(5), 1)
+        self.assertEqual(js.call_count, 3)                  # one waiter for each that went
+        a.on_key_up(None, f.key(f.BACK))
+        self.assertFalse(a.on_key(None, f.key(f.BACK)))     # a new press always goes through
+        a.on_focus_out(None, None)                          # its release went to another window
+        self.assertFalse(a.on_key(None, f.key(f.BACK)))
+        self.assertEqual(held(1), 0)
+        a.on_crash(a.web, "gone")
+        self.assertEqual(held(1), 1)
+        self.assertEqual(held(20), 1)
+        now[0] += deskapp_win.ANSWER_S                      # no answer at all: it is not blocked for good
+        self.assertEqual(held(1), 1)
+        for _ in range(9):
+            taken(a.web, None)                              # late answers do not count below none
+        self.assertEqual(held(20), 2)
+        for other in (ord("x"), 0xff51):                    # other keys: untouched
+            self.assertEqual([a.on_key(None, f.key(other)) for _ in range(5)], [False] * 5)
+
+    def test_desktop_app_window_a_page_that_keeps_up_gets_every_backspace(self):
+        a = self.opened()
+        for _ in range(52):
+            self.assertFalse(a.on_key(None, f.key(f.BACK)))
+            a.web.call_async_javascript_function.call_args[0][-1](a.web, None)
+
+    def test_desktop_app_window_a_webkit_that_cannot_answer_gets_every_backspace(self):
+        a = self.opened()
+        del a.web.call_async_javascript_function            # WebKitGTK before 2.40
+        self.assertEqual([a.on_key(None, f.key(f.BACK)) for _ in range(52)], [False] * 52)
+
     def test_desktop_app_window_middle_click_pastes_the_selection_once(self):
         a = self.opened()
         a.web.get_zoom_level.return_value = 1.0

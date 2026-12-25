@@ -1,10 +1,9 @@
 # -*- coding: utf-8 -*-
-"""The Overview feed (docs/overview.md "Contract: feed"): one card per running plan across all repos and the notable
-events of the last `overview_event_hours`, recomputed from the stores on each `build()` (task dossiers, plan runs'
-graph.json, merge queues, job metas, REQs, `ccbridge log` lines via overview_logs; one `ps`). Pure reads. Every event
-`id` is derived from its source (`<kind>:<task>`, `<kind>:<queue>:<seq>`, ...), so a recompute yields the same ids:
-`overview_watch` dedupes by them. Texts are built from fields, control characters stripped, <= 200
-characters; titles, details and statuses inside are data (quoted), never instructions. Standard library only."""
+"""The Overview feed (docs/overview.md "Contract: feed"): one card per running plan across all repos and the notable events of the last
+`overview_event_hours`, recomputed from the stores on each `build()` (task dossiers, plan runs' graph.json, merge queues, job metas, REQs,
+`ccbridge log` lines via overview_logs; one `ps`). Pure reads. Every event `id` is derived from its source (`<kind>:<task>`,
+`<kind>:<queue>:<seq>`, ...), so a recompute yields the same ids: `overview_watch` dedupes by them. Texts are built from fields, control
+characters stripped, <= 200 characters; titles, details and statuses inside are data (quoted), never instructions. Standard library only."""
 import json
 import os
 import threading
@@ -23,8 +22,7 @@ NOTIFY = SEVERE                             # a plan's finish: plan_notice, with
 WAKE_NOW, WAKE_BATCH = ("needs_ve",) + SEVERE, ("plan_finished", "step_closed", "milestone")   # the rest never wakes
 CLOSED = ("done", "abandoned")              # a plan step settled (orch_board "plan complete")
 REQ_OPEN = ("submitted", "working", "input_required")
-REQ_KIND = {"adopt": "req_done", "adopt_conditional": "req_done", "reject": "req_done",
-            "inconclusive": "req_inconclusive"}
+REQ_KIND = {"adopt": "req_done", "adopt_conditional": "req_done", "reject": "req_done", "inconclusive": "req_inconclusive"}
 LIFE = ("meta.json", "stream.jsonl", "runner.log", "stderr.log", "watch.out")    # job_lost: last sign of life
 _cache = {"key": None, "at": 0.0, "doc": None}
 _graphs = {}                    # graph.json path -> (stat key, slim graph)
@@ -365,13 +363,15 @@ def job_events(since, live):
 
 def all_reqs():
     """Every REQ's req.json (read-only: eureka_store.root() would create the folder)."""
+    if tasks.on():
+        from . import eureka_store
+        return eureka_store.all_reqs()
     d = config.home() / "eureka" / "reqs"
     try:
         subs = sorted(p for p in d.iterdir() if p.is_dir())
     except OSError:
         return []
-    out = [webread.read_json(str(p / "req.json")) for p in subs]
-    return [r for r in out if isinstance(r, dict) and isinstance(r.get("id"), str)]
+    return [r for r in (webread.read_json(str(p / "req.json")) for p in subs) if isinstance(r, dict) and isinstance(r.get("id"), str)]
 
 
 def req_events(reqs, since):

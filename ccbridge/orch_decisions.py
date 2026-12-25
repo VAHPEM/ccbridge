@@ -199,7 +199,7 @@ def load_reqs(cache=None):
     if cache is not None and "reqs" in cache:
         return cache["reqs"]
     reqs = {}
-    if (config.home() / "eureka").is_dir():
+    if eureka_store.here():
         reqs = {r["id"]: r for r in eureka_store.all_reqs(dirs_only=True)}
     if cache is not None:
         cache["reqs"] = reqs

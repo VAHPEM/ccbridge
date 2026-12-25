@@ -252,9 +252,11 @@ def move_repo(tx, old, new, by):
     tasks = tx.all("UPDATE tasks SET repo = CASE repo WHEN %(old)s THEN %(new)s ELSE %(key)s END, version = version + 1, updated = now() "
                    "WHERE repo IN (%(old)s, %(was)s) RETURNING id, old.repo, old.updated",
                    {"old": old, "new": new, "key": now["key"], "was": row["key"] if row else logs.repo_key(old)})
+    from . import store_eureka
+    reqs = store_eureka.moved(tx, [row["key"] if row else logs.repo_key(old)], now["key"])
     if row:
         _note(tx, by, f"{row['name']}: renamed to {now['name']}", repo=now["key"])
-    return {"row": row, "there": there, "key": now["key"], "name": now["name"], "tasks": tasks}
+    return {"row": row, "there": there, "key": now["key"], "name": now["name"], "tasks": tasks, "eureka": reqs, "was": logs.repo_key(old)}
 
 
 def put_back(tx, moved, by):
@@ -265,6 +267,8 @@ def put_back(tx, moved, by):
                dict(there or row, at=moved["key"]))
     for t in moved["tasks"]:
         tx.run("UPDATE tasks SET repo = %(repo)s, updated = %(updated)s, version = version + 1 WHERE id = %(id)s", t)
+    from . import store_eureka
+    store_eureka.moved_back(tx, moved["eureka"], row["key"] if row else moved["was"])
     for r in (row, there):
         if r and r["person"]:
             tx.run("UPDATE repos SET person = %(person)s WHERE key = %(key)s", {"person": r["person"], "key": r["key"]})

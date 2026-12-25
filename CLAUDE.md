@@ -23,6 +23,7 @@ Which file does what: `rg -n NAME docs/MAP.md`. Files are in `ccbridge/` unless 
 | `eureka_*.py`, `req*.py` | Eureka, requests, `req bg` |
 | `untrusted.py`, `worker_sandbox.py`, `ext.py`, `box*.py` | Mast, sandbox, plugins, the box |
 | `store*.py`, `log*.py`, `overview_*.py` | PostgreSQL store, `ccbridge log`, Overview |
+| `helper_*.py` | `ccbridge read`, the mark "quiet for n min" |
 | `rulepack.py`, `contract.py`, `orchestrator_rules/` | rules and texts for each role |
 | `tests/` | tests and fakes |
 
@@ -39,7 +40,7 @@ A worker past about 150k tokens of context records its evidence and ends at a ch
 
 - **Standard library only**, under plain `python3` (macOS has 3.9). beacon runs through its own python.
 - **Workers cannot reach orchestrator commands**: every command that writes or starts something calls
-  `refuse_inside_worker()`. The one exception is `ccbridge log`.
+  `refuse_inside_worker()`. The exceptions are `ccbridge log` and `ccbridge read`.
 - **The orchestrator is `orchestrator`, never `human`.**
 - **Every job start checks under `resources.lock()`** until its meta is written.
 - **Single writer per file**, atomic writes (`write_json`); a read-modify-write of `task.json` or `meta.json` holds its

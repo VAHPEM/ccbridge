@@ -141,6 +141,14 @@ last 5 lines: ...
   the reading code shows the output whole for that call; three in a day switch it off with one line in the log.
 - It never says "all is well". Exit code not 0 and no failed line found: it says so and shows the last 30 lines instead of 5.
 
+**Built** (`cli_read.py`, `helper_stop.py`, `helper_read.py`, `helper_judge.py`), and where it differs from the above:
+
+- The key is `helpers_read`. The line "off again by itself" goes to the worker's stderr; the count lies in the temporary folder.
+- An output of at most 60 lines is printed whole. Other error lines are shown beside failed tests too (three kinds at most), and what is not shown is counted.
+- The forms the trial missed are found: on its own outputs plain code now misses none, and no output without a failure got a new mark. The patterns were written with these
+  misses known, so that is no measure for new outputs. The trial's tool runs without them (`forms=False`) and gives the numbers of section 3.
+- A command that a rule or hook refuses is refused behind the prefix (docs/ARCHITECTURE.md).
+
 **One mark, on the task's own row.** A running job without new evidence, candidate or closed step for 20 minutes gets the mark "quiet for
 n min" with its last step. It stands in `ccbridge board` / `tick` on the task's row and on the board's Plans page beside the usage-limit
 note; not in "Needs you", and it wakes nobody's phone. It says where to look, nothing else: no path leads from it to a stop, a

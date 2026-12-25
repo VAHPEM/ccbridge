@@ -8,6 +8,8 @@ import json
 import os
 import threading
 
+from . import helper_quiet
+
 JSON_MAX = 16 * 1024 * 1024    # bytes: a bigger task.json / meta.json / graph.json reads as missing (null counts)
 TEXT_MAX = 200
 
@@ -112,14 +114,16 @@ def graph_counts(g):
 
 def slim_graph(g):
     """The part of a graph.json dict runs.json uses, same shape: problem nodes (id, kind, status, title) and open
-    questions (id, node, question), texts cut to TEXT_MAX; `nodes` / `questions` keep "not a list" as None."""
+    questions (id, node, question), texts cut to TEXT_MAX; `nodes` / `questions` keep "not a list" as None.
+    `last`: `helper_quiet.last_record`."""
     nodes = g.get("nodes")
     qs = g.get("questions")
     return {"nodes": [{"id": _short(n.get("id")), "kind": "problem", "status": _short(n.get("status")),
                        "title": _short(n.get("title"))} for n in problems(g)] if isinstance(nodes, list) else None,
             "questions": [{"id": q.get("id") if isinstance(q.get("id"), (int, str)) else None,
                            "node": _short(q.get("node")), "question": _short(q.get("question"))}
-                          for q in qs if isinstance(q, dict)] if isinstance(qs, list) else None}
+                          for q in qs if isinstance(q, dict)] if isinstance(qs, list) else None,
+            "last": helper_quiet.last_record(g)}
 
 
 def read_graph(path):

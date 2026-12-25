@@ -24,7 +24,7 @@ import json
 import os
 import threading
 
-from . import config, eureka_sleep, names, req_live, req_plan
+from . import config, eureka_sleep, names, req_live, req_plan, tasks
 from .req_titles import req_label  # noqa: F401  (contract: "REQ-<n>: <short title>"; callers use eureka_names.req_label)
 
 WORKING = ("working", "input_required")
@@ -52,7 +52,10 @@ def _read(p):
 
 
 def all_reqs():
-    """Every readable REQ doc; a file is opened only when new or changed since the last call."""
+    """Every readable REQ doc; a file is opened (store on: a document is sent) only when new or changed since the last call."""
+    if tasks.on():
+        from . import eureka_store
+        return eureka_store.all_reqs()
     base = config.home() / "eureka" / "reqs"
     try:
         entries = os.listdir(base)

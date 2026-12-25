@@ -67,6 +67,9 @@ def reqs_dir():
 
 def reqs():
     """Every readable req.json as a dict with a string `id` and `repo`; malformed files skipped."""
+    if tasks.on():
+        from . import eureka_store
+        return [r for r in eureka_store.all_reqs() if isinstance(r.get("repo"), str)]
     out, base = [], reqs_dir()
     try:
         names = sorted(os.listdir(base))

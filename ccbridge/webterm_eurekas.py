@@ -24,7 +24,7 @@ import json
 import os
 from urllib.parse import parse_qs, urlsplit
 
-from . import config, eureka_ids, eureka_names, eureka_sleep, req_live, req_plan, req_titles, termsess
+from . import config, eureka_ids, eureka_names, eureka_sleep, req_live, req_plan, req_titles, tasks, termsess
 
 try:
     from . import eureka_sched                     # G-13 wave 2 (the scheduler); absent: no wait reason yet
@@ -89,14 +89,17 @@ def label(owner):
 
 def open_reqs():
     """{real repo path: {owner|None: [open REQ docs, oldest first]}}; read-only (a missing tree is no REQ)."""
-    base = config.home() / "eureka" / "reqs"
-    try:
-        names = os.listdir(base)
-    except OSError:
-        return {}
+    if tasks.on():
+        docs = eureka_names.all_reqs()
+    else:
+        base = config.home() / "eureka" / "reqs"
+        try:
+            names = os.listdir(base)
+        except OSError:
+            return {}
+        docs = (_json(base / name / "req.json") for name in names)
     out = {}
-    for name in names:
-        d = _json(base / name / "req.json")
+    for d in docs:
         rid, repo, owner = d.get("id"), d.get("repo"), d.get("owner") or None
         if d.get("state") not in OPEN or not isinstance(rid, str) or not isinstance(repo, str) or not repo:
             continue

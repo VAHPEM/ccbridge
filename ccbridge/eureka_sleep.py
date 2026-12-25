@@ -394,7 +394,7 @@ def first_message(repo, owner):
     if not isinstance(s.get("handoff"), str) or not _HANDOFF.fullmatch(s["handoff"]):
         return ""
     return (f"This pane continues {r['id']}, which slept and woke: {_safe(s['woke'].get('what'))}. Read its handoff "
-            f"{store.req_dir(r['id']) / s['handoff']} (Read tool), then `ccbridge req show {r['id']}`, and go on from there: "
+            f"{store.where(r['id'], s['handoff'])}{'' if store.on() else ' (Read tool)'}, then `ccbridge req show {r['id']}`, and go on from there: "
             "it is taken already (no `req take`). Work only this REQ until it ends or sleeps again."
             + (" Its question has no answer yet: before you wait for it, save a new handoff with `ccbridge req sleep`."
                if r["state"] == "input_required" else ""))

@@ -15,6 +15,7 @@ import json
 import os
 import pwd
 import re
+import resource
 import subprocess
 import sys
 import time
@@ -27,8 +28,9 @@ STALE_S = 600                   # no start takes that long, not with every name 
 # OOMPolicy: the manager's default would end the whole unit when the kernel kills one child for memory.
 PROPERTIES = ("Type=exec", "KillMode=control-group", "KillSignal=SIGKILL", "OOMPolicy=continue", "TimeoutStopSec=10",
               "StandardOutput=null", "StandardError=null")
-_BOOT = ("import json, os, sys; d = json.load(open(sys.argv[1])); os.unlink(sys.argv[1]); "
+_BOOT = ("import json, os, resource, sys; d = json.load(open(sys.argv[1])); os.unlink(sys.argv[1]); "
          "fd = os.open(d['log'], os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600); os.dup2(fd, 1); os.dup2(fd, 2); os.close(fd); "
+         "r = resource.RLIMIT_NOFILE; top = resource.getrlimit(r)[1]; resource.setrlimit(r, (min(d['files'], top), top)); "
          "os.umask(d['umask']); os.chdir(d['cwd']); fh = open(d['pid'], 'w'); fh.write(f'{os.getpid()}\\n'); fh.close(); "
          "os.execve(d['argv'][0], d['argv'], d['env'])")
 
@@ -134,7 +136,8 @@ def _hand_over(job, argv, env):
     try:
         with open(fd, "w", encoding="ascii") as fh:
             json.dump({"argv": argv, "env": env, "cwd": str(job.dir), "log": str(job.p("runner.log")),
-                       "pid": str(job.p("runner.pid")), "umask": mask}, fh)
+                       "pid": str(job.p("runner.pid")), "umask": mask,
+                       "files": resource.getrlimit(resource.RLIMIT_NOFILE)[0]}, fh)      # systemd's own: 1024
     except BaseException:
         _take_back(path)
         raise

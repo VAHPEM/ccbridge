@@ -223,6 +223,28 @@ def test_a_real_link_to_the_main_checkout_works(wall):
     assert ask(b, READS, [str(wall.wt / ".venv" / "x")]) == [[str(wall.wt / ".venv" / "x"), "lib"]]
 
 
+def test_a_tool_of_uv_is_installed_for_the_box_alone(wall):
+    """`uvx` writes its tool below uv's folder of programs: that works, and is thrown away with the box."""
+    if not box._overlay():
+        pytest.skip("this bwrap has no --tmp-overlay (0.11)")
+    there = wall.file(wall.user / ".local" / "share" / "uv" / "python" / "x", "kept")
+    new = there.parents[1] / "tools" / "t"
+    b, _ = make(wall, "checked")
+    assert ask(b, "os.makedirs(A[0]); open(A[0] + '/f', 'w').write('x'); print(json.dumps([open(A[1]).read(), os.listdir(A[0])]))",
+               str(new), str(there)) == ["kept", ["f"]]
+    assert not new.exists() and there.read_text() == "kept"
+
+
+@pytest.mark.parametrize("kind", KINDS)
+def test_the_clusters_admin_login_is_not_there(wall, kind, monkeypatch):
+    """k3s keeps it in /etc/rancher, readable for a group: as good as root. A stand-in for that folder, as this machine may have none."""
+    d = wall.file(wall.tmp / "rancher" / "k3s" / "k3s.yaml", KEY).parents[1]
+    assert "/etc/rancher" in box.EMPTY and box.secret("/etc/rancher/k3s/k3s.yaml")
+    monkeypatch.setattr(box, "EMPTY", tuple(str(d) if x == "/etc/rancher" else x for x in box.EMPTY))
+    b, _ = make(wall, kind)
+    assert ask(b, READS, [str(d), str(d / "k3s"), str(d / "k3s" / "k3s.yaml")]) in ([[str(d), []]], [])
+
+
 def test_config_cannot_name_a_secret(wall):
     for bad in ("~", "~/.ssh", "~/.ssh/id_ed25519", "~/.config", "/", "/run/docker.sock", str(wall.H), str(wall.H / "store"), "~/.claude"):
         with pytest.raises(SystemExit):

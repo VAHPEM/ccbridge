@@ -59,7 +59,10 @@ invariant and of the test notes. CLAUDE.md is what every session loads, `.claude
 | `ccbridge/orch_auto.py` | REQ-16's automatic round (section "Automatic round"): `auto_round(cfg, window)` -> (tick lines, watch items), called by the Factory `tick`; `_review` (a settled review -> `orchestrator.review_apply`, claim `auto_review`), `continue_ready` / `_continue` (only `continue` left -> `orchestrator.continue_task`, claim `auto_continue` = the job id). |
 | `ccbridge/review_steps.py` | steps without a check command, judged by the independent review (section "Automatic round", "Steps without a check command"): `steps` / `without` / `asked` (which), `ask` (the review's spec), `read` (task.json `step_verdicts`), `settle` (only with `next_step=all`), `say` / `show` |
 | `ccbridge/next_step.py` | the next step by rule (section "Automatic round", "The next step by rule"): `run(cfg)` -> tick lines, `next_of` (the one step now), `by_hand` / `_rule_lock` (flocks), `items` / `say` (board), `low_left` |
-| `ccbridge/cli_next.py` | `task new --review-focus / --review-focus-file`, `hand` (rules held off a task while a command by hand runs) |
+| `ccbridge/next_merge.py` | into the merge queue by rule (section "Automatic round", "Into the queue by rule"): `turn` (one task in a round), `main` / `work` (the detached process: checks, then the queue), `said` / `say` / `signals` / `show` (what comes next, or why it waits), `by_hand` (the decisions that are no rule's) |
+| `ccbridge/next_shadow.py` | `next_step` = `shadow`: `add` (a case), `edited` / `before_queue` (what its orchestrator did), `report` (`merge shadow`) |
+| `ccbridge/merge_marks.py` | task.json `hold_merge` (`hold`) and `allow_passing` (`adding` / `setting`, around `problem add` / `set-verify`) |
+| `ccbridge/cli_next.py` | `task new --review-focus / --review-focus-file / --hold-merge`, `hand` (rules held off a task while a command by hand runs) |
 | `ccbridge/orch_trigger.py` | the logged `continue` (REQ-16 C1): `capture(t)` before the start -> `Logger.log(job, lines)` after it writes `## <time> · continue <id>` + one `key=value; ...` line; `trigger(t, since)` (the last `TRIGGERS` op since the job end), `last_decision`, `pane()` (pane number / dir from the PTY-host ancestry), `auto_mode()` (a thread-local: continues inside are `mode=auto`), `repo_on(cfg, t)` (config `auto_round`). |
 | `ccbridge/orch_vlint.py` | `task new`'s verify lint (REQ-16 C3): `parse` (beacon's checklist numbering, `orch_decisions._ITEM` / `_INNER`), `allowed` (`--allow-passing P<n>[,P<n>]`, an id without a verify refused), `timeout_of` (`--set verify_timeout=`, `beacon_defaults`, beacon's 100 s), `lint` (scratch detached worktree at `--base` / HEAD with `worktree_links` / `--link`, or the checkout for `--worktree no` / no git; each verify through `ledgerio.run_check`; a pass not allowed -> `OrchestratorError`, nothing created). |
 | `ccbridge/resources.py` | exclusive lab resources (`--hold`, scheduling only): `parse` (`NAME_RE`, `WELL_KNOWN` incl. `mac-desktop`; `MAC` = `mac-desktop`, implied by `--allow-mac`), `lock()` (exclusive `fcntl.flock` on `<home>/resources.lock`: THE start lock, taken by every job start, task (`orch_tasks.start_task`) or single (`cli_jobs._new_job`), from its checks until the job's meta is written; `_race_hook` = the race tests' FIFO seam, "checked" called by every start), `holders` (from live jobs: `jobs.holds_now`), `blockers` (live holders + reservations by queued tasks ahead in `arbiter_order`) / `reason` ("waiting for R (held by TASK, job JOB)" / "waiting for R: behind TASK (high)"; fifo: "TASK queued earlier"), the arbiter (`arbiter_order`, `effective_level`, `lift`, `task_priority`, `owner_last_starts`, `queued_view` / `queued_ordered`, `explain`, `check_config`; section "Arbiter"), `report` (`ccbridge resources`, under one `jobs.ps_snapshot()`), `queued_oldest_first(ts=, statuses=)`; `orchestrator.set_holds` = `task hold`; tests `tests/test_resources.py` (`test_resource_lock_*`, `test_resource_cli_*`, `test_resource_race_*`, `test_resource_fifo_*`), `tests/test_arbiter_{order,slots_holds,mergeq}.py`, `tests/test_start_lock.py` (`test_start_lock_*`) |
@@ -173,7 +176,7 @@ invariant and of the test notes. CLAUDE.md is what every session loads, `.claude
 | `ccbridge/merge_gate.py` | a rule's entry in the queue: `staying` (the look before the teardown), `why` (the one before the fast-forward), `locking` / `last_call` (the step locks from there until main moved), `mark` (its results carry `rule`), `take_over` / `hold` (`merge enqueue` / `merge dequeue` by hand) |
 | `ccbridge/mergeq_yield.py` | the queue lets a boot's pane restore go first (W5-T8): `wait(name, cfg)`, called by `mergeq_run._work` just before `take` (never inside a running batch): queued work or a runner-less batch, and `termrestore.status()` showing panes `pending` / `starting` for this boot, not `held` -> it waits, re-checking every `POLL_S` (30 s), at most `mergeq_restore_wait_max_min` (`cfg.get`, 20) from the boot's first wait; past it the batch starts, logged, and that boot never waits again (a clock going back ends the wait too); restore off, status unreadable or any error -> no wait; panes only `go` can start (`termrestore.status()` `loop`: crash-loop guard, no `go`) -> no wait, like `held`; the wait's boot is compared with `bootinfo.same_boot`; Stop all (`stopall.stopped()`, checked first and on every re-check) -> no wait and nothing taken, the runner exits (`test_stopped_refuses_merge_restore_wait_*`). After a wait it returns `take`'s "nothing taken", so `_work` goes round again (`code_changed` re-checked). State `restore_wait` {boot_ts, since, over, text}: `merge status` shows `text` ("waiting for pane restore (N pending, up to M min)") while the runner lives; tests `tests/test_mergeq_restore_yield.py` (`test_restore_yield_*`) |
 | `ccbridge/orch_merge.py` | `merge enqueue` (`enqueue`: `refuse_inside_worker`, plan / `--req` / queue off / no worktree / no suite command refused, then `merge_refusal` = `orch_finish.finish_checks(queued=True)` and `refuse_conflict` (a sure conflict with the base branch), no side effect, nothing built; already queued refused; starts the runner), `dequeue` (a queued task out again: owner only, before its batch begins), `merge_status`, `merge_tick` (tick / watch: `mergeq.ensure_all`, never raises), `merge_items`, `merge_pending` (watch holds a queued task's end until its line) |
-| `ccbridge/cli_merge.py` | `merge enqueue <task> [--trailer T ...] [--message M \| --message-file F]`, `merge dequeue <task> [--why W]`, `merge status [--repo R]`; `add_parser(sub)` |
+| `ccbridge/cli_merge.py` | `merge enqueue <task> [--trailer T ...] [--message M \| --message-file F]`, `merge dequeue <task> [--why W]`, `merge hold <task> --why W \| --clear`, `merge shadow`, `merge status [--repo R]`; `add_parser(sub)` |
 | `ccbridge/orch_ident.py` | who runs a command (README "Orchestrators talk"): `whoami()` -> pane `<repo>/p<N>` / `<repo>/eureka` by PTY-host ancestry (`orch_base.pane_host_ancestor`), else `--as` / env `CCBRIDGE_ORCH` `app:<name>`, else `unknown` (a worker is always `unknown`); kept per process; `cheap()` (no `ps`) for `last_seen`; `require()` refuses workers and `unknown`. An address, never a privilege. `tasks.new_task` records it as `owner` (`owner_now`). The one place that parses and writes names: `split` / `join` / `canon` (a name of another person than the first has `<person>:` in front, `ana:app:x`, `ana:ccbridge/p1`; one written form, so strings compare), `person_of`, `bare`, `is_app` / `is_pane` / `is_overview` / `is_unknown`, `pane_name`; `person()` (whose process this is: the row in `people`, store=off config `person`; unreadable raises, never the first person), `several`, `shown` (the person in front only when there is more than one). Tests `tests/test_orch_identity.py`, `tests/test_orch_person.py` |
 | `ccbridge/orch_person.py` | whose a plan or task is (`of`: its governing owner's person) and what follows: `refuse` / `guard` (another person's: exit 2, nothing written; `cli.main` through `orch_adopt.guard`), `mine` / `item_is_mine` (what rounds by rule and the board's needs go over), `give` (`plan give`: plan, open tasks and reviews to another person, under `adopt.lock`; store=on `store_people.give` in the same transaction; a person alone gets it as `<person>:unknown`, `waits`: any orchestrator of theirs adopts it at once, until then the giver may take it back). Each takes `pid`, default `orch_ident.person()`. Tests `tests/test_orch_person.py` |
 | `ccbridge/orch_comm.py` | the store `config.orch_dir()`: `messages.jsonl` (append under `messages.lock`, rotated past 5 MB to `messages-<yyyymmdd>[-N].jsonl`), `status.json`, `reads.json` (per identity a high-water mark: inode + byte offset); `send`, `post` (from `ccbridge`), `inbox`, `thread`, `unread`, `follow` (watch), `set_status`, `touch`. Reads start at an offset and json-parse only lines a byte test keeps. A `msg` not from `ccbridge` stores `from_plans`: the ids of the sender's open plans at send time (`orch_owner.open_plans_of`: mode `plan`, not final, `effective_owner` = sender; sorted, at most 20), looked up before `messages.lock`; absent when the lookup raised (the send goes on); a system notice never has it. Tests `tests/test_orch_msg.py`, `tests/test_orch_msg_from_plans.py` |
@@ -660,8 +663,8 @@ under its old folder. Goals, REQs, ideas and tasks keep the path they were made 
 rows by the time they were made, so they stay with the clones that are left, their Eureka's pane opens in one of those, and another repository
 made at the old path has only its own. From then on no clone on this machine can be taken out of that repository: whose a goal, a task or a log line would be after
 a parting is written nowhere, so `repo leave` of one, and `repo join` of one to another repository, are refused and change nothing
-(`repoid_rows.fixed`, asked under the lock in `leave_in` and `join_in`; `repoid.may_go` asks before anything is written). A `git clone` of the
-folder at a new path has that folder as `origin`: a repository of its own, which can be joined. Joining a clone into a repository that has notes is allowed.
+(`repoid_rows.fixed`, asked under the lock in `leave_in` and `join_in`; `repoid.may_go` asks before anything is written). A `git clone --origin source`
+of the folder at a new path has no remote called `origin`, so it is a repository of its own, which can be joined; with a plain `git clone` its `origin` is that folder, which another clone on the list may have too. Joining a clone into a repository that has notes is allowed.
 `repo join` of a first clone to another repository is refused in the same place while other clones of this machine are on its list, also ones whose folder is missing, as `repo leave` never takes the first one. What was made in a further clone before `repo join` is found by `left` while no folder lies there.
 
 | by | what |
@@ -737,7 +740,7 @@ commits' merge (review round 2, F1: no second set of file rules).
   cannot run it, a Mast task, a conflict in a file whose wiring only beacon's teardown removes, or in a file that a task
   queued before it changes too. The batch's own conflict handling below stays.
 
-- **Merge by rule** (`merge_rule`; no caller makes a rule's entry yet, and the config does not take `next_step` = `all`). `why_not` gives
+- **Merge by rule** (`merge_rule`; its caller: "Into the queue by rule" in "Automatic round"). `why_not` gives
   None or the reason a task waits for its orchestrator; an error or something unreadable is a reason. All must hold: the last job
   ended by itself, every problem done, nothing open, not waiting for Ve; no check accepted by hand or allowed to pass before the work
   (task.json `allow_passing`, a list; absent: it waits); an independent review is closed and saw the own patch as it is now
@@ -756,7 +759,7 @@ commits' merge (review round 2, F1: no second set of file rules).
   anything is torn down and in `_merge` right before the fast-forward, with the config read anew: a reason takes the task out as
   `refused` with its work untouched, the others go on. From that look to the end of `_merge` the runner holds the step locks of
   the rule's entries (`merge_gate.locking`): a command by hand waits, and one waiting when main is about to move takes its task
-  out, and a Pause, Stop all or usage limit that began after the last look takes out every rule's entry (`last_call`). An entry without `rule` is never asked. `merge enqueue` by hand on a rule's
+  out, and a Pause, Stop all or usage limit that began, or `next_step` set back from `all`, after the last look takes out every rule's entry (`last_call`). An entry without `rule` is never asked. `merge enqueue` by hand on a rule's
   entry makes it one by hand, also while its batch runs; `merge dequeue` by hand sets `hold_merge`. Tests `test_merge_rule*.py`.
 - **Pass** (`_merge`, the gate): main must still be the tested base, every task must still pass `merge_refusal`, its
   branch tip and `git status` must be as prepared, and the tested commit's tree must be the tree the suite ran on;
@@ -920,7 +923,7 @@ REQ-16 measured the flow (237 tasks) and cut only waiting, never a check step (C
   line says what to do. It never verifies, accepts or rejects anything (the one exception: "Steps without a check command"). Output: a tick line and a watch line
   `<task>: auto: applied review ... / continued <id> (trigger ..., N s ago) / could not continue ...` (signal
   `auto:review:<rev>` / `auto:continue:<job>`; a read error: `auto:error:<task>`, watch only).
-- **The next step by rule** (`next_step`, `cli_next`), config `next_step` = `off` | `review` (default). Every
+- **The next step by rule** (`next_step`, `cli_next`), config `next_step` = `off` | `review` (default) | `shadow` | `all`. Every
   Factory `tick` (so every pane's `watch` round), the place that already notices a job's end, runs `next_step.run` before
   the merge queue's step and the automatic round; no daemon, no model. A task is looked at when its last job ended by
   itself (`done` / `needs_human` / `ended`), every problem is settled, and no question, candidate or proposed problem is open;
@@ -930,17 +933,8 @@ REQ-16 measured the flow (237 tasks) and cut only waiting, never a check step (C
     reviewed tree on (`review_late_rounds`) only low findings -> finished, the findings listed in decisions.md, their number in
     task.json `low_left` (`task show` and the board: `N low findings left`), `review apply` by hand still works. Findings
     that count: the automatic round, as before.
-  - Then the task waits for its orchestrator: no rule puts a task into the merge queue or sends one back from it. A rule that merged
-    marked tasks was built, reviewed three times and taken out: orchestrators wake within a minute, so it saved little and risked
-    much. What a later one would have to solve:
-    1. The decision goes stale: between queueing and main moving the mark can be cleared, the work can change, a review can open or
-       the task can start to wait for Ve; each is asked again right before main moves.
-    2. A finding above low stays a doubt until a problem or a skip settles it: over all rounds (a clean later review does not
-       settle it), and also when its demo did not run.
-    3. A red suite is the task's fault only when the base alone passes the same tests; else every marked task goes back at once.
-    4. A step has several writes (problem, note, start of the worker): a restart between any two of them finishes it, once.
-    5. What counts as the task's change: a side branch the worker merged in is its own, main's code and the wiring a finish removes are not.
-    6. A refused step stays refused only until the orchestrator decides anew: a new mark starts afresh, a command by hand takes over.
+  - Then the task waits for its orchestrator (`off`, `review`), or `next_merge` has it (next item). A task a rule queued that does not
+    merge (a conflict, a red suite) waits for its orchestrator too: no rule sends work back.
   - What wins: Pause, Stop all, the usage limit (`blocked`, asked again under the lock), `orch_auto.held_back`, the start lock and
     `max_parallel`, `auto_round_grace` s after the last decision that is not a rule's own. A command by hand (`cli_next.BY_HAND`,
     around every handler in `cli.main`) holds the flocks `step.want` (first) and `step.lock`, both shared (commands never wait for each other); a rule needs `step.lock`
@@ -950,6 +944,37 @@ REQ-16 measured the flow (237 tasks) and cut only waiting, never a check step (C
     left to the orchestrator, never retried.
   - Seen: decisions.md `by rule: <what> (instead of waiting for <command>)`, a board / tick / watch item with the signal
     `auto:next:<task>:<key>` for 60 min, and on the board `by rule, <when>: <what>` before it happens. Tests `test_next_step.py`.
+- **Into the queue by rule** (`next_merge`, `next_shadow`, `merge_marks`): for a settled task that no rule above has a step for, with
+  `next_step` = `all` or `shadow`.
+  - The round (`turn`): the answer of `merge_rule.why_not` is kept in task.json `next_merge` with a digest of all it was made from
+    (`_inputs`: the deciding code (`CODE`), task.json, job, ledger, reviews, tree, the repository's name (its settings are found by it), the paths that tree leaves out and a finish commits
+    (`_wiring`: `.claude/`, `AGENTS.md`, `finish_exclude`, ...), own base, config) and asked again only when that changed; a reason of a moment
+    (`MOMENT`) or a failed look is not kept. At most `LOOKS` new answers a round, the task looked at longest ago first (`looked`):
+    tasks asked again every time (a look that fails; an old watch beside new code, each with its own `CODE`) never take the looks of the others. Measured with 40 open tasks on a busy machine (load 32 on 32
+    threads, faked ledger): a round 0.12 to 0.24 s with `review`, before and after this change; with `shadow` / `all` 0.25 to 0.40 s (the look at `.claude/` is 0.03 s of it), and
+    0.5 to 0.8 s in the first five, which work the answers out; what the board says of all 40: 0.15 s in every mode (it only reads what the round wrote).
+  - No reason: a detached process (`python -m ccbridge.next_merge <task> <key> <fd>`, refused inside a worker, output in the task's `merge-checks.log`) runs
+    `merge_checks.run_again` under no lock, then under the task's `step.lock` looks at everything again and queues with
+    `orch_merge.enqueue(rule=...)`; low findings left go into the commit as `Low-findings-left:`. At most `SLOTS` (2) such processes on
+    the machine: each holds the flock of `mergecheck-<n>.lock` for its life, with its task and pid in it; none starts while a job waits for a slot.
+  - Once: the record in `next_steps` has the key `merge:<digest of tree, last review, job, number of decisions by hand>`; `n` (starts), `rule`
+    (the checks passed), `text` (over) are written one by one, and a process that follows a dead one goes on from there; an entry
+    the queue has, or had since, is never made twice (`_left`). Two panes: `_start` asks under `step.lock` whether one runs already, `_decide` whether the
+    step is over. `STARTS` (3) ends without a word are a refusal. A refused step stays refused;
+    a decision, a review, a job or an edit makes another key. Pause, Stop all or a command by hand during the checks or the enqueue: not over, a later round goes on. A look that
+    failed there is tried again, at most `STARTS` times in all (`_refused`). Another key than the round's: the kept answer is dropped.
+    Another person's task (`orch_person.mine`) is never looked at; one given away while its checks run is left as not over.
+  - Stop all and Pause end a live check run (`live_checks`, a `rulecheck` item of `reqbg_stopall`): SIGTERM, on which it kills its check
+    with all that started (`Cut`) and leaves the step open. Restart all does not start it; the next round does.
+  - `enqueue(rule=None)` is refused: only leaving `rule` out means by hand.
+  - `shadow`: the same up to the entry (`orch_merge.would_refuse`), then a case in task.json `rule_shadow` {key, tree, patch, review, `acts`: decisions
+    in the book so far, state, why}. The first act by hand after it decides (`_judge`, from decisions.md): queued unchanged = `agree`; a
+    problem, rejection, new review, hold, `continue` or an edit = `differ`; nothing yet, or a note = `open`. A decided case is never written
+    again. An act by hand while the checks run makes no case: it is not counted. `ccbridge merge shadow`: one line of counts, one line per `differ`.
+  - Marks: `hold_merge` (`task new --hold-merge`, `merge hold --why | --clear`, `merge dequeue`; owner only) and `allow_passing` (`task new`,
+    `problem add`, `problem set-verify`): no list while a problem is being added, so a command that dies there leaves a task that waits.
+  - Seen (`said`): board, `task show`, `tick`, `watch`: `goes into the merge queue by rule: ...`, or `waits for its orchestrator: <why_not's
+    sentence>`, signal `auto:waits:<task>:<digest of the reason>`: once per task and reason. Tests `test_next_merge.py`, `test_next_shadow.py`.
 - **Steps without a check command** (`review_steps`): the independent review judges them. A step is a candidate
   (`pending_verification`) without a verify command whose title and note have none of the words `Ve`, `orchestrator`, `human`
   (any case, plural, in quotes or `_emphasis_` too; not "we've" or `orchestrator_rules`); in doubt it stays theirs. It holds
@@ -962,7 +987,7 @@ REQ-16 measured the flow (237 tasks) and cut only waiting, never a check step (C
   - Read (`read`, in `review_apply` and in the late round of `next_step`): the implementer's task.json `step_verdicts` = {"P3":
     {"verdict", "why", "review", "tree"}}, only from the review's own folder. Missing, unknown, without a why, or "does not hold"
     that names no finding of the review: "cannot tell". An older review never replaces a newer one's verdict.
-  - Settled (`settle`): only with `next_step=all` (no legal config value yet), only "holds", only while the tree and the
+  - Settled (`settle`): only with `next_step=all`, only "holds", only while the tree and the
     candidate are the ones judged, nothing else is open, no other review runs and no finding of this one became a problem.
     The ledger's reason is `judged by review <id>: holds: ...`; the next review is asked about that step again.
   - Else the orchestrator settles it: board, `tick` and `task show` name the verdict and the command; a verdict on an earlier
@@ -1032,7 +1057,7 @@ REQ-19 could not decide on existing data whether restarting long panes saves mon
   tab); a continue's single line ends with the same fields (`attr=False`, no second line). New decision entries:
   `task new <id>` (`title="<json>"; repo=<name>; worktree=yes|no; mode=<m>`), `task finish <id>` (`commit=yes|no;
   merged=yes|no; queue=-|off`, `Why:` the `--no-queue` reason; after a successful finish only: a refused one changes
-  nothing), `merge enqueue <id>` and `merge dequeue <id>` (`queue=<name>; position=<n>`; dequeue: `Why:`), `task abandon <id>` (`was=<status>`, `Why:`). REQ
+  nothing), `merge enqueue <id>` and `merge dequeue <id>` (`queue=<name>; position=<n>`; dequeue: `Why:`), `merge hold <id>`, `task abandon <id>` (`was=<status>`, `Why:`). REQ
   history rows written by `eureka_store.transition` and `req new` carry `"pane": "<repo>:<n>" | "-"`; `req ack`
   records it in the REQ's `ack`. Tests `tests/test_g11f.py` (`g11f and ctx_restart|no_loop|pane_attr`).
 
@@ -1228,7 +1253,8 @@ REQ, never a launchd job: a launchd job outlived `kill -9` (respawned), needed S
   a start); a run's end says exit code and duration.
 - **Stop all / Restart all** (`reqbg_stopall`, the `bg` kind): a live run is one `reqbg` item stopped through its
   record (state stopped by Stop all) and resumed by Restart all; `stopall_bg`'s anonymous `proc` items holding a
-  run's recorded pid are dropped, so a run is never also restarted as a `proc`.
+  run's recorded pid are dropped, so a run is never also restarted as a `proc`. The kind also holds the check runs of
+  "Into the queue by rule" (`rulecheck`).
 - **Eureka pane.** The block `eureka-waiting` sends long runs here; `eureka_launch.launchd_deny` denies Bash `launchctl
   submit|bootstrap|load` (`remove` / `list` stay, to clean old jobs up). The orchestrator (block `while-paused`)
   pauses / resumes on Ve's word with `--ve-words`, never asking Ve to type into the Eureka pane.
@@ -1607,7 +1633,7 @@ stayed in the service's group, and a new instance started it with no call. Not y
 
 **A job's own unit** (`jobunit`; config `job_units=on`, default off). `jobs.spawn_runner` starts the runner by `systemd-run --user`
 as `ccb-job-<job id>.service` in `ccb-jobs.slice` instead of a double fork in the starter's control group. Command line,
-environment, folder, umask, session, output and files of the runner are the same either way.
+environment, folder, umask, session, output, files and the limit of open files (a unit's own: 1024) of the runner are the same either way.
 - **Nothing secret on the way.** `systemd-run --setenv` would show in `systemctl show`. Command, environment, folder and umask go in a
   file `$XDG_RUNTIME_DIR/ccbridge-jobs/<id>.<random>` (0600 in 0700, in memory). The unit's one line of Python (`_BOOT`) removes it,
   writes runner.pid and becomes the runner.
@@ -1626,7 +1652,8 @@ environment, folder, umask, session, output and files of the runner are the same
 - **What must outlive it.** The broker's server of `ccbridge test` cleans up after its runner, so it may not die with it: `Broker.start` in a
   job's unit starts it by `systemd-run --scope` as `ccb-test-<runner's pid>-<random>.scope` in the same slice (a child of the runner all the
   same). It ends by its pipe, and the scope with it. No scope within 10 s (`SCOPE_S`): it runs in the unit, runner.log says so, and after
-  a hard kill of the unit `ccbridge cleanup` or the next run removes what is left. Tests: `tests/test_broker_units.py`.
+  a hard kill of the unit `ccbridge cleanup` or the next run removes what is left. Tests: `tests/test_broker_units.py`;
+  with the box on too, and both switches changing while a job runs (it keeps what it started with): `tests/test_box_units.py`.
 - **Strays.** The runner's sweep at the end and that of `jobs.stop` take all in the unit but the runner and its helpers, also a daemon that
   shed session, environment and folder. The stop's must: a daemon that holds the worker's stdout keeps the runner reading, and `finish`
   would end it before it recorded answer and cost.

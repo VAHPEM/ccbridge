@@ -28,6 +28,8 @@ ever held across a subprocess, a network call or a sleep.**
 | `orch/adopt.lock` | orch_adopt, orch_give | - | each adopt, each handoff by an owner | 0 | for ever | file: held while a pane starts; the move itself is one transaction |
 | `tasks/<id>/review.lock` | orch_review | - | held over a review apply (git, copies) | 0 | for ever | file: held across subprocesses |
 | `tasks/<id>/step.want`, `step.lock` | next_step | next_step | each command by hand on the task, each step by rule | 0 | for ever | file: flocks held across subprocesses (a review's start, a verify), the kernel drops them with their process |
+| `tasks/<id>/merge-checks.log` | next_merge | people, after a check run that ended without a word | each check run before a merge by rule, overwritten | 1k | for ever | file: a detached process's output |
+| `mergecheck-<n>.lock` | next_merge | next_merge (which task's checks run) | each check run before a merge by rule | 0 | for ever | file: a flock held for the process's life, the kernel drops it with it |
 | `tasks/<id>/local-attempt.patch` | small_path | the orchestrator, by hand | at most once per `task new --small`: the failed local attempt's edits | - | for ever | file: a git patch, binary parts in it |
 | `tasks/<id>/reviews/<rev>/*` | orch_review | verifies, the implementer | once per review | 1.8k / 92k | for ever | file: written by a reviewer worker, holds demos that run |
 | `tasks/<id>/reviews/<rev>/findings.json` | orch_review | orch_auto, review_check, orch_review | once per review | 1.8k | for ever | file: verifies read this copy by path; its rows copied to table `findings` |
@@ -280,7 +282,7 @@ Names in the code that are no state of ccbridge: `AGENTS.md`, `CLAUDE.md`, `.mcp
 `ledgerio.py`, `mergeq*.py`, `orch_base.py`, `orch_finish.py`, `orch_merge.py`, `orch_trailers.py`, `proctree.py`, `pty*.py`,
 `resources.py`, `tasks.py`, `term*.py`, `termauth.py`, `untrusted.py`, `webterm*.py`, `worker_sandbox.py`, `worktree.py`,
 `launchlog.py`, `_test.py`, `box_seal.py`, `seal.py`, `lab_relay.py`, `keybindings.json` (Claude Code's), `direct_url.json` (pip's), `docker.sock`, `managed-settings.json` (Claude Code's; only read),
-`harness.py`, `env.json` (`<repo>/tests/container/`, a person's; only read). `testenv_files.py`'s patterns of names, for what a snapshot leaves
+`cli_ledger.py`, `cli_merge.py`, `cli_tasks.py`, `orch_problems.py`, `orch_trigger.py`, `harness.py`, `env.json` (`<repo>/tests/container/`, a person's; only read). `testenv_files.py`'s patterns of names, for what a snapshot leaves
 out: `*.key`, `*secret*.json`, `credentials*.json`; for the new files that go in: `*.css`, `*.js`, `*.sh`.
 Paths of other repos in `config.py`'s review rules: `mast*.py`, `orch_mast.py`, `policy.py`, `envelope.py`, `remote.py`, `jobs.py`,
 `safety.py`, `output.py`, `gate*.py`, `hooks.py`. URL paths and hosts: `runs.json`, `runs-delta.json`, `eureka.json`, `overview.json`,
@@ -873,7 +875,7 @@ abstract socket outside (X11, multipathd), no signal to a process outside. A ker
 | the user's bus (`systemd-run --user` starts a program outside; with the box off a worker reaches it, and so can start and stop units, other jobs' too: `job_units`), ssh and gpg agents, `~/.ssh`, tokens in `~/.config` | not there |
 | `{tools}`, read-only | the ccbridge checkout in use, the client's folder (6.3), beacon, `~/venvs`, `~/.local/bin`, `~/.local/lib` (packages of `pip install --user`: pytest here), `~/.local/share/claude`, `~/.local/share/uv`, `~/.cache/ccbridge`, `~/.gitconfig`, `H/review_check/`, the reviews of its task, `H/lab/<job>/`; a review: the tree under review (below); more by config `box_tools` |
 | the repository's `.git` and a worktree's `.git` file | read-only: `hooks/`, `config` and `commondir` run or steer code in the orchestrator's git later. `git status`, `diff`, `log` work; `add`, `commit`, `stash` do not: the orchestrator commits |
-| start files (`~/.bashrc`, `~/.profile`), caches (`uv`, `pip`) | the box has an empty home of its own: what is written there is gone at its end. The caches are read through a throw-away layer (`--tmp-overlay`, bwrap 0.11; an older one: read-only) |
+| start files (`~/.bashrc`, `~/.profile`), caches (`uv`, `pip`) | the box has an empty home of its own: what is written there is gone at its end. The caches and `~/.local/share/uv` (`uvx` installs its tool there) are read through a throw-away layer (`--tmp-overlay`, bwrap 0.11; an older one: read-only) |
 | `~/.claude` | read-only (settings, hooks, plugins, skills run in panes later), but writable: `projects/<its folder>/`; everything else Claude Code writes there is the box's own and gone with it; `~/.claude.json` as a copy without other projects and MCP servers. **The login** (step 2, instead of a writable `.credentials.json`: Claude Code renews it by a rename, so a bound file goes stale, and a renewal in the box would use up the refresh token every pane shares): a copy with the access token alone, in memory, which the runner replaces when the real file changes; renewing stays outside |
 | other processes | `/proc/<pid>/root`, `/proc/<pid>/mem`: refused by the kernel (the box is a user namespace of its own); no signal |
 | the network | on: a worker needs it. Ports on `127.0.0.1` are in reach, so each needs a login of its own; `doctor` lists those listening |
@@ -914,7 +916,7 @@ connect, only the worktree is written, a tree under review is read and copied bu
 The suite's times are one run each on a busy machine: they show no cost of the box, and no gain either. In the box one more test is skipped (labhand's
 checkout is in the lab box alone), and one failed that passes alone: a race in stopping a job, seen in 9 of 504 tries without the box and 15 of 504 in it.
 
-**As built, beyond the block above:** `/mnt` and `/media` are empty too; an IPC namespace of its own; the last step (`box_seal.py`) reports on a
+**As built, beyond the block above:** `/mnt`, `/media` and `/etc/rancher` (k3s' admin login: as good as root) are empty too; an IPC namespace of its own; the last step (`box_seal.py`) reports on a
 pipe, so a start returns only once the box stands. A REQ run keeps today's limits on top (no user namespaces, seccomp) and is not tied to its starter's
 life (`cmd &` outlives it, as today). **The store's tests in a box** need no Docker: `~/.cache/ccbridge/pg-18.7/` and the client are readable, the
 suite's server lies in the box's own `/tmp` (6.4). Until step 3 a boxed worker's `ccbridge log` line goes to its own empty home and is lost.

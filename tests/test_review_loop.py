@@ -110,6 +110,26 @@ class TestReviewNew(ReviewBase):
         self.assertEqual(p.returncode, 2)
         self.assertIn("not both", p.stderr)
 
+    def test_review_new_belongs_to_the_owner_of_the_reviewed_task(self):
+        """A review started by another identity (a tick / watch round by rule) still belongs to the reviewed
+        task's owner: its plan's owner when it has a plan, else its own owner; no known owner: the caller."""
+        ck = self.tmp / "plan.md"
+        ck.write_text("# Plan\n- [ ] P1 the work\n")
+        self.cc("plan", "new", "--checklist", str(ck), "--workdir", str(self.repo),
+                extra_env={"CCBRIDGE_ORCH": "app:planowner"})
+        plan = tasks.resolve()
+        self.assertEqual(plan.data["owner"], "app:planowner")
+        impl = self.settled_task("--plan", plan.id, extra_env={"CCBRIDGE_ORCH": "app:implowner"})
+        rev, _ = self.review_new(impl, extra_env={"CCBRIDGE_ORCH": "app:other"})
+        self.assertEqual(rev.data["owner"], "app:planowner")
+        impl = self.settled_task(extra_env={"CCBRIDGE_ORCH": "app:implowner"})
+        rev, _ = self.review_new(impl, extra_env={"CCBRIDGE_ORCH": "app:other"})
+        self.assertEqual(rev.data["owner"], "app:implowner")
+        impl = self.settled_task()
+        impl.update(lambda d: d.pop("owner", None))
+        rev, _ = self.review_new(impl, extra_env={"CCBRIDGE_ORCH": "app:caller"})
+        self.assertEqual(rev.data["owner"], "app:caller")
+
     def test_rl_review_new_checklist_checker_runs(self):
         """The generated P3 verify (review_check as a script) passes a kept contract and names what is wrong."""
         good = write_review(self.tmp / "good" / "review", [finding("F1")])

@@ -217,7 +217,7 @@ def test_store_public_box_finds_the_trees(both):
     w = both
     impl, rev = new(w, "t-impl", workdir=str(w.other)), new(w, "t-rev", review_of="t-impl")
     assert box.task("t-impl")["workdir"] == str(w.other) and box.task("t-none") == box.task("../x") == box.task(None) == {}
-    assert box.task_paths(rev.id) == ([str(rev.dir), str(impl.dir / "reviews"), str(w.other)], [str(w.other)])
+    assert box.task_paths(rev.id) == ([str(rev.dir), str(impl.dir / "reviews"), str(impl.dir / "spec.md"), str(w.other)], [str(w.other)])
     assert box.task_at(str(w.other)) == "t-impl" and box.task_at(str(w.wt)) == "t-rev" and box.task_at(str(w.repo)) == ""
     assert box.run_tree(impl.data["beacon_run"]) == str(w.other) and box.run_tree(str(w.H / "runs" / "none")) == ""
 

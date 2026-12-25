@@ -13,6 +13,7 @@ import time
 from . import config, handoff_wrap, jobs, ledgerio, merge_own, merge_rule, mergeq, mergeq_clones, mergeq_patch, mergetry, orch_problems, review_need
 from .orch_base import ledger_state, refuse_inside_worker
 
+FAILED = "its checks could not run again"      # no answer: `next_merge` tries it again
 WHOLE = 1800            # s for all runs of `whose_red` together
 
 
@@ -50,7 +51,7 @@ def run_again(cfg, t):
             return None, "its work changed while its checks ran again"
         return merge_rule.rule_of(after, last.id, since), ""
     except (Exception, SystemExit) as e:  # noqa: BLE001 - not known is never yes
-        return None, f"its checks could not run again ({type(e).__name__}: {merge_rule._line(e)})"
+        return None, f"{FAILED} ({type(e).__name__}: {merge_rule._line(e)})"
 
 
 # --- whose red is it --------------------------------------------------------------------------------------------------------------

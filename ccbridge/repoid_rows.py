@@ -207,13 +207,13 @@ def fixed(r, clone, here, join=False):
     repository, which the first clone cannot while others are on the list: they would be handed its work (`repo leave` never takes it)."""
     if any(h.get("machine") in (None, here) for h in r.get("handed") or ()):
         return (f"{clone} cannot be taken out of its repository: the first clone of it was once deleted or moved by hand, so what was made in one clone "
-                f"counts for another now. Nothing was changed. What works: `git clone {shlex.quote(clone)} <new folder>` makes a repository of its own, "
+                f"counts for another now. Nothing was changed. What works: `git clone --origin source {shlex.quote(clone)} <new folder>` makes a repository of its own, "
                 "which can be joined to another one")
     mine = Table({}, here).clones(r)
     if join and len(mine) > 1 and mine[0] == clone:
         return (f"{clone} is the first clone of its repository, and others are on its list: {', '.join(mine[1:])}. Nothing was changed. What works: "
                 "take those out first, with `ccbridge repo leave <clone>`, or with `ccbridge repo forget <clone>` when its folder is gone and it has "
-                f"plans or tasks; or `git clone {shlex.quote(clone)} <new folder>` makes a repository of its own, which can be joined")
+                f"plans or tasks; or `git clone --origin source {shlex.quote(clone)} <new folder>` makes a repository of its own, which can be joined")
     return None
 
 

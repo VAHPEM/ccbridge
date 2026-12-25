@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""The next step starts by itself when there is only one right one (config `next_step`: off | review (default)).
+"""The next step starts by itself when there is only one right one (config `next_step`: off | review (default) | shadow | all).
 
 Run by every Factory `tick` (so by every pane's `watch` round), the place that already notices a job's end; no daemon, no
 model. For a task whose last job ended by itself with every problem settled and no question, candidate or proposed
@@ -9,11 +9,11 @@ problem open (`_calm`; a step without a check command waits for its review, not 
   2. its review ended with nothing that counts: closed. No finding: `review_apply` (it only finishes the review). From
      the third reviewed tree on (`review_late_rounds`) only low findings: finished, the findings listed in decisions.md,
      none made a problem or skipped (`review apply` by hand still works). Findings that count: `orch_auto`, as before.
-Then the task waits for its orchestrator: no rule merges (docs/ARCHITECTURE.md "The next step by rule": what one would have
-to solve).
+Then the task waits for its orchestrator (`off`, `review`), or `next_merge.turn` has it: `shadow` records that a rule would merge
+it, `all` puts it into the merge queue.
 
 Never: accept or reject a candidate (one exception, only with `next_step=all`: a step without a check command that the review
-of exactly this tree says holds, `review_steps.settle`), problem or finding, answer, queue a merge, push, change a spec or a check. Pause, Stop all,
+of exactly this tree says holds, `review_steps.settle`), problem or finding, answer, push, change a spec or a check. Pause, Stop all,
 the usage limit, `orch_auto.held_back` (held, needs_ve, error, stall) win; a start goes through `create_task` / `continue_task`, so
 the start lock and `max_parallel` hold. A person wins: `by_hand` (every writing CLI command on the task) holds two
 flocks, `step.want` (taken first) and `step.lock`, both shared: commands never hold up each other; a rule needs `step.lock`
@@ -31,7 +31,7 @@ from . import billing, digest, orch_auto, orch_trigger, pause, review_check, rev
     stopall, tasks, watch_round
 from .orch_base import OrchestratorError, ledger_state
 
-MODES = ("off", "review")
+MODES = ("off", "review", "shadow", "all")
 KEY = "next_steps"
 LOW = "low_left"    # task.json: {review closed with only low findings: how many}
 KEEP = 60           # step records kept per task
@@ -149,6 +149,17 @@ def _calm(cfg, t, s):
     return orch_auto._settled(s.get("problems") or []) and orch_auto._quiet(s) and not busy
 
 
+def _ledger(cfg, t):
+    """`ledger_state`, once per task and round (it starts a process); a step looks again (`watch_round.anew`)."""
+    kept = watch_round.kept()
+    if kept is None:
+        return ledger_state(cfg, t)
+    kept = kept.setdefault("next_step.ledger", {})
+    if t.id not in kept:
+        kept[t.id] = ledger_state(cfg, t)
+    return kept[t.id]
+
+
 def quiet_from(cfg, t):
     """No step before this: `auto_round_grace` s after the last decision that is not a rule's own."""
     end = orch_trigger.job_end(t) or 0
@@ -171,7 +182,7 @@ def next_of(cfg, t, ts, s=None):
         reviews = review_need.reviews_of(t.id, ts)
         from .orch_merge import merge_pending
         if any(r.status() not in tasks.FINAL for r in reviews) or t.id in merge_pending() \
-                or not _calm(cfg, t, review_steps.without(ledger_state(cfg, t) if s is None else s)):
+                or not _calm(cfg, t, review_steps.without(_ledger(cfg, t) if s is None else s)):
             return None
         need = review_need.check(cfg, t, reviews)       # raises: no step (never "no review needed")
         step = _review(cfg, t, need) if need and need["kind"] != "none" else None
@@ -290,15 +301,20 @@ def run(cfg, window=True):
     m = mode(cfg)
     if m == "off" or blocked(cfg):
         return []
+    from . import next_merge
     ts, out = tasks.all_tasks(), []
-    for t in sorted(ts, key=lambda t: not t.data.get("review_of")):
+    for t in sorted(ts, key=lambda t: (not t.data.get("review_of"), next_merge.looked(t) if m in next_merge.ASKED else 0)):
         if t.data.get("mode") != "beacon" or t.status() not in ("review", "needs_orchestrator"):
             continue
         k, now = _stamp(t, m), time.time()
         if _SEEN.get(k, 0) > now:
             continue
         try:
-            step = next_of(cfg, t, ts) if orch_person.mine(t) else None
+            mine = orch_person.mine(t)
+            step = next_of(cfg, t, ts) if mine else None
+            if step is None and mine and m in next_merge.ASKED and (line := next_merge.turn(cfg, t, ts, lambda t=t: _ledger(cfg, t))):
+                out.append(line)
+                continue
             if step is None or step.when > now:
                 _SEEN[k] = now + RECHECK if step is None else min(step.when, now + RECHECK)
                 continue
@@ -354,7 +370,7 @@ def items(ts, now=None):
         for r in records(t.data)[-3:]:
             if r.get("text") and now - float(r.get("done_ts") or 0) < EVENT_MIN * 60 and t.status() not in tasks.FINAL:
                 out.append({"id": t.id, "status": "auto", "waits_for_finish": False,
-                            "attention": f"by rule: {r['text']} (instead of waiting for {r.get('instead')})",
+                            "attention": f"by rule: {r['text']}" + (f" (instead of waiting for {r['instead']})" if r.get("instead") else ""),
                             "signals": [f"auto:next:{t.id}:{r['key']}"]})
     return out
 
@@ -365,8 +381,11 @@ def say(cfg, t, v, ts):
     try:
         low = f"; {low}" if (low := low_left(t.data)) else ""
         low += review_steps.say(cfg, t, v)
-        if not review_need.settled(review_steps.without(v)) or not (step := next_of(cfg, t, ts, v)):
+        if not review_need.settled(review_steps.without(v)):
             return low
+        if not (step := next_of(cfg, t, ts, v)):
+            from . import next_merge
+            return low + next_merge.say(cfg, t)
         left = step.when - time.time()
         when = f"once this ends: {why}" if (why := blocked(cfg)) else "at the next tick / watch round" if left <= 0 \
             else f"in {int(left) + 1} s, at the next tick / watch round after it"

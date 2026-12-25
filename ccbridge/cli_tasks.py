@@ -3,7 +3,7 @@
 import argparse
 import os
 
-from . import ab_experiment, billing, cli_names, cli_next, config, digest, jobs, jobtokens, localmodel, next_step, orchestrator, resources, review_steps, small_path, store_public, tasks, untrusted
+from . import ab_experiment, billing, cli_names, cli_next, config, digest, jobs, jobtokens, localmodel, next_merge, next_step, orch_vlint, orchestrator, resources, review_steps, small_path, store_public, tasks, untrusted
 from .cli_base import UsageError, check_mode, read_text_arg, title_of
 from .cli_board import cmd_tick
 from .runner import chrome_fields
@@ -62,6 +62,8 @@ def cmd_task_new(args):
         mast_lines = mast_lines + [f"small: model {args.model} ({more['small']['model_why']})"]
     else:
         spec, checklist = read_text_arg(args.spec, "spec"), read_text_arg(args.checklist, "checklist")
+    # read by the merge by rule: a task without the list always waits for its orchestrator
+    extra["allow_passing"] = sorted(orch_vlint.allowed(getattr(args, "allow_passing", None), orch_vlint.parse(checklist)))
     title = args.title or title_of(spec, "task")
     # REQ-16 C3: a verify that already passes on the base refuses the task before anything exists
     mast_lines = mast_lines + orchestrator.verify_lint(
@@ -169,7 +171,7 @@ def show_parts(cfg, t):
             links.items(), key=lambda kv: (len(kv[0]), kv[0]))) if links else "none") + " (`ccbridge plan link`)")
     if low := next_step.low_left(d):
         say(low)
-    for ln in review_steps.show(cfg, t):
+    for ln in review_steps.show(cfg, t) + next_merge.show(cfg, t):
         say(ln)
     ve = d.get("needs_ve") if isinstance(d.get("needs_ve"), dict) else None
     if ve:

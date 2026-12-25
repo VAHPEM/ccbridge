@@ -191,7 +191,7 @@ def test_board_row_names_the_person_only_with_several(w, monkeypatch):
 
 # --- another person's plan ----------------------------------------------------------------------------------------------
 WRITES = [("answer", "T", "1", "yes", "--why", "the spec says so"), ("verify", "T", "P1", "--accept", "--why", "it was measured"), ("task", "finish", "T"), ("task", "continue", "T"), ("task", "note", "T", "x"),
-          ("task", "abandon", "T", "--why", "no longer needed"), ("merge", "enqueue", "T"), ("merge", "dequeue", "T"), ("review", "new", "T"),
+          ("task", "abandon", "T", "--why", "no longer needed"), ("merge", "enqueue", "T"), ("merge", "dequeue", "T"), ("merge", "hold", "T", "--why", "not for main"), ("review", "new", "T"),
           ("plan", "next", "P", "go on"), ("plan", "adopt", "P", "--why", "it looks left alone"), ("plan", "handoff", "P"),
           ("plan", "handoff", "--mine", "P"), ("plan", "handoff", "--mine", "--back", "P"), ("plan", "give", "P", "ana"),
           ("rename", "T", "new title"), ("config", "T", "verify_timeout=5")]

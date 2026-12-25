@@ -6,6 +6,8 @@ import hashlib
 import io
 import json
 import os
+import re
+import shlex
 import shutil
 import socket
 import subprocess
@@ -860,18 +862,24 @@ def with_notes(tmp_path, how):
     return a, b
 
 
+def as_told(err, new):
+    """Runs the very `git clone` that a refusal names, into `new`."""
+    cmd = re.search(r"`git (clone .*?) <new folder>`", err).group(1)
+    mq.git(*shlex.split(cmd), new, cwd=os.path.dirname(new))
+
+
 def no_leave(tmp_path, how, on=None):
     a, b = with_notes(tmp_path, how)
     was = state(on, a, b)
     for clone in (a, b):
         code, _, err = ccb("repo", "leave", clone)
-        assert code == 2 and "was once deleted or moved by hand" in err and f"git clone {clone} <new folder>" in err, err
+        assert code == 2 and "was once deleted or moved by hand" in err and f"git clone --origin source {clone} <new folder>" in err, err
         for fn in (repoid.leave, lambda p: repoid._by(repoid_rows.leave_in, p, tasks_go=True)):        # no other caller goes round it
             with pytest.raises(ValueError, match="Nothing was changed"):
                 fn(clone)
     assert state(on, a, b) == was
     new, c = str(tmp_path / "new"), git_repo(tmp_path / "c")                        # what the refusal says works
-    mq.git("clone", "-q", a, new, cwd=tmp_path)
+    as_told(err, new)
     termrepos.register(c)
     assert repoid.key(new) not in (repoid.key(a), repoid.key(c))
     assert ccb("repo", "join", new, c)[0] == 0 and repoid.key(new) == repoid.key(c)
@@ -901,6 +909,25 @@ def test_repo_id_no_leave_from_a_repository_with_notes(home, tmp_path, bin_, how
     no_leave(tmp_path, how)
 
 
+def test_repo_id_the_clone_the_refusal_names_is_a_repository_of_its_own(home, tmp_path, bin_):
+    """Also when a clone on the list was made from that folder, so that a plain `git clone` of it would have the same `origin`."""
+    a, b = git_repo(tmp_path / "x" / "proj"), str(tmp_path / "b")
+    mq.git("clone", "-q", a, b, cwd=tmp_path)
+    termrepos.register(a), termrepos.register(b)
+    assert ccb("repo", "join", b, a)[0] == 0
+    tasks.new_task("one", repo=a, mode="plan").update(status="done")
+    termback.restore(delete(a, tmp_path))
+    code, _, err = ccb("repo", "leave", a)
+    assert code == 2 and "was once deleted or moved by hand" in err, err
+    new = str(tmp_path / "new")
+    as_told(err, new)
+    termrepos.register(new)
+    assert repoid.key(new) != repoid.key(a) == repoid.key(b)
+    c = git_repo(tmp_path / "c")
+    termrepos.register(c)
+    assert ccb("repo", "join", new, c)[0] == 0 and ccb("repo", "leave", new)[0] == 0
+
+
 def test_repo_id_no_join_to_another_from_a_repository_with_notes(home, tmp_path, bin_):
     no_join(tmp_path)
 
@@ -923,7 +950,7 @@ def test_repo_id_no_join_of_a_first_clone_while_others_are_on_the_list(home, tmp
             fn()
     assert state(None, a, b) == was
     new = str(tmp_path / "new")                                                     # everything the refusal names works
-    mq.git("clone", "-q", a, new, cwd=tmp_path)
+    as_told(err, new)
     assert ccb("repo", "join", new, r)[0] == 0 and repoid.key(new) == repoid.key(r)
     code, _, err = ccb("repo", "forget", b, "--confirm", "mine") if gone else ccb("repo", "leave", b)
     assert code == 0 and repoid.clones(a) == [a] and repoid.handed() == [], err

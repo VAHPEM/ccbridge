@@ -125,7 +125,7 @@ def guard(args):
     refs = [orch_adopt._target(args)]
     if c == "plan" and getattr(args, "plan_cmd", "") in ("handoff", "adopt"):          # `give` looks itself: the giver may take back
         refs.append(getattr(args, "plan", None))
-    if (c == "merge" and getattr(args, "merge_cmd", "") == "dequeue") or (c == "plan" and getattr(args, "plan_cmd", "") == "link"):
+    if (c == "merge" and getattr(args, "merge_cmd", "") in ("dequeue", "hold")) or (c == "plan" and getattr(args, "plan_cmd", "") == "link"):
         refs.append(getattr(args, "task", None))
     if c in ("stop", "resume"):
         refs.append(_task_of_job(getattr(args, "job", None)))

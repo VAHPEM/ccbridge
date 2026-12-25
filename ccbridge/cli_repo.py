@@ -29,7 +29,7 @@ from .cli_base import UsageError
 
 
 FIXED = ("Refused when the first clone of the repository it is in now was once deleted or moved by hand: whose the work is could not be told. A "
-         "`git clone` of the folder at a new path works instead. Refused too for the first clone while others are on its repository's list.")
+         "`git clone --origin source` of the folder at a new path works instead. Refused too for the first clone while others are on its repository's list.")
 
 
 def cmd_repo(args):

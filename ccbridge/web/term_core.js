@@ -199,16 +199,6 @@
       const gcs = env.getComputedStyle || (win.getComputedStyle ? win.getComputedStyle.bind(win) : null);
       try { return gcs ? str(gcs(de).getPropertyValue("--m")).trim() : ""; } catch (e) { return ""; }
     }
-    if (win.matchMedia) {                       // the system switched light / dark: the panes follow the board
-      try {
-        const mq = win.matchMedia("(prefers-color-scheme: light)");
-        if (mq && mq.addEventListener) mq.addEventListener("change", () => {
-          const th = theme();
-          for (const p of S.panes) if (p.term) p.term.setTheme(th);
-        });
-      } catch (e) { /* no media queries: the theme stays */ }
-    }
-
     // ---- shared by the parts after this one: pane lookups, the clipboard
     function alive(p) { return !p.dead && p.gen === S.gen; }
     function claudePanes() { return S.panes.filter((p) => p.def.kind === "claude"); }

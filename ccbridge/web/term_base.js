@@ -65,7 +65,7 @@
   const NOT_SLASH = "Claude Code's own /restart does not apply ccbridge's rules: use this Restart button";
   const NOT_INSTALLED = "Terminal renderer not installed: xterm.js is missing under /web/vendor/xterm/. " +
     "The pane still runs on the server; Start / Stop work.";
-  // xterm theme key -> the board's CSS variable (board.css :root, dark and light) and a fallback
+  // xterm theme key -> the board's CSS variable (board.css :root) and a fallback
   const THEME_VARS = [
     ["background", "--bg", "#0d1117"], ["foreground", "--fg", "#e6edf3"], ["cursor", "--ac", "#4493f8"],
     ["cursorAccent", "--bg", "#0d1117"], ["selectionBackground", "--tsel", "#4493f866"],

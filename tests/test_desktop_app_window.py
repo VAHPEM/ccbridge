@@ -6,6 +6,7 @@ import os
 import subprocess
 import sys
 import unittest
+from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
 
@@ -38,6 +39,17 @@ class Window(f.Case):
         a.web.get_uri.return_value = BOARD + "/#/log"       # Reload: the tab Ve was on stays
         a.on_cookie(mock.Mock(), None)
         a.web.reload.assert_called_once_with()
+
+    def test_desktop_app_window_is_dark_before_the_page_has_loaded(self):
+        a = self.opened()
+        a.g.Gtk.Settings.get_default.return_value.set_property.assert_called_once_with("gtk-application-prefer-dark-theme", True)
+        back = a.g.Gdk.RGBA.return_value
+        back.parse.assert_called_once_with(deskapp_win.BACK)
+        a.web.set_background_color.assert_called_once_with(back)
+        a.win.get_style_context.return_value.add_class.assert_called_once_with("ccwindow")
+        for rule in (b".ccwindow { background: %s; }", b".ccstatus { background: %s;"):
+            self.assertIn(rule % deskapp_win.BACK.encode(), deskapp_win.CSS)
+        self.assertIn("--p-bg:%s;" % deskapp_win.BACK, (Path(__file__).resolve().parent.parent / "ccbridge" / "web" / "shell.css").read_text())
 
     def test_desktop_app_window_second_start_brings_the_open_one_to_the_front(self):
         a = self.opened()

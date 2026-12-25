@@ -1,15 +1,9 @@
 /* ccbridge board, Machine page (machine.js). Every rule is under .mach; sizes in em, so a 4K screen scales the page by
    one font size. The page fills its window's height (--mach-top: what a shell puts above it): the charts take what is
    left over. No external resources. */
-/* while the page is shown (machine.js sets the class on the root) the shell is dark too: rail, header and its controls
-   take the page's own tokens, whatever the system asks for */
-html.mach-open{--p-bg:var(--m-bg);--p-rail:var(--m-card);--p-panel:var(--m-card);--p-line:var(--m-bd);--p-row:var(--m-line);--p-edge:#2a3446;--p-btn:#1c2535;
---p-fg:var(--m-fg);--p-hi:var(--m-hi);--p-mu:var(--m-mu2);--p-mu2:var(--m-mu);--c-1:#4c8dff;--c-need:#a68cff;--t-need:#c4b3ff;
---bg:var(--m-bg);--sub:var(--m-card);--inset:var(--m-bg);--bd:var(--m-bd);--bdm:var(--m-line);--fg:var(--m-fg);--mu:var(--m-mu2);--ac:var(--m-ac);
---bad:var(--m-bad);--hover:var(--m-line);--on:#1c2535;--btn:#1c2535;color-scheme:dark}
-html.mach-open,.mach{--m-bg:#0a0d13;--m-card:#12161f;--m-bd:#1d2432;--m-line:#1a2130;--m-grid:#222b3a;--m-track:#1c2433;--m-free:#232c3b;
---m-fg:#dbe2ee;--m-hi:#f2f5fa;--m-mu:#9fabbe;--m-mu2:#93a0b5;--m-soft:#b9c4d6;--m-bar:#5f7391;--m-ac:#7db0ff;
---m-ok:#3fb950;--m-warn:#e0a526;--m-bad:#ff7b72;--m-off:#6b7890;
+.mach{--m-bg:var(--p-bg);--m-card:var(--p-panel);--m-bd:var(--p-line);--m-line:var(--p-row);--m-grid:#222b3a;--m-track:#1c2433;--m-free:var(--p-track);
+--m-fg:var(--p-fg);--m-hi:var(--p-hi);--m-mu:var(--p-mu2);--m-mu2:var(--p-mu);--m-soft:#b9c4d6;--m-bar:#5f7391;--m-ac:#7db0ff;
+--m-ok:var(--c-ok);--m-warn:var(--c-run);--m-bad:#ff7b72;--m-off:#6b7890;
 --m-mono:"IBM Plex Mono",ui-monospace,SFMono-Regular,Menlo,monospace}
 .mach{box-sizing:border-box;display:flex;flex-direction:column;gap:12px;min-width:0;min-height:calc(100vh - var(--mach-top,0px));
 padding:0 20px 20px;background:var(--m-bg);color:var(--m-fg);color-scheme:dark;
@@ -21,11 +15,11 @@ font:15px/1.4 "IBM Plex Sans",system-ui,-apple-system,"Segoe UI",sans-serif}
 .mach-head{display:flex;flex-wrap:wrap;align-items:center;gap:6px 14px;min-height:64px}
 .mach-sub{color:var(--m-mu2);flex:1 1 auto}
 .mach-ranges{display:flex;gap:4px}
-.mach button{font-family:inherit;font-size:.93em;font-weight:500;line-height:1.4;color:var(--m-hi);background:#1c2535;border:1px solid #3b4a68;
+.mach button{font-family:inherit;font-size:.93em;font-weight:500;line-height:1.4;color:var(--m-hi);background:var(--p-btn);border:1px solid #3b4a68;
 border-radius:6px;padding:6px 14px;cursor:pointer;white-space:nowrap}
 .mach button:hover:not(:disabled){background:#263249}.mach button:disabled{opacity:.6;cursor:default}
 .mach-ranges button{background:transparent;border-color:transparent;color:#a3afc2}
-.mach-ranges button[aria-pressed=true]{background:#1c2535;border-color:#3b4a68;color:#fff;text-decoration:underline;text-underline-offset:4px}
+.mach-ranges button[aria-pressed=true]{background:var(--p-btn);border-color:#3b4a68;color:#fff;text-decoration:underline;text-underline-offset:4px}
 .mach-err{border:1px solid var(--m-warn);border-radius:8px;padding:10px 20px;color:var(--m-hi)}
 .mach-card{display:flex;flex-direction:column;min-width:0;background:var(--m-card);border:1px solid var(--m-bd);border-radius:8px;padding:16px 20px}
 /* cards of the graphics cards */

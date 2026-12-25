@@ -1,0 +1,69 @@
+# The run board as a desktop app (Linux)
+
+`ccbridge app` shows the run board in a window of its own (GTK 3 and WebKitGTK 4.1 through Python's `gi`), full screen
+and logged in to the Terminal tab. No browser takes part. On a Mac the command says "Linux only".
+
+## Use
+
+- `ccbridge app install`, once, from the main checkout: a launcher in the app menu and an icon on the desktop, marked
+  as trusted so that GNOME starts it without a question. `app status` checks them (exit 1: something is missing, old or
+  not trusted), `app uninstall` removes them and the icon files. After moving the checkout, install again.
+- **Full screen:** F11 switches; the bar at the top has "Exit full screen", "Minimize", "Close" and "Reload". The
+  last state is remembered (`~/.ccbridge/app/window.json`).
+- **Keys:** Ctrl+Shift+C copies, Ctrl+Shift+V pastes, a middle click pastes the selected text. All other keys go to the
+  page.
+- **One window per user:** a second click brings the open one to the front. Closing it ends only the window: the board,
+  its panes and all jobs go on.
+- **Links** to other addresses open in the default browser; only the board itself loads in the window. Downloads and
+  requests for camera, location or notifications are refused.
+- **The board does not answer:** the app runs `ccbridge serve` and shows "Starting the board…"; a failure shows its
+  reason and "Try again". A login is given only when the port is held by the board
+  you started: the process that `~/.ccbridge/graph-server.pid` names, checked at the start and at every "Reload".
+  Another program on the port gets none, even one that answers like the board.
+- **The window does not open:** run `ccbridge app` in a terminal, it prints the reason; the window's output is in
+  `~/.ccbridge/app/app.log`.
+
+## Login
+
+The window's own process makes a login like the one a browser gets from `ccbridge term open` and puts its cookie into
+WebKit's memory. The secret is in no URL, command line, log or new file, and the cookie is on no disk. Closing the
+window ends that login. After `ccbridge term logout`, "Reload" logs in again. A worker is refused.
+
+Limit: a cookie belongs to the address, not to the process behind it. If the board stops while the window is open and
+another program takes its port, the open page's next requests go to that program with the cookie, as in a browser.
+A "Reload" that does not find your own board ends that login, and the next good start makes a new one. Until then only
+closing the window (its login) or `ccbridge term logout` (all) ends it.
+
+## Renderer
+
+WebKitGTK's DMABUF renderer is known for blank or slow windows with NVIDIA on Wayland, so the app sets
+`WEBKIT_DISABLE_DMABUF_RENDERER=1` for its own process only; a value you set yourself wins. Measured on the Linux workstation (two
+NVIDIA
+cards, 24 Dec 2026), one run each on the same animated page:
+
+| | frames/s | CPU |
+|---|---|---|
+| WebKit's default | 54 | 63% |
+| DMABUF renderer off (the app) | 57 | 39% |
+
+Neither was blank.
+
+## Tested on Linux, 24 Dec 2026
+
+In a private GNOME session on Wayland without a screen (1920x1080, on the machine's NVIDIA cards), with a board, home
+and port of its own, a plain shell in place of Claude Code, and simulated mouse and keyboard. A worker may neither
+open the window nor start a board, so a test script opened it with that check met artificially and ran `serve` the
+same way for it: the launcher's own command, `ccbridge app`, ran live only up to its refusal.
+
+- **Window:** starts full screen; F11, the bar's buttons, resize (the shell saw 198x55, then 132x44 characters);
+  remembered state; a click on the launcher restores a minimized window; own icon in the dock.
+- **Terminal:** typing with all punctuation, Vietnamese through ibus-unikey ("tiếng Việt đây là thử nghiệm"), copy,
+  paste with accents and several lines, middle-click paste, long output.
+- **Login:** present at the start; gone after the close button and after the process was told to end; a new one after
+  `term logout` and Reload; none given to another program on the port.
+- **Board:** started when none ran (through the test script's `serve`); its failure page and "Try again"; board and
+  pane live on after closing.
+- **Launcher:** installed into a scratch home, trusted, accepted by `desktop-file-validate`.
+
+**Not tested:** a click on the icon in the real desktop session (with `ccbridge app` and `ccbridge serve` themselves),
+the two real screens, and the board with real Claude Code panes in this window.

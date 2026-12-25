@@ -143,7 +143,7 @@ Feature `advice`: `ab_experiment.pretask_advice`, called from `orch_tasks.start_
 
 Config keys:
 
-- `coach_root` (default `~/agent-usage-coach`): the coach's checkout, holding `agent_usage_coach/`;
+- `coach_root` (default: `agent-usage-coach` beside ccbridge's main checkout, else `~/agent-usage-coach`): the coach's checkout, holding `agent_usage_coach/`;
 - `coach_python` (default `""`: the first `python3`, `python3.20` ... `python3.12` on `PATH` of version 3.12 or later;
   `/usr/bin/python3` is 3.9, too old): a path or a command name;
 - `coach_home` (default `~/.agent-usage-coach`): where logs and records live.

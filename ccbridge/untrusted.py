@@ -14,7 +14,7 @@ import re
 import subprocess
 import sys
 
-from . import ext
+from . import ext, labcheck
 from .ext import MastRefused, MastUnavailable  # noqa: F401  (MastRefused: the one class every refusal shares)
 
 # Untrusted: `--allow-labhand` (lab tools on hostile samples), a lab hold (`kali`, `windows-desktop`, `utm`) or
@@ -78,10 +78,14 @@ def mast_info(v):
     raise MastRefused(f"the ccbridge-mast plugin's check hook returned {type(v).__name__}, not the Mast info")
 
 
-def require_info(rec, info):
-    """Defence in depth before a start: Mast required (`mast_auto.on`) but no Mast info -> MastRefused."""
+def require_info(rec, info, allow_labhand=False, cwd=None):
+    """Defence in depth before a start: Mast required (`mast_auto.on`) but no Mast info -> MastRefused; so is direct lab
+    access (`allow_labhand`, no Mast) when a worker in `cwd` would get no labhand server (`labcheck.refusal`)."""
     if (rec or {}).get("on") and not info:
         raise MastRefused("Mast is required but the start has no Mast info: refused")
+    why = labcheck.refusal(allow_labhand, info, cwd)
+    if why:
+        raise MastRefused(why)
 
 
 def task_text(t, text):
@@ -167,7 +171,7 @@ def auto_args(p, bare=False):
     """The Mast flags of `task new` / `beacon` (one place, so both parsers say the same)."""
     p.add_argument("--mast", nargs="?", const="", metavar="POLICY",
                    help="with --allow-labhand: the lab tools go through the Mast gateway (mast serve --config POLICY; "
-                        "default: config mast_policy, ~/mast/examples/policy-labhand.toml); the direct labhand tools "
+                        "default: config mast_policy, examples/policy-labhand.toml of the mast checkout); the direct labhand tools "
                         "are denied" + ("" if bare else "; digest / result mark sample-derived text")
                         + ". On by itself for --allow-labhand, a lab hold or --untrusted")
     p.add_argument("--untrusted", metavar="WHAT",

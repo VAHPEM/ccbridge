@@ -1,0 +1,18 @@
+# Add this job to scrape_configs in this machine's prometheus.yml. Prometheus runs on the machine itself, so it reaches
+# the fixed addresses inside the cluster (10.43.0.x) without a key and without a port open to others.
+- job_name: watch
+  scrape_interval: 60s
+  static_configs:
+    - {targets: ["10.43.0.201:9428"], labels: {part: logs}}
+    - {targets: ["10.43.0.202:9429"], labels: {part: log-collector}}
+    - {targets: ["10.43.0.204:9363"], labels: {part: clickhouse}}
+    - {targets: ["10.43.0.205:8080"], labels: {part: state}}
+    - {targets: ["10.43.0.206:8888"], labels: {part: traces}}
+  metric_relabel_configs:   # ClickHouse offers over a thousand numbers: keep the few that are used
+    - {source_labels: [__name__], regex: "ClickHouse(Profile|Error|Histogram|Dimensional).*", action: drop}
+    - source_labels: [__name__]
+      regex: "ClickHouse(Metrics|AsyncMetrics)_(.*)"
+      target_label: __tmp_ch
+      replacement: "$2"
+    - {source_labels: [__tmp_ch], regex: "|MemoryTracking|MemoryResident|Query|TotalBytesOfMergeTreeTables|TotalRowsOfMergeTreeTables|DiskAvailable|DiskUsed|Uptime", action: keep}
+    - {regex: __tmp_ch, action: labeldrop}

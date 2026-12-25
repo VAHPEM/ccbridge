@@ -1,11 +1,11 @@
 /* ccbridge run board, Terminal tab (#/terminal[/<repo key>]): a repo column on the left ("+ New" creates a repository),
-   then a split view of up to 4 cards (no tab strip): 1 card fills the area, 2 are side by side, 3 = the first on the
-   left and two stacked on the right, 4 = a 2x2 grid. Opening a repo starts Claude Code 1 (pane 1) only, and only
+   then the repo's panes in a grid that fills the screen (term.css: at most 5 Claude Code and the terminal, 3x2 on a
+   large screen, 2x3 on a smaller one; a phone shows one, picked in a strip above it). Opening a repo starts Claude Code 1 (pane 1) only, and only
    when the server lists it (a closed one is not); "+" (title row) adds panes. The shell's card shows only while its
    pane runs (or ended by itself with the page open): Stop or x removes it. A pane's header x closes it after an
    in-page confirm and the layout shrinks (a Claude pane's only while the repo has another one); Maximize works per
-   pane; every layout change refits the terminals. Panes 4-6 (left over from the 6-pane era) are never shown nor
-   started. Eureka panes (7, `e:<owner>`) have no card here, even while they run: the Eureka tab (eureka_tab.js) shows
+   pane; every layout change refits the terminals. A sixth Claude pane (from before the limit was 5) keeps its card and
+   runs on until it is closed; it is never started anew. Eureka panes (7, `e:<owner>`) have no card here, even while they run: the Eureka tab (eureka_tab.js) shows
    them, with these parts (L.parts) as its card chrome and connection.
    The browser side of Contract A (/api/term/*, one WebSocket per pane). board.js loads this file only on the Terminal
    route and hands it a persistent host element that its DOM patcher never touches. Without xterm.js every pane says so
@@ -19,15 +19,14 @@
 (function () {
   "use strict";
   const node = typeof module !== "undefined" && module.exports;
-  const PARTS = ["core", "menu", "repos", "conn", "keys", "touch", "card", "poll"];                // the view's parts in order, after "base"
+  const PARTS = ["core", "menu", "repos", "top", "conn", "keys", "touch", "card", "poll"];                // the view's parts in order, after "base"
   let L = null;                                                        // term_base.js's shared object, once all registered
 
   /** env: document, window, fetch, setTimeout, clearTimeout, WebSocket, ResizeObserver, loadAsset(url) -> Promise,
    *  getComputedStyle(elem), onChange() (the repo count changed: the board redraws its tab), go(key) (the board
    *  navigates to #/terminal/<key>: a new repository opens). */
   function createTerm(env) {
-    const { renameSeenKey, paneDef, shortPath, normalizePanes, MAX_SHOWN, MAX_CLAUDE,
-      AUTO_STOP_HIDDEN, OPEN_CMD, LOCKED, validKey } = L;
+    const { renameSeenKey, paneDef, shortPath, normalizePanes, MAX_SHOWN, OPEN_CMD, LOCKED, validKey } = L;
     const A = { env };
     for (const part of L.parts) part(A);
     const { S, closeMenu, dropAsk, dispose, renderList, el, button, openMenu, addPane, buildPane, main, paintGrid,
@@ -40,7 +39,8 @@
       if (S.pollTimer !== null) { env.clearTimeout(S.pollTimer); S.pollTimer = null; }
       for (const p of S.panes) dispose(p);
       S.panes = [];
-      S.grid = null;
+      S.grid = S.strip = S.count = null;
+      S.solo = null;
       S.plus = null;
       S.open = null;
       S.max = null;
@@ -63,14 +63,18 @@
       const plusBox = el("span", "tplusw");                   // the menu opens under "+", inside this box
       plusBox.append(S.plus);
       const title = el("div", "ttitle");
-      title.append(el("h1", null, repo.name), el("span", "pill", shortPath(repo.path)), el("span", "sp"), plusBox);
-      main.replaceChildren(title, grid);
+      S.count = el("span", "tcount");
+      S.strip = el("div", "tstrip");                          // a phone's pane picker (term_top.js)
+      S.strip.setAttribute("role", "group");
+      S.strip.setAttribute("aria-label", "panes");
+      title.append(el("h1", null, repo.name), S.count, plusBox, el("span", "pill", shortPath(repo.path)));
+      main.replaceChildren(title, S.strip, grid);
       paintGrid();
-      readPanes(repo, gen, title);
+      readPanes(repo, gen);
     }
     /** The opened repo's pane list, then its cards (none before: a closed pane 1 is never drawn, let alone started).
      *  A read that fails says so and is tried again by the next poll (term_poll.poll). */
-    function readPanes(repo, gen, title) {
+    function readPanes(repo, gen) {
       S.retry = null;
       const panesP = api("GET", "/api/term/panes?repo=" + encodeURIComponent(repo.key))
         .then((j) => { if (gen === S.gen) { reposVersion(j && j.repos_version); gotWaiting(j); } return normalizePanes(j); }, (e) => ({ error: e }));
@@ -78,45 +82,22 @@
         if (gen !== S.gen) return;
         if (st.error) {
           S.readErr = "Could not read the panes: " + String(st.error.message || st.error) + " (trying again)";
-          S.retry = () => { if (gen === S.gen) readPanes(repo, gen, title); };
+          S.retry = () => { if (gen === S.gen) readPanes(repo, gen); };
           paintGrid();
           schedulePoll();
           return;
         }
         setListed(st);
-        // every shown Claude pane (1..3) the server still knows (running or exited) gets its card; panes 4-6 (the
-        // 6-pane era) are neither shown nor started; the shell only while it runs
-        const shown = st.filter((s) => (s.pane === 0 ? s.state === "running" : s.pane <= MAX_SHOWN));
+        // every Claude pane the server still knows (running or exited) gets its card, one over the limit too: nothing
+        // running is ended by opening the page; the shell only while it runs
+        const shown = st.filter((s) => s.pane !== 0 || s.state === "running");
         const panes = shown.map((s) => { const p = buildPane(paneDef(s.pane), repo.key, gen); addPane(p); mount(p, ad); return p; });
-        hiddenPanes(title, repo.key, gen, st.filter((s) => s.pane > MAX_SHOWN && s.pane <= MAX_CLAUDE && s.state === "running").map((s) => s.pane));
         S.ready = true;
         paintGrid();
         focusWanted();
         panes.forEach((p, i) => settle(p, shown[i], true));
         schedulePoll();
       });
-    }
-    /** Running panes above MAX_SHOWN (the 6-pane era, or started elsewhere) have no card (review R3 F8): they are
-     *  stopped on load (AUTO_STOP_HIDDEN) and a one-line notice says so; a stop that fails leaves a Stop button. */
-    function hiddenPanes(title, key, gen, panes) {
-      if (!panes.length) return;
-      const line = el("span", "thidden", "");
-      const say = (t) => { line.textContent = t; };
-      const stopAll = async () => {
-        let failed = 0;
-        for (const n of panes) {
-          try { await api("POST", "/api/term/stop", { repo: key, pane: n }); } catch (e) { failed++; }
-        }
-        if (gen !== S.gen) return;
-        if (!failed) { say(panes.length + " hidden pane" + (panes.length > 1 ? "s were" : " was") + " running (Claude Code " +
-          panes.join(", ") + "): stopped"); return; }
-        say(failed + " hidden pane" + (failed > 1 ? "s" : "") + " running: stop failed ");
-        line.append(button("tb", "Stop", "stop the hidden panes", () => { stopAll(); }));
-      };
-      say(panes.length + " hidden pane" + (panes.length > 1 ? "s" : "") + " running (Claude Code " + panes.join(", ") + ") ");
-      title.insertBefore(line, S.plus.parentNode);
-      if (AUTO_STOP_HIDDEN) stopAll();
-      else line.append(button("tb", "Stop", "stop the hidden panes", () => { stopAll(); }));
     }
     function placeholder(text) {
       closeRepo();
@@ -154,10 +135,10 @@
       S.want = null;
       const p = paneBy(n);
       if (!p || !L.cards(S.panes.map((q) => q.def.pane)).includes(n)) return;
-      S.max = n;
+      S.max = S.solo = n;
       paintGrid();
     }
-    /** The Terminal route shows `key` (null: none picked), `pane` (0-3 or null) alone. Idempotent: the board calls it
+    /** The Terminal route shows `key` (null: none picked), `pane` (0-6 or null) alone. Idempotent: the board calls it
      *  on every render. */
     function show(key, pane) {
       key = validKey(key) ? key : null;
@@ -168,7 +149,7 @@
       if (!first && key === S.key) { focusWanted(); return; }
       S.key = key;
       renderList();
-      if (first) { loadRepos(); getToken().catch(() => {}); }   // a 401 here shows the locked note at once
+      if (first) { A.readMachine(); loadRepos(); getToken().catch(() => {}); }   // a 401 here shows the locked note at once
       sync();
     }
     /** Leaving the Terminal route: every socket is closed (the panes keep running on the server). */
@@ -208,5 +189,16 @@
       document.head.append(e);
     });
   }
-  window.ccbTerm = Promise.all(["base", ...PARTS].map(loadPart)).then(() => ready(window.ccbTermParts));
+  /** The tab's own sheet, after the board's; without it the cards are plain but work. */
+  function loadSheet() {
+    return new Promise((resolve) => {
+      const e = document.createElement("link");
+      for (const t of ["load", "error"]) e.addEventListener(t, () => resolve(), { once: true });
+      e.rel = "stylesheet";
+      e.href = "/web/term.css";
+      document.head.append(e);
+    });
+  }
+  const sheet = loadSheet();
+  window.ccbTerm = Promise.all(["base", ...PARTS].map(loadPart)).then(() => sheet).then(() => ready(window.ccbTermParts));
 })();

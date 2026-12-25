@@ -132,7 +132,7 @@ class PausePage(unittest.TestCase):
           const withPause = (p, extra) => Object.assign(clone(ST), { state: "running", waiting: [], pause: p }, extra || {});
           async function startP(p, extra) {
             let S = null;
-            const t = await H.boot({ hash: "#/", control: C, now: () => clock, setup: (srv) => {
+            const t = await H.boot({ hash: "#/plans", control: C, now: () => clock, setup: (srv) => {
               S = serve(srv, withPause(p, extra));
               const base = srv.handlers["/api/term/control"];
               srv.handlers["/api/term/control"] = (opts, path) => {

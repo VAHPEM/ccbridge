@@ -17,7 +17,7 @@ from unittest import mock
 from term_helpers import ROOT, alive, wait_until
 from test_term_restart import RestartBase
 
-from ccbridge import cli, jobs,orch_base, proctree, ptyhost, termrestart, termsess
+from ccbridge import cli, jobs,orch_base, procenv, proctree, ptyhost, termrestart, termsess
 
 WORKER = r"""#!%s
 import json, os, sys, time
@@ -71,7 +71,8 @@ class TestJobSurvivesPane(RestartBase):
             with self.subTest(starter):
                 _, job = self.job_in_pane(starter)
                 table = proctree.ps_table()
-                self.assertEqual(table[job.runner_pid][0], 1, "launchd's child")
+                plain = proctree._ps(proctree.PS_NOENV)
+                self.assertIn(plain[job.runner_pid][0], procenv.adopters(plain), "launchd's / systemd's child")
                 self.assertEqual(table[job.runner_pid][1], job.runner_pid, "leads its own group")
                 termsess.stop(self.key, 1)
                 time.sleep(0.3)

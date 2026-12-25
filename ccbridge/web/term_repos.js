@@ -6,7 +6,7 @@
   const L = typeof module !== "undefined" && module.exports ? require("./term_base.js") : window.ccbTermParts;
   const RD = typeof module !== "undefined" && module.exports ? require("./board_repo_dialog.js") : window.ccbRepoDialog;
   const { REPOS_RETRY_MS, orderRepos, normalizeRepos, GONE_TRIES, validKey, isStr, str, filterRepos, termHash,
-    shortPath, renameSeenKey, renameLine, waitText, quietText, runningText, planLabels } = L;
+    shortPath, renameSeenKey, renameLine, waitText, quietText, runningText, planLabels, marksText } = L;
 
   L.parts.push(function (A) {
     const { env } = A;
@@ -106,7 +106,7 @@
       if (S.repos === null) kids.push(el("div", "tempty", S.reposErr || "Loading…"));
       else {
         if (S.reposErr) kids.push(el("div", "tempty terr", S.reposErr));
-        const shown = filterRepos(S.repos, S.q);
+        const shown = filterRepos(S.repos, S.q), twice = (r) => S.repos.some((x) => x !== r && x.name === r.name);
         for (const r of shown) {
           const on = r.key === S.key;
           const a = el("a", on ? "trepo on" : "trepo");
@@ -114,14 +114,16 @@
           a.setAttribute("title", r.path || r.name);
           if (on) a.setAttribute("aria-current", "page");
           a.addEventListener("click", () => { if (S.listOpen) { S.listOpen = false; paintSide(); } });   // the same repo
-          a.append(el("span", "tn", r.name), el("span", "tp", shortPath(r.path)));
+          a.setAttribute("data-k", "trepo:" + r.key);
+          const marks = A.marksOf(r.key), named = A.namesOf(r.key);
+          a.append(el("span", "tn", r.name), A.marksEl(marks, named), el("span", twice(r) ? "tp same" : "tp", shortPath(r.path)));
           const rl = S.renameSeen.has(renameSeenKey(r)) ? null : renameLine(r.rename);
           if (rl) {
             const st = el("span", rl[1] ? "trst " + rl[1] : "trst", rl[0]);
             st.setAttribute("title", rl[2]);
             a.append(st);
           }
-          const wt = waitText(S.waiting.get(r.key));
+          const wt = waitText(S.waiting.get(r.key), named);
           const qt = quietText(S.quiet.get(r.key));
           const rt = runningText(S.running.get(r.key));
           if (wt) { const w = el("span", "twait", wt); w.setAttribute("title", wt); a.append(w); }   // first; cut: whole on hover
@@ -133,11 +135,16 @@
             const q = el("span", "tquiet " + S.quiet.get(r.key).kind, qt);
             q.setAttribute("title", qt);                       // the column may cut it
             a.append(q);
+          } else if (!wt && !rl) {
+            const any = marks.some((m) => m.word), up = marks.some((m) => m.word && m.word !== "stopped");
+            a.append(el("span", "tidle", !any ? "closed" : up ? "idle" : "stopped"));
           }
+          a.append(...A.paneLines(marks, named));
           // `tlive`: a pane working or Ve needed (the markers above); a phone lists these first (mobile.css `order`)
           const w = el("div", "trepow" + (on ? " on" : "") + (wt || rt ? " tlive" : ""));
           const del = button("tdel", "", "Move " + r.name + " to the Trash", () => { onDelete(r, del); });
           del.setAttribute("title", "Move to the Trash\u2026");
+          del.setAttribute("data-k", "tdel:" + r.key);
           const can = el("span", "tcan");                    // the trash can, drawn by board.css
           can.setAttribute("aria-hidden", "true");
           del.append(can);
@@ -150,8 +157,9 @@
       const had = doc.activeElement && doc.activeElement.getAttribute ? doc.activeElement.getAttribute("data-k") : null;
       list.replaceChildren(...kids);
       S.plansSig = plansSig();
-      if (had && had.startsWith("tplans:")) {             // a badge change re-draws the rows: the focus stays put
-        const b = (list.findAll ? list.findAll((e) => e.tagName === "BUTTON") : Array.from(list.querySelectorAll("button")))
+      S.marksSig = marksSig();
+      if (had && /^t(plans|repo|del):/.test(had)) {       // a badge or a state change re-draws the rows: the focus stays put
+        const b = (list.findAll ? list.findAll((e) => e.tagName === "BUTTON" || e.tagName === "A") : Array.from(list.querySelectorAll("button,a")))
           .find((e) => e.getAttribute("data-k") === had);
         if (b && b.focus) b.focus();
       }
@@ -189,6 +197,10 @@
     /** The board's runs changed: re-draw the rows when a plans badge moved (board.js calls it on every render). */
     function plansChanged() { if (S.shown && env.plans && plansSig() !== S.plansSig) renderList(); }
 
-    Object.assign(A, { onNewRepo, renderList, loadRepos, plansChanged });
+    function marksSig() { return S.repos ? S.repos.map((r) => marksText(A.marksOf(r.key), A.namesOf(r.key))).join("|") : ""; }
+    /** A pane's state changed (here or in the poll): the rows again when a mark moved. */
+    function marksChanged() { if (S.shown && S.repos && marksSig() !== S.marksSig) renderList(); }
+
+    Object.assign(A, { onNewRepo, renderList, loadRepos, plansChanged, marksChanged });
   });
 })();

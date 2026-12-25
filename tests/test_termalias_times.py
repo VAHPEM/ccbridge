@@ -268,8 +268,13 @@ class TestRenameBoardRound3(AliasBase):
     def test_rename_board_reuse_delete_logged_late(self):
         """The folder that was renamed existed at its birth: a delete line that reads later was for the one before it."""
         now = time.time()
-        os.utime(self.x, (now - 3600, now - 3600))          # macOS moves the birth time back with it
-        if abs(getattr(os.stat(self.x), "st_birthtime", 0) - (now - 3600)) > 1:
+        if sys.platform.startswith("linux"):                # nothing sets a birth time there
+            p = mock.patch.object(termalias, "_statx_born", return_value=now - 3600)
+            p.start()
+            self.addCleanup(p.stop)
+        else:
+            os.utime(self.x, (now - 3600, now - 3600))      # macOS moves the birth time back with it
+        if abs((termalias._born(self.x)[0] or 0) - (now - 3600)) > 1:
             self.skipTest("cannot set a birth time here")
         self.run_at("t-deleted", self.x, created_ts=now - 7200)
         self.run_at("t-live", self.x, created_ts=now - 1800)
@@ -277,6 +282,62 @@ class TestRenameBoardRound3(AliasBase):
             f"{local(now - 60)} finished a dead delete (pid 12) of {self.x} (pane state: None)\n")
         self.rename(self.x, "y")
         self.assertEqual(self.board(), {"new-repository": {"t-deleted"}, "y": {"t-live"}})
+
+    def test_rename_board_reuse_copy_that_kept_its_times(self):
+        """A copy with an old mtime took a deleted repo's path: the delete before the copy bounds it, a later line not."""
+        if termalias._statx_born(self.x) is None:
+            self.skipTest("needs a birth time that a copy does not take over (Linux)")
+        now = time.time()
+        os.utime(self.x, (now - 90000, now - 90000))        # as `cp -a` leaves it: made now, old mtime
+        self.run_at("t-deleted", self.x, created_ts=now - 7200)
+        log = self.home / "term" / "delete.log"
+        log.write_text(f"{local(now - 3600)} ok {self.x} -> /trash/x (pane state: None)\n")
+        self.rename(self.x, "y")
+        self.assertEqual(self.board(), {"new-repository": {"t-deleted"}})
+        y, ts = str(self.work / "y"), now + 100
+        rows = [((self.x,), y, ts, None)]
+        self.assertEqual(termalias._since(rows, 0, False), math.floor(now - 3600))
+        with open(log, "a") as f:
+            f.write(f"{local(now + 50)} finished a dead delete (pid 12) of {self.x} (pane state: None)\n")
+        self.assertEqual(termalias._since(rows, 0, False), math.floor(now - 3600), "logged after the copy was made")
+        log.write_text("")
+        self.assertAlmostEqual(termalias._since(rows, 0, False), now - 90000, places=3)
+
+    def test_birth_time_of_a_folder(self):
+        """Known on Linux too (ext4, btrfs, xfs, tmpfs); an entry made in it later does not change it, a move neither."""
+        t0 = time.time()
+        d = str(self.work / "born \u00e9")
+        os.mkdir(d)
+        born = termalias._born(d)[0]
+        if born is None:                                    # only when the system's own tool has none either
+            if sys.platform.startswith("linux"):
+                out = subprocess.run(["stat", "-c", "%W", d], capture_output=True, text=True, check=True).stdout
+                self.assertIn(out.strip(), ("0", "-1", "?"), "there is a birth time, not read")
+            self.skipTest("this file system keeps no birth time")
+        self.assertLess(abs(born - t0), 1)
+        time.sleep(0.05)
+        os.mkdir(os.path.join(d, "later"))
+        self.assertGreater(os.stat(d).st_mtime, born)
+        os.rename(d, d + "2")
+        self.assertEqual(termalias._born(d + "2"), (born, born))
+        os.utime(d + "2", (t0 - 3600, t0 - 3600))           # a copy that kept its times
+        made, age = termalias._born(d + "2")
+        self.assertAlmostEqual(age, t0 - 3600, places=3)
+        self.assertEqual(made, born if sys.platform.startswith("linux") else age)
+        with self.assertRaises(OSError):
+            termalias._born(d)
+
+    def test_birth_time_as_the_system_tells_it(self):
+        if not sys.platform.startswith("linux"):
+            self.skipTest("Linux: statx(2); elsewhere Python has st_birthtime")
+        for path in (self.x, str(self.work), "/proc"):      # /proc: none
+            out = subprocess.run(["stat", "-c", "%W", path], capture_output=True, text=True, check=True).stdout
+            with self.subTest(path):
+                self.assertEqual(int(termalias._statx_born(path) or 0), max(int(out), 0))
+        self.assertIsNone(termalias._statx_born(str(self.work / "missing")))
+        with mock.patch.object(termalias.ctypes, "CDLL", return_value=object()):         # a C library without statx
+            self.assertIsNone(termalias._statx_born(self.x))
+            self.assertEqual(termalias._born(self.x), (None, None))
 
     # F13
     def test_rename_board_alias_audit_block(self):

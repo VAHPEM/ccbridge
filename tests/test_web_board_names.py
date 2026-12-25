@@ -88,7 +88,7 @@ class BoardNamesUi(unittest.TestCase):
           const t = await open(named(), "#/r/ccbridge/run/" + PAGE);
           const page = t.$("page");
           const ids = cls(page, "st").map((s) => [txt(cls(s, "id")[0]), cls(s, "id")[0].getAttribute("title")]);
-          const n = await open(named(), "#/");
+          const n = await open(named(), "#/plans");
           return {title: txt(cls(page, "title")[0]), tip: cls(page, "title")[0].getAttribute("title"),
                   bc: txt(cls(page, "bc")[0]), ids, needs: cls(n.$("page"), "hrow").map((a) => txt(cls(a, "tt")[0]) + " | " + txt(cls(a, "sub")[0]))};
         """)
@@ -110,7 +110,7 @@ class BoardNamesUi(unittest.TestCase):
             res[h] = {hash: t.win.location.hash, same: shot(t) === shot(want), entries: t.win.history.entries.length};
           }
           // typed into the address bar on an open page (hashchange)
-          const t = await open(named(), "#/");
+          const t = await open(named(), "#/plans");
           await t.go("#/r/ccbridge/run/P3.T1.R1");
           res.typed = t.win.location.hash;
           const none = await open(named(), "#/r/ccbridge/plan/P9");
@@ -185,7 +185,7 @@ class BoardNamesUi(unittest.TestCase):
 
     def test_board_names_ui_home_mixes_repos_with_repo_prefix(self):
         out = self.run_js("""
-          const t = await open(named(), "#/");
+          const t = await open(named(), "#/plans");
           const live = cls(t.$("page"), "lrow").map((a) => [txt(cls(a, "tt")[0]), cls(a, "tt")[0].getAttribute("title")]);
           return {live, rows: cls(t.$("page"), "repo").map(txt).join("|")};
         """)

@@ -8,9 +8,14 @@ already waiting when the server starts are taken as seen (a board restart never 
 ONLY from the repo folder's name and the pane number / owner, never from Claude's output, and reaches `osascript` as an
 argv item after `--` (no shell, no AppleScript source built from it: `on run argv`; without `--` a folder named
 `-e...` would be one more script for osascript). Config `term_notify` false turns it off. The same thread runs
-`termidle`'s round (a repo gone quiet), which posts through `post`. Standard library only."""
+`termidle`'s round (a repo gone quiet), which posts through `post`. Standard library only.
+
+On Linux the same text goes to `notify-send` (`linux_argv`) when it exists and a session bus is reachable (`bus`), else
+nowhere: the board may run before anyone has logged in."""
 import os
 import re
+import shutil
+import socket
 import subprocess
 import sys
 import threading
@@ -49,9 +54,55 @@ def argv(msg):
 
 def osascript(av):
     if proctree._linux():
-        return                           # Mac only; ntfy (`post`) still goes out
+        return notify_send(av[-1])
     subprocess.run(av, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=10,
                    check=False)
+
+
+def bus():
+    """The address of a session bus that answers (Linux): the environment's, else the one of the user's systemd, which a
+    board started at boot has; None without one."""
+    run = os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}"
+    for addr in (os.environ.get("DBUS_SESSION_BUS_ADDRESS"), f"unix:path={run}/bus"):
+        m = re.match(r"unix:path=([^,;]+)", addr or "")
+        if not m:
+            if addr:
+                return addr              # another kind of address: only notify-send can try it
+            continue
+        try:
+            with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as s:
+                s.settimeout(2)
+                s.connect(m.group(1))
+            return addr
+        except OSError:
+            continue
+    return None
+
+
+def linux_argv(prog, msg):
+    """The text is one argument after `--`. notify-send undoes backslash escapes in it and a desktop reads markup
+    (`<b>`, `&amp;`): both escaped, so a folder's name is shown as it is."""
+    body = msg.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\\", "\\\\")
+    return [prog, "--app-name=ccbridge", "--", "ccbridge", body]
+
+
+def notify_send(msg):
+    prog = shutil.which("notify-send")
+    addr = bus() if prog else None
+    if addr:                             # C.UTF-8: under a plain C locale it refuses a name that is not ASCII
+        subprocess.run(linux_argv(prog, msg), stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                       stderr=subprocess.DEVNULL, timeout=10, check=False,
+                       env=dict(os.environ, DBUS_SESSION_BUS_ADDRESS=addr, LC_ALL="C.UTF-8"))
+
+
+def linux_row():
+    """`ccbridge doctor`'s row on Linux."""
+    prog, name = shutil.which("notify-send"), "screen notifications"
+    if not prog:
+        return "INFO", name, "none: notify-send not found: sudo apt install libnotify-bin"
+    if not bus():
+        return "INFO", name, "none here: no session bus answers (nobody is logged in to a desktop?)"
+    return "OK", name, f"{prog} (a waiting pane, a quiet repo)"
 
 
 def post(runner, msg, repo_key=None):
@@ -139,12 +190,13 @@ class Closed:
         return sent
 
 
-def start_loop(every=EVERY, notifier=None, idle=None, overview=None, awake=None, closed=None):
+def start_loop(every=EVERY, notifier=None, idle=None, overview=None, awake=None, closed=None, plans=None):
     """The board server's notification thread (daemon): the questions' round, the quiet repos' (`termidle`), then the
-    Overview feed's (`overview_watch.notify_round`); never raises. -> an Event: set it to end the loop."""
-    from . import keepawake, overview_watch, pause_step, termidle    # they import this module
+    Overview feed's (`overview_watch.notify_round`), the plans' (`plan_notice`); never raises. -> an Event: set it to end the loop."""
+    from . import keepawake, overview_watch, pause_step, plan_notice, termidle    # they import this module
     done, rounds = threading.Event(), (notifier or Notifier(), idle or termidle.Watcher(), overview or overview_watch.Round(),
-                    awake or keepawake.Round(), closed or Closed(), pause_step.Round())
+                    awake or keepawake.Round(), closed or Closed(), pause_step.Round(),
+                    plans or plan_notice.Round())
 
     def loop():
         while not done.wait(every):

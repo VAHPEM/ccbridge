@@ -25,7 +25,7 @@ MAX_LINES = 500
 # what term.js exported before the split: the test hooks keep their names
 HOOKS = """createTerm PANES AUTOSTART MAX_CLAUDE MAX_SHOWN EUREKA_PANE cards layoutClass plusLimit restartCuts NOT_SLASH MODELS
 EFFORTS CTX_AMBER CTX_RED CTX_TIP NOT_INSTALLED LOCKED OPEN_CMD THEME_VARS paneDef validKey termHash shortPath
-normalizeRepos orderRepos renameLine normalizeWaiting waitText waitSig normalizeQuiet quietText quietSig normalizeRunning runningText runningSig filterRepos normalizePanes paneState fmtTokens
+normalizeRepos orderRepos renameLine normalizeWaiting waitText waitSig normalizeQuiet quietText quietSig normalizeRunning runningText runningSig countText normalizeSlots slotMarks marksText machineFigures filterRepos normalizePanes paneState fmtTokens
 ctxLevel retryDelay clampSize wsUrl parseServerText themeFrom makeAdapter""".split()
 
 
@@ -83,6 +83,9 @@ class TermSplitFiles(WebBase):
             self.assertEqual(h["content-security-policy"], webapi.CSP, path)
             self.assertEqual(h["x-content-type-options"], "nosniff", path)
             self.assertEqual(body.decode(), read(path[len("/web/"):]), path)
+
+
+FINDER = ["/web/finder.css", "/web/finder.js"]      # Ctrl K: the board loads it at its start, on every page
 
 
 @unittest.skipIf(NODE is None, "node not installed")
@@ -156,13 +159,15 @@ class TermSplitBoot(unittest.TestCase):
     def test_term_split_boot_later_from_another_page(self):
         """Review F02: the page itself has nothing of the tab (as a page opened before the split); the first visit loads it."""
         out = self.boot(route="#/")
-        self.assertEqual(out["before"], [])
+        self.assertEqual(out["before"], FINDER)
         self.check(out)
 
     def check(self, out):
         self.assertEqual(out["errs"], [])
-        n = 1 + len(TERM_PARTS)
-        self.assertEqual(out["loaded"][:n], ["/web/" + x for x in ["term.js"] + TERM_PARTS])
+        n = 2 + len(TERM_PARTS)
+        self.assertEqual(out["loaded"][:2], FINDER)
+        out["loaded"] = out["loaded"][2:]
+        self.assertEqual(out["loaded"][:n], ["/web/" + x for x in ["term.js", "term.css"] + TERM_PARTS])
         self.assertEqual(sorted(out["loaded"][n:]), ["/web/vendor/xterm/addon-fit.js", "/web/vendor/xterm/xterm.css",
                                                      "/web/vendor/xterm/xterm.js"])
         for name in ("ccbridge", "mast", "labhand"):

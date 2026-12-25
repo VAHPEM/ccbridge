@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """The core suite loads both plugins from the plugin checkouts (`tests/plugin_checkouts.py`): env
-`CCBRIDGE_MAST_SRC` / `CCBRIDGE_TOKAUDIT_SRC`, default the real home's `~/ccbridge-mast` / `~/ccbridge-tokaudit`,
+`CCBRIDGE_MAST_SRC` / `CCBRIDGE_TOKAUDIT_SRC`, default beside the main checkout, else in the real home,
 in this process and in the children the tests start (`bin/ccbridge`), also when a test sets HOME to a temporary
 dir; a missing checkout fails the tests that need it with ONE line naming the variable."""
 import json
@@ -73,7 +73,9 @@ class TestPluginCheckout(CheckoutBase):
                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, universal_newlines=True, timeout=60)
         self.assertEqual(p.returncode, 0, p.stdout)
         self.assertEqual(p.stdout.split(), [os.path.join(pkg_dir(n), "__init__.py") for n in ("mast", "tokaudit")])
-        p = subprocess.run([str(ROOT / "bin" / "ccbridge"), "doctor"], cwd=str(self.tmp), env=dict(os.environ),
+        fake = str(ROOT / "tests" / "fake_claude.py")            # doctor asks it for its version and login
+        p = subprocess.run([str(ROOT / "bin" / "ccbridge"), "doctor"], cwd=str(self.tmp),
+                           env=dict(os.environ, CCBRIDGE_CLAUDE=fake),
                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, universal_newlines=True, timeout=120)
         rows = [ln for ln in p.stdout.splitlines() if "plugin:" in ln]
         self.assertEqual(rows, [f"OK   mast plugin: from {plugin_checkouts.PATHS['mast']}",
@@ -83,7 +85,9 @@ class TestPluginCheckout(CheckoutBase):
         probe = self.tmp / "probe"
         probe.mkdir()
         (probe / "test_needs_mast.py").write_text(
-            "def test_needs_mast():\n    from ccbridge import ext\n    assert ext.mast() is not None\n")
+            "import os\ndef test_needs_mast():\n"
+            f"    os.environ['CCBRIDGE_HOME'] = {str(self.home)!r}\n"     # the real config.json's `plugins` would win
+            "    from ccbridge import ext\n    ext.reset()\n    assert ext.mast() is not None\n")
         env = dict(hermetic_env.AT_START[0], CCBRIDGE_MAST_SRC=str(self.tmp / "no-checkout"),   # real HOME: pytest
                    PYTHONPATH=os.pathsep.join([str(ROOT / "tests"), str(ROOT)]))
         p = subprocess.run([sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", "-p", "conftest",

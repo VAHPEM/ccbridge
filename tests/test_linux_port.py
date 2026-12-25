@@ -24,7 +24,7 @@ from unittest import mock
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from ccbridge import (bootinfo, cli_term, config, eureka_guard, eureka_ids, eureka_store, jobkill, jobs,  # noqa: E402
-                      jobstray, logorch, orch_base, orch_comm, orch_ident, orch_owner, orch_plans, orch_reqclose,
+                      jobstray, logs, orch_base, orch_comm, orch_ident, orch_owner, orch_plans, orch_reqclose,
                       orch_reqs, orch_tasks, orch_trigger, procenv, proctree, ptyhost, recover, recover_jobs,
                       stopall_bg, tasks, termauth, termclose, termguard, termrepos, termrestore, termsess, termwait,
                       watch_cursor, watch_round, webruns, worktree)
@@ -735,7 +735,7 @@ class TestNotUtf8(Base):
         repo = str(self.tmp / name)
         with mock.patch.dict(os.environ, {"CCBRIDGE_HOME": str(self.tmp / "home")}):
             termsess.term_dir().mkdir(parents=True, exist_ok=True)
-            for what, key in {"waiting marker": eureka_guard._marker, "log": logorch.key_of,
+            for what, key in {"waiting marker": eureka_guard._marker, "log": logs.repo_key,
                               "request": lambda r: orch_reqs.req_key("idea", r, None, "q", "b"),
                               "pane": lambda r: termsess.pane_path(r, 1),
                               "pane, listed": lambda r: termrepos.pane_dir_path(r, 1)}.items():

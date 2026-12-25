@@ -341,7 +341,7 @@
       const title = run ? runName(run) : (g ? g.title : r.id);
       const kind = run && run.kind === "review" ? "review" : "task";
       main.append(breadcrumb(project, plan, run || { title }));
-      main.append(A.idTip(titleRow(run ? runIcon(run) : null, title, plan ? kind + " in " + runName(plan) : kind), { id: r.id }));
+      main.append(A.idTip(add(titleRow(run ? runIcon(run) : null, title, plan ? kind + " in " + runName(plan) : kind), A.traceLink(run, "tracel")), { id: r.id }));
       main.append(tabBar([
         [routeHash(base), "Steps", r.tab === "steps", g ? problemsOf(g).length : null],
         [routeHash(Object.assign({}, base, { tab: "timeline" })), "Timeline", r.tab === "timeline", g ? timelineItems(g).length : null],

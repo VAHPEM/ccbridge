@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
-"""Log tab row helpers shared by the streams (logread re-exports them): `text` cuts a field, `parsed` turns one JSON
-line into a row or one "bad" row, `mast_hook` calls a Mast `log_*` hook through `ext` and never crashes the tab."""
+"""Log row helpers shared by the streams (logread re-exports them): `text` cuts a field, `parsed` turns one JSON
+line into a row or one "bad" row, `mast_hook` calls a Mast `log_*` hook through `ext` and never crashes the reader."""
 import json
 
 from . import ext
@@ -29,5 +29,5 @@ def mast_hook(name, *a):
     """A Mast `log_*` hook -> (value, "") or (None, why): plugin absent, broken or raising, never a crash."""
     try:
         return (ext.call("mast", name, *a), "") if ext.mast() else (None, ext.status("mast")[1])
-    except Exception as e:  # noqa: BLE001 - a broken plugin shows one row, never fails the tab
+    except Exception as e:  # noqa: BLE001 - a broken plugin shows one row, never fails the page
         return None, f"{name} failed: {type(e).__name__}"

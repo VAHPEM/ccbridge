@@ -192,11 +192,17 @@ def linux_rows(row):
     """doctor on Linux: the parts that exist only on a Mac, then each program ccbridge starts, a missing one with the
     command that installs it."""
     for what, why in (("Terminal windows", "Terminal.app; a job's output: `ccbridge tail JOB`, the board"),
-                      ("screen notifications", "osascript; phone notices (config `ntfy_topic`) work"),
                       ("keep awake", "caffeinate"),
-                      ("REQ background runs", "sandbox-exec; their start is refused"),
                       ("labhand-mac", "`--allow-mac` is refused")):
         row("INFO", what, f"Mac only ({why})")
+    from . import termnotify
+    row(*termnotify.linux_row())
+    from . import reqbg_bwrap
+    try:
+        level, detail = reqbg_bwrap.doctor_row()
+        row(level, "REQ background runs", detail)
+    except Exception as e:  # noqa: BLE001 - a doctor row never breaks doctor
+        row("WARN", "REQ background runs", f"could not tell: {e}")
     for prog, package, level, why in LINUX_PROGRAMS:
         path = shutil.which(prog) if prog else proctree.PS if _executable(proctree.PS) else None
         row("OK" if path else level, prog or "ps", path or f"not found: {why}: sudo apt install {package}")
@@ -205,7 +211,7 @@ def linux_rows(row):
 def linux_beacon_fix(error):
     """What to run on Linux for a beacon that does not start: `error` is its Python's output or `beacon_paths`' refusal."""
     if "no beacon package" in error or "'beacon" in error:
-        return "mkdir -p ~/beacon-frozen && ccbridge refresh-frozen (copies it from `frozen_source`, a labhand checkout)"
+        return "mkdir -p ~/beacon-frozen && ccbridge refresh-frozen (copies it from config frozen_source: the labhand checkout beside ccbridge's, else ~/labhand)"
     return LINUX_VENV
 
 
@@ -281,12 +287,18 @@ def cmd_doctor(args):
     _beacon_row(cfg, row)
     from .cli_frozen import frozen_row
     row("INFO", "frozen copy", frozen_row(cfg))
-    from .boardserver import launchd_row
+    from . import labcheck
+    row(*labcheck.doctor_row(cfg))
+    from . import autostart_linux, boardserver
     try:
-        level, detail = launchd_row(cfg)
-        row(level, "board started by launchd", detail)
+        if linux:
+            for r in autostart_linux.doctor_rows(cfg):
+                row(*r)
+        else:
+            level, detail = boardserver.launchd_row(cfg)
+            row(level, "board started by launchd", detail)
     except Exception as e:  # noqa: BLE001 - a doctor row never breaks doctor
-        row("WARN", "board started by launchd", f"could not tell: {e}")
+        row("WARN", f"board started by {boardserver.manager()}", f"could not tell: {e}")
     if not linux:
         _mac_row(row)
     from .ext import doctor_rows        # Mast plugin FAIL when absent / broken, token audit INFO
@@ -304,8 +316,15 @@ def cmd_doctor(args):
     if not (os.environ.get("BEACON_API_KEY") or os.environ.get("BEACON_API_KEY_FILE")):
         row("INFO", "BEACON_API_KEY", "not set: beacon's lighthouse / decider / classifier fall back; "
                                      "the orchestrator answers what reaches it")
+    from .cli_store import doctor_rows as store_rows
+    store_rows(cfg, row)
     hold_rows(cfg, row)
     notes_rows(row)
+    from . import otlp_usage
+    otlp_usage.doctor_rows(cfg, row, config.jobs_dir())
+    if cfg["traces_otlp_url"]:
+        from . import otlp_traces
+        otlp_traces.doctor_rows(row, [j.meta or {} for j in jobs.all_jobs()[-50:]])
     return 1 if "FAIL" in rows else 0
 
 

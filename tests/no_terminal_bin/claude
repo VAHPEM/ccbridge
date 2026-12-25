@@ -1,0 +1,8 @@
+#!/bin/sh
+# Test shim (tests/no_real_terminal.py puts this directory first on PATH): a test never starts the real claude; one that
+# needs a pane or a job sets a fake (CCBRIDGE_CLAUDE). The call is logged and fails the test, as for osascript / open.
+if [ -n "$CCBRIDGE_TEST_TERMINAL_LOG" ]; then
+    printf '%s %s\n' "$(basename "$0")" "$*" >> "$CCBRIDGE_TEST_TERMINAL_LOG"
+fi
+echo "$(basename "$0"): blocked by the ccbridge test suite (tests never start the real claude: set a fake)" >&2
+exit 1

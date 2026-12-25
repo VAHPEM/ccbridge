@@ -200,8 +200,8 @@ class OverviewWatchNotify(Base):
         self.assertEqual(self.notify(T0), ([], []))           # first run: current ones count as notified
         self.feed.events += [ev(2, "merge_conflict"), ev(3, "plan_finished"), ev(4, "step_closed"), ev(5)]
         sent, posted = self.notify(T0 + 5)
-        self.assertEqual(sent, ["Overview: r: event 2 (merge_conflict)", "Overview: r: event 3 (plan_finished)"])
-        self.assertEqual(len(posted), 2)
+        self.assertEqual(sent, ["Overview: r: event 2 (merge_conflict)"])       # a plan's finish is plan_notice's
+        self.assertEqual(len(posted), 1)
         self.assertEqual(posted[0][-2:], ["--", "Overview: r: event 2 (merge_conflict)"])   # argv after --
         self.assertEqual(self.notify(T0 + 10), ([], []))       # never twice
         st = json.loads((self.tmp / "home/overview/notified.json").read_text())

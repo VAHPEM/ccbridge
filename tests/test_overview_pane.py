@@ -3,8 +3,7 @@
 `overview_ids.home()`. Launch argv (`overview_pane.command` via `termlaunch.describe`: sonnet default, config
 `overview_model`, the menu's model wins, rules file, cwd home, fresh vs resume), the role by ancestry only
 (`overview_ids.caller`, `orch_ident.whoami` -> overview; forged env refused), one pane dir per Mac, the record + boot
-restore round trip of "<key>#ov", its watch (`termscan`, rearm first message) and GET / POST /api/term/overview
-(cookie + token + own Origin). Temp homes; fake claude / /bin/cat hosts; a fake `ps` table; never the real ~/.ccbridge."""
+restore round trip of "<key>#ov" and its watch (`termscan`). Temp homes; fake claude / /bin/cat hosts; a fake `ps` table; never the real ~/.ccbridge."""
 import json
 import os
 import subprocess
@@ -21,7 +20,7 @@ sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "tests"))
 from ccbridge import (config, eureka_ids, orch_base, orch_ident, overview_ids, overview_pane, ptyhost,  # noqa: E402
                       termlaunch, termrecord, termrestart, termrestore, termscan, termsess, webterm,
-                      webterm_eurekas, webterm_overview)
+                      webterm_eurekas)
 from term_helpers import ServerBase  # noqa: E402
 from test_pane_restore import BOOT, env, no_host  # noqa: E402,F401 - fixtures
 
@@ -305,7 +304,7 @@ def test_overview_watch_rearm_first_message_and_rules_sources(env):
     assert "ccbridge tick" not in msg
     assert "ccbridge overview watch" not in termrestart.rearm(2, "x")       # panes 1-6 unchanged
     first = termrestore.first_message("ov", BOOT, armed=False, mid=False)
-    assert first and "ccbridge overview watch" in first                  # always re-armed, even unrecorded
+    assert first is None                                                 # no page shows it: no watch by itself
     assert termrestore.first_message(2, BOOT, armed=False, mid=False) is None
     srcs = dict(termrestart.sources(str(overview_ids.home(create=True)), "ov"))
     assert srcs["rules"].name == "overview.md" and "override" not in srcs
@@ -318,7 +317,7 @@ def test_overview_restore_record_round_trip(env, monkeypatch, no_host):
     from test_pane_restore import _orig_start
     monkeypatch.setattr(termsess, "start", _orig_start)
     home, key = str(overview_ids.home(create=True)), overview_ids.key()
-    assert overview_pane.server_open() == "running"
+    assert termsess.start(key, home, "ov") == "running"
     rec = termrecord.read_record()
     assert list(rec) == [f"{key}#ov"]
     assert rec[f"{key}#ov"]["pane"] == "ov" and rec[f"{key}#ov"]["repo"] == os.path.realpath(home)
@@ -333,13 +332,11 @@ def test_overview_restore_record_round_trip(env, monkeypatch, no_host):
     calls = []
     monkeypatch.setattr(termsess, "start", lambda k, rp, pane, **kw: calls.append((k, rp, pane, kw)) or "running")
     termrestore.run_once(dict(env.cfg))
-    assert [(c[0], c[2]) for c in calls] == [(key, "ov")]
-    kw = calls[0][3]
-    assert kw["restart"]["mode"] == "resume" and "ccbridge overview watch" in kw["restart"]["message"]
+    assert calls == []                              # no page shows or stops it any more: it stays closed
     # a deliberate close drops it: not restored
     monkeypatch.setattr(termsess, "start", _orig_start)
     no_host.hosts.clear()
-    assert overview_pane.server_close() == "forgotten"
+    assert termsess.forget(key, "ov") == "forgotten"
     assert termrecord.read_record() == {}
 
 
@@ -354,70 +351,6 @@ def test_overview_restore_seed_and_save_watch(env, monkeypatch):
     monkeypatch.setattr(termscan, "scan", lambda dd: {"shells": [1], "watch": [1], "jobs": []})
     termrecord.save_watch()
     assert termrecord.read_record()[f"{key}#ov"]["watch"] is True
-
-
-# --- API -----------------------------------------------------------------------------------------------------------
-class OverviewPaneApi(ServerBase):
-    def setUp(self):
-        super().setUp()
-        self.ops = []
-        for name in ("server_open", "server_close"):
-            p = mock.patch.object(overview_pane, name, (lambda n: lambda *a: self.ops.append(n) or "running")(name))
-            p.start()
-            self.addCleanup(p.stop)
-
-    def ov(self, body=None, method="POST", **headers):
-        st, h, b = self.req("/api/term/overview", method, headers=headers, body=body)
-        return st, (json.loads(b) if b else None)
-
-    def test_api_get_state(self):
-        with mock.patch.object(termscan, "scan", lambda d: {"watch": []}):
-            st, doc = self.ov(method="GET", **self.auth())
-        self.assertEqual(st, 200, doc)
-        self.assertEqual(doc, {"key": overview_ids.key(), "pane": "ov", "state": "stopped", "model": "sonnet",
-                               "watch": False})
-
-    def test_api_post_open_close_and_model(self):
-        self.assertEqual(self.ov({"op": "open"}, **self.auth()), (200, {"pane": "ov", "state": "running"}))
-        self.assertEqual(self.ov({"op": "close"}, **self.auth())[0], 200)
-        self.assertEqual(self.ops, ["server_open", "server_close"])
-        self.assertEqual(self.ov({"op": "open", "model": "haiku", "effort": None}, **self.auth())[0], 200)
-        self.assertEqual(termsess.prefs(overview_ids.key(), "ov")["model"], "haiku")
-        self.assertEqual(self.ov({"op": "open", "model": "gpt-9"}, **self.auth())[0], 400)
-        self.assertEqual(self.ov({"op": "start"}, **self.auth())[0], 400)
-        self.assertEqual(self.ov({"op": "restart", "by": "evil"}, **self.auth())[0], 400)
-        st, doc = self.ov({"op": "restart"}, **self.auth())                # not open: refused, nothing started
-        self.assertEqual(st, 409, doc)
-        self.assertEqual(self.ops, ["server_open", "server_close", "server_open"])
-
-    def test_api_needs_cookie_token_own_origin(self):
-        body = {"op": "open"}
-        for method in ("GET", "POST"):
-            b = body if method == "POST" else None
-            self.assertEqual(self.ov(b, method, **{"X-CCB-Token": self.token, "Origin": self.origin})[0], 401)
-            self.assertEqual(self.ov(b, method, **{"Origin": self.origin, "Cookie": self.cookie})[0], 403)
-            self.assertEqual(self.ov(b, method, **self.auth(**{"X-CCB-Token": "0" * 64}))[0], 403)
-            self.assertEqual(self.ov(b, method, **self.auth(Origin="http://evil.example"))[0], 403)
-            self.assertEqual(self.ov(b, method, **self.auth(**{"Sec-Fetch-Site": "cross-site"}))[0], 403)
-            st, _, _ = self.req("/api/term/overview", method, host="evil.example", headers=self.auth(), body=b)
-            self.assertEqual(st, 403)
-        self.assertEqual(self.ops, [])                                     # nothing was opened by any of them
-        self.assertFalse(overview_ids.pane_dir().exists())
-
-    def test_api_ws_pane_and_repo_list(self):
-        class H:
-            directory = str(self.runs)
-        self.assertEqual(webterm_eurekas.ws_pane(H, overview_ids.key(), "ov"), "ov")
-        self.assertIsNone(webterm_eurekas.ws_pane(H, self.key, "ov"))       # "ov" under a repo's key: no
-        self.assertEqual(webterm_eurekas.ws_pane(H, self.key, "1"), 1)
-        self.assertIsNone(webterm.repo_path(H, overview_ids.key()))         # never a repo: no start / delete there
-        st, _, _ = self.req("/api/term/ws?repo=nope&pane=ov", headers={"Cookie": self.cookie, "Origin": self.origin})
-        self.assertEqual(st, 400)
-        self.assertEqual(self.post("/api/term/start", {"repo": overview_ids.key(), "pane": 1})[0], 404)
-
-
-def test_overview_api_module_ops():
-    assert webterm_overview.OPS == ("open", "restart", "close")
 
 
 if __name__ == "__main__":

@@ -11,6 +11,8 @@
   const STEP_PREFIX_RE = /^\s*P\d+\s*:\s*/i;
   const WAVE_PREFIX_RE = /^\s*wave\s+\d+\s*:\s*/i;
   const HREF_RE = /^#\/[A-Za-z0-9._~%!*'()\/?=&-]*$/;
+  // the one address outside the board: a task's trace in Langfuse (`tracetree.annotate`)
+  const TRACE_RE = /^https?:\/\/[A-Za-z0-9.:\[\]-]+(\/[A-Za-z0-9._~-]+)*\/traces\/[0-9a-f]{32}$/;
   const POLL_MS = 2500;
   const LIVE_POLL_MS = 1000;     // while a run runs: its changes show within ~1 s of the server's data (~0.5 ms a poll)
   const LIVE_QUIET = 5;          // unchanged runs polls in a row that end the live pace (a stale "running": review F4)
@@ -28,7 +30,7 @@
   // the attributes the DOM patcher (morph) copies from a freshly built element to the one in the document: the same
   // fixed names the builders set (never on*, style, src); href only ever comes from anchor() behind safeHref
   const MORPH_ATTRS = ["class", "role", "title", "href", "type", "data-k", "aria-label", "aria-hidden", "aria-expanded",
-    "aria-current", "aria-haspopup", "tabindex", "disabled", "value"];
+    "aria-current", "aria-haspopup", "tabindex", "disabled", "value", "target", "rel"];
   const KINDS = ["plan", "task", "review"];
   const SIDES = ["all", "running", "needs", "claude", "noplan"];
   // NEED kinds; `who` says whose they are: only "ve" items are "Needs you", the rest is Claude's (the orchestrator's) queue
@@ -98,7 +100,9 @@
     return isStr(s) && s ? s : str(id);
   }
   function runApi(id) { return validRunId(id) ? "/api/run/" + encodeURIComponent(id) + ".json" : null; }
-  function safeHref(h) { return isStr(h) && HREF_RE.test(h); }
+  /** runs.json's `trace` -> the address, or null. */
+  function traceHref(h) { return isStr(h) && TRACE_RE.test(h) ? h : null; }
+  function safeHref(h) { return isStr(h) && (HREF_RE.test(h) || TRACE_RE.test(h)); }
   /** The pause before the next poll: the backoff after failures, else LIVE_POLL_MS while a run runs (`live`), else POLL_MS. */
   function nextDelay(errors, live) {
     return errors > 0 ? Math.min(MAX_BACKOFF_MS, POLL_MS * Math.pow(2, errors)) : live ? LIVE_POLL_MS : POLL_MS;
@@ -187,6 +191,24 @@
     t.sessions = count(x.sessions) || 0;
     return t;
   }
+  /** runs.json's `live` (Claude Code's own metrics while a job runs) -> {total, usd, active_s, refused, models} or null. */
+  function normLive(x) {
+    if (!isObj(x) || count(x.total) === null) return null;
+    const models = Object.entries(isObj(x.models) ? x.models : {}).filter(([k, n]) => /^[a-z]{1,12}$/.test(k) && count(n))
+      .map(([k, n]) => ({ kind: k, n: count(n) })).sort((a, b) => b.n - a.n);
+    return { total: count(x.total), usd: Math.max(0, num(x.usd) || 0), active_s: count(x.active_s) || 0,
+      refused: count(x.refused) || 0, models };
+  }
+  /** The live figures as text: "live 1.2M · $3.40", `full`: with active time, refused edits and models too. */
+  function liveText(l, full) {
+    const out = ["live " + fmtTokens(l.total), "$" + l.usd.toFixed(2)];
+    if (full) {
+      out.push("active " + (l.active_s < 60 ? l.active_s + " s" : Math.round(l.active_s / 60) + " min"));
+      out.push(l.refused + (l.refused === 1 ? " edit refused" : " edits refused"));
+      for (const m of l.models) out.push(m.kind + " " + fmtTokens(m.n));
+    }
+    return out.join(" · ");
+  }
   const TOKEN_LABEL = { input: "Input", cache_write: "Cache write", cache_read: "Cache read", output: "Output" };
   /** 1234567 -> "1,234,567" (the details dialog's exact count under the compact one). */
   function fmtInt(n) {
@@ -251,7 +273,7 @@
   Object.assign(B, { REQ_ID_RE, GOAL_ID_RE, IDEA_ID_RE, IDEA_STATES, GOAL_EXITS, MAX_RUNS, PAGE_ROWS, HOME_ROWS,
     COL_MAX, CLI_HINT_RE, MORPH_ATTRS, KINDS, SIDES, NEED_KINDS, CLOSED_RUN, hasOwn, isStr, isObj, str, count, num,
     byPid, validRunId, validProblemId, validProject, iconClass, runIcon, words, statusWord, nodeWord, parseWave,
-    POLL_MS, LIVE_QUIET, stripTitle, runName, nodeName, runApi, safeHref, nextDelay, timeOf, isRunning, planOf, fmtDur, liveDur, fmtWhen, fmtAgo, fmtCtx,
-    fmtTokens, normTokens, fmtInt, fmtPct, cacheHit, tokenParts, ALERT_CHIP, normAlert, ALERT_ADVICE, usageRows,
+    POLL_MS, LIVE_QUIET, stripTitle, runName, nodeName, runApi, safeHref, traceHref, nextDelay, timeOf, isRunning, planOf, fmtDur, liveDur, fmtWhen, fmtAgo, fmtCtx,
+    fmtTokens, normTokens, normLive, liveText, fmtInt, fmtPct, cacheHit, tokenParts, ALERT_CHIP, normAlert, ALERT_ADVICE, usageRows,
     sparkLevels, progressText, shortHome });
 })();

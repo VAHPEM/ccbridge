@@ -13,7 +13,8 @@ HUMAN_ACTORS = ("human", "orchestrator")
 MIN_REASON = 8          # beacon's: a one-word reason is not a reason
 # a subset of beacon's DEFAULT_CONFIG keys: set_config refuses any other
 CONFIG_KEYS = ("verify_timeout", "problem_approval", "permission_mode", "soft_forced", "hard_forced",
-               "max_lighthouse_calls", "max_decider_calls", "max_classifier_calls", "max_followup_calls")
+               "max_lighthouse_calls", "max_decider_calls", "max_classifier_calls", "max_followup_calls",
+               "max_session_context_tokens")
 
 
 class LedgerError(Exception):

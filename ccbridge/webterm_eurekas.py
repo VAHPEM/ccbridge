@@ -10,7 +10,7 @@ owner sleeps; the state stays "waiting"; the page never parses the reason), "mar
 waiting | asleep by `req_live`: a sleeping Eureka whose `--req` task or `req bg` run runs is "working", only queued
 jobs "queued", nothing running "asleep", an awake one "waiting"; several REQs: working > queued > waiting > asleep; null
 with a pane), "running" (names of what runs: "REQ-57 · T2", "REQ-57 · run <name>"), "launched", "turn" (epochs|null), "reqs": [{"id", "state", "question"
-(60 chars, after `eureka_sleep.text` of one that sleeps), "title", "created", "plan": `req_plan` short name ("P21", a goal id) or null}] (the owner's open REQs of that repo, oldest first), "current": the REQ working /
+(60 chars, after `eureka_sleep.text` of one that sleeps), "title", "created", "plan": `req_plan` short name ("P21", a goal id) or null, "asleep_until": while it sleeps, when it wakes at the latest, else null}] (the owner's open REQs of that repo, oldest first), "current": the REQ working /
 input_required and not asleep, or null, "name": the card's title (`eureka_names.name`), "current_label": "P21: REQ-<n>: <title>" of
 `current` (no "P21: " without a plan or goal), or null}. Rows: every live Eureka pid (`eureka_ids.live`: role.json identity, dir named by it) plus
 every owner with open REQs and no live pid (state "waiting", reason `eureka_sched.why(cfg, repo, owner)`; that
@@ -119,7 +119,7 @@ def _req_row(r, plans=None):
     sleep = eureka_sleep.text(r)
     return {"id": r["id"], "state": r["state"], "question": f"{sleep} · {q}" if sleep else q,
             "title": req_titles.req_title(r), "created": r.get("created") if isinstance(r.get("created"), str) else None,
-            "plan": plans.name(r) if plans else None}
+            "plan": plans.name(r) if plans else None, "asleep_until": eureka_sleep.until(r)}
 
 
 def _state(d):
@@ -241,10 +241,8 @@ def route(h, method):
 
 def ws_pane(h, key, pane_s):
     """The WebSocket's pane: `webterm.pane_of` (digits 0..7) or an `e:<owner>` pid that is valid and listed by
-    `eureka_ids.live(key, its repo path)`, or "ov" under the Overview pane's key (`overview_ids`); None otherwise (400)."""
-    from . import overview_ids, webterm
-    if pane_s == overview_ids.PID:
-        return pane_s if key == overview_ids.key() else None
+    `eureka_ids.live(key, its repo path)`; None otherwise (400)."""
+    from . import webterm
     if not eureka_ids.is_owned(pane_s):
         return webterm.pane_of(pane_s)
     rp = webterm.repo_path(h, key)

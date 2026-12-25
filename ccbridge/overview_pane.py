@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""What the Overview pane runs, and its board-side open / close / restart (Overview tab design, "Contract: pane").
+"""What the Overview pane runs, and its restart (Overview tab design, "Contract: pane").
 
 The pane: pid `"ov"` (`overview_ids`) of the pseudo-repo `overview_ids.home()`, started by `termsess.start` through
 `termlaunch.describe` (its branch on kind "overview" calls `command`). argv = [claude, "--permission-mode", "auto",
@@ -12,10 +12,8 @@ is `termlaunch.session_for(home, "ov")` (sessions.json `<home>#ov`). cwd = home;
 `CCBRIDGE_TERM_PANE=overview` (a label, never trusted: the role goes by ancestry, `overview_ids.caller`).
 Rules: `orchestrator_rules/overview.md`, read at every launch; missing / empty -> FALLBACK, and the prompt says so.
 
-Board side (`webterm_overview`, after the cookie / token / Origin checks): `server_open()` = `termsess.start` of the
-pane (idempotent: one host; a stored conversation resumes with REARM), `server_close()` = `termsess.forget`,
-`server_restart(by)` = stop + start in a NEW conversation (FIRST, no `--resume`, no handoff), its old output first.
-Opened by the web tab (op open), never by `tick`. A rules change (`termrestart`, mode new) starts a new conversation too:
+The board has no page for it any more, so nothing opens it. `server_restart(by)` (`ccbridge overview restart`) = stop +
+start of one that still runs in a NEW conversation (FIRST, no `--resume`, no handoff), its old output first. A rules change (`termrestart`, mode new) starts a new conversation too:
 FIRST, no `--resume` (its history in the old style would be copied; `watch.json` keeps what was reported). Standard
 library only."""
 import json
@@ -79,7 +77,7 @@ def build_prompt(cfg=None):
     lines = ["# Facts for this session (generated at launch)",
              f"- Your working directory: `{overview_ids.home()}` (no repository: the repos are in the feed).",
              f"- ccbridge: `{termlaunch.ccbridge_bin()}`.",
-             f"- Run board: http://127.0.0.1:{int(cfg.get('graph_port') or 0)}/ (the Overview tab shows this pane)."]
+             f"- Run board: http://127.0.0.1:{int(cfg.get('graph_port') or 0)}/."]
     if not from_file:
         lines.append(f"- WARNING: `{rules_path()}` was missing or empty at launch: you run on the built-in fallback "
                      "rules above. Tell Ve once.")
@@ -106,37 +104,7 @@ def command(cfg=None, resume=True, first=None, model=None, effort=None):
     return argv + ["--session-id", sid, FIRST + (f"\n\n{first}" if first else "")]
 
 
-# --- board side ----------------------------------------------------------------------------------------------
-def status():
-    """{"key", "pane", "state", "model", "watch"} of the pane (GET /api/term/overview); `watch`: its
-    `ccbridge overview watch` is armed now (`termscan.scan`; False when the process list cannot be read)."""
-    from . import termscan
-    key, d = overview_ids.key(), overview_ids.pane_dir()
-    state = termsess.status(key, overview_ids.PID)["state"] if d.is_dir() else "stopped"
-    started = termsess.started(key, overview_ids.PID) if d.is_dir() else None
-    try:
-        cfg = config.load()
-    except (Exception, SystemExit):  # noqa: BLE001 - a broken config: the defaults
-        cfg = dict(config.DEFAULTS)
-    model = (started or {}).get("model") or model_of(cfg, termsess.prefs(key, overview_ids.PID).get("model")
-                                                       if d.is_dir() else None)
-    watch = bool((termscan.scan(d) or {}).get("watch")) if state == "running" else False
-    return {"key": key, "pane": overview_ids.PID, "state": state, "model": model, "watch": watch}
-
-
-def server_open():
-    """-> "running" | "already running" | "exited". TermError when the host fails."""
-    key, home = overview_ids.key(), str(overview_ids.home(create=True))
-    before = termsess.status(key, overview_ids.PID)["state"]
-    state = termsess.start(key, home, overview_ids.PID)
-    return "already running" if before == "running" and state == "running" else state
-
-
-def server_close():
-    """Stop + forget the pane -> "forgotten" (the conversation id stays in sessions.json: the next open resumes)."""
-    return termsess.forget(overview_ids.key(), overview_ids.PID)
-
-
+# --- restart ----------------------------------------------------------------------------------------------
 def server_restart(by="page"):
     """Stop the open pane and start it in a NEW conversation (the spec of termrestart's mode "new": new session id,
     FIRST as the only message, no `--resume`, no handoff), its old output first.
@@ -149,7 +117,7 @@ def server_restart(by="page"):
     try:
         with termrestart._round, termsess._lock(key, pane):
             if not (d / "state.json").exists():
-                raise PaneError("the Overview pane is not open: open it from the Overview tab")
+                raise PaneError("the Overview pane is not open")
             if stopall.stopped():
                 raise PaneError(stopall.line() or "Stop all")
             rec, asked = termrestart._json(d / "started.json"), termrestart._asked(d)

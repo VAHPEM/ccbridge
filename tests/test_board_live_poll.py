@@ -28,7 +28,7 @@ class LivePoll(unittest.TestCase):
     def test_live_poll_running_run_polls_every_second(self):
         out = self.run_js("""
           const d = base();
-          const t = await boot(quiet(d), "#/");
+          const t = await boot(quiet(d), "#/plans");
           await t.timers.fire();
           const idle = t.timers.delays();
           await poll(t, d);                                   // a run runs now
@@ -46,7 +46,7 @@ class LivePoll(unittest.TestCase):
     def test_live_poll_failure_keeps_full_backoff(self):
         out = self.run_js("""
           const d = base();
-          const t = await boot(d, "#/");
+          const t = await boot(d, "#/plans");
           await t.timers.fire();
           const live = t.timers.delays();
           t.srv.down = true;
@@ -63,15 +63,15 @@ class LivePoll(unittest.TestCase):
         self.assertEqual(out["second"], [10000])
         self.assertEqual(out["back"], [1000])
 
-    def test_live_poll_terminal_and_log_pages_keep_the_slow_pace(self):
+    def test_live_poll_terminal_page_keeps_the_slow_pace(self):
         out = self.run_js("""
           const d = base();
-          const t = await boot(d, "#/");
+          const t = await boot(d, "#/plans");
           await t.timers.fire();
           const board = t.timers.delays();
           const res = {board};
           let i = 0;
-          for (const h of ["#/terminal", "#/logs", "#/r/ccbridge"]) {
+          for (const h of ["#/terminal", "#/r/ccbridge"]) {
             await t.go(h);
             const n = clone(d);
             n.runs[0].title = "t" + (i++);                    // a job writing: runs change (no quiet polls)
@@ -83,7 +83,6 @@ class LivePoll(unittest.TestCase):
         """)
         self.assertEqual(out["board"], [1000])
         self.assertEqual(out["#/terminal"], [2500])
-        self.assertEqual(out["#/logs"], [2500])
         self.assertEqual(out["#/r/ccbridge"], [1000])
 
     def test_live_poll_ends_after_quiet_polls(self):
@@ -91,7 +90,7 @@ class LivePoll(unittest.TestCase):
         polls in a row; a change brings the 1 s pace back."""
         out = self.run_js("""
           const d = base();
-          const t = await boot(d, "#/");
+          const t = await boot(d, "#/plans");
           const seen = [];
           for (let i = 0; i < 8; i++) { await t.timers.fire(); seen.push(...t.timers.delays()); }
           const n = clone(d);

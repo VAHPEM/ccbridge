@@ -57,8 +57,9 @@ class TermStatic(unittest.TestCase):
             self.assertFalse(m.group(1).startswith("on") or m.group(1) in ("style", "src", "srcdoc"), m.group(1))
         # href only ever a #/terminal/<encoded key> route
         self.assertEqual(re.findall(r'setAttribute\("href",\s*(.+?)\);', js), ["termHash(r.key)"])
-        # fetch: /api/term/ only
-        self.assertEqual(re.findall(r"\benv\.fetch\(\s*([^,]+),", js), ['"/api/term/login"', '"/api/term/token"', "path", '"/api/term/repos"'])
+        # fetch: /api/term/ and the machine's figures only
+        self.assertEqual(re.findall(r"\benv\.fetch\(\s*([^,]+),", js), ['"/api/term/login"', '"/api/term/token"', "path", '"/api/term/repos"',
+                         '"/api/machine.json?range=30m"'])
         self.assertIn('if (!isStr(path) || !path.startsWith("/api/term/")) throw', js)
 
     def test_fallback_board_loads_only_fixed_assets(self):
@@ -66,13 +67,14 @@ class TermStatic(unittest.TestCase):
         m = re.search(r"const ASSETS = (\[[^\]]*\]);", js)
         self.assertEqual(json.loads(m.group(1)), ["/web/term.js", "/web/vendor/xterm/xterm.js",
                                                   "/web/vendor/xterm/addon-fit.js", "/web/vendor/xterm/xterm.css",
-                                                  "/web/eureka_tab.js", "/web/overview_tab.js"])
+                                                  "/web/eureka_tab.js"] + ["/web/%s.%s" % (n, x) for n in ("plans", "eureka", "map", "machine", "finder")
+                                                                              for x in ("css", "js")])
         self.assertIn('if (!ASSETS.includes(url)) return Promise.reject(new Error("refused asset"));', js)
         for name in TERM_JS:
             self.assertRegex(name, r"^[a-z0-9_-]+\.(html|js|css|svg)$")   # servable under /web/<name>
         self.assertEqual(sorted(re.findall(r"\s(?:src|href)\s*=\s*\"([^\"]*)\"", read("index.html"))),
-                         sorted(["/web/board.css", "/web/logs.css", "/web/eureka_tab.css", "/web/overview_tab.css", "/web/mobile.css",
-                                 "/web/manifest.webmanifest", "/web/apple-touch-icon.png", "/web/logs.js"] + ["/web/" + n for n in BOARD_JS]))   # term.js only on demand
+                         sorted(["/web/board.css", "/web/eureka_tab.css", "/web/shell.css", "/web/mobile.css",
+                                 "/web/manifest.webmanifest", "/web/apple-touch-icon.png"] + ["/web/" + n for n in BOARD_JS]))   # term.js only on demand
 
     def test_theme_term_css_uses_board_variables(self):
         css = read("board.css")
@@ -133,17 +135,20 @@ class TabRoute(unittest.TestCase):
           await t.go("#/r/ccbridge");
           return {home, termBefore, term, picked, repo: t.$("nav").childNodes.map((a) => txt(a.childNodes[1]))};
         """)
-        self.assertEqual(out["home"], [["Repositories7", "#/", "on"], ["Overview2", "#/overview", "hot"], ["Terminal", "#/terminal", ""], ["Eureka", "#/eureka", ""], ["Log", "#/logs", ""]])
+        def rail(on):
+            return [[n + ("2" if n == "Plans" else ""), "#/" + ("" if n == "Home" else n.lower()), "rl on" if n == on else "rl"]
+                    for n in ("Home", "Plans", "Terminal", "Eureka", "Map", "Machine")]
+        self.assertEqual(out["home"], rail("Plans"))
         self.assertEqual(out["termBefore"], [])                       # nothing terminal runs on the board routes
-        self.assertEqual(out["term"], [["Repositories7", "#/", ""], ["Overview2", "#/overview", "hot"], ["Terminal", "#/terminal", "on"], ["Eureka", "#/eureka", ""], ["Log", "#/logs", ""]])  # no count
-        self.assertEqual(out["picked"][2], ["Terminal", "#/terminal/mast", "on"])   # the tab keeps the last repo
-        self.assertEqual(out["repo"], ["Repositories", "Overview", "Terminal", "Eureka", "Log"])    # repo pages keep the global row (FP)
+        self.assertEqual(out["term"], rail("Terminal"))              # no count
+        self.assertEqual(out["picked"][2], ["Terminal", "#/terminal/mast", "rl on"])   # the tab keeps the last repo
+        self.assertEqual(out["repo"], ["Home", "Plans", "Terminal", "Eureka", "Map", "Machine"])    # repo pages keep the global row (FP)
 
     def test_route_parse_serialize(self):
         out = run_node("""
           const P = (h) => { const r = B.parseRoute(h); return [r.view, r.term, B.routeHash(r)]; };
           return ["#/terminal", "#/terminal/", "#/terminal/mast", "#/terminal/my%20repo", "#/terminal/..",
-                  "#/terminal/a%2Fb", "#/terminal/%E0%A4%A", "#/terminal/a/b", "#/terminal?q=x", "#/", "#/r/mast"].map(P);
+                  "#/terminal/a%2Fb", "#/terminal/%E0%A4%A", "#/terminal/a/b", "#/terminal?q=x", "#/plans", "#/r/mast"].map(P);
         """)
         self.assertEqual(out[0], ["terminal", None, "#/terminal"])
         self.assertEqual(out[1], ["terminal", None, "#/terminal"])
@@ -154,7 +159,7 @@ class TabRoute(unittest.TestCase):
         self.assertEqual(out[6], ["terminal", None, "#/terminal"])
         self.assertEqual(out[7][0], "home")
         self.assertEqual(out[8], ["terminal", None, "#/terminal"])
-        self.assertEqual(out[9], ["home", None, "#/"])
+        self.assertEqual(out[9], ["plans", None, "#/plans"])
         self.assertEqual(out[10], ["repo", None, "#/r/mast"])
 
     def test_route_back_forward_reload_keep_selection(self):
@@ -174,9 +179,9 @@ class TabRoute(unittest.TestCase):
           r.fwd = [t.win.location.hash, sel(), title()];
           return r;
         """)
-        self.assertEqual(out["reload"], [["mast~/work/mast"], "mast~/work/mast"])
-        self.assertEqual(out["clicked"], ["#/terminal/labhand", ["labhand/opt/labhand"], "labhand/opt/labhand"])
-        self.assertEqual(out["back"], ["#/terminal/mast", ["mast~/work/mast"], "mast~/work/mast"])
+        self.assertEqual(out["reload"], [["mast~/work/mastidle"], "mast~/work/mast"])     # its state in words
+        self.assertEqual(out["clicked"], ["#/terminal/labhand", ["labhand/opt/labhandidle"], "labhand/opt/labhand"])
+        self.assertEqual(out["back"], ["#/terminal/mast", ["mast~/work/mastidle"], "mast~/work/mast"])
         self.assertEqual(out["fwd"][0], "#/terminal/labhand")
 
     def test_route_other_board_routes_unchanged(self):
@@ -184,7 +189,7 @@ class TabRoute(unittest.TestCase):
           const t = await H.boot({shell: true, hash: "#/terminal/mast"});
           await t.openAll();
           const live = t.WS.live().length;
-          await t.go("#/");
+          await t.go("#/plans");
           const home = {cls: t.page().className, term: t.page().byClass("term").length, repos: t.page().byClass("repo").length,
                         live: t.WS.live().length, ro: t.RO.all.every((o) => o.off), disposed: t.xt().every((x) => x.disposed),
                         filter: t.$("filter").className};
@@ -303,7 +308,7 @@ class Sidebar(unittest.TestCase):
 
     def test_sidebar_repos_error_retries(self):
         out = run_node("""
-          const t = await H.boot({hash: "#/"});
+          const t = await H.boot({hash: "#/plans"});
           t.ts.down = true;
           await t.go("#/terminal");
           const err = txt(t.page().byClass("tlist")[0]);
@@ -317,6 +322,20 @@ class Sidebar(unittest.TestCase):
 
 # ---------------------------------------------------------------------------------------------- panes
 @unittest.skipIf(NODE is None, "node not installed")
+class Repos(unittest.TestCase):
+    def test_same_named_repositories_show_their_folders(self):
+        out = run_node("""
+          const t = await H.boot({hash: "#/terminal/a1", repos: [{key: "a1", name: "ccbridge", path: "/srv/one/ccbridge"}, {key: "b2", name: "ccbridge", path: "/srv/two/ccbridge"},
+            {key: "c3", name: "mast", path: "/srv/mast"}]});
+          return {rows: t.page().byClass("trepo").map((a) => { const p = a.byClass("tp")[0]; return [txt(p), p.hasClass("same")]; }), title: txt(t.page().byClass("ttitle")[0].byClass("pill")[0])};
+        """)
+        self.assertEqual(out["rows"], [["/srv/one/ccbridge", True], ["/srv/two/ccbridge", True], ["/srv/mast", False]])
+        self.assertEqual(out["title"], "/srv/one/ccbridge")
+        css = read("term.css")
+        self.assertRegex(css, r"\.trepo \.tp\.same\{display:block")
+        self.assertNotRegex(css, r"\.ttitle \.pill\{[^}]*display:none")            # the open repository's folder, at every size
+
+
 class Panes(unittest.TestCase):
     def test_pane_cards_titles_states_buttons(self):
         out = run_node("""
@@ -399,7 +418,7 @@ class Panes(unittest.TestCase):
 
     def test_pane_start_failure_shows_message(self):
         out = run_node("""
-          const t = await H.boot({hash: "#/"});
+          const t = await H.boot({hash: "#/plans"});
           t.ts.fail["/api/term/start"] = "spawn failed";
           await t.go("#/terminal/mast");
           const c = t.cards()[0];
@@ -425,12 +444,12 @@ class SplitLayout(unittest.TestCase):
                           t.page().findAll((e) => e.getAttribute && e.getAttribute("role") === "tablist").length]};
         """)
         self.assertEqual(out["layout"], "tgrid n2")
-        self.assertEqual(out["kids"], ["pane0", "pane1"])                   # Terminal | Claude Code 1 side by side
+        self.assertEqual(out["kids"], ["pane1", "pane0"])                   # Claude Code 1 | Terminal side by side
         self.assertEqual(out["split"], [["pane0", "Terminal", "tcard tterm", True], ["pane1", "Claude Code 1", "tcard", False]])
         self.assertEqual(out["plus"], ["+", "new pane", None, True])
         self.assertEqual(out["strip"], [0, 0, 0, 0])                        # no tab strip any more
 
-    def test_split_layout_plus_grows_to_four_then_disabled(self):
+    def test_split_layout_plus_grows_to_six_then_disabled(self):
         out = run_node("""
           const t = await H.boot({shell: true, hash: "#/terminal/mast"});
           await t.openAll();
@@ -438,23 +457,23 @@ class SplitLayout(unittest.TestCase):
           const three = {layout: t.layout(), split: t.split().map((x) => [x.k, x.cls, !!x.close]),
                          start: t.ts.log.filter((l) => l.path === "/api/term/start").slice(-1)[0].body,
                          ws: t.WS.all.slice(-1)[0].url.slice(-6), focused: t.xt()[2].focused, plus: t.plus().getAttribute("disabled")};
-          t.add(); t.add(); await t.settle();          // a double click: one more pane, then the cap
+          t.add(); t.add(); t.add(); t.add(); await t.settle();          // fast clicks: up to the cap, no further
           const four = {layout: t.layout(), split: t.split().map((x) => [x.k, !!x.close]), plus: t.plus().getAttribute("disabled")};
           t.add(); await t.settle();
           return {three, four, after: t.split().length, xterms: t.xt().length,
                   starts: t.ts.log.filter((l) => l.path === "/api/term/start").map((l) => l.body.pane)};
         """)
-        self.assertEqual(out["three"]["layout"], "tgrid n3")              # Terminal left, Claude 1 / 2 stacked right
+        self.assertEqual(out["three"]["layout"], "tgrid n3")              # Claude 1 left, Claude 2 and the terminal right
         self.assertEqual(out["three"]["split"], [["pane0", "tcard tterm", True], ["pane1", "tcard", True], ["pane2", "tcard", True]])
         self.assertEqual(out["three"]["start"], {"repo": "mast", "pane": 2, "fresh": False})
         self.assertEqual(out["three"]["ws"], "pane=2")
         self.assertTrue(out["three"]["focused"])
         self.assertIsNone(out["three"]["plus"])
-        self.assertEqual(out["four"]["layout"], "tgrid n4")               # 2x2
-        self.assertEqual(out["four"]["split"], [["pane0", True], ["pane1", True], ["pane2", True], ["pane3", True]])
-        self.assertEqual(out["four"]["plus"], "")                         # at most 4 panes (Terminal + 3 Claude)
-        self.assertEqual((out["after"], out["xterms"]), (4, 4))
-        self.assertEqual(out["starts"], [1, 2, 3])
+        self.assertEqual(out["four"]["layout"], "tgrid n6")               # 3x2 (2x3)
+        self.assertEqual(out["four"]["split"], [["pane%d" % n, True] for n in range(6)])
+        self.assertEqual(out["four"]["plus"], "")                         # at most 6 panes (5 Claude and the terminal)
+        self.assertEqual((out["after"], out["xterms"]), (6, 6))
+        self.assertEqual(out["starts"], [1, 2, 3, 4, 5])
 
     def test_split_layout_close_shrinks_and_refills(self):
         out = run_node("""
@@ -508,61 +527,26 @@ class SplitLayout(unittest.TestCase):
         self.assertEqual(out["gone"], [None, 1])
         self.assertEqual(out["layout"], "tgrid n2")
 
-    def test_split_layout_old_panes_beyond_three_hidden(self):
+    def test_split_layout_every_claude_pane_of_the_list_is_shown(self):
+        """A sixth pane (from before the limit was 5) too: it is not ended, only never started anew."""
         out = run_node("""
           const p = (s, c) => ({state: s, exit_code: c === undefined ? null : c});
-          const t = await H.boot({shell: true, hash: "#/terminal/mast", panes: {mast: [p("running"), p("running"), null, p("exited", 2), p("running"), p("stopped"), p("exited", 1)]}});
-          const first = {layout: t.layout(), cards: t.split().map((x) => x.k), plus: t.plus().getAttribute("disabled"),
-                         ws: t.WS.all.map((w) => w.url.slice(-6)), starts: t.ts.log.filter((l) => l.path === "/api/term/start").length};
+          const t = await H.boot({shell: true, hash: "#/terminal/mast", panes: {mast: [p("running"), p("running"), null, p("exited", 2), p("running"), p("stopped"), p("running")]}});
+          const sent = (op) => t.ts.log.filter((l) => l.path === "/api/term/" + op).map((l) => l.body.pane);
+          const first = {layout: t.layout(), cards: t.split().map((x) => x.k), ws: t.WS.all.map((w) => w.url.slice(-6)).sort(), starts: sent("start")};
+          t.split()[5].close.click(); await t.settle(); await t.answerDialog(true);
           t.add(); await t.settle();
-          return {first, after: [t.layout(), t.split().map((x) => x.k), t.plus().getAttribute("disabled")],
-                  starts: t.ts.log.filter((l) => l.path === "/api/term/start").map((l) => l.body.pane),
-                  ws: t.WS.all.map((w) => w.url.slice(-6))};
+          return {first, after: [t.layout(), t.split().map((x) => x.k)], starts: sent("start"), stops: sent("stop"),
+                  state: t.ts.panes.mast[4].state, line: t.page().byClass("thidden").length};
         """)
-        self.assertEqual(out["first"]["layout"], "tgrid n3")
-        self.assertEqual(out["first"]["cards"], ["pane0", "pane1", "pane3"])    # panes 4-6 not shown
-        self.assertIsNone(out["first"]["plus"])
-        # exited pane 3 not restarted, only its last screen read (stopped_view); 4 not attached
-        self.assertEqual(out["first"]["ws"], ["pane=3", "pane=0", "pane=1"])
-        self.assertEqual(out["first"]["starts"], 0)
-        self.assertEqual(out["after"], ["tgrid n4", ["pane0", "pane1", "pane2", "pane3"], ""])
-        self.assertEqual(out["starts"], [2])                                    # never 4, 5 or 6
-        self.assertNotIn("pane=4", out["ws"])
-
-    def test_split_layout_hidden_running_panes_stopped_with_notice(self):
-        """Review R3 F8: running panes above 3 get no card, are stopped on load and a one-line notice says so."""
-        out = run_node("""
-          const p = (s) => ({state: s, exit_code: null});
-          const t = await H.boot({hash: "#/terminal/mast", panes: {mast: [p("running"), p("running"), null, null, p("running"), p("stopped"), p("running")]}});
-          await t.settle();
-          const line = t.page().byClass("thidden")[0];
-          return {cards: t.split().map((x) => x.k), line: txt(line),
-                  stops: t.ts.log.filter((l) => l.path === "/api/term/stop").map((l) => l.body.pane),
-                  starts: t.ts.log.filter((l) => l.path === "/api/term/start").map((l) => l.body.pane),
-                  state: [4, 5, 6].map((n) => t.ts.panes.mast[n].state)};
-        """)
-        self.assertEqual(out["cards"], ["pane0", "pane1"])
-        self.assertEqual(out["stops"], [4, 6])                                  # only the running ones
-        self.assertEqual(out["state"], ["stopped", "stopped", "stopped"])
-        self.assertEqual(out["line"], "2 hidden panes were running (Claude Code 4, 6): stopped")
-        self.assertFalse(any(n > 3 for n in out["starts"]))
-
-    def test_split_layout_hidden_pane_stop_failure_offers_stop(self):
-        out = run_node("""
-          const p = (s) => ({state: s, exit_code: null});
-          const t = await H.boot({hash: "#/terminal/mast", panes: {mast: [p("running"), p("running"), null, null, p("running")]}});
-          t.ts.fail["/api/term/stop"] = "boom";
-          t.ts.panes.mast[4].state = "running";                 // stopped by the first visit: running again
-          await t.go("#/terminal/ccbridge"); await t.go("#/terminal/mast"); await t.settle();
-          const line = () => t.page().byClass("thidden")[0];
-          const first = txt(line());
-          delete t.ts.fail["/api/term/stop"];
-          line().findAll((e) => e.tagName === "BUTTON")[0].click(); await t.settle();
-          return {first, after: txt(line()), state: t.ts.panes.mast[4].state};
-        """)
-        self.assertEqual(out["first"], "1 hidden pane running: stop failed Stop")
-        self.assertEqual(out["after"], "1 hidden pane was running (Claude Code 4): stopped")
-        self.assertEqual(out["state"], "stopped")
+        self.assertEqual(out["first"]["layout"], "tgrid n6")
+        self.assertEqual(out["first"]["cards"], ["pane0", "pane1", "pane3", "pane4", "pane5", "pane6"])
+        # an exited pane 3 is not restarted, only its last screen is read (stopped_view); the running ones are attached
+        self.assertTrue({"pane=0", "pane=1", "pane=3", "pane=4"} <= set(out["first"]["ws"]), out["first"]["ws"])
+        self.assertEqual(out["first"]["starts"], [])
+        self.assertEqual(out["after"], ["tgrid n6", ["pane0", "pane1", "pane2", "pane3", "pane4", "pane5"]])
+        self.assertEqual((out["starts"], out["stops"]), ([2], []))              # opening the page stops nothing
+        self.assertEqual((out["state"], out["line"]), ("running", 0))
 
     def test_split_layout_none_hidden_no_notice(self):
         out = run_node("""
@@ -627,7 +611,7 @@ class SplitLayout(unittest.TestCase):
         could hand out a number the server still knows (pane 2, exited)."""
         out = run_node("""
           const p = (s, c) => ({state: s, exit_code: c === undefined ? null : c});
-          const t = await H.boot({shell: true, hash: "#/"});
+          const t = await H.boot({shell: true, hash: "#/plans"});
           t.ts.panes.mast = [p("running"), p("running"), p("exited", 3)];
           t.ts.holdPanes = true;
           await t.go("#/terminal/mast");
@@ -651,8 +635,8 @@ class SplitLayout(unittest.TestCase):
         out = run_node("""
           return {cls: [1, 2, 3, 4, 7].map(T.layoutClass), shown: T.MAX_SHOWN};
         """)
-        self.assertEqual(out["cls"], ["n1", "n2", "n3", "n4", "n4"])
-        self.assertEqual(out["shown"], 3)
+        self.assertEqual(out["cls"], ["n1", "n2", "n3", "n4", "n7"])
+        self.assertEqual(out["shown"], 6)                       # 5, and a sixth from before the limit
         css = read("board.css")
         self.assertIn(".tgrid.n3 .tcard:first-child{grid-row:1 / span 2}", css)      # the first card spans the left column
         self.assertIn(".tgrid.max .tcard{display:none}.tgrid.max .tcard.tmax{display:flex", css)
@@ -797,7 +781,7 @@ class ClaudePanes(unittest.TestCase):
           const t = await H.boot({hash: "#/terminal/mast"});
           await t.openAll();
           const before = t.timers.delays().filter((v) => v === T.POLL_MS || v === 15000).length;
-          await t.go("#/");
+          await t.go("#/plans");
           const n = t.ts.log.length;
           await t.timers.fire(); await t.timers.fire();
           return {before, after: t.timers.delays().filter((v) => v === 15000).length,
@@ -882,7 +866,7 @@ class Protocol(unittest.TestCase):
 
     def test_protocol_switch_while_starting(self):
         out = run_node("""
-          const t = await H.boot({hash: "#/"});
+          const t = await H.boot({hash: "#/plans"});
           t.ts.hold = true;                                       // start answers wait
           await t.go("#/terminal/mast");
           const held = t.ts.waiters.length;
@@ -898,7 +882,7 @@ class Protocol(unittest.TestCase):
 
     def test_protocol_switch_while_reading_panes(self):
         out = run_node("""
-          const t = await H.boot({shell: true, hash: "#/"});
+          const t = await H.boot({shell: true, hash: "#/plans"});
           t.ts.holdPanes = true;                                  // GET /api/term/panes answers wait
           await t.go("#/terminal/mast");
           await t.go("#/terminal/labhand");
@@ -912,7 +896,7 @@ class Protocol(unittest.TestCase):
 
     def test_protocol_403_refetches_token(self):
         out = run_node("""
-          const t = await H.boot({shell: true, hash: "#/"});
+          const t = await H.boot({shell: true, hash: "#/plans"});
           await t.go("#/terminal");                               // token fetched (the locked probe)
           t.ts.token = H.TOKEN2;                                  // ... a new server start in between
           await t.go("#/terminal/mast");
@@ -997,7 +981,7 @@ class Reconnect(unittest.TestCase):
           await t.timers.fire();
           const afterExit = [t.WS.all.length, txt(t.cards()[1].byClass("tst")[0])];
           t.WS.all[1].drop();                                     // a drop, then the user leaves before the retry
-          await t.go("#/");
+          await t.go("#/plans");
           const board = (v) => v === 2500 || v === 1000;          // the board's poll (1 s on home with running runs); a retry here is 500
           const left = t.timers.delays().filter((v) => !board(v) && v !== 0);
           await t.timers.fire(); await t.timers.fire();
@@ -1020,7 +1004,7 @@ class Fallback(unittest.TestCase):
                      ws: t.WS.all.length, assets: t.assets};
           t.btn(c[0], "Stop").click(); await t.settle();
           r.stopped = txt(c[0].byClass("tst")[0]);
-          await t.go("#/");
+          await t.go("#/plans");
           r.home = [t.page().className, t.page().byClass("repo").length];
           return r;
         """)
@@ -1040,7 +1024,7 @@ class Fallback(unittest.TestCase):
           await t.go("#/r/ccbridge");
           return [msg, t.page().className, t.$("nav").childNodes.map(txt)[0]];
         """)
-        self.assertEqual(out, ["The terminal view could not be loaded (/web/term.js).", "page", "Repositories7"])
+        self.assertEqual(out, ["The terminal view could not be loaded (/web/term.js).", "page", "Home"])
 
     def test_fallback_adapter_documented_api(self):
         out = run_node("""
@@ -1376,7 +1360,7 @@ class TermPlanWaves(unittest.TestCase):
         self.assertTrue(out["href"].startswith("#/r/ccbridge/run/"))
         self.assertEqual(out["hash"], out["href"])
         self.assertIsNone(out["closed"])
-        self.assertEqual(out["tab"], ["on", "hot", "", "", ""])                     # Repositories selected
+        self.assertEqual(out["tab"], ["rl", "rl on", "rl", "rl", "rl", "rl"])       # Plans selected
 
     def test_term_plan_waves_many_waves_and_missing_graph(self):
         out = run_node(PLANS_JS + """
@@ -1505,7 +1489,7 @@ class RepoIdleBadge(unittest.TestCase):
           t.ts.quiet = {ccbridge: null, mast: {kind: "waiting", since: 6, open_tasks: 1}};
           await t.timers.fire();
           const fewer = look();
-          await t.go("#/");
+          await t.go("#/plans");
           t.ts.quiet = {};
           await t.timers.fire();
           const home = t.doc.title;

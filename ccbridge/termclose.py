@@ -7,8 +7,12 @@ of the repo exists; the last Claude pane cannot (`LastPane`, nothing changed). S
 or when no Claude pane does (a repo just opened: the page starts it). The shell (0), Eureka (7, `e:<owner>`) and
 Overview panes neither count nor are held back.
 
-Locks: the check and the removal of a Claude pane hold the repo's close lock (<home>/term/close-<key hash>.lock, a
-flock: two threads or two processes), taken BEFORE any pane lock (`termsess._lock`, then the pane dir's flock). Nothing
+At most `LIMIT` Claude panes per repo, numbered 1..LIMIT (`full`, asked by `termsess.start`: every caller): a pane that
+exists may always start again, so one over the limit (from the time when there were six) stays until it is closed.
+
+Locks: the check and the removal of a Claude pane, and every start of one (whether it exists is known only once no close
+runs), hold the repo's close lock (<home>/term/close-<key hash>.lock, a flock: two threads or two processes), so these
+run one after another in a repo. It is taken BEFORE any pane lock (`termsess._lock`, then the pane dir's flock). Nothing
 that holds a pane lock closes a Claude pane, so the order never turns round. Standard library only."""
 import contextlib
 import fcntl
@@ -18,7 +22,8 @@ import shutil
 
 from . import eureka_ids, termrecord, watch_round
 
-CLAUDE = range(1, 7)
+CLAUDE = range(1, 7)               # the numbers a Claude pane may have on disk (6: only from before the limit was 5)
+LIMIT = 5                          # Claude panes a repo may have; plus one terminal (pane 0)
 FIRST = 1                          # listed (and started by the page) when the repo has no Claude pane
 
 
@@ -45,6 +50,14 @@ def listed(key):
     there = [p for p in CLAUDE if exists(key, p)] or [FIRST]
     return [p for p in termsess.PANES
             if (p in there if p in CLAUDE else (termsess.pane_path(key, p) / "state.json").exists())]
+
+
+def full(key, pane):
+    """Why the Claude pane `pane`, which does not exist yet, cannot be added to the repo, or ""."""
+    if pane > LIMIT:
+        return f"pane {pane}: a repository has at most {LIMIT} Claude Code panes (1..{LIMIT}) and 1 terminal"
+    n = sum(exists(key, p) for p in CLAUDE if p != pane)
+    return f"this repository has {n} Claude Code panes (at most {LIMIT}): close one first" if n >= LIMIT else ""
 
 
 @contextlib.contextmanager

@@ -20,7 +20,7 @@ async function made(t, fn) {
   try { await fn(); } finally { t.doc.createElement = real; }
   return tags;
 }
-async function fresh(d, hash) { const t = await boot(clone(d), hash || "#/"); await t.timers.fire(); return shot(t); }
+async function fresh(d, hash) { const t = await boot(clone(d), hash || "#/plans"); await t.timers.fire(); return shot(t); }
 async function same(t, d, hash) { return shot(t) === await fresh(d, hash); }
 const row = (t, p) => t.$("page").findAll((e) => e.getAttribute("data-k") === "repo:" + p)[0];
 """
@@ -34,7 +34,7 @@ class HomeRender(unittest.TestCase):
     def test_home_render_unchanged_row_kept_changed_row_updated(self):
         out = self.run_js("""
           const d = base();
-          const t = await boot(clone(d), "#/");
+          const t = await boot(clone(d), "#/plans");
           await t.timers.fire();
           const keep = row(t, "mast"), keepH3 = keep.childNodes[0].childNodes[0];
           const n = clone(d);
@@ -59,7 +59,7 @@ class HomeRender(unittest.TestCase):
                          last_run: null, activity: new Array(14).fill(0), listable: true};
           d.repos.push(Object.assign({}, blank, {project: "rustcloak", repo: "/r/rustcloak", term_key: "aaaaaaaaaaaa"}),
                        Object.assign({}, blank, {project: "mast", repo: "/oss/mast", term_key: "bbbbbbbbbbbb"}));
-          const t = await boot(clone(d), "#/");
+          const t = await boot(clone(d), "#/plans");
           await t.timers.fire();
           const all = t.$("page").findAll((e) => (e.getAttribute("data-k") || "").startsWith("repo:"))
             .map((e) => [e.getAttribute("data-k"), e.byClass("rdel").length, e.textContent.includes("0 runs")]);
@@ -69,13 +69,13 @@ class HomeRender(unittest.TestCase):
         self.assertIn(["repo:mast@bbbbbbbbbbbb", 1, True], out["all"])
         self.assertEqual(len([k for k, _, _ in out["all"] if k.startswith("repo:mast")]), 2)
         self.assertEqual(len(out["all"]), out["n"])
-        self.assertEqual(out["nav"], ["Repositories%d" % out["n"], "Overview2", "Terminal", "Eureka", "Log"])
+        self.assertEqual(out["nav"], ["Home", "Plans2", "Terminal1", "Eureka", "Map", "Machine"])
         self.assertTrue(out["same"])
 
     def test_home_render_removed_and_added_run_and_repo(self):
         out = self.run_js("""
           const d = base();
-          const t = await boot(clone(d), "#/");
+          const t = await boot(clone(d), "#/plans");
           await t.timers.fire();
           const res = [];
           const n = clone(d);
@@ -98,7 +98,7 @@ class HomeRender(unittest.TestCase):
     def test_home_render_markers_updated(self):
         out = self.run_js("""
           const d = base();
-          const t = await boot(clone(d), "#/");
+          const t = await boot(clone(d), "#/plans");
           await t.timers.fire();
           const res = [];
           const n = clone(d);
@@ -120,7 +120,7 @@ class HomeRender(unittest.TestCase):
     def test_home_render_needs_and_dialog_and_navigation(self):
         out = self.run_js("""
           const d = base();
-          const t = await boot(clone(d), "#/");
+          const t = await boot(clone(d), "#/plans");
           await t.timers.fire();
           const res = [];
           const n = clone(d);
@@ -138,7 +138,7 @@ class HomeRender(unittest.TestCase):
           await t.settle();
           res.push(open !== shot(t) && await same(t, n) && b.getAttribute("aria-expanded") === "false");
           await t.go("#/r/ccbridge");                                               // away and back: built again
-          await t.go("#/");
+          await t.go("#/plans");
           res.push(await same(t, n));
           await poll(t, d);
           res.push(await same(t, d));
@@ -150,11 +150,11 @@ class HomeRender(unittest.TestCase):
         # every repo row kept by `reuse` while its parent is new (the filter's "No repository matches" -> rows again)
         out = self.run_js("""
           const d = base();
-          const t = await boot(clone(d), "#/");
+          const t = await boot(clone(d), "#/plans");
           await t.timers.fire();
-          await t.go("#/?q=zzzz-no-such");
+          await t.go("#/plans?q=zzzz-no-such");
           const none = t.$("page").textContent.includes("No repository matches");
-          await t.go("#/");
+          await t.go("#/plans");
           const ok = await same(t, d);
           const empty = t.$("page").findAll((e) => e.getAttribute("data-k") && e.getAttribute("data-k").startsWith("repo:")
             && !e.childNodes.length).length;
@@ -168,7 +168,7 @@ class HomeRender(unittest.TestCase):
         # freshness: a poll that took 300 ms leaves 700 ms to the next one (period 1 s with running runs, not 1 s + the poll)
         out = self.run_js("""
           let clock = Date.UTC(2026, 10, 27, 12, 0, 0);
-          const doc = H.makeDoc(), win = H.makeWin("#/"), timers = H.makeTimers();
+          const doc = H.makeDoc(), win = H.makeWin("#/plans"), timers = H.makeTimers();
           const srv = H.makeServer({"/api/runs.json": {status: 200, body: H.fixture("runs.json")}});
           const fetch = async (p, o) => { clock += 300; return srv.fetch(p, o); };
           const a = B.createApp({document: doc, window: win, fetch, setTimeout: timers.setTimeout,
@@ -186,7 +186,7 @@ class HomeRender(unittest.TestCase):
         # the full backoff holds after a failure, the elapsed time is subtracted only after a success
         out = self.run_js("""
           let clock = Date.UTC(2026, 10, 27, 12, 0, 0), lag = 300;
-          const doc = H.makeDoc(), win = H.makeWin("#/"), timers = H.makeTimers();
+          const doc = H.makeDoc(), win = H.makeWin("#/plans"), timers = H.makeTimers();
           const srv = H.makeServer({"/api/runs.json": {status: 200, body: H.fixture("runs.json")}});
           const fetch = async (p, o) => { clock += lag; return srv.fetch(p, o); };
           const a = B.createApp({document: doc, window: win, fetch, setTimeout: timers.setTimeout,
@@ -214,7 +214,7 @@ class HomeRender(unittest.TestCase):
           const by = (doc, p) => doc.repos.find((r) => r.project === p);
           Object.assign(by(d, "ccbridge"), {listable: true, term_key: "0123456789ab"});
           Object.assign(by(d, "mast"), {listable: false, unlisted: "missing"});
-          const t = await boot(clone(d), "#/");
+          const t = await boot(clone(d), "#/plans");
           const calls = [];
           t.srv.handlers["/api/term/token"] = async () => ({status: 200, body: {token: "tok1"}});
           t.srv.handlers["/api/term/repos/delete"] = async (o) => { calls.push(["delete", JSON.parse(o.body)]);

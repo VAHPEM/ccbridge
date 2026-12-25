@@ -19,7 +19,7 @@ import sys
 import time
 from pathlib import Path
 
-from . import config, proctree
+from . import config, proctree, reqbg_bwrap
 
 PKG_PARENT = str(Path(__file__).resolve().parent.parent)      # `-m ccbridge.reqbg_proc` imports from here
 OWN_VARS = ("CCBRIDGE_HOME", config.FORBID_VAR)               # the wrapper's own: never the run's
@@ -36,6 +36,7 @@ SANDBOX_EXEC = "/usr/bin/sandbox-exec"
 # and cannot be left, so a fully detached descendant is still refused (`confined`). Paths as given and resolved (the
 # sandbox matches resolved ones); the user's home both by HOME and by the password database. SBPL: the last match
 # wins, so the order below is the precedence (a home or HOME inside a temp dir is still denied).
+# Linux: the same limits by bubblewrap, `reqbg_bwrap`; `popen`, `preflight` and `confined` choose.
 NO_EXEC = ("/bin/launchctl", "/usr/bin/open", "/usr/bin/osascript", "/usr/bin/osacompile", "/usr/bin/crontab",
            "/usr/bin/at", "/usr/bin/batch", "/usr/bin/automator")
 NO_EXEC_IDS = ("com.apple.xpc.launchctl", "com.apple.open", "com.apple.osascript", "com.apple.osacompile",
@@ -109,7 +110,10 @@ def gate_file(home=None):
 def confined():
     """True when this process runs in a req bg run's sandbox: a home's gate file is denied to it (EPERM), where any
     other process sees it or finds none. Refuses only, grants nothing; never writes; no env read but the home naming
-    the store acted on (plus the user's default home: another home is not the store the run is kept from)."""
+    the store acted on (plus the user's default home: another home is not the store the run is kept from). On Linux
+    the sandbox's own marker says it, whatever home the environment names."""
+    if proctree._linux():
+        return reqbg_bwrap.marked()
     for h in {str(config.home())} | {os.path.join(u, ".ccbridge") for u in _users()}:
         try:
             os.stat(os.path.join(h, GATE))
@@ -125,12 +129,23 @@ def sandboxed(run, home=None):
     return [SANDBOX_EXEC, "-p", profile(home), "--"] + list(run)
 
 
+def popen(run, home=None, cwd=None, **kw):
+    """`subprocess.Popen` of `run` in this system's sandbox."""
+    if proctree._linux():
+        return reqbg_bwrap.popen(run, home, cwd, **kw)
+    return subprocess.Popen(sandboxed(run, home), cwd=cwd, **kw)
+
+
 def preflight(home=None):
-    """Fail closed (P6): raise RuntimeError unless the sandbox works here (`sandbox-exec` there, the profile valid): a
-    run never starts unconfined."""
+    """Fail closed (P6): raise RuntimeError unless the sandbox works here (`sandbox-exec` there, the profile valid; on
+    Linux a tiny run under bubblewrap whose limits hold): a run never starts unconfined."""
+    if proctree._linux():
+        why = reqbg_bwrap.probe(home)
+        if why:
+            raise RuntimeError(why)
+        return
     if not os.access(SANDBOX_EXEC, os.X_OK):
-        raise RuntimeError(f"no {SANDBOX_EXEC}: a REQ background run runs only in its sandbox"
-                           + (", which exists only on macOS" if proctree._linux() else ""))
+        raise RuntimeError(f"no {SANDBOX_EXEC}: a REQ background run runs only in its sandbox")
     try:
         p = subprocess.run(sandboxed(["/usr/bin/true"], home), stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                            stderr=subprocess.PIPE, timeout=20)
@@ -211,10 +226,40 @@ def stop_tree(rec):
         raise RuntimeError("could not look whether the run still runs (ps failed or its start time was never seen); "
                            "nothing signalled")
     if seen != "running":
-        return False
+        return _sweep(rec) if proctree._linux() else False
     pid = rec["pid"]
     item = {"kind": "proc", "pid": pid, "pgid": t[pid][1], "tree": stopall_bg._tree(t, pid)}
-    return stopall_bg.stop(item) is not None
+    done = stopall_bg.stop(item) is not None
+    return (_sweep(rec) or done) if proctree._linux() else done
+
+
+SWEEP_S = 3.0
+
+
+def _sweep(rec):
+    """Linux, after a stop: SIGKILL to a bwrap of this run that is still there. Its pid 1 ignores SIGTERM, and one forked
+    while the stop looked was in no tree. Known by the wrapper's session (`rec["pid"]`: a number the system gives to nobody
+    while the session has a member) and its command; its end ends all in its pid namespace. -> True when there was one;
+    RuntimeError when it could not look or one stays."""
+    sid, found, end = rec["pid"], False, time.time() + SWEEP_S
+    while True:
+        t = table()
+        if t is None:
+            raise RuntimeError("ps failed: could not look whether a part of the run is left")
+        if sid in t and t[sid][2] != rec.get("start"):
+            return found                 # the number is another process's now: nothing of this run is left
+        left = [p for p in (_members(sid, t) or []) if t[p][3].startswith(reqbg_bwrap.BWRAP + " ")]
+        if not left:
+            return found
+        if time.time() > end:
+            raise RuntimeError(f"a part of the run is still there after SIGKILL (pid {left[0]})")
+        found = True
+        for p in left:
+            try:
+                os.kill(p, signal.SIGKILL)
+            except OSError:
+                pass
+        time.sleep(0.1)
 
 
 # --- the wrapper -----------------------------------------------------------------------------------------------------
@@ -262,7 +307,7 @@ def main(argv):
     _own_start(rid, name, token)
     try:
         make_gate()
-        p = subprocess.Popen(sandboxed(run), cwd=cwd, env=env, stdin=subprocess.DEVNULL)
+        p = popen(run, cwd=cwd, env=env, stdin=subprocess.DEVNULL)
         code = p.wait()
     except (OSError, RuntimeError) as e:  # no program / folder / sandbox: exit 127 at once, never unconfined
         print(f"ccbridge req bg: could not start {run[:1]}: {e}", file=sys.stderr)
@@ -275,9 +320,9 @@ def main(argv):
 LINGER_S = 2.0
 
 
-def _members(me):
+def _members(me, t=None):
     """Pids other than `me` in session `me` (a run's leftovers: `cmd &`), None when ps failed."""
-    t = table()
+    t = table() if t is None else t
     if t is None:
         return None
     out = []

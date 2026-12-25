@@ -98,7 +98,7 @@ class TestRunLinuxScript(unittest.TestCase):
         write(self.out / "cbin" / "python3", FAKE_PYTHON, 0o755)
         # a tree of its own: a test sees exactly the files it made
         self.tree = self.repo(self.home / "wt")
-        for rel in ("tests/run_linux.sh", "tests/run_linux.Dockerfile", "ccbridge/harness.py"):
+        for rel in ("tests/run_linux.sh", "tests/sibling.sh", "tests/run_linux.Dockerfile", "ccbridge/harness.py"):
             (self.tree / rel).parent.mkdir(exist_ok=True)
             shutil.copy2(str(ROOT / rel), str(self.tree / rel))
         write(self.tree / ".gitignore", "ignored/\n")

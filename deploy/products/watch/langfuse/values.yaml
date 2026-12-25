@@ -1,0 +1,81 @@
+# Langfuse for one machine and a few products. Chart and its checksum: ../versions.env.
+# Every secret comes from the Secret "watch-secrets", which install.sh makes on the machine.
+langfuse:
+  image: {tag: "4.105.0", pullPolicy: IfNotPresent}
+  features:
+    telemetryEnabled: false
+    signUpDisabled: true
+  logging: {level: warn, format: json}
+  salt: {secretKeyRef: {name: watch-secrets, key: salt}}
+  encryptionKey: {secretKeyRef: {name: watch-secrets, key: encryption-key}}
+  nextauth:
+    url: http://10.43.0.203   # the address a person types; install.sh replaces it with WATCH_URL
+    secret: {secretKeyRef: {name: watch-secrets, key: nextauth-secret}}
+  revisionHistoryLimit: 2
+  web:
+    resources: {requests: {cpu: 100m, memory: 512Mi}, limits: {memory: 1536Mi}}
+    livenessProbe: {initialDelaySeconds: 60, failureThreshold: 6}
+    pdb: {create: false}
+    pod:
+      additionalEnv:
+        - {name: NODE_OPTIONS, value: "--max-old-space-size=1024"}
+        # The first person, organisation, project and its keys. Made once; a later change in the pages stays.
+        - {name: LANGFUSE_INIT_ORG_ID, value: products}
+        - {name: LANGFUSE_INIT_ORG_NAME, value: Products}
+        - {name: LANGFUSE_INIT_PROJECT_ID, value: products}
+        - {name: LANGFUSE_INIT_PROJECT_NAME, value: Products}
+        - {name: LANGFUSE_INIT_USER_NAME, value: Owner}
+        - {name: LANGFUSE_INIT_USER_EMAIL, valueFrom: {secretKeyRef: {name: watch-secrets, key: login-email}}}
+        - {name: LANGFUSE_INIT_USER_PASSWORD, valueFrom: {secretKeyRef: {name: watch-secrets, key: login-password}}}
+        - {name: LANGFUSE_INIT_PROJECT_PUBLIC_KEY, valueFrom: {secretKeyRef: {name: watch-secrets, key: project-public-key}}}
+        - {name: LANGFUSE_INIT_PROJECT_SECRET_KEY, valueFrom: {secretKeyRef: {name: watch-secrets, key: project-secret-key}}}
+  worker:
+    resources: {requests: {cpu: 100m, memory: 384Mi}, limits: {memory: 1280Mi}}
+    livenessProbe: {initialDelaySeconds: 60, failureThreshold: 6}
+    pdb: {create: false}
+    pod:
+      additionalEnv:
+        - {name: NODE_OPTIONS, value: "--max-old-space-size=768"}
+
+postgresql:
+  image: {tag: "18.7-trixie"}
+  args: [-c, shared_buffers=64MB, -c, max_connections=60, -c, wal_compression=on, -c, max_wal_size=512MB]
+  auth:
+    existingSecret: watch-secrets
+    secretKeys: {adminPasswordKey: POSTGRES_PASSWORD, userPasswordKey: POSTGRES_PASSWORD}
+  settings: {existingSecret: watch-secrets}
+  userDatabase: {existingSecret: watch-secrets}
+  storage: {requestedSize: 5Gi}
+  resources: {requests: {cpu: 50m, memory: 128Mi}, limits: {memory: 512Mi}}
+
+# Not the chart's ClickHouse: that one needs cert-manager, an operator and Keeper. clickhouse.yaml is one plain server.
+clickhouse:
+  deploy: false
+  host: clickhouse
+  cluster: {enabled: false}
+  auth: {username: default, existingSecret: watch-secrets, existingSecretKey: clickhouse-password}
+
+redis:
+  image: {tag: "8.0.14"}
+  auth:
+    existingSecret: watch-secrets
+    existingSecretPasswordKey: default
+    usersExistingSecret: watch-secrets
+  dataStorage: {requestedSize: 1Gi}
+  valkeyConfig: |
+    maxmemory 192mb
+    maxmemory-policy noeviction
+    appendonly yes
+  resources: {requests: {cpu: 20m, memory: 32Mi}, limits: {memory: 384Mi}}
+
+s3:
+  auth: {existingSecret: watch-secrets, rootUserSecretKey: s3-user, rootPasswordSecretKey: s3-password}
+  eventUpload: {prefix: "events/"}
+  batchExport: {prefix: "exports/"}
+  mediaUpload: {prefix: "media/", maxContentLength: 50000000}
+  image: {tag: "4.23"}
+  master: {volumeSizeLimitMB: 256}
+  allInOne:
+    s3: {existingConfigSecret: watch-secrets}
+    data: {size: 20Gi}
+    resources: {requests: {cpu: 20m, memory: 128Mi}, limits: {cpu: "2", memory: 768Mi}}

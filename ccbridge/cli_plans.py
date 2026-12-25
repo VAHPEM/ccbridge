@@ -175,7 +175,7 @@ def add_plan_parsers(psub):
     p = psub.add_parser("orphans", help="every orphan plan, all repos; `suggested`: its owner is a pane "
                         "orchestrator whose pane is gone (read-only)")
     p.set_defaults(fn=cmd_plan_orphans)
-    p = psub.add_parser("handoff", help="start a NEW Claude Code pane (first free slot 1-6 of the plan's repo) that "
+    p = psub.add_parser("handoff", help="start a NEW Claude Code pane (first free slot 1-5 of the plan's repo) that "
                         "adopts an orphan plan and runs it to its end")
     p.add_argument("plan")
     p.add_argument("--dry-run", action="store_true", help="check and name the slot; start nothing")

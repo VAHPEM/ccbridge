@@ -33,7 +33,7 @@ class Cards(unittest.TestCase):
         self.assertEqual(out["three"], [0, 1, 2, 3])
         self.assertEqual(out["three7"], [0, 1, 2, 3])          # the shell keeps its place
         self.assertEqual(out["entries"], [0, 1, 2, 3])
-        self.assertEqual(out["old7"], [0, 1, 2, 3])            # panes 4-6 never get a card
+        self.assertEqual(out["old7"], [0, 1, 2, 3, 4, 6])      # every Claude pane has its card
         self.assertEqual(out["owner"], [1])
         self.assertEqual(out["junk"], [])
         self.assertEqual(out["pane"], 7)
@@ -62,7 +62,7 @@ class NoEurekaCard(unittest.TestCase):
         """ % (EUREKA, POSTS))
         self.assertEqual(out["layout"], "tgrid n4")
         self.assertEqual(out["cls"], [["pane0", "tcard tterm"], ["pane1", "tcard"], ["pane2", "tcard"], ["pane3", "tcard"]])
-        self.assertEqual(out["plus"], "")                      # 3 Claude panes: "+" disabled
+        self.assertIsNone(out["plus"])                         # 3 of 5 Claude panes
         self.assertEqual(out["e"], {"teureka": 0, "k7": 0, "ws7": 0})
         self.assertEqual(out["posts"], [])
         self.assertEqual(out["shellWs"], 1)
@@ -82,16 +82,15 @@ class NoEurekaCard(unittest.TestCase):
         self.assertEqual(out["e"], {"teureka": 0, "k7": 0, "ws7": 0})
         self.assertEqual(out["posts"], [])
 
-    def test_hidden_panes_never_stop_shell_or_eureka(self):
+    def test_opening_the_page_stops_nothing(self):
         out = run_node(P + """
           const t = await H.boot({hash: "#/terminal/mast", panes: {mast: [p("running"), p("running"), p("running"), p("running"), p("running"), null, null, p("running")]}});
           await t.settle();
           return {stops: t.ts.log.filter((l) => l.path === "/api/term/stop").map((l) => l.body.pane),
-                  line: txt(t.page().byClass("thidden")[0]), state: [0, 7].map((n) => t.ts.panes.mast[n].state)};
+                  state: [0, 4, 7].map((n) => t.ts.panes.mast[n].state)};
         """)
-        self.assertEqual(out["stops"], [4])                    # only the 6-pane era's pane 4
-        self.assertEqual(out["line"], "1 hidden pane was running (Claude Code 4): stopped")
-        self.assertEqual(out["state"], ["running", "running"])
+        self.assertEqual(out["stops"], [])
+        self.assertEqual(out["state"], ["running", "running", "running"])
 
 
 if __name__ == "__main__":

@@ -5,10 +5,12 @@ import os
 import re
 from pathlib import Path
 
-DEFAULTS = {
+from . import siblings
+
+DEFAULTS = {       # a `~/<repo>` of siblings.REPOS: the folder beside the main checkout when it exists
     "permission_mode": "auto",          # how Claude Code starts; "auto" = its classifier reviews each action
     "worker_model": "",                 # --model for every new worker job ("" = Claude Code's own default)
-    "model": "",                        # older name of worker_model (used when worker_model is "")
+    "model": "", "support_model_url": "", "support_model_name": "", "support_model_context": 131_072,   # model: older worker_model; support_*: `--model local` (localmodel)
     # beacon config every new run gets unless `--set` overrides it (docs/token-costs.md: why this value)
     "beacon_defaults": {"max_session_context_tokens": 150000},
     # the A/B experiment of goal G-4 on new tasks (docs/ab-experiment.md): OFF until Ve approves; user file: `_merge`d
@@ -16,17 +18,15 @@ DEFAULTS = {
         "control": {}, "sonnet": {"model": "sonnet"}, "rot100k": {"sets": ["max_session_context_tokens=100000"]}}},
     "ab_experiments": [],               # more experiments, each with its own draws (docs/ab-experiment.md); replaced whole
     # agent-usage-coach, which an arm's features `logfilter` / `handoff` call (docs/ab-experiment.md "Features")
-    "coach_root": "~/agent-usage-coach",    # its checkout (holds the package folder agent_usage_coach/)
-    "coach_python": "",                 # "" = the first python3 / python3.1x on PATH of version 3.12 or later
-    "coach_home": "~/.agent-usage-coach",   # logs/<task id> (logfilter), handoff/<task id> (handoff records)
+    "coach_root": "~/agent-usage-coach",    # its checkout (holds agent_usage_coach/); coach_python "" = python3 / 3.1x >= 3.12 on PATH
+    "coach_python": "", "coach_home": "~/.agent-usage-coach",   # logs/<task id> (logfilter), handoff/<task id> (handoff records)
     "handoff_verify_margin": 60,        # seconds added to a handoff task's verify_timeout (the coach's snapshot)
-    "window": True,                     # open a Terminal window that follows each job
-    "notify": True,                     # macOS notification when a job or a task ends
+    "window": True, "notify": True,     # a Terminal window that follows each job; a notification when a job / task ends
     "claude": "",                       # "" = `claude` on PATH, else ~/.local/bin/claude
     "beacon_home": "~/beacon-frozen",   # directory containing the beacon package to run
     "beacon_python": "~/beacon-frozen/py",  # python (with `mcp`) for beacon's CLI, hooks and MCP server
     "beacon_runs": "~/beacon-runs",     # where beacon runs are created
-    "max_parallel": 3,                  # jobs running at once; more tasks wait in the queue (`ccbridge tick`)
+    "max_parallel": 3, "local_max_turns": 40, "local_max_minutes": 30,   # jobs at once (more: queued, `tick`); a local job's limits
     "arbiter": "priority", "arbiter_aging_min": 30,     # resources.arbiter_order; priority_rr / fifo: opt-ins
     "worktrees_dir": "~/.ccbridge/worktrees",   # git worktrees of tasks that need isolation
     # untracked files a worktree gets as symlinks to the main checkout (secrets, venvs: not in git)
@@ -106,7 +106,7 @@ DEFAULTS = {
     "recover_interrupt_window_s": 600, "hold_health": {}, "hold_health_vm": {}, "boot_panes_max": 2, "boot_min_gap_min": 30, "boot_crash_resume_max": 1,
     "boot_swap_free_min_mb": 2048, "boot_mem_free_min_pct": 15, "boot_start_spacing_s": 120, "boot_hold_min": 3, "boot_wake_plan_h": 24,
     "plugins": {"mast": "~/ccbridge-mast", "tokaudit": "~/ccbridge-tokaudit"},   # dirs of ccbridge_<name>/ (ext.py); never env
-    "ntfy_topic": "", "ntfy_server": "https://ntfy.sh", "keep_awake": True, "remote_host": "",   # G-16 C ntfy ("" = off), Mac kept awake; remote_host: the Mac's Tailscale Serve name `<name>.ts.net` ("" = off): webremote, remote setup
+    "store": "off", "ntfy_topic": "", "ntfy_server": "https://ntfy.sh", "keep_awake": True, "prometheus_url": "http://127.0.0.1:9090", "support_model_url": "", "remote_host": "", "metrics_otlp_url": "", "traces_otlp_url": "", "traces_page_url": "",   # webmachine; store.py: on = PostgreSQL, off = files; the last three: `otlp` ("" = off, loopback only), the board's link; G-16 C ntfy ("" = off), Mac kept awake; remote_host: the Mac's Tailscale Serve name `<name>.ts.net` ("" = off): webremote, remote setup
 }
 
 USAGE_KEYS = tuple(k for k in DEFAULTS if k.startswith("usage_"))
@@ -325,9 +325,9 @@ def validate(cfg):
     if isinstance(rl, bool) or not isinstance(rl, int) or rl < 1 or not isinstance(rp, dict) or not all(
             isinstance(v, list) and all(isinstance(g, str) and g for g in v) for v in rp.values()):
         raise SystemExit("ccbridge: review_min_lines must be a whole number >= 1, review_risk_paths an object: repo name -> a list of path globs")
-    from . import ext, orch_headsup, overview_watch, resources        # late: they import config
+    from . import ext, localmodel, orch_headsup, overview_watch, resources, store, traceon, webmachine        # late: they import config
     ext.validate_plugins(cfg)
-    for m in (resources, orch_headsup, overview_watch):
+    for m in (resources, orch_headsup, overview_watch, traceon, store, localmodel, webmachine):
         m.check_config(cfg)
     for key in ("worktree_links", "commit_trailers", "finish_exclude"):
         if not isinstance(cfg[key], list) or not all(isinstance(x, str) for x in cfg[key]):
@@ -369,8 +369,8 @@ def coach(cfg):
     """agent-usage-coach as configured -> {python, root, home, pkg, main, version, problem}: `problem` is why it
     cannot be used (None: interpreter >= 3.12 and `<root>/agent_usage_coach/__main__.py` present)."""
     import shutil
-    root, home = expand(cfg.get("coach_root") or DEFAULTS["coach_root"]), expand(cfg.get("coach_home")
-                                                                             or DEFAULTS["coach_home"])
+    root = expand(cfg.get("coach_root") or siblings.locate(DEFAULTS["coach_root"]))
+    home = expand(cfg.get("coach_home") or DEFAULTS["coach_home"])
     pkg = os.path.join(root, "agent_usage_coach")
     out = {"root": root, "home": home, "pkg": pkg, "main": os.path.join(pkg, "__main__.py"), "python": "",
            "version": None, "problem": None}
@@ -419,7 +419,7 @@ def coach_lacks(co, sub):
 
 
 def load() -> dict:
-    cfg = _merge(dict(DEFAULTS), _file())
+    cfg = siblings.apply(_merge(dict(DEFAULTS), _file()), DEFAULTS)
     for var, key in _ENV.items():
         if os.environ.get(var):
             cfg[key] = os.environ[var]

@@ -1,0 +1,141 @@
+{{- if .Values.database.enabled }}
+{{- $db := .Values.database }}
+{{- $old := lookup "v1" "Secret" .Release.Name "db" }}
+{{- $password := randAlphaNum 32 }}
+{{- if $old }}{{ $password = index $old.data "password" | b64dec }}{{ end -}}
+# Made at the first start and kept over updates.
+apiVersion: v1
+kind: Secret
+metadata:
+  name: db
+  {{- include "product.meta" . | nindent 2 }}
+  annotations:
+    helm.sh/resource-policy: keep      # the data stays when the database is switched off, so its password must too
+stringData:
+  password: {{ $password }}
+  url: postgresql://product:{{ $password }}@db:5432/product
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: db
+  {{- include "product.meta" . | nindent 2 }}
+spec:
+  selector: {role: db}
+  ports:
+    - {port: 5432}
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: db
+  {{- include "product.meta" . | nindent 2 }}
+spec:
+  serviceName: db
+  replicas: 1
+  selector:
+    matchLabels: {role: db}
+  template:
+    metadata:
+      labels: {role: db}
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      terminationGracePeriodSeconds: 60
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 999
+        runAsGroup: 999
+        fsGroup: 999
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: postgres
+          image: {{ $db.image }}
+          args: [-c, shared_buffers=64MB, -c, max_connections=50]
+          ports:
+            - {containerPort: 5432}
+          env:
+            - {name: POSTGRES_USER, value: product}
+            - {name: POSTGRES_DB, value: product}
+            - name: POSTGRES_PASSWORD
+              valueFrom:
+                secretKeyRef: {name: db, key: password}
+          readinessProbe:
+            exec: {command: [pg_isready, -q, -h, 127.0.0.1, -U, product]}
+            periodSeconds: 5
+            timeoutSeconds: 3
+          resources:
+            requests: {cpu: 50m, memory: 128Mi}
+            limits: {cpu: {{ $db.cpu | quote }}, memory: {{ $db.memory }}, ephemeral-storage: 1Gi}
+          securityContext:
+            {{- include "product.container" . | nindent 12 }}
+          volumeMounts:
+            - {name: data, mountPath: /var/lib/postgresql}
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+      spec:
+        accessModes: [ReadWriteOnce]
+        resources:
+          requests: {storage: {{ $db.storage }}}
+---
+# The dumps lie in a plain folder of the machine and stay there when the product goes.
+apiVersion: v1
+kind: PersistentVolume
+metadata:
+  name: {{ .Release.Name }}-dumps
+  labels:
+    app.kubernetes.io/part-of: {{ .Release.Name }}
+spec:
+  capacity: {storage: 1Gi}
+  accessModes: [ReadWriteOnce]
+  persistentVolumeReclaimPolicy: Retain
+  storageClassName: ""
+  claimRef: {namespace: {{ .Release.Name }}, name: dumps}
+  hostPath:
+    path: {{ $db.dump.folder }}/{{ .Release.Name }}
+    type: Directory
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: dumps
+  {{- include "product.meta" . | nindent 2 }}
+spec:
+  accessModes: [ReadWriteOnce]
+  storageClassName: ""
+  volumeName: {{ .Release.Name }}-dumps
+  resources:
+    requests: {storage: 1Gi}
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: dump
+  {{- include "product.meta" . | nindent 2 }}
+spec:
+  schedule: {{ $db.dump.schedule | quote }}
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: 43200       # the machine was off at night: made up for in the morning
+  successfulJobsHistoryLimit: 1
+  failedJobsHistoryLimit: 1
+  jobTemplate:
+    spec:
+      backoffLimit: 2
+      template:
+        {{- include "product.dumppod" (dict "root" $ "kind" "nightly") | nindent 8 }}
+---
+# Runs before anything is deleted. When it fails, nothing is deleted.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: dump-final
+  {{- include "product.meta" . | nindent 2 }}
+  annotations:
+    helm.sh/hook: pre-delete
+    helm.sh/hook-delete-policy: before-hook-creation,hook-succeeded
+spec:
+  backoffLimit: 0
+  template:
+    {{- include "product.dumppod" (dict "root" $ "kind" "final") | nindent 4 }}
+{{- end }}

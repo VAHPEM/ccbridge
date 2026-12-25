@@ -198,12 +198,16 @@ class TestPane(TermBase):
         self.starts_again(d, st)
 
 
+PYTEST_DIR = str(Path(pytest.__file__).resolve().parents[1])     # may be the user's own site, which another HOME hides
+
+
 class TestSuite(unittest.TestCase):
     def test_linux_real_start_of_the_suite_leaves_the_users_home_alone(self):
         with tempfile.TemporaryDirectory() as home:
             env = {k: v for k, v in os.environ.items() if not k.startswith("CCBRIDGE_")}
             p = subprocess.run([sys.executable, "-c", "import conftest"], cwd=str(ROOT / "tests"), timeout=LIMIT,
-                               env=dict(env, HOME=home, PYTHONPATH=str(ROOT)), capture_output=True, text=True)
+                               env=dict(env, HOME=home, PYTHONPATH=os.pathsep.join((str(ROOT), PYTEST_DIR))),
+                               capture_output=True, text=True)
             self.assertEqual((p.returncode, p.stderr), (0, ""))
             self.assertEqual(os.listdir(home), [])
 
@@ -214,7 +218,7 @@ class TestSuite(unittest.TestCase):
             p = subprocess.run([sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider",
                                 "tests/test_linux_port.py", "tests/test_linux_real.py", "tests/test_termalias_times.py", "-k",
                                 "TestRealLinux or TestKernel or TestJob or reuse_deleted_repo_keeps"], cwd=str(ROOT),
-                               timeout=4 * LIMIT, env=dict(env, HOME=home), capture_output=True, text=True)
+                               timeout=4 * LIMIT, env=dict(env, HOME=home, PYTHONPATH=PYTEST_DIR), capture_output=True, text=True)
             self.assertEqual(p.returncode, 0, p.stdout[-3000:] + p.stderr[-1000:])
             self.assertEqual(os.listdir(home), [])
 

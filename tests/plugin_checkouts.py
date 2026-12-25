@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """Tests only: where the core suite takes its plugins from. ccbridge's own code reads plugin dirs from the config file
 only (`ext.plugin_dir`); the tests load them from the plugin checkouts: env `CCBRIDGE_MAST_SRC` / `CCBRIDGE_TOKAUDIT_SRC`
-(default the REAL home's `~/ccbridge-mast` / `~/ccbridge-tokaudit`), resolved ONCE by `tests/conftest.py` at import,
+(default: beside the main checkout, else the REAL home's `~/ccbridge-<name>`), resolved ONCE by `tests/conftest.py` at import,
 before the scrub of every `CCBRIDGE_*` variable and before any test changes HOME.
 
 `setup()` patches this process's `ccbridge.ext` and writes a user site (PYTHONUSERBASE) whose `usercustomize`
@@ -21,10 +21,20 @@ SHIM = os.path.join(HERE, "childshim", "usercustomize.py")
 PY_VERSIONS = ("", "3.9", "3.10", "3.11", "3.12", "3.13", "3.14")   # framework builds use lib/python/site-packages
 
 
+def real_siblings():
+    """ccbridge/siblings.py as a module of its own: the shim's patch of `ccbridge.siblings` never reaches it."""
+    spec = importlib.util.spec_from_file_location("ccbridge_tests_siblings",
+                                                  os.path.join(os.path.dirname(HERE), "ccbridge", "siblings.py"))
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
 def resolve(environ=None):
     environ = os.environ if environ is None else environ
+    locate = real_siblings().locate
     for name, var in VARS.items():
-        path = os.path.realpath(os.path.expanduser(environ.get(var) or DEFAULTS[name]))
+        path = os.path.realpath(os.path.expanduser(environ.get(var) or locate(DEFAULTS[name])))
         PATHS[name] = path
         if os.path.isfile(os.path.join(path, "ccbridge_" + name, "__init__.py")):
             MISSING.pop(name, None)

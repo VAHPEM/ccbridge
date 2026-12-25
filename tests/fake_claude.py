@@ -4,7 +4,7 @@
 Records its argv to $FAKE_CLAUDE_ARGS (one JSON list per line), then emits a short session.
 Prompt keywords: SLEEP<n> sleeps n seconds mid-session (SIGINT ends it as an interrupted turn),
 FAIL ends with an error result and exit 1, NOREPORT leaves out the report block. ORPHANS (with
-$FAKE_CLAUDE_ORPHANS) leaves a background shell like Claude Code's `run_in_background`: `/bin/zsh -c` in a session
+$FAKE_CLAUDE_ORPHANS) leaves a background shell like Claude Code's `run_in_background`: `/bin/zsh -c` (no zsh: bash) in a session
 and group of its own running `/bin/sleep` and a python sleeper (ORPHANS_PLATFORM: /bin/sleep only, no process with a
 visible environment); the shell writes "<shell pid> <child pids>" to $FAKE_CLAUDE_ORPHANS.
 """
@@ -63,7 +63,8 @@ def main():
         script = (f"/bin/sleep 600 & a=$!; {py}echo \"$$ $a{' $b' if py else ''}\" > "
                   f"'{os.environ['FAKE_CLAUDE_ORPHANS']}.tmp'; mv '{os.environ['FAKE_CLAUDE_ORPHANS']}.tmp' "
                   f"'{os.environ['FAKE_CLAUDE_ORPHANS']}'; wait")
-        subprocess.Popen(["/bin/zsh", "-c", script], start_new_session=True, stdin=subprocess.DEVNULL,
+        shell = "/bin/zsh" if os.access("/bin/zsh", os.X_OK) else "/bin/bash"
+        subprocess.Popen([shell, "-c", script], start_new_session=True, stdin=subprocess.DEVNULL,
                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     m = re.search(r"SLEEP(\d+)", prompt)
     if m:

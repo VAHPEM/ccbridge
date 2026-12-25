@@ -1,12 +1,12 @@
 /* ccbridge Terminal tab, the in-page confirm and the "+" menu, with their keys. "Claude Code" starts the next free Claude
-   pane (1-3, MAX_SHOWN), "Terminal" the repo's one plain shell (pane 0); an item at its limit is disabled and says
+   pane (1-5, LIMIT), "Terminal" the repo's one plain shell (pane 0); an item at its limit is disabled and says
    why, "+" itself when both are.
    A part of the view: `L.parts` in order, each called once with the view's object `A` (env + what the parts before it
    added). What a later part adds is called as `A.name()`. */
 (function () {
   "use strict";
   const L = typeof module !== "undefined" && module.exports ? require("./term_base.js") : window.ccbTermParts;
-  const { MAX_SHOWN, PLUS_KINDS, plusLimit, PLUS_FULL, paneDef } = L;
+  const { LIMIT, PLUS_KINDS, plusLimit, PLUS_FULL, paneDef } = L;
 
   L.parts.push(function (A) {
     const { S, doc, el, button, main, paneBy, setDisabled, ensureAdapter, alive } = A;
@@ -90,7 +90,7 @@
     }
     function dropAsk() { if (S.dlg) S.dlg.done(false); }
     function freePane() {
-      for (let n = 1; n <= MAX_SHOWN; n++) if (!paneBy(n)) return n;
+      for (let n = 1; n <= LIMIT; n++) if (!paneBy(n)) return n;
       return null;
     }
     const openNums = () => S.panes.map((p) => p.def.pane);
@@ -147,6 +147,7 @@
       if (n === null || S.open === null || !S.ready) return;   // before the list: a known pane would be mounted twice
       const p = A.buildPane(paneDef(n), S.open, S.gen);
       if (S.max !== null) S.max = null;          // the new pane is seen at once
+      S.solo = n;
       A.addPane(p);
       ensureAdapter().then((ad) => {
         if (!alive(p)) return;

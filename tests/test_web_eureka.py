@@ -135,7 +135,7 @@ class Panel(unittest.TestCase):
         out = boot("""
           return {counts: cls(page(), "repo").map((r) => [txt(r.findAll((e) => e.tagName === "A")[0]),
                     cls(r, "eucount").map(txt)]), panel: cls(page(), "eureka").length};
-        """, hash_="")
+        """, hash_="#/plans")
         counts = dict((name, c) for name, c in out["counts"])
         self.assertEqual(counts["ccbridge"], ["Eureka: 1 goal · 2 REQs"])
         self.assertEqual(counts["labhand"], ["Eureka: 1 goal · 1 REQ"])
@@ -155,7 +155,7 @@ class Panel(unittest.TestCase):
         self.assertGreater(out["runs"], 0)
         self.assertEqual((out["banner"], out["after"]), ("banner hidden", "banner hidden"))
         self.assertEqual(out["asked"], 2)                 # asked again each poll: a restarted server shows it
-        home = boot("return cls(page(), 'eucount').length;", eureka=None, hash_="")
+        home = boot("return cls(page(), 'eucount').length;", eureka=None, hash_="#/plans")
         self.assertEqual(home, 0)
 
     def test_panel_follows_the_server(self):
@@ -254,7 +254,7 @@ class Ideas(unittest.TestCase):
         out = boot("""
           return cls(page(), "repo").map((r) => [txt(r.findAll((e) => e.tagName === "A")[0]),
                     cls(r, "eucount").map(txt)]);
-        """, eureka=IDEAS, hash_="")
+        """, eureka=IDEAS, hash_="#/plans")
         counts = dict((name, c) for name, c in out)
         self.assertEqual(counts["ccbridge"], ["Eureka: 3 goals · 2 REQs · 1 idea"])
         self.assertEqual(counts["labhand"], ["Eureka: 1 REQ · 1 idea"])

@@ -89,6 +89,15 @@ def asleep(r, now=None):
     return waits(r) and woke(r, now) is None
 
 
+def until(r, now=None):
+    """The time an `asleep` REQ wakes at the latest (its events may wake it earlier), else None."""
+    if not asleep(r, now):
+        return None
+    s = raw(r)
+    due = _num(s.get("until_ts"))
+    return float(s["ts"]) + NET if due is None else due
+
+
 def wants(r, now=None):
     """An open REQ that needs a Eureka pane."""
     return r.get("state") in store.OPEN and not asleep(r, now)

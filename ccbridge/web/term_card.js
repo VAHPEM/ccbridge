@@ -7,8 +7,8 @@
 (function () {
   "use strict";
   const L = typeof module !== "undefined" && module.exports ? require("./term_base.js") : window.ccbTermParts;
-  const { stateWord, paneState, normalizePanes, ctxLevel, fmtTokens, CTX_TIP, cards, layoutClass, MODELS, EFFORTS,
-    NOT_INSTALLED, isStr, closable } = L;
+  const { stateWord, paneState, normalizePanes, ctxLevel, fmtTokens, CTX_TIP, CTX_RED, cards, layoutClass, MODELS, EFFORTS,
+    NOT_INSTALLED, isStr, closable, nameTip } = L;
 
   L.parts.push(function (A) {
     const { env } = A;
@@ -19,6 +19,7 @@
       const run = p.state === "running";
       p.dot.className = "tdot s-" + stateWord(p).split(" ")[0];
       p.word.textContent = stateWord(p);
+      A.paintAct(p);
       if (p.bStart) { setDisabled(p.bStart, run || p.busy); setDisabled(p.bStop, !run || p.busy); }
       if (p.bNew) setDisabled(p.bNew, p.busy);
       if (p.selModel) { setDisabled(p.selModel, p.busy); setDisabled(p.selEffort, p.busy); }   // no change mid-start
@@ -36,6 +37,7 @@
       const text = !show ? "" : s === null ? "runs: unknown" : "runs: " + (s.model || "default") + (s.effort ? " · " + s.effort : "");
       const diff = show && s !== null && (s.model !== p.model || s.effort !== p.effort);
       if (p.runEl.textContent !== text) p.runEl.textContent = text;
+      if (show && s === null) p.runEl.setAttribute("data-act", "unknown"); else p.runEl.removeAttribute("data-act");   // a narrow card keeps it
       p.runEl.className = "trun" + (diff ? " diff" : "") + (show ? "" : " hidden");
       p.runEl.setAttribute("title", !show ? "" : s === null ? "Started before the model was recorded: restart the pane to see it"
         : "Model" + (s.effort ? " and effort" : "") + " this session was started with" + (diff ? "; the menu's choice differs and applies at the next start" : ""));
@@ -59,6 +61,8 @@
       p.ctxEl.textContent = text;
       p.ctxEl.className = "tctx" + (lv ? " " + lv : "") + (text ? "" : " hidden");
       p.ctxEl.setAttribute("title", tip);
+      p.ctxBar.setAttribute("value", String(Math.min(CTX_RED, p.ctx || 0)));
+      p.ctxBar.className = "tbar" + (lv ? " " + lv : "") + (text ? "" : " hidden");
     }
     /** The header's x, in place only while the pane can be closed: a Claude pane needs another one, a card here or a
      *  pane the server lists (`S.listed`). The server enforces the rule; an Eureka card has none. */
@@ -88,10 +92,12 @@
           + (on ? " tmax" : "") + (shown.includes(p.def.pane) ? "" : " hidden");
         p.bMax.textContent = on ? "Restore" : "Maximize";
         p.bMax.setAttribute("aria-label", (on ? "restore " : "maximize ") + p.def.title);
+        p.bMax.setAttribute("title", on ? "Restore: show every pane" : "Maximize");
       }
       for (const p of S.panes) paintClose(p);
       paintNote(!shown.length);
       paintPlus();
+      A.paintTop(shown);
       for (const p of S.panes) if (shown.includes(p.def.pane)) scheduleFit(p);
     }
     /** The card's hint row: a lead text, then (optional) a command to type yourself with its Copy button. */
@@ -213,6 +219,12 @@
       s.addEventListener("change", fn);
       return s;
     }
+    /** A header button term.css draws as an icon: its word stays its text and its tooltip. */
+    function icon(name, word, label, fn) {
+      const b = button("tb tbi ti-" + name, word, label, fn);
+      b.setAttribute("title", word);
+      return b;
+    }
     function buildPane(def, key, gen) {
       const p = { def, key, gen, state: "stopped", exitCode: null, busy: true, known: false, checking: false, rules: null, ws: null, view: null, opened: false, retries: 0, seq: 0,
         timer: null, fitTimer: null, term: null, offData: null, ro: null, last: null, dead: false, follow: null, px: null,
@@ -225,22 +237,28 @@
       p.dot.setAttribute("aria-hidden", "true");
       p.word = el("span", "tst", "");
       p.tt = el("b", "tt", def.title);
-      hd.append(p.dot, p.tt, p.word, el("span", "sp"));
-      p.bStart = def.kind === "eureka" ? null : button("tb", "Start", "start " + def.title, () => onStart(p));
-      p.bStop = def.kind === "eureka" ? null : button("tb", "Stop", "stop " + def.title, () => onStop(p));
+      p.actEl = def.kind === "claude" ? el("span", "tact hidden") : null;      // working | idle, in place of "running"
+      p.noEl = def.kind === "claude" ? el("small", "tno", String(def.pane)) : null;     // the slot's number, small
+      if (p.noEl) p.noEl.setAttribute("title", "pane " + def.pane);
+      hd.append(p.dot, p.tt, ...(p.noEl ? [p.noEl] : []), p.word, ...(p.actEl ? [p.actEl] : []), el("span", "sp"));
+      p.bStart = def.kind === "eureka" ? null : icon("start", "Start", "start " + def.title, () => onStart(p));
+      p.bStop = def.kind === "eureka" ? null : icon("stop", "Stop", "stop " + def.title, () => onStop(p));
       if (def.kind === "claude") {
         p.selModel = choice("tsel", "model of " + def.title + " (applies at the next start)", MODELS, null, () => { onChoice(p, "model"); });
         p.selEffort = choice("tsel", "effort of " + def.title + " (applies at the next start)", EFFORTS, null, () => { onChoice(p, "effort"); });
         p.selModel.setAttribute("title", "model: applies at the next start");
         p.selEffort.setAttribute("title", "effort: applies at the next start");
         p.ctxEl = el("span", "tctx hidden");
-        p.bCompact = button("tb", "Copy /compact", "copy /compact to type into " + def.title + " yourself", () => onCompact(p));
-        p.bNew = button("tb", "New conversation", "new conversation in " + def.title, () => { onNew(p); });
+        p.ctxBar = el("progress", "tbar hidden");      // the meter's picture; the number beside it says it
+        p.ctxBar.setAttribute("max", String(CTX_RED));
+        p.ctxBar.setAttribute("aria-hidden", "true");
+        p.bCompact = icon("compact", "Copy /compact", "copy /compact to type into " + def.title + " yourself", () => onCompact(p));
+        p.bNew = icon("new", "New conversation", "new conversation in " + def.title, () => { onNew(p); });
         p.runEl = el("span", "trun hidden");
         p.rulesEl = el("span", "tctx amber hidden");   // after the meter: the meter stays the first .tctx
         p.bRules = button("tb", "Restart", "restart " + def.title + " with the current rules", () => { A.onRulesRestart(p); });
         p.waitEl = el("span", "twait hidden");                 // bRules is in the header only while the pane is stale
-        hd.append(p.waitEl, p.runEl, p.selModel, p.selEffort, p.ctxEl, p.rulesEl, p.bCompact, p.bStart, p.bStop, p.bNew);
+        hd.append(p.waitEl, p.runEl, p.ctxBar, p.ctxEl, p.selModel, p.selEffort, p.rulesEl, p.bCompact, p.bStart, p.bStop, p.bNew);
       } else if (def.kind === "eureka") {        // the Eureka tab's card (def.pane: 7 or `e:<owner>`): opened and closed
         p.bStart = p.bStop = p.bNew = null;      // by ccbridge, no Start / Stop / model / close / Maximize, only Restart
         p.bRules = button("tb", "Restart", "restart " + def.title, () => { A.onEurekaRestart(p); });
@@ -254,7 +272,7 @@
       p.bFit = button("tb tfit", "Fit here", null, () => { takeSize(p); });
       p.bFit.setAttribute("title", "Another screen set this terminal's size; resize it to fit this screen");
       if (def.kind !== "eureka") {
-        p.bMax = button("tb", "Maximize", null, () => onMax(p));
+        p.bMax = icon("max", "Maximize", null, () => onMax(p));
         hd.append(p.bMax);
       }
       p.hd = hd;
@@ -271,12 +289,13 @@
       paintMeter(p);
       return p;
     }
-    /** A pane into S.panes and its card into the grid, both in pane order; the layout follows the count. */
+    /** A pane into S.panes (in pane order) and its card into the grid: Claude Code 1, 2, ..., the terminal last. */
     function addPane(p) {
       S.paneSeq++;
       const after = S.panes.find((q) => q.def.pane > p.def.pane) || null;
       S.panes.splice(after ? S.panes.indexOf(after) : S.panes.length, 0, p);
-      S.grid.insertBefore(p.card, after ? after.card : null);
+      const next = p.def.pane === 0 ? null : after || paneBy(0);
+      S.grid.insertBefore(p.card, next ? next.card : null);
       paintGrid();
     }
     function mount(p, ad) {
@@ -323,9 +342,10 @@
      *  title everywhere `def.title` is used; the hover lists each open plan's full label ("P3 + P4"), else the name. */
     function paintName(p, s) {
       if (!s.name || p.def.kind === "shell") return;
+      p.named = { name: s.name, plans: s.plans || [] };
       if (s.name !== p.def.title) {
         const old = p.def.title;                             // the buttons' labels named the pane: they follow it
-        for (const b of [p.bStart, p.bStop, p.selModel, p.selEffort, p.bCompact, p.bNew, p.bRules, p.bMax, p.bClose]) {
+        for (const b of [p.bStart, p.bStop, p.selModel, p.selEffort, p.bCompact, p.bNew, p.bRules, p.bFit, p.bMax, p.bClose]) {
           const v = b && b.getAttribute ? b.getAttribute("aria-label") : null;
           if (isStr(v) && v.includes(old)) b.setAttribute("aria-label", v.split(old).join(s.name));
           const h = b && b.getAttribute ? b.getAttribute("title") : null;
@@ -335,7 +355,7 @@
       }
       if (p.tt) {
         p.tt.textContent = s.name;
-        p.tt.setAttribute("title", s.plans && s.plans.length ? s.plans.join("\n") : s.name);
+        p.tt.setAttribute("title", nameTip(p.named));
       }
     }
     /** The server's entry onto a pane; `keep` / `keepRun`: the choice / start changed while it was read (its rules

@@ -2,19 +2,19 @@
   "_comment": "Known repositories by name (the basename of the repo path, as the run board keys them): the standard check and short notes. Any other repo: the orchestrator reads its CLAUDE.md and asks Ve once if it names none.",
   "labhand": {
     "check": "~/venvs/lab/bin/python -m pytest -q -p no:cacheprovider tests",
-    "notes": "\"The Muscle\": deterministic, no model calls; drives the Kali + Windows lab VMs over SSH and UTM power, never interprets results. Also holds beacon (worker supervisor). Tasks here use --worktree yes."
+    "notes": "\"The Muscle\": deterministic, no model calls; drives the Kali + Windows lab VMs over SSH and VM power (libvirt on Linux, UTM on macOS), never interprets results. Also holds beacon (worker supervisor). Tasks here use --worktree yes."
   },
   "ccbridge": {
     "check": "tests/run_suite.sh --",
-    "notes": "The bridge you are using (tasks, worktrees, queue, run board). Tasks here use --worktree yes: the running bridge loads its code from ~/ccbridge. tests/run_suite.sh: core tests, then the ccbridge-mast and ccbridge-tokaudit tests against this tree."
+    "notes": "The bridge you are using (tasks, worktrees, queue, run board). Tasks here use --worktree yes: the running bridge loads its code from the main checkout. tests/run_suite.sh: core tests, then the ccbridge-mast and ccbridge-tokaudit tests against this tree."
   },
   "ccbridge-mast": {
     "check": "python3 -m pytest -q -p no:cacheprovider tests && /usr/bin/python3 -m pytest -q -p no:cacheprovider tests",
-    "notes": "ccbridge's Mast plugin (ccbridge_mast/, hook API v1 via ccbridge's ext.py). PRIVATE, local, no remote, never pushed. Tasks here use --worktree yes: the running bridge loads its code. Tests need a ccbridge checkout (env CCBRIDGE_SRC, default ~/ccbridge)."
+    "notes": "ccbridge's Mast plugin (ccbridge_mast/, hook API v1 via ext.py). PRIVATE GitHub repo: the orchestrator pushes main after the merge, never made public. Use --worktree yes: the running bridge loads its code. Tests need env CCBRIDGE_SRC = a ccbridge checkout."
   },
   "ccbridge-tokaudit": {
     "check": "python3 -m pytest -q tests && /usr/bin/python3 -m pytest -q tests",
-    "notes": "ccbridge's token-audit plugin (ccbridge_tokaudit/, hook API v1 via ccbridge's ext.py). PRIVATE, local, no remote, never pushed. Tasks here use --worktree yes: the running bridge loads its code. Tests need a ccbridge checkout (env CCBRIDGE_SRC, default ~/ccbridge)."
+    "notes": "ccbridge's token-audit plugin (ccbridge_tokaudit/, hook API v1 via ext.py). PRIVATE GitHub repo: the orchestrator pushes main after the merge, never made public. Use --worktree yes: the running bridge loads its code. Tests need env CCBRIDGE_SRC = a ccbridge checkout."
   },
   "mast": {
     "check": "~/venvs/mast/bin/python -m pytest -q -p no:cacheprovider tests",

@@ -13,6 +13,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+from a_shell import NAME, SHELL
 from term_helpers import ServerBase, TermBase
 
 from ccbridge import cli_parser, termauth
@@ -309,62 +310,6 @@ class RenewServer(ServerBase):
     def test_text_login_cookie_max_age_30_days(self):
         self.assertIn("Max-Age=2592000", self.login())
 
-    def test_renews_log_tab_request_too(self):
-        """The Log tab (`/api/term/logs*`, weblogs.route, answered before webterm) renews like the Terminal tab."""
-        at_login = self.login()
-        self.age(2 * DAY)
-        exp = rec_of(self.cookie.split("=", 1)[1])["exp"]
-        st, h, _ = self.req("/api/term/logs", headers={"Cookie": self.cookie, "Origin": self.origin})
-        self.assertEqual((st, h.get("set-cookie")), (200, at_login))
-        self.assertGreater(rec_of(self.cookie.split("=", 1)[1])["exp"], exp)
-        st, h, _ = self.req("/api/term/logs", headers={"Cookie": self.cookie, "Origin": self.origin})
-        self.assertEqual(st, 200)
-        self.assertNotIn("set-cookie", h)                          # renewed: nothing until the next day
-
-    def test_renews_log_tab_304_due_carries_the_cookie_not_due_none(self):
-        """A conditional Log tab answer (304, weblogs.send) carries a due renewal's Set-Cookie: no expiry drift."""
-        at_login = self.login()
-        hdr = {"Cookie": self.cookie, "Origin": self.origin}
-        st, h, _ = self.req("/api/term/logs", headers=hdr)
-        self.assertEqual(st, 200)
-        self.assertNotIn("set-cookie", h)                          # just logged in: not due
-        tag = h["etag"]
-        st, h, _ = self.req("/api/term/logs", headers=dict(hdr, **{"If-None-Match": tag}))
-        self.assertEqual(st, 304)
-        self.assertNotIn("set-cookie", h)                          # not due: no Set-Cookie, no write
-        self.age(2 * DAY)
-        exp = rec_of(self.cookie.split("=", 1)[1])["exp"]
-        st, h, _ = self.req("/api/term/logs", headers=dict(hdr, **{"If-None-Match": tag}))
-        self.assertEqual((st, h.get("set-cookie")), (304, at_login))
-        self.assertGreater(rec_of(self.cookie.split("=", 1)[1])["exp"], exp)
-        st, h, _ = self.req("/api/term/logs", headers=dict(hdr, **{"If-None-Match": tag}))
-        self.assertEqual(st, 304)
-        self.assertNotIn("set-cookie", h)                          # renewed: nothing until the next day
-
-    def test_renews_log_tab_gzip_answer_carries_the_cookie(self):
-        """A gzipped Log tab answer (weblogs.send) carries a due renewal's Set-Cookie too."""
-        from ccbridge import webcache
-        at_login = self.login()
-        self.age(2 * DAY)
-        hdr = {"Cookie": self.cookie, "Origin": self.origin, "Accept-Encoding": "gzip"}
-        with mock.patch.object(webcache, "GZIP_MIN", 1):
-            st, h, _ = self.req("/api/term/logs", headers=hdr)
-            self.assertEqual((st, h.get("content-encoding"), h.get("set-cookie")), (200, "gzip", at_login))
-            st, h, _ = self.req("/api/term/logs", headers=hdr)
-        self.assertEqual((st, h.get("content-encoding")), (200, "gzip"))
-        self.assertNotIn("set-cookie", h)                          # renewed: nothing until the next day
-
-    def test_never_renews_log_tab_without_login_or_bad_origin(self):
-        self.login()
-        self.age(2 * DAY)
-        st, h, body = self.req("/api/term/logs", headers={"Cookie": "x=1", "Origin": self.origin})
-        self.assertEqual(st, 401)
-        self.assertNotIn("set-cookie", h)
-        self.assertEqual(json.loads(body), {"error": "locked", "open": termauth.open_cmd()})
-        st, h, _ = self.req("/api/term/logs", headers={"Cookie": self.cookie, "Origin": "http://evil.example"})
-        self.assertEqual(st, 403)
-        self.assertNotIn("set-cookie", h)
-
 
 class Texts(unittest.TestCase):
     def test_text_max_age_30_days_renew_every_24h(self):
@@ -409,6 +354,9 @@ class Texts(unittest.TestCase):
         self.assertTrue("cookie (`termauth`, 30 days, renewed" in arch)
 
 
+NO_RC = ["-f"] if NAME == "zsh" else []       # bash and sh read no startup file for `-c`; their -f means no globbing
+
+
 class OpenCmd(TermBase):
     def test_text_open_cmd_home_as_tilde(self):
         with mock.patch.dict(os.environ, {"HOME": str(ROOT.parent)}):
@@ -430,9 +378,9 @@ class OpenCmd(TermBase):
         with mock.patch.dict(os.environ, {"HOME": str(ROOT.parent)}):
             cmd = termauth.open_cmd()
         env = {"HOME": str(ROOT.parent), "PATH": "/usr/bin:/bin", "CCBRIDGE_HOME": os.environ["CCBRIDGE_HOME"]}
-        self.assertNotEqual(subprocess.run(["/bin/zsh", "-f", "-c", "command -v ccbridge"], env=env,
+        self.assertNotEqual(subprocess.run([SHELL, *NO_RC, "-c", "command -v ccbridge"], env=env,
                                            capture_output=True).returncode, 0)
-        p = subprocess.run(["/bin/zsh", "-f", "-c", cmd + " --help"], env=env, capture_output=True, text=True,
+        p = subprocess.run([SHELL, *NO_RC, "-c", cmd + " --help"], env=env, capture_output=True, text=True,
                            timeout=60)
         self.assertEqual(p.returncode, 0, p.stderr[-800:])
         self.assertIn("--rotate", p.stdout)
@@ -465,46 +413,7 @@ class LockPage(unittest.TestCase):
         self.assertNotIn("eval(", js)
 
 
-
-def logs_node(body):
-    """Run a JS body with L = logs.js's exports; the body's value is returned (JSON)."""
-    from test_web_board import NODE
-    script = "const L = require(%s);\nprocess.stdout.write(JSON.stringify((() => {\n%s\n})()));\n" % (
-        json.dumps(str(ROOT / "ccbridge" / "web" / "logs.js")), body)
-    p = subprocess.run([NODE, "-e", script], capture_output=True, text=True, timeout=60)
-    if p.returncode != 0:
-        raise AssertionError(p.stderr[-2000:])
-    return json.loads(p.stdout)
-
-
 class LogsText(unittest.TestCase):
-    def test_text_logs_lock_names_the_servers_command(self):
-        out = logs_node("""return [L.lockText({error: "locked", open: "~/ccbridge/bin/ccbridge term open"}),
-          L.lockText({error: "locked"}), L.lockText(null), L.lockText({open: "rm -rf ~\\nccbridge term open"}),
-          L.lockText({open: 7})];""")
-        self.assertEqual(out[0], "Locked: log in on the Terminal tab first (~/ccbridge/bin/ccbridge term open).")
-        fallback = "Locked: log in on the Terminal tab first (ccbridge term open)."
-        self.assertEqual(out[1:], [fallback] * 4)
-
-    def test_text_logs_lock_accepts_a_non_ascii_path_and_no_controls(self):
-        good = "~/Tài liệu/ccbridge/bin/ccbridge term open"
-        out = logs_node("""const ok = %s;
-          return [L.lockText({open: ok}), L.lockText({open: "a\\u007f term open"}),
-                  L.lockText({open: "a\\u0085 term open"}), L.lockText({open: "a\\tb term open"}),
-                  L.lockText({open: "x".repeat(400) + " term open"}), L.lockText({open: "x".repeat(401) + " term open"})];
-        """ % json.dumps(good))
-        fallback = "Locked: log in on the Terminal tab first (ccbridge term open)."
-        self.assertEqual(out[0], f"Locked: log in on the Terminal tab first ({good}).")
-        self.assertEqual(out[1:4], [fallback] * 3)
-        self.assertNotEqual(out[4], fallback)
-        self.assertEqual(out[5], fallback)
-
-    def test_text_logs_lock_page_and_log_tab_share_the_command_rule(self):
-        base = (ROOT / "ccbridge" / "web" / "term_base.js").read_text(encoding="utf-8")
-        logs = (ROOT / "ccbridge" / "web" / "logs.js").read_text(encoding="utf-8")
-        rule = re.compile(r"const OPEN_RE = (/[^\n]*?/);")
-        self.assertEqual(rule.search(base).group(1), rule.search(logs).group(1))
-        self.assertNotIn("innerHTML", logs)
 
     def test_text_logs_terminal_lock_page_shows_a_non_ascii_path(self):
         from test_web_terminal import run_node

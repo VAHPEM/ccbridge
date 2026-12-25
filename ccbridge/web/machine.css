@@ -1,0 +1,88 @@
+/* ccbridge board, Machine page (machine.js). Every rule is under .mach; sizes in em, so a 4K screen scales the page by
+   one font size. The page fills its window's height (--mach-top: what a shell puts above it): the charts take what is
+   left over. No external resources. */
+.mach{--m-bg:#0a0d13;--m-card:#12161f;--m-bd:#1d2432;--m-line:#1a2130;--m-grid:#222b3a;--m-track:#1c2433;--m-free:#232c3b;
+--m-fg:#dbe2ee;--m-hi:#f2f5fa;--m-mu:#9fabbe;--m-mu2:#93a0b5;--m-soft:#b9c4d6;--m-bar:#5f7391;--m-ac:#7db0ff;
+--m-ok:#3fb950;--m-warn:#e0a526;--m-bad:#ff7b72;--m-off:#6b7890;
+--m-mono:"IBM Plex Mono",ui-monospace,SFMono-Regular,Menlo,monospace;
+box-sizing:border-box;display:flex;flex-direction:column;gap:12px;min-width:0;min-height:calc(100vh - var(--mach-top,0px));
+padding:0 20px 20px;background:var(--m-bg);color:var(--m-fg);color-scheme:dark;
+font:15px/1.4 "IBM Plex Sans",system-ui,-apple-system,"Segoe UI",sans-serif}
+.mach *{box-sizing:border-box}
+.mach h1,.mach h2{margin:0;font-weight:600;color:inherit}.mach h1{font-size:1.4em}.mach h2{font-size:1.07em}
+.mach :focus-visible{outline:2px solid var(--m-ac);outline-offset:3px;border-radius:4px}
+.mach [hidden]{display:none!important}
+.mach-head{display:flex;flex-wrap:wrap;align-items:center;gap:6px 14px;min-height:64px}
+.mach-sub{color:var(--m-mu2);flex:1 1 auto}
+.mach-ranges{display:flex;gap:4px}
+.mach button{font-family:inherit;font-size:.93em;font-weight:500;line-height:1.4;color:var(--m-hi);background:#1c2535;border:1px solid #3b4a68;
+border-radius:6px;padding:6px 14px;cursor:pointer;white-space:nowrap}
+.mach button:hover:not(:disabled){background:#263249}.mach button:disabled{opacity:.6;cursor:default}
+.mach-ranges button{background:transparent;border-color:transparent;color:#a3afc2}
+.mach-ranges button[aria-pressed=true]{background:#1c2535;border-color:#3b4a68;color:#fff;text-decoration:underline;text-underline-offset:4px}
+.mach-err{border:1px solid var(--m-warn);border-radius:8px;padding:10px 20px;color:var(--m-hi)}
+.mach-card{display:flex;flex-direction:column;min-width:0;background:var(--m-card);border:1px solid var(--m-bd);border-radius:8px;padding:16px 20px}
+/* cards of the graphics cards */
+.mach-gpus{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,38em),1fr));gap:12px;flex:3 0 auto}
+.mach-gpus .mach-card{gap:18px;padding-bottom:18px}
+.mach-title{display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 12px}.mach-title h2{font-size:1.13em}
+.mach-mu{color:var(--m-mu)}
+.mach-big{display:flex;align-items:baseline;gap:9px;color:var(--m-mu);font-size:1.13em}
+.mach-big b{font:500 3.06em/1 var(--m-mono);letter-spacing:-.04em;color:var(--m-hi)}
+.mach-parts{display:flex;gap:2px;height:28px}
+.mach-parts span{min-width:3px;border-radius:2px;flex:0 1 auto}
+.mach-keys{display:flex;flex-wrap:wrap;gap:6px 22px;font-size:.93em;color:var(--m-soft)}
+.mach-keys span{display:flex;align-items:center;gap:8px}.mach-keys i{width:12px;height:12px;border-radius:2px;flex:none}
+.mach-c0{background:#17a394}.mach-c1{background:#8fd9cf}.mach-c2{background:#4f7f86}
+.mach-g1 .mach-c0{background:#d9774a}.mach-g1 .mach-c1{background:#f0b899}.mach-g1 .mach-c2{background:#8d6350}
+.mach-parts .mach-free,.mach-keys .mach-free{background:var(--m-free)}
+.mach-three{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:32px;flex:1 0 auto}
+/* charts */
+.mach-host{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;flex:4 0 auto}
+.mach-chart{display:flex;flex-direction:column;min-width:0;--c:#b6c2d6}
+.mach-ct{display:flex;align-items:baseline;gap:8px;font-size:.93em;color:var(--m-mu)}.mach-ct>:first-child{flex:1;min-width:0}
+.mach-ct b{font:500 1.14em var(--m-mono);color:var(--m-hi);white-space:nowrap}
+.mach-host .mach-ct{font-size:1em;color:var(--m-fg)}.mach-host .mach-ct b{font-size:1.4em}
+.mach-plot{position:relative;flex:1 0 auto;height:100px;margin-top:8px;cursor:crosshair;touch-action:pan-y}
+.mach-host .mach-plot{height:130px;margin-top:14px}
+.mach-plot svg{position:absolute;inset:0;width:100%;height:100%;display:block;overflow:visible}
+.mach-plot path{fill:none;vector-effect:non-scaling-stroke}
+.mach-grid{stroke:var(--m-grid)}.mach-line{stroke:var(--c);stroke-width:2;stroke-linejoin:round;stroke-linecap:round}
+.mach-limit{stroke:var(--m-bad);stroke-width:1.5;stroke-dasharray:6 5}
+.mach-limtext{position:absolute;left:0;font-size:.8em;line-height:1.3;color:var(--m-bad);background:var(--m-card);padding-right:6px;transform:translateY(-50%)}
+.mach-none{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);padding:0 8px;background:var(--m-card);white-space:nowrap;color:var(--m-mu2);font-size:.93em}
+.mach-hair{position:absolute;top:0;bottom:0;width:1px;background:var(--m-soft);pointer-events:none}
+.mach-dot{position:absolute;width:9px;height:9px;margin:-4px 0 0 -4px;border-radius:50%;background:var(--c);border:2px solid var(--m-card);pointer-events:none}
+.mach-tip{position:absolute;top:-6px;transform:translate(-50%,-100%);z-index:3;padding:4px 9px;border:1px solid #3b4a68;border-radius:6px;
+background:#1c2535;color:var(--m-hi);font:.87em/1.4 var(--m-mono);white-space:nowrap;pointer-events:none}
+.mach-note{margin-top:8px;min-height:1.4em;font-size:.9em;color:var(--m-mu)}
+.mach-k-gpu0{--c:#17a394}.mach-k-gpu1{--c:#d9774a}.mach-k-ram{--c:#4c8dff}
+/* tables */
+.mach-tables{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
+.mach-tables .mach-card{padding-bottom:10px}
+.mach-th{display:flex;align-items:baseline;gap:12px;padding-bottom:8px}.mach-th h2{flex:1}.mach-th span{font-size:.93em;color:var(--m-mu2)}
+.mach-row{display:grid;grid-template-columns:minmax(0,1.15fr) minmax(0,1fr) minmax(9.6em,auto);gap:14px;align-items:center;padding:.62em 0;border-top:1px solid var(--m-line)}
+.mach-track{height:8px;border-radius:2px;background:var(--m-track);overflow:hidden}
+.mach-track i{display:block;height:8px;border-radius:2px;background:var(--m-bar)}
+.mach-val{font:.93em var(--m-mono);color:var(--m-soft);text-align:right;white-space:nowrap}
+.mach-over .mach-track i{background:var(--m-bad)}.mach-over .mach-val{color:var(--m-bad);font-weight:600}
+/* services */
+.mach-svc{padding-bottom:8px}.mach-svc h2{margin-bottom:8px}
+.mach-s{display:grid;grid-template-columns:10px 8.5em 5.5em minmax(0,1fr) auto;gap:14px;align-items:center;min-height:46px;padding:4px 0;border-top:1px solid var(--m-line)}
+.mach-s>b{font-weight:500}.mach-s>i{width:10px;height:10px;border-radius:50%;background:var(--m-off)}
+.mach-s[data-state=ok]>i{background:var(--m-ok)}.mach-s[data-state=warn]>i,.mach-s[data-state=busy]>i{background:var(--m-warn);border-radius:2px}
+.mach-s[data-state=down]>i{background:var(--m-bad);border-radius:0;transform:rotate(45deg)}
+.mach-s[data-state=asleep]>i,.mach-s[data-state=unknown]>i{background:transparent;border:2px solid var(--m-off)}
+.mach-act{display:flex;flex-wrap:wrap;align-items:center;justify-content:flex-end;gap:6px 12px;min-width:0}
+.mach-act code{font:.87em var(--m-mono);color:var(--m-soft);overflow-wrap:anywhere}
+.mach-msg{font-size:.93em;color:var(--m-warn)}
+.mach-sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+@media (prefers-reduced-motion:no-preference){.mach-parts span,.mach-track i{transition:width .3s}}
+@media (min-width:3000px) and (min-height:1700px){.mach{font-size:20px;gap:18px;padding:0 32px 32px}.mach-gpus,.mach-host,.mach-tables{gap:18px}}
+@media (max-width:1500px){.mach-tables{grid-template-columns:minmax(0,1fr)}.mach-host{grid-template-columns:repeat(2,minmax(0,1fr))}
+.mach-gpus{grid-template-columns:repeat(auto-fit,minmax(min(100%,30em),1fr))}.mach-three{gap:20px}}
+@media (max-width:760px){.mach{padding:0 12px 16px}.mach-head{padding:12px 0}.mach-sub{flex-basis:100%;order:3}
+.mach-ranges{flex-wrap:wrap}.mach-ranges button{padding:8px 12px}
+.mach-host,.mach-three,.mach-gpus{grid-template-columns:minmax(0,1fr)}.mach-card{padding:14px}
+.mach-row{grid-template-columns:minmax(0,1fr) auto}.mach-track{grid-column:1/-1;grid-row:2}
+.mach-s{grid-template-columns:10px minmax(0,1fr) auto;padding:10px 0;gap:6px 12px}.mach-s>.mach-snote,.mach-s>.mach-act{grid-column:2/-1;justify-content:flex-start}}

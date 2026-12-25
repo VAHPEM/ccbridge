@@ -187,12 +187,13 @@ class TestSpeed(Base):
         self.assertTrue(reads[0].endswith("task.json"))
 
     def test_term_names_speed_markers_path_unchanged(self):
+        """No pane, no name looked up; the panes there are carry theirs (test_web_term_plan_names.py)."""
         self.plan("a plan", "ccbridge/p1")
         with mock.patch.object(names, "owner_label", side_effect=AssertionError("names on the markers path")), \
                 mock.patch.object(names, "index", side_effect=AssertionError("names on the markers path")):
             status, doc = termpoll.markers_answer([{"key": "k1", "path": str(self.repo)}])
         self.assertEqual(status, 200)
-        self.assertEqual(sorted(doc), ["quiet", "repos_version", "running", "waiting"])
+        self.assertEqual(sorted(doc), ["names", "quiet", "repos_version", "running", "slots", "waiting"])
 
 
 if __name__ == "__main__":

@@ -3,7 +3,7 @@
    external resources. Every text from the data goes into the DOM with textContent / setAttribute on fixed attribute
    names: workers may have read hostile samples. Under node (`module` defined) createApp and the pure logic are
    exported for tests/test_web_board.py instead of booting.
-   This file is the entry, loaded last: Terminal, Overview, Eureka and Log pages, render(), keys, start, boot. The rest is in board_*.js
+   This file is the entry, loaded last: Home and Terminal, the pages with files of their own (Plans, Eureka, Map, Machine), render(), keys, start, boot. The rest is in board_*.js
    (classic scripts sharing `B`, in index.html's order: base, data, model, then the app's parts core, parts, repo,
    plan, dialog). */
 (function () {
@@ -19,7 +19,7 @@
     const A = { env };
     for (const part of B.parts) part(A);
     const { doc, win, S, $, el, keyed, morphKids, setClass, tick, pollSoon, navigate, onDocClick, onPopState,
-      startHistory, applyRoute, toggle, empty, renderTop, renderHome, renderRepo, renderPlan, renderRun, closeDlg,
+      startHistory, applyRoute, toggle, empty, renderTop, renderPlans, renderRepo, renderPlan, renderRun, closeDlg,
       trapTab, openPlanCount, openPlans, renderDlg } = A;
 
     // ---- the header's Stop all / Restart all (control.js), read on the board's poll (board_core's tick)
@@ -67,8 +67,6 @@
     let E = null;
     let Efail = false;
     let Eloading = false;
-    S.eurekaLive = 0;                    // live Eurekas across repos (the tab's badge), from the Eureka tab's own poll
-    S.lastEureka = null;
     function loadEureka() {
       if (E || Efail || Eloading) return;
       if (!env.loadEureka) { Efail = true; return; }
@@ -91,74 +89,78 @@
       return true;
     }
 
-    // ---- #/overview: overview_tab.js (loaded on the first visit, after term.js: it reuses its parts) owns O.host.
-    // The feed (GET /api/overview.json, ETag / 304) is read here while the board is open, every OV_MS on the tab and
-    // OV_IDLE_MS elsewhere: its `running` is the tab's count (S.overviewRunning, else runs.json's B.runningPlans), its
-    // document goes to the tab (a 304 or the same text: nothing redrawn). Only with the tab's loader (index.html's boot).
-    const OV_MS = 5000;
-    const OV_IDLE_MS = 15000;
-    let O = null;
-    let Ofail = false;
-    let Oloading = false;
-    S.overviewRunning = null;
-    const OV = { timer: null, busy: false, etag: null, text: null, doc: null, on: false };
-    function loadOverview() {
-      if (O || Ofail || Oloading) return;
-      if (!env.loadOverview) { Ofail = true; return; }
-      Oloading = true;
-      Promise.resolve().then(env.loadOverview).then((mod) => {
-        if (!mod || typeof mod.createOverview !== "function") throw new Error("no createOverview");
-        O = mod.createOverview(Object.assign({}, env.termEnv || {}, { document: doc, window: win, fetch: env.fetch,
-          setTimeout: env.setTimeout, clearTimeout: env.clearTimeout, now: env.now }));
-        if (OV.doc) O.feed(OV.doc);
-      }).catch(() => { Ofail = true; }).then(() => { Oloading = false; S.dirty = true; render(); });
-    }
-    function overviewStop() { if (OV.timer !== null) { env.clearTimeout(OV.timer); OV.timer = null; } }
-    function overviewPoll() {
-      overviewStop();
-      if (!env.loadOverview || S.stopped || doc.hidden || OV.busy) return;
-      OV.busy = true;
-      env.fetch("/api/overview.json", { headers: OV.etag ? { "If-None-Match": OV.etag } : {}, cache: "no-store",
-        credentials: "same-origin", redirect: "error" }).then(async (res) => {
-        if (res.status === 304) return;
-        if (res.status !== 200) throw new Error("HTTP " + res.status);
-        const text = await res.text();
-        OV.etag = res.headers && res.headers.get ? res.headers.get("ETag") : null;
-        if (text === OV.text) return;
-        const j = JSON.parse(text);
-        if (!j || typeof j !== "object" || Array.isArray(j)) throw new Error("not a feed");
-        OV.text = text;
-        OV.doc = j;
-        const n = Number.isInteger(j.running) && j.running >= 0 ? j.running : null;
-        if (n !== S.overviewRunning) { S.overviewRunning = n; S.dirty = true; }
-        if (O) O.feed(j);
-      }).catch(() => {}).then(() => {                // an error keeps what the tab and the label had
-        OV.busy = false;
-        render();
-        if (!S.stopped && !doc.hidden) OV.timer = env.setTimeout(overviewPoll, S.route.view === "overview" ? OV_MS : OV_IDLE_MS);
-      });
-    }
-    /** true when the Overview view is on the page (else the caller renders the loading / failure note). */
-    function overviewPage(page) {
-      loadOverview();
-      if (!O) return false;
-      setClass(page, "tpage");
-      if (page.childNodes.length !== 1 || page.childNodes[0] !== O.host) page.replaceChildren(O.host);
-      O.show();
+    // ---- #/: home.js (env.home, its own script tag) owns H.host and its polls; it runs only while Home is shown
+    let H = null;
+    function homePage(page) {
+      if (!H && env.home && typeof env.home.createHome === "function") {
+        H = env.home.createHome({ document: doc, fetch: env.fetch, setTimeout: env.setTimeout, clearTimeout: env.clearTimeout,
+          now: env.now, tools: $("tools"), copy: env.copy, runs: () => S.runs, repos: () => S.repos, go: (hash) => navigate(parseRoute(hash), true),
+          onTop: (name, sum) => {
+            if (S.homeName === name && S.homeSum === sum) return;
+            S.homeName = name; S.homeSum = sum; S.dirty = true; render();
+          } });
+      }
+      if (!H) return false;
+      setClass(page, "hpage");
+      if (page.childNodes.length !== 1 || page.childNodes[0] !== H.host) page.replaceChildren(H.host);
+      H.show();
       return true;
     }
 
-    // ---- #/logs[/<stream>[/<key>]]: logs.js (env.logs, its own script tag) owns L.host, like T.host above
-    let L = null;
-    function logsPage(page) {
-      if (!L && env.logs && typeof env.logs.createLogs === "function") {
-        L = env.logs.createLogs({ document: doc, fetch: env.fetch, setTimeout: env.setTimeout, clearTimeout: env.clearTimeout });
+    // ---- the pages with files of their own (<name>.js + <name>.css, loaded on the first visit): window.<Name>Page =
+    // {mount(el, feed), unmount()} draws into a host of its own and polls by itself. A file that is missing: Plans and Eureka
+    // show this file's own page, Map and Machine one sentence
+    // (`feed`: the shell's own copy of runs.json and eureka.json, so a page need not read them again; it hears of new ones by
+    // `changed()`. "/" asks its `search()`)
+    const feed = { runs: () => S.norm, eureka: () => S.eureka, poll: pollSoon };
+    const PG = {};
+    for (const [name, load] of [["plans", env.loadPlans], ["eureka", env.loadEurekaPage], ["map", env.loadMap], ["machine", env.loadMachine]])
+      PG[name] = { name, load, mod: null, host: null, on: false, seen: null, state: load ? "" : "absent" };
+    const pageOf = (view) => PG[view === "repo" || view === "plan" || view === "run" ? "plans" : view] || null;
+    /** true: this view is (or is about to be) drawn by its own page, so the board reads and filters nothing for it. */
+    A.ownPage = (view) => { const p = pageOf(view); return !!p && p.state !== "absent"; };
+    /** true when the view's own page is on the screen. */
+    function ownPage(page, r) {
+      const p = pageOf(r.view);
+      if (!p) return false;
+      if (!p.state) {
+        p.state = "loading";
+        Promise.resolve().then(p.load).then((mod) => {
+          if (!mod || typeof mod.mount !== "function") throw new Error("no page");
+          p.mod = mod;
+          p.state = "ready";
+          if (p.name === "eureka") mod.onLive = (n) => { if (S.eurekaLive !== n) { S.eurekaLive = n; S.dirty = true; render(); } };
+        }).catch(() => { p.state = "absent"; }).then(() => { S.dirty = true; render(); });
       }
-      if (!L) return false;
-      setClass(page, "tpage");
-      if (page.childNodes.length !== 1 || page.childNodes[0] !== L.host) page.replaceChildren(L.host);
-      L.show(S.route.logStream, S.route.logKey);
+      if (p.state !== "ready") return false;
+      if (!p.on) {
+        p.on = true;
+        p.seen = r.eureka;
+        p.host = el("div", "mhost");
+        setClass(page, p.name === "machine" ? "mpage" : p.name === "plans" ? "ppage" : "hpage");
+        page.replaceChildren(p.host);
+        p.fed = [S.norm, S.eureka];
+        p.mod.mount(p.host, feed);
+      } else if (p.name === "eureka" && p.seen !== r.eureka) {   // a followed link is a pushState, which tells the page nothing
+        p.seen = r.eureka;
+        if (win.dispatchEvent && win.Event) win.dispatchEvent(new win.Event("hashchange"));
+      }
       return true;
+    }
+    A.feedPage = () => {
+      for (const p of Object.values(PG)) {
+        if (!p.on || !p.mod.changed || (p.fed[0] === S.norm && p.fed[1] === S.eureka)) continue;
+        p.fed = [S.norm, S.eureka];
+        p.mod.changed();
+      }
+    };
+    /** Every own page but the shown one is closed. */
+    function pagesOff(shown) {
+      for (const p of Object.values(PG)) {
+        if (!p.on || p === shown) continue;
+        p.on = false;
+        if (typeof p.mod.unmount === "function") p.mod.unmount();
+      }
     }
 
     function render() {
@@ -168,43 +170,41 @@
       const r = S.route;
       if (r.view === "legacy" && S.loaded) {          // #run=<id>: the run's page in the new routes
         const run = S.byId.get(r.id);
-        navigate(run ? Object.assign(parseRoute(runRoute(run, r.p))) : parseRoute("#/"), false);
+        navigate(run ? Object.assign(parseRoute(runRoute(run, r.p))) : parseRoute("#/plans"), false);
         return;
       }
       if (r.view === "terminal" && r.term) S.lastTerm = r.term;
       if (r.view === "eureka") S.lastEureka = r.eureka;
-      if ((r.view === "overview") !== OV.on) {         // entering the tab: the feed read at once, then at its pace
-        OV.on = r.view === "overview";
-        if (OV.on && !OV.busy) overviewPoll();
-      }
       renderTop();
       const page = $("page");
-      if (L && r.view !== "logs") L.hide();             // before the Terminal branch returns: no log poll behind it
+      if (H && r.view !== "home") H.hide();            // before the Terminal branch returns: no poll of Home behind it
+      pagesOff(pageOf(r.view));
       if (E && r.view !== "eureka") E.hide();          // the same: its poll and sockets stop with the tab
-      if (O && r.view !== "overview") O.hide();        // its pane socket and pane-state poll too (the feed poll stays)
       if (r.view === "terminal" && termPage(page)) { renderDlg(); return; }
       if (T) T.hide();
-      if (r.view === "eureka" && eurekaPage(page)) { renderDlg(); return; }
-      if (r.view === "overview" && overviewPage(page)) { renderDlg(); return; }
-      if (r.view === "logs") S.lastLog = { stream: r.logStream, key: r.logKey };
-      if (r.view === "logs" && logsPage(page)) { renderDlg(); return; }
+      if (ownPage(page, r)) { renderDlg(); return; }
+      if (r.view === "eureka" && !A.ownPage("eureka") && eurekaPage(page)) { renderDlg(); return; }
+      if (r.view === "home" && homePage(page)) { renderDlg(); return; }
       A.reuseBegin();
       const next = el("div");
-      if (r.view === "repo") renderRepo(next);
+      if (r.view !== "map" && r.view !== "machine" && A.ownPage(r.view)) {
+        next.className = "tpage";
+        next.append(keyed(empty(r.view === "eureka" ? "Loading Eureka…" : "Loading the plans…"), "pload:" + pageOf(r.view).name));
+      } else if (r.view === "repo") renderRepo(next);
       else if (r.view === "plan") renderPlan(next);
       else if (r.view === "run") renderRun(next);
       else if (r.view === "legacy") { next.className = "page"; next.append(empty("Loading…")); }
-      else if (r.view === "logs") { next.className = "tpage"; next.append(keyed(empty("The log view could not be loaded (/web/logs.js)."), "lload")); }
-      else if (r.view === "overview") {
+      else if (r.view === "home" || r.view === "map" || r.view === "machine") {
         next.className = "tpage";
-        next.append(keyed(empty(Ofail ? "The Overview view could not be loaded (/web/overview_tab.js)." : "Loading Overview…"), "oload"));
+        next.append(keyed(empty(r.view === "home" ? "Home could not be loaded (/web/home.js)." : r.view === "map" ? (PG.map.state === "absent" ? "Comes next." : "Loading the map…")
+          : PG.machine.state === "absent" ? "The machine page is not here yet." : "Loading the machine page…"), "note:" + r.view));
       } else if (r.view === "eureka") {
         next.className = "tpage";
         next.append(keyed(empty(Efail ? "The Eureka view could not be loaded (/web/eureka_tab.js)." : "Loading Eureka…"), "eload"));
       } else if (r.view === "terminal") {
         next.className = "tpage";
         next.append(keyed(empty(Tfail ? "The terminal view could not be loaded (/web/term.js)." : "Loading terminal…"), "tload"));
-      } else renderHome(next);
+      } else renderPlans(next);
       setClass(page, next.className);
       morphKids(page, next);
       A.settle();
@@ -216,9 +216,9 @@
     }
 
     // ---- wiring
+    const OWNKEYS = ["terminal", "eureka"];
     function onKey(e) {
       if (C && C.key(e)) return;                     // the header's Stop / Restart all dialog (control.js) is modal
-      if (S.navOpen && e.key === "Escape") { if (e.preventDefault) e.preventDefault(); A.setNavOpen(false); return; }   // a phone's tabs menu
       const t = e.target;
       const f = $("filter");
       if (S.rdlg) {                                  // the Repositories tab's repo dialog: the same keys as the Terminal tab's
@@ -230,6 +230,13 @@
         else if (e.key === "Tab") trapTab(e);
         return;
       }
+      if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && (e.key === "k" || e.key === "K") && OWNKEYS.indexOf(S.route.view) < 0) {
+        e.preventDefault();
+        if (String(f.className).indexOf("hidden") >= 0) navigate({ view: "home" }, true);
+        f.focus();
+        return;
+      }
+      if (t === f && S.route.view === "home" && H && H.findKey(e)) return;
       if (e.key === "Escape" && t === f) {
         f.value = "";
         navigate(Object.assign({}, S.route, { q: "" }), false);
@@ -239,8 +246,12 @@
       }
       const tag = t && t.tagName ? String(t.tagName).toUpperCase() : "";
       if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || e.metaKey || e.ctrlKey || e.altKey) return;
-      if (S.route.view === "terminal" || S.route.view === "eureka" || S.route.view === "overview" || S.route.view === "logs") return;   // keys there belong to the panes / the Log tab
-      if (e.key === "/") { e.preventDefault(); f.focus(); return; }
+      if (OWNKEYS.includes(S.route.view)) return;   // keys there belong to the panes
+      if (e.key === "/" && String(f.className).indexOf("hidden") < 0) { e.preventDefault(); f.focus(); return; }
+      if (e.key === "/") {
+        const p = pageOf(S.route.view);
+        if (p && p.on && p.mod.search && p.mod.search()) { e.preventDefault(); return; }
+      }
       // Enter / Space on a step or evidence row (role=button) toggles it; on a token / alert button it opens the
       // details (the keydown's default, the browser's own click, is prevented: one open, not two)
       if ((e.key === "Enter" || e.key === " ") && t && t.getAttribute &&
@@ -251,21 +262,21 @@
     }
     function start() {
       const f = $("filter");
-      f.addEventListener("input", () => navigate(Object.assign({}, S.route, { q: f.value.slice(0, 200), page: 1 }), false));
+      f.addEventListener("input", () => (S.route.view === "home" ? H && H.find(f.value) : navigate(Object.assign({}, S.route, { q: f.value.slice(0, 200), page: 1 }), false)));
       doc.addEventListener("keydown", onKey);
       doc.addEventListener("click", onDocClick);
       startHistory();
       doc.addEventListener("visibilitychange", () => {
-        if (doc.hidden) { if (S.timer !== null) env.clearTimeout(S.timer); S.timer = null; overviewStop(); }
-        else { pollSoon(); overviewPoll(); }
+        if (doc.hidden) { if (S.timer !== null) env.clearTimeout(S.timer); S.timer = null; }
+        else pollSoon();
+        if (H && S.route.view === "home") { if (doc.hidden) H.hide(); else H.show(); }
       });
       win.addEventListener("hashchange", applyRoute);
       win.addEventListener("popstate", onPopState);
       applyRoute();
       tick();
-      overviewPoll();
     }
-    function stop() { S.stopped = true; if (S.timer !== null) env.clearTimeout(S.timer); S.timer = null; overviewStop(); }
+    function stop() { S.stopped = true; if (S.timer !== null) env.clearTimeout(S.timer); S.timer = null; if (H) H.hide(); pagesOff(null); }
     Object.assign(A, { giveSecret, render });
     return { start, stop, tick, render, navigate, applyRoute, onKey, onDocClick, toggle, shownNow: A.shownNow, state: S };
   }
@@ -275,9 +286,11 @@
     module.exports = B;
     return;
   }
-  // the Terminal and Eureka tabs' files, loaded on their first visit (fixed same-origin paths only; a missing one rejects)
+  // the pages' files, loaded on their first visit (fixed same-origin paths only; a missing one rejects and may be asked again).
+  // The one loader and list of the whole board: a page that needs another's file (eureka.js: the terminal) asks `ccbLoadAsset`
   const ASSETS = ["/web/term.js", "/web/vendor/xterm/xterm.js", "/web/vendor/xterm/addon-fit.js", "/web/vendor/xterm/xterm.css", "/web/eureka_tab.js",
-    "/web/overview_tab.js"];
+    "/web/plans.css", "/web/plans.js", "/web/eureka.css", "/web/eureka.js", "/web/map.css", "/web/map.js", "/web/machine.css", "/web/machine.js",
+    "/web/finder.css", "/web/finder.js"];
   const assets = new Map();
   function loadAsset(url) {
     if (!ASSETS.includes(url)) return Promise.reject(new Error("refused asset"));
@@ -286,20 +299,25 @@
         const css = url.endsWith(".css");
         const e = document.createElement(css ? "link" : "script");
         e.addEventListener("load", () => resolve(), { once: true });
-        e.addEventListener("error", () => { if (e.parentNode) e.parentNode.removeChild(e); reject(new Error("missing " + url)); }, { once: true });
+        e.addEventListener("error", () => { assets.delete(url); if (e.parentNode) e.parentNode.removeChild(e); reject(new Error("missing " + url)); }, { once: true });
         if (css) { e.rel = "stylesheet"; e.href = url; } else { e.async = false; e.src = url; }
         document.head.append(e);
       }));
     }
     return assets.get(url);
   }
+  window.ccbLoadAsset = loadAsset;
+  const own = (name) => Promise.all([loadAsset("/web/" + name + ".css"), loadAsset("/web/" + name + ".js")]);
+  own("finder").catch(() => null);                 // Ctrl K on every page: it listens by itself (without it: Home's search)
   const boot = () => createApp({
     document, window, fetch: window.fetch.bind(window),
     setTimeout: window.setTimeout.bind(window), clearTimeout: window.clearTimeout.bind(window),
     loadTerm: () => loadAsset("/web/term.js").then(() => window.ccbTerm),
     loadEureka: () => loadAsset("/web/term.js").then(() => window.ccbTerm).then(() => loadAsset("/web/eureka_tab.js")).then(() => window.ccbEureka),
-    loadOverview: () => loadAsset("/web/term.js").then(() => window.ccbTerm).then(() => loadAsset("/web/overview_tab.js")).then(() => window.ccbOverview),
-    logs: window.ccbLogs, control: window.ccbControl, devices: window.ccbDevices,
+    loadPlans: () => own("plans").then(() => window.PlansPage), loadEurekaPage: () => own("eureka").then(() => window.EurekaPage),
+    loadMap: () => own("map").then(() => window.MapPage), loadMachine: () => own("machine").then(() => window.MachinePage),
+    copy: (t) => (window.navigator.clipboard ? window.navigator.clipboard.writeText(t) : Promise.reject(new Error("no clipboard"))),
+    home: window.ccbHome, control: window.ccbControl, devices: window.ccbDevices,
     termEnv: { loadAsset, WebSocket: window.WebSocket, ResizeObserver: window.ResizeObserver,
       getComputedStyle: (e) => window.getComputedStyle(e),
     },

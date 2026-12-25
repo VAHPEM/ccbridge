@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
 """REVIEW-STEP: `review new IMPL --base COMMIT` (the joined change of a wave) and `--since-review REV` (a fix round's
 delta from REV's pre-review snapshot). Names: `base`, `since`."""
+import os
 import sys
 from pathlib import Path
 
@@ -8,7 +9,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from test_review_loop import ReviewBase  # noqa: E402
 from test_tasks import git  # noqa: E402
 
-from ccbridge import tasks  # noqa: E402
+from ccbridge import review_need, tasks  # noqa: E402
 
 
 class TestReviewBase(ReviewBase):
@@ -70,6 +71,73 @@ class TestReviewBase(ReviewBase):
         self.assertNotIn("first", text)                          # what rev1 saw is not in the delta
         self.assertEqual(rev2.data["review_since"], rev1.id)
         self.assertIn(f"fix round since {rev1.id}", impl.read("decisions.md"))
+
+    def test_since_review_ignored_wiring(self):
+        """The repo's .gitignore names what the measure leaves out, and it is there: git 2.53 refuses `git add` then."""
+        (self.repo / ".gitignore").write_text("".join(f"{n}\n" for n in review_need.WIRING))
+        git("add", ".gitignore", cwd=self.repo)
+        git("commit", "-q", "-m", "ignore", cwd=self.repo)
+        impl = self.settled_task()
+        wd = Path(impl.data["workdir"])
+        (wd / review_need.WIRING[-1]).mkdir(exist_ok=True)
+        (wd / review_need.WIRING[-1] / "skill.md").write_text("another tool's\n")
+        (wd / "first.py").write_text("first = 1\n")
+        rev1, _ = self.review_new(impl)
+        self.assertTrue((impl.p("reviews") / rev1.id / "pre" / "TREE").is_file())
+        (wd / "fix.py").write_text("fixed = 2\n")
+        rev2, _ = self.review_new(impl, "--since-review", rev1.id)
+        text = (impl.p("reviews") / rev2.id / "pre" / f"since-{rev1.id}.patch").read_text()
+        self.assertIn("+fixed = 2", text)
+        self.assertNotIn("first", text)
+        self.assertNotIn("another tool", text)
+
+    def test_since_review_ignored_tree_is_what_git_add_stages(self):
+        r = self.tmp / "r"
+        (r / "sub").mkdir(parents=True)
+        git("init", "-q", cwd=r)
+        self.assertEqual(review_need.tree_of(str(r)), git("write-tree", cwd=r).strip(), "an empty repo")
+        for n in ("changed", "gone", "mode", "sub/file", "dir_then_file", "kept.log"):
+            (r / n).write_text(f"{n}\n")
+        (r / ".gitignore").write_text("*.log\nout/\n")
+        git("add", "-Af", cwd=r)
+        git("commit", "-q", "-m", "x", cwd=r)
+        (r / "changed").write_text("new\n")
+        (r / "gone").unlink()
+        (r / "mode").chmod(0o755)
+        (r / "dir_then_file").unlink()
+        (r / "dir_then_file").mkdir()
+        for n in ("dir_then_file/in", "new \u00e9 *?[x]", ":(top)odd", "out.log", "sub/new"):
+            (r / n).write_text(f"{n}\n")
+        (r / "kept.log").write_text("tracked although ignored\n")
+        (r / "out").mkdir()
+        (r / "out" / "made").write_text("x\n")
+        os.symlink("nowhere", str(r / "link"))
+        nested = r / "nested"
+        nested.mkdir()
+        git("init", "-q", cwd=nested)
+        (nested / "f").write_text("f\n")
+        git("add", "-A", cwd=nested)
+        git("commit", "-q", "-m", "n", cwd=nested)
+        index = (r / ".git" / "index").read_bytes()
+        got = review_need.tree_of(str(r))
+        self.assertEqual((r / ".git" / "index").read_bytes(), index, "the real index is untouched")
+        git("add", "-A", cwd=r)
+        self.assertEqual(got, git("write-tree", cwd=r).strip())
+
+    def test_since_review_ignored_tree_folder_with_an_excluded_path_became_a_file(self):
+        r = self.tmp / "r"
+        (r / "notes").mkdir(parents=True)
+        for n in ("notes/local.txt", "a.py"):
+            (r / n).write_text("1\n")
+        git("init", "-q", cwd=r)
+        git("add", "-A", cwd=r)
+        git("commit", "-q", "-m", "x", cwd=r)
+        (r / "notes" / "local.txt").unlink()
+        (r / "notes").rmdir()
+        (r / "notes").write_text("now a file\n")
+        got = review_need.tree_of(str(r), ["notes/local.txt"])
+        git("add", "-A", cwd=r)
+        self.assertEqual(got, git("write-tree", cwd=r).strip())
 
     def test_since_refused_foreign_or_without_snapshot(self):
         impl = self.settled_task()

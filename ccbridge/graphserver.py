@@ -87,8 +87,8 @@ def pid_command(pidfile):
     import subprocess
     try:
         pid = int(Path(pidfile).read_text().split()[0])
-        cmd = subprocess.run(["ps", "-o", "command=", "-p", str(pid)], capture_output=True, text=True,
-                             timeout=5).stdout
+        cmd = subprocess.run(["ps", "-ww", "-o", "command=", "-p", str(pid)], capture_output=True, text=True,
+                             timeout=5).stdout           # -ww: never cut at the terminal's width (COLUMNS)
     except (OSError, ValueError, IndexError, subprocess.SubprocessError):
         return None, ""
     return pid, cmd.strip()
@@ -179,12 +179,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
             self.wfile.write(body)
 
     def answer(self, head):
-        from . import webapi, weblogs, webremote, webterm
+        from . import webapi, webremote, webterm
         if not self.host_ok():
             return self.refuse()
         if webremote.route(self, "HEAD" if head else "GET", head):   # remote: approved devices only (webremote)
-            return None
-        if weblogs.route(self, head=head):           # the Log tab (`/api/term/logs*`): read-only
             return None
         if webterm.route(self, "HEAD" if head else "GET", head=head):
             return None

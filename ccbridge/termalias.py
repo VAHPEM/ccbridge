@@ -16,10 +16,13 @@ A failed or partial rename is in none of them.
 Time-aware: a rename moves only what was created in [since, ts), so a new repo at the old path, and one deleted there
 before, keep their own runs; the renames are applied in order, so chains end at the last name and a rename back works.
 Reading creates nothing and never raises. Standard library only."""
+import ctypes
 import json
 import math
 import os
 import re
+import struct
+import sys
 import threading
 import time
 
@@ -134,11 +137,40 @@ def _tail(p, roots):
     return next((p[len(o):] for o in roots if p == o or p.startswith(o + os.sep)), None)
 
 
+def _statx_born(path):
+    """Linux: the birth time of `path` from statx(2), which Python's `os.stat` leaves out; None: the file system or the
+    C library has none."""
+    buf = ctypes.create_string_buffer(256)                  # struct statx
+    try:
+        call = ctypes.CDLL(None, use_errno=True).statx
+    except (OSError, AttributeError):
+        return None
+    call.argtypes = [ctypes.c_int, ctypes.c_char_p, ctypes.c_int, ctypes.c_uint, ctypes.c_char_p]
+    if call(-100, os.fsencode(path), 0, 0x800, buf) != 0:   # AT_FDCWD, STATX_BTIME
+        return None
+    mask, (sec, nsec) = struct.unpack_from("=I", buf, 0)[0], struct.unpack_from("=qI", buf, 80)     # stx_btime
+    return sec + nsec / 1e9 if mask & 0x800 else None
+
+
+def _born(path):
+    """-> (when the folder `path` was made, how old it says it is), epoch seconds; (None, None): not known. OSError when it
+    is not there. The two differ for a copy that kept its times: Linux tells when the copy was made, and its older mtime;
+    macOS sets the birth time back to the mtime, so there both are the mtime."""
+    st = os.stat(path)
+    born = getattr(st, "st_birthtime", None)
+    if born is None and sys.platform.startswith("linux"):
+        born = _statx_born(path)
+        if born is not None:
+            return born, min(born, st.st_mtime)
+    return born, born
+
+
 def _since(rows, i, coarse):
     """When the repo that rows[i] renamed began at its old path: the latest of the earlier renames from or to that path (a
-    folder above it counts too) and the folder's birth; without a birth time, of the earlier deletes there. 0.0: not known."""
+    folder above it counts too) and the folder's age; without a birth time, of the earlier deletes there too, and for a copy
+    that kept its times of those before the copy was made. 0.0: not known."""
     olds, here, ts = rows[i][0], rows[i][1], rows[i][2]
-    found = [0.0]
+    found, until = [0.0], ts
     for o2, n2, t2, _ in rows[:i]:
         if any(_tail(p, (*o2, n2)) is not None for p in olds):
             found.append(t2)
@@ -146,13 +178,16 @@ def _since(rows, i, coarse):
         rest = _tail(here, o2)
         here = here if rest is None else n2 + rest
     try:
-        born = os.stat(here).st_birthtime
-        if born <= ts - (COARSE if coarse else 0):          # else another folder, made there later
-            return max(*found, born)                        # exact; a delete line is a local time, maybe logged late
-    except (OSError, ValueError, AttributeError):
+        born, age = _born(here)
+        if born is not None and age <= ts - (COARSE if coarse else 0):           # else another folder, made there later
+            found.append(age)
+            if age == born:
+                return max(found)                           # exact; a delete line is a local time, maybe logged late
+            until = min(ts, born)                           # a copy: a delete before it was of the repo it took over from
+    except (OSError, ValueError):
         pass
     return max(found + [t for g, t in _log_lines("delete.log", LOG_GONE)
-                        if t < ts and any(_tail(p, (g[0] or g[1],)) is not None for p in olds)])
+                        if t < until and any(_tail(p, (g[0] or g[1],)) is not None for p in olds)])
 
 
 def _merged(rec, more=()):

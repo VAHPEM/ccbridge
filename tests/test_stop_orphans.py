@@ -1,8 +1,8 @@
 # -*- coding: utf-8 -*-
 """G1: every process a job starts dies with the job (test_stop_orphans_*), on `ccbridge stop` and at its end.
 
-The fake claude leaves what Claude Code's `run_in_background` leaves: `/bin/zsh -c` in a session and process group
-of its own (re-parented to pid 1 once claude ends) running `/bin/sleep` (a platform binary: `ps -E` shows no
+The fake claude leaves what Claude Code's `run_in_background` leaves: `/bin/zsh -c` (bash where there is no zsh) in a session
+and process group of its own (re-parented to pid 1 or a child subreaper once claude ends) running `/bin/sleep` (a platform binary: `ps -E` shows no
 environment, so no kill tag) and a python sleeper (its environment, with the job's kill tag, is visible)."""
 import os
 import signal
@@ -36,7 +36,7 @@ class TestStopOrphans(Base):
 
     def tearDown(self):
         for pid in self.pids:        # never leave a sleeper behind, whatever the test did (only our own commands)
-            if _alive(pid) and any(x in _cmd(pid) for x in ("sleep", "zsh", "time.sleep")):
+            if _alive(pid) and any(x in _cmd(pid) for x in ("sleep", "zsh", "bash", "time.sleep")):
                 try:
                     os.kill(pid, signal.SIGKILL)
                 except OSError:

@@ -85,6 +85,18 @@ sys.exit(1 if spans else 0)
 '''
 
 
+def fake_labhand(d):
+    """A made-up labhand checkout at `d` (what `mast_sandbox.require_checkout` looks for). -> its path."""
+    (Path(d) / "labhand").mkdir(parents=True, exist_ok=True)
+    (Path(d) / "labhand" / "mcp_server.py").write_text("")
+    return str(d)
+
+
+def lab_policy(lab, text=POLICY):
+    """`text` with the labhand upstream started from `lab`: Mast refuses a policy that names no checkout."""
+    return text.replace("[upstreams.labhand]\n", f'[upstreams.labhand]\ncwd = "{lab}"\n', 1)
+
+
 def fake_mast(d):
     p = Path(d) / "mast"
     p.write_text("#!/bin/sh\nexit 0\n")
@@ -105,7 +117,7 @@ class MastTaskBase(ResBase):
     def setUp(self):
         super().setUp()
         self.policy = self.tmp / "policy.toml"
-        self.policy.write_text(POLICY)
+        self.policy.write_text(lab_policy(fake_labhand(self.tmp / "lab-checkout")))
         self.mast_bin = fake_mast(self.tmp)
         self.env.update(CCBRIDGE_MAST_BIN=self.mast_bin)
 
@@ -187,8 +199,9 @@ class Rev3Unit(unittest.TestCase):
         self.project, self.run = self.root / "proj", self.root / "run"
         self.project.mkdir()
         self.run.mkdir()
+        self.lab = fake_labhand(lab)
         self.policy = self.root / "policy.toml"
-        self.policy.write_text(POLICY)
+        self.policy.write_text(lab_policy(self.lab))
         self.bin = self.root / "mast"
         self.bin.write_text(FAKE_MAST)
         self.bin.chmod(0o755)
@@ -233,7 +246,7 @@ class Rev5Unit(Rev3Unit):
         (h / "mast" / "mast").mkdir(parents=True)
         (h / "mast" / "examples").mkdir()
         self.policy = h / "mast" / "examples" / "policy-labhand.toml"
-        self.policy.write_text(POLICY.replace('command = "/bin/echo"', 'command = "~/venvs/lab/bin/python"'))
+        self.policy.write_text(lab_policy(self.lab).replace('"/bin/echo"', '"~/venvs/lab/bin/python"'))
         os.makedirs(h / "venvs" / "mast" / "bin")
         self.bin = h / "venvs" / "mast" / "bin" / "mast"
         self.bin.write_text(f"#!{h}/venvs/mast/bin/python3.12\nprint('x')\n")

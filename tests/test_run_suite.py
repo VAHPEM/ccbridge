@@ -45,7 +45,11 @@ class RunSuiteBase(unittest.TestCase):
         self.home = self.tmp / "home"
         self.mast = self.checkout("mast", self.home / "ccbridge-mast")      # the defaults under HOME
         self.tok = self.checkout("tokaudit", self.home / "ccbridge-tokaudit")
-        self.tree = str(ROOT.resolve())
+        tree = self.tmp / "lone" / "ccbridge"         # nothing beside it: the defaults under HOME
+        (tree / "tests").mkdir(parents=True)
+        for f in ("run_suite.sh", "sibling.sh"):
+            shutil.copy2(str(ROOT / "tests" / f), str(tree / "tests" / f))
+        self.tree = str(tree)
 
     def checkout(self, name, d):
         (d / ("ccbridge_" + name)).mkdir(parents=True)

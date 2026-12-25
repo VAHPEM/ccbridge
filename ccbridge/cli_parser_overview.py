@@ -8,7 +8,7 @@ from .cli_overview import cmd_overview, cmd_overview_restart, cmd_overview_watch
 
 def add_overview_parsers(sub):
     p = sub.add_parser("overview", help="every running plan (cards) and the notable events of all repos, read-only")
-    p.add_argument("--json", action="store_true", help="the feed as JSON (= /api/overview.json)")
+    p.add_argument("--json", action="store_true", help="the feed as JSON")
     p.add_argument("--hours", type=float, default=None, metavar="H",
                    help="events of the last H hours (default: config overview_event_hours)")
     p.add_argument("--new", action="store_true",

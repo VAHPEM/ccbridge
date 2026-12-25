@@ -1,12 +1,12 @@
 # -*- coding: utf-8 -*-
-"""The Log tab is documented: README's own section, docs/ARCHITECTURE.md rows, CLAUDE.md's map and its invariant
+"""`ccbridge log` is documented: README's own section, docs/ARCHITECTURE.md rows, CLAUDE.md's map and its invariant
 that `ccbridge log` is the one command a worker may run (it writes only ~/.ccbridge/logs/, never read as
 instructions)."""
 import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-MODULES = ("logs.py", "cli_log.py", "logread.py", "weblogs.py", "logs.js")     # logmast.py: in ~/ccbridge-mast
+MODULES = ("logs.py", "cli_log.py", "logread.py")     # logmast.py: in ~/ccbridge-mast
 
 
 def read(rel):
@@ -21,11 +21,13 @@ def section(text, head):
 
 class LogDocs(unittest.TestCase):
     def test_log_docs_readme_section(self):
-        s = section(read("README.md"), "\n## Log tab")
-        for want in ("ccbridge log", "log_max_per_min", "log_max_day_bytes", "log_keep_days", "/api/term/logs",
-                     "~/.mast/audit", "15 s", "never secrets"):
+        s = section(read("README.md"), "\n## `ccbridge log`")
+        for want in ("ccbridge log", "log_max_per_min", "log_max_day_bytes", "log_keep_days",
+                     "~/.mast/audit", "never secrets"):
             self.assertIn(want, s)
         self.assertIn("| `log [--repo PATH]", read("README.md"))
+        for gone in ("/api/term/logs", "/api/overview.json", "#/logs"):          # the board's Log and Overview pages are gone
+            self.assertNotIn(gone, read("README.md"))
 
     def test_log_docs_architecture_rows(self):
         rows = [ln for ln in read("docs/ARCHITECTURE.md").splitlines() if ln.startswith("| `ccbridge/")]

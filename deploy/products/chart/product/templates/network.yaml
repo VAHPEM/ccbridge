@@ -1,0 +1,105 @@
+# Nothing in, nothing out, for every pod of the product ...
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: closed
+  {{- include "product.meta" . | nindent 2 }}
+spec:
+  podSelector: {}
+  policyTypes: [Ingress, Egress]
+  egress:
+    - to: # names
+        - namespaceSelector:
+            matchLabels: {kubernetes.io/metadata.name: kube-system}
+          podSelector:
+            matchLabels: {k8s-app: kube-dns}
+      ports:
+        - {protocol: UDP, port: 53}
+        - {protocol: TCP, port: 53}
+---
+# ... except what is named here.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: app
+  {{- include "product.meta" . | nindent 2 }}
+spec:
+  podSelector:
+    matchLabels: {role: app}
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels: {kubernetes.io/metadata.name: kube-system}
+          podSelector:
+            matchLabels: {app.kubernetes.io/name: traefik}
+      ports:
+        - {port: http}
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels: {kubernetes.io/metadata.name: {{ .Values.traces.namespace }}}
+      ports:
+        - {port: {{ .Values.traces.port }}}
+    {{- if .Values.database.enabled }}
+    - to:
+        - podSelector:
+            matchLabels: {role: db}
+      ports:
+        - {port: 5432}
+    {{- end }}
+    {{- if .Values.models }}
+    - to:
+        - ipBlock: {cidr: 10.41.0.1/32}
+      ports:
+        - {port: 8000}
+    {{- end }}
+    {{- range .Values.egress }}
+    - to:
+        {{- if eq .to "internet" }}
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except: [10.0.0.0/8, 100.64.0.0/10, 127.0.0.0/8, 169.254.0.0/16, 172.16.0.0/12, 192.168.0.0/16]
+        {{- else }}
+        - ipBlock: {cidr: {{ .to }}}
+        {{- end }}
+      ports:
+        {{- range .ports }}
+        - {port: {{ . }}}
+        {{- end }}
+    {{- end }}
+{{- if .Values.database.enabled }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: database
+  {{- include "product.meta" . | nindent 2 }}
+spec:
+  podSelector:
+    matchLabels: {role: db}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchExpressions:
+              - {key: role, operator: In, values: [app, dump]}
+      ports:
+        - {port: 5432}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: dump
+  {{- include "product.meta" . | nindent 2 }}
+spec:
+  podSelector:
+    matchLabels: {role: dump}
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - podSelector:
+            matchLabels: {role: db}
+      ports:
+        - {port: 5432}
+{{- end }}

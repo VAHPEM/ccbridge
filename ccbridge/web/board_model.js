@@ -108,13 +108,14 @@
       return runMatches(r, route.q);
     });
   }
+  /** Runs per sidebar choice in one repo (`project` null: in all). */
   function sideCounts(runs, needs, project, handling) {
-    const mine = runs.filter((r) => r.project === project);
+    const mine = project ? runs.filter((r) => r.project === project) : runs;
     const nb = needsByRun(needs);
     const hb = needsByRun(handling || []);
     return { all: mine.length, running: mine.filter(isRunning).length, needs: mine.filter((r) => nb.get(r.id)).length,
       noplan: mine.filter((r) => r.kind !== "plan" && !planOf(r)).length, plans: mine.filter((r) => r.kind === "plan").length,
-      needItems: needs.filter((n) => n.project === project).length, claude: mine.filter((r) => hb.get(r.id)).length };
+      needItems: needs.filter((n) => !project || n.project === project).length, claude: mine.filter((r) => hb.get(r.id)).length };
   }
   /** A NEED as a plain sentence from its kind and the run's title; the raw `text` (often a CLI hint) is the tooltip. */
   function needSentence(n, title, r) {
@@ -178,16 +179,13 @@
     return pre ? "[" + pre + "] " + t : t;
   }
 
-  // ---- routes: #/  #/r/<project>[/plans|/needs]  #/r/<project>/plan/<id>[/checklist|/timeline]
+  // ---- routes: #/ (Home)  #/plans (every repo's runs)  #/map  #/machine  #/r/<project>[/plans|/needs]  #/r/<project>/plan/<id>[/checklist|/timeline]
   //              #/r/<project>/run/<id>[/timeline]   query: p, status, kind, plan, side, q, page
-  //              #/terminal[/<repo key>[/<pane 0-3>]]  (the Terminal tab: term.js, no query; a pane: shown alone)
+  //              #/terminal[/<repo key>[/<pane 0-6>]]  (the Terminal tab: term.js, no query; a pane: shown alone)
   //              #/eureka[/<repo key>]  (the Eureka tab: eureka_tab.js, no query)
-  //              #/logs[/<stream>[/<repo key>]]  (the Log tab: logs.js, no query)
   const ROUTE_DEFAULTS = { view: "home", project: null, id: null, tab: "", p: null, status: "", kind: "", plan: "",
-    side: "all", q: "", page: 1, term: null, termPane: null, eureka: null, logStream: null, logKey: null };
-  const LOG_STREAM_RE = /^(?:claude|mast|orch)$/;
-  const TERM_PANE_RE = /^[0-3]$/;                  // the Terminal tab's cards: the shell, Claude Code 1-3
-  const LOG_KEY_RE = /^(?:[0-9a-f]{12}|standalone|all|app)$/;
+    side: "all", q: "", page: 1, term: null, termPane: null, eureka: null };
+  const TERM_PANE_RE = /^[0-6]$/;                  // the Terminal tab's cards: the shell, Claude Code 1-5 (6: from before the limit)
   const PLAN_TABS = ["summary", "tasks", "checklist", "timeline"];
   const RUN_TABS = ["steps", "timeline"];
   function safeDecode(s) { try { return decodeURIComponent(s); } catch (e) { return null; } }
@@ -202,6 +200,8 @@
     }
     return out;
   }
+  /** All repos' list starts with the runs that no plan above it holds. */
+  const defaultSide = (view) => (view === "plans" ? "noplan" : "all");
   function parseRoute(hash) {
     let s = str(hash);
     if (s[0] === "#") s = s.slice(1);
@@ -220,18 +220,14 @@
       r.termPane = r.term && parts.length === 3 ? parseInt(parts[2], 10) : null;   // a notification's deep link (G-16)
       return r;
     }
-    if (parts[0] === "overview" && parts.length === 1) { r.view = "overview"; return r; }
+    if ((parts[0] === "map" || parts[0] === "machine") && parts.length === 1) { r.view = parts[0]; return r; }
     if (parts[0] === "eureka" && parts.length <= 2) {
       r.view = "eureka";
       r.eureka = validProject(parts[1]) ? parts[1] : null;
       return r;
     }
-    if (parts[0] === "logs" && parts.length <= 3) {
-      r.view = "logs";
-      r.logStream = LOG_STREAM_RE.test(str(parts[1])) ? parts[1] : null;
-      r.logKey = r.logStream && LOG_KEY_RE.test(str(parts[2])) ? parts[2] : null;
-      return r;
-    }
+    if (parts[0] === "plans" && parts.length === 1) r.view = "plans";
+    else if (parts[0] !== "r") return r;                      // Home; also the gone pages' old links (#/overview, #/log)
     if (parts[0] === "r" && validProject(parts[1])) {
       r.view = "repo"; r.project = parts[1]; r.tab = "runs";
       if ((parts[2] === "plans" || parts[2] === "needs") && parts.length === 3) r.tab = parts[2];
@@ -245,7 +241,7 @@
     if (/^[a-z_]{1,40}$/.test(str(q.status))) r.status = q.status;
     if (KINDS.includes(q.kind)) r.kind = q.kind;
     if (q.plan === "none" || validRunId(q.plan)) r.plan = q.plan;
-    if (SIDES.includes(q.side)) r.side = q.side;
+    r.side = SIDES.includes(q.side) ? q.side : defaultSide(r.view);
     if (isStr(q.q)) r.q = q.q.slice(0, 200);
     if (/^[1-9][0-9]{0,4}$/.test(str(q.page))) r.page = parseInt(q.page, 10);
     return r;
@@ -290,15 +286,11 @@
     const e = encodeURIComponent;
     if (r.view === "terminal") return "#/terminal" + (validProject(r.term) ? "/" + e(r.term)
       + (TERM_PANE_RE.test(String(r.termPane)) ? "/" + r.termPane : "") : "");
-    if (r.view === "overview") return "#/overview";
+    if (r.view === "home" || r.view === "map" || r.view === "machine") return r.view === "home" ? "#/" : "#/" + r.view;
     if (r.view === "eureka") return "#/eureka" + (validProject(r.eureka) ? "/" + e(r.eureka) : "");
-    if (r.view === "logs") {
-      const st = LOG_STREAM_RE.test(str(r.logStream)) ? r.logStream : "";
-      return "#/logs" + (st ? "/" + st + (LOG_KEY_RE.test(str(r.logKey)) ? "/" + r.logKey : "") : "");
-    }
-    let path = "#/";
-    if (r.project && validProject(r.project) && r.view !== "home") {
-      path += "r/" + e(r.project);
+    let path = "#/plans";
+    if (r.project && validProject(r.project) && r.view !== "plans") {
+      path = "#/r/" + e(r.project);
       if ((r.view === "plan" || r.view === "run") && validRunId(r.id)) {
         path += "/" + r.view + "/" + e(r.id);
         const first = r.view === "plan" ? "summary" : "steps";
@@ -307,14 +299,14 @@
     }
     const q = [];
     if (validProblemId(r.p)) q.push("p=" + e(r.p));
-    if (r.view === "repo") {
+    if (r.view === "repo" || r.view === "plans") {
       if (/^[a-z_]{1,40}$/.test(str(r.status))) q.push("status=" + e(r.status));
       if (KINDS.includes(r.kind)) q.push("kind=" + e(r.kind));
       if (r.plan === "none" || validRunId(r.plan)) q.push("plan=" + e(r.plan));
-      if (SIDES.includes(r.side) && r.side !== "all") q.push("side=" + e(r.side));
+      if (SIDES.includes(r.side) && r.side !== defaultSide(r.view)) q.push("side=" + e(r.side));
     }
-    if ((r.view === "repo" || r.view === "home") && isStr(r.q) && r.q) q.push("q=" + e(r.q.slice(0, 200)));
-    const paged = r.view === "repo" || r.view === "home" || (r.view === "plan" && (r.tab === "tasks" || r.tab === "summary"));
+    if ((r.view === "repo" || r.view === "plans") && isStr(r.q) && r.q) q.push("q=" + e(r.q.slice(0, 200)));
+    const paged = r.view === "repo" || r.view === "plans" || (r.view === "plan" && (r.tab === "tasks" || r.tab === "summary"));
     if (paged && Number.isInteger(r.page) && r.page > 1 && r.page < 100000) q.push("page=" + r.page);
     return q.length ? path + "?" + q.join("&") : path;
   }
@@ -383,18 +375,8 @@
       title: ws.map((w) => w.text || w.code).join("\n") };
   }
 
-  /** The Overview tab's count from runs.json (the label until the feed answers, docs/overview.md "Contract: web tab"):
-   *  open plans whose steps are not all closed (none yet counts, as overview_feed.running), less the orphaned ones
-   *  (owner gone) unless a task of theirs runs, as the feed's `active`. The feed's own `running` wins once read. */
-  function runningPlans(runs) {
-    const busy = new Set();
-    for (const r of runs) if (r.kind !== "plan" && isRunning(r) && planOf(r)) busy.add(planOf(r));
-    return runs.filter((r) => r.kind === "plan" && r.open && !(r.total > 0 && r.done >= r.total) &&
-      (!r.orphan || busy.has(r.id))).length;
-  }
-
   Object.assign(B, { decisionBadge, decisionWarn, tasksOfPlan, problemsOf, childrenOf, waveColumns, planLayout, chunk, unlinkedTasks, DONE_PLANS,
     termProject, plansOf, repoPlans, needsByRun, matchText, runMatches, repoRuns, sideCounts, needSentence, handlingSentence,
-    handlingChip, isCliHint, runningPlans, pageOf, pagerItems, tabTitle, parseRoute, takeSecret, refMatches, refRoute, routeHash, runRoute, splitLines,
+    handlingChip, isCliHint, pageOf, pagerItems, tabTitle, parseRoute, takeSecret, refMatches, refRoute, routeHash, runRoute, splitLines,
     nodeLog, fmtTs, nodeDecisions, timelineItems });
 })();

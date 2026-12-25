@@ -12,10 +12,9 @@ from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from ccbridge import boardserver, cli_admin, ext, orchestrator, proctree  # noqa: E402
+from ccbridge import boardserver, cli_admin, ext, orchestrator, proctree, reqbg_bwrap  # noqa: E402
 
-MAC_ROWS = ("Terminal windows", "screen notifications", "keep awake", "REQ background runs", "labhand-mac",
-            "API billing", "board started by launchd")
+MAC_ROWS = ("Terminal windows", "keep awake", "labhand-mac", "API billing")
 LACKS_MCP = """/bin/cat >&2 <<'X'
 Traceback (most recent call last):
   File "%s", line 1, in <module>
@@ -57,6 +56,7 @@ class Base(unittest.TestCase):
                   mock.patch.object(boardserver, "_answers", lambda url: False),
                   mock.patch("ccbridge.cli_stray.stray_rows", lambda row: None),
                   mock.patch("ccbridge.cli_pause.doctor_row", lambda row: None),
+                  mock.patch.object(reqbg_bwrap, "probe", lambda home=None: None),
                   mock.patch.object(orchestrator, "usage_waits", lambda cfg: []),
                   mock.patch.object(cli_admin.winstart, "doctor_row", lambda which: ("OK", "open")),
                   mock.patch.object(cli_admin.winprofile, "profile_drift", lambda: ("OK", "clean"))):
@@ -93,7 +93,7 @@ class TestLinuxDoctor(Base):
             code, rows = self.doctor()
         self.assertEqual(code, 0)
         self.assertEqual([r for r in rows.values() if r[0] in ("FAIL", "WARN")], [])
-        for what in ("git", "ps", "rsync", "xdg-open", "beacon", "claude", "login"):
+        for what in ("git", "ps", "rsync", "REQ background runs", "xdg-open", "beacon", "claude", "login"):
             self.assertEqual(rows[what][0], "OK", rows[what])
 
     def test_missing_programs_name_their_command(self):
@@ -148,7 +148,7 @@ class TestLinuxDoctorOnMac(Base):
         for what in ("Terminal windows", "Terminal profile", "labhand-mac", "API billing"):
             self.assertIn(what, rows)
         self.assertEqual([r for r in rows.values() if "Mac only" in r[1] or "apt install" in r[1]], [])
-        for what in ("git", "ps", "xdg-open", "keep awake"):
+        for what in ("git", "ps", "xdg-open", "keep awake", "REQ background runs"):
             self.assertNotIn(what, rows)
 
 

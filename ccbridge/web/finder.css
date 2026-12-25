@@ -1,0 +1,12 @@
+/* Ctrl K (finder.js), with shell.css's tokens. */
+.fi-back{position:fixed;inset:0;z-index:60;display:flex;justify-content:center;align-items:flex-start;padding:10vh 1rem 1rem;background:rgb(0 0 0/.55)}
+.fi{box-sizing:border-box;display:flex;flex-direction:column;width:min(60rem,100%);max-height:75vh;border:1px solid var(--p-edge);border-radius:10px;background:var(--p-panel);color:var(--p-fg);font:1rem/1.4 var(--p-sans);box-shadow:0 1rem 3rem rgb(0 0 0/.4);overflow:hidden}
+.fi-in{box-sizing:border-box;width:100%;padding:1rem 1.2rem;border:0;border-bottom:1px solid var(--p-line);background:none;color:var(--p-hi);font:1.2rem var(--p-sans)}
+.fi-in:focus{outline:none;border-bottom-color:var(--c-1)}.fi-in::placeholder{color:var(--p-mu)}
+.fi-list{flex:1;min-height:0;overflow-y:auto;padding:.4rem}
+.fi a.fi-row{display:grid;grid-template-columns:5.6rem 7rem minmax(0,1fr) auto;gap:.8rem;align-items:baseline;padding:.53rem .8rem;border-radius:6px;color:var(--p-fg);text-decoration:none}
+.fi a.fi-row[aria-selected="true"]{background:var(--p-seg);box-shadow:inset 3px 0 0 var(--c-1)}
+.fi-kind,.fi-state{font-size:.93rem;color:var(--p-mu2)}.fi-ref{font:.93rem var(--p-mono);color:var(--p-mu2)}
+.fi-name{min-width:0;font-weight:500;overflow-wrap:anywhere}.fi-name small{display:block;font-size:.87rem;font-weight:400;color:var(--p-mu2)}
+.fi-say{margin:0;padding:.6rem 1.2rem;border-top:1px solid var(--p-line);font-size:.93rem;color:var(--p-mu2)}
+@media (max-width:900px){.fi-back{padding:.6rem}.fi{max-height:calc(100dvh - 1.2rem)}.fi a.fi-row{grid-template-columns:auto auto minmax(0,1fr);gap:.13rem .8rem}.fi-name{grid-column:1/-1;grid-row:2}.fi-state{text-align:right}}

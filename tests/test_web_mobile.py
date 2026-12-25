@@ -113,7 +113,7 @@ TOUCH = "(max-width: 600px), (pointer: coarse)"
 def small_font_selectors():
     """Every selector of the board's other sheets whose text is under 14 px (the status icons' glyphs aside)."""
     out = []
-    for f in ["board.css", "logs.css", "eureka_tab.css", "overview_tab.css"]:
+    for f in ["board.css", "eureka_tab.css", "shell.css"]:
         for q, r in css_blocks(read(f)):
             sel, body = r.split("{", 1)
             if q is None and re.search(r"font(-size)?:\s*(?:bold |600 )?(1[0-3]|[0-9])(\.\d+)?px", body):
@@ -261,9 +261,8 @@ class KeyBar(unittest.TestCase):
         self.assertEqual(out["none"], 0)                                  # nothing focused in a card: no scroll
         self.assertEqual(out["kinds"], [True, 0])                         # resize only: a scroll listener would fight Ve's
 
-    def test_keybar_ios_keyboard_scrolls_overview_and_eureka_bars(self):
-        """Review F1: the Overview / Eureka tabs keep their cards outside S.panes; their key bars must scroll too."""
-        from test_overview_tab import OJS
+    def test_keybar_ios_keyboard_scrolls_eureka_bars(self):
+        """Review F1: the Eureka tab keeps its cards outside S.panes; its key bars must scroll too."""
         from test_web_eureka_tab import EJS
         VV = """
           const ls = {resize: [], scroll: []};
@@ -271,13 +270,6 @@ class KeyBar(unittest.TestCase):
           const kb = (t, bar) => { bar.byClass("tktext")[0].focus(); t.doc.scrolled.length = 0;
             vv.height = 420; for (const fn of ls.resize) fn({}); return t.doc.scrolled.slice(); };
         """
-        ov = run_node(OJS + VV + """
-          const t = await boot(FEED, {win: {visualViewport: vv}});
-          await t.go("#/overview");
-          const bars = t.page().byClass("tkeys");
-          return {bars: bars.length, scrolled: kb(t, bars[0])};
-        """)
-        self.assertEqual(ov, {"bars": 1, "scrolled": ["DIV"]})
         eu = run_node(EJS + VV + """
           const t = await boot([ROWS.shared, ROWS.p2], {win: {visualViewport: vv}});
           await t.go("#/eureka"); await t.openAll();
@@ -336,7 +328,7 @@ class Layout(unittest.TestCase):
         self.assertEqual(top, ["body{padding:0 env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left)}",
                                ".tkeys{display:none}"])
         self.assertEqual({q for q, _ in css_blocks(css)}, {None, NARROW, TOUCH})
-        for f in ["board.css", "logs.css", "eureka_tab.css", "overview_tab.css"]:   # the phone rules only in mobile.css
+        for f in ["board.css", "eureka_tab.css", "shell.css"]:   # the phone rules only in mobile.css
             self.assertNotIn("600px", read(f), f)
         self.assertIsNone(re.search(r"@import|url\(|https?://|expression\(", css))
 
@@ -345,11 +337,7 @@ class Layout(unittest.TestCase):
         self.assertIn("min-width:0", n["body"])                            # board.css: min-width 800px
         for sel in [".page", ".dash"]:
             self.assertIn("grid-template-columns:minmax(0,1fr)", n[sel], sel)
-        self.assertIn("display:none", n[".nav"])                           # the tabs fold into one button (a dropdown)
-        self.assertIn("flex-direction:column", n[".navline"])
         self.assertIn("width:100%", n[".filter"])
-        for sel in [".lgrow", ".lgrow.lgc", ".lgrow.lgc.t1", ".lgrow.lgc.t2"]:
-            self.assertIn("flex-wrap:wrap", n[sel], sel)
         # every fixed width over 390 px in the narrow rules is a max (none here)
         for sel, body in n.items():
             for m in re.finditer(r"(?<![-a-z])(min-width|width):(\d+)px", body):
@@ -365,7 +353,7 @@ class Layout(unittest.TestCase):
 
     def test_layout_tap_targets_and_text_sizes(self):
         n = rules(read("mobile.css"), NARROW)
-        for sel in [".tb", ".tplus", ".tcopy", ".ctlb", ".pg", ".nav a", ".trepo", ".side a", ".lgdbtn", ".filter", ".tx", ".tdel"]:
+        for sel in [".tb", ".tplus", ".tcopy", ".ctlb", ".pg", ".rl", ".trepo", ".side a", ".hbtn", ".hsel", ".filter", ".tx", ".tdel"]:
             self.assertRegex(n[sel], r"min-height:4\dpx", sel)
         for sel in small_font_selectors():                                 # every small text of the board: 14 px+
             sizes = [int(x) for x in re.findall(r"font(?:-size)?:(\d+)px", n.get(sel, ""))]
@@ -409,90 +397,21 @@ class Layout(unittest.TestCase):
 
 def decls(body):
     """{property: value} of a rule body ("a:b;c:d;"), the last one winning."""
-    return dict(x.split(":", 1) for x in body.split(";") if ":" in x)
+    return dict(x.strip().split(":", 1) for x in body.split(";") if ":" in x)
 
 
-@unittest.skipIf(NODE is None, "node not installed")
-class PhoneNavMenu(unittest.TestCase):
-    """G-16 G (Ve, rounds 2-3): on a phone the five tabs fold into ONE button on the "ccbridge" title line, showing the
-    current tab and what needs Ve; a tap opens them as a dropdown list; a tab, a tap outside or Escape closes it."""
+class PhoneRail(unittest.TestCase):
+    """On a phone the rail is a bar at the bottom: its six links always there, nothing to open first."""
 
-    def test_phone_nav_menu_css(self):
+    def test_phone_rail_is_a_bottom_bar(self):
         n = rules(read("mobile.css"), NARROW)
-        self.assertEqual(decls(n[".nav"]).get("display"), "none")             # the row of tabs: folded
-        drop = decls(n[".nav.navopen"])
-        self.assertEqual(drop.get("display"), "flex")                          # opened: a list under the button
-        self.assertEqual(drop.get("flex-direction"), "column")
-        self.assertEqual(drop.get("position"), "absolute")
-        self.assertEqual(decls(n[".top"]).get("position"), "relative")
-        self.assertRegex(decls(n[".nav.navopen a"]).get("min-height", ""), r"^4\dpx$")   # tap targets >= 40 px
-        btn = decls(n[".navbtn"])
-        self.assertEqual(btn.get("display"), "inline-flex")
-        self.assertEqual(btn.get("min-height"), "40px")
-        self.assertEqual(btn.get("flex"), "none")
-        # the title line: the crumb no longer takes the whole line, so the button sits on its right
-        self.assertNotIn("flex-basis:100%", n[".crumb"])
-        self.assertEqual(decls(n[".crumb"]).get("flex"), "1 1 0")
-        self.assertEqual(decls(n[".filter"]).get("width"), "100%")            # the filter: the line under it
-        board = rules(read("board.css"), None)
-        self.assertEqual(decls(board[".navbtn"]).get("display"), "none")      # desktop: the row of tabs as before
-        self.assertEqual(decls(board[".nav"]).get("display"), "flex")
-
-    def test_phone_nav_menu_button_on_the_title_line(self):
-        out = run_node("""
-          const t = await H.boot({hash: "#/terminal/mast"});
-          const kids = t.doc.body.childNodes.map((e) => e.attrs.id || e.className);
-          const b = t.doc.body.byClass("navbtn");
-          return {kids, n: b.length, text: b[0].textContent, exp: b[0].getAttribute("aria-expanded"), nav: t.$("nav").className};
-        """)
-        self.assertEqual(out["n"], 1)
-        self.assertEqual(out["kids"].index("navbtn"), out["kids"].index("crumb") + 1)   # right after "ccbridge"
-        self.assertLess(out["kids"].index("navbtn"), out["kids"].index("nav"))
-        self.assertTrue(out["text"].startswith("Terminal"), out["text"])      # the current tab
-        self.assertEqual(out["exp"], "false")
-        self.assertEqual(out["nav"], "nav")
-
-    def test_phone_nav_menu_opens_and_closes(self):
-        out = run_node("""
-          const t = await H.boot({hash: "#/"});
-          const b = () => t.doc.body.byClass("navbtn")[0];
-          const st = () => [t.$("nav").className, b().getAttribute("aria-expanded")];
-          const r = {start: st(), label: b().textContent};
-          b().click(); await t.settle(); r.open = st();
-          b().click(); await t.settle(); r.toggled = st();
-          b().click(); await t.settle();
-          t.doc.dispatch("pointerdown", {target: t.$("page")}); await t.settle(); r.outside = st();
-          b().click(); await t.settle();
-          t.doc.dispatch("pointerdown", {target: t.$("nav").findAll((e) => e.tagName === "A")[0]}); r.insideDown = st();
-          await t.key("Escape"); r.esc = st();
-          b().click(); await t.settle();
-          const tabs = t.$("nav").findAll((e) => e.tagName === "A").map((a) => a.textContent);
-          t.$("nav").findAll((e) => e.tagName === "A" && e.getAttribute("href") === "#/overview")[0].click();
-          await t.settle(); r.chose = st(); r.hash = t.win.location.hash; r.after = b().textContent; r.tabs = tabs;
-          return r;
-        """)
-        self.assertEqual(out["start"], ["nav", "false"])
-        self.assertTrue(out["label"].startswith("Repositories"), out["label"])
-        self.assertEqual(out["open"], ["nav navopen", "true"])
-        self.assertEqual(out["toggled"], ["nav", "false"])
-        self.assertEqual(out["outside"], ["nav", "false"])                    # a tap outside closes it
-        self.assertEqual(out["insideDown"], ["nav navopen", "true"])          # touching a tab does not (its click does)
-        self.assertEqual(out["esc"], ["nav", "false"])                        # Escape closes it
-        self.assertEqual(len(out["tabs"]), 5)                                  # every tab, with its count
-        self.assertTrue(out["tabs"][0].startswith("Repositories"), out["tabs"])
-        self.assertEqual(out["chose"], ["nav", "false"])                       # choosing one navigates and closes it
-        self.assertIn("overview", out["hash"])
-        self.assertTrue(out["after"].startswith("Overview"), out["after"])
-
-    def test_phone_nav_menu_needs_count(self):
-        out = run_node("""
-          const t = await H.boot({hash: "#/"});
-          const b = t.doc.body.byClass("navbtn")[0];
-          return {text: b.textContent, need: b.byClass("need").map((e) => e.textContent), n: t.app.state.needs.length};
-        """)
-        self.assertGreater(out["n"], 0)                                        # the fixture has runs needing Ve
-        self.assertEqual(out["need"], [str(out["n"])])
-        self.assertTrue(out["text"].startswith("Repositories" + str(out["n"])), out["text"])
+        rail = decls(n[".rail"])
+        self.assertEqual((rail["position"], rail["bottom"], rail["left"], rail["right"], rail["flex-direction"]), ("fixed", "0", "0", "0", "row"))
+        self.assertIn("safe-area-inset-bottom", rail["padding"])
+        self.assertIn("safe-area-inset-bottom", decls(n[":root"])["--bar"])
+        self.assertEqual(decls(n["body"])["padding-bottom"], "var(--bar)")       # the page ends above the bar
+        self.assertEqual(decls(n[".rl"])["flex"], "1 1 0")                       # six equal parts of any width
+        self.assertEqual(decls(rules(read("shell.css"), None)[".rail"])["flex-direction"], "column")
 
 
 @unittest.skipIf(NODE is None, "node not installed")

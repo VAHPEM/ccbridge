@@ -224,7 +224,7 @@ class OverviewFeedKinds(Base):
             "plan_started", "plan_finished", "step_closed", "merge_done", "merge_failed", "merge_conflict",
             "job_failed", "job_lost", "job_stalled", "req_done", "req_inconclusive", "needs_ve", "milestone"))
         self.assertEqual(overview_feed.SEVERE, ("merge_failed", "merge_conflict", "job_failed", "job_lost"))
-        self.assertEqual(overview_feed.NOTIFY, overview_feed.SEVERE + ("plan_finished",))
+        self.assertEqual(overview_feed.NOTIFY, overview_feed.SEVERE)      # a plan's finish: plan_notice
 
     def test_each_kind_alone(self):
         ids = {"plan_started": "plan_started:t1-a", "plan_finished": "plan_finished:t1-a",
@@ -322,54 +322,6 @@ class OverviewFeedKinds(Base):
         self.assertIs(overview_feed.build(), a)
         overview_feed._cache["at"] -= overview_feed.TTL + 1
         self.assertIs(overview_feed.build(), a)          # rebuilt, same content: the same doc (same ETag)
-
-
-def free_port():
-    with socket.socket() as s:
-        s.bind(("127.0.0.1", 0))
-        return s.getsockname()[1]
-
-
-class OverviewFeedApi(Base):
-    def setUp(self):
-        super().setUp()
-        web = self.tmp / "web"
-        web.mkdir()
-        (web / "index.html").write_text("<!doctype html>")
-        self.port = free_port()
-        self.srv = graphserver.make_server(self.port, self.runs, web_dir=web)
-        threading.Thread(target=self.srv.serve_forever, args=(0.05,), daemon=True).start()
-        self.addCleanup(lambda: (self.srv.shutdown(), self.srv.server_close()))
-
-    def req(self, path, method="GET", headers=None):
-        c = http.client.HTTPConnection("127.0.0.1", self.port, timeout=10)
-        c.request(method, path, headers=dict({"Host": f"127.0.0.1:{self.port}"}, **(headers or {})))
-        r = c.getresponse()
-        body = r.read()
-        c.close()
-        return r.status, dict((k.lower(), v) for k, v in r.getheaders()), body
-
-    def test_overview_json_etag_304(self):
-        self.plan("t1-a", problems=["done", "todo"])
-        st, h, body = self.req("/api/overview.json")
-        self.assertEqual(st, 200)
-        d = json.loads(body)
-        self.assertEqual((d["schema"], d["running"], d["kinds"]), ("ccbridge.overview/1", 1, list(overview_feed.KINDS)))
-        self.assertIn("generated", d)
-        st2, _, body2 = self.req("/api/overview.json", headers={"If-None-Match": h["etag"]})
-        self.assertEqual((st2, body2), (304, b""))
-        st3, _, _ = self.req("/api/overview.json", method="POST")
-        self.assertNotEqual(st3, 200)                     # read-only
-        st4, _, _ = self.req("/api/overview.json", headers={"Host": "evil.example"})
-        self.assertNotEqual(st4, 200)                     # loopback Host only
-
-    def test_route_answers(self):
-        h = mock.Mock(path="/api/overview.json", directory=str(self.runs), headers={})
-        with mock.patch.object(webapi, "_send") as send:
-            self.assertTrue(webapi.route(h))
-        st, body = send.call_args[0][1], send.call_args[0][2]
-        self.assertEqual(st, 200)
-        self.assertEqual(json.loads(bytes(body.raw))["schema"], "ccbridge.overview/1")
 
 
 if __name__ == "__main__":

@@ -62,9 +62,9 @@ class TestLinuxSweepSpares(unittest.TestCase):
         if argv[0] == "lsof":                                        # macOS
             out = "".join(f"p{p}\nn{os.readlink(self.proc / str(p) / 'cwd')}\n" for p in self.rows)
         else:
-            uid = f"{os.getuid()} " if any("uid=" in a and "ppid=,lstart" in a for a in argv) else ""
+            uid = f"{os.getuid()} " if any("uid=" in a and "ppid=,stat=,lstart" in a for a in argv) else ""
             for p, (pp, cmd) in self.rows.items():
-                out += f"{p} {uid}{pp} {START} {cmd}\n" if uid else f"{p} {pp} {p} {START} {cmd}\n"
+                out += f"{p} {uid}{pp} S {START} {cmd}\n" if uid else f"{p} {pp} {p} {START} {cmd}\n"
         return subprocess.CompletedProcess(argv, 0, out, "")
 
     def strays(self, tag=TAG):

@@ -2,9 +2,10 @@
 """The argparse parser of every command; each command's handler lives in its group module."""
 import argparse
 
-from . import __version__, billing, cli_ab, cli_log, cli_merge, cli_names, cli_orch, cli_parser_overview, cli_remote, ext, orch_vlint, orchestrator, untrusted
+from . import __version__, billing, cli_ab, cli_log, cli_merge, cli_names, cli_orch, cli_parser_overview, cli_remote, cli_store, ext, orch_vlint, orchestrator, untrusted
 from .cli_admin import cmd_cleanup, cmd_config, cmd_doctor, cmd_window_internal
 from .cli_parser_eureka import add_eureka_parsers, add_task_req_args
+from .cli_app import app_parser
 from .cli_autostart import cmd_autostart, cmd_serve
 from .cli_board import add_board_parsers, add_recover_parser, cmd_board, cmd_resources, cmd_tick
 from .cli_frozen import cmd_refresh_frozen
@@ -123,6 +124,7 @@ def build_parser():
     p.add_argument("--no-window", action="store_true")
     p.add_argument("--accept-policy", action="store_true", help="--mast: approve the source policy as it is now")
     billing.add_arg(p, "its next jobs")
+    p.add_argument("--model", help="the model of its next jobs (`local`: this machine's own; a Claude name: back)")
     p.set_defaults(fn=cmd_task_continue)
     p = tsub.add_parser("finish", help="teardown beacon, commit (as configured), merge a worktree, close")
     p.add_argument("task")
@@ -145,8 +147,7 @@ def build_parser():
     p.add_argument("resources", nargs="*", metavar="R")
     p.add_argument("--clear", action="store_true", help="hold nothing")
     p.add_argument("--why")
-    p.add_argument("--no-mast", action="store_true", help="add a lab hold to a task without Mast; needs --why "
-                   "(recorded)")
+    p.add_argument("--no-mast", action="store_true", help="add a lab hold to a task without Mast; needs --why (recorded)")
     p.set_defaults(fn=cmd_task_hold)
     p = tsub.add_parser("ask-ve", help="flag a decision only Ve can make (the run board's \"Needs you\"), or --clear it")
     p.add_argument("task")
@@ -365,18 +366,22 @@ def build_parser():
     p.set_defaults(fn=cmd_term)
 
     p = sub.add_parser("serve", help="start the run board once (on graph_port, restarted when the main checkout's "
-                       "code changed) and exit; what the login LaunchAgent runs")
+                       "code changed) and exit; what the login LaunchAgent / systemd user service runs")
     p.set_defaults(fn=cmd_serve)
 
-    p = sub.add_parser("autostart", help="the login LaunchAgent that runs `ccbridge serve` at every login "
-                       "(com.vahpem.ccbridge.board)")
+    p = sub.add_parser("autostart", help="run `ccbridge serve` at every login: a LaunchAgent "
+                       "(com.vahpem.ccbridge.board); Linux: a systemd user service (ccbridge-board.service)")
     asub = p.add_subparsers(dest="op", required=True)
     asub.add_parser("install", help="write ~/Library/LaunchAgents/com.vahpem.ccbridge.board.plist and load it "
-                    "(launchctl bootstrap gui/<uid>; starts the board now)")
-    asub.add_parser("uninstall", help="unload it (launchctl bootout) and remove the plist; the board keeps running")
-    asub.add_parser("status", help="whether the plist exists, is loaded, and whether the board answers")
+                    "(launchctl bootstrap gui/<uid>); Linux: write ~/.config/systemd/user/ccbridge-board.service, "
+                    "enable it; starts the board now")
+    asub.add_parser("uninstall", help="unload it (launchctl bootout; systemctl --user disable) and remove the file; "
+                    "the board keeps running")
+    asub.add_parser("status", help="whether the file exists, is loaded, whether the board answers; Linux: whether "
+                    "it starts without a login (lingering)")
     p.set_defaults(fn=cmd_autostart)
 
+    app_parser(sub)
     p = sub.add_parser("cleanup", help="close the Terminal windows of jobs that are no longer running")
     p.add_argument("--dry-run", action="store_true", help="only list what would be closed")
     p.set_defaults(fn=cmd_cleanup)
@@ -384,7 +389,7 @@ def build_parser():
     p = sub.add_parser("refresh-frozen", help="copy the source repo's beacon/ and labhand/ into beacon_home "
                        "(rsync, no --delete) and write FROZEN.json; refused while any job is live")
     p.add_argument("--dry-run", action="store_true", help="only show what would change")
-    p.add_argument("--source", help="the repo to copy from (default: config key frozen_source, ~/labhand)")
+    p.add_argument("--source", help="the repo to copy from (default: config key frozen_source, the labhand checkout)")
     p.set_defaults(fn=cmd_refresh_frozen)
 
     p = sub.add_parser("_window", help=argparse.SUPPRESS)
@@ -441,5 +446,5 @@ def build_parser():
     cli_parser_overview.add_overview_parsers(sub)    # `overview`, `overview watch` (docs/overview.md)
     cli_ab.add_parser(sub), cli_ab.add_advise_parser(sub)     # `ab`; `advise`: the coach's `pretask split`
     cli_log.add_parser(sub), cli_remote.add_parser(sub)   # `log` (workers may run it); `device`, `remote` (G-16)
-    cli_merge.add_parser(sub), cli_names.add_parser(sub)   # `merge enqueue|status`; `rename`, `names show|backfill`
+    cli_merge.add_parser(sub), cli_names.add_parser(sub), cli_store.add_parser(sub)   # `merge enqueue|status`; `rename`, `names show|backfill`; `store`
     return cli_orch.add_parser(sub, ap)    # `orch list|status|msg|inbox|thread`, global `--as`; returns ap

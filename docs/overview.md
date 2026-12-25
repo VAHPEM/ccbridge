@@ -1,6 +1,7 @@
 # Overview tab: design and contracts (G-15)
 
-Status: implemented (feed, pane, relay, web tab). Wave 2 built three parts in parallel: **feed**, **pane**, **relay**. Wave 3 built the
+Status: the feed, its watch and the relay work. **The web tab, its endpoints (`/api/overview.json`, `/api/term/overview`) and the
+Log tab are gone** (the board's Home replaced them); the sections about them below are history. Originally: implemented (feed, pane, relay, web tab). Wave 2 built three parts in parallel: **feed**, **pane**, **relay**. Wave 3 built the
 **web tab**. Each contract section below stands alone; read it with `## Write sets` and `## Tests per task`.
 Authority: the locked brief `~/.ccbridge/eureka/goals/G-15/brief.md` (criteria T1-T6). Line numbers are those on the
 branch this file was written on (main at 2519a3d).

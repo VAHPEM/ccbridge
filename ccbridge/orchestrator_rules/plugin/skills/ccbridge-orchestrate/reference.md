@@ -17,6 +17,8 @@ Detail moved out of `SKILL.md`; section numbers are the skill's.
   `ccbridge verify`, or raise the limit and propose again.
 
 ## 4. The automatic round (config `auto_round` = `{"<repo name>": true}`)
+- The continue comes `auto_round_grace` (120 s) after your logged decision, only when `continue` is the one next step; a
+  manual `task continue` in the grace is fine (claimed once).
 - Nothing starts while a live job waits for the usage limit, nor on a task that waits for Ve, is held or a `--req`
   task, has an error, or whose last job ended on a stall or the usage limit.
 - Review apply (at once, no grace): the review ended with every problem settled and nothing waiting, its folder keeps
@@ -30,8 +32,17 @@ Detail moved out of `SKILL.md`; section numbers are the skill's.
 
 ## 5. Main moved, merge check on a wired worktree
 - The board restart after a merge runs the pre-merge code: after a merge changing how the board starts
-  (`boardserver`), check `ccbridge doctor` ("board started by launchd") and run
-  `launchctl kickstart -k gui/$(id -u)/com.vahpem.ccbridge.board`.
+  (`boardserver`), check the board rows of `ccbridge doctor` and restart its service. Linux:
+  `systemctl --user restart ccbridge-board.service`; macOS: `launchctl kickstart -k gui/$(id -u)/com.vahpem.ccbridge.board`.
+- macOS only: a permission error that granting access does not fix: macOS charges the responsible process. Check
+  `doctor`'s "board started by launchd" (no: the kickstart above, then restart the pane); more: the repo notes.
+- **Push after the merge** (no wait for Ve): `git fetch`, note the tested commit of main (`git rev-parse main`: `<sha>`; main can
+  move meanwhile), then scan what goes out, every commit (`--cc`: merge commits too) and not only the end state:
+  `git log -p --cc <remote>/main..<sha>` through a `grep -nEi` for keys, tokens, passwords, `.env` and, in a public repo, home
+  paths, host names and addresses; read the hits only. Clean: push exactly that commit, `git push <remote> <sha>:main`.
+  A real hit: do not push, tell Ve (it is already in a commit). No remote: do not make one, that is publishing something new.
+  Refused as not fast-forward: someone else pushed; look, bring it in as a task, never force.
+- The same tests fail after a "flake" note: suspect order dependence (the task's + the failing test files, one session).
 - Moved again after a staged merge: finish commits the branch and refuses the merge; the worker merges main again.
 - Old base, diff no longer applies: the worker stashes, `git merge --ff-only <main>`, pops, resolves, never commits; add
   a problem verifying `git merge-base --is-ancestor <sha> HEAD`.
@@ -116,6 +127,9 @@ opens when a slot or memory frees; on memory pressure Ve lowers `eureka_max`. By
 --owner X` (same limits). Ve sees them in the Eureka tab (route `#/eureka`), not in the Terminal tab.
 Each Eureka takes its REQs oldest first.
 
+Chain stuck on Ve's setup (two inconclusive follow-ups, next arms need Ve): you may adopt the arm settling the safety
+guardrail deterministically (0 false hits on Ve's work); say why in `req ack`.
+
 **A REQ's background runs** (an Eureka's pipeline, guard: `ccbridge req bg start`, never launchd). When Ve says pause /
 continue / end a REQ's run: `ccbridge req bg pause REQ --why "..." --ve-words "<his words>"` (`req bg resume` /
 `req bg stop` alike; `--name N`: one run, else every run of the REQ). Only the REQ's owner (you, if you opened it) or
@@ -147,7 +161,7 @@ run's end reach you and the Eureka as one `req_bg` watch line.
   branch's. The queue's order-dependence detection is trustworthy.
 - Shell: zsh aborts the whole line on an argument starting with `=` (`echo ====`); a scratch folder under
   `~/.ccbridge/scratch` must be new (check first); never `git add -N .` in a worker's tree (it marks the wiring files).
-- Plugin repos (`~/ccbridge-mast`, `~/ccbridge-tokaudit`) are code the board loads: `--worktree yes`; a finish there restarts the board; changing config `plugins` needs `ccbridge serve`.
+- Plugin repos (`ccbridge-mast`, `ccbridge-tokaudit`) are code the board loads: `--worktree yes`; a finish there restarts the board; changing config `plugins` needs `ccbridge serve`.
 - A task whose verifies run several test files or a plugin suite: `ccbridge config <task> verify_timeout=600 --why ...` at creation.
 - A verify that runs the CLAUDE.md test set (12 files, ~5 min serially): `verify_timeout=900`.
 - A verify that runs a worker's tests: under a fake `HOME`, then compare the real `~/.ccbridge/config.json` bytes; a guard only fails, never restores. Verify behaviour or an anchored line, not a broad grep.
@@ -172,3 +186,27 @@ run's end reach you and the Eureka as one `req_bg` watch line.
 - A worktree with no commit of its own catches up with main by `git stash push`, `git merge --ff-only <main>`,
   `git stash pop`, then a conflict check. Several verified tasks enqueued together can share one merge batch (batches took ~45 min under load).
 - `orch inbox` also lists older messages addressed to the repo: read the newest lines.
+- Live checks that open Terminal windows wait until `ccbridge merge status` shows no running batch and no whole suite runs.
+
+## 18. Lab machines: start, use, put back
+- The spec names the machine, what runs on it, and how it is left. The worker looks first (`vm_status`) and notes
+  whether the machine was on.
+- **Mode by kind of work** (measured 25 Dec 2026):
+  - Our own repository's tests: `--repo-test HOSTS` with the machines' holds. Commands and the upload of the repository's
+    tree pass; stop, revert, snapshot and GUI do not, nor a disposable start.
+  - Only looking: the default. The worker gets ONE action (for example `vm_start`); its answer is machine output, and from then
+    on Mast refuses every command, GUI action, upload, download, start, stop and revert: nobody is there to confirm. Reading
+    goes on (`vm_status`, `read_file`, `win_windows`, `win_screenshot`, the static analysis tools).
+  - Running a foreign program, clicking on the desktop: the mode labhand's repo notes name. None named: that step waits, say
+    so to Ve once, the rest goes on. Never `--no-mast` to get around it.
+- `vm_start(host, disposable=True)` for untrusted files: every disk write of that session is gone when it stops.
+- **You put the machine back, not the worker**, once its job has ended: `vm_revert(host)` stops it and starts a fresh disposable
+  session; off before: `vm_stop(host)` last. `vm_revert` does not undo a normal session's changes: restore the clean
+  snapshot (`vm_snapshot`, action `restore`; none yet: `create` it before the task, machine stopped). Check with `vm_status`
+  before you free the hold. Use your own `mcp__labhand__vm_*` tools: these power, snapshot and status calls are the only lab
+  calls you make yourself (the one exception to rules 1, "test-machine work goes to a worker"); never run a program there.
+- labhand refuses to stop or revert while one of its jobs runs there: end that job first, never `kill` the machine for it.
+- One worker per machine at a time: the hold its repo notes name (`--hold R`).
+- No lab machine ready (`doctor`): park that step (`plan` note, what it waits for), start the independent ones.
+- Steps that stay Ve's: collect them, one commented script (what each command does, why it needs him, how to undo it),
+  handed over once, with what you check afterwards.

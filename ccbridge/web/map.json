@@ -1,0 +1,214 @@
+{
+  "about": "The Map page (map.js draws it, mapfacts.py counts). A new part is a new entry in nodes, its lines are entries in connections; nothing else changes. at: [column, row]; span: columns it covers; state: used, idle or planned, what the page says while no count says more. {name} is a count of mapfacts.NAMES: a short name belongs to the entry's own counts, a full one (link.ready.longest) to any. A planned part or line needs no counts. (one|many) follows the number before it. shows: one list of phrases per view. next: the first line whose when holds. files: paths in this repository; elsewhere: words.",
+  "views": [["handovers", "Hand-overs"], ["time", "Time and waiting"], ["cost", "Cost"]],
+  "columns": [1, 1.25, 1.8, 1],
+  "rows": [1, 1.75, 1, 1, 0.85],
+  "nodes": [
+    {
+      "id": "ve", "name": "Ve", "at": [0, 1], "state": "used", "counts": "role.ve",
+      "shows": {"handovers": ["you"], "time": ["you"], "cost": ["you"]},
+      "job": "States a goal once, answers one round of questions, reads the result.",
+      "numbers": [["{link.message.count}", "message(|s)"], ["{link.notice.count}", "notice(|s) to you"], ["{role.github.count}", "task(|s) on main"]],
+      "may": "Everything.",
+      "may_not": "Nothing is refused. Some steps only you can do: a password, a purchase, a new public repository.",
+      "runs_on": "You",
+      "files": ["ccbridge/orch_owner.py", "ccbridge/ntfy.py"],
+      "next": [{"say": "What you write in a chat is not counted yet. Once messages are stored, this map shows how often the factory needs you."}]
+    },
+    {
+      "id": "orchestrator", "name": "Orchestrator", "at": [1, 1], "state": "used", "counts": "role.orchestrator",
+      "shows": {"handovers": ["{handovers} hand-over(|s)", "{count} answer(|s)"], "time": ["{median} to an answer"], "cost": ["{tokens} tokens"]},
+      "job": "Plans, hands out tasks, answers every question, checks, merges, writes to you.",
+      "numbers": [["{handovers}", "hand-over(|s)"], ["{count}", "answer(|s)"], ["{median}", "to an answer"]],
+      "may": "Start workers, decide, merge, push.",
+      "may_not": "Write product code itself, spend money, publish something new.",
+      "runs_on": "Claude, in the app or in a Terminal pane",
+      "files": ["ccbridge/orchestrator_rules/rules.md", "ccbridge/orchestrator_rules/roles/orchestrator.md"],
+      "next": [
+        {"when": ["link.question.median", ">", 300], "say": "Workers waited {link.question.median} for an answer, once {link.question.longest}. One orchestrator does everything: a second one that only answers would remove most of that wait."},
+        {"when": ["link.question.longest", ">", 900], "say": "Most answers came after {link.question.median}, but one worker waited {link.question.longest}. Look at what the orchestrator was doing then."},
+        {"when": ["role.orchestrator.count", ">", 0], "say": "Answers came after {link.question.median}. Its own tokens are not measured yet: that is the next number to get."},
+        {"say": "No question was answered that a worker asked in this range. Its own tokens are not measured yet: that is the next number to get."}
+      ]
+    },
+    {
+      "id": "eureka", "name": "Eureka", "at": [1, 0], "state": "idle", "counts": "role.eureka",
+      "shows": {"handovers": ["{link.ask.count} question(|s)", "{link.reply.count} answer(|s)"], "time": ["{seconds} of tests"], "cost": ["{usd}", "{tokens} tokens"]},
+      "job": "Answers a question with an experiment and a rule fixed beforehand.",
+      "numbers": [["{link.ask.count}", "question(|s)"], ["{link.reply.count}", "answer(|s)"], ["{usd}", "plan value of its tests"]],
+      "may": "Start its own test tasks inside a budget.",
+      "may_not": "Change the product or another plan.",
+      "runs_on": "Claude in its own pane",
+      "files": ["ccbridge/orchestrator_rules/eureka.md", "ccbridge/eureka_sched.py"],
+      "next": [
+        {"when": ["role.eureka.count", ">", 0], "say": "Compare what an answer cost ({usd} of tests here) with what it changed. An answer nobody acted on was too expensive."},
+        {"say": "No new question in this range. Give it one that is open and worth an experiment, for example which model is enough for which task."}
+      ]
+    },
+    {
+      "id": "decider", "name": "Decider", "at": [2, 0], "state": "planned", "counts": "role.decider",
+      "shows": {"handovers": ["{count} choice(|s)"], "time": ["{median} per choice"], "cost": ["{tokens} tokens"]},
+      "job": "Picks the model for each task: the cheapest one that will manage it.",
+      "numbers": [["{count}", "choice(|s)"], ["{median}", "per choice"], ["{tokens}", "tokens"]],
+      "may": "Answer with one model from the list.",
+      "may_not": "Start a worker, write a file, reach the records.",
+      "runs_on": "A local model on this machine, planned",
+      "files": ["ccbridge/config.py"],
+      "elsewhere": ["until then: the model in the settings, or the orchestrator's choice for one task"],
+      "next": [{"say": "Worth building only if it beats the simple rule of one fixed model. Test it on finished tasks first, where the right choice is known."}]
+    },
+    {
+      "id": "builder", "name": "Builder", "at": [2, 1], "state": "used", "counts": "role.builder",
+      "shows": {"handovers": ["{tasks} task(|s)", "{count} turn(|s)"], "time": ["{seconds} of work"], "cost": ["{usd}", "{tokens} tokens"]},
+      "parts": [
+        {"name": "30B", "long": "30B model on this machine", "counts": "builder.local"},
+        {"name": "Sonnet", "counts": "builder.sonnet"},
+        {"name": "Opus", "counts": "builder.opus"},
+        {"name": "Fable", "counts": "builder.fable"}
+      ],
+      "part_shows": {"handovers": ["{count}"], "time": ["{seconds}"], "cost": ["{usd}"]},
+      "job": "Writes code and tests for one task in its own copy of the repository.",
+      "numbers": [["{seconds}", "of work"], ["{tokens}", "tokens"], ["{usd}", "plan value"]],
+      "may": "Edit its own copy, run tests, ask, propose a result.",
+      "may_not": "Merge, push, touch another task, reach the lab without Mast.",
+      "runs_on": "Claude Code, several at once",
+      "files": ["ccbridge/contract.py", "ccbridge/orchestrator_rules/roles/builder.md"],
+      "next": [
+        {"when": ["builder.local.count", ">", 0], "say": "The model on this machine did {builder.local.count} turn(|s). Compare how often the gate sent its work back with the others."},
+        {"when": ["role.builder.usd", ">", 0], "say": "A turn cost {usd_each} on average. Smaller tasks on a smaller model are the first thing to test with Eureka."},
+        {"say": "Smaller tasks on a smaller model are the first thing to test with Eureka."}
+      ]
+    },
+    {
+      "id": "mast", "name": "Mast", "at": [3, 1], "state": "idle", "counts": "role.mast",
+      "shows": {"handovers": ["{count} lab call(|s)"], "time": [], "cost": ["no tokens"]},
+      "job": "Stands between a worker and hostile material, marks what tries to give orders.",
+      "numbers": [["{count}", "lab call(|s)"]],
+      "may": "Pass, mark or stop each lab tool call.",
+      "may_not": "Be switched off by a worker.",
+      "runs_on": "Its own server beside the worker",
+      "files": ["ccbridge/untrusted.py", "ccbridge/ext.py"],
+      "elsewhere": ["the repositories mast and ccbridge-mast"],
+      "next": [
+        {"when": ["role.mast.count", ">", 0], "say": "Read its audit log: a mark that was a false alarm costs a worker a turn."},
+        {"say": "No lab call is counted in this range. It works only when a task uses lab tools."}
+      ]
+    },
+    {
+      "id": "reviewer", "name": "Reviewer", "at": [1, 2], "state": "used", "counts": "role.reviewer",
+      "shows": {"handovers": ["{count} review(|s)", "{findings} finding(|s)"], "time": ["{seconds} of work"], "cost": ["{usd}", "{tokens} tokens"]},
+      "job": "Reads the change with fresh eyes and tries to break it.",
+      "numbers": [["{findings}", "finding(|s)"], ["{median}", "each review"], ["{usd}", "plan value"]],
+      "may": "Read everything, run demos in a throw-away copy.",
+      "may_not": "Edit the code it reviews.",
+      "runs_on": "Claude Code, a new session each time",
+      "files": ["ccbridge/orchestrator_rules/roles/reviewer.md", "ccbridge/orch_review.py", "ccbridge/review_delta.py"],
+      "next": [
+        {"when": ["role.reviewer.findings", ">", 0], "say": "{findings} finding(|s), {link.finding.usd_each} of plan value for each. Watch the later rounds of one task: a round that finds nothing can go."},
+        {"when": ["role.reviewer.count", ">", 0], "say": "The reviews of this range found nothing. Check that they looked at the risky part before you trust that."},
+        {"say": "No review began in this range. Work that merges without one has only the gate and the tests behind it."}
+      ]
+    },
+    {
+      "id": "gate", "name": "Gate", "at": [2, 2], "state": "used", "counts": "role.gate",
+      "shows": {"handovers": ["{passed} passed", "{failed} failed"], "time": ["{median} per check"], "cost": ["no tokens"]},
+      "job": "Runs the check of each result. Nothing counts as done without it.",
+      "numbers": [["{passed}", "passed"], ["{failed}", "failed"], ["{longest}", "longest check"]],
+      "may": "Accept or refuse a result, end a session that runs too long.",
+      "may_not": "Change a check: only the orchestrator can.",
+      "runs_on": "beacon, plain code without a model",
+      "files": ["ccbridge/ledgerio.py", "ccbridge/orch_vlint.py"],
+      "elsewhere": ["the repository beacon"],
+      "next": [
+        {"when": ["role.gate.failed", ">", 0], "say": "{failed} result(|s) (was|were) not true when offered. Look at which checks caught them, and give the tasks without such a check one."},
+        {"say": "No result was refused in this range. A check that never fails may be too weak: try one on broken code."}
+      ]
+    },
+    {
+      "id": "lab", "name": "Lab machines", "at": [3, 2], "state": "planned", "counts": "role.lab",
+      "shows": {"handovers": ["{count} run(|s)"], "time": [], "cost": ["no tokens"]},
+      "job": "Kali and Windows, cut off from the network, for samples.",
+      "numbers": [["{count}", "run(|s)"]],
+      "may": "Run a sample, go back to a clean snapshot.",
+      "may_not": "Reach the internet, your network or this machine.",
+      "runs_on": "Virtual machines on this machine, through labhand",
+      "files": ["ccbridge/untrusted.py"],
+      "elsewhere": ["the repository labhand"],
+      "next": [{"say": "First an isolated network, then a clean snapshot that is restored before each sample. What runs inside is not counted yet."}]
+    },
+    {
+      "id": "merge_queue", "name": "Merge queue", "at": [1, 3], "state": "used", "counts": "role.merge_queue",
+      "shows": {"handovers": ["{count} green run(|s)", "{red} red"], "time": ["{median} per run"], "cost": ["no tokens"]},
+      "job": "Tests main plus the finished work, then merges.",
+      "numbers": [["{count}", "green run(|s)"], ["{red}", "red result(|s)"], ["{median}", "a run"]],
+      "may": "Merge when everything is green.",
+      "may_not": "Merge a red batch, skip a test.",
+      "runs_on": "Plain code on this machine",
+      "files": ["ccbridge/mergeq.py", "ccbridge/mergeq_run.py"],
+      "elsewhere": ["the setting merge_suite"],
+      "next": [
+        {"when": ["link.ready.median", ">", 600], "say": "Finished work waited {link.ready.median} for it, once {link.ready.longest}, and a run takes {median}. A faster test suite is worth more here than a faster worker."},
+        {"when": ["role.merge_queue.count", ">", 0], "say": "A run takes {median}, and finished work waited {link.ready.median}. Look here again when that wait passes ten minutes."},
+        {"say": "It merged nothing in this range. Work merged without it was not tested together with main."}
+      ]
+    },
+    {
+      "id": "github", "name": "main and GitHub", "at": [0, 3], "state": "used", "counts": "role.github",
+      "shows": {"handovers": ["{count} on main"], "time": [], "cost": ["no tokens"]},
+      "job": "The accepted code, and its copy outside this machine.",
+      "numbers": [["{queued}", "merged by the queue"], ["{direct}", "merged without it"]],
+      "may": "Take a merge that was tested, and your push.",
+      "may_not": "Accept rewritten history.",
+      "runs_on": "git, GitHub",
+      "files": ["ccbridge/worktree.py", "ccbridge/orch_finish.py"],
+      "next": [
+        {"when": ["role.github.direct", ">", 0], "say": "{direct} task(|s) reached main without the queue. Each should have a written reason."},
+        {"say": "Pushes are not counted yet: this map cannot say how far GitHub is behind main."}
+      ]
+    },
+    {
+      "id": "postgresql", "name": "PostgreSQL", "at": [0, 4], "span": 2, "state": "planned",
+      "shows": {"handovers": ["every arrow above becomes a row here"]},
+      "job": "One database server for the factory and every product.",
+      "numbers": [],
+      "may": "Hold plans, tasks, events, queues.",
+      "may_not": "Let one product read another.",
+      "runs_on": "A container on this machine, planned",
+      "files": ["ccbridge/mapfacts.py"],
+      "elsewhere": ["the storage design (STORE.md)"],
+      "next": [{"say": "It will feed this map in the same shape as today's files. With it, what is not measured now (messages, choices, pushes) gets a number."}]
+    },
+    {
+      "id": "langfuse", "name": "Langfuse", "at": [2, 4], "span": 2, "state": "planned",
+      "shows": {"handovers": ["what the AI in your products did and cost"]},
+      "job": "Shows what the AI inside a product was asked, what it did, what it cost and how good it was.",
+      "numbers": [],
+      "may": "Record what a product chooses to send.",
+      "may_not": "Record the factory by default.",
+      "runs_on": "Containers on this machine, planned",
+      "files": [],
+      "elsewhere": ["not there yet"],
+      "next": [{"say": "It is for products with AI inside. The factory itself is covered by this map."}]
+    }
+  ],
+  "connections": [
+    {"from": "ve", "to": "orchestrator", "counts": "link.message", "shows": {"handovers": ["{count} message(|s)"]}},
+    {"from": "orchestrator", "to": "ve", "counts": "link.notice", "shows": {"handovers": ["{count} notice(|s)"]}},
+    {"from": "orchestrator", "to": "eureka", "counts": "link.ask", "shows": {"handovers": ["{count} question(|s)"]}},
+    {"from": "eureka", "to": "orchestrator", "counts": "link.reply", "shows": {"handovers": ["{count} answer(|s)"], "time": ["{median} each"]}},
+    {"from": "orchestrator", "to": "decider", "counts": "link.route", "state": "planned", "shows": {"handovers": ["which model?"]}},
+    {"from": "decider", "to": "builder", "counts": "link.choice", "state": "planned", "shows": {"handovers": ["the choice"]}},
+    {"from": "orchestrator", "to": "builder", "counts": "link.task", "shows": {"handovers": ["{count} hand-over(|s)"], "time": ["{median} per turn"], "cost": ["{usd_each} per turn"]}},
+    {"from": "builder", "to": "orchestrator", "counts": "link.question", "shows": {"handovers": ["{count} question(|s)"], "time": ["{median} for an answer"]}, "slow": "a worker's question waits {median} for its answer, the longest {longest}"},
+    {"from": "builder", "to": "gate", "counts": "link.result", "shows": {"handovers": ["{count} result(|s)"], "time": ["checked in {median}"]}, "slow": "a result waits {median} for its check, the longest {longest}"},
+    {"from": "gate", "to": "builder", "counts": "link.back", "shows": {"handovers": ["{count} sent back"]}},
+    {"from": "orchestrator", "to": "reviewer", "counts": "link.review", "shows": {"handovers": ["{count} review(|s)"], "time": ["{median} each"], "cost": ["{usd_each} each"]}},
+    {"from": "reviewer", "to": "orchestrator", "counts": "link.finding", "shows": {"handovers": ["{count} finding(|s)"], "cost": ["{usd_each} per finding"]}},
+    {"from": "reviewer", "to": "gate", "counts": "link.judged", "shows": {"handovers": ["{count} result(|s)"], "time": ["checked in {median}"]}, "slow": "a review's result waits {median} for its check, the longest {longest}"},
+    {"from": "reviewer", "to": "merge_queue", "counts": "link.ready", "shows": {"handovers": ["{count} finished task(|s)"], "time": ["waited {median}"]}, "slow": "finished work waits {median} for its merge, the longest {longest}"},
+    {"from": "merge_queue", "to": "github", "counts": "link.merge", "shows": {"handovers": ["{count} merged"], "time": ["{median} per run"], "cost": ["no tokens"]}},
+    {"from": "merge_queue", "to": "builder", "counts": "link.red", "shows": {"handovers": ["{count} red test run(|s)"]}},
+    {"from": "builder", "to": "mast", "counts": "link.labcall", "shows": {"handovers": ["{count} lab call(|s)"]}},
+    {"from": "mast", "to": "lab", "counts": "link.labrun", "shows": {"handovers": ["{count} run(|s)"]}}
+  ]
+}

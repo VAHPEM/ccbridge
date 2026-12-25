@@ -1,0 +1,24 @@
+[Unit]
+Description=k3s, the place where products run
+Requires=products-guard.service
+After=products-guard.service network-online.target
+Wants=network-online.target
+
+[Service]
+Type=notify
+ExecStartPre=-/sbin/modprobe br_netfilter
+ExecStartPre=-/sbin/modprobe overlay
+ExecStartPre=/usr/bin/install -D -m 600 /etc/rancher/k3s/cluster.yaml /var/lib/rancher/k3s/server/manifests/products.yaml
+ExecStart=/usr/local/bin/k3s server
+KillMode=process
+Delegate=yes
+LimitNOFILE=1048576
+LimitNPROC=infinity
+LimitCORE=infinity
+TasksMax=infinity
+TimeoutStartSec=0
+Restart=always
+RestartSec=5s
+
+[Install]
+WantedBy=multi-user.target

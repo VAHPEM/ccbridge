@@ -176,17 +176,17 @@ class PlusMenu(unittest.TestCase):
             return [t.plus().getAttribute("disabled"), items(), at(), t.plus().getAttribute("title")];
           };
           const t = await H.boot({hash: "#/terminal/mast"});
-          t.add("Terminal"); t.add("Terminal"); t.add(); t.add(); t.add(); await t.settle();
-          return {three: await see([null, P, P, P]), shell: await see([P, P]), full: await see([P, P, P, P]),
-                  eureka: await see([null, P, P, P, null, null, null, P]), fast: [t.split().map((x) => x.k), %s]};
+          t.add("Terminal"); t.add("Terminal"); for (let i = 0; i < 6; i++) t.add(); await t.settle();
+          return {five: await see([null, P, P, P, P, P]), shell: await see([P, P]), full: await see([P, P, P, P, P, P]),
+                  eureka: await see([null, P, P, P, P, P, null, P]), fast: [t.split().map((x) => x.k), %s]};
         """ % (self.MENU, POSTS))
-        self.assertEqual(out["three"][:3], [None, [["Claude Code", True, "at most 3 Claude Code panes"], ["Terminal", False, ""]], "Terminal"])
+        self.assertEqual(out["five"][:3], [None, [["Claude Code", True, "at most 5 Claude Code panes"], ["Terminal", False, ""]], "Terminal"])
         self.assertEqual(out["shell"][:3], [None, [["Claude Code", False, ""], ["Terminal", True, "already open"]], "Claude Code"])
         self.assertEqual(out["full"][:2], ["", []])
         self.assertIn("close one first", out["full"][3])
-        self.assertEqual(out["eureka"], out["three"])         # pane 7 takes no Terminal-tab slot (G-13: Eureka tab)
-        self.assertEqual(out["fast"][0], ["pane0", "pane1", "pane2", "pane3"])
-        self.assertEqual(sorted(p for _, p in out["fast"][1]), [0, 1, 2, 3])
+        self.assertEqual(out["eureka"], out["five"])         # pane 7 takes no Terminal-tab slot (G-13: Eureka tab)
+        self.assertEqual(out["fast"][0], ["pane%d" % n for n in range(6)])
+        self.assertEqual(sorted(p for _, p in out["fast"][1]), [0, 1, 2, 3, 4, 5])
 
 
 @unittest.skipIf(NODE is None, "node not installed")

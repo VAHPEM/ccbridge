@@ -280,6 +280,17 @@ class TestJobUsageComplete(Base):
         old = {k: v for k, v in jobtokens.measure(b).items() if k != "usd_own_by_session"}
         self.assertAlmostEqual(jobtokens.add(jobtokens.clean(old), jobtokens.clean(old))["usd"], one)
 
+    def test_usage_resume_right_after_the_last_message_counts_only_its_own(self):
+        # measured on a real session (25 Dec 2026): resumed 1 s after its last message, the second job had counted all three
+        self.transcript("r2", [msg("m1", usage(2, 20636, 11901, 92), ts=T0 + 2), msg("m2", usage(2, 150, 32537, 144), ts=T0 + 4),
+                               msg("m3", usage(2, 204, 32687, 5), ts=T0 + 7)])
+        a = self.job(init("r2") + msg("m1", usage(2, 20636, 11901, 1)) + msg("m2", usage(2, 150, 32537, 1)), ended_ts=T0 + 4.5)
+        b = self.job(init("r2") + msg("m3", usage(2, 204, 32687, 1)))
+        b.update(started_ts=T0 + 5, ended_ts=T0 + 8)
+        ua, ub = jobtokens.measure(a), jobtokens.measure(b)
+        self.assertEqual((ua["total"], ub["total"]), (32631 + 32833, 32898))
+        self.assertEqual(jobtokens.add(ua, ub)["total"], 98362)
+
     def test_usage_sessions_fallback_resumed_session_counted_once(self):
         # no transcripts: `modelUsage` / `total_cost_usd` are running totals that `--resume` restores (measured on
         # real resumed sessions); the resuming job counts only what it added

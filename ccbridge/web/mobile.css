@@ -22,32 +22,36 @@ color:var(--fg);font:16px var(--f)}
 .tbody .xterm{touch-action:pan-x pinch-zoom}}
 @media (max-width: 600px){
 body{min-width:0;font-size:15px;-webkit-text-size-adjust:100%}
-/* header: the crumb with the tabs' button on its right (one line), the filter under it; the tabs fold into that button
-   (the current tab, what needs Ve) and open under it as a dropdown list (#nav `navopen`); Devices and Stop all /
-   Restart all on their own line */
-.top{padding:calc(8px + env(safe-area-inset-top)) 12px 0;position:relative}
-.topline{flex-wrap:wrap;gap:6px}
-.crumb{flex:1 1 0;flex-wrap:wrap;height:auto;min-height:40px}.crumb a{display:inline-flex;align-items:center;min-height:40px}.crumb .pill{max-width:100%}
-.navbtn{display:inline-flex;align-items:center;gap:6px;flex:none;min-height:40px;max-width:60%;padding:0 12px;
-border:1px solid var(--bd);border-radius:6px;background:var(--btn);color:var(--fg);font:600 15px var(--f);white-space:nowrap}
-.navbtn .nbn{overflow:hidden;text-overflow:ellipsis}
-.navbtn[aria-expanded="true"]{background:var(--on)}
+/* the rail is a bar at the bottom (six links, always there); the header above the page wraps */
+:root{--bar:calc(3.7rem + env(safe-area-inset-bottom))}
+body{display:block;padding-bottom:var(--bar)}
+.rail{position:fixed;z-index:50;top:auto;left:0;right:0;bottom:0;height:var(--bar);flex-direction:row;gap:0;overflow:visible;
+padding:.2rem 4px env(safe-area-inset-bottom);border-right:0;border-top:1px solid var(--p-line)}
+.rail::before{display:none}
+.rl{flex:1 1 0;min-width:0;min-height:44px;justify-content:center;gap:.15rem;padding:.2rem 0;font-size:14px;letter-spacing:-.02em}.rl .c{top:0;right:12%}
+.shell{min-height:calc(100svh - var(--bar))}
+.top{padding:calc(8px + env(safe-area-inset-top)) 12px 8px}
+.crumb{flex:1 1 100%;flex-wrap:wrap;min-height:40px}.crumb a{display:inline-flex;align-items:center;min-height:40px}.crumb .pill{max-width:100%}
+.fbox{flex:1 1 100%}.found{width:100%}
 .filter{width:100%;font-size:16px;min-height:40px}
-.navline{flex-direction:column;align-items:stretch;gap:4px}
-.nav{display:none}
-.nav.navopen{display:flex;flex-direction:column;gap:2px;position:absolute;z-index:50;right:12px;
-top:calc(52px + env(safe-area-inset-top));min-width:220px;max-width:calc(100vw - 24px);margin:0;padding:6px;
-background:var(--inset);border:1px solid var(--bd);border-radius:8px;box-shadow:0 8px 24px rgba(0,0,0,.4)}
-.nav a,.subnav a{min-height:40px;padding:8px 10px}
-.nav.navopen a{min-height:44px;padding:8px 12px;border-bottom:0;border-radius:6px}
-.nav.navopen a.on{background:var(--on);border-bottom:0}
+.hclock{display:none}.tools{flex:1 1 100%}.hseg{flex:1}.hseg button{flex:1;min-height:40px;padding:0 .5rem;white-space:nowrap}
+.subnav a{min-height:40px;padding:8px 10px}
+/* Home: one column; two tiles a line, the lanes' names above their charts */
+.hcols{display:flex;flex-direction:column;align-items:stretch}.hmain,.haside{display:contents}.hp-needs{order:-1}   /* what needs Ve comes first */
+.hpage,.ppage{padding:0 12px 12px}.home{min-width:0}
+.htiles{grid-template-columns:repeat(2,minmax(0,1fr))}.htile{padding:.7rem .8rem}.htv b{font-size:1.7rem}.htv span{overflow:hidden;text-overflow:ellipsis}
+.hp{padding:.8rem .8rem .3rem}.hp-lanes>.hhead .hnote{display:none}
+.hlane{grid-template-columns:minmax(0,1fr) auto;gap:.2rem .8rem}.hlane .hplot{grid-column:1/-1;order:3}.haxis>div:not(.hplot){display:none}
+.hcharts{max-height:none}.htasks{margin-right:0;overflow:visible}.hchart .hplot{height:5rem}.htask{padding:.3rem 0}
+.hstate{max-width:9rem}.hbtn,.hsel{min-height:40px}.hbtn{display:inline-flex;align-items:center;justify-content:center}
+.hrow{min-height:44px}.hrp{grid-template-columns:8rem minmax(0,1fr) 3.6rem}
 .subnav{flex-wrap:wrap;overflow-x:visible}
-.ctl{flex-wrap:wrap;padding-bottom:8px}
+.ctl{flex-wrap:wrap}
 .banner{padding:6px 12px}
 /* pages: one column */
 .page,.dash{grid-template-columns:minmax(0,1fr);gap:16px;padding:12px;max-width:100%}
 .title{flex-wrap:wrap}
-.bc a{display:inline-flex;align-items:center;min-height:40px}
+.bc a,.title .tracel{display:inline-flex;align-items:center;min-height:40px}
 .bh{flex-wrap:wrap;padding:10px 12px;gap:8px}
 .row{grid-template-columns:24px minmax(0,1fr);gap:4px 10px;padding:10px 12px}
 .row>:nth-child(n+3){grid-column:2}
@@ -85,33 +89,23 @@ background:var(--inset);border:1px solid var(--bd);border-radius:8px;box-shadow:
 .tside.tlistopen{border-bottom:1px solid var(--bdm);padding-bottom:8px}
 .tfilter{font-size:16px;min-height:40px}
 .ttitle{flex-wrap:wrap;gap:8px}
-.tgrid,.tgrid.n3,.tgrid.n4,.tgrid.max{grid-auto-rows:calc(100svh - 16px - env(safe-area-inset-top) - env(safe-area-inset-bottom));gap:10px}
+.tgrid,.tgrid.n3,.tgrid.n4,.tgrid.max{grid-auto-rows:calc(100svh - 16px - env(safe-area-inset-top) - var(--bar));gap:10px}
 .tgrid.max{grid-template-rows:none}
 .tbody{min-height:160px}
 .tch{gap:6px;padding:6px 8px}
 .tsel{font-size:16px;max-width:110px;min-height:40px}
 .tmenu{max-width:calc(100vw - 24px)}
-/* Eureka and Overview: the cards' terminals as tall as the screen allows */
+/* Eureka: the cards' terminals as tall as the screen allows */
 .ecard .tbody{height:55svh}
-.ovmain{height:calc(100svh - 120px)}
-/* Log tab: rows wrap (the message on its own line), the dropdowns fit the width */
-.lgdbtn{max-width:100%;min-height:40px}
-.lgmenu{min-width:0;width:calc(100vw - 24px);max-width:calc(100vw - 24px)}
-.lgmenu a{min-height:40px}
-.lgf{font-size:16px;width:100%}
-.lgrow,.lgrow.lgc,.lgrow.lgc.t1,.lgrow.lgc.t2,.lgrow.lgo,.lgrow.lgth{display:flex;flex-wrap:wrap;gap:2px 8px;padding:6px 12px}
-.lgrow .lgmsg,.lgrow .lgtext,.lgrow .lgsubj{flex-basis:100%;min-width:0}
-.lglist{font-size:14px}
-.lgthread{margin-left:8px}
 /* tap targets: 40 px at least */
-.tb,.tplus,.tcopy,.ctlb,.pg,.tmi,.sel,.dclose,.dback,.lgbtn,.eureq,.eumore,.trepo,.side a,.dplan,.tpickb{min-height:40px}
+.tb,.tplus,.tcopy,.ctlb,.pg,.tmi,.sel,.dclose,.dback,.eureq,.eumore,.trepo,.side a,.dplan,.tpickb{min-height:40px}
 .tb,.tplus,.tcopy,.ctlb,.pg{display:inline-flex;align-items:center;justify-content:center}
 .tx,.tdel,.tplans,.repo h3 .rdel{min-width:40px;min-height:40px}
 .tdel{top:6px}.tplans{top:6px}
 /* text: 14 px at least (the status icons' glyphs keep their size) */
-.crumb .pill,.ctl,.dev,.ctlb,.ctlbody,.nav .c,.subnav .c,.bh .c,.banner,.side h4,.side .n,.small,.sel,.row .sub,.row .meta,.lbl,
+.crumb .pill,.ctl,.dev,.ctlb,.ctlbody,.subnav .c,.bh .c,.banner,.side h4,.side .n,.small,.sel,.row .sub,.row .meta,.lbl,
 .need,.chip,.repo .m,.sum div,.col h5,.nowave h5,.job,.job .js,.job .d,.job .jm,.st .id,.st .r,.chev,.log,.kv,.tlh,.tlh .id,
 .tlb,.chip.warn,.repo h3 .chip.warn,.usage .ualert,.usage .urow,.dsh,.thd,.trepo .tp,.ttitle .pill,.ttitle .thidden,.tmi,.tmn,
 .tctx,.trun,.tch .tst,.tb,.tmsg,.thint,.tcmd,.tcopy,.trst,.twait,.tquiet,.trunning,.tnone,.dplans .dsh .c,.dplan .dps,.dplan .dpw,.dplan .dpd,.dback,
-.dmore,.euh,.eur .id,.eur .euu,.eur .euw,.eureq,.eumore,.repo h3 .rrm,.repo h3 .rmark,.lgmenu a .n,.lgtag,.lgrow.lgnote,
-.lgtday,.elive,.einfo,.erepo,.ewhen,.echip,.ovstate,.ovfhead,.ovcard,.ovrepo,.ovcount,.ovevents,.ovtime,.ovpl,.ovkind{font-size:14px}}
+.dmore,.euh,.eur .id,.eur .euu,.eur .euw,.eureq,.eumore,.repo h3 .rrm,.repo h3 .rmark,
+.elive,.einfo,.erepo,.ewhen,.echip,.title .tracel{font-size:14px}}

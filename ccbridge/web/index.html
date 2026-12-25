@@ -12,11 +12,9 @@
 <link rel="manifest" href="/web/manifest.webmanifest">
 <link rel="apple-touch-icon" href="/web/apple-touch-icon.png">
 <link rel="stylesheet" href="/web/board.css">
-<link rel="stylesheet" href="/web/logs.css">
 <link rel="stylesheet" href="/web/eureka_tab.css">
-<link rel="stylesheet" href="/web/overview_tab.css">
+<link rel="stylesheet" href="/web/shell.css">
 <link rel="stylesheet" href="/web/mobile.css">
-<script src="/web/logs.js" defer></script>
 <script src="/web/board_base.js" defer></script>
 <script src="/web/board_data.js" defer></script>
 <script src="/web/board_model.js" defer></script>
@@ -28,21 +26,25 @@
 <script src="/web/board_repo.js" defer></script>
 <script src="/web/board_plan.js" defer></script>
 <script src="/web/board_dialog.js" defer></script>
+<script src="/web/home_model.js" defer></script>
+<script src="/web/home.js" defer></script>
 <script src="/web/board.js" defer></script>
 </head>
 <body>
+<nav id="nav" class="rail" aria-label="Main"></nav>
+<div class="shell">
 <header class="top">
-  <div class="topline">
-    <div id="crumb" class="crumb"><a class="o b">ccbridge</a></div>
+  <div id="crumb" class="crumb"><span class="o b">ccbridge</span></div>
+  <div class="fbox">
     <input id="filter" class="filter" type="search" placeholder="Filter  ( / )" autocomplete="off" spellcheck="false" aria-label="filter">
+    <div id="found" class="found hidden" role="listbox" aria-label="Found"></div>
   </div>
-  <div class="navline">
-    <nav id="nav" class="nav" aria-label="sections"></nav>
-    <div id="dev" class="dev"></div>
-    <div id="ctl" class="ctl" role="group" aria-label="stop or restart everything"></div>
-  </div>
+  <div id="tools" class="tools"></div>
+  <div id="dev" class="dev"></div>
+  <div id="ctl" class="ctl" role="group" aria-label="stop or restart everything"></div>
 </header>
 <div id="banner" class="banner hidden" role="status"></div>
 <div id="page" class="dash"></div>
+</div>
 </body>
 </html>

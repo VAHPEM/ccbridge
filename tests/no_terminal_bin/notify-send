@@ -1,0 +1,3 @@
+#!/bin/sh
+# Test shim (tests/no_real_terminal.py puts this directory first on PATH): a board a test starts notifies nobody.
+exit 0

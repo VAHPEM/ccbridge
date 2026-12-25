@@ -15,7 +15,7 @@ from pathlib import Path
 from . import box, config, mergeq_guards, testenv_broker, worktree
 
 SUITE_REC = "suite.json"
-FAIL_RE = re.compile(r"^(?:FAILED|ERROR) ((?:\S*?\[[^\]]*\](?=(?: - |$))|\S+))", re.M)
+FAIL_RE = re.compile(r"^(?:FAILED|ERROR) ([^\s\[]*\[.*?\](?= - |$)|\S+)", re.M)
 
 
 def _git(args, cwd, env=None, data=None):

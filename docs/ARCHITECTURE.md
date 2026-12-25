@@ -1274,7 +1274,11 @@ under `/home`. An orphan's parent is pid 1 or the user's own `systemd --user` (`
 parent of the whole login session: Stop all and pause climb from a kill-tagged process only through tagged ones
 (`procenv.top`), and take the tree only when the parent of its top is one of those two. The sweep after a job kills an
 orphan for its folder only when that process surely has no environment, or has the job's kill tag (`jobstray`); there the
-parent can also be any other child subreaper, the one that took the job's runner (meta `adopter`, `jobkill.adopter`; looked up again when the runner sweeps). A terminal or
+parent can also be any other child subreaper, the one that took the job's runner (meta `adopter`, `jobkill.adopter`; looked up again when the runner sweeps). "Started during the job" goes by `ps`
+alone, never by the wall clock: Linux's `ps` shows a start up to a second early, so the runner notes its own (meta
+`runner_start`). Each look of the sweep kills what it knows first and looks for orphans after that; two looks in a row that find nothing
+end it. One it found but did not kill stays noted until it is killed or a `ps` that worked no longer shows it: it is tried again, and
+however the looks end (at most `LOOKS`; a look whose `ps` failed sees nothing) the log names it (`LEFT`, meta `stray`). A terminal or
 editor the user opened there stays; one under a system path gets only a line in the job's runner.log. `term open`
 starts the browser without kill tags and session wiring (`cli_term.browser_env`). `doctor` marks the Mac's rows "Mac
 only" and names each missing piece with its command (`cli_admin.linux_rows`).

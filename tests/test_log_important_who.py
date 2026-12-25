@@ -15,6 +15,12 @@ from test_log_write_cli import home, repo  # noqa: F401  (fixtures)
 CFG = {"log_max_per_min": 100000, "log_max_day_bytes": 50_000_000, "log_keep_days": 14}
 
 
+@pytest.fixture(autouse=True)
+def every_kind(monkeypatch):
+    """Day files from before store.py's step 3 hold lines of every kind: `write` makes such files here."""
+    monkeypatch.setattr(logs, "READ", logs.KINDS + (None,))
+
+
 def put(repo, msg, kind=None, level="info", by="shell"):
     logs.write(msg, repo=str(repo), cfg=CFG, by=by, level=level, kind=kind)
 

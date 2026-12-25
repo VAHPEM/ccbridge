@@ -271,7 +271,8 @@ def _refusal(real, new_name):
         return f"the repo is already named {new_name!r}"
     if os.path.lexists(dest):
         return f"destination exists: {dest}"
-    return in_use(real) or worktree_refusal(real, "a move")
+    from . import store_people
+    return in_use(real) or worktree_refusal(real, "a move") or store_people.rename_refusal(real, dest)
 
 
 def worktree_refusal(real, what):

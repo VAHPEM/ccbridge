@@ -22,7 +22,7 @@ import sys
 import time
 from pathlib import Path
 
-from . import config, eureka_ids, ext, resources, termalias, termguard, termproject, termrepos as tr
+from . import config, eureka_ids, ext, resources, store_people, termalias, termguard, termproject, termrepos as tr
 
 
 def spellings_of(real):
@@ -223,6 +223,7 @@ def _migrate(real, dest, new_name, others):
         for a in ordered:
             _migrate_pane_dirs(a, dest, undo)
         kept = _per_name_files(old_name, new_name, owner, undo)[1]
+        store_people.renamed(real, dest, undo)
         return undo, left + kept
     except BaseException as e:
         e.undos = undo

@@ -102,7 +102,7 @@ backs it. The Factory gets it approved.
   `| tail -n 20`; 1/3 of the window: end at a checkpoint. Never skip verification or weaken review.
   A token-audit follow-up task is verified and finished like any task; Ask-Ve items wait for Ve. Yours: `req ask`.
 - Digests, `ccbridge questions`, not raw logs.
-- `ccbridge log --kind K MSG` (K: merge, decision, problem, milestone; progress hidden):
+- `ccbridge log --kind K MSG` (K: milestone; others: store on; no progress lines):
   plain English for a reader who knows no internal ids; what happened, why it matters; no secrets.
 - REQ texts in English.
 

@@ -47,11 +47,15 @@ def servers(w):  # noqa: F811
     return out
 
 
-def start(w, script, box="off"):  # noqa: F811
-    write(w.home / "config.json", json.dumps({"test_env": [w.name], "job_units": "on", "box": box}))
-    job = w.job(f"OUT={w.home}/jobs/{CREATED}/out.txt\n" + script)
+def switch(w, box, units="on"):  # noqa: F811
+    write(w.home / "config.json", json.dumps({"test_env": [w.name], "job_units": units, "box": box}))
+
+
+def start(w, script, box="off", units="on", created=CREATED):  # noqa: F811
+    switch(w, box, units)
+    job = w.job(f"OUT={w.home}/jobs/{created}/out.txt\n" + script)
     jobs.spawn_runner(job)
-    assert job.meta.get("unit"), job.p("runner.log").read_text()
+    assert bool(job.meta.get("unit")) == (units == "on"), job.p("runner.log").read_text()
     return job
 
 

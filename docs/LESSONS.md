@@ -318,6 +318,8 @@ or splitting a run into parallel tasks. One section per trap. Add one only when 
 - **Rule:** a wait for a process another one starts must cover everything the caller reads next (here
   `graph-server.pid` and the start mark naming the pid the board answers with in `X-Ccbridge-Pid`:
   `boardserver._wait_current`, `-k start_record`), not just the first sign of life.
+- **Again** with the private socket: its record names the pid, so the wait returned before the files were written. The
+  files now get 2 s more (`FILES_WAIT`), then the proven board is taken without them (`-k start_files`).
 
 ## A stale launchd run: the caller's code is older than the checkout
 
@@ -2069,3 +2071,10 @@ Task t1210-101819-ccbridge-terminal-window; code `ccbridge/winstart.py` (opens),
   the awaited line, and the read without a limit held the queue for 900 s.
 - **Rule:** a stand-in package has an `__init__.py` and an environment without `PYTHON*`; a wait for a child's output has a
   bound that ends the child. Run such a test once with PYTHONPATH naming a checkout.
+
+## A refusal before the body was read, over a Unix socket (26 Dec 2026)
+- **Trap:** a server that answers 401 or 413 without reading the body closes at once. Over TCP the client's write mostly still
+  succeeds; over a Unix socket it breaks (`BrokenPipeError`), though the answer already waits to be read.
+- **Showed up:** one test of 1,700, once in several runs, after the tests' HTTP client moved from the port to the socket.
+- **Rule:** a client of the socket ignores a broken write and reads the answer (`boardsock.request`,
+  `board_http.BoardConnection.send`); no answer there is the error. Test it with a body larger than the socket's buffer.

@@ -4,8 +4,8 @@ the board server (docs/design/EUREKA.md "Pane plan").
 
 CLI side (Ve's process): `ensure_open(cfg, repo)` -> "running" | "already running": (1) `termrepos.register(real)`
 (the repo becomes a Terminal repo if it was not one), (2) `boardserver.ensure_server(cfg)` (under launchd when the
-LaunchAgent is loaded: the pane's host is then attributed to the board, LESSONS "TCC") and `boardproof.host` (only
-one's own board gets the login), (3) a one-shot login minted
+LaunchAgent is loaded: the pane's host is then attributed to the board, LESSONS "TCC") and `_prove` (only
+one's own board gets the login: its private socket `boardsock`, else the port, `boardproof.host`), (3) a one-shot login minted
 here (`termauth.new_login(port, secret, ttl=LOGIN_TTL)`: it evicts no browser login and, marked `fixed`, is never
 renewed), `GET /api/term/token` with its cookie, then `POST /api/term/eureka {"repo": key, "op": "open"}` with cookie, `X-CCB-Token` and the board's own
 `Origin`, (4) `termauth.revoke(value)` in a `finally`, on every path. `close(cfg, repo)` does the same with
@@ -27,6 +27,7 @@ the pane must never see that. One flock (`guard_lock()`) serializes `create_task
 checkout: `--worktree auto` takes a worktree, `--worktree no` is refused before the task exists) and `ensure_open`
 (an open checkout-mode task on the checkout, or leftover wiring: the pane waits, `req:wiring` for the Factory, tick
 opens it later). Checkouts are compared by the identity of their git toplevel, never by path strings."""
+import contextlib
 import http.client
 import json
 import os
@@ -226,38 +227,62 @@ def _real(repo):
 
 
 def _http(port, method, path, headers, body=None):
-    """-> (status, JSON doc or {}) from the board on 127.0.0.1:port; PaneError when it cannot be reached. The headers
-    hold a login: once connected, and before they are sent, whose board has the port is looked at again."""
-    from . import boardproof
-    c = http.client.HTTPConnection("127.0.0.1", port, timeout=HTTP_TIMEOUT)
+    """-> (status, JSON doc or {}) from the own board; PaneError when it cannot be reached. The headers hold a login:
+    `boardsock.request` proves whose board it is before they are sent. Without a proven socket (a board from before it,
+    macOS, a record that is not written) the port, with the port's own proof."""
+    from . import boardsock
+    data = json.dumps(body).encode() if body is not None else b""
+    hdrs = dict(headers, Host=f"127.0.0.1:{port}")
+    if data:
+        hdrs.update({"Content-Type": "application/json", "Content-Length": str(len(data))})
     try:
-        data = json.dumps(body).encode() if body is not None else None
-        hdrs = dict(headers, Host=f"127.0.0.1:{port}")
-        if data is not None:
-            hdrs.update({"Content-Type": "application/json", "Content-Length": str(len(data))})
-        c.connect()
-        if boardproof.check(port) is None:
-            raise PaneError(f"board server on port {port} ended meanwhile")
-        c.request(method, path, body=data, headers=hdrs)
-        r = c.getresponse()
-        raw = r.read(65536)
-    except boardproof.NotOwn as e:
-        raise PaneError(str(e)) from e
+        try:
+            status, _, raw = boardsock.request(method, path, headers=hdrs, body=data, timeout=HTTP_TIMEOUT)
+        except boardsock.NotOwn:                         # Stopped too: nothing was sent, so nothing is done twice
+            status, raw = _by_port(port, method, path, hdrs, data)
     except (OSError, http.client.HTTPException) as e:
         raise PaneError(f"board server not reachable on port {port}: {type(e).__name__}: {e}") from e
-    finally:
-        c.close()
     try:
         doc = json.loads(raw.decode("utf-8")) if raw else {}
     except (ValueError, UnicodeDecodeError):
         doc = {}
-    return r.status, doc if isinstance(doc, dict) else {}
+    return status, doc if isinstance(doc, dict) else {}
+
+
+def _by_port(port, method, path, headers, data):
+    """`_http`'s request over 127.0.0.1:port: once connected, and before the login is sent, whose board has the port is
+    looked at again."""
+    from . import boardproof
+    c = http.client.HTTPConnection("127.0.0.1", port, timeout=HTTP_TIMEOUT)
+    try:
+        c.connect()
+        if boardproof.check(port) is None:
+            raise PaneError(f"board server on port {port} ended meanwhile")
+        c.request(method, path, body=data or None, headers=headers)
+        r = c.getresponse()
+        return r.status, r.read(65536)
+    except boardproof.NotOwn as e:
+        raise PaneError(str(e)) from e
+    finally:
+        c.close()
+
+
+def _prove(port, what):
+    """Own board, or PaneError: asked before a login is made. `ensure_server` has waited for the start already."""
+    from . import boardproof, boardsock
+    with contextlib.suppress(boardsock.NotOwn):
+        if boardsock.state() is not None:
+            return
+    try:
+        boardproof.host(port, wait=2.0)
+    except boardproof.NotOwn as e:
+        raise PaneError(str(e) + (f" ({what})" if what and what != "already running" else "")) from e
 
 
 def _post(cfg, real, op, keep=None, by=None, pid=eureka_ids.SHARED):
     """The one-shot login, GET the token, POST /api/term/eureka; the login is revoked on every path. `keep()`
     (reap's close) is asked again once the board runs, right before the POST: true -> "kept", nothing sent."""
-    from . import boardproof, boardserver, termauth
+    from . import boardserver, termauth
     try:
         _, what = boardserver.ensure_server(cfg)
     except Exception as e:  # noqa: BLE001 - any failure to start the board is "no board server"
@@ -265,10 +290,7 @@ def _post(cfg, real, op, keep=None, by=None, pid=eureka_ids.SHARED):
     if keep is not None and keep():
         return "kept"
     port = int(cfg["graph_port"])
-    try:
-        boardproof.host(port, wait=2.0)      # `ensure_server` has waited for the start
-    except boardproof.NotOwn as e:
-        raise PaneError(str(e) + (f" ({what})" if what and what != "already running" else "")) from e
+    _prove(port, what)
     value = termauth.new_login(port, termauth.ensure_secret(), ttl=LOGIN_TTL)
     try:
         auth = {"Cookie": f"{termauth.cookie_name(port)}={value}", "Origin": f"http://127.0.0.1:{port}"}

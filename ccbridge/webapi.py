@@ -328,8 +328,8 @@ def _send(h, status, body, ctype, headers, head):
         h.wfile.write(body)
 
 
-def route(h, head=False):
-    """Answer `h` (a graphserver.Handler, Host already checked) when its path is the API, `/` or `/web/...`.
+def route(h, person, head=False):
+    """Answer `person` on `h` (a graphserver.Handler, Host already checked) when its path is the API, `/` or `/web/...`.
     -> True when answered, False for every other path (served as static beacon_runs)."""
     path = h.path.split("?", 1)[0].split("#", 1)[0]
     root, web = h.directory, getattr(h, "web_dir", None) or str(DEFAULT_WEB)

@@ -13,7 +13,7 @@ A new `ccbridge/*.py` gets a row here and there (`tests/test_claude_md.py`).
 | `cli_ledger.py` | `questions`, `answer`, `verify`, `accept`, `reject` ... |
 | `cli_board.py` `cli_admin.py` | `resources`, `board`, `tick`; `config`, `doctor`, `cleanup` |
 | `cli_stray.py` `cli_frozen.py` | `stray`; `refresh-frozen` |
-| `cli_app.py` `deskapp.py` `deskapp_win.py` `deskapp_install.py` `cli_autostart.py` `autostart_linux.py` | `app`: Linux window; `serve`, `autostart` |
+| `cli_app.py` `deskapp.py` `deskapp_win.py` `deskapp_install.py` `cli_autostart.py` `autostart_linux.py` `boarddial.py` | `app`: Linux window, `app dial`; `serve`, `autostart` |
 | `orchestrator.py` `orch_base.py` | facade: every `orch_*` name; `refuse_inside_worker`, `ledger_op` |
 | `orch_tasks.py` | lifecycle |
 | `orch_finish.py` `orch_trailers.py` `orch_incommit.py` | finish, abandon, teardown / trailers / `--in` |
@@ -24,7 +24,7 @@ A new `ccbridge/*.py` gets a row here and there (`tests/test_claude_md.py`).
 | `orch_auto.py` `orch_trigger.py` `orch_vlint.py` `next_step.py` `cli_next.py` | auto round, `continue` log, verify lint; next step by rule |
 | `resources.py` | `--hold`, THE start lock `lock()`, `arbiter_order` |
 | `tasks.py` `ledgerio.py` | task dossier; channel into beacon's ledger |
-| `boardserver.py` `boardproof.py` `proctree.py` `procenv.py` | `ensure_server`; whose board has the port; tree kill, env |
+| `boardserver.py` `boardsock.py` `boardproof.py` `proctree.py` `procenv.py` | `ensure_server`; private socket; whose board has the port; tree kill, env |
 | `bootinfo.py` `health.py` `recover.py` `recover_jobs.py` | boot, memory, holds, lost jobs |
 | `stopall.py` `stopall_parts.py` `stopall_vms.py` `stopall_bg.py` `stopall_safe.py` `cli_stopall.py` `launchlog.py` `pause.py` `pause_back.py` `pause_step.py` `pause_ollama.py` `cli_pause.py` | stop, pause |
 | `worktree.py` `graphserver.py` | git: commit, merge, backups; board server |

@@ -174,8 +174,8 @@ def read_body(h):
     return doc if isinstance(doc, dict) else (400, "body must be a JSON object")
 
 
-def route(h, method, head=False):
-    """Answer an `/api/term/...` request -> True; False for any other path (the caller goes on as before)."""
+def route(h, method, person, head=False):
+    """Answer `person`'s `/api/term/...` request -> True; False for any other path (the caller goes on as before)."""
     url = urlsplit(h.path)
     path = url.path
     if not path.startswith("/api/term/"):

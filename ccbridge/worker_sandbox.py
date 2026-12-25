@@ -10,7 +10,7 @@ import re
 from . import billing, config, leanstart, mergeq
 
 CCB_NAMES = ("config.json", "tasks", "jobs", "races", "cleanup", "resources.lock", "graph-server.pid",
-             "graph-server.log", "briefs", "reviews", "evidence", "term", "mast-stage")
+             "graph-server.log", "briefs", "reviews", "evidence", "term", "mast-stage", "run")
 
 
 def _x(p):

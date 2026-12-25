@@ -178,6 +178,9 @@ None here yet; layout from `eureka_store.py`.
 | `graph-server.kick.json` | boardserver | boardserver | per restart | - | rewritten | file: as above |
 | `graph-server.pid` | boardserver | boardserver, stop, proctree | per start | 7 | rewritten | file: a process's identity |
 | `graph-server.lock` | boardserver | - | held over a start | 0 | for ever | file: held across subprocesses |
+| `run/<name>.json` | boardsock | boardsock, boardserver, boarddial | per start | 150 | rewritten | file: a process's identity, read before a byte is sent |
+| `run/<name>.lock` | boardsock | - | held while the server lives | 0 | for ever | file: the kernel frees it with the process |
+| `run/<name>.sock` | boardsock | every client of the board | per start | 0 | for ever | file: a socket, no data |
 | `graph-server.log` | graphserver | a person | **every request** | 349k in 2.5 h | for ever | file, but only errors, cut at 1 MB: request lines are the "silent logging" Ve wants gone |
 | `autostart.log` | cli_autostart | a person | per login | - | for ever | file: launchd appends to it |
 | `app/window.json` | deskapp | deskapp | when the desktop window closes or changes | 81 | rewritten | file: this screen's window size; read before the board answers |

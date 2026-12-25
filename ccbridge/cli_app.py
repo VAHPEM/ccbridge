@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """CLI: `app` opens the run board in its own window (`deskapp`, `deskapp_win`); `app install | uninstall | status`
-handle its launcher (`deskapp_install`). Linux only. The window is a process of its own (`python -m
+handle its launcher (`deskapp_install`); `app dial` serves a client on another machine (`boarddial`). Linux only. The window is a process of its own (`python -m
 ccbridge.deskapp_win`, a new session, `deskapp.window_env`), so it outlives the shell or pane that opened it; its output goes to
 <CCBRIDGE_HOME>/app/app.log (0600)."""
 import os
@@ -40,6 +40,17 @@ def open_app():
     return 1
 
 
+def dial():
+    """`app dial` (`boarddial`): a worker is refused before anything is opened; every error is exit 1 on stderr."""
+    try:
+        orchestrator.refuse_inside_worker()      # it hands out a login to the Terminal tab
+    except orchestrator.OrchestratorError as e:
+        print(f"ccbridge: {e}", file=sys.stderr)
+        return 1
+    from . import boarddial
+    return boarddial.main()
+
+
 def app_parser(sub):
     p = sub.add_parser("app", help="open the run board in its own full-screen window, logged in (Linux; F11: a normal "
                        "window)")
@@ -47,12 +58,16 @@ def app_parser(sub):
     ops.add_parser("install", help="put a launcher in the app menu and an icon on the desktop")
     ops.add_parser("uninstall", help="remove both and the icon files")
     ops.add_parser("status", help="whether they are there, current and trusted (exit 1: not)")
+    ops.add_parser("dial", help="join standard input and output to the board, for a client on another machine that "
+                   "starts it over SSH; prints frames only, starts no board")
     p.set_defaults(fn=cmd_app)
 
 
 def cmd_app(args):
     if not proctree._linux():
         raise UsageError(LINUX_ONLY)
+    if args.op == "dial":
+        return dial()
     if args.op == "status":
         from . import deskapp_install
         return deskapp_install.status()

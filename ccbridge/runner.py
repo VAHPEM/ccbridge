@@ -165,7 +165,7 @@ def child_env():
     used, no model calls are billed), minus the markers of a Claude Code session we run in (an orchestrator pane:
     `beacon watch` refuses to start with CLAUDECODE set, and a worker must not get the pane's messaging socket) and
     minus ccbridge's own checkout on PYTHONPATH (put there by bin/ccbridge and spawn_runner)."""
-    env = dict(os.environ)
+    env = traceon.clean(os.environ)     # telemetry: only what traceon.start sets
     for key in API_KEYS + SESSION_MARKERS + PANE_VARS:      # nothing of a pane's reaches a worker
         env.pop(key, None)
     root = os.path.realpath(str(config.repo_root()))

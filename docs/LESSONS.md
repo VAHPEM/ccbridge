@@ -1985,3 +1985,10 @@ Task t1210-101819-ccbridge-terminal-window; code `ccbridge/winstart.py` (opens),
 - **Now:** `orch_review.run_demo` runs a demo in `runner.child_env()`; test
   `test_review_demo_env_without_ccbridges_checkout`.
 - **Rule:** a finding that was not reproduced is run once by hand before it is dropped.
+
+## A lock file that is unlinked guards nothing for who opened it before (25 Dec 2026)
+- **Trap:** a runner opened `<job>.lock`, then locked it. In between another runner's sweep found the lock free, removed
+  the folder and unlinked the file: the first one held a lock on a file without a name, and later sweeps could not see it.
+- **Showed up:** `bwrap: Can't find source path .../ccbridge-box/<job>`, now and then, when test files ran side by side.
+- **Rule:** after the lock compare the open file with the one at the path (`box_login._locked`), in the starter and in the
+  sweeper; touch what the lock guards only after that. Simplest: never unlink a lock file.

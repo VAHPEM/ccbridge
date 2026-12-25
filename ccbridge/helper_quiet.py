@@ -29,7 +29,7 @@ OPEN = ("in_progress", "todo")
 SID = re.compile(rb'"session_id": ?"([A-Za-z0-9-]{8,64})"')
 HEAD = 16384                     # bytes of a session file looked at for its id
 # what ccbridge and the session write in a job's folder while it runs; any other file there is a command's
-OWN = frozenset(("meta.json", "meta.lock", "runner.pid", "runner.log", "child.pid", "result.json", "stream.jsonl", "stderr.log",
+OWN = frozenset(("meta.json", "meta.lock", "runner.pid", "runner.lock", "runner.log", "child.pid", "result.json", "stream.jsonl", "stderr.log",
                  "watch.out", "setup.log", "append_prompt.txt", "brief.md", "stop.requested", "window.log"))
 FILES_MAX = 500                  # files and folders of a job's folder looked at, those nearest its top first
 

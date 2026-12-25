@@ -83,6 +83,7 @@ from .orch_owner import (  # noqa: F401,E402
     adopt as plan_adopt, plan_next, show_lines as plan_show_lines, orphans as orphan_plans, refuse_not_owner,
     effective_owner, derived_owner
 )
+from .orch_person import give as plan_give  # noqa: F401,E402
 from .orch_reqbg import start as req_bg_start, control as req_bg_control, listing as req_bg_list  # noqa: F401,E402
 from .orch_handoff import orphans as handoff_orphans, handoff as plan_handoff  # noqa: F401,E402
 from .recover import run as recover, board_items as recover_items  # noqa: F401,E402

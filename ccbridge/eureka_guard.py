@@ -19,7 +19,7 @@ import json
 import os
 import time
 
-from . import config, jobs, tasks
+from . import config, jobs, repoid_now, tasks
 
 
 @contextlib.contextmanager
@@ -78,7 +78,7 @@ def pane_listed(top) -> bool:
         # a pane without role.json (made before it existed): the paths ensure_open was given (registered repos,
         # open REQs, waiting markers) that name this checkout
         from . import termrepos
-        names = [r.get("path") for r in termrepos._read_registry()] + [r.get("repo") for r in eureka_pane.open_reqs()]
+        names = [r.get("path") for r in termrepos._read_registry()] + [repoid_now.of(r) for r in eureka_pane.open_reqs()]
         names = {os.path.realpath(p) for p in names + [rp for rp, _ in waiting_panes()] if isinstance(p, str) and p}
         return any(_on(cid, p) and eureka_pane.is_open(p) for p in names)
     except Exception:  # noqa: BLE001 - an unreadable pane state counts as listed: the safe side is a worktree
@@ -165,7 +165,7 @@ def wait_reason(real):
 def has_open_req(real) -> bool:
     from . import eureka_pane
     cid = checkout_id(real)
-    return any(_on(cid, r.get("repo")) for r in eureka_pane.open_reqs())
+    return any(_on(cid, repoid_now.of(r)) for r in eureka_pane.open_reqs())
 
 
 # --- the waiting marker ---------------------------------------------------------------------------------

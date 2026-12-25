@@ -24,7 +24,7 @@ import json
 import os
 import threading
 
-from . import config, eureka_sleep, names, req_live, req_plan, tasks
+from . import config, eureka_sleep, names, repoid, repoid_now, req_live, req_plan, tasks
 from .req_titles import req_label  # noqa: F401  (contract: "REQ-<n>: <short title>"; callers use eureka_names.req_label)
 
 WORKING = ("working", "input_required")
@@ -89,11 +89,15 @@ def _num(r):
 
 
 def _repo_match(repo):
-    """A predicate on a REQ's `repo` path: same real path when `repo` is a path, else the same folder name."""
+    """A predicate on a REQ: of the same repository when `repo` is a path, else of one with that name."""
     if os.sep in str(repo):
-        real = os.path.realpath(repo)
-        return lambda p: isinstance(p, str) and bool(p) and os.path.realpath(p) == real
-    return lambda p: isinstance(p, str) and bool(p) and os.path.basename(os.path.realpath(p)) == repo
+        real = repoid.main(repo)
+        return lambda r: repoid_now.of(r) == real
+
+    def match(r):
+        now = repoid_now.of(r)
+        return bool(now) and repo in (repoid.name(now), os.path.basename(now), os.path.basename(os.path.realpath(r["repo"])))
+    return match
 
 
 def _taken(r):
@@ -119,7 +123,7 @@ def reqs_state(repo, owner, reqs=None):
     woken: the oldest that woke (by time or event) and still waits for its pane."""
     same = _repo_match(repo)
     mine = [r for r in (all_reqs() if reqs is None else reqs)
-            if (r.get("owner") or None) == owner and same(r.get("repo"))]
+            if (r.get("owner") or None) == owner and same(r)]
     order = lambda r: (r.get("created_ts") if isinstance(r.get("created_ts"), (int, float)) else 0, _num(r))  # noqa: E731
     work = sorted((r for r in mine if r.get("state") in WORKING and not eureka_sleep.waits(r)), key=order)
     sleeping = sorted((r for r in mine if r.get("state") in WORKING and eureka_sleep.asleep(r)), key=order)
@@ -146,17 +150,18 @@ def owner_part(repo, owner):
     here = repo_name(repo)
     if owner is None:
         return here
-    if owner.startswith("app:"):
-        app = owner[4:]
-        return app + " (app)" if app == here else app
+    from . import orch_ident
+    if orch_ident.is_app(owner):
+        app = orch_ident.bare(owner)[4:]
+        return orch_ident.shown(owner, app + " (app)" if app == here else app)
     try:
         plans = names.open_plans(owner)
     except Exception:  # noqa: BLE001 - a broken store: the slot, never a failed view
         plans = []
     if plans:
         return " + ".join(plans)
-    orepo, _, n = owner.rpartition("/p")
-    return f"pane {n}" if orepo == here else f"{orepo} · pane {n}"
+    orepo, _, n = orch_ident.bare(owner).rpartition("/p")
+    return orch_ident.shown(owner, f"pane {n}" if orepo == here else f"{orepo} · pane {n}")
 
 
 def name(repo, owner=None, reqs=None, found=None, plans=None):
@@ -191,7 +196,8 @@ def pane_name(repo, pid, reqs=None):
 
 def identity_name(identity):
     """The name of an Eureka orchestrator identity `<repo>/eureka` (the shared Eureka), else None."""
-    ident = identity if isinstance(identity, str) else ""
+    from . import orch_ident
+    ident = orch_ident.bare(identity)
     if not ident.endswith("/eureka") or len(ident) <= 7:
         return None
-    return name(ident[:-7], None)
+    return orch_ident.shown(identity, name(ident[:-7], None))

@@ -25,7 +25,7 @@ import os
 import threading
 import time
 
-from . import config, jobs, logs, orch_base, orch_ident, store, store_people, watch_round
+from . import config, jobs, orch_base, orch_ident, store, store_people, watch_round
 from .store_spool import clean
 
 BOOKS = {"decisions.md": "decisions", "progress.md": "progress"}        # append only: table `notes`
@@ -38,7 +38,7 @@ SHOWN = f"hidden_at IS NULL AND {store_people.sees_sql('tasks.repo')}"      # wh
 
 
 class _Now(threading.local):
-    tx = who = head = None
+    tx, who, head, looks = None, None, None, 0          # looks: how many reading connections this thread has opened (`_look`)
 
 
 _now = _Now()
@@ -148,7 +148,7 @@ def _look():
         except BaseException:
             c.close()
             raise
-        mine[key] = c
+        mine[key], _now.looks = c, _now.looks + 1
         for k in [k for k in list(_docs) if k[:2] == key[:2]]:          # a server that came back may be a restored one
             _docs.pop(k, None)
     return c
@@ -299,10 +299,8 @@ def _repo(tx, path):
     """The key of the repository in the folder `path`; its row is made when the store has not met it."""
     if not isinstance(path, str) or not path:
         return None
-    key, real = logs.repo_key(path), os.path.realpath(path)
-    tx.run("INSERT INTO repos (key, path, name) VALUES (%(key)s, %(path)s, %(name)s) ON CONFLICT DO NOTHING",
-           {"key": key, "path": real, "name": os.path.basename(real) or real})
-    return key
+    from . import store_repos              # it reads through this module
+    return store_repos.meet_in(tx, path)
 
 
 # --- a new task --------------------------------------------------------------------------------------------------------

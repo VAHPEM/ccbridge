@@ -10,7 +10,7 @@ import math
 import os
 import time
 
-from . import eureka_owner, eureka_role, eureka_sleep, eureka_store as store, jobs, orch_reqchain, req_plan, req_titles, tasks, worktree
+from . import eureka_owner, eureka_role, eureka_sleep, eureka_store as store, jobs, orch_reqchain, repoid, repoid_now, req_plan, req_titles, tasks, worktree
 from .orch_base import OperationFailed, OrchestratorError
 from .eureka_store import RULE_KEYS, check_rule  # noqa: F401 - the pure rule schema lives in the store
 from .orch_problems import MIN_REASON
@@ -30,7 +30,7 @@ def _repo(repo):
     real = os.path.realpath(os.path.expanduser(repo or ""))
     if not repo or not os.path.isdir(real) or not worktree.is_repo(real):
         raise OrchestratorError(f"not a git repository: {repo}")
-    return real
+    return repoid.main(real)            # as `orch_goals._repo`
 
 
 def _commit(real, base):
@@ -69,7 +69,7 @@ def req_new(cfg, repo, kind, question, decision, goal=None, from_task=None, base
     gid = store.resolve_goal(goal) if goal else None
     if gid:
         g = store.read_goal(gid)
-        if g.get("repo") != real:
+        if repoid_now.of(g) != real:
             raise OrchestratorError(f"refused: {gid} is a goal of {g.get('repo')}, not of {real}")
         if g.get("state") == "superseded":
             raise OrchestratorError(f"refused: {gid} is superseded by {g.get('superseded_by')}")
@@ -90,9 +90,10 @@ def req_new(cfg, repo, kind, question, decision, goal=None, from_task=None, base
     blocked = [tasks.resolve(b).id for b in (blocks or ())]
     sha = _commit(real, base)
     pane = _label()                         # asks `ps`: before the lock
-    key = req_key(kind, real, (tid or gid or "") + (f"+follow-up:{prev}" if prev else ""), question, sha)
+    anchor = (tid or gid or "") + (f"+follow-up:{prev}" if prev else "")
+    key = req_key(kind, real, anchor, question, sha)
     with store.reqs_lock():
-        found = store.find_by_key(key)
+        found = orch_reqchain.known(real, [key, *(req_key(kind, p, anchor, question, sha) for p in repoid_now.had(real))])
         if found is None:
             approval = orch_reqchain.approve(cfg, prev, need, words)
             now = jobs.now_iso()
@@ -372,8 +373,8 @@ def req_observe(req_id, metric, value, task_id=None) -> dict:
 
 
 def req_list(repo=None, open_only=False, mine=False) -> list:
-    want = os.path.realpath(os.path.expanduser(repo)) if repo else None
-    rs = [r for r in store.all_reqs() if (want is None or r.get("repo") == want)
+    want = repoid.main(os.path.expanduser(repo)) if repo else None
+    rs = [r for r in store.all_reqs() if (want is None or repoid_now.of(r) == want)
           and (not open_only or r.get("state") in store.OPEN)]
     return eureka_owner.mine(rs) if mine else rs
 

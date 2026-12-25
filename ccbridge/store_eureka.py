@@ -9,8 +9,8 @@ config `store` is "on". Only `eureka_store`, `reqbg_proc` and `store_people` cal
 - **Texts** have their file's name under the goal's or REQ's folder (`brief.md`, `rule.json`, `handoffs/1.md`); a change is a new revision, a
   lock a last one with `locked`: the database takes none after it.
 - **Background runs**: the REQ's row is the lock of all its runs. No process is asked or started in here: `orch_reqbg` does it in between.
-- **Whose repository**: `reqs.repo`, and the key `repo_key` in the document of a goal or idea (never given out); a rename changes both
-  (`moved`). Lists leave out another person's private repositories, a read by id does not, a change there is refused.
+- **Whose repository**: `reqs.repo`, and the key `repo_key` in the document of a goal or idea (never given out); a rename changes neither,
+  a clone that joins or leaves a repository takes along what was recorded for its folder (`moved`). Lists leave out another person's private repositories, a read by id does not, a change there is refused.
 - **Reads**: the versions of all rows of a kind are one question, a document is sent again only when its version changed; in a round
   (`watch_round`) that look holds for `store_tasks.LOOK` seconds or until this thread writes."""
 import contextlib
@@ -20,7 +20,7 @@ import os
 import secrets
 import time
 
-from . import jobs, orch_base, orch_ident, store, store_people, store_tasks, watch_round
+from . import jobs, orch_base, orch_ident, repoaddr, store, store_people, store_tasks, watch_round
 from .orch_base import OrchestratorError
 from .store_spool import clean
 
@@ -343,18 +343,12 @@ def update_runs(rid, change):
     return out
 
 
-# --- a renamed repository (`store_people.move_repo`, in its transaction) -----------------------------------------------
-def moved(tx, was, now):
-    """The goals, REQs and ideas of the repository `was` (its keys) belong to the key `now`. -> what `moved_back` needs."""
-    out = []
+# --- a clone that joins or leaves a repository (`store_repos.change`, in its transaction) --------------------------------
+def moved(tx, path, was, now, every):
+    """The goals, REQs and ideas of the folder `path` go from the repository `was` to `now`, `every`: all of `was`."""
     for kind, table in TABLES.items():
-        sets = "repo = %(now)s" if kind == "req" else f"doc = jsonb_set(doc, '{{{KEY}}}', to_jsonb(%(now)s::text))"
-        got = tx.all(f"UPDATE {table} SET {sets}, version = version + 1 WHERE {_WHOSE[kind]} = ANY(%(was)s) RETURNING id", {"was": list(was), "now": now})
-        out.append((kind, [r["id"] for r in got]))
-    return out
-
-
-def moved_back(tx, done, key):
-    for kind, ids in done:
-        sets = "repo = %(key)s" if kind == "req" else f"doc = jsonb_set(doc, '{{{KEY}}}', to_jsonb(%(key)s::text))"
-        tx.run(f"UPDATE {TABLES[kind]} SET {sets}, version = version + 1 WHERE id = ANY(%(ids)s)", {"key": key, "ids": ids})
+        ids = [r["id"] for r in tx.all(f"SELECT id, doc ->> 'repo' AS repo FROM {table} WHERE {_WHOSE[kind]} = %(was)s ORDER BY id FOR UPDATE",
+                                       {"was": was}) if every or (r["repo"] and repoaddr.top(r["repo"]) == path)]
+        if ids:
+            sets = "repo = %(now)s" if kind == "req" else f"doc = jsonb_set(doc, '{{{KEY}}}', to_jsonb(%(now)s::text))"
+            tx.run(f"UPDATE {table} SET {sets}, version = version + 1 WHERE id = ANY(%(ids)s)", {"now": now, "ids": ids})

@@ -29,7 +29,7 @@ import time
 from contextlib import contextmanager
 from datetime import datetime
 
-from . import config, eureka_ids, eureka_release, eureka_sleep, jobs, tasks
+from . import config, eureka_ids, eureka_release, eureka_sleep, jobs, repoid_now, tasks
 
 MAX_DEFAULT = 6                      # Ve: "6 (= số pane)"; also the ceiling of `eureka_max`
 OPEN_PER_ROUND = 2                   # opens a round at most: a tick never spends minutes opening
@@ -98,7 +98,7 @@ def _want(docs, real=None):
     """{real repo: [(owner, oldest open REQ id)] FIFO by that REQ's creation, ties by its number}."""
     best = {}
     for r in docs:
-        rp = os.path.realpath(r["repo"])
+        rp = repoid_now.of(r)
         if not eureka_sleep.wants(r) or (real is not None and rp != real):      # an asleep one needs no pane
             continue
         k, o = (_when(r), _num(r["id"]), r["id"]), owner_of(r)

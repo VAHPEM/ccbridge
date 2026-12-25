@@ -27,7 +27,7 @@ import time
 from pathlib import Path
 from urllib.parse import quote
 
-from . import config, jobs, proctree, resources, store, store_people, tasks, termguard as guard, termrecord, termrepos as tr
+from . import config, jobs, proctree, repoid, resources, store, store_people, tasks, termguard as guard, termrecord, termrepos as tr
 from .orch_base import OrchestratorError
 
 
@@ -277,6 +277,8 @@ def _drop_rows(path):
         if len(keep) != len(rows):
             tr._write_registry(keep)
             tr._log_to("delete.log", f"history: dropped {len(rows) - len(keep)} registry row(s) of {path}")
+    if not os.path.isdir(path):
+        repoid.drop(path)
 
 
 def move_history(path, items, *, standalone, more=None):

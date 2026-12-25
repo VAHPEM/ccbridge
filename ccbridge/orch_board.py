@@ -4,7 +4,7 @@ import os
 import time
 
 from . import (config, digest, eureka_sleep, eureka_store, ext, helper_quiet, jobs, jobtokens, ledgerio, logs, orch_decisions, orch_quiet,
-               orch_reqclose, orch_reqtasks, names, orch_headsup, pause, pause_step, resources, review_need, small_path, stopall, stream, tasks, watch_round)
+               orch_reqclose, orch_reqtasks, names, orch_headsup, pause, pause_step, repoid_now, resources, review_need, small_path, stopall, stream, tasks, watch_round)
 from .orch_base import OrchestratorError, ledger_state
 from .orch_tasks import start_task
 
@@ -209,7 +209,7 @@ def _eurekas(states):
     if out:
         live = _live_eurekas()
         out -= {r["id"] for r in eureka_store.all_reqs() if r["id"] in out and not eureka_sleep.waits(r)
-                and ("eureka", os.path.realpath(r.get("repo") or ""), r.get("owner") or None) not in live}
+                and ("eureka", repoid_now.of(r), r.get("owner") or None) not in live}
     return out
 
 
@@ -242,7 +242,7 @@ def board_items(cfg, include_done=3, factory=None):
 
 
 def _board_items(cfg, include_done, factory):
-    from . import next_merge, next_step
+    from . import next_merge, next_step, orch_person
     quiet, show_rows = orch_quiet.current()
     ts = tasks.all_tasks()
     sts = {t.id: t.status() for t in ts}
@@ -271,7 +271,8 @@ def _board_items(cfg, include_done, factory):
         rn = review_need.of_view(cfg, t, v, ts, rcache)
         if rn:      # REVIEW-STEP: one non-blocking line (signal per tree state); `review skip` silences it
             a, sig = (f"{a}; {rn['part']}" if a else rn["part"]), sorted(set(sig) | {rn["sig"]})
-        a, wait = a and a + next_step.say(cfg, t, v, ts), next_merge.signals(cfg, t) if a else {}     # what a rule does next, or why none does
+        a = a and orch_person.mine(t) and a + next_step.say(cfg, t, v, ts)      # what a rule does next with it, or why none does
+        wait = next_merge.signals(cfg, t) if a else {}
         sig = sorted(set(sig) | set(wait))
         if a and factory and v["req"]:
             eurekas = _eurekas(states) if eurekas is None else eurekas
@@ -288,6 +289,8 @@ def _board_items(cfg, include_done, factory):
     from .recover import board_items as recovered      # `recover:capped|refused|waits|held:...` after a restart
     for i in (followups + (token_audit_items(cfg) if factory else []) + merge_items() + _stuck_panes() + orphans(cfg)
               + recovered(ts) + next_step.items(live)):
+        if not orch_person.item_is_mine(i):
+            continue
         todo.append((f"  {i['attention']}", i))
         items.append(i)
     todo = orch_quiet.needs_you(todo, cfg) if quiet else [ln for ln, _ in todo]
@@ -381,11 +384,12 @@ def _tick_items(cfg, window, only=None, factory=True):
         from .orch_auto import rounds
         more, extra = rounds(cfg, window)       # `task new --small`'s second try; REQ-16's auto_round (off by default)
         started += more
+    from . import orch_person
     # a live job waiting for the usage limit: a job started now would hit the same wall, so start none
     limited = usage_waits(cfg)
     wall = digest.usage_text(max((w["usage"] for w in limited), key=lambda u: u["until"])) if limited else None
     for t in [] if held else resources.queued_ordered(cfg=cfg):     # arbiter's order; a start re-checks under the lock
-        if t.status() != "queued" or (only is not None and not only(t)):
+        if t.status() != "queued" or (only is not None and not only(t)) or not orch_person.mine(t):
             continue
         if wall:
             started.append(f"still queued {t.id}: {wall}{named(t.id, True)}")

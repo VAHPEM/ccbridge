@@ -13,7 +13,7 @@ import time
 
 import pytest
 
-from ccbridge import cli, config, jobs, orch_base, orch_comm, orch_ident, proctree, tasks
+from ccbridge import cli, config, jobs, orch_base, orch_comm, orch_files, orch_ident, proctree, tasks
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
@@ -253,8 +253,8 @@ def test_rotation_keeps_unread_without_mark(home, monkeypatch):
 def test_msg_read_10000_under_50ms(home, monkeypatch):
     _big_store()
     calls = []
-    real = orch_comm.parse
-    monkeypatch.setattr(orch_comm, "parse", lambda raw, stats=None: calls.append(1) or real(raw, stats))
+    real = orch_files.parse
+    monkeypatch.setattr(orch_files, "parse", lambda raw, stats=None: calls.append(1) or real(raw, stats))
     msgs = orch_comm.unread("app:me")[0]
     assert len(msgs) == 10 + 20                                     # to me + to all
     assert len(calls) < 100                                          # only lines that may concern me are parsed

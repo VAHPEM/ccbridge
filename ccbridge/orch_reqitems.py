@@ -7,7 +7,7 @@ import datetime
 import os
 import time
 
-from . import eureka_guard, eureka_ids, eureka_pane, eureka_release, eureka_sleep, eureka_store as store, tasks
+from . import eureka_guard, eureka_ids, eureka_pane, eureka_release, eureka_sleep, eureka_store as store, repoid, repoid_now, tasks
 from . import orch_reqchain as chain
 
 LINE_MAX = 240                       # = cli_watch.LINE_MAX: one watch line
@@ -58,7 +58,7 @@ def pane_alive(repo, owner=None, ran=False) -> bool:
 def _key(r):
     """(real repo, owner whose Eureka works `r`: `eureka_sched.owner_of`, None = shared)."""
     from . import eureka_sched
-    return os.path.realpath(r.get("repo") or ""), eureka_sched.owner_of(r)
+    return repoid_now.of(r), eureka_sched.owner_of(r)
 
 
 def nopane_reqs() -> set:
@@ -140,7 +140,7 @@ def eureka_items(cfg, role="factory", repo=None) -> list:
     if not store.here():      # no goal / REQ ever: a watch round creates nothing
         return []
     items, all_t = [], None
-    real = os.path.realpath(repo) if repo else None
+    real = repoid.main(repo) if repo else None
     nopane = nopane_reqs() if role == "factory" else set()
     reqs = store.all_reqs()       # a pane that ran a turn and works a REQ of its owner is at no prompt: no req:untaken
     busy = {_key(r) for r in reqs if r.get("state") in ("working", "input_required") and not eureka_sleep.waits(r)}
@@ -148,9 +148,9 @@ def eureka_items(cfg, role="factory", repo=None) -> list:
     marked = {os.path.realpath(x[0]) for x in eureka_guard.waiting_pids()} if waits else set()
     for r in reqs:
         rid, st = r["id"], r.get("state")
-        if role == "eureka" and os.path.realpath(r.get("repo") or "") != real:
+        if role == "eureka" and repoid_now.of(r) != real:
             continue
-        name, lines = os.path.basename(r.get("repo") or ""), chain.lines(r, reqs, cfg) if role == "factory" else {}
+        name, lines = os.path.basename(repoid_now.of(r)), chain.lines(r, reqs, cfg) if role == "factory" else {}
         inputs = r.get("input") or []
         lines.update(_bg_lines(rid))                    # req:bg:<run>:<seq>: a background run's change, both sides
         if st in store.OPEN and r.get("tasks") and _rt().exhausted(r):      # no task yet: nothing used
@@ -189,10 +189,10 @@ def eureka_items(cfg, role="factory", repo=None) -> list:
             if rid in nopane and why is None:
                 more = f" --owner {k[1]}" if k[1] else ""
                 lines["req:nopane"] = (f"{rid}: req_nopane: no Eureka pane for {name} for 5 min: "
-                                       f"`ccbridge eureka open --repo {r.get('repo')}{more}`")
+                                       f"`ccbridge eureka open --repo {k[0]}{more}`")
         if lines:
             items.append({"id": rid, "status": st, "attention": "; ".join(lines.values()), "signals": sorted(lines),
-                          "waits_for_finish": False, "lines": lines, "kind": "req", "repo": r.get("repo"),
+                          "waits_for_finish": False, "lines": lines, "kind": "req", "repo": repoid_now.of(r) or None,
                           "from_task": r.get("from_task"), "blocks": list(r.get("blocks") or [])})
     return items + (_goal_items() + eureka_pane.wiring_items() if role == "factory" else [])
 
@@ -219,7 +219,7 @@ def _goal_items():
             if any(r.get("goal") == gid for r in reqs):
                 continue
             what = "discovery REQs may be created"
-        line = f"{gid}: goal_locked: \"{_q(g.get('title'), 50)}\" ({os.path.basename(g.get('repo') or '')}): {what}"
+        line = f"{gid}: goal_locked: \"{_q(g.get('title'), 50)}\" ({os.path.basename(repoid_now.of(g))}): {what}"
         out.append({"id": gid, "status": "locked", "attention": line, "signals": ["goal:locked"],
-                    "waits_for_finish": False, "lines": {"goal:locked": line}, "kind": "goal", "repo": g.get("repo")})
+                    "waits_for_finish": False, "lines": {"goal:locked": line}, "kind": "goal", "repo": repoid_now.of(g) or None})
     return out

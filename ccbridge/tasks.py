@@ -23,7 +23,7 @@ import tempfile
 import time
 from pathlib import Path
 
-from . import config, jobs, localmodel, watch_round
+from . import config, jobs, localmodel, repoid, watch_round
 from .orch_trailers import tilde
 
 FINAL = ("done", "abandoned")
@@ -53,7 +53,7 @@ def _on():
         sig = (str(p),)
     if _switch["sig"] != sig:
         try:
-            now = config.load()["store"]
+            now = config.load().get("store")
         except SystemExit:              # a key of a newer ccbridge, a typo: no reason to end a process that only reads a task
             from . import store
             now = store.said(p)
@@ -323,16 +323,16 @@ def utf8_only(text, what="the folder"):
 def new_task(title, task_id=None, draft=False, **data):
     """`task_id`: exactly this id (FileExistsError when it is taken), else a fresh one. Every dossier (task, plan,
     review) records `owner`: the creating orchestrator's identity (`orch_ident`; a string, never a privilege).
-    A title or folder that is not UTF-8 is refused before anything is written (`utf8_only`). `draft`: the caller has more to write and
-    ends it with `Task.save` (store on: nobody else sees the task before)."""
+    A title or folder not in UTF-8 is refused before anything is written. `draft`: the caller ends it with `Task.save`."""
     utf8_only(title, "the title")
-    utf8_only(data.get("repo"))
+    if utf8_only(data.get("repo")) and not on():
+        repoid.meet(data["repo"])
     if "owner" not in data:
         from . import orch_ident
         try:
-            data["owner"] = orch_ident.identity()
+            data["owner"] = orch_ident.owner_now()
         except Exception:  # noqa: BLE001 - `ps` failed: the dossier still gets made
-            data["owner"] = orch_ident.UNKNOWN
+            data["owner"] = orch_ident.nobody()
     base = task_id or new_id_base(title)
     if on():
         t = _store().new_task(Task, title, base, bool(task_id), dict(data, status="new", jobs=[], created=jobs.now_iso(), created_ts=time.time()),

@@ -41,10 +41,17 @@ class TaskBase(Base):
         self.ck = self.tmp / "ck.md"
         self.ck.write_text("# Make work.txt\n- [ ] P1 write work.txt\n")
 
+    def only_new_task(self, before):
+        """The task (or plan) that is not in `before`. Not "the latest": ids of one second sort by their title."""
+        new = [t for t in tasks.all_tasks() if t.id not in before]
+        self.assertEqual(len(new), 1, [t.id for t in new])
+        return new[0]
+
     def new_task(self, repo=None, extra_env=None, *more):
+        before = {t.id for t in tasks.all_tasks()}
         out = self.cc("task", "new", "--repo", str(repo or self.repo), "--spec", str(self.spec),
                       "--checklist", str(self.ck), *more, extra_env=extra_env).stdout
-        return tasks.resolve(), out
+        return self.only_new_task(before), out
 
     SETTLING = ("ask", "pending", "propose")     # fake-beacon scenarios whose session ends by itself after its write
     HOLDS = ("FAKE_BEACON_WAIT_FILE", "FAKE_BEACON_PROPOSE_FILE", "FAKE_BEACON_AFTER_SAVE_HOLD", "FAKE_BEACON_SLEEP")

@@ -13,7 +13,7 @@ import re
 import sys
 import time
 
-from . import config, jobs, mergeq, names, orch_comm, orch_ident, orch_owner, resources, tasks
+from . import config, jobs, mergeq, names, orch_comm, orch_ident, orch_owner, repoid, resources, tasks
 
 ID_IN_TEXT = re.compile(r"(?<![\w\[-])(?<!· )t\d{4}-\d{6}-[a-z0-9][a-z0-9-]*[a-z0-9]")
 
@@ -55,7 +55,7 @@ def gather(now=None, keep=None):
         for t in ts:
             if stat[t.id] not in tasks.FINAL:
                 own = owner_of(t)
-                if own and own != orch_ident.UNKNOWN:
+                if own and not orch_ident.is_unknown(own):
                     owned.setdefault(own, []).append(t)
         held = resources.holders()
         queued = resources.queued_oldest_first(ts, stat)
@@ -71,7 +71,7 @@ def gather(now=None, keep=None):
         rec, mine = st.get(me) or {}, owned.get(me, [])
         ids = {t.id for t in mine}
         seen = float(rec.get("last_seen") or 0)
-        alive = me in live if not me.startswith("app:") else bool(seen) and now - seen <= APP_ALIVE
+        alive = me in live if not orch_ident.is_app(me) else bool(seen) and now - seen <= APP_ALIVE
         repos = sorted({t.data.get("repo") for t in mine if t.data.get("repo")})
         repo = live.get(me) or rec.get("repo") or (repos[0] if len(repos) == 1 else None)
         holds = sorted({r for r, hs in held.items() for _j, tid in hs if tid in ids})
@@ -184,7 +184,7 @@ def summary(me=None, now=None):
     now = time.time() if now is None else now
     st, live = orch_comm.statuses(), orch_ident.live_panes()
     active = sorted(k for k, v in st.items() if k != orch_ident.UNKNOWN and (
-        k in live if not k.startswith("app:") else now - float(v.get("last_seen") or 0) <= APP_ALIVE))
+        k in live if not orch_ident.is_app(k) else now - float(v.get("last_seen") or 0) <= APP_ALIVE))
     active += sorted(k for k in live if k not in active)
     line = "orchestrators: " + (", ".join(active) if active else "none active")
     if me and me != orch_ident.UNKNOWN:
@@ -210,6 +210,8 @@ class _Answers(orch_comm.Reader):
 
 def _mark_now():
     """The active message file's end: where the answers' scan starts (nothing before a first thread answers it)."""
+    if orch_comm._db():
+        return orch_comm._db().end()
     try:
         s = os.stat(orch_comm.root() / orch_comm.MSG)
         return {"ino": s.st_ino, "off": s.st_size}
@@ -260,10 +262,10 @@ def replies(st, now, cfg, post):
 def pending(me):
     """Collision threads still waiting for `me`'s answer (read-only): headsup.json's threads, plus the answers
     written since its last scan, minus threads one of whose tasks is closed. -> [{"root", "subject", "reminders"}]."""
-    if not me or me == orch_ident.UNKNOWN:
+    if orch_ident.is_unknown(me):
         return []
     from . import orch_headsup
-    st = jobs.read_json(config.orch_dir() / orch_headsup.STATE, {})
+    st = orch_headsup.raw()
     threads = st.get("threads") if isinstance(st, dict) else None
     mine = {k: dict(t) for k, t in (threads if isinstance(threads, dict) else {}).items()
             if isinstance(t, dict) and isinstance(t.get("root"), str) and me in missing(t)}
@@ -295,12 +297,12 @@ def unarmed(to):
     try:
         from . import orch_base, termrestart, termscan
         to, out = [to] if isinstance(to, str) else list(to or ()), {}
-        if not any(t in ("all", orch_ident.OVERVIEW) or orch_ident.PANE_RE.match(t) or t.startswith("repo:") for t in to):
+        if not any(t == "all" or orch_ident.is_overview(t) or orch_ident.is_pane(t) or t.startswith("repo:") for t in to):
             return {}                                       # app chats only: no process is looked at
         with termscan.one_table():
             for d, _tag, _start in orch_base._known_pane_hosts().values():
                 ident, repo = orch_ident.pane_of_dir(d) or (None, "")
-                if not ident or not ({ident, "all", f"repo:{os.path.basename(repo)}"} & set(to)):
+                if not ident or not ({ident, "all", f"repo:{repoid.name(repo)}"} & set(to)):
                     continue
                 act = jobs.read_json(d / "activity.json", {})
                 if not (isinstance(act, dict) and act) or termrestart._turn(act):

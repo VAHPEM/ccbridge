@@ -249,7 +249,7 @@ def open_work(d):
     try:
         from . import orch_ident
         hit = orch_ident.pane_of_dir(d)
-        if not hit or hit[0] == orch_ident.UNKNOWN:
+        if not hit or orch_ident.is_unknown(hit[0]):
             return []
         return open_of({hit[0]}).get(hit[0], [])
     except Exception as e:  # noqa: BLE001 - owners unreadable: no wake-up message, the start goes on

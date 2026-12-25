@@ -96,7 +96,7 @@ def _skip_why(t, d, st):
 def collect(bt, cfg=None):
     """-> (candidates [{key, task, job, kind, holds, since, ...waiter}], settled entries [{task, lost_job, result}]).
     A task's last job counts when lost or interrupted by the shutdown (`cut_before`)."""
-    from . import resources
+    from . import orch_person, resources
     cfg = config.load() if cfg is None else cfg
     bt = bootinfo.wall(bt)                  # the jobs' times are the wall clock's
     window = _num(cfg.get("recover_interrupt_window_s"))
@@ -111,7 +111,7 @@ def collect(bt, cfg=None):
         if j is None:
             continue
         m = j.meta
-        if not cut_before(j, bt, m, window):
+        if not cut_before(j, bt, m, window) or not orch_person.mine(t):
             continue
         claim = d.get("recover") if isinstance(d.get("recover"), dict) else {}
         if claim.get("job") == j.id:

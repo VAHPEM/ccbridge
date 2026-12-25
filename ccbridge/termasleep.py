@@ -164,7 +164,7 @@ def sample(cfg):
             d = termsess.pane_path(e["key"], e["pane"])
             if eureka_ids.kind(e["pane"]) == "claude" and termsess.read_state(d).get("state") == "running":
                 hit = orch_ident.pane_of_dir(d)
-                if hit and hit[0] != orch_ident.UNKNOWN:
+                if hit and not orch_ident.is_unknown(hit[0]):
                     who.setdefault(hit[0], []).append(d)    # two repos of one folder name: both
         for ident, work in (termrecord.open_of(who) if who else {}).items():
             ids = [t.id for t in work if t.data.get("mode") != "plan" and t.status() != tasks.HELD]

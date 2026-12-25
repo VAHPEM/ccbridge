@@ -28,7 +28,7 @@ context threshold (REQ-22's A/B switch; config `pane_ctx_restart`, `{}` = off ev
   Standard library only."""
 import json
 
-from . import config, ctxsched, ptyhost, termlaunch, termsess
+from . import config, ctxsched, ptyhost, repoid, termsess
 
 MARKS = "ctx_marks.json"
 KEEP = 20
@@ -48,8 +48,8 @@ def threshold(cfg, repo, pane, now=None):
     table = cfg.get("pane_ctx_restart") or {}
     if (pane not in range(1, 7) and pane != "ov") or not isinstance(table, dict) or not repo:
         return None
-    name = termlaunch.repo_name(repo)
-    for k in (("overview",) if pane == "ov" else (f"{name}:{pane}", name)):
+    ids = () if pane == "ov" else (repoid.key(repo), repoid.name(repo))        # by id for two repos of one name
+    for k in ("overview",) if pane == "ov" else [f"{n}:{pane}" for n in ids] + list(ids):
         if k in table:
             v = table[k]
             if isinstance(v, dict):

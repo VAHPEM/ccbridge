@@ -284,27 +284,25 @@ def test_store_people_first_private_waits_for_new_work(two):
 
 def test_store_people_a_renamed_repository_goes_along(two):
     old, new = "/somewhere/demo", "/somewhere/demo2"
-    keys = logs.repo_key(old), logs.repo_key(new)
+    key, shared = logs.repo_key(old), logs.repo_key("/somewhere/shared")
     rows = lambda: two.all("SELECT key, path, name, person FROM repos ORDER BY path")
     tasks = lambda: dict(two.all("SELECT id, repo FROM tasks"))
-    two.task("k", repo=keys[0]), two.task("p", repo=old), two.task("else", repo="k-other"), two.task("over", repo=keys[0], ended="now")
+    two.task("k", repo=key), two.task("p", repo=old), two.task("else", repo="k-other"), two.task("over", repo=key, ended="now")
     two.do(store_people.move_repo, old, new, "ve")                                      # no row: its tasks go along all the same
-    assert rows() == [] and tasks() == {"k": keys[1], "p": new, "else": "k-other", "over": keys[1]}
+    assert rows() == [(key, new, "demo2", None)] and tasks() == {"k": key, "p": key, "else": "k-other", "over": key}       # the key stays
     two.do(store_people.move_repo, new, old, "ve")
     two.do(store_people.private_repo, old, "ve")
     refused(two, "demo is private to Ve: only Ve can change that", store_people.move_repo, old, new, "bo")
     two.do(store_people.move_repo, old, new, "ve")
-    assert rows() == [(keys[1], new, "demo2", "ve")] and tasks()["k"] == keys[1]
+    assert rows() == [(key, new, "demo2", "ve")] and tasks()["k"] == key
     refused(two, "demo2 is private to Ve", store_people.move_repo, "/somewhere/bos", new, "bo")          # a row whose folder is gone
     two.do(store_people.move_repo, "/somewhere/shared", new, "ve")
-    assert rows() == [(keys[1], new, "demo2", None)]                                    # what comes in was shared, and stays so
-    two.do(store_people.private_repo, old, "ve")
+    assert rows() == [(shared, new, "demo2", None), (key, key, "demo2", "ve")]           # what comes in was shared, and stays so; the other has no folder
     two.do(store_people.move_repo, old, new, "ve")
-    assert rows() == [(keys[0], old, "demo", None), (keys[1], new, "demo2", "ve")]      # the folder left behind is nobody's
-    two.do(store_people.share_repo, new, "ve"), two.task("bos", "bo", repo=keys[1])
+    assert rows() == [(key, new, "demo2", "ve"), (shared, shared, "demo2", None)]
+    two.do(store_people.share_repo, new, "ve"), two.task("bos", "bo", repo=key)
     two.db.admin("UPDATE tasks SET ended = now() WHERE person = 've'")
-    two.do(store_people.private_repo, old, "ve")
-    refused(two, "has open work of somebody else than ve", store_people.move_repo, old, new, "ve")
+    refused(two, "Bo has open work in demo2", store_people.private_repo, new, "ve")
 
 
 def test_store_people_slots(two):

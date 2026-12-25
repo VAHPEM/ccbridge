@@ -8,7 +8,7 @@ import os
 import re
 import time
 
-from . import eureka_store as store, jobs
+from . import eureka_store as store, jobs, repoid, repoid_now
 from .orch_base import OrchestratorError
 
 BRIEF_SECTIONS = ("Problem", "Users", "Success criteria", "Scope", "Constraints", "Budget",
@@ -120,7 +120,7 @@ def _repo(repo):
     real = os.path.realpath(os.path.expanduser(repo or ""))
     if not repo or not os.path.isdir(real) or not os.path.exists(os.path.join(real, ".git")):
         raise OrchestratorError(f"not a git repository: {repo}")
-    return real
+    return repoid.main(real)            # goals and REQs belong to the repository: its first clone stands for all
 
 
 def _drafting(gid, d, what):
@@ -130,7 +130,7 @@ def _drafting(gid, d, what):
 
 def _supersedable(gid, d, real):
     """`goal new --supersedes G`: G is a goal of the same repo (F05) not yet superseded."""
-    if d.get("repo") != real:
+    if repoid_now.of(d) != real:
         raise OrchestratorError(f"refused: {gid} is a goal of {d.get('repo')}, not of {real}: a goal supersedes only "
                                 "a goal of its own repo")
     if d.get("state") == "superseded":
@@ -237,5 +237,5 @@ def goal_show(goal_id) -> dict:
 
 
 def goal_list(repo=None) -> list:
-    want = os.path.realpath(os.path.expanduser(repo)) if repo else None
-    return [g for g in store.all_goals() if want is None or g.get("repo") == want]
+    want = repoid.main(os.path.expanduser(repo)) if repo else None
+    return [g for g in store.all_goals() if want is None or repoid_now.of(g) == want]

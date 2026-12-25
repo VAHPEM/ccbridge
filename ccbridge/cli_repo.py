@@ -14,15 +14,22 @@ folder to the macOS Trash (`termdelete`: refusals, panes stopped, registry and p
 the repo's own panes), and moves the repo's task history too. `repo forget <path> [--confirm NAME]` moves the task
 history of a repo whose folder is gone (`termforget`; no --confirm: prints what would move). `repo restore <manifest>` takes either
 back (`termback`: every path of the manifest is checked, nothing is written over). `repo private <path-or-name>` and
-`repo share` set in the store whose a repository is (`store_people`; refused while config store is off). `add`, `new`, `rename`, `delete`,
-`forget` and `restore` write, so they are guarded like every orchestrator command that
+`repo share` set in the store whose a repository is (`store_people`; refused while config store is off). `repo clones [REPO]` prints the
+folders of each repository on this machine with its id, `repo join <clone> <repo>` makes a folder a clone of a repository, `repo leave <clone>`
+takes it out again (`repoid`; both are refused for a clone whose repository's first clone was once deleted or moved by hand,
+and for the first clone while others are on the list). `add`, `new`, `rename`, `delete`,
+`forget`, `restore`, `join` and `leave` write, so they are guarded like every orchestrator command that
 writes (`refuse_inside_worker`)."""
 import json
 import os
 import shlex
 
-from . import orchestrator, proctree, store_people, termback, termdelete, termforget, termguard, termrepos
+from . import mergeq, orchestrator, orch_ident, proctree, repoid, store_people, termback, termdelete, termforget, termguard, termrepos
 from .cli_base import UsageError
+
+
+FIXED = ("Refused when the first clone of the repository it is in now was once deleted or moved by hand: whose the work is could not be told. A "
+         "`git clone --origin source` of the folder at a new path works instead. Refused too for the first clone while others are on its repository's list.")
 
 
 def cmd_repo(args):
@@ -39,6 +46,8 @@ def cmd_repo(args):
                 if not rows:
                     print("no Terminal repos registered (ccbridge repo add or ccbridge repo new)")
             return 0
+        if args.op == "clones":
+            return _clones(args.repo, args.json)
         orchestrator.refuse_inside_worker()
         if args.op == "add":
             return _add(args.paths)
@@ -46,6 +55,10 @@ def cmd_repo(args):
             r = termrepos.create(args.parent)
             print(f"created {r['name']}: {r['path']}")
             return 0
+        if args.op == "join":
+            return _join(args.clone, args.repo)
+        if args.op == "leave":
+            return _leave(args.clone)
         if args.op in ("share", "private"):
             return _share(args.repo, args.op == "private")
         if args.op == "delete":
@@ -117,10 +130,82 @@ def _add(paths):
     return 0
 
 
+def _clones(ref, as_json):
+    t = repoid.table()
+    if ref is not None:
+        path = termrepos.resolve(ref)
+        rid = repoid.key(path)
+        if rid not in t.rows:
+            if not os.path.isdir(path):
+                raise ValueError(f"no repository ccbridge knows is {ref}")
+            print(f"{rid}\t{path}\tnot recorded yet")
+            return 0
+        ids = [rid]
+    else:
+        ids = [k for k, r in t.rows.items() if not r.get("gone")]
+    out = [{"id": k, "origin": t.rows[k].get("origin"), "clones": t.rows[k].get("clones") or []} for k in ids]
+    if as_json:
+        print(json.dumps(out, indent=1, ensure_ascii=False))
+        return 0
+    for r in out:
+        for c in r["clones"]:
+            here = c.get("machine") in (None, t.here)
+            tail = "" if here and os.path.isdir(c["path"]) else "\tfolder missing" if here else f"\ton {c['machine']}"
+            print(f"{r['id']}\t{c['path']}{tail}")
+    if not out:
+        print("no repository recorded yet")
+    return 0
+
+
+def _checkout(ref):
+    """The main checkout a person names as a clone."""
+    real = termrepos.resolve(ref)
+    if not os.path.isdir(os.path.join(real, ".git")):
+        raise ValueError(f"not the top of a git repository's main checkout: {ref}")
+    return real
+
+
+def _idle(clone):
+    """Refuse while something that goes by the repository's id runs for this folder: it would lose it halfway."""
+    panes = [k for k, p in orch_ident.live_panes().items() if os.path.realpath(p) == clone]
+    if panes:
+        raise ValueError(f"close its panes first: {', '.join(sorted(panes))}. Nothing was changed")
+    st = mergeq.read(mergeq.folder_of(clone))
+    ids = [e.get("task") for e in list(st.get("queue") or []) + mergeq.in_batch(st)]
+    from . import tasks
+    ids = [i for i in ids if i and termguard.same(tasks.Task(tasks.config.tasks_dir() / i).data.get("repo") or "", clone)]
+    if ids:
+        raise ValueError(f"tasks of it are in the merge queue: {', '.join(ids)}. Nothing was changed")
+
+
+def _join(ref, repo):
+    clone, first = _checkout(ref), _checkout(repo)
+    if repoid.key(clone) != repoid.key(first):
+        repoid.may_go(clone, join=True)
+        if len(repoid.clones(clone)) > 1:
+            raise ValueError(f"{clone} is one of several clones already: `ccbridge repo leave` first")
+        _idle(clone)
+    new = repoid.join(clone, first)
+    print(f"{clone} {'is now' if new else 'was already'} a clone of {repoid.main(first)} ({repoid.key(first)})")
+    if new:
+        print("  short names both have (P3, T2) are ambiguous now: use the full id for those")
+    return 0
+
+
+def _leave(ref):
+    clone = _checkout(ref)
+    repoid.may_go(clone)
+    if not repoid.further(clone):
+        raise ValueError(f"{clone} is the first or only clone of its repository: take another one out. Nothing was changed")
+    _idle(clone)
+    print(f"{clone} is a repository of its own now ({repoid.leave(clone)})")
+    return 0
+
+
 def _share(ref, private):
     w, me = store_people.writer("private repositories")
     path = termrepos.resolve(ref)
-    if not termrepos.known(path):
+    if not termrepos.known(path) and not repoid.table().find(path)[1]:       # a further clone may have no task yet
         raise ValueError(f"no repo ccbridge knows is {ref}: nothing was changed")
     with w.transaction() as tx:
         new = (store_people.private_repo if private else store_people.share_repo)(tx, path, me)
@@ -140,5 +225,13 @@ def add_more_parsers(rsub, one):
     """`repo restore`, `repo share` and `repo private` (`cli_parser.build_parser` calls it)."""
     rsub.add_parser("restore", help="take a `repo forget` / `repo delete` back: the folders go where they were, the tasks are on the lists "
                     "again").add_argument("manifest", help="manifest.json in the Trash's folder `ccbridge history <name> <time>`")
+    p = rsub.add_parser("clones", help="every repository's fixed id and its folders")
+    p.add_argument("repo", nargs="?", help=one)
+    p.add_argument("--json", action="store_true")
+    p = rsub.add_parser("join", help="make a folder a clone of a repository: one id, one merge queue, one set of short names",
+                       description="Make a folder a clone of a repository. " + FIXED)
+    p.add_argument("clone", help="the folder of the clone")
+    p.add_argument("repo", help=one)
+    rsub.add_parser("leave", help="make a clone a repository of its own again", description="Make a clone a repository of its own again. " + FIXED).add_argument("clone", help="the folder of the clone")
     for op, text in (("share", "everybody's again"), ("private", "yours alone: on nobody else's lists")):
         rsub.add_parser(op, help=f"make a repo {text} (store on)").add_argument("repo", help=one)

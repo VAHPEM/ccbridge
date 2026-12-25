@@ -7,11 +7,13 @@ pane's Claude session (`watch_cursor.session`: by ancestry, never env; a compact
 `termlaunch.hooks` touches `compacted` in the pane dir) or, for a chat of the Claude app, its name (`--as app:NAME`): a card
 again after APP_S. Anybody else, a worker first of all, gets nothing. What was printed: `~/.ccbridge/rulecards.json`
 {"v": 1, "conv": {key: {"at", "steps": {step: when}}}}, changed under the flock `rulecards.lock`, a conversation dropped
-after KEEP_S. Nothing here ever fails the command that ran."""
+after KEEP_S. Store on: a row of `cursors` for each conversation (`<person>/rules/<key>`), recorded before the card is printed too.
+Nothing here ever fails the command that ran."""
 import sys
 import time
 
 from . import config, contract, jobs, rulepack, watch_round
+from .orch_base import OperationFailed
 
 APP_S = 6 * 3600.0              # an app chat has no session id: its name counts as one conversation this long
 KEEP_S = 14 * 86400.0
@@ -82,7 +84,7 @@ def caller():
         if orch_ident.valid_app(me):
             return "app", me
         hit = watch_cursor.session()
-    if not hit or hit[0] == orch_ident.OVERVIEW:
+    if not hit or orch_ident.is_overview(hit[0]):
         return None
     ident, conv, d = hit
     try:
@@ -96,11 +98,29 @@ def _num(v):
     return float(v) if isinstance(v, (int, float)) else 0.0
 
 
+def _claim_row(conv, steps, now):
+    """`claim` with the store on: looked at and recorded under the lock of the conversation's row."""
+    from . import orch_ident, store_kv
+    new = []
+
+    def on(cur):
+        had = cur["doc"].get("steps") if isinstance(cur["doc"], dict) else None
+        had = {s: at for s, at in (had if isinstance(had, dict) else {}).items() if not orch_ident.is_app(conv) or now - _num(at) < APP_S}
+        new[:] = [s for s in steps if s not in had]
+        return dict(cur, doc={"at": now, "steps": dict(had, **{s: now for s in new})})
+    store_kv.drop_old(store_kv.mine("rules/"), KEEP_S)
+    store_kv.move(store_kv.mine(f"rules/{conv}"), on)
+    return new
+
+
 def claim(conv, steps, now=None):
     """The `steps` whose card this conversation has not had yet, recorded. A state file that cannot be read or written
     costs a repeated card, never a missing one."""
+    from . import orch_ident, tasks
     now = time.time() if now is None else now
     try:
+        if tasks.on():
+            return _claim_row(conv, steps, now)
         home = config.home()
         home.mkdir(parents=True, exist_ok=True)
         with jobs.locked(home / "rulecards.lock"):
@@ -110,12 +130,12 @@ def claim(conv, steps, now=None):
                      if isinstance(v, dict) and now - _num(v.get("at")) < KEEP_S}
             had = convs.get(conv, {}).get("steps")
             had = {s: at for s, at in (had if isinstance(had, dict) else {}).items()
-                   if not conv.startswith("app:") or now - _num(at) < APP_S}
+                   if not orch_ident.is_app(conv) or now - _num(at) < APP_S}
             new = [s for s in steps if s not in had]
             convs[conv] = {"at": now, "steps": dict(had, **{s: now for s in new})}
             jobs.write_json(home / "rulecards.json", {"v": 1, "conv": convs})
         return new
-    except (OSError, ValueError):
+    except (OSError, ValueError, OperationFailed):
         return list(steps)
 
 

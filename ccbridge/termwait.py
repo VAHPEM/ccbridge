@@ -169,7 +169,7 @@ def waiting_events(dirs):
     who = {}
     for d in dirs:
         hit = orch_ident.pane_of_dir(d)
-        if hit and hit[0] != orch_ident.UNKNOWN:
+        if hit and not orch_ident.is_unknown(hit[0]):
             who.setdefault(hit[0], []).append(d)
     if not who:
         return {}
@@ -192,8 +192,8 @@ def waiting_events(dirs):
 def _waiting_stored(who):
     """`waiting_events` with the store on, {identity: [pane dirs]}: the same rule over the open tasks' rows. The board's own list
     reads files until its step of the store (docs/design/STORE.md 5, step 4)."""
-    from . import boardfacts, mergeq, orch_aware, pause, store_names, termalias, webparts, webread, webruns
-    held, queued, renames, root, out = None, set(), termalias.renames(), boardfacts.board_root(), {}
+    from . import boardfacts, mergeq, orch_aware, pause, repoid_now, store_names, webparts, webread, webruns
+    held, queued, renames, root, out = None, set(), repoid_now.rows(), boardfacts.board_root(), {}
     for name in mergeq.names():
         batch, queue = boardfacts.queues(mergeq.read(name))
         queued |= {*batch, *queue}
@@ -253,8 +253,8 @@ def no_watch(key=None, now=None):
 
 def no_watch_lines(now=None):
     """`ccbridge board`: one line per such pane."""
-    from . import orch_board
+    from . import orch_board, orch_ident
     now = time.time() if now is None else now
-    return [f"{os.path.basename(w['repo'])}/p{w['pane']}: no watch armed for {int((now - w['since']) // 60)} min; ended or "
+    return [f"{orch_ident.pane_name(os.path.basename(w['repo']), w['pane'])}: no watch armed for {int((now - w['since']) // 60)} min; ended or "
             "waiting: " + ", ".join(orch_board.named(t) for t in w["tasks"][:3])
             + (f" and {len(w['tasks']) - 3} more" if len(w["tasks"]) > 3 else "") for w in no_watch(now=now)]

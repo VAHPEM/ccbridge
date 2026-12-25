@@ -9,13 +9,14 @@ is a table fails the test."""
 import contextlib
 import json
 import os
+import threading
 from unittest import mock
 
 import store_cluster
 import test_ccbridge
 from timing_gate import sitecustomize
 
-from ccbridge import box, config, orch_base, store, tasks
+from ccbridge import box, config, orch_base, orch_ident, store, store_people, tasks
 
 GONE = ("task.json", "spec.md", "checklist.md", "decisions.md", "progress.md", "decisions.json", "review_need.json", "task.lock", "decisions.lock")
 EUREKA_GONE = ("goal.json", "req.json", "idea.json", "bg.json", "brief.md", "clarifications.md", "rule.json", "analysis.json", "result.json", "result.md",
@@ -70,6 +71,14 @@ class StoreOn:
         return tasks.Task(config.tasks_dir() / tid).data
 
 
+def works_for(db, pid):
+    """From now on this process is `pid`'s, by the Linux account in `people` (`ve` and `ana`)."""
+    db.admin("INSERT INTO people (id, name, account, slots) VALUES ('ana', 'Ana', 'x-ana', 0) ON CONFLICT DO NOTHING")
+    db.admin("UPDATE people SET account = 'x-' || id")
+    db.admin("UPDATE people SET account = %s WHERE id = %s", (store_people.pwd.getpwuid(os.getuid()).pw_name, pid))
+    orch_ident.forget()
+
+
 # --- pytest's fixtures: `@pytest.fixture(params=BOTH)` ... `with setting(request.param, home):` --------------------------
 BOTH = ("files", "store_tasks_plans")           # the second one's name: what `-k` of the step's check looks for
 
@@ -101,3 +110,46 @@ def book(t, text):
         t.append("decisions.md", text)
     else:
         t.p("decisions.md").write_text(text, encoding="utf-8")
+
+
+@contextlib.contextmanager
+def down(home):
+    """The server of this home is away: its socket's folder is an empty one."""
+    p = os.path.join(str(home), "store", "server.json")
+    with open(p, encoding="utf-8") as fh:
+        was = fh.read()
+    empty = os.path.join(str(home), "store", "nobody")
+    os.makedirs(empty, exist_ok=True)
+
+    def put(text):
+        with open(p, "w", encoding="utf-8") as fh:
+            fh.write(text)
+        store.close()
+    put(json.dumps(dict(json.loads(was), run=empty)))
+    try:
+        yield
+    finally:
+        put(was)
+
+
+def side_by_side(*fns):
+    """Each in a thread (a connection of its own) -> what each gave; an error of one is raised."""
+    out = [None] * len(fns)
+
+    def go(i):
+        try:
+            out[i] = fns[i]()
+        except Exception as e:  # noqa: BLE001 - raised below
+            out[i] = e
+        finally:
+            store.close()
+    ts = [threading.Thread(target=go, args=(i,), daemon=True) for i in range(len(fns))]
+    for t in ts:
+        t.start()
+    for t in ts:
+        t.join(60)
+    assert not any(t.is_alive() for t in ts), "they wait for each other for ever"
+    for r in out:
+        if isinstance(r, Exception):
+            raise r
+    return out

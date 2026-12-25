@@ -40,7 +40,7 @@ import shlex
 import sys
 import time
 
-from . import (config, eureka_ids, eureka_store, jobs, termalias, termnotify, termrestart, termsess, termwait, webread,
+from . import (config, eureka_ids, eureka_store, jobs, repoid_now, termnotify, termrestart, termsess, termwait, webread,
                webruns)
 
 QUIET_FOR = 120.0               # seconds without any activity before a repo counts as quiet
@@ -168,7 +168,7 @@ class Work:
 
     def __init__(self):
         self.ids, self.tasks, self.jobs, self.reqs, self.live = {}, {}, {}, {}, {}
-        renames, root = termalias.renames(), config.tasks_dir()
+        renames, root = repoid_now.rows(), config.tasks_dir()
         for name in os.listdir(root) if root.is_dir() else ():
             d = webread.read_json(str(root / name / "task.json"))
             if d:

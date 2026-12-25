@@ -121,6 +121,7 @@ class BoardFacts(FactsBase):
         self.task("t-a", plan="t-plan", status="active", needs_ve={"question": "Copy the runs: `rsync -a old new` please",
                                                                    "since": self.iso(60)})
         n, = self.facts().needs_you()
+        self.assertEqual(self.facts().needs_you("ana"), [])           # another person's question is not on this Home
         self.assertEqual(set(n), NEED)
         self.assertEqual((n["kind"], n["command"], n["plan"], n["action"]), ("decision", "rsync -a old new", "t-plan", "Open"))
         self.assertEqual(n["link"], self.facts().runs["t-a"]["graph"])

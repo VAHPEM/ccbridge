@@ -17,7 +17,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
 from ccbridge import (cli_watch, config, jobs, mergeq, mergeq_patch, mergeq_run, mergetry, orch_finish,  # noqa: E402
-                      orch_merge, orchestrator, tasks)
+                      orch_merge, orchestrator, repoid, tasks)
 from ccbridge.orch_base import OrchestratorError  # noqa: E402
 DETACH = [sys.executable, "-S", os.path.join(os.path.dirname(os.path.abspath(__file__)), "detach.py")]  # P12
 
@@ -519,9 +519,16 @@ class TestMQReviewFixes(MQBase):
         git("add", "-A", cwd=other)
         git("commit", "-q", "-m", "init", cwd=other)
         a, b = self.task("a", {"a.txt": "a\n"}), self.task("b", {"b.txt": "b\n"}, repo=other)
+        with self.assertRaisesRegex(OrchestratorError, f"2 repositories are named 'proj': {other}, {self.repo}"):
+            self.enqueue(a)                                 # the settings say `proj`: which one is not known
+        ids, suite = [repoid.key(str(r)) for r in (self.repo, other)], f"{sys.executable} {self.suite}"
+        self.write_cfg(merge_queue=dict.fromkeys(ids, True), merge_suite=dict.fromkeys(ids, suite))
         self.enqueue(a, b)
-        self.run_queue()
-        self.assertEqual([self.results()[t.id]["state"] for t in (a, b)], ["done", "done"])
+        queues = [mergeq.folder_of(str(r)) for r in (self.repo, other)]
+        self.assertEqual((queues, self.spawned), (["proj", f"proj-{ids[1]}"], queues))
+        for q in queues:
+            mergeq_run.main(q)
+        self.assertEqual([{r["task"]: r["state"] for r in mergeq.read(q)["results"]} for q in queues], [{a.id: "done"}, {b.id: "done"}])
         self.assertEqual(len(self.runs()), 2)
         self.assertEqual(sorted(git("ls-tree", "--name-only", "main", cwd=other).split()), ["OTHER.md", "b.txt"])
 

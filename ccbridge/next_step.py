@@ -10,7 +10,7 @@ problem open (`_calm`; a step without a check command waits for its review, not 
      the third reviewed tree on (`review_late_rounds`) only low findings: finished, the findings listed in decisions.md,
      none made a problem or skipped (`review apply` by hand still works). Findings that count: `orch_auto`, as before.
 Then the task waits for its orchestrator (`off`, `review`), or `next_merge.turn` has it: `shadow` records that a rule would merge
-it, `all` puts it into the merge queue.
+it, `all` puts it into the merge queue; what does not merge there `next_back.turn` sends back to its worker.
 
 Never: accept or reject a candidate (one exception, only with `next_step=all`: a step without a check command that the review
 of exactly this tree says holds, `review_steps.settle`), problem or finding, answer, push, change a spec or a check. Pause, Stop all,
@@ -128,7 +128,8 @@ def taken(d, key):
     return bool((record(d, key) or {}).get("text"))
 
 
-def _put(t, key, **fields):
+def _put(t, key, also=None, **fields):
+    """`also(d)`: a change of task.json in the same write."""
     def change(d):
         rs = records(d)
         r = next((r for r in rs if r["key"] == key), None)
@@ -137,6 +138,7 @@ def _put(t, key, **fields):
         else:
             r.update(fields)
         d[KEY] = rs[-KEEP:]
+        also and also(d)
     t.update(change)
 
 
@@ -184,7 +186,9 @@ def next_of(cfg, t, ts, s=None):
         if any(r.status() not in tasks.FINAL for r in reviews) or t.id in merge_pending() \
                 or not _calm(cfg, t, review_steps.without(_ledger(cfg, t) if s is None else s)):
             return None
-        need = review_need.check(cfg, t, reviews)       # raises: no step (never "no review needed")
+        from . import next_back
+        # raises: no step (never "no review needed")
+        need = next_back.need(cfg, t, reviews) or review_need.check(cfg, t, reviews)
         step = _review(cfg, t, need) if need and need["kind"] != "none" else None
     if step is None or taken((step.locks[0] if step.locks else t).data, step.key):
         return None
@@ -297,10 +301,11 @@ def _stamp(t, m):
 
 def run(cfg, window=True):
     """One round: at most one step per task, reviews first (a closed one frees its implementer). -> tick lines."""
+    from . import orch_person
     m = mode(cfg)
     if m == "off" or blocked(cfg):
         return []
-    from . import next_merge
+    from . import next_back, next_merge
     ts, out = tasks.all_tasks(), []
     for t in sorted(ts, key=lambda t: (not t.data.get("review_of"), next_merge.looked(t) if m in next_merge.ASKED else 0)):
         if t.data.get("mode") != "beacon" or t.status() not in ("review", "needs_orchestrator"):
@@ -309,8 +314,11 @@ def run(cfg, window=True):
         if _SEEN.get(k, 0) > now:
             continue
         try:
-            step = next_of(cfg, t, ts)
-            if step is None and m in next_merge.ASKED and (line := next_merge.turn(cfg, t, ts, lambda t=t: _ledger(cfg, t))):
+            mine = orch_person.mine(t)
+            step = next_of(cfg, t, ts) if mine else None
+            if step is None and mine and m in next_merge.ASKED and (
+                    line := next_back.turn(cfg, t, ts, lambda t=t: _ledger(cfg, t), window)
+                    or not next_back.stuck(cfg, t) and next_merge.turn(cfg, t, ts, lambda t=t: _ledger(cfg, t))):
                 out.append(line)
                 continue
             if step is None or step.when > now:

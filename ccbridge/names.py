@@ -14,7 +14,7 @@ import threading
 import time
 from pathlib import Path
 
-from . import config, names_store, termalias
+from . import config, names_store, repoid, termalias
 
 TITLE_MAX = 60
 _lock = threading.Lock()
@@ -43,9 +43,9 @@ def _build(doc):
 
     def repo_of(e):
         """(display name, identity: the root path now); refs are keyed by the identity, never the name alone."""
-        rk = repos.key(e.get("path"), e.get("created"))
-        rnames.setdefault(os.path.basename(rk).lower(), set()).add(rk)
-        return os.path.basename(rk), rk
+        n = repoid.name(rk) if (rk := repos.key(e.get("path"), e.get("created"))) else ""
+        rnames.setdefault(n.lower(), set()).add(rk)
+        return n, rk
 
     def add(key, tid):
         keys.setdefault(key.lower(), set()).add(tid)
@@ -94,10 +94,10 @@ def _build(doc):
 
 
 def index():
-    """The index, rebuilt only when the store or the rename files changed (four stats per call, no open)."""
+    """The index, rebuilt only when the store, the rename files or the list of repositories changed (stats only, no open)."""
     term = config.home() / "term"       # what `termalias.renames()` reads: the record, the status, the log
     key = (names_store.stamp(), _stat(termalias.record_path()), _stat(term / "rename_status.json"),
-           _stat(term / "rename.log"))
+           _stat(term / "rename.log"), repoid.table())
     with _lock:
         if _cache["key"] != key or _cache["ix"] is None:
             _cache["ix"], _cache["key"] = _build(names_store.read()), key
@@ -237,11 +237,11 @@ def _repo_of_caller():
         return None
     if repo:
         return names_store.Repos().key(names_store.repo_root(repo), time.time())
-    if me and me.startswith("app:"):
+    if orch_ident.is_app(me):
         from . import orch_comm
         r = (orch_comm.statuses().get(me) or {}).get("repo")
         return names_store.Repos().key(names_store.repo_root(r), time.time()) if isinstance(r, str) and r else None
-    m = re.match(r"^(.+)/(p[1-6]|eureka)$", me or "")
+    m = re.match(r"^(.+)/(p[1-6]|eureka)$", orch_ident.bare(me))
     return m.group(1) if m else None
 
 
@@ -374,19 +374,19 @@ PANE = re.compile(r"^(?P<repo>.+)/p(?P<n>[1-6])$")
 
 def owner_label(identity, *, repo=False):
     """An orchestrator's display name (Terminal pane, log, messages); see the contract in docs/ARCHITECTURE.md."""
-    ident = str(identity or "")
+    from . import orch_ident
+    return orch_ident.shown(identity, _owner_label(str(identity or ""), orch_ident.bare(identity), repo))
+
+
+def _owner_label(full, ident, repo):        # `full`: with its person, as in the plans; `ident`: without
     pane, app = PANE.match(ident), ident[4:] if ident.startswith("app:") else None
-    if ident.endswith("/eureka") and len(ident) > 7:
-        return f"{ident[:-7]} · Eureka"
     if not pane and not app:
-        return ident
-    owned = [x for x in _with_dossier(_plans()) if x[2].get("owner") == ident]
+        return f"{ident[:-7]} · Eureka" if ident.endswith("/eureka") and len(ident) > 7 else ident
+    owned = [x for x in _with_dossier(_plans()) if x[2].get("owner") == full]
     live = sorted((x for x in owned if x[2].get("status") not in names_store.FINAL), key=lambda x: _pn(x[1]))
     pre = lambda i: f"{i['repo']} " if repo and i["repo"] else ""   # noqa: E731
-    if len(live) == 1:
-        return pre(live[0][1]) + label(live[0][0])
     if live:
-        return _joined(live, repo)
+        return _joined(live, repo) if len(live) > 1 else pre(live[0][1]) + label(live[0][0])
     if owned:
         last = max(owned, key=lambda x: (str(x[2].get("finished") or x[2].get("updated") or ""), _pn(x[1])))
         return "✓ " + pre(last[1]) + label(last[0])

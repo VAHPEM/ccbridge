@@ -7,7 +7,7 @@ import json
 import os
 import re
 
-from . import billing, config, leanstart, mergeq
+from . import billing, config, leanstart, repoid
 
 CCB_NAMES = ("config.json", "tasks", "jobs", "races", "cleanup", "resources.lock", "graph-server.pid",
              "graph-server.log", "briefs", "reviews", "evidence", "term", "mast-stage", "run")
@@ -124,8 +124,7 @@ WRITE_OPS = (">", "tee ", "cp ", "mv ", "rm ", "dd ", "ln ", "install ", "trunca
 def bash_max_chars(repo, cfg=None):
     """Config `worker_bash_max_output` (repo name -> chars) for `repo` -> the `bashOutputMaxChars` cap; 0 = off
     (repo not listed, or a value not an int in 4000..128000)."""
-    n = ((config.load() if cfg is None else cfg).get("worker_bash_max_output") or {}).get(mergeq.name_of(repo)) \
-        if repo else 0
+    n = repoid.setting((config.load() if cfg is None else cfg).get("worker_bash_max_output"), repo, 0, strict=False)
     return n if type(n) is int and 4000 <= n <= 128000 else 0
 
 

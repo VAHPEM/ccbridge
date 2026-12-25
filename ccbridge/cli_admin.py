@@ -19,6 +19,9 @@ def cmd_cleanup(args):
         print(line)
     for line in untrusted.cleanup(args.dry_run):     # ended bare --mast jobs' wiring (pol-rev3 F9); never raises
         print(line)
+    from . import testenv
+    for line in testenv.cleanup(args.dry_run):       # containers and snapshots whose `ccbridge test` is gone
+        print(line)
     try:
         for line in logs.cleanup(dry_run=args.dry_run):     # the log's day files older than log_keep_days
             print(line)
@@ -324,6 +327,8 @@ def cmd_doctor(args):
     store_rows(cfg, row)
     hold_rows(cfg, row)
     notes_rows(row)
+    from . import testenv
+    testenv.doctor_rows(cfg, row)
     from . import otlp_usage
     otlp_usage.doctor_rows(cfg, row, config.jobs_dir())
     if cfg["traces_otlp_url"]:

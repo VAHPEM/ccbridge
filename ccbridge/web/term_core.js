@@ -8,7 +8,13 @@
 (function () {
   "use strict";
   const L = typeof module !== "undefined" && module.exports ? require("./term_base.js") : window.ccbTermParts;
-  const { isStr, SECRET_RE, OPEN_CMD, openCmdOf, TOKEN_RE, makeAdapter, VENDOR_CSS, VENDOR_JS, themeFrom, str } = L;
+  const { isStr, SECRET_RE, OPEN_CMD, TOKEN_RE, makeAdapter, VENDOR_CSS, VENDOR_JS, themeFrom, str } = L;
+  const OPEN_RE = /^[^\x00-\x1f\x7f-\x9f]{1,400} term open$/;   // no control characters; non-ASCII paths pass (shown as text)
+  /** A 401 body's text -> its "open" command (the path of the ccbridge serving this board, home as ~), or null. */
+  function openCmdOf(text) {
+    try { const j = JSON.parse(text); return j && typeof j.open === "string" && OPEN_RE.test(j.open) ? j.open : null; }
+    catch (e) { return null; }
+  }
 
   L.parts.push(function (A) {
     const { env } = A;

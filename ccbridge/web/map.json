@@ -167,28 +167,28 @@
       ]
     },
     {
-      "id": "postgresql", "name": "PostgreSQL", "at": [0, 4], "span": 2, "state": "planned",
-      "shows": {"handovers": ["every arrow above becomes a row here"]},
-      "job": "One database server for the factory and every product.",
+      "id": "postgresql", "name": "PostgreSQL", "at": [0, 4], "span": 2, "state": "idle", "counts": "role.postgresql",
+      "shows": {"handovers": ["plans and tasks as rows"]},
+      "job": "Holds the factory's plans and tasks in one database while the setting store is on. While it is off, they are files.",
       "numbers": [],
-      "may": "Hold plans, tasks, events, queues.",
-      "may_not": "Let one product read another.",
-      "runs_on": "A container on this machine, planned",
-      "files": ["ccbridge/mapfacts.py"],
-      "elsewhere": ["the storage design (STORE.md)"],
-      "next": [{"say": "It will feed this map in the same shape as today's files. With it, what is not measured now (messages, choices, pushes) gets a number."}]
+      "may": "Hold plans, tasks, their texts and decisions, review findings and log lines.",
+      "may_not": "Be reached over the network: it opens a local socket only.",
+      "runs_on": "A container on this machine",
+      "files": ["ccbridge/store.py", "ccbridge/store_tasks.py", "ccbridge/cli_store.py", "deploy/postgres/compose.yaml"],
+      "elsewhere": ["the setting store", "the storage design (STORE.md)"],
+      "next": [{"say": "Jobs, the merge queue, Eureka and messages are not stored there yet, and this map still counts from files. Move those next."}]
     },
     {
-      "id": "langfuse", "name": "Langfuse", "at": [2, 4], "span": 2, "state": "planned",
-      "shows": {"handovers": ["what the AI in your products did and cost"]},
-      "job": "Shows what the AI inside a product was asked, what it did, what it cost and how good it was.",
+      "id": "langfuse", "name": "Langfuse", "at": [2, 4], "span": 2, "state": "idle", "counts": "role.langfuse",
+      "shows": {"handovers": ["traces of jobs and panes"]},
+      "job": "Shows what a job or pane did, step by step: model and tool calls with tokens, and what each job cost.",
       "numbers": [],
-      "may": "Record what a product chooses to send.",
-      "may_not": "Record the factory by default.",
-      "runs_on": "Containers on this machine, planned",
-      "files": [],
-      "elsewhere": ["not there yet"],
-      "next": [{"say": "It is for products with AI inside. The factory itself is covered by this map."}]
+      "may": "Take the factory's traces while the setting traces_otlp_url is set, and what a product sends.",
+      "may_not": "Record the factory by default, or steer any work.",
+      "runs_on": "A k3s cluster on this machine",
+      "files": ["ccbridge/traceon.py", "ccbridge/otlp_traces.py", "ccbridge/tracetree.py", "deploy/products/watch/install.sh"],
+      "elsewhere": ["the setting traces_otlp_url", "the Langfuse design (LANGFUSE.md)"],
+      "next": [{"say": "Verdicts, review findings and test results are not sent to it as scores yet. Send them, to see them beside the work they judge."}]
     }
   ],
   "connections": [

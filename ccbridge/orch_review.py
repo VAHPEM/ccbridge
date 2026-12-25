@@ -240,7 +240,8 @@ def run_demo(demo, tree):
     cmd = (f'o=$(mktemp "${{TMPDIR:-/tmp}}/ccbdemo.XXXXXX") || exit 2; ( {on_copy(demo, shlex.quote(tree))} ) > "$o" 2>&1; r=$?; '
            f'tail -n 10 "$o"; printf \'%s%s\\n\' {HIT} "$(grep -a -m1 -E \'^DEFECT([^A-Za-z0-9_]|$)\' "$o")"; '
            f'rm -f "$o"; exit $r')
-    r = ledgerio.run_check(cmd, os.path.dirname(demo), DEMO_TIMEOUT, tree=tree)
+    from .runner import child_env
+    r = ledgerio.run_check(cmd, os.path.dirname(demo), DEMO_TIMEOUT, env=child_env(), tree=tree)
     if r["timed_out"]:
         return False, f"timed out after {DEMO_TIMEOUT} s"
     lines = r["tail"].splitlines()

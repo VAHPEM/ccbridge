@@ -544,5 +544,32 @@ class TestNoCommit(TaskBase):
         self.assertEqual(git("rev-parse", "main", cwd=self.repo).strip(), main_before)
 
 
+class TestReviewDemoEnv(TaskBase):
+    """`run_demo` runs a demo in `runner.child_env()`: ccbridge's own checkout off `PYTHONPATH`, so a demo
+    setting its own only when none is set still finds its tools and does not import main's `ccbridge`."""
+
+    def test_review_demo_env_without_ccbridges_checkout(self):
+        import os
+        import tempfile
+        from unittest import mock
+
+        from ccbridge import config
+        from ccbridge.orch_review import run_demo
+
+        root = str(config.repo_root())
+        with tempfile.TemporaryDirectory() as td:
+            tree = Path(td) / "tree"
+            tree.mkdir()
+            demo = Path(td) / "F1_demo.sh"
+            demo.write_text(
+                f'#!/bin/sh\ncase ":${{PYTHONPATH:-}}:" in *":{root}:"*) exit 1;; esac\n'
+                'echo "DEFECT clean"\nexit 0\n')
+            demo.chmod(0o755)
+            with mock.patch.dict(os.environ, PYTHONPATH=root):
+                yes, said = run_demo(str(demo), str(tree))
+        self.assertTrue(yes)
+        self.assertEqual(said, "DEFECT clean")
+
+
 if __name__ == "__main__":
     unittest.main()

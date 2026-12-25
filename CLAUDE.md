@@ -60,6 +60,7 @@ tasks, ledger review, finish. `docs/ARCHITECTURE.md`: internals, invariants in f
 | `config.py` `siblings.py` `billing.py` | defaults, `~/.ccbridge/config.json`, `CCBRIDGE_*` env |
 | `ccbridge-mast` / `ccbridge-tokaudit` | plugin repos beside it; API v1 via `ext.py` |
 | `localmodel.py` | `--model local`: loopback only |
+| `small_path.py` | `task new --small` |
 | `untrusted.py` | who needs Mast; fail-closed gates |
 | `worker_sandbox.py` `leanstart.py` `labcheck.py` | worker settings; deny; what a role leaves out; labhand |
 | `ext.py` | plugin loader (`mast()` `tokaudit()`), config `plugins` |

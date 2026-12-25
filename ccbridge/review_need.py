@@ -5,6 +5,9 @@ out) has >= `review_min_lines` added + deleted lines (`git diff --numstat`, `*.m
 path matching its repo's `review_risk_paths` globs (`mergeq.name_of` names the repo; `**/` = any folders, `*` / `?`
 never cross `/`). Docs-only changes, plans, review tasks (`review_of`), `--req` and token-audit tasks never need one.
 
+A task of the short path (`task new --small`) has limits of its own until its first review or skip (`small_path.over`:
+fewer lines, few files, `*.md` counted, no binary file; below them no review whatever `review_min_lines` says).
+
 Never blocking: `tick` / `watch` / `board` show one attention line while a settled task needs a review and has none
 (no task with `review_of` = it) and no `review skip` for its tree; `merge enqueue` / `task finish` print it. After a
 review (or a skip), only the change since its pre-review snapshot (`pre/TREE`) or the skipped tree counts: a fix
@@ -27,7 +30,7 @@ import subprocess
 import tempfile
 import time
 
-from . import jobs, mergeq, review_delta, tasks
+from . import jobs, mergeq, review_delta, small_path, tasks
 
 WIRING = (".claude", ".mcp.json", "CLAUDE.md.beacon-bak", "AGENTS.md", ".codex", ".agents")
 GIT_TIMEOUT = 120
@@ -78,11 +81,13 @@ def min_lines(cfg):
 
 def measure(cfg, repo, rows):
     """rows: [(added, deleted, path)] -> {"lines", "risk": the first changed path matching a risk glob, "files",
-    "docs_only"}. `*.md` files count for neither lines nor risk."""
+    "docs_only", "all_lines", "any_risk"}. `*.md` files count for neither lines nor risk, only for the last two."""
     code = [r for r in rows if not r[2].endswith(".md")]
     rx = [glob_re(g) for g in risk_globs(cfg, repo)]
+    risk = [p for _, _, p in rows if any(r.match(p) for r in rx)]
     return {"lines": sum(a + b for a, b, _ in code), "files": len(rows), "docs_only": bool(rows) and not code,
-            "risk": next((p for _, _, p in code if any(r.match(p) for r in rx)), "")}
+            "risk": next((p for p in risk if not p.endswith(".md")), ""),
+            "all_lines": sum(a + b for a, b, _ in rows), "any_risk": next(iter(risk), "")}      # `small_path.over`
 
 
 def meets(cfg, m):
@@ -242,7 +247,11 @@ def _measured(cfg, t, obase, frm, cbase, to):
     m = (c.get("m") or {}).get(pair)
     if m is None:
         rows = review_delta.rows(t.data["workdir"], obase, frm, cbase, to)
+        if small_path.is_small(t.data):
+            rows = small_path.own_rows(t.data["workdir"], frm, to, rows)
         m = measure(cfg, t.data.get("repo") or t.data["workdir"], rows)
+        if small_path.is_small(t.data):
+            m["binary"] = small_path.binaries(t.data["workdir"], frm, to, rows)
         c = jobs.read_json(f, {}) or {}
         if c.get("tree") == to:
             c["m"] = {pair: m}
@@ -326,10 +335,12 @@ def check(cfg, t, reviews=None, fresh=False):
             raise
         frm = pre_tree(t, last[1], check=True)      # the snapshot's object was pruned: rebuilt once
         m = _measured(cfg, t, obase, frm, cbase, now) if frm else None
-    if not meets(cfg, m):
+    small = small_path.over(cfg, m) if last is None and small_path.is_small(d) else None
+    if not small and (small is not None or not meets(cfg, m)):     # the short path's own limits, until a review or a skip
         return None
     since = "" if last is None else f" since {last[1]}" if last[1] else " since the skip"
     why = f"{m['lines']} changed lines{since}" + (f"; risk: {m['risk']}" if m["risk"] else "")
+    why = f"small path: {small}: the normal path's review" if small else why
     late = late_round(t, reviews) if rev and cfg.get("review_late_rounds", True) else None
     if late:
         judged, severe = late                       # `rev` may be a later review that never finished

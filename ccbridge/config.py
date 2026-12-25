@@ -93,7 +93,7 @@ DEFAULTS = {       # a `~/<repo>` of siblings.REPOS: the folder beside the main 
     "overview_model": "sonnet", "overview_relay_max_age_min": 240,      # the Overview pane's model; a relay's max age
     # independent review (`review_need`): a task needs one at >= this many changed lines (*.md not counted) or when
     # it touches its repo's risk globs (repo name -> globs; a repo given here replaces only its own defaults); late: by severity left
-    "review_min_lines": 100, "review_late_rounds": True, "review_prompt_cache_ttl": "5m",   # REQ-51: review jobs' prompt cache TTL ("" = off)
+    "small_max_lines": 40, "small_max_files": 3, "review_min_lines": 100, "review_late_rounds": True, "review_prompt_cache_ttl": "5m",   # REQ-51: review jobs' prompt cache TTL ("" = off)
     "review_risk_paths": {"ccbridge": [f"ccbridge/{g}" for g in (
         "orch_finish.py", "orch_trailers.py", "worktree.py", "mergeq*.py", "orch_merge.py", "resources.py", "tasks.py",
         "ledgerio.py", "orch_base.py", "**/mast*.py", "**/orch_mast.py", "worker_sandbox.py", "termauth.py", "pty*.py",
@@ -325,9 +325,9 @@ def validate(cfg):
     if isinstance(rl, bool) or not isinstance(rl, int) or rl < 1 or not isinstance(rp, dict) or not all(
             isinstance(v, list) and all(isinstance(g, str) and g for g in v) for v in rp.values()):
         raise SystemExit("ccbridge: review_min_lines must be a whole number >= 1, review_risk_paths an object: repo name -> a list of path globs")
-    from . import box, ext, localmodel, orch_headsup, overview_watch, resources, store, traceon, webmachine        # late: they import config
+    from . import box, ext, localmodel, orch_headsup, overview_watch, resources, small_path, store, traceon, webmachine        # late: they import config
     ext.validate_plugins(cfg)
-    for m in (resources, orch_headsup, overview_watch, traceon, store, box, localmodel, webmachine):
+    for m in (resources, orch_headsup, overview_watch, traceon, store, box, localmodel, small_path, webmachine):
         m.check_config(cfg)
     for key in ("worktree_links", "commit_trailers", "finish_exclude"):
         if not isinstance(cfg[key], list) or not all(isinstance(x, str) for x in cfg[key]):

@@ -3,7 +3,7 @@
 import argparse
 import os
 
-from . import ab_experiment, billing, cli_names, cli_next, config, digest, jobs, jobtokens, localmodel, next_step, orchestrator, resources, tasks, untrusted
+from . import ab_experiment, billing, cli_names, cli_next, config, digest, jobs, jobtokens, localmodel, next_step, orchestrator, resources, small_path, tasks, untrusted
 from .cli_base import UsageError, check_mode, read_text_arg, title_of
 from .cli_board import cmd_tick
 from .runner import chrome_fields
@@ -22,6 +22,10 @@ def _holds_arg(values):
 
 
 def cmd_task_new(args):
+    try:
+        small_path.check_args(args)
+    except ValueError as e:
+        raise UsageError(str(e))
     holds = _holds_arg(args.hold)       # a bad name is refused before anything is read or created
     allow_mac = bool(getattr(args, "allow_mac", False))
     try:
@@ -49,9 +53,16 @@ def cmd_task_new(args):
     except untrusted.MastRefused as e:     # ext.MastUnavailable too: the plugin absent or broken
         raise UsageError(str(e))
     _billing_check(bill, args, holds, mast_policy is not None)     # ... nor for work Mast was chosen for
-    spec = read_text_arg(args.spec, "spec")
-    checklist = read_text_arg(args.checklist, "checklist")
-    title, nxt = args.title or title_of(spec, "task"), cli_next.fields(args)
+    extra = dict({"billing": bill} if bill else {}, **cli_next.fields(args))
+    if args.small:
+        if mast_policy is not None:      # a lab hold
+            raise UsageError("--small does not go with work that needs Mast (a lab hold): use --spec and --checklist")
+        spec, checklist, more = small_path.prepare(cfg, args)
+        extra.update(more)
+        mast_lines = mast_lines + [f"small: model {args.model} ({more['small']['model_why']})"]
+    else:
+        spec, checklist = read_text_arg(args.spec, "spec"), read_text_arg(args.checklist, "checklist")
+    title = args.title or title_of(spec, "task")
     # REQ-16 C3: a verify that already passes on the base refuses the task before anything exists
     mast_lines = mast_lines + orchestrator.verify_lint(
         cfg, args.repo, checklist, getattr(args, "allow_passing", None), args.worktree, args.link or [],
@@ -61,7 +72,7 @@ def cmd_task_new(args):
         model=args.model or "", mode=check_mode(args.permission_mode) if args.permission_mode else None,
         sets=args.set or [], allow_labhand=args.allow_labhand, allow_mac=allow_mac, window=not args.no_window,
         holds=holds, mast_policy=mast_policy, mast_auto=mast_rec, plan=plan, chrome=args.chrome,
-        no_ab=bool(getattr(args, "no_ab", False)), extra=dict({"billing": bill} if bill else {}, **nxt) or None, **rq)
+        no_ab=bool(getattr(args, "no_ab", False)), extra=extra or None, **rq)
     print("\n".join(mast_lines + lines))
     print(f"  dossier {t.dir}")
     print(cli_names.line(t))
@@ -125,6 +136,8 @@ def cmd_task_show(args):
     print(f"run board: {orchestrator.board_url(cfg, t.id)}")
     if d.get("plan"):
         print(f"plan {d['plan']}")
+    if small_path.show(d):
+        print(small_path.show(d))
     for ln in ab_experiment.lines(d):            # one line per experiment the task is in
         print(ln)
     links = d.get("links") if isinstance(d.get("links"), dict) else {}

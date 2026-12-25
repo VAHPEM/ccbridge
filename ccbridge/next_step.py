@@ -5,7 +5,7 @@ Run by every Factory `tick` (so by every pane's `watch` round), the place that a
 model. For a task whose last job ended by itself with every problem settled and no question, candidate or proposed
 problem open (`_calm`):
   1. it needs a review (`review_need.check`): `review_new` with the focus given at creation (`task new --review-focus`);
-     a fix round gets `--since-review`.
+     a fix round gets `--since-review`. Never for a task of the short path (`small_path`): it has no separate review.
   2. its review ended with nothing that counts: closed. No finding: `review_apply` (it only finishes the review). From
      the third reviewed tree on (`review_late_rounds`) only low findings: finished, the findings listed in decisions.md,
      none made a problem or skipped (`review apply` by hand still works). Findings that count: `orch_auto`, as before.
@@ -26,7 +26,7 @@ import fcntl
 import os
 import time
 
-from . import billing, digest, orch_auto, orch_trigger, pause, review_check, review_need, stopall, tasks, watch_round
+from . import billing, digest, orch_auto, orch_trigger, pause, review_check, review_need, small_path, stopall, tasks, watch_round
 from .orch_base import OrchestratorError, ledger_state
 
 MODES = ("off", "review")
@@ -163,6 +163,8 @@ def next_of(cfg, t, ts, s=None):
         return None
     if d.get("review_of"):
         step = _close(cfg, t, ts, s)
+    elif small_path.is_small(d):        # it has no separate review: over its limits the board says so, the orchestrator decides
+        return None
     else:
         reviews = review_need.reviews_of(t.id, ts)
         from .orch_merge import merge_pending

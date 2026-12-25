@@ -4,7 +4,7 @@ import os
 import time
 
 from . import (config, digest, eureka_sleep, eureka_store, ext, jobs, jobtokens, ledgerio, logs, orch_decisions, orch_quiet,
-               orch_reqclose, orch_reqtasks, names, orch_headsup, pause, pause_step, resources, review_need, stopall, stream, tasks, watch_round)
+               orch_reqclose, orch_reqtasks, names, orch_headsup, pause, pause_step, resources, review_need, small_path, stopall, stream, tasks, watch_round)
 from .orch_base import OrchestratorError, ledger_state
 from .orch_tasks import start_task
 
@@ -51,7 +51,7 @@ def task_view(cfg, t, held=None, queued=None, st=None, info=None):
         arb = "" if bl else "; ".join(x for x in (f"behind {prev} ({levels[prev]})" if prev in levels else "",
                                                   resources.explain(t.id, [], info, cfg, time.time())) if x)
     v = {"after_req": d.get("after_req"), "req": d.get("req"), "holds": holds, "waiting": waiting, "arb": arb,
-         "prio": resources.task_priority(d) if st not in tasks.FINAL else "normal", "mac": bool(d.get("allow_mac")), "mast": bool(d.get("mast")), "model": d.get("model") or "", "id": t.id, "title": d.get("title"), "status": st, "repo": os.path.basename(d.get("repo") or ""),
+         "prio": resources.task_priority(d) if st not in tasks.FINAL else "normal", "mac": bool(d.get("allow_mac")), "mast": bool(d.get("mast")), "model": d.get("model") or "", "small": small_path.mark(d), "id": t.id, "title": d.get("title"), "status": st, "repo": os.path.basename(d.get("repo") or ""),
          "worktree": bool(d.get("worktree")), "job": j.id if j else None, "job_status": j.status() if j else None,
          "elapsed": digest.fmt_dur(j.elapsed()) if j else "", "why": (j.result or {}).get("why") if j else None,
          "questions": [], "pending": [], "proposed": [], "problems": [], "ctx": 0, "error": d.get("finish_error") or d.get("error"),
@@ -176,7 +176,7 @@ def _line(v, indent="  "):
             + (f" · job {v['job_status']} {v['elapsed']}" if v["job"] else "")
             + (f" · ctx {v['ctx'] // 1000}k" if v["ctx"] else "")
             + (f" · {jobtokens.short(v['tokens'])}" if v.get("tokens") else "")
-            + (f" · model {v['model']}" if v.get("model") else "")    # "" = Claude Code's own default
+            + (f" · model {v['model']}" if v.get("model") else "") + (v.get("small") or "")    # model "" = Claude Code's own default
             + (" · mac" if v.get("mac") else "") + (" · API" if v.get("billing") == "api" else "")   # mac: labhand-mac
             + (" · mast" if v.get("mast") else "")     # --mast: the lab tools go through the Mast gateway
             + (f" · holds {','.join(v['holds'])}" if v["holds"] else "")
@@ -294,7 +294,7 @@ def _board_items(cfg, include_done, factory):
     lines += filter(None, [summary()])   # pol-rev5 F4: started while a job ran, outside its dir, alive after it
     lines += rows if show_rows else []
     lines += [f"  {named(t.id):<34} {sts[t.id]:<18} {os.path.basename(t.data.get('repo') or '')} · "
-              f"finished {t.data.get('finished', '')}" for t in orch_quiet.done_rows(fin, include_done)]
+              f"finished {t.data.get('finished', '')}" + (small_path.mark(t.data) and f" · model {t.data.get('model')}{small_path.mark(t.data)}") for t in orch_quiet.done_rows(fin, include_done)]
     for j in [j for j in act if show_rows and not j.meta.get("task")]:
         lines.append(f"  (job {j.id} · {j.meta.get('kind')} · {j.status()} · no task)")
     lines.append("")
@@ -375,8 +375,8 @@ def _tick_items(cfg, window, only=None, factory=True):
         from . import next_step
         started += next_step.run(cfg, window)       # the only right next step (config next_step), before the automatic round
         started += [] if held else merge_tick()     # a runner for each merge queue with work (a lost batch re-runs)
-        from .orch_auto import auto_round
-        more, extra = auto_round(cfg, window)       # REQ-16: config auto_round (off by default); `auto:` items
+        from .orch_auto import rounds
+        more, extra = rounds(cfg, window)       # `task new --small`'s second try; REQ-16's auto_round (off by default)
         started += more
     # a live job waiting for the usage limit: a job started now would hit the same wall, so start none
     limited = usage_waits(cfg)

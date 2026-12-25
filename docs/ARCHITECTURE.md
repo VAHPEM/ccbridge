@@ -44,6 +44,7 @@ invariant and of the test notes. CLAUDE.md is the map read on every turn; open t
 | `ccbridge/box.py` / `box_check.py` / `box_job.py` / `box_login.py` / `box_seal.py` / `labside.py` / `lab_relay.py` | the box (`docs/design/STORE.md`, section 3), unused while config `store` and `box` are both `off`: every process that runs what a worker wrote starts through `box.popen(box, cmd)`, bubblewrap with an allow-list; `box_seal.py` is its last step inside (two Landlock scopes) and reports on a pipe, so a start returns only when the box stands, else `BoxError` and nothing ran. Who gets which: `box.worker` (`runner.spawn_child` by `box_job.start`), `checked` (`ledgerio.run_check`: verify pre-check, lint, review demo), `helper` (`ledgerio._run`, an op that runs a verify), `suite` (`mergeq_patch.run_suite`), `reqbg` (`reqbg_proc.popen`, today's limits on top). `Popen.pid` is bwrap's, `box.pid(p)` the program's own: signal that one. `box_login`: a worker's own `~/.claude`, the login as a copy with the access token alone, kept fresh by the runner. `labside`: the lab side of a `--mast` / `--allow-labhand` job in a box of its own, reached by `H/lab/<job>/mcp.sock` through `lab_relay.py`. `box_check`: `doctor`'s rows, `hidden()` for the Mast plugin's list. Config `box_tools`: more read-only paths, never one the box hides |
 | `ccbridge/orch_problems.py` | the ledger review: `questions_text`, `problems_text` / `review_problem` (`MIN_REASON`), `add_problem` / `set_verify` (`ccbridge problem add|set-verify`: `check_verify_fails` first, `_check_where` = the run's workdir + verify_timeout (`ledgerio.check_context`), `check_env` = the environment beacon's verify gets (task: worker + MCP env block; plan: helper), `_norm` = beacon's `_norm_title`, set-verify refuses done / abandoned first; partial failure -> what exists + `_finish_hint`) |
 | `ccbridge/orch_review.py` | the independent review loop (section "Review loop"): `review_new` (`review_spec` / `review_checklist`, `create_task(worktree_mode="yes", no_ab=True, plan=, extra={"review_of": ...})`), `review_apply` (`review_check.check`, the copy in the dossier's `reviews/<review id>/`, `run_demo` via `ledgerio.run_check`, `add_problem` with `verify_cmd`, `## Round N`, `continue_task`, `finish_task(commit=False)`); tests `tests/test_review_loop.py` (`test_rl_*`) |
+| `ccbridge/small_path.py` | `task new --small` (section "Short path"): `add_args` / `check_args`, `prepare` (dossier, model), `fallback` (the one second try), `over` / `own_rows` (its size limits, asked by `review_need`), `mark` / `show`; tests `tests/test_small_path.py` |
 | `ccbridge/review_need.py` | the review threshold (section "Review loop"): `measure` / `meets` (numstat lines, risk globs, docs-only), `exempt`, `tree_of` / `now_tree` (cached in `review_need.json`), `pre_tree`, `check` / `warning` (the attention line), `skip`; tests `tests/test_review_need.py`, `tests/test_review_need_late.py`, `tests/test_review_base.py` |
 | `ccbridge/review_delta.py` | the task's own change when main was merged in (section "Review loop"): `own_base`, `ref_base` (`pre/BASE`), `files` (`git diff -U0` by file), `interdiff` / `rows` / `patch`; tests `tests/test_review_delta_main.py` |
 | `ccbridge/cli_review.py` | `review new` / `review apply` (`cmd_review_new`, `cmd_review_apply`; `add_review_parsers`, called by `build_parser`) |
@@ -704,6 +705,34 @@ The orchestrator's independent review of a task in two commands. Owner orchestra
   `review_since`. Exclusive with `--base`. `review skip IMPL --why W` (>= 8 chars, `refuse_inside_worker`): task.json
   `review_skip` {tree, ts, why}, a decisions.md entry.
 
+## Short path (`task new --small`, `small_path`)
+A very small change goes to a worker with ONE check, this machine's own model first.
+- **Start.** `check_args` refuses wrong combinations (`REFUSED`) before anything is read or created; a lab hold too (it needs
+  Mast). `prepare` makes spec and checklist (one problem) from `--title`, `--do`, `--verify`; the verify lint runs as
+  always. task.json: `node` = `small` (`rulepack.pack("small")`), `small` = {`model_why`, `fallback`}; always a worktree,
+  never a browser; no A/B arm is assigned.
+- **Model** (`choose`): `--model`; else `local` when `localmodel.why_not` has nothing to say; else `sonnet`.
+  `localmodel`'s guards are unchanged: `--small` is the second way to choose that name for a task, never a default.
+- **Second try** (`fallback`, in `orch_auto.rounds`: every Factory tick, no config switch). When: `node` small, model
+  `local`, its last job a local one that ended `needs_human` / `ended` / `failed`, the problem still open or blocked, no
+  candidate pending, nothing accepted yet (no `done` problem, no earlier job that ended `done`: the reset would wipe that
+  work); not with `needs_ve` or a finish error, nor while Stop all, a pause or a usage wait holds starts. It is
+  claimed once per task (`small.fallback`) and per job end (`auto_continue`, shared with `task continue` and the automatic
+  round). Stop all, a pause and the task's state are looked at again before the claim and under the start lock; what comes
+  before the new job exists gives the claim back (`_give_back`). Under the start lock `keep_and_reset` takes the wiring out, writes `git diff --cached --binary <base>` to
+  `local-attempt.patch` in the dossier and puts the worktree back (`reset --hard`, the task's branch, `clean -x`: an ignored
+  file could make the check pass; `*.beacon-bak*` stays). A git repository the attempt made inside the worktree loses its `.git` first (`_open_nested`), so
+  the patch holds its files and `clean -ffdx` removes them; decisions.md names it (`printable`: a name may be no UTF-8).
+  `_stage_all` keeps the attempt's own index, so an ignored file it added with `add -f` is in the patch too. It refuses a task without a worktree of its own. Then the
+  attempt's open questions are answered "decide from the specification", a blocked problem is reopened, and the same
+  run goes on with `sonnet`. Every step is in `decisions.md`. A second try that cannot start is recorded, not
+  repeated. A stopped or lost job, a pending candidate and a second failure are the orchestrator's.
+- **Size** (`over`, from `review_need.check`): until the task's first review or skip, more than `small_max_lines` (40) lines,
+  more than `small_max_files` (3) files (`*.md` counted, beacon's block in CLAUDE.md not), a binary file (`binaries`: git counts no lines of it) or a `review_risk_paths` path gives
+  the attention part `review needed (small path: ...)`; `merge enqueue` / `task finish` print it. Below: none, whatever
+  `review_min_lines` says. After a review or a skip the normal threshold counts what came since. No rule starts a review of a
+  small task (`next_step.next_of`), over the limit or not: the line is for the orchestrator.
+
 ## Automatic round, logged continue, verify lint (G-11 C, REQ-16)
 REQ-16 measured the flow (237 tasks) and cut only waiting, never a check step (C4). Four automations:
 - **Automatic round** (`orch_auto`), config `auto_round` = {repo name: true} (default `{}`: off everywhere; `mergeq.name_of`
@@ -730,7 +759,7 @@ REQ-16 measured the flow (237 tasks) and cut only waiting, never a check step (C
   the merge queue's step and the automatic round; no daemon, no model. A task is looked at when its last job ended by
   itself (`done` / `needs_human` / `ended`), every problem is settled, and no question, candidate or proposed problem is open.
   - Rule 1: `review_need.check` asks for a review -> `review_new` with task.json `review_focus` (else the standard focus); a fix
-    round with `--since-review`. Rule 2: a review with nothing that counts is closed: no finding -> `review_apply`; from the third
+    round with `--since-review`. Never for a task of the short path (`small_path.is_small`): it has no separate review. Rule 2: a review with nothing that counts is closed: no finding -> `review_apply`; from the third
     reviewed tree on (`review_late_rounds`) only low findings -> finished, the findings listed in decisions.md, their number in
     task.json `low_left` (`task show` and the board: `N low findings left`), `review apply` by hand still works. Findings
     that count: the automatic round, as before.

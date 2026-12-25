@@ -8,16 +8,24 @@ a question to Ve in its last paragraph), its host still runs (`alive`: `state.js
 has not answered since (`ANSWERS`: which keys in `input.json`, newer than `ask_at`, end which kind; moving the
 selection or typing answers nothing, and an open question ends only by its hooks). Panes started before these hooks
 have no `ask`: they show nothing. Reads a few small files per pane, never Claude's text; one `ps` a minute for a pane
-that waits (none with `ps=False`: runs.json starts no process). Standard library only."""
+that waits (none with `ps=False`: runs.json starts no process).
+
+`no_watch`: the Claude panes (1-6) whose own task has ended or waits for them (`waiting_work`: the board's own list of what
+waits for an orchestrator) while no `ccbridge watch` of theirs runs, for more than `NO_WATCH_S`: nothing wakes such a
+pane. Since when: `termrecord.save_watch`'s samples (intended.json `unwatched`, every 2 min in the board server), or
+later: the pane's start, the last line its watch printed (`watch_cursor`). Standard library only."""
 import json
 import os
+import sys
 import time
 
-from . import eureka_ids, proctree, ptyhost, termsess
+from . import config, eureka_ids, proctree, ptyhost, termsess
 
 ANSWERS = {"question": (), "permission": ("sent", "esc", "digit"), "elicitation": ("sent", "esc"), "asked": ("sent",)}
 EUREKA_OWN = ("question", "asked")      # a Eureka pane's kinds that are its orchestrator's (`req ask`), never Ve's
 VERIFIED = 60.0                 # seconds a host's checked identity (pid + start time) is trusted while the pid lives
+NO_WATCH_S = 300.0              # seconds a pane's ended or waiting task may go unwatched before it is said
+_rec = {}                       # {(inode, size, mtime) of intended.json: its content}: the page's poll opens no file
 _ids = {}                       # (pid, host_start) -> (same process?, when checked)
 
 
@@ -118,3 +126,74 @@ def all_waiting(names=False, ps=True):
     for v in out.values():
         v.sort(key=lambda w: (type(w["pane"]) is not int, w["pane"]))
     return out
+
+
+def waiting_work(dirs):
+    """{pane dir: [task ids]} of the panes in `dirs` that own (`orch_aware.owner_of`) a task that has ended or waits for its
+    orchestrator, as the board lists them (runs.json `needs`; not what waits for Ve, a plan, a held follow-up, or a task
+    in a merge queue). May raise."""
+    from . import boardfacts, orch_aware, orch_ident, tasks
+    who = {}
+    for d in dirs:
+        hit = orch_ident.pane_of_dir(d)
+        if hit and hit[0] != orch_ident.UNKNOWN:
+            who[hit[0]] = d
+    if not who:
+        return {}
+    facts, out = boardfacts.Facts(), {}
+    runs = {n["run"] for n in facts.doc["needs"] if n["who"] == "orchestrator" and n["kind"] != "audit_followup"}
+    for tid, run in facts.of_task.items():
+        if run["id"] not in runs or run["kind"] == "plan" or tid in facts.batch or tid in facts.queue:
+            continue
+        d = who.get(orch_aware.owner_of(tasks.Task(config.tasks_dir() / tid)))
+        if d is not None:
+            out.setdefault(d, []).append(tid)
+    return {d: sorted(ids) for d, ids in out.items()}
+
+
+def _record():
+    """`termrecord.read_record()`, read again only when the file changed (each write is a new file)."""
+    from . import termrecord
+    try:
+        st = os.stat(termrecord.record_path())
+    except OSError:
+        return {}
+    sig = (str(termrecord.record_path()), st.st_ino, st.st_size, st.st_mtime_ns)
+    got = _rec.get(sig)
+    if got is None:
+        got = termrecord.read_record()
+        _rec.clear()
+        _rec[sig] = got
+    return got
+
+
+def no_watch(key=None, now=None):
+    """[{"key", "pane", "repo", "since", "tasks"}] of the panes (of the repo `key` only) that own ended or waiting work with
+    no watch armed for more than `NO_WATCH_S`. Looks again now (`ps`, the board's list) at those the samples name only.
+    Never raises: unknown says nothing."""
+    from . import orch_ident, termscan, watch_cursor
+    now, found = time.time() if now is None else now, {}
+    try:
+        for e in _record().values():
+            since = _time(e.get("unwatched"))
+            if since is None or key not in (None, e["key"]) or eureka_ids.kind(e["pane"]) != "claude":
+                continue
+            d = termsess.pane_path(e["key"], e["pane"])
+            hit = orch_ident.pane_of_dir(d)
+            since = max(since, _time(e.get("at")) or 0, watch_cursor.printed_at(hit[0]) if hit else 0)
+            if now - since > NO_WATCH_S and alive(_json(os.path.join(d, "state.json"))) and termscan.armed(d) is False:
+                found[d] = {"key": e["key"], "pane": e["pane"], "repo": e["repo"], "since": since}
+        work = waiting_work(list(found)) if found else {}
+    except Exception as e:  # noqa: BLE001 - one line of a view: never the board's or the poll's failure
+        print(f"termwait: no_watch: {type(e).__name__}: {e}", file=sys.stderr)
+        return []
+    return [dict(w, tasks=work[d]) for d, w in found.items() if work.get(d)]
+
+
+def no_watch_lines(now=None):
+    """`ccbridge board`: one line per such pane."""
+    from . import orch_board
+    now = time.time() if now is None else now
+    return [f"{os.path.basename(w['repo'])}/p{w['pane']}: no watch armed for {int((now - w['since']) // 60)} min; ended or "
+            "waiting: " + ", ".join(orch_board.named(t) for t in w["tasks"][:3])
+            + (f" and {len(w['tasks']) - 3} more" if len(w["tasks"]) > 3 else "") for w in no_watch(now=now)]

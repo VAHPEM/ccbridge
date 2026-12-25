@@ -18,7 +18,8 @@ from test_graph_host import PatientClock, direct  # noqa: E402
 from test_graph_restart import OLD_SERVER  # noqa: E402
 from test_tasks import TaskBase, git  # noqa: E402
 
-from ccbridge import boardserver, config, graphserver, ledgerio, orch_finish, orchestrator, ptyhost, termsess  # noqa: E402
+from ccbridge import (boardproof, boardserver, config, graphserver, ledgerio, orch_finish, orchestrator,  # noqa: E402
+                      ptyhost, termsess)
 
 # A pane host as the old board server starts one: from a child of the server, through `termsess.start`.
 START_PANE = '''
@@ -161,6 +162,7 @@ class TestFinishRestartsBoard(TaskBase):
         self.assertIn(f"run board {self.url}: replaced the graph server running other code (pid {old.pid}); started",
                       [direct(x) for x in out])
         old.wait(timeout=10)
+        boardproof.host(self.port, wait=0)     # graph-server.pid names the replacement: it gets the login
         self.assertEqual(ledgerio._probe(self.url + "/"), (True, graphserver.fingerprint()))
         self.assertTrue(termsess.host_alive(termsess.read_state(d), d))
         self.assertTrue(alive(host) and alive(child))

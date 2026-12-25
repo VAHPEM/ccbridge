@@ -6,18 +6,16 @@ itself is `deskapp_win`, the launcher and icons `deskapp_install`, the command `
 The login: `mint` makes a login record like the one a browser gets from `ccbridge term open` (`termauth.new_login`)
 inside the window's own process, and the window puts its cookie into WebKit's memory. The secret itself goes to no
 other process, URL, command line, log or new file; the cookie is on no disk either, and `termauth.revoke` drops its
-record when the window closes. It is minted only once the port is held by the board this user started (`own_board`):
-the board's mark header alone proves nothing, any program can send it."""
+record when the window closes. It is minted only once the port is held by this account's board
+(`boardproof`): the board's mark header alone proves nothing, any program can send it."""
 import json
 import os
 import re
-import socket
 import subprocess
 import sys
-import time
 from urllib.parse import urlsplit
 
-from . import boardserver, cli_term, config, graphserver, jobs, orchestrator, termauth
+from . import boardproof, boardserver, cli_term, config, jobs, orchestrator, termauth
 
 APP_ID = "com.vahpem.ccbridge"           # the D-Bus name (one window per user), the .desktop file's and icon's name
 SYSTEM_PYTHON = "/usr/bin/python3"       # the distribution's gi lives there, another python on PATH may lack it
@@ -29,7 +27,6 @@ STARTUP = ("DESKTOP_STARTUP_ID", "XDG_ACTIVATION_TOKEN", "GIO_LAUNCHED_DESKTOP_F
 # WebKitGTK options of the window's process only, never system-wide (measured: docs/desktop-app.md)
 RENDERER = {"WEBKIT_DISABLE_DMABUF_RENDERER": "1"}
 SERVE_S = 120.0                          # s `ccbridge serve` may take (it waits for the service manager's start)
-OWN_WAIT = 3.0                           # s for a board that just answered to get into graph-server.pid (`_spawn`)
 OUTSIDE = ("http", "https", "mailto")    # what a link may open in the default browser
 DEFAULT_STATE = {"fullscreen": True, "maximized": False, "width": 1400, "height": 900}
 
@@ -121,39 +118,6 @@ def answers(port):
     return boardserver._answers(f"http://127.0.0.1:{int(port)}/")
 
 
-def listens(pid, port, proc="/proc"):
-    """True when process `pid` holds the socket that listens on 127.0.0.1:`port` (Linux). Only this user's processes
-    show their open files, so another user's program never passes, whatever its command line says."""
-    addr = int.from_bytes(socket.inet_aton("127.0.0.1"), sys.byteorder)
-    want, fds = f"{addr:08X}:{int(port):04X}", set()
-    try:
-        with open(f"{proc}/net/tcp", encoding="ascii") as fh:
-            rows = [line.split() for line in fh][1:]
-        for fd in os.listdir(f"{proc}/{int(pid)}/fd"):
-            try:
-                fds.add(os.readlink(f"{proc}/{int(pid)}/fd/{fd}"))
-            except OSError:              # closed meanwhile
-                pass
-    except OSError:
-        return False
-    return any(r[1] == want and r[3] == "0A" and f"socket:[{r[9]}]" in fds for r in rows if len(r) > 9)
-
-
-def own_board(port):
-    """True when the board this user started holds `port`: the process graph-server.pid (in the 0700 home) names."""
-    pid = graphserver.own_server(config.home() / "graph-server.pid", int(port))
-    return bool(pid) and listens(pid, port)
-
-
-def _wait_own(port):
-    end = time.monotonic() + OWN_WAIT
-    while not own_board(port):
-        if time.monotonic() >= end:
-            return False
-        time.sleep(0.2)
-    return True
-
-
 def serve():
     """`ccbridge serve` of this checkout, as its own process -> (exit code, its output)."""
     try:
@@ -175,13 +139,12 @@ def ensure_board(port):
         got = answers(port)
         if not got and rc == 0:
             out = f"`ccbridge serve` ended without an error, but nothing answers on port {port}.\n{out}"
-    if got:
-        if _wait_own(port):
+    if got is not None:
+        try:
+            boardproof.host(port)
             return None
-        return (f"Port {port} is held by another program that answers like ccbridge's board, or by a board that "
-                f"{config.home() / 'graph-server.pid'} does not name. It gets no login. Stop it, then try again.")
-    if got is False:
-        return f"Port {port} is taken by another program, not ccbridge's board."
+        except boardproof.NotOwn as e:
+            return str(e)
     return re.sub(r"[^\n]{400,}", lambda m: m.group()[:400] + "…", out)[-2000:] or "`ccbridge serve` failed."
 
 

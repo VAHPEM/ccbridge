@@ -1,11 +1,11 @@
 # -*- coding: utf-8 -*-
 """The orchestrator's side of the merge queue (docs/ARCHITECTURE.md "Merge queue"): `merge enqueue` (refused
-like the finish it stands for), `merge dequeue`, `merge status`, and the tick / watch step that starts a repo's runner when its
+like the finish it stands for, and at once for a conflict with the base branch), `merge dequeue`, `merge status`, and the tick / watch step that starts a repo's runner when its
 queue holds work and none runs (a batch whose runner died is re-run from the start)."""
 import os
 import time
 
-from . import jobs, mergeq, orch_ident, orch_owner, review_need
+from . import jobs, mergeq, mergetry, orch_ident, orch_owner, review_need
 from .orch_base import OrchestratorError, refuse_inside_worker
 from .orch_finish import finish_checks
 
@@ -15,6 +15,21 @@ STATUS_RESULTS = 8
 def merge_refusal(t, cfg):
     """Why the queue's finish of `t` (with commit) would be refused now, else None. No side effect."""
     return finish_checks(t, cfg, commit=True, queued=True)[0]
+
+
+def refuse_conflict(t, cfg, name):
+    """Refuse a task that surely does not merge into its base branch now (`mergetry.conflict`), with nothing changed.
+    One that is in the queue already is not tried: `enqueue` says so."""
+    st = mergeq.read(name)
+    ahead = [e["task"] for e in mergeq.in_batch(st) + list(st["queue"])]
+    got = None if t.id in ahead else mergetry.conflict(t, cfg, ahead)
+    if got:
+        main = t.data["base_branch"]
+        more = f" (+{len(got[1]) - 10} more)" if len(got[1]) > 10 else ""
+        raise OrchestratorError(f"refused: {t.id} does not merge on {main} {got[0][:10]}, conflict in "
+                                f"{', '.join(got[1][:10])}{more}. Merge {main} in its worktree (`git merge --no-commit "
+                                f"--no-ff {main}`, resolve, leave it staged), then `ccbridge merge enqueue {t.id}` "
+                                "again. Nothing was changed")
 
 
 def enqueue(t, cfg, trailers=None, message=None):
@@ -38,6 +53,7 @@ def enqueue(t, cfg, trailers=None, message=None):
     why = merge_refusal(t, cfg)
     if why:
         raise OrchestratorError(f"refused: {why}")
+    refuse_conflict(t, cfg, name)
     rn = review_need.warning(cfg, t, fresh=True)       # printed, never a refusal; before the runner may start
     entry = {"task": t.id, "trailers": list(trailers or []), "message": message,
              "enqueued": jobs.now_iso(), "enqueued_ts": time.time()}

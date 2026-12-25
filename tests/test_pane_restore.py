@@ -637,6 +637,7 @@ def test_pane_restore_wired_serve_starts_once(env, monkeypatch):
 def test_pane_restore_wired_switch(env, monkeypatch):
     ran = []
     monkeypatch.setattr(termrestore, "_main", lambda cfg: ran.append(cfg))
+    monkeypatch.setattr(termrecord, "start_sampling", lambda: None)      # its thread would outlive this test's home
     assert termrestore.start_once(dict(env.cfg, restore_panes=False)) is None
     assert termrestore.run_once(dict(env.cfg, restore_panes=False)) == "off"
     th = termrestore.start_once(dict(env.cfg, restore_panes=True))

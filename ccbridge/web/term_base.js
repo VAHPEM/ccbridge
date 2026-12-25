@@ -306,7 +306,7 @@
         context_tokens: count(x.context_tokens), tokens_today: count(x.tokens_today) || 0 };
       if (x.started !== undefined) e.started = startedWith(x.started);
       e.rules = rulesOf(x.rules);
-      if (x.pane > 0) Object.assign(e, nameOf(x));           // names.owner_label; the shell keeps "Terminal"
+      if (x.pane > 0) Object.assign(e, nameOf(x), L.noWatchOf(x));  // names.owner_label (the shell keeps "Terminal"), term_poll.js
       by.set(x.pane, e);
     }
     if (!Array.from(by.keys()).some((n) => n > 0)) for (const n of AUTOSTART) by.set(n, blankPane(n));
@@ -374,28 +374,29 @@
   /** Text from an input method (keydown 229, compositions, bare `input` events), in place of xterm's own handling: that
    *  re-reads its hidden textarea from a timer, and sends all of it when a word was rewritten, or nothing when a mouse
    *  selection was put there. `sent` is the textarea's text the program has; each change goes out at once as its difference.
-   *  Plain keys, paste and the mouse stay xterm's; it knows no drop, so that is here. Returns the function that ends it. */
+   *  Plain keys, paste, mouse stay xterm's; it knows no drop. -> the end. */
   function imeInput(t, elem) {
     const a = t.textarea, view = a && elem.querySelector(".composition-view");
     if (!view) return () => {};
     let sent = "", comp = null, typed = null, timer = 0, was = "", back = false;
-    const send = (now) => { const d = textKeys(sent, now); sent = a.value; if (d) t.input(d, true); };
+    /** The textarea's text. WebKit swaps U+00A0 and spaces in it: which one it is, the event's `text` (put in at `at`) or `sent` says. */
+    const val = (text = "", at = a.selectionEnd - text.length) => a.value.replace(/[ \u00a0]/g, (_, i, v) =>
+      ((i < at ? sent[i] : text[i - at] || sent[i - v.length + sent.length]) === "\u00a0" ? "\u00a0" : " "));
+    const send = (now) => { const d = textKeys(sent, now); sent = now; sent = val(); if (d) t.input(d, true); };
     const settle = () => {                                            // what the last keydown 229 did to the textarea
       if (!timer) return;
-      timer = clearTimeout(timer) || 0;
-      if (!comp && a.value !== was) send(a.value);
+      timer = clearTimeout(timer) || 0; if (!comp && a.value !== was) send(val());
       else if (!comp && back && !was) t.input("\x7f", true);         // nothing to delete here, but in the program there is
     };
-    const around = () => [a.value.slice(0, a.selectionStart), a.value.slice(a.selectionEnd)];
-    const rebase = () => { if (a.value !== sent) sent = around().join(""); };     // xterm put a selection there / emptied it: not typed
+    const around = () => [val().slice(0, a.selectionStart), val().slice(a.selectionEnd)];
+    const rebase = () => { if (val() !== sent) sent = around().join(""); };     // xterm put a selection there / emptied it: not typed
     const place = () => {                                             // where xterm keeps the textarea: at the cursor
-      const { left, top, height, lineHeight } = a.style, { fontFamily, fontSize } = t.options;
-      if (comp) Object.assign(view.style, { left, top, height, lineHeight, fontFamily: fontFamily || "", fontSize: fontSize + "px" });
+      const { left, top, height, lineHeight } = a.style, { fontFamily, fontSize } = t.options; if (comp) Object.assign(view.style, { left, top, height, lineHeight, fontFamily: fontFamily || "", fontSize: fontSize + "px" });
     };
     const show = (text) => { view.textContent = text; view.classList.toggle("active", !!text); place(); };
     /** The composition's text out; the textarea counts only as the browser left it (a selection may have replaced it). */
     const finish = (text) => {
-      if (!comp.done) send(comp.seen === null || comp.seen === a.value ? a.value : comp.around.join(text));
+      if (!comp.done) send(comp.seen === null || comp.seen === a.value ? val(text, comp.around[0].length) : comp.around.join(text));
       comp.done = true;
     };
     /** A selection put into the textarea ends a composition with no event; the input method sends that word again. */
@@ -405,8 +406,7 @@
         typed = null; settle();
         if (comp && ![16, 17, 18, 20, 229].includes(e.keyCode)) finish(comp.text);     // Enter in a word: the word first
         if (comp || e.keyCode !== 229) return;
-        rebase();
-        [was, back] = [a.value, e.key === "Backspace"];
+        rebase(); [was, back] = [a.value, e.key === "Backspace"];
         timer = setTimeout(settle, 0);
       },
       mousedown: settle,
@@ -417,19 +417,19 @@
       input(e) {
         e.stopPropagation();
         if (comp) { comp.seen = a.value; return; }
-        if (/^insertFromPaste/.test(e.inputType) || (e.data && e.data === typed)) { sent = a.value; typed = null; } else send(a.value);     // sent by xterm at its paste / keypress
+        if (/^insertFromPaste/.test(e.inputType) || (e.data && e.data === typed)) { sent = val(e.data || ""); typed = null; } else send(val(e.data || ""));     // sent by xterm at its paste / keypress
       },
       compositionstart(e) {
         e.stopPropagation(); drop(); on.keydown({}); rebase();
         comp = { around: around(), text: "", seen: null, done: false };
       },
       compositionupdate(e) { e.stopPropagation(); if (comp) show(comp.text = e.data || ""); },
-      compositionend(e) { e.stopPropagation(); end(e.data || ""); sent = a.value; },
+      compositionend(e) { e.stopPropagation(); end(e.data || ""); sent = val(); },
       dragover(e) { if (e.dataTransfer.types.includes("text/plain")) e.preventDefault(); },      // else the browser refuses the drop
       drop(e) {                                                       // dropped text goes the way of a paste, wherever it lands
         const text = e.dataTransfer.getData("text/plain"); if (!text) return;
         e.preventDefault(); settle(); if (comp) finish(comp.text);
-        t.paste(text); sent = a.value; t.focus();
+        t.paste(text); sent = val(); t.focus();
       },
       blur() { settle(); if (comp) end(comp.text); sent = ""; },      // xterm empties the textarea next
     };
@@ -438,8 +438,8 @@
     t.attachCustomKeyEventHandler((e) => !(e.type === "keydown" && e.keyCode === 229));
     const subs = [t.onRender(place), t.onKey(({ key, domEvent }) => {
       if (domEvent.type === "keypress") { typed = key; return; }
-      if (!comp) a.value = key === "\x7f" && a.value === sent ? chars(sent).slice(0, -1).join("") : "";     // as the program's line
-      sent = a.value;
+      if (!comp) a.value = key === "\x7f" && val() === sent ? chars(sent).slice(0, -1).join("") : "";     // as the program's line
+      sent = val();
     })];
     return () => { clearTimeout(timer); for (const n in on) elem.removeEventListener(n, run, true); for (const s of subs) s.dispose(); };
   }

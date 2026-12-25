@@ -125,8 +125,8 @@ def index_path(wd):
     return os.path.join(g, "index")
 
 
-def tree_of(wd, exclude=()):
-    """The working tree as a git tree object (wiring and `exclude` left out), the real index untouched. -> sha.
+def tree_of(wd, exclude=(), wiring=WIRING):
+    """The working tree as a git tree object (`wiring` and `exclude` left out), the real index untouched. -> sha.
     As `git add -A -- . <_skip>` would stage it; that exits 1 when a path to leave out is there and in .gitignore."""
     tmp = tempfile.mkdtemp(prefix="ccbneed.")
     try:
@@ -134,8 +134,8 @@ def tree_of(wd, exclude=()):
         if os.path.isfile(index_path(wd)):
             shutil.copyfile(index_path(wd), idx)
         if _git(["ls-files", "-z"], wd, idx):               # what git knows: changed, deleted
-            _git(["add", "-u", "--", ".", *_skip(exclude)], wd, idx)
-        new = _git(["ls-files", "-o", "--exclude-standard", "-z", "--", ".", *_skip(exclude)], wd, idx)
+            _git(["add", "-u", "--", ".", *_skip(exclude, wiring)], wd, idx)
+        new = _git(["ls-files", "-o", "--exclude-standard", "-z", "--", ".", *_skip(exclude, wiring)], wd, idx)
         if new:             # a nested repo is listed as `sub/`; --replace: a file where a folder with a left-out path was
             names = b"".join(n.rstrip(b"/") + b"\0" for n in new.split(b"\0") if n)
             _git(["update-index", "--add", "--replace", "--remove", "-z", "--stdin"], wd, idx, data=names)
@@ -198,8 +198,8 @@ def _rebuild(wd, base, pre):
 
 
 # --- the check -----------------------------------------------------------------------------------------------------
-def _skip(exclude):
-    return [f":(exclude){x.rstrip('/')}" for x in (*WIRING, *exclude) if x.strip("/")]
+def _skip(exclude, wiring=WIRING):
+    return [f":(exclude){x.rstrip('/')}" for x in (*wiring, *exclude) if x.strip("/")]
 
 
 def wt_sig(wd, exclude=()):

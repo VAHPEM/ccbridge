@@ -47,6 +47,7 @@ class EurekaIntegration(ServerBase):
 
     def setUp(self):
         super().setUp()
+        (self.home / "graph-server.pid").write_text(f"{os.getpid()}\n")       # the board runs in this process
         user, self.out = self.tmp / "user", self.tmp / "who"
         user.mkdir()
         self.out.mkdir()

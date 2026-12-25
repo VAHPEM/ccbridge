@@ -4,6 +4,8 @@
 import os
 from pathlib import Path
 
+from . import config
+
 # Token discipline: every turn re-reads the whole context (cache reads count against Ve's usage limit), so a
 # long session costs more per turn; measured by the orchestrator 2026-11-22/23 (one session at 658k tokens cost
 # ~37 USD-equivalent alone). The token rule has ONE source text, `orchestrator_rules/tokens.md`: rules.md section 4
@@ -37,14 +39,20 @@ BROWSER_RULES = """\
   accounts; never open the run board's Terminal tab.
 """
 
-# The board's Log tab (stream "Claude", logs.py): the one ccbridge command a worker may run. Always loaded.
+# `ccbridge log` (logs.py): the one ccbridge command a worker may run. Always loaded.
 LOG_RULE = """\
-- Log notable events with `ccbridge log --kind KIND [--level warn|error] MESSAGE` (the board's Log tab, read by Ve):
-  KIND merge, decision, problem, milestone or needs-ve (progress, the default, is hidden by default). Plain English
+- Tell Ve of a stage that is done, or of what only Ve can do: `ccbridge log --kind milestone|needs-ve MESSAGE`. No
+  other kind is kept, no progress lines: decisions and problems go into evidence and notes. Plain English
   for a reader who knows no internal ids: no P<n>/F<n>, task ids, commit hashes (refused) or function names unless
   they are the point; say what happened and why it matters: one sentence, at most 200 characters (longer is
   refused); no status essays or numbers dumps (task notes / reports); never secrets or raw sample text.
 """
+# The same with store=on: there a worker's line is its job's `now` and nothing else (cli_log.py).
+LOG_RULE_ON = """\
+- What you do now, for Ve to see: `ccbridge log MESSAGE`, at a new stage. It replaces your last line, has no `--kind` and
+  asks nobody. What only Ve can do: beacon's `ask(kind="need_info")`, without beacon the report's OPEN; stages done,
+  decisions and problems go into evidence and notes. Plain English
+""" + LOG_RULE.split("Plain English\n", 1)[1]
 # Only a --mast task meets that refusal: beacon_prompt adds it when `mast` is set.
 MAST_LOG_LINE = "  Not in a `--mast` task: its sandbox refuses the write (by design; its calls are in the Log tab's Mast stream).\n"
 
@@ -81,6 +89,17 @@ OPEN: what is unfinished or needs Ve (or "none")
 NEXT: suggested next steps
 """.replace("{browser}", BROWSER_RULES).replace("{log}", LOG_RULE + MAST_LOG_LINE).replace("{tokens}", TOKEN_RULES).replace(
     "{tests}", TEST_RULE)
+
+
+def log_rule():
+    """What a worker is told of `ccbridge log`, by config `store`."""
+    return LOG_RULE_ON if config.load().get("store") == "on" else LOG_RULE
+
+
+def job_contract():
+    """`CONTRACT` as a single job gets it now."""
+    return CONTRACT.replace(LOG_RULE, log_rule())
+
 
 # Appended (through `beacon watch --extra --append-system-prompt`) to every session of a ccbridge task.
 BEACON_CONTRACT = """\
@@ -188,13 +207,13 @@ def beacon_prompt(task_id, spec, limit=16000, note="", handoff="", logfilter=Fal
     """The contract + spec appended to a task session; then `mast` (the --repo-test rules,
     `orch_mast.repo_test_paragraph`), the log filter section (`logfilter`: A/B feature applied to this job), `advice` (the coach's `pretask advise`, A/B feature advice), `handoff` (the coach's `handoff
     status`, A/B feature handoff) and `note` (from `task continue --note`) go last; empty ones add nothing."""
-    spec = spec_text(spec, limit)
+    spec, rule = spec_text(spec, limit), log_rule()
     out = BEACON_CONTRACT.format(task_id=task_id, spec=spec, subagents=SUBAGENT_RULES,
-                                 tokens=BEACON_TOKEN_RULES, browser=BROWSER_RULES, log=LOG_RULE, tests=TEST_RULE)
+                                 tokens=BEACON_TOKEN_RULES, browser=BROWSER_RULES, log=rule, tests=TEST_RULE)
     if holds:
         out = out.rstrip("\n") + "\n\n" + PAUSE_WAIT_RULE.format(path=_BIN) + "\n"
     if (mast or "").strip():
-        out = out.replace(LOG_RULE, LOG_RULE + MAST_LOG_LINE, 1)
+        out = out.replace(rule, rule + MAST_LOG_LINE, 1)
         out = out.rstrip("\n") + "\n\n" + mast.strip() + "\n"
     if logfilter:
         out = out.rstrip("\n") + f"\n\n{LOGFILTER_HEADING}\n{LOGFILTER_TEXT}\n"

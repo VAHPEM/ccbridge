@@ -15,7 +15,7 @@ import time
 from . import (
     billing, config, jobkill, jobs, jobtokens, jobversion, localmodel, proctree, stream, traceon, worker_sandbox
 )
-from .contract import CONTRACT
+from .contract import CONTRACT, job_contract
 from .ledgerio import PANE_VARS
 from .termlaunch import API_KEYS, SESSION_MARKERS
 
@@ -93,7 +93,7 @@ def claude_command(meta, cfg, prompt):
     cmd += ["--settings", worker_sandbox.worker_settings(mcp_opt_in(meta), repo=meta.get("repo") or meta.get("cwd"),
                                                          api_helper=meta.get("api_key_helper"))]   # deny-only (+ helper)
     if meta.get("contract", True):
-        cmd += ["--append-system-prompt", CONTRACT]
+        cmd += ["--append-system-prompt", job_contract()]
     return cmd
 
 
@@ -197,7 +197,7 @@ def display_command(cmd, prompt=None, append_prompt=None):
     for c in cmd:
         if prompt is not None and c == prompt:
             out.append("<brief.md>")
-        elif c == CONTRACT:
+        elif c in (CONTRACT, job_contract()):
             out.append("<contract>")
         elif c == BEACON_BOOT:
             out.append("<beacon bootstrap>")

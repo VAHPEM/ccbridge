@@ -1,8 +1,12 @@
 #!/bin/bash
 # The whole ccbridge suite, run with cwd = a ccbridge tree (config `merge_suite`, repos.json's ccbridge `check`):
 #   no arguments: core `tests` once, then the tests of each plugin checkout against THIS tree (CCBRIDGE_SRC=$PWD):
-#     env CCBRIDGE_MAST_SRC / CCBRIDGE_TOKAUDIT_SRC, default: beside the main checkout, else in ~. Serial.
-#   arguments = test ids (the merge queue's re-run of the failing ones): exactly those ids, against this tree.
+#     env CCBRIDGE_MAST_SRC / CCBRIDGE_TOKAUDIT_SRC, default: beside the main checkout, else in ~.
+#     CCBRIDGE_SUITE_JOBS test files at a time (default: half of the threads, at most 16), each in a pytest process of
+#     its own (tests/run_parallel.py: standard library, nothing to install). The parts share those slots and are
+#     printed one after the other. 1: one plain pytest per part, part after part, one test after the other.
+#   arguments = test ids (the merge queue's re-run of the failing ones): exactly those ids, in ONE pytest
+#     session per part (the queue asks "do they pass together?"), against this tree.
 #     Core ids are relative (`tests/...`); a plugin checkout's ids are printed absolute (`<checkout>/tests/...`) in
 #     the FAILED / ERROR lines, so they re-run from this cwd too. A leading `--` is ignored: the queue's command is
 #     `tests/run_suite.sh --` (its re-run drops trailing relative paths that exist in the tree: the script itself).
@@ -13,6 +17,15 @@ PYTEST=(python3 -m pytest -q -p no:cacheprovider)
 export CCBRIDGE_MAST_SRC="${CCBRIDGE_MAST_SRC:-$(sibling "$TREE" ccbridge-mast)}"
 export CCBRIDGE_TOKAUDIT_SRC="${CCBRIDGE_TOKAUDIT_SRC:-$(sibling "$TREE" ccbridge-tokaudit)}"
 [ "${1-}" = "--" ] && shift
+JOBS=${CCBRIDGE_SUITE_JOBS-}
+if [ -z "$JOBS" ]; then
+    JOBS=$(($(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 2) / 2))
+    [ "$JOBS" -gt 16 ] && JOBS=16
+    [ "$JOBS" -lt 1 ] && JOBS=1
+fi
+case $JOBS in
+    0*|*[!0-9]*) echo "run_suite: CCBRIDGE_SUITE_JOBS is a number from 1, not '$JOBS'" >&2; exit 2 ;;
+esac
 
 checkout() {    # name variable dir -> prints the checkout (symlinks resolved), or the one line and fails
     if [ -f "$3/ccbridge_$1/__init__.py" ] && [ -d "$3/tests" ]; then
@@ -31,7 +44,54 @@ plugin_tests() {    # checkout, pytest args: its tests against this tree; its FA
     return "${PIPESTATUS[0]}"
 }
 
+# the parallel parts run in the background: bash runs a trap at once only while it waits
+PARTS=()
+POOL=""
+stop() {        # Ctrl-C / a kill: each run_parallel.py ends every process of its run, then this script ends
+    trap '' INT TERM HUP
+    [ ${#PARTS[@]} -gt 0 ] && kill -TERM "${PARTS[@]}" 2>/dev/null
+    wait
+    rm -rf "$POOL"
+    exit 130
+}
+
+head_line() {   # name, folder, CCBRIDGE_SRC or ""
+    echo "== run_suite: $1 tests of $2${3:+ against $3}, $JOBS files at a time"
+}
+
+whole() {       # name, folder, CCBRIDGE_SRC or "": starts every test of that folder, in the slots all parts share
+    local src=()
+    [ -n "$3" ] && src=("CCBRIDGE_SRC=$3")
+    env ${src[@]+"${src[@]}"} python3 "$TREE/tests/run_parallel.py" --files -j "$JOBS" --pool "$POOL" --root "$2" \
+        ${3:+--absolute} --times "${TMPDIR:-/tmp}/ccbridge-suite-times-$1.json" tests &
+    PARTS+=($!)
+}
+
+part() {        # index, name, folder, CCBRIDGE_SRC: waits for that plugin part, prints it, returns its exit code
+    wait "${PARTS[$1]}"
+    local code=$?
+    head_line "$2" "$3" "$4"
+    cat "$POOL/$2.out"
+    return $code
+}
+
 rc=0
+if [ $# -eq 0 ] && [ "$JOBS" -gt 1 ]; then
+    mast=$(checkout mast CCBRIDGE_MAST_SRC "$CCBRIDGE_MAST_SRC") || exit 2
+    tok=$(checkout tokaudit CCBRIDGE_TOKAUDIT_SRC "$CCBRIDGE_TOKAUDIT_SRC") || exit 2
+    trap stop INT TERM HUP
+    POOL=$(mktemp -d "${TMPDIR:-/tmp}/ccb-suite-XXXXXX") || exit 2
+    head_line core "$TREE" ""
+    whole core "$TREE" ""               # printed as it runs; the plugin parts, running beside it, after it
+    whole ccbridge-mast "$mast" "$TREE" > "$POOL/ccbridge-mast.out" 2>&1
+    whole ccbridge-tokaudit "$tok" "$TREE" > "$POOL/ccbridge-tokaudit.out" 2>&1
+    wait "${PARTS[0]}" || rc=1
+    part 1 ccbridge-mast "$mast" "$TREE" || rc=1
+    part 2 ccbridge-tokaudit "$tok" "$TREE" || rc=1
+    rm -rf "$POOL"
+    exit $rc
+fi
+trap 'exit 130' INT     # Ctrl-C reaches the running pytest itself; no further part starts
 if [ $# -eq 0 ]; then
     mast=$(checkout mast CCBRIDGE_MAST_SRC "$CCBRIDGE_MAST_SRC") || exit 2
     tok=$(checkout tokaudit CCBRIDGE_TOKAUDIT_SRC "$CCBRIDGE_TOKAUDIT_SRC") || exit 2

@@ -122,6 +122,43 @@ def test_bwrap_limits_a_trial_changes_nothing(user):
     assert sorted(str(p) for p in user.parent.rglob("*")) == before
 
 
+def test_bwrap_limits_a_trial_beside_another_runs_start(user, monkeypatch):
+    """Another run's wrapper makes term/, the gate and ~/.ssh after the trial's command was built: the trial cannot cover
+    them and says nothing about them; the run it stands for makes and covers them itself."""
+    real, made = reqbg_bwrap.argv, [config.home() / "term", user / ".ssh"]
+
+    def argv(*a, **kw):
+        out = real(*a, **kw)
+        for d in made:
+            d.mkdir(parents=True)
+        reqbg_proc.make_gate()
+        return out
+    monkeypatch.setattr(reqbg_bwrap, "argv", argv)
+    assert reqbg_bwrap.probe() is None
+    monkeypatch.setattr(reqbg_bwrap, "argv", real)
+    assert py(_READ, *made, reqbg_proc.gate_file()) == ["denied"] * 3
+
+
+@pytest.mark.parametrize("what", ["term", "gate", "ssh"])
+def test_bwrap_limits_a_trial_reports_a_secret_left_open(user, monkeypatch, what):
+    """What was there before the trial's command was built and is not covered by it is named: no start."""
+    p = {"term": config.home() / "term", "gate": reqbg_proc.gate_file(), "ssh": user / ".ssh"}[what]
+    reqbg_proc.make_gate() if what == "gate" else p.mkdir(parents=True)
+    assert reqbg_bwrap.probe() is None
+    real = reqbg_bwrap.argv
+
+    def argv(*a, **kw):                                     # the same command without the cover over `p`
+        out = real(*a, **kw)
+        i = max(n for n, x in enumerate(out[:out.index("--")]) if x == str(p) and out[n - 1] in ("--tmpfs", "/dev/null"))
+        cut = slice(i - 3, i + 3) if out[i - 1] == "--tmpfs" else slice(i - 2, i + 1)
+        del out[cut]
+        return out
+    monkeypatch.setattr(reqbg_bwrap, "argv", argv)
+    assert reqbg_bwrap.probe() == f"the run's sandbox does not hold here: {p} is readable"
+    with pytest.raises(RuntimeError, match="is readable"):
+        reqbg_proc.preflight()
+
+
 def test_bwrap_limits_symlinks_do_not_widen_them(user, tmp_path):
     real = tmp_path / "real-ssh"                            # ~/.ssh kept elsewhere: covered there as well
     real.mkdir()

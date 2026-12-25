@@ -63,6 +63,7 @@ ever held across a subprocess, a network call or a sleep.**
 |---|---|---|---|---|---|---|
 | `logs/<repo>/<day>.jsonl` | logs | logread, overview_logs | each `ccbridge log`, append | 2.4k / 4.6k | 14 days | table `events`; a worker's line: table `jobs` (`now_text`) |
 | `logs/inbox/<job>/now.json` | (new: logs) | store_intake | each `ccbridge log` of a worker, replaces the last | - | the job's life | file: the one place a worker may write (section 3) |
+| `spool/<job>-<n>.json` | store_spool (the job's runner, from step 6 on) | store_spool, store_intake | each record of a runner; gone once its row is there | - | seconds; while the server is down | file: what waits for the server (3.1) |
 | `logs/<repo>/repo.json` | logs | logread | once per repo | 87 / 117 | for ever | table `repos` |
 | `logs/.rate.json` | logs | logs | each line, RMW | 68 | rewritten | dropped: one line per job, nothing adds up |
 | `logs/.day.json` | logs | logs | each line, RMW | 3.0k | rewritten | dropped: as above |
@@ -450,6 +451,28 @@ GRANT EXECUTE ON FUNCTION prune_events(interval, int) TO factory;
 Every change of a task, job, REQ or batch state writes its `events` row **in the same transaction**; an answer, `accepted` or `rejected`
 row closes the row it answers. There is no Log tab and no `ccbridge log` line of progress: a worker's `ccbridge log` sets its job's `now_text`
 (section 3), an orchestrator's writes an event and must name its kind (`decision`, `problem`, `milestone`, `merge`, `needs-ve`).
+ccbridge's own lines become `system` events.
+
+**Until then, `store=off` (built in step 3).** Only a line somebody reads is written: `needs-ve` and `milestone` (`ccbridge overview`, its notices, the
+Map's count). `log --done` refuses: the files know no "done". What is no longer written, who read it, and where its fact is
+(tests: `store_log_quiet`). Its last reader was the Log tab, which is gone; `logread.py` stays for the Mast plugin and still shows old files:
+
+| line that stops | where the fact is |
+|---|---|
+| `ccbridge log` of kind `progress`, or without a kind | nowhere, on purpose: the job's stream and digest show what it does |
+| `ccbridge log` of kind `merge`, `decision`, `problem` | the queue's `events.log`; the task's `decisions.md`, its evidence and notes. A line typed only here is lost, and the command says "not written" |
+| plan priority, `plan adopt`, `plan handoff` | the plan's `decisions.md` and `task.json` |
+| a batch finished after a restart | the queue's `events.log` |
+| `req bg` start, pause, resume, stop, end | the REQ's history |
+| Stop all, Restart all; pause, continue, an app closed | `stopall.json`; `pause.json`, both on the board; what a detached step did: `pause-step.log` |
+| recover, panes after a restart | `boot.json`, a notification (macOS only); the network stayed down: that notification and `recover.log` |
+| Ollama's memory | `pause-models.log` |
+| an Eureka that waits | the round's line in `tick`, `eureka/sched.json` |
+| a heads-up round that failed | stderr of `tick` / `watch` (new: it was only in the log) |
+
+With `store=on` and two people (step 1b): a line's `events.person` is the one whose Linux account runs the command (`store_people.me`; nobody fits:
+refused). Open for step 5: a `needs-ve` line about a plan or task names it, so that it goes along with `give`; whether `log --done` may close
+the other person's line (now both may). The spool and the inbox need no person: both follow the job's row, and its usage gets the job's person by trigger.
 
 | rule | how |
 |---|---|
@@ -493,13 +516,16 @@ CREATE TRIGGER job_stays BEFORE UPDATE OF person ON jobs FOR EACH ROW
   WHEN (OLD.state <> 'queued' AND NEW.person <> OLD.person) EXECUTE FUNCTION job_stays();
 CREATE FUNCTION private_repo() RETURNS trigger LANGUAGE plpgsql AS $$       -- nobody owns open work in another's private repository
   DECLARE whose text; BEGIN
-    SELECT person INTO whose FROM repos WHERE NEW.repo IN (key, path) FOR SHARE;        -- waits for a change of `repos.person` under way
+    PERFORM pg_advisory_xact_lock_shared(hashtextextended('repo ' || NEW.repo, 0));     -- waits for `repo_private` under way, also of a new row
+    SELECT person INTO whose FROM repos WHERE NEW.repo IN (key, path);
     IF whose <> NEW.person THEN RAISE EXCEPTION 'repository % is private to %: share it first', NEW.repo, whose; END IF;
     RETURN NEW; END $$;
 CREATE TRIGGER private_repo BEFORE INSERT OR UPDATE OF person, repo ON tasks FOR EACH ROW
   WHEN (NEW.ended IS NULL AND NEW.repo IS NOT NULL) EXECUTE FUNCTION private_repo();
 CREATE FUNCTION repo_private() RETURNS trigger LANGUAGE plpgsql AS $$
-  BEGIN IF EXISTS (SELECT 1 FROM tasks WHERE repo IN (NEW.key, NEW.path) AND ended IS NULL AND person <> NEW.person) THEN
+  BEGIN
+    PERFORM pg_advisory_xact_lock(hashtextextended('repo ' || r, 0)) FROM unnest(ARRAY[NEW.key, NEW.path]) r;   -- waits for new work under way
+    IF EXISTS (SELECT 1 FROM tasks WHERE repo IN (NEW.key, NEW.path) AND ended IS NULL AND person <> NEW.person) THEN
       RAISE EXCEPTION 'repository % has open work of somebody else than %', NEW.key, NEW.person; END IF;
     RETURN NEW; END $$;
 CREATE TRIGGER repo_private BEFORE INSERT OR UPDATE OF person ON repos FOR EACH ROW
@@ -523,6 +549,19 @@ GRANT UPDATE (person) ON routes TO factory;
 | private | the other person's lists leave it out and his runner starts nothing in it (the claim looks too). Nobody can own open work there but its person: the triggers refuse a `give`, a `take` or a new task, and refuse to make a repository private while another has open work in it. Both people are administrators: this is order, **not secrecy** |
 | single documents (`kv`), `cursors` | what one person has of his own (`pause`, a `watch` cursor) begins with `<person>/` |
 | **version 3** (step 11) | takes the defaults `'ve'` away, also in `usage_person`: with two people a forgotten `person` is an error, not Ve's |
+
+**As built in step 1b** (`store_people.py`; each function takes the caller's open transaction, so rows and events are saved together):
+
+| what | how |
+|---|---|
+| who asks | the only active person while his `account` is NULL; else the one whose `account` is this Linux user. Nobody fits: refused, never guessed. So both rows need their `account` before the second person uses a command |
+| `repos.key` | `logs.repo_key`: the board's and the logs' key (hash of the real path). A repository without a row is shared; `repo private` writes the row |
+| `repo rename` | the row (new key, path and name) and `tasks.repo` go along in one transaction, the last step of the rename: it fails, the rename is rolled back. An error while saving does not tell whether it was saved: the undo asks the server (`pg_xact_status`) and moves the row and the tasks back; the store is still away: "partially rolled back", with what to do. Another person's private repository is not renamed, and with the store away nothing is: both are said before a pane stops |
+| new work and `repo private` at once | an advisory lock per repository, taken by the two triggers, not a lock on the row: the first `repo private` writes the row itself, and nobody else sees it before the commit |
+| who may turn it | only the person a repository is private to makes it shared again; `give` works on an open plan only, a task goes along with its plan |
+| `ccbridge share` | without arguments it shows the slots; all of them 0 is refused. It, `repo share`, `repo private` and `give` write a `decision` event when something changed |
+| `store=off` | the three commands exit 2, say so and look at no server |
+| left to later steps | `check_start` before a job is queued (6), `repo new --private`, the row of a deleted repository (5), a rename killed between the move of the folder and the store's transaction (5: `termalias._died_moved` knows it, the row must follow there; until then the repository counts as shared, `repo private` again mends it), the old key in `merge_*` (6), `reqs` (7a) and `events` (4: a reader goes by the event's task) after a rename, `plan give` / `take` as commands (10). `cli_store.py` is at its 450 lines: the next step that adds to it splits it first |
 
 **Taking over a plan:** `ccbridge plan give P3 PERSON` by its owner, `ccbridge plan take P3` by the other; both write a `decision` event.
 In a private repository the statement fails and changes nothing (trigger `private_repo`); the command says `ccbridge repo share NAME` first.
@@ -784,9 +823,10 @@ of building the box itself. **Not tried:** a real Claude Code worker in it (this
 
 **Intake.** The board server each second, else `tick`, `watch` or any command of the trusted side, reads each inbox: a plain file only
 (`O_NOFOLLOW`, no FIFO: a worker could point the name at a password), at most 1 kB, control characters out. The **folder** names the job, never
-the content. It sets `jobs.now_text` and `now_at` (the file's time, never later than now) of that live job, no event; a repeat changes nothing. A
+the content. It sets `jobs.now_text` and `now_at` (the file's change time, which no program can set; never later than now) of that live job, no event; a repeat changes nothing. A
 worker's words (`now_text`; `events` with `trust='worker'`: questions, proposals, findings from the ledger) are marked on the board, close no
-question, change no state, and no code reads them as an instruction.
+question, change no state, and no code reads them as an instruction. A worker's `log --kind needs-ve` is only its `now` too: the command says so and
+names beacon's `ask`, and with `store=on` the worker's contract says it as well. An ended job's inbox goes, folders in it included.
 
 **Inside the database:** `factory` cannot change history (no UPDATE or DELETE on `events`, `notes`, `texts`, `decisions`, `messages`),
 `factory_read` cannot see `spool_key`, a product's role cannot connect to `factory`, nobody but `postgres` is a superuser and that role
@@ -809,9 +849,9 @@ is reachable only inside the container (`docker exec -u postgres`, for the night
 
 | who | what happens |
 |---|---|
-| job runner, end of a job | first writes `H/spool/<job>-<n>.json` (temp file, `fsync`, rename), signed with HMAC-SHA256 by the job's `spool_key`, which it got at the start and keeps in memory; then the row; then it deletes the file. Without a server the file waits |
+| job runner, end of a job | first writes `H/spool/<job>-<n>.json` (temp file, `fsync`, rename), signed with HMAC-SHA256 by the job's `spool_key`, which it got at the start and keeps in memory; then the row; then it deletes the file. Without a server the file waits. The file cannot be written (disk full): the row is written all the same; only when that fails too the runner gets the error. If the server went away while saving, the row may be there all the same: step 6 looks at the row before it repeats such a `save` (a repeat is a new record) |
 | a worker's result, its `now` line, a hook's event | already files (`jobs/<id>/`, `logs/inbox/<job>/`): they wait |
-| who takes the spool in | the board server each second, else any command of the trusted side; each file one transaction, `ref` unique: a repeat adds nothing, a wrong signature is refused and shown. **A signed end beats `lost`**: it replaces that state and its result, also late; a newer job of the task goes on, and the orchestrator gets a `problem` event that both exist |
+| who takes the spool in | the board server each second, else any command of the trusted side; each file one transaction, `ref` unique: a repeat adds nothing, a wrong signature is refused and shown once (20 new ones per round, the rest in the next rounds). **A signed end beats `lost`**: it replaces that state and its result, also late; a newer job of the task goes on, and the orchestrator gets a `problem` event that both exist |
 | orchestrator commands, a job's start | wait 5 s, then exit 1 and change nothing: `the store is down (no socket at ...). Start it: docker compose -f /srv/stacks/postgres/compose.yaml up -d` |
 | board | keeps the last view with its time and the same sentence in a red bar; tries every second |
 | merge runner | pauses between steps; a merge done in git but not in the table is found again by its commit trailer, never repeated |

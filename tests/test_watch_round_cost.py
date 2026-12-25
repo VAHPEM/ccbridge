@@ -21,7 +21,8 @@ import pytest
 from ccbridge import (cli_board, cli_watch, config, jobs, orch_base, orch_board, orch_owner, orch_tasks, overview_feed,
                       overview_watch, proctree, ptyhost, tasks, termsess, watch_round, webterm)
 from ccbridge import eureka_store as store
-from term_helpers import free_port, stop_all_hosts
+from ports import own_port
+from term_helpers import stop_all_hosts
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 FEW, MANY = 5, 40
@@ -30,12 +31,12 @@ OPENS_MAX = 4        # opens of one file: the watch's start, its round, and a re
 
 
 @pytest.fixture
-def home(tmp_path, monkeypatch):
+def home(tmp_path, monkeypatch, request):
     h = tmp_path / "h"
     h.mkdir()
     monkeypatch.setenv("CCBRIDGE_HOME", str(h))
     # `watch --plan` starts the board: on the default port it would be the user's own board, or one that stays there
-    monkeypatch.setenv("CCBRIDGE_GRAPH_PORT", str(free_port()))
+    monkeypatch.setenv("CCBRIDGE_GRAPH_PORT", str(own_port(request.addfinalizer)))
     fake = tmp_path / "fake-agent"                   # a watch opens the Eureka pane of an open REQ
     fake.write_text("#!/bin/sh\nexec sleep 600\n")
     fake.chmod(0o755)

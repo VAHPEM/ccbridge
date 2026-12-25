@@ -3,7 +3,6 @@
 line, environment, log or new file."""
 import http.server
 import os
-import socket
 import subprocess
 import sys
 import threading
@@ -13,6 +12,7 @@ from unittest import mock
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import deskapp_fakes as f  # noqa: E402
+from ports import own_port  # noqa: E402
 from ccbridge import cli_app, deskapp, deskapp_win, graphserver, orch_base, termauth  # noqa: E402
 
 
@@ -96,9 +96,7 @@ class Login(f.Case):
 
     @unittest.skipUnless(sys.platform.startswith("linux"), "reads /proc")
     def test_desktop_app_login_real_board_server_passes(self):
-        with socket.socket() as s:
-            s.bind(("127.0.0.1", 0))
-            port = s.getsockname()[1]
+        port = own_port(self.addCleanup)
         runs = self.tmp / "runs"
         runs.mkdir()
         p = subprocess.Popen([sys.executable, "-m", "ccbridge.graphserver", str(port), str(runs)],

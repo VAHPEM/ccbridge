@@ -17,12 +17,13 @@ system message (`orch_comm.post`), when their work collides, in plain English wi
   tasks, tasks without a changed file, or two tasks of one owner. Computed at most every `heads_up_overlap_min`.
 
 Runs from the tick step (`orch_board._tick_items`, so `tick` and `watch`) after the queued starts, outside the start
-lock; never raises (one Log line instead). State: `<orch dir>/headsup.json` (`write_json` under `headsup.lock`, taken
+lock; never raises (one line on stderr instead). State: `<orch dir>/headsup.json` (`write_json` under `headsup.lock`, taken
 non-blocking: a second process skips the round); a thread is dropped once one of its tasks is closed. Tasks without
 an `owner` cannot be addressed: skipped as recipients, named `no owner` as the other side."""
 import fcntl
 import os
 import subprocess
+import sys
 import time
 
 from . import config, harness, jobs, mergeq, names, orch_aware, orch_comm, orch_ident, resources, review_need, tasks
@@ -54,8 +55,9 @@ def _log(text):
     try:
         from . import logs
         logs.write(text[:logs.MSG_CHARS], level="warn", source="headsup")
-    except Exception:  # noqa: BLE001 - the Log tab full or refused: heads-ups stay silent, tick carries on
+    except Exception:  # noqa: BLE001 - refused: the line below says it, tick carries on
         pass
+    print(f"heads-up: {text}", file=sys.stderr)         # with store=off the line above is not written
 
 
 def step(cfg, now=None):

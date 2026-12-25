@@ -166,8 +166,10 @@ def _pass(cfg, bt, source):
     from . import orch_merge
     out = []
     if source == "boot" and not _net(cfg):
-        _log(cfg, f"restart {_iso(bt)}: the network is still down; lost jobs resume at the next tick / watch")
-        return ["recover: network down: nothing started"]
+        text = f"restart {_iso(bt)}: the network is still down; lost jobs resume at the next tick / watch"
+        _log(cfg, text)
+        _notify(cfg, text)
+        return [f"recover: {text}"]             # into recover.log
     if source in ("boot", "cli"):
         out += orch_merge.merge_tick()          # an interrupted merge batch gets its runner now
     d = _first_sight(cfg, bt, _now())

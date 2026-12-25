@@ -10,6 +10,7 @@ import os
 import shutil
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -42,6 +43,7 @@ class NamesBoard(unittest.TestCase):
         names_store._roots.clear()
         self.repo = self.repo_dir("ccbridge")
         self.ts, self.items = 1_765_000_000, {}
+        self.now = time.time()          # `doc`'s clock, held: `duration_s` moves in whole minutes between two builds
 
     def repo_dir(self, name):
         d = self.tmp / name
@@ -66,7 +68,7 @@ class NamesBoard(unittest.TestCase):
         names_store.path().write_text(json.dumps({"v": 1, "items": self.items}))
 
     def doc(self):
-        return webruns.runs_doc(str(self.runs))
+        return webruns.runs_doc(str(self.runs), now=self.now)
 
     def by_id(self, doc):
         return {r["id"]: r for r in doc["runs"]}

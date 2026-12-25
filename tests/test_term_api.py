@@ -10,7 +10,8 @@ import threading
 import unittest
 from unittest import mock
 
-from term_helpers import ServerBase, alive, free_port, key_of, sh, wait_until
+from ports import own_port
+from term_helpers import ServerBase, alive, key_of, sh, wait_until
 
 from ccbridge import graphserver, termauth, termsess
 
@@ -122,7 +123,7 @@ class TestWebSocketEndToEnd(ServerBase):
         self.srv.shutdown()
         self.srv.server_close()
         c.close_sock()
-        port = free_port()                                           # the restarted board server
+        port = own_port(self.addCleanup)                                           # the restarted board server
         srv = graphserver.make_server(port, self.runs, web_dir=self.web)
         threading.Thread(target=srv.serve_forever, args=(0.05,), daemon=True).start()
         self.addCleanup(lambda: (srv.shutdown(), srv.server_close()))
@@ -198,6 +199,7 @@ class TestLauncher(ServerBase):
 
     def test_launcher_import_failure_is_visible_error_not_shell(self):
         import ccbridge
+        from ccbridge import webterm  # noqa: F401  (its imports need the real launcher: loaded before it is taken away)
         termsess.pane_command = REAL_PANE_COMMAND
         saved = ccbridge.__dict__.pop("termlaunch", None)
         try:

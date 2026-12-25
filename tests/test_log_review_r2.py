@@ -18,6 +18,12 @@ RULES = Path(__file__).resolve().parent.parent / "ccbridge" / "orchestrator_rule
 T0 = 1_700_000_000.0
 
 
+@pytest.fixture(autouse=True)
+def every_kind(monkeypatch):
+    """Day files from before store.py's step 3 hold lines of every kind: `write` makes such files here."""
+    monkeypatch.setattr(logs, "READ", logs.KINDS + (None,))
+
+
 @pytest.fixture
 def home(tmp_path, monkeypatch):
     h = tmp_path / "home"
@@ -195,7 +201,7 @@ def test_log_mast_worker_is_told_and_refused_cleanly(home, tmp_path, monkeypatch
     def denied(*a, **k):                                # what Seatbelt answers to a denied write
         raise PermissionError(1, "Operation not permitted", "x")
     monkeypatch.setattr(logs.jobs, "locked", denied)
-    assert cli.main(["log", "--repo", str(folder(tmp_path, "r")), "hello"]) == 2
+    assert cli.main(["log", "--kind", "milestone", "--repo", str(folder(tmp_path, "r")), "hello"]) == 2
     err = capsys.readouterr().err
     assert "cannot write the log (Operation not permitted" in err and "--mast" in err and "Traceback" not in err
     assert not list(home.rglob("*.jsonl"))

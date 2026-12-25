@@ -253,12 +253,12 @@ def stable_boot(ts):
 
 def net_ok(timeout=5):
     """True when `API_HOST` resolves within `timeout` s (DNS only). getaddrinfo has no timeout of its own: it runs
-    in a daemon thread, abandoned when late."""
-    res = {}
+    in a daemon thread, abandoned when late. $CCBRIDGE_NET_HOST (tests): that name instead."""
+    res, host = {}, os.environ.get("CCBRIDGE_NET_HOST") or API_HOST
 
     def look():
         try:
-            res["ok"] = bool(socket.getaddrinfo(API_HOST, 443))
+            res["ok"] = bool(socket.getaddrinfo(host, 443))
         except (OSError, UnicodeError):
             res["ok"] = False
     th = threading.Thread(target=look, name="bootinfo-dns", daemon=True)

@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
 """Run the test suite in parallel with the standard library: pytest stays the engine, no xdist.
 
-    python3 tests/run_parallel.py [-j N] [--serial PATTERN ...] [-v] [PATH ...] [-- PYTEST_ARGS ...]
+    python3 tests/run_parallel.py [-j N] [--files] [--serial PATTERN ...] [-v] [PATH ...] [-- PYTEST_ARGS ...]
 
 `pytest --collect-only` lists the tests; they are grouped into units (a test class, or a test file's module-level
-functions), and a unit whose last measured time is longer than `--split` seconds is split into its single tests.
+functions), and a unit whose last measured time is longer than `--split` seconds is split into its single tests;
+`--files` (`tests/run_suite.sh`): a unit is a whole test file, never split, so a file's tests stay in one process.
 N workers (default: the CPU count) take units from one queue, longest first by the last run's times
 (`--times FILE`, default `<tmp>/ccbridge-run-parallel-times.json`; never inside the repo), else by test count. Each
 unit is one `python3 -m pytest` with its own temp dir (TMPDIR / TMP / TEMP), `-p no:cacheprovider` (no shared
@@ -14,14 +15,25 @@ today) runs after the parallel phase, alone, and the summary says so.
 
 Exit 0 only when every unit ran and nothing failed: a failed or erroring test, or a unit whose pytest crashed
 (no report, or an exit code other than 0 / 1), exits 1; a usage error 2. The summary prints the counts, each
-failure, the wall time and the slowest units.
+failure, the wall time, the slowest units and pytest's own `FAILED <id>` / `ERROR <id>` lines (the merge queue re-runs
+those ids; a crashed unit without one gets an `ERROR <unit>` line).
+
+`--pool DIR` (`tests/run_suite.sh`, whose parts run side by side): every run given that folder shares its `-j` slots, so
+together they never run more than N units; a serial unit waits for all of them.
+
+Ctrl-C, SIGTERM and SIGHUP (unless ignored at the start: `nohup`) end every process of the run, detached ones included
+(`sweep`), then exit 130.
 """
 import argparse
+import contextlib
+import fcntl
 import fnmatch
 import json
 import os
 import queue
+import re
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -34,12 +46,59 @@ ROOT = Path(__file__).resolve().parent.parent
 SERIAL = ()          # unit ids (fnmatch) that cannot run beside other tests; every test of the suite is parallel-safe
 DEFAULT_TIMES = Path(tempfile.gettempdir()) / "ccbridge-run-parallel-times.json"
 COUNTS = ("passed", "failed", "errors", "skipped")
+FAIL_LINE = re.compile(r"^(?:FAILED|ERROR) (\S+)")          # what `mergeq_patch.FAIL_RE` reads
+STOP = threading.Event()        # set by a signal: no unit starts any more
 
 
-def collect(paths, extra, python=sys.executable):
+class Stopped(Exception):
+    pass
+
+
+def on_signal(signum, frame):
+    if not STOP.is_set():       # a second signal does not interrupt the clean-up
+        STOP.set()
+        raise Stopped(signal.Signals(signum).name)
+
+
+def sweep(mark, rounds=50):
+    """SIGKILL every process that names the folder `mark` in its command line or environment (each unit's TMPDIR is in
+    the run's folder, so whatever its tests started carries it, however far detached), and their descendants (macOS
+    shows no environment of a system program). Until none is left: a killed one's parent may have started another."""
+    for _ in range(rounds):
+        try:
+            out = subprocess.run(["ps", "-axEww" if sys.platform == "darwin" else "axeww", "-o",
+                                  "pid=,ppid=,stat=,command="], capture_output=True, text=True,
+                                 errors="replace").stdout
+        except OSError:
+            return
+        kids, hit = {}, []
+        for ln in out.splitlines():
+            f = ln.split(None, 3)
+            if len(f) == 4 and not f[2].startswith("Z"):
+                kids.setdefault(int(f[1]), []).append(int(f[0]))
+                if mark in f[3]:
+                    hit.append(int(f[0]))
+        victims = set()
+        while hit:
+            pid = hit.pop()
+            if pid not in victims and pid > 1 and pid != os.getpid():
+                victims.add(pid)
+                hit += kids.get(pid, [])
+        if not victims:
+            return
+        for pid in victims:
+            try:
+                os.kill(pid, signal.SIGKILL)
+            except OSError:
+                pass
+        time.sleep(0.1)
+
+
+def collect(paths, extra, workdir, python=sys.executable):
     """The node ids pytest collects from `paths` (with the user's extra args, e.g. `-k`)."""
     p = subprocess.run([python, "-m", "pytest", "--collect-only", "-q", "-p", "no:cacheprovider", *extra, *paths],
-                       cwd=ROOT, capture_output=True, text=True)
+                       cwd=ROOT, capture_output=True, text=True, errors="replace",
+                       env=dict(os.environ, TMPDIR=workdir))
     ids = [ln.strip() for ln in p.stdout.splitlines() if "::" in ln and not ln.startswith(" ")]
     if p.returncode not in (0, 5):
         raise RuntimeError(f"collection failed (pytest exit {p.returncode}):\n{p.stdout[-3000:]}{p.stderr[-2000:]}")
@@ -52,14 +111,15 @@ def unit_of(node_id):
     return "::".join(parts[:2]) if len(parts) > 2 else parts[0]
 
 
-def plan(ids, times, split):
-    """Units (id, [node ids]) longest first; a unit measured longer than `split` s becomes one unit per test."""
+def plan(ids, times, split, files=False):
+    """Units (id, [node ids]) longest first; a unit measured longer than `split` s becomes one unit per test.
+    `files`: one unit per test file, never split."""
     groups = {}
     for nid in ids:
-        groups.setdefault(unit_of(nid), []).append(nid)
+        groups.setdefault(nid.split("::")[0] if files else unit_of(nid), []).append(nid)
     units = []
     for uid, members in groups.items():
-        if len(members) > 1 and times.get(uid, 0) > split:
+        if not files and len(members) > 1 and times.get(uid, 0) > split:
             units += [(nid, [nid]) for nid in members]
         else:
             units.append((uid, members))
@@ -132,20 +192,22 @@ def node_id_of(classname, name):
     return f"{classname}::{name}"
 
 
-def run_unit(uid, members, extra, workdir, python=sys.executable, timeout=None):
+def run_unit(uid, members, extra, workdir, python=sys.executable, timeout=None, files=False):
     """One pytest process on one unit, in a temp dir of its own; returns its result record."""
     tmp = Path(tempfile.mkdtemp(prefix="u", dir=workdir))
     xml = tmp / "junit.xml"
     env = dict(os.environ, TMPDIR=str(tmp), TMP=str(tmp), TEMP=str(tmp))
+    whole = "::" not in uid and all(m.startswith(uid + "::") for m in members)
     argv = [python, "-m", "pytest", "-q", "-p", "no:cacheprovider", f"--junitxml={xml}", "-o",
-            "junit_family=xunit1", *extra, *members]
+            "junit_family=xunit1", *extra, *(members if not whole or not files else [uid])]
     t0 = time.monotonic()
     try:
-        p = subprocess.run(argv, cwd=ROOT, env=env, capture_output=True, text=True, timeout=timeout)
+        p = subprocess.run(argv, cwd=ROOT, env=env, capture_output=True, text=True, errors="replace", timeout=timeout)
         code, out = p.returncode, p.stdout + p.stderr
     except subprocess.TimeoutExpired as e:
         part = [x.decode(errors="replace") if isinstance(x, bytes) else (x or "") for x in (e.stdout, e.stderr)]
         code, out = None, f"unit timed out after {timeout} s\n{part[0]}{part[1]}"
+        sweep(str(tmp))
     secs = time.monotonic() - t0
     rec = {"unit": uid, "seconds": secs, "code": code, "output": out, "ok_report": False,
            "counts": dict.fromkeys(COUNTS, 0), "failures": [], "test_times": {}}
@@ -166,19 +228,65 @@ def run_unit(uid, members, extra, workdir, python=sys.executable, timeout=None):
     return rec
 
 
-def run_all(units, jobs, extra, workdir, python=sys.executable, timeout=None, on_done=None):
-    """Run `units` on `jobs` worker threads (each runs one pytest process at a time) from one queue."""
+def no_result(uid, why):
+    """The record of a unit that has no result of its own: a crash, so the run is red and names it."""
+    return {"unit": uid, "seconds": 0.0, "code": None, "output": "", "ok_report": False, "why": why, "crashed": True,
+            "counts": dict.fromkeys(COUNTS, 0), "failures": [], "test_times": {}}
+
+
+@contextlib.contextmanager
+def slot(pool, jobs, every=False):
+    """Hold one of the pool's `jobs` slots (`every`: all of them, taken in order, so two such waits cannot block each
+    other): a flock on a file of `pool`, gone with this process however it ends. No pool: nothing to hold."""
+    held = []
+    try:
+        if pool and every:
+            for n in range(jobs):
+                held.append(open(os.path.join(pool, f"slot{n}"), "w"))
+                fcntl.flock(held[-1], fcntl.LOCK_EX)
+        while pool and not held and not STOP.is_set():
+            for n in range(jobs):
+                fh = open(os.path.join(pool, f"slot{n}"), "w")
+                try:
+                    fcntl.flock(fh, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    held.append(fh)
+                    break
+                except OSError:
+                    fh.close()
+            else:
+                time.sleep(0.05)
+        yield
+    finally:
+        for fh in held:
+            fh.close()
+
+
+def run_all(units, jobs, extra, workdir, python=sys.executable, timeout=None, on_done=None, files=False, pool=None,
+            slots=0):
+    """Run `units` on `jobs` worker threads (each runs one pytest process at a time) from one queue. `pool`: each unit
+    holds one of its `slots` (`jobs` < `slots`, the serial units: all of them). Every unit gets a result: one that
+    could not be run is a crashed one."""
     q, results, lock = queue.Queue(), [], threading.Lock()
     for u in units:
         q.put(u)
 
     def worker():
-        while True:
-            try:
-                uid, members = q.get_nowait()
-            except queue.Empty:
+        while not STOP.is_set():
+            if q.empty():
                 return
-            rec = run_unit(uid, members, extra, workdir, python, timeout)
+            with slot(pool, slots, every=jobs < slots):     # the slot first: the longest unit left is taken then
+                try:
+                    uid, members = q.get_nowait()
+                except queue.Empty:
+                    return
+                if STOP.is_set():
+                    return
+                try:
+                    rec = run_unit(uid, members, extra, workdir, python, timeout, files)
+                except Exception as e:      # no temp dir, no process: this unit is red, the others still run
+                    rec = no_result(uid, " ".join(f"{type(e).__name__}: {e}".split()))
+            if STOP.is_set():
+                return
             with lock:
                 results.append(rec)
                 if on_done:
@@ -188,26 +296,60 @@ def run_all(units, jobs, extra, workdir, python=sys.executable, timeout=None, on
         t.start()
     for t in threads:
         t.join()
+    if not STOP.is_set():
+        have = {r["unit"] for r in results}
+        results += [no_result(uid, "never ran") for uid, _ in units if uid not in have]
     return results
 
 
-def summarize(results, wall, serial_ids, slowest=10, out=sys.stdout):
+def fail_lines(results):
+    """pytest's `FAILED <id> ...` / `ERROR <id> ...` lines of the units (`tests/leftovers.py`'s too), once each; a
+    failure or a crash that has none gets one, so the queue always has an id to run again."""
+    out = []
+    for r in results:
+        path, seen = r["unit"].split("::")[0], {}
+        for ln in r["output"].splitlines() if r["failures"] or r["crashed"] else ():
+            m = FAIL_LINE.match(ln)
+            if m and m.group(1).split("::")[0] == path:
+                seen.setdefault(m.group(1), ln)
+        for nid, kind, _ in r["failures"]:
+            if not any(nid.startswith(s) for s in seen):
+                seen[nid] = f"{'FAILED' if kind == 'failure' else 'ERROR'} {nid}"
+        if r["crashed"] and not seen:
+            seen[r["unit"]] = f"ERROR {r['unit']} - {r['why']}"
+        out += seen.values()
+    return out
+
+
+def absolute_ids(lines):
+    return [re.sub(r"^(FAILED|ERROR) (?=[^\s/]\S*\.py)", lambda m: f"{m.group(1)} {ROOT}/", ln) for ln in lines]
+
+
+def summarize(results, wall, serial_ids, slowest=10, out=sys.stdout, absolute=False):
     """Print the aggregated counts, failures, crashed units, wall time and slowest units; return the exit code."""
     total = dict.fromkeys(COUNTS, 0)
     for r in results:
         for k in COUNTS:
             total[k] += r["counts"][k]
     crashed = [r for r in results if r["crashed"]]
+
+    def tail(text):     # indented: it may quote FAILED / ERROR lines, and the queue reads those at a line's start
+        return "\n".join("  " + ln for ln in text.strip()[-4000:].splitlines())
     for r in results:
         for nid, kind, msg in r["failures"]:
-            print(f"\n=== {kind.upper()}: {nid}\n{msg.strip()[-4000:]}", file=out)
+            print(f"\n=== {kind.upper()}: {nid}\n{tail(msg)}", file=out)
     for r in crashed:
-        print(f"\n=== CRASHED UNIT ({r['why']}): {r['unit']}\n{r['output'].strip()[-4000:]}", file=out)
+        print(f"\n=== CRASHED UNIT ({r['why']}): {r['unit']}\n{tail(r['output'])}", file=out)
     print("\nslowest units:", file=out)
     for r in sorted(results, key=lambda r: r["seconds"], reverse=True)[:slowest]:
         print(f"  {r['seconds']:7.2f}s  {r['unit']}", file=out)
     if serial_ids:
         print(f"ran alone after the parallel phase (--serial / SERIAL): {', '.join(serial_ids)}", file=out)
+    lines = fail_lines(results)
+    if absolute:
+        lines = absolute_ids(lines)
+    if lines:
+        print("\n" + "\n".join(lines), file=out)
     parts = [f"{total[k]} {k}" for k in COUNTS if total[k] or k == "passed"]
     if crashed:
         parts.append(f"{len(crashed)} crashed unit(s)")
@@ -225,29 +367,52 @@ def main(argv=None):
     ap = argparse.ArgumentParser(prog="run_parallel.py", description=__doc__.split("\n\n")[0])
     ap.add_argument("paths", nargs="*", default=None, help="test paths (default: core tests; the plugin checkouts: tests/run_suite.sh)")
     ap.add_argument("-j", "--jobs", type=int, default=os.cpu_count() or 2, help="worker processes (default: CPUs)")
+    ap.add_argument("--files", action="store_true", help="one unit per test file (default: per test class)")
+    ap.add_argument("--absolute", action="store_true", help="FAILED / ERROR lines name <root>/<id> (a plugin checkout)")
     ap.add_argument("--serial", action="append", default=[], help="unit id pattern to run alone at the end")
     ap.add_argument("--split", type=float, default=20.0, help="split a unit longer than this (s) into its tests")
     ap.add_argument("--times", default=str(DEFAULT_TIMES), help="times file (read for ordering, then updated)")
     ap.add_argument("--unit-timeout", type=float, default=900.0, help="kill a unit's pytest after this (s)")
     ap.add_argument("--python", default=sys.executable, help="python running pytest (default: this one)")
     ap.add_argument("--root", default=str(ROOT), help="directory pytest runs in (default: the repo)")
+    ap.add_argument("--pool", help="folder whose -j slots this run shares with the other runs given it")
     ap.add_argument("-v", "--verbose", action="store_true", help="print each unit as it ends")
     a = ap.parse_args(argv)
     if a.jobs < 1:
         ap.error("-j must be at least 1")
     ROOT = Path(a.root).resolve()
     paths = a.paths or ["tests"]
+    workdir = os.path.realpath(tempfile.mkdtemp(prefix="ccb-par-"))
+    for sig in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
+        # `nohup`: a hang-up stays ignored. Not so SIGINT, which bash ignores for its `&` parts (run_suite.sh)
+        if sig != signal.SIGHUP or signal.getsignal(sig) != signal.SIG_IGN:
+            signal.signal(sig, on_signal)
+    try:
+        return run(a, paths, extra, workdir)
+    except Stopped as e:
+        for _ in range(2):                  # twice: a unit that was just being started
+            sweep(workdir)
+            time.sleep(0.2)
+        print(f"\nstopped by {e}: every process of the run was ended", flush=True)
+        return 130
+    finally:
+        shutil.rmtree(workdir, ignore_errors=True)
+
+
+def run(a, paths, extra, workdir):
+    """Collect, run every unit in `workdir`, print the summary. -> exit code."""
     t0 = time.monotonic()
     try:
-        ids = collect(paths, extra, a.python)
+        ids = collect(paths, extra, workdir, a.python)
     except RuntimeError as e:
-        print(e, file=sys.stderr)
+        lines = str(e).splitlines()
+        print("\n".join(absolute_ids(lines) if a.absolute else lines), file=sys.stderr)
         return 1
     if not ids:
         print("no tests collected", file=sys.stderr)
         return 1
     times = load_times(a.times)
-    units = plan(ids, times, a.split)
+    units = plan(ids, times, a.split, a.files)
     patterns = [*SERIAL, *a.serial]
     serial = [u for u in units if any(fnmatch.fnmatch(u[0], p) for p in patterns)]
     parallel = [u for u in units if u not in serial]
@@ -258,15 +423,11 @@ def main(argv=None):
         if a.verbose or rec["crashed"] or rec["failures"]:
             mark = "CRASHED" if rec["crashed"] else ("FAILED" if rec["failures"] else "ok")
             print(f"  {mark:7} {rec['seconds']:6.1f}s {rec['unit']}", flush=True)
-    workdir = tempfile.mkdtemp(prefix="ccb-par-")
-    try:
-        results = run_all(parallel, a.jobs, extra, workdir, a.python, a.unit_timeout, done)
-        results += run_all(serial, 1, extra, workdir, a.python, a.unit_timeout, done)
-    finally:
-        shutil.rmtree(workdir, ignore_errors=True)
+    results = run_all(parallel, a.jobs, extra, workdir, a.python, a.unit_timeout, done, a.files, a.pool, a.jobs)
+    results += run_all(serial, 1, extra, workdir, a.python, a.unit_timeout, done, a.files, a.pool, a.jobs)
     wall = time.monotonic() - t0
     save_times(a.times, times, results)
-    return summarize(results, wall, [u[0] for u in serial])
+    return summarize(results, wall, [u[0] for u in serial], absolute=a.absolute)
 
 
 if __name__ == "__main__":

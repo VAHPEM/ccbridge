@@ -62,7 +62,7 @@ class TermSplitFiles(WebBase):
         for name in TERM_JS[1:]:
             js = code_only(read(name))
             pure, app = names(r"const \{([^}]*)\} = L;", js), names(r"const \{([^}]*)\} = A;", js)
-            self.assertTrue(pure and app, name)
+            self.assertTrue(app or "L.parts.push" in js, name)      # a part may need nothing of either (term_pace)
             self.assertEqual(pure - logic, set(), name)
             self.assertEqual(app - have, set(), name)
             later |= set(re.findall(r"\bA\.(\w+)", js))

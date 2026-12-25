@@ -303,6 +303,7 @@
         try { p.term = ad.create(p.body, theme(), font(), A.fontSize()); } catch (e) { p.term = null; }
       }
       if (p.term) {
+        A.pace(p);
         p.offData = p.term.onData((data) => send(p, { type: "input", data: String(data) }));
         if (RO) { p.ro = new RO(() => scheduleFit(p)); p.ro.observe(p.body); }
         p.body.addEventListener("focusin", () => { if (p.follow) takeSize(p); });   // tapped / clicked into: its size

@@ -703,7 +703,7 @@ class TestRulesMarkerPage(unittest.TestCase):
           const p = () => ({state: "running", exit_code: null, started: {model: null, effort: null}});
           const t = await H.boot({hash: "#/terminal/mast", panes: {mast: [p(), p()]}});
           await t.openAll();
-          const ws = t.WS.all.slice(-1)[0];
+          const ws = t.wsOf(1);
           ws.recv('{"type":"exit","code":null}');
           await t.settle();
           const exited = txt(t.cards()[1].byClass("tst")[0]);

@@ -146,7 +146,7 @@ class StoppedView(unittest.TestCase):
           await t.openAll();
           for (let i = 0; i < 3; i++) await t.timers.fire();
           const first = sock(t, 2).length;
-          await t.go("#/terminal/ccbridge");
+          await t.go("#/plans"); await t.go("#/terminal/ccbridge");
           await t.go("#/terminal/mast");
           for (let i = 0; i < 3; i++) await t.timers.fire();
           return {first, again: sock(t, 2).length, open2: sock(t, 2).filter((w) => w.readyState !== 3).length};

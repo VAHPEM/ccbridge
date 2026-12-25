@@ -466,15 +466,14 @@
             const n = k >= 1 ? base : Math.max(MIN_FONT, Math.floor(base * k));
             if (t.options.fontSize !== n) t.options.fontSize = n;
           },
-          /** A following viewer (G-16 J): the grid at cols x rows in the largest font (its own size .. MIN_FONT)
-           *  at which the card shows every row and column, measured (the fit addon's proposal), never estimated. */
+          /** A following viewer (G-16 J): the grid at cols x rows in the largest font (its own size .. MIN_FONT) at which
+           *  the card shows all of it, measured (the fit addon's proposal); each size tried costs a layout, so few are. */
           fitGrid(cols, rows) {
             t.resize(cols, rows);
-            for (let n = base; ; n--) {
-              if (t.options.fontSize !== n) t.options.fontSize = n;
-              let d = null;
-              try { d = fit.proposeDimensions(); } catch (e) { /* not laid out yet */ }
+            for (let n = base, d; ;) { if (t.options.fontSize !== n) t.options.fontSize = n;
+              try { d = fit.proposeDimensions(); } catch (e) { d = null; }       // not laid out yet
               if (!d || n <= MIN_FONT || (d.cols >= cols && d.rows >= rows)) return n;
+              n = Math.max(MIN_FONT, Math.min(n - 1, Math.floor(n * Math.min(d.cols / cols, d.rows / rows)) + 1));
             }
           },
           /** Where a swipe's wheel events go (term_touch.js): xterm's screen element and a row's height in px. */
@@ -482,7 +481,8 @@
             const s = t.element && t.element.querySelector(".xterm-screen");
             return s && t.rows > 0 ? { el: s, row: s.getBoundingClientRect().height / t.rows } : null;
           },
-          reset() { t.reset(); },
+          dims() { try { return fit.proposeDimensions(); } catch (e) { return null; } }, reset() { t.reset(); },
+          bottom() { t.scrollToBottom(); },
           focus() { t.focus(); },
           setTheme(th) { t.options.theme = th; },
           dispose() { offIme(); t.dispose(); },

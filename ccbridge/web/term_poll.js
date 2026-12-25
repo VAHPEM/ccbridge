@@ -17,7 +17,7 @@
 
   L.parts.push(function (A) {
     const { env } = A;
-    const { alive, paint, api, S, setMsg, ask, doStop, doStart, reattach, renderList, doc, apply, loadRepos, win, attach, view,
+    const { alive, paint, api, S, setMsg, ask, doStop, doStart, reattach, closeWs, renderList, doc, apply, loadRepos, win, attach, view,
       buildPane, addPane, removePane, mount, paintClose, ensureAdapter, paneBy } = A;
 
     /** What a restart of `p` would cut off, from what the page knows now. */
@@ -161,32 +161,50 @@
       paint(p);
       const go = p.state === "running" ? Promise.resolve(true)
         : first && AUTOSTART.includes(p.def.pane) ? doStart(p, false) : Promise.resolve(false);
-      go.then((ok) => { if (ok) attach(p); else view(p); });
+      return go.then((ok) => (ok ? attach(p) : view(p)));
+    }
+    /** The first list of a repository kept alive (term_keep.js): each pane that has no running process on
+     *  a live socket here gets the server's state, and its socket or last screen. Nothing is ever started by it, Claude
+     *  Code 1 included: its Start button does. Not for one started here since that list was asked for (`seen`). */
+    function settleWoke(st, seen) {
+      for (const p of S.panes.slice()) {
+        if ((p.ws && p.state === "running") || p.busy || (seen.get(p) || [])[1] !== p.startSeq) continue;
+        const s = st.find((x) => x.pane === p.def.pane);
+        if (p.def.kind === "shell" && (!s || s.state !== "running")) { removePane(p); continue; }
+        if (!s) continue;
+        if (p.timer !== null) { env.clearTimeout(p.timer); p.timer = null; }     // no reconnect: it would start a stopped one
+        closeWs(p);                                   // the server leaves it open after an exit
+        setMsg(p, "");
+        settle(p, s, false);
+      }
     }
     /** The poll's list onto the cards: a Claude pane closed elsewhere loses its card, one started elsewhere gets it
      *  (never a start). Not for a list read before a card came or went here (`paneSeq`). */
     function syncPanes(st, paneSeq, seen) {
       if (paneSeq !== S.paneSeq) return;
       setListed(st);
+      const woke = S.woke;                          // the first list of a repository kept alive (term_keep.js): its shell too
+      S.woke = false;
       for (const p of S.panes.slice()) {
         if (p.def.kind !== "claude") continue;
         if (S.listed.includes(p.def.pane)) p.known = true;
         else if (p.known && !p.busy && (seen.get(p) || [])[1] === p.startSeq) removePane(p);
       }
+      if (woke) settleWoke(st, seen);
       for (const s of st) {
-        if (s.pane < 1 || s.pane > MAX_SHOWN || paneBy(s.pane)) continue;
+        if ((s.pane < 1 && !(woke && s.state === "running")) || s.pane > MAX_SHOWN || paneBy(s.pane)) continue;
         const p = buildPane(paneDef(s.pane), S.open, S.gen);
         addPane(p);
         ensureAdapter().then((ad) => { if (alive(p)) { mount(p, ad); settle(p, s, false); } });
       }
     }
-    /** Every POLL_MS while the Terminal tab is shown and the page visible: the context meters (and remembered choices)
+    /** Every POLL_MS (2 s while a kept repository still waits for its first list) while the Terminal tab is shown and the page visible: the context meters (and remembered choices)
      *  of the open repo again, without one the repo list's markers. */
     function schedulePoll() {
       if (S.pollTimer !== null) env.clearTimeout(S.pollTimer);
       const gen = S.gen;
       if (doc.hidden) { S.pollTimer = null; return; }       // nothing runs while the page is hidden (onVisible)
-      S.pollTimer = env.setTimeout(() => { S.pollTimer = null; A.readMachine(); if (gen === S.gen) poll(); }, POLL_MS);
+      S.pollTimer = env.setTimeout(() => { S.pollTimer = null; A.readMachine(); if (gen === S.gen) poll(); }, S.woke ? 2000 : POLL_MS);
     }
     /** One read of the open repo's panes, then the next one is scheduled. One at a time per opened repo (`pollGen`). */
     function poll() {
@@ -255,6 +273,6 @@
     if (doc.addEventListener) doc.addEventListener("visibilitychange", onVisible);
     if (win.addEventListener) win.addEventListener("focus", onVisible);
 
-    Object.assign(A, { setListed, settle, paintRules, onRulesRestart, paintWait, reposVersion, gotWaiting, schedulePoll, pollMarkers });
+    Object.assign(A, { setListed, settle, paintRules, onRulesRestart, paintWait, reposVersion, gotWaiting, schedulePoll, poll, pollMarkers });
   });
 })();

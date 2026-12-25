@@ -1,7 +1,7 @@
 /* ccbridge run board, Terminal tab (#/terminal[/<repo key>]): a repo column on the left ("+ New" creates a repository),
    then the repo's panes in a grid that fills the screen (term.css: at most 5 Claude Code and the terminal, 3x2 on a
    large screen, 2x3 on a smaller one; a phone shows one, picked in a strip above it). Opening a repo starts Claude Code 1 (pane 1) only, and only
-   when the server lists it (a closed one is not); "+" (title row) adds panes. The shell's card shows only while its
+   when the server lists it (a closed one is not); going back to one kept alive (term_keep.js) starts nothing; "+" (title row) adds panes. The shell's card shows only while its
    pane runs (or ended by itself with the page open): Stop or x removes it. A pane's header x closes it after an
    in-page confirm and the layout shrinks (a Claude pane's only while the repo has another one); Maximize works per
    pane; every layout change refits the terminals. A sixth Claude pane (from before the limit was 5) keeps its card and
@@ -19,7 +19,7 @@
 (function () {
   "use strict";
   const node = typeof module !== "undefined" && module.exports;
-  const PARTS = ["core", "menu", "repos", "top", "conn", "keys", "touch", "card", "poll"];                // the view's parts in order, after "base"
+  const PARTS = ["core", "menu", "repos", "top", "conn", "keys", "touch", "pace", "card", "poll", "keep"];                // the view's parts in order, after "base"
   let L = null;                                                        // term_base.js's shared object, once all registered
 
   /** env: document, window, fetch, setTimeout, clearTimeout, WebSocket, ResizeObserver, loadAsset(url) -> Promise,
@@ -44,16 +44,17 @@
       S.plus = null;
       S.open = null;
       S.max = null;
-      S.ready = false;
+      S.ready = S.woke = false;
       S.listed = [];
       S.readErr = "";
       S.retry = null;
     }
     function openRepo(repo) {
-      closeRepo();
+      A.leaveRepo();                                          // the one before it stays alive (term_keep.js)
       const seen = renameSeenKey(repo);
       if (seen) { S.renameSeen.add(seen); renderList(); }   // Ve opened it: its failed rename's line goes
       const gen = S.gen;
+      if (A.wakeRepo(repo)) { focusWanted(); return; }
       S.open = repo.key;
       const grid = el("div", "tgrid");
       S.grid = grid;
@@ -91,13 +92,26 @@
         // every Claude pane the server still knows (running or exited) gets its card, one over the limit too: nothing
         // running is ended by opening the page; the shell only while it runs
         const shown = st.filter((s) => s.pane !== 0 || s.state === "running");
-        const panes = shown.map((s) => { const p = buildPane(paneDef(s.pane), repo.key, gen); addPane(p); mount(p, ad); return p; });
+        const panes = shown.map((s) => { const p = buildPane(paneDef(s.pane), repo.key, gen); addPane(p); return p; });
         S.ready = true;
         paintGrid();
         focusWanted();
-        panes.forEach((p, i) => settle(p, shown[i], true));
+        connect(panes.map((p, i) => [p, shown[i]]).sort((a, b) => !a[0].def.pane - !b[0].def.pane), ad, gen);
         schedulePoll();
       });
+    }
+    /** The cards' terminals: Claude Code 1's first, and the others once it shows its screen, all in one go (the shell last):
+     *  one layout for all their sizes, and no drawing of the page between one and the next (docs/desktop-app.md, "Speed"). */
+    async function connect(order, ad, gen) {
+      const rest = order.slice(1), go = (some) => {
+        const now = some.filter(([p]) => !p.dead);
+        for (const [p] of now) mount(p, ad);
+        A.sizeAll(now.map(([p]) => p));
+        for (const [p, s] of now) settle(p, s, true);
+      };
+      go(order.slice(0, 1));
+      if (rest.length && order[0][1].state === "running") await A.firstScreen(order[0][0]);
+      if (gen === S.gen) go(rest);                            // else left meanwhile
     }
     function placeholder(text) {
       closeRepo();
@@ -105,6 +119,7 @@
     }
     function lockedView() {
       closeRepo();
+      A.dropKept();
       const box = el("div", "tempty tbig tlocked");
       box.append(el("p", null, LOCKED), lockedCmd());
       if (S.loginErr) box.append(el("p", "tbad", S.loginErr));
@@ -114,6 +129,7 @@
     function sync() {
       if (!S.shown) return;
       if (S.locked) { if (!S.loginP) lockedView(); return; }
+      if (S.repos) A.dropKept((key) => !S.repos.some((r) => r.key === key));
       if (S.repos === null) { if (S.open === null) placeholder(S.reposErr || "Loading…"); return; }
       const repo = S.key ? S.repos.find((r) => r.key === S.key) : null;
       if (repo) { S.at = { key: repo.key, path: repo.path }; S.gone = 0; if (S.open !== repo.key) openRepo(repo); return; }
@@ -144,7 +160,7 @@
       if (!first && key === S.key) { focusWanted(); return; }
       S.key = key;
       renderList();
-      if (first) { A.watchMachine(true); A.readMachine(); loadRepos(); getToken().catch(() => {}); }   // a 401 here shows the locked note at once
+      if (first) { A.watchMachine(true); A.readMachine(); loadRepos(); getToken().catch(() => {}); ensureAdapter(); }   // a 401 here shows the locked note at once
       sync();
     }
     /** Leaving the Terminal route: every socket is closed (the panes keep running on the server). */
@@ -156,6 +172,7 @@
       S.want = S.wantSeen = null;
       if (S.reposTimer !== null) { env.clearTimeout(S.reposTimer); S.reposTimer = null; }
       closeRepo();
+      A.dropKept();
       main.replaceChildren();
     }
     Object.assign(A, { closeRepo, sync, show });

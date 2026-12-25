@@ -98,7 +98,7 @@ PAGES = """
   async function page(size, real) {
     const t = await H.boot({shell: true, hash: "#/terminal/mast", realXterm: !!real});
     await t.openAll();
-    const w = t.WS.all[1], x = t.xt()[1];
+    const w = t.wsOf(1), x = t.xOf(1);
     x.el._size = size; x.el.offsetWidth = size[0] * 8; x.el.offsetHeight = size[1] * 16;
     t.win.innerWidth = size[0] * 8 + 40;                             // the browser window around the card
     const pg = {t, w, x, sent: 0};
@@ -139,7 +139,7 @@ class PaneSizeSyncPages(unittest.TestCase):
                       macFit: mac.t.cards()[1].byClass("tfit").length, phoneFit: phone.t.cards()[1].byClass("tfit").length};
           // the Mac's window resizes: it takes the size again, the phone follows
           mac.x.el._size = [100, 35]; mac.x.el.offsetWidth = 800; mac.x.el.offsetHeight = 560; mac.t.win.innerWidth = 840;
-          mac.t.RO.all[1].trigger(); await settle();
+          mac.t.RO.all[0].trigger(); await settle();
           const r2 = {host: host.size.slice(), mac: grid(mac), phone: grid(phone)};
           // typing on the phone: its size wins, the Mac follows
           phone.x.type("x");
@@ -148,7 +148,7 @@ class PaneSizeSyncPages(unittest.TestCase):
                       order: phone.w.sent.slice(-2).map((m) => m.type)};
           // the follower's observer fires (its font / grid changed, its card did not): nothing sent, no bounce
           const before = host.resizes.length;
-          for (let i = 0; i < 5; i++) { mac.t.RO.all[1].trigger(); phone.t.RO.all[1].trigger(); }
+          for (let i = 0; i < 5; i++) { mac.t.RO.all[0].trigger(); phone.t.RO.all[0].trigger(); }
           await settle();
           const quiet = host.resizes.length - before;
           // "Fit here" on the Mac takes the size back explicitly
@@ -176,8 +176,8 @@ class PaneSizeSyncPages(unittest.TestCase):
           relay(); await settle();
           const n = host.resizes.length;
           for (let i = 0; i < 10; i++) {                       // each page's observer fires after every size message
-            a.w.recv(JSON.stringify({type: "pty_size", cols: 60, rows: 20})); a.t.RO.all[1].trigger();
-            b.w.recv(JSON.stringify({type: "pty_size", cols: 60, rows: 20})); b.t.RO.all[1].trigger();
+            a.w.recv(JSON.stringify({type: "pty_size", cols: 60, rows: 20})); a.t.RO.all[0].trigger();
+            b.w.recv(JSON.stringify({type: "pty_size", cols: 60, rows: 20})); b.t.RO.all[0].trigger();
             await settle();
           }
           return {extra: host.resizes.length - n, a: grid(a), b: grid(b), host: host.size};
@@ -194,11 +194,11 @@ class PaneSizeSyncPages(unittest.TestCase):
           mac.x.el.dispatch("focusin"); await settle();
           const took = host.size.slice();
           phone.x.el.offsetHeight = 34 * 16; phone.x.el._size = [50, 34];
-          phone.t.RO.all[1].trigger(); await settle();
+          phone.t.RO.all[0].trigger(); await settle();
           const after = host.size.slice();
           phone.x.el.offsetWidth = 70 * 8; phone.x.el._size = [70, 34];   // rotation: the window's width, sends
           phone.t.win.innerWidth = 70 * 8 + 40;
-          phone.t.RO.all[1].trigger(); await settle();
+          phone.t.RO.all[0].trigger(); await settle();
           return {took, after, rotated: host.size.slice()};
         """)
         self.assertEqual(out["took"], [160, 50])
@@ -214,10 +214,10 @@ class PaneSizeSyncPages(unittest.TestCase):
           phone.x.el.dispatch("focusin"); await settle();
           const took = host.size.slice();
           mac.x.el.offsetWidth = 100 * 8 - 15; mac.x.el._size = [98, 30];
-          mac.t.RO.all[1].trigger(); await settle();
+          mac.t.RO.all[0].trigger(); await settle();
           const after = host.size.slice();
           mac.t.win.innerWidth = 90 * 8 + 40; mac.x.el.offsetWidth = 90 * 8; mac.x.el._size = [90, 30];
-          mac.t.RO.all[1].trigger(); await settle();                  // the Mac's window resized: it takes the size
+          mac.t.RO.all[0].trigger(); await settle();                  // the Mac's window resized: it takes the size
           return {took, after, resized: host.size.slice(), grid: grid(mac)};
         """)
         self.assertEqual(out["took"], [50, 30])
@@ -234,14 +234,14 @@ class PaneSizeSyncPages(unittest.TestCase):
           const shown = (pg) => Math.floor(pg.x.el._size[1] * 13 / font(pg));    // rows the card shows at its font
           const r1 = {grid: grid(mac), font: font(mac), shown: shown(mac)};
           mac.x.el.offsetHeight = 20 * 16; mac.x.el._size = [160, 20];          // the card got shorter while following
-          mac.t.RO.all[1].trigger(); await settle();
+          mac.t.RO.all[0].trigger(); await settle();
           const r2 = {grid: grid(mac), font: font(mac), shown: shown(mac), host: host.size.slice(),
                       fixed: mac.x.el.getAttribute("data-fixed")};
           mac.x.el.offsetHeight = 12 * 16; mac.x.el._size = [160, 12];          // too short even at 8 px: it scrolls
-          mac.t.RO.all[1].trigger(); await settle();
+          mac.t.RO.all[0].trigger(); await settle();
           const r3 = {grid: grid(mac), font: font(mac), fixed: mac.x.el.getAttribute("data-fixed"), host: host.size.slice()};
           mac.x.el.offsetHeight = 60 * 16; mac.x.el._size = [160, 60];          // taller again: back to its own font
-          mac.t.RO.all[1].trigger(); await settle();
+          mac.t.RO.all[0].trigger(); await settle();
           return {r1, r2, r3, r4: {font: font(mac), host: host.size.slice()}};
         """)
         self.assertEqual(out["r1"]["grid"], [50, 30])
@@ -267,10 +267,10 @@ class PaneSizeSyncPages(unittest.TestCase):
                       phoneFont: font(phone), fixed: mac.x.el.getAttribute("data-fixed"),
                       phoneFixed: phone.x.el.getAttribute("data-fixed")};
           phone.x.el.offsetWidth = 0; phone.x.el.offsetHeight = 0;    // the follower hidden (another pane maximized)
-          phone.t.RO.all[1].trigger(); await settle();
+          phone.t.RO.all[0].trigger(); await settle();
           const hiddenSent = host.size.slice();
           phone.x.el.offsetWidth = 400; phone.x.el.offsetHeight = 480;  // shown again at the same size: still follows
-          phone.t.RO.all[1].trigger(); await settle();
+          phone.t.RO.all[0].trigger(); await settle();
           const shownAgain = host.size.slice();
           phone.x.el.dispatch("focusin"); await settle();
           phone.x.el.dispatch("focusin"); await settle();             // already in force: nothing more

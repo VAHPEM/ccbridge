@@ -29,13 +29,12 @@ PAGE = r"""
   const t = await H.boot({hash: "#/terminal/ccbridge", panes: {ccbridge: [{state: "running"}, {state: "running"}]}});
   await t.openAll();
   sock(t, 1).bin(START + "hello");
-  const first = modesOf(t.liveX()[1]);
-  await t.go("#/terminal/mast"); await t.openAll();
+  const first = modesOf(t.xOf(1));
+  await t.go("#/plans");                                       // left: no terminal is kept, the next opening makes new ones
   await t.go("#/terminal/ccbridge"); await t.openAll();
-  const fresh = modesOf(t.liveX()[1]);
+  const fresh = modesOf(t.xOf(1));
   sock(t, 1).bin(REPLAY);
-  const xs = t.liveX();
-  return {first, fresh, after: modesOf(xs[1]), shell: modesOf(xs[0]), exact: xs[1].text() === REPLAY,
+  return {first, fresh, after: modesOf(t.xOf(1)), shell: modesOf(t.xOf(0)), exact: t.xOf(1).text() === REPLAY,
           disposed: t.xt().filter((x) => x.disposed).length};
 """
 START = "\x1b[?1049h\x1b[?1000h\x1b[?1006h\x1b[?2004h"        # what a fullscreen Claude sends once
@@ -66,7 +65,7 @@ class TestSwitchScroll(TermBase):
         self.assertEqual(out["after"], [1000, 1006, 1049, 2004])      # mouse tracking again: the wheel reaches Claude
         self.assertEqual(out["shell"], [])                             # per pane: the shell never set them
         self.assertTrue(out["exact"])
-        self.assertGreaterEqual(out["disposed"], 3)                    # the old xterms are gone (not the cause)
+        self.assertEqual(out["disposed"], 2)                    # the old xterms are gone (not the cause)
 
     def test_term_switch_scroll_modes_turned_off_stay_off(self):
         out = self.page(self.replay("printf '\\033[?1049h\\033[?1000h\\033[?1006h\\033[?1000l'"))

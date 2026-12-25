@@ -175,6 +175,7 @@ function makeXterm(win, real) {
     onData(fn) { this.data.push(fn); return { dispose: () => { this.data = this.data.filter((f) => f !== fn); } }; }
     reset() { this.resets++; this.out = []; if (this.real) this.real.reset(); }
     focus() { this.focused = true; }
+    scrollToBottom() { this.bottoms = (this.bottoms || 0) + 1; if (this.real) this.real.scrollToBottom(); }
     dispose() { this.disposed = true; }
     type(s) { for (const fn of this.data) fn(s); }
     text() { return this.out.join(""); }
@@ -252,6 +253,10 @@ async function boot(opts) {
   const btn = (card, label) => card.findAll((e) => e.tagName === "BUTTON" && e.textContent === label)[0];
   const xt = () => made || [];
   const liveX = () => xt().filter((x) => !x.disposed);
+  /** A pane's newest terminal, socket and size observer (they are made pane 1 first, the shell last). */
+  const inPane = (e, n) => { for (; e; e = e.parentNode) if (e.getAttribute && e.getAttribute("data-k") === "pane" + n) return true; return false; };
+  const xOf = (n) => xt().filter((x) => inPane(x.el, n)).pop();
+  const wsOf = (n) => WS.all.filter((w) => w.url.endsWith("&pane=" + n)).pop();
   /** Open every socket not yet opened. */
   const openAll = async () => { for (const w of WS.all) if (w.readyState === 0) w.open(); await W.settle(); };
   /** The split view: one entry per shown card [{c (card), k (data-k), title, cls, close (x button or undefined)}]. */
@@ -279,7 +284,7 @@ async function boot(opts) {
   /** A Terminal repo row's plans button. */
   const plansBtn = (key) => page().findAll((e) => e.getAttribute("data-k") === "tplans:" + key)[0] || null;
   const key = async (k, extra) => { const ev = doc.dispatch("keydown", Object.assign({ key: k, target: doc.activeElement || doc.body }, extra || {})); await W.settle(); return ev; };
-  return { dlg, plansBtn, key, app, doc, win, srv, ts, timers, WS, RO, assets, confirms, copied, $, go, page, cards, btn, xt, liveX, openAll, split, layout, plus, menuItems, add, dialog, answerDialog,
+  return { dlg, plansBtn, key, app, doc, win, srv, ts, timers, WS, RO, assets, confirms, copied, $, go, page, cards, btn, xt, xOf, wsOf, liveX, openAll, split, layout, plus, menuItems, add, dialog, answerDialog,
     settle: W.settle, TOKEN, TOKEN2, SECRET };
 }
 

@@ -12,7 +12,8 @@ server of its own. Exit 0: every part passes; 1: one does not; 2: cannot run her
 
 The schema, roles, access rules (pg_hba) and server settings are the document's own blocks, the box is ccbridge/box.py. Servers are temporary: a container
 (`docker`, the design's image, no network) or a plain cluster (`local`: CCBRIDGE_PG_BIN, /usr/lib/postgresql/18/bin or what `ccbridge store setup` keeps);
-default docker when it answers. Everything lies in a new folder under DIR (default /var/tmp: /tmp is often memory, where an
+default docker when it answers; a killed run's containers go (tests/store_cluster.py).
+Everything lies in a new folder under DIR (default /var/tmp: /tmp is often memory, where an
 fsync costs nothing) and is removed at the end. Without psycopg2 the script starts itself again under `uv run --with`."""
 import argparse
 import concurrent.futures
@@ -44,6 +45,8 @@ except ImportError:
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 DOC = os.path.join(ROOT, "docs", "design", "STORE.md")
+sys.path.append(os.path.join(ROOT, "tests"))
+import store_cluster  # noqa: E402  (the labels and clean-up of a test's containers)
 IMAGE, CLIENT = "postgres:18.7-trixie", "psycopg2-binary==2.9.13"
 LIMITS = {"p99_ms": 50.0, "errors": 0, "call_ms": 40.0, "lost": 0, "suite_pct": 10.0}
 FULL = {"writers": 16, "readers": 2, "seconds": 60.0, "kills": 200, "server_kills": 5, "calls": 40, "databases": 100}
@@ -101,8 +104,8 @@ def no_answer():
 class Server:
     """One temporary PostgreSQL in `d`, with the document's roles, rules and (unless `fast`) settings."""
 
-    def __init__(self, d, kind, fast=False):
-        self.d, self.kind, self.proc = d, kind, None
+    def __init__(self, d, kind, fast=False, restarts=False):
+        self.d, self.kind, self.proc, self.watcher, self.restarts = d, kind, None, None, restarts
         self.run, self.data = os.path.join(d, "run"), os.path.join(d, "data")
         self.name = "ccb-bench-" + os.path.basename(d) + "-" + secrets.token_hex(3)
         self.pw = {r: secrets.token_hex(16) for r in ROLES}
@@ -134,7 +137,11 @@ class Server:
                             "--locale=C.UTF-8", "--no-sync"], env=self._env(), check=True, capture_output=True)
             self._spawn()
         else:
-            subprocess.run(["docker", "run", "-d", "--name", self.name, "--user", f"{os.getuid()}:{os.getgid()}", "--network", "none",
+            store_cluster.sweep_containers()
+            self.watcher = store_cluster.watch_container(self.name)
+            once = [] if self.restarts else ["--rm"]          # `kill9` and `again` need the stopped container
+            subprocess.run(["docker", "run", "-d", *once, *store_cluster.labels(), "--name", self.name,
+                            "--user", f"{os.getuid()}:{os.getgid()}", "--network", "none",
                             "--log-driver", "json-file",      # `wait` reads the log; journald drops lines when it is busy
                             "--shm-size", "256m", "-e", "POSTGRES_HOST_AUTH_METHOD=trust", "-v", self.data + ":/var/lib/postgresql",
                             "-v", self.run + ":/var/run/postgresql", IMAGE] + self.args, check=True, capture_output=True)
@@ -243,7 +250,11 @@ class Server:
 
     def remove(self):
         if self.kind == "docker":
-            subprocess.run(["docker", "rm", "-f", self.name], capture_output=True)
+            rm = subprocess.run(["docker", "rm", "-f", self.name], capture_output=True)
+            watcher = getattr(self, "watcher", None)
+            if watcher and not rm.returncode:                  # else it removes the container once this process is gone
+                watcher.kill()
+                watcher.wait()
         elif self.proc and self.proc.poll() is None:
             self.proc.send_signal(signal.SIGQUIT)
             try:
@@ -810,7 +821,7 @@ def one(part, base, kind, size, rseed):
     t = time.monotonic()
     d = os.path.join(base, part)
     os.makedirs(d)
-    server = Server(d, kind, fast=part == "testdb")
+    server = Server(d, kind, fast=part == "testdb", restarts=part == "server")
     ready = round((time.monotonic() - t) * 1e3)
     try:
         out = globals()["part_" + part](server, size, random.Random(f"{rseed}-{part}"))
@@ -843,6 +854,7 @@ def main(argv=None):
     if (kind == "docker" and not docker_ok()) or (kind == "local" and not local_bin()):
         print(f"store_bench: no server: needs docker with the image {IMAGE}, or PostgreSQL 18's programs (CCBRIDGE_PG_BIN)", file=sys.stderr)
         return 2
+    store_cluster.sweep_containers()                       # a killed bench's, also when this one starts no container
     size, parts, rseed = QUICK if a.quick else FULL, a.part or list(PARTS), secrets.randbits(32)
     base = tempfile.mkdtemp(prefix="ccb-pg-", dir=a.dir)
     alone = [] if a.quick else [p for p in parts if p in ("load", "call")]

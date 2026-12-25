@@ -1,0 +1,209 @@
+# -*- coding: utf-8 -*-
+"""Claude Code's own folder in a worker's box (`box.worker`): a `~/.claude` of its own, thrown away with the box, in which only this
+project's transcripts are the real ones; settings, plugins and skills are readable, `~/.claude.json` is a copy without other projects and
+without the user's MCP servers (the lab is reached through `labside`).
+
+The login. Claude Code renews `.credentials.json` by a rename (seen on 2.1.358: birth time = change time), so a bound file goes stale, and a
+renewal in the box could use up the refresh token all panes share. So the box reads a copy with the access token ALONE, in memory (a folder
+per box in the user's runtime folder, 0700, gone with the box), bound read-only; `Login` puts a new copy there when the real file changed.
+Renewing stays outside: when the token is about to end and no session renewed it, one tiny headless run does (one try per end time, under a
+lock; a failure is one line for Ve). Nothing of the content reaches a log, an error or a command line."""
+import fcntl
+import json
+import os
+import shutil
+import stat
+import subprocess
+import tempfile
+import threading
+import time
+
+from . import config
+
+LOOK_S = 3.0                    # how often the real file is looked at
+RENEW_S = 240                   # Claude Code itself renews in the last 5 minutes
+NAME = ".credentials.json"
+INSIDE = "/run/ccbridge-login"
+READ = ("settings.json", "settings.local.json", "CLAUDE.md", "plugins", "skills", "agents", "commands", "hooks", "rules", "output-styles",
+        "workflows", "keybindings.json")
+
+
+def claude_dir():
+    from .termlaunch import _claude_config_dir
+    return str(_claude_config_dir())
+
+
+def slug(path):
+    """Claude Code's folder name of a project."""
+    return "".join(c if c.isascii() and c.isalnum() else "-" for c in path)
+
+
+def access_only(text):
+    """The credentials without what renews or opens something else (refresh token, MCP services); None when it is no login."""
+    try:
+        d = json.loads(text)
+        o = {k: v for k, v in d["claudeAiOauth"].items() if not k.startswith("refreshToken")}
+        return json.dumps({"claudeAiOauth": o}) if o.get("accessToken") else None
+    except (ValueError, KeyError, TypeError, AttributeError):
+        return None
+
+
+def ends(text):
+    try:
+        return float(json.loads(text)["claudeAiOauth"]["expiresAt"]) / 1000
+    except (ValueError, KeyError, TypeError):
+        return None
+
+
+def memory():
+    """`ccbridge-box` in a folder that is memory and ours alone: the user's runtime folder, else /dev/shm."""
+    uid = os.getuid()
+    top = next((d for d in (f"/run/user/{uid}", "/dev/shm") if os.path.isdir(d) and os.access(d, os.W_OK)), None)
+    if not top:
+        raise OSError("no folder in memory for the login's copy")
+    d = os.path.join(top, "ccbridge-box" + ("" if top.startswith("/run/") else f"-{uid}"))
+    os.makedirs(d, mode=0o700, exist_ok=True)
+    st = os.lstat(d)
+    if st.st_uid != uid or not stat.S_ISDIR(st.st_mode) or st.st_mode & 0o077:
+        raise OSError(f"{d} is not a folder of yours alone")
+    return d
+
+
+class Login:
+    """The copy for one job, kept fresh by a thread of its runner."""
+
+    def __init__(self, job_id, claude=None):
+        self.top = memory()
+        self.folder, self.claude = os.path.join(self.top, job_id), claude
+        self.src = os.path.join(claude_dir(), NAME)
+        self.seen, self.lock, self._stop, self._thread = None, None, threading.Event(), None
+
+    def start(self):
+        self._sweep()
+        os.makedirs(self.folder, mode=0o700, exist_ok=True)
+        self.lock = open(self.folder + ".lock", "w")
+        fcntl.flock(self.lock, fcntl.LOCK_EX)
+        self.look()
+        self._thread = threading.Thread(target=self._run, daemon=True)
+        self._thread.start()
+        return self
+
+    def _sweep(self):
+        """The copies of runners that were killed: their lock is free."""
+        for n in os.listdir(self.top):
+            if not n.endswith(".lock") or n == "renew.lock":
+                continue
+            p = os.path.join(self.top, n)
+            try:
+                with open(p, "a") as fh:
+                    fcntl.flock(fh, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    shutil.rmtree(p[:-5], ignore_errors=True)
+                    os.unlink(p)
+            except OSError:
+                pass                            # held: its box lives
+
+    def look(self):
+        """A new copy when the real file is another one."""
+        try:
+            st = os.stat(self.src)
+            mark = (st.st_ino, st.st_mtime_ns)
+            if mark == self.seen:
+                return
+            with open(self.src, encoding="utf-8") as fh:
+                text = access_only(fh.read())
+        except OSError:
+            return                              # none (an API key), or just being replaced: the next look
+        if text:
+            tmp = os.path.join(self.folder, "." + NAME)
+            with open(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o600), "w", encoding="utf-8") as fh:
+                fh.write(text)
+            os.replace(tmp, os.path.join(self.folder, NAME))
+            self.seen = mark
+
+    def _run(self):
+        while not self._stop.wait(LOOK_S):
+            try:
+                self.look()
+                self.renew()
+            except Exception:                   # noqa: BLE001 - the next look tries again; a job never ends for this
+                pass
+
+    def renew(self, now=None):
+        """-> True when this call let Claude Code renew the login."""
+        with open(self.src, encoding="utf-8") as fh:
+            text = fh.read()
+        end = ends(text)
+        if not self.claude or end is None or end - (now or time.time()) > RENEW_S or "refreshToken" not in text:
+            return False
+        with open(os.path.join(self.top, "renew.lock"), "a+", encoding="ascii") as fh:
+            fcntl.flock(fh, fcntl.LOCK_EX)
+            fh.seek(0)
+            if fh.read().strip() == str(end):   # another runner tried for this token
+                return False
+            fh.truncate(0)
+            fh.write(str(end))
+            fh.flush()
+            self._ask()
+            with open(self.src, encoding="utf-8") as now_there:
+                if ends(now_there.read()) == end:
+                    self._tell()
+        return True
+
+    def _ask(self):
+        from .runner import child_env
+        d = tempfile.mkdtemp(prefix="ccb-login-")
+        try:
+            subprocess.run([self.claude, "-p", "Say ok.", "--model", "haiku", "--tools", "", "--strict-mcp-config", "--setting-sources", "",
+                            "--no-session-persistence"], cwd=d, env=child_env(), stdin=subprocess.DEVNULL, capture_output=True, timeout=120)
+        except (OSError, subprocess.SubprocessError):
+            pass
+        finally:
+            shutil.rmtree(d, ignore_errors=True)
+
+    @staticmethod
+    def _tell():
+        from . import logs
+        try:
+            logs.write("Claude Code's login could not be renewed: sign in again (open claude, then /login), or the running workers stop",
+                       level="warn", source="box", by="ccbridge", kind="needs-ve")
+        except (logs.LogError, OSError):
+            pass
+
+    def stop(self):
+        self._stop.set()
+        shutil.rmtree(self.folder, ignore_errors=True)
+        if self.lock:
+            try:
+                os.unlink(self.folder + ".lock")
+            except OSError:
+                pass
+            self.lock.close()
+
+
+def own_config(meta):
+    """`~/.claude.json` for the box: no user-scope MCP server (their entries may hold keys), no other project."""
+    from .worker_sandbox import user_config
+    d = dict(user_config())
+    d.pop("mcpServers", None)
+    mine = {p for x in (meta.get("cwd"), meta.get("repo")) if x for p in (x, os.path.realpath(x))}
+    projects = d.get("projects") if isinstance(d.get("projects"), dict) else {}
+    d["projects"] = {k: v for k, v in projects.items() if k in mine}
+    return json.dumps(d)
+
+
+def add(b, meta, login):
+    """Claude Code's part of the box `b`."""
+    c, home = claude_dir(), os.path.expanduser("~")
+    b.read += [os.path.join(c, n) for n in READ]
+    # beacon's roles start sessions in the run folder; a worker's own are filed under its working tree
+    for d in filter(None, (meta.get("cwd"), meta.get("beacon_run"))):
+        for s in {slug(d), slug(os.path.realpath(d))}:
+            p = os.path.join(c, "projects", s)
+            os.makedirs(p, mode=0o700, exist_ok=True)
+            b.write.append(p)
+    if meta.get("repo") and meta["repo"] != meta.get("cwd"):
+        b.read.append(os.path.join(c, "projects", slug(meta["repo"]), "memory"))      # a worktree's session reads its repository's memory
+    b.files[os.path.join(c if os.environ.get("CLAUDE_CONFIG_DIR") else home, ".claude.json")] = own_config(meta)
+    if login:
+        b.at.append((login.folder, INSIDE))
+        b.symlinks[os.path.join(c, NAME)] = INSIDE + "/" + NAME

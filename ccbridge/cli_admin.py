@@ -203,6 +203,8 @@ def linux_rows(row):
         row(level, "REQ background runs", detail)
     except Exception as e:  # noqa: BLE001 - a doctor row never breaks doctor
         row("WARN", "REQ background runs", f"could not tell: {e}")
+    from . import box_check
+    box_check.doctor_rows(config.load(), row)
     for prog, package, level, why in LINUX_PROGRAMS:
         path = shutil.which(prog) if prog else proctree.PS if _executable(proctree.PS) else None
         row("OK" if path else level, prog or "ps", path or f"not found: {why}: sudo apt install {package}")

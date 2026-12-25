@@ -11,7 +11,7 @@ import re
 import shlex
 import shutil
 
-from . import config, jobs, ledgerio, localmodel, review_check, review_need, review_snap, rulepack, tasks
+from . import box, config, jobs, ledgerio, localmodel, review_check, review_need, review_snap, rulepack, tasks
 from .orch_base import OperationFailed, OrchestratorError, refuse_inside_worker
 from .orch_finish import droppings_in, finish_task
 from .orch_problems import _norm, _state, add_problem, set_verify
@@ -95,7 +95,7 @@ def _scope(impl, base="", since=None):
     return ["ONLY this change:", *_diff_lines(d)]
 
 
-def review_spec(impl, focus="", tests=(), base="", since=None):
+def review_spec(impl, focus="", tests=(), base="", since=None, spec=None):
     """The review task's spec: the facts, and RULES_TEXT without a `reviewer` pack (gone at a start: `missing_rules`)."""
     d, wd = impl.data, impl.data["workdir"]
     tl = " ".join(tests) if tests else "(none named: find them with `grep -rl` of the changed files' names in tests/)"
@@ -106,7 +106,7 @@ def review_spec(impl, focus="", tests=(), base="", since=None):
         *_scope(impl, base, since),
         "Ignore `CLAUDE.md` wiring lines added by beacon (the \"worker rules\" block), `.claude/`, `.mcp.json`, "
         "`AGENTS.md`, `.codex/`, `*.beacon-bak`.",
-        f"The implementer's spec: `{impl.p('spec.md')}`.",
+        f"The implementer's spec: `{spec or impl.p('spec.md')}`.",
         f"The implementer's worktree `{wd}` is READ-ONLY for you: copy it to run anything:",
         f"`{RSYNC} {wd}/ review/tree/` (inside your own working directory) and run tests there (`git init` the copy "
         "if a test needs git).", "",
@@ -157,7 +157,8 @@ def review_new(cfg, impl, focus="", tests=(), model="", window=True, base="", si
     rid = _free_id(impl, title)
     if since:
         since["path"] = impl.p("reviews") / rid / "pre" / f"since-{since['rev']}.patch"
-    spec = review_spec(impl, focus, tests, base, since and dict(since, patch=since["path"]))
+    spec = review_spec(impl, focus, tests, base, since and dict(since, patch=since["path"]),
+                       spec=impl.p("reviews") / rid / "pre" / "spec.md" if box.on(cfg) else None)      # the box shows no other task's dossier
     try:        # REQ-20: the implementer's pre-review state, before the review job starts
         review_snap.take(impl, rid, spec, droppings_in(cfg, d["workdir"]))
         if since:
@@ -267,11 +268,10 @@ def _clean(text, n=120):
 def run_demo(demo, tree):
     """-> (reproduced?, one line of what it said, <= 120 chars). The WHOLE output is scanned for a line starting
     with DEFECT (grep, like verify_cmd's FIXED check), not just run_check's last lines."""
-    inner = on_copy(demo, shlex.quote(tree))
-    cmd = (f'o=$(mktemp "${{TMPDIR:-/tmp}}/ccbdemo.XXXXXX") || exit 2; ( {inner} ) > "$o" 2>&1; r=$?; '
+    cmd = (f'o=$(mktemp "${{TMPDIR:-/tmp}}/ccbdemo.XXXXXX") || exit 2; ( {on_copy(demo, shlex.quote(tree))} ) > "$o" 2>&1; r=$?; '
            f'tail -n 10 "$o"; printf \'%s%s\\n\' {HIT} "$(grep -a -m1 -E \'^DEFECT([^A-Za-z0-9_]|$)\' "$o")"; '
            f'rm -f "$o"; exit $r')
-    r = ledgerio.run_check(cmd, os.path.dirname(demo), DEMO_TIMEOUT)
+    r = ledgerio.run_check(cmd, os.path.dirname(demo), DEMO_TIMEOUT, tree=tree)
     if r["timed_out"]:
         return False, f"timed out after {DEMO_TIMEOUT} s"
     lines = r["tail"].splitlines()

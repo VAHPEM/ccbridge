@@ -15,6 +15,7 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from mac_only import mac_only  # noqa: E402
+from ports import closed_port  # noqa: E402
 from test_ccbridge import DETACH, Base  # noqa: E402
 
 from ccbridge import boardserver, cli_autostart, config, graphserver  # noqa: E402
@@ -261,10 +262,7 @@ class TestBoardViaLaunchdRound2(LaunchdBase):
             self.assertTrue(self.doctor_row().startswith("WARN"))   # still the direct board, named as such
 
     def test_board_via_launchd_port_mismatch_direct_spawn_at_once(self):
-        import socket
-        with socket.socket() as s:
-            s.bind(("127.0.0.1", 0))
-            agent_port = s.getsockname()[1]
+        agent_port = closed_port(self.addCleanup)
         self.install(port=agent_port)                 # the agent's run would serve config.json's port
         t0 = time.monotonic()
         p = self.serve()                              # the caller's port comes from CCBRIDGE_GRAPH_PORT

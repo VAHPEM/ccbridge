@@ -149,8 +149,9 @@ class TestSubreaper(Base):
         self.cc("stop", job.id)
         self.assert_killed(job)
         self.assertEqual(stat_fields(self.left[0])[0], "Z", "still in the process table")
-        self.assertNotIn("LEFT", job.p("runner.log").read_text())
-        self.assertFalse(job.meta.get("stray"))
+        # its pid: a sweep also lists what other programs of this user (tests running beside this one) orphaned meanwhile
+        self.assertNotIn(f"LEFT pid {self.left[0]} ", job.p("runner.log").read_text())
+        self.assertNotIn(self.left[0], [s[0] for s in job.meta.get("stray") or []])
 
     def test_linux_subreaper_its_other_children_are_spared(self):
         # same parent, same time, but not in the job's dir: listed at most, never killed

@@ -40,7 +40,8 @@ def home(tmp_path, monkeypatch):
     monkeypatch.setattr(orch_base, "_known_pane_hosts", lambda: {})
     monkeypatch.setattr(orch_ident, "worker_above", lambda host_tag=None: False)
     monkeypatch.setattr(orch_owner, "pane_hosts", lambda: {})
-    monkeypatch.setattr(orch_owner, "boot_ts", lambda: time.time() - 10 * H)
+    boot = time.time() - 10 * H                 # one boot: read anew, it moved over a second's edge between two rounds
+    monkeypatch.setattr(orch_owner, "boot_ts", lambda: boot)
     orch_ident.forget()
     (tmp_path / "repoA").mkdir()
     (tmp_path / "repoB").mkdir()

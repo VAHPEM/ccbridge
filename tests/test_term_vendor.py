@@ -12,7 +12,8 @@ import unittest
 
 from test_web_board import BOARD_JS, NODE, TERM_JS, term_src
 from test_web_terminal import run_node
-from test_webapi import ROOT, WebBase, free_port
+from ports import own_port
+from test_webapi import ROOT, WebBase
 
 from ccbridge import graphserver, webapi
 
@@ -124,7 +125,7 @@ class TestVendorServed(WebBase):
         self.assertNotIn(b"SECRET", body)
 
     def test_vendor_real_files_served_by_default_web_dir(self):
-        self.port = free_port()
+        self.port = own_port(self.addCleanup)
         srv = graphserver.make_server(self.port, self.runs)              # no web_dir: ccbridge/web
         threading.Thread(target=srv.serve_forever, args=(0.05,), daemon=True).start()
         self.addCleanup(lambda: (srv.shutdown(), srv.server_close()))

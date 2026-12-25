@@ -19,6 +19,7 @@ sys.path.insert(0, str(ROOT))
 from ccbridge import (digest, jobs, ledgerio, orch_base, orch_finish, orch_plans, runner,  # noqa: E402
                       stream, termlaunch)
 from ccbridge.runner import last_json_object  # noqa: E402
+from ports import own_port  # noqa: E402
 DETACH = [sys.executable, "-S", os.path.join(os.path.dirname(os.path.abspath(__file__)), "detach.py")]  # P12
 
 
@@ -42,10 +43,7 @@ class Base(unittest.TestCase):
         for var in ("CCBRIDGE_PERMISSION_MODE", "CLAUDECODE", "BEACON_RUN", "BEACON_WATCHDOG",
                     "CCBRIDGE_MAX_PARALLEL", "CCBRIDGE_WORKTREES_DIR"):
             self.env.pop(var, None)
-        import socket
-        with socket.socket() as s:          # a graph server of its own, never the real one on 8765
-            s.bind(("127.0.0.1", 0))
-            self.env["CCBRIDGE_GRAPH_PORT"] = str(s.getsockname()[1])
+        self.env["CCBRIDGE_GRAPH_PORT"] = str(own_port(self.addCleanup))    # never the real board on 8765
         os.environ["CCBRIDGE_HOME"] = str(self.home)   # for in-process jobs.* calls
 
     def tearDown(self):

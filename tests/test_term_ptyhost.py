@@ -233,8 +233,10 @@ class TestPtyHost(TermBase):
         self.assertGreaterEqual(r.out.count(b"after"), 2)
 
     def test_dead_host_reads_exited(self):
-        termsess.pane_command = sh("trap '' HUP; sleep 300; :")      # outlives its PTY's master
+        ready = self.tmp / "ready"
+        termsess.pane_command = sh(f"trap '' HUP; touch '{ready}'; sleep 300; :")      # outlives its PTY's master
         self.start(pane=3)
+        self.assertTrue(wait_until(ready.exists, timeout=20))       # before its trap, the host's end would end it too
         d = termsess.pane_dir("repo", 3)
         st = termsess.read_state(d)
         os.kill(st["host_pid"], 9)

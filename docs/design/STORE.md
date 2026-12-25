@@ -28,6 +28,8 @@ ever held across a subprocess, a network call or a sleep.**
 | `orch/adopt.lock` | orch_adopt, orch_give | - | each adopt, each handoff by an owner | 0 | for ever | file: held while a pane starts; the move itself is one transaction |
 | `tasks/<id>/review.lock` | orch_review | - | held over a review apply (git, copies) | 0 | for ever | file: held across subprocesses |
 | `tasks/<id>/step.want`, `step.lock` | next_step | next_step | each command by hand on the task, each step by rule | 0 | for ever | file: flocks held across subprocesses (a review's start, a verify), the kernel drops them with their process |
+| `tasks/<id>/merge-checks.log` | next_merge | people, after a check run that ended without a word | each check run before a merge by rule, overwritten | 1k | for ever | file: a detached process's output |
+| `mergecheck-<n>.lock` | next_merge | next_merge (which task's checks run) | each check run before a merge by rule | 0 | for ever | file: a flock held for the process's life, the kernel drops it with it |
 | `tasks/<id>/local-attempt.patch` | small_path | the orchestrator, by hand | at most once per `task new --small`: the failed local attempt's edits | - | for ever | file: a git patch, binary parts in it |
 | `tasks/<id>/reviews/<rev>/*` | orch_review | verifies, the implementer | once per review | 1.8k / 92k | for ever | file: written by a reviewer worker, holds demos that run |
 | `tasks/<id>/reviews/<rev>/findings.json` | orch_review | orch_auto, review_check, orch_review | once per review | 1.8k | for ever | file: verifies read this copy by path; its rows copied to table `findings` |
@@ -223,6 +225,7 @@ A rename, delete, restart or handoff also writes an `events` row.
 | `term/sessions.json`, `term/sessions.lock` | termlaunch, termrename, termdelete | panes, termctx | per pane start | - | for ever | file |
 | `term/sessions.owner.json` | termlaunch | the test suite's guard | when either file above is made | - | rewritten | file |
 | `term/intended.json`, `term/intended.lock` | termrecord | termrestore | per pane change | - | rewritten | file |
+| `term/open_work.json` | termasleep | termhook (`termasleep`) | each restart round (15 s) | - | rewritten | file |
 | `term/renames.json`, `term/rename_status.json` | termalias, termrepos, termdelete | board, names | per rename | - | for ever | file |
 | `term/rename.log`, `term/delete.log` | termrepos, termrename, termdelete, termforget | termalias, logs | per rename / delete | - | for ever | file |
 | `term/restarts.jsonl` | termrestart | termrestart | per restart | - | for ever | file |
@@ -277,7 +280,7 @@ Names in the code that are no state of ccbridge: `AGENTS.md`, `CLAUDE.md`, `.mcp
 `ledgerio.py`, `mergeq*.py`, `orch_base.py`, `orch_finish.py`, `orch_merge.py`, `orch_trailers.py`, `proctree.py`, `pty*.py`,
 `resources.py`, `tasks.py`, `term*.py`, `termauth.py`, `untrusted.py`, `webterm*.py`, `worker_sandbox.py`, `worktree.py`,
 `launchlog.py`, `_test.py`, `box_seal.py`, `seal.py`, `lab_relay.py`, `keybindings.json` (Claude Code's), `direct_url.json` (pip's), `docker.sock`, `managed-settings.json` (Claude Code's; only read),
-`harness.py`, `env.json` (`<repo>/tests/container/`, a person's; only read). `testenv_files.py`'s patterns of names, for what a snapshot leaves
+`cli_ledger.py`, `cli_merge.py`, `cli_tasks.py`, `orch_problems.py`, `orch_trigger.py`, `harness.py`, `env.json` (`<repo>/tests/container/`, a person's; only read). `testenv_files.py`'s patterns of names, for what a snapshot leaves
 out: `*.key`, `*secret*.json`, `credentials*.json`; for the new files that go in: `*.css`, `*.js`, `*.sh`.
 Paths of other repos in `config.py`'s review rules: `mast*.py`, `orch_mast.py`, `policy.py`, `envelope.py`, `remote.py`, `jobs.py`,
 `safety.py`, `output.py`, `gate*.py`, `hooks.py`. URL paths and hosts: `runs.json`, `runs-delta.json`, `eureka.json`, `overview.json`,
@@ -1202,6 +1205,23 @@ What 5b does otherwise, or decided where nothing was written above:
   makes it one way again. What a pane owns (`termrecord.open_work`) is one look at all documents.
 - **`public/`**: the parts `task show` prints, each text at most 400 lines and 100,000 characters. Nothing calls `store_public.write` before step 4; until then the
   box says that no file is there. With the store off the box shows no `public/`: files from before would be old.
+
+**Step 7a** (built): `goals`, `reqs`, `ideas`, `bg_runs`, their `texts` and `notes`. What it does otherwise, or decided where nothing was written above:
+
+- **Order of locks**: tasks, `counters`, goals, REQs, ideas. The row `req` of `counters` is held over the look for a REQ's key and its creation; `reqs.key` is
+  unique among those not canceled, so the table says no too. A number is never below a row or a folder of evidence there is.
+- **An event names its goal or idea in its text** ("G-3 ..."): `events` has a column for a REQ only. The open question of a REQ is closed by the answer, or by its end.
+- **The repository of a goal or idea** is the key `repo_key` in its `doc`, never given out; `reqs` has the column. A rename changes both.
+- **Locked texts**: a lock is a last revision; ccbridge refuses another one under the row's lock, the database's trigger refuses it by itself. The REQ keeps the
+  hash of its rule too, so a rule changed in the table by an administrator is noticed. A handoff is locked at once.
+- **A pane reads a text with `goal show` / `req show --file NAME`** (both settings); with the store on a message gives that command where it gave a path.
+- **A background run**: its record says `running` with a token first, then the process starts, then its pid follows; the start lock is around all three. The wrapper,
+  outside the run's sandbox, writes its pid (either may come first; no start time replaces none, a start's event gets the pid too) and how the run ended; it starts nothing when its record is final or another start's. A server that is away at the end leaves
+  `running` without a process, which `list` shows as `gone`, as after a crash today. A record without a pid is `could not look` for its first 30 s: its start is on its way. What the run prints is a file; its exit code is in the record.
+- **A task's start** reads its REQ, and what that REQ's other tasks have used and hold, anew under the start lock (one look for all), as it reads its task;
+  the look of the round around it never decides.
+- **Readers left**: the board's pages (`webeureka.py`, `mapfacts.py`, `webapi.py`) read files until step 4. `eureka_release.py`, `eureka_guard.py` and `billing.py` needed no
+  change: they get their REQs through `eureka_pane` and `eureka_sched`, and what they write themselves is `kv` (7b).
 
 ### 5.1 The core gets its own account
 

@@ -4,13 +4,13 @@ with open REQs, FIFO among owners, at most `eureka_max` per repo, none opened wh
 round, idle / pressed closes; watch's `req:eureka_wait`; a reboot never records Eurekas. Hermetic: scratch
 CCBRIDGE_HOME; `eureka_pane.ensure_open` / `_post` faked (a "host" is a listed pane dir: role.json + state.json), the
 role gate as on main, `bootinfo.memory_ok` patched: no board server, no real pane, no real memory."""
-import json
 import os
 import shutil
 import time
 
 import pytest
 
+from eureka_put import logged, put_req
 from ccbridge import (bootinfo, eureka_ids, eureka_pane, eureka_sched, eureka_store as store, jobs,
                       orch_base, orch_reqs, orch_reqtasks, termrecord, termrestore, termsess, webterm)
 
@@ -69,12 +69,10 @@ def iso(t):
 def req(env, rid, owner=None, state="submitted", ts=None, repo=None):
     """Write REQ `rid` (created `ts`, default now)."""
     ts = time.time() if ts is None else ts
-    d = env.home / "eureka" / "reqs" / rid
-    d.mkdir(parents=True, exist_ok=True)
     doc = {"id": rid, "kind": "experiment", "repo": os.path.realpath(repo or env.repo), "question": "is B faster?",
            "state": state, "created": iso(ts), "created_ts": ts, "updated": iso(ts), "history": [], "owner": owner,
            "input": [], "tasks": [], "blocks": [], "verdict": None, "ack": None}
-    jobs.write_json(d / "req.json", doc)
+    put_req(doc)
     return rid
 
 
@@ -87,13 +85,7 @@ def pids(*owners):
 
 
 def log_lines(env):
-    out = []
-    for root, _dirs, files in os.walk(env.home / "logs"):
-        for f in files:
-            if f.endswith(".jsonl"):
-                with open(os.path.join(root, f), encoding="utf-8") as fh:
-                    out += [json.loads(x) for x in fh if x.strip()]
-    return [x.get("msg") or x.get("message") or "" for x in out]
+    return logged(env.home)
 
 
 # ------------------------------------------------------------------------------------------------- SC1
@@ -212,7 +204,7 @@ def test_fifo_among_waiting_owners(env):
     for rid in ("REQ-4", "REQ-9", "REQ-10", "REQ-1"):
         eureka_sched.round(cfg)
         order.append(env.opened[-1])
-        for r in [x for x in os.listdir(env.home / "eureka" / "reqs")]:
+        for r in [x["id"] for x in store.all_reqs()]:
             d = store.read_req(r)
             if eureka_ids.of_owner(d["owner"]) == env.opened[-1]:
                 req(env, r, d["owner"], state="completed", ts=d["created_ts"])

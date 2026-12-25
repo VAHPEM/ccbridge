@@ -42,7 +42,7 @@ def eligible(cfg, model="", sets=(), req=None, after=None, extra=None, no_ab=Fal
     """The enabled experiments, in config order, that a task may join: new implementation work whose orchestrator
     chose neither the model nor anything the experiment's arms set (its `repos` filter: `in_repos`). `model` / `sets`:
     as given by the caller, before any default. `extra`: a token-audit follow-up's fields."""
-    if no_ab or model or req or after or extra:
+    if no_ab or model or req or after or set(extra or ()) - {"allow_passing", "hold_merge"}:    # marks every task may have
         return []
     out = []
     for ab in experiments(cfg):

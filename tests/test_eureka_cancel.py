@@ -122,7 +122,7 @@ class CancelTests(CancelBase):
         self.assertEqual(calls["tick"], [], "the concurrent round skips the claimed task")
         self.assertEqual(len([ln for ln in out.splitlines() if f"task {t.id} abandoned" in ln]), 1, out)
         t = self.assert_abandoned(t, rid, "moot")
-        self.assertEqual(t.p("progress.md").read_text().count("abandoned:"), 1)
+        self.assertEqual(t.read("progress.md").count("abandoned:"), 1)
 
     def test_failed_abandon_releases_claim_for_retry(self):
         """The task is claimed while its abandon runs; a failure releases the claim so the next tick retries;

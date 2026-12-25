@@ -11,6 +11,7 @@ from unittest import mock
 
 import pytest
 
+from eureka_put import put_req
 from test_eureka_close_done import ARMED, BOB, LOOP, PID, REAL_SCAN, SHOWN, activity, processes
 from test_eureka_pane import iso
 from test_eureka_sched import env, live, pids, req  # noqa: F401 - `env` is a fixture
@@ -112,7 +113,7 @@ def test_sleep_stores_the_handoff_and_releases_the_pane(e, capsys):
     s = d["sleep"]
     assert (d["state"], s["handoff"], s["by"]) == ("working", "handoffs/1.md", "req sleep")
     assert s["at"] and s["why"] and abs(eureka_pane._ts(s["until"]) - eureka_pane._ts(until)) < 1
-    assert (store.req_dir("REQ-1") / s["handoff"]).read_text() == HAND
+    assert store.text("REQ-1", s["handoff"]).decode() == HAND
     assert [h["why"] for h in d["history"]][-1].startswith("req sleep: asleep, wakes on ") and len(d["history"]) == 2
     activity(e, "busy")
     assert rnd(e) == [] and e.closed == []                          # never in the middle of its turn
@@ -132,7 +133,7 @@ def test_sleep_refused(e, capsys, body, until, want):
     more = [] if until is None else [f"--until={until}"]
     assert main("req", "sleep", "REQ-1", "--handoff-file", e.hand, *more) in (1, 2)
     assert want in capsys.readouterr().err
-    assert "sleep" not in doc() and not (store.req_dir("REQ-1") / "handoffs").exists()
+    assert "sleep" not in doc() and "handoffs" not in store.files("REQ-1")
 
 
 def test_sleep_refused_missing_file_other_state_other_role(e, capsys):
@@ -149,7 +150,7 @@ def test_sleep_refused_missing_file_other_state_other_role(e, capsys):
     sleep(e)
     with pytest.raises(OrchestratorError, match="asleep since"):
         sleep(e)
-    assert len(list((store.req_dir("REQ-1") / "handoffs").iterdir())) == 1
+    assert store.text("REQ-1", "handoffs/1.md") and store.text("REQ-1", "handoffs/2.md") is None
 
 
 def test_a_live_run_or_a_task_is_a_wake_event(e):
@@ -360,7 +361,7 @@ def test_the_fresh_eureka_continues(e):
     run("ended")
     assert rnd(e)[-1] == "Eureka of owner app:bob: running" and doc()["state"] == "working"
     first = eureka_launch.initial_prompt(e.real, BOB)
-    path = store.req_dir("REQ-1") / "handoffs" / "1.md"
+    path = store.where("REQ-1", "handoffs/1.md")
     for part in ("continues REQ-1", "background run r1", str(path), "no `req take`", "ccbridge watch --once"):
         assert part in first
     assert "arm base" not in first
@@ -448,8 +449,7 @@ def alarms(env):
 
 
 def old(rid="REQ-1"):
-    p = store.req_dir(rid) / "req.json"
-    jobs.write_json(p, dict(doc(rid), updated=iso(time.time() - 9000), created=iso(time.time() - 9999)))
+    put_req(dict(doc(rid), updated=iso(time.time() - 9000), created=iso(time.time() - 9999)))
 
 
 def test_no_alarm_and_no_slot_while_asleep(e):

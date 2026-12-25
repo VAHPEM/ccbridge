@@ -35,6 +35,8 @@ from .orch_problems import (  # noqa: F401
     questions_text, problems_text, review_problem, MIN_REASON, MIN_TITLE, BEACON_API_URL, check_env, _check_where,
     check_verify_fails, _norm, _finish_hint, _state, add_problem, set_verify
 )
+from .merge_marks import hold as merge_hold  # noqa: F401,E402
+from .next_shadow import report as merge_shadow  # noqa: F401,E402
 from .orch_merge import dequeue as merge_dequeue, enqueue as merge_enqueue, merge_items, merge_pending, merge_refusal, merge_status, merge_tick  # noqa: F401,E402,E501
 from .orch_goals import (  # noqa: F401,E402
     BRIEF_SECTIONS, COVERAGE, COVERAGE_LEVELS, brief_problems, goal_new, goal_note, goal_brief, goal_lock, goal_show,

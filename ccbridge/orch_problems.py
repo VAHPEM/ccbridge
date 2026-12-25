@@ -6,7 +6,7 @@ import os
 import re
 import shlex
 
-from . import config, contract, handoff_wrap, ledgerio, stream
+from . import config, contract, handoff_wrap, ledgerio, merge_marks, stream
 from .orch_base import OperationFailed, OrchestratorError, beacon_paths, ledger_op, ledger_state, refuse_inside_worker
 
 
@@ -181,6 +181,7 @@ def _state(cfg, t):
         raise OrchestratorError(f"task {t.id}: ledger not readable ({e})")
 
 
+@merge_marks.adding
 def add_problem(cfg, t, title, rationale, verify=None, allow_passing=False, why=""):
     """`ccbridge problem add`: a problem of the orchestrator's own (e.g. a review round's finding), with a verify
     command that fails on the current code. One helper call: beacon's propose_problem as orchestrator, its
@@ -193,8 +194,7 @@ def add_problem(cfg, t, title, rationale, verify=None, allow_passing=False, why=
     if len(title) < MIN_TITLE:
         raise OrchestratorError(f"the title must say what the problem is (at least {MIN_TITLE} characters)")
     if len(rationale) < MIN_REASON:
-        raise OrchestratorError(f"--rationale must say why it is a problem of its own and how it was found (at "
-                                f"least {MIN_REASON} characters)")
+        raise OrchestratorError(f"--rationale must say why it is a problem of its own and how it was found (at least {MIN_REASON} characters)")
     if verify is not None and not verify.strip():
         raise OrchestratorError("the verify command is empty")
     _check_where(cfg, t)
@@ -245,6 +245,7 @@ def add_problem(cfg, t, title, rationale, verify=None, allow_passing=False, why=
     return r, lines + [f"added {pid} [{status}]{accepted}: {title}", f"  verify: {verify_now or '(none)'}"] + more
 
 
+@merge_marks.setting
 def set_verify(cfg, t, problem, cmd, allow_passing=False, why=""):
     """`ccbridge problem set-verify`: replace a problem's verify command (beacon's set_verify_cmd as orchestrator)
     with one that fails on the current code; logged in decisions.md. -> report lines."""
@@ -260,9 +261,8 @@ def set_verify(cfg, t, problem, cmd, allow_passing=False, why=""):
         raise OrchestratorError(f"set-verify refused: task {t.id} has no problem {problem}; nothing was changed")
     if p["status"] in ("done", "abandoned"):    # beacon refuses these: say so before the verify runs
         raise OrchestratorError(f"set-verify refused: {problem} is {p['status']}; reopen it first (`ccbridge "
-                                f"reopen {t.id} {problem} --note '...' --why '...'`) or add the finding as a new "
-                                f"problem (`ccbridge problem add {t.id} TITLE --rationale ... --verify CMD --why ...`)"
-                                "; nothing was changed, the verify was not run")
+                                f"reopen {t.id} {problem} --note '...' --why '...'`) or add the finding as a new problem (`ccbridge "
+                                f"problem add {t.id} TITLE --rationale ... --verify CMD --why ...`); nothing was changed, the verify was not run")
     lines, _ = check_verify_fails(cfg, t, cmd, allow_passing)       # the original, never the handoff wrapper
     co, off = _handoff(cfg, t)
     try:

@@ -1,5 +1,6 @@
 # -*- coding: utf-8 -*-
-"""CLI: `merge enqueue <task> [--trailer T ...] [--message M]`, `merge dequeue <task> [--why W]` and `merge status [--repo R]` (the merge queue)."""
+"""CLI: `merge enqueue <task> [--trailer T ...] [--message M]`, `merge dequeue <task> [--why W]`,
+`merge hold <task> --why W | --clear`, `merge status [--repo R]` (the merge queue) and `merge shadow` (`next_step` = `shadow`)."""
 from . import config, orchestrator, tasks
 from .cli_base import read_text_arg
 
@@ -22,6 +23,16 @@ def cmd_merge_status(args):
     return 0
 
 
+def cmd_merge_hold(args):
+    print("\n".join(orchestrator.merge_hold(tasks.resolve(args.task), why=args.why, clear=args.clear)))
+    return 0
+
+
+def cmd_merge_shadow(_args):
+    print(orchestrator.merge_shadow())
+    return 0
+
+
 def add_parser(sub):
     p = sub.add_parser("merge", help="the merge queue: one full suite per batch, then each task's finish")
     msub = p.add_subparsers(dest="merge_cmd", required=True)
@@ -37,6 +48,14 @@ def add_parser(sub):
     q.add_argument("task")
     q.add_argument("--why", help="the reason, for the queue's and the task's log")
     q.set_defaults(fn=cmd_merge_dequeue)
+    q = msub.add_parser("hold", help="no rule merges the task until --clear (config next_step = all); by hand it still can be queued")
+    q.add_argument("task")
+    q.add_argument("--why", help="the reason: it must not reach main, or it waits for another task")
+    q.add_argument("--clear", action="store_true")
+    q.set_defaults(fn=cmd_merge_hold)
+    q = msub.add_parser("shadow", help="config next_step = shadow: how often the rule and the orchestrators agreed, and each case "
+                        "where they differed")
+    q.set_defaults(fn=cmd_merge_shadow)
     q = msub.add_parser("status", help="each queue, its running batch (tasks, base, since, suite output), results")
     q.add_argument("--repo", help="only this repo (path or name)")
     q.set_defaults(fn=cmd_merge_status)

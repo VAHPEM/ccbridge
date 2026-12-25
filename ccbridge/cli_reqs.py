@@ -4,7 +4,7 @@
 import json
 import os
 
-from . import billing, config, eureka_release, eureka_sleep, orch_ident, orch_reqs, orchestrator, req_plan, req_titles
+from . import billing, config, eureka_release, eureka_sleep, eureka_store, orch_ident, orch_reqs, orchestrator, req_plan, req_titles
 from .cli_base import UsageError, read_text_arg
 
 
@@ -146,6 +146,10 @@ def cmd_req_list(args):
 
 
 def cmd_req_show(args):
+    if getattr(args, "file", None):
+        ident = eureka_store.resolve_req(args.req)
+        print(eureka_store.shown_text(ident, args.file), end="")
+        return
     d = orchestrator.req_show(args.req)
     d["title"] = req_titles.req_title(d)
     d["usage"] = orchestrator.usage(d["id"])

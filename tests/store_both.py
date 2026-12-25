@@ -18,6 +18,8 @@ from timing_gate import sitecustomize
 from ccbridge import box, config, orch_base, store, tasks
 
 GONE = ("task.json", "spec.md", "checklist.md", "decisions.md", "progress.md", "decisions.json", "review_need.json", "task.lock", "decisions.lock")
+EUREKA_GONE = ("goal.json", "req.json", "idea.json", "bg.json", "brief.md", "clarifications.md", "rule.json", "analysis.json", "result.json", "result.md",
+               "observations.jsonl", "ids.json", "ids.lock", "reqs.lock", "goal.lock", "req.lock", "bg.lock", "idea.lock", "handoffs")
 
 
 def turn_on(home):
@@ -32,6 +34,10 @@ def turn_on(home):
     with open(p, "w", encoding="utf-8") as fh:
         json.dump(dict(cfg, store="on"), fh)
     return db
+
+
+def eureka_files(home):
+    return sorted(str(p) for p in (home / "eureka").rglob("*") if p.name in EUREKA_GONE)
 
 
 class StoreOn:
@@ -52,7 +58,7 @@ class StoreOn:
 
     def tearDown(self):
         try:
-            left = [str(p) for name in GONE for p in (self.home / "tasks").glob("*/" + name)]
+            left = [str(p) for name in GONE for p in (self.home / "tasks").glob("*/" + name)] + eureka_files(self.home)
             self.assertEqual(left, [], "files whose place is a table")
         finally:
             super().tearDown()

@@ -7,27 +7,33 @@ all stops it like `req bg stop` (the tree, pid + start time checked) but records
 `stopped_by` "Stop all" (no caller gate: ccbridge's own act; an item's "by": whom the watch line names instead, a
 pause); Restart all resumes it from its record (same argv / cwd /
 env, a new pid): exactly one process. `stopall_bg`'s anonymous "proc" items are dropped when their tree holds a run's
-recorded pid (start time equal), so no run is ever also restarted as a "proc"."""
-from . import stopall_bg
+recorded pid (start time equal), so no run is ever also restarted as a "proc".
+
+A "rulecheck" item (`next_merge.live_checks`) is the process that runs a task's checks again before a merge by rule. It ends
+by SIGTERM like any other; Restart all does not start it: the next round does, when the task may still merge."""
+import contextlib
+
+from . import stopall_bg, watch_round
 
 
 def runs():
     """[(rid, name, record)] of every run recorded live (running / pausing / stopping)."""
     from . import eureka_store as store, orch_reqbg, config
-    if not (config.home() / "eureka" / "reqs").is_dir():
+    if not store.on() and not (config.home() / "eureka" / "reqs").is_dir():
         return []
     out = []
-    for r in store.all_reqs(dirs_only=True):
-        for name, rec in sorted(store.read_bg(r["id"]).items()):
-            if isinstance(rec, dict) and rec.get("state") in orch_reqbg.LIVE:
-                out.append((r["id"], name, rec))
+    with watch_round.one() if store.on() else contextlib.nullcontext():         # one question for all REQs
+        for r in store.all_reqs(dirs_only=True):
+            for name, rec in sorted(store.read_bg(r["id"]).items()):
+                if isinstance(rec, dict) and rec.get("state") in orch_reqbg.LIVE:
+                    out.append((r["id"], name, rec))
     return out
 
 
 def find(cfg=None):
     """`stopall_bg.find` without the runs' own trees, plus one item per live run whose process is there. A run whose
     look fails is listed (stopping it looks again, and says "could not look")."""
-    from . import reqbg_proc
+    from . import next_merge, reqbg_proc
     live = runs()
     t = reqbg_proc.table() if live else None
     mine, items = set(), []
@@ -41,7 +47,7 @@ def find(cfg=None):
                       "pid": rec.get("pid"), "start": rec.get("start")})
     other = [x for x in stopall_bg.find(cfg)
              if not (x.get("kind") == "proc" and any((p, s) in mine for p, s in x.get("tree") or []))]
-    return other + items
+    return other + items + next_merge.live_checks()
 
 
 def stop(x, soft=False):
@@ -56,6 +62,8 @@ def stop(x, soft=False):
 
 def start(x, cfg, by, when):
     """Restart all: a run again from its record. -> ("started" | "skipped" | "failed", why)."""
+    if x.get("kind") == "rulecheck":
+        return "skipped", "the next round of the rules starts it again"
     if x.get("kind") != "reqbg":
         return stopall_bg.start(x, cfg, by, when)
     from . import eureka_store as store, orch_reqbg
@@ -73,12 +81,16 @@ def start(x, cfg, by, when):
 
 
 def label(x):
+    if x.get("kind") == "rulecheck":
+        return f"checks of task {x.get('task')} before its merge by rule"
     if x.get("kind") != "reqbg":
         return stopall_bg.label(x)
     return f"background run {x.get('run')} of {x.get('req')}"
 
 
 def public(x, keep=False):
+    if x.get("kind") == "rulecheck":
+        return dict(x) if keep else {"kind": "rulecheck", "what": label(x), "pid": x.get("pid"), "start": x.get("start")}
     if x.get("kind") != "reqbg":
         return stopall_bg.public(x, keep)
     return {k: x.get(k) for k in ("kind", "req", "run", "name")} if keep else {

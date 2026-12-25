@@ -3,7 +3,7 @@
 import json
 import os
 
-from . import config, orchestrator
+from . import config, eureka_store, orchestrator
 from .cli_base import read_text_arg
 
 
@@ -34,6 +34,10 @@ def cmd_goal_lock(args):
 
 
 def cmd_goal_show(args):
+    if getattr(args, "file", None):
+        ident = eureka_store.resolve_goal(args.goal)
+        print(eureka_store.shown_text(ident, args.file), end="")
+        return
     d = orchestrator.goal_show(args.goal)
     if args.json:
         print(json.dumps(d, indent=2, ensure_ascii=False))

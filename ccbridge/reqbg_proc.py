@@ -285,39 +285,54 @@ def _ended(rid, name, token, code, began):
 
 
 def _own_start(rid, name, token):
-    """P8: the wrapper's start time into its record when `spawn` could not see it (this start's token only)."""
+    """P8: the wrapper's start time into its record when `spawn` could not see it (this start's token only). Store on: its pid too, and
+    -> why the run must not start: its record was stopped or started again meanwhile, or could not be written."""
     from . import eureka_store as store
-    st = _start_of(os.getpid(), tries=5)
+    from .orch_reqbg import LIVE, pid_seen
+    st, stored = _start_of(os.getpid(), tries=5), store.on()
 
     def change(runs):
         rec = runs.get(name)
-        if st and isinstance(rec, dict) and rec.get("token") == token and rec.get("pid") == os.getpid() and \
+        if stored:
+            if not isinstance(rec, dict) or rec.get("token") != token or rec.get("state") not in LIVE:       # being stopped: who stops it ends it
+                return "its record is not this start's any more"
+            pid_seen(rec, os.getpid(), rec.get("start") or st)
+        elif st and isinstance(rec, dict) and rec.get("token") == token and rec.get("pid") == os.getpid() and \
                 not rec.get("start"):
             rec["start"] = st
     try:
-        store.update_bg(rid, change)
-    except Exception:  # noqa: BLE001 - the run still runs; list says "could not look" for it
-        pass
+        return store.update_bg(rid, change)
+    except Exception as e:  # noqa: BLE001 - the run still runs; list says "could not look" for it
+        return f"its record could not be written: {e}" if stored else None    # without a pid there it would be started twice
 
 
 def main(argv):
     rid, name, token, cwd = argv[:4]
     run = argv[5:] if len(argv) > 4 and argv[4] == "--" else argv[4:]
     env = {k: v for k, v in os.environ.items() if k not in OWN_VARS}
-    from .orch_base import REQBG_VAR
+    from .orch_base import OrchestratorError, REQBG_VAR
     from .orch_reqbg import out_dir
     env[REQBG_VAR] = f"{rid}/{name}"     # P5: a child that leaves the session (setsid) is still refused by it
     began = time.time()
     signal.signal(signal.SIGHUP, signal.SIG_IGN)
-    _own_start(rid, name, token)
+    from . import eureka_store as store
+    if store.on():
+        from . import store_eureka
+        store_eureka.as_wrapper()
+    no = _own_start(rid, name, token)
     try:
+        if no:
+            raise RuntimeError(no)
         make_gate()
         p = popen(run, cwd=cwd, out=out_dir(rid, name), env=env, stdin=subprocess.DEVNULL)
         code = p.wait()
     except (OSError, RuntimeError) as e:  # no program / folder / sandbox: exit 127 at once, never unconfined
         print(f"ccbridge req bg: could not start {run[:1]}: {e}", file=sys.stderr)
         code = 127
-    _ended(rid, name, token, code, began)
+    try:
+        _ended(rid, name, token, code, began)
+    except OrchestratorError as e:       # the store is away: the record says "running" without its process, `list` "gone"
+        print(f"ccbridge req bg: the end of the run was not recorded: {e}", file=sys.stderr)
     _linger()
     return 0
 

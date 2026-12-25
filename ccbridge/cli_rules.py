@@ -15,7 +15,7 @@ from . import config, contract, jobs, rulepack, watch_round
 
 APP_S = 6 * 3600.0              # an app chat has no session id: its name counts as one conversation this long
 KEEP_S = 14 * 86400.0
-STEPS_OF = {"goal lock": ("plan",), "plan new": ("spec",), "task new": ("supervise",), "review new": ("supervise",),
+STEPS_OF = {"goal lock": ("plan",), "plan new": ("spec", "hand-over"), "task new": ("supervise",), "review new": ("supervise",),
             "merge enqueue": ("merge",), "req new": ("req",), "goal new": ("brainstorm",), "repo new": ("rename",),
             "pause on": ("pause",)}
 _SUB = ("task_cmd", "goal_cmd", "req_cmd", "plan_cmd", "review_cmd", "merge_cmd", "op", "what")

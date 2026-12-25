@@ -182,6 +182,16 @@ def in_batch(st):
     return [e for e in b.get("entries") or [] if e["task"] not in told]
 
 
+def requeue_front(name, entries):
+    """`entries` back to the queue's front, without what a batch's prepare step added."""
+    keep = [{k: v for k, v in e.items() if k not in ("head", "msg", "status", "commit")} for e in entries]
+
+    def fn(st):
+        ids = {e["task"] for e in keep}
+        st["queue"] = keep + [e for e in st["queue"] if e["task"] not in ids]
+    update(name, fn)
+
+
 # --- the runner: one per repo -------------------------------------------------------------------------------------
 def runner_free(name):
     """True when no runner holds `runner.lock` (a live runner holds it for its whole life)."""

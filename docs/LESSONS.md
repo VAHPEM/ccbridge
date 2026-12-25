@@ -1883,9 +1883,9 @@ Task t1210-101819-ccbridge-terminal-window; code `ccbridge/winstart.py` (opens),
   start again (P74). **Now:** `jobtokens.mark_cut` notes the cut session in the job's `meta.json` (a pause, Stop all, a Mac
   restart), `jobtokens.tally` leaves it out of the sessions; its dollars still count. Any other end counts as before
   (`tests/test_req_cut_sessions.py`: `test_pause_cut_session_not_counted_its_dollars_are`).
-- **Trap: no way out of the merge queue.** `ccbridge merge` has `enqueue` and `status`, nothing that takes a task out; on
-  20 Dec an entry was removed by hand under the queue's lock. **Rule:** `merge enqueue` only when the suite may start at once:
-  the first one starts the runner. A `merge dequeue` is a parked idea (`ccbridge idea list`).
+- **Trap: no way out of the merge queue.** `ccbridge merge` had `enqueue` and `status`, nothing that takes a task out; on
+  20 Dec an entry was removed by hand under the queue's lock. **Now:** `merge dequeue <task>` (its owner, before its batch
+  begins). **Rule:** still `merge enqueue` only when the suite may start at once: the first one starts the runner.
 - **Trap: a check that says no without saying why.** A `verify:` made of `grep -q` ended a candidate with exit 1 and no
   output; the worker could only ask. **Rule:** every part of a verify prints what it misses. The skill
   `ccbridge-orchestrate` says it where it shows the form: "print why it fails".

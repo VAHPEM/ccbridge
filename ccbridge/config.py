@@ -85,7 +85,7 @@ DEFAULTS = {       # a `~/<repo>` of siblings.REPOS: the folder beside the main 
     "merge_suite": {"ccbridge": "tests/run_suite.sh --"},   # repo name -> suite command (`--`: rerun_argv keeps the script)
     "merge_timeout": 3600, "stopall_grace_min": 5,  # s per suite run (group killed after); safe Stop all's limit, min
     "pause_apps": [], "pause_app_quiet_min": 10, "pause_unload_models": True,   # pause.py: [{"name", "path"}]: no new work while one is open + min; pause_ollama.py
-    "merge_batch": 3, "mergeq_restore_wait_max_min": 20,   # tasks per suite run; mergeq_yield: min a batch waits for panes
+    "merge_shortlist": ["tests/test_store_inventory.py", "tests/test_store_schema.py"], "merge_batch": 3, "mergeq_restore_wait_max_min": 20,   # test files run before a batch's whole suite (those the tree has); tasks per suite run; mergeq_yield: min a batch waits for panes
     "auto_round": {},                   # REQ-16's automatic round (`orch_auto`, every tick / watch), per repo: off unless true
     "heads_up": True, "heads_up_slot_wait_min": 20, "heads_up_overlap_min": 5,     # orch_headsup: who collides
     "heads_up_reply_min": 15, "heads_up_reply_repeat_min": 60, "auto_round_grace": 120, "next_step": "review",  # reminders; auto round; next_step.py: off | review
@@ -329,7 +329,7 @@ def validate(cfg):
     ext.validate_plugins(cfg)
     for m in (resources, orch_headsup, overview_watch, traceon, store, box, localmodel, small_path, webmachine):
         m.check_config(cfg)
-    for key in ("worktree_links", "commit_trailers", "finish_exclude"):
+    for key in ("worktree_links", "commit_trailers", "finish_exclude", "merge_shortlist"):
         if not isinstance(cfg[key], list) or not all(isinstance(x, str) for x in cfg[key]):
             raise SystemExit(f"ccbridge: {key} must be a list of strings")
     return cfg

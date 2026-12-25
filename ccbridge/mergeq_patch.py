@@ -157,3 +157,106 @@ def run_suite(cmd, wt, out_path, timeout, ids=None):
     with open(out_path, encoding="utf-8", errors="replace") as fh:
         ids_out = list(dict.fromkeys(FAIL_RE.findall(fh.read())))
     return rc == 0, ids_out
+
+
+def ff_gone(ff):
+    """Why a lost batch's recorded fast-forward cannot be trusted (None: `ff.head` holds the tested tree and is on
+    the branch, i.e. main still holds exactly what the suite passed)."""
+    try:
+        if rev(ff["repo"], f"{ff['head']}^{{tree}}") != ff["tree"]:
+            return f"{ff['head'][:10]} does not hold the tested tree {str(ff['tree'])[:10]}"
+        p = worktree.git(["merge-base", "--is-ancestor", ff["head"], ff["branch"]], ff["repo"], check=False)
+        return None if p.returncode == 0 else f"{ff['head'][:10]} is no longer on {ff['branch']}"
+    except Exception as ex:  # noqa: BLE001 - cannot check: re-test (the safe side)
+        return f"fast-forward {str(ff.get('head'))[:10]} not checkable ({ex})"
+
+
+# --- cheap runs: the short list, and who is at fault in a red batch ------------------------------------------------
+CULPRIT_IDS = 20            # failed tests re-run per task: one is enough to name it, many would be a slow serial suite
+NOT_FOUND_RE = re.compile(r"^ERROR: (?:not found|file or directory not found): (\S+)", re.M)
+
+
+def shortlist(cfg, wt):
+    """Config `merge_shortlist`: the listed test files that exist in the tree (none: no short run)."""
+    return [f for f in cfg.get("merge_shortlist") or () if os.path.isfile(os.path.join(str(wt), f))]
+
+
+def clean(wt, head):
+    """The temp worktree back to exactly `head` (ignored files, e.g. bytecode, stay)."""
+    _git(["reset", "--hard", "-q", head], wt)
+    _git(["clean", "-ffdq"], wt)
+
+
+def short_then_suite(run, cmd, limit, base, merged, head):
+    """The short list's files the tree has, then the whole suite; a red short list ends it there. Stop all: Halt, the
+    batch goes back. -> (passed, failing ids); `run.out` = the output of the run that decided."""
+    from . import stopall
+    short = shortlist(run.cfg, run.wt)
+    if short:
+        run.show(base, merged, "-short")
+        ok, ids = stopall.halting(run_suite, cmd, run.wt, run.out, limit, short)
+        if not ok and ids:
+            run.note(f"short list red ({', '.join(ids[:5])}): the whole suite is not run")
+            return False, ids
+        if not ok:                          # e.g. a listed file without a test: no verdict on the batch
+            run.note(f"short list red without a failing test's name ({run.out}): the whole suite decides")
+        clean(run.wt, head)                 # the suite runs on the merge result, not on what the short list left
+        run.show(base, merged)
+    return stopall.halting(run_suite, cmd, run.wt, run.out, limit)
+
+
+def sample(ids, n=CULPRIT_IDS):
+    """At most `n` of `ids`: the first of each file, then the second of each ..., so every broken file is asked."""
+    seen, rank = {}, {}
+    for i in ids:
+        f = i.split("::")[0]
+        rank[i] = seen[f] = seen.get(f, 0) + 1
+    return sorted(ids, key=rank.get)[:n]
+
+
+def _missing(out, ids):
+    """The `ids` pytest did not find in this tree (then it runs none of the session's tests)."""
+    with open(out, encoding="utf-8", errors="replace") as fh:
+        gone = NOT_FOUND_RE.findall(fh.read())
+    return [i for i in ids if any(g == i or g.endswith("/" + i) for g in gone)]
+
+
+def _failing_on(run, base, entries, ids):
+    """Only the tests `ids`, on base + `entries`; a test that tree does not have cannot fail there. -> (the ids that
+    fail, output); None instead of the ids: unclear (does not merge alone, red without one of the ids)."""
+    from . import mergeq, stopall
+    from .orch_base import identity
+    merged, conflicts, _ = build(run.repo, run.wt, base, [(e["task"], e["head"], e["msg"]) for e in entries],
+                                 identity(run.cfg))
+    if conflicts:
+        return None, None
+    run.n += 1
+    run.show(base, merged, "-culprit")
+    cmd, limit = mergeq.suite_command(run.cfg, run.repo), float(run.cfg.get("merge_timeout") or 3600)
+    ids = [i for i in ids if os.path.exists(os.path.join(str(run.wt), i.split("::")[0]))]
+    while ids:
+        ok, bad = stopall.halting(run_suite, cmd, run.wt, run.out, limit, ids)
+        if ok:
+            break
+        gone = _missing(run.out, ids)
+        if not gone:
+            return [i for i in ids if i in bad] or None, run.out
+        ids = [i for i in ids if i not in gone]     # shorter each time: this ends
+    return [], run.out
+
+
+def culprits(run, base, entries, ids):
+    """Who broke a red batch of several tasks, without a whole suite run: its failed tests (`sample`) on base + each
+    single task. -> [(entry, (failing ids, output))]; [] = unclear, the caller bisects: no failing ids, all of them
+    pass alone, a run without a clear answer, or base alone is not green on them: then a red task may be innocent
+    (another task of the batch may even repair base)."""
+    ids, found = sample(ids), []
+    for e in entries if ids else ():
+        bad, out = _failing_on(run, base, [e], ids)
+        if bad is None:
+            return []
+        if bad:
+            found.append((e, (bad, out)))
+    if found and _failing_on(run, base, [], ids)[0] != []:
+        return []
+    return found

@@ -1951,14 +1951,29 @@ Task t1210-101819-ccbridge-terminal-window; code `ccbridge/winstart.py` (opens),
   **Rule:** measure each event kind on its own before it joins a rule ("xterm sends this itself").
 - **Rule:** record the real events first: `gnome-shell --headless` with its own HOME, XDG_RUNTIME_DIR and session bus (also
   as the system bus, or it follows the desktop's login session), keys through mutter's RemoteDesktop D-Bus interface.
-- **Not reproduced:** deleting that goes on after Backspace is released. Chrome, the WebSocket and the PTY host keep no
-  backlog, and an idle Claude Code (one DEL per 30 ms for 2 s, up to 3000 characters, long history) did 68 of 68 and was
+- **Not reproduced in Chrome:** deleting that goes on after Backspace is released. Chrome, the WebSocket and the PTY host
+  keep no backlog, and an idle Claude Code (one DEL per 30 ms for 2 s, up to 3000 characters, long history) did 68 of 68 and was
   quiet 3 to 14 ms after the release. Not measured: Claude Code while it answers, or with its event loop blocked.
 - **Trap:** a made-up program that needs 50 ms per key did go on for 1.0 s, and was taken for the cause. The fix counted one
   output as the answer to one key; Claude Code draws once for several, so it lost up to two thirds of the repeats.
 - **Now:** `holdBack` in `term_keys.js` is only a guard against a stalled pane: with no output at all, at most 16 repeats in
   2 s. A program that draws each key slower than the repeat still keeps its backlog.
 - **Rule:** a stand-in shows what could happen, not what did: measure the program of the report before you name the cause.
+- **Trap:** all of the above was measured in Chrome, but the report came from the desktop app, which is WebKitGTK. **Rule:**
+  ask which window the user has, and reproduce there first.
+- **Trap (WebKitGTK):** it writes a space at the end of the textarea as U+00A0 and makes it a space again when text follows.
+  xterm's `replace(oldValue, "")` then finds nothing: part of the line again at nearly every comma or full stop, all of it
+  for a comma after a space. The first fix sent that U+00A0 to the program, and a DEL before each next word.
+  **Now:** `val` in `imeInput`.
+- **Trap:** turning every U+00A0 of the textarea into a space also changed the ones an input method really commits ("10 km"
+  with a fixed space). **Rule:** the event's own text says which one it is.
+- **Trap (WebKitGTK):** its window process hands the page one key at a time and keeps the rest. GTK had the release after
+  1 ms, but a busy page (load, 4K) still got up to 27 Backspaces in the next 1.6 s. No script can see those keys, so
+  `holdBack` could not help. **Now:** the window (`too_fast` in `deskapp_win.py`) drops a repeat while two are on their way.
+- **Trap:** a script sent after a key (`evaluate_javascript`) is not queued behind the keys that wait: as an answer it came
+  too early after fast typing (1.7 s again). The page must answer from its own keydown (`TAKEN_JS`).
+- **Trap:** mouse events made by a script do not end a composition as a real click does: text seemed lost in WebKitGTK only
+  because of that. The lab moves a real pointer (mutter's `NotifyPointerMotionRelative`).
 
 ## A real finding recorded as not reproduced (25 Dec 2026)
 - **Trap:** `review apply` ran a reviewer's demo with ccbridge's own checkout on `PYTHONPATH`

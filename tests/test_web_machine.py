@@ -134,7 +134,8 @@ class Base(ServerBase):
         webmachine.forget()
         self.addCleanup(webmachine.forget)
         for p in (mock.patch.object(machine_local, "cards", machine_local.Kept(lambda: None, 10)),
-                  mock.patch.object(machine_local, "next_backup", machine_local.Kept(lambda: "03:17", 300))):
+                  mock.patch.object(machine_local, "next_backup", machine_local.Kept(lambda: "03:17", 300)),
+                  mock.patch.object(machine_local, "watch_backup", lambda: None)):
             p.start()
             self.addCleanup(p.stop)
 

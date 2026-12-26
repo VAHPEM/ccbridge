@@ -121,13 +121,12 @@ def sees_sql(column):
     return f"NOT EXISTS (SELECT 1 FROM repos seen WHERE {column} IN (seen.key, seen.path) AND seen.person <> %(person)s)"
 
 
-def sees_folder_sql(*columns):
-    """`sees_sql` for rows that name a folder and no `repo`: none of `columns` is, or lies below, a folder such a repository has or had (each clone)."""
-    paths = " UNION ALL ".join(["SELECT seen.path"] + [
-        f"SELECT c->>'path' FROM jsonb_array_elements(coalesce(seen.doc->'{k}', '[]')) c" for k in ("clones", "left")] + [
-        "SELECT w FROM jsonb_array_elements_text(coalesce(seen.doc->'was', '[]')) w"])
-    under = " OR ".join(f"{c} = a.path OR starts_with({c}, a.path || '/')" for c in columns)
-    return f"NOT EXISTS (SELECT 1 FROM repos seen, LATERAL ({paths}) a(path) WHERE seen.person <> %(person)s AND ({under}))"
+def bare_sql():
+    """`store_jobs.bare` in one question: a row `ids` with the ids of other people's private repositories, then the jobs whose `repo_id` is none of them."""
+    return ("SELECT true AS ids, coalesce(jsonb_agg(key), '[]')::text AS row FROM repos WHERE person <> %(person)s UNION ALL "
+            "SELECT false, jsonb_build_array(j.person, extract(epoch FROM j.ended)::float8, j.doc->'cwd', j.doc->'beacon_run', j.result->'usage', "
+            "j.doc->'repo_id', j.host = %(host)s)::text FROM jobs j WHERE j.ended >= to_timestamp(%(at)s) AND coalesce(j.doc->>'task', '') = '' "
+            "AND " + sees_sql("j.doc->>'repo_id'"))
 
 
 def owners_sql(*columns):

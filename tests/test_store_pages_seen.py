@@ -2,7 +2,9 @@
 """A hidden task and another person's private repository reach no page, count, list, file or live message of the board (docs/design/STORE.md 3.2,
 row 4): every page is the same document with those rows in the tables as without them."""
 import json
+import os
 import pathlib
+import subprocess
 
 import pytest
 
@@ -11,7 +13,7 @@ import store_cluster
 from test_store_pages_cost import Asked
 from test_store_pages_same import differ, everything, fill, into_tables, world  # noqa: F401  (world: a fixture)
 
-from ccbridge import boardrows, orch_ident, overview_feed, store, store_live, store_public, webapi, webwriter
+from ccbridge import boardrows, jobs, orch_ident, overview_feed, store, store_live, store_public, webapi, webwriter
 
 SECRET = "GEHEIM"
 
@@ -135,3 +137,81 @@ def test_store_pages_seen_the_files_and_the_live_message(two):
     files = list((w.home / "public").glob("*.json"))
     assert len(files) > 5
     assert not [p.name for p in files if SECRET in p.read_text() or "t-ana" in p.name + p.read_text() or "t-gone-" in p.name + p.read_text()]
+
+
+# --- jobs without a task: whose repository each ran in -------------------------------------------------------------------
+def git(cwd, *args):
+    subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@example.org", *args], cwd=cwd, check=True, capture_output=True)
+
+
+def git_repo(path):
+    path.mkdir()
+    git(path, "init", "-q", "-b", "main")
+    git(path, "commit", "-q", "--allow-empty", "-m", "x")
+    return os.path.realpath(path)
+
+
+def of_ana(w, path, **doc):
+    w.db.admin("INSERT INTO repos (key, path, name, person, doc) VALUES ('k-ana', %s, %s, 'ana', %s)", (path, os.path.basename(path), json.dumps(doc)))
+
+
+def ended(w, jid, cwd, person, host=None, **doc):
+    """An ended job without a task: 6 tokens."""
+    w.db.admin("INSERT INTO jobs (id, kind, state, host, cwd, doc, result, person, created, ended) VALUES (%s, 'claude', 'done', %s, %s, %s, %s, %s, now(), "
+               "now() - interval '1 hour')", (jid, host or store.host(), cwd, json.dumps(dict(doc, id=jid, kind="claude", cwd=cwd)),
+                                              json.dumps({"usage": {"input": 5, "output": 1, "total": 6, "sessions": 1, "usd": 9.0}}), person))
+
+
+def used(w):
+    """{person: {repository's name: tokens}} of runs.json."""
+    webwriter.stop_all()
+    return {p["person"]: {r["name"]: r["total_7d"]["total"] for r in p["repos"]} for p in everything(w.runs)["runs.json"][1]["usage"]["people"]}
+
+
+def test_store_pages_seen_a_job_in_a_linked_worktree(two, tmp_path):
+    """It is its repository's, wherever it lies; also when only the row can say so: a folder that is closed to the reader, or on another machine."""
+    w, main = two, git_repo(tmp_path / SECRET)
+    side = os.path.realpath(tmp_path / "side")
+    git(main, "worktree", "add", "-q", side, "-b", "side")
+    of_ana(w, main, clones=[{"machine": None, "path": main}])
+    before = used(w)
+    assert SECRET not in json.dumps(before)
+    ended(w, "j-side", side, "ana")
+    assert used(w) == before
+    ended(w, "j-closed", str(tmp_path / "closed"), "ana", repo_id="k-ana")
+    ended(w, "j-far", f"/far/{SECRET}", "ana", host="other", repo_id="k-ana")
+    ended(w, "j-far-old", f"/far/{SECRET}", "ana", host="other")                # a row that names no repository
+    assert used(w) == before
+
+
+@pytest.mark.parametrize("doc", [lambda new, mine: {"clones": [{"machine": None, "path": new}], "was": [mine]},
+                                 lambda new, mine: {"clones": [{"machine": "other-machine", "path": mine}]}], ids=["moved", "other machine"])
+def test_store_pages_seen_ones_own_job_at_a_path_she_had(two, tmp_path, doc):
+    w, mine = two, git_repo(tmp_path / "mine")
+    new = tmp_path / "new"
+    new.mkdir()
+    ended(w, "j-mine", mine, "ve")
+    before = used(w)
+    assert before["ve"]["mine"] == 6
+    of_ana(w, str(new), **doc(str(new), mine))
+    assert used(w) == before
+
+
+def test_store_pages_seen_ones_own_job_where_her_repository_lies_now(two, tmp_path):
+    """The row names another repository than the folder has now: the job counts, her repository's name does not show."""
+    w, main = two, git_repo(tmp_path / SECRET)
+    of_ana(w, main, clones=[{"machine": None, "path": main}])
+    before = used(w)
+    ended(w, "j-then", main, "ve", repo_id=w.db.admin("SELECT key FROM repos WHERE path = %s", (w.repo,))[0][0])
+    after = used(w)
+    assert SECRET not in json.dumps(after) and after["ve"]["other"] == before.get("ve", {}).get("other", 0) + 6
+
+
+def test_store_pages_seen_a_new_job_keeps_its_repositorys_id(two, tmp_path):
+    w, main = two, git_repo(tmp_path / "r")
+    side = os.path.realpath(tmp_path / "side")
+    git(main, "worktree", "add", "-q", side, "-b", "side")
+    of_ana(w, main, clones=[{"machine": None, "path": main}])
+    os.mkdir(os.path.join(side, "sub"))
+    j = jobs.new_job("a run", "claude", cwd=os.path.join(side, "sub"))
+    assert w.db.admin("SELECT doc->>'repo_id' FROM jobs WHERE id = %s", (j.id,)) == [("k-ana",)] and "repo_id" not in j.meta

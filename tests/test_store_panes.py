@@ -222,4 +222,4 @@ def test_store_panes_waiting_work_without_hidden_ones_in_few_questions(asked, re
     few = cost()                             # the board's own list, with all it asks; the first one also gives the tasks their numbers
     for i in range(30):
         make(repo, f"and {i}", job="running")
-    assert cost() <= few <= 12, asked
+    assert cost() <= few <= 13, asked        # the 13th: today's API spend on the page (`billing.board` -> `store_jobs.since`)

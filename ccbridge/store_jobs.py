@@ -17,9 +17,9 @@ import os
 import threading
 import time
 
-from . import jobfind, jobs, orch_base, store, store_people, store_spool, store_tasks, watch_round
+from . import jobfind, jobs, orch_base, repoid, store, store_people, store_spool, store_tasks, watch_round
 
-HIDDEN = ("child_pid", "stop_requested")            # keys of `doc` that are not in the meta
+HIDDEN = ("child_pid", "stop_requested", "repo_id")  # keys of `doc` that are not in the meta
 OVER = ("status", "ended", "ended_ts", "exit_code")  # what an end sets: not taken from a second one
 DOC = "j.id, j.version, j.ended IS NOT NULL AS over, (j.doc || jsonb_build_object('status', j.state))::text AS doc, j.result::text AS result"
 LOCKED = "SELECT id, task_id, kind, state, cwd, wants, doc, result, ended, version FROM jobs WHERE id = %(id)s FOR UPDATE"    # never the key
@@ -196,11 +196,11 @@ def since(make, at):
 
 
 def bare(at):
-    """[(person, when it ended, folder, beacon run, stored usage)] of the jobs without a task that ended at `at` (seconds) or later; one question.
-    None that ran in another person's private repository: its sums and its name are nobody else's."""
-    me, seen = (watch_round.kept() or {}).get("me") or store_people.me(store_tasks._Rows()), store_people.sees_folder_sql("j.cwd", "j.doc->>'cwd'")
-    return [tuple(json.loads(r["row"])) for r in _rows("SELECT jsonb_build_array(j.person, extract(epoch FROM j.ended)::float8, j.doc->'cwd', j.doc->'beacon_run', j.result->'usage')::text AS row "
-            f"FROM jobs j WHERE j.ended >= to_timestamp(%(at)s) AND coalesce(j.doc->>'task', '') = '' AND {seen}", {"at": at, "person": me})]
+    """(ids of other people's private repositories, [(person, when it ended, folder, beacon run, stored usage, `repo_id`, on this machine)]) of the
+    jobs without a task that ended at `at` (seconds) or later; one question. None whose `repo_id` is one of those; the caller judges by the folder too."""
+    me = (watch_round.kept() or {}).get("me") or store_people.me(store_tasks._Rows())
+    got = [(r["ids"], json.loads(r["row"])) for r in _rows(store_people.bare_sql(), {"at": at, "person": me, "host": store.host()})]
+    return {i for ids, row in got if ids for i in row}, [tuple(row) for ids, row in got if not ids]
 
 
 def last_starts(ids):
@@ -395,6 +395,7 @@ def create(job, m):
     """The row of a new job (under `resources.lock`). `Duplicate`: the id is taken (`rule` jobs_pkey), or a live job is in that tree."""
     doc = store_spool.clean({k: v for k, v in m.items() if k != "status"})
     doc["host"], cwd = store.host(), _cwd(doc)
+    doc["repo_id"] = repoid.table().find_in(cwd) if cwd and not doc.get("task") else None       # for `bare`: also for who cannot open the folder
     if doc.get("resume"):
         doc["resumed"] = jobfind.chain(job, doc)      # its end needs them, and may have no server to ask
     dead = _dead_in(lambda i: jobs.Job(job.dir.parent / i), cwd)

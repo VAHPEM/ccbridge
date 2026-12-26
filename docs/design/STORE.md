@@ -159,6 +159,7 @@ None here yet; layout from `eureka_store.py`.
 | `mergeq/<repo>/runner.pid` | mergeq | mergeq, stop | per runner | 7 | rewritten | file: written by the detach stub |
 | `mergeq/<repo>/runner.log` | mergeq | a person | append | 0 | for ever | file: must work when the store does not |
 | `mergeq/<repo>/suite.json` | mergeq_patch | mergeq_run, stop | per suite run | 59 | rewritten | table `merge_batches` (`suite_pid`, `suite_start`) |
+| `mergeq/<repo>/suite-scope.json`, `mergeq/<repo>/outside/suite-scope.json` | suite_scope | suite_scope: the next run, stop | per test run with `suite_weight` | 180 | removed at its end | file: a control group of this machine |
 | `mergeq/<repo>/runs/<batch>-<n>.out`, `<batch>-<n>-alone.out`, `<batch>-<n>-together.out`, `<batch>-<n>-short.out`, `<batch>-<n>-culprit.out` | mergeq_run, mergeq_patch | merge status, a person | each suite run | 4.2k | newest 5 batches | file: raw output of a child |
 | `mergeq/<repo>/outside.lock` | mergeq_outside, mergeq | stopall_merge | the life of a run outside the box | 60 | for ever | file: a process's life |
 | `mergeq/<repo>/outside.pid`, `mergeq/<repo>/outside.log` | mergeq | a person | per run | 7 | rewritten; for ever | file: as `runner.*` |

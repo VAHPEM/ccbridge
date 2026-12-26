@@ -13,7 +13,7 @@ import subprocess
 import time
 from pathlib import Path
 
-from . import box, config, gitsafe, mergeq_guards, mergeq_store, store_freeze, testenv_broker, worktree
+from . import box, config, gitsafe, mergeq_guards, mergeq_store, store_freeze, suite_scope, testenv_broker, worktree
 
 SUITE_REC = "suite.json"
 FAIL_RE = re.compile(r"^(?:FAILED|ERROR) ([^\s\[]*\[.*?\](?= - |$)|\S+)", re.M)
@@ -149,6 +149,7 @@ def kill_suite(wt):
             killed = killed or g == pid
         except (ProcessLookupError, PermissionError):
             pass
+    suite_scope.end_left(wt)                # with config suite_weight: also what left those groups
     return killed
 
 
@@ -181,13 +182,19 @@ def _suite(cmd, wt, out_path, timeout, ids, cfg, broker):
         if broker and broker.p.poll() is not None:
             fh.write(b"suite did not start: stopped while the image for its tests was built\n")
             return False, []
+        scope = suite_scope.of(cfg, wt)         # None with config suite_weight 0
         try:
             how = {"cwd": str(wt), "stdin": subprocess.DEVNULL, "stdout": fh, "stderr": subprocess.STDOUT, "start_new_session": True}
             inside = box.suite(cfg, str(wt)) if box.on(cfg) else None
             how["env"] = testenv_broker.give(broker, dict(os.environ), inside) if broker else dict(os.environ)
             how["env"]["CCBRIDGE_SUITE_TMP"] = "shared"        # THE SWITCH: the queue's suites and re-runs, "private" or "shared" /tmp (tests/run_suite.sh)
-            p = box.popen(inside, argv, **how) if inside else subprocess.Popen(argv, **how)
+            if scope:
+                p = box.popen(inside, argv, start=scope.popen, **how) if inside else scope.popen(argv, **how)
+            else:
+                p = box.popen(inside, argv, **how) if inside else subprocess.Popen(argv, **how)
         except (OSError, box.BoxError) as e:
+            if scope:
+                scope.end()
             fh.write(f"suite did not start: {e}\n".encode())
             return False, []
         try:
@@ -203,6 +210,8 @@ def _suite(cmd, wt, out_path, timeout, ids, cfg, broker):
             fh.write(f"\nmerge queue: suite killed after {timeout} s\n".encode())
             rc = -1
         finally:
+            if scope:
+                scope.end()
             if p.poll() is not None and not box.ended(p):       # in the box: what the suite detached is gone before `wt` is used again
                 fh.write(b"\nmerge queue: processes of the suite's box are still ending\n")
             _suite_ended(wt)

@@ -1,10 +1,10 @@
 # -*- coding: utf-8 -*-
-"""tests/suite_tmp.py: a suite run by hand gets a /tmp of its own and nothing of it stays, however it ends; the switch and the ways
+"""tests/suite_tmp.py: a suite that is asked to gets a /tmp of its own and nothing of it stays, however it ends; the switch and the ways
 back to the shared /tmp; starts that fail; stops; the times files. The real run_suite.sh runs on a scratch tree of a few tiny tests with two
 scratch plugin checkouts. That lies in /var/tmp: a tree below /tmp is never wrapped. Entries are looked for by names of this test
 alone, processes by a word in their environment: other jobs use /tmp too.
 
-Inside a private /tmp already (a suite run by hand) nothing would be wrapped: there `test_suite_tmp_in_a_host_of_its_own` runs
+Inside a private /tmp already (a suite run so, the box) nothing would be wrapped: there `test_suite_tmp_in_a_host_of_its_own` runs
 this file again where /tmp looks like a machine's."""
 import json
 import os
@@ -23,7 +23,7 @@ import pytest
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 from box_world import real_box  # noqa: E402
-from ccbridge import box, mergeq_patch  # noqa: E402
+from ccbridge import box, mergeq_patch, proctree, testenv  # noqa: E402
 from tests import run_parallel, suite_tmp  # noqa: E402
 
 BWRAP = shutil.which("bwrap")
@@ -81,6 +81,7 @@ class Suite:
         self.env = {k: v for k, v in os.environ.items() if not k.startswith("CCBRIDGE_") and k not in suite_tmp.PATHS}
         # the suite's own HOME and user site are below the shared /tmp: pytest by its path
         self.env.update(WORD=self.word, LOG=str(self.log), XDG_CACHE_HOME=str(self.cache), HOME=str(self.base), CCBRIDGE_SUITE_JOBS="3",
+                        CCBRIDGE_SUITE_TMP="private",
                         PYTHONPATH=os.path.dirname(os.path.dirname(os.path.abspath(pytest.__file__))),
                         PATH=os.pathsep.join([str(self.bin), os.path.dirname(sys.executable), self.env["PATH"]]))
 
@@ -193,12 +194,23 @@ def test_suite_tmp_killed_in_the_shared_one_does_leave_them(suite):
 
 # --- the switch, the defaults, the ways back ---------------------------------------------------------------------------
 @wraps
-def test_suite_tmp_switch_by_hand_private_or_shared(suite):
+def test_suite_tmp_switch_private_or_shared(suite):
     suite.core(LEAVES)
     for args in ((), ("--", "tests/test_core.py::test_leaves")):
-        assert suite.run(*args)[0::2] == (0, "") and suite.left() == []
         assert suite.run(*args, CCBRIDGE_SUITE_TMP="private")[0::2] == (0, "") and suite.left() == []
     assert suite.run(CCBRIDGE_SUITE_TMP="shared")[0::2] == (0, "") and len(suite.left()) == 2
+
+
+@pytest.mark.parametrize("args", [(), ("--", "tests/test_core.py::test_leaves")], ids=["whole", "ids"])
+@pytest.mark.parametrize("value", [None, ""], ids=["unset", "empty"])
+def test_suite_tmp_switch_unset_means_shared(suite, value, args):
+    """The merge queue runs a tree's script by the code of main, which may not know the switch. No bwrap is even tried."""
+    starts = suite.bwrap(99)
+    del suite.env["CCBRIDGE_SUITE_TMP"]
+    env = {} if value is None else {"CCBRIDGE_SUITE_TMP": value}
+    rc, out, err = suite.core(LEAVES).run(*args, **env)
+    assert (rc, err, starts(), suite.runs()) == (0, "", 0, 1), out + err
+    assert suite.left() == [suite.word, suite.word + "-2"]
 
 
 def test_suite_tmp_switch_takes_two_words_only(suite):
@@ -225,7 +237,7 @@ NESTED = """import os, subprocess
 def test_outer():
     open("/tmp/outer-was-here", "w").close()
     env = {k: v for k, v in os.environ.items() if not k.startswith("CCBRIDGE_") and k != "TMPDIR"}
-    r = subprocess.run(["tests/run_suite.sh", "tests/inner.py"], env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    r = subprocess.run(["tests/run_suite.sh", "tests/inner.py"], env=dict(env, CCBRIDGE_SUITE_TMP="private"), stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
     assert r.returncode == 0 and "run_suite:" not in r.stdout, r.stdout
 """
 INNER = "import os\ndef test_inner():\n    assert os.path.exists('/tmp/outer-was-here')\n"
@@ -430,6 +442,60 @@ def test_suite_tmp_leaves_nothing_in_docker_either(suite, sig):
         p.communicate(timeout=60)
     suite.until(lambda: not (have / "mine").exists(), "its container is still there")
     assert sorted(os.listdir(str(have))) == ["nobody", "other"]
+
+
+DOCKER = r'''#!%s -IS
+import json, os, re, sys
+os.chdir(%r)
+a = sys.argv[1:]
+if a[0] == "ps":
+    key, _, want = a[a.index("--filter") + 1][len("label="):].partition("=")
+    for n in os.listdir("."):
+        with open(n) as f:
+            lab = json.load(f)
+        if "-a" in a and lab.get(key) == want:
+            row = a[a.index("--format") + 1].replace("{{.ID}}", n)
+            print(re.sub(r'\{\{\.Label "([^"]+)"\}\}', lambda m: lab.get(m.group(1), ""), row))
+elif a[:3] == ["rm", "-f", "-v"]:
+    for n in a[3:]:
+        os.unlink(n)
+'''
+
+
+@pytest.mark.skipif(not os.path.exists("/proc/self/ns/pid"), reason="no pid namespaces here")
+def test_suite_tmp_cleaner_knows_the_test_label(tmp_path, monkeypatch):
+    """`ccbridge test` killed between "create" and "start": no `--rm`, no watcher, and a sweep judges only its own namespace's. The
+    stand-in for docker answers for the labels it is asked for; this process's namespace plays the ended one."""
+    have, programs = tmp_path / "containers", tmp_path / "bin"
+    have.mkdir()
+    programs.mkdir()
+    (programs / "docker").write_text(DOCKER % (sys.executable, str(have)))
+    (programs / "docker").chmod(0o755)
+    monkeypatch.setenv("PATH", str(programs), prepend=os.pathsep)
+    monkeypatch.setattr(suite_tmp, "GRACE", 0)      # one look
+    ns = os.open("/proc/self/ns/pid", os.O_RDONLY)
+    number = os.fstat(ns).st_ino
+
+    def made(name, space):
+        """With the labels that the real `ccbridge test` gives in the namespace `space`."""
+        monkeypatch.setattr(proctree, "pid_space", lambda: space)
+        a = testenv.run_args(name, "product", "7:7", "/stage", "img", {"memory": "1g", "cpus": 1, "timeout": 60}, ["true"])
+        (have / name).write_text(json.dumps(dict(a[i + 1].split("=", 1) for i, x in enumerate(a) if x == "--label")))
+    made("mine", f"@{number}")
+    made("other", f"@{number + 1}")
+    made("longer", f"@1{number}")
+    made("machine", "")
+    (have / "server").write_text(json.dumps({suite_tmp.OURS: "1", suite_tmp.OWNER: f"{os.getuid()}|pid:[{number}]|7|7"}))
+    (have / "nobody").write_text(json.dumps({suite_tmp.OURS: "1"}))
+    (have / "foreign").write_text(json.dumps({suite_tmp.TEST_OWNER: f"7:7@{number}"}))
+    alive, theirs = os.pipe()
+    os.close(theirs)                                # as after a SIGKILL
+    try:
+        suite_tmp.cleaner(alive, ns)
+    finally:
+        os.close(alive)
+        os.close(ns)
+    assert sorted(os.listdir(str(have))) == ["foreign", "longer", "machine", "nobody", "other"]
 
 
 @wraps

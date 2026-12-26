@@ -159,12 +159,10 @@ class Task:
 
     @property
     def jobs(self):
-        out = []
-        for jid in self.data.get("jobs") or []:
-            d = config.jobs_dir() / jid
-            if (d / "meta.json").exists():
-                out.append(jobs.Job(d))
-        return out
+        ids, root = self.data.get("jobs") or [], config.jobs_dir()
+        if on():
+            return [jobs.Job(root / i) for i in jobs._store().known(ids)]
+        return [jobs.Job(root / i) for i in ids if (root / i / "meta.json").exists()]
 
     @property
     def last_job(self):

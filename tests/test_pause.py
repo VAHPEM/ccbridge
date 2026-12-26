@@ -163,15 +163,15 @@ def test_pause_on_takes_the_start_lock_and_sees_a_start_that_raced(w, monkeypatc
         return real()
     monkeypatch.setattr(resources, "lock", lock)
     _, a = w.task("a")
-    b = w.task("b", job="done")[1]
-    stop = jobs.stop
+    raced, stop = [], jobs.stop
 
     def racing(j):
         stop(j)
         if j.id == a.id:
-            b.update(status="running")
+            raced.append(w.task("b")[1])
     monkeypatch.setattr(jobs, "stop", racing)
     res = pause.pause("cli")
+    [b] = raced
     assert held and res["counts"]["jobs"] == 2 and w.stops == [a.id, b.id]
     assert [x["job"] for x in res["pause"]["stopped"]["jobs"]] == [a.id, b.id]
 

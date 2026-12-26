@@ -136,7 +136,10 @@ def identity(snapshot=None):
         tags = [t for t in os.environ.get(proctree.TAG_VAR, "").split(",") if t]
     if tags:
         by_tag = {}
-        for j in jobs.all_jobs():
+        found = _running() if stored() else jobs.all_jobs()
+        if isinstance(found, str):
+            return f"job {found}", found
+        for j in found:
             t = j.meta.get("kill_tag")
             if isinstance(t, str) and t:
                 by_tag.setdefault(t, j)
@@ -151,6 +154,16 @@ def identity(snapshot=None):
     if tags or any(os.environ.get(v) for v in ("BEACON_RUN", "BEACON_WATCHDOG", proctree.TAG_VAR)):
         return "worker", None
     return "shell", None
+
+
+def _running():
+    """The jobs a caller may belong to. No answer from the store, as in a worker's box: the id of the only job folder there is, or none."""
+    from . import orch_base
+    try:
+        return [j for j, _m in jobs.recorded_live()]
+    except orch_base.OrchestratorError:
+        here = [d.name for d in config.jobs_dir().glob("*") if d.is_dir()]
+        return here[0] if len(here) == 1 else []
 
 
 def _pane(table, chain):

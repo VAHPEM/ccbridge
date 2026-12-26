@@ -114,7 +114,8 @@ def sweep(dry_run=False):
                 '{{.ID}}\t{{.Label "%s"}}\t{{.Label "%s"}}' % (OWNER_LABEL, REPO_LABEL))
     for line in p.stdout.splitlines() if p.returncode == 0 else ():
         ident, owner, repo = (line.split("\t") + ["", ""])[:3]
-        if ident and gone(owner) and (dry_run or _docker(*REMOVE, ident).returncode == 0):
+        owner, at, space = owner.partition("@")         # another pid namespace's: its pids say nothing here
+        if ident and at + space == proctree.pid_space() and gone(owner) and (dry_run or _docker(*REMOVE, ident).returncode == 0):
             out.append(f"{'would remove' if dry_run else 'removed'} the test container {ident[:12]} of {repo}: its run is gone")
     for d in sorted((config.home() / "testenv").glob("run-*-*-*")) + sorted(config.home().glob("testsock-*-*-*")):
         kind, owner = d.name.split("-", 1)              # <kind>-<owner's pid>-<its start>-x
@@ -282,7 +283,7 @@ def run_args(name, repo, owner, stage, tag, env, argv, over=()):
     own = "uid={},gid={}".format(*ids.split(":"))
     tmpfs = f"rw,exec,nosuid,nodev,size={SIZE},{own}"
     return ["run", "--rm", "--init", "--interactive", "--pull", "never", "--name", name,
-            "--label", f"{LABEL}=1", "--label", f"{REPO_LABEL}={repo}", "--label", f"{OWNER_LABEL}={owner}",
+            "--label", f"{LABEL}=1", "--label", f"{REPO_LABEL}={repo}", "--label", f"{OWNER_LABEL}={owner}{proctree.pid_space()}",
             "--network", "none", "--read-only", "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
             "--pids-limit", "1024", "--shm-size", "256m", "--log-driver", "none",
             "--memory", env["memory"], "--memory-swap", env["memory"], "--cpus", str(env["cpus"]), "--user", ids,

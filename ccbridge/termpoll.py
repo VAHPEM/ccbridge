@@ -23,7 +23,7 @@ import re
 import time
 
 from . import config, eureka_ids, eureka_names, jobs, names, names_store, orch_ident, proctree, repoid, termclose, termctx, termidle, \
-    termrestart, termscan, termsess, termwait, webparts, webread
+    tasks, termrestart, termscan, termsess, termwait, webparts, webread
 
 
 def repos_version():
@@ -253,7 +253,7 @@ def _rank(work):
         if d.get("status") in names_store.FINAL or not isinstance(jl, list) or not jl or not isinstance(jl[-1], str):
             continue                                            # one job at a time: the last one
         folder = f"{config.jobs_dir()}/{jl[-1]}"
-        m = webread.read_json(f"{folder}/meta.json")
+        m = jobs.Job(folder).meta if tasks.on() else webread.read_json(f"{folder}/meta.json")
         if not m:
             continue
         if m.get("status") in jobs.ACTIVE and _runs(folder, m):

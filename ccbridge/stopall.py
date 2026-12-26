@@ -48,10 +48,8 @@ class Halt(Exception):
 
 
 def _parts():
-    if parts is not None:
-        return parts
     from . import stopall_parts
-    return stopall_parts
+    return stopall_parts if parts is None else parts
 
 
 def path():
@@ -198,8 +196,9 @@ def _log(cfg, text, level="info"):
 
 
 def _warn(errors):
-    """-> (errors, warnings): a VM look macOS refused (Automation, -1743) is a warning, never a failure."""
-    w = [e for e in errors if e == getattr(_parts(), "AUTOMATION", None)]
+    """-> (errors, warnings): a VM look macOS refused (Automation, -1743), or jobs found without the store: a warning, never a failure."""
+    from .jobbrake import NOTE
+    w = [e for e in errors if e in (getattr(_parts(), "AUTOMATION", None), NOTE)]
     return [e for e in errors if e not in w], list(dict.fromkeys(w))
 
 
@@ -216,7 +215,7 @@ def stop_all(by, *, dry_run=False, mode="safe"):
     `dry_run`: what it would stop ("busy": what a safe stop would wait for); changes nothing."""
     if mode not in MODES:
         raise ValueError("mode: safe | now")
-    from . import resources, stopall_items, stopall_safe
+    from . import jobbrake, resources, stopall_items, stopall_safe
     p, cfg = _parts(), config.load()
     if dry_run:
         found, errors = p.find(cfg)
@@ -244,7 +243,8 @@ def stop_all(by, *, dry_run=False, mode="safe"):
         stopall_safe.spawn_driver()
     errors[:0] = d.get("moved") or []
     now = read()
-    warns += [x for x in [stopall_items.apart(d, now)] if x]
+    apart = stopall_items.apart(d, now)            # it says all that `jobbrake.NOTE` says
+    warns = [w for w in warns if w != jobbrake.NOTE] + [apart] if apart else warns
     res = _out(p, got, errors, warns)
     if state == "waiting":
         res["stopping"] = stopall_safe.info(now)
@@ -272,7 +272,7 @@ def _record(p, got, errors, final, busy=None):
         for k in KINDS:
             d["stopped"][k] = _add(d["stopped"][k], [p.public(k, x, keep=True) for x in got[k]])
             marks.setdefault(k, {}).update({_key(x): n for x in got[k]})
-        d["errors"] = ([e for e in d.get("errors") or [] if isinstance(e, str)] + errors)[-50:]
+        d["errors"] = ([e for e in d.get("errors") or [] if isinstance(e, str) and e not in errors] + errors)[-50:]
         if final:
             d.pop("safe", None)
             d["state"] = "stopped"
@@ -296,7 +296,7 @@ def _step(p, cfg, by, first=False):
     found, errors = p.find(cfg)
     found = _kinds(found)
     busy = (getattr(p, "busy", None) or (lambda c, f: []))(cfg, found)
-    if not busy:                                   # everything at rest: the rest stops as Stop now does
+    if not busy and not stopall_safe.away(errors):     # everything at rest: the rest stops as Stop now does
         return _stop_now(p, cfg, by, d)
     n, held = _seq(d), {(k, _key(x)) for k, x, _ in busy}
     termed = {k for k, v in ((d.get("marks") or {}).get("bg") or {}).items() if v == n}
@@ -320,6 +320,7 @@ def _step(p, cfg, by, first=False):
 
 def _stop_now(p, cfg, by, d, forced=False):
     """Today's Stop all (mode now; the end of a safe stop): everything at once, then the jobs a start raced in."""
+    from . import reqbg_stopall, stopall_safe
     got, errors = p.stop_everything(cfg)
     more, errs2 = p.stop_everything(cfg, only="jobs")         # a job whose start raced the lock
     got, more = _kinds(got), _kinds(more)
@@ -327,19 +328,19 @@ def _stop_now(p, cfg, by, d, forced=False):
     left = []
     if forced:                                     # the deadline: background work still alive after its SIGTERM
         try:
-            from . import reqbg_stopall
             n = _seq(d)
             left = reqbg_stopall.kill_left([x for x in d["stopped"]["bg"] if isinstance(x, dict) and
                                          ((d.get("marks") or {}).get("bg") or {}).get(_key(x)) == n])
         except Exception as e:  # noqa: BLE001 - recorded; the rest is stopped
             errors.append(f"bg: could not kill what was left: {type(e).__name__}: {e}"[:300])
-    errors, warns = _warn(errors + errs2)
-    _record(p, got, errors, True)
-    how = (" (safe stop: forced at its deadline" + (f", {len(left)} background killed" if left else "") + ")"
-           if forced else "")
+    errors, warns = _warn(errors + [e for e in errs2 if e not in errors])
+    _record(p, got, errors, not stopall_safe.away(errors))
+    if stopall_safe.away(errors):
+        return "waiting", got, errors, warns
+    how = f" (safe stop: forced at its deadline{f', {len(left)} background killed' if left else ''})" if forced else ""
     _log(cfg, f"Stop all by {by}{how}: {_count(got)} stopped; nothing starts until Restart all"
-         + (f"; {len(errors)} error(s)" if errors else "") + ("; lab VMs not looked at: macOS Automation refused"
-                                                               if warns else ""), "warn" if errors or warns else "info")
+         + (f"; {len(errors)} error(s)" if errors else "") + ("; lab VMs not looked at: macOS Automation refused" if getattr(
+             p, "AUTOMATION", None) in warns else "; without the store" if warns else ""), "warn" if errors or warns else "info")
     return "done", got, errors, warns
 
 

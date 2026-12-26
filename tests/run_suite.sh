@@ -12,9 +12,9 @@
 #     `tests/run_suite.sh --` (its re-run drops trailing relative paths that exist in the tree: the script itself).
 # Exit non-zero if any part fails or a needed checkout is missing (one line naming its variable).
 #
-# Private /tmp (Linux): the script starts itself again, once, under bwrap with an empty tmpfs of 4 GB on /tmp
-#   (tests/suite_tmp.py). However the run ends, `kill -9` too, the kernel frees it: nothing stays in the shared /tmp.
-#     CCBRIDGE_SUITE_TMP=private (default) or shared (as before; the merge queue sets it, ccbridge/mergeq_patch.py).
+# Private /tmp (Linux), only on request: the script starts itself again, once, under bwrap with an empty tmpfs of 4 GB on
+#   /tmp (tests/suite_tmp.py). However the run ends, `kill -9` too, the kernel frees it: nothing stays in the shared /tmp.
+#     CCBRIDGE_SUITE_TMP=private or shared (default: as before; the merge queue says it, too, ccbridge/mergeq_patch.py).
 #   Inside a private /tmp already (the box, a suite in a suite): no second one. Not Linux, no bwrap, bwrap refused, or the
 #   tree, a plugin checkout or TMPDIR below /tmp: the shared one, and one line on stderr says why.
 # Times files (longest first): ${XDG_CACHE_HOME:-~/.cache}/ccbridge/suite-times/, one per part, kept from run to run.
@@ -36,7 +36,7 @@ fi
 case $JOBS in
     0*|*[!0-9]*) echo "run_suite: CCBRIDGE_SUITE_JOBS is a number from 1, not '$JOBS'" >&2; exit 2 ;;
 esac
-case ${CCBRIDGE_SUITE_TMP:=private} in
+case ${CCBRIDGE_SUITE_TMP:=shared} in
     private|shared) ;;
     *) echo "run_suite: CCBRIDGE_SUITE_TMP is private or shared, not '$CCBRIDGE_SUITE_TMP'" >&2; exit 2 ;;
 esac

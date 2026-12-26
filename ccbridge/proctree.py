@@ -101,7 +101,8 @@ def _ps(cmd, until=None):
         f = ln.split(None, 8)                    # pid ppid pgid + lstart's 5 words + command (and environment)
         if len(f) >= 8 and all(x.isdigit() for x in f[:3]):
             rows[int(f[0])] = (int(f[1]), int(f[2]), fix(f[3:8]), f[8] if len(f) > 8 else "")
-    return rows
+    from . import procenv
+    return procenv.named(rows, 3)
 
 
 def ancestry(pid=None, table=None):
@@ -324,6 +325,16 @@ def _thread_id(pid):
     except (OSError, ValueError):
         pass
     return False
+
+
+def pid_space():
+    """"@<number>" of this process's pid namespace where it is not the machine's own (a suite or box with --unshare-pid): there a
+    pid of another one names nothing, or somebody else. "" in the machine's own, and where there are none."""
+    try:
+        ns = os.readlink("/proc/self/ns/pid")
+    except OSError:
+        return ""
+    return "" if ns == "pid:[4026531836]" else "@" + ns[5:-1]       # Linux's PROC_PID_INIT_INO
 
 
 def probe(pid):

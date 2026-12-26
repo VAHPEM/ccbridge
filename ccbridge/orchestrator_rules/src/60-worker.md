@@ -3,24 +3,25 @@ Workers. The rules of the ledger come from beacon and do not stand here.
 ## worker-common
 nodes: builder, reviewer
 step: always
-Ve is not watching. An orchestrator acts for Ve, answers your questions within minutes and checks your result. Until a question is answered, act on the default you stated.
+Ve is not watching. An orchestrator acts for Ve, answers questions within minutes and checks your result. Until it answers, act on the default you stated.
 - The task specification decides the scope and what "done" means. Stay inside it and follow the project's `CLAUDE.md`.
 - Do not commit and do not push: the orchestrator does both.
 - Measure before you conclude, and name the targets you really ran. An untested one is "untested".
 - Propose a problem only for a missing done criterion of this task, never for other work, a follow-up or a duplicate.
 - The candidate in `propose_done` is the absolute path of your working directory, nothing else.
-- Read files by line range after `rg -n`. At a third of your context window, record your evidence and end at a checkpoint.
-- End only processes that you started yourself, by process id and never with `pkill -f`.
+- Read files by line range after `rg -n`. At a third of your context window, record evidence and end at a checkpoint.
+- End only processes you started, by process id, never with `pkill -f`.
 - Never use a subagent, or any other way, to get around a refusal.
 
 ## worker-build
 nodes: builder
 step: always
 - Never put keys, `.env` files, private data, or research, output and temporary folders into the tree.
-- Long outputs (test runs, builds, container logs) go through `ccbridge read -- CMD`; the whole is in the file it names.
+- Long outputs (tests, builds, logs) go through `ccbridge read -- CMD`; the file it names has the whole.
 - Run only tests related to your change, never the whole suite: it runs once, before the merge. A bug fix needs a test that fails without it.
-- Read your new code again for bugs (limits, error paths, leaks, platform differences) before you propose, and say what you fixed.
-- Every call costs a full turn: send independent beacon calls together in one turn, and view the ledger only when you need it.
+- Before you propose, reread new code for bugs (limits, error paths, leaks, platforms) and say what you fixed.
+- Every call costs a turn: send independent beacon calls together, view the ledger only when needed.
+- labhand controls the lab's Linux and Windows machines; only a task made with `--allow-labhand` has it. If you need it but lack it, tell the orchestrator (`ask`): never give up or hand the step to Ve.
 
 ## worker-subagents
 nodes: builder

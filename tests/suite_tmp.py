@@ -33,6 +33,7 @@ SHM = 1 << 30                       # of the private /dev/shm: the tests' Postgr
 STARTS = 5                          # as `ccbridge/reqbg_bwrap.py`
 STOPS = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)
 OURS, OWNER = "ccbridge.test", "ccbridge.owner"      # the labels of `tests/store_cluster.py`: 1, uid|pid namespace|pid|start
+TEST_OWNER = "ccbridge.test.owner"  # of `ccbridge/testenv.py`, beside the same OURS: pid:start@number of the pid namespace
 GRACE = 10.0                        # s the cleaner goes on after a stop: a `docker run` under way still ends
 # what must still be there under the new mount, besides the tree, the script and this Python
 PATHS = ("TMPDIR", "CCBRIDGE_MAST_SRC", "CCBRIDGE_TOKAUDIT_SRC")
@@ -104,7 +105,8 @@ def cleaner(alive, ns):
     """Outside, detached: when the run is over (`alive` ends; a byte before: by itself, so one look is enough), remove the
     containers that processes of the pid namespace `ns` started. The open `ns` keeps its number from being given again."""
     ended = os.read(alive, 1) == b"1"
-    mine, end = f"{os.getuid()}|pid:[{os.fstat(ns).st_ino}]|", time.monotonic() + GRACE
+    space, end = os.fstat(ns).st_ino, time.monotonic() + GRACE
+    server, test = f"{os.getuid()}|pid:[{space}]|", f"@{space}"
 
     def docker(*args):
         try:
@@ -112,8 +114,10 @@ def cleaner(alive, ns):
         except (OSError, subprocess.TimeoutExpired):
             return ""
     while True:
-        rows = docker("ps", "-a", "--no-trunc", "--filter", f"label={OURS}=1", "--format", '{{.ID}}\t{{.Label "%s"}}' % OWNER)
-        ids = [x.split("\t")[0] for x in rows.splitlines() if x.partition("\t")[2].startswith(mine)]
+        rows = docker("ps", "-a", "--no-trunc", "--filter", f"label={OURS}=1", "--format",
+                      '{{.ID}}\t{{.Label "%s"}}\t{{.Label "%s"}}' % (OWNER, TEST_OWNER))
+        cells = [(x.split("\t") + ["", ""])[:3] for x in rows.splitlines()]
+        ids = [c for c, owner, tester in cells if c and (owner.startswith(server) or tester.endswith(test))]
         if ids:
             docker("rm", "-f", "-v", *ids)
         if ended or time.monotonic() >= end:

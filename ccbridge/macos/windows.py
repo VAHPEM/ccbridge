@@ -28,7 +28,7 @@ import sys
 import time
 from pathlib import Path
 
-from . import config, jobs
+from .. import config, jobs
 from .winstart import helper_of_history as _helper_of_history, job_of_history as _job_of_history
 from .winstart import STALE_AFTER, job_of_command as _job_of_command, open_window as _open_window, start_line
 
@@ -286,7 +286,7 @@ def scan(own_tty=None, dry_run=False, kill=None):
             st = "helper"
         else:
             job = jobs.Job(Path(prefix) / jid)
-            st = job.status() if job.p("meta.json").exists() else "gone"
+            st = job.status() if job.known else "gone"
         item["status"] = st
         if st in jobs.ACTIVE:
             res["kept"].append(dict(item, why="job still running (its window closes itself at the end)"))

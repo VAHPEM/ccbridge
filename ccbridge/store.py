@@ -269,17 +269,17 @@ class Tx:
 
 
 def _error(e, at):
-    """The StoreError for a psycopg2 error."""
+    """The StoreError for a psycopg2 error; raise it `from None`: the other one's detail is the whole row, a job's key too."""
     code, first = e.pgcode or "", (str(e).strip().splitlines() or [type(e).__name__])[0]
+    err = StoreError(f"the store refused it, nothing was changed: {first}")
     if code == "23505":
-        d = Duplicate(f"the store has that row already: {first}")
-        d.rule = e.diag.constraint_name or ""
-        return d
-    if code == "55P03":
-        return Held("another writer held that row or table too long: nothing was changed, try again")
-    if code[:4] == "57P0" or code[:2] == "08" or not code and isinstance(e, (client().OperationalError, client().InterfaceError)):
-        return Down(down_text(at, "the connection broke"))
-    return StoreError(f"the store refused it, nothing was changed: {first}")
+        err = Duplicate(f"the store has that row already: {first}")
+    elif code == "55P03":
+        err = Held("another writer held that row or table too long: nothing was changed, try again")
+    elif code[:4] == "57P0" or code[:2] == "08" or not code and isinstance(e, (client().OperationalError, client().InterfaceError)):
+        err = Down(down_text(at, "the connection broke"))
+    err.rule, err.pgcode = e.diag.constraint_name or "", code
+    return err
 
 
 @contextlib.contextmanager
@@ -303,7 +303,7 @@ def _transaction(role, actor=None, wait=WAIT):
             if committing:
                 err = Down(f"{err} (it broke while saving: look whether the change is there before you repeat it)")
             err.begun = True
-        raise err from e
+        raise err from None
     finally:
         busy.discard(role)
 

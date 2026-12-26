@@ -17,6 +17,8 @@ this boot is settled) and `ccbridge recover [--dry-run]`.
 - **Resume**: `orchestrator.continue_task` with a note, logged in decisions.md with trigger `auto: lost-after-restart`
   (`orch_trigger.given`); it queues when `max_parallel` is full. A bare `claude` job resumes its own session
   (`ccbridge resume`'s path, `--resume <sid>`). Skipped: tasks waiting for Ve, race losers, held tasks, plans, FINAL.
+- **Store on**: the whole spool comes in first, in the same pass (`recover_jobs.unread`); without an answer no job is judged. A job that
+  still has a file there, also an unreadable one, is shown and never started again.
 - **Waits** (no claim, the next pass looks again): a hold whose `health.check` fails; the boot's hold shared with
   the pane restore (`termrestore`: boot.json `hold_until`, `held`, `go`); G1 `bootinfo.loop_guard` (at most
   `boot_crash_resume_max` jobs); G2 `bootinfo.memory_ok` and `boot_start_spacing_s` between two starts.
@@ -30,11 +32,12 @@ import sys
 import time
 
 from . import bootinfo, config, jobs, jobtokens, pause, stopall, tasks
-from .recover_jobs import collect, iso as _iso, resume_bare, resume_task, health_wait as _health
+from .recover_jobs import collect, iso as _iso, resume_bare, resume_task, health_wait as _health, unread
 
 TICK_GAP_S = 60.0          # tick / watch: at most one pass per process this often
 POLL_S = 10.0              # the boot pass: hold window / network re-checks
 MEM_RETRY_S = 60.0         # G2: re-measure this often (boot pass) ...
+STORE_WAIT_S = 60.0        # the boot pass: for a server that is still starting
 MEM_GIVE_UP_S = 1800.0     # ... for at most this long, then the jobs wait for tick / watch / `recover --go`
 HOLD_MIN = 3
 _now, _sleep = time.time, time.sleep
@@ -124,7 +127,7 @@ def _run(cfg, source, dry_run):
     cfg = config.load() if cfg is None else cfg
     if not cfg.get("recover_after_boot", True):
         return ["recover: off (config recover_after_boot)"] if source == "cli" else []
-    if not dry_run and stopall.stopped():         # Stop all: nothing resumes until Restart all
+    if not dry_run and stopall.read()["state"] in stopall.LOCKED:     # Stop all: nothing resumes until Restart all; a store that is away: `_pass` waits
         return [f"recover: {stopall.line()}"] if source == "cli" else []
     bt = bootinfo.boot_ts()
     if bt is None:
@@ -170,6 +173,10 @@ def _pass(cfg, bt, source):
         _log(cfg, text)
         _notify(cfg, text)
         return [f"recover: {text}"]             # into recover.log
+    if why := unread(STORE_WAIT_S if source == "boot" else 0.0):
+        return [f"recover: no job judged, the next pass looks again: {why}"]
+    if stopall.stopped():                       # what Stop all left is known only now
+        return [f"recover: {stopall.line()}"]
     if source in ("boot", "cli"):
         out += orch_merge.merge_tick()          # an interrupted merge batch gets its runner now
     d = _first_sight(cfg, bt, _now())

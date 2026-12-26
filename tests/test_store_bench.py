@@ -1,8 +1,6 @@
 # -*- coding: utf-8 -*-
 """tests/tools/store_bench.py --quick: the measuring script of docs/design/STORE.md works, and what it proves at small scale holds
 (isolation, spool, no lost row). Its times are not judged here: a busy machine would decide. Skipped without a PostgreSQL 18."""
-import fcntl
-import glob
 import json
 import os
 import shutil
@@ -14,52 +12,16 @@ import time
 
 import pytest
 
+import disk_dir
+from disk_dir import PREFIX, held, own, sweep
+
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 BENCH = os.path.join(ROOT, "tests", "tools", "store_bench.py")
 
 
-PREFIX = "/var/tmp/ccb-bench-test-"
-
-
-def held(d):
-    """The folder `d` with its lock held (an open fd), None when another run holds it or it is gone."""
-    fd = None
-    try:
-        fd = os.open(d, os.O_RDONLY | os.O_NOFOLLOW)
-        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        return fd
-    except OSError:
-        if fd is not None:
-            os.close(fd)
-        return None
-
-
-def own(d):
-    """The lock of a folder this run has just made. It waits: another run's sweep may hold it for a moment, to look at its age."""
-    fd = os.open(d, os.O_RDONLY | os.O_NOFOLLOW)
-    fcntl.flock(fd, fcntl.LOCK_EX)
-    return fd
-
-
-def sweep():
-    """The folders of killed runs: nobody holds them, and they are older than the moment between making and locking one."""
-    for d in glob.glob(PREFIX + "*"):
-        fd = held(d)
-        if fd is not None:
-            st = os.fstat(fd)
-            if st.st_uid == os.getuid() and time.time() - st.st_mtime > 60:
-                shutil.rmtree(d, ignore_errors=True)
-            os.close(fd)
-
-
 @pytest.fixture(scope="module")
 def quick():
-    # not below /tmp: a container mounts this folder, and in a suite with a /tmp of its own (tests/suite_tmp.py) the Docker
-    # daemon, outside, would make it in the shared one, as root
-    sweep()
-    d = tempfile.mkdtemp(prefix=os.path.basename(PREFIX), dir=os.path.dirname(PREFIX))
-    lock = own(d)
-    try:
+    with disk_dir.folder() as d:            # a container mounts it
         out = os.path.join(d, "quick.json")
         cmd = [sys.executable, BENCH, "--quick", "--json", out, "--dir", d]
         r = subprocess.run(cmd, capture_output=True, text=True, timeout=180)
@@ -67,11 +29,7 @@ def quick():
             pytest.skip(r.stderr.strip()[-200:])
         assert os.path.exists(out), r.stderr[-2000:]
         with open(out, encoding="utf-8") as fh:
-            got = dict(json.load(fh), left=os.listdir(d), dir=cmd[cmd.index("--dir") + 1])
-    finally:
-        shutil.rmtree(d, ignore_errors=True)
-        os.close(lock)
-    return got
+            return dict(json.load(fh), left=os.listdir(d), dir=cmd[cmd.index("--dir") + 1])
 
 
 def test_store_bench_quick_runs_every_part(quick):

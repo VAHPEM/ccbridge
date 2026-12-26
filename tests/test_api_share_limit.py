@@ -241,7 +241,7 @@ class DayLimit(ChoiceBase):
         self.config(api_billing=True, api_share=50)
         self.api_job(1.5)
         self.assertIn("API billing on", billing.line(config.load()))
-        self.assertIn("share 50 % of new tasks · today 1 API job(s) $1.50 of $50", billing.line(config.load()))
+        self.assertIn("· 50 % of new tasks · today 1 API job(s) $1.50 of $50", billing.line(config.load()))
         self.assertEqual(billing.board(config.load()), {"on": True, "today_jobs": 1, "today_usd": 1.5, "share": 50,
                                                         "limit": 50})
 

@@ -315,7 +315,7 @@ def summary(cfg, days=7):
 
 def line(cfg):
     s = summary(cfg)
-    return (f"API billing {'on' if s['on'] else 'off'} (`ccbridge config api_billing=true|false`) · share {s['share']} % "
+    return (f"API billing {'on' if s['on'] else 'off'} (`ccbridge config api_billing=true|false`) · {s['share']} % "
             f"of new tasks · today {s['today_jobs']} API job(s) ${s['today_usd']:.2f} of ${s['limit']:g} · 7 days "
             f"${s['week_usd']:.2f}")
 

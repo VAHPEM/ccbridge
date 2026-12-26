@@ -10,7 +10,7 @@ import store_both
 import test_api_share_limit
 import test_ccbridge
 
-from ccbridge import apiday, billing, config, jobs, orch_board, proctree, tasks
+from ccbridge import apiday, billing, config, jobs, orch_board, proctree, store, tasks
 
 
 class TestApiStoreCeiling(store_both.StoreOn, test_api_share_limit.Ceiling):
@@ -80,7 +80,7 @@ class TestApiStoreDay(store_both.StoreOn, test_ccbridge.Base):
         j = self.job(session_id="s1", started_ts=time.time())
         g = apiday.Guard(j, {}, mock.Mock(poll=mock.Mock(side_effect=[None, None, 0])))
         with mock.patch.object(apiday, "LOOK_EVERY_S", 0.001), mock.patch.object(g, "_end") as end, \
-                mock.patch.object(apiday, "BLIND_LOOKS", 1), mock.patch.object(jobs._store(), "metas", side_effect=OSError("away")):
+                mock.patch.object(apiday, "BLIND_LOOKS", 1), mock.patch.object(jobs._store(), "metas", side_effect=store.Down("away")):
             g._run()
         end.assert_not_called()
 

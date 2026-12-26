@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
 """CLI: `merge enqueue <task> [--trailer T ...] [--message M]`, `merge dequeue <task> [--why W]`,
-`merge hold <task> --why W | --clear`, `merge status [--repo R] [--log]` (the merge queue) and `merge shadow` (`next_step` = `shadow`)."""
+`merge hold <task> --why W | --clear`, `merge status [--repo R] [--log]` (the merge queue) and `merge shadow` (`next_step` = `shadow`);
+`task join-main <task>` (`joinmerge`)."""
 from . import config, orchestrator, store_public, tasks
 from .cli_base import read_text_arg
 
@@ -31,6 +32,20 @@ def cmd_merge_hold(args):
 def cmd_merge_shadow(_args):
     print(orchestrator.merge_shadow())
     return 0
+
+
+def cmd_task_join_main(args):
+    print("\n".join(orchestrator.join_main(tasks.resolve(args.task), config.load(), note=args.note, window=not args.no_window)))
+    return 0
+
+
+def add_join(tsub):
+    p = tsub.add_parser("join-main", help="main moved: commit the task's work on its branch, merge main into its worktree (staged), and start "
+                        "its worker only on a conflict; then `merge enqueue`")
+    p.add_argument("task")
+    p.add_argument("--note", help="more for the worker, after the files in conflict")
+    p.add_argument("--no-window", action="store_true")
+    p.set_defaults(fn=cmd_task_join_main)
 
 
 def add_parser(sub):

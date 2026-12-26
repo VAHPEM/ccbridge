@@ -14,12 +14,13 @@ from pathlib import Path
 
 import pytest
 
+import box_hides
 import private_systemd
 from box_world import ask, real_box
 from ccbridge import autostart_linux, box, config, jobs, jobstray, jobunit, recover_jobs, stopall_parts
 
 ROOT = Path(__file__).resolve().parents[1]
-WHY = private_systemd.why_not()
+WHY = box_hides.why(private_systemd.why_not())
 units = pytest.mark.skipif(bool(WHY), reason=f"no private systemd --user here: {WHY}")
 linux = pytest.mark.skipif(not sys.platform.startswith("linux"), reason="Linux only: control groups")
 SECRET = "made-up-secret-7f3a"

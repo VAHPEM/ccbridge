@@ -7,13 +7,13 @@ import json
 import os
 import subprocess
 import sys
-import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
+import tmp_owner  # noqa: E402
 from ccbridge import (cli, cli_watch, config, eureka_ids, eureka_role, orch_base, orch_ident, orchestrator,  # noqa: E402
                       proctree, termsess, watch_cursor as wc, watch_round, webterm)
 
@@ -38,7 +38,7 @@ LINE_V2 = "t1: candidate P2 to verify: `ccbridge verify t1 P2 --accept|--reject`
 
 class Base(unittest.TestCase):
     def setUp(self):
-        self.tmp = tempfile.TemporaryDirectory()
+        self.tmp = tmp_owner.TemporaryDirectory()
         self.home = Path(self.tmp.name) / "ccb"
         self.envp = mock.patch.dict(os.environ, {"CCBRIDGE_HOME": str(self.home)})
         self.envp.start()

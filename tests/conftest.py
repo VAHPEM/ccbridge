@@ -3,18 +3,17 @@
 their children (a verify through the ledger helper, a worker session): `hermetic_env.scrub` removes them from this
 process's environment (and every beacon_home from PYTHONPATH / sys.path), so no test and no child a test starts from
 `os.environ` sees them. Each test sets what it needs itself (scratch CCBRIDGE_HOME, fake beacon, ...)."""
-import atexit
 import os
-import shutil
 import sys
-import tempfile
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import box_hides  # noqa: E402
 import hermetic_env  # noqa: E402
 import leftovers  # noqa: E402
 import ollama_guard  # noqa: E402
 import plugin_checkouts  # noqa: E402
 import term_guard  # noqa: E402
+import tmp_owner  # noqa: E402
 from leftovers import pytest_sessionfinish  # noqa: E402,F401  (no process outlives the run)
 
 _INHERITED_HOME = os.path.expanduser(os.environ.get("CCBRIDGE_HOME") or "") or None      # by the real HOME
@@ -22,16 +21,19 @@ _START_HOME = os.path.realpath(os.path.expanduser("~/.ccbridge"))    # by $HOME;
 plugin_checkouts.resolve(os.environ)    # CCBRIDGE_MAST_SRC / CCBRIDGE_TOKAUDIT_SRC: before the scrub, the real HOME
 hermetic_env.scrub(os.environ, sys.path)
 # never the real user's units, LaunchAgents or desktop files, in children too: a HOME of the suite's own
-_SUITE_HOME = os.path.realpath(tempfile.mkdtemp(prefix="ccbridge-test-userhome-"))
-atexit.register(shutil.rmtree, _SUITE_HOME, True)
+# (all folders of this process are in one, with a record of its owner: a later run removes a killed one's, `tmp_owner`)
+tmp_owner.MARK = os.getpid(), leftovers.RUN
+_RUN = tmp_owner.run_folder()
+_SUITE_HOME = os.path.join(_RUN, "userhome")
+os.mkdir(_SUITE_HOME, 0o700)
 hermetic_env.user_home(os.environ, _SUITE_HOME)
 # the plugins come from the plugin checkouts, here and in every child (a user site through PYTHONUSERBASE)
-_USER_BASE = tempfile.mkdtemp(prefix="ccbridge-test-usersite-")
-atexit.register(shutil.rmtree, _USER_BASE, True)
+_USER_BASE = os.path.join(_RUN, "usersite")
+os.mkdir(_USER_BASE, 0o700)
 plugin_checkouts.setup(os.environ, _USER_BASE)
 # never the real ~/.claude: Claude Code's config dir is a temporary one (a test that needs its own sets it)
-os.environ["CLAUDE_CONFIG_DIR"] = tempfile.mkdtemp(prefix=hermetic_env.CLAUDE_PREFIX)
-atexit.register(shutil.rmtree, os.environ["CLAUDE_CONFIG_DIR"], True)
+os.environ["CLAUDE_CONFIG_DIR"] = os.path.join(_RUN, hermetic_env.CLAUDE_DIR)
+os.mkdir(os.environ["CLAUDE_CONFIG_DIR"], 0o700)
 # labhand is registered there, or every `--allow-labhand --no-mast` start is refused (`tests/test_labcheck.py` sets its own)
 with open(os.path.join(os.environ["CLAUDE_CONFIG_DIR"], ".claude.json"), "w") as _fh:
     _fh.write('{"mcpServers": {"labhand": {"command": "/bin/true", "args": []}}}')
@@ -40,12 +42,12 @@ hermetic_env.AT_START = dict(os.environ), list(sys.path)   # what the tests star
 hermetic_env.LOADED = sys.modules[__name__]   # a plugin's conftest reuses this module: the setup runs once per process
 # never the real launchd: a launchctl that refuses everything (a test that wants one sets its own fake), so no
 # board start (`boardserver.agent_target` / kickstart) in a test or its children reaches the real LaunchAgent
-_NO_LAUNCHCTL = os.path.join(tempfile.mkdtemp(prefix="ccbridge-test-launchctl-"), "launchctl")
+_NO_LAUNCHCTL = os.path.join(_RUN, "launchctl", "launchctl")
+os.mkdir(os.path.dirname(_NO_LAUNCHCTL), 0o700)
 with open(_NO_LAUNCHCTL, "w") as _fh:
     _fh.write("#!/bin/sh\necho 'launchctl: refused in tests' >&2\nexit 1\n")
 os.chmod(_NO_LAUNCHCTL, 0o755)
 os.environ["CCBRIDGE_LAUNCHCTL"] = _NO_LAUNCHCTL
-atexit.register(shutil.rmtree, os.path.dirname(_NO_LAUNCHCTL), True)
 # never the real DNS: every board a test starts runs `recover --source boot`, which looks up the API's host and, while
 # that fails, looks again every 10 s for 10 minutes: one resolver hiccup left it running past the end of the tests
 os.environ["CCBRIDGE_NET_HOST"] = "127.0.0.1"
@@ -55,6 +57,8 @@ os.environ["CCBRIDGE_MAST_AUDIT"] = os.path.join(os.path.dirname(_NO_LAUNCHCTL),
 # never the real Ollama (other projects measure with it): `pause_ollama` has none to ask, here and in children; a test
 # that wants one sets its own fake server's address. `ollama_guard` refuses its port to everything in this process
 os.environ["CCBRIDGE_OLLAMA_URL"] = "off"
+# never this machine's /tmp: how full it is right now must not put a line on a test's board (`tmpspace`)
+os.environ["CCBRIDGE_TMP_CHECK"] = "off"
 term_guard.install(os.environ, _INHERITED_HOME)   # L1: termsess refuses the real ccbridge home(s), children too
 # ... and the suite's own ~/.ccbridge: a test without a ccbridge home of its own is refused, as in the real one
 _SUITE_CCB = os.path.join(_SUITE_HOME, ".ccbridge")
@@ -92,6 +96,25 @@ def pytest_terminal_summary(terminalreporter, exitstatus, config):
     if _REAL_TERM.line():
         terminalreporter.write_line(_REAL_TERM.line())
     leftovers.pytest_terminal_summary(terminalreporter)
+    box_hides.summary(terminalreporter)
+
+
+@pytest.hookimpl(hookwrapper=True)
+def pytest_runtest_makereport(item, call):
+    """What the box hides from a test is counted, and has to be run elsewhere (`box_hides.check`)."""
+    box_hides.check((yield).get_result())
+
+
+@pytest.hookimpl(hookwrapper=True)
+def pytest_make_collect_report(collector):
+    """The same for a file that skips as a whole (`pytest.skip` or `importorskip` at module level): it has no test report."""
+    box_hides.check((yield).get_result())
+
+
+@pytest.fixture(scope="session", autouse=True)
+def _own_basetemp(request, tmp_path_factory):
+    """pytest's folders go into this process's own, and only those of failed tests stay (`tmp_owner`)."""
+    tmp_owner.own_basetemp(request.session, tmp_path_factory)
 
 
 @pytest.fixture(autouse=True)

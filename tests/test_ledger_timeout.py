@@ -13,6 +13,7 @@ from pathlib import Path
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import box_hides  # noqa: E402
 import plugin_checkouts  # noqa: E402
 from test_ccbridge import ROOT, TESTS  # noqa: E402
 from test_tasks import TaskBase  # noqa: E402
@@ -471,7 +472,7 @@ class TestLedgerTimeoutPending(PlanBase):
         self.assertEqual((prob["status"], prob["candidate"]), ("pending_verification", "cand"))
 
     @unittest.skipUnless((LABHAND / "beacon" / "ledger.py").exists(),
-                         f"needs the real beacon checkout at {LABHAND} (not present on this machine)")
+                         box_hides.why(f"needs the real beacon checkout at {LABHAND} (not present on this machine)"))
     def test_ledger_timeout_pending_real_beacon(self):
         run, wd = self.tmp / "realrun", self.tmp / "realwd"
         wd.mkdir()

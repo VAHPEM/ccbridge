@@ -8,7 +8,6 @@ import os
 import stat
 import subprocess
 import sys
-import tempfile
 import threading
 import time
 import unittest
@@ -20,6 +19,7 @@ sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "tests"))
 from ccbridge import (config, jobs, ptyhost, tasks, termdelete, termlaunch, termproject, termrename, termrepos,  # noqa: E402
                       termalias, termsess, webparts, webread, webruns, webterm)
+import tmp_owner  # noqa: E402
 from term_helpers import key_of, sh, wait_until  # noqa: E402
 
 
@@ -30,8 +30,8 @@ def plain(rows):
 
 class Base(unittest.TestCase):
     def setUp(self):
-        self.tmp = tempfile.mkdtemp(prefix="trp", dir="/tmp")
-        self.addCleanup(subprocess.run, ["rm", "-rf", self.tmp])       # cleanups: a skip in a subclass's setUp runs no tearDown
+        self.tmp = tmp_owner.folder("trp", dir="/tmp")          # a killed run's goes with a later run's sweep
+        self.addCleanup(tmp_owner.remove, self.tmp)             # cleanups: a skip in a subclass's setUp runs no tearDown
         t = Path(os.path.realpath(self.tmp))
         self.t = t
         self.home, self.claude_dir, self.work = t / "h", t / "cl", t / "w"

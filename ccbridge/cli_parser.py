@@ -2,7 +2,7 @@
 """The argparse parser of every command; each command's handler lives in its group module."""
 import argparse
 
-from . import __version__, apikey, billing, cli_ab, cli_log, cli_merge, cli_names, cli_next, cli_orch, cli_parser_overview, cli_read, cli_rules, cli_store, cli_test, ext, orch_vlint, orchestrator, small_path, untrusted
+from . import __version__, apikey, billing, cli_ab, cli_log, cli_merge, cli_names, cli_next, cli_orch, cli_parser_overview, cli_people, cli_read, cli_rules, cli_store, cli_test, ext, orch_vlint, orchestrator, small_path, untrusted
 from .cli_admin import cmd_cleanup, cmd_config, cmd_doctor, cmd_window_internal
 from .cli_parser_eureka import add_eureka_parsers, add_task_req_args
 from .cli_app import app_parser
@@ -142,6 +142,7 @@ def build_parser():
     p.add_argument("task")
     p.add_argument("--why", required=True)
     p.set_defaults(fn=cmd_task_abandon)
+    cli_merge.add_join(tsub)
     p = tsub.add_parser("hold", help="change the exclusive resources a task holds (from its next job on)")
     p.add_argument("task")
     p.add_argument("resources", nargs="*", metavar="R")
@@ -440,5 +441,5 @@ def build_parser():
     cli_parser_overview.add_overview_parsers(sub)    # `overview`, `overview watch` (docs/overview.md)
     cli_ab.add_parser(sub), cli_ab.add_advise_parser(sub)     # `ab`; `advise`: the coach's `pretask split`
     apikey.add_parser(sub), cli_log.add_parser(sub), cli_read.add_parser(sub)   # `log`, `read` (workers may run them)
-    cli_merge.add_parser(sub), cli_names.add_parser(sub), cli_store.add_parser(sub), cli_rules.add_parser(sub), cli_test.add_parser(sub)   # `merge enqueue|dequeue|status`; `rename`, `names show|backfill`; `store`; `rules`; `test`
+    cli_merge.add_parser(sub), cli_names.add_parser(sub), cli_store.add_parser(sub), cli_rules.add_parser(sub), cli_test.add_parser(sub), cli_people.add_parser(sub)   # `merge enqueue|dequeue|status`; `rename`, `names show|backfill`; `store`; `rules`; `test`
     return cli_orch.add_parser(sub, ap)    # `orch list|status|msg|inbox|thread`, global `--as`; returns ap

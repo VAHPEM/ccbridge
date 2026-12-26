@@ -248,10 +248,15 @@
     const u = isObj(doc.usage) ? doc.usage : {};
     const others = repoList("others", u.other_repos);          // known repos without runs
     const slots = remember(old, next, "slots", "", isObj(doc.slots) ? doc.slots : {}, (sl) => ({ running: count(sl.running), max: count(sl.max) }));
-    const totals = remember(old, next, "totals", "", [u.total_7d, u.total_1h, u.api], (t) => ({ total_7d: normTokens(t[0]), total_1h: normTokens(t[1]),
+    const totals = remember(old, next, "totals", "", [u.total_7d, u.total_1h, u.api, u.people], (t) => ({ total_7d: normTokens(t[0]), total_1h: normTokens(t[1]), people: normPeople(t[3]),
       api: isObj(t[2]) ? { on: t[2].on === true, today_jobs: count(t[2].today_jobs), today_usd: num(t[2].today_usd) || 0, share: num(t[2].share) || 0, limit: num(t[2].limit) || 0 } : null }));
     return { runs, repos, needs, handling, slots, generated: num(doc.generated), termWaiting: count(doc.terminal_waiting),
       termQuiet: count(doc.terminal_quiet), usage: Object.assign({ others }, totals), memory: next };
+  }
+  /** `usage.people` (only there when several people are known) -> [{person, total_7d, repos: [{name, total_7d}]}]. */
+  function normPeople(raws) {
+    return (Array.isArray(raws) ? raws : []).filter((p) => isObj(p) && isStr(p.person) && p.person).map((p) => ({ person: p.person, total_7d: normTokens(p.total_7d),
+      repos: (Array.isArray(p.repos) ? p.repos : []).filter((r) => isObj(r) && isStr(r.name)).map((r) => ({ name: r.name, total_7d: normTokens(r.total_7d) })) }));
   }
   /** graph.json -> the parts the page shows; tolerant of missing keys. */
   function normalizeGraph(j) {

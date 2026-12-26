@@ -53,6 +53,7 @@ ccbridge merge enqueue TASK       # a repo with the merge queue on: full suite p
 ccbridge merge dequeue TASK       # its owner takes it out again, while its batch has not begun (--why ...)
 ccbridge merge hold TASK --why W  # no rule merges it until --clear (config next_step = all)
 ccbridge merge shadow             # next_step = shadow: did the rule and the orchestrators agree?
+ccbridge task join-main TASK      # main moved: merge it into the worktree; its worker resolves a conflict
 ccbridge merge status             # queues, the running batch, last results (merge_done / _failed / _conflict)
 ccbridge task finish TASK --no-queue --why "hotfix"   # a direct merge although the repo's queue is on
 ccbridge board                    # every task and job, and what needs the orchestrator
@@ -163,6 +164,15 @@ ccbridge board                    # every task and job, and what needs the orche
   `task continue --note` with the same note after a refused start keeps it once.
   `task abandon` stops the job and removes the beacon wiring from the working tree; a worktree and its
   branch stay for inspection.
+- **Main moved and conflicts.** `ccbridge task join-main TASK [--note TEXT]` commits the worker's work on the task's branch,
+  merges the current main into its worktree and leaves the merge staged. On a conflict it starts the worker, which edits the files;
+  `merge enqueue` then stages them (a file that still has conflict markers is refused by name). Run it again after an
+  interruption: it goes on from what it finds. It is the way with the box on, where a worker cannot run git's writing commands.
+  A file of the worktree that `.gitignore` names and main changed or brings is refused by name first, so it is never overwritten.
+- **Git filters and workers' files.** With the box on (and always in `join-main`) ccbridge runs no git filter on a tree that a worker wrote,
+  because the filter's program may read that tree. Exception: the names in `trusted_filters` (default `["lfs"]`). Files kept through
+  another filter lie in tasks' worktrees as git stores them (they are named); a task that changes one is refused. In the main checkout all of
+  your filters run, also when ccbridge merges into it, as with your own `git pull`. When the filter's program does not come from the repository: `ccbridge config 'trusted_filters=["lfs", "NAME"]'`.
 - **Parallel and queue.** At most `max_parallel` jobs run; further tasks wait as `queued` and `tick`
   starts them.
 - **Priority (arbiter).** Several orchestrators share the job slots, holds and merge queue. `ccbridge plan
@@ -370,7 +380,8 @@ ccbridge plan priority PLAN high --ve-words "<Ve's words>"   # high|normal|low: 
     Token usage (see **Token use**): in `runs.json` each run has `tokens`; each repo `tokens` (all time),
     `tokens_7d`, `tokens_24h`, `tokens_1h`, `panes`, `panes_7d` and `alerts`; the top level `usage` =
     `{"total_7d", "total_24h", "total_1h", "by_repo", "other_repos"}` (`other_repos`: known repos with interactive usage
-    and no runs; they are in the totals and `by_repo`, not in `repos`).
+    and no runs; they are in the totals and `by_repo`, not in `repos`); with more than one person known also `people`:
+    `[{"person", "total_7d", "total_24h", "total_1h", "repos": [{"repo": id, "name", the same three}]}]`.
 - **"Needs you" means you.** The page's "Needs you" (purple: its header count, the tab title
   "(N) ccbridge", a repository's "Needs you" sidebar entry, the "N needs you" badge on runs) counts
   and lists only `who == "ve"` items; with none it says "Nothing needs your decision." Everything the
@@ -1072,6 +1083,7 @@ a task; with `--allow-mac` the job holds `mac-desktop` and is refused while it i
 | `plan handoff --mine PLAN ... [--note-file F] [--dry-run]` / `--mine --back PLAN ...` | hand your own plans of one repo to one new pane / Ve gives them back to the owner before |
 | `task list [--all]` / `task show [TASK]` | tasks / one task's dossier, jobs, questions, what it needs |
 | `task continue TASK [--note] [--model M]` / `task finish TASK [--message\|--message-file] [--trailer] [--no-commit [--in COMMIT]] [--force]` / `task abandon TASK --why` / `task note TASK TEXT` | |
+| `task join-main TASK [--note TEXT] [--no-window]` | main moved: the work committed on the task's branch, main merged into its worktree, its worker started only on a conflict |
 | `questions [TASK]` / `answer TASK QID TEXT --why` / `verify TASK P --accept\|--reject R --why` / `pick` / `reopen` / `lead TASK PARENT TITLE` | the orchestrator in the ledger |
 | `problems [TASK]` / `ccbridge accept TASK P --why R` / `ccbridge reject TASK P --why R` | review the problems workers proposed (`reject`: R ≥ 8 characters) |
 | `problem add TASK TITLE --rationale R [--verify CMD] [--allow-passing] --why W` / `problem set-verify TASK P CMD [--allow-passing] --why W` | the orchestrator's own problems (a review round's findings) on a task or plan; CMD must fail on the current code |
@@ -1255,6 +1267,11 @@ being spent now). A repo's detail adds the last 24 hours, the last hour and the 
 - **Repos without runs:** a repo the Terminal tab knows (its registry, or a pane conversation) that has interactive
   usage is in the box and has the same detail; it is not added to the home page's repository list. Rows are named by
   folder name, so two folders of one name share a row.
+- **Per person:** once a second person is known (a task of theirs, or they acted here), the box has a line per person: their
+  tokens of 7 days and in which repositories, all clones of one together. A run counts for the person whose task it is, the
+  interactive sessions of this home for its person; what nobody can be named for is `unknown`. Jobs without a task (`ccbridge
+  run`) count here for the home's person, at their end; they are in no repository's total. Numbers only, nothing is held back.
+  In the terminal: `ccbridge usage [--person ID] [--days N] [--json]`, also for one person.
 - **When it counts:** at each message's own time, not the session's start. A finished session keeps the totals of its
   `result` event, spread over time as its messages are.
 - **Burn alert** ("42M tokens in 3 h, 8.2x its usual"): the tokens of the last `usage_burn_hours` (default 3) are at
@@ -1293,8 +1310,10 @@ run|status|reset|ack`, config `token_audit*`. Without the plugin core keeps work
 | `local_max_turns` / `local_max_minutes` | `40` / `30` | a `--model local` run: turns per session / minutes per job |
 | `arbiter` / `arbiter_aging_min` | `priority` / `30` | queued work's order: level, then FIFO (`priority_rr`: round-robin across owners inside a level; `fifo`: first come first served); minutes per level of aging (0: none) |
 | `worktrees_dir` / `worktree_links` | `~/.ccbridge/worktrees` / `.env .ssh_keys .venv venv node_modules` | |
+| `people` | `{}` | a person's git name and address: the author of the commits made for their tasks, the committer stays `git_name` / `git_email`; set with `ccbridge person ID --name N --email E` (`--clear`), kept in the store when it is on |
 | `git_name` / `git_email` / `commit_trailers` | git's own / `Co-Authored-By: Claude …` | task commits |
 | `finish_exclude` | `.codex/ AGENTS.md .agents/` | untracked paths (root-relative; `dir/` = a directory without tracked files) a finish commit never stages |
+| `trusted_filters` | `["lfs"]` | git filters (`filter.<name>`) that may run on files a worker wrote; name one only when its program does not come from the repository (see "Git filters and workers' files") |
 | `ab_experiment` | `enabled: false` | the A/B experiment on new tasks (`ccbridge ab status`): [docs/ab-experiment.md](docs/ab-experiment.md) |
 | `frozen_source` | `labhand` beside the main ccbridge checkout, else `~/labhand` (the text `~/labhand` counts as this default; so do `mast_policy`, `coach_root` and `plugins`) | the repo `refresh-frozen` copies `beacon/` and `labhand/` from |
 | `lab_free_mode` | `true` | a worker acts freely in the lab machines its task holds while the lab is sealed (ccbridge-mast); `false`: strict |

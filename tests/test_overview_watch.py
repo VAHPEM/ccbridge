@@ -3,10 +3,8 @@
 a fake `build`; a scratch CCBRIDGE_HOME; no real osascript, no real `ps`."""
 import json
 import os
-import shutil
 import subprocess
 import sys
-import tempfile
 import time
 import unittest
 from pathlib import Path
@@ -15,6 +13,7 @@ from unittest import mock
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
+import tmp_owner  # noqa: E402
 from ccbridge import cli, config, overview_watch, termnotify  # noqa: E402
 
 T0 = 1797000000.0
@@ -38,8 +37,8 @@ class Feed:
 
 class Base(unittest.TestCase):
     def setUp(self):
-        self.tmp = Path(tempfile.mkdtemp(prefix="ccbridge-ovwatch-"))
-        self.addCleanup(shutil.rmtree, self.tmp, True)
+        self.tmp = Path(tmp_owner.folder("ccbridge-ovwatch-"))
+        self.addCleanup(tmp_owner.remove, self.tmp)
         p = mock.patch.dict(os.environ, {"CCBRIDGE_HOME": str(self.tmp / "home")})
         p.start()
         self.addCleanup(p.stop)

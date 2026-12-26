@@ -5,14 +5,13 @@ prints the commands and what they printed."""
 import json
 import os
 import shlex
-import shutil
 import subprocess
 import sys
-import tempfile
 import time
 from pathlib import Path
 
 import pytest
+import tmp_owner
 from term_helpers import ROOT, stop_all_hosts, wait_until
 
 from ccbridge import cli, orch_comm, orch_handoff, orch_ident, orch_owner, tasks, termrepos, termsess
@@ -41,9 +40,9 @@ while time.time() < end:
 @pytest.fixture
 def short():
     """Directly under /tmp: a pane's socket path must stay <= 103 bytes, and the suite's own TMPDIR is deep."""
-    d = Path(tempfile.mkdtemp(prefix="ccbhm", dir="/tmp"))
+    d = Path(tmp_owner.folder("ccbhm", dir="/tmp"))
     yield d
-    shutil.rmtree(d, ignore_errors=True)
+    tmp_owner.remove(d)
 
 
 @pytest.fixture

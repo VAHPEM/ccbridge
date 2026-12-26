@@ -227,6 +227,7 @@ None here yet; layout from `eureka_store.py`.
 | `worktrees/<id>/*` | worktree, orch_tasks, harness | workers | per task | 524M in all | until teardown | file: git worktrees |
 | `audits/*` | (plugin tokaudit) | the plugin | per audit | 1.2k / 15k | for ever | file: the plugin owns it |
 | `mast-stage/<task>/*` | (plugin mast) | the plugin | per Mast task | - | per task | file: the plugin owns it |
+| `lab-quarantine/<task>/*` | (plugin mast) | the orchestrator | per free lab task | - | teardown keeps it while it holds files; the orchestrator hands them on | file: the plugin owns it |
 
 ### 1.6 The Terminal: all of `term/` stays files
 
@@ -944,7 +945,7 @@ abstract socket outside (X11, multipathd), no signal to a process outside. A ker
 | behind it | `mast serve` with the run's policy copy, and labhand as its child; one connection at a time, each a new Mast session as today. So the worker has Mast's tool calls and nothing else. A job with `--allow-labhand` and no Mast gets labhand there |
 | the lab box | the same block, because labhand's `upload_file` reads any path it is given: loose, it would copy the password to a VM. Instead of the worker's `{tools}`: the Mast and labhand checkouts (with labhand's settings and key), `~/venvs`, the plugin; and libvirt's socket. No `H/store`, no server socket, no Docker, no `~/.claude`. Downloads go to `jobs/<id>/downloads/` |
 | the system bus | the lab box also gets `/run/dbus/system_bus_socket` and `/run/systemd/system` (read-only), nothing else of `/run`: the Mast plugin asks `systemctl show` whether the host firewall's unit is active. No new power: the box already holds libvirt's socket, as good as root, and the worker reaches it by the relay only (look again at step 11, when that socket leaves). No other box has them; where they are missing, the plugin refuses |
-| the gate's folders | the lab box also writes this task's own `stage` (below `H/mast-stage`) and `quarantine` (below `H/lab-quarantine`), as `[gate]` of the run's policy copy names them; a link, a `..`, the parent itself or a missing folder refuses the start. Never the parents, so no other task's; no other box has them. The repo-test gate's private git dir beside its stage is made anew in the box and gone with it |
+| the gate's folders | the lab box also writes this task's own `stage` (`H/mast-stage/<task>/`) and `quarantine` (`H/lab-quarantine/<task>/`), as `[gate]` of the run's policy copy names them; a link, a `..`, the parent itself or a missing folder refuses the start. Never the parents, so no other task's; no other box has them. The repo-test gate's private git dir beside its stage is made anew in the box and gone with it |
 | libvirt's socket | until step 11, then it leaves the lab box and power goes through `ccb-helper` (3.2). It is as good as root, so only labhand's own calls stand before it: no tool may take a VM definition or a `virsh` argument list; a test in step 2 checks the tool list for that |
 | end | the lab box carries the job's kill tag and ends with the job; if it does not start, the job does not start |
 

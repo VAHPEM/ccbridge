@@ -28,7 +28,7 @@ can become administrator of the machine, as with the group `docker`: that is you
 
 ## A product
 
-    docker build -t localhost:5000/hello:1 hello && docker push localhost:5000/hello:1
+    docker build -t localhost:5000/hello:2 hello && docker push localhost:5000/hello:2
     ./products.sh up hello hello/values.yaml      # http://hello.localhost:8480
     ./products.sh status                          # all; with a name: one in detail
     ./products.sh logs hello
@@ -39,6 +39,38 @@ can become administrator of the machine, as with the group `docker`: that is you
 `chart/product/values.yaml` lists everything a values file may say. A product gets `PORT`, `DATABASE_URL`,
 `OTEL_EXPORTER_OTLP_ENDPOINT` and, with `models: true`, `MODELS_URL`. Give a new build a new tag, or the old one stays.
 A secret can only be made when the product exists: `up` says that it is missing, make it, and the pod starts.
+
+**A new version** is the same `up` with another `image`. It first copies the database and the files as they are; without a
+good copy there is no new version. Then it waits until the new version is ready, asks its `check`, and says how it ended:
+
+| What happens | What `up` does | Ends with |
+|---|---|---|
+| the new version runs, and its check is content | nothing more | 0 |
+| no copy could be made (the folder is full, the database is broken), or helm refuses | nothing was changed, the old version runs on | 1 |
+| it is not ready within `startWithin` (180 s), or its check fails | the old version comes back, and is asked its check too | 3 |
+| the old version does not run or answers wrong as well; or there was none that ran | it says so and stops: **a person decides** | 4 |
+| it breaks an hour later, is slow, writes wrong data | **nothing notices** | 0 |
+
+What a product must do for that:
+
+- **Only add to its database.** Going back brings the old program, not the old data. A version that removes or renames
+  something leaves the old one with a database it does not know. Remove one version later.
+- **Be ready only when it works**: `health` is a path that answers 200 then, and a change of the database at the start fits
+  into `startWithin`. With `files.path` a product is down from the start of the update until one version is ready.
+- **Have a `check`**: a command of its image that asks the running product, at `APP_URL`, one real question, compares the
+  answer and fails when it is wrong (`hello/app.py` has one). It gets `env` but no `secrets`, reaches the product and
+  nothing else, and has two minutes. Without it, "ready" is all that counts.
+
+**The copies from before a version** lie beside the nightly ones and end in `-before.dump` and `-before.files`; the newest 5 of
+each stay. The version that runs makes them, with its own image. They never come back by themselves, because what was written
+after them would be lost; below is how to do it by hand. Files without `files.dump` are in no copy, and `up` warns. When a broken
+database cannot be copied and the new version is the repair: `up NAME VALUES.yaml --without-copy`. A product that does not run has
+no version to go back to: `up` only goes forward then. A changed `database.image` is not a new version of the product; going
+back from one may need a person.
+
+A lost connection does not stop an `up` half-way; `status` shows whether the product runs. `secretsRevision` is a checksum of the
+product's secrets: another value starts the product anew, with copy and check. `try/versions.sh` shows all this in a cluster
+of its own that it throws away.
 
 **Dumps**: every night at 02:10 UTC into `/backup/postgres/products/NAME`, 14 are kept; the one made at take-away is
 never cleaned up. When that last dump fails, nothing is deleted, and the message says how to go on without one. To bring

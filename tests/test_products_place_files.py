@@ -369,7 +369,7 @@ class TestScripts(unittest.TestCase):
         with tempfile.TemporaryDirectory() as scratch:
             top = Path(scratch)
             (top / "bin").mkdir()
-            self.fake(top, "kubectl", 'case "$*" in\n*"get namespace"*jsonpath*) echo true ;;\n'
+            self.fake(top, "kubectl", 'case "$*" in\n*"get namespace"*jsonpath*) echo true ;;\n*observedGeneration*) echo "1=1 1=1 1=1 1=1" ;;\n'
                       '*"get pvc files"*jsonpath*) echo 1Gi ;;\n*"get deployment"*mountPath*) echo /data ;;\n'
                       '*"get pvc files"*) echo "%s" ;;\n*"get cronjob dump-files"*) echo "%s" ;;\n*"get cronjob dump "*) echo "%s" ;;\n'
                       '*"get pvc data-db-0"*) echo "%s" ;;\n*"get statefulset db"*) echo "%s" ;;\n'
@@ -537,7 +537,9 @@ class TestCopyOfFiles(unittest.TestCase):
         pod = read("chart", "product", "templates", "_helpers.tpl").split('define "product.copypod"')[1]
         self.scripts = []
         for block in re.findall(r"(?m)^        - \|\n((?:          .*\n)+)", pod):
-            for old, new in (("{{ .root.Release.Name }}", "guard"), ("{{ .kind }}", "nightly"), ("{{ $db.dump.keep }}", "3"),
+            ending = re.search(r'define "product.unstored" -}}\n(.*)\n', read("chart", "product", "templates", "_helpers.tpl")).group(1)
+            for old, new in (("{{ .root.Release.Name }}", "guard"), ("{{ $kind }}", "nightly"), ("{{ $clean }}", "nightly"),
+                             ("{{ $keep }}", "3"), ('{{ include "product.unstored" . }}', ending),
                              ("/handover", str(self.top / "handover")), ("/dumps", str(self.top / "dumps"))):
                 block = block.replace(old, new)
             self.assertNotIn("{{", block)

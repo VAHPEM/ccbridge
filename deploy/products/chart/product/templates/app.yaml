@@ -7,6 +7,7 @@ metadata:
 spec:
   replicas: 1
   revisionHistoryLimit: 2
+  progressDeadlineSeconds: {{ .Values.startWithin }}
   {{- if .Values.files.path }}
   strategy: {type: Recreate, rollingUpdate: null}      # never two pods on one file; null clears what an earlier update left
   {{- end }}
@@ -15,6 +16,9 @@ spec:
   template:
     metadata:
       labels: {role: app}
+      {{- with .Values.secretsRevision }}
+      annotations: {products/secrets-revision: {{ . | quote }}}      # another one starts the product anew
+      {{- end }}
     spec:
       automountServiceAccountToken: false
       enableServiceLinks: false

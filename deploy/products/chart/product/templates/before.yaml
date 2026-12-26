@@ -1,0 +1,44 @@
+{{- /* A copy before every new version: helm runs this before it changes anything, and when it fails, nothing is changed.
+       What runs now is copied by what runs now, so the values of the new version do not matter: the database with its own
+       image, the files with the copying step of the nightly job. No hook for a way back: a broken database must not block it.
+       A first installation finds nothing here, and so does `helm template`. */ -}}
+{{- $db := lookup "apps/v1" "StatefulSet" .Release.Name "db" }}
+{{- $data := lookup "v1" "PersistentVolumeClaim" .Release.Name "data-db-0" }}
+{{- $files := lookup "v1" "PersistentVolumeClaim" .Release.Name "files" }}
+{{- $nightly := lookup "batch/v1" "CronJob" .Release.Name "dump-files" }}
+{{- if and $db $data }}
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: dump-before
+  {{- include "product.meta" . | nindent 2 }}
+  annotations:
+    helm.sh/hook: pre-upgrade
+    helm.sh/hook-delete-policy: before-hook-creation,hook-succeeded
+spec:
+  backoffLimit: 0
+  activeDeadlineSeconds: 840           # less than the 15 minutes that helm waits
+  template:
+    {{- $image := (first $db.spec.template.spec.containers).image }}
+    {{- include "product.dumppod" (dict "root" $ "kind" "before" "image" $image) | nindent 4 }}
+{{- end }}
+{{- if and $files $nightly }}
+{{- $pod := $nightly.spec.jobTemplate.spec.template.spec }}
+{{- $copy := dict }}
+{{- range $pod.initContainers }}{{ if eq .name "copy" }}{{ $copy = . }}{{ end }}{{ end }}
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: dump-files-before
+  {{- include "product.meta" . | nindent 2 }}
+  annotations:
+    helm.sh/hook: pre-upgrade
+    helm.sh/hook-delete-policy: before-hook-creation,hook-succeeded
+spec:
+  backoffLimit: 0
+  activeDeadlineSeconds: 840
+  template:
+    {{- $image := (first $pod.containers).image }}
+    {{- include "product.copypod" (dict "root" $ "kind" "before" "image" $image "copy" $copy) | nindent 4 }}
+{{- end }}

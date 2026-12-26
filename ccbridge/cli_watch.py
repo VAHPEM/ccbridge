@@ -38,7 +38,7 @@ import sys
 import time
 
 from . import cli_rules, config, eureka_role, eureka_sleep, eureka_store as store, jobtokens, orchestrator, pause, \
-    repoid, repoid_now, stopall, tasks, termsess, watch_cursor as wc, watch_round
+    repoid, repoid_now, stopall, tasks, termnext, termsess, watch_cursor as wc, watch_round
 from .store import Down
 
 LINE_MAX = 240
@@ -267,6 +267,10 @@ def _round(cfg, task_ids, plan_ids, state, window, out):
         line = event_line(item, sig)
         steps.extend(cli_rules.steps_of(item, sig) if line else ())
         return line
+    free = termnext.event(cfg, state["me"]) if role == "factory" and not halt else None
+    if free:                                    # this pane ended its last plan, and there is another one to take
+        present.add(wc.sig_key(free[0], "nextplan"))
+        entries.append((wc.sig_key(free[0], "nextplan"), "sig", _cut(free[1])))
     concerns = _eureka_filter(all_t, task_ids, plan_ids, plan_of)
 
     def shown(item):

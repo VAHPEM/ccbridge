@@ -28,7 +28,8 @@ can become administrator of the machine, as with the group `docker`: that is you
 
 ## A product
 
-    docker build -t localhost:5000/hello:1 hello && docker push localhost:5000/hello:1
+    docker build -t localhost:5000/hello:1 hello
+    ./products.sh push hello:1                    # scans it first; the only way into the registry
     ./products.sh up hello hello/values.yaml      # http://hello.localhost:8480
     ./products.sh status                          # all; with a name: one in detail
     ./products.sh logs hello
@@ -40,14 +41,49 @@ can become administrator of the machine, as with the group `docker`: that is you
 `OTEL_EXPORTER_OTLP_ENDPOINT` and, with `models: true`, `MODELS_URL`. Give a new build a new tag, or the old one stays.
 A secret can only be made when the product exists: `up` says that it is missing, make it, and the pod starts.
 
+**An image is scanned before it goes into the registry.** `push` looks for known holes with Grype. A serious one (high or
+critical) for which a fixed version exists stops it, and the message names the package, the version you have, the one you
+need, and the next step. Everything else is counted in one line. Never push a product with docker itself: nothing would look at
+the image. What goes up is what was scanned, also when the tag moves meanwhile; the registry keeps a second tag
+`scanned-...` for it.
+
+- **Even a base image of today has holes with a fix**, so a Dockerfile starts with `RUN apk upgrade --no-cache` (Debian:
+  `RUN apt-get update && apt-get -y upgrade`), and `docker build --pull --no-cache` runs it anew.
+- **Once a week, and when a big hole is in the news**: `./products.sh holes`. Holes become known after the push; this looks at
+  the images that run now, and names those that need a new build. It does not scan images from elsewhere (the database's) and
+  says so. `./products.sh holes hello:1` shows every serious hole of one local image and pushes nothing.
+- **An exception**, when a hole cannot be repaired now: a line in the product's own `holes.txt`, with the last day it holds.
+  After that day the push stops again. `push` finds the file in the folder beside this script that has the product's name;
+  one from elsewhere, or for a name with a `/` in it, is named: `./products.sh push guard:3 ../guard/holes.txt`. An
+  advisory about several holes needs a line for itself or for each of them. There is no switch that turns the scan off.
+
+      # HOLE         LAST DAY   REASON
+      CVE-2026-12345 2027-01-31 we never open files of strangers
+
+- **Not scanned is never clean.** Without a scan that can be trusted nothing is pushed, and the exit code says why:
+
+| Code | What happened | What to do |
+|---|---|---|
+| 10 | serious holes with a fix | what the message says |
+| 11 | a line in the exceptions is wrong, or the file is missing | repair the line it names |
+| 20, 21 | Grype cannot be fetched; its checksum is wrong | look at the network; never go around a wrong checksum |
+| 22, 23 | no list of known holes; the list is older than 5 days | look at the network, the disk and the clock |
+| 24, 25 | Grype failed; its report cannot be read | run it again; the message has Grype's own words |
+| 26 | Grype recognised nothing in the image, or has no list for its system or release | build on a usual base image; keep its `/etc/os-release` |
+| 30, 31 | docker has no such image; the tag moved during the scan | build it; run it again |
+| 32 | the registry did not take it, or took something else | `./products.sh status`; build for one platform |
+
+Grype and its list lie in `~/.local/share/products` (4 GB, up to 9 while it is renewed). Only the list is downloaded; nothing about
+your images goes out, and Grype does not look for new versions of itself.
+
 **Dumps**: every night at 02:10 UTC into `/backup/postgres/products/NAME`, 14 are kept; the one made at take-away is
 never cleaned up. When that last dump fails, nothing is deleted, and the message says how to go on without one. To bring
 a dump back into a running product:
 
     kubectl -n hello exec -i db-0 -- pg_restore -U product -d product --clean --if-exists --no-owner < FILE.dump
 
-The backup leaves out all of `/var/lib/rancher/k3s`. After a lost disk: `admin.sh`, push the images, `up`, restore the
-dumps and files, and enter the secrets again (they are in no backup).
+The backup leaves out all of `/var/lib/rancher/k3s`. After a lost disk: `admin.sh`, `products.sh push` for the images,
+`up`, restore the dumps and files, and enter the secrets again (they are in no backup).
 
 **Files**: a product that keeps its state in files gets a lasting folder with `files.path` (work-ai-guard: `/data`). Only
 one pod runs then, so an update stops the product for some seconds. `files.dump` is a command of the product's own image
@@ -132,6 +168,7 @@ the product runs in that gap.
 |---|---|
 | registry (one pod, 32 MB) | an image built here runs here without administrator rights |
 | three forwarders (systemd, idle without use) | loopback is closed to pods, and cluster addresses to the user's tools |
+| Grype (one program in your own folder) | looks for known holes in an image before the registry gets it |
 | helm (one program in your own folder) | renders the chart, notes what is installed, makes the last dump before a delete |
 
 There is no database operator: one small PostgreSQL per product and a nightly job do the same here.

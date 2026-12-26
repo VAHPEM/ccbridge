@@ -98,8 +98,9 @@ def fill(db, tasks, jobs, first=0):
              "CASE n %% 2 WHEN 0 THEN 've' ELSE 'ana' END, now(), now() - interval '1 hour' FROM generate_series(%s, %s) n", (store.host(), first, first + tasks - 1))
 
 
-@pytest.fixture
-def world(tmp_path, monkeypatch):
+@contextlib.contextmanager
+def a_world(tmp_path, monkeypatch, up=None):
+    """A home with the store on, its database in the run's server or in `up`. -> (database, the folder of runs)"""
     home = tmp_path / "h"
     for d in (home / "tasks", home / "jobs", tmp_path / "runs"):
         d.mkdir(parents=True)
@@ -108,7 +109,7 @@ def world(tmp_path, monkeypatch):
     store_cluster.client()
     for p in store_files.patches():
         p.start()
-    db = store_both.turn_on(str(home))
+    db = store_both.turn_on(str(home), up)
     config_file = home / "config.json"
     config_file.write_text(json.dumps(dict(json.loads(config_file.read_text()), beacon_runs=str(tmp_path / "runs"))))
     try:
@@ -119,6 +120,12 @@ def world(tmp_path, monkeypatch):
         store.close()
         mock.patch.stopall()
         db.drop()
+
+
+@pytest.fixture
+def world(tmp_path, monkeypatch):
+    with a_world(tmp_path, monkeypatch) as w:
+        yield w
 
 
 class Asked:

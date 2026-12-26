@@ -7,6 +7,7 @@ import os
 import pathlib
 import signal as signal_
 import subprocess
+import sys
 import threading
 import time
 import urllib.parse
@@ -15,20 +16,32 @@ from unittest import mock
 import pytest
 
 import store_both
-from test_store_pages_cost import PAGES, Asked, fill, world  # noqa: F401  (world: a fixture)
+import store_cluster
+from test_store_pages_cost import PAGES, Asked, a_world, fill, world  # noqa: F401  (world: a fixture)
 
 from ccbridge import (boardpages, boardrows, config, graphserver, overview_feed, store, store_limit, store_live, store_spool, store_tasks, tasks, termpoll, termsess, watch_round, webapi,
                       webterm, webwriter)
 
 
-@pytest.fixture
-def board(world, tmp_path):  # noqa: F811
-    db, runs = world
+def filled(w):
+    db, runs = w
     fill(db, 60, 100)
     graph = pathlib.Path(runs) / "t0000" / "graph.json"
     graph.parent.mkdir()
     graph.write_text(json.dumps({"nodes": []}))
-    yield db, runs
+    return db, runs
+
+
+@pytest.fixture
+def board(world):  # noqa: F811
+    return filled(world)
+
+
+@pytest.fixture
+def alone(tmp_path, monkeypatch):
+    """`board` in a server of this test's own: what the test does to the whole server reaches no other test."""
+    with store_cluster.private_server() as up, a_world(tmp_path, monkeypatch, up) as w:
+        yield filled(w)
 
 
 def get(page, runs):
@@ -267,15 +280,18 @@ def test_store_pages_live_outage_every_page_is_the_last_one_marked_old(board):
 
 @contextlib.contextmanager
 def frozen(db):
-    """The suite's own server of this test answers nothing: its processes are stopped, its socket still takes connections."""
+    """The server of this test alone (`alone`) answers nothing: its processes are stopped, its socket still takes connections."""
+    if not db.up["private"]:
+        raise AssertionError("this server is the whole run's: every other test would wait. Take the fixture `alone`")
     head = db.up["server"]
 
     def kids():
         got = subprocess.run(["ps", "-o", "pid=", "--ppid", str(head)], capture_output=True, text=True, check=True)
         return [int(x) for x in got.stdout.split()]
-    os.kill(head, signal_.SIGSTOP)
-    below = kids()
+    below = []
     try:
+        os.kill(head, signal_.SIGSTOP)
+        below = kids()
         for p in below:
             os.kill(p, signal_.SIGSTOP)
         yield
@@ -285,10 +301,39 @@ def frozen(db):
                 os.kill(p, signal_.SIGCONT)
 
 
-def test_store_pages_live_outage_a_server_that_answers_nothing(board, monkeypatch):
+def test_store_pages_live_outage_frozen_refuses_the_shared_server(board):
+    db, _runs = board
+    with mock.patch.object(os, "kill") as kill, pytest.raises(AssertionError, match="the whole run's"):
+        with frozen(db):
+            pass
+    assert not kill.called
+
+
+def test_store_pages_live_outage_a_frozen_server_of_its_own_is_gone_after_a_failure():
+    """The test fails, and its process may even die before it lets the server go on: no process and no folder stays, and the run's server answers."""
+    shared = store_cluster.server()
+    with pytest.raises(ZeroDivisionError):
+        with store_cluster.private_server() as up:
+            assert up["dir"] != shared["dir"] and up["server"] != shared["server"]
+            os.kill(up["server"], signal_.SIGSTOP)
+            1 / 0
+    assert not os.path.exists(up["dir"]) and not store_cluster._stat(up["server"])
+    code = ("import os, signal, sys\nsys.path.insert(0, sys.argv[1])\nimport store_cluster as s\nup = s.server(private=True)\n"
+            "print(up['dir'], up['server'], up['keeper'], flush=True)\nos.kill(up['server'], signal.SIGSTOP)\nos.kill(os.getpid(), signal.SIGKILL)\n")
+    p = subprocess.run([sys.executable, "-c", code, os.path.dirname(os.path.abspath(__file__))], env=dict(os.environ, PYTHONPATH=store_cluster.ROOT),
+                       capture_output=True, text=True, timeout=90)
+    d, pg, keeper = p.stdout.split()
+    end = time.monotonic() + 30
+    while os.path.exists(d) or store_cluster._stat(int(pg)) or store_cluster._stat(int(keeper)):
+        assert time.monotonic() < end, "it stays behind"
+        time.sleep(0.05)
+    assert store_cluster._stat(shared["server"])
+
+
+def test_store_pages_live_outage_a_server_that_answers_nothing(alone, monkeypatch):
     """The connection stays open and no answer comes: each page is the last one marked old, within its limit, `runs.json` of the writer too; then
     all goes on by itself."""
-    db, runs = board
+    db, runs = alone
     monkeypatch.setattr(store_limit, "LIMIT", 2.0)
     monkeypatch.setitem(store_limit._quiet, "until", 0.0)
     pages = "runs.json", "home.json", "eureka.json", "map.json?range=7d"
@@ -363,9 +408,9 @@ def test_store_pages_live_outage_a_locked_table_is_down_and_the_next_page_is_qui
         assert get("home.json", runs).sent[boardpages.STATE] == "ok"
 
 
-def test_store_pages_live_outage_the_panes_stay_with_a_silent_server(board, monkeypatch, tmp_path):
+def test_store_pages_live_outage_the_panes_stay_with_a_silent_server(alone, monkeypatch, tmp_path):
     """The Terminal's lists are processes: with a server that answers nothing they come within one limit, however many panes, and names come back."""
-    db, runs = board
+    db, runs = alone
     monkeypatch.setattr(store_limit, "LIMIT", 2.0)
     monkeypatch.setitem(store_limit._quiet, "until", 0.0)
     repo = tmp_path / "repo1"

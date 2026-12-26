@@ -1883,6 +1883,8 @@ the machine fails with "No space left on device". Two ways keep the tests from f
   (`test_ccbridge.Base`, `term_helpers.TermBase`, `run_node`, ...) do; a test reads the imports and names a shared helper
   that does not (`test_tmp_leaks.unowned_shared`). With an owner and a sweep of their own: the PostgreSQL folder
   (`tests/store_cluster.py`) and what a container mounts, in /var/tmp (`tests/disk_dir.py`, next section).
+- **One PostgreSQL for the whole run**: a test that does something to a whole server (stops its processes, changes its settings or roles)
+  takes one of its own, `store_cluster.private_server()`; in the run's one every other test would wait.
 - **Agents**: workers and reviewers use one `mktemp -d` folder and remove it, orchestrators use `~/.ccbridge/scratch`.
 - **The warning** (`tmpspace`): above 80% of the inodes or bytes. `$CCBRIDGE_TMP_CHECK=off` (conftest) keeps this machine's
   /tmp out of the tests' boards. Tests: `tests/test_tmp_leaks.py`.

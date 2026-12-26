@@ -60,7 +60,7 @@ class Base(unittest.TestCase):
         with contextlib.redirect_stdout(out), mock.patch("ccbridge.orchestrator.questions_text", return_value=""), \
                 mock.patch("ccbridge.orchestrator.task_view", return_value={}), \
                 mock.patch("ccbridge.orchestrator.attention", return_value=""), \
-                mock.patch("ccbridge.orchestrator.board_url", return_value="u"):
+                mock.patch("ccbridge.orchestrator.board_open", return_value="u"):
             cli_tasks.cmd_task_show(args)
         return [line for line in out.getvalue().splitlines() if line.startswith("browser ")]
 
@@ -107,7 +107,7 @@ class TestWorkerChromeFlag(Base):
                  str(self.home / "ck"), *extra])
             ret = (mock.Mock(id="t", dir="d"), [])
             with mock.patch("ccbridge.orchestrator.create_task", return_value=ret) as made, \
-                    mock.patch("ccbridge.orchestrator.board_url", return_value="u"), \
+                    mock.patch("ccbridge.orchestrator.board_open", return_value="u"), \
                     contextlib.redirect_stdout(io.StringIO()):
                 cli_tasks.cmd_task_new(ns)
             self.assertIs(made.call_args.kwargs["chrome"], want, extra)

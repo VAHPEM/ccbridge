@@ -12,7 +12,7 @@
 - `snapshot()` / `me()` / `new_entries(before, me)`: what conftest fails on: a new name that this run may have made.
   A pane dir the live board (or its panes, Ve's shell) makes meanwhile is not: its owner.json (`termsess.pane_dir`,
   written before the dir appears) records its maker's ancestry, without this pytest (pid + start) and WITH the board
-  server (graph-server.pid) or a board pane's host (state.json): positive evidence, since a chain read by ppid stops
+  server (run/board.json) or a board pane's host (state.json): positive evidence, since a chain read by ppid stops
   at a double fork, so a detached child of this run has neither (review F1). Why this signal: the maker knows its
   own ancestry at that moment; the environment is what a leaking child drops, and repo key / path / time do not
   tell a test from the board.
@@ -116,12 +116,12 @@ def lstart(pid, command=False):
 
 
 def board_server():
-    """{(pid, start)} of the live board server: the pid the real home's graph-server.pid names (`boardserver`) while
-    it runs `-m ccbridge.graphserver` (`graphserver.own_server`), its start from ps. Empty when the file is missing / bad or ps fails (no board seen: its panes count)."""
+    """{(pid, start)} of the live board server: the pid the real home's run/board.json names (`boardsock`) while
+    it runs `-m ccbridge.graphserver`, its start from ps. Empty when the file is missing / bad or ps fails (no board seen: its panes count)."""
     try:
-        with open(os.path.join(real_homes()[0], "graph-server.pid"), encoding="utf-8") as fh:
-            pid = int(fh.read().split()[0])
-    except (OSError, ValueError, IndexError, UnicodeDecodeError):
+        with open(os.path.join(real_homes()[0], "run", "board.json"), encoding="utf-8") as fh:
+            pid = int(json.load(fh)["pid"])
+    except (OSError, ValueError, KeyError, TypeError):
         return set()
     got = lstart(pid, command=True) if pid > 1 else None   # a reused pid runs another program: not the board
     return {(pid, got[0])} if got and " -m ccbridge.graphserver " in f" {got[1]} " else set()
@@ -341,7 +341,7 @@ def record_of(d):
 
 def foreign(d, own, boards, out=Outsiders()):
     """True only when `d`'s record (`record_of`) names a full chain without `own` (pid, start or None) that holds its
-    recorded "board" (`proctree.owner`: the board server named by graph-server.pid when the dir was made, so a
+    recorded "board" (`proctree.owner`: the board server named by run/board.json when the dir was made, so a
     board restart mid-suite changes nothing: review round 3) or one of `boards` ((pid, start): the board server
     now, a board pane's host), or that `out` knows. A board or host the suite itself runs under proves nothing by being
     in the chain: it may have adopted an orphan of the suite (Linux: a child subreaper)."""

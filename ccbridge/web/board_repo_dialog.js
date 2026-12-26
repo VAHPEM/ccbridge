@@ -3,36 +3,22 @@
    Terminal tab. `open` previews first (POST /api/term/repos/delete {repo} or /api/term/repos/forget {path}: nothing
    changes), then shows an in-page dialog (never window.confirm): the focus starts on Cancel, one click on the red
    button sends the confirm (the repo's name; the server checks it). `makeApi` is the board page's own way to the same
-   endpoints: the Terminal login cookie plus X-CCB-Token (GET /api/term/token), kept in memory only. */
+   endpoints: the app's window adds its login to every request, so a page never holds one. */
 (function () {
   "use strict";
   const isStr = (v) => typeof v === "string";
   const str = (v) => (isStr(v) ? v : "");
-  const OPEN_CMD = "ccbridge term open";
+  const LOCKED = "Press F5 to log in again. If that does not help, close the window and open it again.";
 
   /** The endpoints' calls for a page without the Terminal tab: api(method, path, body) -> json; a 401 throws an error
-   *  with status 401 (no / old login cookie), another status its server text. */
+   *  with status 401 (no login, or an old one), another status its server text. */
   function makeApi(fetchFn) {
-    let token = null;
-    const locked = () => { const e = new Error("locked"); e.status = 401; return e; };
-    async function getToken() {
-      if (token) return token;
-      const res = await fetchFn("/api/term/token", { cache: "no-store", credentials: "same-origin", redirect: "error" });
-      if (res.status === 401) throw locked();
-      if (res.status !== 200) throw new Error("token refused (HTTP " + res.status + ")");
-      const j = JSON.parse(await res.text());
-      if (!j || !isStr(j.token) || !j.token || j.token.length > 200) throw new Error("bad token answer");
-      token = j.token;
-      return token;
-    }
-    async function api(method, path, body, retried) {
+    return async function api(method, path, body) {
       if (!isStr(path) || !path.startsWith("/api/term/")) throw new Error("refused path");
-      const tok = await getToken();
-      const opts = { method, headers: { "X-CCB-Token": tok }, cache: "no-store", credentials: "same-origin", redirect: "error" };
+      const opts = { method, headers: {}, cache: "no-store", credentials: "same-origin", redirect: "error" };
       if (body) { opts.headers["Content-Type"] = "application/json"; opts.body = JSON.stringify(body); }
       const res = await fetchFn(path, opts);
-      if (res.status === 401) { token = null; throw locked(); }
-      if (res.status === 403 && !retried) { if (token === tok) token = null; return api(method, path, body, true); }
+      if (res.status === 401) { const e = new Error("locked"); e.status = 401; throw e; }
       const text = await res.text();
       let j = null;
       try { j = JSON.parse(text); } catch (e) { j = null; }
@@ -42,8 +28,7 @@
         throw err;
       }
       return j || {};
-    }
-    return api;
+    };
   }
 
   /** "Its N runs' history goes to the Trash too." (null: no history to say) */
@@ -113,9 +98,7 @@
     const no = button("tb", usable ? "Cancel" : "Close", d.cancel);
     box.append(el("p", "tdt", (forget ? "Remove “" : "Delete “") + name + (forget ? "” from the list?" : "”?")));
     if (locked) {
-      box.append(el("p", "tderr", "The Terminal login is needed first: in a terminal on this computer run"));
-      box.append(el("p", null, OPEN_CMD));
-      box.append(el("p", null, "and open the link it prints, then try again."));
+      box.append(el("p", "tderr", "The Terminal login is over. " + LOCKED));
       row.append(no);
     } else if (!usable) {
       box.append(el("p", "tderr", (forget ? "It cannot be removed: " : "It cannot be deleted: ") +
@@ -166,6 +149,6 @@
     return d;
   }
 
-  const api = { open, makeApi, historyLine, OPEN_CMD };
+  const api = { open, makeApi, historyLine, LOCKED };
   if (typeof module !== "undefined" && module.exports) module.exports = api; else window.ccbRepoDialog = api;
 })();

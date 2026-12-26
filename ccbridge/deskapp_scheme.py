@@ -32,6 +32,29 @@ Object.defineProperty(window, "ccbShell", { value: Object.freeze({ post: (text) 
 """
 
 
+# The middle click's paste, `text` = the primary selection: into the terminal or the text field under the pointer
+PASTE_JS = """
+const el = document.elementFromPoint(x, y), term = el && el.closest(".xterm");
+const box = term ? term.querySelector("textarea") : el && el.closest("input, textarea");
+if (!box) return;
+box.focus();
+if (!term) { document.execCommand("insertText", false, text); return; }
+const data = new DataTransfer();
+data.setData("text/plain", text);
+box.dispatchEvent(new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true }));
+"""
+
+# Resolves when the page gets the Backspace sent after it: one waiter for each, in order. Sent before the key itself
+TAKEN_JS = """
+if (!window.ccbTaken) {
+  window.ccbTaken = [];
+  addEventListener("keydown", (e) => {        // `code`: also one the input method took (keydown 229)
+    if ((e.code === "Backspace" || e.key === "Backspace") && ccbTaken.length) ccbTaken.shift()();
+  }, true);
+}
+await new Promise((taken) => ccbTaken.push(taken));
+"""
+
 def shell(g, message):
     """-> the content manager of a WebView whose page may post texts to `message`: the board's own page only."""
     W = g.WebKit2

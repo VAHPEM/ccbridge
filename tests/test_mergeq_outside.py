@@ -3,6 +3,7 @@
 `tests/OUTSIDE_BOX` and `tests/run_suite.sh --outside`, which it uses here."""
 import json
 import os
+import re
 import signal
 import subprocess
 import sys
@@ -430,7 +431,8 @@ def test_the_list_names_files_and_patterns_that_are_there():
     files = box_hides.listed()
     assert files and all((ROOT / f).is_file() for f in files)
     assert not [p for pats in files.values() for p in pats if not list(ROOT.glob(p))]
-    uses = {f"tests/{p.name}" for p in (ROOT / "tests").glob("test_*.py") if "box_hides.why(" in p.read_text(encoding="utf-8")}
+    asks = re.compile(r"box_hides\.why\(|^from test_\w+ import .*\bsd\b", re.M)          # itself, or by another file's private systemd (`sd`)
+    uses = {f"tests/{p.name}" for p in (ROOT / "tests").glob("test_*.py") if asks.search(p.read_text(encoding="utf-8"))}
     assert uses - {"tests/test_mergeq_outside.py"} == set(files)
 
 

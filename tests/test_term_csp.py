@@ -2,22 +2,20 @@
 """The board page's Content-Security-Policy lets the vendored xterm.js render and nothing more: scripts 'self' only,
 styles 'self' plus exactly the two inline kinds xterm needs (<style> elements: style-src-elem; style="" on cells for
 24-bit colours: style-src-attr). Static checks of the header and of xterm's build, and (when Google Chrome is
-installed) a headless render through the real board server: text drawn, a truecolor cell red, no CSP violation."""
-import html
+installed) a headless render through the real board server and the app's shell: text drawn, a truecolor cell red, no CSP violation."""
 import json
-import os
 import re
 import shutil
-import subprocess
-import tempfile
+import time
 import unittest
 
+from chrome_page import CHROME
+from chrome_shell import page
 from test_webapi import ROOT, WebBase
 
 from ccbridge import webapi
 
 VENDOR = ROOT / "ccbridge" / "web" / "vendor" / "xterm"
-CHROME = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
 
 
 def directives(csp):
@@ -82,22 +80,18 @@ setTimeout(done, 100);
 """
 
 
-@unittest.skipUnless(os.access(CHROME, os.X_OK), "Google Chrome not installed")
+@unittest.skipIf(CHROME is None, "Chrome not installed")
 class TestCspXtermChrome(WebBase):
     def test_csp_xterm_renders_in_chrome_under_board_csp(self):
         (self.web / "probe.html").write_text(PAGE)
         (self.web / "probe.js").write_text(PROBE)
         (self.web / "raf.js").write_text(RAF)
         shutil.copytree(VENDOR, self.web / "vendor" / "xterm")
-        prof = tempfile.mkdtemp(prefix="ccbridge-csp-chrome-")
-        self.addCleanup(shutil.rmtree, prof, True)
-        url = f"http://127.0.0.1:{self.port}/web/probe.html"
-        p = subprocess.run([CHROME, "--headless=new", "--disable-gpu", "--no-first-run", "--no-default-browser-check",
-                            f"--user-data-dir={prof}", "--virtual-time-budget=8000", "--dump-dom", url],
-                           capture_output=True, text=True, timeout=90)
-        m = re.search(r'<pre id="out">([^<]*)</pre>', p.stdout)
-        self.assertIsNotNone(m, p.stderr[-1500:])
-        out = json.loads(html.unescape(m.group(1)))
+        with page(None, "/web/probe.html") as (_shell, _call, js):
+            end = time.monotonic() + 30
+            while (said := js("(document.getElementById('out') || {}).textContent")) in (None, "pending") and time.monotonic() < end:
+                time.sleep(0.05)
+        out = json.loads(said)
         self.assertEqual(out, {"text": "REDTRUE RED16", "truecolor": "rgb(255, 0, 0)", "palette": "rgb(204, 0, 0)",
                                "violations": []})
 

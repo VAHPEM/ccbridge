@@ -1,7 +1,6 @@
 # -*- coding: utf-8 -*-
 """GET /api/term/eurekas[?repo=K] (G-13 design "Eureka tab"): the Eureka tab's rows, and the WebSocket's Eureka pane
-check. `webterm.route` calls `route` after the same checks as `/api/term/panes`: loopback Host (graphserver), an own
-or no Origin, the login cookie, `X-CCB-Token`. With `repo` (a key of the Terminal repo list, else 404):
+check. `webterm.route` calls `route` after the same checks as `/api/term/panes`: a live login. With `repo` (a key of the Terminal repo list, else 404):
 {"repo": K, "max", "memory": {"ok": bool|null, "why"}, "eurekas": [row], "v"}; without: the same rows for every
 Terminal repo plus every repo with a live Eureka or open REQs (an app-owned Eureka of a repo never opened in the
 Terminal tab), "repo": null. Row: {"repo": key, "pid": 7|"e:<owner>", "owner", "label", "state": running | exited |

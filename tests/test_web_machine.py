@@ -362,11 +362,7 @@ class Sleep(Base):
 
     def test_web_machine_sleep_needs_the_boards_checks(self):
         body = {"op": "sleep"}
-        bad = [{}, {"Origin": self.origin, "X-CCB-Token": self.token}, self.auth(**{"X-CCB-Token": "0" * 64}),
-               self.auth(Origin="http://evil.example"), {"Origin": self.origin, "Cookie": self.cookie}]
-        for h in bad:
-            self.assertIn(self.req(OP, "POST", headers=h, body=body)[0], (401, 403), h)
-        self.assertIn(self.req(OP, "POST", host="evil.example", headers=self.auth(), body=body)[0], (400, 403, 421))
+        self.locked_out(OP, "POST", body)
         self.assertEqual(self.req(OP, "GET", headers=self.auth())[0], 405)
         for b in ({}, {"op": "restart"}, {"op": ["sleep"]}, {"op": "sleep", "url": "http://x"}, {"op": "sleep", "level": 2}):
             self.assertEqual(self.post(OP, b)[0], 400, b)

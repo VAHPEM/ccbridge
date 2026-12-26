@@ -8,7 +8,7 @@ import os
 import subprocess
 import time
 
-from . import (commit_author, ext, graphserver, jobs, joinmerge, ledgerio, mergeq, orch_incommit, orch_reqtasks, review_need, stream, tasks, untrusted,
+from . import (boardserver, commit_author, ext, graphserver, jobs, joinmerge, ledgerio, mergeq, orch_incommit, orch_reqtasks, review_need, stream, tasks, untrusted,
                worktree)
 from .runner import beacon_env, notify
 from .orch_base import (
@@ -288,17 +288,16 @@ def finish_close(t, cfg, out, res, queued=False):
 
 def restart_board(cfg, repo):
     """After a finish merged into `repo` or committed in it (checkout mode): when that is the checkout this ccbridge runs from and the running board server
-    started from other code (its record on the socket, else the port's `X-Ccbridge-Code`; static files are read per request, Python is not),
+    started from other code (its record; static files are read per request, Python is not),
     `ledgerio.ensure_server` replaces it, by its own rules (never from a worktree or a copy). Terminal pane hosts
     are detached processes and live on. No server answering: none is started. -> output lines; never raises."""
     try:
         if not any(_same(repo, d) for d in [graphserver.PKG.parent] + [d for _, d in ext.plugin_dirs(cfg)]):
             return []    # neither ccbridge's own checkout nor a plugin repo the board loads
-        ours, code = ledgerio._probe(ledgerio.server_url(cfg) + "/")       # on its socket, else on the port
-        if not ours or code == graphserver.current_code():     # a fresh process's: the runner's code is older
+        rec = boardserver.running()
+        if not rec or rec.get("code") == graphserver.current_code():     # a fresh process's: the runner's code is older
             return []
-        url, what = ledgerio.ensure_server(cfg)
-        return [f"run board {url}: {what}"]
+        return [f"run board: {ledgerio.ensure_server(cfg)}"]
     except Exception as e:  # noqa: BLE001 - the work is in: a restart failure must not fail the finish
         return [f"run board not restarted: {stream.one_line(str(e), 300)}. Run `ccbridge serve`"]
 

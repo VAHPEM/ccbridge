@@ -78,7 +78,7 @@ def cmd_task_new(args):
     print("\n".join(mast_lines + lines))
     print(f"  dossier {t.dir}")
     print(cli_names.line(t))
-    print(f"  run board: {orchestrator.board_url(cfg, t.id)}" + (f" (plan {plan})" if plan else ""))
+    print(f"  run board: {orchestrator.board_open(cfg, t.id)}" + (f" (plan {plan})" if plan else ""))
     if not args.model and not rq.get("req"):     # Ve's rule: model by task kind; the default stays as it is
         print(MODEL_HINT)
     if args.wait:
@@ -158,7 +158,7 @@ def show_parts(cfg, t):
     say(f"run {d.get('beacon_run')} · mode {d.get('permission_mode')} · model {d.get('model') or 'default'}"
           f" · wired {bool(d.get('wired'))}"
           + (" (was wired before)" if d.get("pre_wired") else ""))
-    say(f"run board: {orchestrator.board_url(cfg, t.id)}")
+    say(f"run board: {orchestrator.board_open(cfg, t.id)}")
     if d.get("plan"):
         say(f"plan {d['plan']}")
     if small_path.show(d):

@@ -28,9 +28,10 @@ class WSBase(ServerBase):
         self.assertEqual((st, doc), (200, {"pane": 0, "state": "running"}))
 
     def open(self, pane=0):
-        c = self.ws(f"/api/term/ws?repo={self.key}&pane={pane}&token={self.token}")
+        c = self.ws(f"/api/term/ws?repo={self.key}&pane={pane}")
         self.addCleanup(c.close_sock)
         self.assertEqual(c.status, 101, c.head)
+        self.assertTrue(c.head.startswith("HTTP/1.1 101 "), c.head)          # RFC 6455: a strict client refuses HTTP/1.0 here
         return c
 
 
@@ -46,13 +47,12 @@ class TestHandshake(WSBase):
         self.assertEqual(termws.accept_key("dGhlIHNhbXBsZSBub25jZQ=="), "s3pPLMBiTxaQ9kYGzzhZRbK+xOo=")
 
     def test_bad_version_426_bad_key_400(self):
-        q = f"/api/term/ws?repo={self.key}&pane=0&token={self.token}"
+        q = f"/api/term/ws?repo={self.key}&pane=0"
         for hdrs, want in (({"Sec-WebSocket-Version": "8"}, 426), ({"Sec-WebSocket-Key": "short"}, 400)):
-            st, h, body = self.req(q, headers=dict({"Origin": self.origin, "Cookie": self.cookie, "Upgrade": "websocket",
-                                                    "Connection": "Upgrade", "Sec-WebSocket-Version": "13",
+            st, h, body = self.req(q, headers=dict({**self.auth(), "Upgrade": "websocket", "Connection": "Upgrade", "Sec-WebSocket-Version": "13",
                                                     "Sec-WebSocket-Key": "dGhlIHNhbXBsZSBub25jZQ=="}, **hdrs))
             self.assertEqual(st, want, body)
-        st, _, _ = self.req(q, headers={"Origin": self.origin, "Cookie": self.cookie})   # a plain GET: no upgrade
+        st, _, _ = self.req(q, headers=self.auth())   # a plain GET: no upgrade
         self.assertEqual(st, 400)
 
 

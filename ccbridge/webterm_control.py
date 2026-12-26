@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """GET / POST /api/term/control: the board header's Stop all / Restart all (`web/control.js`). `webterm.route` calls
-`route` only after the checks every pane endpoint has: loopback Host (graphserver), an own or no Origin, the login
-cookie, `X-CCB-Token` (GET too: it reveals plans and panes).
+`route` only after the checks every pane endpoint has: a live login
+(GET too: it reveals plans and panes).
 GET -> `{**stopall.status(), "orphans": orch_handoff.orphans()}`; `?preview=stop` adds `"preview":
 stopall.stop_all(BY, dry_run=True)`, `?preview=restart` `stopall.restart_all(BY, dry_run=True)`; another preview: 400.
 POST {"action": "stop", "mode": "safe" | "now"} -> `stop_all(BY, mode=...)` (default safe; while a safe stop waits,

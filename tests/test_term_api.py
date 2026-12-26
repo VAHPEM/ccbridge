@@ -6,14 +6,13 @@ import failure is a 500 naming the launcher, never a silent shell), and the exis
 Harmless children only (never `claude`), temp home."""
 import json
 import sys
-import threading
 import unittest
 from unittest import mock
 
-from ports import own_port
+from board_http import serve
 from term_helpers import ServerBase, alive, key_of, sh, wait_until
 
-from ccbridge import graphserver, termauth, termsess
+from ccbridge import termsess
 
 REAL_PANE_COMMAND = termsess.pane_command          # before TermBase patches it
 
@@ -101,7 +100,7 @@ class TestWebSocketEndToEnd(ServerBase):
     def test_ws_session(self):
         termsess.pane_command = sh("stty size; while read l; do echo \"got:$l\"; stty size; done; exit 3")
         self.post("/api/term/start", {"repo": self.key, "pane": 0})
-        c = self.ws(f"/api/term/ws?repo={self.key}&pane=0&token={self.token}")
+        c = self.ws(f"/api/term/ws?repo={self.key}&pane=0")
         self.addCleanup(c.close_sock)
         self.assertEqual(c.status, 101)
         out, _ = c.read_until(lambda o: b"24 80" in o)              # replay: the first output
@@ -117,23 +116,16 @@ class TestWebSocketEndToEnd(ServerBase):
 
     def test_reattach_after_server_restart(self):
         self.post("/api/term/start", {"repo": self.key, "pane": 2})
-        c = self.ws(f"/api/term/ws?repo={self.key}&pane=2&token={self.token}")
+        c = self.ws(f"/api/term/ws?repo={self.key}&pane=2")
         c.text({"type": "input", "data": "kept\n"})
         c.read_until(lambda o: o.count(b"kept") >= 2)
         self.srv.shutdown()
         self.srv.server_close()
         c.close_sock()
-        port = own_port(self.addCleanup)                                           # the restarted board server
-        srv = graphserver.make_server(port, self.runs, web_dir=self.web)
-        threading.Thread(target=srv.serve_forever, args=(0.05,), daemon=True).start()
-        self.addCleanup(lambda: (srv.shutdown(), srv.server_close()))
-        self.srv, self.port, self.origin = srv, port, f"http://127.0.0.1:{port}"
-        st, _, body = self.req(f"/api/term/panes?repo={self.key}", headers=self.auth())
-        self.assertEqual(st, 401)                                    # R2 A02: a login is bound to its port
-        self.cookie = f"{termauth.cookie_name(port)}={termauth.new_login(port, self.secret)}"
+        self.srv = serve(self.runs, self.addCleanup, web_dir=self.web)     # the restarted board: the login still counts
         st, _, body = self.req(f"/api/term/panes?repo={self.key}", headers=self.auth())
         self.assertEqual(json.loads(body)["panes"][0]["state"], "running")
-        c2 = self.ws(f"/api/term/ws?repo={self.key}&pane=2&token={self.token}")
+        c2 = self.ws(f"/api/term/ws?repo={self.key}&pane=2")
         self.addCleanup(c2.close_sock)
         out, _ = c2.read_until(lambda o: o.count(b"kept") >= 2)
         self.assertGreaterEqual(out.count(b"kept"), 2)
@@ -149,7 +141,7 @@ class TestRaces(ServerBase):
         a, b = so.socketpair()
         b.close()
         with mock.patch.object(termsess, "attach", lambda key, pane: a):
-            c = self.ws(f"/api/term/ws?repo={self.key}&pane=1&token={self.token}")
+            c = self.ws(f"/api/term/ws?repo={self.key}&pane=1")
             self.addCleanup(c.close_sock)
             _, ex = c.read_until(lambda o: False)
         self.assertEqual(ex, {"type": "exit", "code": 9})
@@ -161,7 +153,7 @@ class TestRaces(ServerBase):
         a, b = so.socketpair()
         b.close()
         with mock.patch.object(termsess, "attach", lambda key, pane: a):
-            c = self.ws(f"/api/term/ws?repo={self.key}&pane=2&token={self.token}")
+            c = self.ws(f"/api/term/ws?repo={self.key}&pane=2")
             self.addCleanup(c.close_sock)
             _, ex = c.read_until(lambda o: False)
         self.assertIsNone(ex)
@@ -222,13 +214,12 @@ class TestBoardUnchanged(ServerBase):
         self.assertEqual(self.req("/api/runs.json")[0], 200)
         self.assertEqual(self.req("/")[0], 200)
         for path in ("/api/term/", "/api/term/nothing", "/api/term", "/api/termx", "/term", "/x/graph.html",
-                     "/api/term/token/x"):
+                     "/api/term/token", "/api/term/login"):
             st, _, _ = self.req(path, headers=self.auth())
             self.assertEqual(st, 404, path)
-        for path in ("/api/runs.json", "/", "/api/term/nothing", "/api/term/token"):
+        for path in ("/api/runs.json", "/", "/api/term/nothing", "/api/term/token", "/api/term/login"):
             st, h, _ = self.req(path, "POST", headers=self.auth(), body={})
             self.assertEqual(st, 405, path)
-        self.assertEqual(self.req("/api/term/token", "POST", headers=self.auth(), body={})[1]["allow"], "GET")
         st, h, _ = self.req("/api/term/start", headers=self.auth())
         self.assertEqual((st, h["allow"]), (405, "POST"))
         st, h, _ = self.req("/api/runs.json", "PUT")

@@ -7,7 +7,7 @@ answers before a byte is sent: the kernel names the peer's user id, which must b
 record's. `person(uid)` is the one place that decides who calls (`graphserver.BoardServer` asks it for each connection).
 
 A path in the kernel's address holds 107 bytes, a home can be longer: both ends go through `/proc/self/fd/<the folder>`.
-Linux only; elsewhere every call says so (`NotOwn`) and the board stays on its port. Standard library only."""
+Linux only; elsewhere every call says so (`NotOwn`), and there is no board. Standard library only."""
 import contextlib
 import fcntl
 import http.client
@@ -20,6 +20,8 @@ import time
 from . import config, jobs, proctree
 
 BY_VAR, WHY_VAR = "CCBRIDGE_BOARD_BY", "CCBRIDGE_BOARD_WHY"      # from the starter to the record, never to a pane
+LOGIN = "X-CCB-Login"                                              # the header that carries a login (`termauth`)
+LINUX_ONLY = "Linux only: the run board and its app do not exist on this system."
 SETTLE = 0.5            # s that `connect` gives a board which listens but is not recorded yet
 STATE_WAIT = 2.0        # s that `state` waits for a board that takes no connection
 LOCK_WAIT = 1.0         # s that `listen` tries: `let_go` of another process holds the lock for an instant
@@ -55,7 +57,7 @@ class Listener(socket.socket):
 
 def _linux_only():
     if not proctree._linux():
-        raise NotOwn("Linux only: ccbridge's board has no private socket on this system.")
+        raise NotOwn(LINUX_ONLY)
 
 
 def run_dir():
@@ -255,26 +257,12 @@ class _Connection(http.client.HTTPConnection):
         raise ConnectionError("the connection to the board ended")
 
 
-def _login_headers(login):
-    """The port's own rules (Host, Origin, cookie) hold on the socket too while the port exists."""
-    from . import termauth
-    port = int(config.load()["graph_port"])
-    at = {"Host": f"127.0.0.1:{port}"}
-    if login:
-        at.update({"Cookie": f"{termauth.cookie_name(port)}={login}", "Origin": f"http://127.0.0.1:{port}",
-                   "Sec-Fetch-Site": "same-origin"})
-    return at
-
-
 def request(method, path, headers=None, body=b"", login=None, timeout=None, connect=connect):
     """One HTTP request on one new connection, never sent twice -> (status, [(name, value)], body).
     `timeout`: seconds without a byte of the answer, then TimeoutError; None: no limit (`connect` keeps its own).
     Stopped / NotOwn: nothing was sent. ConnectionError: it was sent, and the connection ended before the whole answer,
-    so the board may have done it. `headers` win over the ones made here (`login`: a value of `termauth.new_login`)."""
-    given = dict(headers or {})
-    names = {k.lower() for k in given}
-    if login or "host" not in names:
-        given.update((k, v) for k, v in _login_headers(login).items() if k.lower() not in names)
+    so the board may have done it. `login`: a value of `termauth.new_login`."""
+    given = dict(headers or {}, **({LOGIN: login} if login else {}))
     try:
         sock = connect()
     except OSError as e:                             # `boarddial.Client.connect`: its line is down, too many streams

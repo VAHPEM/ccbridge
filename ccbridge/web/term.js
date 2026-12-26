@@ -1,17 +1,16 @@
 /* ccbridge run board, Terminal tab (#/terminal[/<repo key>]): a repo column on the left ("+ New" creates a repository),
    then the repo's panes in a grid that fills the screen (term.css: at most 5 Claude Code and the terminal, 3x2 on a
-   large screen, 2x3 on a smaller one; a phone shows one, picked in a strip above it). Opening a repo starts Claude Code 1 (pane 1) only, and only
+   large screen, 2x3 on a smaller one). Opening a repo starts Claude Code 1 (pane 1) only, and only
    when the server lists it (a closed one is not); going back to one kept alive (term_keep.js) starts nothing; "+" (title row) adds panes. The shell's card shows only while its
    pane runs (or ended by itself with the page open): Stop or x removes it. A pane's header x closes it after an
    in-page confirm and the layout shrinks (a Claude pane's only while the repo has another one); Maximize works per
    pane; every layout change refits the terminals. A sixth Claude pane (from before the limit was 5) keeps its card and
    runs on until it is closed; it is never started anew. Eureka panes (7, `e:<owner>`) have no card here, even while they run: the Eureka page (eureka.js) shows
    them, with these parts (L.parts) as its card chrome and connection.
-   The browser side of Contract A (/api/term/*, one WebSocket per pane). board.js loads this file only on the Terminal
+   The browser side of Contract A (/api/term/*, one stream per pane). board.js loads this file only on the Terminal
    route and hands it a persistent host element that its DOM patcher never touches. Without xterm.js every pane says so
    and the rest keeps working. Every text from the server goes into the DOM with textContent / setAttribute on fixed
-   names. Login (review R1 F1): board.js takes the secret out of the URL fragment (`#/terminal?k=<secret>`, what
-   `ccbridge term open` opens) and hands it over (env.loginSecret / login()).
+   names.
    This file is the entry: opening / closing a repo, show / hide. The rest is in term_*.js (classic scripts sharing `L`,
    window.ccbTermParts), which this file loads itself, so the page needs nothing but term.js: window.ccbTerm is a promise
    (board.js awaits it) that rejects when a part is missing or broken, and board.js shows its "could not be loaded" note.
@@ -19,7 +18,7 @@
 (function () {
   "use strict";
   const node = typeof module !== "undefined" && module.exports;
-  const PARTS = ["select", "core", "menu", "repos", "top", "conn", "keys", "touch", "pace", "card", "poll", "keep"];                // the view's parts in order, after "base"
+  const PARTS = ["select", "core", "menu", "repos", "top", "conn", "keys", "pace", "card", "poll", "keep"];                // the view's parts in order, after "base"
   let L = null;                                                        // term_base.js's shared object, once all registered
 
   /** env: document, window, fetch, setTimeout, clearTimeout, openPane, ResizeObserver, loadAsset(url) -> Promise,
@@ -30,7 +29,7 @@
     const A = { env };
     for (const part of L.parts) part(A);
     const { S, closeMenu, dropAsk, dispose, renderList, el, button, openMenu, addPane, buildPane, main, paintGrid,
-      api, reposVersion, gotWaiting, ensureAdapter, paneBy, mount, setListed, settle, schedulePoll, lockedCmd, loadRepos, getToken, login, host, plansChanged } = A;
+      api, reposVersion, gotWaiting, ensureAdapter, paneBy, mount, setListed, settle, schedulePoll, loadRepos, host, plansChanged } = A;
 
     function closeRepo() {
       S.gen++;
@@ -39,8 +38,7 @@
       if (S.pollTimer !== null) { env.clearTimeout(S.pollTimer); S.pollTimer = null; }
       for (const p of S.panes) dispose(p);
       S.panes = [];
-      S.grid = S.strip = S.count = null;
-      S.solo = null;
+      S.grid = S.count = null;
       S.plus = null;
       S.open = null;
       S.max = null;
@@ -65,11 +63,8 @@
       plusBox.append(S.plus);
       const title = el("div", "ttitle");
       S.count = el("span", "tcount");
-      S.strip = el("div", "tstrip");                          // a phone's pane picker (term_top.js)
-      S.strip.setAttribute("role", "group");
-      S.strip.setAttribute("aria-label", "panes");
       title.append(el("h1", null, repo.name), S.count, plusBox, el("span", "pill", shortPath(repo.path)));
-      main.replaceChildren(title, S.strip, grid);
+      main.replaceChildren(title, grid);
       paintGrid();
       readPanes(repo, gen);
     }
@@ -121,14 +116,13 @@
       closeRepo();
       A.dropKept();
       const box = el("div", "tempty tbig tlocked");
-      box.append(el("p", null, LOCKED), lockedCmd());
-      if (S.loginErr) box.append(el("p", "tbad", S.loginErr));
+      box.append(el("p", null, "The terminal is locked. " + LOCKED));
       main.replaceChildren(box);
     }
     /** Make the right side match S.key once the repo list is known. */
     function sync() {
       if (!S.shown) return;
-      if (S.locked) { if (!S.loginP) lockedView(); return; }
+      if (S.locked) { lockedView(); return; }
       if (S.repos) A.dropKept((key) => !S.repos.some((r) => r.key === key));
       if (S.repos === null) { if (S.open === null) placeholder(S.reposErr || "Loading…"); return; }
       const repo = S.key ? S.repos.find((r) => r.key === S.key) : null;
@@ -146,7 +140,7 @@
       S.want = null;
       const p = paneBy(n);
       if (!p || !L.cards(S.panes.map((q) => q.def.pane)).includes(n)) return;
-      S.max = S.solo = n;
+      S.max = n;
       paintGrid();
     }
     /** The Terminal route shows `key` (null: none picked), `pane` (0-6 or null) alone. Idempotent: the board calls it
@@ -160,7 +154,7 @@
       if (!first && key === S.key) { focusWanted(); return; }
       S.key = key;
       renderList();
-      if (first) { A.watchMachine(true); A.readMachine(); loadRepos(); getToken().catch(() => {}); ensureAdapter(); }   // a 401 here shows the locked note at once
+      if (first) { A.watchMachine(true); A.readMachine(); loadRepos(); ensureAdapter(); }
       sync();
     }
     /** Leaving the Terminal route: every socket is closed (the panes keep running on the server). */
@@ -176,8 +170,7 @@
       main.replaceChildren();
     }
     Object.assign(A, { closeRepo, sync, show });
-    if (env.loginSecret) login(env.loginSecret);
-    return { host, show, hide, login, plansChanged, state: S };
+    return { host, show, hide, plansChanged, state: S };
   }
 
   /** The module, once term_base.js and every part ran; throws when one did not (a script that fails while it runs still

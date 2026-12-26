@@ -31,7 +31,7 @@ A new `ccbridge/*.py` gets a row here and there, one in `macos/` here and in `do
 | `stopall.py` `stopall_items.py` `stopall_parts.py` `stopall_merge.py` `stopall_vms.py` `stopall_bg.py` `stopall_safe.py` `cli_stopall.py` `launchlog.py` `pause.py` `pause_back.py` `pause_step.py` `pause_ollama.py` `cli_pause.py` | stop, pause |
 | `worktree.py` `graphserver.py` | git: commit, merge, backups; board server |
 | `ptyhost.py` `ptymodes.py` `termws.py` `termframe.py` | PTY host, DEC modes, WebSocket, last frame |
-| `termsess.py` `termctx.py` `termrestart.py` `termasleep.py` `termnext.py` `termctxrestart.py` `ctxsched.py` `termscan.py` `termhook.py` `termask.py` `termhandoff.py` `termwait.py` `termnotify.py` `ntfy.py` `termidle.py` `termpoll.py` | panes, poll |
+| `termsess.py` `termctx.py` `termrestart.py` `termasleep.py` `termlimit.py` `termagents.py` `termnext.py` `termctxrestart.py` `ctxsched.py` `termscan.py` `termhook.py` `termask.py` `termhandoff.py` `termwait.py` `termnotify.py` `ntfy.py` `termidle.py` `termpoll.py` | panes, poll |
 | `termrecord.py` `termrestore.py` `termclose.py` | restore; close |
 | `webterm.py` `webterm_control.py` | `/api/term/*`, control |
 | `term_server.py` `term_start.py` `boardforward.py` | terminal server: itself, its start and watch, the board's way to it |

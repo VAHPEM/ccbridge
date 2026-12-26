@@ -711,6 +711,15 @@ pane shows its earlier output again, above one separator line. Restarts are logg
 started before this feature shows "rules updated: Restart to apply (keeps the conversation)" and is never restarted by
 itself.
 
+**Cut by the usage limit.** A Claude or Eureka pane whose turn the usage limit cut is started again by itself, once per
+failure, when usage is back; until then no restart is spent on it and the board says "waits for usage". Usage counts as
+back when a later turn of another pane ended well, or when a small probe gets an answer: the smallest Claude model says
+one word, on your subscription, at most every 5 minutes and only while a pane stands at the limit
+(`ccbridge config pane_usage_probe=false` turns the probe off, `pane_auto_restart=false` all of it). The reset time in
+the message is not trusted: usage can come back earlier (bought credit). The rules of a restart hold (idle, no unsent
+text, no open question, no pause); a background command of the pane blocks it and is never killed, and the board's line
+says so. By hand: Stop, then Start, in the Terminal tab; an owner's Eureka: `ccbridge eureka restart --repo R --owner O`.
+
 **Restart at a context size (`pane_ctx_restart`, off by default).** For REQ-22's measurement a pane can also restart
 when its conversation gets long, rules unchanged: `ccbridge config 'pane_ctx_restart={"ccbridge": 150000}'` (a repo
 name, or `"ccbridge:2"` for one pane; a number of tokens, at least 50000, or false; `{}` = off everywhere, the default). Panes 1-6 only,

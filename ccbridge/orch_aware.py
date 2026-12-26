@@ -304,7 +304,7 @@ def unarmed(to):
                 if not ident or not ({ident, "all", f"repo:{repoid.name(repo)}"} & set(to)):
                     continue
                 act = jobs.read_json(d / "activity.json", {})
-                if not (isinstance(act, dict) and act) or termrestart._turn(act):
+                if not (isinstance(act, dict) and act) or termrestart._turn(act, d):
                     continue
                 got = termscan.scan(d)
                 if got is not None and termscan.armed(d) is False:

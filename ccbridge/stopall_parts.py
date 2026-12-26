@@ -208,7 +208,7 @@ def stop_pane(x, own=None):
     from . import termrestart, termsess
     d = termsess.pane_path(x["key"], x["pane"])
     act = termrestart._json(d / "activity.json")
-    mid = bool(act) and bool(termrestart._turn(act))
+    mid = bool(act) and bool(termrestart._turn(act, d))
     try:
         armed = termrestart.note_watch(d, x["pane"])
     except StoreError:                          # what the pane owns cannot be asked: its stop goes on, its watch is armed again

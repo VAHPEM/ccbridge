@@ -12,6 +12,8 @@ import sys
 
 import pytest
 
+import disk_dir
+
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DOC = os.path.join(ROOT, "docs", "design", "STORE.md")
 TOOLS = os.path.join(ROOT, "tests", "tools")
@@ -313,11 +315,11 @@ def with_driver(b):
 
 
 @pytest.fixture(scope="module")
-def checks(tmp_path_factory):
-    d = str(tmp_path_factory.mktemp("pg"))
+def checks():
     argv, env = with_driver(bench())
     try:
-        r = subprocess.run(argv + ["-c", CHECKS, TOOLS, d], env=env, capture_output=True, text=True, timeout=180)
+        with disk_dir.folder() as d:            # without PostgreSQL's programs here a container mounts it
+            r = subprocess.run(argv + ["-c", CHECKS, TOOLS, d], env=env, capture_output=True, text=True, timeout=180)
     except FileNotFoundError:
         pytest.skip("no psycopg2, and no uv to fetch it for this run")
     if "no PostgreSQL 18 here" in r.stderr:

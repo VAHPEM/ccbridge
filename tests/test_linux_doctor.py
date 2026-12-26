@@ -53,7 +53,7 @@ class Base(unittest.TestCase):
                   mock.patch.object(proctree, "PS", self.claude),          # any program: whether it is there
                   mock.patch.object(cli_admin, "_coach_row", lambda cfg, row: None),
                   mock.patch.object(cli_admin, "_version_of", lambda prog: "1"),
-                  mock.patch.object(boardserver, "_answers", lambda url: False),
+                  mock.patch.object(boardserver, "running", lambda: None),
                   mock.patch("ccbridge.cli_stray.stray_rows", lambda row: None),
                   mock.patch("ccbridge.cli_pause.doctor_row", lambda row: None),
                   mock.patch.object(reqbg_bwrap, "probe", lambda home=None: None),

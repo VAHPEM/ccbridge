@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """Deleting a repo from the Terminal tab: the sidebar's delete control and its in-page dialog (node, against the
-harness's fake server), and POST /api/term/repos/delete on the real board server (cookie / token / Origin rules,
+harness's fake server), and POST /api/term/repos/delete on the real board server (the login,
 preview with `dirty`, refusal 409, the move to the Trash of the temporary HOME; Finder is never reached:
 `termdelete.finder_trash` is patched to refuse)."""
 import json
@@ -43,7 +43,7 @@ class TestDeleteDialogPage(unittest.TestCase):
           const focus = txt(t.doc.activeElement);
           const early = confirmed().length;
           okBtn().click(); await t.settle(); await t.settle();
-          const posts = t.ts.log.filter((l) => l.path === "/api/term/repos/delete").map((l) => [l.body, l.token]);
+          const posts = t.ts.log.filter((l) => l.path === "/api/term/repos/delete").map((l) => [l.body]);
           return {before, shown, fields, disabled, focus, early, posts, after: names(), hash: t.win.location.hash,
                   dlg: !!dlg(), confirms: t.confirms.length, label: x.getAttribute("aria-label")};
         """)
@@ -57,7 +57,6 @@ class TestDeleteDialogPage(unittest.TestCase):
         self.assertEqual(out["focus"], "Cancel")              # a stray Enter does not delete
         self.assertEqual(out["early"], 0)                     # opening the dialog deletes nothing
         self.assertEqual([p[0] for p in out["posts"]], [{"repo": "mast"}, {"repo": "mast", "confirm": "mast"}])
-        self.assertTrue(all(p[1] for p in out["posts"]))      # the token header on both
         self.assertEqual(out["after"], ["ccbridge", "labhand"])
         self.assertEqual(out["hash"], "#/terminal/labhand")  # the next repo
         self.assertFalse(out["dlg"])
@@ -265,10 +264,7 @@ class TestDeleteDialogEndpoint(ServerBase):
     def test_delete_dialog_endpoint_auth_and_bad_bodies(self):
         r = self.made()
         body = {"repo": r["key"], "confirm": "new-repository"}
-        for kw in ({"X-CCB-Token": "wrong"}, {"Origin": "http://evil.example"}, {"Cookie": "ccb_term=forged"}):
-            with self.subTest(kw=kw):
-                st, _ = self.post("/api/term/repos/delete", body, **kw)
-                self.assertIn(st, (401, 403))
+        self.locked_out("/api/term/repos/delete", "POST", body)
         for bad in ({"repo": 5}, {"repo": r["key"], "confirm": 5}):
             st, _ = self.post("/api/term/repos/delete", bad)
             self.assertEqual(st, 400, bad)

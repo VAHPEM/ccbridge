@@ -252,7 +252,7 @@ PRE = """
     let e = x.el; while (e && e !== c) e = e.parentNode; return e === c; }); };
   const wait = async (t) => { for (let i = 0; i < 20; i++) { await new Promise((r) => setTimeout(r, 5)); await t.settle(); } };
   const send = (w, parts) => { for (const x of parts) {
-    if (x.t !== undefined) w.recv(x.t); else w.fire("message", {data: new Uint8Array(Buffer.from(x.b, "base64")).buffer}); } };
+    if (x.t !== undefined) w.recv(x.t); else w.tell("b", x.b); } };
 """
 
 
@@ -316,7 +316,7 @@ class Page(unittest.TestCase):
         from eureka_page_js import PJS
         out = run_node(PJS + PRE + """
           const t = await boot([row({pid: "e:mast/p2", owner: "mast/p2", label: "pane 2", state: "stopped"})], null, {realXterm: true});
-          const v = t.WS.all.filter((w) => w.url.endsWith("pane=" + encodeURIComponent("e:mast/p2")))[0];
+          const v = t.WS.all.filter((w) => w.url.endsWith("pane=e:mast/p2"))[0];
           const x = t.liveX()[0];
           send(v, %s); v.recv('{"type":"exit","code":null}'); v.drop();
           await wait(t);

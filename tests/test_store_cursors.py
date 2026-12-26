@@ -437,7 +437,7 @@ def test_store_cursors_overview_goes_on_while_the_server_is_down(db):
 def test_store_cursors_plan_notices_once(db, monkeypatch):
     seen, sent = [], []
     monkeypatch.setattr(plan_notice, "look", lambda root=None, now=None: list(seen))
-    monkeypatch.setattr(plan_notice, "texts", lambda found, told: ([(i, {"project": "shop", "repo": "/x/shop"}) for i in found if i not in told], list(found)))
+    monkeypatch.setattr(plan_notice, "texts", lambda found, told: ([(i, {"project": "shop", "repo": "/x/shop", "id": "t1"}) for i in found if i not in told], list(found)))
 
     def round_():
         return plan_notice.notify_round(post=lambda run, msg, key: sent.append(msg))

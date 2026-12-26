@@ -167,26 +167,6 @@ class Keep(unittest.TestCase):
         """)
         self.assertEqual(out, [[1], [], "stopped"])
 
-    def test_dropped_repositories_leave_the_key_bars_set(self):
-        out = run_node(HEAD + """
-          let resize; const t = await boot({win: {visualViewport: {addEventListener: (n, f) => { resize = f; }}}}); await t.openAll();
-          for (let i = 0; i < 3; i++) for (const k of ["b", "c", "d", "a"]) await to(t, k);
-          t.doc.activeElement = t.doc.body;
-          const from = Array.from; let n = 0;                    // the set's size, read as it is walked
-          Array.from = function (x) { const r = from.apply(Array, arguments); if (x instanceof Set && r[0] && r[0].card) n = r.length; return r; };
-          resize(); resize(); Array.from = from;
-          return [n, t.liveX().length];
-        """)
-        self.assertEqual(out, [9, 9])
-
-    def test_a_phone_keeps_none(self):
-        out = run_node(HEAD + """
-          const t = await boot({win: {matchMedia: (q) => ({matches: q === "(max-width: 600px)", addEventListener() {}})}});
-          await t.openAll(); await to(t, "b");
-          return socks(t, "a").every((w) => w.readyState === 3);
-        """)
-        self.assertTrue(out)
-
     def test_a_replay_through_several_sizes_fits_the_font_once(self):
         out = run_node(HEAD + """
           const t = await boot(); await t.openAll();

@@ -24,7 +24,7 @@ from .orch_finish import (  # noqa: F401
     work_end, checkout_refusal, finish_checks, restart_board, finish_prepare, finish_close, merge_message
 )
 from .orch_plans import (  # noqa: F401
-    PLAN_SETS, create_plan, _pairs, adopt_config, run_config, SLOT, board_url, plan_of, link_plan
+    PLAN_SETS, create_plan, _pairs, adopt_config, run_config, SLOT, board_open, plan_of, link_plan
 )
 from .orch_plans import PRIORITIES, plan_priority, PLAN_TITLE_MAX, rename_dossier  # noqa: F401
 from .orch_board import (  # noqa: F401

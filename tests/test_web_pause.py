@@ -78,13 +78,8 @@ class PauseApi(ServerBase):
 
     def test_pause_guard_auth_and_worker(self):
         for body in ({"action": "pause"}, {"action": "continue"}):
-            for hd in ({"Origin": self.origin, "X-CCB-Token": self.token},        # no cookie
-                       {"Origin": self.origin, "Cookie": self.cookie},            # no token
-                       self.auth(**{"X-CCB-Token": "wrong"}), self.auth(Origin="http://evil.example")):
-                st, _, _ = self.req(URL, "POST", body=body, headers=hd)
-                self.assertIn(st, (401, 403), (body, hd))
-        st, _, _ = self.req(URL + "?preview=pause", "GET", headers={"Origin": self.origin, "X-CCB-Token": self.token})
-        self.assertEqual(st, 401)
+            self.locked_out(URL, "POST", body)
+        self.locked_out(URL + "?preview=pause")
 
         def refuse():
             raise orch_base.OrchestratorError("refused: inside a worker")
@@ -282,10 +277,7 @@ class PausePage(unittest.TestCase):
         self.assertEqual(out["stopped"], ["Stopped since 09:00", True, False])
         self.assertEqual(out["none"], [True, False])
 
-    def test_pause_header_phone_width_and_texts_only(self):
-        css = read("mobile.css")
-        self.assertRegex(css, r"\.ctl\{flex-wrap:wrap")
-        self.assertIn(".ctlb", css)                                                  # the touch size covers Pause too
+    def test_pause_header_texts_only(self):
         js = code_only(read("control.js"))
         self.assertNotRegex(js, r"innerHTML|setInterval|setTimeout|window\.(confirm|alert|prompt)")
         self.assertIn("aria-label", js)

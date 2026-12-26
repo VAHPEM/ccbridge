@@ -4,7 +4,7 @@
 board server on a thread; the pane's PTY host runs the real launcher with a fake claude, and that fake claude (a real
 process below the host) asks `eureka_role.caller_role` who it is; `ccbridge eureka close` removes the role record and
 the shell card comes back. Temp HOME and ccbridge home. The one patch: `boardserver.ensure_server` (it would start or
-replace a detached server; the thread server stands in for it, on its own free port, never 8765)."""
+replace a detached server; the thread server stands in for it)."""
 import contextlib
 import io
 import json
@@ -47,7 +47,6 @@ class EurekaIntegration(ServerBase):
 
     def setUp(self):
         super().setUp()
-        (self.home / "graph-server.pid").write_text(f"{os.getpid()}\n")       # the board runs in this process
         user, self.out = self.tmp / "user", self.tmp / "who"
         user.mkdir()
         self.out.mkdir()
@@ -56,12 +55,12 @@ class EurekaIntegration(ServerBase):
         fake.chmod(fake.stat().st_mode | stat.S_IXUSR)
         env = mock.patch.dict(os.environ, {
             "HOME": str(user), "SHELL": "/bin/sh", "CCBRIDGE_CLAUDE": str(fake),
-            "CLAUDE_CONFIG_DIR": str(self.tmp / "claude-config"), "CCBRIDGE_GRAPH_PORT": str(self.port),
+            "CLAUDE_CONFIG_DIR": str(self.tmp / "claude-config"),
             "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@example.invalid",
             "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@example.invalid"})
         env.start()
         self.addCleanup(env.stop)
-        server = mock.patch("ccbridge.boardserver.ensure_server", return_value=(self.origin, "already running"))
+        server = mock.patch("ccbridge.boardserver.ensure_server", return_value="already running")
         server.start()
         self.addCleanup(server.stop)
         for args in (["init", "-q"], ["commit", "-q", "--allow-empty", "-m", "first"]):

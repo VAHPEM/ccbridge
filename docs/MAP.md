@@ -13,7 +13,7 @@ A new `ccbridge/*.py` gets a row here and there, one in `macos/` here and in `do
 | `cli_ledger.py` | `questions`, `answer`, `verify`, `accept`, `reject` ... |
 | `cli_board.py` `cli_admin.py` | `resources`, `board`, `tick`; `config`, `doctor`, `cleanup` |
 | `cli_stray.py` `cli_frozen.py` | `stray`; `refresh-frozen` |
-| `cli_app.py` `deskapp.py` `deskapp_win.py` `deskapp_scheme.py` `deskapp_panes.py` `deskapp_install.py` `cli_autostart.py` `autostart_linux.py` `boarddial.py` | `app`: Linux window, its requests and panes over the socket, `app dial`; `serve`, `autostart` |
+| `cli_app.py` `deskapp.py` `deskapp_win.py` `deskapp_scheme.py` `deskapp_panes.py` `deskapp_route.py` `deskapp_install.py` `cli_autostart.py` `autostart_linux.py` `boarddial.py` | `app`: Linux window, its requests and panes over the socket, `app open`, `app dial`; `serve`, `autostart` |
 | `orchestrator.py` `orch_base.py` | facade: every `orch_*` name; `refuse_inside_worker`, `ledger_op` |
 | `orch_tasks.py` | lifecycle |
 | `orch_finish.py` `orch_trailers.py` `orch_incommit.py` | finish, abandon, teardown / trailers / `--in` |
@@ -25,7 +25,7 @@ A new `ccbridge/*.py` gets a row here and there, one in `macos/` here and in `do
 | `orch_auto.py` `orch_trigger.py` `orch_vlint.py` `next_step.py` `cli_next.py` | auto round, `continue` log, verify lint; next step by rule |
 | `resources.py` `arbiter.py` `holdroom.py` | `--hold`, THE start lock `lock()`; `arbiter_order`; amounts and room (store on) |
 | `tasks.py` `ledgerio.py` | task dossier; channel into beacon's ledger |
-| `boardserver.py` `boardsock.py` `boardproof.py` `proctree.py` `procenv.py` | `ensure_server`; private socket; whose board has the port; tree kill, env |
+| `boardserver.py` `boardsock.py` `proctree.py` `procenv.py` | `ensure_server`; private socket; tree kill, env |
 | `bootinfo.py` `health.py` `recover.py` `recover_jobs.py` | boot, memory, holds, lost jobs |
 | `stopall.py` `stopall_items.py` `stopall_parts.py` `stopall_merge.py` `stopall_vms.py` `stopall_bg.py` `stopall_safe.py` `cli_stopall.py` `launchlog.py` `pause.py` `pause_back.py` `pause_step.py` `pause_ollama.py` `cli_pause.py` | stop, pause |
 | `worktree.py` `graphserver.py` | git: commit, merge, backups; board server |
@@ -33,7 +33,7 @@ A new `ccbridge/*.py` gets a row here and there, one in `macos/` here and in `do
 | `termsess.py` `termctx.py` `termrestart.py` `termasleep.py` `termctxrestart.py` `ctxsched.py` `termscan.py` `termhook.py` `termask.py` `termhandoff.py` `termwait.py` `termnotify.py` `ntfy.py` `termidle.py` `termpoll.py` | panes, poll |
 | `termrecord.py` `termrestore.py` `termclose.py` | restore; close |
 | `webterm.py` `webterm_control.py` | `/api/term/*`, control |
-| `termauth.py` `termdevice.py` `webremote.py` `cli_remote.py` | login, cookies; phone |
+| `termauth.py` | logins |
 | `webapi.py` `webruns.py` `webcache.py` `webparts.py` `websums.py` `webread.py` `webusage.py` `webeureka.py` `webdelta.py` `webwriter.py` `webplans.py` `webplans_git.py` `mapfacts.py` `mapread.py` `webmachine.py` `machine_local.py` `machine_live.py` `webterm_machine.py` | board read API, CSP, runs.json parts |
 | `jobs.py` `jobtokens.py` `jobscan.py` `jobversion.py` | job dir, meta, spawn, `ps_snapshot`, stop/usage |
 | `traceon.py` `otlp.py` `otlp_metrics.py` `otlp_usage.py` `otlp_traces.py` `otlp_spans.py` `tracetree.py` | metrics, traces out; off |
@@ -78,5 +78,6 @@ A new `ccbridge/*.py` gets a row here and there, one in `macos/` here and in `do
 | `boardfacts.py` `plan_notice.py` | Home's facts; notices |
 | `box.py` `box_check.py` `box_job.py` `box_login.py` `box_seal.py` `labside.py` `lab_relay.py` | the box: workers, verifies, suites; lab beside it; off |
 | `ccbridge/web/` | board; pages `home.js` `plans.js` `term.js` `eureka.js` `map.js` `machine.js`; Ctrl K `finder.js` |
+| `ccbridge/web/term_select.js` | drag to select and the copy key in a pane |
 | `tests/` | fakes, tests |
 | `docs/LESSONS.md` | traps: read before tests |

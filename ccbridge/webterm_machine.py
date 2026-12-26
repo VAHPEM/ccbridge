@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """POST /api/term/machine {"op": "sleep" | "wake"}: puts the support model (vLLM at config `support_model_url`) to sleep
-or wakes it. `webterm.route` calls `route` only after the checks every pane endpoint has: a known Host, an own or no
-Origin, the login cookie, `X-CCB-Token`. The browser names an op, never an address, path or level.
+or wakes it. `webterm.route` calls `route` only after the checks every pane endpoint has: a live login.
+The page names an op, never an address, path or level.
 
 vLLM answers `/is_sleeping`, `/sleep` and `/wake_up` only when it was started for it (`--enable-sleep-mode`, and
 `VLLM_SERVER_DEV_MODE=1` in its environment). `state` asks first; without them nothing is offered (`sleep` null) and a

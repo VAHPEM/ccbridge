@@ -31,31 +31,28 @@ class NtfyTest(unittest.TestCase):
 
     def test_off_without_topic(self):
         self.assertIsNone(ntfy.send("t", "b"))
-        termnotify.post(lambda av: None, "repo: pane 1 is waiting for you (question)", "k")
+        termnotify.post(lambda av: None, "repo: pane 1 is waiting for you (question)", "#/r/k")
         self.assertEqual(self.fake.reqs, [])
 
-    def test_post_headers_and_click(self):
-        self.cfg(ntfy_topic="ccb-x")     # remote_host is task A's key: not in DEFAULTS here
-        real = ntfy._cfg
-        p = mock.patch.object(ntfy, "_cfg", lambda: dict(real(), remote_host="mac.ts.net"))
-        p.start(); self.addCleanup(p.stop)
-        termnotify.post(lambda av: None, "repo: pane 1 is waiting for you (question)", "repo-key")
+    def test_post_headers_and_no_link(self):
+        self.cfg(ntfy_topic="ccb-x", remote_host="mac.ts.net")     # an old config.json: the key does nothing
+        termnotify.post(lambda av: None, "repo: pane 1 is waiting for you (question)", "#/r/repo-key")
         for t in __import__("threading").enumerate():
             if t.name == "ntfy":
                 t.join(3)
         req, to = self.fake.reqs[0]
         self.assertEqual(req.full_url, "https://ntfy.sh/ccb-x")
         self.assertEqual(req.get_header("Title"), "ccbridge")
-        self.assertEqual(req.get_header("Click"), "https://mac.ts.net/#/r/repo-key")
+        self.assertIsNone(req.get_header("Click"))
+        self.assertNotIn(b"repo-key", req.data)
         self.assertEqual(to, 5.0)
         self.assertIn(b"pane 1", req.data)
 
-    def test_no_click_without_host(self):
+    def test_server_from_config(self):
         self.cfg(ntfy_topic="ccb-x", ntfy_server="https://s.example/")
         ntfy.send("t", "b", wait=True)
         req, _ = self.fake.reqs[0]
         self.assertEqual(req.full_url, "https://s.example/ccb-x")
-        self.assertIsNone(req.get_header("Click"))
 
     def test_failure_swallowed_and_rate_limited(self):
         self.cfg(ntfy_topic="ccb-x")

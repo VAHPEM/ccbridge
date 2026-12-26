@@ -2,6 +2,7 @@
 """`ccbridge pause wait`, the contract sentence and the count of jobs that go on (`cli_pause`). Keywords: `wait`,
 `contract`, `count`. Hermetic like test_pause_apps (scratch home, fake `ps` and clock)."""
 import io
+import os
 
 import pytest
 
@@ -67,15 +68,14 @@ def test_contract_sentence_only_with_holds():
 
 
 def test_count_line_names_jobs_that_go_on_but_watch_text_is_fixed(g, monkeypatch, capsys):
-    t, j = g.task("heavy")
-    j.update(holds=["gpu"])
-    monkeypatch.setattr(jobs, "holds_now", lambda job: list(job.meta.get("holds") or []))
+    live = dict(starter_pid=os.getpid(), starter_start=jobs.proc_start(os.getpid()))        # really alive: this process starts them
+    t, j = g.task("heavy", holds=["gpu"], **live)
+    g.task("dead", holds=["docker"], starter_pid=os.getpid(), starter_start="Thu Jan  1 00:00:00 1970")       # recorded as running, holds nothing
     assert pause_wait.line_with_count() is None and pause_wait.count_text() == "1 running job that holds gpu goes on"
     plain = g.at(1, g.open)
     assert held(plain) and "goes on" not in plain                    # `watch` keys on this text: it never changes
     assert pause_wait.line_with_count() == plain + "; 1 running job that holds gpu goes on"
-    t2, j2 = g.task("more")
-    j2.update(holds=["mac-desktop"])
+    t2, j2 = g.task("more", holds=["mac-desktop"], **live)
     assert pause.line() == plain and pause_wait.line_with_count().endswith(
         "; 2 running jobs that hold gpu, mac-desktop go on")
     assert cli.main(["pause", "status"]) == 0
@@ -130,7 +130,7 @@ def test_wait_max_min_rejects_nan(capsys):
     assert pause_wait._minutes("0") == 0.0
 
 
-import os, subprocess, sys  # noqa: E402
+import subprocess, sys  # noqa: E402
 
 LAUNCHER = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "bin", "ccbridge")
 needs311 = pytest.mark.skipif(sys.version_info < (3, 11), reason="PYTHONSAFEPATH needs Python >= 3.11; 3.9 ignores it")

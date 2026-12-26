@@ -16,7 +16,7 @@ sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "tests"))
 from test_webapi import WebBase  # noqa: E402
 
-from ccbridge import orchestrator, termalias, termrename, termrepos, webterm  # noqa: E402
+from ccbridge import orchestrator, termalias, termrename, termrepos, webruns, webterm  # noqa: E402
 
 
 class AliasBase(WebBase):
@@ -63,8 +63,7 @@ class TestRenameBoardAlias(AliasBase):
         self.assertEqual({r["repo"] for r in runs.values()}, {y})
         self.assertEqual((runs["t-a"]["plan"], runs["t-b"]["inferred_plan"]), ("t-plan", "t-plan"))
         self.assertEqual((runs["t-a"]["graph"], runs["t-plan"]["graph"]), ("#/r/y/run/t-a", "#/r/y/plan/t-plan"))
-        cfg = {"graph_port": 8765, "beacon_runs": str(self.runs)}
-        self.assertTrue(orchestrator.board_url(cfg, SimpleNamespace(id="t-a", data=a)).endswith("#/r/y/run/t-a"))
+        self.assertEqual(webruns.board_route(a, "t-a", str(self.runs)), "#/r/y/run/t-a")
         self.assertEqual([r["path"] for r in webterm.repos(str(self.runs))], [y])
         self.assertEqual({p: p.read_bytes() for p in before}, before)               # dossiers never rewritten
 

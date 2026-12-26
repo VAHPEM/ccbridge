@@ -17,10 +17,11 @@ from unittest import mock
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+from board_http import allow_board, stop_board  # noqa: E402
 from test_ccbridge import DETACH, Base  # noqa: E402
 
 from ccbridge import autostart_linux as al  # noqa: E402
-from ccbridge import boardproof, boardserver, cli_autostart, config, graphserver  # noqa: E402
+from ccbridge import boardserver, boardsock, cli_autostart, config, graphserver  # noqa: E402
 
 pytestmark = pytest.mark.skipif(not sys.platform.startswith("linux"), reason="Linux only: a systemd user service")
 ROOT = Path(__file__).resolve().parent.parent
@@ -47,14 +48,16 @@ elif a[0] == "disable":
     for n in ("enabled", "active"):
         if has(n): os.unlink(os.path.join(d, n))
 elif a[0] == "restart" and not os.environ.get("FAKE_RESTART_NOOP"):
+    late = os.environ.get("FAKE_LATENCY", "0")
     sys.path.insert(0, os.environ["FAKE_ROOT"])
     from ccbridge import autostart_linux as al
     pl = al.read_unit()
     env = dict(HOME=os.environ["HOME"], INVOCATION_ID="abc", JOURNAL_STREAM="8:1", CCBRIDGE_PYTHON=sys.executable)
     env.update(pl["EnvironmentVariables"])
-    if os.environ.get("PYTHONUSERBASE"):        # the suite's plugin shim: the same code fingerprint as the caller's
-        env["PYTHONUSERBASE"] = os.environ["PYTHONUSERBASE"]
-    p = subprocess.Popen([sys.executable, "-S", os.environ["FAKE_DETACH"], *pl["ProgramArguments"]], env=env,
+    for k in ("PYTHONUSERBASE", "CCBRIDGE_TEST_BOARD"):     # the suite's shim: the caller's code fingerprint, a board allowed
+        if os.environ.get(k):
+            env[k] = os.environ[k]
+    p = subprocess.Popen(["/bin/sh", "-c", 'sleep "$0"; exec "$@"', late, sys.executable, "-S", os.environ["FAKE_DETACH"], *pl["ProgramArguments"]], env=env,
                          stdin=subprocess.DEVNULL, stdout=open(os.path.join(d, "serve.log"), "a"),
                          stderr=subprocess.STDOUT, start_new_session=True)
     put("active")
@@ -77,12 +80,13 @@ class LinuxBase(Base):
         for f in (fake, login):
             f.chmod(0o755)
         self.unit = self.fhome / ".config" / "systemd" / "user" / UNIT
+        allow_board(self.addCleanup, self.home, self.env)
         self.aenv = {"HOME": str(self.fhome), "CCBRIDGE_SYSTEMCTL": str(fake), "CCBRIDGE_LOGINCTL": str(login),
                      "FAKE_SYSTEMD_DIR": str(self.sdir), "FAKE_LINGER": "no", "FAKE_ROOT": str(ROOT),
                      "FAKE_DETACH": DETACH[-1]}
-        self.home.mkdir(parents=True, exist_ok=True)     # the service sees no caller environment: the port is here
+        self.home.mkdir(parents=True, exist_ok=True)     # the service sees no caller environment: the runs are here
         (self.home / "config.json").write_text(json.dumps({
-            "graph_port": int(self.env["CCBRIDGE_GRAPH_PORT"]), "beacon_runs": str(self.tmp / "runs")}))
+            "beacon_runs": str(self.tmp / "runs")}))
 
     def auto(self, *args, check=True, **env):
         return self.cc("autostart", *args, check=check, extra_env=dict(self.aenv, **env))
@@ -99,19 +103,15 @@ class LinuxBase(Base):
         (self.sdir / "calls.jsonl").unlink(missing_ok=True)
 
     def record(self):
-        return json.loads((self.home / "graph-server.start.json").read_text())
+        return json.loads((self.home / "run" / "board.json").read_text())
 
     def pid(self):
-        return int((self.home / "graph-server.pid").read_text().split()[0])
+        return self.record()["pid"]
 
     def stop_board(self):
-        os.kill(self.pid(), signal.SIGTERM)
-        url = f"http://127.0.0.1:{self.env['CCBRIDGE_GRAPH_PORT']}/"
-        for _ in range(100):
-            if boardserver._answers(url) is None:
-                return
-            time.sleep(0.05)
-        self.fail("the board did not stop")
+        stop_board(self.home)
+        with mock.patch.dict(os.environ, {"CCBRIDGE_HOME": str(self.home)}):
+            self.assertIsNone(boardserver.running())
 
     def inproc(self, **env):
         """This process as a caller with the fakes, $HOME and the ccbridge home of the test."""
@@ -120,7 +120,7 @@ class LinuxBase(Base):
             p.start()
             self.addCleanup(p.stop)
         cfg = config.load()
-        cfg.update(graph_port=int(self.env["CCBRIDGE_GRAPH_PORT"]), beacon_runs=str(self.tmp / "runs"))
+        cfg.update(beacon_runs=str(self.tmp / "runs"))
         return cfg
 
     def rows(self, **env):
@@ -235,7 +235,7 @@ class TestBoard(LinuxBase):
         self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
         self.assertIn("started by systemd", p.stdout)
         self.assertEqual(self.calls("restart"), [["restart", "--no-block", UNIT]])      # the service's run: none
-        self.assertTrue(self.record()["launchd"])
+        self.assertEqual(self.record()["by"], "systemd")
         env = Path(f"/proc/{self.pid()}/environ").read_text().split("\0")
         self.assertFalse([e for e in env if e.startswith(al.SERVICE_VARS)], "a pane would look like the service's run")
         self.assertIn("already running", self.serve().stdout)
@@ -244,22 +244,18 @@ class TestBoard(LinuxBase):
     def test_linux_autostart_board_restart_after_a_merge(self):
         """Other code runs (as after a merge): the old server is stopped, the service starts the new one."""
         cfg = self.inproc(XDG_RUNTIME_DIR=str(self.tmp))
-        _, what = boardserver.ensure_server(cfg)                 # not installed yet: the caller's own child
+        what = boardserver.ensure_server(cfg)                 # not installed yet: the caller's own child
         old = self.pid()
         self.assertIn(f"directly: systemd service {UNIT} not installed", what)
         self.installed()
-        real, seen = boardserver._probe, []
-
-        def probe(url):                                          # the first answer comes from the old code
-            seen.append(url)
-            return (True, "old-code") if len(seen) == 1 else real(url)
-        with mock.patch.object(graphserver, "main_checkout", return_value=True), \
-                mock.patch.object(boardserver, "_probe", probe):
-            _, what = boardserver.ensure_server(cfg)
-        self.assertEqual(what, f"replaced the graph server running other code (pid {old}); started by systemd")
-        boardproof.host(cfg["graph_port"], wait=0)       # graph-server.pid names the service's board: it gets the login
+        with mock.patch.object(graphserver, "main_checkout", return_value=True):
+            f = self.home / "run" / "board.json"
+            f.write_text(json.dumps(dict(self.record(), code="old-code")))
+            what = boardserver.ensure_server(cfg)
+        self.assertEqual(what, f"replaced the board running other code (pid {old}); started by systemd")
+        self.assertEqual(boardsock.state()["pid"], self.pid())       # proven: it gets the login
         self.assertNotEqual(self.pid(), old)
-        self.assertTrue(self.record()["launchd"])
+        self.assertEqual(self.record()["by"], "systemd")
         self.assertEqual(self.calls("restart"), [["restart", "--no-block", UNIT]])
 
     def test_linux_autostart_board_service_takes_over_a_direct_board(self):
@@ -268,9 +264,9 @@ class TestBoard(LinuxBase):
         old = self.pid()
         with mock.patch.dict(os.environ, {al.MARK: UNIT}), \
                 mock.patch.object(graphserver, "main_checkout", return_value=True):
-            what = boardserver.ensure_server(cfg)[1]
+            what = boardserver.ensure_server(cfg)
             self.assertEqual(what, f"took over the board systemd did not start (pid {old}); started (by systemd)")
-            self.assertEqual(boardserver.ensure_server(cfg)[1], "already running")
+            self.assertEqual(boardserver.ensure_server(cfg), "already running")
 
     def test_linux_autostart_board_falls_back_and_says_why(self):
         self.installed()
@@ -279,7 +275,7 @@ class TestBoard(LinuxBase):
         self.stop_board()
         self.assertIn("not loaded", self.serve(FAKE_SYSTEMCTL_FAIL="show").stdout)
         self.stop_board()
-        p = self.serve(FAKE_RESTART_NOOP="1", CCBRIDGE_LAUNCHD_WAIT="1")
+        p = self.serve(FAKE_RESTART_NOOP="1", CCBRIDGE_SERVICE_WAIT="1")
         self.assertIn("directly: systemd's run did not answer with this code within 1s", p.stdout)
 
     def test_linux_autostart_board_other_home_or_checkout_is_not_the_services(self):
@@ -293,6 +289,67 @@ class TestBoard(LinuxBase):
             target, said = boardserver.agent_target(cfg)
             self.assertIsNone(target)
             self.assertIn(why, said)
+
+        self.unit.write_text(text)
+        target, said = boardserver.agent_target(dict(cfg, beacon_runs="/other/runs"))
+        self.assertIsNone(target)
+        self.assertIn(f"would serve the runs {self.tmp}/runs, this start wants /other/runs", said)
+
+    def test_linux_autostart_board_two_callers_ask_systemd_once(self):
+        self.installed()
+        env = dict(self.env, **self.aenv, FAKE_LATENCY="1")      # the service's `serve` starts 1 s after it was asked for
+        ps = [subprocess.Popen([*DETACH, sys.executable, "-m", "ccbridge", "serve"], env=env, cwd=str(self.tmp),
+                               stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True) for _ in range(2)]
+        outs = [p.communicate(timeout=120)[0] for p in ps]
+        self.assertEqual(len(self.calls("restart")), 1, outs)
+        self.assertTrue(any("waited for the systemd start in flight" in o for o in outs), outs)
+        self.assertTrue(all("started by systemd" in o for o in outs), outs)
+        self.assertEqual(self.record()["by"], "systemd")
+        self.assertFalse((self.home / "run" / "kick.json").exists())     # the service's run took it
+
+    def test_linux_autostart_board_start_in_flight_is_waited_for(self):
+        self.installed()
+        cfg, now = self.inproc(CCBRIDGE_SERVICE_WAIT="1"), time.time()
+        boardserver.kick_file().write_text(json.dumps({"ts": now}))
+        with mock.patch.object(boardserver, "time", mock.Mock(wraps=time, time=lambda: now)):     # it stays in flight
+            what = boardserver.ensure_server(cfg)
+        self.assertEqual(self.calls("restart"), [])
+        self.assertIn("waited for the systemd start in flight; started (directly: systemd's run did not answer", what)
+
+    def test_linux_autostart_board_names_only_the_child_that_answers(self):
+        cfg = self.inproc()
+        boardserver.ensure_server(cfg)
+        live = self.record()
+        what = boardserver._spawn(cfg["beacon_runs"], True, "")          # a second one: the lock is taken
+        self.assertTrue(what.startswith("not started (by systemd): the server exited"), what)
+        self.assertEqual(self.record(), live)
+
+    def test_linux_autostart_board_slow_start_is_waited_for(self):
+        cfg, real = self.inproc(), subprocess.Popen
+
+        def slow(args, *a, **kw):
+            if "ccbridge.graphserver" in args:
+                args = ["/bin/sh", "-c", 'sleep 3.5; exec "$0" "$@"', *args]
+            return real(args, *a, **kw)
+        with mock.patch.object(boardserver.subprocess, "Popen", slow):
+            self.assertTrue(boardserver.ensure_server(cfg).startswith("started (directly"))
+        self.assertEqual(boardsock.state()["pid"], self.pid())
+
+    def test_linux_autostart_board_caller_whose_code_is_older_than_the_checkout(self):
+        """The merge runner is one long-lived process: its own `fingerprint()` may miss a plugin's code (a config key it does
+        not know: its `config.load` refuses), the service's fresh run has it. The caller compares a fresh process's."""
+        self.installed()
+        plug = self.tmp / "mastrepo" / "ccbridge_mast"
+        plug.mkdir(parents=True)
+        (plug / "__init__.py").write_text("X = 1\n")
+        cfgf = self.home / "config.json"
+        cfgf.write_text(json.dumps(dict(json.loads(cfgf.read_text()), plugins={"mast": str(plug.parent)}, log_lint=True)))
+        cfg = self.inproc(CCBRIDGE_SERVICE_WAIT="20")
+        stale = {k: v for k, v in config.DEFAULTS.items() if k != "log_lint"}
+        with mock.patch.dict(config.DEFAULTS, stale, clear=True):
+            self.assertNotEqual(graphserver.fingerprint(), graphserver.current_code())
+            what = boardserver.ensure_server(cfg)
+        self.assertEqual(what, "started by systemd")
 
     def test_linux_autostart_board_doctor(self):
         name, night = "board started by systemd", "board start without a login"
@@ -312,7 +369,7 @@ class TestBoard(LinuxBase):
         self.serve()
         rows = self.rows()
         self.assertTrue(rows[name].startswith("OK"), rows)
-        self.assertIn(f"yes (pid {self.pid()}); service loaded, enabled, active", rows[name])
+        self.assertIn(f"yes (pid {self.pid()}, socket {self.home}/run/board.sock); service loaded, enabled, active", rows[name])
         self.assertTrue(rows[night].startswith("WARN"), rows)
         self.assertIn("loginctl enable-linger", rows[night])
         self.assertTrue(self.rows(FAKE_LINGER="yes")[night].startswith("OK"))

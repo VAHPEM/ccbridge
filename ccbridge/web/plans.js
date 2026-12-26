@@ -856,7 +856,7 @@
       return [el("div", "pl-ph", el("h2", "", "Queued"), el("span", "pl-mu", String(list.length))),
         ...rows.map((r) => tip(link(runRoute(r), "pl-line", runName(r, true), el("small", "", (r.queued_reason || "waits for a slot") + " · since " + fmtWhen(r.created, now()))), r.id)), more];
     }
-    /** Every token alert as a sentence: a chip's tooltip is nothing on a phone. */
+    /** Every token alert as a sentence: a chip's tooltip is easily missed. */
     function alertsPart(n) {
       const rows = n.repos.concat(n.usage.others || []).flatMap((x) => (x.alerts || []).map((a) => link(routeHash({ view: "repo", project: x.project, tab: "runs" }), "pl-line", el("b", "", x.project),
         el("span", "pl-warn", " " + B.ALERT_CHIP[a.kind] + ": " + a.text))));

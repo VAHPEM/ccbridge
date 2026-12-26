@@ -9,7 +9,7 @@ import subprocess
 from . import config, jobs, ledgerio, names_store, orch_decisions, tasks
 from .runner import beacon_env
 from .orch_base import (OperationFailed, OrchestratorError, beacon_paths, init_steps, ledger_op, refuse_inside_worker,
-                        board_url, write_graph)
+                        board_open, write_graph)
 
 
 # A plan's verify commands run from the orchestrator's shell (`ccbridge plan propose`), not inside a Claude Code
@@ -41,7 +41,7 @@ def create_plan(cfg, title, checklist_text=None, workdir=None, run=None, sets=()
     fresh = not existing and not os.path.exists(run)
     with t.drafting(lambda: shutil.rmtree(run, ignore_errors=True) if fresh else None):
         lines = _begin_plan(cfg, t, run, existing, checklist_text, steps, sets)
-    url = write_graph(cfg, t) or board_url(cfg, t)
+    url = write_graph(cfg, t) or board_open(cfg, t)
     t.update(graph_url=url)
     lines.append(f"run board: {url}")
     return t, lines

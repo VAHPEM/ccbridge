@@ -1,6 +1,8 @@
 # -*- coding: utf-8 -*-
 """Tests only: the model and the reason every hand-out must name (`ccbridge/model_table.py`), for the shared CLI helpers
 (`cc`, `run_cli`). A test about the options themselves calls the CLI without a helper, or gives both itself."""
+import re
+
 NEW = (("run",), ("beacon",), ("task", "new"), ("review", "new"))
 MORE = (("resume",), ("task", "continue"))              # keep their model; another one needs a reason
 MODEL, WHY = ("--model", "opus"), ("--model-why", "a test that needs a job")
@@ -17,3 +19,10 @@ def named(argv):
         return argv
     more = WHY if "--model" in has else GIVEN if tuple(argv[:n]) in NEW else ()
     return argv[:n] + list(more) + argv[n:]
+
+
+def job_of(p):
+    """The job this CLI call started, by the id it printed. `jobs.resolve()` takes the last id, and two ids of one second
+    sort by their titles: beside another job it can be the other one."""
+    from ccbridge import jobs
+    return jobs.resolve(re.search(r"^job (\S+) started", p.stdout, re.M).group(1))

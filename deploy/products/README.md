@@ -179,6 +179,54 @@ under `FORWARDS` in `admin.sh`, a port in `machine/cluster.yaml`, a port in the 
 **A second machine** cannot join as it is: the address 10.41.0.1 exists only here. It would need the Tailscale addresses
 as node addresses, `flannel-backend: wireguard-native` and a matching guard. That is a change of settings, not of the chart.
 
+## A page that shows the cluster (Headlamp)
+
+For looking from a browser: namespaces, pods, events, logs, and the settings of what runs. It changes nothing, and it
+shows no Secret. Each person signs in with a token of their own; the page itself has no rights and holds no token.
+
+    cd headlamp
+    ./headlamp.sh up              # http://headlamp.localhost:8480
+    ./headlamp.sh allow ann       # the token goes to a file only you can read; its path is printed, the token never
+    ./headlamp.sh status          # is it up, where, who may sign in
+    ./headlamp.sh deny ann        # takes a person away, at once
+    ./headlamp.sh remove          # the page, the role and every sign-in
+
+**Signing in**: open the page, paste the token. Hand it over on a safe way (not by mail or chat), then delete the file.
+The browser forgets it after a day; paste it again.
+
+**A token lives 7 days**: a stolen or forgotten copy is soon worth nothing, and a new one each week is little work for two
+people. Nobody has to wait for that to take one back: `deny` deletes the person's account and rights, so the next request is
+refused, and starts the page anew, so that a log or list that is still open ends too. `allow` for the same person does that as
+well and makes a new token: use it when a token was lost or has run out. Each `allow` and `deny` cuts everybody's open pages
+for a moment; they reconnect by themselves. Tokens are not stored in the cluster.
+
+**What is seen, and what must not be written where.** Secrets are never shown, and neither are ConfigMaps, because nobody
+can tell from outside whether one holds a password. What helm notes about an installed product lies in Secrets, so it stays
+unseen. Settings are seen where a pod uses them: image, limits, volumes, network rules, and also **environment values, command,
+arguments, labels and annotations, and every line of a log**. So never put a password, a key, a token or an address with a
+password in it into `env:` of a values file, a command, an argument, an annotation or a log line. It belongs into
+`products.sh secret`; the pod then names only the Secret. A test checks our own charts for this.
+
+**Remote people** come through Tailscale. Give the name once; it is kept in the cluster, not in this repository:
+
+    HEADLAMP_TAILNET=machine.example.ts.net:8452 ./headlamp.sh up
+    tailscale serve --bg --https=8452 http://127.0.0.1:8480      # once, by the administrator; never `funnel`
+
+Tailscale's headers that say who is asking are not used; only the token counts.
+
+**The browser keeps the token in cookies, and all pages on the tailnet name share their cookies, whatever the port.** Headlamp's
+go out with the paths `/clusters` and `/wsMultiplexer`. So no product is ever asked for these two paths through Tailscale (a
+product cannot use them there), and Headlamp refuses what the page of another port asks of it. A product that was up before
+this rule gets it with its next `products.sh up`; do that before the first person signs in from afar. **What remains**:
+anything served on this name without the products' Traefik in front (another `tailscale serve`, a program with a port of its
+own) can still get the token of a person who opens it, so never serve something there that is not trusted. The same holds
+for the products' own sign-in cookies: they go to every other page of the name, other products too, and no rule here stops that.
+
+**Rights** are in `headlamp/role.json`, every kind by name; a test holds the same list. Kubernetes' own role `view` is not
+used: it shows ConfigMaps, and other parts can add to it. **The version** is pinned by digest in `headlamp/headlamp.yaml` with
+its source; nothing updates it by itself, and it loads no plugins. The browser is told to talk to this page only. A
+product cannot be called `headlamp`. What to check on the real cluster: `headlamp/CHECKS.md`.
+
 ## After the first run on the real machine
 
 The trials ran in a virtual machine with the same Docker version and settings, libvirt with the same `iptables` backend and

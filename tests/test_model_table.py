@@ -12,6 +12,7 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import store_both  # noqa: E402
+from model_args import job_of  # noqa: E402
 from test_allow_desktop import make_labhand, register  # noqa: E402
 from test_ccbridge import DETACH  # noqa: E402
 from test_g11c import ASK, AUTO_ON  # noqa: E402
@@ -506,8 +507,8 @@ class TestModelTableFallback(TableBase):
         for model, has in (("haiku", True), ("claude-haiku-5-5", True), ("opus", False)):
             t, _ = self.made("--model", model, "--model-why", WHY)
             self.assertEqual(CTX + "90000" in self.init_sets(t.data["beacon_run"]), has, model)
-        self.raw("beacon", "--cwd", self.project, "--checklist", self.ck, "--no-window", "--model", "haiku", "--model-why", WHY)
-        self.assertIn(CTX + "90000", self.init_sets(jobs.resolve().meta["beacon_run"]))
+        p = self.raw("beacon", "--cwd", self.project, "--checklist", self.ck, "--no-window", "--model", "haiku", "--model-why", WHY)
+        self.assertIn(CTX + "90000", self.init_sets(job_of(p).meta["beacon_run"]))
         self.settle_all()
 
     def test_model_table_set_outranks_the_mark(self):

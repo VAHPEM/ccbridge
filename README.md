@@ -998,6 +998,36 @@ none). `--json` carries the same: per identity `orphaned`, per plan `owner`, `ow
 next action (one line, as text, clipped on the row) and an **orphan** badge with the hint `ccbridge plan adopt <id>
 --why "..."` as text: no button, adopting is an orchestrator's act.
 
+## A free pane takes the next plan
+
+A Claude pane (1-6) whose last plan has ended goes on with the next one of its repository by itself, without asking Ve.
+
+- **What it may take**, the plan with the fewest open steps first (equal: higher priority, then older), goals after all
+  plans, oldest first:
+  - an orphan plan (section above, same silence limits);
+  - a plan that waits at a live owner: the owner holds two or more open plans, this is not the one it worked on last,
+    no job or review of it runs or is queued, none of its tasks is in the merge queue, and nothing in it changed for
+    `next_plan_quiet_min` (30) minutes;
+  - a goal Ve has locked that nobody began. A plan made for a goal says so: `ccbridge plan new --goal G`. An older plan,
+    task or REQ that names the goal's id, or a plan with its title, counts as begun too.
+- **Never**: what only waits for Ve, a closed or held plan, Eureka's, another person's, one the owner keeps, one this pane
+  gave back. Nothing is offered in a pause, after "Stop all" or while a job waits for the usage limit.
+  Nor while a record that says who owns what cannot be read: `plan take` names it.
+- `ccbridge plan take [--dry-run]`: takes the first one, whole, and prints what its new owner needs first. The choice is
+  checked again under the locks: two panes never get one plan, and an owner that has just started a job keeps it. The
+  former owner gets one message. `--dry-run` lists all candidates and what was left out, each with its reason. Refused
+  for a pane with an open plan, an app chat and a shell.
+- `ccbridge plan refuse PLAN|GOAL --why "..."`: this pane gives it back and is not offered it again; Ve sees why in the
+  Overview. Other panes are offered it only after something in it changed (a goal: what it says), else each would read it and give
+  it back too. `ccbridge plan refuse PLAN|GOAL --clear`, by its owner or by Ve in a shell, offers it to all again.
+- `ccbridge plan keep PLAN --why "..."` (`--clear`): the owner keeps a plan that only looks idle. It ends with
+  its ownership. Keeping or refusing a plan is no work on it: "the one it worked on last" stays the same.
+- **By itself**: `task finish` of the pane's last plan says what to do next; the Stop hook refuses the end of a turn once
+  per ended plan and candidate; `ccbridge watch --once` ends with a line when a candidate appears later. A conversation
+  that never ended a plan is Ve's own and is never pushed. A conversation past the size at which its pane is restarted
+  gets that restart, with its hand-over, first.
+- `ccbridge config pane_next_plan=false` switches these three off; the commands stay.
+
 ## After a restart
 
 A job that was running when the computer restarted (or shut down) is **lost**: it started before this boot and never

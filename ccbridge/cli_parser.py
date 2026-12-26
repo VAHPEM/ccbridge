@@ -241,6 +241,7 @@ def build_parser():
     p.add_argument("--checklist")
     p.add_argument("--workdir", help="cwd for the checklist's verify commands (default: here)")
     p.add_argument("--run", help="adopt this existing beacon run instead of creating one")
+    p.add_argument("--goal", metavar="G", help="the locked goal it is made for: no free pane is offered that one any more")
     p.add_argument("--set", action="append", metavar="KEY=VALUE")
     p.set_defaults(fn=cmd_plan_new)
     p = psub.add_parser("start", help="mark a todo solution / approach in progress")

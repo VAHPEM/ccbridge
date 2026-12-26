@@ -18,9 +18,9 @@ from .orch_base import (OperationFailed, OrchestratorError, beacon_paths, init_s
 PLAN_SETS = ("verify_timeout=600",)
 
 
-def create_plan(cfg, title, checklist_text=None, workdir=None, run=None, sets=()):
+def create_plan(cfg, title, checklist_text=None, workdir=None, run=None, sets=(), goal=None):
     """A plan: the orchestrator's own work tracked like a beacon run (ledger + graph), no Claude Code job.
-    With `run` an existing run is adopted. -> (task, lines)."""
+    With `run` an existing run is adopted; `goal`: the locked goal it is made for (task.json `goal`). -> (task, lines)."""
     refuse_inside_worker()
     beacon_paths(cfg)           # refused before anything exists
     workdir = config.expand(workdir or os.getcwd())
@@ -33,9 +33,12 @@ def create_plan(cfg, title, checklist_text=None, workdir=None, run=None, sets=()
         for s in steps:
             if s["marker"] and s["marker"][0] == "req":
                 orch_decisions.check_req(s["marker"][1], s["id"])
+    if goal:
+        from . import orch_take
+        goal = orch_take.for_goal(goal, workdir)
     t = tasks.new_task(title, repo=workdir, mode="plan", workdir=workdir, worktree=False, sets=list(sets or []), draft=True)
     run = config.expand(run) if run else os.path.join(config.expand(cfg["beacon_runs"]), t.id)
-    t.update(beacon_run=run, status="active")
+    t.update(beacon_run=run, status="active", **({"goal": goal} if goal else {}))
     if t.draft is None:
         names_store.allocate(t)        # P<n> of its repo, under the names lock (display only)
     fresh = not existing and not os.path.exists(run)

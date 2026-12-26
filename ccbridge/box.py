@@ -30,7 +30,7 @@ HOME_TOOLS = ("venvs", ".local/bin", ".local/lib", ".local/share/claude", ".loca
 CACHES = (".cache/uv", ".cache/pip", ".local/share/uv")     # readable; what is written there (uvx: a tool) is thrown away with the box
 # never bound, whoever names them (a config, a link a worker left): below the home, below H
 SECRET_HOME = (".ssh", ".gnupg", ".config", ".docker", ".kube", ".labhand", ".mast", ".local/share/keyrings", ".claude", ".claude.json")
-SECRET_H = ("store", "spool", "term", "orch", "overview", "config.json", "lab", "app", "logs", "jobs")
+SECRET_H = ("store", "spool", "term", "orch", "overview", "config.json", "lab", "app", "logs", "jobs", "run")
 SECRET_LINKS = (".env", ".ssh_keys")    # of config `worktree_links`: keys, not in the box
 
 

@@ -39,7 +39,7 @@ class BoardSplitFiles(WebBase):
 
     def test_board_split_files_small_and_all_listed(self):
         on_disk = sorted(n for n in os.listdir(WEB) if re.fullmatch(r"board.*\.js", n))
-        self.assertEqual(sorted(n for n in BOARD_JS if n not in ADDON_JS), on_disk)
+        self.assertEqual(sorted(n for n in BOARD_JS if n not in ADDON_JS), on_disk + ["transport.js"])
         for name in ADDON_JS:                         # an add-on: on disk, listed, small, but no board_* file
             self.assertIn(name, BOARD_JS)
             self.assertTrue(os.path.isfile(os.path.join(WEB, name)), name)

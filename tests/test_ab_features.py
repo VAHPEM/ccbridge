@@ -13,6 +13,7 @@ from pathlib import Path
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import store_both  # noqa: E402
 from test_eureka_tasks import EurekaBase  # noqa: E402
 
 from ccbridge import cli_admin, cli_ledger, config, contract, handoff_wrap, orch_problems, tasks, worker_sandbox  # noqa: E402
@@ -65,8 +66,8 @@ class FeatureBase(EurekaBase):
             coach_home=str(self.chome)), **more)))
         if features:
             (self.home / "ab").mkdir(exist_ok=True)
-            (self.home / "ab" / "g9-1.json").write_text(json.dumps(
-                {"experiment": "g9-1", "arms": ["control", "p1"], "block_size": 2, "remaining": [arm]}))
+            store_both.put_doc(self.home / "ab" / "g9-1.json",
+                               {"experiment": "g9-1", "arms": ["control", "p1"], "block_size": 2, "remaining": [arm]})
 
     def made(self, *more):
         _c, out, _e = self.new(*more)

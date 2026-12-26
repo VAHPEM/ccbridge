@@ -7,7 +7,7 @@ import datetime
 import os
 import time
 
-from . import eureka_guard, eureka_ids, eureka_pane, eureka_release, eureka_sleep, eureka_store as store, repoid, repoid_now, tasks
+from . import eureka_docs, eureka_guard, eureka_ids, eureka_pane, eureka_release, eureka_sleep, eureka_store as store, repoid, repoid_now, tasks
 from . import orch_reqchain as chain
 
 LINE_MAX = 240                       # = cli_watch.LINE_MAX: one watch line
@@ -65,7 +65,7 @@ def nopane_reqs() -> set:
     """Ids of open REQs that are not asleep whose owner's Eureka (of their repo) has had no live host for `NOPANE_AFTER` s
     (since the REQ's last change or wake, and since the round closed the owner's released one).
     Whether the scheduler knows why: `eureka_items` (req:eureka_wait instead of req:nopane)."""
-    alive, out = {}, set()
+    alive, out, shut = {}, set(), None
     for r in (store.all_reqs() if store.here() else []):
         if not eureka_sleep.wants(r) or _age(r.get("updated") or r.get("created")) < NOPANE_AFTER:
             continue
@@ -73,8 +73,10 @@ def nopane_reqs() -> set:
             continue
         k = _key(r)
         if k not in alive:
-            alive[k] = _rt().pane_alive(k[0], k[1]) or (
-                time.time() - (eureka_release.closed_at(*k) or 0) < NOPANE_AFTER)
+            alive[k] = _rt().pane_alive(k[0], k[1])
+            if not alive[k]:
+                shut = eureka_docs.closes() if shut is None else shut
+                alive[k] = time.time() - (eureka_release.closed_at(*k, shut) or 0) < NOPANE_AFTER
         if not alive[k]:
             out.add(r["id"])
     return out

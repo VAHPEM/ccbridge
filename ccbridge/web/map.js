@@ -562,7 +562,7 @@
     module.exports = { create, POLL_MS, duration, big, say, phrases, advice, stateOf, look, tight, layout, ways, route, place, segments, cut };
     return;
   }
-  window.MapPage = create({ document, now: () => Date.now() / 1000, fetch: (u, o) => window.fetch(u, o), AbortController: window.AbortController,
+  window.MapPage = create({ document, now: () => Date.now() / 1000, fetch: window.ccbTransport.request, AbortController: window.AbortController,
     ResizeObserver: window.ResizeObserver, styleOf: (e) => window.getComputedStyle(e),
     setTimeout: (f, ms) => window.setTimeout(f, ms), clearTimeout: (t) => window.clearTimeout(t) });
 })();

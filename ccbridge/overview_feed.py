@@ -85,9 +85,9 @@ def repo_name(path):
 
 
 def _queues():
-    """(name, state.json path) of every merge queue; a name qdir refuses is skipped."""
-    out = []
-    for q in mergeq.names():
+    """(name, state.json path; store on: the state itself) of every merge queue; a name qdir refuses is skipped."""
+    out = list(mergeq.states()) if tasks.on() else []
+    for q in () if tasks.on() else mergeq.names():
         try:
             out.append((q, mergeq.qdir(q) / "state.json"))
         except ValueError:
@@ -307,7 +307,7 @@ def merges(since, live):
     """Merge events; `live` (a set) gains the tasks queued or in the running batch."""
     out = []
     for q, path in _queues():
-        st = webread.read_json(str(path)) or {}
+        st = path if isinstance(path, dict) else webread.read_json(str(path)) or {}
         run = st.get("running") if isinstance(st.get("running"), dict) else {}
         live.update(_s(e.get("task")) for e in list(st.get("queue") or []) + list(run.get("entries") or [])
                     if isinstance(e, dict))
@@ -414,7 +414,7 @@ def _key(cfg):
     parts = [h / "tasks", h / "jobs", h / "eureka" / "reqs", h / "names.json"]
     parts += [p for _q, p in _queues()]
     return (_int(cfg, "overview_event_hours", 24), _int(cfg, "overview_events_max", 50), str(h),
-            tuple(_mtime(p) for p in parts))
+            tuple(repr(p) if isinstance(p, dict) else _mtime(p) for p in parts))
 
 
 def compute(now, cfg):

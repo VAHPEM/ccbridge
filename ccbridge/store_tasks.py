@@ -7,12 +7,11 @@ and the modules that kept a file of their own beside task.json call this; everyb
 
 - **Order of locks**: plans before tasks, each by id (`lock`). `together(ts)` takes them all at once; who locks later in it keeps that order.
   `FOR NO KEY UPDATE`: a new task may name a plan whose row is locked.
-- **No subprocess in a transaction**: who acts is asked (`ps`) before it opens (`_writer`, `head`).
-- **Every change writes its event** in the same transaction, with the person who made it.
-- **An answer lost while saving**: the server is asked whether it was saved (`Writer._saved`). No answer either: `Down` with `unsure`.
+- **No subprocess in a transaction**: who acts is asked (`ps`) before it opens (`_writer`, `head`). **Every change writes its event** in it.
+- **An answer lost while saving**: the server is asked whether it was saved (`Writer._saved`). No answer either: the merge runner asks on, others get `Down` with `unsure`.
 - **A new task is a draft** in memory until `save`: a server that is down, or dies on the way, leaves no task.
-- Reads: one connection that is always outside a transaction; a row's text is sent again only when its `version` changed. In a round of
-  `board` / `tick` / `watch` the versions of all rows are asked together and hold for `LOOK` seconds or until this thread writes (`_seen`).
+- Reads: one connection, never in a transaction; a row's text is sent again only when its `version` changed. In a round of `board` / `tick` /
+  `watch` the versions of all rows are asked together and hold for `LOOK` seconds or until this thread writes (`_seen`).
 
 `store_plans.py`: decision markers, a review's findings, what waits for a person, a poll's stamps, hidden tasks. For step 5b: `together`, `transaction`, `lock`,
 `rows`, `event`, `locked_row`; the lists here (`SHOWN`) skip a hidden row and another person's private repository, `Task.data` does not."""
@@ -80,12 +79,15 @@ def transaction(ts=()):
     except store.Down as e:
         if not sent:                    # it broke before COMMIT was sent: the server undoes all of it
             raise
-        try:
-            with w.transaction() as tx:
-                done = w._saved(tx, sent[0])
-        except store.StoreError:
-            e.unsure = True
-            raise e
+        done = None
+        while done is None:
+            try:
+                with w.transaction() as tx:
+                    done = w._saved(tx, sent[0])
+            except store.StoreError as why:
+                if not (isinstance(why, (store.Down, store.Held)) and store._local.patience()):
+                    e.unsure = True
+                    raise e
         if not done:
             raise store.Down(f"{store.down_text(store.place(), 'the connection broke')} (nothing was changed)") from e
 
@@ -119,10 +121,11 @@ def rows(sql, args=None):
     """Read: inside the transaction under way (its own changes are seen), else in none. A broken connection is opened again once."""
     if _now.tx is not None:
         return _now.tx.all(sql, args)
-    pg = store.client()
-    for again in (True, False):
-        c = _look()
+    pg, again = store.client(), True
+    while True:
+        c = None
         try:
+            c = _look()
             with c.cursor() as k:
                 k.execute(sql, args)
                 names = [d[0] for d in k.description]
@@ -131,8 +134,9 @@ def rows(sql, args=None):
             err = store._error(e, store.place())
             if not (again and isinstance(err, store.Down)):
                 raise err from e
+            again = store._local.patience()
             with contextlib.suppress(pg.Error):
-                c.close()
+                c and c.close()
 
 
 def _look():
@@ -208,8 +212,8 @@ def _seen():
         if "me" not in kept:                    # a person's id does not change within a round
             kept["me"] = store_people.me(_Rows())
         at, now = store.place(), time.monotonic()
-        kept["tasks"] = (now, (at["run"], at["db"]), {r["id"]: (r["version"], r["hidden"]) for r in
-                               rows(f"SELECT id, version, NOT ({SHOWN}) AS hidden FROM tasks ORDER BY id COLLATE \"C\"", {"person": kept["me"]})})
+        got = rows(f"SELECT id, version, NOT ({SHOWN}) AS hidden FROM tasks ORDER BY id COLLATE \"C\"", {"person": kept["me"]})
+        kept["tasks"] = (now, (at["run"], at["db"]), {r["id"]: (r["version"], r["hidden"]) for r in got})
     return kept["tasks"][1:]
 
 
@@ -282,10 +286,8 @@ def _put(tx, row, d):
     if d.get("repo") != old.get("repo"):
         sets["repo"] = _repo(tx, d.get("repo"))
     whole = dict(d, **({NEED: old[NEED]} if NEED in old else {}))
-    named = "".join(f"{k} = " + (f"(SELECT id FROM tasks WHERE id = %({k})s)" if k in ("plan_id", "review_of") else f"%({k})s") + ", "
-                    for k in sets)
-    tx.run(f"UPDATE tasks SET {named}doc = %(doc)s, version = version + 1, updated = now() WHERE id = %(id)s",
-           dict(sets, doc=whole, id=row["id"]))
+    named = "".join(f"{k} = " + (f"(SELECT id FROM tasks WHERE id = %({k})s)" if k in ("plan_id", "review_of") else f"%({k})s") + ", " for k in sets)
+    tx.run(f"UPDATE tasks SET {named}doc = %(doc)s, version = version + 1, updated = now() WHERE id = %(id)s", dict(sets, doc=whole, id=row["id"]))
     row = dict(row, plan_id=new["plan_id"], repo=sets.get("repo", row["repo"]), kind=new["kind"])
     keys = sorted(k for k in {*d, *old} - {NEED, "updated"} if d.get(k) != old.get(k) or (k in d) != (k in old))
     if new["state"] != was["state"]:

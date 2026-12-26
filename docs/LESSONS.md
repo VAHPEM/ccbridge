@@ -318,6 +318,8 @@ or splitting a run into parallel tasks. One section per trap. Add one only when 
 - **Rule:** a wait for a process another one starts must cover everything the caller reads next (here
   `graph-server.pid` and the start mark naming the pid the board answers with in `X-Ccbridge-Pid`:
   `boardserver._wait_current`, `-k start_record`), not just the first sign of life.
+- **Again** with the private socket: its record names the pid, so the wait returned before the files were written. The
+  files now get 2 s more (`FILES_WAIT`), then the proven board is taken without them (`-k start_files`).
 
 ## A stale launchd run: the caller's code is older than the checkout
 
@@ -1954,6 +1956,9 @@ Task t1210-101819-ccbridge-terminal-window; code `ccbridge/winstart.py` (opens),
 - **Trap:** a changed rule or worker text, or a deleted name, with only the touched test files run.
 - **Showed up:** the queue's whole suite caught seven such tests.
 - **Rule:** run every test that names the sentence, file or function (`rg -l` in `tests/`).
+- **Showed up again (26 Dec 2026):** a new mark on every task (`allow_passing`) broke a test that compares the exact
+  `extra` of `task new` (`test_api_billing_choice_task_new_stores_the_choice`): the named tests were green, the queue's whole
+  suite was red. So after a change to a CLI module, run every test file that names it, not only those of its area.
 - **Trap:** a verify by the orchestrator that guesses: `ccbridge rules step X` without `--node` asks for the caller's own
   role (`cli_rules._own_node`), so a correct tree failed it.
 - **Rule:** use only words, files and options that the spec names, and run it once in thought on the author's tree.
@@ -2024,6 +2029,41 @@ Task t1210-101819-ccbridge-terminal-window; code `ccbridge/winstart.py` (opens),
 - **Trap:** mouse events made by a script do not end a composition as a real click does: text seemed lost in WebKitGTK only
   because of that. The lab moves a real pointer (mutter's `NotifyPointerMotionRelative`).
 
+## A page load that starts may never arrive (26 Dec 2026)
+- **Trap:** the app's window ended the panes' streams at WebKit's `STARTED`. A load that is given up (an outside link clicked, or
+  `window.stop()`, while the board is slow) sends `STARTED` and `FINISHED` but no `COMMITTED`: the old page stays.
+- **Showed up:** its panes were dead and still said "open", so nothing connected again and typed text was lost without a word.
+- **Rule:** what belongs to a page ends at `COMMITTED` or at a crash; test each reload also with a slow answer and given up.
+
+## A fake answered what WebKit does not (26 Dec 2026)
+- **Trap:** the window put the reason of a failed load into a response header and read it back in the policy handler. WebKitGTK
+  2.52 returns `None` from `get_http_headers()` for its own schemes, so the failure page never named the reason. The tests were green: their
+  fake had headers.
+- **Rule:** a fake of WebKit gives back only what the real one was seen to give; look once in the real window (a private
+  Broadway display is enough) before a value goes through WebKit and back.
+- **Trap:** a path that is not UTF-8 is a text with lone surrogates in Python. `quote()` and GTK's `set_text` raise on it, and an
+  error raised while an error is reported leaves the user without either.
+
+## "No connection", checked before the click that makes one (26 Dec 2026)
+- **What happened:** the app's window was recorded as holding no TCP connection. The same record held one, in a later check: WebKit
+  connects to the host of a link as it is clicked, also when the policy handler then sends the link to the browser.
+- **Rule:** take a "never" check after every step that could break it, print the rows of each check, and read them before you write
+  the sentence. Sampling misses short ones: a preloaded library that logs `connect`, `sendto` and `getaddrinfo` does not.
+- **Trap:** a headless GNOME session used for an hour of test windows had changed its input method (`ibus-engine-simple`), so
+  Vietnamese typing failed there with the old code too. Compare with the old code in the same session, then with a new session.
+  The failure looks the same (raw Telex keys, no composition, in any window) when the session's `ibus` engine is `xkb:us::eng`,
+  when the engine or `ibus-daemon` has died; GNOME does not put it back. Write down `ibus engine` before and after each phrase;
+  `ibus engine Unikey` mends the session. Not found: what had switched it there. Holding the engine
+  or `ibus-daemon` still for 6 to 30 s at the session's start does not,
+  nor does age: a second session was right in 56 of 56 phrases up to 68 minutes, old and new window in turn.
+
+## Main moves on while its merge is still staged (26 Dec 2026)
+- **Trap:** a worker's worktree holds a staged merge of main that nobody has committed, and main gets a commit the work needs.
+  `git merge main` refuses ("You have not concluded your merge"), and a worker may neither commit nor abort.
+- **Rule:** write the working state as a tree through an index of its own (`GIT_INDEX_FILE`), merge the trees with
+  `git merge-tree --write-tree --merge-base=<the main merged before> TREE main`, put the result into the worktree and the index, and
+  let the worktree's `MERGE_HEAD` name the new main. Keep the old index and a patch until `git diff --cached main` shows your work alone.
+
 ## A real finding recorded as not reproduced (25 Dec 2026)
 - **Trap:** `review apply` ran a reviewer's demo with ccbridge's own checkout on `PYTHONPATH`
   (`bin/ccbridge` puts it there), while the demo sets `PYTHONPATH` only when none is set: it found
@@ -2069,3 +2109,36 @@ Task t1210-101819-ccbridge-terminal-window; code `ccbridge/winstart.py` (opens),
   the awaited line, and the read without a limit held the queue for 900 s.
 - **Rule:** a stand-in package has an `__init__.py` and an environment without `PYTHON*`; a wait for a child's output has a
   bound that ends the child. Run such a test once with PYTHONPATH naming a checkout.
+
+## Merge by rule: from hand-out to merge in under an hour (26 Dec 2026)
+- **Trap:** a faked ledger state had a shape the real one never has. `merge_rule` took `integrity` for a fault text; the real
+  one is a list, `[True, "ok (n events)"]`, so every task was refused while the tests were green.
+- **Now:** `test_merge_rule_reads_the_ledgers_real_integrity_answer` takes the answer from the fake beacon's ledger code.
+  **Rule:** before a gate is switched on, ask it about real tasks, read only.
+- **Trap:** `HOME=$tmp PATH=$HOME/venvs/... cmd` on one line: bash has replaced `HOME` when it expands `PATH`, so the venv is
+  gone ("No module named pytest"). **Rule:** put the path into a variable first.
+- **Trap:** a test helper that took "the latest" task (`tasks.resolve()` without an id). Ids begin with the second, so two
+  of one second sort by their title.
+- **Showed up:** green alone, red in a queue batch: another task's work did not merge.
+- **Now:** `only_new_task(before)`, defined in `tests/test_tasks.py` and used by `tests/test_problem_cmds.py`.
+  **Rule:** compare the ids before and after.
+- **Trap:** a task was enqueued before its review. A batch that has begun cannot be dequeued (`orch_merge.dequeue`), and
+  `merge enqueue` by hand only warns about a missing review.
+- **Showed up:** only the fix round that had begun kept the work off main: the queue refuses a running task.
+- **Rule:** before every `merge enqueue`, look in `tick` for `review needed` or `fix round needs review`.
+- **Trap:** a step was recorded as done by an effect that somebody else can cause too: the way back to the worker took any
+  newer job for its own start.
+- **Now:** it asks for its own mark, `pid` or its problem in the ledger (`next_back._go`, `_found`;
+  `test_queue_sends_back_by_hand_continue_before_the_problem`). **Rule:** after a crash or a wait, know your own act by
+  your own mark, never by "something has changed".
+- **Trap:** a merge without a conflict can still be wrong. Main gave the queue's folder its own function (`mergeq.folder_of`;
+  `name_of` is the config's name) and added `orch_person.mine`; a module that only the branch had still did it the old way.
+- **Now:** `test_queue_sends_back_in_a_second_clone`, `test_queue_sends_back_never_another_persons_task`. **Rule:** after
+  merging main, look in the files that only your branch has for callers of what main changed.
+
+## A refusal before the body was read, over a Unix socket (26 Dec 2026)
+- **Trap:** a server that answers 401 or 413 without reading the body closes at once. Over TCP the client's write mostly still
+  succeeds; over a Unix socket it breaks (`BrokenPipeError`), though the answer already waits to be read.
+- **Showed up:** one test of 1,700, once in several runs, after the tests' HTTP client moved from the port to the socket.
+- **Rule:** a client of the socket ignores a broken write and reads the answer (`boardsock.request`,
+  `board_http.BoardConnection.send`); no answer there is the error. Test it with a body larger than the socket's buffer.

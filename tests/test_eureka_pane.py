@@ -17,8 +17,8 @@ from unittest import mock
 from ports import closed_port
 from term_helpers import ROOT, PATH, ServerBase, TermBase, key_of, wait_until
 
-from ccbridge import (config, eureka_launch, eureka_pane, rulepack, termauth, termctx, termlaunch, termrepos, termsess,
-                      webterm)
+from ccbridge import (config, eureka_launch, eureka_pane, proctree, rulepack, termauth, termctx, termlaunch,
+                      termrepos, termsess, webterm)
 
 
 def _cookie_ok(header, port):
@@ -540,9 +540,40 @@ class Endpoint(FakeMixin, ServerBase):
             self.assertTrue(termauth.still_valid(v, self.port))
         self.assertTrue(_cookie_ok(self.cookie, self.port))
 
+    @unittest.skipUnless(proctree._linux(), "the socket is Linux only")
+    def test_client_uses_the_socket_and_not_the_port(self):
+        with mock.patch("ccbridge.boardserver.ensure_server", return_value=(self.origin, "already running")), \
+                mock.patch.object(eureka_pane, "_by_port", side_effect=AssertionError("the port was asked")), \
+                mock.patch("ccbridge.boardproof.host", side_effect=AssertionError("the port was asked")):
+            self.assertEqual(eureka_pane.ensure_open(self.cfg(), str(self.repo)), "running")
+            self.assertEqual(eureka_pane.close(self.cfg(), str(self.repo)), "closed")
+
+    @unittest.skipUnless(proctree._linux(), "the socket is Linux only")
+    def test_client_falls_back_to_the_port_of_a_board_without_a_socket(self):
+        self.local.shutdown()
+        self.local.server_close()
+        before, real = self.logins(), eureka_pane._by_port
+        with mock.patch("ccbridge.boardserver.ensure_server", return_value=(self.origin, "already running")), \
+                mock.patch.object(eureka_pane, "_by_port", side_effect=real) as port:
+            self.assertEqual(eureka_pane.ensure_open(self.cfg(), str(self.repo)), "running")
+        self.assertEqual(port.call_count, 2)                      # the token, then the open
+        self.assertEqual(self.logins(), before)
+
+    def test_client_never_sends_twice(self):
+        """Sent, and the answer never came: the board may have done it, so the port is not asked as well."""
+        for lost in (ConnectionError("gone"), TimeoutError("nothing for 60 s")):
+            with mock.patch("ccbridge.boardsock.request", side_effect=lost) as sent, \
+                    mock.patch.object(eureka_pane, "_by_port") as port, self.assertRaises(eureka_pane.PaneError):
+                eureka_pane._http(self.port, "POST", "/api/term/eureka", {}, {"op": "open"})
+            port.assert_not_called()
+            self.assertEqual(sent.call_args.kwargs["timeout"], eureka_pane.HTTP_TIMEOUT)
+
     def test_no_board_server_is_pane_error(self):
         dead = closed_port(self.addCleanup)
         before = self.logins()
+        if self.local:                                 # nor on the socket
+            self.local.shutdown()
+            self.local.server_close()
         with mock.patch("ccbridge.boardserver.ensure_server", return_value=("x", "not started")):
             with self.assertRaises(eureka_pane.PaneError) as cm:
                 eureka_pane.ensure_open(dict(config.load(), graph_port=dead), str(self.repo))

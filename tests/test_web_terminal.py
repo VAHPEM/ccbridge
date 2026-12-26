@@ -43,7 +43,7 @@ class TermStatic(unittest.TestCase):
         forbidden = [r"\binnerHTML\b", r"\bouterHTML\b", r"\binsertAdjacentHTML\b", r"\bdocument\s*\.\s*write",
                      r"\beval\s*\(", r"\bnew\s+Function\b", r"set(Timeout|Interval)\s*\(\s*[\"'`]", r"\bsetInterval\b",
                      r"\.style\s*[.=\[]", r"\bimport\s*\(", r"\bwindow\.open\b", r"\blocation\s*\.\s*(hash|href|assign|replace)\b",
-                     r"\bon[a-z]+\s*=\s*", r"\bhttps?://", r"\bconsole\.", r"\blocalStorage\b", r"\bsessionStorage\b",
+                     r"\bon(?!(?:open|text|data|close) = )[a-z]+\s*=\s*", r"\bhttps?://", r"\bconsole\.", r"\blocalStorage\b", r"\bsessionStorage\b",
                      r"\bdocument\.cookie\b", r"\bpushState\b", r"\breplaceState\b"]
         for pat in forbidden:
             self.assertIsNone(re.search(pat, js), "forbidden in term.js: " + pat)

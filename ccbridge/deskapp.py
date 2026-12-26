@@ -3,11 +3,13 @@
 environment it gets, the remembered window state, what may load in it, the board's start and the login. The window
 itself is `deskapp_win`, the launcher and icons `deskapp_install`, the command `cli_app`.
 
+The window reaches the board over its Unix socket only (`boardsock`): its requests are `deskapp_scheme`, its panes
+`deskapp_panes`. Both carry `headers`: who asks is said by the window, never by the page.
+
 The login: `mint` makes a login record like the one a browser gets from `ccbridge term open` (`termauth.new_login`)
-inside the window's own process, and the window puts its cookie into WebKit's memory. The secret itself goes to no
-other process, URL, command line, log or new file; the cookie is on no disk either, and `termauth.revoke` drops its
-record when the window closes. It is minted only once the port is held by this account's board
-(`boardproof`): the board's mark header alone proves nothing, any program can send it."""
+inside the window's own process, which keeps it in its memory. The page never sees it, and neither it nor the secret goes to
+another process, a URL, a command line, a log or a new file; `termauth.revoke` drops its record when the window closes.
+It is made only once `boardsock` has proved that this account's board holds the socket."""
 import json
 import os
 import re
@@ -15,7 +17,7 @@ import subprocess
 import sys
 from urllib.parse import urlsplit
 
-from . import boardproof, boardserver, cli_term, config, jobs, orchestrator, termauth
+from . import cli_term, config, jobs, orchestrator, termauth
 
 APP_ID = "com.vahpem.ccbridge"           # the D-Bus name (one window per user), the .desktop file's and icon's name
 SYSTEM_PYTHON = "/usr/bin/python3"       # the distribution's gi lives there, another python on PATH may lack it
@@ -27,6 +29,9 @@ STARTUP = ("DESKTOP_STARTUP_ID", "XDG_ACTIVATION_TOKEN", "GIO_LAUNCHED_DESKTOP_F
 # WebKitGTK options of the window's process only, never system-wide (measured: docs/desktop-app.md)
 RENDERER = {"WEBKIT_DISABLE_DMABUF_RENDERER": "1"}
 SERVE_S = 120.0                          # s `ccbridge serve` may take (it waits for the service manager's start)
+WAIT_S = 10.0                            # s for the board to answer once `serve` has ended
+SETTLE_S = 2.0                           # s for a board that listens already to write the record that proves it
+BOARD = "ccbridge://board"             # the window's own scheme (`deskapp_scheme`)
 OUTSIDE = ("http", "https", "mailto")    # what a link may open in the default browser
 DEFAULT_STATE = {"fullscreen": True, "maximized": False, "width": 1400, "height": 900}
 
@@ -87,23 +92,23 @@ def save_state(state):
 
 
 # --- what may load -----------------------------------------------------------------------------------------------
-def board_url(port):
-    return f"http://127.0.0.1:{int(port)}/#/terminal"
+def board_url():
+    return BOARD + "/#/terminal"
 
 
-def own(uri, port):
-    """True for a page of the board itself: exactly http://127.0.0.1:<port>, no user part."""
+def own(uri):
+    """True for a page of the board itself: exactly ccbridge://board, no user part and no port."""
     try:
         u = urlsplit(uri or "")
-        return u.scheme == "http" and u.netloc == f"127.0.0.1:{int(port)}"
+        return f"{u.scheme}://{u.netloc}" == BOARD
     except ValueError:
         return False
 
 
-def decide(uri, port, clicked=True, new_window=False):
+def decide(uri, clicked=True, new_window=False):
     """What to do with a navigation: "load" (the board, in place), "browser" (a link Ve clicked), else "drop". A page
     asking for a new window never gets one."""
-    if own(uri, port):
+    if own(uri):
         return "drop" if new_window and not clicked else "load"
     try:
         scheme = urlsplit(uri or "").scheme.lower()
@@ -113,11 +118,6 @@ def decide(uri, port, clicked=True, new_window=False):
 
 
 # --- the board ---------------------------------------------------------------------------------------------------
-def answers(port):
-    """True: a program with the board's mark header answers on `port`; False: one without; None: nothing."""
-    return boardserver._answers(f"http://127.0.0.1:{int(port)}/")
-
-
 def serve():
     """`ccbridge serve` of this checkout, as its own process -> (exit code, its output)."""
     try:
@@ -129,22 +129,29 @@ def serve():
     return p.returncode, p.stdout.strip()
 
 
-def ensure_board(port):
-    """-> None once this user's own board answers on `port` (started when nothing did), else the reason it does not.
-    Run before every login, so at each Reload too."""
-    got = answers(port)
-    out = ""
-    if got is None:
-        rc, out = serve()
-        got = answers(port)
-        if not got and rc == 0:
-            out = f"`ccbridge serve` ended without an error, but nothing answers on port {port}.\n{out}"
-    if got is not None:
+def ensure_board():
+    """-> None once this user's own board answers on its socket (started when none did, or one from before the socket),
+    else the reason it does not. Run before every login, so at each Reload too."""
+    from . import boardsock
+    try:
         try:
-            boardproof.host(port)
+            if boardsock.state():
+                return None
+        except boardsock.NotOwn:         # another program, or a board that has just started: its record comes in a moment
+            try:
+                boardsock.wait(SETTLE_S)
+                return None
+            except boardsock.Stopped:    # it ended meanwhile
+                pass
+        rc, out = serve()
+        try:
+            boardsock.wait(WAIT_S)
             return None
-        except boardproof.NotOwn as e:
-            return str(e)
+        except boardsock.Stopped as e:
+            if rc == 0:
+                out = f"`ccbridge serve` ended without an error, but no board answers: {e}\n{out}"
+    except boardsock.NotOwn as e:
+        return str(e)
     return re.sub(r"[^\n]{400,}", lambda m: m.group()[:400] + "…", out)[-2000:] or "`ccbridge serve` failed."
 
 
@@ -156,6 +163,12 @@ def mint(port, old=None):
     if old and termauth.still_valid(old, port):
         return old
     return termauth.new_login(port, termauth.ensure_secret())
+
+
+def headers(port, login):
+    """What each of the window's requests carries, in the page's place: what the port's rules ask for, also on the socket."""
+    out = {"Host": f"127.0.0.1:{int(port)}", "Origin": f"http://127.0.0.1:{int(port)}", "Sec-Fetch-Site": "same-origin"}
+    return dict(out, Cookie=f"{termauth.cookie_name(port)}={login}") if login else out
 
 
 def forget(value):

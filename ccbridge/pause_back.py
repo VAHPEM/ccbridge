@@ -100,7 +100,7 @@ def _set(kind, e, **fields):
     def change(d):
         d["stopped"][kind] = [dict(x, **fields) if _same(x, e) else x
                               for x in d["stopped"][kind] if fields or not _same(x, e)]
-    pause.update(change)
+    pause.update(change, late=not fields.get("starting"))       # what a start came to is kept without the store too, never begun
 
 
 def _ran(j):
@@ -200,7 +200,7 @@ def give(d):
     """Restart all ends a pause: its list joins `d`'s (stopall.json's, or a dry run's copy), each item once; not one
     whose start was cut off (`starting`). -> `d`."""
     from . import stopall
-    for k, e in pause.listed(pause.read(), kinds=pause.KINDS):
+    for k, e in pause.listed(pause.read(strict="Restart all"), kinds=pause.KINDS):
         if not e.get("starting"):
             d["stopped"][k] = stopall._add(d["stopped"].get(k) or [], [e["item"]])
     return d
@@ -211,7 +211,7 @@ def ended():
     d = pause.read()
     if d["paused"] or pause.listed(d, kinds=pause.KINDS):
         pause.update(lambda d: d.update(paused=False, owed=True, stopped=dict(
-            d["stopped"], **{k: [e for e in d["stopped"][k] if e.get("starting")] for k in pause.KINDS})))
+            d["stopped"], **{k: [e for e in d["stopped"][k] if e.get("starting")] for k in pause.KINDS})), late=True)
 
 
 def held(kind, cfg):

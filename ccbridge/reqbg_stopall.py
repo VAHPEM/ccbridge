@@ -12,13 +12,16 @@ recorded pid (start time equal), so no run is ever also restarted as a "proc".
 A "rulecheck" item (`next_merge.live_checks`) is the process that runs a task's checks again before a merge by rule. It ends
 by SIGTERM like any other; Restart all does not start it: the next round does, when the task may still merge."""
 import contextlib
+import os
+import re
 
-from . import stopall_bg, watch_round
+from . import config, procenv, stopall_bg, watch_round
+from .store import StoreError
 
 
 def runs():
     """[(rid, name, record)] of every run recorded live (running / pausing / stopping)."""
-    from . import eureka_store as store, orch_reqbg, config
+    from . import eureka_store as store, orch_reqbg
     if not store.on() and not (config.home() / "eureka" / "reqs").is_dir():
         return []
     out = []
@@ -34,7 +37,10 @@ def find(cfg=None):
     """`stopall_bg.find` without the runs' own trees, plus one item per live run whose process is there. A run whose
     look fails is listed (stopping it looks again, and says "could not look")."""
     from . import next_merge, reqbg_proc
-    live = runs()
+    try:
+        live = runs()
+    except StoreError:                          # the store is away: found by their command lines, stopped like any process
+        return _by_ps(stopall_bg.find(cfg))
     t = reqbg_proc.table() if live else None
     mine, items = set(), []
     for rid, name, rec in live:
@@ -50,10 +56,71 @@ def find(cfg=None):
     return other + items + next_merge.live_checks()
 
 
+OWN = re.compile(r"-m ccbridge\.(reqbg_proc|next_merge) ")        # only the first sieve: `_wrapper` decides
+
+
+def _wrapper(argv):
+    """(module, its first two arguments) when `argv` is a python's own `-m ccbridge.reqbg_proc RID NAME` or `-m ccbridge.next_merge
+    TASK KEY` (as `orch_base._is_reqbg`), else None."""
+    if argv and os.path.basename(argv[0]).lower().startswith("python"):
+        for i, w in enumerate(argv[:6]):
+            if w == "-m" and argv[i + 1:i + 2] in (["ccbridge.reqbg_proc"], ["ccbridge.next_merge"]) and len(argv) > i + 3:
+                return argv[i + 1].partition(".")[2], argv[i + 2], argv[i + 3]
+    return None
+
+
+def _home(env):
+    """The ccbridge home of a process with this environment, None: it does not say."""
+    if env.get("CCBRIDGE_HOME"):
+        return os.path.realpath(env["CCBRIDGE_HOME"])
+    return os.path.realpath(os.path.join(env["HOME"], ".ccbridge")) if env.get("HOME") else None
+
+
+def _by_ps(items, table=None):
+    """`items` plus the wrappers of this home's REQ runs and checks of tasks as `ps` shows them, by the home in their own environment. One of
+    this user that does not say its home is an item with "unread": `stop` leaves it and says so. A run's record goes on saying "running"
+    without a process; `start` puts that right."""
+    t = stopall_bg.osl.ps(False) if table is None else table
+    if t is None:
+        raise RuntimeError("ps failed: could not look")
+    out, inside, here = [], set(), os.path.realpath(str(config.home()))
+    for pid, row in t.items():
+        if pid == os.getpid() or not OWN.search(row[3]) or procenv._uid(pid) not in (None, os.getuid()):
+            continue
+        argv, env = stopall_bg.osl.procargs(pid) or (row[3].split(), {})
+        m, home = _wrapper(argv), _home(env)
+        if not m or home not in (None, here):
+            continue
+        x = {"pid": pid, "start": row[2], "pgid": row[1], "tree": stopall_bg._tree(t, pid), **({} if home else {"unread": True})}
+        inside.update((p, s) for p, s in x["tree"])
+        out.append(dict(x, kind="reqbg", req=m[1], run=m[2], name=f"reqbg:{m[1]}:{m[2]}") if m[0] == "reqbg_proc" else
+                   dict(x, kind="rulecheck", task=m[1], name=f"rulecheck:{m[1]}:{pid}"))
+    return [x for x in items if not (x.get("kind") == "proc" and any((p, s) in inside for p, s in x.get("tree") or []))] + out
+
+
 def stop(x, soft=False):
-    """One item: a run through its record (always the whole stop: its state is final at once), else `stopall_bg`."""
+    """One item: a run through its record (always the whole stop: its state is final at once), else `stopall_bg`. The store
+    away: its processes alone, looked up anew (an item of the list has no tree)."""
     if x.get("kind") != "reqbg":
-        return stopall_bg.stop(x, soft)
+        return _known(x) and stopall_bg.stop(x, soft)
+    try:
+        return _stop_run(x)
+    except StoreError:
+        got = [y for y in _by_ps([]) if y["name"] == x.get("name")]
+        for y in got:                           # one that this home's own record names (its pid and start) needs no environment
+            if x.get("unread") or (y["pid"], y["start"]) != (x.get("pid"), x.get("start")):
+                _known(y)
+            stopall_bg.stop(dict(y, kind="proc"))
+        return x if got or x.get("pid") else None
+
+
+def _known(x):
+    if x.get("unread"):
+        raise RuntimeError(f"pid {x['pid']} was left running: its environment does not say of which ccbridge home it is")
+    return True
+
+
+def _stop_run(x):
     from . import orch_reqbg
     got = orch_reqbg.control(x["req"], "stop", x["run"], why=x.get("why") or "Stop all stopped it; Restart all starts it again",
                              by=orch_reqbg.STOPALL, actor="ccbridge", shown=x.get("by"))
@@ -66,10 +133,13 @@ def start(x, cfg, by, when):
         return "skipped", "the next round of the rules starts it again"
     if x.get("kind") != "reqbg":
         return stopall_bg.start(x, cfg, by, when)
-    from . import eureka_store as store, orch_reqbg
+    from . import eureka_store as store, orch_reqbg, reqbg_proc
     from .orch_base import OrchestratorError
     try:
         rec = store.read_bg(x["req"]).get(x["run"]) or {}
+        if store.on() and rec.get("state") in orch_reqbg.LIVE and reqbg_proc.look(rec) == "gone":
+            _stop_run(x)                        # stopped while the store was away: its record gets that stop now
+            rec = store.read_bg(x["req"]).get(x["run"]) or {}
         if rec.get("state") != "stopped" or rec.get("stopped_by") != orch_reqbg.STOPALL:
             return "skipped", f"its record is {rec.get('state') or 'gone'} now: not Stop all's to start"
         got = orch_reqbg.control(x["req"], "resume", x["run"], by=orch_reqbg.RESTARTALL, actor="ccbridge",

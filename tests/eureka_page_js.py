@@ -44,7 +44,7 @@ PJS = """
     };
     t.host = doc.createElement("div"); doc.body.append(t.host);
     t.page = P.create({document: doc, window: win, fetch, setTimeout: timers.setTimeout, clearTimeout: timers.clearTimeout, loadTerm: async () => { if (o.noTerm) throw new Error("404"); return L; },
-      termEnv: {WebSocket: WS, ResizeObserver: H.makeRO(), getComputedStyle: () => ({getPropertyValue: (n) => H.VARS[n] || ""}), loadAsset: async (url) => { if (url.endsWith("addon-fit.js") && !made) made = H.makeXterm(win, o.realXterm); }}});
+      termEnv: {openPane: H.openPaneOf(WS, win), ResizeObserver: H.makeRO(), getComputedStyle: () => ({getPropertyValue: (n) => H.VARS[n] || ""}), loadAsset: async (url) => { if (url.endsWith("addon-fit.js") && !made) made = H.makeXterm(win, o.realXterm); }}});
     t.by = (c) => t.host.byClass(c);
     t.liveX = () => (made || []).filter((x) => !x.disposed);
     t.card = (label) => t.by("tcard").find((c) => txt(c.byClass("tt")[0]) === label);

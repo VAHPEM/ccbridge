@@ -8,6 +8,7 @@ import types
 
 import pytest
 
+import store_both
 from ccbridge import (cli, cli_jobs, config, eureka_store as store, jobs, mergeq, mergeq_run, orch_board, orch_reqbg, orch_tasks,
                       pause, pause_step, recover, stopall, termnotify, webruns)
 from ccbridge import proctree
@@ -86,7 +87,7 @@ def test_hold_opened_again_in_the_quiet_time_is_one_hold(g):
 def test_hold_survives_a_restart_in_the_middle_of_a_game(g, monkeypatch):
     g.at(0, g.open)
     monkeypatch.setattr(pause, "_last", {"t": None, "at": 0.0, "comms": None})      # a new boot, the game not up again yet
-    assert held(g.at(3, OTHER)) and json.loads(pause.path().read_text())["app"]["seen_ts"]
+    assert held(g.at(3, OTHER)) and store_both.doc(pause.path())["app"]["seen_ts"]
     assert g.at(8) is None
 
 

@@ -1,104 +1,61 @@
 # -*- coding: utf-8 -*-
 """`ccbridge app`'s login to the Terminal tab: a record like a browser's; the secret and the cookie reach no command
 line, environment, log or new file."""
-import http.server
 import os
 import subprocess
 import sys
-import threading
-import time
 import unittest
 from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import deskapp_fakes as f  # noqa: E402
-from ports import own_port  # noqa: E402
-from ccbridge import boardproof, cli_app, deskapp, deskapp_win, graphserver, orch_base, termauth  # noqa: E402
+from ccbridge import cli_app, deskapp, deskapp_win, graphserver, orch_base, termauth  # noqa: E402
 
 
 def valid(value, port=f.PORT):
     return bool(termauth.still_valid(value, port))
 
 
-class Impostor(http.server.BaseHTTPRequestHandler):
-    """Another program that sends the board's public mark."""
-
-    def do_GET(self):
-        self.send_response(200)
-        self.send_header(graphserver.MARK, "1")
-        self.send_header(graphserver.PID, str(os.getpid()))
-        self.end_headers()
-
-    def log_message(self, *a):
-        pass
-
-
 class Login(f.Case):
-    def impostor(self):
-        srv = http.server.HTTPServer(("127.0.0.1", 0), Impostor)
-        self.addCleanup(srv.server_close)
-        self.addCleanup(srv.shutdown)
-        threading.Thread(target=srv.serve_forever, daemon=True).start()
-        real = boardproof.listeners                                               # another account's, as the kernel says
-        self.patch(mock.patch.object(boardproof, "listeners", lambda p: [(a, uid + 1) for a, uid in real(p)]))
-        return srv.server_port
-
     def pid_file(self, pid):
         path = deskapp.config.home() / "graph-server.pid"
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(f"{pid}\n")
 
-    @unittest.skipUnless(sys.platform.startswith("linux"), "reads /proc")
-    def test_desktop_app_login_not_given_to_a_program_with_a_copied_mark(self):
-        port = self.impostor()
-        self.assertTrue(deskapp.answers(port))
-        a = deskapp_win.App(f.fake_gi(), port, background=lambda work: work())
-        with mock.patch.object(deskapp, "serve") as serve, mock.patch.object(deskapp, "mint") as mint:
+    def not_ours(self):
+        no = f.boardsock.NotOwn("The socket is held by another program.")
+        return mock.patch.multiple(f.boardsock, state=mock.Mock(side_effect=no), wait=mock.Mock(side_effect=no))
+
+    def test_desktop_app_login_not_given_to_a_program_that_is_not_the_board(self):
+        a = deskapp_win.App(f.fake_gi(), f.PORT, background=lambda work: work())
+        with self.not_ours(), mock.patch.object(deskapp, "serve") as serve, mock.patch.object(deskapp, "mint") as mint:
             a.on_activate(None)
             a.reload()
         serve.assert_not_called()
         mint.assert_not_called()
         self.assertIsNone(a.login)
+        self.assertNotIn("Cookie", a.headers())
         a.web.load_uri.assert_not_called()
-        self.assertIn("not by your own board", a.detail.set_text.call_args[0][0])
+        self.assertIn("another program", a.detail.set_text.call_args[0][0])
 
-    @unittest.skipUnless(sys.platform.startswith("linux"), "reads /proc")
-    def test_desktop_app_login_dropped_when_another_program_holds_the_port(self):
-        port = self.impostor()
-        other = termauth.new_login(port, termauth.ensure_secret())
-        a = deskapp_win.App(f.fake_gi(), port, background=lambda work: work())
+    def test_desktop_app_login_dropped_when_another_program_holds_the_socket(self):
+        other = termauth.new_login(f.PORT, termauth.ensure_secret())
+        a = deskapp_win.App(f.fake_gi(), f.PORT, background=lambda work: work())
         with mock.patch.object(deskapp, "ensure_board", return_value=None):       # the real board, at the start
             a.on_activate(None)
         old = a.login
-        self.assertTrue(valid(old, port))
-        a.reload()                                                                # another program has the port now
-        self.assertIn("not by your own board", a.detail.set_text.call_args[0][0])
+        self.assertTrue(valid(old))
+        with self.not_ours():
+            a.reload()
         self.assertIsNone(a.login)
-        self.assertFalse(valid(old, port))
-        self.assertTrue(valid(other, port))                                       # a browser's login is not ours to end
+        self.assertFalse(valid(old))
+        self.assertTrue(valid(other))                                             # a browser's login is not ours to end
         with mock.patch.object(deskapp, "ensure_board", return_value=None):       # the real board is back
             a.reload()
         self.assertNotEqual(a.login, old)
-        self.assertTrue(valid(a.login, port))
-        self.assertEqual(a.g.Soup.Cookie.new.call_args[0][1], a.login)            # and replaces the old cookie
-
-    @unittest.skipUnless(sys.platform.startswith("linux"), "reads /proc")
-    def test_desktop_app_login_real_board_server_passes(self):
-        port = own_port(self.addCleanup)
-        runs = self.tmp / "runs"
-        runs.mkdir()
-        p = subprocess.Popen([sys.executable, "-m", "ccbridge.graphserver", str(port), str(runs)],
-                             cwd=str(deskapp.config.repo_root()), stdin=subprocess.DEVNULL,
-                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        self.addCleanup(p.wait)
-        self.addCleanup(p.kill)
-        self.pid_file(p.pid)
-        for _ in range(100):
-            if deskapp.answers(port):
-                break
-            time.sleep(0.1)
-        self.assertIsNone(deskapp.ensure_board(port))
+        self.assertTrue(valid(a.login))
+        self.assertIn(a.login, a.headers()["Cookie"])                             # and replaces the old one
 
     @unittest.skipUnless(sys.platform.startswith("linux"), "reads /proc")
     def test_desktop_app_login_board_known_by_its_whole_command_line(self):
@@ -158,19 +115,16 @@ class Login(f.Case):
         a.started(None, late)
         self.assertFalse(valid(late))
 
-    def test_desktop_app_login_cookie_like_the_boards_and_in_memory_only(self):
+    def test_desktop_app_login_in_the_windows_requests_and_nowhere_in_webkit(self):
         a = f.window(self, login=None)
         a.on_activate(None)
-        new = a.g.Soup.Cookie.new
-        new.assert_called_once_with(termauth.cookie_name(f.PORT), a.login, "127.0.0.1", "/api/term", termauth.MAX_AGE)
-        new.return_value.set_http_only.assert_called_once_with(True)
-        new.return_value.set_same_site_policy.assert_called_once_with(a.g.Soup.SameSitePolicy.STRICT)
-        jar = a.ctx.get_cookie_manager.return_value
-        jar.add_cookie.assert_called_once()
-        jar.set_persistent_storage.assert_not_called()
-        a.web.get_uri.return_value = None
-        a.on_cookie(jar, None)
-        self.assertNotIn("k=", a.web.load_uri.call_args[0][0])         # the page gets no secret
+        self.assertEqual(a.headers(), {"Host": f"127.0.0.1:{f.PORT}", "Origin": f"http://127.0.0.1:{f.PORT}",
+                                       "Sec-Fetch-Site": "same-origin", "Cookie": f"{termauth.cookie_name(f.PORT)}={a.login}"})
+        self.assertEqual(a.scheme.headers(), a.headers())
+        self.assertEqual(a.panes.headers(), a.headers())
+        a.ctx.get_cookie_manager.assert_not_called()
+        self.assertNotIn(a.login, repr(a.web.mock_calls) + repr(a.g.WebKit2.mock_calls))         # the page gets neither
+        self.assertNotIn("k=", a.web.load_uri.call_args[0][0])
 
     def test_desktop_app_login_secret_and_cookie_reach_no_argv_env_log_or_file(self):
         os.environ["DISPLAY"] = ":0"

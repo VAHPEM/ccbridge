@@ -112,6 +112,21 @@ class TestFinishRestartsBoard(TaskBase):
                 self.assertEqual(orch_finish.restart_board(self.cfg, str(self.repo)), [], probe)
         ensure.assert_not_called()
 
+    def test_finish_restarts_board_asks_the_socket_and_else_the_port(self):
+        ensure = mock.Mock(return_value=(self.url, "replaced it; started"))
+        with mock.patch.object(ledgerio, "ensure_server", ensure), \
+                mock.patch.object(boardserver, "_ask_port", return_value=(True, "0" * 16)) as port, \
+                mock.patch.object(boardserver.boardsock, "state") as state:
+            state.return_value = {"pid": 1, "code": graphserver.fingerprint()}
+            self.assertEqual(orch_finish.restart_board(self.cfg, str(self.repo)), [])
+            state.return_value = {"pid": 1, "code": "0" * 16}
+            self.assertTrue(orch_finish.restart_board(self.cfg, str(self.repo)))
+            port.assert_not_called()
+            state.return_value = None                             # a board from before the socket
+            self.assertTrue(orch_finish.restart_board(self.cfg, str(self.repo)))
+            port.assert_called_once()
+        self.assertEqual(ensure.call_count, 2)
+
     def test_finish_restarts_board_not_for_another_repo(self):
         with mock.patch.object(graphserver, "PKG", self.tmp / "elsewhere" / "ccbridge"):
             (self.tmp / "elsewhere").mkdir()

@@ -368,6 +368,7 @@
   function imeInput(t, elem) {
     const a = t.textarea, view = a && elem.querySelector(".composition-view");
     if (!view) return () => {};
+    Object.assign(a.style, { whiteSpace: "pre" });       // xterm's `nowrap` lets WebKit drop a space we wrote at the end once text follows it
     let sent = "", comp = null, typed = null, timer = 0, was = "", back = false;
     /** The textarea's text. WebKit swaps U+00A0 and spaces in it: which one it is, the event's `text` (put in at `at`) or `sent` says. */
     const val = (text = "", at = a.selectionEnd - text.length) => a.value.replace(/[ \u00a0]/g, (_, i, v) =>

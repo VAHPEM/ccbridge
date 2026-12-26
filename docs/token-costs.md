@@ -148,6 +148,10 @@ above measured 478 tokens for the 33 deferred tools of `labhand` (26,571 - 26,09
 characters, about 100 tokens at 2.7). Not deferred it would be 3,185 characters of descriptions and schemas, about 1,200 tokens in every
 turn: so the pane gets `ENABLE_TOOL_SEARCH=true` like every worker, unless the user set that variable. A real pane's first request was not measured.
 
+With a labhand that has the system tools (`--system`, orchestrator panes only) six names more are listed on demand: `sys_notify`,
+`sys_audio`, `sys_services`, `sys_processes`, `sys_journal`, `sys_settings`. Computed the same way, not measured: 6 x 14.5 = about
+**90 tokens** more in a pane's first request, nothing in a worker's.
+
 ## Characters per token of the rule texts
 
 About 2.7, not 4. Measured 2026-12-25 in a sonnet session: the usage of the request after reading a whole rule file, minus

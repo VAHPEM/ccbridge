@@ -548,7 +548,7 @@ def test_pane_restore_guard_spacing_and_one_announcement(env):
     run(env)                                                     # a second board start: no second announcement
     assert len(env.notes) == 1 and len(env.lines) == 1
     assert env.notes[0] == env.lines[0]
-    assert env.notes[0].startswith("Mac restarted: 2 panes restart from ")
+    assert env.notes[0].startswith("Computer restarted: 2 panes restart from ")
     assert "~/ccbridge/bin/ccbridge term restore --hold" in env.notes[0]
 
 
@@ -724,7 +724,7 @@ def test_same_boot_second_board_start_is_no_new_boot(env):
         env.boot.bt = bt
         with pytest.raises(Stop):
             run(env)
-    assert (len(env.notes), len(env.lines)) == first     # no second "Mac restarted"
+    assert (len(env.notes), len(env.lines)) == first     # no second "Computer restarted"
     assert env.calls == [] and termrestore.status()["boot_ts"] == READS[2]
     assert termrestore.status()["loop"]
 

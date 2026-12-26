@@ -176,7 +176,8 @@ def job_record(jid, doc):
         jobs.write_json(j.p("meta.json"), doc)
         return j
     if not j.known:
-        store_jobs.create(j, dict({"kind": "beacon", "id": jid}, **dict(doc, status="starting")))
+        from ccbridge import store_jobstart
+        store_jobstart.create(j, dict({"kind": "beacon", "id": jid}, **dict(doc, status="starting")))
     j.update(**doc)
     return j
 

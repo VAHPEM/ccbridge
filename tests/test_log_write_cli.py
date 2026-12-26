@@ -192,7 +192,7 @@ def test_log_write_cli_validation(home, repo):
 
 def test_log_write_cli_cleanup_old_days(home, repo, tmp_path, monkeypatch, capsys):
     import plugin_checkouts
-    from ccbridge import windows
+    from ccbridge.macos import windows
     mast_guard = plugin_checkouts.mast("mast_guard")
     monkeypatch.setattr(windows, "cleanup", lambda dry_run=False: {})      # no Terminal window helper in a test
     monkeypatch.setattr(windows, "report_lines", lambda rep, dry: [])

@@ -78,7 +78,7 @@ person(uid) -> str | None                 # the id of a person (`ve`) for os.get
 
 `boardsock.person(uid)` decides once per connection, before any handler (`graphserver.BoardServer.finish_request`), and the handler hands the person on as an argument: `boardforward.route`, `webapi.route`, `webterm.route`, and everything below them (`me=`, `person=`). Nothing below asks the serving process who it is; `tests/test_board_person.py` makes `orch_ident.person` raise during the requests. `boardpeople` is the table: `own()` (whose home this is; the last known one while the store is away, else `unknown`, never the first person), `terminals()` (person -> socket of their terminal server, one row today), `admin(person)`. The store's reads of a request answer as its person sees them: `webpeople.viewing(person)`.
 
-What is per person: "needs you", waiting and quiet panes, notices (each terminal server's own), orphans, the owner's name on a plan. `runs.json` has `me` = `{id, admin}` and each run its `person` only while there is more than one person; with one the document and the pages are what they were. The pages then offer Mine / All and leave out what the reader may not do; the server refuses it as well: Stop all, Pause and the machine are the administrator's (the first person; 403 for others, also while the store is away and cannot say how many people there are), a page of a private repository of somebody else answers 403.
+What is per person: "needs you", waiting and quiet panes, notices (each terminal server's own), orphans, the owner's name on a plan. `runs.json` has `me` = `{id, admin}` and each run its `person` only while there is more than one person; with one the document and the pages are what they were. The pages then offer Mine / All and leave out what the reader may not do; the server refuses it as well: Stop all, Pause and the machine are the administrator's (the first person; 403 for others, also while the store is away and cannot say how many people there are), a page of a private repository of somebody else answers 403. While the store is away and cannot say whose a page is: one it let this person see within the last minute stays open for as long as it keeps asking, every other one answers 500 with the reason (`webpeople.refused`).
 
 ### The terminal server
 
@@ -102,7 +102,8 @@ What depends on the reader has the person in its key. An `ETag` is a hash of the
 | `webwriter.py:129` | `_writers` | per person: key (runs root, person, home): one writer thread per person whose pages ask, in memory only |
 | `boardfacts.py:40` | `_docs` | per person: key (runs root, person) |
 | `webplans.py:39` | `_docs` | per person: key (runs root, person) |
-| `webpeople.py:13` | `_plan_views` | per person: key (home, person): an orphan is one to its own person |
+| `webpeople.py:15` | `_open` | per person: key (home, person, id): the pages the store let them see in the last minute, for when it is away |
+| `webpeople.py:16` | `_plan_views` | per person: key (home, person): an orphan is one to its own person |
 | `boardpeople.py:20` | `_asked` | per person: key: the socket of that person's terminal server |
 | `boardpeople.py:21` | `_own` | per person: who this home's person is, for one home |
 | `orch_ident.py:43` | `_state` | per person: `several`: key (folder, person); `person`, `as`, `memo`: this process's own, asked by no request |

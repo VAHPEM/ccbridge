@@ -10,6 +10,9 @@ from . import config, orch_ident, tasks
 
 PLAN_TTL = 15.0                   # s: orphans / derived owners found again at most this often (silences are minutes)
 TEXT_MAX = 200
+OPEN_KEEP = 60.0                  # s: a page the store let this person see so lately stays open when the store goes away
+OPEN_MAX = 500
+_open = {}                        # (home, person, id) -> when the store last said "not somebody else's private one" (monotonic)
 _plan_views = {}                  # (home, person) -> (monotonic time, {orphan plan task ids}, {plan task id: derived owner})
 
 
@@ -29,11 +32,26 @@ def viewing(person):
 
 def refused(person, rid):
     """Is `rid`, a task, a plan or the run of one (its run's folder may have another name), in a private repository of somebody
-    else? Its page then says so (403) instead of "no such"."""
+    else? Its page then says so (403) instead of "no such". When the store cannot be asked: no for a page it let this person
+    see within the last `OPEN_KEEP` s, and on while that page keeps asking (a repository becomes private only in the store);
+    StoreError for every other one, never "open"."""
     if not tasks.on():                      # without the store no repository is anybody's own
         return False
-    from . import store_people, store_tasks
-    return store_people.shut(store_tasks._Rows(), person, rid)
+    from . import store, store_people, store_tasks
+    key, at = (str(config.home()), person, rid), time.monotonic()
+    try:
+        shut = store_people.shut(store_tasks._Rows(), person, rid)
+    except store.StoreError:
+        seen = _open.get(key)
+        if seen is None or at - seen > OPEN_KEEP:
+            raise
+        shut = False
+    _open.pop(key, None)                    # the newest last
+    if not shut:
+        _open[key] = time.monotonic()
+        for old in list(_open)[:-OPEN_MAX]:
+            _open.pop(old, None)
+    return shut
 
 
 def shut_repos():

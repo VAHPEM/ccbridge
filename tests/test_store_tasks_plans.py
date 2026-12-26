@@ -38,6 +38,10 @@ class TestStoreTasksPlansDecisions(store_both.StoreOn, test_plan_decisions.TestC
 class TestStoreTasksPlansOwnWork(store_both.StoreOn, test_tasks.TestPlans):
     test_watch_does_not_hand_beacon_home_to_claude_and_its_mcp_servers = None   # its child has a PYTHONPATH of its own: no client
 
+    def setUp(self):
+        super().setUp()
+        store_both.board_finds_the_client(self)
+
 
 class TestStoreTasksPlansNames(store_both.StoreOn, test_names_cli.TestNamesCmd):
     pass

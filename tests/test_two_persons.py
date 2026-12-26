@@ -15,8 +15,8 @@ from chrome_shell import page as shell_page
 from term_helpers import ServerBase, WSClient, no_machine, sh, wait_until
 from two_people import TwoPeople
 
-from ccbridge import (boardforward, boardpeople, boardsock, config, jobs, orch_ident, pause, stopall, store, tasks, termsess, termwait, webmachine,
-                      webterm)
+from ccbridge import (boardforward, boardpeople, boardsock, config, jobs, orch_ident, pause, stopall, store, store_people, tasks, termsess, termwait,
+                      webmachine, webpeople, webterm)
 
 HAS = "(s) => { const e = document.querySelector(s); return !!e && e.getClientRects().length > 0; }"
 PLANS = "[...document.querySelectorAll('a.pl-prow')].map((e) => e.getAttribute('href').split('/').pop()).sort()"
@@ -276,6 +276,32 @@ class Private(TwoPeople):
                         # the pages of a plan and a task read files, which a task in the store has none of: 404 until its step 4
                         self.assertEqual(self.ask(who, f"/api/{kind}/{mine}.json")[0], 200 if kind == "run" else 404, mine)
                     self.assertEqual(self.ask(who, f"/api/{kind}/nothing.json")[0], 404)
+
+    def test_private_pages_while_the_store_is_away(self):
+        """What the store let a person see a moment ago stays open to them, and to nobody else; all other pages stay closed."""
+        def ask(who, name):
+            return self.ask(who, f"/api/run/run-{name}.json")
+        down = mock.patch.object(store_people, "shut", side_effect=store.StoreError("the store is down"))
+        self.assertEqual([ask("ve", "ve")[0], ask("ana", "ve")[0], ask("ana", "all")[0]], [200, 403, 200])
+        with down:
+            for _ in range(3):                                                    # an open page asks on: it stays open
+                for k in webpeople._open:
+                    webpeople._open[k] -= webpeople.OPEN_KEEP / 2
+                self.assertEqual((ask("ve", "ve")[0], ask("ana", "all")[0]), (200, 200))
+            for who, name in (("ana", "ve"), ("ve", "ana"), ("ve", "all")):       # refused before, or never asked for
+                st, doc = ask(who, name)
+                self.assertEqual((st, "secret" in json.dumps(doc)), (500, False), (who, name))
+                self.assertIn("stays closed: StoreError: the store is down", doc["error"])
+            for k in webpeople._open:
+                webpeople._open[k] -= webpeople.OPEN_KEEP + 1
+            self.assertEqual(ask("ve", "ve")[0], 500)                             # left alone too long
+        self.assertEqual((ask("ve", "ve")[0], ask("ve", "all")[0]), (200, 200))
+        with store.Writer("ve").transaction() as tx:
+            tx.run("UPDATE tasks SET person = 'ana' WHERE id = 't-all'")              # else the store refuses: open work of somebody else
+            tx.run("UPDATE repos SET person = 'ana' WHERE key = (SELECT repo FROM tasks WHERE id = 't-all')")
+        self.assertEqual(ask("ve", "all")[0], 403)
+        with down:
+            self.assertEqual((ask("ve", "ve")[0], ask("ve", "all")[0]), (200, 500))   # the last answer about it was no
 
 
 if __name__ == "__main__":

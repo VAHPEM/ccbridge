@@ -359,7 +359,8 @@ def _route(h, person, head):
         try:
             shut = webpeople.refused(person, one.group(1))
         except Exception as e:  # noqa: BLE001 - the store is away: nothing is shown that might be private
-            _send(h, 500, json.dumps({"error": f"{path[5:]} failed: {type(e).__name__}"}).encode(), JSON_TYPE, (), head)
+            why = f"{path[5:]}: the store cannot say whether this is private, so it stays closed: {type(e).__name__}: {e}"
+            _send(h, 500, json.dumps({"error": why}).encode(), JSON_TYPE, (), head)
             return True
         if shut:
             _send(h, 403, b'{"error": "in a private repository of somebody else"}', JSON_TYPE, (), head)

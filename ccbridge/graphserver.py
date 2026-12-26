@@ -1,14 +1,12 @@
 # -*- coding: utf-8 -*-
-"""The local graph server (`python -m ccbridge.graphserver [PORT] ROOT [WEB_DIR]`; no PORT: config `graph_port`): serves the run board on
-127.0.0.1:PORT for the browser and, with the same handlers, on the private socket (`boardsock`, `BoardServer`) (`webapi`: `/`, `/web/*`, `/api/*`, read from the runs root ROOT; every other path
-404 with nosniff: no static run files, no directory listing), and only to requests whose
-Host header names this server (`127.0.0.1:PORT`, `localhost:PORT`, `[::1]:PORT`) or, set up, the Mac's Tailscale
-Serve name (config `remote_host`: `webremote`, approved devices only); any other Host, or none, gets 403, so a web page cannot read the runs through DNS rebinding (its requests carry the attacker's host name). Only
-GET and HEAD (any other method: 405); nothing changes state, except the Terminal tab's endpoints (`webterm`:
-`/api/term/*`, Contract A, POST for login / start / stop, a WebSocket, behind the login cookie (`termauth`) and a
-per-start token `term_token`; a POST to any other path: 405). Every answer carries `X-Ccbridge-Graph: 1` (`ledgerio.ensure_server` tells this server from
-another program on the port by it) and `X-Ccbridge-Code`, the fingerprint of the code it started from
-(`ensure_server` replaces a server whose code differs from the checkout's), and `X-Ccbridge-Pid`, its pid.
+"""The run board's server (`python -m ccbridge.graphserver [PORT] ROOT [WEB_DIR]`; a PORT is taken and ignored: a starter
+with the code of an earlier step in memory still gives one). It listens on the private socket of this home alone
+(`boardsock`, `BoardServer`), on no TCP or UDP port, and serves `webapi` (`/`, `/web/*`, `/api/*`, read from the runs
+root ROOT; every other path 404 with nosniff: no static run files, no directory listing). Only GET and HEAD (any other
+method: 405); nothing changes state, except the Terminal tab's endpoints (`webterm`: `/api/term/*`, Contract A, POST for
+start / stop, a WebSocket, behind the login `X-CCB-Login` (`termauth`); a POST to any other path: 405).
+`boardsock`'s record names its pid and `fingerprint()`, the code it started from (`ensure_server` replaces a server whose
+code differs from the checkout's).
 Request log (review R1 F2): `log_message` never writes a query string (every `?...` is cut), and the log file
 `ensure_server` opens is 0600 (`open_log`, which also fixes the mode of an existing file).
 Standard library only."""
@@ -16,7 +14,6 @@ import hashlib
 import http.server
 import os
 import re
-import secrets
 import selectors
 import socket
 import sys
@@ -24,9 +21,6 @@ import threading
 import time
 from pathlib import Path
 
-MARK = "X-Ccbridge-Graph"
-CODE = "X-Ccbridge-Code"
-PID = "X-Ccbridge-Pid"        # the serving process: `boardserver._spawn` names only a child that answers itself
 PKG = Path(__file__).resolve().parent
 
 
@@ -53,10 +47,11 @@ def plugin_files(dirs=None):
 
 
 def fingerprint(pkg=PKG, plugin_dirs=None):
-    """sha256 (16 hex) over every `ccbridge/*.py` and the `.py` files of the plugin packages ext loads
+    """sha256 (16 hex) over every `ccbridge/*.py`, `ccbridge/macos/*.py` and the `.py` files of the plugin packages ext loads
     (`plugin_files`) (name + bytes): any change in the package or a plugin changes it."""
     h = hashlib.sha256()
-    files = [(f.name, f) for f in sorted(Path(pkg).glob("*.py"))] + plugin_files(plugin_dirs)
+    files = [(f.relative_to(pkg).as_posix(), f) for d in ("*.py", "macos/*.py") for f in sorted(Path(pkg).glob(d))]
+    files += plugin_files(plugin_dirs)
     for name, f in files:
         try:
             data = f.read_bytes()
@@ -84,34 +79,6 @@ def current_code():
     except (OSError, subprocess.SubprocessError):
         pass
     return fingerprint()
-
-
-def pid_command(pidfile):
-    """(the pid in graph-server.pid, its command line from `ps`) or (None, "")."""
-    try:
-        pid = int(Path(pidfile).read_text().split()[0])
-    except (OSError, ValueError, IndexError):
-        return None, ""
-    cmd = command_of(pid)
-    return (None, "") if cmd is None else (pid, cmd)
-
-
-def command_of(pid):
-    """`pid`'s command line from `ps` ("": gone), None: `ps` failed."""
-    import subprocess
-    try:
-        return subprocess.run(["ps", "-ww", "-o", "command=", "-p", str(pid)], capture_output=True, text=True,
-                              timeout=5).stdout.strip()      # -ww: never cut at the terminal's width (COLUMNS)
-    except (OSError, subprocess.SubprocessError):
-        return None
-
-
-def own_server(pidfile, port):
-    """The pid in graph-server.pid when that process runs `-m ccbridge.graphserver PORT ...` (ccbridge's own server,
-    replaced by `ledgerio.ensure_server` when its code is stale), else None: a server the pid file does not name, or
-    a pid now reused by another program, is never stopped."""
-    pid, cmd = pid_command(pidfile)
-    return pid if pid and f" -m ccbridge.graphserver {port} " in f" {cmd} " else None
 
 
 def main_checkout(cfg, root=None):
@@ -144,38 +111,17 @@ def open_log(path):
     return os.fdopen(fd, "ab")
 
 
-def allowed_hosts(port):
-    return {f"127.0.0.1:{port}", f"localhost:{port}", f"[::1]:{port}"}
-
-
 class Handler(http.server.BaseHTTPRequestHandler):
     """Only the run board: `/`, `/web/<name>`, `/api/...` (`webapi.route`); every other path answers 404 with
     nosniff, so no run file, no directory listing and no symlink under the runs root is ever served."""
-    port = 0
     code = ""
     web_dir = None
     directory = ""                                # the runs root (`webapi.route` reads it)
     timeout = 30                                  # R1 F9: a request that stalls (half sent, never read) ends
-    term_token = ""                               # the Terminal tab's token (`make_server`: random per start)
-    person = "owner"                              # who calls; on the socket `BoardServer` says it
-    remote = False                                # this request came over Tailscale Serve (`host_ok`, webremote)
 
-    def __init__(self, request, client_address, server, person="owner"):
+    def __init__(self, request, client_address, server, person):       # who calls: `BoardServer` says it
         self.person = person
         super().__init__(request, client_address, server)         # answers the whole connection
-
-    def host_ok(self):
-        from . import webremote
-        kind = webremote.classify(self)               # loopback, or the configured Tailscale Host (G-16)
-        self.remote = kind == "remote"
-        return kind is not None
-
-    def end_headers(self):
-        self.send_header(MARK, "1")
-        if self.code:
-            self.send_header(CODE, self.code)
-        self.send_header(PID, str(os.getpid()))
-        super().end_headers()
 
     def log_message(self, format, *args):  # noqa: A002 - BaseHTTPRequestHandler's signature
         # never a query string (it may hold a secret): the request line, an error's text, anything
@@ -186,9 +132,6 @@ class Handler(http.server.BaseHTTPRequestHandler):
         from . import webapi
         if str(getattr(code, "value", code)) not in ("200", "304") or self.path.split("?", 1)[0] != webapi.LIVE:
             super().log_request(code, size)              # a page's question of every second fills no log
-
-    def refuse(self):
-        self.send_error(403, "Forbidden: unknown Host")
 
     def not_found(self, head):
         body = b"not found\n"
@@ -201,11 +144,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             self.wfile.write(body)
 
     def answer(self, head):
-        from . import webapi, webremote, webterm
-        if not self.host_ok():
-            return self.refuse()
-        if webremote.route(self, "HEAD" if head else "GET", head):   # remote: approved devices only (webremote)
-            return None
+        from . import webapi, webterm
         if webterm.route(self, "HEAD" if head else "GET", self.person, head=head):
             return None
         if not webapi.route(self, self.person, head=head):
@@ -219,14 +158,12 @@ class Handler(http.server.BaseHTTPRequestHandler):
         return self.answer(True)
 
     def do_POST(self):
-        from . import webremote, webterm
-        if self.host_ok() and (webremote.route(self, "POST") or webterm.route(self, "POST", self.person)):
+        from . import webterm
+        if webterm.route(self, "POST", self.person):
             return None
         return self.not_allowed()
 
     def not_allowed(self):
-        if not self.host_ok():
-            return self.refuse()
         self.send_response(405)
         self.send_header("Allow", "GET, HEAD")
         self.send_header("Content-Type", "text/plain; charset=utf-8")
@@ -243,31 +180,14 @@ class Handler(http.server.BaseHTTPRequestHandler):
         raise AttributeError(name)
 
 
-def make_handler(port, root, web_dir=None):
-    """The handler class of one start: the port and the private socket share it, so also its token."""
-    return type("H", (Handler,), {"port": int(port), "code": fingerprint(), "directory": str(root),
-                                  "web_dir": str(web_dir) if web_dir else None,
-                                  "term_token": secrets.token_hex(32)})
-
-
-def make_server(port, root, bind="127.0.0.1", web_dir=None, handler=None):
-    """The port's server object (tests run it on a thread with a temp web dir); `serve` runs it forever."""
-    return http.server.ThreadingHTTPServer((bind, int(port)), handler or make_handler(port, root, web_dir))
-
-
-def not_free(port, bind="127.0.0.1"):
-    """Why `make_server` could not bind the port now (another program holds it), or None."""
-    with socket.socket() as s:
-        s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)      # as the server does: an ended one's rest is free
-        try:
-            s.bind((bind, int(port)))
-        except (OSError, OverflowError) as e:
-            return getattr(e, "strerror", None) or str(e)
-    return None
+def make_handler(root, web_dir=None):
+    """The handler class of one start."""
+    return type("H", (Handler,), {"code": fingerprint(), "directory": str(root),
+                                  "web_dir": str(web_dir) if web_dir else None})
 
 
 class BoardServer(http.server.ThreadingHTTPServer):
-    """The same handlers on the private socket (`boardsock.listen`). It asks the kernel who connects and is the only
+    """`Handler` on the private socket (`boardsock.listen`). It asks the kernel who connects and is the only
     place that decides who calls: nobody known (`boardsock.person`) is closed unread."""
     address_family = getattr(socket, "AF_UNIX", None)
     request_queue_size = 128
@@ -301,15 +221,15 @@ def _say(text):
 
 
 def _open_socket(handler, listening=None):
-    """-> (a `BoardServer` whose record is written, None) or (None, the listening socket so far): the disk is full, or
-    this system has no such socket. `boardsock.Busy`: another process serves this home."""
+    """-> (a `BoardServer` whose record is written, None) or (None, the listening socket so far): the disk is full.
+    `boardsock.Busy`: another process serves this home. `boardsock.NotOwn`: this system has no such socket."""
     from . import boardsock
     try:
         listening = listening or boardsock.listen()
         boardsock.write_record(handler.code)
         return BoardServer(listening, handler), None
-    except (OSError, boardsock.NotOwn) as e:
-        _say(f"no private socket yet, the port alone answers: {type(e).__name__}: {e}")
+    except OSError as e:
+        _say(f"the board cannot answer yet: {type(e).__name__}: {e}")
         return None, listening
 
 
@@ -359,7 +279,7 @@ def _until_recorded(handler, listening, sel):
         try:
             srv, listening = _open_socket(handler, listening)
         except boardsock.Busy as e:
-            _say(f"no private socket: {e}")
+            _say(f"not started: {e}")
             return None
         if srv:
             return srv
@@ -368,40 +288,37 @@ def _until_recorded(handler, listening, sel):
 SOCKET_RETRY = 5.0
 
 
-def serve(port, root, bind="127.0.0.1", web_dir=None):
-    from . import boardsock, proctree
+def serve(root, web_dir=None):
+    from . import boardsock
     boardsock.take_start()                        # before any pane can start
-    handler = make_handler(port, root, web_dir)
-    with make_server(port, root, bind, web_dir, handler) as srv:
-        try:
-            local, listening = _open_socket(handler)
-        except boardsock.Busy as e:
-            raise SystemExit(f"not started: {e}") from None
-        if local:
-            threading.Thread(target=local.serve_forever, daemon=True).start()
-        elif proctree._linux():
-            threading.Thread(target=_socket_loop, args=(handler, listening), daemon=True).start()
-        from . import recover, termnotify, termrestart, termrestore
-        termrestart.start_loop()              # stale Claude panes restart once idle (its round every EVERY s)
-        termrestore.start_once()              # after a Mac restart: the panes that ran come back (restore_panes)
-        recover.spawn_boot()                  # ... and the jobs it lost resume, once (a detached `recover` process)
-        termnotify.start_loop()               # a macOS notification when a pane waits for Ve (term_notify)
-        srv.serve_forever()
+    handler = make_handler(root, web_dir)
+    try:
+        local, listening = _open_socket(handler)
+    except (boardsock.Busy, boardsock.NotOwn) as e:
+        raise SystemExit(f"not started: {e}") from None
+    from . import recover, store, termnotify, termrestart, termrestore
+    if store.enabled():
+        from . import store_live
+        store_live.start()                # the spool each second, `LISTEN`, public/*.json
+    termrestart.start_loop()              # stale Claude panes restart once idle (its round every EVERY s)
+    termrestore.start_once()              # after a restart of the machine: the panes that ran come back (restore_panes)
+    recover.spawn_boot()                  # ... and the jobs it lost resume, once (a detached `recover` process)
+    termnotify.start_loop()               # a desktop notification when a pane waits for Ve (term_notify)
+    if local:
+        local.serve_forever()
+    else:
+        _socket_loop(handler, listening)
 
 
 def arguments(argv):
-    """[PORT] ROOT [WEB_DIR] -> (port, root, web dir or None). Both forms stay for good: whoever starts this file may
-    have the code of the step before in memory."""
-    if argv and re.fullmatch(r"[0-9]+", argv[0]):
-        port, rest = int(argv[0]), argv[1:]
-    else:
-        from . import config
-        port, rest = int(config.load()["graph_port"]), argv
+    """[PORT] ROOT [WEB_DIR] -> (root, web dir or None). Both forms stay for good: whoever starts this file may have the
+    code of an earlier step in memory. The port is ignored."""
+    rest = argv[1:] if argv and re.fullmatch(r"[0-9]+", argv[0]) else argv
     if not 1 <= len(rest) <= 2:
         raise SystemExit("usage: python -m ccbridge.graphserver [PORT] ROOT [WEB_DIR]")
-    return port, rest[0], rest[1] if len(rest) > 1 else None
+    return rest[0], rest[1] if len(rest) > 1 else None
 
 
 if __name__ == "__main__":
-    _port, _root, _web = arguments(sys.argv[1:])
-    serve(_port, _root, web_dir=_web)
+    _root, _web = arguments(sys.argv[1:])
+    serve(_root, web_dir=_web)

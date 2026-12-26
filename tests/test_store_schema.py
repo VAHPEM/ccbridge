@@ -12,6 +12,8 @@ import sys
 
 import pytest
 
+import disk_dir
+
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DOC = os.path.join(ROOT, "docs", "design", "STORE.md")
 TOOLS = os.path.join(ROOT, "tests", "tools")
@@ -313,11 +315,11 @@ def with_driver(b):
 
 
 @pytest.fixture(scope="module")
-def checks(tmp_path_factory):
-    d = str(tmp_path_factory.mktemp("pg"))
+def checks():
     argv, env = with_driver(bench())
     try:
-        r = subprocess.run(argv + ["-c", CHECKS, TOOLS, d], env=env, capture_output=True, text=True, timeout=180)
+        with disk_dir.folder() as d:            # without PostgreSQL's programs here a container mounts it
+            r = subprocess.run(argv + ["-c", CHECKS, TOOLS, d], env=env, capture_output=True, text=True, timeout=180)
     except FileNotFoundError:
         pytest.skip("no psycopg2, and no uv to fetch it for this run")
     if "no PostgreSQL 18 here" in r.stderr:
@@ -455,13 +457,14 @@ def test_store_schema_both_switches_look_for_jobs_behind_the_marker():
 
 
 def test_store_schema_steps_name_real_modules():
-    have = set(os.listdir(os.path.join(ROOT, "ccbridge")))
+    code = os.path.join(ROOT, "ccbridge")
+    have = set(os.listdir(code)) | {"macos/" + f for f in os.listdir(os.path.join(code, "macos"))}
     ln = [x for x in steps()[0].splitlines() if re.match(r"\| \d", x)]
     for row in ln:
         files = row.split("|")[3]
         new = re.search(r"new ([^;]*)", files)
         old = files.replace(new.group(0), "") if new else files
-        for f in re.findall(r"`(\w+\.py)`", old):
+        for f in re.findall(r"`((?:macos/)?\w+\.py)`", old):
             planned = any(re.search(r"new [^;|]*`" + re.escape(f), x) for x in ln)
             assert f in have or planned, f
 

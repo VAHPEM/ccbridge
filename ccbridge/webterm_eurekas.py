@@ -1,7 +1,6 @@
 # -*- coding: utf-8 -*-
 """GET /api/term/eurekas[?repo=K] (G-13 design "Eureka tab"): the Eureka tab's rows, and the WebSocket's Eureka pane
-check. `webterm.route` calls `route` after the same checks as `/api/term/panes`: loopback Host (graphserver), an own
-or no Origin, the login cookie, `X-CCB-Token`. With `repo` (a key of the Terminal repo list, else 404):
+check. `webterm.route` calls `route` after the same checks as `/api/term/panes`: a live login. With `repo` (a key of the Terminal repo list, else 404):
 {"repo": K, "max", "memory": {"ok": bool|null, "why"}, "eurekas": [row], "v"}; without: the same rows for every
 Terminal repo plus every repo with a live Eureka or open REQs (an app-owned Eureka of a repo never opened in the
 Terminal tab), "repo": null. Row: {"repo": key, "pid": 7|"e:<owner>", "owner", "label", "state": running | exited |
@@ -24,7 +23,7 @@ import json
 import os
 from urllib.parse import parse_qs, urlsplit
 
-from . import config, eureka_ids, eureka_names, eureka_sleep, repoid_now, req_live, req_plan, req_titles, tasks, termsess
+from . import boardpages, config, eureka_ids, eureka_names, eureka_sleep, repoid_now, req_live, req_plan, req_titles, tasks, termsess
 
 try:
     from . import eureka_sched                     # G-13 wave 2 (the scheduler); absent: no wait reason yet
@@ -237,7 +236,8 @@ def route(h, method):
     except (Exception, SystemExit):  # noqa: BLE001 - a broken config: the defaults
         cfg = dict(config.DEFAULTS)
     try:
-        webterm.send_json(h, *answer(cfg, key, webterm.repos(h.directory)), store=True)
+        said = boardpages.run(lambda: answer(cfg, key, webterm.repos(h.directory)), lane=boardpages.PANES)
+        webterm.send_json(h, *said, store=True)
     except Exception as e:  # noqa: BLE001 - never a traceback page
         webterm.send_json(h, 500, {"error": f"eurekas failed: {type(e).__name__}"}, store=True)
     return True

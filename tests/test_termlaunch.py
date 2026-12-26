@@ -62,7 +62,7 @@ class TestPrompt(TermBase):
         self.assertIn(f"`{self.repo}`", p)
         self.assertIn("pane **2** of up to 5", p)
         self.assertIn("panes (1, 3, 4, 5) may run", p)
-        self.assertIn("http://127.0.0.1:8765/#/r/myrepo", p)
+        self.assertIn("`ccbridge app open myrepo`", p)
         self.assertIn("ask Ve once", p)                                  # unknown repo: no standard check known
         self.assertNotIn("Desktop Commander (", p)
 
@@ -86,7 +86,7 @@ class TestPrompt(TermBase):
             self.assertEqual(termlaunch.repo_name(given), webruns.project_of({"repo": given}))
         odd = Path(self.tmp.name) / "a b#c"
         odd.mkdir()
-        self.assertIn("/#/r/a%20b%23c", termlaunch.build_prompt(str(odd), 1))
+        self.assertIn("`ccbridge app open 'a b#c'`", termlaunch.build_prompt(str(odd), 1))
 
     def test_prompt_override_appended(self):
         self.assertNotIn("Repo notes from Ve", termlaunch.build_prompt(str(self.repo), 1))
@@ -213,7 +213,7 @@ class TestArgv(TermBase):
 
 class TestFullscreen(TermBase):
     """The Claude panes' screen (`termlaunch.SCREEN`): the input box stays in place while the conversation scrolls."""
-    VARS = {"CLAUDE_CODE_NO_FLICKER": "1", "CLAUDE_CODE_SCROLL_SPEED": "3"}
+    VARS = {"CLAUDE_CODE_NO_FLICKER": "1", "CLAUDE_CODE_SCROLL_SPEED": "6"}
 
     def setUp(self):
         super().setUp()
@@ -274,6 +274,53 @@ class TestFullscreen(TermBase):
         self.assertEqual(self.screen(2, pane), dict(self.VARS, CLAUDE_CODE_SCROLL_SPEED="7"))
         (self.home / "config.json").write_text(json.dumps({"pane_fullscreen": False}))
         self.assertEqual(self.screen(2, pane), {"CLAUDE_CODE_SCROLL_SPEED": "7"})
+
+    def speed(self, value):
+        self.home.mkdir(parents=True, exist_ok=True)
+        (self.home / "config.json").write_text(json.dumps({"pane_scroll_speed": value}))
+
+    def save_in_claude(self, text):
+        """What `/scroll-speed` leaves in the user's settings (its format: docs/ARCHITECTURE.md)."""
+        self.claude_dir.mkdir(parents=True, exist_ok=True)
+        (self.claude_dir / "settings.json").write_text(text)
+
+    def test_fullscreen_scroll_speed_is_the_configured_one(self):
+        for value, want in ((1, "1"), (0.25, "0.25"), (2.5, "2.5"), (6.0, "6"), (20, "20")):
+            self.speed(value)
+            for pane in (1, 7, "e:myrepo/p3"):
+                self.assertEqual(self.screen(pane), dict(self.VARS, CLAUDE_CODE_SCROLL_SPEED=want), (value, pane))
+            self.assertEqual(self.screen(0), {}, value)
+        self.assertEqual(self.screen(1, {"CLAUDE_CODE_SCROLL_SPEED": "7"}), dict(self.VARS, CLAUDE_CODE_SCROLL_SPEED="7"))
+        (self.home / "config.json").write_text(json.dumps({"pane_scroll_speed": 9, "pane_fullscreen": False}))
+        self.assertEqual(self.screen(1), {})
+
+    def test_fullscreen_scroll_speed_refuses_a_bad_value(self):
+        self.assertEqual(config.load()["pane_scroll_speed"], 6)
+        config.save({"pane_scroll_speed": 8})
+        for bad in (0, -1, 20.5, 10 ** 400, True, None, "fast", "6", [6], {}, float("nan"), float("inf")):
+            with self.subTest(bad), self.assertRaisesRegex(SystemExit, "pane_scroll_speed must be a number"):
+                config.save({"pane_scroll_speed": bad})
+        self.assertEqual(config.load()["pane_scroll_speed"], 8)             # a refused value changed nothing
+
+    def test_fullscreen_scroll_speed_saved_in_claude_code_is_left_alone(self):
+        self.save_in_claude(json.dumps({"env": {"CLAUDE_CODE_SCROLL_SPEED": "9"}}))
+        for pane in (1, 7, "e:myrepo/p3"):
+            self.assertEqual(self.screen(pane), {"CLAUDE_CODE_NO_FLICKER": "1"}, pane)
+        env = termlaunch.pane_command(str(self.repo), 1)["env"]
+        self.assertEqual(env[termlaunch.SCREEN_VAR], "CLAUDE_CODE_NO_FLICKER=1")
+        # a value in the board's own environment is passed on, as before
+        self.assertEqual(self.screen(1, {"CLAUDE_CODE_SCROLL_SPEED": "7"}), dict(self.VARS, CLAUDE_CODE_SCROLL_SPEED="7"))
+        for nothing in ("{}", '{"env": {}}', '{"env": {"CLAUDE_CODE_SCROLL_SPEED": null}}', '{"env": 3}', "[]", "{broken", ""):
+            self.save_in_claude(nothing)
+            self.assertEqual(self.screen(1), self.VARS, nothing)
+
+    def test_fullscreen_a_changed_speed_is_not_the_users_in_a_board_started_from_a_pane(self):
+        self.speed(9)
+        pane = termlaunch.pane_command(str(self.repo), 1)["env"]
+        self.assertEqual(pane["CLAUDE_CODE_SCROLL_SPEED"], "9")
+        self.assertEqual(self.screen(0, pane), {})
+        self.speed(4)
+        self.assertEqual(self.screen(2, pane), dict(self.VARS, CLAUDE_CODE_SCROLL_SPEED="4"))
 
     def test_fullscreen_variables_reach_no_worker_runner_or_verify(self):
         """A job started from a Claude pane: what ccbridge set for the pane's screen stays behind, the user's own goes on."""

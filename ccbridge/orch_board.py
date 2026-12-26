@@ -3,7 +3,7 @@
 import os
 import time
 
-from . import (config, digest, eureka_sleep, eureka_store, ext, helper_quiet, jobs, jobtokens, ledgerio, logs, orch_decisions, orch_quiet,
+from . import (boardrows, config, digest, eureka_sleep, eureka_store, ext, helper_quiet, jobs, jobtokens, ledgerio, logs, orch_decisions, orch_quiet,
                orch_reqclose, orch_reqtasks, names, orch_headsup, pause, pause_step, repoid_now, resources, review_need, small_path, stopall, stream, tasks, watch_round)
 from .orch_base import OrchestratorError, ledger_state
 from .orch_tasks import start_task
@@ -45,7 +45,7 @@ def task_view(cfg, t, held=None, queued=None, st=None, info=None):
             queued, info = resources.queued_view(cfg=cfg)
         info, ids = info or {}, [q.id for q in queued]
         levels = {k: w["level"] for k, w in info.items()}
-        bl = resources.blockers(t.id, holds, held, queued) if holds else []
+        bl = resources.blockers(t.id, resources.claims(d), held, queued)
         waiting = resources.explain(t.id, bl, info, cfg, time.time()) if bl else ""   # not the orchestrator's move
         prev = ids[ids.index(t.id) - 1] if t.id in ids[1:] else None       # the arbiter's order (resources.py)
         arb = "" if bl else "; ".join(x for x in (f"behind {prev} ({levels[prev]})" if prev in levels else "",
@@ -162,7 +162,7 @@ def signals(v):
 
 def board(cfg, include_done=3):
     """`ccbridge board`: the board text and whether anything needs the orchestrator."""
-    with watch_round.one():         # one `ps` and one read of each file for this board
+    with watch_round.one(), boardrows.page(True):         # one `ps`, one read of each file and a fixed number of questions for this board
         text, items = board_items(cfg, include_done, factory=False)
     return text, bool(items)
 

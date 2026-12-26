@@ -95,7 +95,7 @@ class _Look:
 def _all():
     """{name: its row} of every queue."""
     kept = None if store_tasks._now.tx is not None else watch_round.kept()
-    if kept and "merge" in kept and time.monotonic() - kept["merge"][0] <= store_tasks.LOOK:
+    if kept and "merge" in kept and watch_round.holds(kept["merge"][0], store_tasks.LOOK):
         return kept["merge"][1]
     now = time.monotonic()
     got = {json.loads(r["doc"])["name"]: r for r in store_tasks.rows(_LOOK)}

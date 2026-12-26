@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""The app's shell for the board's pages in headless Chrome (docs/design/APP-ONLY.md, section 8): `Shell(port, login)` holds the
+"""The app's shell for the board's pages in headless Chrome (docs/design/APP-ONLY.md, section 8): `Shell(login)` holds the
 only TCP listener, on 127.0.0.1 for the time of a test, and is otherwise the window: requests go through `deskapp_scheme.Scheme`,
 panes through `deskapp_panes.Panes`, both over the board's socket. `JS` gives the page `window.ccbShell` before `transport.js`:
 its messages come as POST /__shell, one at a time and in order; the calls of `ccbTransport.deliver` go out as the lines of
@@ -47,12 +47,12 @@ CALL = "ccbTransport.deliver("
 
 
 class Shell:
-    """port: the board's own, for the login's name; connect: to the board's socket."""
+    """login: of `termauth.new_login`; connect: to the board's socket."""
 
-    def __init__(self, port, login, connect=None):
+    def __init__(self, login, connect=None):
         from ccbridge import boardsock
         self.connect = connect or boardsock.connect
-        head = lambda: deskapp.headers(port, login)  # noqa: E731
+        head = lambda: deskapp.headers(login)  # noqa: E731
         self.scheme = deskapp_scheme.Scheme(None, head, None, self.request)
         self.panes = deskapp_panes.Panes(self.connect, head, self.run, self.call)
         self.asked = []                                   # (method, path) of every request that went to the board
@@ -152,9 +152,9 @@ class Shell:
 
 
 @contextlib.contextmanager
-def page(port, login, path="/", timeout=90, connect=None):
+def page(login, path="/", timeout=90, connect=None):
     """The board's page `path` in a running Chrome -> (shell, call, js): `chrome_page.live`'s two and the `Shell`."""
-    shell = Shell(port, login, connect)
+    shell = Shell(login, connect)
     try:
         with live("<!doctype html><title>start</title>", timeout) as (call, js):
             call("Page.navigate", url=shell.url.rstrip("/") + path)

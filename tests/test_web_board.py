@@ -38,13 +38,13 @@ def node_bin():
 
 NODE = node_bin()
 # the board's scripts in load order: index.html lists exactly these
-BOARD_JS = ["transport.js", "board_base.js", "board_data.js", "board_model.js", "board_core.js", "board_parts.js", "board_repo_dialog.js", "control.js", "devices.js",
+BOARD_JS = ["transport.js", "board_base.js", "board_data.js", "board_model.js", "board_core.js", "board_parts.js", "board_repo_dialog.js", "control.js",
             "board_plan.js", "board_dialog.js", "machine_live.js", "home_model.js", "home.js", "board.js"]
 # the Terminal tab's parts in load order: board.js loads term.js on the tab's first visit, which loads these
 # add-ons among BOARD_JS: listed and small like the board's files, but the board boots without them (board.js uses
 # window.ccbControl only when present): control.js is the header's Stop all / Restart all on every tab
-ADDON_JS = ["control.js", "devices.js", "machine_live.js", "home_model.js", "home.js"]
-TERM_PARTS = ["term_base.js", "term_core.js", "term_menu.js", "term_repos.js", "term_top.js", "term_conn.js", "term_keys.js", "term_touch.js",
+ADDON_JS = ["control.js", "machine_live.js", "home_model.js", "home.js"]
+TERM_PARTS = ["term_base.js", "term_select.js", "term_core.js", "term_menu.js", "term_repos.js", "term_top.js", "term_conn.js", "term_keys.js",
               "term_pace.js", "term_card.js", "term_poll.js", "term_keep.js"]
 TERM_JS = TERM_PARTS + ["term.js"]
 
@@ -167,8 +167,7 @@ class CspStatic(unittest.TestCase):
         for attrs, body in scripts:
             self.assertEqual(body.strip(), "", "inline script body")
         refs = re.findall(r"\s(?:src|href)\s*=\s*\"([^\"]*)\"", html, re.I)
-        self.assertEqual(sorted(refs), sorted(["/web/board.css", "/web/shell.css", "/web/mobile.css",
-                                               "/web/manifest.webmanifest", "/web/apple-touch-icon.png"] + ["/web/" + n for n in BOARD_JS]))
+        self.assertEqual(sorted(refs), sorted(["/web/board.css", "/web/shell.css"] + ["/web/" + n for n in BOARD_JS]))
         self.assertIsNone(re.search(r"(https?:)?//[a-z]", html, re.I))
         self.assertIsNone(re.search(r"javascript:", html, re.I))
         self.assertIsNone(re.search(r"<svg|<img", html, re.I))
@@ -542,6 +541,34 @@ class App(unittest.TestCase):
         self.assertEqual(out["dmax"], [30000])
         self.assertTrue(out["kept"])                            # the last good data stays on screen
         self.assertEqual(out["after"], ["banner hidden", [1000]])      # the fixture has running runs: 1 s
+
+    def test_store_pages_live_red_bar_while_the_store_is_away(self):
+        """The board answers with the last page it knows: the bar says why and from when, the page stays, the next good answer takes it away."""
+        out = app("""
+          const st = stubPlans(), make = B.createApp;
+          let away = null;
+          B.createApp = (env) => make(Object.assign({}, env, {store: () => away}));
+          const t = await H.boot({loadPlans: st.load}), shown = txt(t.$("page")), bar = () => [t.$("banner").className, txt(t.$("banner"))];
+          const before = bar();
+          away = {why: "the store is down (no socket).", at: 1700000000};
+          await t.timers.fire();
+          const old = bar(), kept = txt(t.$("page")) === shown && shown.length > 100, pace = t.timers.delays();
+          away = {why: "the store is down.", at: null};
+          t.srv.down = true;                                    // a page never seen: 503 with the sentence, no backoff
+          await t.timers.fire();
+          const none = bar(), alone = t.timers.delays();
+          away = null;
+          t.srv.down = false;
+          await t.timers.fire();
+          B.createApp = make;
+          return {before, old, kept, none, after: bar(), pace: [pace, alone]};
+        """)
+        self.assertEqual((out["before"][0], out["after"]), ("banner hidden", ["banner hidden", ""]))
+        self.assertEqual(out["old"][0], "banner")
+        self.assertRegex(out["old"][1], r"^the store is down \(no socket\)\. This page is old: it shows what was known at .*\d.*\.$")
+        self.assertEqual(out["none"], ["banner", "the store is down. Nothing is known yet."])
+        self.assertTrue(out["kept"])
+        self.assertEqual(out["pace"], [[1000], [1000]])         # it asks on every second
 
     def test_v3_wrong_shape_runs_keeps_banner(self):
         out = app("""

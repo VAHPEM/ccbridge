@@ -1,14 +1,11 @@
 // Drives board.js + term.js (which requires its term_*.js) under plain node for tests/test_web_terminal.py: the webboard harness's fake DOM /
-// history / timers, plus a fake Contract A server (/api/term/*), a fake WebSocket, a fake xterm.js (window.Terminal,
+// history / timers, plus a fake Contract A server (/api/term/*), the app's window (a pane's stream), a fake xterm.js (window.Terminal,
 // window.FitAddon) and a fake ResizeObserver. Anything not implemented throws loudly.
 "use strict";
 const path = require("path");
 const W = require(path.join(__dirname, "..", "webboard", "harness.js"));
 const term = require(path.join(__dirname, "..", "..", "..", "ccbridge", "web", "term.js"));
 
-const TOKEN = "ab".repeat(32);
-const TOKEN2 = "cd".repeat(32);
-const SECRET = "5e".repeat(32);
 // the board's CSS variables (dark), as getComputedStyle would give them (leading space as browsers do)
 const VARS = { "--bg": " #0d1117", "--fg": " #e6edf3", "--ac": " #4493f8", "--tsel": " #4493f866", "--bd": " #30363d",
   "--bad": " #f85149", "--ok": " #3fb950", "--run": " #d29922", "--need": " #a371f7", "--tcyan": " #39c5cf",
@@ -17,10 +14,10 @@ const VARS = { "--bg": " #0d1117", "--fg": " #e6edf3", "--ac": " #4493f8", "--ts
 /** The fake board server's Contract A side. repos: [{key, name, path}]; panes: key -> [{state, exit_code, ...}] by pane
  *  number (0..6; a missing / null entry = a forgotten pane, not listed; 0 and 1 exist at first, stopped; opts.shell: 0 runs). newRepo: the answer of
  *  /api/term/repos/new (null: 501 "termrepos missing"); it is added to the repo list.
- *  reposVersion: the panes poll's repos_version (termpoll); waiting: its `waiting` (termwait: key -> [{pane, kind, at}]); quiet / running: termidle's. cookie: the browser holds the login cookie (opts.locked: not yet); /api/term/login with ts.secret sets it. */
+ *  reposVersion: the panes poll's repos_version (termpoll); waiting: its `waiting` (termwait: key -> [{pane, kind, at}]); quiet / running: termidle's. login: the window has a login (opts.locked: not yet; every answer is 401). */
 function makeTermServer(opts) {
-  const ts = { log: [], token: TOKEN, down: false, refuseOnce: 0, repos: opts.repos, panes: {}, fail: {}, hold: false, waiters: [],
-    secret: SECRET, reposVersion: "v1", planLabels: {}, waiting: {}, quiet: {}, running: {}, slots: undefined, names: undefined, cookie: !opts.locked, logins: [], newRepo: opts.newRepo || null, del: opts.del || null };
+  const ts = { log: [], down: false, repos: opts.repos, panes: {}, fail: {}, hold: false, waiters: [],
+    reposVersion: "v1", planLabels: {}, waiting: {}, quiet: {}, running: {}, slots: undefined, names: undefined, login: !opts.locked, newRepo: opts.newRepo || null, del: opts.del || null };
   ts.release = () => { const w = ts.waiters; ts.waiters = []; ts.hold = false; ts.holdPanes = false; ts.holdRepos = false; for (const r of w) r(); };
   for (const r of ts.repos) ts.panes[r.key] = [0, 1].map((n) => ({ state: opts.shell && !n ? "running" : "stopped", exit_code: null }));
   Object.assign(ts.panes, opts.panes || {});
@@ -29,7 +26,7 @@ function makeTermServer(opts) {
     const method = (o && o.method) || "GET";
     const headers = (o && o.headers) || {};
     const body = o && o.body ? JSON.parse(o.body) : null;
-    ts.log.push({ method, path: p, token: headers["X-CCB-Token"] || null, body });
+    ts.log.push({ method, path: p, headers, body });
     if (ts.down) throw new TypeError("Failed to fetch");
     const u = new URL("http://x" + p);
     if ((u.pathname === "/api/term/start" && ts.hold) || (u.pathname === "/api/term/panes" && ts.holdPanes)) {
@@ -40,18 +37,7 @@ function makeTermServer(opts) {
       if (ts.holdRepos) await new Promise((r) => ts.waiters.push(r));
       return answer(200, { repos });
     }
-    if (u.pathname === "/api/term/login") {
-      ts.logins.push(body && body.secret);
-      if (method !== "POST" || !body || body.secret !== ts.secret) return answer(403, { error: "bad secret" });
-      ts.cookie = true;
-      return answer(200, { ok: true });
-    }
-    if (!ts.cookie) return answer(401, { error: "locked", open: opts.openCmd });
-    if (u.pathname === "/api/term/token") return answer(200, { token: ts.token });
-    if (headers["X-CCB-Token"] !== ts.token || ts.refuseOnce > 0) {
-      if (ts.refuseOnce > 0) ts.refuseOnce--;
-      return answer(403, { error: "bad token" });
-    }
+    if (!ts.login) return answer(401, { error: "locked" });
     if (u.pathname === "/api/term/panes") {
       if (ts.fail[u.pathname]) return answer(500, { error: ts.fail[u.pathname] });
       const key = u.searchParams.get("repo");
@@ -129,30 +115,44 @@ function makeTermServer(opts) {
   return ts;
 }
 
-/** A fake browser WebSocket: every instance in FakeWS.all; tests drive open / recv / drop. */
+/** The board's side of the panes' streams, as the app's window hands them on: every stream in WS.all; tests drive open / recv /
+ *  bin / drop / refuse. `url` names the pane as the window's request does. */
 function makeWS() {
   class FakeWS {
-    constructor(url) {
-      this.url = url; this.readyState = 0; this.sent = []; this.listeners = {}; this.binaryType = "blob"; this.closedByClient = false;
+    constructor(url, tell) {
+      this.url = url; this.tell = tell; this.readyState = 0; this.sent = []; this.closedByClient = false;
       FakeWS.all.push(this);
     }
-    addEventListener(t, fn) { (this.listeners[t] = this.listeners[t] || []).push(fn); }
-    fire(t, ev) { for (const fn of this.listeners[t] || []) fn(ev || {}); }
-    send(s) { if (this.readyState !== 1) throw new Error("send on a socket that is not open"); this.sent.push(JSON.parse(s)); }
-    close() { if (this.readyState === 3) return; this.closedByClient = true; this.readyState = 3; this.fire("close", { code: 1000 }); }
-    open() { this.readyState = 1; this.fire("open"); }
-    recv(text) { this.fire("message", { data: text }); }                                    // a text frame
-    bin(s) { this.fire("message", { data: new Uint8Array(Buffer.from(s, "utf8")).buffer }); }  // a binary frame
-    drop() { this.readyState = 3; this.fire("close", { code: 1006 }); }
+    open() { this.readyState = 1; this.tell("o"); }
+    recv(text) { this.tell("t", text); }                                          // a text frame
+    bin(s) { this.tell("b", Buffer.from(s, "utf8").toString("base64")); }         // a binary frame
+    end(code, reason) { this.readyState = 3; this.tell("c", { code, reason }); }
+    drop() { this.end(1006, "connection lost"); }
+    refuse() { this.end(4401, "locked"); }                                        // no live login
   }
   FakeWS.all = [];
   FakeWS.live = () => FakeWS.all.filter((w) => w.readyState !== 3);
   return FakeWS;
 }
 
-/** The page's `openPane` (transport.js itself, as in a browser without the app's shell) over the fake WebSocket `WS`. */
-function openPaneOf(WS, win) {
-  return require("../../../ccbridge/web/transport.js").create({ WebSocket: WS, location: win.location, console }).openPane;
+/** A fake of the window (`ccbShell`) that has the streams of `WS`; `deliver`: the page's `ccbTransport.deliver`. */
+function shellOf(WS, deliver) {
+  const open = new Map();
+  const post = (text) => {
+    const m = JSON.parse(text);
+    if (m.op === "open") open.set(m.id, new WS("/api/term/ws?repo=" + encodeURIComponent(m.repo) + "&pane=" + m.pane, (kind, data) => deliver([[m.id, kind, data]])));
+    const ws = open.get(m.id);
+    if (m.op === "send") ws.sent.push(JSON.parse(m.data));
+    if (m.op === "close" && ws.readyState !== 3) { ws.closedByClient = true; ws.readyState = 3; }
+  };
+  return { post };
+}
+
+/** The page's `openPane` (transport.js itself) over that window. */
+function openPaneOf(WS) {
+  const shell = shellOf(WS, (list) => t.deliver(list));
+  const t = require("../../../ccbridge/web/transport.js").create({ shell, random: () => "page", atob, console });
+  return t.openPane;
 }
 
 /** The vendored xterm.js itself, headless (never opened: no DOM), for tests that need its real screen. */
@@ -217,16 +217,16 @@ async function boot(opts) {
   opts = opts || {};
   const doc = W.makeDoc();
   const win = W.makeWin(opts.hash === undefined ? "#/plans" : opts.hash);
-  win.location.host = "127.0.0.1:8765";
+  win.location.host = "app";
   Object.assign(win, opts.win || {});                      // opts.win: more of the browser (visualViewport, matchMedia)
-  win.location.protocol = "http:";
+  win.location.protocol = "ccbridge:";
   let ts = null, runs = opts.runs || W.fixture("runs.json");
   const srv = W.makeServer(Object.assign({ "/api/runs.json": { status: 200,
     get body() { return Object.assign({}, runs, { terminal_waiting: ts ? term.normalizeWaiting(ts.waiting).size : 0,
       terminal_quiet: ts ? Array.from(term.normalizeQuiet(ts.quiet).keys()).filter((k) => !term.normalizeWaiting(ts.waiting).has(k)).length : 0 }); },   // webruns
     set body(b) { runs = b; } },
     "/api/run/t1127-085000-plan-run-board.json": { status: 200, body: W.fixture("plan_graph.json") } }, opts.routes || {}));
-  ts = makeTermServer({ shell: opts.shell, repos: opts.repos || REPOS, panes: opts.panes, locked: opts.locked, openCmd: opts.openCmd, newRepo: opts.newRepo, del: opts.del });
+  ts = makeTermServer({ shell: opts.shell, repos: opts.repos || REPOS, panes: opts.panes, locked: opts.locked, newRepo: opts.newRepo, del: opts.del });
   const fetch = (p, o) => (p.startsWith("/api/term/") ? ts.handle(p, o) : srv.fetch(p, o));
   const timers = W.makeTimers();
   const WS = makeWS();
@@ -244,7 +244,7 @@ async function boot(opts) {
   const app = W.board.createApp({ document: doc, window: win, fetch, setTimeout: timers.setTimeout,
     clearTimeout: timers.clearTimeout, now: () => Date.UTC(2026, 10, 27, 12, 0, 0), logs: opts.logs,
     loadTerm: async () => { if (opts.noTerm) throw new Error("404 /web/term.js"); return term; },
-    termEnv: { openPane: openPaneOf(WS, win), ResizeObserver: RO, loadAsset, clipboard: { writeText: (t) => { copied.push(t); } },
+    termEnv: { openPane: openPaneOf(WS), ResizeObserver: RO, loadAsset, clipboard: { writeText: (t) => { copied.push(t); } },
       confirm: (t) => { confirms.push(t); return opts.confirm === undefined ? true : opts.confirm; },
       getComputedStyle: () => ({ getPropertyValue: (n) => VARS[n] || "" }) } });
   app.start();
@@ -290,7 +290,7 @@ async function boot(opts) {
   const plansBtn = (key) => page().findAll((e) => e.getAttribute("data-k") === "tplans:" + key)[0] || null;
   const key = async (k, extra) => { const ev = doc.dispatch("keydown", Object.assign({ key: k, target: doc.activeElement || doc.body }, extra || {})); await W.settle(); return ev; };
   return { dlg, plansBtn, key, app, doc, win, srv, ts, timers, WS, RO, assets, confirms, copied, $, go, page, cards, btn, xt, xOf, wsOf, liveX, openAll, split, layout, plus, menuItems, add, dialog, answerDialog,
-    settle: W.settle, TOKEN, TOKEN2, SECRET };
+    settle: W.settle };
 }
 
-module.exports = { W, makeTermServer, makeWS, openPaneOf, makeXterm, makeRO, boot, term, board: W.board, makeDoc: W.makeDoc, settle: W.settle, VARS, REPOS, TOKEN, TOKEN2, SECRET };
+module.exports = { W, makeTermServer, makeWS, shellOf, openPaneOf, makeXterm, makeRO, boot, term, board: W.board, makeDoc: W.makeDoc, settle: W.settle, VARS, REPOS };

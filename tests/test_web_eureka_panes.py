@@ -18,14 +18,9 @@ class Endpoint(ServerBase):
     def test_web_eureka_panes_stop_keeps_the_endpoints_checks(self):
         body = {"repo": self.key, "op": "close", "if_idle": True, "owner": "app:bob"}
         with mock.patch.object(eureka_pane, "server_close", return_value="kept") as close:
-            good = self.auth()
-            for drop in list(good):
-                st = self.req("/api/term/eureka", "POST", body=body, headers={k: v for k, v in good.items() if k != drop})[0]
-                if drop.lower() != "origin":                             # no Origin at all is allowed (CLI), another one is not
-                    self.assertIn(st, (401, 403), drop)
-            self.assertIn(self.req("/api/term/eureka", "POST", body=body, headers=dict(good, Origin="http://evil.example"))[0], (401, 403))
-            close.reset_mock()
-            st, _, b = self.req("/api/term/eureka", "POST", body=body, headers=good)
+            self.locked_out("/api/term/eureka", "POST", body)
+            close.assert_not_called()
+            st, _, b = self.req("/api/term/eureka", "POST", body=body, headers=self.auth())
         self.assertEqual((st, json.loads(b)), (200, {"pane": "e:app:bob", "state": "kept"}))
         self.assertEqual((close.call_args[0][0], close.call_args[0][2:]), (self.key, (True, "e:app:bob")))
 
@@ -89,7 +84,7 @@ class Panes(unittest.TestCase):
         """)
         self.assertIn("It works on REQ-3. The restart cuts that off;", out["ask"])
         self.assertEqual(out["no"], [])
-        self.assertEqual(out["posts"], [["/api/term/eureka", {"repo": "mast", "op": "restart", "owner": "mast/p2"}, True]])
+        self.assertEqual(out["posts"], [["/api/term/eureka", {"repo": "mast", "op": "restart", "owner": "mast/p2"}]])
         self.assertEqual((out["fresh"], out["live"]), (1, 2))
 
     def test_web_eureka_panes_stop_asks_sends_if_idle_and_says_when_kept(self):
@@ -102,7 +97,7 @@ class Panes(unittest.TestCase):
           return r;
         """)
         self.assertEqual(out["no"], [])
-        self.assertEqual(out["posts"], [["/api/term/eureka", {"repo": "mast", "op": "close", "if_idle": True, "owner": "mast/p2"}, True]])
+        self.assertEqual(out["posts"], [["/api/term/eureka", {"repo": "mast", "op": "close", "if_idle": True, "owner": "mast/p2"}]])
         self.assertIn("still has an open question", out["kept"])
         self.assertIn("it is being restarted", out["fail"])
         self.assertFalse(out["free"])

@@ -630,7 +630,8 @@ class TestRisk(RuleBase):
         for n, path in enumerate(("ccbridge/next_merge.py", "ccbridge/cli_next.py", "ccbridge/review_need.py",
                                   "ccbridge/orch_auto.py", "ccbridge/orch_review.py", "ccbridge/merge_rule.py",
                                   "ccbridge/mergeq_run.py", "ccbridge/config.py", "ccbridge/orchestrator_rules/a/b.md",
-                                  "tests/run_suite.sh", "tests/premerge.py", "tests/run_parallel.py", "tests/conftest.py")):
+                                  "tests/run_suite.sh", "tests/suite_tmp.py", "tests/premerge.py", "tests/run_parallel.py",
+                                  "tests/conftest.py")):
             self.assertEqual(merge_rule.risky(self.cfg, str(self.repo), [path, "ccbridge/x.py"]), [path])
             if n < 2:
                 self.refused(self.ready(f"n{n}", {path: "x\n"}), f"risk path: {path}")

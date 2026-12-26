@@ -63,6 +63,7 @@ class TestFastSuite(unittest.TestCase):
         self.pids = self.tmp / "pids"
         self.env = {k: v for k, v in os.environ.items() if not k.startswith("CCBRIDGE_")}
         self.env.update(TMPDIR=str(self.tmp), PIDS=str(self.pids), CCBRIDGE_SUITE_JOBS="3",
+                        CCBRIDGE_SUITE_TMP="shared", XDG_CACHE_HOME=str(self.tmp / "cache"),     # private: test_suite_tmp.py
                         PATH=os.path.dirname(sys.executable) + os.pathsep + self.env["PATH"])
 
     def put(self, root, name, text):

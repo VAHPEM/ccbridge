@@ -12,13 +12,15 @@ import time
 import unittest
 from unittest import mock
 
-from chrome_page import CHROME, WEB, live
-from term_helpers import PATH, ServerBase, wait_until
+from chrome_page import CHROME, WEB
+from chrome_shell import page
+from term_helpers import PATH, ServerBase, no_machine, wait_until
 from test_pane_size_sync import Viewer
 
-from ccbridge import deskapp_win, machine_local, termlaunch, termsess, webmachine
+from ccbridge import deskapp_win, termlaunch, termsess
 
 FAKE = str(WEB.parent.parent / "tests" / "fake_fullscreen.py")
+STEP = int(termlaunch.SCREEN["CLAUDE_CODE_SCROLL_SPEED"])       # lines per notch: the default speed
 SCREEN = """(() => { const r = document.querySelectorAll(".xterm-rows"); if (!r.length) return [];
   return [...r[r.length - 1].children].map((d) => d.textContent.replace(/\\s+$/, "")); })()"""
 
@@ -26,15 +28,7 @@ SCREEN = """(() => { const r = document.querySelectorAll(".xterm-rows"); if (!r.
 @unittest.skipIf(CHROME is None, "Chrome not installed")
 class PaneFullscreen(ServerBase):
     def setUp(self):
-        # the board's page asks for the machine's numbers: none of the real one's (stopped after the server has ended)
-        webmachine.forget()
-        self.addCleanup(webmachine.forget)
-        for name, new in (("cards", machine_local.Kept(lambda: None, 10)), ("watch_backup", lambda: None),
-                          ("programs", lambda: []), ("PROC", "/nonexistent"),
-                          ("next_backup", machine_local.Kept(lambda: None, 300))):
-            p = mock.patch.object(machine_local, name, new)
-            p.start()
-            self.addCleanup(p.stop)
+        no_machine(self)
         super().setUp()
         (self.home / "config.json").write_text(json.dumps({"prometheus_url": ""}))
         shutil.rmtree(self.web)
@@ -52,9 +46,8 @@ class PaneFullscreen(ServerBase):
 
     @contextlib.contextmanager
     def page(self, width=1400, height=900):
-        with live("<!doctype html>", timeout=90) as (call, js):
+        with page(self.login, f"/#/terminal/{self.key}") as (_shell, call, js):
             call("Emulation.setDeviceMetricsOverride", width=width, height=height, deviceScaleFactor=1, mobile=False)
-            call("Page.navigate", url=f"{self.origin}/#/terminal/{self.key}?k={self.secret}")
             self.call, self.js = call, js
             self.settled(lambda s: any(x.startswith("STATUS") for x in s))
             yield
@@ -125,16 +118,16 @@ class PaneFullscreen(ServerBase):
         with self.page():
             s = self.settled()
             self.whole(s)
-            self.wheel(-4)                                             # one event per notch, three lines each
-            s = self.settled(lambda s: s[-1].startswith("STATUS 12 "))
-            self.whole(s, 12)
+            self.wheel(-4)                                             # one event per notch, STEP lines each
+            s = self.settled(lambda s: s[-1].startswith(f"STATUS {4 * STEP} "))
+            self.whole(s, 4 * STEP)
             self.click(len(s) - 2)
             self.call("Input.insertText", text="abc ")
-            self.whole(self.settled(lambda s: "abc" in s[-2]), 12, "abc")      # typed into it, the view did not move
+            self.whole(self.settled(lambda s: "abc" in s[-2]), 4 * STEP, "abc")      # typed into it, the view did not move
             for t in ("t", "tiê", "tiếng"):                            # an input method's word, still open, then done
                 self.call("Input.imeSetComposition", text=t, selectionStart=len(t), selectionEnd=len(t))
             self.call("Input.insertText", text="tiếng ")
-            self.whole(self.settled(lambda s: "tiếng" in s[-2]), 12, "abc tiếng")
+            self.whole(self.settled(lambda s: "tiếng" in s[-2]), 4 * STEP, "abc tiếng")
             self.press("Backspace", 8, 0, "deleteBackward")
             self.wheel(4)
             self.whole(self.settled(lambda s: s[-1].startswith("STATUS 0 ")), 0, "abc tiếng")
@@ -144,10 +137,16 @@ class PaneFullscreen(ServerBase):
         with self.page():
             s = self.settled()
             line = s[2]
-            self.drag(2, len(line))                                    # the program's own selection: the page has none
-            self.assertEqual(self.js("document.activeElement.value"), "")
-            wait_until(lambda: re.search(rb"\x1b\[<0;[0-9;]*m", self.typed()), 10)      # the release is the drag's last report
-            self.assertIn(b"\x1b[<32;", self.typed())
+            self.click(4)                                              # a click reaches the program, a plain drag does not
+            wait_until(lambda: re.search(rb"\x1b\[<0;[0-9;]*m", self.typed()), 10)
+            n = len(self.typed())
+            self.drag(2, len(line))                                    # the page's selection (term_select.js)
+            self.assertEqual(self.js("document.activeElement.value"), line)
+            self.press("C", 67, 10, "copy")
+            self.assertEqual(self.since(lambda: self.press("V", 86, 10, "paste"), b"201~"),
+                             b"\x1b[200~" + line.encode() + b"\x1b[201~")
+            self.assertEqual(self.typed()[n:], b"\x1b[200~" + line.encode() + b"\x1b[201~")
+            self.since(lambda: self.click(4), b"m")
             n = len(self.typed())
             self.drag(2, len(line), modifiers=8)                       # with Shift: the page's, as before
             self.assertEqual(self.js("document.activeElement.value"), line)     # what Linux takes as the primary selection
@@ -170,16 +169,16 @@ class PaneFullscreen(ServerBase):
         with self.page():                                              # a reload, a board restart: the same size
             self.whole(self.settled(), 0, "!")
             self.wheel(-1)
-            self.whole(self.settled(lambda s: s[-1].startswith("STATUS 3 ")), 3, "!")
+            self.whole(self.settled(lambda s: s[-1].startswith(f"STATUS {STEP} ")), STEP, "!")
 
     def test_pane_fullscreen_stopped_pane_shows_its_last_screen(self):
         self.assertEqual(self.post("/api/term/start", {"repo": self.key, "pane": 2})[0], 200)   # the page starts pane 1 itself
         with self.page():                                              # `SCREEN`, `at`: the last card, pane 2
             self.wheel(-2)
-            self.settled(lambda s: s[-1].startswith("STATUS 6 "))
+            self.settled(lambda s: s[-1].startswith(f"STATUS {2 * STEP} "))
         self.assertEqual(self.post("/api/term/stop", {"repo": self.key, "pane": 2})[0], 200)
         with self.page():
-            self.whole(self.settled(), 6)
+            self.whole(self.settled(), 2 * STEP)
 
     def test_pane_fullscreen_second_viewer_of_another_size(self):
         with self.page():
@@ -187,7 +186,7 @@ class PaneFullscreen(ServerBase):
             ws = self.ws(f"/api/term/ws?repo={self.key}&pane=1")
             self.addCleanup(ws.close_sock)
             v = Viewer(ws)
-            v.resize(60, 20)                                           # a phone takes the size
+            v.resize(60, 20)                                           # another machine takes the size
             v.until(lambda v: v.sizes()[-1:] == [(60, 20)] and v.out().endswith(b"\x1b[19;3H"))
             s = self.settled(lambda s: len(s) == 20)
             self.whole(s)                                              # the board page follows, whole

@@ -1,0 +1,131 @@
+# -*- coding: utf-8 -*-
+"""A hidden task and another person's private repository reach no page, count, list, file or live message of the board (docs/design/STORE.md 3.2,
+row 4): every page is the same document with those rows in the tables as without them."""
+import json
+import pathlib
+
+import pytest
+
+import store_both
+import store_cluster
+from test_store_pages_cost import Asked
+from test_store_pages_same import differ, everything, fill, into_tables, world  # noqa: F401  (world: a fixture)
+
+from ccbridge import boardrows, orch_ident, overview_feed, store, store_live, store_public, webapi, webwriter
+
+SECRET = "GEHEIM"
+
+
+@pytest.fixture
+def two(world):  # noqa: F811
+    w = world
+    fill(w.home, pathlib.Path(w.runs), w.repo, w.now)
+    store_cluster.client()
+    w.db = store_both.turn_on(str(w.home))
+    into_tables(w.home, w.db)
+    store_both.works_for(w.db, "ve")
+    yield w
+    orch_ident.forget()
+
+
+def rows_of(w, repo, tid, person, hidden=False):
+    """A plan, its task with a running job, a done one, a queue, log lines, and a REQ of Eureka's: every text says SECRET."""
+    db, stamp, at = w.db, "2026-12-24T10:00:00+0700", w.now - 200
+    for i, kind, plan, extra in ((f"{tid}-plan", "plan", None, {"mode": "plan"}), (f"{tid}-run", "task", f"{tid}-plan", {"plan": f"{tid}-plan"}),
+                                 (f"{tid}-ask", "task", None, {"needs_ve": {"question": SECRET, "since": stamp}})):
+        doc = dict({"id": i, "title": f"{SECRET} {i}", "mode": "beacon", "status": "active", "repo": f"/x/{SECRET}", "created_ts": at, "updated": stamp,
+                    "jobs": [f"j-{i}"], "beacon_run": f"{w.runs}/{i}", "req": "REQ-1" if repo == w.shared else None}, **extra)
+        db.admin("INSERT INTO tasks (id, kind, title, state, repo, plan_id, person, doc, created, updated, hidden_at, hidden_why) VALUES (%s, %s, %s, 'active', "
+                 "%s, %s, %s, %s, now(), now(), CASE WHEN %s THEN now() END, %s)", (i, kind, doc["title"], repo, plan, person, json.dumps(doc), hidden,
+                                                                                    "forgotten" if hidden else None))
+        state = "done" if kind == "plan" else "queued"             # no place of the machine is taken: that count is everybody's
+        db.admin("INSERT INTO jobs (id, task_id, kind, state, host, doc, result, person, created, ended) VALUES (%s, %s, 'beacon', %s, %s, %s, %s, %s, now(), "
+                 "CASE WHEN %s THEN now() END)", (f"j-{i}", i, state, store.host(), json.dumps({
+                     "id": f"j-{i}", "task": i, "kind": "beacon", "why": SECRET, "created_ts": at, "started_ts": at, "ended_ts": at + 50, "queued_ts": at}),
+                     json.dumps({"why": SECRET, "usage": {"input": 5, "output": 1, "usd": 9.0}}), person, state == "done"))
+        db.admin("INSERT INTO notes (owner, book, at, actor, body) VALUES (%s, 'decisions', now(), 'x', %s)", (i, f"\n## {stamp} · answer #1 P1\n{SECRET}\n"))
+        run = pathlib.Path(w.runs) / i
+        run.mkdir()
+        (run / "graph.json").write_text(json.dumps({"nodes": [{"id": "P1", "kind": "problem", "title": SECRET, "status": "todo"}], "questions": []}))
+        for kind_ in ("needs-ve", "milestone", "merge"):
+            db.admin("INSERT INTO events (kind, from_role, actor, trust, repo, task_id, text, person, ref) VALUES (%s, 'orchestrator', 'x', 'orchestrator', %s, %s, "
+                     "%s, NULL, 'log:' || random())", (kind_, repo, i, SECRET))
+
+
+def private(w):
+    """The rows of `ana` in a repository of hers alone."""
+    w.db.admin("INSERT INTO repos (key, path, name, person, doc) VALUES ('k-ana', %s, %s, 'ana', '{}')", (f"/x/{SECRET}", SECRET))
+    rows_of(w, "k-ana", "t-ana", "ana")
+    w.db.admin("INSERT INTO events (kind, from_role, actor, trust, repo, text, person, ref) VALUES ('needs-ve', 'orchestrator', 'x', 'orchestrator', 'k-ana', %s, "
+               "'ana', 'log:ana')", (SECRET,))
+    w.db.admin("INSERT INTO reqs (id, state, title, repo, person, doc, created, updated) VALUES ('REQ-9', 'working', 'q', 'k-ana', 'ana', %s, now(), now())", (json.dumps({
+        "id": "REQ-9", "kind": "experiment", "state": "working", "question": SECRET, "repo": f"/x/{SECRET}", "created": "2026-12-24T10:00:00+0700",
+        "tasks": ["t-ana-run"]}),))
+    w.db.admin("INSERT INTO kv (key, doc, version, updated) VALUES ('mergeq/k-ana', %s, 1, now())", (json.dumps(
+        {"name": SECRET, "repo": f"/x/{SECRET}", "kept": [], "seq": 0}),))
+    w.db.admin("INSERT INTO merge_queue (repo, task_id, priority, doc, enqueued) VALUES ('k-ana', 't-ana-run', 0, %s, now())", (json.dumps(
+        {"task": "t-ana-run", "title": SECRET, "ts": w.now}),))
+
+
+def hidden(w):
+    """A forgotten repository's tasks, one's own."""
+    rows_of(w, w.shared, "t-gone", "ve", hidden=True)
+
+
+@pytest.mark.parametrize("more", [private, hidden])
+def test_store_pages_seen_no_page_changes(two, more):
+    w = two
+    w.shared = w.db.admin("SELECT key FROM repos WHERE path = %s", (w.repo,))[0][0]
+    before, was = everything(w.runs), overview_feed.build(now=w.now)
+    more(w)
+    after = everything(w.runs)
+    found = differ(before, after)
+    assert not found, "\n".join(found)
+    assert SECRET not in json.dumps(after) and differ(was, overview_feed.build(now=w.now)) == []
+
+
+@pytest.mark.parametrize("more, tid", [(private, "t-ana"), (hidden, "t-gone")])
+def test_store_pages_seen_no_address_answers(two, more, tid):
+    """Who knows the id and types the address gets what an unknown id gets, also the run's graph, which is a file."""
+    w = two
+    w.shared = w.db.admin("SELECT key FROM repos WHERE path = %s", (w.repo,))[0][0]
+    more(w)
+    for page in (f"task/{tid}-run.json", f"plan/{tid}-plan.json", f"run/{tid}-run.json", f"run/{tid}-plan.json", f"map.json?range=plan&plan={tid}-plan"):
+        h = Asked("/api/" + page, w.runs)
+        assert webapi.route(h, "owner")
+        assert h.code in (400, 404) and SECRET.encode() not in h.body, (page, h.code, h.body[:200])
+
+
+def test_store_pages_seen_the_owner_sees_her_rows(two):
+    """The other half: the rows above are whole, `ana` finds them on her pages."""
+    w = two
+    w.shared = None
+    private(w)
+    webwriter.stop_all()
+    store.close()
+    store_both.works_for(w.db, "ana")
+    got = everything(w.runs)
+    assert "t-ana-run" in {r["id"] for r in got["runs.json"][1]["runs"]} and "REQ-9" in {r["id"] for r in got["eureka.json"][1]["reqs"]}
+    assert SECRET in json.dumps(got["overview"]) and SECRET in json.dumps(got["map.json?range=today"]) + json.dumps(got["home.json"])
+
+
+def test_store_pages_seen_the_files_and_the_live_message(two):
+    """`public/*.json` names none of them, and the signal that something changed says its kind and nothing else."""
+    w = two
+    w.shared = w.db.admin("SELECT key FROM repos WHERE path = %s", (w.repo,))[0][0]
+    said = []
+    live = store_live.Live(said.append)
+    try:
+        live.step(0)
+        private(w)
+        hidden(w)
+        live._conn.poll()
+        texts = {n.payload for n in live._conn.notifies}
+        assert texts and all(t in ("needs-ve", "milestone", "merge", "now", "created", "state", "system") for t in texts), texts
+    finally:
+        live._close()
+    with boardrows.page():
+        store_public.write()
+    files = list((w.home / "public").glob("*.json"))
+    assert len(files) > 5
+    assert not [p.name for p in files if SECRET in p.read_text() or "t-ana" in p.name + p.read_text() or "t-gone-" in p.name + p.read_text()]

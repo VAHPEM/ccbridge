@@ -3,19 +3,18 @@
 the board server (docs/design/EUREKA.md "Pane plan").
 
 CLI side (Ve's process): `ensure_open(cfg, repo)` -> "running" | "already running": (1) `termrepos.register(real)`
-(the repo becomes a Terminal repo if it was not one), (2) `boardserver.ensure_server(cfg)` (under launchd when the
-LaunchAgent is loaded: the pane's host is then attributed to the board, LESSONS "TCC") and `_prove` (only
-one's own board gets the login: its private socket `boardsock`, else the port, `boardproof.host`), (3) a one-shot login minted
-here (`termauth.new_login(port, secret, ttl=LOGIN_TTL)`: it evicts no browser login and, marked `fixed`, is never
-renewed), `GET /api/term/token` with its cookie, then `POST /api/term/eureka {"repo": key, "op": "open"}` with cookie, `X-CCB-Token` and the board's own
-`Origin`, (4) `termauth.revoke(value)` in a `finally`, on every path. `close(cfg, repo)` does the same with
+(the repo becomes a Terminal repo if it was not one), (2) `boardserver.ensure_server(cfg)` (by the systemd service when it is
+installed: the pane's host then lives in its control group) and `_prove` (only one's own board gets the login), (3) a
+one-shot login made here (`termauth.new_login(ttl=LOGIN_TTL)`: it evicts no other login and, marked `fixed`, is never
+renewed), `POST /api/term/eureka {"repo": key, "op": "open"}` with it over the private socket (`boardsock`), (4)
+`termauth.revoke(login)` in a `finally`, on every path. `close(cfg, repo)` does the same with
 op "close" (nothing to do when the pane is not listed); `restart(cfg, repo)` with op "restart", `"by": "cli"`.
 `reap(cfg, now=None)` is tick's
 `eureka_sched.round`: it closes, through that endpoint, a released Eureka (its REQ ended: `eureka_release`) once idle,
 and one whose owner has no open REQ (at once when another owner waits for a slot, else once its newest activity, REQ
 `updated` or the pane's launch, is older than IDLE_CLOSE) and opens one per owner with open REQs (limit, memory guard:
 `eureka_sched`). Failures: `PaneError`.
-Board side (`webterm_eureka.post`, after the cookie / token / Origin checks): `server_open(key, rp, pid)` =
+Board side (`webterm_eureka.post`, after the login check): `server_open(key, rp, pid)` =
 `termsess.start(key, rp, pid, fresh=True)`, `server_close(key, .., pid)` = `termsess.forget(key, pid)`,
 `server_restart(key, rp, by, pid)` = stop + start of a listed pane with `--resume` (the card's Restart button).
 `pid`: 7 (the shared Eureka, the default everywhere) or `e:<owner>` (`eureka_ids`): the CLI side sends `"owner"`.
@@ -28,7 +27,6 @@ checkout: `--worktree auto` takes a worktree, `--worktree no` is refused before 
 (an open checkout-mode task on the checkout, or leftover wiring: the pane waits, `req:wiring` for the Factory, tick
 opens it later). Checkouts are compared by the identity of their git toplevel, never by path strings."""
 import contextlib
-import http.client
 import json
 import os
 import threading
@@ -231,22 +229,16 @@ def _real(repo):
     return real
 
 
-def _http(port, method, path, headers, body=None):
-    """-> (status, JSON doc or {}) from the own board; PaneError when it cannot be reached. The headers hold a login:
-    `boardsock.request` proves whose board it is before they are sent. Without a proven socket (a board from before it,
-    macOS, a record that is not written) the port, with the port's own proof."""
+def _http(method, path, login, body=None):
+    """-> (status, JSON doc or {}) from the own board (`boardsock.request` proves whose it is before the login is sent);
+    PaneError when it cannot be reached."""
     from . import boardsock
     data = json.dumps(body).encode() if body is not None else b""
-    hdrs = dict(headers, Host=f"127.0.0.1:{port}")
-    if data:
-        hdrs.update({"Content-Type": "application/json", "Content-Length": str(len(data))})
     try:
-        try:
-            status, _, raw = boardsock.request(method, path, headers=hdrs, body=data, timeout=HTTP_TIMEOUT)
-        except boardsock.NotOwn:                         # Stopped too: nothing was sent, so nothing is done twice
-            status, raw = _by_port(port, method, path, hdrs, data)
-    except (OSError, http.client.HTTPException) as e:
-        raise PaneError(f"board server not reachable on port {port}: {type(e).__name__}: {e}") from e
+        status, _, raw = boardsock.request(method, path, headers={"Content-Type": "application/json"} if data else None,
+                                           body=data, login=login, timeout=HTTP_TIMEOUT)
+    except (OSError, boardsock.NotOwn) as e:
+        raise PaneError(f"board server not reachable: {e}") from e
     try:
         doc = json.loads(raw.decode("utf-8")) if raw else {}
     except (ValueError, UnicodeDecodeError):
@@ -254,56 +246,29 @@ def _http(port, method, path, headers, body=None):
     return status, doc if isinstance(doc, dict) else {}
 
 
-def _by_port(port, method, path, headers, data):
-    """`_http`'s request over 127.0.0.1:port: once connected, and before the login is sent, whose board has the port is
-    looked at again."""
-    from . import boardproof
-    c = http.client.HTTPConnection("127.0.0.1", port, timeout=HTTP_TIMEOUT)
-    try:
-        c.connect()
-        if boardproof.check(port) is None:
-            raise PaneError(f"board server on port {port} ended meanwhile")
-        c.request(method, path, body=data or None, headers=headers)
-        r = c.getresponse()
-        return r.status, r.read(65536)
-    except boardproof.NotOwn as e:
-        raise PaneError(str(e)) from e
-    finally:
-        c.close()
-
-
-def _prove(port, what):
+def _prove(what):
     """Own board, or PaneError: asked before a login is made. `ensure_server` has waited for the start already."""
-    from . import boardproof, boardsock
-    with contextlib.suppress(boardsock.NotOwn):
-        if boardsock.state() is not None:
-            return
+    from . import boardsock
     try:
-        boardproof.host(port, wait=2.0)
-    except boardproof.NotOwn as e:
+        boardsock.wait(2.0)
+    except boardsock.NotOwn as e:
         raise PaneError(str(e) + (f" ({what})" if what and what != "already running" else "")) from e
 
 
 def _post(cfg, real, op, keep=None, by=None, pid=eureka_ids.SHARED):
-    """The one-shot login, GET the token, POST /api/term/eureka; the login is revoked on every path. `keep()`
+    """The one-shot login, POST /api/term/eureka; the login is revoked on every path. `keep()`
     (reap's close) is asked again once the board runs, right before the POST: true -> "kept", nothing sent."""
     from . import boardserver, termauth
     try:
-        _, what = boardserver.ensure_server(cfg)
+        what = boardserver.ensure_server(cfg)
     except Exception as e:  # noqa: BLE001 - any failure to start the board is "no board server"
         raise PaneError(f"board server not started: {type(e).__name__}: {e}") from e
     if keep is not None and keep():
         return "kept"
-    port = int(cfg["graph_port"])
-    _prove(port, what)
-    value = termauth.new_login(port, termauth.ensure_secret(), ttl=LOGIN_TTL)
+    _prove(what)
+    login = termauth.new_login(ttl=LOGIN_TTL)
     try:
-        auth = {"Cookie": f"{termauth.cookie_name(port)}={value}", "Origin": f"http://127.0.0.1:{port}"}
-        st, doc = _http(port, "GET", "/api/term/token", auth)
-        if st != 200 or not isinstance(doc.get("token"), str):
-            raise PaneError(f"board server on port {port} gave no terminal token ({st} {doc.get('error', '')}; "
-                            f"{what or 'running'})".rstrip())
-        st, doc = _http(port, "POST", "/api/term/eureka", dict(auth, **{"X-CCB-Token": doc["token"]}),
+        st, doc = _http("POST", "/api/term/eureka", login,
                         dict({"repo": _key(real), "op": op}, **({"if_idle": True} if keep is not None else {}),
                              **({"by": by} if by else {}),
                              **({"owner": eureka_ids.owner_of_pid(pid)} if pid != eureka_ids.SHARED else {})))
@@ -313,7 +278,7 @@ def _post(cfg, real, op, keep=None, by=None, pid=eureka_ids.SHARED):
             raise PaneError(f"board server refused {op} ({st}): {doc.get('error', '')}".rstrip(": "))
         return str(doc.get("state") or "")
     finally:
-        termauth.revoke(value)
+        termauth.revoke(login)
 
 
 def _owned(pid):

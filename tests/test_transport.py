@@ -72,6 +72,28 @@ class Transport(unittest.TestCase):
         self.assertEqual(out, ["AbortError", "TypeError", 502])
 
     # ---- a pane with the shell
+    def test_transport_store_pages_live_the_boards_word_about_its_store(self):
+        """The header of the last page made from the store: down with its sentence and the page's time, until one says ok; other answers say nothing."""
+        out = self.js("""const said = (h) => ({headers: {get: (k) => (k in h ? h[k] : null)}}), S = "X-Ccbridge-Store", A = "X-Ccbridge-As-Of", got = [];
+          let next; const w = shell({fetch: async () => { if (!next) throw new Error("gone"); return next; }}), ask = async (h) => {
+            next = h && said(h); await w.t.request("/api/x").catch(() => null); got.push(w.t.store()); };
+          got.push(w.t.store()); await ask({}); await ask({[S]: "ok"});
+          await ask({[S]: encodeURIComponent("the store is down (no socket at ü)"), [A]: "1700000000"}); await ask({});
+          await ask({[S]: "%zz"}); await ask({[S]: "ok"}); await ask({[S]: "x"}); await ask(null);
+          return got;""")
+        why = {"why": "the store is down (no socket at ü)", "at": 1700000000}
+        self.assertEqual(out, [None, None, None, why, why, {"why": "the store is down", "at": None}, None, {"why": "x", "at": None}, None])
+
+    def test_transport_store_pages_live_a_board_that_is_gone_says_nothing_of_its_store(self):
+        """In the app a dead board is no rejected fetch but the window's own 502 or 504: the bar must not go on naming the store."""
+        out = self.js("""const S = "X-Ccbridge-Store", got = [], h = (o) => ({get: (k) => (k in o ? o[k] : null)}); let next;
+          const w = shell({fetch: async () => next}), ask = async (path, status, o) => {
+            next = {status, headers: h(o || {})}; await w.t.request(path); const a = w.t.store(); got.push(a && a.why); };
+          for (const gone of [502, 504]) { await ask("/api/runs-delta.json", 200, {[S]: "down"}); await ask("/api/runs-delta.json", gone); }
+          await ask("/api/home.json", 503, {[S]: "down"}); await ask("/api/term/machine", 502); await ask("/web/x.js", 404);
+          return got;""")
+        self.assertEqual(out, ["down", None, "down", None, "down", "down", "down"])
+
     def test_transport_messages_and_order(self):
         out = self.js("""const w = shell(), p = w.pane("e:bob"), early = p.s.send("x"), st = [p.s.state];
           w.t.deliver([[p.id, "o", ""], [p.id, "t", "size"], [p.id, "b", b64("một")]]); st.push(p.s.state);
@@ -157,24 +179,6 @@ class Transport(unittest.TestCase):
         self.assertTrue(out)
 
     # ---- without a shell
-    def test_transport_without_a_shell_a_websocket(self):
-        out = self.js("""const w = browser(), p = w.pane("e:a b"), ws = WS.all[0];
-          ws.readyState = 1; ws.on.open(); ws.on.message({data: "t"}); ws.on.message({data: new Uint8Array([65, 66]).buffer});
-          const sent = p.s.send("in"); ws.readyState = 3; ws.on.close({code: 1008, reason: "logged out"});
-          const s = browser({protocol: "https:", host: "h"}); s.t.openPane({repo: "x/y", pane: 0});
-          return {url: ws.url, kind: ws.binaryType, log: p.log, sent, out: ws.sent, late: p.s.send("x"), tls: WS.all[1].url, posts: w.sent};""")
-        self.assertEqual(out, {"url": "ws://127.0.0.1:1/api/term/ws?repo=r&pane=e%3Aa%20b", "kind": "arraybuffer",
-                               "log": ["open", "t:t", "b:AB", "c:1008:logged out"], "sent": True, "out": ["in"], "late": False,
-                               "tls": "wss://h/api/term/ws?repo=x%2Fy&pane=0", "posts": []})
-
-    def test_transport_without_a_shell_close_refusal_and_hold(self):
-        out = self.js("""const w = browser(), p = w.pane(1), ws = WS.all[0]; ws.on.open(); p.s.close(); ws.on.close({code: 1000});
-          let go; const h = w.pane(1, {ondata: () => new Promise((r) => { go = r; })}), hs = WS.all[1]; hs.on.open();
-          hs.on.message({data: new ArrayBuffer(1)}); hs.on.message({data: "after"}); await settle(); const before = h.log.slice(); go(); await settle();
-          WS.refuse = true; const q = w.t.openPane({repo: "r", pane: 1}), got = []; q.onclose = (c) => got.push(c.code); await settle();
-          return {closed: ws.closed, log: p.log, before, after: h.log, got};""")
-        self.assertEqual(out, {"closed": True, "log": ["open"], "before": ["open"], "after": ["open", "t:after"], "got": [1006]})
-
 
 class OneFile(unittest.TestCase):
     def test_transport_is_the_only_page_file_that_names_the_ways_out(self):
@@ -216,14 +220,13 @@ class InChrome(ServerBase):
             p.start()
             self.addCleanup(p.stop)
         super().setUp()
-        self.local.RequestHandlerClass.web_dir = str(WEB)             # the real pages, over the board's own socket
-        self.login = self.cookie.split("=", 1)[1]
+        self.srv.RequestHandlerClass.web_dir = str(WEB)             # the real pages, over the board's own socket
         for n in (1, 2):
             status, got = self.post("/api/term/start", {"repo": self.key, "pane": n})
             self.assertEqual(status, 200, got)
 
     def page(self, path="/"):
-        return chrome_shell.page(self.port, self.login, path)
+        return chrome_shell.page(self.login, path)
 
     def test_transport_in_chrome_streams_are_whole_and_a_reload_ends_them(self):
         want = "".join("line %d of the flood\n" % i for i in range(1, self.LINES + 1)).encode()

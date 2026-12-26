@@ -284,7 +284,7 @@
       p.msg.setAttribute("role", "status");
       p.hint = def.kind === "claude" ? el("div", "thint hidden") : null;
       p.body = el("div", "tbody");
-      p.card.append(hd, p.msg, ...(p.hint ? [p.hint] : []), p.body, A.keyBar(p));   // the phone key bar (term_keys.js)
+      p.card.append(hd, p.msg, ...(p.hint ? [p.hint] : []), p.body);
       paint(p);
       paintMeter(p);
       return p;
@@ -308,18 +308,15 @@
         if (RO) { p.ro = new RO(() => scheduleFit(p)); p.ro.observe(p.body); }
         p.body.addEventListener("focusin", () => { if (p.follow) takeSize(p); });   // tapped / clicked into: its size
         p.offHeld = A.holdBack(p);                           // a held Backspace and a stalled pane (term_keys.js)
-        p.offTouch = A.touchScroll(p);                       // a finger swipe scrolls it (term_touch.js)
       } else p.body.append(el("div", "tnone", NOT_INSTALLED));
     }
     /** The terminal off the card (sockets closed, timers stopped, xterm disposed) while the card stays: an Eureka card
-     *  collapsed; `mount` puts one back. An attach still waiting for its token gives up (`seq`). */
+     *  collapsed; `mount` puts one back. */
     function unmount(p) {
-      p.seq++;
       closeWs(p);
       clearTimers(p);
       if (p.ro) { try { p.ro.disconnect(); } catch (e) { /* gone */ } p.ro = null; }
       if (p.offData) { p.offData(); p.offData = null; }
-      if (p.offTouch) { p.offTouch(); p.offTouch = null; }
       if (p.offHeld) { p.offHeld(); p.offHeld = null; }
       if (p.term) { try { p.term.dispose(); } catch (e) { /* gone */ } p.term = null; }
       if ((p.fixed || p.follow) && p.body) p.body.setAttribute("data-fixed", "");   // a sized replay / a PTY size: ends with its terminal

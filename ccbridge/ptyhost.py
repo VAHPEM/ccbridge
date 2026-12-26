@@ -33,7 +33,7 @@ import sys
 import termios
 import time
 
-from . import billing, proctree, ptymodes, termframe, termhook, traceon
+from . import billing, procenv, proctree, ptymodes, termframe, termhook, traceon
 
 RING = 256 * 1024                 # replay buffer: the last 256 KiB of output
 MSG_MAX = 2 * 1024 * 1024         # one wire message, either way
@@ -99,7 +99,7 @@ def proc_info(pid, until=None):
     except (OSError, subprocess.SubprocessError, ValueError):
         return None
     f = r.stdout.strip().split(None, 5) if r.returncode == 0 else []
-    return (fix(f[:5]), f[5] if len(f) > 5 else "") if len(f) >= 5 else None
+    return procenv.one(int(pid), fix(f[:5]), f[5] if len(f) > 5 else "") if len(f) >= 5 else None
 
 
 def spawn(argv, cwd, env, cols, rows, go):

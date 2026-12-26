@@ -27,7 +27,7 @@ import statistics
 import threading
 import time
 
-from . import config, mergeq, names, pause, webparts, webread, webruns
+from . import boardrows, config, mergeq, names, pause, webparts, webread, webruns
 from .webparts import ts_of
 
 DAY = 86400.0
@@ -124,6 +124,7 @@ class Facts:
         for rid, d in self.data.items():
             if _s(d.get("review_of")):
                 self.reviews.setdefault(d["review_of"], []).append(self.runs[rid])
+        boardrows.ready([j for d in self.data.values() for j in d.get("jobs") or () if isinstance(j, str)])
         self.held = pause.board_view()[0]
         self.batch, self.queue = {}, {}                           # task id -> since / place in its queue
         self._queues()
@@ -186,7 +187,7 @@ class Facts:
                 jobs = [j for j in self.data.get(r["id"], {}).get("jobs") or () if isinstance(j, str)]
                 for j in jobs:
                     folder = str(config.jobs_dir() / j)
-                    m = webread.read_json(folder + "/meta.json")
+                    m = boardrows.meta(j)
                     start = ts_of(m.get("started_ts")) or ts_of(m.get("created_ts")) if isinstance(m, dict) else None
                     if start is None:
                         continue
@@ -365,7 +366,7 @@ class Facts:
         out = []
         for r in self.doc["runs"]:
             if r["status"] in ("running", "queued") and r["kind"] != "plan":
-                m = webread.read_json(str(config.jobs_dir() / r["job"]["id"] / "meta.json")) if r.get("job") else None
+                m = boardrows.meta(r["job"]["id"]) if r.get("job") else None
                 m = m if isinstance(m, dict) else {}
                 d, queued = self.data.get(r["id"], {}), r["status"] == "queued"
                 of = self.of_task.get(d.get("review_of"))

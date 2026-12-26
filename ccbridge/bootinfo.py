@@ -13,7 +13,7 @@
 - Linux: `btime` of /proc/stat (the first one of a boot: `first_btime`) and /proc/meminfo instead of the sysctls; a
   file that cannot be read is None too.
 
-Every command runs by absolute path (a LaunchAgent's PATH is short), without a shell, with a timeout. Config keys
+Every command runs by absolute path (a service's PATH is short), without a shell, with a timeout. Config keys
 are read with `cfg.get(key, DEFAULT)` from the constants below. Standard library only."""
 import contextlib
 import os

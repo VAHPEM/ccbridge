@@ -6,7 +6,6 @@ Real server on a thread, temp home and CLAUDE_CONFIG_DIR, `/bin/cat`-like panes 
 import datetime
 import json
 import os
-import socket
 import struct
 import subprocess
 import sys
@@ -19,7 +18,7 @@ from unittest import mock
 
 from term_helpers import ROOT, ServerBase, alive, key_of, sh, wait_until
 
-from ccbridge import termctx, termlaunch, termsess, termws, webterm
+from ccbridge import boardsock, termctx, termlaunch, termsess, termws, webterm
 
 FAKE_CLAUDE = str(ROOT / "tests" / "fake_claude.py")
 
@@ -96,15 +95,7 @@ class TestClosePane(V2Base):
             self.assertEqual(st, 400, pane)
         self.assertEqual(self.post("/api/term/close", {"repo": self.key, "pane": 7})[0], 403)
         self.assertEqual(self.post("/api/term/close", {"repo": "nope", "pane": 2})[0], 404)
-        st, _, _ = self.req("/api/term/close", "POST", headers={"Origin": self.origin, "Cookie": self.cookie},
-                            body={"repo": self.key, "pane": 2})
-        self.assertEqual(st, 403)                              # no token
-        st, _, _ = self.req("/api/term/close", "POST", headers={"Origin": self.origin, "X-CCB-Token": self.token},
-                            body={"repo": self.key, "pane": 2})
-        self.assertEqual(st, 401)                              # no cookie
-        st, _, _ = self.req("/api/term/close", "POST", headers=self.auth(Origin="http://evil.example"),
-                            body={"repo": self.key, "pane": 2})
-        self.assertEqual(st, 403)
+        self.locked_out("/api/term/close", "POST", {"repo": self.key, "pane": 2})
         st, _, _ = self.req("/api/term/close", headers=self.auth())
         self.assertEqual(st, 405)
         with self.assertRaises(ValueError):                    # the last (here: only listed) Claude pane
@@ -202,17 +193,12 @@ class TestNewRepo(V2Base):
         self.assertEqual(st, 400)
         self.assertIn("no free name", doc["error"])
         made = self.fake()
-        st, _, _ = self.req("/api/term/repos/new", "POST", headers={"Origin": self.origin, "Cookie": self.cookie}, body={})
-        self.assertEqual(st, 403)                              # no token: nothing created
-        st, _, _ = self.req("/api/term/repos/new", "POST", headers={"Origin": self.origin, "X-CCB-Token": self.token}, body={})
-        self.assertEqual(st, 401)
+        self.locked_out("/api/term/repos/new", "POST", {})
         self.assertFalse(made.exists())
 
 
 # ------------------------------------------------------------------------------------------------ F9 wired
 class TestWsIdleWired(V2Base):
-    OVER_PORT = True                                       # it knows the server's socket by its port
-
     def setUp(self):
         super().setUp()
         self.post("/api/term/start", {"repo": self.key, "pane": 0})
@@ -220,9 +206,9 @@ class TestWsIdleWired(V2Base):
     def test_ws_idle_wired_request_timeout(self):
         self.assertIsNotNone(self.srv.RequestHandlerClass.timeout)
         self.srv.RequestHandlerClass.timeout = 0.5
-        s = socket.create_connection(("127.0.0.1", self.port), timeout=5)
+        s = boardsock.connect(timeout=5)
         self.addCleanup(s.close)
-        s.sendall(b"GET /api/term/token HTTP/1.1\r\nHost: 127.0.0.1\r\n")   # never the blank line
+        s.sendall(b"GET /api/term/panes HTTP/1.1\r\nHost: 127.0.0.1\r\n")   # never the blank line
         t0 = time.monotonic()
         self.assertEqual(s.recv(100), b"")                     # the server gave up on it
         self.assertLess(time.monotonic() - t0, 4)
@@ -269,13 +255,13 @@ class TestWsIdleWired(V2Base):
         real = termws.set_timeouts
 
         def spy(sock, seconds=termws.SEND_TIMEOUT):
-            seen.append((sock.getsockname()[1], seconds))
+            seen.append((os.path.basename(sock.getsockname()), seconds))
             return real(sock, seconds)
         with mock.patch.object(termws, "set_timeouts", spy):
             c = self.ws(f"/api/term/ws?repo={self.key}&pane=0")
             self.addCleanup(c.close_sock)
             self.assertTrue(wait_until(lambda: seen))
-        self.assertEqual(seen[0][0], self.port)
+        self.assertEqual(seen[0][0], boardsock.path().name)
         self.assertGreaterEqual(seen[0][1], 2 * termws.PING_EVERY)
         self.assertLess(seen[0][1], 10 * 60)
 
@@ -322,9 +308,7 @@ class TestPaneModel(V2Base):
             st, doc = self.post("/api/term/prefs", dict(body, repo=self.key))
             self.assertEqual(st, 400, body)
         self.assertFalse((termsess.pane_path(self.key, 1) / "prefs.json").exists())
-        st, _, _ = self.req("/api/term/prefs", "POST", headers={"Origin": self.origin, "Cookie": self.cookie},
-                            body={"repo": self.key, "pane": 1, "model": "opus"})
-        self.assertEqual(st, 403)
+        self.locked_out("/api/term/prefs", "POST", {"repo": self.key, "pane": 1, "model": "opus"})
 
 
 # ------------------------------------------------------------------------------------------------ context meter

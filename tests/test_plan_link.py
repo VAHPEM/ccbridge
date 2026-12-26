@@ -1,12 +1,11 @@
 # -*- coding: utf-8 -*-
 """Plan <-> task links: `task new --plan`, `plan link PLAN P<n> TASK` / `--clear`, task.json `plan` / `links`,
-refused inside a worker, logged in the plan's decisions.md, shown by `task show`; the board URL printed by
+refused inside a worker, logged in the plan's decisions.md, shown by `task show`; the board command printed by
 `task new`, `plan new` and `graph`; the run board's runs.json lists a plan's tasks under it."""
 import json
 import os
 import sys
 import unittest
-import urllib.parse
 from pathlib import Path
 from unittest import mock
 
@@ -19,10 +18,9 @@ from ccbridge import tasks, webapi  # noqa: E402
 class PlanLinkBase(TaskBase):
     def setUp(self):
         super().setUp()
-        self.board = f"http://127.0.0.1:{self.env['CCBRIDGE_GRAPH_PORT']}/#/r/"
 
-    def link(self, kind, rid):
-        return f"{self.board}{urllib.parse.quote(self.repo.name, safe='')}/{kind}/{rid}"
+    def link(self, rid):
+        return f"ccbridge app open {rid}"
 
     def _made(self, before):
         new = [t for t in tasks.all_tasks() if t.id not in before]
@@ -49,17 +47,17 @@ class PlanLinkBase(TaskBase):
 class TestTaskNewPlan(PlanLinkBase):
     def test_plan_link_task_new_plan_stored_and_urls_printed(self):
         p, out = self.plan()
-        self.assertIn(f"run board: {self.link('plan', p.id)}", out)
+        self.assertIn(f"run board: {self.link(p.id)}", out)
         t, out = self.new_task(None, None, "--plan", p.id)
         self.assertEqual(self.data(t.id)["plan"], p.id)
-        self.assertIn(f"run board: {self.link('run', t.id)} (plan {p.id})", out)
+        self.assertIn(f"run board: {self.link(t.id)} (plan {p.id})", out)
         show = self.cc("task", "show", t.id).stdout
         self.assertIn(f"plan {p.id}", show)
-        self.assertIn(f"run board: {self.link('run', t.id)}", show)
+        self.assertIn(f"run board: {self.link(t.id)}", show)
         g = self.cc("graph", p.id).stdout
-        self.assertIn(f"run board: {self.link('plan', p.id)}", g)
-        for text in (out, show, g, self.plan()[1]):        # P4: a plain link, no "open it with Claude in Chrome"
-            self.assertNotIn("Chrome", text)
+        self.assertIn(f"run board: {self.link(p.id)}", g)
+        for text in (out, show, g, self.plan()[1]):        # a command, no address
+            self.assertNotIn("http", text)
             self.assertNotRegex(text, r"(?m)^\s*board ")
 
     def test_plan_link_task_new_plan_must_be_a_plan(self):

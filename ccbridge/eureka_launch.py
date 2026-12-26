@@ -44,7 +44,7 @@ def facts(repo, cfg, packed=True, owner=None):
         "# Facts for this session (generated at launch)",
         f"- Repository: **{name}** at `{repo}` (your working directory).",
         _whose(owner),
-        f"- Run board for this repo: {termlaunch.board_link(cfg, name)}.",
+        f"- Run board for this repo: `{termlaunch.board_open(cfg, name)}`.",
         f"- ccbridge: `{termlaunch.ccbridge_bin()}`.",
         f"- Your notes file (REQ ids, state, next actions): `{notes_path(name, owner)}` (edits allowed under "
         f"`{config.home() / 'scratch' / 'eureka'}/`).",

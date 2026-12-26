@@ -3,25 +3,33 @@
 (isolation, spool, no lost row). Its times are not judged here: a busy machine would decide. Skipped without a PostgreSQL 18."""
 import json
 import os
+import shutil
 import subprocess
 import sys
+import tempfile
+import threading
+import time
 
 import pytest
+
+import disk_dir
+from disk_dir import PREFIX, held, own, sweep
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 BENCH = os.path.join(ROOT, "tests", "tools", "store_bench.py")
 
 
 @pytest.fixture(scope="module")
-def quick(tmp_path_factory):
-    d = tmp_path_factory.mktemp("bench")
-    out = d / "quick.json"
-    r = subprocess.run([sys.executable, BENCH, "--quick", "--json", str(out), "--dir", str(d)], capture_output=True, text=True,
-                       timeout=180)
-    if r.returncode == 2:
-        pytest.skip(r.stderr.strip()[-200:])
-    assert out.exists(), r.stderr[-2000:]
-    return dict(json.loads(out.read_text(encoding="utf-8")), left=[p.name for p in d.iterdir()])
+def quick():
+    with disk_dir.folder() as d:            # a container mounts it
+        out = os.path.join(d, "quick.json")
+        cmd = [sys.executable, BENCH, "--quick", "--json", out, "--dir", d]
+        r = subprocess.run(cmd, capture_output=True, text=True, timeout=180)
+        if r.returncode == 2:
+            pytest.skip(r.stderr.strip()[-200:])
+        assert os.path.exists(out), r.stderr[-2000:]
+        with open(out, encoding="utf-8") as fh:
+            return dict(json.load(fh), left=os.listdir(d), dir=cmd[cmd.index("--dir") + 1])
 
 
 def test_store_bench_quick_runs_every_part(quick):
@@ -58,6 +66,44 @@ def test_store_bench_quick_isolation(quick):
 
 def test_store_bench_quick_leaves_nothing(quick):
     assert quick["left"] == ["quick.json"]
+
+
+def test_store_bench_quick_folder_is_outside_tmp_and_gone(quick):
+    d = quick["dir"]
+    assert os.path.isabs(d) and not (os.path.realpath(d) + "/").startswith(os.path.realpath("/tmp") + "/")
+    assert not os.path.lexists(d)
+
+
+def test_store_bench_sweeps_the_folder_of_a_killed_run_only():
+    dead, running, new = (tempfile.mkdtemp(prefix=os.path.basename(PREFIX), dir=os.path.dirname(PREFIX)) for _ in range(3))
+    lock = own(running)
+    try:
+        for d in (dead, running):
+            os.utime(d, (1, 1))
+        end = time.monotonic() + 10
+        while os.path.isdir(dead) and time.monotonic() < end:           # again: another run's sweep may hold it just now
+            sweep()
+        assert [os.path.isdir(d) for d in (dead, running, new)] == [False, True, True]
+    finally:
+        os.close(lock)
+        for d in (dead, running, new):
+            shutil.rmtree(d, ignore_errors=True)
+
+
+def test_store_bench_own_folder_is_locked_after_another_runs_look():
+    d = tempfile.mkdtemp(prefix=os.path.basename(PREFIX), dir=os.path.dirname(PREFIX))
+    other, lock = own(d), None
+    look = threading.Timer(0.5, os.close, [other])          # the other run's sweep lets go
+    look.start()
+    try:
+        lock = own(d)
+        look.join()                     # from here on only `lock` can hold it
+        assert lock is not None and held(d) is None
+    finally:
+        look.join()
+        if lock is not None:
+            os.close(lock)
+        shutil.rmtree(d, ignore_errors=True)
 
 
 def test_store_bench_quick_says_when_it_cannot_run(tmp_path):

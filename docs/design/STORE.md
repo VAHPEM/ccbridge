@@ -56,7 +56,7 @@ ever held across a subprocess, a network call or a sleep.**
 | `jobs/<id>/out/<n>.txt` | cli_read, helper_read | the worker, by the path it was told | each `ccbridge read -- CMD`, append | at most 50 MB | newest 50 a job | file: raw output of a child |
 | `jobs/<id>/runner.log` | jobfind, jobkill | board, digest | append | 77 / 18k | for ever | file: must work when the store does not |
 | `jobs/<id>/setup.log` | orch_base | errors shown by `task` | append | 4.4k / 5.3k | for ever | file: raw output of git and beacon |
-| `jobs/<id>/window.log` | windows | cleanup | macOS only | - | for ever | dropped: an event when closing fails |
+| `jobs/<id>/window.log` | macos/windows | cleanup | macOS only | - | for ever | dropped: an event when closing fails |
 | `jobs/<id>/brief.md` | cli_jobs | runner, by path | once | 23k | for ever | file: the child reads it |
 | `jobs/<id>/checklist.md` | cli_jobs | beacon init, by path | once | - | for ever | file: beacon reads it |
 | `jobs/<id>/append_prompt.txt` | orch_tasks | runner | once | 8.5k / 13k | for ever | file: the child reads it |
@@ -181,10 +181,10 @@ None here yet; layout from `eureka_store.py`.
 | `recover.lock` | recover | recover | held over a recovery | 5 | for ever | file: a process's life |
 | `recover.log` | recover | a person | per boot | 46 | for ever | file: must work when the store does not |
 | `graph-server.start.json` | boardserver | boardserver, doctor | per start | 105 | rewritten | file: who started the server, asked when it is down |
-| `graph-server.kick.json` | boardserver | boardserver | per restart | - | rewritten | file: as above |
+| `run/kick.json` (`graph-server.kick.json` until the port went) | boardserver | boardserver | per restart | - | rewritten | file: as above |
 | `graph-server.pid` | boardserver | boardserver, stop, proctree | per start | 7 | rewritten | file: a process's identity |
 | `graph-server.lock` | boardserver | - | held over a start | 0 | for ever | file: held across subprocesses |
-| `run/<name>.json` | boardsock | boardsock, boardserver, boarddial | per start | 150 | rewritten | file: a process's identity, read before a byte is sent |
+| `run/board.json` | boardsock | boardsock, boardserver, boarddial, proctree | per start | 150 | rewritten | file: a process's identity, read before a byte is sent |
 | `run/<name>.lock` | boardsock | - | held while the server lives | 0 | for ever | file: the kernel frees it with the process |
 | `run/<name>.sock` | boardsock | every client of the board | per start | 0 | for ever | file: a socket, no data |
 | `graph-server.log` | graphserver | a person | **every request** | 349k in 2.5 h | for ever | file, but only errors, cut at 1 MB: request lines are the "silent logging" Ve wants gone |
@@ -200,8 +200,8 @@ None here yet; layout from `eureka_store.py`.
 | `orders/<id>.json` | - | - | - | - | - | dropped: never built, nobody sends orders to another's runner (3.2) |
 | `ab/<name>.json` | ab_experiment | ab_experiment | each draw, RMW | - | for ever | table `kv` (`ab.<name>`) |
 | `ab/<name>.lock` | ab_experiment | - | each RMW | - | for ever | dropped: transaction |
-| `cleanup/<stamp>.json`, `cleanup/<stamp>.command` | windows | windows | macOS only, per cleanup | - | minutes | file: executed / its answer |
-| `ccbridge-window.sh`, `ccbridge.terminal`, `window-requests/*` | winstart | Terminal | macOS only, per window | - | minutes | file: executed / its request |
+| `cleanup/<stamp>.json`, `cleanup/<stamp>.command` | macos/windows | macos/windows | macOS only, per cleanup | - | minutes | file: executed / its answer |
+| `ccbridge-window.sh`, `ccbridge.terminal`, `window-requests/*` | macos/winstart | Terminal | macOS only, per window | - | minutes | file: executed / its request |
 | `review_check/review_check-<sha>.py` | orch_review | verifies, by path | per version | 4.0k | for ever | file: executed, name is its digest |
 | `vlint/<run>/*` | orch_vlint | the linted verify | per lint | 0 | minutes | file: scratch |
 | `vlint/red-<task>-<pid>/*`, `run-<n>-culprit.out` | merge_checks | the suite | per question whose red it is | 0 | minutes | file: scratch |
@@ -294,7 +294,7 @@ out: `*.key`, `*secret*.json`, `credentials*.json`; for the new files that go in
 Paths of other repos in `config.py`'s review rules: `mast*.py`, `orch_mast.py`, `policy.py`, `envelope.py`, `remote.py`, `jobs.py`,
 `safety.py`, `output.py`, `gate*.py`, `hooks.py`. URL paths and hosts: `runs.json`, `runs-delta.json`, `eureka.json`, `overview.json`,
 `home.json`, `plans.json`, `machine.json`, `machine-live.json`, `pair.js`, `ntfy.sh`. `Node.js` is a label on the Machine page. `run_parallel.py` is matched in a command line. `merge_rule.py`'s
-risk paths: `next_*.py`, `cli_next.py`, `review_*.py`, `orch_auto.py`, `orch_review.py`, `merge*.py`, `repoid*.py`, `repoaddr.py`, `conftest.py`, `premerge.py`.
+risk paths: `next_*.py`, `cli_next.py`, `review_*.py`, `orch_auto.py`, `orch_review.py`, `merge*.py`, `repoid*.py`, `repoaddr.py`, `conftest.py`, `premerge.py`, `suite_tmp.py`.
 `test_*.py` and `run_suite.sh` in `mergeq_guards.py` are the merge queue's short list (config `merge_shortlist`) and the suite that takes it. A checkout's wiring folder is part of the row `<repo>/*`. A name
 that is all variable but its suffix (`*.py`, `*.log`, `*.pid`: `pause_step`'s two stems) is listed here because the scan cannot
 see more. A `.tmp` beside a file is that file's atomic write.
@@ -1156,14 +1156,14 @@ today's file code beside its own. A step's number is its name; the order is the 
 | 1b | schema version 2: `people`, `person`, shares, claim, the statement `give`; `ccbridge share`, `ccbridge repo share` / `private` | new `store_people.py`; `store_schema.py`, `store_migrate.py`, `cli_store.py`, `cli_repo.py` | 1 | A |
 | 2 | the box for workers, review tasks, REQ background runs, merge suites, verify commands and review demos; off until `store=on`, `box=on` tries it earlier; the lab side and its relay; the tree under review; in the Mast plugin's repo: `server_entry` names the relay, its list gets the box's paths | new `box.py`, `labside.py`; `orch_review.py`, `worker_sandbox.py`, `runner.py`, `reqbg_proc.py`, `mergeq_patch.py`, `ledgerio.py`, `tests/tools/store_bench.py` | - | B |
 | 3 | spool, inbox, intake of `now`; `ccbridge log` without progress lines, `--done` | new `store_spool.py`, `store_intake.py`; `logs.py`, `cli_log.py` | 1 | C |
-| 4 | the views, last: `boardfacts.py` (`plans()`, `needs_you()`, `just_finished()`, `map_counts(since, until)`) from the tables when `store=on`, from the files when off, same shapes; the board server's intake each second, `LISTEN`, red bar and `public/*.json`; "done"; what is left of the Log tab goes (`logread.py`, once the Mast plugin's repo reads nothing through it) | `boardfacts.py`, `mapfacts.py`, `webplans.py`, `graphserver.py`, `webapi.py`, `webparts.py`, `webruns.py`, `webeureka.py`, `webterm.py`, `logread.py`, `overview_logs.py`, `overview_feed.py` | 3, 5, 6, 7a, 7b | C |
+| 4 | the views, last: `boardfacts.py` (`plans()`, `needs_you()`, `just_finished()`, `map_counts(since, until)`) from the tables when `store=on`, from the files when off, same shapes; the board server's intake each second, `LISTEN`, red bar and `public/*.json`; "done"; what is left of the Log tab goes (`logread.py`, once the Mast plugin's repo reads nothing through it) | new `boardrows.py`, `boardpages.py`, `store_board.py`, `store_live.py`; `boardfacts.py`, `mapfacts.py`, `webplans.py`, `graphserver.py`, `webapi.py`, `webparts.py`, `webruns.py`, `webeureka.py`, `webterm.py`, `webwriter.py`, `orch_board.py`, `termwait.py`, `watch_round.py`, `logread.py`, `overview_logs.py`, `overview_feed.py` | 3, 5, 6, 7a, 7b | C |
 | 5 | (from here on each step fills `person`) tasks, texts, notes, decisions, findings, names, repos behind the functions that exist (`Task.data`, `update`, `read`, `append`), with their events; `routes`; forget, restore, undone start; in the box `task list` / `show` print `public/*.json` | new `store_tasks.py`, `store_plans.py`, `store_names.py`, `store_routes.py`, `store_public.py`, `termback.py`, `repoid.py`, `repoid_rows.py`, `store_repos.py`; `tasks.py`, `box.py`, `localmodel.py`, `cli_parser.py`, `cli_tasks.py`, `cli_ledger.py`, `cli_plans.py`, `cli_repo.py`, `orch_tasks.py`, `orch_plans.py`, `orch_decisions.py`, `orch_adopt.py`, `orch_give.py`, `orch_owner.py`, `orch_review.py`, `orch_trigger.py`, `merge_rule.py`, `next_step.py`, `orch_reqtasks.py`, `review_need.py`, `review_snap.py`, `req_plan.py`, `names.py`, `names_store.py`, `logwho.py`, `termalias.py`, `termforget.py`, `termdelete.py` | 1b, 2 | A |
-| 6 | jobs (`Job.meta`, `update`, `result`), holds with amount and capacity and their claim (`sql step 6`, schema version 4), merge queue, with their events and usage; no new recovery (2.2): today's `recover` takes the spool in first; in the box `merge status` and `resources` print `public/*.json` | new `store_jobs.py`, `store_jobrun.py`, `jobfind.py`, `jobstop.py`, and for the merge queue (6b, built) `store_merge.py`, `mergeq_store.py`, `mergeq_take.py`, `stopall_merge.py`; `mergeq_run.py`, `store_public.py`, `store.py`, `overview_feed.py`, `store_people.py`, `store_schema.py`, `jobs.py`, `jobunit.py`, `jobtokens.py`, `runner.py`, `resources.py`, `recover.py`, `recover_jobs.py`, `orch_base.py`, `orch_finish.py`, `orch_merge.py`, `mergeq.py`, `mergeq_patch.py`, `cli_merge.py`, `cli_board.py`, `termidle.py`, `termpoll.py`, `windows.py`, `winstart.py`, `jobversion.py`, `otlp_metrics.py`, `otlp_usage.py`, `tracetree.py`, `helper_quiet.py` (reads a running job's kind, start and folder from its meta) | 2, 3, 5 | B |
+| 6 | jobs (`Job.meta`, `update`, `result`), holds with amount and capacity and their claim (`sql step 6`, schema version 4), merge queue, with their events and usage; no new recovery (2.2): today's `recover` takes the spool in first; in the box `merge status` and `resources` print `public/*.json` | new `store_jobs.py`, `store_jobrun.py`, `jobfind.py`, `jobstop.py`, and for the merge queue (6b, built) `store_merge.py`, `mergeq_store.py`, `mergeq_take.py`, `stopall_merge.py`; `mergeq_run.py`, `store_public.py`, `store.py`, `overview_feed.py`, `store_people.py`, `store_schema.py`, `jobs.py`, `jobunit.py`, `jobtokens.py`, `runner.py`, `resources.py`, `recover.py`, `recover_jobs.py`, `orch_base.py`, `orch_finish.py`, `orch_merge.py`, `mergeq.py`, `mergeq_patch.py`, `cli_merge.py`, `cli_board.py`, `termidle.py`, `termpoll.py`, `macos/windows.py`, `macos/winstart.py`, `jobversion.py`, `otlp_metrics.py`, `otlp_usage.py`, `tracetree.py`, `helper_quiet.py` (reads a running job's kind, start and folder from its meta) | 2, 3, 5 | B |
 | 7a | goals, REQs, ideas, background runs, with their events | new `store_eureka.py`; `eureka_store.py`, `eureka_names.py`, `eureka_pane.py`, `orch_goals.py`, `orch_reqs.py`, `req_live.py`, `webterm_eurekas.py` | 1b, 5 | A |
 | 7b | first half: messages, cursors, `orch.status`, `orch.headsup`; second half: the other single documents (`kv`), Eureka's too | new `store_kv.py`, `store_messages.py`, `orch_files.py`; first half: `orch_comm.py`, `orch_headsup.py`, `orch_aware.py`, `plan_notice.py`, `overview_watch.py`, `overview_relay.py`, `watch_cursor.py`, `cli_rules.py`, `cli_orch.py`, `cli_watch.py`; second half: `store_brake.py`, `stopall_items.py`, `eureka_docs.py`, `pause*.py`, `stopall.py`, `stopall_parts.py`, `reqbg_stopall.py`, `launchlog.py`, `jobstray.py`, `ab_experiment.py`, `eureka_sched.py`, `eureka_release.py`, `eureka_guard.py`, `billing.py` | 1b | C |
 | 8 | Barman on `/backup`, its timer, the first restore drill; the freeze in every write path; import, export, proofs; tests, both directions: a running job or batch refuses and leaves no marker, one that ends meanwhile keeps its end, a waiting spool file is in the export, a bad one stops; import on the Linux workstation, then the Mac; `store=on` | new `store_import.py`, `store_backup.py`, `store_freeze.py`; `cli_store.py`, and the guard's one line where a file is written | 2-7b | A |
 | 9 | two weeks later: the file code and `store=off` go; request lines out of `graph-server.log` | the modules above | 8 | A |
-| 10 | **the split**, still in **one** account: terminal server and board are two servers, core and runner two services of Ve's; the person is an argument in every request and cache key; commands go through the door; `plan give` between two runners (the command and the right to change only what is one's own: stage **names**); sign-in per person, approvals (`sql step 10`, schema version 5); the check for workers in three parts; what 3.2 lists per person; tested with two accounts in a container | new `store_door.py`, `person_runner.py`, `term_server.py`, `deploy/factory/*`; `orch_base.py`, `orch_board.py`, `cli_ledger.py`, `cli_tasks.py`, `cli_merge.py`, `store.py`, `store_people.py`, `store_schema.py`, `runner.py`, `recover.py`, `pause*.py`, `stopall.py`, `graphserver.py`, `webruns.py`, `webterm.py`, `webremote.py`, `termauth.py`, `termws.py`, `cli_plans.py` | 4, 8 | B |
+| 10 | **the split**, still in **one** account: terminal server and board are two servers, core and runner two services of Ve's; the person is an argument in every request and cache key; commands go through the door; `plan give` between two runners (the command and the right to change only what is one's own: stage **names**); sign-in per person, approvals (`sql step 10`, schema version 5); the check for workers in three parts; what 3.2 lists per person; tested with two accounts in a container | new `store_door.py`, `person_runner.py`, `term_server.py`, `deploy/factory/*`; `orch_base.py`, `orch_board.py`, `cli_ledger.py`, `cli_tasks.py`, `cli_merge.py`, `store.py`, `store_people.py`, `store_schema.py`, `runner.py`, `recover.py`, `pause*.py`, `stopall.py`, `graphserver.py`, `webruns.py`, `webterm.py`, `termauth.py`, `termws.py`, `cli_plans.py` | 4, 8 | B |
 | 11 | **the core's own account** (5.1): core to `factory` with its programs in `/srv/factory/app/`, `factory update`, shared repositories and their deploy keys, `ccb-helper`, Ve's everyday account out of the administrator groups, schema version 6; an hour with two accounts in a throw-away machine; **then the second person** | new `store_move.py`, `ccb_helper.py`; `box.py`, `cli_store.py`, `cli_parser.py`, `cli_admin.py`, `config.py`, `store_schema.py`, `worktree.py`, `mergeq.py`, `mergeq_patch.py`, `orch_finish.py`, `ntfy.py` | 10 | A |
 
 At once: 1 and 2; then 1b and 3; then 5; then the stages below; then 6, 7a and 7b; then 4. After that 8, 10, 11, one by one; 9 whenever its two weeks are over; Temporal's trial last. Step 1 stays as it is built. Steps side by side share no file, step 4 needs every step that fills a table its queries read, and
@@ -1221,9 +1221,8 @@ What 5b does otherwise, or decided where nothing was written above:
   when it is closed, also after `plan give`. A task on no list of the writer is refused. In the files the line has a field `about`; there no line is closed.
 - **A poll of the panes** asks the names' stamp and the plans' states once (`names.looking`), and the tasks of all plans of a pane in one question
   (`store_names.works`): the count does not grow with the plans. The names index asks for no document; which plan a task belongs to is its row's `plan_id`.
-- **"No watch armed"** (`termwait.waiting_work`) goes over the open tasks' rows by the board's own rule, because the board's list reads files until step 4; step 4
-  makes it one way again. What a pane owns (`termrecord.open_work`) is one look at all documents.
-- **`public/`**: the parts `task show` prints, each text at most 400 lines and 100,000 characters. Nothing calls `store_public.write` before step 4; until then the
+- **"No watch armed"** (`termwait.waiting_work`) reads the board's own list in both settings (step 4). What a pane owns (`termrecord.open_work`) is one look at all documents.
+- **`public/`**: the parts `task show` prints, each text at most 400 lines and 100,000 characters. The board server writes them (step 4); before its first round the
   box says that no file is there. With the store off the box shows no `public/`: files from before would be old.
 
 **Step 6 in three parts.** 6a (built): jobs. 6b: the merge queue. 6c: holds with amounts, capacities, the claim, schema version 4; until then holds are the names in
@@ -1258,7 +1257,7 @@ What 6a does otherwise, or decided where nothing was written above:
   document again after the wait; it judges only jobs of this machine and this person.
 - **What it costs**: a round asks for the versions of all jobs once, and for the documents that changed. With 5,000 old jobs: board 17 questions, `tick` 49, `watch` 34 (pause and Stop all among them), slots 1, as
   many as with none (`tests/test_store_jobs_read.py`).
-- **Readers left**: the board's pages (`webruns.py`, `boardfacts.py`, `mapfacts.py`, `webplans.py`, `webeureka.py`) read files until step 4. `jobfind.state` is their
+- **Readers**: the board's pages ask through `boardrows.py` (step 4). `jobfind.state` is their
   `job_state` for everybody else ("No watch armed", quiet repositories).
 
 **Step 7a** (built): `goals`, `reqs`, `ideas`, `bg_runs`, their `texts` and `notes`. What it does otherwise, or decided where nothing was written above:
@@ -1275,7 +1274,7 @@ What 6a does otherwise, or decided where nothing was written above:
   `running` without a process, which `list` shows as `gone`, as after a crash today. A record without a pid is `could not look` for its first 30 s: its start is on its way. What the run prints is a file; its exit code is in the record.
 - **A task's start** reads its REQ, and what that REQ's other tasks have used and hold, anew under the start lock (one look for all), as it reads its task;
   the look of the round around it never decides.
-- **Readers left**: the board's pages (`webeureka.py`, `mapfacts.py`, `webapi.py`) read files until step 4. `eureka_release.py`, `eureka_guard.py` and `billing.py` needed no
+- **Readers**: the board's pages ask through `boardrows.py` (step 4). `eureka_release.py`, `eureka_guard.py` and `billing.py` needed no
   change: they get their REQs through `eureka_pane` and `eureka_sched`, and what they write themselves is `kv` (7b).
 
 **Step 6b, the merge queue** (built): `merge_queue`, `merge_batches`, the queue's events. No new schema version. What it does otherwise, or decided where nothing was written above:
@@ -1302,9 +1301,29 @@ What 6a does otherwise, or decided where nothing was written above:
   What it returns has the shape `stopall_parts` has (`batch`: None); the list of what was stopped is `store_brake`'s (7b).
 - **A push to the phone** goes out after the change was saved, not from inside it.
 - **`merge status --log`** prints the newest 200 lines of the queue's log (both settings); with the store on the status names that command where it named the file. In the box `merge status` prints
-  `public/merge.json`, without the log; nothing calls `store_public.write` before step 4.
-- **One question for all queues** a round (`mergeq.states`). Reader left: `mapfacts.py` (step 4).
+  `public/merge.json`, without the log; the board server writes it (step 4).
+- **One question for all queues** a round (`mergeq.states`). The Map reads the queues' logs in one more (`store_board.queue_events`, step 4).
 - **The client**: the runner is started by the Python that runs ccbridge and finds the client as every process does (`store.client`, on the first connection). The suite's Python has none and needs none.
+
+**Step 4, the board's pages** (built): no new schema version. What it does otherwise, or decided where nothing was written above:
+
+- **No SQL per page.** The queries of 2.1 (`sql home`, `sql map`) are not what was built. The pages need more than those give (a task's bars, tokens, times of its jobs), and two ways to count would
+  differ. `boardrows.py` gives the page builders their documents, from files or from rows (`store_board.py`); every rule stays once, in the page's own code. So the pages are the same
+  document in both settings (`tests/test_store_pages_same.py` compares all of them, Overview, `ccbridge board`, `task list` and the Terminal's lists).
+- **What it costs**: a page asks for the versions of all rows, then for all rows that changed in one answer. With 600 tasks and 5,000 jobs as many questions as with 150 and 600, at most 25 for any page
+  (`tests/test_store_pages_cost.py`). A connection knows no row at first, and the board server has a thread per request: so one long-lived thread makes all pages, a second one the
+  Terminal's lists (`boardpages.py`); requests for one page that came meanwhile share one build.
+- **An outage** is found wherever it happens: inside `watch_round.page` the first error of the store is raised at the end of the page, also when the code on the way took it for "nothing there". Then the last
+  page of that address goes out with its time and the store's sentence in two headers, never as a 304; without one 503 with the sentence. The page shows both in the red bar and asks each second. In the app's window a board that
+  is itself gone is a 502 of the window: then the bar speaks of the board, not of its store.
+  A server that is there and says nothing (a paused container, a table locked by a migration) is an outage too: all questions of a page together wait 5 s, the pages of the next 30 s one second
+  (`store_limit.py`; the server's own limits for such a question end a second later), so `runs.json` says "ok" for at most those seconds and one period more. Commands (`ccbridge board`) wait 5 s for a server that is away and refuse, as everywhere. The Terminal's list of panes are processes: it stays, without names, after the same 5 s or one.
+- **`LISTEN`** (`store_live.py`, one thread of the board server): the signal wakes the page builder and `public/*.json`, at most one round a second (`runs.json`: one build in 0.4 s); every 30 s and after each connect all is read anyway. A task's file has
+  the state of the rows it was made from (`rev`): a board server that starts finds the ended tasks whose file is behind. The signal's
+  text is the event's kind and goes to no page: a page polls as before, so nobody hears of a row that is not his.
+- **Who sees what**: a hidden or private task's jobs, log lines, merges and REQs are left out where the rows are read (`store_board.py`), and the address of its run answers 404, though its graph is a file. One number
+  counts everybody's: the machine's running places (`slots`), for they are taken.
+- **`logread.py` stays**: the Mast plugin's repository still imports it (`logmast.py`). No page reads it; it goes with that import.
 
 **Step 7b in two halves.** First half (built): `store_kv.py`, messages, the cursors of `watch`, `inbox`, the Overview, the plan notices and the rule cards, the relays,
 `orch.status`, `orch.headsup`. Second half: `pause`, `stopall`, `launchlog`, `jobstray`, `ab_experiment`, and Eureka's single documents (`eureka/sched*.json`,

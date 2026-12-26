@@ -1,8 +1,8 @@
 # -*- coding: utf-8 -*-
 """POST /api/term/eureka {"repo": key, "op": "open" | "close" | "restart"} (docs/design/EUREKA.md "Pane plan"): ccbridge opens
 and closes a repo's Eureka pane (pane `termsess.EUREKA_PANE` = 7) through the board server, so the pane's PTY host is
-the board's child (launchd attribution), never the caller's. `webterm.route` calls `post` only after the same checks
-as the pane POSTs: loopback Host (graphserver), an own or no Origin, the login cookie, `X-CCB-Token`. The key must be
+the board's child (in the service's control group), never the caller's. `webterm.route` calls `post` only after the same checks
+as the pane POSTs: a live login. The key must be
 in the repo list (`webterm.repo_path`, else 404). open -> `eureka_pane.server_open` (idempotent: one host per repo),
 close -> `eureka_pane.server_close` (stop + forget; `"if_idle": true` (reap) -> "kept" while the repo has an open
 REQ, checked under the pane's lock), restart -> `eureka_pane.server_restart` (the page's button: an open pane only,

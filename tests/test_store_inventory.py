@@ -78,7 +78,7 @@ def rows():
 
 def named():
     """Every file name (with `*` for what varies) and every word the section names."""
-    names, words = set(), set(re.findall(r"\w+", section()))
+    names, words = set(), set(re.findall(r"macos/\w+|\w+", section()))
     for tok in re.findall(r"`([^`]+)`", section()):
         names.add(re.sub(r"<[^>]*>", "*", tok).rstrip("/").split("/")[-1])
     return names, words
@@ -111,11 +111,13 @@ def problems(sources, names, words):
 
 
 def sources():
+    """{module by its path in ccbridge/ without `.py` (`macos/windows`): text}."""
     out = {}
-    for f in os.listdir(CODE):
-        if f.endswith(".py"):
-            with open(os.path.join(CODE, f), encoding="utf-8") as fh:
-                out[f[:-3]] = fh.read()
+    for d in ("", "macos/"):
+        for f in os.listdir(os.path.join(CODE, d)):
+            if f.endswith(".py"):
+                with open(os.path.join(CODE, d, f), encoding="utf-8") as fh:
+                    out[d + f[:-3]] = fh.read()
     return out
 
 

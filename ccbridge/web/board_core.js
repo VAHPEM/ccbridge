@@ -5,7 +5,7 @@
   "use strict";
   const B = typeof module !== "undefined" && module.exports ? require("./board_base.js") : window.ccbBoard;
   const { MORPH_ATTRS, POLL_MS, LIVE_QUIET, isStr, validRunId, runApi, safeHref, nextDelay, isRunning, normalizeEureka, normalizeRuns, normalizeGraph,
-    applyDelta, parseRoute, takeSecret, refRoute, routeHash } = B;
+    applyDelta, parseRoute, refRoute, routeHash } = B;
 
   B.parts.push(function (A) {
     const { env } = A;
@@ -240,7 +240,6 @@
       S.errors = ok ? 0 : S.errors + 1;
       banner();
       if (A.controlTick) A.controlTick();               // the header's Stop / Restart all: at most once per 5 s (control.js)
-      if (A.devicesTick) A.devicesTick();               // the header's Devices panel (devices.js), same rhythm
       if (!S.dirty && S.shown) {                          // else it is rendered anyway
         const shown = A.shownNow();
         S.dirty = shown.length !== S.shown.length || shown.some((x, i) => x !== S.shown[i]);
@@ -262,14 +261,22 @@
     }
     /** A board view polls sooner while a run runs (its job writes every few s; the Terminal page shows no job rows:
         2.5 s) until `LIVE_QUIET` runs polls in a row found nothing new (a "running" no job writes to: back to
-        2.5 s until runs.json changes again); a failure's backoff is never shortened. */
+        2.5 s until runs.json changes again); a failure's backoff is never shortened. While the board says that its store
+        is away: each second, as the server itself tries. */
     function pace() {
+      if (env.store && env.store()) return nextDelay(0, true);
       const v = S.route.view;
       return nextDelay(S.errors, v !== "terminal" && S.quiet < LIVE_QUIET && S.runs.some(isRunning));
     }
     function pollSoon() { if (S.busy) S.again = true; else schedule(0); }
     function banner() {
-      const b = $("banner");
+      const b = $("banner"), away = env.store ? env.store() : null;
+      if (away) {                                        // the board answers, its store does not: what the page shows is old
+        setClass(b, "banner");
+        setText(b, away.why + (away.at ? " This page is old: it shows what was known at " + new Date(away.at * 1000).toLocaleTimeString() + "."
+          : " Nothing is known yet."));
+        return;
+      }
       if (!S.errors) { setClass(b, "banner hidden"); setText(b, ""); return; }
       setClass(b, "banner");
       setText(b, "server unreachable, retrying in " + Math.round(nextDelay(S.errors) / 1000) + " s");
@@ -319,23 +326,14 @@
       const y = entryKey !== null ? ys.get(entryKey) : undefined;
       if (y !== undefined && win.scrollTo) win.scrollTo(0, y);
     }
-    /** At start: this history entry gets its key; the login secret leaves the URL first. */
+    /** At start: this history entry gets its key. */
     function startHistory() {
       if (win.history && "scrollRestoration" in win.history) win.history.scrollRestoration = "manual";
       const hs = win.history ? win.history.state : null;
       entryKey = hs && isStr(hs.k) ? hs.k : newKey();
-      grabSecret();
       if (!hs || hs.k !== entryKey) win.history.replaceState({ k: entryKey }, "", win.location.hash || "#/");
     }
-    /** `ccbridge term open`'s secret: out of the address bar and this history entry before anything else. */
-    function grabSecret() {
-      const ts = takeSecret(win.location.hash);
-      if (!ts) return;
-      win.history.replaceState({ k: entryKey }, "", ts.hash || "#/");
-      A.giveSecret(ts.secret);
-    }
     function applyRoute() {
-      grabSecret();
       const prev = S.route;
       let r = parseRoute(win.location.hash);
       const byRef = refRoute(r, S.runs, S.byId);          // `#/r/<repo>/plan/P3`: the page of its id, whose URL shows it

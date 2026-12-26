@@ -3,9 +3,11 @@
 files give. Most of it is the files' own tests run once more on the tables (`store_both.StoreOn`); test_adopt_plan, test_orphan_plan,
 test_plan_handoff and test_handoff_mine (adopt, orphans, give) have both settings in their fixture."""
 import json
+import os
 from unittest import mock
 
 import store_both
+import store_cluster
 import test_names_cli
 import test_plan_decisions
 import test_plan_link
@@ -37,6 +39,15 @@ class TestStoreTasksPlansDecisions(store_both.StoreOn, test_plan_decisions.TestC
 
 class TestStoreTasksPlansOwnWork(store_both.StoreOn, test_tasks.TestPlans):
     test_watch_does_not_hand_beacon_home_to_claude_and_its_mcp_servers = None   # its child has a PYTHONPATH of its own: no client
+
+    def test_plan_tracks_the_orchestrators_own_work_and_serves_the_graph(self):
+        """The board server that `plan new` starts gets this repository as its whole PYTHONPATH: it finds the client where
+        `ccbridge store setup` puts it."""
+        client = self.tmp / "h" / ".local" / "share" / "ccbridge" / os.path.basename(store.client_dir())
+        client.parent.mkdir(parents=True)
+        client.symlink_to(store_cluster.client())
+        self.env["HOME"] = str(self.tmp / "h")
+        super().test_plan_tracks_the_orchestrators_own_work_and_serves_the_graph()
 
 
 class TestStoreTasksPlansNames(store_both.StoreOn, test_names_cli.TestNamesCmd):

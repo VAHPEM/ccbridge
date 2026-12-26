@@ -5,8 +5,7 @@
 Each file is parsed once per (mtime_ns, size, inode) (`webread`: capped, graph.json cached slim); no subprocess and no
 `ps` per request: a job recorded as live counts as running while its runner pid exists (`proctree.probe`). A file being
 rewritten (partial / malformed JSON) reads as missing: that run's fields go null or it is skipped, never a 500. Times
-come from task.json (created_ts / created, updated, finished), never from file mtimes, except the end of a job that died without
-recording one (`_last_activity`). `webapi` serves the result.
+come from task.json, never from file mtimes, except the end of a job that died without recording one (`_last_activity`).
 
 Incremental (`webcache`): a build stats every file, but derives a task's own part (`webparts`) again only when its
 task.json, the renames or the time zone changed; usage likewise (`webusage`). A part holds nothing that depends on the
@@ -19,7 +18,7 @@ A plan's run also carries `owner` (task.json `owner`, else derived), `next` (its
 import os
 import time
 
-from . import (billing, config, helper_quiet, pause, proctree, repoid, resources, tasks, termguard, termwait, traceon, webcache,
+from . import (billing, boardrows, config, helper_quiet, pause, proctree, repoid, resources, tasks, termguard, termwait, traceon, webcache,
                webparts, webread, webusage)
 from .webparts import (ACTIVE, FINAL, RUN_ID, _day, _num, board_route, iso, kind_of, labels, parse_ts,  # noqa: F401
                        project_of, repo_now, route_of, run_name, task_status, ts_of)                # - re-exported
@@ -54,7 +53,7 @@ def job_state(jid, jobs=None, m=None):
     if not isinstance(jid, str) or not RUN_ID.fullmatch(jid):
         return None, None
     d = f"{jobs or config.jobs_dir()}/{jid}"
-    m = read_json(d + "/meta.json") if m is None else m
+    m = boardrows.meta(jid, jobs) if m is None else m
     if m is None:
         return None, None
     st = m.get("status") or "unknown"
@@ -94,25 +93,23 @@ def _arbiter_view(ts, queued, cfg, now):
     return [w["task"] for w in order], {w["task"]["id"]: w for w in order}
 
 
-def queued_reasons(ts, cfg=None, now=None):
-    """{queued task id: why it waits for its holds (`resources.explain`, the arbiter's order), else None}."""
+def queued_reasons(ts, cfg=None, now=None, bare=()):
+    """{queued task id: why it waits for its holds (`resources.explain`, the arbiter's order), else None}. `bare`: the live
+    jobs of no task (`slots`)."""
     cfg = config.load() if cfg is None else cfg
     now = time.time() if now is None else now
     held = {}
-    for t in ts:
-        m = t["meta"]
-        if m and t["jst"] in ACTIVE:
-            job = _T(t["jid"], m)
-            for r in (h for h in _list(m.get("holds")) if isinstance(h, str)):
-                held.setdefault(r, []).append((job, _str(m.get("task")) or t["id"]))
+    live = [(t["jid"], t["meta"], t["id"]) for t in ts if t["meta"] and t["jst"] in ACTIVE]
+    for jid, m, tid in live + [(jid, m, None) for jid, m in bare]:
+        for r in resources.reach(resources.claims(m)):
+            held.setdefault(r, []).append((_T(jid, m), _str(m.get("task")) or tid))
     queued = sorted((t for t in ts if t["status"] == "queued"),
                     key=lambda t: (_num(t["d"].get("queued_ts") or t["d"].get("created_ts")), t["id"]))
     queued, info = _arbiter_view(ts, queued, cfg, now)
-    qobjs = [_T(t["id"], {"holds": [h for h in _list(t["d"].get("holds")) if isinstance(h, str)]}) for t in queued]
+    qobjs = [_T(t["id"], t["d"]) for t in queued]
     out = {}
     for t in queued:
-        holds = [h for h in _list(t["d"].get("holds")) if isinstance(h, str)]
-        if holds:
+        if holds := resources.claims(t["d"]):
             out[t["id"]] = resources.explain(t["id"], resources.blockers(t["id"], holds, held, qobjs), info, cfg,
                                              now) or None
     return out
@@ -268,7 +265,7 @@ def needs_of(run, g, t, held=None):
     elif st in ("needs_orchestrator", "failed_to_start") and not pause.stops(t["jid"], t["jst"], held):
         why = ""
         if t["jid"]:
-            res = read_json(str(config.jobs_dir() / t["jid"] / "result.json")) or {}
+            res = boardrows.result(t["jid"]) or {}
             why = _str(res.get("why")) or _str((t["meta"] or {}).get("why"))
         why = why or t["jst"] or ""
         text = f"failed to start: {_str(t['d'].get('error'))}" if st == "failed_to_start" else \
@@ -326,20 +323,23 @@ def repos_of(runs, helpers, needs, now, registered=()):
 
 
 def slots(jobs, states):
-    """-> ({running, max}, the names in the jobs folder `jobs`); `states`: the job states the build already has."""
+    """-> ({running, max}, the names in the jobs folder `jobs`, [(id, meta)] of the live jobs of no task); `states`: the job
+    states the build already has."""
     try:
         mx = int(config.load()["max_parallel"])
     except (SystemExit, Exception):      # noqa: BLE001 - a broken config.json must not break the board
         mx = 3
-    running = 0
+    running, bare = 0, []
     try:
-        names = os.listdir(jobs)
+        names = boardrows.places(jobs)
     except OSError:
         names = []
     for jid in names:
-        _, st = states.get(jid) or job_state(jid, jobs)
-        running += st in ACTIVE
-    return {"running": running, "max": mx}, names
+        m, st = states.get(jid) or job_state(jid, jobs)
+        if st in ACTIVE:
+            running += 1
+            bare += [] if m.get("task") else [(jid, m)]
+    return {"running": running, "max": mx}, names, bare
 
 
 def forget_plan_views():
@@ -375,6 +375,7 @@ def plan_fields(tid, d, views):
     return {**({"owner_shown": seen[:TEXT_MAX]} if seen != own else {}), "owner": own[:TEXT_MAX], "next": orch_owner.next_text(d) or None, "orphan": tid in orphans}
 
 
+@boardrows.whole
 def runs_doc(root, now=None):
     """The runs.json dict (Contract B v2) without "generated" (`webapi.runs_body` adds it)."""
     root = os.path.normpath(config.expand(root))
@@ -385,14 +386,15 @@ def runs_doc(root, now=None):
 
 def _runs_doc(root, board, now):
     reals, jobs, states = webparts.Reals(), str(config.jobs_dir()), {}
-    ts = []
-    for r in webparts.records(root, reals):
-        jid = r["jid"]
+    ts, recs = [], webparts.records(root, reals)
+    boardrows.ready([r["jid"] for r in recs if r["jid"]])
+    for r, jid in ((r, r["jid"]) for r in recs):
         if jid and jid not in states:
             states[jid] = job_state(jid, jobs)
         meta, jst = states[jid] if jid else (None, None)
         ts.append(dict(r, meta=meta, jst=jst, status=task_status(r["d"], jst)))
-    reasons = queued_reasons(ts)
+    used, names, bare = slots(jobs, states)
+    reasons = queued_reasons(ts, bare=bare)
     rows = []
     for t in webparts.newest(ts, reals)[:RUNS_MAX]:
         t["repo"] = reals[t["run"]["repo"]]
@@ -441,7 +443,6 @@ def _runs_doc(root, board, now):
     helper_quiet.annotate(cfg, root, rows, jobs, now)
     usage["api"] = billing.board(cfg)         # the usage box: API billing on/off, today's API jobs and spend
     from . import termidle                # it imports this module
-    used, names = slots(jobs, states)
     board.counts.end()
     board.steps.end()
     board.forget_gone({f"{jobs}/{n}" for n in names} | {f"{root}/{r['id']}" for r in runs})

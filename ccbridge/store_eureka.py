@@ -74,7 +74,7 @@ def _look(kind):
     kept, inside = watch_round.kept(), store_tasks._now.tx is not None
     if kept is not None and not inside:
         have = kept.setdefault("eureka", {}).get(kind)
-        if have and time.monotonic() - have[0] <= store_tasks.LOOK:
+        if have and watch_round.holds(have[0], store_tasks.LOOK):
             return have[1]
     now, at = time.monotonic(), store.place()
     seen, docs = _versions(kind), store_tasks._docs

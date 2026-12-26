@@ -13,8 +13,7 @@ and the modules that kept a file of their own beside task.json call this; everyb
 - Reads: one connection, never in a transaction; a row's text is sent again only when its `version` changed. In a round of `board` / `tick` /
   `watch` the versions of all rows are asked together and hold for `LOOK` seconds or until this thread writes (`_seen`).
 
-`store_plans.py`: decision markers, a review's findings, what waits for a person, a poll's stamps, hidden tasks. For step 5b: `together`, `transaction`, `lock`,
-`rows`, `event`, `locked_row`; the lists here (`SHOWN`) skip a hidden row and another person's private repository, `Task.data` does not."""
+`store_plans.py`: decision markers, a review's findings, what waits for a person, a poll's stamps, hidden tasks. The lists here (`SHOWN`) skip a hidden row and another person's private repository, `Task.data` does not."""
 import contextlib
 import copy
 import datetime
@@ -132,8 +131,8 @@ def rows(sql, args=None):
                 return [dict(zip(names, r)) for r in k.fetchall()]
         except pg.Error as e:
             err = store._error(e, store.place())
-            if not (again and isinstance(err, store.Down)):
-                raise err from None
+            if not again or not isinstance(err, store.Down) or hasattr(e, "why"):        # why: `store_limit`, no answer in time
+                raise watch_round.noted(err) from None
             again = store._local.patience()
             with contextlib.suppress(pg.Error):
                 c and c.close()
@@ -207,7 +206,7 @@ def _seen():
     kept = watch_round.kept()
     if kept is None or _now.tx is not None:
         return (), None
-    if "tasks" not in kept or time.monotonic() - kept["tasks"][0] > LOOK:
+    if "tasks" not in kept or not watch_round.holds(kept["tasks"][0], LOOK):
         kept.pop("tasks", None)
         if "me" not in kept:                    # a person's id does not change within a round
             kept["me"] = store_people.me(_Rows())
@@ -226,6 +225,8 @@ def data(t):
         have = _docs.get((*base, t.id))
         if have is not None and have[0] == seen[t.id][0]:
             return json.loads(have[1])
+    elif seen is not None and watch_round.paged():      # a page's look holds until it is built: no question for each link to a task that is gone
+        return {}
     at = store.place()
     key = (at["run"], at["db"], t.id)
     have = _docs.get(key) if _now.tx is None else None
@@ -234,9 +235,8 @@ def data(t):
     if not got:
         return {}
     if got[0]["doc"] is None:
-        if _docs.get(key) is not have:  # a new connection on the way (`_look`): in a restored database the number may stand for another text
-            return data(t)
-        return json.loads(have[1])
+        # asked anew after a new connection on the way (`_look`): in a restored database the number may stand for another text
+        return data(t) if _docs.get(key) is not have else json.loads(have[1])
     if _now.tx is None:                 # never from inside a transaction: rolled back, its version number is used again
         _docs[key] = (got[0]["version"], got[0]["doc"])
     return json.loads(got[0]["doc"])
@@ -380,8 +380,7 @@ def _note(tx, owner, name, body):
 
 
 def _last(tid, name):
-    got = rows("SELECT rev, body FROM texts WHERE owner = %(o)s AND name = %(n)s ORDER BY rev DESC LIMIT 1", {"o": tid, "n": TEXTS[name]})
-    return got[0] if got else None
+    return next(iter(rows("SELECT rev, body FROM texts WHERE owner = %(o)s AND name = %(n)s ORDER BY rev DESC LIMIT 1", {"o": tid, "n": TEXTS[name]})), None)
 
 
 def read(t, name, default=""):
@@ -389,8 +388,10 @@ def read(t, name, default=""):
     if t.draft is not None:
         got = [t.draft["texts"][name]] if name in t.draft["texts"] else [b for n, b in t.draft["notes"] if n == name]
     elif name in TEXTS:
-        last = _last(t.id, name)
-        got = [last["body"]] if last else []
+        got = [last["body"] for last in [_last(t.id, name)] if last]
+    elif name == "decisions.md" and watch_round.paged() and _now.tx is None:
+        from . import store_board                           # one question for all books of a page
+        got = [b[1] for b in [store_board.log(t.id)] if b]
     else:
         got = [r["body"] for r in rows("SELECT body FROM notes WHERE owner = %(o)s AND book = %(k)s ORDER BY id", {"o": t.id, "k": BOOKS[name]})]
     return "".join(got) if got else default
@@ -438,10 +439,9 @@ def ids():
     base, seen = _seen()
     if seen is not None:
         shown = [i for i, (_, hidden) in seen.items() if not hidden]
-        old = [i for i in shown if _docs.get((*base, i), (None,))[0] != seen[i][0]]
-        if old:
-            for r in rows("SELECT id, version, (doc - 'review_need')::text AS doc FROM tasks WHERE id = ANY(%(ids)s)", {"ids": old}):
-                _docs[(*base, r["id"])] = (r["version"], r["doc"])
+        old = [i for i in (seen if watch_round.paged() else shown) if _docs.get((*base, i), (None,))[0] != seen[i][0]]
+        for r in rows("SELECT id, version, (doc - 'review_need')::text AS doc FROM tasks WHERE id = ANY(%(ids)s)", {"ids": old}) if old else ():
+            _docs[(*base, r["id"])] = (r["version"], r["doc"])
         return shown
     return [r["id"] for r in rows(f"SELECT id FROM tasks WHERE {SHOWN} ORDER BY id COLLATE \"C\"", {"person": _now.who or store_people.me(_Rows())})]
 

@@ -20,7 +20,7 @@ class OldPagesGone(unittest.TestCase):
         for name in FILES:
             self.assertFalse((WEB / name).exists(), name)
         for path in WEB.iterdir():
-            if path.suffix not in (".js", ".css", ".html", ".webmanifest"):
+            if path.suffix not in (".js", ".css", ".html"):
                 continue
             text = path.read_text(encoding="utf-8")
             for name in FILES:

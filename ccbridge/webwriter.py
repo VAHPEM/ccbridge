@@ -7,6 +7,7 @@ serves the thread's last body and builds nothing.
   that gives the same body as the one before doubles the period, up to `CALM` s; one that differs sets it back to
   `EVERY`. A change on disk reaches the snapshot within `CALM` s plus one build, and a tab at its next poll; a board
   where nothing changes costs about two builds per 2.5 s poll, not six.
+- **A wake** (store on: `store_live` heard a signal) ends the wait early, never below `EVERY` s from start to start and `REST` between builds.
 - **Idle stop.** With no request for `IDLE` s the thread forgets its body and ends: no tab, no work. The next request
   builds in place (once), serves that and starts the thread again.
 - **Failure.** A build or prepare that raises in the thread drops the snapshot: requests build themselves (as without
@@ -70,11 +71,13 @@ class Writer:
 
     def _loop(self):
         me, delay = threading.current_thread(), EVERY      # the request that started it has just built
-        period, last = EVERY, getattr(self._snap, "tag", None)    # the body that request built
+        period, began, last = EVERY, time.monotonic(), getattr(self._snap, "tag", None)    # the body that request built
         try:
             while True:
                 if self._wake.wait(delay):
-                    self._wake.clear()
+                    if self._thread is me:             # else stopped: no pause
+                        time.sleep(max(REST, EVERY - (time.monotonic() - began)))
+                    self._wake.clear()                 # after the pause: what was said during it is in this build
                 began = time.monotonic()
                 with self._lock:
                     if self._thread is not me:             # stopped
@@ -109,6 +112,11 @@ class Writer:
                 if self._thread is me:
                     self._snap = self._thread = None
 
+    def wake(self):
+        """Something changed: the next build begins as soon as `EVERY` s have passed since the last one began, not at the end of a longer
+        period (`store_live`); more wakes until then are the same build."""
+        self._wake.set()
+
     def stop(self, timeout=5.0):
         """End the thread now (tests, a server that closes); the next request builds and starts it again."""
         with self._lock:
@@ -137,6 +145,13 @@ def writer(root, build, prepare=None):
         if w is None:
             w = _writers[key] = Writer(build, prepare)
         return w
+
+
+def wake_all():
+    with _guard:
+        ws = list(_writers.values())
+    for w in ws:
+        w.wake()
 
 
 def stop_all():

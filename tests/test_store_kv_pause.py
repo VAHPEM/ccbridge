@@ -19,9 +19,10 @@ from ccbridge.orch_base import OrchestratorError
 
 
 @pytest.fixture(autouse=True)
-def on(env, tmp_path):  # noqa: F811
+def on(env, tmp_path, monkeypatch):  # noqa: F811
     orch_ident.forget()
     with store_both.setting("on", tmp_path / "ccb") as db:
+        store_both.runs_find_the_client(monkeypatch)
         yield db
     orch_ident.forget()
 

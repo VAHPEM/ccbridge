@@ -96,12 +96,11 @@ def test_log_names_task_the_message_still_names_no_id(w, capsys):
 
 
 def test_log_names_task_a_reader_of_the_files_gets_its_plan(w, monkeypatch):
-    if w.db:
-        pytest.skip("the Overview's reader of the day files; its tables: step 4")
     log("--kind", "needs-ve", "--about", "t-task", "Plug the backup disk in")
     log("--kind", "needs-ve", "Renew the certificate")
     monkeypatch.setattr("ccbridge.overview_feed.plan_short", lambda tid: {"t-task": "P7"}[tid])
-    monkeypatch.setattr(overview_logs, "_keys", lambda: [p.name for p in (w.home / "logs").iterdir() if p.is_dir()])
+    if not w.db:
+        monkeypatch.setattr(overview_logs, "_keys", lambda: [p.name for p in (w.home / "logs").iterdir() if p.is_dir()])
     import time
     got = {e["text"].split(": ", 1)[1]: e["plan"] for e in overview_logs.log_events(time.time() - 60, time.time())}
     assert {k.strip('"“”'): v for k, v in got.items()} == {"Plug the backup disk in": "P7", "Renew the certificate": ""}

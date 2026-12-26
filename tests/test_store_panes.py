@@ -214,6 +214,12 @@ def test_store_panes_waiting_work_without_hidden_ones_in_few_questions(asked, re
     for i in range(10):
         make(repo, f"more {i}", job="running")
     tasks.store_plans().hide(b, "forgotten")
-    del asked[:]
-    assert termwait.waiting_work([pane]) == {pane: [a.id]}
-    assert len(asked) <= 5, asked            # the merge queues: one; the jobs: one look and their rows, for all of them
+
+    def cost():
+        del asked[:]
+        assert termwait.waiting_work([pane]) == {pane: [a.id]}
+        return len(asked)
+    few = cost()                             # the board's own list, with all it asks; the first one also gives the tasks their numbers
+    for i in range(30):
+        make(repo, f"and {i}", job="running")
+    assert cost() <= few <= 12, asked

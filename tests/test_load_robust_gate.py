@@ -2,8 +2,7 @@
 """The role gate on a busy machine: whether an Eureka (or Overview) pane's host is above the caller is asked of `ps`,
 and a `ps` can fail or be too late. The caller of these tests is a real process under a real PTY host; one look after
 the other is made to fail (the n-th only, or every one). Unknown must mean no: a command that pane may not run stays
-refused, never let through as the Factory's, and the board's login address stays
-unprinted. A caller under no such pane is still let through (or shown the address) when that is known."""
+refused, never let through as the Factory's. A caller under no such pane is still let through when that is known."""
 import argparse
 import json
 import os
@@ -14,14 +13,14 @@ from unittest import mock
 
 from term_helpers import ROOT, TermBase, wait_until
 
-from ccbridge import (cli_term, cli_watch, config, eureka_role, orch_base, orchestrator, overview_ids, proctree, ptyhost,
+from ccbridge import (cli_watch, config, eureka_role, orch_base, orchestrator, overview_ids, proctree, ptyhost,
                       termsess, watch_cursor, webterm)
 
 CAP = 120      # seconds; bounds a hang only, the wait ends on the probe's answer
 
 PARTS = 8      # processes of one probe that ask at the same time
 
-# The start of both probes. `cases(todo)` answers {case: a function} in PARTS processes, forked from the probe and so under
+# The start of the probe. `cases(todo)` answers {case: a function} in PARTS processes, forked from the probe and so under
 # the same real pane host: one after the other they took over a minute on a busy machine, each case has several `ps`.
 # A part that fails says why on the pane, and there is no answer at all.
 START = r"""
@@ -29,7 +28,7 @@ import argparse, contextlib, io, json, os, sys, traceback
 from pathlib import Path
 from unittest import mock
 sys.path.insert(0, sys.argv[1])
-from ccbridge import boardproof, cli_remote, cli_term, eureka_role, jobs, orch_base, proctree, ptyhost, termauth
+from ccbridge import eureka_role, jobs, orch_base, proctree, ptyhost
 out, state, PARTS = Path(sys.argv[2]), Path(sys.argv[3]) / "state.json", int(sys.argv[4])
 for name in ("CLAUDECODE", proctree.TAG_VAR):
     os.environ.pop(name, None)
@@ -120,42 +119,10 @@ say()
 """
 
 
-LOGIN = START + r"""
-secret = termauth.ensure_secret()
-
-def ask(label, *patches):
-    def one(fn, args):
-        said = io.StringIO()
-        with contextlib.ExitStack() as st:
-            patched(st, patches)
-            st.enter_context(mock.patch.object(cli_term, "open_in_browser", lambda url, hidden=False: None))
-            st.enter_context(mock.patch.object(boardproof, "host", lambda *a, **k: "127.0.0.1"))     # no board runs here
-            st.enter_context(mock.patch.object(cli_remote, "find_tailscale", lambda: "tailscale"))
-            st.enter_context(mock.patch.object(cli_remote, "dns_name", lambda cli: ("mac.example.ts.net", None)))
-            st.enter_context(mock.patch.object(cli_remote, "run_serve", lambda *a, **k: (0, "", "", "", False)))
-            st.enter_context(contextlib.redirect_stdout(said))
-            try:
-                fn(args)
-            except orch_base.OrchestratorError as e:
-                print(e)
-        return "shown" if secret in said.getvalue() else "hidden"
-    return {f"{label}: {what}": lambda fn=fn, args=args: one(fn, args) for what, fn, args in (
-        ("open", cli_term.term_open, argparse.Namespace(port=9127, print=False, rotate=False)),
-        ("open --print", cli_term.term_open, argparse.Namespace(port=9127, print=True, rotate=False)),
-        ("remote setup", cli_remote.remote_setup, argparse.Namespace(port=9127, dry_run=False)))}
-
-if sys.argv[5] == "looks":
-    cases(each_look(ask))
-else:
-    without_a_start(ask)
-say()
-"""
-
-
 class PaneBase(TermBase):
     def under(self, key, repo, pane, probe, *what):
         """What `probe` found in a process under the real PTY host of that pane: {case: answer}. `what`: "looks" (one look
-        or all of them fail) or "start" (the host's start was not recorded), for PROBE then the environments."""
+        or all of them fail) or "start" (the host's start was not recorded), then the environments."""
         out = self.tmp / "said.json"
         d = termsess.pane_dir(key, pane)
 
@@ -278,45 +245,6 @@ class LoadRobustGate(PaneBase):
         with mock.patch.object(watch_cursor, "GONE_S", 0):
             self.assertEqual(len(self.watch(0, watch_cursor.File("factory", "s:1"))[0][1]), 1)
             self.assertEqual(self.watch(2, watch_cursor.File("factory", "s:1")), [(False, []), (False, []), (True, [])])
-
-
-class LoadRobustLogin(PaneBase):
-    """The board's login address (it carries the secret) is not printed under a pane, nor when nobody can tell."""
-
-    def hidden(self, pane, what, cases):
-        real = os.path.realpath(self.repo)
-        said = self.under(webterm.repo_key(real), real, pane, LOGIN, what)
-        self.assertEqual({c for c, r in said.items() if r != "hidden"}, set())
-        self.assertEqual(len(said), cases)
-
-    def test_load_robust_login_is_hidden_under_a_pane_whichever_look_fails(self):
-        self.hidden(0, "looks", 54)                                            # a plain shell's pane
-
-    def test_load_robust_login_is_hidden_under_a_claude_pane_whichever_look_fails(self):
-        self.hidden(1, "looks", 54)
-
-    def test_load_robust_login_is_hidden_under_a_pane_whose_hosts_start_is_not_recorded(self):
-        for pane in (0, 1):
-            with self.subTest(pane=pane):
-                (self.tmp / "said.json").unlink(missing_ok=True)
-                self.hidden(pane, "start", 3)
-
-    def in_session(self):
-        env = {k: v for k, v in os.environ.items() if k not in ("CLAUDECODE", proctree.TAG_VAR)}
-        with mock.patch.dict(os.environ, env, clear=True):
-            return cli_term.in_session()
-
-    def test_load_robust_login_is_shown_to_a_known_outsider(self):
-        self.assertFalse(self.in_session())                                    # no pane at all
-        p = self.other_pane(pane=0)
-        self.assertFalse(self.in_session())
-        with mock.patch.object(ptyhost, "proc_info", return_value=None):       # who is above is known all the same
-            self.assertFalse(self.in_session())
-        with mock.patch.object(proctree, "ps_table", return_value=None):
-            self.assertTrue(self.in_session())
-            p.kill()
-            p.wait()
-            self.assertFalse(self.in_session())                                # its host is gone: nobody is under it
 
 
 if __name__ == "__main__":

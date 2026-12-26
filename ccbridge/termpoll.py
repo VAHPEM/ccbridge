@@ -22,7 +22,7 @@ import os
 import re
 import time
 
-from . import config, eureka_ids, eureka_names, jobs, names, names_store, orch_ident, proctree, repoid, termclose, termctx, termidle, \
+from . import boardpages, config, eureka_ids, eureka_names, jobs, names, names_store, orch_base, orch_ident, proctree, repoid, termclose, termctx, termidle, \
     tasks, termrestart, termscan, termsess, termwait, webparts, webread
 
 
@@ -54,6 +54,17 @@ def _one_look(answer):
         with look:
             return answer(*args, **kw)
     return run
+
+
+def answer(key, markers, repos):
+    """(status, doc) of GET /api/term/panes. The panes are live processes: a store that is away takes their names, not them."""
+    def make():
+        rows = repos()
+        return markers_answer(rows) if markers and not key else panes_answer(key, {r["key"]: r["path"] for r in rows}.get, rows)
+    try:
+        return boardpages.run(make, lane=boardpages.PANES, page=False)
+    except orch_base.OrchestratorError as e:            # `store.Down`, and no list kept yet
+        return 503, {"error": str(e)}
 
 
 @_one_look

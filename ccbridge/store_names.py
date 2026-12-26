@@ -69,7 +69,7 @@ def stamp():
 
 def _stamp():
     kept = watch_round.kept() if store_tasks._now.tx is None else None
-    if kept is not None and "names" in kept and time.monotonic() - kept["names"][0] <= store_tasks.LOOK:
+    if kept is not None and "names" in kept and watch_round.holds(kept["names"][0], store_tasks.LOOK):
         return kept["names"][1]
     at, who = store.place(), _me()
     r = store_tasks.rows("SELECT (SELECT next FROM counters WHERE name = %(n)s) AS n, (SELECT string_agg(key, ' ' ORDER BY key) FROM repos WHERE "
@@ -115,13 +115,6 @@ def works(plans):
     for r in got:
         out[r["of_plan"]].append((r["id"], {k: r[k] for k in WORK if r[k] is not None}))
     return out
-
-
-def open_docs():
-    """{id: document} of the tasks and reviews, no plans, that are not over and on this person's lists, in one question."""
-    got = store_tasks.rows("SELECT id, (doc - 'review_need')::text AS doc FROM tasks WHERE kind <> 'plan' AND state <> ALL(%(final)s) AND "
-                           f"{store_tasks.SHOWN} ORDER BY id COLLATE \"C\"", {"final": list(store_tasks.FINAL), "person": _me()})
-    return {r["id"]: json.loads(r["doc"]) for r in got}
 
 
 # --- writing -----------------------------------------------------------------------------------------------------------

@@ -144,16 +144,7 @@ class ControlApi(ServerBase):
     def test_control_api_auth_on_get_and_post(self):
         for method, body in (("GET", None), ("POST", {"action": "stop"})):
             with self.subTest(method=method):
-                st, _, _ = self.req(URL, method, body=body, headers={"Origin": self.origin, "X-CCB-Token": self.token})
-                self.assertEqual(st, 401)                              # no login cookie
-                st, _, _ = self.req(URL, method, body=body, headers={"Origin": self.origin, "Cookie": self.cookie})
-                self.assertEqual(st, 403)                              # no token
-                st, _, _ = self.req(URL, method, body=body, headers=self.auth(**{"X-CCB-Token": "wrong"}))
-                self.assertEqual(st, 403)
-                st, _, _ = self.req(URL, method, body=body, headers=self.auth(Origin="http://evil.example"))
-                self.assertEqual(st, 403)                              # a foreign Origin
-                st, _, _ = self.req(URL, method, body=body, host="evil.example", headers=self.auth())
-                self.assertNotEqual(st, 200)                           # a foreign Host
+                self.locked_out(URL, method, body)
         self.sa.status.assert_not_called()
         self.oh.orphans.assert_not_called()
         self.nothing_ran()
@@ -223,10 +214,9 @@ const txt = (e) => (e ? e.textContent : null);
 const clone = (x) => JSON.parse(JSON.stringify(x));
 let clock = Date.UTC(2026, 11, 11, 9, 0, 0);
 function serve(srv, st) {
-  const S = { st, posts: [], gets: [], tokenStatus: 200, fail: null, pv: null };
-  srv.handlers["/api/term/token"] = () => ({ status: S.tokenStatus, body: { token: "tk" } });
+  const S = { st, posts: [], gets: [], locked: false, fail: null, pv: null };
   srv.handlers["/api/term/control"] = (opts, p) => {
-    if (opts.headers["X-CCB-Token"] !== "tk") return { status: 403, body: { error: "bad token" } };
+    if (S.locked) return { status: 401, body: { error: "locked" } };
     if (S.fail) return S.fail;
     if (opts.method === "POST") {
       const b = JSON.parse(opts.body); S.posts.push(b);
@@ -284,7 +274,7 @@ class ControlPage(unittest.TestCase):
 
     def test_control_buttons_index_html_header(self):
         html = read("index.html")
-        self.assertRegex(html, r'<div id="tools" class="tools"></div>\s*<div id="dev" class="dev"></div>\s*<div id="ctl" class="ctl"')
+        self.assertRegex(html, r'<div id="tools" class="tools"></div>\s*<div id="ctl" class="ctl"')
         self.assertIn('<script src="/web/control.js" defer></script>', html)
         self.assertLess(html.index("board_repo_dialog.js"), html.index("control.js"))   # makeApi first
         self.assertLess(html.index("control.js"), html.index('"/web/board.js"'))
@@ -326,14 +316,14 @@ class ControlPage(unittest.TestCase):
     def test_control_buttons_locked_without_login(self):
         out = page("""
           let S = null;
-          const t = await H.boot({ hash: "#/plans", control: C, now: () => clock, setup: (srv) => { S = serve(srv, clone(ST)); S.tokenStatus = 401; } });
+          const t = await H.boot({ hash: "#/plans", control: C, now: () => clock, setup: (srv) => { S = serve(srv, clone(ST)); S.locked = true; } });
           await H.settle();
           const b = t.$("ctl").findAll((e) => e.tagName === "BUTTON");
           return b.map((x) => [x.disabled, x.getAttribute("title")]);
         """)
         for disabled, title in out:
             self.assertTrue(disabled)
-            self.assertIn("ccbridge term open", title)
+            self.assertIn("Press F5 to log in again", title)
 
     def test_control_dialog_stop(self):
         out = page("""

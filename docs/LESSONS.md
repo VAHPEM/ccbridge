@@ -1489,8 +1489,8 @@ How Terminal.app starts, keeps and names windows (macOS): `docs/macos/LESSONS.md
 - **Trap:** the API key in a child's environment.
 - **Showed up:** `ANTHROPIC_API_KEY` in the env together with `CLAUDE_CODE_SUBPROCESS_ENV_SCRUB=1` made Claude Code print
   "Permission mode forced to default": a `-p` job could use no tool (an interactive pane would prompt).
-- **Rule:** the key reaches Claude Code only as `apiKeyHelper` (the read command, `billing.key_helper`) in the
-  `--settings` the child already gets; no env var is set (`billing.SCRUB_VAR` notes it). Tests
+- **Rule:** a key or token reaches Claude Code only as `apiKeyHelper` in the `--settings` the child already gets (a job on Linux:
+  `cat` of its relay's token; an Eureka pane, macOS: the read command, `billing.key_helper`); no env var holds it (`billing.SCRUB_VAR` notes it). Tests
   `test_api_billing_bare_job_uses_helper`, `test_api_billing_eureka_pane_uses_helper`.
 - **Trap:** the key somewhere it can leak.
 - **Rule:** it lives only in the macOS Keychain (service `ccbridge-anthropic-api`), on Linux only encrypted by
@@ -1499,7 +1499,7 @@ How Terminal.app starts, keeps and names windows (macOS): `docs/macos/LESSONS.md
   (beacon's own API roles stay off).
 - **Trap:** untrusted work billed to the API.
 - **Rule:** untrusted / Mast / lab / `--chrome` work never bills the API (`billing.check`, `Refused`). The worker Bash
-  deny of the key's read commands (`worker_sandbox`) goes by command text: best effort, Mast is the only OS boundary.
+  deny of the key's read commands (`worker_sandbox`) goes by command text: best effort; the OS boundaries are the box and Mast's sandbox.
 - **Trap:** an internal `argparse.Namespace` built without a new CLI field.
 - **Showed up:** `recover_jobs.py` and `stopall_parts.py` build the `Namespace` for `cmd_resume`; without `billing`
   the resume crashed. Only the whole suite caught it.
@@ -1965,6 +1965,17 @@ Gone since 26 Dec 2026: the board on a phone, and with it every way to the board
   too early after fast typing (1.7 s again). The page must answer from its own keydown (`TAKEN_JS`).
 - **Trap:** mouse events made by a script do not end a composition as a real click does: text seemed lost in WebKitGTK only
   because of that. The lab moves a real pointer (mutter's `NotifyPointerMotionRelative`).
+- **Trap (WebKitGTK, 26 Dec 2026):** after a held Backspace the next space was lost. xterm's textarea is `white-space: nowrap`: a
+  space at its end that a script wrote ("là " after a deletion) goes when text is put after it. The next word then sent a DEL
+  that no key asked for, and a typed space was never sent. **Now:** `imeInput` sets `white-space: pre`.
+- **Trap (Wayland):** Space pressed before Backspace is up: the input method takes the Space, GTK does not see it and goes on
+  repeating Backspace, which deleted that space. **Now:** `holdBack` drops repeats once another key or its text came.
+- **Trap:** two listeners on one element: `stopPropagation` does not keep an event from the second. `imeInput` took a dropped repeat
+  for the end of the word: "việt " typed over the hold came out as "v". **Now:** `mount` puts `holdBack` on before the adapter,
+  and it calls `stopImmediatePropagation`. Only a key pressed while Backspace is down ends a hold: in Chrome a hold that starts in
+  an open word has no keydown for its press, only repeats.
+- **Rule:** let the hold end inside a word, after a word and after a space, and overlap the keys as fast hands do, with a
+  space and with a letter: 24 of 24 runs passed without the last two.
 
 ## A page load that starts may never arrive (26 Dec 2026)
 - **Trap:** the app's window ended the panes' streams at WebKit's `STARTED`. A load that is given up (an outside link clicked, or
@@ -2079,6 +2090,26 @@ Gone since 26 Dec 2026: the board on a phone, and with it every way to the board
 - **Showed up:** one test of 1,700, once in several runs, after the tests' HTTP client moved from the port to the socket.
 - **Rule:** a client of the socket ignores a broken write and reads the answer (`boardsock.request`,
   `board_http.BoardConnection.send`); no answer there is the error. Test it with a body larger than the socket's buffer.
+
+## A relay that holds the API key for a worker (26 Dec 2026)
+- **Trap:** a copy of a secret in the box, as the login has one. That copy ends by itself; an API key does not, and a worker with a
+  network could carry it away. **Rule:** a lasting key stays with a process outside the box; the worker gets a token of its job.
+- **Trap:** another base address alone makes Claude Code treat the server as a foreign gateway and leave features out. **Rule:** compare
+  its requests at a fake API, direct and through the new way, before you build on it, and again after its updates.
+- **Trap:** the process that holds the key belongs to the same user, so `/proc/<pid>/mem` is open to the worker without a box.
+  **Rule:** `PR_SET_DUMPABLE` 0 before the key is read; refuse to start when that fails.
+- **Trap:** an answer that broke off has no last usage count, so a worker that hangs up would hide its cost. **Rule:** price it by its
+  length, and by the request's when no count came; end the request at the API as well.
+- **Trap:** a money limit that looks only at what has been spent: 60 requests sent at once all passed under $10 and cost $134. **Rule:**
+  what is under way holds the most it can cost, and a new request passes only while there is room for it (`Meter`). The refusal for want
+  of room is one that is tried again; only the reached ceiling is final.
+- **Trap:** whoever fits at the moment passes: three subagents with small requests kept a large one of the main session out for all its
+  tries. **Rule:** a wait for a shared amount is a line, oldest first, and one who is told to try again keeps its place for a short time.
+- **Trap:** the counts on top of a `usage` are not all that is billed: an advisor's and a compaction's tokens stand only in `iterations`.
+  **Rule:** read the billing part of the documentation for each field, and price what the request may switch on, not only what is usual.
+- **Trap:** a server that answers with an error and closes before it read the body: the client loses the answer. **Rule:** half close, read
+  the rest for a bounded time, then close (`Handler.refuse`).
+- **Rule:** a process that must not outlive its starter reads a pipe from it: the pipe's end comes also after SIGKILL.
 
 ## Tests that started a board without asking (26 Dec 2026)
 - **Trap:** `req new`, `plan new`, `graph`, a task's start and the watch make sure that this home's board runs. In a test home

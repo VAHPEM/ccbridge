@@ -337,10 +337,10 @@ def usage_warning(views):
             + f"; resets {last['usage']['when']}): new jobs would hit the same limit, start none before then")
 
 
-def usage_waits(cfg):
+def usage_waits(cfg, every=None):
     """[{"id", "usage"}] of every task whose live job waits for the usage limit now (`ccbridge doctor`)."""
     out = []
-    for t in tasks.all_tasks():
+    for t in tasks.all_tasks() if every is None else every:
         j, run = t.last_job, t.data.get("beacon_run")
         if run and j and j.meta.get("kind") == "beacon" and t.status() == "running":
             lim = digest.usage_limit(run)

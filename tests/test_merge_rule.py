@@ -212,6 +212,7 @@ class TestWork(RuleBase):
         t = self.ready("a")
         for change, rx in (({"untrusted": True}, "untrusted"), ({"mast": {"x": 1}}, "untrusted"),
                            ({"mast_auto": {"on": True}}, "untrusted"), ({"allow_labhand": True}, "lab"),
+                           ({"had_labhand": True}, "uses the lab"),
                            ({"holds": ["vm"]}, "holds a machine"), ({"token_audit": True}, "token audit"),
                            ({"req": "REQ-1"}, "REQ-1"), ({"no_commit": True}, "without a commit"),
                            ({"mode": "plan"}, "a plan"), ({"review_of": "t1"}, "a review"),

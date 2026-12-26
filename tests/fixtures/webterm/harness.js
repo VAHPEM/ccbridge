@@ -172,7 +172,7 @@ function makeXterm(win, real) {
     constructor(o) { this.o = o; this.options = { theme: o.theme }; this.cols = 80; this.rows = 24; this.out = []; this.resets = 0; this.data = []; this.disposed = false; this.resizes = []; made.push(this);
       this.real = RealT ? new RealT({ cols: 80, rows: 24, scrollback: 5000, allowProposedApi: true }) : null; }
     loadAddon(a) { a.t = this; }
-    open(e) { this.el = e; e._xterm = this; }
+    open(e) { this.keysBefore = (e.listeners.keydown || []).length; this.el = e; e._xterm = this; }
     write(b, done) { if (!(b instanceof Uint8Array)) throw new Error("write expects bytes"); this.out.push(Buffer.from(b).toString("utf8"));
       if (this.real) this.real.write(b, done); else if (done) done(); }
     resize(c, r) { this.cols = c; this.rows = r; this.resizes.push([c, r]); if (this.real) this.real.resize(c, r); }

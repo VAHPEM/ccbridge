@@ -79,34 +79,7 @@ spec:
         resources:
           requests: {storage: {{ $db.storage }}}
 ---
-# The dumps lie in a plain folder of the machine and stay there when the product goes.
-apiVersion: v1
-kind: PersistentVolume
-metadata:
-  name: {{ .Release.Name }}-dumps
-  labels:
-    app.kubernetes.io/part-of: {{ .Release.Name }}
-spec:
-  capacity: {storage: 1Gi}
-  accessModes: [ReadWriteOnce]
-  persistentVolumeReclaimPolicy: Retain
-  storageClassName: ""
-  claimRef: {namespace: {{ .Release.Name }}, name: dumps}
-  hostPath:
-    path: {{ $db.dump.folder }}/{{ .Release.Name }}
-    type: Directory
----
-apiVersion: v1
-kind: PersistentVolumeClaim
-metadata:
-  name: dumps
-  {{- include "product.meta" . | nindent 2 }}
-spec:
-  accessModes: [ReadWriteOnce]
-  storageClassName: ""
-  volumeName: {{ .Release.Name }}-dumps
-  resources:
-    requests: {storage: 1Gi}
+{{ include "product.dumpsvolume" . }}
 ---
 apiVersion: batch/v1
 kind: CronJob

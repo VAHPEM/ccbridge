@@ -24,8 +24,9 @@ Desktop Commander and calls this CLI.
 never calls the Anthropic API, and the runner strips `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`,
 `BEACON_API_KEY` and `BEACON_API_KEY_FILE` from the worker's environment. Claude Code itself runs on
 the subscription login, unless the orchestrator bills a worker job or an Eureka pane to the API (config
-`api_billing`, `--billing api`: the key from the macOS Keychain, `ccbridge-anthropic-api`, on Linux from `ccbridge apikey set`, which that child's Claude Code reads itself, never through an env;
-never orchestrator panes or untrusted work; `ccbridge/billing.py`). What beacon's lighthouse / decider / classifier would have done reaches the
+`api_billing`, `--billing api`; the key is in the macOS Keychain, `ccbridge-anthropic-api`, on Linux where `ccbridge apikey set` put it.
+On Linux a relay beside the job's runner uses it and the worker never gets it; on a Mac, and in an Eureka pane, Claude Code reads
+it itself; never through an env, never orchestrator panes or untrusted work; `ccbridge/billing.py`). What beacon's lighthouse / decider / classifier would have done reaches the
 orchestrator instead: questions to answer, candidates to verify, and stalls where it adds the next lead.
 
 ## Tasks (the normal path)
@@ -216,7 +217,10 @@ ccbridge board                    # every task and job, and what needs the orche
   behind TASK (high)". `tick` starts waiting tasks as soon as they may start, in that order, within
   `max_parallel`; waiting alone does not end `tick --wait`,
   the start does. `ccbridge task hold TASK R [R ...]` / `--clear` changes a task's holds from its next
-  job on (a running job keeps what it holds). `ccbridge resources` lists each resource held or waited
+  job on (a running job keeps what it holds). With `--clear --no-lab --why W` a task made with
+  `--allow-labhand --no-mast` also gives back its lab access: its next jobs get no lab tools and do not wait
+  for the lab. Refused while a job of it runs, with Mast and for untrusted work; it stays barred from the
+  API, and lab access again needs a new task. `ccbridge resources` lists each resource held or waited
   for: the holder (task, job, since when) and the queued tasks waiting for it. Plans hold nothing.
   **Scheduling only:** ccbridge cannot stop a worker from calling a lab tool its task did not declare;
   the spec names the resources the task holds, and `--hold` must match it.
@@ -998,6 +1002,36 @@ none). `--json` carries the same: per identity `orphaned`, per plan `owner`, `ow
 next action (one line, as text, clipped on the row) and an **orphan** badge with the hint `ccbridge plan adopt <id>
 --why "..."` as text: no button, adopting is an orchestrator's act.
 
+## A free pane takes the next plan
+
+A Claude pane (1-6) whose last plan has ended goes on with the next one of its repository by itself, without asking Ve.
+
+- **What it may take**, the plan with the fewest open steps first (equal: higher priority, then older), goals after all
+  plans, oldest first:
+  - an orphan plan (section above, same silence limits);
+  - a plan that waits at a live owner: the owner holds two or more open plans, this is not the one it worked on last,
+    no job or review of it runs or is queued, none of its tasks is in the merge queue, and nothing in it changed for
+    `next_plan_quiet_min` (30) minutes;
+  - a goal Ve has locked that nobody began. A plan made for a goal says so: `ccbridge plan new --goal G`. An older plan,
+    task or REQ that names the goal's id, or a plan with its title, counts as begun too.
+- **Never**: what only waits for Ve, a closed or held plan, Eureka's, another person's, one the owner keeps, one this pane
+  gave back. Nothing is offered in a pause, after "Stop all" or while a job waits for the usage limit.
+  Nor while a record that says who owns what cannot be read: `plan take` names it.
+- `ccbridge plan take [--dry-run]`: takes the first one, whole, and prints what its new owner needs first. The choice is
+  checked again under the locks: two panes never get one plan, and an owner that has just started a job keeps it. The
+  former owner gets one message. `--dry-run` lists all candidates and what was left out, each with its reason. Refused
+  for a pane with an open plan, an app chat and a shell.
+- `ccbridge plan refuse PLAN|GOAL --why "..."`: this pane gives it back and is not offered it again; Ve sees why in the
+  Overview. Other panes are offered it only after something in it changed (a goal: what it says), else each would read it and give
+  it back too. `ccbridge plan refuse PLAN|GOAL --clear`, by its owner or by Ve in a shell, offers it to all again.
+- `ccbridge plan keep PLAN --why "..."` (`--clear`): the owner keeps a plan that only looks idle. It ends with
+  its ownership. Keeping or refusing a plan is no work on it: "the one it worked on last" stays the same.
+- **By itself**: `task finish` of the pane's last plan says what to do next; the Stop hook refuses the end of a turn once
+  per ended plan and candidate; `ccbridge watch --once` ends with a line when a candidate appears later. A conversation
+  that never ended a plan is Ve's own and is never pushed. A conversation past the size at which its pane is restarted
+  gets that restart, with its hand-over, first.
+- `ccbridge config pane_next_plan=false` switches these three off; the commands stay.
+
 ## After a restart
 
 A job that was running when the computer restarted (or shut down) is **lost**: it started before this boot and never
@@ -1062,7 +1096,7 @@ a task; with `--allow-mac` the job holds `mac-desktop` and is refused while it i
 | `task new ... --allow-passing P<n>[,P<n>]` | the verify lint: every checklist `verify:` runs once on the base before anything is created; one that already passes refuses the task (exit 2, nothing created) unless named here. Every `task continue` is logged in decisions.md as `continue` with its trigger (`trigger=answer #1; mode=manual; job_end_s=..; trigger_s=..; pane=..`) |
 | `task new ... --review-focus TEXT` / `--review-focus-file F` | what the reviewers of a review that starts by itself hunt for (config `next_step`) |
 | `task new ... --hold-merge REASON` / `merge hold TASK --why W`, `--clear` | no rule merges the task: it must not reach main, or waits for another one; `merge enqueue` by hand still works |
-| `task hold TASK R [R ...]` / `task hold TASK --clear` / `ccbridge resources` | change the exclusive resources a task holds (next job on) / who holds and who waits for each |
+| `task hold TASK R [R ...]` / `task hold TASK --clear [--no-lab --why W]` / `ccbridge resources` | change the exclusive resources a task holds (next job on); `--no-lab`: give back its lab access too / who holds and who waits for each |
 | `task ask-ve TASK "QUESTION"` / `task ask-ve TASK --clear` | flag a decision only Ve can make (the run board's "Needs you", `task show`'s `NEEDS VE:`) / remove it once Ve decided |
 | `plan new --checklist F [--workdir D] [--run R] [--set K=V]` / `plan start\|add\|evidence\|close\|propose PLAN …` / `graph [TASK]` | the orchestrator's own plan; its graph and the command that shows it in the app |
 | `task new ... --plan PLAN` / `plan link PLAN P<n> TASK` / `plan link PLAN P<n> --clear` | a task as a plan's step (the run board lists it under the plan) |
@@ -1602,8 +1636,12 @@ Paste one block at a time and wait until it has ended.
 
   It lies encrypted in the ccbridge home (`systemd-creds --user`, systemd 256 or newer) and opens only for your user on
   this machine. With an older systemd nothing is stored and jobs stay on the subscription. Workers are refused the
-  commands and the file by name, which is best effort: a program that runs as you could still decrypt it; only a
-  `--mast` job has a real boundary. While the box is on (`box` or `store`), jobs do not bill the API: the box hides the key.
+  commands and the file by name, which is best effort: without the box, a program that runs as you could still decrypt it. With the
+  box on (`box` or `store`) the stored key is not there for a worker, and its jobs bill the API all the same: a small relay
+  beside each job holds the key and passes only Claude Code's own requests to the Anthropic API, until the job ends or reaches
+  its ceiling. When the relay cannot start, the job uses the subscription and says why (`billing_why`). It rests on two settings of Claude Code
+  that are not documented for users: if after an update every job on the API fails at once, set `ccbridge config
+  api_billing=false` (`docs/ARCHITECTURE.md`, "The relay of an API job").
 - **A folder whose name is not UTF-8** (an old disk, an unpacked archive) gets no task or plan: rename it first.
 
 **The run board as a desktop app (Linux).** Once, in a terminal of the desktop, from the main checkout:

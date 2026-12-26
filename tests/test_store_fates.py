@@ -59,5 +59,6 @@ def test_atomic_writes_and_exact_names(path, want):
 
 def test_the_first_part_of_every_row_is_known():
     assert all(store_fates.top(p.split("/")[0]) for p, _ in samples())
-    assert all(map(store_fates.top, ("tasks", "store", "before-store-2026-12-24", "replaced-x", "app", "testsock-1-2-x", "lab-quarantine", "config.json")))
-    assert not any(map(store_fates.top, ("task", "tasks2", "my-notes", "x", "", "json", "before-store")))
+    assert all(map(store_fates.top, ("tasks", "store", "before-store-2026-12-24", "replaced-x", "app", "testsock-1-2-x", "api-1-2-x", "lab-quarantine",
+                                         "config.json")))
+    assert not any(map(store_fates.top, ("api-notes", "task","tasks2", "my-notes", "x", "", "json", "before-store")))

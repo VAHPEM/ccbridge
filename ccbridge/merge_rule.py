@@ -92,7 +92,7 @@ def _kind(d, entry):
     if d.get("mast") or d.get("mast_wiring") or d.get("untrusted") or (auto and (
             not isinstance(auto, dict) or auto.get("on") or auto.get("reasons") or auto.get("repo_test"))):
         yield "it works with untrusted data"
-    if d.get("allow_labhand") or d.get("allow_mac") or d.get("holds"):
+    if d.get("allow_labhand") or d.get("had_labhand") or d.get("allow_mac") or d.get("holds"):
         yield "it uses the lab or holds a machine"
     if d.get("token_audit"):
         yield "it is a token audit"

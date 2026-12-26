@@ -39,7 +39,8 @@ FUNCTIONS = {
     "a working tree or a temporary folder": """merge_checks._drop joinmerge._undo_half merge_own._merged mergeq_patch.drop_worktree mergetry._as_finish mergetry._with_rules
         next_back._start next_merge._start orch_finish.teardown orch_vlint._drop review_need._rebuild review_need.tree_of
         small_path.keep_and_reset small_path._open_nested worktree.link worktree.unlink_links tasks.as_file""",
-    "a hook's own record": "launchlog._before launchlog._after launchlog.prune launchlog.append",
+    "an API job's own folder with its relay's socket and token (fate `file`), gone with the job": "api_relay.sweep api_relay.stop api_relay_server.main",
+    "a hook's own record":"launchlog._before launchlog._after launchlog.prune launchlog.append",
     "a worker's inbox file, moved into place after a write behind the freeze": "logs.set_now",
     "its own temporary file, after a write that failed": "eureka_store.write_file",
     "this machine's id": "repoid_rows.keep_machine",

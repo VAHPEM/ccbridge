@@ -132,6 +132,16 @@ class TestKey(KeyBase):
             self.assertFalse(self.file.exists())
         self.assertNotIn("encrypt", self.calls())
 
+    def test_api_key_linux_takes_every_kind_of_key(self):
+        for kind in ("usr", "usr01", "svc", "svc01"):
+            key = KEY.replace("api03", kind)
+            code, out = self.cc("apikey", "set", stdin=key)
+            self.assertEqual(code, 0, out)
+            self.assertEqual(apikey.read(), key)
+        for kind in ("oat01", "admin01", "sid01", "xyz01"):
+            code, out = self.cc("apikey", "set", stdin=KEY.replace("api03", kind))
+            self.assertEqual(code, 2, out)
+
     def test_api_key_linux_too_old_or_absent_never_a_plain_file(self):
         for version, body, want in (("255", None, "systemd 255 is too old"), ("0", "#!/bin/sh\nexit 1\n", "no working systemd-creds")):
             self.creds(version, body)
@@ -180,19 +190,22 @@ class TestKey(KeyBase):
         self.assertEqual(other.read_text(), "mine")
 
     def job_meta(self):
-        """(billing, why) of an API job as its runner starts it."""
-        jd = self.tmp / "job"
+        """(billing, why) of an API job as its runner starts it; its relay is stopped again."""
+        jd, state = self.tmp / "job", {"cfg": config.load()}
         jd.mkdir(exist_ok=True)
         jobs.write_json(jd / "meta.json", {"billing": "api", "billing_why": "share"})
-        self.meta = billing.helper_meta(jobs.Job(jd), jobs.Job(jd).meta)
+        self.meta = billing.helper_meta(jobs.Job(jd), jobs.Job(jd).meta, state)
+        if "api" in state:
+            state["api"].stop()
         self.assertNotIn(KEY, json.dumps(self.meta) + (jd / "meta.json").read_text())
         return jobs.Job(jd).meta["billing"], jobs.Job(jd).meta["billing_why"]
 
-    def test_api_key_linux_job_gets_the_decrypt_command(self):
+    def test_api_key_linux_job_gets_a_token_and_a_pane_the_decrypt_command(self):
         self.assertEqual(self.job_meta(), ("subscription", billing.MISSING))
         self.cc("apikey", "set", stdin=KEY)
         self.assertEqual(self.job_meta(), ("api", "share"))
-        helper = self.meta["api_key_helper"]
+        self.assertRegex(self.meta["api_key_helper"], r"^cat '.*/api-[0-9]+-[0-9]+-\w+/token'$")      # its relay's (`api_relay`)
+        helper = apikey.helper()
         self.assertEqual(shlex.split(helper)[1:], ["--user", "--name=ccbridge-anthropic-api", "decrypt", str(self.file), "-"])
         r = subprocess.run(helper, shell=True, capture_output=True, text=True, cwd="/")      # as Claude Code runs it
         self.assertEqual(r.stdout, KEY)
@@ -219,9 +232,8 @@ class TestKey(KeyBase):
         level, text = row(api_billing=True)
         self.assertEqual(level, "OK")
         self.assertIn("a key is stored and readable", text)
-        level, text = row(api_billing=True, box="on")
-        self.assertEqual(level, "WARN")
-        self.assertIn("the box hides it", text)
+        self.assertEqual(row(api_billing=True, box="on"), (level, text))        # the box changes nothing: the relay is outside it
+        self.assertIn("relay", text)
         self.creds("255")
         self.assertIn("too old", row(api_billing=True)[1])
 
@@ -237,19 +249,19 @@ class TestKey(KeyBase):
 
 
 class TestRealJob(RunBase):
-    def test_api_key_linux_real_job_gets_the_helper_not_the_key(self):
-        """A whole `ccbridge run --billing api` with a stored key: the command in --settings, the key nowhere."""
+    def test_api_key_linux_real_job_gets_a_token_not_the_key(self):
+        """A whole `ccbridge run --billing api` with a stored key: a token's file in --settings, the key and the decrypt command nowhere."""
         env = {apikey.TEST_CREDS: fake_creds(self.tmp), "FAKE_CLAUDE_ENV": str(self.tmp / "env.jsonl")}
         with mock.patch.dict(os.environ, {"CCBRIDGE_HOME": str(self.home), apikey.TEST_CREDS: env[apikey.TEST_CREDS]}):
             apikey.store(KEY)
-            want = apikey.helper()
         # the detached runner is a process of its own: on a Mac it would ask the Keychain
         if not proctree._linux():
             self.skipTest("Linux only: the key of a real job from systemd-creds")
         p = self.cc_done("run", "--cwd", str(self.project), "--prompt", "x", "--billing", "api", extra_env=env)
         argv = json.loads(self.args_log.read_text().splitlines()[-1])
         got = json.loads(argv[argv.index("--settings") + 1])
-        self.assertEqual(got["apiKeyHelper"], want)
+        self.assertRegex(got["apiKeyHelper"], r"^cat \S+/api-[0-9]+-[0-9]+-\w+/token$")
+        self.assertFalse(any("systemd-creds" in str(v) or "creds-" in str(v) for k, v in got.items() if k != "permissions"))
         self.assertNotIn("ANTHROPIC_API_KEY", json.loads((self.tmp / "env.jsonl").read_text().splitlines()[-1])["names"])
         self.assertNotIn(KEY, p.stdout + p.stderr + json.dumps(argv))
         self.assertEqual(files_with_key(self.home, self.tmp), [])

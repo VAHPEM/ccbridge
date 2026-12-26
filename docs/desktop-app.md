@@ -1,13 +1,27 @@
 # The run board as a desktop app (Linux)
 
 `ccbridge app` shows the run board in a window of its own (GTK 3 and WebKitGTK 4.1 through Python's `gi`), full screen
-and logged in to the Terminal tab. No browser takes part. On a Mac the command says "Linux only".
+and logged in to the Terminal tab. This window is the only way to the board: no browser shows it. **On a Mac** there is no
+board and no window (the command says "Linux only"); the command line works there, and `ccbridge task show ID` prints a
+task's state.
+
+## Install and open
+
+```bash
+ccbridge app install      # once, from the main checkout: a launcher in the app menu and an icon on the desktop
+ccbridge app              # open it (or click the icon)
+```
+
+It needs `python3-gi`, `gir1.2-gtk-3.0` and `gir1.2-webkit2-4.1` (Ubuntu's desktop has them). A board that is not running is
+started first.
 
 ## Use
 
-- `ccbridge app install`, once, from the main checkout: a launcher in the app menu and an icon on the desktop, marked
-  as trusted so that GNOME starts it without a question. `app status` checks them (exit 1: something is missing, old or
+- **The launcher:** `ccbridge app install` marks it as trusted, so that GNOME starts it without a question. `app status` checks them (exit 1: something is missing, old or
   not trusted), `app uninstall` removes them and the icon files. After moving the checkout, install again.
+- **Go straight to a page:** `ccbridge app open <plan | task | repository>` shows it in the open window, or opens a window
+  there. Give an id or its start, or a repository's name or path; an id wins over a name. Nothing has that name: exit 1.
+  Several do: exit 2 and their list. ccbridge's own lines (`run board: ccbridge app open …`) are this command, to copy.
 - **Full screen:** F11 switches; the bar at the top has "Exit full screen", "Minimize", "Close" and "Reload". The
   last state is remembered (`~/.ccbridge/app/window.json`).
 - **Keys:** F5 does what "Reload" does: it checks the board and the login, then loads the page again with every changed
@@ -32,14 +46,19 @@ and logged in to the Terminal tab. No browser takes part. On a Mac the command s
   deleting can go on after the release (tested only with a stand-in for such a version).
 - **After an update of ccbridge** a window that is already open keeps its old page until F5 or "Reload"; changes to the
   window itself (its keys) need the app closed and opened again.
-- **One window per user:** a second click brings the open one to the front. Closing it ends only the window: the board,
+- **One window per ccbridge home:** a second click brings the open one to the front. Closing it ends only the window: the board,
   its panes and all jobs go on.
+- **Log out:** closing the window ends its login. `ccbridge term logout` ends every login and closes every open terminal
+  connection; the panes' programs go on. F5 logs in again.
 - **Links** to other addresses open in the default browser; only the board itself loads in the window. Downloads and
   requests for camera, location or notifications are refused.
 - **The board does not answer:** the app runs `ccbridge serve` and shows "Starting the board…"; a failure shows its
   reason and "Try again". A login is made only when a board of your own account holds the socket, checked at the start and
   at every "Reload" (`boardsock`). While the board is down or restarts, the window stays usable and its pages and panes come
-  back by themselves; only a page that is loaded in that time ends on the failure page.
+  back by themselves; only a page that is loaded in that time ends on the failure page. If "Try again" does not help, run
+  `ccbridge serve` in a terminal (it starts the board or prints the reason) and `ccbridge doctor`; the board's own output is
+  in `~/.ccbridge/graph-server.log`. If the pages come but the panes do not, press F5; if they still do not, close the window
+  and open it again.
 - **The window does not open:** run `ccbridge app` in a terminal, it prints the reason; the window's output is in
   `~/.ccbridge/app/app.log`.
 
@@ -59,8 +78,8 @@ sections 4 and 5.
   page draws a frame between two calls, and six panes opened together would come up one after the other. Up to 32 MiB per pane wait for a busy page, then the board waits. A new page
   (at `COMMITTED`), a crashed page or a closed window ends the page's streams. Not the start of a load: WebKit may give it up
   (an outside link clicked while the board is slow), and then the old page and its panes go on.
-- **`web/transport.js`** is the only page file that knows the way. Without the window's `ccbShell` it uses `fetch` and a
-  `WebSocket`.
+- **`web/transport.js`** is the only page file that knows the way: `fetch` for requests, which the window answers, and the
+  window's `ccbShell` for panes. There is no second way for a browser.
 - **No network at all** (`deskapp_scheme.no_network`): WebKit used to connect to the host of an outside link as it was
   clicked, although the default browser opens it. Its features that connect ahead are off, and all else a page may bring is
   sent to a proxy address which the kernel refuses, so there is no look-up of a name either. Measured 26 Dec 2026
@@ -71,11 +90,23 @@ sections 4 and 5.
 
 ## Login
 
-The window's own process makes a login like the one a browser gets from `ccbridge term open` and keeps it in its own memory.
-It adds the login to each request to the board and drops what a page sends in its place (`Cookie`, `Host`, `Origin`,
-`Sec-*`), so neither the page nor WebKit ever has it. The secret is in no URL, command line, log or new file, and the login
-is on no disk. Closing the window ends that login. After `ccbridge term logout`, "Reload" logs in again. A worker is refused.
-A "Reload" that finds another program on the socket ends the login, and the next good start makes a new one.
+A worker runs under your account too, so the board asks for a login before it shows or types into a pane. The window's own
+process makes one (`deskapp.mint`) and keeps it in its own memory. It adds it to each request to the board as the header
+`X-CCB-Login` and drops what a page sends in its place (that header, `Cookie`, `Host`, `Origin`, `Sec-*`), so neither the
+page nor WebKit ever has it. It is in no address, command line or log; on disk is only its SHA-256 with an expiry, 30 days
+ahead and moved on while the login is used. Closing the window ends it. After `ccbridge term logout`, "Reload" logs in again. A
+worker is refused. A "Reload" that finds another program on the socket ends the login, and the next good start makes a new
+one.
+
+## From another machine
+
+`ccbridge app dial` is the board's end of a connection over SSH. A client there starts `ssh HOST ccbridge app dial` and speaks
+to the board through that one pipe, pages and panes together; SSH proves who it is, and nothing listens on the network. The
+command makes a login for the connection and revokes it when the pipe ends.
+
+**Its limits:** it is prepared only. No app for another machine exists yet, and it was tried over a pipe on one machine, not
+over a real SSH line. It prints frames for a program, nothing for a person. It starts no board: without one it says so (exit 1).
+A worker is refused. The frames are in `docs/design/APP-ONLY.md`, section 6.
 
 ## Renderer
 
@@ -166,8 +197,8 @@ Not measured: Claude Code itself, the real screens, other graphics cards.
 
 ## Tested on Linux, 24 Dec 2026
 
-In a private GNOME session on Wayland without a screen (1920x1080, on the machine's NVIDIA cards), with a board, home
-and port of its own, a plain shell in place of Claude Code, and simulated mouse and keyboard. A worker may neither
+This run is from before the board left its port for the socket. In a private GNOME session on Wayland without a screen
+(1920x1080, on the machine's NVIDIA cards), with a board, home and port of its own, a plain shell in place of Claude Code, and simulated mouse and keyboard. A worker may neither
 open the window nor start a board, so a test script opened it with that check met artificially and ran `serve` the
 same way for it: the launcher's own command, `ccbridge app`, ran live only up to its refusal.
 

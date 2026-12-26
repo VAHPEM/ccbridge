@@ -7,6 +7,11 @@
 #   ./products.sh status [NAME]           all products, or one in detail
 #   ./products.sh logs NAME               the last lines the product wrote
 #   ./products.sh secret NAME SECRET      make or replace a secret; reads KEY=VALUE lines from standard input
+#   ./products.sh key                     make your own key for secrets, once
+#   ./products.sh secrets NAME            in the product's repository: change its encrypted secrets in your editor
+#   ./products.sh secrets NAME SECRET KEY   the same for one value, read from standard input
+#   ./products.sh ship NAME REPOSITORY    build, scan and check what is on main there; nothing is deployed yet
+#   ./products.sh ship --all | --install | --uninstall   all products that follow main; each minute by a timer
 #   ./products.sh dump NAME               a dump of the database and a copy of the files now
 #   ./products.sh remove NAME             a last dump and copy, then everything of the product is deleted but these
 set -euo pipefail
@@ -282,6 +287,9 @@ command=${1:-}; [ $# -eq 0 ] || shift
 case "$command" in
     push)   exec python3 "$HERE/scan.py" push "$@" ;;
     holes)  [ $# -gt 0 ] || cluster_ok; exec python3 "$HERE/scan.py" holes "$@" ;;
+    key|secrets) exec python3 "$HERE/sealed.py" "$command" "$@" ;;
+    ship)   exec python3 "$HERE/ship.py" "$@" ;;
+    helm)   get_helm; echo "$HELM" ;;  # for ship.py: where the pinned helm is
     up)     up "$@" ;;
     status) cluster_ok; if [ $# -gt 0 ]; then name_ok "$1"; status_one "$1"; else status_all; fi ;;
     logs)   name_ok "${1:-}"; cluster_ok; known "$1"; k -n "$1" logs deployment/app -c app --tail=100 ;;

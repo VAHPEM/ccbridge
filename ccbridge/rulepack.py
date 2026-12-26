@@ -46,7 +46,7 @@ BLOCKS = (
     ("orchestrator app eureka", "spec", "write-checklist"),
     ("orchestrator app eureka", "supervise", "start-tasks"),
     ("orchestrator app", "supervise", "steer-tasks"),
-    ("orchestrator app", "questions", "answer-worker proposed-problems"),
+    ("orchestrator app", "questions", "answer-worker ask-queue proposed-problems"),
     ("orchestrator app", "verify", "check-candidate new-finding"),
     ("orchestrator app", "messages", "other-orchestrators"),
     ("orchestrator app", "recover", "after-restart"),

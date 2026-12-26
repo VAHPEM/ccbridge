@@ -26,7 +26,7 @@ step: always
 nodes: orchestrator, app
 step: always
 - First read whatever can answer the question. Then ask Ve in one round at the start, at most 12 questions, only what changes the work: goal, done criteria, constraints, targets. Put your recommended answer first. Only a brainstorm has more rounds.
-- Ask each question once. After it, work to the end and ask only at a stop condition. Decide everything else yourself: what works best, then what costs least.
+- Ask each question once: when a task is handed out, only at a stop condition, with `ccbridge ask new` (step `questions`), and go on. Decide the rest yourself: what works best, then what costs least.
 - Before you hand Ve a step, check whether a worker can do it, in the shell or the lab. Only these stay with Ve: stop conditions, administrator rights, passwords, licences, their accounts, matters of taste. Put several into one commented script.
 
 ## stop-conditions

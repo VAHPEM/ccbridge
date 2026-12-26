@@ -18,7 +18,7 @@ EUREKA_ONLY = {"req take", "req ask", "req sleep", "req rule", "req result", "re
 # Eureka: reads of anything (reads = list / show / board / graph / status / tail / questions / problems)
 READS = {"board", "graph", "status", "tail", "list", "wait", "digest", "resources", "questions", "problems", "watch",
          "task list", "task show", "req list", "req show", "goal show", "goal list", "plan decisions",
-         "rules show", "rules step", "rules list", "rules check"}
+         "rules show", "rules step", "rules list", "rules check", "ask list", "ask show"}
 EUREKA_REQ = {"req take", "req ask", "req sleep", "req rule", "req result", "req fail", "req reject", "req cancel",
               "eureka analyze"}                          # on a REQ of its own repo
 EUREKA_REQ_TASK = {"task continue", "task finish", "task abandon", "task note", "task hold", "answer", "verify",
@@ -27,7 +27,7 @@ TURN = {"req take", "req ask", "req rule", "req result", "task new"}  # these mo
 UNSURE = "eureka?"                   # a Eureka pane host whose owner cannot be told: owns nothing (reads, `log`)
 EUREKAS = ("eureka", UNSURE)
 KNOWS_OWNERS = True                  # the gate maps `e:<owner>` dirs: owner Eurekas may open (`eureka_ids.gate_ready`)
-_SUB = ("task_cmd", "goal_cmd", "req_cmd", "eureka_cmd", "idea_cmd", "problem_cmd", "plan_cmd", "op")
+_SUB = ("task_cmd", "goal_cmd", "req_cmd", "eureka_cmd", "idea_cmd", "problem_cmd", "plan_cmd", "ask_cmd", "op")
 
 
 def active():

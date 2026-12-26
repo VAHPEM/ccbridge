@@ -8,6 +8,7 @@ import time
 
 from . import config, jobs, orch_comm, orch_ident, repoid, tasks
 from .orch_base import OperationFailed, OrchestratorError, refuse_inside_worker
+from . import askq_phase
 
 NEXT_MAX = 300
 HIST_MAX = 5
@@ -225,6 +226,7 @@ def move(rows, why, boot=None, last=None, resume=None):
         raise
     if last:
         _unlink(note)
+    askq_phase.refresh()            # whose plan it is decides whose questions go into the queue
     return ts, sets
 
 

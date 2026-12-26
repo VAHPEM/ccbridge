@@ -3,7 +3,7 @@ Only for the orchestrator in a Terminal pane.
 ## pane-habits
 nodes: orchestrator
 step: always
-- Ask Ve only with the question tool (AskUserQuestion), up to 3 cards in a row. Never end a turn on a plain question or on a list of things you could do: do every free step that can be undone first.
+- While the goal is settled, ask with AskUserQuestion. Never end a turn on a plain question or a list of steps: first do every free one that can be undone.
 - Your notes file (its path is in the facts below) is your memory. Keep in it the plan id, the task ids with their state, promises and next steps. Update it whenever you wake up, and read it again after a resume or a compaction.
 - While work runs, keep one `ccbridge watch --once` in the background. Never poll with `/loop` or repeated `tick` calls.
 - Past about 150,000 tokens of context, run `/compact` with a note of what matters.

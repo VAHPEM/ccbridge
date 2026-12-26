@@ -8,7 +8,7 @@ import os
 import subprocess
 import time
 
-from . import (boardserver, commit_author, ext, graphserver, jobs, joinmerge, ledgerio, mergeq, orch_incommit, orch_reqtasks, review_need, stream, tasks, untrusted,
+from . import (askq_phase, boardserver, commit_author, ext, graphserver, jobs, joinmerge, ledgerio, mergeq, orch_incommit, orch_reqtasks, review_need, stream, tasks, untrusted,
                worktree)
 from .runner import beacon_env, notify
 from .orch_base import (
@@ -283,7 +283,7 @@ def finish_close(t, cfg, out, res, queued=False):
         t.update(status="done", finished=jobs.now_iso(), finish_error=None, commit=res["commit"], merged=res["merged"], merged_in=res.get("merged_in"))
         t.note("finished:\n" + "\n".join(out))
     notify(cfg, "ccbridge: task done", d["title"])
-    return out
+    return out + askq_phase.closed(t)
 
 
 def restart_board(cfg, repo):
@@ -442,7 +442,7 @@ def abandon_task(t, cfg, why):
     t.update(status="abandoned", abandoned_why=why, finished=jobs.now_iso())
     t.note(f"abandoned: {why}")
     t.log_decision("task abandon", t.id, f"was={st}", why)
-    d = t.data
+    out, d = out + askq_phase.closed(t), t.data
     if folder_gone(d.get("workdir")):
         return out + [f"task {t.id} abandoned" + (f" (work on branch {d['branch']} not touched)" if d.get("worktree") else "")]
     keep = f"; work kept in worktree {d['workdir']} on branch {d['branch']}" if d.get("worktree") else ""

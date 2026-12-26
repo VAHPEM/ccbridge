@@ -12,8 +12,8 @@ import subprocess
 import sys
 import time
 
-from . import (billing, box, config, jobkill, jobs, jobtokens, jobunit, jobversion, leanstart, localmodel, proctree, stream,
-               store_freeze, tasks, testenv_broker, traceon, worker_sandbox)
+from . import (apiday, billing, box, config, desk, jobkill, jobs, jobtokens, jobunit, jobversion, leanstart, localmodel, proctree,
+               store_freeze, stream, tasks, testenv_broker, traceon, worker_sandbox)
 from .contract import CONTRACT, job_contract
 from .ledgerio import PANE_VARS
 from .termlaunch import API_KEYS, SESSION_MARKERS, no_screen
@@ -147,7 +147,7 @@ def watch_mcp(meta, cfg=None):
     cfg = config.load() if cfg is None else cfg
     args = mcp_args(meta, cfg)
     if worker_sandbox.strips_beacon(args):
-        return [], {}, "mcp: trimmed MCP config lacks beacon: started untrimmed (no --strict-mcp-config)"
+        return [], {}, desk.lost(meta, "its MCP list has no `beacon`") or "mcp: trimmed MCP config lacks beacon: started untrimmed (no --strict-mcp-config)"
     return args, mcp_env(meta, cfg), None
 
 
@@ -280,11 +280,11 @@ def spawn_child(job, cmd, cwd, err, state, extra_env=None):
         from . import box_job
         child = box_job.start(job, cmd, state, **kw)        # the box, or no start at all
     else:
-        child = subprocess.Popen(cmd, **kw)
+        child = subprocess.Popen(apiday.bound(job, cmd, env), **kw)     # billing api: it ends with this runner
     state["child"], pid = child, box.pid(child)
     state["watch"] = jobkill.Watch(pid, state.get("tag")).start()   # G1: the job's processes, seen
     job.child_pid = pid
-    state["guard"] = localmodel.Guard(state["cfg"], child).start() if local else None
+    state["guard"] = localmodel.Guard(state["cfg"], child).start() if local else apiday.guard(job, state.get("cfg"), child)
     state["noting"] = jobversion.Noting(job)    # version and model now: this runner may not live to the end
     state["noting"].start()
     if stop_requested(job) or state.get("stop"):
@@ -424,7 +424,7 @@ def main(job_dir):
         else:
             status, result = run_claude(job, meta, cfg, state)
         guard = state.get("guard")
-        status, result = localmodel.finish(meta, guard.stop() if guard else "", status, result)
+        status, result = apiday.finish(job, *localmodel.finish(meta, guard.stop() if guard else "", status, result), guard)
     except localmodel.Refused as e:
         status, result = "failed", {"status": "failed", "error": str(e), "why": str(e), "cost_usd": 0.0}
     except Exception as e:  # noqa: BLE001 - always record an end, whatever went wrong
@@ -436,11 +436,11 @@ def main(job_dir):
         result["usage_note"] = f"usage not measured: {type(e).__name__}: {e}"[:300]
     if state.get("noting"):
         state["noting"].stop()
-    ran = jobversion.ran(job)
+    ran = dict(jobversion.ran(job), **apiday.closing(job, result))
     job.end(status, result, exit_code=result.get("exit_code"), session_id=result.get("session_id") or meta.get("session_id"), **ran)
+    apiday.go_on(job, result)       # at its API ceiling: the task goes on with the subscription
     cost = result.get("cost_usd")
-    notify(cfg, f"ccbridge: {status}", f"{meta.get('title', job.id)}"
-           + (f" (${cost:.2f})" if isinstance(cost, (int, float)) else ""))
+    notify(cfg, f"ccbridge: {status}", f"{meta.get('title', job.id)}" + (f" (${cost:.2f})" if isinstance(cost, (int, float)) else ""))
     traceon.end_job(state.get("relay"), job, status)       # last: nothing waits for Prometheus or Langfuse
     return 0
 

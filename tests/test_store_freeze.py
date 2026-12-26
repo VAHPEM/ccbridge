@@ -15,8 +15,8 @@ import pytest
 
 import store_both
 import store_home
-from ccbridge import (billing, cli, config, eureka_store, jobs, launchlog, localmodel, logs, merge_marks, mergeq, mergeq_outside, mergeq_run, names_store, orch_adopt,
-                      orch_base, orch_comm, orch_finish, orch_ident, orch_plans, orch_problems, reqbg_proc, resources, runner, small_path, stopall_bg,
+from ccbridge import (apikey, billing, cli, config, eureka_store, jobs, launchlog, localmodel, logs, merge_marks, mergeq, mergeq_outside, mergeq_run, names_store, orch_adopt,
+                      orch_base, orch_comm, orch_finish, orch_ident, orch_plans, orch_problems, orchestrator, reqbg_proc, resources, runner, small_path, stopall_bg,
                       store, store_freeze, store_kv, tasks)
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -290,6 +290,25 @@ def test_store_freeze_a_command_says_one_sentence(home, tmp_path, monkeypatch, c
     assert got == code, out[-800:]
     assert out.count("refused, nothing was written") == code, out[-800:]
     assert files(home) - before <= {"boot.json"}
+
+
+@pytest.mark.parametrize("op", ("set", "remove"))
+def test_store_freeze_the_api_key_stays_as_it_is(home, monkeypatch, capfd, op):
+    """Refused before anybody is asked for a key, and again at the write. A made-up key and no systemd-creds."""
+    made_up, asked, cred = "sk-ant-api00-" + "x" * 20, [], home / os.path.basename(apikey.path())
+    monkeypatch.setattr(orchestrator, "refuse_inside_worker", lambda *a, **k: None)
+    monkeypatch.setattr(billing, "keychain", lambda: False)
+    monkeypatch.setattr(apikey, "trouble", lambda: "")
+    monkeypatch.setattr(apikey, "_creds", lambda op, src, text=None, timeout=30: "blob" if op == "encrypt" else made_up)
+    monkeypatch.setattr(apikey, "_ask", lambda: asked.append(1) or made_up)
+    cred.write_text("old")
+    freeze(home)
+    assert cli.main(["apikey", op]) == 1 and "refused, nothing was written" in "".join(capfd.readouterr())
+    with pytest.raises(store.StoreError):
+        apikey.store(made_up)
+    assert cred.read_text() == "old" and not asked and not list(home.glob("*.tmp"))
+    thaw(home)
+    assert cli.main(["apikey", op]) == 0 and (cred.read_text() == "blob" if op == "set" else not cred.exists())
 
 
 def test_store_freeze_costs_little(home):

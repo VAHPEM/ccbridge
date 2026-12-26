@@ -121,6 +121,7 @@ def test_two_choices_at_once_are_both_kept(env):
 def test_an_idle_round_writes_nothing_and_asks_a_fixed_number(env, monkeypatch):
     """Also with REQs that wait, however many: their reasons stay, so does every version."""
     asked, real = [], store_tasks.rows
+    monkeypatch.setattr(repoid, "FRESH", float("inf"))             # no clock step inside a round: the repositories are not asked again
     monkeypatch.setattr(store_tasks, "rows", lambda sql, *a, **k: (asked.append(sql), real(sql, *a, **k))[1])
 
     def ask():

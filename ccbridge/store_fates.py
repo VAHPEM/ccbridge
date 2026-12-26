@@ -80,6 +80,7 @@ table    brake        (pause|stopall)\.json
 table    kv           pause-models\.json|stopall-notrec\.json|stray_ack\.json|ab/[^/]+\.json
 dropped  -            stray_ack\.lock|ab/[^/]+\.lock|orders/[^/]+\.json
 file     -            (pause|stopall)-(private|wait)(-[^/]+)?\.json(\.corrupt)?
+file     -            api_share\.(json|lock)|ccbridge-anthropic-api\.cred
 file     -            config\.(json|lock)|resources\.lock|pause(-on|-item|-start|-step|-models)?\.lock|pause-(step|models)\.(log|pid)
 file     -            stopall\.lock|restartall\.lock|stopall\.drive\.lock|stopall-driver\.(log|pid)|stopall-bg/.+|launchlog\.jsonl
 file     -            boot\.(json|lock)|clean_stop\.json|recover\.(lock|log)|graph-server\.(start\.json|kick\.json|pid|lock|log)
@@ -94,7 +95,7 @@ file     other        scratch/.+
 file     other        (reports|briefs|worktrees|audits|mast-stage)/.+
 file     -            term/.+
 """
-_TMP = re.compile(r"(.+?)\.(tmp\d*|[0-9a-f]{32})", re.S)        # an atomic write that was cut off, beside its file
+_TMP = re.compile(r"(.+?)\.((?:\d+\.)?tmp\d*|[0-9a-f]{32})", re.S)        # an atomic write that was cut off, beside its file
 TABLE = []
 for _line in _ROWS.strip().splitlines():
     if _line.strip():

@@ -101,7 +101,7 @@ def route_of(project, kind, rid):
 
 def labels(d, kind):
     out = [] if kind == "plan" else ["worktree" if d.get("worktree") else "checkout"]
-    out += [name for key, name in (("allow_labhand", "labhand"), ("mast", "mast"), ("allow_mac", "mac"))
+    out += [name for key, name in (("allow_labhand", "labhand"), ("mast", "mast"), ("allow_mac", "mac"), ("allow_desktop", "desktop"))
             if d.get(key)]
     out += ["small", f"model {d.get('model')}"] if small_path.is_small(d) else []
     return out

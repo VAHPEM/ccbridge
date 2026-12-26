@@ -329,11 +329,10 @@ orchestrator, not a sandbox.
   so one repo can never have two (`termsess.start` is idempotent under the pane's lock and flock).
 - Opening (`orch_reqs._open_pane` on `req new`, and `eureka open`): `eureka_pane.ensure_open(cfg, repo)` in the CLI
   process: (1) `termrepos.register(real)` if the repo is not a Terminal repo; (2) `boardserver.ensure_server(cfg)`
-  (launchd when the LaunchAgent is loaded: the pane's host is then attributed to the board, not to the caller's
-  process tree; LESSONS "TCC"); (3) a one-shot login: `termauth.new_login(port, termauth.ensure_secret(), ttl=120)` minted in
-  the CLI (Ve's process, the secret is 0600 Ve's), `GET /api/term/token` with that cookie, then
-  `POST /api/term/eureka {"repo": key, "op": "open"}` with cookie, `X-CCB-Token` and `Origin: http://127.0.0.1:<port>`;
-  (4) `termauth.revoke(value)` in a `finally` (never evicts Ve's browser logins). No board server -> `PaneError`.
+  (through the systemd user service when it is installed: the pane's host then belongs to the board, not to the caller's
+  process tree); (3) a one-shot login, `termauth.new_login(ttl=LOGIN_TTL)`, minted in the CLI (Ve's process), then
+  `POST /api/term/eureka {"repo": key, "op": "open"}` over the board's socket with it in the header `X-CCB-Login`;
+  (4) `termauth.revoke(value)` in a `finally` (it never evicts the window's login). No board server -> `PaneError`.
 - Server side (`webterm_eureka.post`): validates `op` in ("open", "close", "restart") and the key (`webterm.repo_path`), then
   `eureka_pane.server_open(key, rp)` = `termsess.start(key, rp, 7, fresh=True)`; `server_close(key)` =
   `termsess.forget(key, 7)`; a close with `"if_idle": true` (reap) keeps a released pane that is busy again, and any other whose repo has an
@@ -347,8 +346,8 @@ orchestrator, not a sandbox.
   termlaunch.session_for(repo, 7, fresh=True)>, initial_prompt(repo)]`. The initial prompt is claude's positional
   argument (interactive mode starts with it), so the page never types into the pane: "You are the Eureka
   orchestrator for <name> (<repo>). Start with `ccbridge req list --repo <repo> --open`, then arm `ccbridge watch`
-  with Monitor." `build_prompt` = `orchestrator_rules/eureka.md` + facts (repo, pane, ccbridge path, board link,
-  notes file `~/.ccbridge/scratch/eureka/<name>/notes.md`). `settings()`: edits allowed under
+  with Monitor." `build_prompt` = `orchestrator_rules/eureka.md` + facts (repo, pane, ccbridge path, the
+  command that shows the repo in the app, notes file `~/.ccbridge/scratch/eureka/<name>/notes.md`). `settings()`: edits allowed under
   `~/.ccbridge/scratch/eureka/`, Edit denied under `~/.ccbridge/eureka/` and `~/.ccbridge/term/` (its writes go
   through ccbridge only). No `--chrome`, no `--resume` (each open is a fresh conversation; state lives in the REQs; a restart, by the rules
   rounds or the page's button, resumes).
@@ -432,8 +431,8 @@ Hermetic (`tests/conftest.py`): `test_eureka_{store,cli,roles,tasks,watch,flows,
 `test_eureka_integration.py` (real `req new` -> `POST /api/term/eureka` -> role.json -> `caller_role` from a process
 under the pane's host -> `eureka close`). `test_eureka_flows.py` runs the acceptance scenarios (discovery,
 experiment, duplicate REQ, A/A, budget -> inconclusive) with the real analyze and role gate; only the pane opening is
-patched. Live acceptance: one run of each flow on `~/eureka-trial`, the Eureka pane visible in its Terminal tab on
-port 8765 (4-pane case included).
+patched. Live acceptance: one run of each flow on `~/eureka-trial`, the Eureka pane visible in the app's
+Terminal tab (4-pane case included).
 
 ## Write sets
 
@@ -446,7 +445,7 @@ and this integration task (docs, final contract, cross-task check, lessons).
 - The orchestrator acts as `orchestrator`, never `human`: kept. Eureka's ledger writes on `--req` tasks go through `ledgerio` as `orchestrator` like any pane; REQ decisions are logged in req.json `history` and, for `req ack --task T`, in T's `decisions.md` (`Task.log_decision`).
 - Worker-proposed problems wait: kept. `problem_approval` defaults are not changed for experiment runs; Eureka decides with `accept|reject` (MIN_REASON checked).
 - Workers cannot reach orchestrator commands: kept. Every new writing command calls `refuse_inside_worker()`; the Eureka pane passes only as a known pane host (ancestry, pid + start); the role gate narrows it further; jobs it starts carry their own tag and are refused.
-- The board server writes only via `/api/term/*`: kept. The pane is opened / closed by `POST /api/term/eureka` (loopback Host, login cookie, `X-CCB-Token`, own Origin); `/api/eureka.json` is read-only; auto-close uses the same endpoint; no background writer in the server.
+- The board server writes only via `/api/term/*`: kept. The pane is opened / closed by `POST /api/term/eureka` (over the board's socket, with a login); `/api/eureka.json` is read-only; auto-close uses the same endpoint; no background writer in the server.
 - Repo delete only moves to the Trash: kept, untouched; `termrepos.register` only adds a registry row. Delete and rename cover pane 7 because `termdelete` / `termrename` iterate `termrepos.PANES` (= `termsess.PANES`, now 0..7); both refuse while the repo has an open REQ (`in_use`): checked in pane tests.
 - One job per working tree: kept. `--req` and `--base` tasks force a worktree; `start_refusal` runs inside the same start-lock section, before the job's meta is written; `active_job_in` unchanged.
 - Ve's changes never swept into a task commit: kept. `--req` tasks cannot commit at all (`finish_refusal`); `--after` tasks start later from a fresh worktree / checkout check like any task.
@@ -466,7 +465,7 @@ and this integration task (docs, final contract, cross-task check, lessons).
 
 ## Risks
 
-1. Starting the pane from the CLI directly (`termsess.start` in the caller) would be simpler, but the host would inherit the caller's TCC responsible process (Desktop Commander's node, LESSONS). Recommended: open through the board server (launchd) with the one-shot login as designed; no board server -> REQ created, a WARNING line, `eureka open` later.
+1. Starting the pane from the CLI directly (`termsess.start` in the caller) would be simpler, but the host would belong to the caller's process tree. Recommended: open through the board server with the one-shot login as designed; no board server -> REQ created, a WARNING line, `eureka open` later.
 2. Commands added beyond the contract (`req take`, `req ask`, `req reply`, `req fail`, `req reject`) are needed for the A2A transitions the contract lists but gives no command for. Recommended: keep them (small, symmetric, logged).
 3. Budget overshoot: two `--req` tasks created together each get the full remaining budget as their beacon caps. Recommended: built: caps are recomputed at every job start and running arms hold theirs (`start_caps`); new starts are refused once nothing is left. Overshoot is bounded by the jobs already running (`claude -p --max-budget-usd` can pass its cap by one turn).
 4. Cost of a running job is only partly known (Claude Code writes `total_cost_usd` per finished session). Recommended: count finished sessions' results plus ended jobs' result.json; sessions count is exact (files in `sessions/`).

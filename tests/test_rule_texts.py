@@ -145,8 +145,7 @@ RULES = {
     "worker-build": (BUILDER, "always", ["never the whole suite", "a test that fails without it", r"`\.env`"]),
     "worker-subagents": (BUILDER, "always", ["at most one subagent may write", "only you call beacon's tools",
                                              "raw output as evidence"]),
-    "worker-browser": (BUILDER, "always", ["only to check this task's own page", "never type secrets", "ve's accounts",
-                                           "terminal tab"]),
+    "worker-browser": (BUILDER, "always", ["only to check this task's own page", "never type secrets", "ve's accounts"]),
     "fix-bug": (BUILDER, "bugfix", ["one command that goes red", "through the real path", "red without your fix",
                                     "see it refuse something real", "after three failed fixes, stop"]),
     "small-job": (SMALL, "always", ["one small change", "never change the check or a test to make it pass", "need_info",
@@ -203,9 +202,9 @@ RULES = {
 
 # what labhand is, and how the role gets it. Not `small`: its path refuses --allow-labhand; not `reader`: web tools only
 LABHAND = {
-    "orchestrator": ["worker with lab access", "`task new --allow-labhand` gives it", "ccbridge rules step lab"],
-    "app": ["worker with lab access", "`task new --allow-labhand` gives it", "ccbridge rules step lab"],
-    "builder": ["only a task made with `--allow-labhand` has it", r"tell the orchestrator \(`ask`\)",
+    "orchestrator": ["worker with lab access", "`task new --allow-labhand`", "ccbridge rules step lab"],
+    "app": ["worker with lab access", "`task new --allow-labhand`", "ccbridge rules step lab"],
+    "builder": ["`--allow-labhand`", "If you lack one", r"tell the orchestrator \(`ask`\)",
                 "never give up or hand the step to ve"],
     "reviewer": ["you have no labhand", "report what needs it as not exercised"],
     "eureka": ["a task's worker through `--allow-labhand`", "ccbridge rules step lab"],
@@ -242,7 +241,17 @@ def test_roles_that_can_never_have_labhand_are_not_told_of_it():
     assert set(rulepack.NODES) - set(LABHAND) == {"small", "reader"}
     assert ("allow_labhand", "--allow-labhand") in small_path.REFUSED
     assert "labhand" not in rulepack.pack("small") + rulepack.pack("reader")
-    assert "labhand-desktop" not in "".join(b["text"] for b in rulepack.blocks())      # not built yet
+
+
+def test_who_is_told_of_the_hidden_desktop():
+    """In the line on labhand, and nobody who cannot have it: a REQ task, a review and the short path are refused the flag."""
+    for node in rulepack.NODES:
+        lines = [ln for ln in rulepack.pack(node).splitlines() if "labhand-desktop" in ln]
+        if node not in ("orchestrator", "app", "builder"):
+            assert lines == [], node
+            continue
+        assert len(lines) == 1 and "the lab's Linux and Windows machines" in lines[0] and "`--allow-desktop`" in lines[0]
+    assert ("allow_desktop", "--allow-desktop") in small_path.REFUSED
 
 
 def test_every_block_is_pinned():

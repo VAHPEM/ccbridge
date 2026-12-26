@@ -2249,3 +2249,9 @@ Beside "A shared /tmp runs out of inodes, not of bytes" (above); the private one
 - **Trap:** the number in `/proc/<pid>/ns/mnt` goes to the next namespace as soon as the old one is gone. "Nobody is in it" met a parallel test's
   new box: 17 of 180 runs red, six at a time, then 0 of 180. **Rule:** hold the namespace's file open for as long as you compare its number.
 - **Trap:** a test file started with `&` in a shell script has SIGINT ignored: a Ctrl-C test is red there, and nowhere else.
+
+## A command that only its inner function's tests knew (27 Dec 2026)
+- **What happened:** the first real `ccbridge store import` stopped with an AttributeError before its first row: `cmd_import` took a constant from the
+  wrong module, and dropped `--take` and `--keep`. Every test and rehearsal had called `store_import.run`.
+- **Now:** `tests/test_store_import_command.py` runs the command with a stand-in `docker`, and checks that every `module.NAME` a store module takes from
+  another exists. **Rule:** a command needs a test through `cli.main`, and a rehearsal types the command a person will type.

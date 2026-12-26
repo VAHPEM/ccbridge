@@ -66,17 +66,19 @@ def look():
     return python, venv, package, ""
 
 
-def entry():
+def entry(system=False):
     """The server's MCP entry, or None. `-I`: a session's working folder is not on the import path (a `labhand` or `mcp` folder in the
-    project would run in the server's place), nor is anything PYTHONPATH names."""
-    python = look()[0]
-    return {"type": "stdio", "command": python, "args": ["-I", "-m", "labhand.desktop"], "env": {}} if python else None
+    project would run in the server's place), nor is anything PYTHONPATH names. `system`: with the `sys_*` tools, which act on this
+    machine itself, when the installed labhand has them (an older one refuses the option: no server at all). Only `pane_args` asks."""
+    python, _venv_dir, package, _why = look()
+    more = ["--system"] if system and os.path.isfile(os.path.join(package, "desktop", "system.py")) else []
+    return {"type": "stdio", "command": python, "args": ["-I", "-m", "labhand.desktop", *more], "env": {}} if python else None
 
 
 def pane_args():
-    """An orchestrator pane's option ([] without the server), not strict: the user's own servers stay. An option must follow it (the flag
-    takes a list)."""
-    e = entry()
+    """An orchestrator pane's option ([] without the server), with the system tools, not strict: the user's own servers stay. An option
+    must follow it (the flag takes a list)."""
+    e = entry(system=True)
     return ["--mcp-config", json.dumps({"mcpServers": {NAME: e}}, separators=(",", ":"))] if e else []
 
 

@@ -223,7 +223,8 @@ ccbridge board                    # every task and job, and what needs the orche
 - **A hidden desktop of this machine (`--allow-desktop`, Linux only):** the worker of such a task or `beacon` job gets the MCP
   server `labhand-desktop` of the labhand you registered (`python -m labhand.desktop` of its virtual environment): a GNOME
   session of its own that your screen does not show, to open and use our own or the distribution's programs. Orchestrator panes
-  always have it, beside your own servers; no other pane or worker does. It needs no hold and no setting. It is no sandbox: a program in it runs as you.
+  always have it, beside your own servers; no other pane or worker does. In a pane it also has the system tools (`sys_*`:
+  notifications, audio, services, processes, journal, GNOME settings; no sudo) when the installed labhand has them; a worker never has them. It needs no hold and no setting. It is no sandbox: a program in it runs as you.
   Refused, before anything is made, with `--untrusted`, `--mast`, `--allow-labhand`, a lab hold, `--req`, `--allow-mac`, with
   `worker_mcp_trim=false` or claude.ai connectors, and when labhand is not registered or has no hidden desktop;
   `ccbridge doctor`, row `labhand-desktop`, says which. Tested on x86-64; ARM64 is untested.
@@ -998,7 +999,7 @@ next action (one line, as text, clipped on the row) and an **orphan** badge with
 
 ## After a restart
 
-A job that was running when the Mac restarted (or shut down) is **lost**: it started before this boot and never
+A job that was running when the computer restarted (or shut down) is **lost**: it started before this boot and never
 recorded its end. A job whose runner macOS signalled at shutdown counts too: it recorded `stopped` with why
 `interrupted`, no `ccbridge stop` / Stop all asked for it (no `stop.requested`, not in Stop all's list), and it ended
 at most `recover_interrupt_window_s` (600 s) before the boot. The recover pass resumes each such job by itself,
@@ -1029,7 +1030,7 @@ at most `recover_interrupt_window_s` (600 s) before the boot. The recover pass r
 ## Pause, and while a game is open
 
 `ccbridge pause on` stops every running job, the merge queue's batch and background runs at once and keeps new work from
-starting, also after a Mac restart; panes, the board and VMs stay. Tasks asked for meanwhile are queued; `run`, `resume`
+starting, also after a computer restart; panes, the board and VMs stay. Tasks asked for meanwhile are queued; `run`, `resume`
 and `req bg start` are refused. `ccbridge pause off` starts again exactly what was stopped, then the queue.
 `ccbridge pause status` says paused, held or free.
 

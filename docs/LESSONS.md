@@ -1184,7 +1184,7 @@ How Terminal.app starts, keeps and names windows (macOS): `docs/macos/LESSONS.md
   trimmed at a trailing leave; a replay whose last leave is followed by printed text (a shell prompt, the restart
   separator) is left as is.
 - **A pane test socket path must fit macOS's 103 bytes.** Long pytest tmp paths broke `tests/test_pane_restore.py`;
-  it makes a short home (`tempfile.mkdtemp(prefix="ccbpr-", dir="/tmp")`).
+  it makes a short home (`tmp_owner.folder("ccbpr-", dir="/tmp")`).
 - **A filtered watch is still the pane's own watch.** After the 11 Dec 2026 restart pane 3 sat idle 40 min with its
   plan's job cut: its Monitor ran the skill's form `cd ~; ccbridge watch ... | grep --line-buffered -vE "..."; echo
   "watch ended"`, which `termscan.only_watch` called background work, so `intended.json` said `watch: false` and the
@@ -1855,7 +1855,7 @@ How Terminal.app starts, keeps and names windows (macOS): `docs/macos/LESSONS.md
 - **Trap:** a fake first on PATH does not hide the real program from a test that leaves the fake out. **Now:** `system_path`
   (`tests/test_run_linux_script.py`), a PATH without docker.
 - **Trap:** a test that runs `watch --plan` (it starts the board) on the default port finds Ve's own board on the Mac; where
-  none runs it leaves one there. **Now:** a free `CCBRIDGE_GRAPH_PORT`, and the pid in `graph-server.pid` is ended.
+  none runs it leaves one there. **Now:** `tests/board_http.py`'s `allow_board` (the last entry of this file).
 
 ## Containers, a loaded model and a game (P73, P75, Dec 2026)
 - **Trap: a test container without a network.** Every board a test starts runs `recover`, which waits up to 10 minutes for
@@ -2075,6 +2075,28 @@ How Terminal.app starts, keeps and names windows (macOS): `docs/macos/LESSONS.md
 - **Showed up:** one test of 1,700, once in several runs, after the tests' HTTP client moved from the port to the socket.
 - **Rule:** a client of the socket ignores a broken write and reads the answer (`boardsock.request`,
   `board_http.BoardConnection.send`); no answer there is the error. Test it with a body larger than the socket's buffer.
+
+## Tests that started a board without asking (26 Dec 2026)
+- **Trap:** `req new`, `plan new`, `graph`, a task's start and the watch make sure that this home's board runs. In a test home
+  with the default port, the user's own board answered there ("other code: left alone"), so no test ever started one.
+- **Showed up:** when each home got its own socket, the merge queue's suite ended with "a process left running" for 11
+  tests that had passed. On the old code with the default port free, one board is left as well.
+- **Now:** the suite's shim (`tests/childshim/usercustomize.py`) refuses the start in the test process and in every child;
+  a test that wants a board calls `board_http.allow_board`, which also ends it.
+  **Rule:** a suite that is green only while the user's own program runs is not hermetic: run it once without that program.
+
+## A selection in xterm.js that vanished by itself (26 Dec 2026)
+- **Trap:** xterm.js counts a mouse report as the user's input, and input ends the selection. With mode 1003 on, the first
+  hover after a drag cleared the highlight. It also clears it, and ends a drag under way, at every DECSET of a mouse mode,
+  even one that is already on; a program may send those at any time.
+- **Trap:** the selection is a place, not a text: after the program printed there, the copy was the new text.
+- **Trap:** the first repair played the press again after every `CSI ? h/l`, also for a hidden cursor. xterm starts an
+  interval timer at each press, so every frame during a drag left one running, and after a scroll the press hit other text.
+- **Now:** `web/term_select.js` keeps the text of the release, puts the highlight back after a hover, and keeps xterm from
+  ending a drag at a mouse mode, so nothing is played again.
+- **Rule:** a test of a selection moves the mouse, prints over it and sets the modes again before it copies, and prints
+  whole frames (cursor, synchronized output, a scroll) while the button is down. In
+  `Input.dispatchMouseEvent` a `mouseMoved` with `button="left"` is a drag; a hover needs `button="none"`.
 
 ## A test that passed only while its process was dying (26 Dec 2026)
 - **Trap:** a detached process of a test had no way to the store's client. It gave up a moment after its start, and the test was

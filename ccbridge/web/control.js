@@ -12,7 +12,7 @@
    (title); Stop all offers only "Stop now", Restart all cancels the stop. Restart:
    what comes back (?preview=restart) and the orphan plans, a checkbox each (checked when suggested) -> POST
    {"action": "restart", "adopt": [checked plan ids]}. Results show in the dialog. The calls go through
-   board_repo_dialog.js's makeApi (login cookie + X-CCB-Token). Every server text goes in with textContent. Under node
+   board_repo_dialog.js's makeApi. Every server text goes in with textContent. Under node
    (`module` defined) the logic is exported for tests/test_web_control.py; in the page it is window.ccbControl. */
 (function () {
   "use strict";
@@ -75,7 +75,7 @@
    *  the clock for a safe stop's countdown. */
   function headView(st, err, nowMs) {
     if (!st || typeof st !== "object") {
-      const why = err === "locked" ? "The Terminal login is needed first: run " + RD.OPEN_CMD + " and open its link"
+      const why = err === "locked" ? "The Terminal login is over. " + RD.LOCKED
         : err ? "Stop all / Restart all: " + err : "Reading the state…";
       return { label: "", cls: "ctl", stop: false, restart: false, restartText: "Restart all", stopTitle: why, restartTitle: why,
         pause: false, pauseText: "Pause", pauseTitle: why };
@@ -306,7 +306,7 @@
       try { j = await api("GET", URL + "?preview=" + kind); } catch (e) {
         if (S.dlg !== d) return d;
         body.replaceChildren(el("p", "ctlerr", errOf(e) === "locked"
-          ? "The Terminal login is needed first: in a terminal on this computer run " + RD.OPEN_CMD + " and open the link it prints."
+          ? "The Terminal login is over. " + RD.LOCKED
           : "Could not read what it would " + (stop || pz ? "stop" : "start") + ": " + errOf(e)));
         no.textContent = "Close";
         return d;
@@ -319,7 +319,7 @@
       const g = typeof pre.grace_min === "number" && isFinite(pre.grace_min) && pre.grace_min >= 0 ? Math.round(pre.grace_min * 10) / 10 : 5;
       if (stop && !safe) ok.textContent = "Stop all (safe, up to " + g + " min)";
       const blocked = pz ? headView(S.st, "", now()) : null;
-      if (blocked && !blocked.pause) {                     // stopped meanwhile (another tab, phone, CLI): nothing to pause
+      if (blocked && !blocked.pause) {                     // stopped meanwhile (another window, CLI): nothing to pause
         d.body.append(el("p", "ctlerr", blocked.pauseTitle));
         return d;
       }
@@ -364,7 +364,7 @@
       doc.body.append(bk);
       try { d.no.focus(); } catch (e) { /* no focus */ }
       let r = null, err = "";
-      try { r = await api("POST", URL, { action: "continue" }); } catch (e) { err = errOf(e) === "locked" ? "the Terminal login is needed (" + RD.OPEN_CMD + ")" : errOf(e); }
+      try { r = await api("POST", URL, { action: "continue" }); } catch (e) { err = errOf(e) === "locked" ? "the Terminal login is over. " + RD.LOCKED : errOf(e); }
       S.at = -Infinity;
       tick(true);
       if (S.dlg !== d) return d;
@@ -443,7 +443,7 @@
       d.ok.textContent = pz ? "Pausing…" : stop ? "Stopping…" : "Restarting…";
       try { d.no.focus(); } catch (e) { /* no focus */ }
       let r = null, err = "";
-      try { r = await api("POST", URL, body); } catch (e) { err = errOf(e) === "locked" ? "the Terminal login is needed (" + RD.OPEN_CMD + ")" : errOf(e); }
+      try { r = await api("POST", URL, body); } catch (e) { err = errOf(e) === "locked" ? "the Terminal login is over. " + RD.LOCKED : errOf(e); }
       S.at = -Infinity;                                   // a read in flight now: the next board poll reads again
       tick(true);
       if (S.dlg !== d) return;

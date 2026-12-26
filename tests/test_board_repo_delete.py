@@ -26,15 +26,14 @@ SETUP = """
     const R = {"/api/runs.json": {status: 200, body: runs}};
     const t = await D.page("#/plans", R, {repoDialog: require(%s)});
     t.routes = R;
-    t.srv.handlers["/api/term/token"] = async () => extra.noLogin ? {status: 401, body: {error: "locked"}} : {status: 200, body: {token: "tok1"}};
     t.srv.handlers["/api/term/repos/delete"] = async (o) => {
-      const b = JSON.parse(o.body); calls.push(["delete", b, o.headers["X-CCB-Token"]]);
+      const b = JSON.parse(o.body); calls.push(["delete", b]); if (extra.noLogin) return {status: 401, body: {error: "locked"}};
       if (b.confirm === undefined) return {status: 200, body: {name: "ccbridge", path: "/Users/ve/ccbridge", dirty: !!extra.dirty,
         refusal: extra.refusal || null, history: extra.history || {tasks: 3, open: 0}}};
       return {status: 200, body: {trashed_to: "/t", history_trashed_to: "/h", history_error: null}};
     };
     t.srv.handlers["/api/term/repos/forget"] = async (o) => {
-      const b = JSON.parse(o.body); calls.push(["forget", b, o.headers["X-CCB-Token"]]);
+      const b = JSON.parse(o.body); calls.push(["forget", b]);
       if (b.confirm === undefined) return {status: 200, body: {name: "mast", path: b.path, unlisted: "missing",
         history: {tasks: 2, open: 0}, refusal: extra.refusal || null}};
       return {status: 200, body: {name: "mast", path: b.path, trashed_to: "/t", moved: 2}};
@@ -75,8 +74,8 @@ class TestBoardRepoDelete(unittest.TestCase):
         self.assertIn("uncommitted changes", out["shown"][2])
         self.assertEqual(out["focus"], "Cancel")
         self.assertEqual(out["early"], 0)
-        self.assertEqual(out["calls"][0], ["delete", {"repo": "0123456789ab"}, "tok1"])
-        self.assertEqual(out["calls"][1], ["delete", {"repo": "0123456789ab", "confirm": "ccbridge"}, "tok1"])
+        self.assertEqual(out["calls"][0], ["delete", {"repo": "0123456789ab"}])
+        self.assertEqual(out["calls"][1], ["delete", {"repo": "0123456789ab", "confirm": "ccbridge"}])
         self.assertFalse(out["open"])
         self.assertEqual(out["hash0"], out["hash"])             # no navigation, the Terminal tab is not opened
 
@@ -92,8 +91,8 @@ class TestBoardRepoDelete(unittest.TestCase):
         self.assertIn("It cannot be deleted: a task is open in this repo", out["refused"]["ps"])
         self.assertFalse(out["refused"]["ok"])
         self.assertTrue(out["refused"]["close"])
-        self.assertTrue(any("ccbridge term open" in s for s in out["locked"]))
-        self.assertEqual(out["calls"], 0)
+        self.assertTrue(any("Press F5 to log in again" in s for s in out["locked"]))
+        self.assertEqual(out["calls"], 1)                       # the preview, refused: nothing more was sent
         self.assertFalse(out["ok"])
 
     def test_repo_delete_row_leaves_without_reload(self):
@@ -137,7 +136,7 @@ class TestBoardRepoDelete(unittest.TestCase):
         self.assertEqual(out["shown"][0], "Remove “mast” from the list?")
         self.assertTrue(any("2 runs' history moves to the Trash" in s for s in out["shown"]))
         self.assertEqual(out["calls"][0][1], {"path": "/Users/ve/mast"})
-        self.assertEqual(out["calls"][1], ["forget", {"path": "/Users/ve/mast", "confirm": "mast"}, "tok1"])
+        self.assertEqual(out["calls"][1], ["forget", {"path": "/Users/ve/mast", "confirm": "mast"}])
         self.assertTrue(out["gone"])
         self.assertFalse(out["open"])
 

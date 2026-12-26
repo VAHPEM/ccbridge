@@ -45,7 +45,7 @@ def task_view(cfg, t, held=None, queued=None, st=None, info=None):
             queued, info = resources.queued_view(cfg=cfg)
         info, ids = info or {}, [q.id for q in queued]
         levels = {k: w["level"] for k, w in info.items()}
-        bl = resources.blockers(t.id, holds, held, queued) if holds else []
+        bl = resources.blockers(t.id, resources.claims(d), held, queued)
         waiting = resources.explain(t.id, bl, info, cfg, time.time()) if bl else ""   # not the orchestrator's move
         prev = ids[ids.index(t.id) - 1] if t.id in ids[1:] else None       # the arbiter's order (resources.py)
         arb = "" if bl else "; ".join(x for x in (f"behind {prev} ({levels[prev]})" if prev in levels else "",

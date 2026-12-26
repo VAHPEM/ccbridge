@@ -3,14 +3,12 @@
 104 bytes), a board server on a thread with one repo in its repo list, a harmless pane command (never `claude`),
 a raw WebSocket client (masked frames) and the cleanup that stops every pane host a test started."""
 import base64
-import http.client
 import json
 import os
 import signal
 import socket
 import struct
 import sys
-import threading
 import time
 import unittest
 from pathlib import Path
@@ -20,9 +18,8 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
 import tmp_owner  # noqa: E402
-from ccbridge import boardsock, graphserver, proctree, ptyhost, termauth, termsess  # noqa: E402
-from board_http import BoardConnection, on_thread  # noqa: E402
-from ports import own_port  # noqa: E402
+from ccbridge import boardsock, ptyhost, termauth, termsess  # noqa: E402
+from board_http import BoardConnection, serve  # noqa: E402
 
 PATH = "/usr/bin:/bin:/usr/sbin:/sbin"
 
@@ -124,10 +121,23 @@ class TermBase(unittest.TestCase):
         self.addCleanup(p2.stop)
 
 
+def no_machine(test):
+    """The board's page asks for the machine's numbers: none of the real one's. Call it before `ServerBase.setUp` (it ends after the
+    server has)."""
+    from ccbridge import machine_local, webmachine
+    webmachine.forget()
+    test.addCleanup(webmachine.forget)
+    for name, new in (("cards", machine_local.Kept(lambda: None, 10)), ("watch_backup", lambda: None),
+                      ("programs", lambda: []), ("PROC", "/nonexistent"),
+                      ("next_backup", machine_local.Kept(lambda: None, 300))):
+        p = mock.patch.object(machine_local, name, new)
+        p.start()
+        test.addCleanup(p.stop)
+
+
 class ServerBase(TermBase):
-    """TermBase + a board server on a thread whose repo list holds `self.repo` as key "repo". On Linux it also serves its
-    private socket, and `req` / `ws` go there; `OVER_PORT = True`: over the port."""
-    OVER_PORT = False
+    """TermBase + a board server on a thread, on the private socket of its home, whose repo list holds `self.repo` as key "repo".
+    `self.login`: a login of its own."""
 
     def setUp(self):
         super().setUp()
@@ -137,17 +147,8 @@ class ServerBase(TermBase):
         (self.web / "index.html").write_text("<!doctype html><title>board</title>")
         self.task("t-a", self.repo)
         self.key = key_of(self.repo)
-        self.port = own_port(self.addCleanup)
-        self.srv = graphserver.make_server(self.port, self.runs, web_dir=self.web)
-        th = threading.Thread(target=self.srv.serve_forever, args=(0.05,), daemon=True)
-        th.start()
-        self.addCleanup(lambda: (self.srv.shutdown(), self.srv.server_close()))
-        self.local = None
-        if proctree._linux():
-            self.local = on_thread(self.srv.RequestHandlerClass, self.addCleanup)
-        self.origin = f"http://127.0.0.1:{self.port}"
-        self.secret = termauth.ensure_secret()     # the browser of these tests is logged in (R1 F1)
-        self.cookie = f"{termauth.cookie_name(self.port)}={termauth.new_login(self.port, self.secret)}"
+        self.srv = serve(self.runs, self.addCleanup, web_dir=self.web)
+        self.login = termauth.new_login()
 
     def task(self, tid, repo, ts=1_700_000_010):
         d = {"id": tid, "title": tid, "status": "new", "jobs": [], "created_ts": ts,
@@ -156,16 +157,10 @@ class ServerBase(TermBase):
         (self.home / "tasks" / tid / "task.json").write_text(json.dumps(d))
         (self.runs / tid).mkdir(exist_ok=True)
 
-    @property
-    def token(self):
-        return self.srv.RequestHandlerClass.term_token
-
-    def req(self, path, method="GET", host=None, headers=None, body=None):
-        c = http.client.HTTPConnection("127.0.0.1", self.port, timeout=30) if self.by_port() else \
-            BoardConnection(timeout=30)
+    def req(self, path, method="GET", headers=None, body=None):
+        c = BoardConnection(timeout=30)
         try:
             c.putrequest(method, path, skip_host=True, skip_accept_encoding=True)
-            c.putheader("Host", host or f"127.0.0.1:{self.port}")
             data = json.dumps(body).encode() if isinstance(body, (dict, list)) else body
             for k, v in (headers or {}).items():
                 c.putheader(k, v)
@@ -178,34 +173,33 @@ class ServerBase(TermBase):
         finally:
             c.close()
 
-    def by_port(self):
-        """Also when a test put another server in place of `self.srv`: the socket still has the first one's."""
-        return self.OVER_PORT or self.local is None or self.local.RequestHandlerClass is not self.srv.RequestHandlerClass
-
     def auth(self, **extra):
-        return dict({"X-CCB-Token": self.token, "Origin": self.origin, "Cookie": self.cookie}, **extra)
+        return dict({boardsock.LOGIN: self.login}, **extra)
 
     def post(self, path, body, **headers):
         st, h, b = self.req(path, "POST", headers=self.auth(**headers), body=body)
         return st, json.loads(b) if b else None
 
-    def ws(self, query, origin=True, headers=None, host=None, cookie=True):
-        headers = dict({"Cookie": self.cookie} if cookie is True else {"Cookie": cookie} if cookie else {},
-                       **(headers or {}))
-        return WSClient(self.port, query, origin=self.origin if origin is True else origin, headers=headers,
-                        host=host, sock=None if self.by_port() else boardsock.connect(timeout=10))
+    def locked_out(self, path, method="GET", body=None):
+        """Without a login, with a wrong one and with what let a browser in before, the answer is 401."""
+        for headers in ({}, {boardsock.LOGIN: "0" * 64}, {"Cookie": f"ccb_term_1={self.login}", "X-CCB-Token": self.login}):
+            st, _, b = self.req(path, method, headers=headers, body=body)
+            self.assertEqual((st, json.loads(b)), (401, {"error": "locked"}), (method, path, sorted(headers)))
+
+    def ws(self, query, headers=None, login=True):
+        """`login`: True the test's own, None none, or a value."""
+        mine = self.login if login is True else login
+        return WSClient(query, dict({boardsock.LOGIN: mine} if mine else {}, **(headers or {})))
 
 
 class WSClient:
     """A raw RFC 6455 client: masked frames, reads server frames (unmasked)."""
 
-    def __init__(self, port, path, origin=None, headers=None, host=None, sock=None):
-        self.s = sock or socket.create_connection(("127.0.0.1", port), timeout=10)
+    def __init__(self, path, headers=None, connect=None):
+        self.s = connect() if connect else boardsock.connect(timeout=10)
         key = base64.b64encode(os.urandom(16)).decode()
-        lines = [f"GET {path} HTTP/1.1", f"Host: {host or f'127.0.0.1:{port}'}", "Upgrade: websocket",
+        lines = [f"GET {path} HTTP/1.1", "Host: localhost", "Upgrade: websocket",
                  "Connection: Upgrade", f"Sec-WebSocket-Key: {key}", "Sec-WebSocket-Version: 13"]
-        if origin:
-            lines.append(f"Origin: {origin}")
         lines += [f"{k}: {v}" for k, v in (headers or {}).items()]
         self.s.sendall(("\r\n".join(lines) + "\r\n\r\n").encode())
         self.buf = b""

@@ -187,7 +187,7 @@ LINUX_PROGRAMS = (      # program (None: `proctree.PS`), the Debian / Kali packa
     ("git", "git", "FAIL", "tasks, worktrees and merges need it"),
     (None, "procps", "FAIL", "ccbridge finds its jobs and panes with it"),
     ("rsync", "rsync", "WARN", "`ccbridge refresh-frozen` needs it"),
-    ("xdg-open", "xdg-utils", "WARN", "`ccbridge term open` opens the browser with it"))
+    ("xdg-open", "xdg-utils", "WARN", "links in the app open in the browser with it"))
 LINUX_VENV = ("python3 -m venv ~/venvs/beacon && ~/venvs/beacon/bin/pip install 'mcp>=1.7,<3'; then "
               "~/beacon-frozen/py runs that Python (README, Linux)")      # beacon's pyproject: the range it supports
 LINUX_CLAUDE = "curl -fsSL https://claude.ai/install.sh | bash"
@@ -299,16 +299,13 @@ def cmd_doctor(args):
     row("INFO", "frozen copy", frozen_row(cfg))
     from . import labcheck
     row(*labcheck.doctor_row(cfg))
-    from . import autostart_linux, boardserver
+    from . import autostart_linux
     try:
         if linux:
             for r in autostart_linux.doctor_rows(cfg):
                 row(*r)
-        else:
-            level, detail = boardserver.launchd_row(cfg)
-            row(level, "board started by launchd", detail)
     except Exception as e:  # noqa: BLE001 - a doctor row never breaks doctor
-        row("WARN", f"board started by {boardserver.manager()}", f"could not tell: {e}")
+        row("WARN", "board started by systemd", f"could not tell: {e}")
     from . import jobunit
     jobunit.doctor_rows(cfg, row)
     if not linux:

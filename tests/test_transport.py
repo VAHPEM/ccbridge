@@ -157,24 +157,6 @@ class Transport(unittest.TestCase):
         self.assertTrue(out)
 
     # ---- without a shell
-    def test_transport_without_a_shell_a_websocket(self):
-        out = self.js("""const w = browser(), p = w.pane("e:a b"), ws = WS.all[0];
-          ws.readyState = 1; ws.on.open(); ws.on.message({data: "t"}); ws.on.message({data: new Uint8Array([65, 66]).buffer});
-          const sent = p.s.send("in"); ws.readyState = 3; ws.on.close({code: 1008, reason: "logged out"});
-          const s = browser({protocol: "https:", host: "h"}); s.t.openPane({repo: "x/y", pane: 0});
-          return {url: ws.url, kind: ws.binaryType, log: p.log, sent, out: ws.sent, late: p.s.send("x"), tls: WS.all[1].url, posts: w.sent};""")
-        self.assertEqual(out, {"url": "ws://127.0.0.1:1/api/term/ws?repo=r&pane=e%3Aa%20b", "kind": "arraybuffer",
-                               "log": ["open", "t:t", "b:AB", "c:1008:logged out"], "sent": True, "out": ["in"], "late": False,
-                               "tls": "wss://h/api/term/ws?repo=x%2Fy&pane=0", "posts": []})
-
-    def test_transport_without_a_shell_close_refusal_and_hold(self):
-        out = self.js("""const w = browser(), p = w.pane(1), ws = WS.all[0]; ws.on.open(); p.s.close(); ws.on.close({code: 1000});
-          let go; const h = w.pane(1, {ondata: () => new Promise((r) => { go = r; })}), hs = WS.all[1]; hs.on.open();
-          hs.on.message({data: new ArrayBuffer(1)}); hs.on.message({data: "after"}); await settle(); const before = h.log.slice(); go(); await settle();
-          WS.refuse = true; const q = w.t.openPane({repo: "r", pane: 1}), got = []; q.onclose = (c) => got.push(c.code); await settle();
-          return {closed: ws.closed, log: p.log, before, after: h.log, got};""")
-        self.assertEqual(out, {"closed": True, "log": ["open"], "before": ["open"], "after": ["open", "t:after"], "got": [1006]})
-
 
 class OneFile(unittest.TestCase):
     def test_transport_is_the_only_page_file_that_names_the_ways_out(self):
@@ -216,14 +198,13 @@ class InChrome(ServerBase):
             p.start()
             self.addCleanup(p.stop)
         super().setUp()
-        self.local.RequestHandlerClass.web_dir = str(WEB)             # the real pages, over the board's own socket
-        self.login = self.cookie.split("=", 1)[1]
+        self.srv.RequestHandlerClass.web_dir = str(WEB)             # the real pages, over the board's own socket
         for n in (1, 2):
             status, got = self.post("/api/term/start", {"repo": self.key, "pane": n})
             self.assertEqual(status, 200, got)
 
     def page(self, path="/"):
-        return chrome_shell.page(self.port, self.login, path)
+        return chrome_shell.page(self.login, path)
 
     def test_transport_in_chrome_streams_are_whole_and_a_reload_ends_them(self):
         want = "".join("line %d of the flood\n" % i for i in range(1, self.LINES + 1)).encode()

@@ -24,8 +24,8 @@ OWNER = ".ccb-owner"
 RUN_PREFIX = "ccbt-"
 PREFIXES = ("ccbt", "cct", "trp", "bakeoff-judge-", "bakeoff-mini-", "bakeoff-relay-", "bakeoff-tree-",
             "ccb-deskapp-", "ccb-linuxdoc-", "ccb-mq-", "ccb-probe-", "ccb-stray-", "ccbhm", "ccbo", "ccbpr-",
-            "ccbridge-chrome-", "ccbridge-graph-", "ccbridge-names-", "ccbridge-ovkind-", "ccbridge-ovwake-",
-            "ccbridge-ovwatch-", "ccbridge-remote-", "ccbridge-test-", "ccbridge-tpn-", "ccbridge-usage-",
+            "ccbridge-chrome-", "ccbridge-graph-", "ccbridge-names-", "ccbridge-no-tcp-", "ccbridge-ovkind-", "ccbridge-ovwake-",
+            "ccbridge-ovwatch-", "ccbridge-test-", "ccbridge-tpn-", "ccbridge-usage-",
             "ccbridge-webapi-", "ccbridge-win-", "rev3-")     # what `sweep` looks at; `RUN_PREFIX` is a ccbt
 KEPT = 10
 RUN = None          # this process's run folder (`run_folder`)

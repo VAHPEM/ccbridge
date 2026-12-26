@@ -98,7 +98,8 @@ def test_a_merge_suite_runs_as_it_did(off, calls, tmp_path):
     assert mergeq_patch.run_suite(f"sh {script}", str(off.wt), out, 60) == (True, [])
     assert out.read_text() == "outside\n"
     argv, kw = next(c for c in calls if c[0] == ["sh", str(script)])
-    assert set(kw) == {"cwd", "stdin", "stdout", "stderr", "start_new_session"}
+    assert set(kw) == {"cwd", "env", "stdin", "stdout", "stderr", "start_new_session"}
+    assert kw["env"] == dict(os.environ, CCBRIDGE_SUITE_TMP="shared")          # the queue's switch, else what it inherited before
 
 
 def test_a_req_run_keeps_its_own_sandbox(off, monkeypatch):

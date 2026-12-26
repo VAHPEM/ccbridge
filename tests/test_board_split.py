@@ -18,7 +18,7 @@ MAX_LINES = 500
 # what board.js exported to node before the split: the test hooks keep their names
 HOOKS = """createApp validRunId validProblemId validProject iconClass runIcon nodeWord parseWave stripTitle runApi safeHref
 nextDelay normalizeRuns normalizeGraph planOf tasksOfPlan problemsOf childrenOf waveColumns planLayout chunk COL_MAX
-unlinkedTasks repoRuns sideCounts matchText runMatches tabTitle parseRoute takeSecret routeHash runRoute fmtDur fmtWhen
+unlinkedTasks repoRuns sideCounts matchText runMatches tabTitle parseRoute routeHash runRoute fmtDur fmtWhen
 fmtAgo fmtCtx sparkLevels progressText shortHome nodeLog nodeDecisions timelineItems isRunning needSentence
 handlingSentence handlingChip isCliHint pageOf liveDur PAGE_ROWS normalizeEureka eurekaFor
 budgetText statusWord fmtTokens normTokens termProject repoPlans DONE_PLANS ALERT_CHIP

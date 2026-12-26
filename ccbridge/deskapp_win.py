@@ -3,8 +3,8 @@
 fake one). Everything that needs no window is in `deskapp`; the page reaches the board through `deskapp_scheme` (requests)
 and `deskapp_panes` (panes), over the board's socket: no TCP connection is made.
 
-One `Gtk.Application` per user (`APP_ID` on the session bus): a second start only activates the first, which comes to
-the front. The page is WebKit's only one; other origins never load (`on_policy`). In full screen a slim bar at the
+One `Gtk.Application` per ccbridge home (`deskapp.bus_name` on the session bus): a second start only activates the first, which
+comes to the front; with `--route` it shows that page (`deskapp_route`: the action `route`, sent over the bus without a display). The page is WebKit's only one; other origins never load (`on_policy`). In full screen a slim bar at the
 top holds Reload, Exit full screen, Minimize and Close; a normal window has them in its title bar. Keys: F11, F5 (Reload;
 Ctrl+R stays the shell's) and Ctrl+Shift+C / Ctrl+Shift+V as in every Linux terminal; all others go to the page, a held
 Backspace only as fast as the page takes it (`too_fast`). Closing the window ends only this
@@ -15,7 +15,8 @@ import sys
 import threading
 import time
 
-from . import config, deskapp, deskapp_panes, deskapp_scheme, orchestrator
+from . import boardsock, deskapp, deskapp_panes, deskapp_route, deskapp_scheme, orchestrator
+from .deskapp_scheme import PASTE_JS, TAKEN_JS
 
 # the board is dark whatever the system says (web/shell.css --p-bg): so is the window before the page has loaded
 BACK = "#0a0d13"
@@ -30,28 +31,6 @@ CSS = b"""
 .ccstatus .title { font-size: 20px; font-weight: bold; }
 """
 
-# The middle click's paste, `text` = the primary selection: into the terminal or the text field under the pointer
-PASTE_JS = """
-const el = document.elementFromPoint(x, y), term = el && el.closest(".xterm");
-const box = term ? term.querySelector("textarea") : el && el.closest("input, textarea");
-if (!box) return;
-box.focus();
-if (!term) { document.execCommand("insertText", false, text); return; }
-const data = new DataTransfer();
-data.setData("text/plain", text);
-box.dispatchEvent(new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true }));
-"""
-
-# Resolves when the page gets the Backspace sent after it: one waiter for each, in order. Sent before the key itself
-TAKEN_JS = """
-if (!window.ccbTaken) {
-  window.ccbTaken = [];
-  addEventListener("keydown", (e) => {        // `code`: also one the input method took (keydown 229)
-    if ((e.code === "Backspace" || e.key === "Backspace") && ccbTaken.length) ccbTaken.shift()();
-  }, true);
-}
-await new Promise((taken) => ccbTaken.push(taken));
-"""
 UNTAKEN = 2           # this many Backspaces on the way to the page: a repeat more would only queue
 ANSWER_S = 1.0
 SMALLEST = (700, 500)
@@ -72,29 +51,26 @@ def in_thread(work):
     threading.Thread(target=work, daemon=True).start()
 
 
-def connect():
-    from . import boardsock
-    return boardsock.connect()
-
-
 class App:
-    def __init__(self, g, port, background=in_thread):
-        self.g, self.port, self.background = g, int(port), background
+    def __init__(self, g, route=None, background=in_thread):
+        self.g, self.route, self.background = g, route, background     # `route`: a page asked for and not shown yet
         self.state = deskapp.load_state()
         self.win = self.web = self.login = None
-        self.busy = self.closing = self.on_link = self.pasting = False
+        self.busy = self.closing = self.on_link = self.pasting = self.loaded = False
         self.down = set()                 # F5 and Backspace while held, by hardware code
         self.scheme = deskapp_scheme.Scheme(g, self.headers, self.soon)
-        self.panes = deskapp_panes.Panes(connect, self.headers, self.soon,
+        self.panes = deskapp_panes.Panes(boardsock.connect, self.headers, self.soon,
                                          lambda script, done: deskapp_scheme.in_page(self.web, script, done))
         self.untaken, self.sent_at = 0, 0.0         # Backspaces the page has not taken yet, when the last one went
-        self.app = g.Gtk.Application(application_id=deskapp.APP_ID)
+        self.app = g.Gtk.Application(application_id=deskapp.bus_name())
         self.app.connect("activate", self.on_activate)
         self.app.connect("shutdown", self.on_shutdown)
+        self.app.add_action(deskapp_route.action(g, self.on_route))
 
     def run(self):
         for sig in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):      # the login record is dropped then too
             self.g.GLib.unix_signal_add(self.g.GLib.PRIORITY_DEFAULT, sig, self.on_signal)
+        deskapp_route.register(self.g, self.app, self.route)
         return self.app.run(None)
 
     def soon(self, fn, *args):
@@ -105,7 +81,7 @@ class App:
         self.g.GLib.idle_add(once, priority=self.g.GLib.PRIORITY_DEFAULT)
 
     def headers(self):
-        return deskapp.headers(self.port, self.login)
+        return deskapp.headers(self.login)
 
     def on_signal(self):
         self.close()
@@ -119,6 +95,20 @@ class App:
             self.show_bar()
             self.start()
         self.win.present()                # a second start: the open window comes to the front
+
+    def on_route(self, _action, value):
+        """Another process asks for a page (`deskapp_route.hand_over`)."""
+        route = value.get_string()
+        if deskapp.is_route(route) and not self.closing:
+            self.route = route
+            self.on_activate(self.app)
+            self.show_route()
+
+    def show_route(self):
+        """Not into a page that is still loading: `on_load_changed` comes back to it."""
+        if self.route and self.loaded:
+            deskapp_route.go(self.g, self.web, self.route)
+            self.route = None
 
     def build(self):
         Gtk, Gdk = self.g.Gtk, self.g.Gdk
@@ -217,7 +207,7 @@ class App:
         def work():
             try:
                 why = deskapp.ensure_board()
-                login = None if why else deskapp.mint(self.port, self.login)
+                login = None if why else deskapp.mint(self.login)
             except Exception as e:  # noqa: BLE001 - whatever it is, the window shows it
                 why, login = f"{type(e).__name__}: {e}", None
             self.g.GLib.idle_add(self.started, why, login)
@@ -237,7 +227,8 @@ class App:
             if deskapp.own(self.web.get_uri()):
                 self.web.reload()         # the tab Ve was on stays
             else:
-                self.web.load_uri(deskapp.board_url())
+                self.web.load_uri(deskapp.board_url(self.route))
+                self.route = None
             self.web.grab_focus()
         return False
 
@@ -255,8 +246,12 @@ class App:
     def on_load_changed(self, _web, event):
         """Another page is there: the panes of the one before end. Not at STARTED: a load given up before it commits (an outside
         link clicked while the board is slow) leaves the page shown, and its panes with it."""
-        if event == self.g.WebKit2.LoadEvent.COMMITTED:
+        E = self.g.WebKit2.LoadEvent
+        self.loaded = event == E.FINISHED
+        if event == E.COMMITTED:
             self.panes.reset()
+        elif self.loaded:
+            self.show_route()
 
     def on_load_failed(self, _web, _event, uri, error):
         W = self.g.WebKit2
@@ -267,7 +262,7 @@ class App:
         return True
 
     def on_crash(self, _web, reason):
-        self.untaken = 0
+        self.untaken, self.loaded = 0, False
         self.panes.reset()
         self.status("The page's process ended", str(getattr(reason, "value_nick", reason)), failed=True)
 
@@ -428,21 +423,28 @@ class App:
         self.login = None
 
 
-def main(g=None):
-    """The window's process (`python -m ccbridge.deskapp_win`, started by `cli_app`), until it is closed."""
+def main(argv=(), g=None):
+    """The window's process (`python -m ccbridge.deskapp_win [--route ROUTE]`, `deskapp.start_window`), until it is closed."""
     orchestrator.refuse_inside_worker()
-    os.environ.update({k: v for k, v in deskapp.RENDERER.items() if k not in os.environ})
+    route = argv[1] if len(argv) == 2 and argv[0] == "--route" else None
+    if argv and not deskapp.is_route(route):
+        sys.exit("ccbridge: usage: python -m ccbridge.deskapp_win [--route '#/...']")
     token = os.environ.get("XDG_ACTIVATION_TOKEN") or os.environ.get("DESKTOP_STARTUP_ID")
+    if route and deskapp_route.hand_over(g or deskapp_route.load_gio(), route, token):
+        return 0
+    if not (os.environ.get("WAYLAND_DISPLAY") or os.environ.get("DISPLAY")):
+        sys.exit("ccbridge: no display: nobody is logged in to the desktop of this machine")
+    os.environ.update({k: v for k, v in deskapp.RENDERER.items() if k not in os.environ})
     g = g or load_gi()
     if token:        # importing Gtk took the click's token out of the environment; a second start passes it to the
         os.environ["DESKTOP_STARTUP_ID"] = token        # open window, which GNOME else does not bring to the front
     g.GLib.set_prgname(deskapp.APP_ID)    # the Wayland app id: GNOME groups the window under the launcher's icon
     g.GLib.set_application_name("ccbridge")
-    return App(g, int(config.load()["graph_port"])).run()
+    return App(g, route).run()
 
 
 if __name__ == "__main__":
     try:
-        sys.exit(main())
+        sys.exit(main(sys.argv[1:]))
     except orchestrator.OrchestratorError as e:
         sys.exit(f"ccbridge: {e}")

@@ -62,7 +62,7 @@ class TestPrompt(TermBase):
         self.assertIn(f"`{self.repo}`", p)
         self.assertIn("pane **2** of up to 5", p)
         self.assertIn("panes (1, 3, 4, 5) may run", p)
-        self.assertIn("http://127.0.0.1:8765/#/r/myrepo", p)
+        self.assertIn("`ccbridge app open myrepo`", p)
         self.assertIn("ask Ve once", p)                                  # unknown repo: no standard check known
         self.assertNotIn("Desktop Commander (", p)
 
@@ -86,7 +86,7 @@ class TestPrompt(TermBase):
             self.assertEqual(termlaunch.repo_name(given), webruns.project_of({"repo": given}))
         odd = Path(self.tmp.name) / "a b#c"
         odd.mkdir()
-        self.assertIn("/#/r/a%20b%23c", termlaunch.build_prompt(str(odd), 1))
+        self.assertIn("`ccbridge app open 'a b#c'`", termlaunch.build_prompt(str(odd), 1))
 
     def test_prompt_override_appended(self):
         self.assertNotIn("Repo notes from Ve", termlaunch.build_prompt(str(self.repo), 1))

@@ -3,8 +3,7 @@
    end of the lines come from machine_live.js (env.live), laid over it. The DOM is built once and then updated in place,
    so a reading never takes the focus, the crosshair or a selection away. Charts are SVG drawn here; the crosshair follows
    the mouse, a finger or the arrow keys. Every text from the server goes in with textContent.
-   "Put to sleep" / "Wake up" (POST /api/term/machine {op}) uses board_repo_dialog.js's makeApi (login cookie +
-   X-CCB-Token) and is there only when the answer says the model server offers it. Styles: machine.css. Under node
+   "Put to sleep" / "Wake up" (POST /api/term/machine {op}) uses board_repo_dialog.js's makeApi and is there only when the answer says the model server offers it. Styles: machine.css. Under node
    (`module` defined) `create(env)` and the pure helpers are exported for tests/test_web_machine.py. */
 (function () {
   "use strict";
@@ -363,7 +362,7 @@
         S.api = S.api || env.makeApi();
         await S.api("POST", "/api/term/machine", { op });
       } catch (e) {
-        said = e && e.status === 401 ? "Log in first: run ccbridge term open." : "Not done: " + str(String(e && e.message || e));
+        said = e && e.status === 401 ? "The Terminal login is over. Press F5 to log in again. If that does not help, close the window and open it again." : "Not done: " + str(String(e && e.message || e));
       }
       S.acting = "";
       setText(msg, said);

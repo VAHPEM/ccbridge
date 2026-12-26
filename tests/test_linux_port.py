@@ -1,16 +1,13 @@
 # -*- coding: utf-8 -*-
-"""ccbridge on Linux: process checks, `term open`, boot facts.
+"""ccbridge on Linux: process checks, a program's environment, boot facts.
 
 Off Linux these run against a fake /proc folder and a patched `sys.platform`; `TestRealLinux` needs a Linux kernel and
 skips elsewhere. Names carry the area: linux_tid, linux_tags, linux_environment_readers,
-linux_steady_start, linux_open_url, linux_boot."""
-import contextlib
-import html
+linux_steady_start, linux_clean_env, linux_boot."""
 import io
 import json
 import os
 import re
-import stat
 import subprocess
 import sys
 import tempfile
@@ -23,10 +20,10 @@ from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from ccbridge import (bootinfo, cli_term, config, eureka_guard, eureka_ids, eureka_store, jobkill, jobs,  # noqa: E402
+from ccbridge import (bootinfo, config, deskapp, eureka_guard, eureka_ids, eureka_store, jobkill, jobs,  # noqa: E402
                       jobstray, logs, orch_base, orch_comm, orch_ident, orch_owner, orch_plans, orch_reqclose,
                       orch_reqs, orch_tasks, orch_trigger, procenv, proctree, ptyhost, recover, recover_jobs,
-                      stopall_bg, tasks, termauth, termclose, termguard, termrepos, termrestore, termsess, termwait,
+                      stopall_bg, tasks, termclose, termguard, termrepos, termrestore, termsess, termwait,
                       watch_cursor, watch_round, webruns, worktree)
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -811,168 +808,23 @@ class TestLinuxSteadyStartOnMac(Base):
         self.assertEqual((got, fix(["Sat", "Dec", "19"])), (7, "Sat Dec 19"))
 
 
-SECRET = "ab" * 32
-URL = f"http://127.0.0.1:9141/#/terminal?k={SECRET}&x=\"'"
-FAKE_XDG = r"""#!/bin/sh
-out="$(dirname "$0")"
-printf '%s\n' "$#" "$1" > "$out/argv"
-cat "$1" > "$out/page"
-ls -ln "$1" | cut -c1-10 > "$out/mode"
-env > "$out/env"
-"""
-
-
-class TestLinuxOpenUrl(Base):
-    def setUp(self):
-        super().setUp()
-        self.bin = self.tmp / "bin"
-        self.bin.mkdir()
-        env = mock.patch.dict(os.environ, {"CCBRIDGE_HOME": str(self.tmp / "home"), "DISPLAY": ":0",
-                                           "PATH": f"{self.bin}:/usr/bin:/bin"})
-        env.start()
-        self.addCleanup(env.stop)
-        self.patch(cli_term, "PAGE_S", 5.0)
-        self.slept = []
-        self.patch(cli_term, "_sleep", self.slept.append)
-        self.patch(cli_term.boardproof, "host", lambda port, v6=False: "127.0.0.1")     # no board runs here
-
-    def xdg(self, text=FAKE_XDG):
-        (self.bin / "xdg-open").write_text(text)
-        (self.bin / "xdg-open").chmod(0o755)
-
-    def pages(self):
-        return list((self.tmp / "home" / "term" / cli_term.PAGE_DIR).glob("*"))
-
-    def got(self, name):
-        return (self.bin / name).read_text()
-
-    def test_linux_open_url_by_a_private_page(self):
-        self.xdg()
-        self.assertIsNone(cli_term.open_in_browser(URL))
-        n, path = self.got("argv").splitlines()
-        self.assertEqual(n, "1")
-        self.assertNotIn(SECRET, path)
-        self.assertNotIn(SECRET, self.got("env"))
-        self.assertEqual(self.got("mode").strip(), "-rw-------")
-        d = Path(path).parent
-        self.assertEqual(stat.S_IMODE(d.stat().st_mode), 0o700)
-        self.assertEqual(d.parent, self.tmp / "home" / "term")
-        m = re.search(r'http-equiv="refresh" content="0;url=([^"]*)"', self.got("page"))
-        self.assertEqual(html.unescape(m.group(1)), URL)
-
-    def test_linux_open_url_page_stays_for_the_browser_then_goes(self):
-        self.xdg()                                        # returns at once, as when a browser already runs
-        seen = []
-        self.patch(cli_term, "_sleep", lambda s: seen.append((s, len(self.pages()))))
-        self.assertIsNone(cli_term.open_in_browser(URL))
-        self.assertEqual(len(seen), 1)
-        self.assertGreater(seen[0][0], 0)
-        self.assertEqual(seen[0][1], 1)
-        self.assertEqual(self.pages(), [])
-
-    def test_linux_open_url_xdg_open_that_became_the_browser(self):
-        self.patch(cli_term, "PAGE_S", 0.2)
-        p = mock.Mock(**{"wait.side_effect": subprocess.TimeoutExpired("xdg-open", 0.2)})
-        self.xdg()
-        with mock.patch.object(subprocess, "Popen", return_value=p):
-            self.assertIsNone(cli_term.open_in_browser(URL))
-        p.kill.assert_not_called()
-        self.assertEqual(self.pages(), [])
-
-    def test_linux_open_url_page_removed_when_it_fails_or_is_interrupted(self):
-        self.xdg("#!/bin/sh\nexit 3\n")
-        self.assertEqual(cli_term.open_in_browser(URL), "xdg-open exit 3")
-        self.assertEqual(self.pages(), [])
-        with mock.patch.object(subprocess, "Popen", side_effect=KeyboardInterrupt), \
-                self.assertRaises(KeyboardInterrupt):
-            cli_term.open_in_browser(URL)
-        self.assertEqual(self.pages(), [])
-
-    def test_linux_open_url_removes_pages_a_killed_command_left(self):
-        self.xdg()
-        d = termauth.term_dir() / cli_term.PAGE_DIR
-        d.mkdir()
-        for name, age in (("old.html", 3600), ("new.html", 1)):      # new: another command's, still being read
-            (d / name).write_text("x")
-            os.utime(d / name, (time.time() - age,) * 2)
-        self.assertIsNone(cli_term.open_in_browser(URL))
-        self.assertEqual([p.name for p in self.pages()], ["new.html"])
-
-    def term_open(self):
-        out = io.StringIO()
-        args = mock.Mock(port=9141, print=False, rotate=False)
-        with mock.patch.object(cli_term.orchestrator, "refuse_inside_worker"), \
-                mock.patch.object(cli_term, "in_session", lambda: False), contextlib.redirect_stdout(out):
-            return cli_term.term_open(args), out.getvalue()
-
-    def test_linux_open_url_says_it_waits_and_what_to_do(self):
-        self.xdg()
-        for hidden, todo in ((False, "open the URL above yourself"),
-                             (True, "run `ccbridge term open` in your own shell")):
-            out, before = io.StringIO(), []
-            self.patch(cli_term, "_sleep", lambda s: before.append(out.getvalue()))
-            args = mock.Mock(port=9141, print=False, rotate=False)
-            with mock.patch.object(cli_term.orchestrator, "refuse_inside_worker"), \
-                    mock.patch.object(cli_term, "in_session", lambda: hidden), contextlib.redirect_stdout(out):
-                self.assertEqual(cli_term.term_open(args), 0)
-            says = before[0].splitlines()[1:]                         # said before the wait, after the URL's line
-            self.assertEqual(says, [f'waiting up to 5 s for the browser to read the login page; if it shows "file not '
-                                    f'found", {todo}'])
-            self.assertEqual("k=" in out.getvalue(), not hidden)
-
-    def test_linux_open_url_without_xdg_open_or_display(self):
-        with mock.patch.object(cli_term.shutil, "which", lambda name: None):
-            rc, text = self.term_open()
-        self.assertEqual(rc, 1)
-        self.assertIn("could not open the browser (no xdg-open): open the URL above yourself", text)
-        self.xdg()
-        with mock.patch.dict(os.environ):
-            os.environ.pop("DISPLAY")
-            os.environ.pop("WAYLAND_DISPLAY", None)
-            rc, text = self.term_open()
-            self.assertEqual(rc, 1)
-            self.assertIn("(no display)", text)
-            self.assertFalse((self.bin / "argv").exists())
-            self.assertEqual(self.pages(), [])
-            os.environ["WAYLAND_DISPLAY"] = "wayland-0"
-            self.assertEqual(self.term_open()[0], 0)
-
-
-    def test_linux_browser_env_has_no_tag_and_no_wiring(self):
+class TestLinuxCleanEnv(Base):
+    def test_linux_clean_env_has_no_tag_and_no_wiring(self):
+        """What the user's own programs get (the window, the browser of an outside link)."""
         from ccbridge import ledgerio, termlaunch
         drop = set(termlaunch.MARKERS + termlaunch.API_KEYS + ledgerio.PANE_VARS + orch_ident._WORKER_VARS
                    + (orch_ident.ENV, proctree.TAG_VAR, ptyhost.HOST_TAG_VAR))
         keep = {"DISPLAY": ":0", "WAYLAND_DISPLAY": "wayland-0", "XAUTHORITY": "/h/.Xauthority", "LANG": "vi_VN.UTF-8",
                 "DBUS_SESSION_BUS_ADDRESS": "unix:path=/run/user/1000/bus", "XDG_RUNTIME_DIR": "/run/user/1000",
-                "XDG_CURRENT_DESKTOP": "XFCE", "XDG_DATA_DIRS": "/usr/share", "BROWSER": "firefox", "HOME": "/h"}
-        self.xdg()
+                "XDG_CURRENT_DESKTOP": "XFCE", "XDG_DATA_DIRS": "/usr/share", "BROWSER": "firefox", "HOME": "/h",
+                "PATH": "/usr/bin:/bin"}
         with mock.patch.dict(os.environ, {**keep, **{k: "ab" * 16 for k in drop},
                                           "PYTHONPATH": f"{ROOT}{os.pathsep}/h/py"}):
-            self.assertIsNone(cli_term.open_in_browser(URL))
-            self.assertIn(proctree.TAG_VAR, os.environ, "only the browser's copy is cleaned")
-            path = os.environ["PATH"]
-        got = dict(ln.split("=", 1) for ln in self.got("env").splitlines() if "=" in ln)
+            got = deskapp.clean_env()
+            self.assertIn(proctree.TAG_VAR, os.environ, "only the program's copy is cleaned")
         self.assertEqual(drop & set(got), set())
         self.assertEqual({k: got.get(k) for k in keep}, keep)
-        self.assertEqual((got["PATH"], got["PYTHONPATH"]), (path, "/h/py"))
-
-
-class TestLinuxOpenUrlOnMac(Base):
-    platform = "darwin"
-
-    def test_linux_browser_env_is_not_asked_on_macos(self):
-        done = subprocess.CompletedProcess([], 0, "", "")
-        with mock.patch.object(cli_term.subprocess, "run", return_value=done) as run, \
-                mock.patch.object(cli_term, "browser_env", side_effect=AssertionError("Linux only")):
-            self.assertIsNone(cli_term.open_in_browser("http://x/#k"))
-        self.assertNotIn("env", run.call_args[1])
-
-    def test_linux_open_url_macos_still_uses_osascript_stdin(self):
-        done = subprocess.CompletedProcess([], 0, "", "")
-        with mock.patch.object(cli_term.subprocess, "run", return_value=done) as run:
-            self.assertIsNone(cli_term.open_in_browser("http://x/#k"))
-        self.assertEqual(run.call_args[0][0], ["osascript", "-"])
-        self.assertEqual(run.call_args[1]["input"], 'open location "http://x/#k"\n')
+        self.assertEqual(got["PYTHONPATH"], "/h/py")
 
 
 def meminfo(avail, stotal, sfree, total=8000000):

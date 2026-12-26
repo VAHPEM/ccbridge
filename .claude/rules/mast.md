@@ -22,4 +22,8 @@ paths:
   the start is refused (fail closed).
 - **Plugins** (`ccbridge-mast`, `ccbridge-tokaudit`: repositories beside this one): stdlib, Python 3.9, loaded only from
   config `plugins`; a core API change bumps `API_VERSION`.
+- **Free lab mode needs every machine of the lab's network** (`resources.LAB_MACHINES`): `asked` adds the third hold to the
+  old pair, `reach` keeps the machines and `utm` from everybody else meanwhile, `claims` counts lab
+  tools without a lab hold as a user of the whole lab, `check_free` refuses free mode on a machine the job does not hold.
+  A new machine: `LAB_HOLDS` (two), `HOST_HOLDS`, `VM_HOLDS`, and ccbridge-mast's `mast_lab.HOLDS`.
 - `--model local` reaches a loopback address only.

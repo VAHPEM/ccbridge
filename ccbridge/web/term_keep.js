@@ -2,22 +2,20 @@
    terminals and sockets (the KEEP last ones), so going back shows them at once instead of building them and replaying each
    pane's buffer again. A kept pane goes on taking its output, in the grid of the PTY's size (term_conn.follow); it never
    sends a size (its card has none, sendSize) and holds none: a PTY has the size that was sent last, by whichever viewer.
-   Kept only when nothing is under way in it (a start, an open choice, a reconnect), and never on a phone (its data and
-   memory). Dropped: a repository that left the list, the locked tab, leaving the Terminal route.
+   Kept only when nothing is under way in it (a start, an open choice, a reconnect). Dropped: a repository that left the list, the locked tab, leaving the Terminal route.
    A part of the view: `L.parts` in order, each called once with the view's object `A` (env + what the parts before it
    added). What a later part adds is called as `A.name()`. */
 (function () {
   "use strict";
   const L = typeof module !== "undefined" && module.exports ? require("./term_base.js") : window.ccbTermParts;
   const KEEP = 2;                          // measured: docs/desktop-app.md, "Speed"
-  const FIELDS = ["panes", "grid", "strip", "count", "plus", "listed"];      // S's own of an open repository
+  const FIELDS = ["panes", "grid", "count", "plus", "listed"];      // S's own of an open repository
 
   L.parts.push(function (A) {
     const { S, doc, win, main } = A;
     let kept = [];                         // the last left one at the end
 
-    const phone = () => { try { return !!win.matchMedia && win.matchMedia("(max-width: 600px)").matches; } catch (e) { return false; } };
-    const atRest = (p) => !!p.term && !p.busy && !p.checking && !p.pending && !p.timer && !p.enterTimer;
+    const atRest = (p) => !!p.term && !p.busy && !p.checking && !p.pending && !p.timer;
     function drop(k) { for (const p of k.panes) { p.kept = false; A.dispose(p); } }
     /** Every kept repository, or those `gone` picks by key, for good. */
     function dropKept(gone) {
@@ -27,7 +25,7 @@
     }
     /** The open repository goes for another one: kept when it can be, else closed. Afterwards nothing is open. */
     function leaveRepo() {
-      if (S.open !== null && S.ready && S.panes.length && S.panes.every(atRest) && !phone()) {
+      if (S.open !== null && S.ready && S.panes.length && S.panes.every(atRest)) {
         const at = doc.activeElement;
         if (at && at !== doc.body && at.blur) at.blur();     // taken off the page with the focus, it would never hear of it
         const k = { key: S.open, font: A.fontSize() };

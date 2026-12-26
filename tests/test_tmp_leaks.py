@@ -333,8 +333,8 @@ def test_a_forked_child_does_not_remove_its_parents_folder(temp):
 
 
 # --- those that made folders of their own ------------------------------------------------------------------------------
-def test_graph_host_leaves_nothing(temp):
-    finish(pytest_cmd(temp, "tests/test_graph_host.py", "-k", "foreign_host or old_server_replaced or head_checked"))
+def test_graph_restart_leaves_nothing(temp):
+    finish(pytest_cmd(temp, "tests/test_graph_restart.py", "-k", "same_code_kept or changed_code_replaced or earlier_version_replaced"))
     assert os.listdir(temp) == []
 
 
@@ -373,7 +373,7 @@ from pathlib import Path
 import chrome_page, tmp_owner
 import mast_task_bases, term_helpers, test_ccbridge, test_merge_queue, test_names, test_names_backfill, test_overview_wake
 import test_overview_watch, test_stray_noise, test_termlaunch, test_watch_cursor, test_webapi, test_worker_mcp
-import deskapp_fakes, test_remote_access, test_suite_guard_owner, test_term_pane_names, test_webusage
+import deskapp_fakes, test_suite_guard_owner, test_term_pane_names, test_webusage
 from test_handoff_mine_pane import short
 from test_pane_restore import env
 sys.path.insert(0, os.path.join(os.path.dirname(tmp_owner.__file__), "tools", "model_bakeoff"))
@@ -382,7 +382,7 @@ import relay, test_windows
 ALL = [mast_task_bases.Rev3Unit, term_helpers.TermBase, test_ccbridge.Base, test_merge_queue.MQBase, test_names.NamesBase,
        test_names_backfill.BackfillBase, test_overview_wake.Base, test_overview_watch.Base, test_stray_noise.StrayBase,
        test_termlaunch.TermBase, test_watch_cursor.Base, test_webapi.WebBase, test_windows.WinBase, test_worker_mcp.Base,
-       deskapp_fakes.Case, test_remote_access.RemoteBase, test_suite_guard_owner.Case, test_term_pane_names.Base, test_webusage.UsageBase]
+       deskapp_fakes.Case, test_suite_guard_owner.Case, test_term_pane_names.Base, test_webusage.UsageBase]
 SEEN = []
 def check(self):
     tmp = next(getattr(self, a) for a in ("root", "base", "tmp") if hasattr(self, a))
@@ -453,7 +453,7 @@ def test_a_killed_run_with_a_shared_base_leaves_nothing_after_the_next(temp, sig
         until(ready.exists, p)
         left = owned_by(p.pid, temp)
         inside = {d for d in left if d.startswith(str(temp))}
-        assert (len(inside), len(left)) == (21, 25), left
+        assert (len(inside), len(left)) == (20, 24), left
         p.send_signal(sig)
         p.wait(timeout=LIMIT)
         assert all(map(os.path.isdir, inside))                   # what the signal skipped; those in /tmp any other run may sweep
@@ -478,7 +478,7 @@ def test_shared_base_folders_have_an_owner_and_a_name_the_sweep_knows(temp, monk
 
 
 # Modules whose temporary folders have a sweep of their own, or lie in the home folder on purpose (box_trial).
-OWN_SWEEP = {"box_trial", "claude_plan", "run_parallel", "store_bench", "store_cluster"}
+OWN_SWEEP = {"box_trial", "claude_plan", "disk_dir", "run_parallel", "store_bench", "store_cluster"}
 
 
 def unowned_shared(folder):

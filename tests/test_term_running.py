@@ -270,21 +270,15 @@ class UnopenedPage(unittest.TestCase):
 
 class UnopenedServer(ListingBase):
     def test_queued_only_markers_equals_one_selects_the_markers(self):
-        ok = {"Cookie": self.cookie, "X-CCB-Token": self.token}
         for q in ("markers=0", "markers=yes", "markers="):
-            st, _, body = self.req("/api/term/panes?" + q, headers=ok)
+            st, _, body = self.req("/api/term/panes?" + q, headers=self.auth())
             self.assertEqual(st, 400, q)
             self.assertNotIn(b"running", body)
 
     def test_markers_unopened_endpoint_auth_and_size(self):
         path = "/api/term/panes?markers=1"
-        st, _, body = self.req(path)
-        self.assertEqual(st, 401)
-        self.assertNotIn(b"running", body)
-        ok = {"Cookie": self.cookie, "X-CCB-Token": self.token}
-        self.assertEqual(self.req(path, headers=dict(ok, Origin="http://evil.example"))[0], 403)
-        self.assertEqual(self.req(path, headers={"Cookie": self.cookie})[0], 403)
-        st, _, body = self.req(path, headers=ok)
+        self.locked_out(path)
+        st, _, body = self.req(path, headers=self.auth())
         self.assertEqual(st, 200)
         self.assertLess(len(body), 10_000)
         for k in (b'"waiting"', b'"quiet"', b'"running"', b'"repos_version"'):

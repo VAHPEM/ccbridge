@@ -430,7 +430,7 @@ def preview(path):
 
 
 def web_delete(h, doc, rp):
-    """POST /api/term/repos/delete {"repo": key, "confirm"?} (webterm checked cookie, Origin and token; `rp`: the
+    """POST /api/term/repos/delete {"repo": key, "confirm"?} (webterm checked the login; `rp`: the
     listed repo's path or None -> 404). No "confirm": 200 `preview`. "confirm": 200 {"name", "path", "trashed_to"};
     a refusal 409, anything else 500, both {"error"}."""
     from .webterm import send_json

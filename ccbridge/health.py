@@ -7,7 +7,7 @@ Config `hold_health` maps a hold to its check, run with a `TIMEOUT` s limit and 
 - an argv list: exit 0 = up (own session, kill-tagged; a timeout kills its tree through `proctree.kill_tree`);
 - `{"http": "<url>"}`: urllib GET without proxies, 2xx = up;
 - `{"tcp": "<host>:<port>"}`: a TCP connect = up.
-Defaults when a hold has no entry: `utm`, `kali`, `windows-desktop` -> `["utmctl", "status", <vm>]` with the VM
+Defaults when a hold has no entry: `VM_HOLDS` -> `["utmctl", "status", <vm>]` with the VM
 from config `hold_health_vm` (a name, or a {hold: name} map; no name = no check); `ollama` -> GET `OLLAMA_URL`.
 `unchecked(cfg)`: the holds `resources.WELL_KNOWN` names that have no check (`mac-desktop` needs none), for `doctor`.
 
@@ -25,7 +25,7 @@ from . import proctree, resources
 
 TIMEOUT = 10.0
 UTMCTL = "utmctl"
-VM_HOLDS = ("utm", "kali", "windows-desktop")
+VM_HOLDS = ("utm", "kali", "windows-desktop", "ubuntu-desktop")
 OLLAMA_URL = "http://127.0.0.1:11434/api/tags"
 NO_CHECK_NEEDED = (resources.MAC,)
 

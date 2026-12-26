@@ -32,19 +32,18 @@ from pathlib import Path
 from . import config, eureka_store, orch_decisions, tasks, webcache, webdelta, webeureka, webmachine, webparts, webplans, webread, webruns, webwriter
 from .webruns import RUN_ID, read_json, runs_doc  # noqa: F401 - re-exported for callers and tests
 
-WEB_NAME = re.compile(r"[a-z0-9_-]+\.(html|js|css|svg|webmanifest|png)")
+WEB_NAME = re.compile(r"[a-z0-9_-]+\.(html|js|css|svg|png)")
 TYPES = {"html": "text/html; charset=utf-8", "js": "text/javascript; charset=utf-8",
-         "css": "text/css; charset=utf-8", "svg": "image/svg+xml",
-         "webmanifest": "application/manifest+json", "png": "image/png"}   # Add to Home Screen (G-16)
+         "css": "text/css; charset=utf-8", "svg": "image/svg+xml", "png": "image/png"}
 VENDOR_PREFIX = "/web/vendor/xterm/"
 LIVE = "/api/machine-live.json"                    # asked once a second by every open page: never in the log
 VENDOR = {"xterm.js": TYPES["js"], "addon-fit.js": TYPES["js"], "xterm.css": TYPES["css"]}
 JSON_TYPE = "application/json; charset=utf-8"
 # xterm.js (Terminal tab) injects <style> elements (theme, cell size) and sets style="" on cells for 24-bit
 # colours: style-src-elem / style-src-attr allow exactly those inline styles, everything else stays 'self';
-# scripts stay 'self' only (no inline, no eval); manifest-src: Add to Home Screen's manifest (G-16). Measured in Chrome, reasons in docs/ARCHITECTURE.md (webapi).
+# scripts stay 'self' only (no inline, no eval). Measured in Chrome, reasons in docs/ARCHITECTURE.md (webapi).
 CSP = ("default-src 'none'; script-src 'self'; style-src 'self'; style-src-elem 'self' 'unsafe-inline'; "
-       "style-src-attr 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; manifest-src 'self'; "
+       "style-src-attr 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; "
        "frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
 DEFAULT_WEB = Path(__file__).resolve().parent / "web"
 
@@ -329,7 +328,7 @@ def _send(h, status, body, ctype, headers, head):
 
 
 def route(h, person, head=False):
-    """Answer `person` on `h` (a graphserver.Handler, Host already checked) when its path is the API, `/` or `/web/...`.
+    """Answer `person` on `h` (a graphserver.Handler) when its path is the API, `/` or `/web/...`.
     -> True when answered, False for every other path (served as static beacon_runs)."""
     path = h.path.split("?", 1)[0].split("#", 1)[0]
     root, web = h.directory, getattr(h, "web_dir", None) or str(DEFAULT_WEB)

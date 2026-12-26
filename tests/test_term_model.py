@@ -6,15 +6,15 @@ import contextlib
 import json
 import os
 import signal
-import threading
 import unittest
 
+from board_http import serve
 from term_helpers import alive, sh, wait_until
 from test_term_v2 import V2Base
 from test_web_board import NODE
 from test_web_terminal import run_node
 
-from ccbridge import graphserver, termlaunch, termsess
+from ccbridge import termlaunch, termsess
 
 PAGE = """
   const t = await H.boot({hash: "#/terminal/mast", panes: {mast: [{state: "running", exit_code: null},
@@ -249,8 +249,7 @@ class ModelServer(V2Base):
         (d / "s").touch()
         self.srv.shutdown()
         self.srv.server_close()
-        self.srv = graphserver.make_server(self.port, self.runs, web_dir=self.web)     # the board starts again
-        threading.Thread(target=self.srv.serve_forever, args=(0.05,), daemon=True).start()
+        self.srv = serve(self.runs, self.addCleanup, web_dir=self.web)     # the board starts again
         self.assertEqual(self.choice(1), ("fable", "max"))
         self.post("/api/term/start", start)
         self.assertEqual(self.last_flags(), ("fable", "max"))

@@ -90,9 +90,10 @@ class TestDefaults(unittest.TestCase):
             self.assertIsNone(ok, (bad, why))
 
     def test_hold_health_unchecked(self):
-        self.assertEqual(health.unchecked({}), ["kali", "utm", "windows-desktop"])
+        self.assertEqual(health.unchecked({}), ["kali", "ubuntu-desktop", "utm", "windows-desktop"])
         self.assertEqual(health.unchecked({"hold_health_vm": "Kali", "hold_health": {}}), [])
-        self.assertEqual(health.unchecked({"hold_health": {"utm": {"tcp": "h:22"}}}), ["kali", "windows-desktop"])
+        self.assertEqual(health.unchecked({"hold_health": {"utm": {"tcp": "h:22"}}}),
+                         ["kali", "ubuntu-desktop", "windows-desktop"])
 
 
 class TestNetwork(unittest.TestCase):

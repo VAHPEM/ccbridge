@@ -29,7 +29,6 @@ import shutil
 import sys
 import uuid
 from pathlib import Path
-from urllib.parse import quote
 
 from . import config, eureka_ids, leanstart, proctree, rulepack, termclose, termscroll
 
@@ -109,8 +108,9 @@ def reports_dir(name):
     return config.home() / "reports" / name
 
 
-def board_link(cfg, name):
-    return f"http://127.0.0.1:{int(cfg['graph_port'])}/#/r/{quote(name, safe='')}"
+def board_open(cfg, name):
+    """The command that shows repository `name` in the app."""
+    return shlex.join(["ccbridge", "app", "open", name])
 
 
 def ccbridge_bin():
@@ -150,7 +150,7 @@ def facts(repo, pane, cfg):
         f"- You are orchestrator pane **{pane}** of up to {termclose.LIMIT} for this repo; sibling "
         f"orchestrator panes ({siblings}) may run at the same time (plus pane 0, Ve's plain shell). They are other orchestrators.",
         f"- Standard check: {check_line}.",
-        f"- Run board for this repo: {board_link(cfg, name)} (plans: `.../plan/<plan id>`).",
+        f"- Run board for this repo: `{board_open(cfg, name)}` (a plan or task: `ccbridge app open <id>`).",
         f"- ccbridge: `{ccbridge_bin()}`.",
         f"- Your notes file (task / plan ids you own, state, next actions): `{notes_path(name, pane)}`.",
         f"- Reports: `{reports_dir(name)}/`.",

@@ -117,7 +117,7 @@ def test_app_plan_new_pane_app_closed(home, fresh, capsys):  # noqa: F811
     assert code == 0 and "started newrepo/p1" in out, err
     assert wait_until((home / "message").exists, timeout=30) and termsess.status(key, 1)["state"] == "running"
     assert os.getsid(termsess.read_state(termsess.pane_path(key, 1))["host_pid"]) != os.getsid(0)
-    assert not (home / "h" / "graph-server.pid").exists()
+    assert not (home / "h" / "run" / "board.json").exists()
     assert orch_handoff.terminal_repos().get(fresh) == key and termclose.listed(key) == [1]
 
 

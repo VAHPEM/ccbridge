@@ -10,7 +10,10 @@ import unittest
 
 import pytest
 
-from ccbridge import cli, orch_base, orch_ident, repoid, usage_people, webruns, webusage
+from ccbridge import cli, config, jobs, orch_base, orch_ident, repoid, store, store_tasks, tasks, usage_people, webruns, webusage
+from store_both import works_for
+from test_store_jobs_rows import clean  # noqa: F401  (a fixture)
+from test_store_tasks_core import on  # noqa: F401  (a fixture)
 from test_usage_windows import at
 from test_web_board import NODE
 from test_web_finder import plans_page
@@ -180,6 +183,48 @@ def test_a_job_in_a_subfolder_is_its_repositorys(w):
     ve = {p["person"]: p for p in w.usage()["people"]}["ve"]
     assert {(r["repo"], r["name"]): r["total_7d"]["total"] for r in ve["repos"]} == {
         (repoid.key(a), repoid.label(a)): 1111, (repoid.key(new), "new"): 5, (repoid.key(plain), "sub"): 3}
+
+
+def test_with_the_store_on_a_job_without_a_task_is_its_rows_persons(on, tmp_path, monkeypatch, capsys):  # noqa: F811
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / "claude"))
+    forget()
+    works_for(on, "ve")
+    repo = tmp_path / "proj"
+    (repo / "src").mkdir(parents=True)
+    subprocess.run(["git", "init", "-q", str(repo)], check=True)
+    root = os.path.normpath(config.expand(config.load()["beacon_runs"]))
+    t = tasks.new_task("one", mode="beacon", repo=str(repo))
+
+    def job(tokens, who="ve", ago=0, **m):
+        works_for(on, who)
+        j = jobs.new_job("work", "claude", **dict({"cwd": str(repo)}, **m))
+        j.end("done", {"usage": {"input": tokens, "sessions": 1}, "result": SECRET})
+        assert not j.p("meta.json").exists() and not j.p("result.json").exists()
+        on.admin("UPDATE jobs SET ended = ended - make_interval(days => %s) WHERE id = %s", (ago, j.id))
+    job(20)
+    job(300, "ana", cwd=str(repo / "src"))
+    job(4000, "ana", ago=3)
+    job(50000, "ana", ago=8)                                            # too old
+    job(600000, "ana", task=t.id)                                       # a task's: its run is counted
+    job(7000000, "ana", beacon_run=root + "/p-1")                       # a plan has the run
+    works_for(on, "ve")
+    recs = [{"id": "p-1", "d": {"beacon_run": root + "/p-1"}, "run": None}]
+    got = usage_people.people(root, recs, [], [], "ve", time.time() + 1)
+    assert flat(got) == {"ana": (4300, {"proj": 4300}), "ve": (20, {"proj": 20})}
+    assert flat(got, "total_24h")["ana"][0] == 300
+    assert {r["repo"] for p in got for r in p["repos"]} == {repoid.key(str(repo))} and SECRET not in json.dumps(got)
+    assert cli.main(["usage", "--days", "2", "--person", "ve"]) == 0
+    assert [x.split() for x in capsys.readouterr().out.splitlines()[1:]] == [["ve", "20"], ["proj", "20"]]
+
+    def away(*a, **k):
+        raise store.Down("the store does not answer")
+
+    def usage():
+        return usage_people.annotate({"other_repos": []}, root, recs, [], time.time() + 1)
+    monkeypatch.setattr(usage_people, "known", lambda recs, home: True)
+    assert "people" in usage()
+    monkeypatch.setattr(store_tasks, "rows", away)
+    assert usage() == {"other_repos": []}                               # the page goes on, without sums that lack a part
 
 
 def test_the_kept_sums_follow_new_tokens_and_the_time(w):

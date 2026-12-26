@@ -126,8 +126,11 @@ def _job_dir(jid, task_id):
     if os.path.islink(d) or not os.path.isdir(d):
         return None, f"job {jid!r} is not a plain directory"
     try:
-        with open(os.path.join(d, "meta.json"), encoding="utf-8") as f:
-            meta = json.load(f)
+        if tasks.on():
+            meta = jobs.Job(d).meta or None
+        else:
+            with open(os.path.join(d, "meta.json"), encoding="utf-8") as f:
+                meta = json.load(f)
         owner = meta.get("task") if isinstance(meta, dict) else None
     except (OSError, ValueError):
         return None, f"job {jid!r} skipped: meta.json missing or unreadable"

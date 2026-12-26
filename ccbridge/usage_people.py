@@ -5,13 +5,16 @@
 - A run is its task's person's (`orch_person.known`); the interactive conversations of this home are its person's; so is a job without a
   task (`ccbridge run`, a bare beacon job), counted whole at its end from its stored usage (`jobtokens`). No repository's total on
   the board has those jobs, so what the people used can be more than `total_7d`. A bare beacon job whose run a task or a plan has
-  (`plan new --run`, `beacon --run`) is not one of them: its sessions are the run's.
+  (`plan new --run`, `beacon --run`) is not one of them: its sessions are the run's. With config `store` on such a job is the person's
+  who started it, as its row says (`store_jobs.bare`).
 - Nobody can be named: `unknown`.
 - One repository is one id (`repoid.key`), whatever clone it was used in.
 - One person known here: `annotate` adds nothing. `known` looks only at what the build has read already, so it costs that home nothing."""
+import contextlib
 import os
 
-from . import config, jobtokens, repoid, termalias, webparts, websums, webusage
+from . import config, jobs, jobtokens, repoid, tasks, termalias, webparts, websums, webusage
+from .orch_base import OperationFailed
 from .webread import read_json
 
 UNKNOWN = "unknown"
@@ -52,7 +55,7 @@ class _Whose:
         self.docs, self.now = {r["id"]: r["d"] for r in recs}, {}
 
     def of(self, tid):
-        from . import orch_person, tasks
+        from . import orch_person
         d = self.docs[tid]
         impl = self.docs.get(d.get("review_of")) if isinstance(d.get("review_of"), str) else None
         plan = (impl or d).get("plan")
@@ -143,9 +146,19 @@ class _Runs:
         return path in self.paths or (name in self.ids and os.path.realpath(folder) == self.real)
 
 
-def _bare_jobs(now, oldest, runs):
-    """[(cwd, end, usage)] of the ended jobs without a task since `oldest`; not those on a run of `runs` (`_Runs`)."""
-    base, out = str(config.jobs_dir()), []
+def _bare_jobs(home, now, oldest, runs):
+    """[(person, cwd, end, usage)] of the ended jobs without a task since `oldest`; not those on a run of `runs` (`_Runs`)."""
+    out = []
+    for pid, end, cwd, run, u in jobs._store().bare(oldest) if tasks.on() else _bare_files(home, oldest):
+        u = jobtokens.clean(u)
+        if u and u["total"] and oldest < end <= now and not (isinstance(run, str) and run and run in runs):
+            out.append((pid or UNKNOWN, cwd if isinstance(cwd, str) else "", end, u))
+    return out
+
+
+def _bare_files(home, oldest):
+    """`store_jobs.bare` from the jobs' files: they name nobody, so whoever's home it is."""
+    base = str(config.jobs_dir())
     try:
         names = os.listdir(base)
     except OSError:
@@ -158,15 +171,9 @@ def _bare_jobs(now, oldest, runs):
             _tasked.update([f"{base}/{jid}"] if m else ())
             continue
         end = webparts.ts_of(m.get("ended_ts"))
-        if end is None or not oldest < end <= now:
-            continue
-        if isinstance(run := m.get("beacon_run"), str) and run and run in runs:
-            continue
-        r = read_json(f"{base}/{jid}/result.json")
-        u = jobtokens.clean(r.get("usage")) if r else None
-        if u and u["total"]:
-            out.append((m.get("cwd") if isinstance(m.get("cwd"), str) else "", end, u))
-    return out
+        if end is not None and end > oldest:
+            r = read_json(f"{base}/{jid}/result.json")
+            yield home, end, m.get("cwd"), m.get("beacon_run"), r.get("usage") if r else None
 
 
 def people(root, recs, shown, others, home, now, windows=WINDOWS):
@@ -201,7 +208,7 @@ def people(root, recs, shown, others, home, now, windows=WINDOWS):
     if windows is WINDOWS:
         _folded = kept
     renames, tops = None, {"": ""}                      # folder -> its repository's: many jobs start in one
-    for cwd, end, u in _bare_jobs(now, now - max(age for _, age in windows), _Runs(root, recs)):
+    for pid, cwd, end, u in _bare_jobs(home, now, now - max(age for _, age in windows), _Runs(root, recs)):
         renames = termalias.renames() if renames is None else renames
         at = termalias.current(cwd, end, renames) if cwd else ""
         if at not in tops:
@@ -209,15 +216,17 @@ def people(root, recs, shown, others, home, now, windows=WINDOWS):
         rid = sums.repo(tops[at])
         for w, age in windows:
             if end > now - age:
-                websums.add(sums.row(home, rid)[w], [u[k] for k in websums.KEYS], u["usd"] or 0.0, u["sessions"])
+                websums.add(sums.row(pid, rid)[w], [u[k] for k in websums.KEYS], u["usd"] or 0.0, u["sessions"])
     return sums.rows()
 
 
 def annotate(usage, root, recs, shown, now):
-    """`usage` (runs.json's) with `people` when more than one person is known here, else as it is."""
+    """`usage` (runs.json's) with `people` when more than one person is known here, else as it is; also when the store does not answer: the
+    page goes on, and shows no sums that lack a part."""
     home = home_person()
     if known(recs, home):
-        usage["people"] = people(root, recs, shown, usage["other_repos"], home, now)
+        with contextlib.suppress(OperationFailed):
+            usage["people"] = people(root, recs, shown, usage["other_repos"], home, now)
     return usage
 
 

@@ -27,7 +27,7 @@ import os
 import sys
 import time
 
-from . import jobs, jobscan, localmodel, webusage
+from . import jobfind, jobs, jobscan, localmodel, tasks, webusage
 
 FIELDS = ("input", "output", "cache_read", "cache_write")
 BEFORE_KEY = "token_sessions_before"
@@ -56,12 +56,14 @@ def _next(job, m):
     if not isinstance(val, str) or not val:
         return None
     try:
-        names = sorted(n for n in os.listdir(job.dir.parent) if n[:15] >= job.id[:15] and n != job.id)
+        if tasks.on():
+            others = jobs._store().metas(key, val)      # one question
+        else:
+            others = ((n, jobs.Job(job.dir.parent / n).meta) for n in sorted(os.listdir(job.dir.parent)) if n[:15] >= job.id[:15] and n != job.id)
     except OSError:
         return None
     best = None
-    for n in names:
-        o = jobs.read_json(job.dir.parent / n / "meta.json", {}) or {}
+    for n, o in others:
         if not isinstance(o, dict) or o.get(key) != val:
             continue
         k = (_num(o.get("created_ts")) or 0.0, n)
@@ -95,16 +97,8 @@ def _prior(job, m):
         run, before = m.get("beacon_run"), m.get(BEFORE_KEY)
         paths = [os.path.join(run, "sessions", n) for n in before if isinstance(n, str) and os.path.basename(n) == n] \
             if isinstance(run, str) and run and isinstance(before, list) else []
-    else:                                       # the whole resume chain: a stopped parent has no result of its own
-        paths, seen, o = [], set(), m
-        while len(paths) < 64:
-            par = o.get("parent") if isinstance(o, dict) and o.get("resume") else None
-            if not (isinstance(par, str) and par not in ("", ".", "..") and os.path.basename(par) == par) \
-                    or par in seen:
-                break
-            seen.add(par)
-            paths.append(str(job.dir.parent / par / "stream.jsonl"))
-            o = jobs.read_json(job.dir.parent / par / "meta.json", {})
+    else:
+        paths = [str(job.dir.parent / par / "stream.jsonl") for par in jobfind.chain(job, m)]
     out = {}
     for p in paths:
         r = jobscan.scan(p)
@@ -166,7 +160,7 @@ def mark_cut(job, by, bt=None):
         m, st = job.meta, job.status()
         if m.get("kind") != "beacon" or CUT_KEY in m or st not in ("stopped", "lost"):
             return
-        if not job.p("stop.requested").exists():
+        if not job.stop_asked:
             if bt is None:
                 from . import bootinfo
                 bt = bootinfo.boot_ts()
@@ -213,7 +207,7 @@ def tally(rows, metas, costs):
 def stored(job):
     """What the runner adds to `result.json` at the job's end: {"usage": ...}, or {"usage_note": why} when the job has
     no session to count (never started, or its child wrote nothing)."""
-    u = measure(job)
+    u = measure(job, dict(job.meta, ended_ts=time.time()))      # it ends now: no question who came after it
     if u is not None:
         return {"usage": u}
     return {"usage_note": "no usage: the job has no session file with a message or result"

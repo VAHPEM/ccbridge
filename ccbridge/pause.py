@@ -308,8 +308,7 @@ def _entry(p, kind, x, n):
     if kind == "jobs":
         from . import jobs
         try:
-            name = (tasks.resolve(x["task"]).data if x.get("task") else jobs.Job(config.jobs_dir() / x["job"]).meta
-                    ).get("title")
+            name = (tasks.resolve(x["task"]).data if x.get("task") else jobs.Job(config.jobs_dir() / x["job"]).meta).get("title")
         except Exception:  # noqa: BLE001 - no task, a server that is away: the job stops all the same
             name = None
         name = name or x["job"]
@@ -360,12 +359,12 @@ def _ended(p, kind, x, errs):
     stopped meanwhile did not."""
     if any(e.startswith(p.label(kind, x)) for e in errs):
         return False
-    from . import jobs
-    return kind != "jobs" or jobs.Job(config.jobs_dir() / x["job"]).status() != "stopped"
+    from . import jobbrake
+    return kind != "jobs" or jobbrake.ended(x)
 
 
 def _pause(p, cfg, by, words):
-    from . import pause_ollama, resources, stopall_items
+    from . import jobbrake, pause_ollama, resources, stopall_items
     was = []
     def on(d):
         was.append(d["paused"])
@@ -401,12 +400,13 @@ def _pause(p, cfg, by, words):
         update(after, late=True)
         for k in counts:
             counts[k] += sum(1 for kind, _ in ok if kind == k)
-    note = "paused already" if was[0] else None
-    if not note or any(counts.values()):
+    apart = stopall_items.apart(d, read()) or (jobbrake.NOTE if jobbrake.NOTE in errors else "")
+    errors = [e for e in errors if e != jobbrake.NOTE]
+    if not was[0] or any(counts.values()):
         _log(cfg, f"Pause by {by}: {counts['jobs']} jobs, {counts['merge']} merge batches, {counts['bg']} background runs "
              "stopped; nothing new starts until Continue" + (f"; {len(errors)} error(s)" if errors else ""),
              "warn" if errors else "info")
-    note = "; ".join(x for x in (note, stopall_items.apart(d, read())) if x)
+    note = "; ".join((["paused already"] if was[0] else []) + ([apart] if apart else []))
     return dict({"counts": counts, "errors": errors, "pause": status()}, **({"note": note} if note else {}))
 
 

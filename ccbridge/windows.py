@@ -286,7 +286,7 @@ def scan(own_tty=None, dry_run=False, kill=None):
             st = "helper"
         else:
             job = jobs.Job(Path(prefix) / jid)
-            st = job.status() if job.p("meta.json").exists() else "gone"
+            st = job.status() if job.known else "gone"
         item["status"] = st
         if st in jobs.ACTIVE:
             res["kept"].append(dict(item, why="job still running (its window closes itself at the end)"))

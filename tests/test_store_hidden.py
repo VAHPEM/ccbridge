@@ -47,7 +47,7 @@ class World:
         for d in (self.runs / tid, self.wts / tid, config.jobs_dir() / f"j-{tid}"):
             d.mkdir(parents=True)
             (d / "f.txt").write_text(tid)
-        (config.jobs_dir() / f"j-{tid}" / "meta.json").write_text(json.dumps({"task": tid, "status": "done"}))
+        store_both.job_record(f"j-{tid}", {"task": tid, "status": "done"})
         return t
 
     def repo(self):

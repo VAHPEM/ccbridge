@@ -10,7 +10,7 @@ from . import ab_experiment, billing, config, ext, jobs, leanstart, ledgerio, pa
 from .contract import beacon_prompt, task_node
 from .runner import beacon_command, beacon_env, display_command
 from .orch_base import (
-    OperationFailed, OrchestratorError, WORKER_OPEN, beacon_paths, fail_job, init_steps, inside, ledger_state,
+    OperationFailed, OrchestratorError, WORKER_OPEN, beacon_paths, fail_job, fail_start, init_steps, inside, ledger_state,
     refuse_inside_worker, refuse_mac_access, run_steps, setup_step, write_graph)
 from .orch_finish import backups_in, is_wired
 from .untrusted import auto_log, kept_on_failure
@@ -217,7 +217,7 @@ def start_task(t, cfg, window=True):
         try:
             t.add_job(job)
         except BaseException as e:
-            fail_job(job, f"start interrupted: {type(e).__name__}: {e}")
+            fail_start(job, e)
             raise
     try:
         localmodel.require_up(t, job, cfg)      # `--model local`: its server away or asleep ends the start here
@@ -270,10 +270,7 @@ def start_task(t, cfg, window=True):
         # error: a refused start's reason (`failed_to_start`), stale once a job runs
         store_routes.started(t, job, _delivered(note), status="active", queued_reason=None, waiting_for=None, error=None)
     except BaseException as e:
-        # a job that never got its runner must not stay "starting": it would hold its resources for as long
-        # as this process lives (a `tick --wait` can live for minutes)
-        if job.meta.get("status") in jobs.ACTIVE and not job.runner_pid:
-            fail_job(job, f"start interrupted: {type(e).__name__}: {e}")
+        fail_start(job, e)       # a job that never got its runner must not stay "starting"
         raise
     out.append(f"job {job.id} started (runner pid {pid}) · cwd {wd} · run {run}"
                + (f" · holds {', '.join(job.meta.get('holds'))}" if job.meta.get("holds") else ""))

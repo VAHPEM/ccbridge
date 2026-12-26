@@ -48,13 +48,13 @@ def _alive(pid):
     return True
 
 
-def job_state(jid, jobs=None):
+def job_state(jid, jobs=None, m=None):
     """-> (meta or None, cheap status): the recorded status; a live one whose runner pid is gone reads `lost`
-    (a starting job without a runner yet stays `starting` while younger than `STARTING_GRACE` s or its starter lives). `jobs`: the jobs folder, when the caller has it."""
+    (a starting job without a runner yet stays `starting` while younger than `STARTING_GRACE` s or its starter lives). `jobs`: the jobs folder, `m`: its meta, when the caller has them."""
     if not isinstance(jid, str) or not RUN_ID.fullmatch(jid):
         return None, None
     d = f"{jobs or config.jobs_dir()}/{jid}"
-    m = read_json(d + "/meta.json")
+    m = read_json(d + "/meta.json") if m is None else m
     if m is None:
         return None, None
     st = m.get("status") or "unknown"

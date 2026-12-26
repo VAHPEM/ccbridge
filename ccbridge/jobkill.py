@@ -169,8 +169,8 @@ class Watch:
         if not self.tag or not table or not proctree._linux():
             return
         if self._job is None:
-            from . import jobs
-            mine = (j for j in reversed(jobs.all_jobs()) if j.meta.get("kill_tag") == self.tag)
+            from . import jobs, tasks
+            mine = (j for j in reversed(jobs.where("kill_tag", self.tag) if tasks.on() else jobs.all_jobs()) if j.meta.get("kill_tag") == self.tag)
             self._job = next((j for j in mine if j.meta.get("runner_pid") == os.getpid()), False)
         meta = self._job.meta if self._job else {}
         if not meta.get("adopter"):

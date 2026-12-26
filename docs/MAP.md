@@ -18,7 +18,7 @@ A new `ccbridge/*.py` gets a row here and there, one in `macos/` here and in `do
 | `orch_tasks.py` | lifecycle |
 | `orch_finish.py` `orch_trailers.py` `orch_incommit.py` | finish, abandon, teardown / trailers / `--in` |
 | `orch_plans.py` `orch_decisions.py` `orch_owner.py` `orch_adopt.py` `orch_handoff.py` `orch_give.py` | plans, config, decisions; orphans, adopt/next/handoff, `--mine` |
-| `orch_person.py` | whose a plan or task is; `plan give` |
+| `orch_person.py` `commit_author.py` `cli_people.py` | whose a plan or task is; `plan give`; the author of its commits, `person`; `usage` |
 | `names.py` `names_store.py` `cli_names.py` | short names (P3 · T2), `rename` |
 | `orch_board.py` `orch_quiet.py` | board, signals, tick, quiet |
 | `orch_problems.py` `orch_review.py` `cli_review.py` `review_check.py` `review_snap.py` `review_need.py` `review_delta.py` `review_steps.py` | ledger review, `problem`; `review`; steps the reviewer judges |
@@ -26,6 +26,7 @@ A new `ccbridge/*.py` gets a row here and there, one in `macos/` here and in `do
 | `resources.py` `arbiter.py` `holdroom.py` | `--hold`, THE start lock `lock()`; `arbiter_order`; amounts and room (store on) |
 | `tasks.py` `ledgerio.py` | task dossier; channel into beacon's ledger |
 | `boardserver.py` `boardsock.py` `proctree.py` `procenv.py` | `ensure_server`; private socket; tree kill, env |
+| `tmpspace.py` | the temp folder is nearly full: a line in `board` / `tick`, a row in `doctor` |
 | `bootinfo.py` `health.py` `recover.py` `recover_jobs.py` | boot, memory, holds, lost jobs |
 | `stopall.py` `stopall_items.py` `stopall_parts.py` `stopall_merge.py` `stopall_vms.py` `stopall_bg.py` `stopall_safe.py` `cli_stopall.py` `launchlog.py` `pause.py` `pause_back.py` `pause_step.py` `pause_ollama.py` `cli_pause.py` | stop, pause |
 | `worktree.py` `graphserver.py` | git: commit, merge, backups; board server |
@@ -34,7 +35,7 @@ A new `ccbridge/*.py` gets a row here and there, one in `macos/` here and in `do
 | `termrecord.py` `termrestore.py` `termclose.py` | restore; close |
 | `webterm.py` `webterm_control.py` | `/api/term/*`, control |
 | `termauth.py` | logins |
-| `webapi.py` `webruns.py` `webcache.py` `webparts.py` `websums.py` `webread.py` `webusage.py` `webeureka.py` `webdelta.py` `webwriter.py` `webplans.py` `webplans_git.py` `mapfacts.py` `mapread.py` `webmachine.py` `machine_local.py` `machine_live.py` `webterm_machine.py` | board read API, CSP, runs.json parts |
+| `webapi.py` `webruns.py` `webcache.py` `webparts.py` `websums.py` `webread.py` `webusage.py` `usage_people.py` `webeureka.py` `webdelta.py` `webwriter.py` `webplans.py` `webplans_git.py` `mapfacts.py` `mapread.py` `webmachine.py` `machine_local.py` `machine_live.py` `webterm_machine.py` | board read API, CSP, runs.json parts |
 | `jobs.py` `jobtokens.py` `jobscan.py` `jobversion.py` | job dir, meta, spawn, `ps_snapshot`, stop/usage |
 | `traceon.py` `otlp.py` `otlp_metrics.py` `otlp_usage.py` `otlp_traces.py` `otlp_spans.py` `tracetree.py` | metrics, traces out; off |
 | `runner.py` | detached: `claude -p` / `beacon watch` child, `result.json` |
@@ -54,6 +55,8 @@ A new `ccbridge/*.py` gets a row here and there, one in `macos/` here and in `do
 | `merge_rule.py` `merge_own.py` `merge_checks.py` `merge_gate.py` | may a task merge by rule? its own patch, its checks again, the queue's looks |
 | `next_back.py` | what a rule queued and did not merge goes back to its worker |
 | `next_merge.py` `next_shadow.py` `merge_marks.py` | into the queue by rule; `merge shadow`; `--hold-merge`, `allow_passing` |
+| `joinmerge.py` `gitsafe.py` | `task join-main`: main into a worktree, conflicts staged; git on a worker's tree runs nothing of it |
+| `mergeq_outside.py` | after a boxed suite's merge: the tests the box hides (`tests/OUTSIDE_BOX`), outside it |
 | `mergeq_guards.py` `mergetry.py` | the list of guard tests; does a task merge now? (`tests/premerge.py`) |
 | `ab_experiment.py` `cli_ab.py` `handoff_wrap.py` | `docs/ab-experiment.md`; handoff |
 | `config.py` `siblings.py` `billing.py` | defaults, `~/.ccbridge/config.json`, `CCBRIDGE_*` env |

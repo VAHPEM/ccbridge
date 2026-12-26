@@ -22,6 +22,7 @@ PYTHON = "/usr/bin/python3"             # the seal's: a system one, visible in e
 SEAL = os.path.join(os.path.dirname(os.path.abspath(__file__)), "box_seal.py")
 SEAL_IN = "/run/ccbridge-box/seal.py"
 START_S = 60.0                          # a box stands in about 0.05 s; a very busy machine
+ROOM = {"/tmp": 4 * 2 ** 30, "/var/tmp": 4 * 2 ** 30}     # bytes; without a size a tmpfs may fill half of the machine's memory
 EMPTY = ("/run", "/tmp", "/var/tmp", "/srv", "/backup", "/mnt", "/media", "/etc/rancher")       # the last: k3s' admin login
 UNSET = ("DBUS_SESSION_BUS_ADDRESS", "DBUS_SYSTEM_BUS_ADDRESS", "XDG_RUNTIME_DIR", "DISPLAY", "WAYLAND_DISPLAY", "XAUTHORITY",
          "SSH_AUTH_SOCK", "SSH_AGENT_PID", "GPG_AGENT_INFO", "DOCKER_HOST", "LIBVIRT_DEFAULT_URI", "TMUX", "TMUX_TMPDIR", "TMPDIR")
@@ -168,14 +169,14 @@ class Box:
             out[1:1] = ["--unshare-user", "--disable-userns", "--unshare-pid", "--unshare-uts", "--unshare-cgroup-try", "--cap-drop", "ALL"]
             bind("--dev-bind", *sorted(p for g in reqbg_bwrap.GPUS for p in glob.glob(g)))
         for d in list(dict.fromkeys([d for d in EMPTY if os.path.isdir(d)] + users() + [h for h in homes() if os.path.isdir(h)])):
-            out += ["--tmpfs", d]
+            out += (["--size", str(ROOM[d])] if d in ROOM and _can("--size") else []) + ["--tmpfs", d]
         dns = os.path.realpath("/etc/resolv.conf")
         if dns.startswith("/run/"):
             bind("--ro-bind", dns)
         bind("--ro-bind", *self.tools)
         for c in [os.path.join(u, x) for u in users() for x in CACHES]:
             if os.path.isdir(c):
-                out += ["--overlay-src", c, "--tmp-overlay", c] if _overlay() else ["--ro-bind", c, c]
+                out += ["--overlay-src", c, "--tmp-overlay", c] if _can("--tmp-overlay") else ["--ro-bind", c, c]
         bind("--ro-bind", *self.read)
         bind("--bind", *self.write)
         for t in self.trees:
@@ -205,14 +206,14 @@ class Box:
 _HELP = []
 
 
-def _overlay():
-    """True when this bwrap can lay a throw-away layer over a folder (0.11)."""
+def _can(option):
+    """True when this bwrap knows `option`: `--tmp-overlay` (0.11) lays a throw-away layer over a folder, `--size` (0.9) limits a tmpfs."""
     if not _HELP:
         try:
             _HELP.append(subprocess.run([BWRAP, "--help"], capture_output=True, text=True, timeout=20).stdout)
         except (OSError, subprocess.SubprocessError):
             _HELP.append("")
-    return "--tmp-overlay" in _HELP[0]
+    return option in _HELP[0].split()
 
 
 def popen(box, cmd, cwd=None, leader=False, keep=(), **kw):

@@ -6,7 +6,7 @@ import json
 import os
 import time
 
-from . import ab_experiment, billing, config, ext, jobs, leanstart, ledgerio, pause, resources, stopall, tasks, untrusted, view
+from . import ab_experiment, billing, box, config, ext, gitsafe, jobs, leanstart, ledgerio, pause, resources, stopall, tasks, untrusted, view
 from .contract import beacon_prompt, task_node
 from .runner import beacon_command, beacon_env, display_command
 from .orch_base import (
@@ -114,12 +114,12 @@ def create_task(cfg, repo, title, spec_text, checklist_text, worktree_mode="auto
                 t.save(asked)
                 raise OperationFailed(f"could not create the worktree: {e}")
             fields.update(workdir=wt, branch=branch, base_branch=base_branch, base_commit=base_commit, linked=linked)
-            lines.append(f"worktree {wt} on branch {branch} (from {base_branch or 'detached'} {base_commit[:10]}; {why})" + (f"; linked {', '.join(linked)}" if linked else ""))
+            lines.append(f"worktree {wt} on branch {branch} (from {base_branch or 'detached'} {base_commit[:10]}; {why})" + (f"; linked {', '.join(linked)}" if linked else "") + (f"; {raw}" if (raw := gitsafe.left_raw(wt, "HEAD")) else ""))
             lines += _mast_hook(why_mast, "link_warning", mast_info, links, linked) if mast_info else []
         else:
             # what was already changed in the checkout is Ve's, never part of the task's commit
             fields.update(workdir=top, base_branch=worktree.current_branch(top) if can_wt else "", base_commit=worktree.head(top) if can_wt else "",
-                          dirty_at_start=worktree.status_lines(top) if is_git else [])
+                          dirty_at_start=worktree.checkout_status(top) if is_git else [])
             lines.append(f"works in the checkout {top}")
         fields.update(pre_wired=is_wired(fields["workdir"]), bak_before=backups_in(fields["workdir"]), **rq["fields"],
                       **({"status": orch_reqtasks.WAITING} if rq["waiting"] else {} if start else {"status": tasks.HELD}))
@@ -232,7 +232,7 @@ def start_task(t, cfg, window=True):
         adv = ab_experiment.pretask_advice(cfg, t, job, wd)     # A/B feature advice: the coach's `pretask advise`
         rt = _mast_hook(f"task {t.id} runs with --repo-test", "repo_test_paragraph", t) \
             if untrusted.gate_options(t) else ""                  # --repo-test: its rules, once
-        append = beacon_prompt(t.id, t.read("spec.md"), note=note, handoff=hand, advice=adv, mast=rt, holds=resources.told(job.meta), node=task_node(d), testenv=testenv_broker.told(cfg, d))
+        append = beacon_prompt(t.id, t.read("spec.md"), note=note, handoff=hand, advice=adv, mast=rt, holds=resources.told(job.meta), node=task_node(d), testenv=testenv_broker.told(cfg, d), boxed=box.on(cfg))
         job.p("append_prompt.txt").write_text(append, encoding="utf-8")
         steps, first = [], not os.path.exists(os.path.join(run, "ledger.db"))
         wires = not d.get("pre_wired") and not d.get("wired")
@@ -258,7 +258,7 @@ def start_task(t, cfg, window=True):
                        "skipped) and its .mcp.json has no labhand-mac server")
         out += orch_problems.features_start(cfg, t, job, first)     # A/B features logfilter / handoff
         if "logfilter" in (d.get("features") or []) and job.meta.get("settings_hook"):     # the hook is in place
-            append = beacon_prompt(t.id, t.read("spec.md"), note=note, handoff=hand, logfilter=True, advice=adv, mast=rt, holds=resources.told(job.meta), node=task_node(d), testenv=testenv_broker.told(cfg, d))
+            append = beacon_prompt(t.id, t.read("spec.md"), note=note, handoff=hand, logfilter=True, advice=adv, mast=rt, holds=resources.told(job.meta), node=task_node(d), testenv=testenv_broker.told(cfg, d), boxed=box.on(cfg))
             job.p("append_prompt.txt").write_text(append, encoding="utf-8")
         if d.get("mast"):
             out += _wire_mast(t, job, wd, run)

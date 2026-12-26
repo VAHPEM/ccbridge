@@ -56,9 +56,19 @@ def new(w, tid, **fields):
 
 
 def said(capsys, *argv):
+    """What the command says outside a box. The merge suite itself may run in one: then only `in_box` could tell, so it is told."""
     capsys.readouterr()
-    code = cli.main(list(argv))
+    with mock.patch.object(store_public, "in_box", return_value=False):
+        code = cli.main(list(argv))
     return code, capsys.readouterr().out
+
+
+def test_store_public_in_box_is_what_a_process_in_a_box_finds(tmp_path, monkeypatch):
+    """The one thing `said` replaces: the seal's file is there, or not."""
+    monkeypatch.setattr(box, "SEAL_IN", str(tmp_path / "seal.py"))
+    assert store_public.in_box() is False
+    (tmp_path / "seal.py").write_text("")
+    assert store_public.in_box() is True
 
 
 def boxed(w, *argv, tid="t-own"):

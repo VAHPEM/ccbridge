@@ -2,7 +2,6 @@
 """For tests/test_desktop_app_*.py: a scratch home and a fake `gi` (no real window, no session bus)."""
 import os
 import sys
-import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
@@ -10,6 +9,7 @@ from unittest import mock
 
 sys.path[:0] = [os.path.dirname(os.path.dirname(os.path.abspath(__file__))), os.path.dirname(os.path.abspath(__file__))]
 
+import tmp_owner  # noqa: E402
 from ccbridge import boardsock, deskapp, deskapp_win, proctree  # noqa: E402
 
 ENSURE = deskapp.ensure_board            # with its real arguments also when a test opens two windows
@@ -20,7 +20,7 @@ class Case(unittest.TestCase):
     """HOME and CCBRIDGE_HOME in a temporary folder, Linux simulated."""
 
     def setUp(self):
-        tmp = tempfile.TemporaryDirectory(prefix="ccb-deskapp-")
+        tmp = tmp_owner.TemporaryDirectory(prefix="ccb-deskapp-")
         self.addCleanup(tmp.cleanup)
         self.tmp = Path(os.path.realpath(tmp.name))
         self.home = self.tmp / "home"

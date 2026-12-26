@@ -13,6 +13,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import broker_world  # noqa: E402
+import box_hides  # noqa: E402
 import private_systemd  # noqa: E402
 from box_world import real_box  # noqa: E402
 from broker_world import CLIENT, only_linux, w, wait_for, write  # noqa: E402,F401
@@ -20,7 +21,7 @@ from test_broker_units import WORKER, gone, sd, start, switch  # noqa: E402,F401
 
 from ccbridge import box_login, jobs  # noqa: E402
 
-WHY = private_systemd.why_not()
+WHY = box_hides.why(private_systemd.why_not())
 pytestmark = [only_linux, real_box, pytest.mark.skipif(bool(WHY), reason=f"no private systemd --user here: {WHY}")]
 
 

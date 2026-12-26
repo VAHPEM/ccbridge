@@ -6,13 +6,13 @@ import contextlib
 import ctypes
 import itertools
 import os
-import shutil
 import signal
 import subprocess
 import sys
-import tempfile
 import time
 from pathlib import Path
+
+import tmp_owner
 
 PROGRAM = "/usr/lib/systemd/systemd"
 CGROUP = "/sys/fs/cgroup"
@@ -67,7 +67,7 @@ class Manager:
         # the same variables point ccbridge at this instance
         deadline, ok = time.monotonic() + 60, False
         while time.monotonic() < deadline:
-            self.run = Path(tempfile.mkdtemp(prefix="ccbtest-", dir=f"/run/user/{os.getuid()}"))
+            self.run = Path(tmp_owner.folder("ccbtest-", dir=f"/run/user/{os.getuid()}"))
             self.scope = f"ccbtest-{os.getpid()}-{next(COUNT)}.scope"
             self.env = {"XDG_RUNTIME_DIR": str(self.run), "CCBRIDGE_SYSTEMCTL": "/usr/bin/systemctl", "CCBRIDGE_SYSTEMD_RUN": "/usr/bin/systemd-run"}
             if self._start_once(units, tmp):
@@ -151,4 +151,4 @@ class Manager:
         with contextlib.suppress(OSError):
             shut.chmod(0o700)
             (shut / "dir").chmod(0o700)
-        shutil.rmtree(self.run, ignore_errors=True)
+        tmp_owner.remove(self.run)

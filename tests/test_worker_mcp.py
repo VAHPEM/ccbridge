@@ -3,13 +3,13 @@
 import json
 import os
 import sys
-import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
+import tmp_owner  # noqa: E402
 from ccbridge import config, runner, termhandoff  # noqa: E402
 
 BEACON = {"command": "py", "args": ["-m", "beacon.mcp_server"], "env": {"BEACON_RUN": "${BEACON_RUN}"}}
@@ -22,7 +22,7 @@ SETUP_DENY = ["Edit(**/ledger.db*)", "Edit(**/.claude/settings.local.json)", "Ed
 
 class Base(unittest.TestCase):
     def setUp(self):
-        self.tmp = tempfile.TemporaryDirectory()
+        self.tmp = tmp_owner.TemporaryDirectory()
         t = Path(self.tmp.name)
         self.home, self.ccb, self.proj = t / "home", t / "ccb", t / "proj"
         for d in (self.home / ".claude", self.ccb, self.proj / ".claude"):

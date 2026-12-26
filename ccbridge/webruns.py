@@ -14,14 +14,15 @@ never handed out: each build copies them, so the document of one build is its ca
 
 A plan's run also carries `owner` (task.json `owner`, else derived), `next` (its next action, one line, as data) and
 `orphan` (`orch_owner.orphans` lists it): orphans and derived owners are found at most once per `PLAN_TTL` s per home
-(`plan_views`: it reads every task.json and may run one `ps` for the pane hosts), never per poll or per plan."""
+(`webpeople.plan_views`: it reads every task.json and may run one `ps` for the pane hosts), never per poll or per plan."""
 import os
 import time
 
-from . import (billing, boardrows, config, helper_quiet, pause, proctree, repoid, resources, tasks, termguard, termwait, traceon, usage_people, webcache,
-               webparts, webread, webusage)
+from . import (billing, boardpeople, boardrows, config, helper_quiet, pause, proctree, repoid, resources, tasks, termguard, traceon, usage_people,
+               webcache, webparts, webpeople, webread, webusage)
 from .webparts import (ACTIVE, FINAL, RUN_ID, _day, _num, board_route, iso, kind_of, labels, parse_ts,  # noqa: F401
                        project_of, repo_now, route_of, run_name, task_status, ts_of)                # - re-exported
+from .webpeople import forget_plan_views, plan_fields, plan_views  # noqa: F401 - re-exported
 from .webread import _list, _str, graph_counts, problems, read_graph, read_json  # noqa: F401 - re-exported
 
 SETTLED = ("done", "abandoned", "inconclusive")      # inconclusive: settled, not done (beacon)
@@ -29,8 +30,6 @@ RUNS_MAX = 5000
 ACTIVITY_DAYS = 14
 STARTING_GRACE = 20               # s: as `jobs.Job.status`
 TEXT_MAX = 200
-PLAN_TTL = 15.0                   # s: orphans / derived owners found again at most this often (silences are minutes)
-_plan_views = {}                  # home -> (monotonic time, {orphan plan task ids}, {plan task id: derived owner})
 
 
 def _alive(pid):
@@ -47,13 +46,14 @@ def _alive(pid):
     return True
 
 
-def job_state(jid, jobs=None, m=None):
+def job_state(jid, jobs=None, m=None, read=None):
     """-> (meta or None, cheap status): the recorded status; a live one whose runner pid is gone reads `lost`
-    (a starting job without a runner yet stays `starting` while younger than `STARTING_GRACE` s or its starter lives). `jobs`: the jobs folder, `m`: its meta, when the caller has them."""
+    (a starting job without a runner yet stays `starting` while younger than `STARTING_GRACE` s or its starter lives). `jobs`: the jobs folder, `m`: its meta, when the caller has them;
+    `read`: a loop's `boardrows.meta_reader`."""
     if not isinstance(jid, str) or not RUN_ID.fullmatch(jid):
         return None, None
     d = f"{jobs or config.jobs_dir()}/{jid}"
-    m = boardrows.meta(jid, jobs) if m is None else m
+    m = m if m is not None else read(jid) if read else boardrows.meta(jid, jobs)
     if m is None:
         return None, None
     st = m.get("status") or "unknown"
@@ -95,7 +95,7 @@ def _arbiter_view(ts, queued, cfg, now):
 
 def queued_reasons(ts, cfg=None, now=None, bare=()):
     """{queued task id: why it waits for its holds (`resources.explain`, the arbiter's order), else None}. `bare`: the live
-    jobs of no task (`slots`)."""
+    jobs of no task here (`slots`)."""
     cfg = config.load() if cfg is None else cfg
     now = time.time() if now is None else now
     held = {}
@@ -108,6 +108,8 @@ def queued_reasons(ts, cfg=None, now=None, bare=()):
     queued, info = _arbiter_view(ts, queued, cfg, now)
     qobjs = [_T(t["id"], t["d"]) for t in queued]
     out, away = {}, boardrows.away_jobs() if any(resources.claims(t["d"]) for t in queued) else ()
+    # a job that ended since this page's look is no longer in `away`: its task, which is on no list, still says it
+    away = {*away, *(jid for jid, m in bare if m.get("task") and boardrows.task(m["task"]) is None)}
     for t in queued:
         if holds := resources.claims(t["d"]):
             why = [(r, resources.AWAY, resources.AWAY) if j in away else (r, tid, j) for r, tid, j in resources.blockers(t["id"], holds, held, qobjs)]
@@ -322,12 +324,12 @@ def repos_of(runs, helpers, needs, now, registered=()):
     return [u for _, u in out]
 
 
-def slots(jobs, states):
-    """-> ({running, max}, the names in the jobs folder `jobs`, [(id, meta)] of the live jobs of no task); `states`: the job
-    states the build already has."""
+def slots(jobs, states, cfg, read=None):
+    """-> ({running, max}, the names in the jobs folder `jobs`, [(id, meta)] of the live jobs of no task, store on: also of a task without
+    its job in `states`, as a hidden or private one); `states`: the job states the build already has, `read`: as `job_state`."""
     try:
-        mx = int(config.load()["max_parallel"])
-    except (SystemExit, Exception):      # noqa: BLE001 - a broken config.json must not break the board
+        mx = int(cfg["max_parallel"])
+    except (KeyError, TypeError, ValueError):
         mx = 3
     running, bare = 0, []
     try:
@@ -335,66 +337,33 @@ def slots(jobs, states):
     except OSError:
         names = []
     for jid in names:
-        m, st = states.get(jid) or job_state(jid, jobs)
+        m, st = states.get(jid) or job_state(jid, jobs, read=read)
         if st in ACTIVE:
             running += 1
-            bare += [] if m.get("task") else [(jid, m)]
+            bare += [] if m.get("task") and (jid in states or not tasks.on()) else [(jid, m)]
     return {"running": running, "max": mx}, names, bare
 
 
-def forget_plan_views():
-    _plan_views.clear()
-
-
-def plan_views():
-    """({orphan plan task ids}, {plan task id: derived owner}: filled by `plan_fields`) of this home, found again
-    after `PLAN_TTL` s. Never fails the board: no orphans when the check fails."""
-    key, at = str(config.home()), time.monotonic()
-    hit = _plan_views.get(key)
-    if hit and 0 <= at - hit[0] < PLAN_TTL:
-        return hit[1], hit[2]
-    from . import orch_owner
-    try:
-        orphans = {o["plan"] for o in orch_owner.orphans(config.load())}
-    except Exception:  # noqa: BLE001 - the orphan check is a view: the board shows the rest
-        orphans = set()
-    _plan_views[key] = (at, orphans, {})
-    return orphans, _plan_views[key][2]
-
-
-def plan_fields(tid, d, views):
-    """{owner, next, orphan} of plan `tid` (task.json `d`) for its run."""
-    from . import orch_ident, orch_owner
-    orphans, derived = views
-    own = d.get("owner")
-    if not (isinstance(own, str) and own):
-        if tid not in derived:
-            derived[tid] = orch_owner.derived_owner(tasks.Task(config.tasks_dir() / tid))[0]
-        own = derived[tid]
-    seen = orch_ident.shown(own)            # more than one person: whose it is, for the page
-    return {**({"owner_shown": seen[:TEXT_MAX]} if seen != own else {}), "owner": own[:TEXT_MAX], "next": orch_owner.next_text(d) or None, "orphan": tid in orphans}
-
-
 @boardrows.whole
-def runs_doc(root, now=None):
-    """The runs.json dict (Contract B v2) without "generated" (`webapi.runs_body` adds it)."""
-    root = os.path.normpath(config.expand(root))
+def runs_doc(root, now=None, person=None):
+    """The runs.json dict (Contract B v2) for `person` (default: whose home this is) without "generated" (`webapi.runs_body` adds it)."""
+    root, person = os.path.normpath(config.expand(root)), boardpeople.own() if person is None else person
     board = webparts.board_of(root)
     with board.building:
-        return _runs_doc(root, board, time.time() if now is None else now)
+        return _runs_doc(root, board, time.time() if now is None else now, person)
 
 
-def _runs_doc(root, board, now):
+def _runs_doc(root, board, now, person):
     reals, jobs, states = webparts.Reals(), str(config.jobs_dir()), {}
     ts, recs = [], webparts.records(root, reals)
-    boardrows.ready([r["jid"] for r in recs if r["jid"]])
+    read = boardrows.meta_reader([r["jid"] for r in recs if r["jid"]], jobs)
     for r, jid in ((r, r["jid"]) for r in recs):
         if jid and jid not in states:
-            states[jid] = job_state(jid, jobs)
+            states[jid] = job_state(jid, jobs, read=read)
         meta, jst = states[jid] if jid else (None, None)
         ts.append(dict(r, meta=meta, jst=jst, status=task_status(r["d"], jst)))
-    used, names, bare = slots(jobs, states)
-    reasons = queued_reasons(ts, bare=bare)
+    used, names, bare = slots(jobs, states, cfg := config.load(), read)          # once a build
+    reasons = queued_reasons(ts, cfg, bare=bare)
     rows = []
     for t in webparts.newest(ts, reals)[:RUNS_MAX]:
         t["repo"] = reals[t["run"]["repo"]]
@@ -407,12 +376,12 @@ def _runs_doc(root, board, now):
             for tid in run["links"].values():
                 member.setdefault(tid, run["id"])
     runs, helpers, needs, held = [], {}, [], pause.board_view()
-    views = plan_views() if any(run["kind"] == "plan" for run, _, _ in rows) else None
+    views = plan_views(person) if any(run["kind"] == "plan" for run, _, _ in rows) else None
     board.names.start()
     for run, g, t in rows:
         h = t["h"]
         if run["kind"] == "plan":
-            run.update(plan_fields(t["id"], t["d"], views))
+            run.update(plan_fields(t["id"], t["d"], views, person))
         run.update(board.counts.get(run["id"], (g,), lambda: graph_counts(g)))
         run.update(board.names.run(t["id"], run["id"], run["title"]), steps=dict(board.steps.get(
             run["id"], (g, run["kind"], "\n".join(run["links"])), lambda: webparts.step_names(run["kind"], g, run["links"]))))
@@ -438,13 +407,13 @@ def _runs_doc(root, board, now):
         order = [i for path, p in fs.items() for i in board.names.plan_order(path, p)]
         live = {rid for p in fs.values() for _t, rid, o in p if o} if len(fs) > 1 else ()
         x["plan_order"] = sorted(order, key=lambda i: i not in live) if live else order
-    usage = usage_people.annotate(webusage.annotate(root, runs, repos, now, reals), root, ts, [t for _run, _g, t in rows], now)
-    traceon.annotate(cfg := config.load(), rows, states, ACTIVE, jobs)      # `live` while a job runs, `trace`
+    usage = usage_people.annotate(webusage.annotate(root, runs, repos, now, reals), root, ts, [t for _run, _g, t in rows], now, boardpeople.own())
+    traceon.annotate(cfg, rows, states, ACTIVE, jobs)      # `live` while a job runs, `trace`
     helper_quiet.annotate(cfg, root, rows, jobs, now)
     usage["api"] = billing.board(cfg)         # the usage box: API billing on/off, today's API jobs and spend
-    from . import termidle                # it imports this module
     board.counts.end()
     board.steps.end()
     board.forget_gone({f"{jobs}/{n}" for n in names} | {f"{root}/{r['id']}" for r in runs})
-    return {"schema": "ccbridge.runs/2", "slots": used, "repos": repos, "runs": runs, "needs": needs,
-            "usage": usage, "terminal_waiting": termwait.repo_count(), "terminal_quiet": termidle.quiet_count()}
+    return webpeople.mark({"schema": "ccbridge.runs/2", "slots": used, "repos": repos, "runs": runs, "needs": needs,
+                           "usage": usage, "terminal_waiting": len(boardpeople.waiting(person)), "terminal_quiet": boardpeople.quiet(person)},
+                          person, {k: t["d"].get("owner") for run, _, t in rows for k in (t["id"], run["id"])})

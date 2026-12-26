@@ -191,7 +191,7 @@ class Reals(dict):
 
 def records(root, reals):
     """[_record] of every readable task.json (unreadable ones skipped), by task id. Read-only for the caller."""
-    base, names = str(config.tasks_dir()), boardrows.task_ids()
+    base, names, read = str(config.tasks_dir()), boardrows.task_ids(), boardrows.task_reader()
     board, out = board_of(root), []
     renames, zone = repoid_now.merged(termalias.renames()), time.localtime()
     zone = f"{zone.tm_zone} {zone.tm_gmtoff}"       # the dates in a part are local time
@@ -200,7 +200,7 @@ def records(root, reals):
         for name in names:
             if not RUN_ID.fullmatch(name):
                 continue
-            d = boardrows.task(name)
+            d = read(name)
             if d is None:
                 continue
             repo = d.get("repo") if renames else None             # without renames its real path plays no part

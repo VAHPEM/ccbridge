@@ -113,9 +113,9 @@ def read(name):
 
 
 def _shown(row):
-    """The queue is on the lists of the person this process works for: of no private repository of somebody else."""
+    """The queue is on the lists of the person who reads (default: whose process this is): of no private repository of somebody else."""
     whose = set(json.loads(row["whose"]))
-    return not whose or whose == {orch_ident.person()}
+    return not whose or whose == {store_tasks._now.who or orch_ident.person()}
 
 
 def shown(name):

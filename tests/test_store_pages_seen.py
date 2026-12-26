@@ -5,6 +5,7 @@ import json
 import os
 import pathlib
 import subprocess
+from unittest import mock
 
 import pytest
 
@@ -13,7 +14,7 @@ import store_cluster
 from test_store_pages_cost import Asked
 from test_store_pages_same import differ, everything, fill, into_tables, world  # noqa: F401  (world: a fixture)
 
-from ccbridge import boardrows, jobs, orch_ident, overview_feed, resources, store, store_live, store_public, tasks, webapi, webwriter
+from ccbridge import boardpages, boardrows, jobs, orch_ident, overview_feed, resources, store, store_live, store_public, tasks, webapi, webwriter
 
 SECRET = "GEHEIM"
 
@@ -91,16 +92,46 @@ def test_store_pages_seen_no_page_changes(two, more):
     assert SECRET not in json.dumps(after) and differ(was, overview_feed.build(now=w.now)) == []
 
 
+@pytest.mark.parametrize("how, page, code", [
+    ("hidden", "task/t-ana-run.json", 404), ("hidden", "plan/t-ana-plan.json", 404), ("hidden", "run/t-ana-run.json", 404),
+    ("hidden", "map.json?range=plan&plan=t-ana-plan", 404), ("private", "map.json?range=plan&plan=t-ana-plan", 404),
+    ("private", "task/t-ana-run.json", 403), ("nothing", "task/t-ana-run.json", 200)])
+def test_store_pages_seen_a_closed_page_stays_closed_in_an_outage(two, how, page, code):
+    """The reader had the page open; then the store said no. An outage after that gives the sentence, not the page from before the no."""
+    w = two
+    w.shared = None
+    private(w)
+    webwriter.stop_all()
+    w.db.admin("UPDATE repos SET person = NULL WHERE key = 'k-ana'")          # everybody's at first
+
+    def ask():
+        h = Asked("/api/" + page, w.runs)
+        assert webapi.route(h, "ve")
+        return h.code, SECRET.encode() in h.body
+    assert ask() == (200, True)
+    if how == "hidden":
+        w.db.admin("UPDATE tasks SET hidden_at = now(), hidden_why = 'forgotten' WHERE id LIKE 't-ana%%'")
+    elif how == "private":
+        w.db.admin("UPDATE repos SET person = 'ana' WHERE key = 'k-ana'")
+    assert ask() == (code, code == 200)
+    kept = [k for k in boardpages._last if k[1][1] == "/api/" + page]
+    assert len(kept) == (code == 200)
+    with store_both.down(str(w.home)):
+        assert ask() == ((200, True) if how == "nothing" else (503, False))
+
+
 @pytest.mark.parametrize("more, tid", [(private, "t-ana"), (hidden, "t-gone")])
 def test_store_pages_seen_no_address_answers(two, more, tid):
-    """Who knows the id and types the address gets what an unknown id gets, also the run's graph, which is a file."""
+    """Who knows the id and types the address gets no word of it, also of the run's graph, which is a file: a hidden task's answers as an unknown
+    id's, one in somebody else's private repository says that and no more (`webpeople.refused`)."""
     w = two
     w.shared = w.db.admin("SELECT key FROM repos WHERE path = %s", (w.repo,))[0][0]
     more(w)
     for page in (f"task/{tid}-run.json", f"plan/{tid}-plan.json", f"run/{tid}-run.json", f"run/{tid}-plan.json", f"map.json?range=plan&plan={tid}-plan"):
         h = Asked("/api/" + page, w.runs)
-        assert webapi.route(h, "owner")
-        assert h.code in (400, 404) and SECRET.encode() not in h.body, (page, h.code, h.body[:200])
+        assert webapi.route(h, orch_ident.person())
+        assert h.code in ((403,) if more is private and not page.startswith("map") else (400, 404)), (page, h.code, h.body[:200])
+        assert SECRET.encode() not in h.body, page
 
 
 def test_store_pages_seen_the_owner_sees_her_rows(two):
@@ -139,10 +170,9 @@ def test_store_pages_seen_the_files_and_the_live_message(two):
     assert not [p.name for p in files if SECRET in p.read_text() or "t-ana" in p.name + p.read_text() or "t-gone-" in p.name + p.read_text()]
 
 
-@pytest.mark.parametrize("more, run", [(private, "t-ana-run"), (hidden, "t-gone-run"), (private, None)])
-def test_store_pages_seen_who_holds_what_one_waits_for(two, more, run):
-    """A hold of theirs keeps one's own task waiting, and that is said, on no page and in no file with an id. `run` None: a job of no task."""
-    w, person = two, "ana" if more is private else "ve"
+def waits(w, more, run):
+    """One's own task "mine" waits for `rig`; the job j-secret of `run` has it, work that `more` puts on none of one's lists. `run` None: a job of no task."""
+    person = "ana" if more is private else "ve"
     w.shared = w.db.admin("SELECT key FROM repos WHERE path = %s", (w.repo,))[0][0]
     more(w)
     t = tasks.new_task("mine", mode="beacon", repo=w.repo)
@@ -154,6 +184,16 @@ def test_store_pages_seen_who_holds_what_one_waits_for(two, more, run):
                "ARRAY['rig'], 'other', %s, %s, now(), now())", (run, json.dumps(doc), person))
     w.db.admin("INSERT INTO holds (resource, job_id, amount) VALUES ('rig', 'j-secret', 1)")
     store.close()
+
+
+THEIRS = pytest.mark.parametrize("more, run", [(private, "t-ana-run"), (hidden, "t-gone-run"), (private, None)])
+
+
+@THEIRS
+def test_store_pages_seen_who_holds_what_one_waits_for(two, more, run):
+    """A hold of theirs keeps one's own task waiting, and that is said, on no page and in no file with an id."""
+    w = two
+    waits(w, more, run)
     with boardrows.page():
         store_public.write()
     pages = everything(w.runs)
@@ -164,6 +204,22 @@ def test_store_pages_seen_who_holds_what_one_waits_for(two, more, run):
     if run:
         w.db.admin("UPDATE tasks SET repo = %s, person = 've', hidden_at = NULL, hidden_why = NULL WHERE id = %s", (w.shared, run))
         assert f"held by {run} · job j-secret" in resources.report()
+
+
+@THEIRS
+def test_store_pages_seen_run_pages_say_why_one_waits(two, more, run):
+    """runs.json gives the reason that `ccbridge board` gives, also when the job ended after the page's look: `away_jobs` no longer names it then."""
+    w = two
+    waits(w, more, run)
+
+    def why():
+        doc = json.loads(webapi.build_runs(w.runs, orch_ident.person()).raw)
+        assert "j-secret" not in json.dumps(doc)
+        return [f"waiting for rig (held by {resources.AWAY})" in (r["queued_reason"] or "") for r in doc["runs"] if r["title"] == "mine"]
+    assert why() == [True]
+    if run:
+        with mock.patch.object(boardrows, "away_jobs", frozenset):
+            assert why() == [True]
 
 
 # --- jobs without a task: whose repository each ran in -------------------------------------------------------------------

@@ -97,11 +97,12 @@ def uninstall():
 def status():
     if proctree._linux():
         autostart_linux.print_status()
-        try:
-            rec, board = boardsock.state(), "nothing answers"
-        except boardsock.NotOwn as e:
-            rec, board = None, str(e)
-        print(f"board:   {boardsock.path()} " + (f"ccbridge's run board answers (pid {rec['pid']})" if rec else board))
+        for title, name, what in (("board:   ", "board", "ccbridge's run board"), ("terminal: ", "term", "its terminal server")):
+            try:
+                rec, said = boardsock.state(name), "nothing answers"
+            except boardsock.NotOwn as e:
+                rec, said = None, str(e)
+            print(f"{title}{boardsock.path(name)} " + (f"{what} answers (pid {rec['pid']})" if rec else said))
         return 0
     path = plist_path()
     print(f"plist:  {path} " + ("exists" if path.exists() else "missing"))

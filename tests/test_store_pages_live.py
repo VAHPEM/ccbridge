@@ -5,6 +5,7 @@ import contextlib
 import json
 import os
 import pathlib
+import re
 import signal as signal_
 import subprocess
 import sys
@@ -15,11 +16,12 @@ from unittest import mock
 
 import pytest
 
+import board_http
 import store_both
 import store_cluster
 from test_store_pages_cost import PAGES, Asked, a_world, fill, world  # noqa: F401  (world: a fixture)
 
-from ccbridge import (boardpages, boardrows, config, graphserver, overview_feed, store, store_limit, store_live, store_spool, store_tasks, tasks, termpoll, termsess, watch_round, webapi,
+from ccbridge import (boardpages, boardpeople, boardrows, boardsock, config, graphserver, orch_ident, overview_feed, store, store_limit, store_live, store_spool, store_tasks, tasks, termauth, termpoll, termsess, watch_round, webapi,
                       webterm, webwriter)
 
 
@@ -46,7 +48,7 @@ def alone(tmp_path, monkeypatch):
 
 def get(page, runs):
     h = Asked("/api/" + page, runs)
-    assert webapi.route(h, "owner")
+    assert webapi.route(h, boardpeople.own())             # as the server does, also while the store is away
     return h
 
 
@@ -247,7 +249,8 @@ def test_store_pages_live_off_there_is_no_thread(tmp_path, monkeypatch):
     monkeypatch.setenv("CCBRIDGE_HOME", str(tmp_path))
     (tmp_path / "config.json").write_text(json.dumps({"store": "off"}))
     text = pathlib.Path(graphserver.__file__).read_text(encoding="utf-8")
-    assert "if store.enabled():\n        from . import store_live\n        store_live.start()" in text
+    assert re.search(r"if store\.enabled\(\):\n +from \. import store_live\n +store_live\.start\(\)", text)
+    assert text.count("store_live.start()") == 1
     assert not store.enabled()
 
 
@@ -484,14 +487,21 @@ def test_store_pages_live_outage_a_page_never_seen_says_so_and_is_not_empty(boar
             assert "store is down" in urllib.parse.unquote(h.sent[boardpages.STATE])
 
 
+def still(doc):
+    """The document without what goes by the clock: a page is built more than once here, maybe in two different seconds."""
+    doc.pop("generated", None)
+    for r in doc.get("runs") or ():
+        r.pop("duration_s", None)
+    return doc
+
+
 def test_store_pages_live_outage_in_the_middle_of_a_page_leaves_no_half_page(board):
     """The server goes away after some of a page's questions: whichever answer is the first to fail, also inside code that takes an error for
     "nothing there", the page is the old one."""
     _db, runs = board
     for page in ("runs.json", "home.json", "plans.json", "eureka.json", "map.json?range=7d"):
         webwriter.stop_all()
-        good = json.loads(get(page, runs).body)
-        good.pop("generated", None)
+        good = still(json.loads(get(page, runs).body))
         asked, real = [], store_tasks.rows
         with mock.patch.object(store_tasks, "rows", lambda *a, **k: (asked.append(1), real(*a, **k))[1]):
             webwriter.stop_all()
@@ -508,8 +518,7 @@ def test_store_pages_live_outage_in_the_middle_of_a_page_leaves_no_half_page(boa
             with mock.patch.object(store_tasks, "rows", rows):
                 h = get(page, runs)
             assert h.code == 200 and h.sent[boardpages.STATE] != "ok", (page, at)
-            got = json.loads(h.body)
-            got.pop("generated", None)
+            got = still(json.loads(h.body))
             assert got == good, (page, at)
 
 
@@ -525,6 +534,36 @@ def test_store_pages_live_outage_the_lists_say_it_and_the_terminal_stays(board):
         assert termpoll.answer(None, True, lambda: webterm.repos(runs))[0] == 200
 
 
+def test_store_pages_live_outage_both_servers_mark_their_last_page(board, request):
+    """The board's own page and the lists of the terminal server behind it, asked over the board's socket: the mark comes through the forwarder."""
+    db, runs = board
+    db.admin("UPDATE tasks SET doc = doc || jsonb_build_object('repo', %s::text), version = version + 1", (runs,))       # one that is there
+    board_http.serve(runs, request.addfinalizer)
+    login = termauth.new_login()
+
+    def ask(path):
+        began = time.monotonic()
+        st, headers, body = boardsock.request("GET", path, login=login, timeout=20)
+        assert time.monotonic() - began < 5, path
+        return st, {k.lower(): v for k, v in dict(headers).items()}, json.loads(body)
+    mark, as_of = boardpages.STATE.lower(), boardpages.AS_OF.lower()
+    pages = ("/api/plans.json", "/api/term/repos", "/api/term/eurekas")
+    good = {p: ask(p) for p in pages}
+    assert good["/api/term/repos"][2]["repos"] and {(st, h[mark]) for st, h, _ in good.values()} == {(200, "ok")}
+    with store_both.down(str(config.home())):
+        for p in pages:
+            st, h, doc = ask(p)
+            assert st == 200 and "store is down" in urllib.parse.unquote(h[mark]) and abs(float(h[as_of]) - time.time()) < 60, p
+            assert {k: v for k, v in doc.items() if k != "generated"} == {k: v for k, v in good[p][2].items() if k != "generated"}, p
+        boardpages.forget()                                 # a server that never had a list says so, and never shows an empty one
+        for p in pages:
+            st, h, doc = ask(p)
+            assert (st, doc.get("store")) == (503, "down") and mark in h, p
+    for p in pages:
+        st, h, _ = ask(p)
+        assert (st, h[mark]) == (200, "ok") and as_of not in h, p
+
+
 def test_store_pages_live_outage_an_old_page_is_sent_whole(board):
     """No 304 for a page that is marked old: the browser would not see the mark."""
     _db, runs = board
@@ -532,10 +571,10 @@ def test_store_pages_live_outage_an_old_page_is_sent_whole(board):
     tag = get("plans.json", runs).sent["ETag"]
     h = Asked("/api/plans.json", runs)
     h.headers = {"If-None-Match": tag}
-    webapi.route(h, "owner")
+    webapi.route(h, orch_ident.person())
     assert h.code == 304
     with store_both.down(str(config.home())):
         h = Asked("/api/plans.json", runs)
         h.headers = {"If-None-Match": tag}
-        webapi.route(h, "owner")
+        webapi.route(h, orch_ident.person())
         assert h.code == 200 and h.body and h.sent["Cache-Control"] == "no-store"

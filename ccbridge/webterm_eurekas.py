@@ -77,14 +77,14 @@ def memory(cfg):
     return {"ok": ok if ok in (True, False) else None, "why": str(text)}
 
 
-def label(owner):
+def label(owner, me=None):
     """None -> "shared"; `<repo-name>/p2` -> "pane 2"; `app:ve-chat` -> "app: ve-chat"."""
     if owner is None:
         return "shared"
     from . import orch_ident
     if orch_ident.is_app(owner):
-        return orch_ident.shown(owner, "app: " + orch_ident.bare(owner)[4:])
-    return orch_ident.shown(owner, "pane " + owner.rsplit("/p", 1)[1])
+        return orch_ident.shown(owner, "app: " + orch_ident.bare(owner)[4:], me)
+    return orch_ident.shown(owner, "pane " + owner.rsplit("/p", 1)[1], me)
 
 
 def open_reqs():
@@ -138,7 +138,7 @@ def _state(d):
     return "stopped" if st.get("state") == "stopped" else "exited"
 
 
-def rows(cfg, key, rp, reqs, found=None):
+def rows(cfg, key, rp, reqs, found=None, me=None):
     """The rows of one repo (key, path); `reqs` = `open_reqs()`; the scheduler gets the real path (as REQs hold);
     `found` = `req_live.scan` of the open REQs (one per answer; None: scanned here)."""
     real, out = os.path.realpath(rp), []
@@ -158,17 +158,17 @@ def rows(cfg, key, rp, reqs, found=None):
         except OSError:
             launched = None
         out.append(_named(_row(key, pid, owner, _state(d), None, launched, _time(act.get("turn")), mine.get(owner, []),
-                          plans), real, owner, rs_all, plans, found))
+                          plans, me), real, owner, rs_all, plans, found, me))
     for owner, rs in sorted(mine.items(), key=lambda kv: (kv[0] is not None, kv[0] or "")):
         if eureka_ids.of_owner(owner) not in live:
             sl = _asleep(rs)
             row = _row(key, eureka_ids.of_owner(owner), owner, "waiting", sl or why(cfg, real, owner), None, None, rs,
-                       plans)
+                       plans, me)
             row["asleep"] = bool(sl)
             if found is None:
                 found = req_live.scan([r for o in mine.values() for r in o])
             row["mark"], row["running"] = req_live.owner_mark(rs, found)
-            out.append(_named(row, real, owner, rs_all, plans, found))
+            out.append(_named(row, real, owner, rs_all, plans, found, me))
     return out
 
 
@@ -179,18 +179,18 @@ def _asleep(rs):
     return "; ".join(f"{r['id']} {eureka_sleep.text(r)}" for r in rs)
 
 
-def _row(key, pid, owner, state, waiting, launched, turn, rs, plans=None):
+def _row(key, pid, owner, state, waiting, launched, turn, rs, plans=None, me=None):
     cur = next((r["id"] for r in rs if r.get("state") in CURRENT and not eureka_sleep.waits(r)), None)
-    return {"repo": key, "pid": pid, "owner": owner, "label": label(owner), "state": state, "waiting": waiting,
+    return {"repo": key, "pid": pid, "owner": owner, "label": label(owner, me), "state": state, "waiting": waiting,
             "launched": launched, "turn": turn, "reqs": [_req_row(r, plans) for r in rs], "current": cur,
             "asleep": False, "mark": None, "running": []}
 
 
-def _named(row, real, owner, rs_all, plans=None, found=None):
+def _named(row, real, owner, rs_all, plans=None, found=None, me=None):
     """+ "name" (`eureka_names.name`: the card's title) and "current_label" ("P21: REQ-<n>: <title>" of `current`, or
     null); a names failure: the label and no current label (the page then words it itself)."""
     try:
-        row["name"] = eureka_names.name(real, owner, rs_all, found, plans)
+        row["name"] = eureka_names.name(real, owner, rs_all, found, plans, me)
         work = next((r for r in rs_all if r.get("id") == row["current"]), None) if row["current"] else None
         row["current_label"] = req_plan.label(work, plans) if work else None
     except Exception:  # noqa: BLE001 - a GET never fails on a name
@@ -212,8 +212,8 @@ def _all_repos(listed, reqs):
     return out
 
 
-def answer(cfg, key, listed):
-    """(status, doc) of the GET; `listed` = `webterm.repos(...)` rows."""
+def answer(cfg, key, listed, me=None):
+    """(status, doc) of the GET; `listed` = `webterm.repos(...)` rows; `me`: whom it is for."""
     reqs = open_reqs()
     if key is None:
         repos, repo = _all_repos(listed, reqs), None
@@ -223,12 +223,12 @@ def answer(cfg, key, listed):
             return 404, {"error": "unknown repo"}
         repos, repo = [(key, rp)], key
     found = req_live.scan([r for owners in reqs.values() for rs in owners.values() for r in rs])
-    out = [row for k, rp in repos for row in rows(cfg, k, rp, reqs, found)]
+    out = [row for k, rp in repos for row in rows(cfg, k, rp, reqs, found, me)]
     v = hashlib.sha256(json.dumps(out, sort_keys=True).encode()).hexdigest()[:16]
     return 200, {"repo": repo, "max": max_of(cfg), "memory": memory(cfg), "eurekas": out, "v": v}
 
 
-def route(h, method):
+def route(h, method, person):
     from . import webterm
     key = (parse_qs(urlsplit(h.path).query).get("repo") or [None])[-1]
     try:
@@ -236,8 +236,9 @@ def route(h, method):
     except (Exception, SystemExit):  # noqa: BLE001 - a broken config: the defaults
         cfg = dict(config.DEFAULTS)
     try:
-        said = boardpages.run(lambda: answer(cfg, key, webterm.repos(h.directory)), lane=boardpages.PANES)
-        webterm.send_json(h, *said, store=True)
+        st, doc, more = boardpages.answer(("eurekas", str(h.directory), person, key), lambda: boardpages.run(
+            lambda: answer(cfg, key, webterm.repos(h.directory), person), lane=boardpages.PANES))
+        webterm.send_json(h, st, doc, store=True, more=more)
     except Exception as e:  # noqa: BLE001 - never a traceback page
         webterm.send_json(h, 500, {"error": f"eurekas failed: {type(e).__name__}"}, store=True)
     return True

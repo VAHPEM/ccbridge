@@ -27,7 +27,7 @@ import statistics
 import threading
 import time
 
-from . import boardrows, config, mergeq, names, pause, webparts, webread, webruns
+from . import boardrows, config, mergeq, names, pause, webparts, webpeople, webread, webruns
 from .webparts import ts_of
 
 DAY = 86400.0
@@ -37,7 +37,7 @@ STATES = ("done", "merging", "merge", "review", "working", "needs_you", "hold", 
 COMMAND = re.compile(r"`([^`\n]{3,400})`")
 STEP = re.compile(r"^[PS]\d+(?:\.\d+)?:\s*(?:wave \d+:\s*)?(?=\S)")
 _lock = threading.Lock()
-_docs = {}                       # runs root -> (webcache.Encoded, its document): parsed once per body
+_docs = {}                       # (runs root, person) -> (webcache.Encoded, its document): parsed once per body
 
 
 def _s(v):
@@ -48,14 +48,14 @@ def board_root(root=None):
     return os.path.normpath(config.expand(str(root or config.load().get("beacon_runs") or config.DEFAULTS["beacon_runs"])))
 
 
-def _doc(root):
+def _doc(root, person):
     """runs.json as a dict (read-only: shared while its body is the same)."""
     from . import webapi                  # late: it imports this module
-    body = webapi.runs_body(root)
+    body = webapi.runs_body(root, person)
     with _lock:
-        hit = _docs.get(root)
+        hit = _docs.get((root, person))
         if hit is None or hit[0] is not body:
-            hit = _docs[root] = (body, json.loads(body.raw))
+            hit = _docs[root, person] = (body, json.loads(body.raw))
         return hit[1]
 
 
@@ -108,11 +108,13 @@ def queues(st):
 
 
 class Facts:
-    """One look at the files: runs.json, the dossiers behind it, the merge queues. `now`: tests."""
+    """One look at the files for `person` (default: whose process this is): runs.json, the dossiers behind it, the merge queues. `now`: tests."""
 
-    def __init__(self, root=None, now=None):
+    def __init__(self, root=None, now=None, person=None):
+        from . import orch_ident
+        self.person = orch_ident.person() if person is None else person
         self.root, self.now = board_root(root), time.time() if now is None else now
-        self.doc = _doc(self.root)
+        self.doc = _doc(self.root, self.person)
         self.runs = {r["id"]: r for r in self.doc["runs"]}
         self.data, self.of_task = {}, {}                          # run id -> task.json; task id -> run
         for r in webparts.records(self.root, webparts.Reals()):
@@ -143,7 +145,7 @@ class Facts:
         if owner not in self._who:
             from . import eureka_names
             try:
-                self._who[owner] = (eureka_names.identity_name(owner) or names.owner_label(owner)) if owner else ""
+                self._who[owner] = (eureka_names.identity_name(owner, self.person) or names.owner_label(owner, me=self.person)) if owner else ""
             except Exception:  # noqa: BLE001 - a broken names store: the identity, never a failed page
                 self._who[owner] = owner
         return self._who[owner]
@@ -163,7 +165,8 @@ class Facts:
         if st == "done":
             return "done", "merged" if d.get("merged") else "finished"
         if self.ve_question(run):
-            return "needs_you", "waits for your answer"
+            who = webpeople.other(run, self.person)
+            return ("waiting", f"waits for {who}'s answer") if who else ("needs_you", "waits for your answer")
         if tid in self.batch:
             return "merging", "merging now"
         if any(x["status"] == "running" for x in self.reviews.get(tid, ())):
@@ -268,7 +271,8 @@ class Facts:
         left = [t for t in tasks if t["state"] != "done"]
         since, now = webparts.parse_ts(run["updated"]), ""
         if asks:
-            state, now = "needs_you", asks[0][1]
+            who = webpeople.other(run, self.person)
+            state, now = ("waiting", f"waits for {who}'s answer: {asks[0][1]}") if who else ("needs_you", asks[0][1])
             since = min((a[2] for a in asks if a[2]), default=since)
         elif self.held or (left and len(by["hold"]) == len(left)):
             state, now = "paused", "All work is paused" if self.held else "Every open task is on hold"
@@ -309,13 +313,13 @@ class Facts:
         plan = self.of_task.get(run["plan"]) or {}
         own = _s(self.data.get(run["id"], {}).get("owner")) or _s(plan.get("owner"))
         key = next((x.get("term_key") for x in self.doc["repos"] if x["repo"] == run["repo"]), None) or ""
-        pane = (overview_feed.owner_pane(own, run["project"], key) or {}).get("pane")
+        pane = (overview_feed.owner_pane(own, run["project"], key, self.person) or {}).get("pane")
         return ("Answer", f"#/terminal/{key}/{pane}") if pane in (1, 2, 3) else ("Open", run["graph"])
 
     def needs_you(self, person=None):
-        """What waits for `person` (default: whose process this is): a question of another person's plan or task is that person's."""
+        """What waits for `person` (default: whom these facts are for): a question of another person's plan or task is that person's."""
         from . import orch_ident
-        out, person = [], orch_ident.person() if person is None else person
+        out, person = [], self.person if person is None else person
         for run in self.doc["runs"]:
             q = self.ve_question(run)
             if not q or orch_ident.person_of(self.governs(run)) != person:
@@ -327,13 +331,13 @@ class Facts:
                         f"{run['label_repo'] or run['title']} waits for you", "since": q[1] and round(q[1]), "link": link,
                         "action": action, "command": cmd.group(1).strip() if cmd else None, "plan": plan and plan["id"]})
         if self.doc.get("terminal_waiting"):
-            from . import termpoll, termwait
+            from . import boardpeople, termpoll
             paths = {x.get("term_key"): x["repo"] for x in self.doc["repos"]}
-            for key, panes in termwait.all_waiting(names=True).items():
+            for key, panes in boardpeople.waiting(person, names=True).items():
                 for w in panes:
                     n, own = w["pane"], type(w["pane"]) is int and 0 <= w["pane"] <= 3
                     repo = w.get("name") or key
-                    title = termpoll.pane_name(paths.get(key) or repo, n).get("name") or f"{repo} · " + (
+                    title = termpoll.pane_name(paths.get(key) or repo, n, person).get("name") or f"{repo} · " + (
                         "shell" if n == 0 else f"pane {n}" if type(n) is int and n < 7 else "Eureka")
                     out.append({"id": f"{key}/{n}:{w['at']}", "kind": "pane", "title": f"{title} waits for you", "why": f"{repo}: "
                                 + ("it asks for a permission" if w["kind"] == "permission" else "it asked a question"),
@@ -426,5 +430,5 @@ def map_counts(since, until, root=None):
     return mapfacts.map_counts(since, until, root)
 
 
-def home(root=None, now=None):
-    return Facts(root, now).home()
+def home(root=None, now=None, person=None):
+    return Facts(root, now, person).home()

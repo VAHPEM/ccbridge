@@ -67,12 +67,12 @@ def transaction(ts=()):
         with w.transaction() as tx:
             who = store_people.me(tx)
             tx._actor = who if name == orch_ident.UNKNOWN else name
-            _now.tx, _now.who = tx, who
+            was, _now.tx, _now.who = _now.who, tx, who
             try:
                 lock(ts)
                 yield tx
             finally:
-                _now.tx = _now.who = None
+                _now.tx, _now.who = None, was
                 (watch_round.kept() or {}).pop("tasks", None)
             sent.append(tx.one("SELECT pg_current_xact_id()::text AS x")["x"])
     except store.Down as e:
@@ -208,10 +208,8 @@ def _seen():
         return (), None
     if "tasks" not in kept or not watch_round.holds(kept["tasks"][0], LOOK):
         kept.pop("tasks", None)
-        if "me" not in kept:                    # a person's id does not change within a round
-            kept["me"] = store_people.me(_Rows())
         at, now = store.place(), time.monotonic()
-        got = rows(f"SELECT id, version, NOT ({SHOWN}) AS hidden FROM tasks ORDER BY id COLLATE \"C\"", {"person": kept["me"]})
+        got = rows(f"SELECT id, version, NOT ({SHOWN}) AS hidden FROM tasks ORDER BY id COLLATE \"C\"", {"person": store_people.viewer()})
         kept["tasks"] = (now, (at["run"], at["db"]), {r["id"]: (r["version"], r["hidden"]) for r in got})
     return kept["tasks"][1:]
 
@@ -443,7 +441,7 @@ def ids():
         for r in rows("SELECT id, version, (doc - 'review_need')::text AS doc FROM tasks WHERE id = ANY(%(ids)s)", {"ids": old}) if old else ():
             _docs[(*base, r["id"])] = (r["version"], r["doc"])
         return shown
-    return [r["id"] for r in rows(f"SELECT id FROM tasks WHERE {SHOWN} ORDER BY id COLLATE \"C\"", {"person": _now.who or store_people.me(_Rows())})]
+    return [r["id"] for r in rows(f"SELECT id FROM tasks WHERE {SHOWN} ORDER BY id COLLATE \"C\"", {"person": store_people.viewer()})]
 
 
 def exists(tid):

@@ -47,7 +47,7 @@ def away():
 
 def _mine(sql):
     from . import store_jobs
-    return store_jobs._rows(sql, {"person": (watch_round.kept() or {}).get("me") or store_people.me(store_tasks._Rows())})
+    return store_jobs._rows(sql, {"person": store_people.viewer()})
 
 
 def tables(held):

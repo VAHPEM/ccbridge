@@ -43,7 +43,7 @@ def known(recs, home):
     if len(seen) > 1:
         return True
     try:
-        return orch_ident.several()
+        return home != UNKNOWN and orch_ident.several(home)
     except Exception:  # noqa: BLE001 - as `home_person`
         return False
 
@@ -213,10 +213,11 @@ def people(root, recs, shown, others, home, now, windows=WINDOWS):
     return sums.rows()
 
 
-def annotate(usage, root, recs, shown, now):
+def annotate(usage, root, recs, shown, now, home=None):
     """`usage` (runs.json's) with `people` when more than one person is known here, else as it is; also when the store does not answer: the
-    page goes on, and shows no sums that lack a part."""
-    home = home_person()
+    page goes on, and shows no sums that lack a part. `home`: whose home this is (the board: `boardpeople.own`; default: `home_person`),
+    not who reads the page."""
+    home = home_person() if home is None else home
     if known(recs, home):
         with contextlib.suppress(OperationFailed):
             usage["people"] = people(root, recs, shown, usage["other_repos"], home, now)

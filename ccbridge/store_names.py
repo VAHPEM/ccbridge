@@ -30,6 +30,10 @@ def _me():
     return store_tasks._now.who or store_people.me(store_tasks._Rows())
 
 
+def reader():
+    return store_tasks._now.who
+
+
 def read(everybody=False):
     """The store as `names_store.read` gives it. Without the items of a private repository of somebody else, unless `everybody` (who gives out
     a number needs them all)."""

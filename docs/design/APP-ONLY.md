@@ -67,16 +67,86 @@ request(method, path, headers=None, body=b"", login=None, timeout=None, connect=
     # timeout: seconds without a byte of the answer, then TimeoutError; None: no limit. connect() keeps its own 30 s
     # Stopped / NotOwn: nothing was sent. ConnectionError: it was sent and the connection ended before the whole answer
 peer(sock) -> (pid, uid)                  # SO_PEERCRED, struct "3i" without the gid
-person(uid) -> str | None                 # "owner" for os.getuid(), else None
+person(uid) -> str | None                 # the id of a person (`ve`) for os.getuid(), else None
 ```
 
-**The server's side.** `graphserver.BoardServer(ThreadingHTTPServer)`: `AF_UNIX`, own `server_bind` (the inherited one looks up a host name), `request_queue_size = 128`, `daemon_threads = True`, `get_request` returns the address `("local", 0)`. It asks `peer()` for each connection and closes it unread when `person(uid)` is None. This is the only place that decides who calls. The handler hands the person on as an argument: `webapi.route(h, person, head=False)` and `webterm.route(h, method, person, head=False)`. On the port the person is `"owner"` until C.
+**The server's side.** `graphserver.BoardServer(ThreadingHTTPServer)`: `AF_UNIX`, own `server_bind` (the inherited one looks up a host name), `request_queue_size = 128`, `daemon_threads = True`, `get_request` returns the address `("local", 0)`. It asks `peer()` for each connection and closes it unread when `person(uid)` is None. This is the only place that decides who calls. The handler hands the person on as an argument: `webapi.route(h, person, head=False)` and `webterm.route(h, method, person, head=False)`.
 
 **The hook for 2 to 3 people** is `person(uid)` and nothing else. If the board later runs in an account of its own, that function answers from a table, `connect()` expects the service's uid, and `run_dir()` and `path()` give a shared directory and a socket of mode 0660 with a group. No message changes: a client never says who it is.
 
-**Kept answers.** Today every person sees the same, so no key changes in A. The task that first makes an answer differ per person puts the person into the key of every store of whole answers it touches: `webapi._last`, `_runs`, `_dec_cache`; `webdelta._known`; `webwriter._writers` and the `runs.json` it writes; `boardfacts._docs`; `webplans._docs`; `webruns._plan_views`. No person is needed in `webmachine._kept` (the machine) and in what is kept per file (`webread`, `webusage`, `webparts`, `webeureka._texts`): facts, not answers. An `ETag` is a hash of the body, so it needs none. A window keeps its own WebKit cache.
+### People
 
-**The split of the terminal server, and views from the database.** So that neither redoes step A, it leaves: every function of `boardsock` takes a `name`, so a second server is `listen("term")` with a socket, lock and record of its own; `/api/term/*` has one entry (`webterm.route`) and everything else another (`webapi.route`), and neither calls the other; the login check lives in `webterm`, not in the server class; the loops that `graphserver.serve` starts stay separate calls, so the pane loops can move; a client picks the socket in one function, `boardsock.connect`; a view is a function of (person, arguments), so its data may come from files today and from tables later.
+`boardsock.person(uid)` decides once per connection, before any handler (`graphserver.BoardServer.finish_request`), and the handler hands the person on as an argument: `boardforward.route`, `webapi.route`, `webterm.route`, and everything below them (`me=`, `person=`). Nothing below asks the serving process who it is; `tests/test_board_person.py` makes `orch_ident.person` raise during the requests. `boardpeople` is the table: `own()` (whose home this is; the last known one while the store is away, else `unknown`, never the first person), `terminals()` (person -> socket of their terminal server, one row today), `admin(person)`. The store's reads of a request answer as its person sees them: `webpeople.viewing(person)`.
+
+What is per person: "needs you", waiting and quiet panes, notices (each terminal server's own), orphans, the owner's name on a plan. `runs.json` has `me` = `{id, admin}` and each run its `person` only while there is more than one person; with one the document and the pages are what they were. The pages then offer Mine / All and leave out what the reader may not do; the server refuses it as well: Stop all, Pause and the machine are the administrator's (the first person; 403 for others, also while the store is away and cannot say how many people there are), a page of a private repository of somebody else answers 403. While the store is away and cannot say whose a page is: one it let this person see within the last minute stays open for as long as it keeps asking, every other one answers 500 with the reason (`webpeople.refused`).
+
+### The terminal server
+
+`python -m ccbridge.term_server ROOT`, one per person, on `H/run/term.sock` (0600), on no port. It does all that acts in that person's home: `/api/term/*` (panes, WebSocket, the tab's repositories) and the panes' loops (restart, restore, notices). Pages, read-only JSON, Stop all / Pause (`/api/term/control`) and the model server's sleep (`/api/term/machine`) stay on the board (`webterm.FACTORY`).
+
+- **Forwarding** (`boardforward`). The board connects to the socket that `boardpeople.terminal(person)` names, never to one from the request, and sends the request line, a fixed list of headers, the body and `X-CCB-Person`, which it writes itself and never takes from a client. The answer goes back byte for byte, a WebSocket both ways until one side ends. Nothing is sent twice.
+- **Whom it believes** (`term_server.caller`). The kernel names the peer's user id: the board's (today our own) counts, any other is closed unread. Then `X-CCB-Person` has to be there once and name this home's person, else 403: a board that mixes two people up opens nothing. The login (`X-CCB-Login`) is checked here against the logins of this home, because a worker has the same user id.
+- **When the core gets an account of its own**, two checks change and no message: `term_server.caller` expects that account's user id instead of ours, and `boardsock.person` / `boardpeople.terminals` answer from `people`. The socket then needs a directory both accounts reach (`run_dir`), `connect()` the uid it expects.
+- **Start and restart** (`term_start`). The board starts it, detached and in the board's log, and looks every 2 s: one that has ended is started again, one that ends at once ever later (at most every 30 s). So no command, unit or setting is new, and the first board with this code brings it up. A board that starts leaves a running one alone when its code is the checkout's, and replaces it otherwise, only from the main checkout: a merge replaces both, a restart of the board alone leaves the terminal server and its open terminals' processes running (a window reconnects, because its connection went through the board). The systemd service's board, which takes over a board started by hand, takes over that board's terminal server too (`by` in `run/term.json`), so that new panes live in the service's control group. The panes have hosts of their own and outlive both.
+- **Away.** `/api/term/*` answers 503 `{"error", "terminal": "down"}` at once, or after up to 10 s while it is just starting; the Terminal tab says so, every other page works. `ccbridge doctor` and `autostart status` have a row for it.
+
+### Kept answers
+
+What depends on the reader has the person in its key. An `ETag` is a hash of the body, so it needs none; a window keeps its own WebKit cache. A new store in one of these modules needs a row here (`tests/test_board_person.py`); the line numbers are those of 26 Dec 2026.
+
+| where | kept | who may get it |
+|---|---|---|
+| `webapi.py:53` | `_last` | per person: key (endpoint, person); `eureka.json` from files has None: the same for all |
+| `boardpages.py:26` | `_last`, `_values` | per person: key (reader, address): the last pages and lists, for when the store is away; one of each server |
+| `webapi.py:54` | `_runs` | per person: key (runs root, person) |
+| `webdelta.py:37` | `_known` | per person: key (runs root, person): the versions a page holds are its reader's |
+| `webwriter.py:129` | `_writers` | per person: key (runs root, person, home): one writer thread per person whose pages ask, in memory only |
+| `boardfacts.py:40` | `_docs` | per person: key (runs root, person) |
+| `webplans.py:39` | `_docs` | per person: key (runs root, person) |
+| `webpeople.py:15` | `_open` | per person: key (home, person, id): the pages the store let them see in the last minute, for when it is away |
+| `webpeople.py:16` | `_plan_views` | per person: key (home, person): an orphan is one to its own person |
+| `boardpeople.py:20` | `_asked` | per person: key: the socket of that person's terminal server |
+| `boardpeople.py:21` | `_own` | per person: who this home's person is, for one home |
+| `orch_ident.py:43` | `_state` | per person: `several`: key (folder, person); `person`, `as`, `memo`: this process's own, asked by no request |
+| `names.py:21` | `_cache` | per person: with the store on the reader is in the key (the index leaves out private repositories of others); files: the same for all |
+| `webplans.py:39` | `_logs` | same for all: per `decisions.md`: a file, no answer |
+| `webplans.py:39` | `_found` | same for all: per findings file |
+| `names.py:22` | `_dossiers` | same for all: per task.json |
+| `webapi.py:153` | `_dec_cache` | same for all: per run: names no reader; whoever may not see the run got 403 before |
+| `boardsock.py:30` | `_started` | same for all: who started this process |
+| `webcache.py:25` | `_lists` | same for all: per folder |
+| `webread.py:16` | `_cache` | same for all: per file |
+| `webparts.py:167` | `_boards` | same for all: per runs root: parts of files, compared by identity; its `names` are made again for another reader's index |
+| `webusage.py:50` | `_cache` | same for all: per session file |
+| `webusage.py:51` | `_panes` | same for all: per transcript |
+| `webusage.py:52` | `_series` | same for all: per project |
+| `webusage.py:53` | `_sums` | same for all: per run or project: numbers |
+| `webusage.py:54` | `_names` | same for all: per run: names of files |
+| `webusage.py:55` | `_lists` | same for all: listings of folders |
+| `webusage.py:56` | `_dirs` | same for all: folders |
+| `usage_people.py:23` | `_whose` | same for all: per task: its person, by the documents that decide it |
+| `usage_people.py:24` | `_folded` | same for all: per (runs root, person whose tokens, repository): the sums of the parts it was made of, compared by identity |
+| `usage_people.py:25` | `_tasked` | same for all: folders of jobs that have a task |
+| `webeureka.py:46` | `_sessions` | same for all: per file |
+| `webeureka.py:47` | `_texts` | same for all: per file |
+| `webmachine.py:374` | `_kept` | same for all: the machine's numbers |
+| `webmachine.py:375` | `_age` | same for all: a counter |
+| `webplans_git.py:17` | `_diffs` | same for all: per commit |
+| `webterm_machine.py:23` | `_doing` | same for all: the one machine's operation under way |
+| `mapread.py:17` | `_cache` | same for all: per file |
+| `mapread.py:17` | `_sessions` | same for all: per file |
+| `eureka_names.py:34` | `_reqs` | same for all: per req.json; the name made of it is worded for `me` each time |
+| `req_plan.py:28` | `_best` | same for all: its stamp has the plans it was made of, so another reader's list makes it again |
+| `req_plan.py:30` | `_marks` | same for all: per plan |
+| `repoid.py:28` | `_seen` | same for all: the table of repositories |
+| `termpoll.py:199` | `_shown` | same for all: in a terminal server: key is the pane's name with its person |
+| `termidle.py:53` | `_states` | same for all: in a terminal server, which has one person |
+| `termidle.py:54` | `_running` | same for all: as above |
+| `termwait.py:29` | `_rec` | same for all: per file |
+| `termwait.py:30` | `_ids` | same for all: per process |
+| `termrepos.py:59` | `_docs` | same for all: per file, in a terminal server |
+
+**Views from the database.** A view is a function of (person, arguments), so its data may come from files today and from tables later.
 
 ## 2. The protocol
 

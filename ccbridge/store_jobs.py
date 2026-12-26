@@ -65,14 +65,9 @@ def _shown():
 
 def _list():
     """[{id, version, over, near}] of all jobs, by id; `near`: a round will ask for it."""
-    kept = watch_round.kept()
-    if kept is None:
-        person = store_people.me(store_tasks._Rows())
-    else:
-        person = kept["me"] = kept.get("me") or store_people.me(store_tasks._Rows())
     return _rows("SELECT j.id, j.version, j.ended IS NOT NULL AS over, (j.ended IS NULL OR t.id IS NOT NULL AND t.ended IS NULL OR "
                  "j.ended > now() - interval '2 days') AS near FROM jobs j LEFT JOIN tasks t ON t.id = j.task_id "
-                 f"WHERE {_shown()} ORDER BY j.id COLLATE \"C\"", {"person": person})
+                 f"WHERE {_shown()} ORDER BY j.id COLLATE \"C\"", {"person": store_people.viewer()})
 
 
 def _seen():
@@ -190,17 +185,18 @@ def metas(key, value):
     return [(i, {k: v for k, v in json.loads(x[2]).items() if k not in HIDDEN}) for i, x in got.items()]
 
 
-def since(make, at):
-    """[(job, its meta)] of the jobs without an end, and of those that ended at `at` (seconds) or later; one question."""
-    got = _keep(_rows(f"SELECT {DOC} FROM jobs j WHERE j.ended IS NULL OR j.ended >= to_timestamp(%(at)s) ORDER BY j.id COLLATE \"C\"", {"at": at}))
+def since(make, at, billing=None):
+    """[(job, its meta)] of the jobs without an end, and of those that ended at `at` (seconds) or later (`billing`: only those whose meta
+    says it); one question."""
+    got = _keep(_rows(f"SELECT {DOC} FROM jobs j WHERE (j.ended IS NULL OR j.ended >= to_timestamp(%(at)s)) "
+                     "AND (%(b)s::text IS NULL OR j.doc->>'billing' = %(b)s) ORDER BY j.id COLLATE \"C\"", {"at": at, "b": billing}))
     return [(make(i), {k: v for k, v in json.loads(x[2]).items() if k not in HIDDEN}) for i, x in got.items()]
 
 
 def bare(at):
     """(ids of other people's private repositories, [(person, when it ended, folder, beacon run, stored usage, `repo_id`, on this machine)]) of the
     jobs without a task that ended at `at` (seconds) or later; one question. None whose `repo_id` is one of those; the caller judges by the folder too."""
-    me = (watch_round.kept() or {}).get("me") or store_people.me(store_tasks._Rows())
-    got = [(r["ids"], json.loads(r["row"])) for r in _rows(store_people.bare_sql(), {"at": at, "person": me, "host": store.host()})]
+    got = [(r["ids"], json.loads(r["row"])) for r in _rows(store_people.bare_sql(), {"at": at, "person": store_people.viewer(), "host": store.host()})]
     return {i for ids, row in got if ids for i in row}, [tuple(row) for ids, row in got if not ids]
 
 

@@ -13,7 +13,7 @@ from unittest import mock
 
 from term_helpers import ServerBase
 
-from ccbridge import bootinfo, eureka_ids, eureka_pane, tasks, termsess, webterm, webterm_eurekas
+from ccbridge import boardpeople, bootinfo, eureka_ids, eureka_pane, tasks, termsess, webterm, webterm_eurekas
 
 
 class EurekaTab(ServerBase):
@@ -219,6 +219,7 @@ class EurekaTab(ServerBase):
         self.write_req(None)
         boom = mock.Mock(side_effect=AssertionError("a GET opened / closed a pane"))
         bootinfo.clock_shift()      # Linux: the first `ps` of a boot records its btime in boot.json, whoever asks
+        boardpeople.own()           # a home's first request of any address records whose home it is in run/person.json
         before = sorted(str(p.relative_to(self.home)) for p in self.home.rglob("*"))
         with mock.patch.object(eureka_pane, "server_open", boom), \
                 mock.patch.object(eureka_pane, "server_close", boom), \

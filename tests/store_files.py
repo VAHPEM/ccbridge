@@ -55,10 +55,24 @@ class _Admin:
         return k.fetchall() if k.description else k.rowcount
 
 
+def _names(folder):
+    try:
+        return os.listdir(folder)
+    except OSError:
+        return ()
+
+
+def _to_take(home):
+    """Is there a file for `_take_in`? Asked at every page, so inside a test's timing too: plain `listdir`, no `Path` for each folder."""
+    ends = {"tasks": (".json", ".md"), "jobs": (".json",), "logs": (".jsonl",), "mergeq": ("",)}
+    return any(n.endswith(end) for top, end in ends.items() for d in _names(f"{home}/{top}") for n in _names(f"{home}/{top}/{d}")) \
+        or any(_names(f"{home}/eureka/{k}/{d}") for k in _names(f"{home}/eureka") for d in _names(f"{home}/eureka/{k}"))
+
+
 def take_in(home, db):
     """-> how many files went into tables."""
     home = pathlib.Path(home)
-    if not any(next(iter(home.glob(g)), None) for g in ("tasks/*/*.json", "tasks/*/*.md", "jobs/*/*.json", "mergeq/*/*", "eureka/*/*/*", "logs/*/*.jsonl")):
+    if not _to_take(home):
         return 0
     a = _Admin(db)
     try:

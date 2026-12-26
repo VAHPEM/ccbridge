@@ -5,7 +5,10 @@
   thread (`run`), which keeps its connection and the rows it read; the Terminal's lists have a second one, because they wait for `ps`.
   Requests for the same page that came while it was busy share the one build that begins after they came.
 - **An outage** (`answer`): the last page this server gave for the same address, with its time and the store's sentence in the headers `STATE`
-  and `AS_OF`; without one, 503 with the sentence. Never an empty list. `web/transport.js` shows both in the red bar. The next request asks again.
+  and `AS_OF`; without one, 503 with the sentence. Never an empty list. A page that
+  the store closed since (403, 404: hidden, made private) has none (`drop`). `web/transport.js` shows both in the red bar. The next request asks again.
+- **Whose page.** Requests say for whom they are (`webpeople.viewing`, per thread): the lane reads for the same person, and what is shared or kept
+  here has that person in its key.
 - `STATE` says "ok" on every page made from the tables: the bar goes with the first one."""
 import json
 import queue
@@ -14,7 +17,7 @@ import time
 import urllib.parse
 from collections import OrderedDict
 
-from . import boardrows, tasks, watch_round
+from . import boardrows, tasks, watch_round, webpeople
 
 STATE, AS_OF = "X-Ccbridge-Store", "X-Ccbridge-As-Of"     # "ok" or the sentence, percent-encoded; the kept page's time (epoch seconds)
 KEPT = 32                       # pages remembered (a map or a plan each its own)
@@ -25,10 +28,11 @@ class _Call:
     def __init__(self, make, page):
         self.make, self.page, self.done = make, page, threading.Event()
         self.value = self.error = None
+        self.who = webpeople.viewer()                          # the lane is another thread: it reads for the same person
 
     def go(self):
         try:
-            with boardrows.page() if self.page else watch_round.listing():
+            with webpeople.viewing(self.who), boardrows.page() if self.page else watch_round.listing():
                 self.value = self.make()
         except BaseException as e:  # noqa: BLE001 - raised again where it was asked for (SystemExit: a broken config)
             self.error = e
@@ -48,6 +52,7 @@ class Lane:
                 return make()
             with boardrows.page():
                 return make()
+        key = None if key is None else (webpeople.viewer(), key)
         with self._lock:
             call = self._waiting.get(key) if key is not None else None
             if call is None:
@@ -106,20 +111,28 @@ def kept(key, make):
     if not tasks.on():
         return make()
     from . import store
+    key = (webpeople.viewer(), key)
     try:
         with boardrows.page():
             value = make()
     except store.StoreError:
         with _guard:
             if key in _values:
-                return _values[key]
+                return _values[key][0]
         raise
     with _guard:
-        _values[key] = value
+        _values[key] = (value, time.time())
     return value
 
 
-def _down(why, at=None):
+def kept_last(key):
+    """(the last value of `kept`, made at) or None."""
+    with _guard:
+        return _values.get((webpeople.viewer(), key))
+
+
+def down(why, at=None):
+    """The headers of an answer without the store."""
     text = urllib.parse.quote(" ".join(str(why).split()))
     return ((STATE, text), ("Cache-Control", "no-store")) + (((AS_OF, f"{at:.0f}"),) if at else ())
 
@@ -130,6 +143,7 @@ def answer(address, make, off=None):
     if not tasks.on():
         return (*make(), ())
     from . import store
+    address = address and (webpeople.viewer(), address)
     try:
         st, body = make()
     except store.StoreError as e:
@@ -138,10 +152,12 @@ def answer(address, make, off=None):
         if off is not None:
             body, at = off() or (None, None)
         if body is None:
-            return 503, json.dumps({"error": str(e), "store": "down"}, ensure_ascii=False).encode("utf-8"), _down(e)
-        return 200, body, _down(e, at)
+            return 503, json.dumps({"error": str(e), "store": "down"}, ensure_ascii=False).encode("utf-8"), down(e)
+        return 200, body, down(e, at)
     if st == 200 and off is None:
         remember(address, body)
+    elif st in (403, 404):
+        drop(address)
     return st, body, ((STATE, "ok"),)
 
 
@@ -151,6 +167,12 @@ def remember(address, body):
         _last[address] = (body, time.time())
         while len(_last) > KEPT:
             _last.popitem(last=False)
+
+
+def drop(address):
+    """The store answered that this page is closed to the reader, or gone: an outage does not open it again."""
+    with _guard:
+        _last.pop(address, None)
 
 
 def last(address):

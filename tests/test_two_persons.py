@@ -1,0 +1,307 @@
+# -*- coding: utf-8 -*-
+"""Two people on one board, in one account (docs/design/APP-ONLY.md, "People"; `two_people`): every address asked as both, no terminal of
+the other opens, what the real pages show each of them in headless Chrome, private repositories (403) with the store on (STORE.md 3.2,
+the suite's own PostgreSQL); and with one person, that nothing of it is there."""
+import contextlib
+import json
+import os
+import pwd
+import unittest
+from unittest import mock
+
+import store_both
+from chrome_page import CHROME
+from chrome_shell import page as shell_page
+from term_helpers import ServerBase, WSClient, no_machine, sh, wait_until
+from two_people import TwoPeople
+
+from ccbridge import (boardforward, boardpeople, boardsock, config, jobs, orch_ident, pause, stopall, store, store_people, tasks, termsess, termwait,
+                      webmachine, webpeople, webterm)
+
+HAS = "(s) => { const e = document.querySelector(s); return !!e && e.getClientRects().length > 0; }"
+PLANS = "[...document.querySelectorAll('a.pl-prow')].map((e) => e.getAttribute('href').split('/').pop()).sort()"
+
+
+@contextlib.contextmanager
+def page(login, path, connect=None):
+    """-> (js, until): `until(expression)` waits up to 20 s for it to be true in the page."""
+    with shell_page(login, path, connect=connect) as (_shell, _call, js):
+        def until(expression):
+            if not wait_until(lambda: js(f"!!({expression})"), 20, 0.1):
+                raise AssertionError(expression + "\n" + str(js("document.body.innerText"))[-1500:])
+        yield js, until
+
+
+class Answers(TwoPeople):
+    def test_people_a_question_of_the_other_does_not_need_you(self):
+        self.plan("p-ve", "ve:repo/p1", "of ve")
+        self.plan("p-ana", "ana:repo/p1", "of ana")
+        for who, other in (("ve", "ana"), ("ana", "ve")):
+            home = {p["id"]: p for p in self.ask(who, "/api/home.json")[1]["plans"]}
+            self.assertEqual({k: p["state"] for k, p in home.items()}, {f"p-{who}": "needs_you", f"p-{other}": "waiting"})
+            self.assertEqual(home[f"p-{other}"]["now"], f"waits for {other}'s answer: of {other}")
+
+    def test_people_a_run_with_another_folder_name_is_its_owners(self):
+        for tid, run in (("t-same", "t-same"), ("t-other", "r-other")):
+            self.task(tid, self.repo)
+            p = self.home / "tasks" / tid / "task.json"
+            p.write_text(json.dumps(dict(json.loads(p.read_text()), status="running", beacon_run=str(self.runs / run), owner="ana:repo/p1",
+                                         needs_ve={"question": "Q of " + tid, "since": "2026-12-26T10:00:00+0700"})))
+            (self.runs / run).mkdir(exist_ok=True)
+        for who, asked in (("ana", {"t-same", "r-other"}), ("ve", set())):
+            doc = self.ask(who, "/api/runs.json")[1]
+            self.assertEqual({r["id"]: r["person"] for r in doc["runs"]}, {"t-a": "ve", "t-same": "ana", "r-other": "ana"})
+            self.assertEqual({n["run"] for n in doc["needs"] if n["who"] == "ve"}, asked)
+            self.assertEqual({n["id"].rsplit(":", 1)[0] for n in self.ask(who, "/api/home.json")[1]["needs_you"]}, asked)
+
+    def test_people_the_model_servers_button_is_the_administrators(self):
+        no_machine(self)
+        doc = webmachine.build("2h", dict(config.load(), prometheus_url="", support_model_url="http://127.0.0.1:9"))
+        doc["now"]["services"][0]["sleep"] = "awake"                      # a real document, as if the model answered
+        doc = json.loads(json.dumps(doc))
+        with mock.patch.object(webmachine, "body", return_value=(200, json.dumps(doc).encode())):
+            self.assertEqual(self.ask("ve", "/api/machine.json"), (200, doc))
+            hers = self.ask("ana", "/api/machine.json")
+            for row in doc["now"]["services"]:
+                row.pop("sleep", None)
+            self.assertEqual(hers, (200, doc))
+
+
+@unittest.skipUnless(CHROME, "Google Chrome is not installed")
+class Pages(TwoPeople):
+    def setUp(self):
+        no_machine(self)
+        super().setUp()
+        self.plan("p-ve", "ve:repo/p1", "of ve")
+        self.plan("p-ana", "ana:repo/p1", "of ana")
+        for who in ("ve", "ana"):
+            d = self.home / "tasks" / f"p-{who}"
+            with open(d / "decisions.md", "a", encoding="utf-8") as f:
+                f.write(f"\n## 2026-12-26T10:10:00+0700 · answer Q1 P1\npane=-\nQ (need_info): Dark or light?\nA: Dark for {who}.\nWhy: x\n")
+
+    def test_people_pages_each_sees_their_own(self):
+        waits = {self.key: [{"pane": 1, "at": 1, "kind": "question", "name": "repo"}]}
+        with mock.patch.object(termwait, "all_waiting", lambda *a, **k: waits):
+            for who, other in (("ve", "ana"), ("ana", "ve")):
+                with self.subTest(who=who), page(self.login if who == "ve" else self.her_login, "/#/plans",
+                                                 self.her_connect if who == "ana" else None) as (js, until):
+                    until(f"{PLANS}.length === 2")
+                    self.assertEqual(js(f"({HAS})('#ctl button')"), who == "ve")
+                    self.assertEqual(js("document.querySelectorAll('.pl-chip.need').length > 0"), True)
+                    self.assertEqual(js("[...document.querySelectorAll('a.pl-prow')].filter((e) => e.querySelector('.pl-chip.need')).map((e) => "
+                                        "e.getAttribute('href').split('/').pop())"), [f"p-{who}"])
+                    js("document.querySelector('[data-k=\"whose:mine\"]').click()")
+                    until(f"{PLANS}.join() === 'p-{who}'")
+                    js("document.querySelector('[data-k=\"whose:all\"]').click()")
+                    until(f"{PLANS}.length === 2")
+                    for of in (who, other):
+                        js(f"location.hash = '#/r/repo/plan/p-{of}'")
+                        until(f"document.body.textContent.includes('Dark for {of}.')")
+                        self.assertEqual(js("[...document.querySelectorAll('.pl-dec button')].some((b) => b.textContent === 'Change')"), of == who)
+                    self.assertEqual(js("window.ccbErrors"), [])
+
+
+@unittest.skipUnless(CHROME, "Google Chrome is not installed")
+class Alone(ServerBase):
+    def setUp(self):
+        no_machine(self)
+        super().setUp()
+
+    def test_people_with_one_person_nothing_of_it_is_there(self):
+        self.srv.RequestHandlerClass.web_dir = None
+        self.task("p-x", self.repo)
+        with page(self.login, "/#/plans") as (js, until):
+            until("document.body && document.body.textContent.includes('p-x')")
+            self.assertEqual(js("document.querySelectorAll('[data-k^=\"whose:\"]').length"), 0)
+            until(f"({HAS})('#ctl button')")
+
+    def test_people_the_terminal_tab_says_that_its_server_is_away_and_when_it_is_back(self):
+        self.srv.RequestHandlerClass.web_dir = None
+        real, down = boardforward._connect, []
+
+        def connect(at):
+            if down:
+                raise boardsock.Stopped("away")
+            return real(at)
+        with mock.patch.object(boardforward, "_connect", connect), page(self.login, "/#/terminal") as (js, until):
+            until("document.querySelector('.trepo')")
+            js("location.hash = '#/plans'")
+            until("document.body.textContent.includes('No plan is open.')")
+            down.append(1)
+            js("location.hash = '#/terminal'")
+            until("document.body.textContent.includes('The terminal server does not answer')")
+            js("location.hash = '#/plans'")
+            until("document.body.textContent.includes('No plan is open.')")
+            js("location.hash = '#/terminal'")
+            down.clear()
+            until("document.querySelector('.trepo') && !document.body.textContent.includes('The terminal server does not answer')")
+
+
+class Two(TwoPeople):
+    def setUp(self):
+        no_machine(self)
+        super().setUp()
+
+    def test_two_every_address_as_both(self):
+        self.plan("p-ve", "ve:repo/p1", "of ve")
+        self.plan("p-ana", "ana:repo/p1", "of ana")
+        waits = {"ve": {self.key: [{"pane": 1, "at": 1, "kind": "question", "name": "repo"}]}}
+        with mock.patch.object(termwait, "all_waiting", lambda *a, **k: waits["ve"]):
+            for who in ("ve", "ana", "ve"):                              # the third time: from what is kept
+                with self.subTest(who=who):
+                    st, doc = self.ask(who, "/api/runs.json")
+                    self.assertEqual((st, doc["me"]), (200, {"id": who, "admin": who == "ve"}))
+                    self.assertEqual({r["id"]: r["person"] for r in doc["runs"]}, {"t-a": "ve", "p-ve": "ve", "p-ana": "ana"})
+                    asked = {n["run"] for n in doc["needs"] if n["who"] == "ve"}
+                    self.assertEqual(asked, {f"p-{who}"})
+                    self.assertEqual(doc["terminal_waiting"], int(who == "ve"))
+                    since = self.ask(who, "/api/runs-delta.json?since=0")[1]
+                    self.assertEqual(since["doc"]["me"], doc["me"])
+                    home = self.ask(who, "/api/home.json")[1]["needs_you"]
+                    self.assertEqual({n["title"] for n in home if n["kind"] == "decision"}, {f"of {who}"})
+                    self.assertEqual(sum(n["kind"] == "pane" for n in home), int(who == "ve"))
+                    self.assertEqual(self.ask(who, "/api/plans.json")[0], 200)
+                    for path in ("/", "/api/eureka.json", "/api/map.json", "/api/plan/p-ve.json", "/api/plan/p-ana.json",
+                                 "/api/task/t-a.json", "/api/run/p-ana.json", "/api/run/p-ve.json", "/api/machine.json", "/api/machine-live.json"):
+                        self.assertEqual(self.ask(who, path)[0], 200, path)
+                    self.assertEqual(self.ask(who, "/api/nothing.json")[0], 404)
+                    own = [str(self.repo) if who == "ve" else str(self.her_repo)]
+                    self.assertEqual([r["path"] for r in self.ask(who, "/api/term/repos")[1]["repos"]], own)
+        seen = {who: (self.ask(who, "/api/term/panes?markers=1"), self.ask(who, "/api/term/eurekas")) for who in ("ve", "ana")}
+        for who, answers in seen.items():
+            self.assertEqual([a[0] for a in answers], [200, 200])
+            self.assertNotIn(self.her_key if who == "ve" else self.key, json.dumps(answers))
+
+    def test_two_every_terminal_address_with_the_others_key_and_login(self):
+        """Ana's request goes to her server alone: Ve's repository is unknown there, his login no login. And the other way round."""
+        rows = {"ve": (self.her_key, self.her_login), "ana": (self.key, self.login)}
+        for who, (key, login) in rows.items():
+            for path, methods in webterm.ENDPOINTS.items():
+                if path in webterm.FACTORY or path == "/api/term/repos":
+                    continue
+                method, body = methods, json.dumps({"repo": key, "pane": 1, "op": "open", "path": "x"}).encode() if methods == "POST" else b""
+                with self.subTest(who=who, path=path):
+                    q = "" if body else f"?repo={key}&pane=1"
+                    self.assertEqual(self.ask(who, path + q, method, body, login)[0], 401)
+                    if path not in ("/api/term/repos/new", "/api/term/repos/forget"):
+                        self.assertEqual(self.ask(who, path + q, method, body)[0], 404)
+
+    def test_two_no_terminal_of_the_other_opens(self):
+        script = sh("echo of-$PWD; exec /bin/cat")
+        for home, key, repo in ((self.home, self.key, self.repo), (self.hers, self.her_key, self.her_repo)):
+            with mock.patch.dict(os.environ, CCBRIDGE_HOME=str(home)), mock.patch.object(termsess, "pane_command", script):
+                termsess.start(key, str(repo), 1)
+        for who, key, repo, other in (("ve", self.key, self.repo, self.her_key), ("ana", self.her_key, self.her_repo, self.key)):
+            head = {boardsock.LOGIN: self.login if who == "ve" else self.her_login}
+            con = self.her_connect if who == "ana" else None
+            c = WSClient(f"/api/term/ws?repo={key}&pane=1", head, con)
+            self.addCleanup(c.close_sock)
+            self.assertEqual(c.status, 101)
+            c.read_until(lambda o, r=repo: b"of-" + os.fsencode(r) in o)
+            no = WSClient(f"/api/term/ws?repo={other}&pane=1", head, con)
+            self.addCleanup(no.close_sock)
+            self.assertEqual(no.status, 404)
+        self.assertEqual(self.ask("ana", "/api/term/close", "POST", json.dumps({"repo": self.key, "pane": 1}).encode())[0], 404)
+        self.assertEqual(termsess.status(self.key, 1)["state"], "running")
+
+    def test_two_the_factory_is_the_administrators(self):
+        with mock.patch.object(stopall, "stop_all") as stop, mock.patch.object(pause, "pause") as hold, \
+                mock.patch.object(stopall, "status", return_value={"state": "running"}):
+            for path, body in (("/api/term/control", b'{"action": "stop"}'), ("/api/term/control", b'{"action": "pause"}'),
+                               ("/api/term/machine", b'{"op": "sleep"}')):
+                self.assertEqual(self.ask("ana", path, "POST", body), (403, {"error": boardforward.ADMIN}))
+                self.assertEqual(self.ask("ana", path, "POST", body, self.login)[0], 403)      # also with Ve's login
+            self.assertEqual(self.ask("ana", "/api/term/control")[0], 403)
+            self.assertFalse(stop.called or hold.called)
+            self.assertEqual(self.ask("ve", "/api/term/control")[0], 200)
+
+    def test_two_the_factory_stays_the_administrators_while_the_store_is_away(self):
+        """One row of terminal servers, as today: only the store knows that there are two people, and it does not answer."""
+        rows = {"ana": self.hers / "run" / "term.sock"}
+        with mock.patch.object(boardpeople, "terminals", lambda: rows), mock.patch.object(stopall, "stop_all") as stop, \
+                mock.patch.object(pause, "pause") as hold, mock.patch.object(stopall, "status", return_value={"state": "running"}), \
+                mock.patch.object(orch_ident, "several", side_effect=store.Down("away")) as several:
+            for path, body in (("/api/term/control", b'{"action": "stop"}'), ("/api/term/control", b'{"action": "pause"}'),
+                               ("/api/term/machine", b'{"op": "sleep"}')):
+                self.assertEqual(self.ask("ana", path, "POST", body), (403, {"error": boardforward.ADMIN}))
+            self.assertFalse(stop.called or hold.called)
+            self.assertEqual(self.ask("ve", "/api/term/control")[0], 200)
+            self.assertEqual((boardpeople.me("ana"), boardpeople.me("ve")), ({"id": "ana", "admin": False}, None))
+            several.side_effect, several.return_value = None, False      # the store is back, and she is alone
+            self.assertEqual((boardpeople.admin("ana"), boardpeople.me("ana")), (True, None))
+
+
+class Private(TwoPeople):
+    def setUp(self):
+        super().setUp()
+        db = store_both.turn_on(self.home)
+        self.addCleanup(db.drop)
+        self.addCleanup(store.close)
+        cfg = json.loads((self.home / "config.json").read_text())
+        (self.home / "config.json").write_text(json.dumps(dict(cfg, beacon_runs=str(self.runs))))
+        with store.Writer("ve").transaction() as tx:
+            tx.run("UPDATE people SET account = %(a)s, slots = 2", {"a": pwd.getpwuid(os.getuid()).pw_name})
+            tx.run("INSERT INTO people (id, name, account, slots) VALUES ('ana', 'Ana', 'x-ana', 2)")
+        for who in ("ve", "ana", "all"):
+            d = self.tmp / f"r-{who}"
+            d.mkdir()
+            owner = "ana" if who == "ana" else "ve"
+            t = tasks.new_task(f"secret of {who}", task_id=f"t-{who}", repo=str(d), beacon_run=str(self.runs / f"run-{who}"))
+            t.update(owner=f"{owner}:r/p1", mode="plan", status="active")
+            (self.runs / f"run-{who}").mkdir()
+            (self.runs / f"run-{who}" / "graph.json").write_text(json.dumps({"title": f"secret of {who}", "nodes": [], "run": {"id": f"run-{who}"}}))
+            with store.Writer("ve").transaction() as tx:
+                tx.run("UPDATE tasks SET person = %(p)s WHERE id = %(id)s", {"p": owner, "id": f"t-{who}"})
+                tx.run("UPDATE repos SET person = %(p)s WHERE key = (SELECT repo FROM tasks WHERE id = %(id)s)", {"p": None if who == "all" else who, "id": f"t-{who}"})
+            jobs.new_job("work", "claude", cwd=str(d)).end("done", {"usage": {"input": 7, "sessions": 1}})
+        self.assertTrue(config.load()["store"])
+
+    def test_private_pages_answer_403_and_no_list_names_them(self):
+        for who, other in (("ve", "ana"), ("ana", "ve"), ("ve", "ana")):                    # the third time: from what is kept
+            for path in ("/api/runs.json", "/api/runs-delta.json", "/api/home.json", "/api/plans.json", "/api/eureka.json", "/api/map.json"):
+                with self.subTest(who=who, path=path):
+                    st, doc = self.ask(who, path)
+                    self.assertEqual(st, 200)
+                    self.assertNotIn(f"secret of {other}", json.dumps(doc))
+                    self.assertNotIn(f"r-{other}", json.dumps(doc))
+            with self.subTest(who=who, what="the tokens of jobs without a task"):
+                used = self.ask(who, "/api/runs.json")[1]["usage"]["people"]
+                self.assertEqual(sorted(r["name"] for p in used for r in p["repos"]), ["r-all", f"r-{who}"])
+            for kind in ("plan", "task", "run"):
+                with self.subTest(who=who, kind=kind):
+                    for name in (f"run-{other}", f"t-{other}"):                                # by its run's name and by its task's
+                        st, doc = self.ask(who, f"/api/{kind}/{name}.json")
+                        self.assertEqual((st, "secret" in json.dumps(doc)), (403, False), name)
+                    for mine in (f"run-{who}", "run-all"):
+                        self.assertEqual(self.ask(who, f"/api/{kind}/{mine}.json")[0], 404 if kind == "task" else 200, mine)      # they are plans
+                    self.assertEqual(self.ask(who, f"/api/{kind}/nothing.json")[0], 404)
+
+    def test_private_pages_while_the_store_is_away(self):
+        """What the store let a person see a moment ago stays open to them, and to nobody else; all other pages stay closed."""
+        def ask(who, name):
+            return self.ask(who, f"/api/run/run-{name}.json")
+        down = mock.patch.object(store_people, "shut", side_effect=store.StoreError("the store is down"))
+        self.assertEqual([ask("ve", "ve")[0], ask("ana", "ve")[0], ask("ana", "all")[0]], [200, 403, 200])
+        with down:
+            for _ in range(3):                                                    # an open page asks on: it stays open
+                for k in webpeople._open:
+                    webpeople._open[k] -= webpeople.OPEN_KEEP / 2
+                self.assertEqual((ask("ve", "ve")[0], ask("ana", "all")[0]), (200, 200))
+            for who, name in (("ana", "ve"), ("ve", "ana"), ("ve", "all")):       # refused before, or never asked for
+                st, doc = ask(who, name)
+                self.assertEqual((st, "secret" in json.dumps(doc), doc["store"]), (503, False, "down"), (who, name))
+                self.assertIn("stays closed: StoreError: the store is down", doc["error"])
+            for k in webpeople._open:
+                webpeople._open[k] -= webpeople.OPEN_KEEP + 1
+            self.assertEqual(ask("ve", "ve")[0], 503)                             # left alone too long
+        self.assertEqual((ask("ve", "ve")[0], ask("ve", "all")[0]), (200, 200))
+        with store.Writer("ve").transaction() as tx:
+            tx.run("UPDATE tasks SET person = 'ana' WHERE id = 't-all'")              # else the store refuses: open work of somebody else
+            tx.run("UPDATE repos SET person = 'ana' WHERE key = (SELECT repo FROM tasks WHERE id = 't-all')")
+        self.assertEqual(ask("ve", "all")[0], 403)
+        with down:
+            self.assertEqual((ask("ve", "ve")[0], ask("ve", "all")[0]), (200, 503))   # the last answer about it was no
+
+
+if __name__ == "__main__":
+    unittest.main()

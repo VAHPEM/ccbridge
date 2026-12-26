@@ -14,7 +14,7 @@
     const win = env.window;
     const now = () => (env.now ? env.now() : Date.now());
     const S = {
-      route: parseRoute(""), runs: [], byId: new Map(), repos: [], needs: [], handling: [], slots: { running: null, max: null }, termWaiting: null, termQuiet: null,
+      route: parseRoute(""), runs: [], byId: new Map(), repos: [], needs: [], handling: [], slots: { running: null, max: null }, termWaiting: null, termQuiet: null, me: null,
       usage: { total_7d: null }, dlg: null, lastTerm: null, homeName: "", homeSum: "", eurekaLive: 0, lastEureka: null,
       eureka: null, eurekaSig: "null",                // null: no endpoint (an older server) or no answer yet
       norm: null, held: null,                               // runs.json as the page holds it: {version, doc}
@@ -175,6 +175,7 @@
       S.usage = n.usage;
       S.termWaiting = n.termWaiting;
       S.termQuiet = n.termQuiet;
+      S.me = n.me;
       if (refRoute(S.route, S.runs, S.byId)) applyRoute();    // a short ref the page could not name before the runs came
     }
     async function pollEureka() {
@@ -239,7 +240,7 @@
       }
       S.errors = ok ? 0 : S.errors + 1;
       banner();
-      if (A.controlTick) A.controlTick();               // the header's Stop / Restart all: at most once per 5 s (control.js)
+      if (A.controlTick && !(S.me && !S.me.admin)) A.controlTick();               // the header's Stop / Restart all: at most once per 5 s (control.js)
       if (!S.dirty && S.shown) {                          // else it is rendered anyway
         const shown = A.shownNow();
         S.dirty = shown.length !== S.shown.length || shown.some((x, i) => x !== S.shown[i]);

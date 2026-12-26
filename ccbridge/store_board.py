@@ -18,8 +18,8 @@ NOTES = 200                 # of a REQ's observations: the page shows five and w
 MOST = 60_000               # entries: then all are made anew
 
 
-def _of(what, ident, text, make=json.loads):
-    key = (*_base(), what, ident)
+def _of(what, ident, text, make=json.loads, base=None):
+    key = (*(base or _base()), what, ident)
     hit = _made.get(key)
     if hit is None or hit[0] is not text and hit[0] != text:
         if len(_made) > MOST:
@@ -50,7 +50,7 @@ def _tasks():
     for i in ids:
         have = store_tasks._docs.get((*base, i))
         if have is not None:
-            out[i] = _of("task", i, have[1])
+            out[i] = _of("task", i, have[1], base=base)
     left = [i for i in ids if i not in out]             # no round; or another thread's new connection emptied `_docs` just now
     for r in store_tasks.rows("SELECT id, (doc - 'review_need')::text AS doc FROM tasks WHERE id = ANY(%(ids)s)", {"ids": left}) if left else ():
         out[r["id"]] = _of("task", r["id"], r["doc"])
@@ -154,9 +154,26 @@ def _job(jid):
     return have
 
 
+def _meta(text):
+    return {k: v for k, v in json.loads(text).items() if k not in store_jobs.HIDDEN}
+
+
 def meta(jid):
     have = _job(jid)
-    return None if have is None else _of("meta", jid, have[2], lambda s: {k: v for k, v in json.loads(s).items() if k not in store_jobs.HIDDEN})
+    return None if have is None else _of("meta", jid, have[2], _meta)
+
+
+def meta_reader(ids):
+    """`meta` for a page's loop over the jobs `ids`: they are asked for together, and the page's look is taken once, not for each."""
+    ready(ids)
+    seen, base = store_jobs._seen() or {}, _base()
+
+    def read(jid):
+        have = store_jobs._docs.get((*base, jid))
+        if have is None or have[0] != seen.get(jid):
+            return meta(jid)                            # not on the lists; or another thread's new connection emptied `_docs` just now
+        return _of("meta", jid, have[2], _meta, base)
+    return read
 
 
 def result(jid):
@@ -275,7 +292,7 @@ def said(since, kinds):
         f"AND {store_people.sees_sql('e.repo')} AND (e.repo IS NOT NULL OR coalesce(e.person, %(person)s) = %(person)s) "
         "AND NOT EXISTS (SELECT 1 FROM tasks t WHERE t.id IN (e.task_id, e.plan_id) AND NOT "
         f"(t.hidden_at IS NULL AND {store_people.sees_sql('t.repo')})) ORDER BY e.id",
-        {"kinds": list(kinds), "since": since, "person": store_people.me(store_tasks._Rows())})
+        {"kinds": list(kinds), "since": since, "person": store_people.viewer()})
 
 
 def eureka(kind):

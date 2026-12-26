@@ -16,11 +16,13 @@ import os
 import socket
 import struct
 import time
+from pathlib import Path
 
 from . import config, jobs, proctree
 
 BY_VAR, WHY_VAR = "CCBRIDGE_BOARD_BY", "CCBRIDGE_BOARD_WHY"      # from the starter to the record, never to a pane
 LOGIN = "X-CCB-Login"                                              # the header that carries a login (`termauth`)
+PERSON = "X-CCB-Person"            # from the board to a terminal server alone: whose request it hands on (`boardforward`)
 LINUX_ONLY = "Linux only: the run board and its app do not exist on this system."
 SETTLE = 0.5            # s that `connect` gives a board which listens but is not recorded yet
 STATE_WAIT = 2.0        # s that `state` waits for a board that takes no connection
@@ -69,7 +71,8 @@ def run_dir():
 
 
 def path(name="board"):
-    return run_dir() / f"{name}.sock"
+    """The socket of the server `name` of this home; a `Path` (`boardpeople.terminals`: maybe another home's) stays as it is."""
+    return name if isinstance(name, Path) else run_dir() / f"{name}.sock"
 
 
 @contextlib.contextmanager
@@ -163,8 +166,9 @@ def peer(sock):
 
 
 def person(uid):
-    """Who calls: "owner", or None (refused). The only place that decides it."""
-    return "owner" if uid == os.getuid() else None
+    """Who calls: the id of a person (`orch_ident`), or None (refused). The only place that decides it."""
+    from . import boardpeople
+    return boardpeople.own() if uid == os.getuid() else None
 
 
 def _open(timeout, name):

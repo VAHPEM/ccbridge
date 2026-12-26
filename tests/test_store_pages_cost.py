@@ -15,7 +15,7 @@ import store_both
 import store_cluster
 import store_files
 
-from ccbridge import (boardpages, cli_board, orch_base, overview_feed, store, store_board, store_eureka, store_jobs, store_live, store_names,
+from ccbridge import (boardpages, cli_board, orch_base, orch_ident, overview_feed, store, store_board, store_eureka, store_jobs, store_live, store_names,
                       store_tasks, termpoll, webapi,
                       webruns, webterm, webwriter)
 
@@ -150,7 +150,7 @@ class Asked:
 
 def ask(page, root):
     h = Asked("/api/" + page, root)
-    assert webapi.route(h, "owner")
+    assert webapi.route(h, orch_ident.person())
     assert h.code == 200, (page, h.body[:300])
     return json.loads(h.body)
 

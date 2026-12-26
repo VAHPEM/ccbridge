@@ -14,7 +14,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from ccbridge import boardsock, graphserver  # noqa: E402
+from ccbridge import boardsock, graphserver, term_server  # noqa: E402
 
 
 class BoardConnection(http.client.HTTPConnection):
@@ -34,18 +34,22 @@ class BoardConnection(http.client.HTTPConnection):
 
 
 def on_thread(handler, cleanup, record=True):
-    """`handler` (a class of `graphserver.make_handler`) on this home's socket -> the server; ended by `cleanup`."""
-    listening = boardsock.listen()
+    """`handler` (a class of `graphserver.make_handler` or `term_server.make_handler`) on this home's socket -> the server; ended
+    by `cleanup`."""
+    listening = boardsock.listen(handler.socket_name)
     if record:
-        boardsock.write_record(handler.code)
-    srv = graphserver.BoardServer(listening, handler)
+        boardsock.write_record(handler.code, handler.socket_name)
+    srv = (handler.server_class or graphserver.BoardServer)(listening, handler)
     threading.Thread(target=srv.serve_forever, args=(0.05,), daemon=True).start()
     cleanup(lambda: (srv.shutdown(), srv.server_close()))
     return srv
 
 
 def serve(root, cleanup, web_dir=None):
-    """A board for `root` on this home's socket."""
+    """A board for `root` on this home's socket, and the terminal server behind it (one that is there stays: a board's restart)."""
+    boardsock.config.home().mkdir(parents=True, exist_ok=True, mode=0o700)
+    if boardsock.let_go("term"):
+        on_thread(term_server.make_handler(root), cleanup)
     return on_thread(graphserver.make_handler(root, web_dir), cleanup)
 
 
@@ -57,15 +61,24 @@ def board_pid(home):
         return None
 
 
-def stop_board(home):
-    """End the board process of a test's own `home`, if one runs, and wait until it has."""
-    pid = board_pid(home)
-    try:
-        line = Path(f"/proc/{pid}/cmdline").read_bytes().split(b"\0")
-    except OSError:
-        return
-    if pid == os.getpid() or b"ccbridge.graphserver" not in line:     # it ended, its number may be another program's
-        return
+def _servers(home):
+    """{pid: its module} of the board and the terminal server of `home`, also one that has no record yet."""
+    out, home = {}, os.path.realpath(home)
+    for d in os.listdir("/proc"):
+        if not d.isdigit() or int(d) == os.getpid():
+            continue
+        try:
+            argv = Path(f"/proc/{d}/cmdline").read_bytes().split(b"\0")
+            env = Path(f"/proc/{d}/environ").read_bytes().split(b"\0") if b"-m" in argv else []
+        except OSError:
+            continue
+        for m in (b"ccbridge.graphserver", b"ccbridge.term_server"):
+            if m in argv and any(e.startswith(b"CCBRIDGE_HOME=") and os.path.realpath(os.fsdecode(e[14:])) == home for e in env):
+                out[int(d)] = m.decode()
+    return out
+
+
+def _end(pid):
     with contextlib.suppress(ProcessLookupError):
         os.kill(pid, signal.SIGTERM)
         end = time.monotonic() + 20
@@ -74,6 +87,14 @@ def stop_board(home):
                 os.waitpid(pid, os.WNOHANG)
             os.kill(pid, 0)
             time.sleep(0.02)
+
+
+def stop_board(home):
+    """End the board process of a test's own `home`, if one runs, and wait until it has; then the terminal server it started."""
+    for module in ("ccbridge.graphserver", "ccbridge.term_server"):       # in this order: the board starts the other again
+        for pid, m in _servers(home).items():
+            if m == module:
+                _end(pid)
 
 
 ALLOW = "CCBRIDGE_TEST_BOARD"        # read by tests/childshim/usercustomize.py, in this process and in children

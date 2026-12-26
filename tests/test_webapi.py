@@ -71,7 +71,7 @@ class WebBase(unittest.TestCase):
         """Every runs.json build from here on reads one time: `duration_s` moves in whole minutes, so two reads either
         side of one would differ."""
         held, real = time.time(), webruns.runs_doc
-        p = mock.patch.object(webruns, "runs_doc", lambda root, now=None: real(root, held if now is None else now))
+        p = mock.patch.object(webruns, "runs_doc", lambda root, now=None, **kw: real(root, held if now is None else now, **kw))
         p.start()
         self.addCleanup(p.stop)
 
@@ -573,6 +573,23 @@ class TestRuns(WebBase):
         ratio = min(req_t) / max(min(cal_t), 1e-4)
         print(f"runs_doc cpu {min(req_t):.4f}s, calibration {min(cal_t):.4f}s, ratio {ratio:.2f}")
         self.assertLess(ratio, self.RUNS_RATIO, (req_t, cal_t))
+
+    def test_v2_runs_looks_at_the_settings_once_not_per_run(self):
+        """A warm build asks whether the store is on, and parses JSON, as often for 60 runs as for 20 (rows: their jobs ended today, and none
+        bills the API)."""
+        from ccbridge import tasks
+        looks = []
+        for first, n in ((0, 20), (20, 60)):
+            for i in range(first, n):
+                self.job(f"j{i}", "done")
+                self.task(f"t{i:03d}-task", status="done" if i % 3 else "queued", jobs=[f"j{i}"], repo="/x/repo")
+            for _ in range(2):
+                self.assertEqual(len(webruns.runs_doc(self.runs)["runs"]), n)
+            with mock.patch.object(tasks, "on", wraps=tasks.on) as on, mock.patch.object(json, "loads", wraps=json.loads) as loads:
+                webruns.runs_doc(self.runs)
+            looks.append((on.call_count, loads.call_count))
+        self.assertEqual(looks[0], looks[1])
+
 
 class TestHeaders(WebBase):
     def test_api_headers_etag_304(self):

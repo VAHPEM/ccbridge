@@ -43,22 +43,13 @@ def _forget():
     (watch_round.kept() or {}).pop("eureka", None)
 
 
-def _me():
-    kept = {} if store_tasks._now.tx is not None else watch_round.kept()
-    if store_tasks._now.who or kept is None:
-        return store_tasks._now.who or store_people.me(store_tasks._Rows())
-    if "me" not in kept:
-        kept["me"] = store_people.me(store_tasks._Rows())
-    return kept["me"]
-
-
 # --- reading -----------------------------------------------------------------------------------------------------------
 def _versions(kind):
     """{id: (version, hidden)} of all rows of `kind` ("bg": of all background runs)."""
     if kind == "bg":
         got = store_tasks.rows("SELECT req_id || '/' || name AS id, updated::text AS version, false AS hidden FROM bg_runs")
     else:
-        got = store_tasks.rows(f"SELECT id, version, NOT ({store_people.sees_sql(_WHOSE[kind])}) AS hidden FROM {TABLES[kind]}", {"person": _me()})
+        got = store_tasks.rows(f"SELECT id, version, NOT ({store_people.sees_sql(_WHOSE[kind])}) AS hidden FROM {TABLES[kind]}", {"person": store_people.viewer()})
     return {r["id"]: (r["version"], r["hidden"]) for r in got}
 
 
@@ -158,7 +149,7 @@ def find_by_key(key):
 
 
 def _mine(ident, repo):
-    if repo is not None and not store_tasks.rows(f"SELECT {store_people.sees_sql('%(repo)s')} AS yes", {"repo": repo, "person": _me()})[0]["yes"]:
+    if repo is not None and not store_tasks.rows(f"SELECT {store_people.sees_sql('%(repo)s')} AS yes", {"repo": repo, "person": store_people.viewer()})[0]["yes"]:
         raise store.StoreError(f"{ident} is in a private repository of somebody else: nothing was changed")
 
 
@@ -180,7 +171,7 @@ def create(kind, doc, by="factory"):
     with transaction() as tx:
         repo = store_tasks._repo(tx, d.get("repo"))
         _mine(d["id"], repo)
-        c = dict(_cols(kind, d), id=d["id"], person=_me())
+        c = dict(_cols(kind, d), id=d["id"], person=store_people.viewer())
         c["doc"] = d if kind == "req" else dict(d, **{KEY: repo})
         if kind == "req":
             c["repo"] = repo
@@ -192,8 +183,8 @@ def create(kind, doc, by="factory"):
 # --- changes -----------------------------------------------------------------------------------------------------------
 def _event(tx, kind, row, what, text, by=None, **more):
     """An event about a goal, REQ or idea. Its number stands in front, for a goal or idea has no column of its own."""
-    tx.event(what, ROLES.get(by) or ("ve" if tx._actor == _me() else "orchestrator"), store_tasks.line(f"{row['id']} {text}"),
-             req_id=row["id"] if kind == "req" else None, repo=row["repo"], person=_me(), **more)
+    tx.event(what, ROLES.get(by) or ("ve" if tx._actor == store_people.viewer() else "orchestrator"), store_tasks.line(f"{row['id']} {text}"),
+             req_id=row["id"] if kind == "req" else None, repo=row["repo"], person=store_people.viewer(), **more)
 
 
 def _locked(tx, kind, ident):
@@ -337,7 +328,7 @@ def update_runs(rid, change):
             tx.run("INSERT INTO bg_runs (req_id, name, state, host, pid, person, doc, updated) VALUES (%(r)s, %(n)s, %(s)s, %(h)s, %(p)s, %(w)s, %(d)s, "
                    "clock_timestamp()) ON CONFLICT (req_id, name) DO UPDATE SET state = excluded.state, host = excluded.host, pid = excluded.pid, "
                    "doc = excluded.doc, updated = excluded.updated",
-                   {"r": rid, "n": name, "s": str(rec.get("state")), "h": store.host(), "p": pid if isinstance(pid, int) else None, "w": _me(), "d": rec})
+                   {"r": rid, "n": name, "s": str(rec.get("state")), "h": store.host(), "p": pid if isinstance(pid, int) else None, "w": store_people.viewer(), "d": rec})
             if rec.get("state") != was:
                 _event(tx, "req", row, "system", f"{row['title']}: background run {name}: {was or 'new'} -> {rec.get('state')}", "ccbridge")
     return out

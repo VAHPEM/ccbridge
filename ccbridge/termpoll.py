@@ -56,11 +56,11 @@ def _one_look(answer):
     return run
 
 
-def answer(key, markers, repos):
-    """(status, doc) of GET /api/term/panes. The panes are live processes: a store that is away takes their names, not them."""
+def answer(key, markers, repos, person=None):
+    """(status, doc) of GET /api/term/panes for `person`. The panes are live processes: a store that is away takes their names, not them."""
     def make():
         rows = repos()
-        return markers_answer(rows) if markers and not key else panes_answer(key, {r["key"]: r["path"] for r in rows}.get, rows)
+        return markers_answer(rows, person) if markers and not key else panes_answer(key, {r["key"]: r["path"] for r in rows}.get, rows, person)
     try:
         return boardpages.run(make, lane=boardpages.PANES, page=False)
     except orch_base.OrchestratorError as e:            # `store.Down`, and no list kept yet
@@ -68,15 +68,16 @@ def answer(key, markers, repos):
 
 
 @_one_look
-def markers_answer(listing):
-    """(status, doc) of `GET /api/term/panes?markers=1`; `listing`: the repo list ([{"key", "path"}])."""
-    return 200, {"repos_version": repos_version(), "waiting": eureka_waiting(termwait.all_waiting(), listing),
+def markers_answer(listing, person=None):
+    """(status, doc) of `GET /api/term/panes?markers=1`; `listing`: the repo list ([{"key", "path"}]);
+    `person` (here and below): whose panes these are, default whose process this is."""
+    return 200, {"repos_version": repos_version(), "waiting": eureka_waiting(termwait.all_waiting(), listing, me=person),
                  "quiet": termidle.states(),
-                 "running": termidle.running(listing), **slots_and_names(listing)}
+                 "running": termidle.running(listing), **slots_and_names(listing, person)}
 
 
 @_one_look
-def panes_answer(key, repo_path, listing=()):
+def panes_answer(key, repo_path, listing=(), person=None):
     """(status, doc) of `GET /api/term/panes?repo=key`; `repo_path(key)` -> the repo's path or None; `listing`: the
     repo list, for `running`."""
     if not key:
@@ -91,21 +92,21 @@ def panes_answer(key, repo_path, listing=()):
     except (termsess.TermError, OSError) as e:
         return 500, {"error": f"{type(e).__name__}: {e}"[:300]}
     for e in panes:
-        e.update(pane_name(rp, e.get("pane")))
+        e.update(pane_name(rp, e.get("pane"), person))
         if e.get("pane") in idle:                         # its own ended or waiting task, and nothing wakes it
             e["no_watch"] = {k: idle[e["pane"]][k] for k in ("since", "tasks")}
     return 200, {"repo": key, "panes": panes, "plan_labels": plan_labels(rp), "repos_version": repos_version(),
-                 "waiting": eureka_waiting(termwait.all_waiting(), listing, {key: rp}),
+                 "waiting": eureka_waiting(termwait.all_waiting(), listing, {key: rp}, person),
                  "quiet": dict({key: None}, **termidle.states()),
-                 "running": termidle.running(listing), **slots_and_names([{"key": key, "path": rp}, *listing])}
+                 "running": termidle.running(listing), **slots_and_names([{"key": key, "path": rp}, *listing], person)}
 
 
-def slots_and_names(listing):
+def slots_and_names(listing, person=None):
     s = slots(listing)
-    return {"slots": s, "names": names_of(listing, s)}
+    return {"slots": s, "names": names_of(listing, s, person)}
 
 
-def names_of(listing, slots):
+def names_of(listing, slots, person=None):
     """{repo key: {pane: {"name", "plans"}}} of the Claude panes in `slots`, named as their cards are (`pane_name`: what
     `names` caches, no dossier read when nothing changed); a pane without a name is left out. Never raises."""
     out = {}
@@ -113,7 +114,7 @@ def names_of(listing, slots):
         key, rp = r.get("key"), r.get("path")
         if key in out or key not in slots or not isinstance(rp, str) or not rp:
             continue
-        got = {p: n for p in slots[key] if p != "0" for n in [pane_name(rp, int(p))] if n}
+        got = {p: n for p in slots[key] if p != "0" for n in [pane_name(rp, int(p), person)] if n}
         if got:
             out[key] = got
     return out
@@ -146,7 +147,7 @@ def slots(listing):
     return out
 
 
-def eureka_waiting(waiting, listing, more=None):
+def eureka_waiting(waiting, listing, more=None, me=None):
     """`waiting` with "label" = the Eureka's name (`eureka_names.name`) on each waiting pane 7 of a repo whose path
     `listing` ([{"key", "path"}]) or `more` ({key: path}) gives (the repo list's marker names it); nothing else read."""
     paths = dict(more or {})
@@ -158,7 +159,7 @@ def eureka_waiting(waiting, listing, more=None):
                 paths.update((r.get("key"), r.get("path")) for r in listing if isinstance(r, dict))
             try:
                 if isinstance(paths.get(key), str) and paths[key]:
-                    w["label"] = eureka_names.name(paths[key], None)
+                    w["label"] = eureka_names.name(paths[key], None, me=me)
             except Exception:  # noqa: BLE001 - the marker then says "pane 7"
                 pass
     return waiting
@@ -181,7 +182,7 @@ def _plans_of(rp):
     return rp if repoid.further(rp) or repoid.name(rp) != name or len(repoid.named(name)) > 1 else name
 
 
-def pane_name(rp, pane):
+def pane_name(rp, pane, person=None):
     """{"name", "plans"} of an orchestrator pane (1-6: `<repo>/p<N>`, 7: `<repo>/eureka`, the identity `orch_ident`
     gives it), from `names` (index + task.json files, each cached by its stat): `name` = `owner_label` with its plan's
     whole title (`_uncut`: the page cuts what has no room), plans []. Two or more open plans: the one it works on now
@@ -190,18 +191,18 @@ def pane_name(rp, pane):
     plans []. Never raises (a names failure: no name)."""
     if pane == 7 or eureka_ids.is_owned(pane):
         try:
-            return {"name": eureka_names.pane_name(rp, pane), "plans": []}
+            return {"name": eureka_names.pane_name(rp, pane, me=person), "plans": []}
         except Exception:  # noqa: BLE001 - as below: the page keeps its title
             return {}
     if not isinstance(pane, int) or not 1 <= pane <= 7:
         return {}
     repo = _repo_name(rp)
     try:
-        ident = orch_ident.pane_name(repo, pane)
-        name = names.owner_label(ident)
+        ident = orch_ident.pane_name(repo, pane, person)
+        name = names.owner_label(ident, me=person)
         if _JOINED.match(name):
             return _several(ident, repo)
-        return {"name": _uncut(name, ident), "plans": []}
+        return {"name": _uncut(name, ident, person), "plans": []}
     except Exception:  # noqa: BLE001 - a broken store / dossier must not break the poll: the page keeps its title
         return {}
 
@@ -299,11 +300,11 @@ def _runs(folder, m):
 _ONE = re.compile(r"^(?P<done>✓ )?(?:(?P<repo>.+?) )?(?P<p>P[0-9]+): ")
 
 
-def _uncut(name, ident):
+def _uncut(name, ident, me=None):
     """`owner_label` cuts a title at 60 characters; the pane's name has all of it. In doubt: `name`."""
     if not name.endswith("…"):
         return name
-    m = _ONE.match(names.owner_label(ident, repo=True))
+    m = _ONE.match(names.owner_label(ident, repo=True, me=me))
     try:
         title = names.index()["info"][names.resolve(m.group("p"), repo=m.group("repo"))]["title"] if m else ""
     except Exception:  # noqa: BLE001 - two repos of one name: the short name is still right

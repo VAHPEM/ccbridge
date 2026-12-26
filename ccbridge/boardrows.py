@@ -46,6 +46,14 @@ def task(tid):
     return _rows().tasks().get(tid) if tasks.on() else read_json(f"{config.tasks_dir()}/{tid}/task.json")
 
 
+def task_reader():
+    """`task` for a loop over many: where the rows or files are is asked once, not for each."""
+    if tasks.on():
+        return _rows().tasks().get
+    base = str(config.tasks_dir())
+    return lambda tid: read_json(f"{base}/{tid}/task.json")
+
+
 def away(run):
     """The run belongs to a task that is hidden or in somebody else's private repository. (Files: such a task's record is gone.)"""
     return tasks.on() and _rows().away(run)
@@ -97,6 +105,13 @@ def away_jobs():
 
 def meta(jid, folder=None):
     return _rows().meta(jid) if tasks.on() else read_json(f"{folder or config.jobs_dir()}/{jid}/meta.json")
+
+
+def meta_reader(ids, folder):
+    """`meta` for a loop over many, as `task_reader`; `ids`: the store is asked once for them (`ready`)."""
+    if tasks.on():
+        return _rows().meta_reader(ids)
+    return lambda jid: read_json(f"{folder}/{jid}/meta.json")
 
 
 def result(jid):

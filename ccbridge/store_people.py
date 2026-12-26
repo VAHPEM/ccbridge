@@ -72,6 +72,18 @@ def me(tx):
     raise store.StoreError(f"the Linux account {login} is no active person of this store: nothing was changed")
 
 
+def viewer():
+    """For whom this thread reads: whom a request is for (`webpeople.viewing`), the person of the transaction under way, else this process's
+    (asked once in a round)."""
+    from . import store_tasks, watch_round
+    kept = watch_round.kept()
+    if store_tasks._now.who or kept is None:
+        return store_tasks._now.who or me(store_tasks._Rows())
+    if "me" not in kept:
+        kept["me"] = me(store_tasks._Rows())
+    return kept["me"]
+
+
 def whose():
     """`me`, asked by itself: `orch_ident.person`, once per process."""
     with store.reader() as r:
@@ -138,6 +150,13 @@ def bare_sql():
             "SELECT false, jsonb_build_array(j.person, extract(epoch FROM j.ended)::float8, j.doc->'cwd', j.doc->'beacon_run', j.result->'usage', "
             "j.doc->'repo_id', j.host = %(host)s)::text FROM jobs j WHERE j.ended >= to_timestamp(%(at)s) AND coalesce(j.doc->>'task', '') = '' "
             "AND " + sees_sql("j.doc->>'repo_id'"))
+
+
+def shut(tx, person, rid):
+    """Is `rid`, the id of a task or plan or the folder's name of one's run, in a private repository of somebody else than `person`?"""
+    got = tx.all(f"SELECT {sees_sql('tasks.repo')} AS yes FROM tasks "
+                 "WHERE id = %(id)s OR right(beacon_run, length(%(id)s) + 1) = '/' || %(id)s", {"id": rid, "person": person})
+    return not all(r["yes"] for r in got)
 
 
 def owners_sql(*columns):

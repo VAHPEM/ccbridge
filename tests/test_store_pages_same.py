@@ -19,7 +19,7 @@ import store_files
 from test_mapfacts import State, iso
 from test_store_pages_cost import Asked
 
-from ccbridge import (boardpages, boardrows, cli_board, cli_tasks, config, names, names_store, orch_owner, overview_feed, store, store_board, store_kv,
+from ccbridge import (boardpages, boardrows, cli_board, cli_tasks, config, names, names_store, orch_ident, orch_owner, overview_feed, store, store_board, store_kv,
                       store_tasks, tasks, webapi,
                       webruns, webterm, webterm_eurekas, webwriter)
 
@@ -116,10 +116,12 @@ def everything(runs):
     fresh()
     for page in PAGES:
         h = Asked("/api/" + page, runs)
-        assert webapi.route(h, "owner")
+        assert webapi.route(h, orch_ident.person())
         doc = json.loads(h.body)
         if page == "run/t-plan.json":
             doc.pop("etag", None)
+        if page == "eureka.json":                     # when this server saw its content change last: kept per reader with the store on only
+            assert doc.pop("generated")
         out[page] = h.code, doc
     out["overview"] = overview_feed.build(now=time.time())
     for done in (0, 3):
@@ -206,7 +208,7 @@ def test_store_pages_same_a_changed_row_changes_its_page(world):
     def page(name):
         webwriter.stop_all()
         h = Asked("/api/" + name, w.runs)
-        webapi.route(h, "owner")
+        webapi.route(h, orch_ident.person())
         return json.loads(h.body)
     before = page("runs.json"), page("home.json"), page("task/t-ask.json")
     tasks.Task(config.tasks_dir() / "t-ask").update(title="Another title")

@@ -34,6 +34,8 @@ def setup_project(project, allow_labhand=False, allow_mac=False):
 
 
 def teardown_project(project, dry_run=False):
+    if os.environ.get("FAKE_BEACON_TEARDOWN_FAIL"):
+        raise SystemExit("teardown broke")
     out = []
     mcp = os.path.join(project, ".mcp.json")
     if os.path.exists(mcp):

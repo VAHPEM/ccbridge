@@ -12,8 +12,9 @@ import test_stopall
 from test_store_jobs_rows import child, clean, row  # noqa: F401  (`clean` is a fixture)
 from test_store_tasks_core import on  # noqa: F401  (a fixture)
 
-from ccbridge import (cli, cli_pause, config, jobbrake, jobs, jobstray, keepawake, orch_base, orch_tasks, resources, stopall, stopall_parts, stopall_safe, store,
-                      store_jobs, tasks, termidle, watch_round, windows)
+from ccbridge import (cli, cli_pause, config, jobbrake, jobs, jobstray, orch_base, orch_tasks, resources, stopall, stopall_parts, stopall_safe, store,
+                      store_jobs, tasks, termidle, watch_round)
+from ccbridge.macos import keepawake, windows
 
 
 @pytest.fixture(autouse=True)

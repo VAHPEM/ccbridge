@@ -348,7 +348,8 @@ class Texts(unittest.TestCase):
     def test_text_readme_architecture_say_30_days(self):
         readme = (ROOT / "README.md").read_text()
         self.assertTrue("`Path=/api/term`, 30 days, renewed while the tab is used" in readme)
-        self.assertTrue("(its cookie then lasts 30 days, renewed while the tab is used)" in readme)
+        autostart = (ROOT / "docs" / "macos" / "README.md").read_text()
+        self.assertTrue("(its cookie then lasts 30 days, renewed while the tab is used)" in autostart)
         arch = (ROOT / "docs" / "ARCHITECTURE.md").read_text()
         self.assertTrue("Max-Age=MAX_AGE` (30 days)" in arch)
         self.assertTrue("cookie (`termauth`, 30 days, renewed" in arch)

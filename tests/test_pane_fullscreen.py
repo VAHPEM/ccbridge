@@ -145,10 +145,16 @@ class PaneFullscreen(ServerBase):
         with self.page():
             s = self.settled()
             line = s[2]
-            self.drag(2, len(line))                                    # the program's own selection: the page has none
-            self.assertEqual(self.js("document.activeElement.value"), "")
-            wait_until(lambda: re.search(rb"\x1b\[<0;[0-9;]*m", self.typed()), 10)      # the release is the drag's last report
-            self.assertIn(b"\x1b[<32;", self.typed())
+            self.click(4)                                              # a click reaches the program, a plain drag does not
+            wait_until(lambda: re.search(rb"\x1b\[<0;[0-9;]*m", self.typed()), 10)
+            n = len(self.typed())
+            self.drag(2, len(line))                                    # the page's selection (term_select.js)
+            self.assertEqual(self.js("document.activeElement.value"), line)
+            self.press("C", 67, 10, "copy")
+            self.assertEqual(self.since(lambda: self.press("V", 86, 10, "paste"), b"201~"),
+                             b"\x1b[200~" + line.encode() + b"\x1b[201~")
+            self.assertEqual(self.typed()[n:], b"\x1b[200~" + line.encode() + b"\x1b[201~")
+            self.since(lambda: self.click(4), b"m")
             n = len(self.typed())
             self.drag(2, len(line), modifiers=8)                       # with Shift: the page's, as before
             self.assertEqual(self.js("document.activeElement.value"), line)     # what Linux takes as the primary selection

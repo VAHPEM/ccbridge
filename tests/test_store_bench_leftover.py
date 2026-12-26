@@ -8,12 +8,14 @@ import sys
 import tarfile
 import time
 import types
+from pathlib import Path
 
 import pytest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.append(os.path.join(HERE, "tools"))
 import box_hides  # noqa: E402
+import disk_dir  # noqa: E402
 import store_bench  # noqa: E402
 import store_cluster  # noqa: E402
 
@@ -214,7 +216,7 @@ def test_bench_leftover_container_ends_when_its_owner_is_killed(docker, tmp_path
 
 
 @pytest.mark.skipif(not store_bench.docker_ok(), reason=box_hides.why("needs Docker with the store's image"))
-def test_bench_leftover_real_container_ends_when_its_owner_is_killed(tmp_path):
+def test_bench_leftover_real_container_ends_when_its_owner_is_killed():
     def names(name):
         r = subprocess.run(["docker", "ps", "-a", "--filter", f"name=^/{name}$", "--format", "{{.Names}}"], capture_output=True,
                            text=True, check=True, timeout=30)
@@ -224,9 +226,10 @@ def test_bench_leftover_real_container_ends_when_its_owner_is_killed(tmp_path):
     def up(name):
         started.append(name)
         until(lambda: names(name) == [name])
-    try:
-        name = killed_owner(tmp_path, "1", up)                  # without --rm: only the watcher removes it
-        until(lambda: not names(name), 60)
-    finally:
-        for name in started:
-            subprocess.run(["docker", "rm", "-f", "-v", name], capture_output=True, timeout=60)
+    with disk_dir.folder() as d:                                # the container mounts it
+        try:
+            name = killed_owner(Path(d), "1", up)               # without --rm: only the watcher removes it
+            until(lambda: not names(name), 60)
+        finally:
+            for name in started:
+                subprocess.run(["docker", "rm", "-f", "-v", name], capture_output=True, timeout=60)

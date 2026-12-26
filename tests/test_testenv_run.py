@@ -35,7 +35,8 @@ def test_env_run_exact_docker_arguments(w):
     name, stage = got[got.index("--name") + 1], got[got.index("--mount") + 1].split("source=")[1].split(",")[0]
     owner = [x for x in got if x.startswith("ccbridge.test.owner=")][0].split("=")[1]
     assert name.startswith("ccb-test-product-") and stage.startswith(str(w.home / "testenv" / "run-"))
-    pid, _, start = owner.partition(":")
+    assert owner.endswith(testenv.proctree.pid_space())
+    pid, _, start = owner.partition("@")[0].partition(":")
     assert name.split("-")[3] == pid and start.isdigit()
     uid, gid = os.getuid() or 65534, os.getgid() or 65534
     fs = f"rw,exec,nosuid,nodev,size=2g,uid={uid},gid={gid}"

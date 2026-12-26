@@ -192,9 +192,15 @@ ccbridge board                    # every task and job, and what needs the orche
   matches `[a-z0-9][a-z0-9-]*`, anything else is refused with exit 2). Well-known names:
   `windows-desktop` (the Windows interactive desktop: labhand `win_*` GUI tools, Frida with
   `desktop=True`), `utm` (the lab VMs' power control, `labhand.utm`), `kali` (a long job that occupies Kali),
+  `ubuntu-desktop` (the Ubuntu machine with its GNOME desktop, labhand host `ubuntu`),
   `mac-desktop` (the Mac's own desktop: mouse, keyboard, screen; labhand-mac tools, implied by
   `--allow-mac`, below); any other name works the same. The lab's machines may be UTM machines on a Mac or libvirt domains on a Linux
-  host (`virsh`, labhand's `docs/LIBVIRT.md`); the names of the holds are the same for both, `utm` too. The holds are stored in `task.json` and shown by `task show` and `board`.
+  host (`virsh`, labhand's `docs/LIBVIRT.md`); the names of the holds are the same for both, `utm` too.
+  Free lab mode needs the holds of all three machines, because they share one network: `--hold kali,windows-desktop` gets
+  `ubuntu-desktop` added and says so. While such a task runs, no other task gets a lab machine or `utm`, and
+  no task or `ccbridge beacon` job with `--allow-labhand` that names no lab hold starts; one that already runs is waited for
+  ("waiting for lab tools"). A task with one or
+  two of them (any but that pair) gets strict mode, with the reason in `task show`. The holds are stored in `task.json` and shown by `task show` and `board`.
   A resource is held by a **live job** of a task that holds it (its runner alive, or a job still
   starting), never by a lock file: a job that ended however it ended (done, failed, stopped, lost, a
   killed runner, a reboot) holds nothing, and a job that ended needing the orchestrator holds nothing
@@ -467,7 +473,7 @@ real page; about 2.4k tokens more per turn, measured), or `ccbridge config worke
 (then `--no-chrome` turns one task off). It is off by default because a worker with Chrome acts as you in that
 browser: if the board's Terminal tab is logged in there, nothing but the worker's instructions keeps it (or text
 injected into it by a page or a repo file) from typing into your unsandboxed shell. Lab work never gets it, whatever
-was asked (`--allow-labhand`, `--mast`, a `windows-desktop` / `utm` / `kali` hold, or a run that did such work
+was asked (`--allow-labhand`, `--mast`, a `windows-desktop` / `ubuntu-desktop` / `utm` / `kali` hold, or a run that did such work
 before). Every browserless worker is started with `--no-chrome`, so your own "Enabled by default" setting does not
 apply; `task show` says why.
 

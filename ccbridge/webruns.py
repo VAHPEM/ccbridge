@@ -94,25 +94,23 @@ def _arbiter_view(ts, queued, cfg, now):
     return [w["task"] for w in order], {w["task"]["id"]: w for w in order}
 
 
-def queued_reasons(ts, cfg=None, now=None):
-    """{queued task id: why it waits for its holds (`resources.explain`, the arbiter's order), else None}."""
+def queued_reasons(ts, cfg=None, now=None, bare=()):
+    """{queued task id: why it waits for its holds (`resources.explain`, the arbiter's order), else None}. `bare`: the live
+    jobs of no task (`slots`)."""
     cfg = config.load() if cfg is None else cfg
     now = time.time() if now is None else now
     held = {}
-    for t in ts:
-        m = t["meta"]
-        if m and t["jst"] in ACTIVE:
-            job = _T(t["jid"], m)
-            for r in (h for h in _list(m.get("holds")) if isinstance(h, str)):
-                held.setdefault(r, []).append((job, _str(m.get("task")) or t["id"]))
+    live = [(t["jid"], t["meta"], t["id"]) for t in ts if t["meta"] and t["jst"] in ACTIVE]
+    for jid, m, tid in live + [(jid, m, None) for jid, m in bare]:
+        for r in resources.reach(resources.claims(m)):
+            held.setdefault(r, []).append((_T(jid, m), _str(m.get("task")) or tid))
     queued = sorted((t for t in ts if t["status"] == "queued"),
                     key=lambda t: (_num(t["d"].get("queued_ts") or t["d"].get("created_ts")), t["id"]))
     queued, info = _arbiter_view(ts, queued, cfg, now)
-    qobjs = [_T(t["id"], {"holds": [h for h in _list(t["d"].get("holds")) if isinstance(h, str)]}) for t in queued]
+    qobjs = [_T(t["id"], t["d"]) for t in queued]
     out = {}
     for t in queued:
-        holds = [h for h in _list(t["d"].get("holds")) if isinstance(h, str)]
-        if holds:
+        if holds := resources.claims(t["d"]):
             out[t["id"]] = resources.explain(t["id"], resources.blockers(t["id"], holds, held, qobjs), info, cfg,
                                              now) or None
     return out
@@ -326,20 +324,23 @@ def repos_of(runs, helpers, needs, now, registered=()):
 
 
 def slots(jobs, states):
-    """-> ({running, max}, the names in the jobs folder `jobs`); `states`: the job states the build already has."""
+    """-> ({running, max}, the names in the jobs folder `jobs`, [(id, meta)] of the live jobs of no task); `states`: the job
+    states the build already has."""
     try:
         mx = int(config.load()["max_parallel"])
     except (SystemExit, Exception):      # noqa: BLE001 - a broken config.json must not break the board
         mx = 3
-    running = 0
+    running, bare = 0, []
     try:
         names = os.listdir(jobs)
     except OSError:
         names = []
     for jid in names:
-        _, st = states.get(jid) or job_state(jid, jobs)
-        running += st in ACTIVE
-    return {"running": running, "max": mx}, names
+        m, st = states.get(jid) or job_state(jid, jobs)
+        if st in ACTIVE:
+            running += 1
+            bare += [] if m.get("task") else [(jid, m)]
+    return {"running": running, "max": mx}, names, bare
 
 
 def forget_plan_views():
@@ -392,7 +393,8 @@ def _runs_doc(root, board, now):
             states[jid] = job_state(jid, jobs)
         meta, jst = states[jid] if jid else (None, None)
         ts.append(dict(r, meta=meta, jst=jst, status=task_status(r["d"], jst)))
-    reasons = queued_reasons(ts)
+    used, names, bare = slots(jobs, states)
+    reasons = queued_reasons(ts, bare=bare)
     rows = []
     for t in webparts.newest(ts, reals)[:RUNS_MAX]:
         t["repo"] = reals[t["run"]["repo"]]
@@ -441,7 +443,6 @@ def _runs_doc(root, board, now):
     helper_quiet.annotate(cfg, root, rows, jobs, now)
     usage["api"] = billing.board(cfg)         # the usage box: API billing on/off, today's API jobs and spend
     from . import termidle                # it imports this module
-    used, names = slots(jobs, states)
     board.counts.end()
     board.steps.end()
     board.forget_gone({f"{jobs}/{n}" for n in names} | {f"{root}/{r['id']}" for r in runs})

@@ -2,7 +2,7 @@
   "_comment": "Known repositories by name (the basename of the repo path, as the run board keys them): the standard check and short notes. Any other repo: the orchestrator reads its CLAUDE.md and asks Ve once if it names none.",
   "labhand": {
     "check": "~/venvs/lab/bin/python -m pytest -q -p no:cacheprovider tests",
-    "notes": "\"The Muscle\": deterministic, no model calls; drives the Kali + Windows lab VMs over SSH and VM power (libvirt on Linux, UTM on macOS), never interprets results. Also holds beacon (worker supervisor). Tasks here use --worktree yes."
+    "notes": "\"The Muscle\": deterministic, no model calls; drives the Kali, Windows and Ubuntu lab VMs over SSH and VM power (libvirt on Linux, UTM on macOS), never interprets results. Also holds beacon (worker supervisor). Tasks here use --worktree yes."
   },
   "ccbridge": {
     "check": "tests/run_suite.sh --",

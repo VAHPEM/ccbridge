@@ -183,8 +183,8 @@ def _suite(cmd, wt, out_path, timeout, ids, cfg, broker):
         try:
             how = {"cwd": str(wt), "stdin": subprocess.DEVNULL, "stdout": fh, "stderr": subprocess.STDOUT, "start_new_session": True}
             inside = box.suite(cfg, str(wt)) if box.on(cfg) else None
-            if broker:
-                how["env"] = testenv_broker.give(broker, dict(os.environ), inside)
+            how["env"] = testenv_broker.give(broker, dict(os.environ), inside) if broker else dict(os.environ)
+            how["env"]["CCBRIDGE_SUITE_TMP"] = "shared"        # THE SWITCH: the queue's suites and re-runs, "private" or "shared" /tmp (tests/run_suite.sh)
             p = box.popen(inside, argv, **how) if inside else subprocess.Popen(argv, **how)
         except (OSError, box.BoxError) as e:
             fh.write(f"suite did not start: {e}\n".encode())

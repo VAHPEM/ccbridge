@@ -23,6 +23,8 @@ import threading
 import time
 from urllib.parse import urlsplit
 
+from . import store_freeze
+
 NAME = "local"
 TOKEN = "local"                     # the Authorization word: the server asks for none; never a key
 CONNECT_S, ANSWER_S = 5, 30         # the start check: /v1/models, then a one-token request (a sleeping server hangs)
@@ -216,6 +218,7 @@ def change(t, cfg, model=None, choice=None, rule=None):
     return apply
 
 
+@store_freeze.whole
 def set_model(t, cfg, model, choice=None, rule=None):
     """The model of the task's next jobs (`choice`: their new billing), with the session limit that fits it. -> a line."""
     from . import config, store_routes, tasks

@@ -137,8 +137,9 @@ def _drop(kind, x):
 
 def _cut_off(e, by):
     """An entry marked `starting`: whether its process runs decides; by hand it starts once that was said."""
-    from . import stopall_bg
-    table, plain = stopall_bg.osl.ps(True), stopall_bg.osl.ps(False)
+    from . import procenv, stopall_bg
+    table = stopall_bg.osl.ps(True)
+    plain = procenv.plain(table, stopall_bg.osl.ps)
     if table is None or plain is None:
         return "kept", "ps failed: could not look whether its last start runs"
     x = e["item"]

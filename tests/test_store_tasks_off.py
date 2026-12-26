@@ -62,7 +62,7 @@ def test_store_tasks_off_is_the_files_and_no_client(tmp_path, said):
     assert (d["status"], d["plan"], d["needs_ve"]["question"]) == ("active", "p1", "Push it?")
     assert (root / "t1" / "spec.md").read_text(encoding="utf-8") == "the spec\nmore\n"
     assert (root / "t1" / "decisions.md").read_text(encoding="utf-8").startswith("# decisions — one (t1)\n\n## ")
-    assert not (home / "store").exists()
+    assert {x.name for x in (home / "store").glob("*")} <= {"freeze.lock"}
 
 
 def test_store_tasks_off_the_setting_is_read_once_in_a_round(tmp_path, monkeypatch):

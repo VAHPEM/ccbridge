@@ -14,6 +14,7 @@ from . import __version__, orch_base, store, store_schema
 
 LOCK = 0x63636264               # the advisory lock of migrations
 RESTORE_POINT = "SELECT pg_create_restore_point('before_migration_v%d')"      # as the superuser, before a migration
+IMPORT_POINT = "SELECT pg_create_restore_point('before_store_import')"
 NAME_RE = re.compile(r"[a-z][a-z0-9_]{0,40}")
 RESERVED = ("postgres", "template0", "template1", "factory_owner", "all", "none", "public", "replication", "sameuser", "samerole",
             "samegroup", "user") + store_schema.LOGINS

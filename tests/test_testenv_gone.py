@@ -14,7 +14,8 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from testenv_world import ENV, World, end, wait_for, write  # noqa: E402
 
-from ccbridge import cli, orchestrator, testenv, windows  # noqa: E402
+from ccbridge import cli, orchestrator, testenv  # noqa: E402
+from ccbridge.macos import windows  # noqa: E402
 
 pytestmark = pytest.mark.skipif(not sys.platform.startswith("linux"), reason="`ccbridge test` runs on Linux only")
 

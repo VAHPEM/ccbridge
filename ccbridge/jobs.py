@@ -30,7 +30,7 @@ import sys
 import time
 from pathlib import Path
 
-from . import config, proctree, stopall, watch_round
+from . import config, procenv, proctree, stopall, store_freeze, watch_round
 
 ACTIVE = ("starting", "running")
 GIVEN_UP = "start.failed"                # `jobfind.give_up`
@@ -48,10 +48,11 @@ def slug(text, n=32):
 def write_json(path, obj):
     path = Path(path)
     tmp = path.with_name(f"{path.name}.tmp{os.getpid()}")
-    with open(tmp, "w", encoding="utf-8", errors="backslashreplace") as fh:     # a lone surrogate: its JSON escape
-        json.dump(obj, fh, indent=2, ensure_ascii=False)
-        fh.write("\n")
-    os.replace(tmp, path)
+    with store_freeze.write(path):
+        with open(tmp, "w", encoding="utf-8", errors="backslashreplace") as fh:     # a lone surrogate: its JSON escape
+            json.dump(obj, fh, indent=2, ensure_ascii=False)
+            fh.write("\n")
+        os.replace(tmp, path)
 
 
 @contextlib.contextmanager
@@ -59,13 +60,14 @@ def locked(path):
     """An exclusive flock on `path` (created) for a read-modify-write of the file beside it; the kernel drops it
     when the descriptor closes, on every path and when the process dies. Innermost lock: nothing else is taken
     while it is held (`Job.update`, `Task.update`)."""
-    fd = os.open(str(path), os.O_RDWR | os.O_CREAT, 0o600)
-    try:
-        fcntl.flock(fd, fcntl.LOCK_EX)
-        with watch_round.fresh():
-            yield
-    finally:
-        os.close(fd)
+    with store_freeze.write(path):
+        fd = os.open(str(path), os.O_RDWR | os.O_CREAT, 0o600)
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX)
+            with watch_round.fresh():
+                yield
+        finally:
+            os.close(fd)
 
 
 def read_json(path, default=None):
@@ -113,7 +115,7 @@ def _ps_rows(args):
         f = ln.split(None, 7)            # pid, stat, lstart (5 words: "Sat Nov 21 21:03:06 2026"), command
         if len(f) >= 7 and f[0].isdigit():
             rows[int(f[0])] = (f[1], fix(f[2:7]), f[7] if len(f) > 7 else "")
-    return rows
+    return procenv.named(rows, 2) if args[0] == "-p" else rows       # `-A`: the board's polls, its kernel threads
 
 
 def _table():
@@ -255,7 +257,7 @@ class Job:
         if _on():
             _store().ask_stop(self, now_iso())
         else:
-            self.p("stop.requested").write_text(now_iso() + "\n")
+            store_freeze.put_text(self.p("stop.requested"), now_iso() + "\n")
 
     @property
     def touched(self):
@@ -280,7 +282,7 @@ class Job:
         if _on():
             _store().update(self, {"child_pid": pid})
         else:
-            self.p("child.pid").write_text(f"{pid}\n")
+            store_freeze.put_text(self.p("child.pid"), f"{pid}\n")
 
     def status(self, m=None):
         """Recorded status, corrected when the runner died without recording its end. `m`: its meta, already read. A
@@ -353,7 +355,7 @@ def _runner_in_ps(job):
     """A runner process for `job` in `ps` (the runner's command line ends with the job's dir): in the snapshot, else
     in a fresh `ps` (a runner spawned after the snapshot is never missed). Rare: a starter that died."""
     tail = f"_runner {job.dir}"
-    for table in (_table(), _ps_rows(["-A"])):
+    for table in (_table(), procenv.named(_ps_rows(["-A"]), 2)):
         if table and any(not st.startswith("Z") and cmd.rstrip().endswith(tail) for st, _, cmd in table.values()):
             return True
     return False

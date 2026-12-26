@@ -19,37 +19,14 @@ import sys
 import time
 from pathlib import Path
 
-from . import box, box_check, config, proctree, reqbg_bwrap
+from . import box, box_check, config, proctree, reqbg_bwrap, store_freeze
 
 PKG_PARENT = str(Path(__file__).resolve().parent.parent)      # `-m ccbridge.reqbg_proc` imports from here
 OWN_VARS = ("CCBRIDGE_HOME", config.FORBID_VAR)               # the wrapper's own: never the run's
 
 
 GATE = ".reqbg-gate"          # P6: a file in the home every run's ARGV is denied to read (`confined`)
-SANDBOX_EXEC = "/usr/bin/sandbox-exec"
-# Round 6: ARGV runs confined (the wrapper stays outside and writes the record) under an ALLOW-list for writes: only
-# the ccbridge home's scratch/ (minus scratch/orchestrator/; the run's out dir is in it) and logs/, the temp dirs, the
-# user's ~/Library/Caches and ~/.cache, and /dev/null, /dev/tty*, /dev/fd. Nothing else: no repo, no dotfile, no Python
-# user site (P12). No way out of the sandbox: exec of launchctl / open / osascript / crontab / at / automator denied
-# (by path and signing identifier: a copy is refused too), AppleEvents and the LaunchServices services denied (P11).
-# No read of a home's term/ (Terminal login secret, cookies, pane sockets: P13) or ~/.ssh. The sandbox is inherited
-# and cannot be left, so a fully detached descendant is still refused (`confined`). Paths as given and resolved (the
-# sandbox matches resolved ones); the user's home both by HOME and by the password database. SBPL: the last match
-# wins, so the order below is the precedence (a home or HOME inside a temp dir is still denied).
-# Linux: the same limits by bubblewrap, `reqbg_bwrap`; `popen`, `preflight` and `confined` choose.
-NO_EXEC = ("/bin/launchctl", "/usr/bin/open", "/usr/bin/osascript", "/usr/bin/osacompile", "/usr/bin/crontab",
-           "/usr/bin/at", "/usr/bin/batch", "/usr/bin/automator")
-NO_EXEC_IDS = ("com.apple.xpc.launchctl", "com.apple.open", "com.apple.osascript", "com.apple.osacompile",
-               "com.apple.crontab", "com.apple.at", "com.apple.batch", "com.apple.automatorCLI")
-LAUNCHCTL_ID = NO_EXEC_IDS[0]
-TEMP_DIRS = ("/private/tmp", "/private/var/folders", "/tmp", "/var/folders")
-UNIX_OK = ("/private/var/run/mDNSResponder", "/private/var/run/syslog")  # the only unix sockets a run may connect to
-
-
-def _q(s):
-    if any(c in s for c in '"\\\n\r\0'):
-        raise RuntimeError(f"a path the sandbox profile cannot hold: {s!r}")
-    return f'"{s}"'
+# ARGV's limits: on Linux `reqbg_bwrap`, on a Mac `macos/sandbox.py`; `popen`, `preflight` and `confined` choose.
 
 
 def _both(p):
@@ -70,37 +47,6 @@ def homes(home=None):
     """The ccbridge homes a run is kept from: this one and the user's default `~/.ccbridge` (both spellings)."""
     hs = {str(home or config.home())} | {os.path.join(u, ".ccbridge") for u in _users()}
     return sorted({x for h in hs for x in _both(h)})
-
-
-def _sub(*paths):
-    return " ".join(f"(subpath {_q(x)})" for p in paths for x in _both(p))
-
-
-def profile(home=None):
-    """The run's sandbox profile (SBPL) for `home` (default: this home)."""
-    hs, us = homes(home), _users()
-    temp = list(TEMP_DIRS) + ([os.environ["TMPDIR"]] if os.path.isabs(os.environ.get("TMPDIR", "")) else [])
-    j = os.path.join
-    rules = ["(version 1)(allow default)", "(deny file-write*)",
-             f"(allow file-write* {_sub(*temp)} (literal \"/dev/null\") (regex #\"^/dev/tty\") (subpath \"/dev/fd\"))",
-             f"(deny file-write* {_sub(*us)})",
-             f"(allow file-write* {_sub(*[j(u, 'Library', 'Caches') for u in us] + [j(u, '.cache') for u in us])})",
-             f"(deny file-write* file-read* {_sub(*[j(h, 'term') for h in hs] + [j(u, '.ssh') for u in us])})",
-             f"(deny file-write* {_sub(*hs)})",
-             f"(allow file-write* {_sub(*[j(h, d) for h in hs for d in ('scratch', 'logs')])})",
-             f"(deny file-write* {_sub(*[j(h, 'scratch', 'orchestrator') for h in hs])})",
-             "(deny file-read* file-write* " + " ".join(f"(literal {_q(j(h, GATE))})" for h in hs) + ")",
-             "(deny process-exec " + " ".join(f"(literal {_q(x)})" for x in NO_EXEC)
-             + " " + " ".join(f'(signing-identifier "{i}")' for i in NO_EXEC_IDS) + ")",
-             "(deny appleevent-send)",
-             # P14: connect() to a unix socket is network-outbound, not file-read: pane hosts, Claude Code, MCP
-             # servers and other agents listen on them. Only DNS and syslog; TCP / UDP stay open.
-             "(deny network-outbound (remote unix-socket))",
-             "(allow network-outbound " + " ".join(f"(remote unix-socket (path-literal {_q(s)}))" for s in UNIX_OK)
-             + ")",
-             '(deny mach-lookup (global-name-regex #"^com\\.apple\\.coreservices\\.") '
-             '(global-name-regex #"^com\\.apple\\.lsd\\."))']
-    return "\n".join(rules)
 
 
 def gate_file(home=None):
@@ -124,11 +70,6 @@ def confined():
     return False
 
 
-def sandboxed(run, home=None):
-    """`run` prefixed with `sandbox-exec` and the run's profile for `home` (default: this home)."""
-    return [SANDBOX_EXEC, "-p", profile(home), "--"] + list(run)
-
-
 def popen(run, home=None, cwd=None, out=None, **kw):
     """`subprocess.Popen` of `run` in this system's sandbox; with the box on in the box, where it writes only its folder `out`."""
     cfg = config.load()
@@ -136,7 +77,8 @@ def popen(run, home=None, cwd=None, out=None, **kw):
         return box.popen(box.reqbg(cfg, cwd or os.getcwd(), str(out)), run, cwd, **kw)
     if proctree._linux():
         return reqbg_bwrap.popen(run, home, cwd, **kw)
-    return subprocess.Popen(sandboxed(run, home), cwd=cwd, **kw)
+    from .macos import sandbox
+    return subprocess.Popen(sandbox.sandboxed(run, home), cwd=cwd, **kw)
 
 
 def preflight(home=None):
@@ -148,16 +90,8 @@ def preflight(home=None):
         if why:
             raise RuntimeError(why)
         return
-    if not os.access(SANDBOX_EXEC, os.X_OK):
-        raise RuntimeError(f"no {SANDBOX_EXEC}: a REQ background run runs only in its sandbox")
-    try:
-        p = subprocess.run(sandboxed(["/usr/bin/true"], home), stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                           stderr=subprocess.PIPE, timeout=20)
-    except (OSError, subprocess.TimeoutExpired) as e:
-        raise RuntimeError(f"the run's sandbox could not be tried: {type(e).__name__}: {e}") from None
-    if p.returncode != 0:
-        msg = p.stderr.decode("utf-8", "replace").strip().splitlines()[:1]
-        raise RuntimeError(f"the run's sandbox does not work here (exit {p.returncode}: {msg[0] if msg else '?'})")
+    from .macos import sandbox
+    sandbox.preflight(home)
 
 
 def make_gate(home=None):
@@ -306,6 +240,7 @@ def _own_start(rid, name, token):
         return f"its record could not be written: {e}" if stored else None    # without a pid there it would be started twice
 
 
+@store_freeze.runner        # how the run ended must not be lost to an import
 def main(argv):
     rid, name, token, cwd = argv[:4]
     run = argv[5:] if len(argv) > 4 and argv[4] == "--" else argv[4:]

@@ -27,7 +27,7 @@ import os
 import shutil
 import time
 
-from . import harness, jobs, localmodel, orch_trigger, tasks
+from . import harness, jobs, localmodel, orch_trigger, store_freeze, tasks
 
 NODE, SECOND = "small", "sonnet"
 PATCH = "local-attempt.patch"
@@ -294,6 +294,7 @@ def keep_and_reset(cfg, t):
     return (PATCH if t.p(PATCH).exists() else ""), nested      # there already: a try that was given back after its reset
 
 
+@store_freeze.whole
 def _settle_ledger(cfg, t, s):
     """What stands in the next session's way: the ended attempt's open questions and its blocked problem."""
     from .orch_base import ledger_op

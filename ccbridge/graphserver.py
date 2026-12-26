@@ -53,10 +53,11 @@ def plugin_files(dirs=None):
 
 
 def fingerprint(pkg=PKG, plugin_dirs=None):
-    """sha256 (16 hex) over every `ccbridge/*.py` and the `.py` files of the plugin packages ext loads
+    """sha256 (16 hex) over every `ccbridge/*.py`, `ccbridge/macos/*.py` and the `.py` files of the plugin packages ext loads
     (`plugin_files`) (name + bytes): any change in the package or a plugin changes it."""
     h = hashlib.sha256()
-    files = [(f.name, f) for f in sorted(Path(pkg).glob("*.py"))] + plugin_files(plugin_dirs)
+    files = [(f.relative_to(pkg).as_posix(), f) for d in ("*.py", "macos/*.py") for f in sorted(Path(pkg).glob(d))]
+    files += plugin_files(plugin_dirs)
     for name, f in files:
         try:
             data = f.read_bytes()

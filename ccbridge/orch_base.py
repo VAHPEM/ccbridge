@@ -6,7 +6,7 @@ import os
 import subprocess
 import time
 
-from . import config, jobs, leanstart, ledgerio, proctree, watch_round
+from . import config, jobs, leanstart, ledgerio, proctree, store_freeze, watch_round
 from .harness import WIRED_FILES   # noqa: F401  (the files beacon's setup-project changes)
 from .runner import beacon_env
 
@@ -338,6 +338,7 @@ def ledger_state(cfg, t):
     return ledgerio.state(bpy, bhome, d.get("beacon_run"))
 
 
+@store_freeze.whole
 def ledger_op(cfg, t, op, **args):
     refuse_inside_worker()
     bhome, bpy = beacon_paths(cfg)

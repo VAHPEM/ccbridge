@@ -17,7 +17,7 @@ import sys
 import time
 import traceback
 
-from . import config, merge_gate, mergeq, mergeq_store, mergeq_yield, orchestrator, pause, stopall, tasks, worktree
+from . import config, merge_gate, mergeq, mergeq_store, mergeq_yield, orchestrator, pause, stopall, store_freeze, tasks, worktree
 from . import mergeq_clones as clones, mergeq_patch as mp
 from .mergeq import requeue_front
 from .mergeq_take import _arbiter, take  # noqa: F401 - the tests' names for them
@@ -330,6 +330,7 @@ def recover_ff(name, cfg):
     return True
 
 
+@store_freeze.runner        # its writes wait for the end of an import
 def main(name):
     with mergeq_store.runner_waits():
         return _main(name)

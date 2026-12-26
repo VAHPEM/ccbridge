@@ -28,7 +28,7 @@ import sys
 import time
 from pathlib import Path
 
-from . import config, jobs
+from .. import config, jobs
 from .winstart import helper_of_history as _helper_of_history, job_of_history as _job_of_history
 from .winstart import STALE_AFTER, job_of_command as _job_of_command, open_window as _open_window, start_line
 

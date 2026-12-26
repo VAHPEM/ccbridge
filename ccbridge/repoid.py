@@ -20,7 +20,7 @@ import time
 
 from . import config
 from .repoaddr import top
-from .repoid_rows import Table, drop_in, fixed, join_in, leave_in, machine, meet_in, move_in, name_in, new_row, path_hash
+from .repoid_rows import Table, drop_in, fixed, join_in, leave_in, meet_in, move_in, name_in, new_row, own, path_hash, well_formed
 
 FILE = "repos.json"
 FRESH = 5.0                    # seconds the rows of the store are kept
@@ -53,17 +53,8 @@ def _read():
         with open(_path(), encoding="utf-8") as f:
             doc = json.load(f)
         rows = doc["repos"]
-        if all(isinstance(r, dict) and all(isinstance(c["path"], str) for c in [*(r.get("clones") or ()), *(r.get("left") or ())])
-               for r in rows.values()):
-            here = machine()
-            for r in rows.values():
-                for c in [*(r.get("clones") or ()), *(r.get("left") or ()), *(r.get("handed") or ())]:
-                    c["machine"] = here
-                if r.get("names"):
-                    r["names"] = {here: list(r["names"].values())[-1]}
-                if r.get("second"):
-                    r["second"] = [here]
-            return rows
+        if well_formed(rows):
+            return own(rows)
     except FileNotFoundError:
         return {}
     except (OSError, KeyError, TypeError, AttributeError, ValueError):

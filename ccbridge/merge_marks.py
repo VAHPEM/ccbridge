@@ -54,15 +54,15 @@ def _end(d, new=()):
 
 
 def adding(fn):
-    """Around `orch_problems.add_problem`: with `allow_passing` the new problem's id goes into the list."""
+    """Around `orch_problems._add_now` (the writes of `problem add`): with `allow_passing` the new problem's id goes into the list."""
     @functools.wraps(fn)
-    def add(cfg, t, title, rationale, verify=None, allow_passing=False, why=""):
+    def add(cfg, t, title, rationale, verify=None, allow_passing=False, why="", **more):
         refuse_inside_worker()
         if not (allow_passing and verify):
-            return fn(cfg, t, title, rationale, verify=verify, allow_passing=allow_passing, why=why)
+            return fn(cfg, t, title, rationale, verify=verify, allow_passing=allow_passing, why=why, **more)
         t.update(_begin)
         try:
-            r, lines = fn(cfg, t, title, rationale, verify=verify, allow_passing=allow_passing, why=why)
+            r, lines = fn(cfg, t, title, rationale, verify=verify, allow_passing=allow_passing, why=why, **more)
         except OperationFailed as e:    # it may exist: the ledger says so; unreadable: the field stays no list
             from .orch_problems import _norm
             try:
@@ -80,17 +80,17 @@ def adding(fn):
 
 
 def setting(fn):
-    """Around `orch_problems.set_verify`: with `allow_passing` the id goes in before the check is set, without it comes out
+    """Around `orch_problems._set_now` (`problem set-verify`): with `allow_passing` the id goes in before the check is set, without it comes out
     after."""
     @functools.wraps(fn)
-    def put(cfg, t, problem, cmd, allow_passing=False, why=""):
+    def put(cfg, t, problem, cmd, allow_passing=False, why="", **more):
         refuse_inside_worker()
         was = t.data.get(PASSING)
         had = problem in ((was.get("had") if isinstance(was, dict) else was) or ())
         if allow_passing:
             t.update(lambda d: _listed(d, lambda x: x | {problem}))
         try:
-            out = fn(cfg, t, problem, cmd, allow_passing=allow_passing, why=why)
+            out = fn(cfg, t, problem, cmd, allow_passing=allow_passing, why=why, **more)
         except OperationFailed:         # it may be set
             raise
         except OrchestratorError:

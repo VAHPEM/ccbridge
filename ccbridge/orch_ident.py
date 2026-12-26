@@ -24,7 +24,7 @@ import os
 import re
 import time
 
-from . import orch_base, proctree
+from . import orch_base, procenv, proctree
 from .orch_base import OrchestratorError
 
 APP_RE = re.compile(r"^app:[a-z0-9][a-z0-9-]{0,39}\Z")
@@ -244,6 +244,7 @@ def worker_above(host_tag=None):
     other users' processes (the residual): `orch_base.job_linked` (a runner above, or its session / group) needs none
     (P10)."""
     withenv, plain = proctree._ps(proctree.PS_CMD), proctree._ps(proctree.PS_NOENV)
+    own = procenv.plain(withenv, lambda _env: plain)    # its command lines tell arguments from environment; `plain` is one more look
     if not withenv or plain is None or orch_base.job_linked(plain) or orch_base.reqbg_linked(plain):   # P10, req bg
         return True
     pid, seen = os.getppid(), set()
@@ -253,7 +254,8 @@ def worker_above(host_tag=None):
         base = plain.get(pid)
         if pid in getattr(withenv, "unread", ()) or (base and base[2] != start):
             return True
-        env = text[len(base[3]):] if base and text.startswith(base[3]) else text
+        line = own.get(pid)
+        env = text[len(line[3]):] if line and text.startswith(line[3]) else text
         for var, val in _ANCESTOR_RE.findall(env):
             if var != proctree.TAG_VAR or any(t and t != host_tag for t in val.split(",")):
                 return True

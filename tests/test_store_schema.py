@@ -455,13 +455,14 @@ def test_store_schema_both_switches_look_for_jobs_behind_the_marker():
 
 
 def test_store_schema_steps_name_real_modules():
-    have = set(os.listdir(os.path.join(ROOT, "ccbridge")))
+    code = os.path.join(ROOT, "ccbridge")
+    have = set(os.listdir(code)) | {"macos/" + f for f in os.listdir(os.path.join(code, "macos"))}
     ln = [x for x in steps()[0].splitlines() if re.match(r"\| \d", x)]
     for row in ln:
         files = row.split("|")[3]
         new = re.search(r"new ([^;]*)", files)
         old = files.replace(new.group(0), "") if new else files
-        for f in re.findall(r"`(\w+\.py)`", old):
+        for f in re.findall(r"`((?:macos/)?\w+\.py)`", old):
             planned = any(re.search(r"new [^;|]*`" + re.escape(f), x) for x in ln)
             assert f in have or planned, f
 

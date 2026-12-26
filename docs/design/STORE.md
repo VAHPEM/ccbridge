@@ -37,6 +37,7 @@ ever held across a subprocess, a network call or a sleep.**
 | `tasks/<id>/handoff-verify.sh` | handoff_wrap | beacon verify, by path and digest | once per script text | - | for ever | file: executed; pinned by digest |
 | `tasks/<id>/handoff-<hex>.sh` | handoff_wrap | as above | as above | - | for ever | file: as above |
 | `tasks/<id>/join/*` | (an orchestrator) | an orchestrator | when tasks are joined by hand | 150k | for ever | file: patches of the joined tasks |
+| `tasks/<id>/*` (any other name) | (the worker) | a person | as the task needs | - | for ever | file: a worker's own notes and outputs |
 
 ### 1.2 Jobs
 
@@ -56,7 +57,7 @@ ever held across a subprocess, a network call or a sleep.**
 | `jobs/<id>/out/<n>.txt` | cli_read, helper_read | the worker, by the path it was told | each `ccbridge read -- CMD`, append | at most 50 MB | newest 50 a job | file: raw output of a child |
 | `jobs/<id>/runner.log` | jobfind, jobkill | board, digest | append | 77 / 18k | for ever | file: must work when the store does not |
 | `jobs/<id>/setup.log` | orch_base | errors shown by `task` | append | 4.4k / 5.3k | for ever | file: raw output of git and beacon |
-| `jobs/<id>/window.log` | windows | cleanup | macOS only | - | for ever | dropped: an event when closing fails |
+| `jobs/<id>/window.log` | macos/windows | cleanup | macOS only | - | for ever | dropped: an event when closing fails |
 | `jobs/<id>/brief.md` | cli_jobs | runner, by path | once | 23k | for ever | file: the child reads it |
 | `jobs/<id>/checklist.md` | cli_jobs | beacon init, by path | once | - | for ever | file: beacon reads it |
 | `jobs/<id>/append_prompt.txt` | orch_tasks | runner | once | 8.5k / 13k | for ever | file: the child reads it |
@@ -194,17 +195,18 @@ None here yet; layout from `eureka_store.py`.
 | `app/web/*`, `app/web-cache/*` | (WebKit, for the desktop window) | WebKit | while the window is open | 68 / 1.0M | for ever | file: a browser's own folder |
 | `store/server.json` | cli_store | store, `doctor` | per `store setup` | 130 | for ever | file: says where the store is |
 | `store/<role>.pass` | cli_store | store | once | 49 | for ever | file: a secret |
-| `store/freeze`, `store/freeze.lock` | (new: store_freeze) | every write path | per import / `store off` | - | the marker: until its end; the lock: for ever | file: stops every write, also while the server is down |
-| `before-store-<date>/*`, `replaced-<date>/*` | (new: store_import) | a person; the way back | per import; per `store off` | - | until Ve deletes them | file: the originals |
+| `store/freeze`, `store/freeze.lock` | store_freeze | every write path | per import / `store off` | - | the marker: until its end; the lock: for ever | file: stops every write, also while the server is down |
+| `before-store-<date>/*`, `replaced-<date>/*` | store_import, store_files (the copy); `replaced-`: step 8b | a person; the way back | per import; per `store off` | - | until Ve deletes them | file: the originals |
 | `public/tasks.json`, `public/task-<id>.json`, `public/merge.json` | store_public (step 4: called by the board server) | `task list`, `task show`, `merge status` in the box | after a change | - | rewritten | file: for who cannot reach the store (section 3) |
 | `orders/<id>.json` | - | - | - | - | - | dropped: never built, nobody sends orders to another's runner (3.2) |
 | `ab/<name>.json` | ab_experiment | ab_experiment | each draw, RMW | - | for ever | table `kv` (`ab.<name>`) |
 | `ab/<name>.lock` | ab_experiment | - | each RMW | - | for ever | dropped: transaction |
-| `cleanup/<stamp>.json`, `cleanup/<stamp>.command` | windows | windows | macOS only, per cleanup | - | minutes | file: executed / its answer |
-| `ccbridge-window.sh`, `ccbridge.terminal`, `window-requests/*` | winstart | Terminal | macOS only, per window | - | minutes | file: executed / its request |
+| `cleanup/<stamp>.json`, `cleanup/<stamp>.command` | macos/windows | macos/windows | macOS only, per cleanup | - | minutes | file: executed / its answer |
+| `ccbridge-window.sh`, `ccbridge.terminal`, `window-requests/*` | macos/winstart | Terminal | macOS only, per window | - | minutes | file: executed / its request |
 | `review_check/review_check-<sha>.py` | orch_review | verifies, by path | per version | 4.0k | for ever | file: executed, name is its digest |
 | `vlint/<run>/*` | orch_vlint | the linted verify | per lint | 0 | minutes | file: scratch |
 | `vlint/red-<task>-<pid>/*`, `run-<n>-culprit.out` | merge_checks | the suite | per question whose red it is | 0 | minutes | file: scratch |
+| `lab-quarantine/*` | (plugin mast: a lab tool's downloads) | the orchestrator | as the task needs | - | for ever | file: untrusted, never opened, hashed or copied; the import does not look into it |
 | `scratch/orchestrator/<name>-pane<n>.md` | (a pane) | a pane | - | - | for ever | file: a pane's own notes |
 | `scratch/*` (any other name) | (a pane, a plugin's suite) | the same | - | 30,000 files | for ever | file: trial checkouts and drafts |
 | `reports/<repo>/*` | (a pane) | Ve | - | 0 | for ever | file: documents for Ve |
@@ -282,7 +284,7 @@ wait for one another; a run folder can be moved or deleted whole. The store hold
 ### 1.8 For the scanner
 
 Modules that call a write function but own no row above (helpers used by the owners, or writers outside `H`):
-`proctree`, `cli_repo`, `untrusted`, `merge_own` (three files in a nameless temporary folder, for `git merge-file`), `testenv_setup` (an image build's input, a tar in testenv's nameless temporary file).
+`proctree`, `cli_repo`, `store_export` (`store export DIR`: a folder a person names), `untrusted`, `merge_own` (three files in a nameless temporary folder, for `git merge-file`), `testenv_setup` (an image build's input, a tar in testenv's nameless temporary file).
 Names in the code that are no state of ccbridge: `AGENTS.md`, `CLAUDE.md`, `.mcp.json`, `.claude.json`, `settings.json`,
 `settings.local.json`, `SUMMARY.md`, `_demo.sh`, `rules.md`, `tokens.md`, `eureka.md`, `overview.md`, `handoff.md`, `index.html`,
 `map.json` (`web/`, the Map's drawing), `requirements-store.txt`, `CLAUDE.local.md`, `addon-fit.js`, `xterm.js`, `xterm.css`, `__init__.py`, `__main__.py`, `termask.py`, `termhook.py`, `ext.py`, `jobkill.py`, `jobunit.py`,
@@ -1079,25 +1081,35 @@ queue merges in a tree of its own, with hooks off, the suite in the box, the tas
 
 ## 4. Import and the way back
 
-`ccbridge store import [--from DIR] [--dry-run]`; `--from ~/mac-factory` for the Mac's records (that folder is still empty today).
+`ccbridge store import [--from DIR] [--leave NAME] [--dry-run] [--abort]` (built, step 8a; nobody has run it on real state yet); `--from ~/mac-factory` for the Mac's records (that folder is still empty today).
 
 | step | what |
 |---|---|
-| 1. freeze | takes `resources.lock`, writes `H/store/freeze` (who, why, since), then takes `H/store/freeze.lock` exclusive, which waits for every write under way. Each write path (commands, board, hooks, `Task.append`, `write_json`, `locked`) holds that lock shared and looks for the marker first; while it is there **every write is refused** with one sentence naming the import; only a job runner's and a merge runner's write waits, without the lock, until the marker is gone. Only `term/` goes on: it stays files |
-| 2. quiet | **after** the marker, so nothing can start unseen: looks for a job (also one that is starting), a merge batch, a pane's watch. One found: the marker goes, refused, nothing changed (`stopall` first) |
-| 3. list | every file under the source is matched to a row of section 1, the most exact one; the rows "any other name" are printed with their counts; **a file no row names stops the import** and is printed; each gets its sha256. Left out, here and in steps 4 and 7: what import and `store off` make themselves (`store/freeze`, `store/freeze.lock`, `before-store-*`, `replaced-*`) |
-| 4. copy | the old state is copied to `H/before-store-<YYYY-MM-DD>/` (folders 0500, files 0400) with `MANIFEST.sha256`; the import never edits an original |
+| 1. freeze | takes `resources.lock`, writes `H/store/freeze` (who, why, since), then takes `H/store/freeze.lock` exclusive, which waits for every write under way. Each write path (commands, board, hooks, `Task.append`, `write_json`, `locked`) holds that lock shared and looks for the marker first; while it is there **every write is refused** with one sentence naming the import; only a job runner's and a merge runner's write waits, without the lock, until the marker is gone; such a process waits also before it asks whether the state is in files or in the store, and **a write into a file whose rows the store has is refused once the store is on**, whoever chose the file before the switch. What acts outside the home before its first write (a finish: merge and worktree; an abandon; beacon's ledger) holds the lock from its first step (`store_freeze.whole`), so it is refused before it acts and an import waits for it. The entry in `decisions.md` that says why belongs to the same write; a check command that runs before does not. Only `term/` goes on: it stays files |
+| 2. quiet | **after** the marker, so nothing can start unseen: looks for a job (also one that is starting), a merge batch or a living merge runner, a background run, a board watch. One found: the marker goes, refused, nothing changed (`stopall` first) |
+| 3. list | every file under the source is matched to a row of section 1, the most exact one; the rows "any other name" are printed with their counts; **a file no row names stops the import** and is printed, a folder at the top that no row names once with its number of files. `--leave NAME` (may repeat; the marker keeps it for a second run) says that such a folder holds no state: it stays, is not looked into, and the report names it; refused for a name a row has as its first part; each gets its sha256. Left out, here and in steps 4 and 7: what import and `store off` make themselves (`store/freeze`, `store/freeze.lock`, `before-store-*`, `replaced-*`) |
+| 4. copy | the files whose fate is a table or `dropped` are copied to `H/before-store-<YYYY-MM-DD>/` (`-2` for a second one that day; folders 0500, files 0400), `MANIFEST.sha256` last: a copy without it is not whole. Files that stay files are not copied: nothing touches them, and some hold secrets that should not lie in two places. The rows are made from the copy; the import never edits an original |
 | 5. load | a restore point, then **one transaction per source**; each file writes its `imports` row (sha256, bytes, rows) |
 | 6. prove | the proofs below run inside that transaction; any difference rolls all of it back |
 | 7. look again | list and hash the source once more; a difference to step 3 (a pane with old code wrote past the freeze) rolls back and names the files |
-| 8. switch | `COMMIT`, `config store=on`, then the marker goes. The old files stay where they are, unread, until Ve deletes them |
+| 8. switch | `COMMIT`, the private half of pause and Stop all into its 0600 file, `config store=on`, then the marker goes. The old files stay where they are, unread, until Ve deletes them |
 
-A crash leaves the marker, so nobody writes to either side; every refusal and `doctor` say so. `store import` again finishes it (after the `COMMIT` all
-hashes match: only step 8 is left); `store import --abort` takes the marker away, and is refused once the `COMMIT` is made.
+A crash leaves the marker, so nobody writes to either side; every refusal and `doctor` say so. The marker says the step and what was made (the copy,
+`machine-id`). `store import` again finishes it: before the `COMMIT` it clears up and begins afresh, after it only step 8 is left. That needs nothing
+from the folder of `--from`: when it is gone, a plain `store import` ends the import too and says that nobody looked for changed files. `store import --abort` clears
+up and takes the marker away, and is refused once the `COMMIT` is made. Whether there was one is asked of the server, under the advisory lock the import's
+transaction holds: a `COMMIT` whose answer was lost keeps the marker. An error (not a crash) before the `COMMIT` clears up by itself.
+An error text names files, folders and tables, never a value: only the loaders' own texts pass, and a row the server refuses is told by its table and the error's class.
+
+`--dry-run` does list, load and prove in memory: no marker, no copy, no server, nothing is written; it prints the same table. 600 tasks, 5,000 jobs and 10,000 log
+lines (made up, 26 Dec 2026): dry run 1 to 2 s, import 5 to 12 s.
+
+**The list of repositories comes first:** `repos.json` as it is, and a row for every other folder a record, a log folder or the Terminal names, before any row
+names one. Without a `repos.json` nothing is joined by its `origin`, and a folder with a log folder of its own keeps its id: two old folders with one origin stay two.
 
 | proof | how |
 |---|---|
-| nothing skipped | files in the source = `imports` rows + files whose fate is `file` or `dropped`, by name |
+| nothing skipped | files in the source = `imports` rows + files whose fate is `file` or `dropped`, by name; the folders of `--leave` are named |
 | nothing changed | each JSON: `doc` equals the file parsed; each text: `sha256` of `body` equals the file's; each JSONL: lines = rows; a line that does not parse is kept as a `notes` row, book `unreadable`. Old log lines of kind `progress` make no row: counted, printed, whole in the dated copy |
 | nothing opened | an old `needs-ve` line and an old question arrive closed (`closed_by = 'import'`, at the line's time). Open rows come only from what is open now: the ledgers of unfinished tasks |
 | old roles | a `research` ticket, and any row of that role, comes in as `eureka`; `doc` keeps the old word |
@@ -1105,16 +1117,22 @@ hashes match: only step 8 is left); `store import --abort` takes the marker away
 | counts | per kind: folders in `tasks/` = rows in `tasks`, and so on; printed as a table and kept as an event |
 | round trip | `ccbridge store export DIR` writes the old layout again, and **only the files whose fate is a table** are compared with the copy, by name, both ways. Texts and books: byte for byte. JSON and JSONL: parsed, equal |
 
-What the round trip may differ in, and nothing else (a list in `store_import.py`, each with its count in the report):
+What the round trip may differ in, and nothing else (`store_export.compare`, each with its count in the report):
 
 | file | allowed |
 |---|---|
 | `logs/*/*.jsonl` | `progress` lines missing: exactly as many as were counted; the other lines are compared by time, level, kind and text (cut at 500 characters), the time as a moment, not as written |
+| `jobs/*/meta.json`, `eureka/reqs/*/bg.json` | a process's environment (`env`, `environ`) missing: it may hold a key |
+| `stopall-notrec.json` | the command of a launchd job missing, its label stays |
+| `repos.json` | rows added for folders the list lacked; the machine's name as this one's, as every read does |
+| `mergeq/*/suite.json` | missing: nothing runs, the suite it names is over |
+| `pause.json`, `stopall.json`, `mergeq/*/state.json`; a book or list whose file is empty | compared as ccbridge reads them: missing keys are the empty ones. Of another machine, pause and Stop all are left out |
+| a job whose meta says it runs, or says no state | the row says `lost` (its runner is dead, step 2); the old word is kept in `kv` and comes back |
 | files with fate `file` or `dropped` (locks, `.rate.json`, transcripts) | not compared; their names are proved by "nothing skipped" |
 
 **Repeatable:** the same source again changes nothing (`imports` has path and sha256; `events.ref`, `notes.ref` and the keys are the
 same). **A file that changed since:** while the store is the truth it is reported and never taken in (somebody wrote to a dead file). After an off period the
-files were the truth, so it is taken in:
+files were the truth, so it is taken in (comes with `store off`, step 8b; until then the import stops, names the files and changes nothing):
 
 | changed while `store=off` | taken in as |
 |---|---|
@@ -1127,7 +1145,8 @@ files were the truth, so it is taken in:
 **The Mac:** its ids hold date and time, so tasks and jobs hardly
 collide; if one does with other content, the Mac's gets the suffix `-mac`, listed in the report. P-, G- and REQ-numbers do collide: the
 Mac's keep their number with `names.doc.origin = 'mac'` and show as `P3 (Mac)`. Paths under `/Users/...` stay as written; Mac rows that
-were not final get `doc.origin='mac'` and state `imported`, so nothing tries to resume them.
+were not final get `doc.origin='mac'` and state `imported`, so nothing tries to resume them. Goals and REQs whose number is taken are `G-1-mac` in the table. What the
+other machine was in the middle of (reading marks, waits, its queue, counters) is kept in `kv` under `import/<source>/` and never becomes this home's.
 
 **The way back**, `ccbridge store off`, as long as neither step 9 nor step 11 is done:
 
@@ -1158,10 +1177,10 @@ today's file code beside its own. A step's number is its name; the order is the 
 | 3 | spool, inbox, intake of `now`; `ccbridge log` without progress lines, `--done` | new `store_spool.py`, `store_intake.py`; `logs.py`, `cli_log.py` | 1 | C |
 | 4 | the views, last: `boardfacts.py` (`plans()`, `needs_you()`, `just_finished()`, `map_counts(since, until)`) from the tables when `store=on`, from the files when off, same shapes; the board server's intake each second, `LISTEN`, red bar and `public/*.json`; "done"; what is left of the Log tab goes (`logread.py`, once the Mast plugin's repo reads nothing through it) | `boardfacts.py`, `mapfacts.py`, `webplans.py`, `graphserver.py`, `webapi.py`, `webparts.py`, `webruns.py`, `webeureka.py`, `webterm.py`, `logread.py`, `overview_logs.py`, `overview_feed.py` | 3, 5, 6, 7a, 7b | C |
 | 5 | (from here on each step fills `person`) tasks, texts, notes, decisions, findings, names, repos behind the functions that exist (`Task.data`, `update`, `read`, `append`), with their events; `routes`; forget, restore, undone start; in the box `task list` / `show` print `public/*.json` | new `store_tasks.py`, `store_plans.py`, `store_names.py`, `store_routes.py`, `store_public.py`, `termback.py`, `repoid.py`, `repoid_rows.py`, `store_repos.py`; `tasks.py`, `box.py`, `localmodel.py`, `cli_parser.py`, `cli_tasks.py`, `cli_ledger.py`, `cli_plans.py`, `cli_repo.py`, `orch_tasks.py`, `orch_plans.py`, `orch_decisions.py`, `orch_adopt.py`, `orch_give.py`, `orch_owner.py`, `orch_review.py`, `orch_trigger.py`, `merge_rule.py`, `next_step.py`, `orch_reqtasks.py`, `review_need.py`, `review_snap.py`, `req_plan.py`, `names.py`, `names_store.py`, `logwho.py`, `termalias.py`, `termforget.py`, `termdelete.py` | 1b, 2 | A |
-| 6 | jobs (`Job.meta`, `update`, `result`), holds with amount and capacity and their claim (`sql step 6`, schema version 4), merge queue, with their events and usage; no new recovery (2.2): today's `recover` takes the spool in first; in the box `merge status` and `resources` print `public/*.json` | new `store_jobs.py`, `store_jobrun.py`, `jobfind.py`, `jobstop.py`, and for the merge queue (6b, built) `store_merge.py`, `mergeq_store.py`, `mergeq_take.py`, `stopall_merge.py`; `mergeq_run.py`, `store_public.py`, `store.py`, `overview_feed.py`, `store_people.py`, `store_schema.py`, `jobs.py`, `jobunit.py`, `jobtokens.py`, `runner.py`, `resources.py`, `recover.py`, `recover_jobs.py`, `orch_base.py`, `orch_finish.py`, `orch_merge.py`, `mergeq.py`, `mergeq_patch.py`, `cli_merge.py`, `cli_board.py`, `termidle.py`, `termpoll.py`, `windows.py`, `winstart.py`, `jobversion.py`, `otlp_metrics.py`, `otlp_usage.py`, `tracetree.py`, `helper_quiet.py` (reads a running job's kind, start and folder from its meta) | 2, 3, 5 | B |
+| 6 | jobs (`Job.meta`, `update`, `result`), holds with amount and capacity and their claim (`sql step 6`, schema version 4), merge queue, with their events and usage; no new recovery (2.2): today's `recover` takes the spool in first; in the box `merge status` and `resources` print `public/*.json` | new `store_jobs.py`, `store_jobrun.py`, `jobfind.py`, `jobstop.py`, and for the merge queue (6b, built) `store_merge.py`, `mergeq_store.py`, `mergeq_take.py`, `stopall_merge.py`; `mergeq_run.py`, `store_public.py`, `store.py`, `overview_feed.py`, `store_people.py`, `store_schema.py`, `jobs.py`, `jobunit.py`, `jobtokens.py`, `runner.py`, `resources.py`, `recover.py`, `recover_jobs.py`, `orch_base.py`, `orch_finish.py`, `orch_merge.py`, `mergeq.py`, `mergeq_patch.py`, `cli_merge.py`, `cli_board.py`, `termidle.py`, `termpoll.py`, `macos/windows.py`, `macos/winstart.py`, `jobversion.py`, `otlp_metrics.py`, `otlp_usage.py`, `tracetree.py`, `helper_quiet.py` (reads a running job's kind, start and folder from its meta) | 2, 3, 5 | B |
 | 7a | goals, REQs, ideas, background runs, with their events | new `store_eureka.py`; `eureka_store.py`, `eureka_names.py`, `eureka_pane.py`, `orch_goals.py`, `orch_reqs.py`, `req_live.py`, `webterm_eurekas.py` | 1b, 5 | A |
 | 7b | first half: messages, cursors, `orch.status`, `orch.headsup`; second half: the other single documents (`kv`), Eureka's too | new `store_kv.py`, `store_messages.py`, `orch_files.py`; first half: `orch_comm.py`, `orch_headsup.py`, `orch_aware.py`, `plan_notice.py`, `overview_watch.py`, `overview_relay.py`, `watch_cursor.py`, `cli_rules.py`, `cli_orch.py`, `cli_watch.py`; second half: `store_brake.py`, `stopall_items.py`, `eureka_docs.py`, `pause*.py`, `stopall.py`, `stopall_parts.py`, `reqbg_stopall.py`, `launchlog.py`, `jobstray.py`, `ab_experiment.py`, `eureka_sched.py`, `eureka_release.py`, `eureka_guard.py`, `billing.py` | 1b | C |
-| 8 | Barman on `/backup`, its timer, the first restore drill; the freeze in every write path; import, export, proofs; tests, both directions: a running job or batch refuses and leaves no marker, one that ends meanwhile keeps its end, a waiting spool file is in the export, a bad one stops; import on the Linux workstation, then the Mac; `store=on` | new `store_import.py`, `store_backup.py`, `store_freeze.py`; `cli_store.py`, and the guard's one line where a file is written | 2-7b | A |
+| 8 | Barman on `/backup`, its timer, the first restore drill; the freeze in every write path; import, export, proofs; tests, both directions: a running job or batch refuses and leaves no marker, one that ends meanwhile keeps its end, a waiting spool file is in the export, a bad one stops; import on the Linux workstation, then the Mac; `store=on` | new `store_import.py`, `store_files.py`, `store_fates.py`, `store_quiet.py`, `store_load.py`, `store_load_more.py`, `store_foreign.py`, `store_export.py`, `store_freeze.py`, `cli_store_move.py` (8a, built), `store_backup.py`; `cli_store.py`, and the guard's one line where a file is written | 2-7b | A |
 | 9 | two weeks later: the file code and `store=off` go; request lines out of `graph-server.log` | the modules above | 8 | A |
 | 10 | **the split**, still in **one** account: terminal server and board are two servers, core and runner two services of Ve's; the person is an argument in every request and cache key; commands go through the door; `plan give` between two runners (the command and the right to change only what is one's own: stage **names**); sign-in per person, approvals (`sql step 10`, schema version 5); the check for workers in three parts; what 3.2 lists per person; tested with two accounts in a container | new `store_door.py`, `person_runner.py`, `term_server.py`, `deploy/factory/*`; `orch_base.py`, `orch_board.py`, `cli_ledger.py`, `cli_tasks.py`, `cli_merge.py`, `store.py`, `store_people.py`, `store_schema.py`, `runner.py`, `recover.py`, `pause*.py`, `stopall.py`, `graphserver.py`, `webruns.py`, `webterm.py`, `webremote.py`, `termauth.py`, `termws.py`, `cli_plans.py` | 4, 8 | B |
 | 11 | **the core's own account** (5.1): core to `factory` with its programs in `/srv/factory/app/`, `factory update`, shared repositories and their deploy keys, `ccb-helper`, Ve's everyday account out of the administrator groups, schema version 6; an hour with two accounts in a throw-away machine; **then the second person** | new `store_move.py`, `ccb_helper.py`; `box.py`, `cli_store.py`, `cli_parser.py`, `cli_admin.py`, `config.py`, `store_schema.py`, `worktree.py`, `mergeq.py`, `mergeq_patch.py`, `orch_finish.py`, `ntfy.py` | 10 | A |

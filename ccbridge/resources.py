@@ -15,7 +15,7 @@ import os
 import re
 import time
 
-from . import config, jobs, tasks
+from . import config, jobs, store_freeze, tasks
 
 NAME_RE = re.compile(r"[a-z0-9][a-z0-9-]*\Z")
 WELL_KNOWN = {
@@ -59,6 +59,7 @@ def lock():
     try:
         _race_hook("ready")
         fcntl.flock(fd, fcntl.LOCK_EX)
+        store_freeze.look()                 # an import of the state: no job starts
         yield
     finally:
         os.close(fd)     # closing drops the flock on every path

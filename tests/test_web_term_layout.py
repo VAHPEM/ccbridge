@@ -13,7 +13,7 @@ SIZES = [(3840, 2160), (2560, 1440), (1440, 900)]
 PAGE = """<!doctype html><body><pre id="out">pending</pre><script>
 const css = %s, sizes = %s, res = {};
 const card = (n) => `<div class="tcard${n ? "" : " tterm"}" data-one="${n === 2 ? 1 : ""}"><div class="tch"><span class="tdot"></span>
-<b class="tt">${n ? "P" + n + ": " + "a plan with quite a long title ".repeat(n) : "Terminal"}</b><small class="tno">${n}</small><span class="tst">running</span><span class="sp"></span>
+<b class="tt">${n ? n + " · " + "a plan with quite a long title ".repeat(n) : "Terminal"}</b><span class="tst">running</span><span class="sp"></span>
 <select class="tsel"><option>opus</option></select><button class="tb tbi ti-stop">Stop</button><button class="tx">x</button></div><div class="txt">x</div></div>`;
 const jobs = [];
 for (const [w, h] of sizes) for (const n of [1, 2, 3, 4, 5, 6, 7]) jobs.push(new Promise((ok) => {

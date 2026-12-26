@@ -7,7 +7,7 @@ repo's quiet state as of `termidle`'s last look: {key: null | {"kind": "done"|"w
 the asked repo and every one with a running Claude pane (a key not in it: null), and `running`, what runs per repo of
 the repo list (`termidle.running`: {key: counts}; a key not in it: nothing known to run), and `slots`, the state of
 each repo's own panes (`slots`: {key: {"0".."6": word}}: the repo list's marks and the pane headers' word), and
-`names`, the plan names of the Claude panes among them (`names_of`: the repo list's lines).
+`names`, the titles of the Claude panes among them (`names_of`: the repo list's lines).
 
 While no repo is open the page asks `GET /api/term/panes?markers=1` instead (same rules): the markers alone.
 
@@ -81,7 +81,7 @@ def panes_answer(key, repo_path, listing=(), person=None):
     except (termsess.TermError, OSError) as e:
         return 500, {"error": f"{type(e).__name__}: {e}"[:300]}
     for e in panes:
-        e.update(pane_name(rp, e.get("pane"), person))
+        e.update(pane_title(rp, e.get("pane"), person))
         if e.get("pane") in idle:                         # its own ended or waiting task, and nothing wakes it
             e["no_watch"] = {k: idle[e["pane"]][k] for k in ("since", "tasks")}
     return 200, {"repo": key, "panes": panes, "plan_labels": plan_labels(rp), "repos_version": repos_version(),
@@ -96,14 +96,14 @@ def slots_and_names(listing, person=None):
 
 
 def names_of(listing, slots, person=None):
-    """{repo key: {pane: {"name", "plans"}}} of the Claude panes in `slots`, named as their cards are (`pane_name`: what
+    """{repo key: {pane: {"name", "plans"}}} of the Claude panes in `slots`, named as their cards are (`pane_title`: what
     `names` caches, no dossier read when nothing changed); a pane without a name is left out. Never raises."""
     out = {}
     for r in listing:
         key, rp = r.get("key"), r.get("path")
         if key in out or key not in slots or not isinstance(rp, str) or not rp:
             continue
-        got = {p: n for p in slots[key] if p != "0" for n in [pane_name(rp, int(p), person)] if n}
+        got = {p: n for p in slots[key] if p != "0" for n in [pane_title(rp, int(p), person)] if n}
         if got:
             out[key] = got
     return out
@@ -172,7 +172,7 @@ def _plans_of(rp):
 
 
 def pane_name(rp, pane, person=None):
-    """{"name", "plans"} of an orchestrator pane (1-6: `<repo>/p<N>`, 7: `<repo>/eureka`, the identity `orch_ident`
+    """What the Home page calls a pane (the Terminal: `pane_title`): {"name", "plans"} of an orchestrator pane (1-6: `<repo>/p<N>`, 7: `<repo>/eureka`, the identity `orch_ident`
     gives it), from `names` (index + task.json files, each cached by its stat): `name` = `owner_label` with its plan's
     whole title (`_uncut`: the page cuts what has no room), plans []. Two or more open plans: the one it works on now
     (`_works_on`) and how many more ("P2: <title> +2"), `plans` = the full labels of all of them. The shell (0) and
@@ -192,6 +192,71 @@ def pane_name(rp, pane, person=None):
         if _JOINED.match(name):
             return _several(ident, repo)
         return {"name": _uncut(name, ident, person), "plans": []}
+    except Exception:  # noqa: BLE001 - a broken store / dossier must not break the poll: the page keeps its title
+        return {}
+
+
+# C0, DEL, C1; the characters that set or override a direction; line separators; lone surrogates
+_CTRL = re.compile("[\x00-\x1f\x7f-\x9f\u061c\u200e\u200f\u2028-\u202e\u2066-\u2069\ud800-\udfff]")
+
+
+def _clean(title):
+    """A plan's title on one line, control and direction characters removed: anybody's text in the page."""
+    return " ".join(_CTRL.sub("", " ".join(str(title or "").split())).split())
+
+
+def _unread():
+    """Is there a plan record that is there but could not be read (store off: `names` takes it for no record; store on
+    raises)? Asked after `names.owned_live`, of what that call cached: no file is read. A plan whose folder is gone is none."""
+    if tasks.on():
+        return False
+    ix, root = names.index(), str(config.tasks_dir())
+    if ix["unread"]:
+        return True
+    for tid, i in ix["info"].items():
+        if i["kind"] != "plan":
+            continue
+        st, d = names._dossiers.get(tid) or (None, None)
+        if d:
+            continue
+        if st:                          # there, and not a dossier
+            return True
+        try:
+            os.stat(f"{root}/{tid}/task.json")
+        except (FileNotFoundError, NotADirectoryError):
+            continue                    # deleted
+        except OSError:                 # its folder may not be entered
+            return True
+        return True                     # there again since the look: the next poll reads it
+    return False
+
+
+def pane_title(rp, pane, person=None):
+    """{"name", "plans"} of a pane's card and its line in the repo list. A Claude pane (1-6): "<n> · <plan's title>", of
+    several open plans the one it works on (`_works_on`) and " +<how many more>", with none "<n> · free"; `plans`: every
+    open plan's number and whole title (the tooltip), each with its repository when one is not the pane's. Any other pane:
+    `pane_name`. One look at what `names` caches, no process; never raises (a names failure or a plan record that cannot
+    be read: {}, never "free")."""
+    if type(pane) is not int or not 1 <= pane <= 6:
+        return pane_name(rp, pane, person)
+    try:
+        home = _repo_name(rp)
+        ident = orch_ident.pane_name(home, pane, person)
+        owned = names.owned_live(ident)
+        if not owned:
+            return {} if _unread() else {"name": f"{pane} · free", "plans": []}
+        rows = dict(owned)
+        try:
+            on = rows[_works_on(ident, list(rows))] if len(owned) > 1 else owned[0][1]
+        except Exception:  # noqa: BLE001 - a garbled dossier or job: the first plan, the list stays
+            on = owned[0][1]
+        mixed = any(i["repo"] != home for i in rows.values())
+        tips = []
+        for _tid, i in owned:
+            title = _clean(i["title"])
+            tips.append((f"{_clean(i['repo'])} " if mixed else "") + i["plan"] + (f": {title}" if title else ""))
+        more = f" +{len(owned) - 1}" if len(owned) > 1 else ""
+        return {"name": _fit(f"{pane} · {_clean(on['title']) or on['plan']}", more), "plans": tips}
     except Exception:  # noqa: BLE001 - a broken store / dossier must not break the poll: the page keeps its title
         return {}
 

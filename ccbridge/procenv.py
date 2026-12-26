@@ -12,7 +12,7 @@ USER_MANAGER = re.compile(r"^(?:\S*/)?systemd(?:\s+--\S+)*?\s+--user(?:\s|$)")
 
 
 AGAIN, STEP = 0.25, 0.004        # seconds: empty environments are read again for so long (a table's together), so often
-KTHREAD = 0x200000               # PF_KTHREAD
+EXITING, KTHREAD = 0x4, 0x200000   # PF_EXITING, PF_KTHREAD
 
 
 def _raw(pid):
@@ -27,17 +27,69 @@ def _entries(raw):
 def _place(pid):
     """Where the kernel recorded the (empty) environment of `pid`, whose environ file was read empty: an address. 0: not
     yet, the process is in the middle of an exec (or it has entries by now, or stat cannot tell). None: it never will
-    (gone, a zombie, a kernel thread)."""
+    (gone, on its way out, a zombie, a kernel thread)."""
     try:
         with open(f"{proctree.PROC}/{pid}/stat", "rb") as fh:
             f = fh.read().rpartition(b")")[2].split()
-        if f[0] in (b"Z", b"X") or int(f[6]) & KTHREAD:
+        if f[0] in (b"Z", b"X") or int(f[6]) & (EXITING | KTHREAD):
             return None
         return int(f[47]) if f[47] == f[48] else 0                      # env_start, env_end
     except (FileNotFoundError, ProcessLookupError):
         return None
     except (OSError, ValueError, IndexError):
         return 0
+
+
+def over(pid):
+    """Linux: `pid` is gone, a zombie or on its way out: what it was cannot be read any more, and nothing is left to stop."""
+    return proctree._linux() and _place(pid) is None
+
+
+def between(pid):
+    """Is `pid` in the middle of an exec: alive, and the kernel has not recorded its new command line yet (arg_start 0)? No for one
+    that hides its memory (EACCES: its arg_start always reads 0)."""
+    try:
+        with open(f"{proctree.PROC}/{pid}/stat", "rb") as fh:
+            f = fh.read().rpartition(b")")[2].split()
+        with open(f"{proctree.PROC}/{pid}/environ", "rb"):
+            return f[0] not in (b"Z", b"X") and not int(f[6]) & (EXITING | KTHREAD) and f[45] == b"0"
+    except (OSError, ValueError, IndexError):
+        return False
+
+
+def named(rows, at):
+    """Linux: `rows` ({pid: a row of `ps`, its command at `at`}, or None) with the command lines that `ps` could not see. `Popen` returns, and
+    a new process counts, before the kernel has recorded its command line: `ps` shows `[python3]` then, as for a kernel thread, and
+    whoever knows a process by its command line would miss it. Those are read again, all together for at most AGAIN seconds (nothing to
+    wait for when there is none, the usual case: 1 to 3 ms otherwise). Still none in the middle of an exec: `(python3)`, the form that means
+    "cannot be read" on macOS too (`jobs._unreadable`)."""
+    left = [p for p, r in (rows or {}).items() if r[at][:1] == "[" and not r[at].endswith("<defunct>") and r[0] not in (0, 2)
+            ] if proctree._linux() else []                          # a kernel thread's parent is 2, where a row begins with the parent
+    end = time.monotonic() + AGAIN
+    while left:
+        wait = []
+        for pid in left:
+            half = between(pid)                                    # before the read: what is recorded in between is read
+            try:
+                with open(f"{proctree.PROC}/{pid}/cmdline", "rb") as fh:
+                    text = " ".join(fh.read().decode("utf-8", "replace").rstrip("\0").split("\0"))
+            except OSError:
+                continue
+            if text or half and time.monotonic() >= end:
+                r = rows[pid]
+                rows[pid] = (*r[:at], "".join(c if c.isprintable() else "?" for c in text) or f"({r[at].strip('[]')})", *r[at + 1:])
+            elif half:
+                wait.append(pid)
+        left = wait
+        if left:
+            time.sleep(STEP)
+    return rows
+
+
+def one(pid, start, text):
+    """(start, command line) of one process, None (cannot tell) while it is in the middle of an exec: `named`."""
+    row = named({pid: (start, text)}, 1)[pid]
+    return None if row[1] != text and row[1][:1] == "(" and between(pid) else row
 
 
 def _settle(pids):
@@ -135,8 +187,16 @@ def listed(until=None):
 
 
 class EnvRows(dict):
-    """`proctree._ps(PS_CMD)` on Linux. `unread`: the pids whose environment could not be looked at."""
-    unread = frozenset()
+    """`proctree._ps(PS_CMD)` on Linux. `unread`: the pids whose environment could not be looked at. `plain`: the listing its command
+    lines are from."""
+    unread, plain = frozenset(), None
+
+
+def plain(table, ps):
+    """The listing without environments that belongs to `table` (one with them): its own on Linux, for a process that execs between two
+    listings has another command line in the second, and its environment could not be told from its arguments. Else `ps(False)`."""
+    own = getattr(table, "plain", None)
+    return ps(False) if own is None else own
 
 
 def rows(until=None):
@@ -149,6 +209,7 @@ def rows(until=None):
     for pid, (ppid, pgid, start, text) in first.items():
         shown = [re.sub(r"\s", "?", x.decode("utf-8", "replace")) for x in envs[pid] or ()]
         out[pid] = (ppid, pgid, start, " ".join([text] + shown))
+    out.plain = first
     out.unread = frozenset(pid for pid, env in envs.items() if env is None)
     return out
 

@@ -18,6 +18,7 @@ from test_job_units import sd  # noqa: F401  (a fixture)
 from test_store_jobs_rows import clean  # noqa: F401  (a fixture)
 from test_store_jobs_units import world  # noqa: F401  (a fixture)
 from test_store_tasks_core import on  # noqa: F401  (a fixture)
+from timing_gate import sitecustomize
 
 from ccbridge import (bootinfo, config, jobbrake, jobs, jobunit, orch_base, orchestrator, pause, pause_step, resources, stopall, stopall_items,
                       stopall_parts, stopall_safe, store, store_spool, tasks)
@@ -125,13 +126,16 @@ class TestStoreJobsBrakeBare(Here, store_both.StoreOn, test_ccbridge.Base):
         self.assertEqual(len(jobs.all_jobs()), 2)
 
     def test_store_jobs_brake_does_not_wait_for_the_server_that_is_away(self):
-        """The runner writes its end to the disk at once: it does not look for the server for `store.WAIT` first."""
-        j = self.go()
+        """The runner writes its end to the disk at once: it does not look for the server for `store.WAIT` first. The waits are counted in the
+        runner itself, not timed: how long a loaded machine takes to end three processes says nothing about them."""
+        waits, there = self.home / "waits", {sitecustomize.WAITS_ENV: f"{self.home / 'waits'}:{self.home / 'jobs'}"}
+        self.env.update(there)
+        with mock.patch.dict(os.environ, there):
+            j = self.go()
         with store_both.down(self.home, self.db):
-            begun = time.monotonic()
             jobbrake.stop(j)
-            self.assertLess(time.monotonic() - begun, store.WAIT - 1)
             self.assertTrue(spooled(j))
+            self.assertEqual(waits.read_text() if waits.exists() else "", "")
         self.assertEqual(j.status(), "stopped")
 
     def test_store_jobs_brake_safe_waits_for_a_running_step_only(self):

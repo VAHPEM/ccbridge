@@ -274,6 +274,7 @@ def spawn_child(job, cmd, cwd, err, state, extra_env=None):
     # a local job sends no metrics: its tokens are not the plan's, its price is made up; Langfuse gets no price from a span
     env, state["relay"] = traceon.start(env, job, metered=not local)
     state["broker"] = testenv_broker.for_job(job, state, env)       # `ccbridge test`: also takes a stale address out of `env`
+    env = state["api"].env(env) if state.get("api") else env        # billing api on Linux: the way to its relay
     kw = {"cwd": cwd, "env": env, "stdin": subprocess.DEVNULL, "stdout": subprocess.PIPE, "stderr": err, "text": True,
           "encoding": "utf-8", "errors": "replace", "start_new_session": True}
     if box.on(state.get("cfg")):
@@ -284,7 +285,7 @@ def spawn_child(job, cmd, cwd, err, state, extra_env=None):
     state["child"], pid = child, box.pid(child)
     state["watch"] = jobkill.Watch(pid, state.get("tag")).start()   # G1: the job's processes, seen
     job.child_pid = pid
-    state["guard"] = localmodel.Guard(state["cfg"], child).start() if local else apiday.guard(job, state.get("cfg"), child)
+    state["guard"] = localmodel.Guard(state["cfg"], child).start() if local else apiday.guard(job, state.get("cfg"), child, state.get("api"))
     state["noting"] = jobversion.Noting(job)    # version and model now: this runner may not live to the end
     state["noting"].start()
     if stop_requested(job) or state.get("stop"):
@@ -297,7 +298,7 @@ def spawn_child(job, cmd, cwd, err, state, extra_env=None):
 
 def run_claude(job, meta, cfg, state):
     prompt = job.p("brief.md").read_text(encoding="utf-8")
-    meta = billing.helper_meta(job, meta)       # billing api + a key: apiKeyHelper in --settings (no key in env)
+    meta = billing.helper_meta(job, meta, state)    # billing api + a key: apiKeyHelper in --settings (no key in env)
     cmd = claude_command(meta, cfg, prompt)
     last_result = None
     with open(job.p("stream.jsonl"), "a", encoding="utf-8") as out, \
@@ -344,7 +345,7 @@ def fresh_settings(meta):
 
 
 def run_beacon(job, meta, cfg, state):
-    meta = fresh_settings(billing.helper_meta(job, meta))
+    meta = fresh_settings(billing.helper_meta(job, meta, state))
     cmd = beacon_command(meta, append_prompt_of(job), cfg)
     env, note = watch_mcp(meta, cfg)[1:]
     if note:
@@ -382,7 +383,7 @@ def run_beacon(job, meta, cfg, state):
 def _end_sweep(job, state, status):
     """G1: no process of the job outlives it (`jobkill`); a bare --mast job's wiring stripped (pol-rev3 F9)."""
     seen = state["watch"].stop() if state.get("watch") else {}
-    for part in filter(None, (state.get("broker"), state.get("beside"))):       # tests in a container; the lab side, the login
+    for part in filter(None, map(state.get, ("broker", "beside", "api"))):      # tests in a container; the lab side, the login; the API
         part.stop()
     jobkill.sweep(job, seen, why=f"job {status}")
     if job.meta.get("mast_wiring") and not job.meta.get("task"):

@@ -211,7 +211,7 @@ class TestApiBillingEnvUnit(unittest.TestCase):
         job = jobs.Job(jd)
         jobs.write_json(jd / "meta.json", {"billing": "api", "billing_why": "task"})
         with mock.patch.dict(os.environ, {billing.TEST_SECURITY: fake_security(self.d, False)}):
-            meta = billing.helper_meta(job, job.meta)
+            meta = billing.helper_meta(job, job.meta, {})
         self.assertNotIn("api_key_helper", meta)
         self.assertEqual(job.meta["billing"], "subscription")
         self.assertEqual(job.meta["billing_why"], billing.MISSING)
@@ -232,7 +232,7 @@ class TestApiBillingEnvUnit(unittest.TestCase):
                                                "beacon_run": str(Path(self.d) / "run"), "cwd": self.d})
             job = jobs.Job(jd)
             with mock.patch.dict(os.environ, {billing.TEST_SECURITY: fake_security(self.d, present)}):
-                meta, want = billing.helper_meta(job, job.meta), billing.key_helper()
+                meta, want = billing.helper_meta(job, job.meta, {}), billing.key_helper()
                 cmd = runner.beacon_command(meta, None, config.load())
                 state = {"tag": None}
                 with open(Path(self.d) / "err", "w") as err:

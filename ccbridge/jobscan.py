@@ -22,7 +22,7 @@ Haiku 5.5 checked 2026-12-10 in its migration notes: cache read 0.1x, $0.50 / $2
 `modelUsage.costUSD`: an exact fit (error < 1e-13 USD) over 352 sessions with 1-hour and 5-minute writes. Every row equals
 agent-usage-coach's `prices.py` (the official pricing page, read 2026-12-03), checked 2026-12-10; from it: Fable / Mythos 5.1
 cache read 0.25 (the skill lists none: 0.1x input was 1.0; no local session to fit) and Mythos 5, Opus 4.5 / 4.1 / 4,
-Sonnet 4.5 / 4."""
+Sonnet 4.5 / 4. Opus 5.6 / Sonnet 5.6: the official pricing page, read 2026-12-25."""
 import glob
 import json
 import os
@@ -32,6 +32,8 @@ import threading
 from . import termctx
 
 PRICES = {   # model id: (input, output, cache read, cache write 5 min, cache write 1 h), USD per million tokens
+    "claude-opus-5-6": (4.0, 20.0, 0.20, 5.0, 8.0),
+    "claude-sonnet-5-6": (2.0, 10.0, 0.10, 2.5, 4.0),
     "claude-opus-5-5": (4.0, 20.0, 0.20, 5.0, 8.0),
     "claude-sonnet-5-5": (2.0, 10.0, 0.10, 2.5, 4.0),
     "claude-fable-5-2": (8.0, 40.0, 0.20, 10.0, 16.0),

@@ -45,5 +45,5 @@ paths:
 - **Jobs started from a pane outlive it**, still refused by `refuse_inside_worker`.
 - **beacon_home never reaches the worker env** (`runner.BEACON_BOOT`, no PYTHONPATH).
 - **Never `--bare`**; permission mode `auto`.
-- **Model API only by choice** (`api_billing`, `--billing api`): the Keychain key goes to that job / Eureka only; not to
-  panes 0-6, untrusted work or beacon's roles.
+- **Model API only by choice** (`api_billing`, `--billing api`): the stored key (Keychain; Linux: `apikey.py`) goes to that
+  job / Eureka only; not to panes 0-6, untrusted work or beacon's roles.

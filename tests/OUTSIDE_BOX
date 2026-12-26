@@ -13,3 +13,12 @@ tests/test_store_bench_leftover.py tests/tools/store_bench.py tests/store_cluste
 tests/test_suite_tmp.py tests/suite_tmp.py tests/disk_dir.py tests/run_suite.sh tests/run_parallel.py tests/test_store_bench.py tests/tools/store_bench.py
 tests/test_ledger_timeout.py ccbridge/ledgerio.py ccbridge/proctree.py
 tests/test_problem_cmds.py ccbridge/ledgerio.py ccbridge/orch_problem*.py
+tests/test_store_backup.py ccbridge/store_backup.py ccbridge/store_drill.py ccbridge/store_older.py ccbridge/cli_store.py ccbridge/autostart_timers.py deploy/postgres/* tests/store_docker.py tests/store_cluster.py
+tests/test_store_backup_anew.py ccbridge/store_backup.py ccbridge/store_drill.py ccbridge/store_older.py ccbridge/cli_store.py ccbridge/autostart_timers.py deploy/postgres/* tests/store_docker.py tests/store_cluster.py
+tests/test_store_backup_copy.py ccbridge/store_backup.py ccbridge/store_drill.py ccbridge/store_older.py ccbridge/cli_store.py ccbridge/autostart_timers.py deploy/postgres/* tests/store_docker.py tests/store_cluster.py
+tests/test_store_backup_drill.py ccbridge/store_backup.py ccbridge/store_drill.py ccbridge/store_older.py ccbridge/cli_store.py ccbridge/autostart_timers.py deploy/postgres/* tests/store_docker.py tests/store_cluster.py
+tests/test_store_backup_kept.py ccbridge/store_backup.py ccbridge/store_drill.py ccbridge/store_older.py ccbridge/cli_store.py ccbridge/autostart_timers.py deploy/postgres/* tests/store_docker.py tests/store_cluster.py
+tests/test_store_backup_lost.py ccbridge/store_backup.py ccbridge/store_drill.py ccbridge/store_older.py ccbridge/cli_store.py ccbridge/autostart_timers.py deploy/postgres/* tests/store_docker.py tests/store_cluster.py
+tests/test_store_backup_older.py ccbridge/store_backup.py ccbridge/store_drill.py ccbridge/store_older.py ccbridge/cli_store.py ccbridge/autostart_timers.py deploy/postgres/* tests/store_docker.py tests/store_cluster.py
+tests/test_store_backup_passed.py ccbridge/store_backup.py ccbridge/store_drill.py ccbridge/store_older.py ccbridge/cli_store.py ccbridge/autostart_timers.py deploy/postgres/* tests/store_docker.py tests/store_cluster.py
+tests/test_store_backup_xlog.py ccbridge/store_backup.py ccbridge/store_drill.py ccbridge/store_older.py ccbridge/cli_store.py ccbridge/autostart_timers.py deploy/postgres/* tests/store_docker.py tests/store_cluster.py

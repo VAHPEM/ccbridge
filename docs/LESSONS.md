@@ -277,6 +277,7 @@ or splitting a run into parallel tasks. One section per trap. Add one only when 
   fresh process takes its own start, and a failed exec adopts the current one (no restart loop).
 
 ## Claude in Chrome needs a /login sign-in
+Gone since 26 Dec 2026: the board in Chrome and its login cookie. The rules stay: Chrome is signed in to Ve's other accounts.
 - **Trap:** moving panes to an API key or a `claude setup-token` token (the CLI suggests it for unattended jobs when
   a sign-in is about to end) and losing the browser without an error to point at.
 - **Showed up:** from the Claude Code docs (`code.claude.com/docs/en/chrome.md`, read 29 Nov), not measured here:
@@ -315,6 +316,7 @@ or splitting a run into parallel tasks. One section per trap. Add one only when 
   files now get 2 s more (`FILES_WAIT`), then the proven board is taken without them (`-k start_files`).
 
 ## A stale launchd run: the caller's code is older than the checkout
+Gone since 26 Dec 2026: the board on a Mac, its LaunchAgent and the port. The rule holds for the systemd service too.
 
 - **Seen (10-11 Dec):** 2 of 8 merge-queue batches (b114, b137) ended "replaced the graph server running other code"
   twice, then "started (directly: launchd's run did not answer with this code within 20s)": doctor WARN. launchd's
@@ -323,7 +325,7 @@ or splitting a run into parallel tasks. One section per trap. Add one only when 
   in b137 config.json held keys the runner's old `config.DEFAULTS` did not know (`config.save` writes every default),
   so its `config.load` refused and `plugin_files` dropped the plugins from its hash (runner.log: "unknown key(s)").
 - **Rule:** "this checkout's code" is what a fresh process computes (`graphserver.current_code()`), never a
-  long-lived caller's in-memory functions; `-k stale_launchd_run` (`tests/test_board_launchd.py`) pins it.
+  long-lived caller's in-memory functions.
 
 ## macOS privacy (TCC) charges the responsible process: `docs/macos/LESSONS.md`
 
@@ -1487,16 +1489,17 @@ How Terminal.app starts, keeps and names windows (macOS): `docs/macos/LESSONS.md
 - **Trap:** the API key in a child's environment.
 - **Showed up:** `ANTHROPIC_API_KEY` in the env together with `CLAUDE_CODE_SUBPROCESS_ENV_SCRUB=1` made Claude Code print
   "Permission mode forced to default": a `-p` job could use no tool (an interactive pane would prompt).
-- **Rule:** the key reaches Claude Code only as `apiKeyHelper` (the Keychain read command, `billing.key_helper`) in the
+- **Rule:** the key reaches Claude Code only as `apiKeyHelper` (the read command, `billing.key_helper`) in the
   `--settings` the child already gets; no env var is set (`billing.SCRUB_VAR` notes it). Tests
   `test_api_billing_bare_job_uses_helper`, `test_api_billing_eureka_pane_uses_helper`.
 - **Trap:** the key somewhere it can leak.
-- **Rule:** it lives only in the macOS Keychain (service `ccbridge-anthropic-api`); never in a file, argv, log, env or
-  board field. beacon's lighthouse reads `ANTHROPIC_API_KEY`, so a beacon job's supervisor must never hold it
+- **Rule:** it lives only in the macOS Keychain (service `ccbridge-anthropic-api`), on Linux only encrypted by
+  `systemd-creds --user` in one 0600 file (`apikey.py`; no systemd-creds of 256 or newer: no key); never in a plain file,
+  argv, log, env, error text or board field. beacon's lighthouse reads `ANTHROPIC_API_KEY`, so a beacon job's supervisor must never hold it
   (beacon's own API roles stay off).
 - **Trap:** untrusted work billed to the API.
 - **Rule:** untrusted / Mast / lab / `--chrome` work never bills the API (`billing.check`, `Refused`). The worker Bash
-  deny of the Keychain read (`worker_sandbox`) goes by command text: best effort, Mast is the only OS boundary.
+  deny of the key's read commands (`worker_sandbox`) goes by command text: best effort, Mast is the only OS boundary.
 - **Trap:** an internal `argparse.Namespace` built without a new CLI field.
 - **Showed up:** `recover_jobs.py` and `stopall_parts.py` build the `Namespace` for `cmd_resume`; without `billing`
   the resume crashed. Only the whole suite caught it.
@@ -1532,6 +1535,7 @@ How Terminal.app starts, keeps and names windows (macOS): `docs/macos/LESSONS.md
   button (in-page question, no JS dialog); it resumes and re-arms its watch. Never answer its question for Ve.
 
 ## Phone remote (P64, 14 Dec 2026)
+Gone since 26 Dec 2026: the board on a phone, and with it every way to the board but the app. The traps stay true.
 - **Trap:** `ccbridge/config.py` sits at its 450-line cap.
 - **Showed up:** two parallel tasks each added config keys (`remote_host`; `ntfy_topic` / `ntfy_server` / `keep_awake`),
   pushed it to 455 lines and the merge queue went red (batch b308).
@@ -2106,6 +2110,14 @@ How Terminal.app starts, keeps and names windows (macOS): `docs/macos/LESSONS.md
   output of what it started before it takes something away from it.
 - **Trap:** a time limit on a real stop (4 s) to prove "the server is not waited for". **Rule:** count the waits in the process itself
   (`sitecustomize.WAITS_ENV`); a clock measures the machine's load.
+
+## A long task and its own texts (26 Dec 2026)
+- **Trap:** an answer that changed the task was given to the worker only as a message. **Showed up:** its context was compacted, the
+  answer was gone, and it went on by the old text. **Rule:** an answer that changes the specification goes into `spec.md` as well.
+- **Trap:** a design got a new round at its end, while a sentence of an old round still said the opposite; the next worker read the
+  old one. **Rule:** correct or delete the sentence that is no longer true, do not only add the new one.
+- **Trap:** a task that touches many files keeps losing its place in the merge queue: each time main has moved, and it merges and
+  tests again. **Rule:** it asks the orchestrator for a slot, and the others wait for that one merge.
 
 ## A shared /tmp runs out of inodes, not of bytes (26 Dec 2026)
 - **Trap:** clean-up in an exit handler only. SIGTERM and SIGKILL skip it, and a stopped job is an everyday thing here.

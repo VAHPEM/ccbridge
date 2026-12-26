@@ -431,7 +431,7 @@ def test_the_list_names_files_and_patterns_that_are_there():
     files = box_hides.listed()
     assert files and all((ROOT / f).is_file() for f in files)
     assert not [p for pats in files.values() for p in pats if not list(ROOT.glob(p))]
-    asks = re.compile(r"box_hides\.why\(|^from test_\w+ import .*\bsd\b", re.M)          # itself, or by another file's private systemd (`sd`)
+    asks = re.compile(r"box_hides\.why\(|^from test_\w+ import .*\bsd\b|^\s*import store_docker\b", re.M)      # itself, by another file's private systemd (`sd`), or the store's real containers
     uses = {f"tests/{p.name}" for p in (ROOT / "tests").glob("test_*.py") if asks.search(p.read_text(encoding="utf-8"))}
     assert uses - {"tests/test_mergeq_outside.py"} == set(files)
 

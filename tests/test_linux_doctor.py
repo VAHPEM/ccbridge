@@ -14,7 +14,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import tmp_owner  # noqa: E402
 from ccbridge import boardserver, cli_admin, ext, orchestrator, proctree, reqbg_bwrap  # noqa: E402
 
-MAC_ROWS = ("Terminal windows", "keep awake", "labhand-mac", "API billing")
+MAC_ROWS = ("Terminal windows", "keep awake", "labhand-mac")
 LACKS_MCP = """/bin/cat >&2 <<'X'
 Traceback (most recent call last):
   File "%s", line 1, in <module>
@@ -31,7 +31,7 @@ def script(path, text):
 
 
 class Base(unittest.TestCase):
-    platform = "linux"
+    platform, keys = "linux", ("CREDS",)            # which program keeps the API key: a fake that is not there
 
     def setUp(self):
         tmp = tmp_owner.TemporaryDirectory(prefix="ccb-linuxdoc-")
@@ -47,7 +47,7 @@ class Base(unittest.TestCase):
         self.claude = self.claude_says("claude", "true")
         env = {"HOME": str(self.tmp), "CCBRIDGE_HOME": str(self.tmp / "home"), "PATH": str(self.bin),
                "CCBRIDGE_BEACON_HOME": str(self.bhome), "CCBRIDGE_BEACON_PYTHON": self.py,
-               "CCBRIDGE_TEST_SECURITY": str(self.tmp / "no-security")}
+               **{f"CCBRIDGE_TEST_{x}": str(self.tmp / "none") for x in self.keys}}
         for p in (mock.patch.dict(os.environ, env), mock.patch.object(sys, "platform", self.platform),
                   mock.patch.object(cli_admin, "find_claude", lambda cfg: self.claude),
                   mock.patch.object(proctree, "PS", self.claude),          # any program: whether it is there
@@ -87,6 +87,8 @@ class TestLinuxDoctor(Base):
             self.assertEqual(rows[what][0], "INFO", rows[what])
             self.assertIn("Mac only", rows[what][1])
         self.assertNotIn("Terminal profile", rows)
+        self.assertEqual(rows["API billing"][0], "INFO")             # off, and no key: said with its command, no warning
+        self.assertIn("systemd-creds", rows["API billing"][1])
 
     def test_a_complete_machine_has_no_failure(self):
         with mock.patch.object(ext, "doctor_rows", lambda row: None):
@@ -141,7 +143,7 @@ class TestLinuxDoctor(Base):
 
 
 class TestLinuxDoctorOnMac(Base):
-    platform = "darwin"
+    platform, keys = "darwin", ("SECURITY",)
 
     def test_macos_rows_stay(self):
         rows = self.doctor()[1]

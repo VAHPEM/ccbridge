@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # Products on this machine: bring up, look, take away. No administrator rights (admin.sh ran once before).
 #
+#   ./products.sh push NAME:TAG [FILE]    scan an image of docker, and put it into the registry when it has no serious hole
+#   ./products.sh holes [NAME:TAG]        do the images that run now have new serious holes? or: all about one image
 #   ./products.sh up NAME VALUES.yaml     bring a product up, or bring it up to date
 #   ./products.sh status [NAME]           all products, or one in detail
 #   ./products.sh logs NAME               the last lines the product wrote
@@ -278,6 +280,8 @@ $(throw_away_files "$1")
 
 command=${1:-}; [ $# -eq 0 ] || shift
 case "$command" in
+    push)   exec python3 "$HERE/scan.py" push "$@" ;;
+    holes)  [ $# -gt 0 ] || cluster_ok; exec python3 "$HERE/scan.py" holes "$@" ;;
     up)     up "$@" ;;
     status) cluster_ok; if [ $# -gt 0 ]; then name_ok "$1"; status_one "$1"; else status_all; fi ;;
     logs)   name_ok "${1:-}"; cluster_ok; known "$1"; k -n "$1" logs deployment/app -c app --tail=100 ;;

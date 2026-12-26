@@ -112,10 +112,15 @@ def check(choice, *, mast=False, labhand=False, holds=(), chrome=None, what="--b
                       "untrusted content could leak its environment)")
 
 
+def lab(d):
+    """Task data `d` has lab access, or had it (`task hold --clear --no-lab`): what its worker read there stays read."""
+    return bool(d.get("allow_labhand") or d.get("had_labhand"))
+
+
 def untrusted(d):
-    """Task data `d` is untrusted work: Mast / --untrusted, --allow-labhand or a lab hold."""
+    """Task data `d` is untrusted work: Mast / --untrusted, --allow-labhand (now or before) or a lab hold."""
     from .runner import LAB_HOLDS
-    return bool(d.get("mast") or d.get("allow_labhand") or LAB_HOLDS & set(d.get("holds") or ()))
+    return bool(d.get("mast") or lab(d) or LAB_HOLDS & set(d.get("holds") or ()))
 
 
 def keychain():
@@ -189,7 +194,7 @@ def task_check(t, choice):
     """Refuse `choice` for the task's next jobs (untrusted work never bills the API); writes nothing."""
     from . import config, tasks
     d = t.data
-    check(choice, mast=bool(d.get("mast")), labhand=bool(d.get("allow_labhand")), holds=d.get("holds") or (),
+    check(choice, mast=bool(d.get("mast")), labhand=lab(d), holds=d.get("holds") or (),
           chrome=d.get("want_chrome"), cfg=config.load())
     if choice == API and d.get("review_of"):          # a review reads its implementer's output: round 5 review F1
         try:

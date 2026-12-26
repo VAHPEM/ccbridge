@@ -300,14 +300,17 @@
     }
     function mount(p, ad) {
       if (ad) {
-        try { p.term = ad.create(p.body, theme(), font(), A.fontSize()); } catch (e) { p.term = null; }
+        p.offHeld = A.holdBack(p);                           // a held Backspace and a stalled pane (term_keys.js); before xterm's listeners
+        try { p.term = ad.create(p.body, theme(), font(), A.fontSize()); } catch (e) {
+          p.term = null;
+          p.offHeld(); p.offHeld = null;                     // the card stays and may try again: one guard at a time
+        }
       }
       if (p.term) {
         A.pace(p);
         p.offData = p.term.onData((data) => send(p, { type: "input", data: String(data) }));
         if (RO) { p.ro = new RO(() => scheduleFit(p)); p.ro.observe(p.body); }
         p.body.addEventListener("focusin", () => { if (p.follow) takeSize(p); });   // tapped / clicked into: its size
-        p.offHeld = A.holdBack(p);                           // a held Backspace and a stalled pane (term_keys.js)
       } else p.body.append(el("div", "tnone", NOT_INSTALLED));
     }
     /** The terminal off the card (sockets closed, timers stopped, xterm disposed) while the card stays: an Eureka card

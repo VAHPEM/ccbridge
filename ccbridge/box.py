@@ -16,7 +16,8 @@ import subprocess
 import sys
 import time
 
-from . import config
+from . import box_bind, config
+from .box_bind import under
 
 BWRAP = "/usr/bin/bwrap"                # by path: PATH is the caller's
 PYTHON = "/usr/bin/python3"             # the seal's: a system one, visible in every box
@@ -73,10 +74,6 @@ def users():
 
 def homes():
     return list(dict.fromkeys(os.path.realpath(h) for h in [str(config.home())] + [os.path.join(u, ".ccbridge") for u in users()]))
-
-
-def under(p, top):
-    return p == top or p.startswith(top.rstrip("/") + "/")
 
 
 def secret(p):
@@ -163,9 +160,8 @@ class Box:
             for p in paths:
                 if p and os.path.exists(p):
                     real = os.path.realpath(p)
-                    out.extend([how, real, real])
-                    if os.path.abspath(p) != real:              # its other spelling: a link on the way is not in the box
-                        out.extend([how, real, os.path.abspath(p)])
+                    for place in box_bind.places(out, p):       # its other spelling too, unless a link in the box leads there
+                        out.extend([how, real, place])
         out += (["--unshare-pid"] if self.pids else []) + ["--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc"]
         if self.strict:
             from . import reqbg_bwrap
@@ -187,8 +183,8 @@ class Box:
             common, gitfile = git_parts(t)
             bind("--ro-bind", common, gitfile)
         for d in self.hide:
-            if os.path.isdir(d):
-                out += ["--tmpfs", d, "--remount-ro", d]
+            for place in box_bind.places(out, d) if os.path.isdir(d) else []:      # hidden under both spellings
+                out += ["--tmpfs", place, "--remount-ro", place]
         for src, dest in self.at:
             out += ["--ro-bind", src, dest]
         for path, text in self.files.items():
@@ -234,10 +230,9 @@ def popen(box, cmd, cwd=None, leader=False, keep=(), **kw):
         if said.startswith("ok "):
             p.box_pid, p.box_first = own, first
             return p
-        _end(p)
+        words = _end(p)
         if said or not left or p.returncode != 1:            # bwrap's own failure, before the program: a mount that went (`STARTS`)
-            raise BoxError("the box did not start: " + (said[3:] if said.startswith("no ") else said or f"bwrap ended (exit {p.returncode}); "
-                           "its own words are in the error output"))
+            raise BoxError(f"the box did not start: {said[3:] if said.startswith('no ') else said}" if said else box_bind.refusal(p.returncode, words))
         say_again(kw)
 
 
@@ -316,14 +311,17 @@ def ended(p, seconds=30.0):
 
 
 def _end(p):
+    """End `p`, close its pipes -> the last line that was in them (`box_bind.last_words`)."""
     try:
         p.wait(timeout=1)
     except subprocess.TimeoutExpired:
         p.kill()
         p.wait()
+    words = box_bind.last_words(p)
     for fh in (p.stdin, p.stdout, p.stderr):
         if fh:
             fh.close()
+    return words
 
 
 def pid(p):

@@ -1906,6 +1906,12 @@ Two ways, the same tests (fake claude/beacon, needs git):
   right after the parallel ones, with `python3 -m pytest tests -q --durations=30` and `/usr/bin/time` (load ~4-6).
   The time is the tests' subprocesses (each test runs `python -m ccbridge`, git, ps, the fake beacon and the ledger
   helper many times; 140-170 s of CPU), not waits; it was 366 s before the C6 work.
+- **A stop of `tests/run_suite.sh`** (INT, TERM, HUP) to its whole process group, as Ctrl-C, ends the run at any moment within seconds; nothing of it runs on
+  and its `ccb-suite-*` folder is gone. Whole mode, files side by side: exit code 130, and a stop to the script alone does the same. One pytest after
+  the other, or ids: INT 130, TERM and HUP by the signal itself; there a stop to the script alone does not reach the pytest that runs: after TERM or HUP
+  it runs on without the script, after INT the script ends only when that pytest has. So stop the group.
+  The trap only notes the stop and passes it to the parts, the script looks at the note after each step (`halt`; why: `docs/LESSONS.md`,
+  "A stop that bash forgets"). Under `nohup` a hang-up stays ignored. Tests: `stop_at_any_moment` in `test_run_suite.py` and `test_fastsuite.py`.
 - **On Linux:** `tests/run_linux.sh`, the core tests in a Kali container; what they do not cover there: the list right above
   this section. Straight on a Linux machine, a venv that holds pytest must be made with `--system-site-packages`: a plain
   one switches the user site off, so the plugins are not found and tests fail that should pass.

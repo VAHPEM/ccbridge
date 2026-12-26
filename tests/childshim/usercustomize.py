@@ -10,7 +10,7 @@ The patch: `ext.plugin_dir(name)` answers the checkout for a plugin whose config
 default would follow the test's temporary HOME); a configured path stays as it is. `siblings.main_checkout()` answers
 None, so no test finds the real repositories beside this checkout (`~/<name>` in its own HOME instead).
 `boardserver._spawn` starts no run board unless `CCBRIDGE_TEST_BOARD` is set: `req new`, `plan new`, a task's start and
-`watch` start this home's board when none runs, and a test that does not look at it would leave it behind. A test that
+`watch` start this home's board (and a board its terminal server: `term_start._spawn`) when none runs, and a test that does not look at it would leave it behind. A test that
 wants one asks with `board_http.allow_board`, which also ends it. The child also
 keeps the user site it would have had without PYTHONUSERBASE (pytest may live there)."""
 import importlib.abc
@@ -52,14 +52,15 @@ def patch_siblings(mod):
         mod.main_checkout.real = real
 
 
-def patch_board(mod):
-    """`_spawn` is asked last, after the running board and the service: every way to start one passes it."""
+def patch_board(mod, answer=NO_BOARD):
+    """`_spawn` is asked last, after the running board and the service: every way to start one passes it. The same for the
+    terminal server (`term_start._spawn`, `answer` None: no process)."""
     real = mod._spawn
     if hasattr(real, "real"):
         return
 
     def _spawn(*a, **kw):
-        return real(*a, **kw) if os.environ.get(BOARD) else NO_BOARD
+        return real(*a, **kw) if os.environ.get(BOARD) else answer
 
     _spawn.real = real
     mod._spawn = _spawn
@@ -71,7 +72,8 @@ class Finder(importlib.abc.MetaPathFinder):
     def __init__(self, paths):
         paths = dict(paths)
         self.patches = {"ccbridge.ext": lambda mod: patch(mod, paths), "ccbridge.siblings": patch_siblings,
-                        "ccbridge.boardserver": patch_board}
+                        "ccbridge.boardserver": patch_board,
+                        "ccbridge.term_start": lambda mod: patch_board(mod, None)}
         setattr(self, MARK, True)
 
     def find_spec(self, fullname, path, target=None):
@@ -107,6 +109,8 @@ def install(paths):
         patch_siblings(sys.modules["ccbridge.siblings"])
     if "ccbridge.boardserver" in sys.modules:
         patch_board(sys.modules["ccbridge.boardserver"])
+    if "ccbridge.term_start" in sys.modules:
+        patch_board(sys.modules["ccbridge.term_start"], None)
     sys.meta_path[:] = [f for f in sys.meta_path if not getattr(f, MARK, False)]     # one finder: the newest paths
     sys.meta_path.insert(0, Finder(paths))
 

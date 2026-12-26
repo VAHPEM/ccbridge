@@ -4,7 +4,8 @@ with the code of an earlier step in memory still gives one). It listens on the p
 (`boardsock`, `BoardServer`), on no TCP or UDP port, and serves `webapi` (`/`, `/web/*`, `/api/*`, read from the runs
 root ROOT; every other path 404 with nosniff: no static run files, no directory listing). Only GET and HEAD (any other
 method: 405); nothing changes state, except the Terminal tab's endpoints (`webterm`: `/api/term/*`, Contract A, POST for
-start / stop, a WebSocket, behind the login `X-CCB-Login` (`termauth`); a POST to any other path: 405).
+start / stop, a WebSocket, behind the login `X-CCB-Login` (`termauth`); a POST to any other path: 405), which `boardforward` hands to
+the caller's terminal server (`term_server`, started and watched by `term_start`).
 `boardsock`'s record names its pid and `fingerprint()`, the code it started from (`ensure_server` replaces a server whose
 code differs from the checkout's).
 Request log (review R1 F2): `log_message` never writes a query string (every `?...` is cut), and the log file
@@ -117,6 +118,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
     code = ""
     web_dir = None
     directory = ""                                # the runs root (`webapi.route` reads it)
+    socket_name, server_class = "board", None     # `term_server` has its own
     timeout = 30                                  # R1 F9: a request that stalls (half sent, never read) ends
 
     def __init__(self, request, client_address, server, person):       # who calls: `BoardServer` says it
@@ -144,8 +146,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
             self.wfile.write(body)
 
     def answer(self, head):
-        from . import webapi, webterm
-        if webterm.route(self, "HEAD" if head else "GET", self.person, head=head):
+        from . import boardforward, webapi
+        if boardforward.route(self, "HEAD" if head else "GET", self.person, head=head):
             return None
         if not webapi.route(self, self.person, head=head):
             self.not_found(head)
@@ -158,8 +160,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
         return self.answer(True)
 
     def do_POST(self):
-        from . import webterm
-        if webterm.route(self, "POST", self.person):
+        from . import boardforward
+        if boardforward.route(self, "POST", self.person):
             return None
         return self.not_allowed()
 
@@ -205,10 +207,14 @@ class BoardServer(http.server.ThreadingHTTPServer):
     def get_request(self):
         return self.socket.accept()[0], ("local", 0)
 
+    def caller(self, uid):
+        from . import boardsock
+        return boardsock.person(uid)
+
     def finish_request(self, request, client_address):
         from . import boardsock
         try:
-            person = boardsock.person(boardsock.peer(request)[1])
+            person = self.caller(boardsock.peer(request)[1])
         except OSError:                          # gone already
             person = None
         if person is not None:
@@ -225,11 +231,11 @@ def _open_socket(handler, listening=None):
     `boardsock.Busy`: another process serves this home. `boardsock.NotOwn`: this system has no such socket."""
     from . import boardsock
     try:
-        listening = listening or boardsock.listen()
-        boardsock.write_record(handler.code)
-        return BoardServer(listening, handler), None
+        listening = listening or boardsock.listen(handler.socket_name)
+        boardsock.write_record(handler.code, handler.socket_name)
+        return (handler.server_class or BoardServer)(listening, handler), None
     except OSError as e:
-        _say(f"the board cannot answer yet: {type(e).__name__}: {e}")
+        _say(f"the {handler.socket_name} server cannot answer yet: {type(e).__name__}: {e}")
         return None, listening
 
 
@@ -289,18 +295,25 @@ SOCKET_RETRY = 5.0
 
 
 def serve(root, web_dir=None):
+    handler = make_handler(root, web_dir)
+
+    def loops():
+        from . import boardsock, pause_step, recover, term_start
+        term_start.watch(root, handler.code, boardsock.take_start()["by"])      # the terminal server: panes, their loops and notices
+        pause_step.start_loop()                   # a pause whose step stands still goes on
+        recover.spawn_boot()                      # after a restart of the machine: the jobs it lost resume, once
+    run(handler, loops)
+
+
+def run(handler, loops):
+    """Serve `handler` on its socket until the process ends; `loops()` once the socket is ours."""
     from . import boardsock
     boardsock.take_start()                        # before any pane can start
-    handler = make_handler(root, web_dir)
     try:
         local, listening = _open_socket(handler)
     except (boardsock.Busy, boardsock.NotOwn) as e:
         raise SystemExit(f"not started: {e}") from None
-    from . import recover, termnotify, termrestart, termrestore
-    termrestart.start_loop()              # stale Claude panes restart once idle (its round every EVERY s)
-    termrestore.start_once()              # after a restart of the machine: the panes that ran come back (restore_panes)
-    recover.spawn_boot()                  # ... and the jobs it lost resume, once (a detached `recover` process)
-    termnotify.start_loop()               # a desktop notification when a pane waits for Ve (term_notify)
+    loops()
     if local:
         local.serve_forever()
     else:

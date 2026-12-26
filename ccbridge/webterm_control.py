@@ -34,7 +34,7 @@ def _plan_ids(rows):
     return {r.get("plan") for r in rows if isinstance(r, dict) and isinstance(r.get("plan"), str)}
 
 
-def route(h, method):
+def route(h, method, person):
     from urllib.parse import parse_qs, urlsplit
 
     from . import webterm

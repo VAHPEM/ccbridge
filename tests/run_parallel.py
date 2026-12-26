@@ -394,12 +394,15 @@ def main(argv=None):
         ap.error("-j must be at least 1")
     ROOT = Path(a.root).resolve()
     paths = a.paths or ["tests"]
+    stops = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)
+    before = signal.pthread_sigmask(signal.SIG_BLOCK, stops)        # one that comes meanwhile waits: no folder stays that nobody knows
     workdir = os.path.realpath(tempfile.mkdtemp(prefix="ccb-par-"))
-    for sig in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
+    for sig in stops:
         # `nohup`: a hang-up stays ignored. Not so SIGINT, which bash ignores for its `&` parts (run_suite.sh)
         if sig != signal.SIGHUP or signal.getsignal(sig) != signal.SIG_IGN:
             signal.signal(sig, on_signal)
     try:
+        signal.pthread_sigmask(signal.SIG_SETMASK, before)
         return run(a, paths, extra, workdir)
     except Stopped as e:
         for _ in range(2):                  # twice: a unit that was just being started
@@ -408,6 +411,7 @@ def main(argv=None):
         print(f"\nstopped by {e}: every process of the run was ended", flush=True)
         return 130
     finally:
+        STOP.set()                          # the run is over: a stop from here on does not cut the clean-up short
         shutil.rmtree(workdir, ignore_errors=True)
 
 

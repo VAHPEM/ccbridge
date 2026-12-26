@@ -95,29 +95,32 @@ def is_unknown(ident) -> bool:
     return not ident or bare(ident) == UNKNOWN
 
 
-def several() -> bool:
-    """Does more than one person work here? With the store: `people`; without it: who has acted (`orch/status.json`)."""
+def several(me=None) -> bool:
+    """Does more than one person work here, `me` (default: whose process this is) among them? With the store: `people`; without it: who has acted (`orch/status.json`)."""
     from . import orch_comm, tasks
     now = time.monotonic()
-    if _state["several"] is None or now - _state["several"][0] > SEVERAL_S or _state["several"][1] != str(orch_comm.root()):
+    at = (str(orch_comm.root()), me)
+    kept = (_state["several"] or {}).get(at)
+    if kept is None or now - kept[0] > SEVERAL_S:
         if tasks.on():
             from . import store_people
             yes = store_people.several()
         else:
-            yes = len({person_of(k) for k in orch_comm.statuses() if not is_unknown(k)} | {person()}) > 1
-        _state["several"] = (now, str(orch_comm.root()), yes)
-    return _state["several"][2]
+            yes = len({person_of(k) for k in orch_comm.statuses() if not is_unknown(k)} | {person() if me is None else me}) > 1
+        kept = (now, yes)
+        _state["several"] = {**{k: v for k, v in (_state["several"] or {}).items() if k[0] == at[0]}, at: kept}
+    return kept[1]
 
 
-def shown(ident, label=None):
+def shown(ident, label=None, me=None):
     """`label` (default: the bare name) as a page shows it: its person in front only when there is more than one, or when it is
-    not this process's. A look that fails shows the person."""
+    not `me`'s: whom the page is for (default: whose process this is). A look that fails shows the person."""
     pid = person_of(ident)
     label = bare(ident) if label is None else label
     if not ident or not label:
         return label
     try:
-        alone = pid == person() and not several()
+        alone = pid == (person() if me is None else me) and not several(me)
     except Exception:  # noqa: BLE001 - a view
         alone = pid == FIRST
     return label if alone else f"{pid}: {label}"

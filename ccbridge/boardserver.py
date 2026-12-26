@@ -155,11 +155,11 @@ def ensure_server(cfg):
     return what + more
 
 
-def _stop(pid):
-    """SIGTERM this home's board `pid`, wait until it let go: the kernel frees its lock when the process has ended.
+def _stop(pid, name="board"):
+    """SIGTERM this home's server `name` with the pid `pid`, wait until it let go: the kernel frees its lock when the process has ended.
     -> None, or why nothing is started."""
     try:
-        with boardsock.connect(timeout=2) as s:      # held open: the pid is the live board's, not a reused one
+        with boardsock.connect(timeout=2, name=name) as s:      # held open: the pid is the live board's, not a reused one
             if boardsock.peer(s)[0] != pid:
                 return f"pid {pid} was replaced meanwhile"
             os.kill(pid, signal.SIGTERM)
@@ -168,15 +168,15 @@ def _stop(pid):
     except (OSError, boardsock.NotOwn) as e:          # gone meanwhile, or not ours to signal
         return f"pid {pid} could not be stopped: {e}"
     for _ in range(30):
-        if _lock_free():
+        if _lock_free(name):
             return None
         time.sleep(0.1)
-    return None if _lock_free() else f"pid {pid} did not stop"
+    return None if _lock_free(name) else f"pid {pid} did not stop"
 
 
-def _lock_free():
+def _lock_free(name="board"):
     try:
-        return boardsock.let_go()
+        return boardsock.let_go(name)
     except OSError:
         return False
 

@@ -202,12 +202,12 @@ def print_status():
 
 
 def doctor_rows(cfg):
-    """-> [(level, name, detail)]: is the board the service's, and does it start without a login."""
-    from . import boardserver
+    """-> [(level, name, detail)]: is the board the service's, does it start without a login, does the terminal server run."""
+    from . import boardserver, term_start
     name, night = "board started by systemd", "board start without a login"
     if not unit_path().exists():
         return [("INFO", name, "the service is not installed: run `ccbridge serve` after each login, or once "
-                               "`ccbridge autostart install`")]
+                               "`ccbridge autostart install`"), term_start.doctor_row()]
     level, detail = boardserver.service_row(cfg)
     on, words = linger()
-    return [(level, name, detail), ("OK" if on else "WARN" if on is False else "INFO", night, words)]
+    return [(level, name, detail), ("OK" if on else "WARN" if on is False else "INFO", night, words), term_start.doctor_row()]

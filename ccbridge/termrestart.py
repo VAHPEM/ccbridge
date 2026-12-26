@@ -18,7 +18,7 @@
   nobody typed into the pane for `QUIET` seconds and nothing typed is unsent (the PTY host's input.json {"at",
   "draft"}: no restart over a draft, either mode). Nothing here ever kills a turn, types into a pane or answers a
   prompt: a pane that is not idle is checked again on the next round.
-- **Rounds**: the board server runs `check_all` every `EVERY` seconds (`start_loop`, from `graphserver.serve`); off
+- **Rounds**: the terminal server runs `check_all` every `EVERY` seconds (`start_loop`, from `term_server`); off
   with config `pane_auto_restart=false`. A repo whose checkout holds a worker's wiring (or has a checkout-mode task
   about to wire it) waits: a pane started now would load that wiring.
 - **Context** (`pane_resume_max_tokens`, `termctx.usage` of its conversation): below it, `--resume` (same conversation;

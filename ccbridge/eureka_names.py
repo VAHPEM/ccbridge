@@ -143,7 +143,7 @@ def repo_name(repo):
     return os.path.basename(real) or real
 
 
-def owner_part(repo, owner):
+def owner_part(repo, owner, me=None):
     """"P17" / "P3 + P4" / "pane 1" (a pane owner), the chat's name (an app), the repo's name (shared).
     Two Eureka panes of one repo never share it: a slot of another repo's pane keeps that repo ("a · pane 1", like
     `names.owner_label`), an app chat named like the repo gets " (app)" (else equal to the shared one's)."""
@@ -153,7 +153,7 @@ def owner_part(repo, owner):
     from . import orch_ident
     if orch_ident.is_app(owner):
         app = orch_ident.bare(owner)[4:]
-        return orch_ident.shown(owner, app + " (app)" if app == here else app)
+        return orch_ident.shown(owner, app + " (app)" if app == here else app, me)
     try:
         plans = names.open_plans(owner)
     except Exception:  # noqa: BLE001 - a broken store: the slot, never a failed view
@@ -161,13 +161,13 @@ def owner_part(repo, owner):
     if plans:
         return " + ".join(plans)
     orepo, _, n = orch_ident.bare(owner).rpartition("/p")
-    return orch_ident.shown(owner, f"pane {n}" if orepo == here else f"{orepo} · pane {n}")
+    return orch_ident.shown(owner, f"pane {n}" if orepo == here else f"{orepo} · pane {n}", me)
 
 
-def name(repo, owner=None, reqs=None, found=None, plans=None):
+def name(repo, owner=None, reqs=None, found=None, plans=None, me=None):
     """THE Eureka pane name (module doc). `repo`: its path (or folder name); `owner`: None (shared), `<repo>/p<N>`,
-    `app:<name>`; `reqs`: `all_reqs()` when the caller already has it; `found`: the answer's `req_live.scan` (None: scanned here); `plans`: a `req_plan.Plans` of the view."""
-    head = "Eureka " + owner_part(repo, owner)
+    `app:<name>`; `reqs`: `all_reqs()` when the caller already has it; `found`: the answer's `req_live.scan` (None: scanned here); `plans`: a `req_plan.Plans` of the view; `me`: whom it is shown to."""
+    head = "Eureka " + owner_part(repo, owner, me)
     try:
         work, sleeping, woken, done = reqs_state(repo, owner, reqs)
         plans = plans or req_plan.Plans(reqs)
@@ -184,20 +184,20 @@ def name(repo, owner=None, reqs=None, found=None, plans=None):
     return head
 
 
-def pane_name(repo, pid, reqs=None):
+def pane_name(repo, pid, reqs=None, me=None):
     """The name of Eureka pane `pid` (7 or `e:<owner>`) of `repo`; None for any other pane id."""
     from . import eureka_ids
     try:
         owner = eureka_ids.owner_of_pid(pid)
     except ValueError:
         return None
-    return name(repo, owner, reqs)
+    return name(repo, owner, reqs, me=me)
 
 
-def identity_name(identity):
+def identity_name(identity, me=None):
     """The name of an Eureka orchestrator identity `<repo>/eureka` (the shared Eureka), else None."""
     from . import orch_ident
     ident = orch_ident.bare(identity)
     if not ident.endswith("/eureka") or len(ident) <= 7:
         return None
-    return orch_ident.shown(identity, name(ident[:-7], None))
+    return orch_ident.shown(identity, name(ident[:-7], None, me=me), me)

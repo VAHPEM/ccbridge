@@ -2134,3 +2134,62 @@ Gone since 26 Dec 2026: the board on a phone, and with it every way to the board
 - **Trap:** a hold added to `resources.WELL_KNOWN` only. `health.unchecked` then lists it as a hold without a check, and `doctor`
   shows a line for it. **Rule:** a hold that needs no check (this machine's own screen) also goes into `NO_CHECK_NEEDED` in
   `ccbridge/health.py`; any other one gets a check there. `tests/test_hold_health.py` has the list.
+
+## A default in the tree is what an older running program uses (26 Dec 2026)
+- **Trap:** a new mode was made the default in the tree's script, and the merge queue was to say "the old way" itself. But the queue's
+  runner is main's code: it did not know the switch yet, started the script of the new tree, and the new default took effect at once.
+- **Showed up:** the queue ran in a mode that nobody had switched on.
+- **Now:** `CCBRIDGE_SUITE_TMP` unset or empty means `shared` in `tests/run_suite.sh`, and the queue says `shared` too
+  (`mergeq_patch.run_suite`); tests `test_suite_tmp_switch_unset_means_shared`, `test_suite_tmp_switch_of_the_merge_queue_is_shared`.
+- **Rule:** a new mode is off by default until the code that starts it is on main; the default changes in a later task.
+
+## Containers and a private /tmp: other files, other pids (26 Dec 2026)
+Beside "A shared /tmp runs out of inodes, not of bytes" (above); the private one: `docs/ARCHITECTURE.md`, "The suite's private /tmp".
+- **Trap:** a test mounts a folder of `tmp_path` into a real container. The Docker daemon looks a bind path up in the machine's own /tmp,
+  not in the suite's: the mount fails, or the daemon makes an empty folder there, as root.
+- **Rule:** a folder for a real container comes from `tests/disk_dir.py` (`folder`, in /var/tmp, with a sweep of its own).
+- **Trap:** a container's label names its owner by pid. In another pid namespace that number means nothing or somebody else, so a sweep
+  takes a live run's container for a dead one's, or the other way round.
+- **Rule:** the label names the namespace too (`proctree.pid_space`, `store_cluster.owner_label`), and a sweep judges only its own
+  namespace's (`testenv.sweep`, `store_cluster.owner_gone`). Then nobody inside is left to clean when the namespace ends: something outside
+  does it (`suite_tmp.cleaner`).
+- **Trap:** tests that skip without Docker (`tests/test_testenv_live.py`, `test_store_bench.py`, `test_store_bench_leftover.py`,
+  `test_store_schema.py`). The worker and two reviewers had no Docker and saw "skipped"; only the merge queue saw the failed mounts.
+- **Rule:** when a change touches where tests keep files, the orchestrator runs these live tests before it enqueues, with
+  `CCBRIDGE_SUITE_TMP=private` and with `shared`, and looks at `-rs`: a skipped test has shown nothing.
+
+## A stop that bash forgets (26 Dec 2026)
+- **Trap:** `wait` in a trap. A stop to the whole group ended a part of the suite while the script stood in `wait PID`. bash 5.3 had
+  fetched the part's end from the kernel and jumped out of that `wait` for the trap before it noted it (`waitchld`), so its job
+  table said "running" for ever. The trap's bare `wait` asked for that part again and again: "pid N is not a child of this shell".
+- **Showed up:** `tests/run_suite.sh` now and then hung after a stop, bash at 100% of a CPU, every part gone. With parts that end at
+  once: 50 of 60 stops.
+- **Trap:** an INT that comes before the trap is set, while bash waits for a program in the foreground that ends normally (`mkdir`): bash takes it
+  as that program's affair and goes on. **Showed up:** an early Ctrl-C did nothing, the whole suite ran, exit code 0.
+- **Trap:** a trap alone is not enough. bash (5.3 and 3.2) forgets an INT also with the trap set, when it comes while bash waits for the end of a command
+  substitution (`x=$(...)`; `trap ''` inside it changes nothing). TERM and HUP are not forgotten. **Showed up:** in a review, after the
+  traps had become the first lines: of 1500 INTs in the first 20 ms the suite still ran on after 22 (before 20, with the rule below 0;
+  bash 3.2: 11, then 0).
+- **Trap:** the same, but rare (bash 5.3): an INT in the moment a program in the foreground starts or ends (4 of 20,000), or in which `read` takes a line
+  from a process substitution on a descriptor that stays open (`exec 3< <(...)`, a loop with `3< <(...)`: 23 and 46 of 20,000). One
+  `read -r x < <(...)`: 0 of 20,000. **Showed up:** 1 or 2 of 1500 early INTs, in a try to make the pool folder with a plain `mkdir`. With the
+  rules below: 5.3 none of 6000; 3.2 still 1 of 12,000, by a cause not found.
+- **Trap:** `trap '' INT` in a `< <(...)` of a script that traps INT itself: bash 5.3 ignores INT in that subshell, but not in the programs it
+  starts (`SigIgn` in `/proc/self/status`; TERM and HUP are passed on). **Showed up:** `mktemp` made the pool folder, died of the INT before
+  it said the name, and about 4 of 1500 early INTs left an empty `ccb-suite-*` folder, under a comment that said this cannot happen.
+  `trap - INT` before it cures that on 5.3; on 3.2 the subshell itself could still die of an INT after the `mkdir` (24 of 3000).
+- **Trap:** a child that has just been forked still has the shell's trap handler: a TERM in that moment is lost. One `kill` is not enough.
+- **Rule:** traps are the script's first lines; they only note the stop and pass it on, with no `wait` in them. The script looks at the note after each step
+  (`halt`), and there ends the parts: TERM again until each is gone by the job table or by the kernel. What must not be cut short
+  (`mkdir` and its exit code) runs in one fresh process that ignores the stops and gives the answer itself: `exec sh -c 'trap "" ...'`
+  in the `< <(...)` (`own_dir`), never under a subshell's own `trap ''`.
+- **Rule:** the script chooses a folder's name itself, before the folder is made: plain `mkdir -m 700`, which fails when it exists (then another
+  name). Only the exit code 0 of that `mkdir` makes it the script's own, to be removed (`make_pool`).
+- **Rule:** short programs before the parts have ended run by `step` (one `read < <(...)` for the exit code), not in the foreground.
+- **Rule:** no `$(...)` in the script itself before a stop is noted: `IFS= read -r x < <(program) || quit 2`. bash does not wait for the end of that
+  program, `read` goes on after the trap, and an empty answer stands for the program's exit code. A `$(...)` inside the `< <(...)` does no
+  harm: only that subshell forgets.
+- **Trap (testing):** a stand-in that sends the INT before it closes its output does not show it: the test must close the output first (`exec >&-`).
+- **Rule:** `trap - INT TERM HUP` before `exec`: a stop that bash has only noted is gone with it.
+- **Trap (measuring):** a program started with `&` by a script has INT ignored, and so has all it starts; bash cannot trap it then. A test of
+  Ctrl-C sets it back first (`signal.signal(SIGINT, SIG_DFL)` in the child), or it measures that.

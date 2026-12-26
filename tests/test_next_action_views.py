@@ -142,7 +142,7 @@ def test_next_action_view_runs_carry_owner_next_orphan(home):
 def test_next_action_view_runs_orphans_once_per_ttl(home, monkeypatch):
     setup(home)
     calls, real = [], orch_owner.orphans
-    monkeypatch.setattr(orch_owner, "orphans", lambda cfg, repo=None, now=None: calls.append(1) or real(cfg, repo, now))
+    monkeypatch.setattr(orch_owner, "orphans", lambda *a, **k: calls.append(1) or real(*a, **k))
     t0 = time.perf_counter()
     for _ in range(5):
         assert plans_of(home)[NAME]["orphan"] is True

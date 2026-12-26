@@ -121,6 +121,7 @@
       morphKids($("nav"), nav);
     }
     function renderTop() {
+      if (S.me && !S.me.admin) setClass($("ctl"), "ctl hidden");       // Stop all, Pause: the administrator's (control.js is not asked then)
       const r = S.route;
       const run = r.id ? S.byId.get(r.id) : null;
       const project = run ? run.project : r.project;
@@ -153,7 +154,7 @@
     function shownNow() {
       const r = S.route;
       const run = r.id ? S.byId.get(r.id) : null;
-      const out = [S.loaded, S.repos.length, S.needs.length, S.termWaiting, S.termQuiet, new Date(now()).toDateString(),
+      const out = [S.loaded, S.repos.length, S.needs.length, S.termWaiting, S.termQuiet, S.me, new Date(now()).toDateString(),
         ...[r.project, run ? run.project : null].filter(Boolean).map((p) => (usageRepo(p) || {}).repo)];
       if (r.view !== "terminal" && !S.dlg) return out;
       out.push(S.runs, S.repos, S.needs, S.handling, S.slots, S.usage.others, S.usage.total_7d, S.usage.total_1h, S.usage.api);

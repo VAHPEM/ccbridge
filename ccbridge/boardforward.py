@@ -1,0 +1,126 @@
+# -*- coding: utf-8 -*-
+"""The board's side of `/api/term/*` (docs/design/APP-ONLY.md, "The terminal server"): Stop all, Pause and the machine
+(`webterm.FACTORY`) are answered here, for the administrator alone (403); everything else goes to the terminal server of the
+**caller's** person (`boardpeople.terminal`, never an address or a name from the request) and its answer comes back byte for byte,
+also a WebSocket.
+
+What goes over: the request line, the headers in `HEADERS` and the body, and `boardsock.PERSON`, which the board writes and never takes
+from a client. The login travels along: the terminal server checks it against the logins of its own home. Nothing is
+sent twice. A terminal server that is away: 503 {"error", "terminal": "down"}, at once unless it is just starting
+(`term_start.starting`). Standard library only."""
+import threading
+from urllib.parse import urlsplit
+
+from . import boardpeople, boardsock, term_server, term_start, termws, webterm
+
+HEADERS = ("Content-Length", "Content-Type", boardsock.LOGIN, "Connection", "Upgrade", "Sec-WebSocket-Key", "Sec-WebSocket-Version",
+           "Sec-WebSocket-Protocol", "Sec-WebSocket-Extensions")
+CHUNK = 65536
+DOWN = "The terminal server does not answer. The board starts it again by itself; the panes go on."
+ADMIN = "only the administrator may do this"
+
+
+def route(h, method, person, head=False):
+    """Answer `person`'s `/api/term/...` request on the board -> True; False for any other path."""
+    path = urlsplit(h.path).path
+    if not path.startswith("/api/term/"):
+        return False
+    if path in webterm.FACTORY:
+        if boardpeople.admin(person):
+            return webterm.route(h, method, person, head)
+        h.close_connection = True
+        webterm.send_json(h, 403, {"error": ADMIN}, head, store=True)
+        return True
+    h.close_connection = True
+    if path == term_server.WAITING:
+        webterm.send_json(h, 404, {"error": "unknown endpoint"}, head)
+        return True
+    at = boardpeople.terminal(person)
+    try:
+        up = _connect(at)
+    except boardsock.NotOwn:
+        return _down(h, head)
+    try:
+        _splice(h, up, person, path == "/api/term/ws", head)
+    finally:
+        up.close()
+    return True
+
+
+def _connect(at):
+    if at is None:
+        raise boardsock.Stopped("no terminal server is known for this person")
+    try:
+        return boardsock.connect(name=at)
+    except boardsock.Stopped:
+        if not boardpeople.is_own(at) or not term_start.starting():
+            raise
+    boardsock.wait(term_start.START_WAIT, at)
+    return boardsock.connect(name=at)
+
+
+def _down(h, head):
+    webterm.send_json(h, 503, {"error": DOWN, "terminal": "down"}, head, store=True)
+    return True
+
+
+def _request(h, person):
+    """The request as bytes: its line, the headers that count, whose it is, its body (at most what `webterm` reads)."""
+    lines = [f"{h.command} {h.path} HTTP/1.1", "Host: localhost"]
+    for name in HEADERS:
+        v = h.headers.get(name)
+        if v is not None:
+            lines.append(f"{name}: {' '.join(v.split())}")       # one line, also when the client folded it
+    lines.append(f"{boardsock.PERSON}: {person}")
+    try:
+        n = int(h.headers.get("Content-Length") or 0)
+    except ValueError:
+        n = 0                                          # the terminal server says what is wrong with it
+    body = h.rfile.read(n) if 0 < n <= webterm.BODY_MAX else b""
+    return "\r\n".join([*lines, "", ""]).encode("latin-1", "replace") + body
+
+
+def _splice(h, up, person, ws, head):
+    """Send the request, then hand the answer back until the terminal server ends it; a WebSocket: both ways until one side ends."""
+    data = _request(h, person)
+    if ws:                                             # each side of an open one is heard of at every ping
+        termws.set_timeouts(h.connection, webterm.ws_io_timeout())
+        up.settimeout(webterm.ws_io_timeout())
+    else:
+        up.settimeout(None)                            # a pane's start or a folder's delete takes its time
+    begun = False
+    try:
+        try:
+            up.sendall(data)
+        except (BrokenPipeError, ConnectionResetError):
+            pass                                       # refused before it read all: its answer may be there
+        if ws:
+            threading.Thread(target=_up, args=(h, up), daemon=True).start()
+        while True:
+            got = up.recv(CHUNK)
+            if not got:
+                break
+            begun = True
+            h.wfile.write(got)
+    except OSError:                                    # either side has gone, or stalled
+        pass
+    finally:
+        if ws:
+            termws._shutdown(up)
+    if not begun:
+        _down(h, head)
+    if ws:
+        termws._shutdown(h.connection)                 # wakes `_up`
+
+
+def _up(h, up):
+    try:
+        while True:
+            got = h.rfile.read1(CHUNK)
+            if not got:
+                break
+            up.sendall(got)
+    except (OSError, ValueError):                      # ValueError: the handler closed its file
+        pass
+    finally:
+        termws._shutdown(up)

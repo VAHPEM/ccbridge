@@ -85,7 +85,7 @@
   function create(env) {
     const doc = env.document, win = env.window;
     const now = () => (env.now ? env.now() : Date.now());
-    let S = null;
+    let S = null, whose = "all";                   // Mine / All of the lists (`whoseSwitch`)
     const fresh = (host, feed) => ({ host, feed: feed || null, timer: null, busy: false, again: false, errors: 0, route: null, hash: null, frame: "", panels: new Map(), cache: new Map(), held: null, memory: null,
       raw: null, joined: null, copies: new WeakMap(), n: null, runOf: new Map(), byId: new Map(), plans: new Map(), sums: null, eureka: null, open: new Set(), tab: "criteria", pick: null, more: new Map(), text: "", filter: {},
       change: null, drafts: new Map(), said: "", scroll: null, narrow: false, dlg: null, off: [] });
@@ -411,6 +411,9 @@
       const n = S.n, x = n ? n.repos.concat((n.usage && n.usage.others) || []).find((y) => y.project === project) : null;
       return x && x.repo ? shortHome(x.repo) : "";
     };
+    /** With more than one person: is this plan or task somebody else's? Then nothing here acts on it. */
+    const theirs = (run) => !!(S.n && S.n.me && run && run.person && run.person !== S.n.me.id);
+    const mayShow = (run) => whose === "all" || !theirs(run);
     const trouble = () => (S.errors ? el("p", "pl-warn", "The board's server does not answer. What you see may be old; the next try comes by itself.") : null);
 
     // ---- one plan (or a task alone)
@@ -455,7 +458,7 @@
       const project = top ? top.project : S.route.project;
       paint("others", [S.n && S.n.runs, S.n && S.n.repos, project, v.plan, S.more.get("others")], () => (S.n ? othersPart(project, v.plan) : []));
       paint("events", [facts, S.more.get("events"), new Date(now()).toDateString()], () => events(facts));
-      paint("decisions", [facts, S.change, S.said, S.more.get("decisions"), openKeys("d:")], () => decisions(facts, top));
+      paint("decisions", [facts, top && theirs(top), S.change, S.said, S.more.get("decisions"), openKeys("d:")], () => decisions(facts, top));
     }
     const openKeys = (pre) => [...S.open].filter((k) => k.startsWith(pre)).sort().join("|");
 
@@ -724,7 +727,8 @@
       return out.concat(rows.length ? rows.map((e) => eventRow(e, true)) : none("Nothing yet."), more);
     }
     function decisions(d, top) {
-      const out = [el("div", "pl-ph", el("h2", "", "Decided for you"), el("span", "pl-mu", "change any of them here"))];
+      const not = theirs(top);
+      const out = [el("div", "pl-ph", el("h2", "", not ? "Decided for " + top.person : "Decided for you"), el("span", "pl-mu", not ? "only " + top.person + " changes them" : "change any of them here"))];
       if (!d) return out.concat(none("Loading…"));
       const [rows, more] = cut("decisions", d.decisions, DECISIONS);
       for (const x of rows) {
@@ -732,11 +736,11 @@
         const extra = x.more || x.why;
         out.push(el("div", "pl-dec", mono(x.ref, "pl-mu"), el("div", "", el("p", "pl-clamp", x.text), extra ? fold("pl-fold", x.kind === "answer" ? "The question and why" : "Why", key) : null,
           S.open.has(key) ? [x.text.length > 160 ? el("p", "", x.text) : null, x.more ? el("p", "pl-mu", x.more) : null, x.why ? el("p", "pl-mu", "Why: " + x.why) : null] : null),
-        button("pl-link", "Change", "c:" + key, () => { S.change = on ? null : key; S.said = ""; render(); if (!on) { const a = find(S.host, "draft"); if (a) a.focus(); } },
+        not ? null : button("pl-link", "Change", "c:" + key, () => { S.change = on ? null : key; S.said = ""; render(); if (!on) { const a = find(S.host, "draft"); if (a) a.focus(); } },
           { "aria-expanded": on, "aria-label": "Change: " + x.text.slice(0, 120) })));
-        if (on) out.push(changeForm(x, top, key));
+        if (on && !not) out.push(changeForm(x, top, key));
       }
-      if (!rows.length) out.push(none("Nothing was decided for you here."));
+      if (!rows.length) out.push(none(not ? "Nothing was decided here." : "Nothing was decided for you here."));
       return out.concat(more);
     }
     /** The board never writes to a session: it makes the message, Ve pastes it to the plan's orchestrator. */
@@ -793,29 +797,34 @@
         return p;
       });
       const n = S.n, sums = S.cache.get(PLANS);
-      paint("lhead", [v.project, S.errors, folder(v.project)], () => listHead(v));
+      paint("lhead", [v.project, S.errors, folder(v.project), S.n && S.n.me, whose], () => listHead(v));
       const f = find(S.panels.get("lhead").node, "filter");
       if (f && typed(f.value) !== S.text) f.value = S.text;           // the address changed (Back, a link)
       if (!n) { paint("open", [null], () => none("Loading…")); return; }
       const q = S.text;
-      const plans = (v.project ? B.plansOf(n.runs, v.project, n.repos) : n.runs.filter((r) => r.kind === "plan")).filter((r) => B.matchText([r.title, r.id, r.ref, r.project, r.owner], q));
+      const plans = (v.project ? B.plansOf(n.runs, v.project, n.repos) : n.runs.filter((r) => r.kind === "plan")).filter((r) => mayShow(r) && B.matchText([r.title, r.id, r.ref, r.project, r.owner], q));
       const by = new Map(((sums && sums.value && sums.value.plans) || []).map((x) => [x.id, x]));
-      const deps = [n.runs, sums, q, S.minute];
+      const deps = [n.runs, sums, q, S.minute, whose];
       const table = (name, title, list, empty) => paint(name, deps.concat(S.more.get(name)), () => planTable(name, title, list, by, empty, n));
       table("open", "Open plans", plans.filter((r) => r.open), q ? "No open plan matches." : "No plan is open.");
       table("ended", "Finished plans", plans.filter((r) => !r.open), q ? "No finished plan matches." : "No plan has finished yet.");
-      paint("needs", [n.needs, n.handling, n.runs, S.open.has("handling")], () => needsPart(v.project, n));
+      paint("needs", [n.needs, n.handling, n.runs, S.open.has("handling"), whose], () => needsPart(v.project, n));
       if (v.project) paint("eureka", [doc_(EUREKA), S.open.has("ideas")], () => eurekaPart(v.project, doc_(EUREKA)));
-      paint("queued", [n.runs, q, S.minute, S.more.get("queued")], () => queuedPart(n, q));
+      paint("queued", [n.runs, q, S.minute, S.more.get("queued"), whose], () => queuedPart(n, q));
       paint("alerts", [n.repos, n.usage.others], () => alertsPart(n));
       paint("repos", [n.repos, n.usage.others, n.usage.people, n.runs, S.minute, openKeys("r:"), S.more.get("repos"), q, v.project ? null : doc_(EUREKA)], () => (v.project ? repoPart(v.project, n) : repoTable(n, q)));
-      paint("runs", [n.runs, n.needs, n.handling, q, JSON.stringify(S.filter), S.more.get("runs"), S.minute], () => runTable(v, n, q));
+      paint("runs", [n.runs, n.needs, n.handling, q, JSON.stringify(S.filter), S.more.get("runs"), S.minute, whose], () => runTable(v, whose === "all" ? n : Object.assign({}, n, { runs: n.runs.filter(mayShow) }), q));
+    }
+    /** Mine / All: the plans and tasks of the lists. Only with more than one person; kept until the page is loaded again. */
+    function whoseSwitch() {
+      const one = (k, name) => button("pl-btn" + (whose === k ? " on" : ""), name, "whose:" + k, () => { whose = k; S.more.clear(); render(); }, { "aria-pressed": whose === k });
+      return attr(el("span", "pl-whose", one("mine", "Mine"), one("all", "All")), { role: "group", "aria-label": "Whose plans and tasks" });
     }
     function listHead(v) {
       const f = attr(el("input", "pl-find-in"), { type: "search", placeholder: "Filter by name  ( / )", "aria-label": "Filter plans and tasks by name", "data-k": "filter" });
       f.value = S.text;
       f.addEventListener("input", () => { S.text = typed(f.value); S.more.clear(); refilter(); });
-      return [v.project ? [link("#/plans", "", "Plans"), deco("pl-sep", "/"), tip(el("h1", "", v.project), folder(v.project))] : el("h1", "", "Plans"), el("span", "pl-gap"), f, trouble()];
+      return [v.project ? [link("#/plans", "", "Plans"), deco("pl-sep", "/"), tip(el("h1", "", v.project), folder(v.project))] : el("h1", "", "Plans"), el("span", "pl-gap"), S.n && S.n.me ? whoseSwitch() : null, f, trouble()];
     }
     function strip(sum) {
       const cells = deco("pl-cells");
@@ -842,7 +851,7 @@
     function needsPart(project, n) {
       const mine = (x) => !project || x.project === project;
       const line = (x, text) => { const r = S.byId.get(x.run); return tip(link(r ? runRoute(r, x.node) : routeHash({ view: "run", project: x.project, id: x.run, p: x.node }), "pl-line", text, el("small", "", [r ? runName(r) : x.run, x.project, B.isCliHint(x.text) ? "" : x.text].filter(Boolean).join(" · "))), x.text); };
-      const needs = n.needs.filter(mine), rest = n.handling.filter(mine);
+      const needs = n.needs.filter(mine), rest = n.handling.filter((x) => mine(x) && mayShow(S.byId.get(x.run)));
       const out = [el("div", "pl-ph", el("h2", "", "Needs you"), el("span", "pl-mu", String(needs.length)))];
       out.push(...(needs.length ? needs.map((x) => line(x, B.needSentence(x, "", S.byId.get(x.run)))) : [none("Nothing needs your decision.")]));
       if (rest.length) { out.push(fold("pl-fold", "Claude is handling " + rest.length, "handling")); if (S.open.has("handling")) out.push(...rest.map((x) => line(x, B.handlingSentence(x, S.byId.get(x.run))))); }
@@ -850,7 +859,7 @@
     }
     /** Tasks that wait for a slot (or what else their reason says). */
     function queuedPart(n, q) {
-      const list = n.runs.filter((r) => r.open && r.status === "queued" && B.runMatches(r, q));
+      const list = n.runs.filter((r) => r.open && r.status === "queued" && mayShow(r) && B.runMatches(r, q));
       if (!list.length) return [];
       const [rows, more] = cut("queued", list, 8);
       return [el("div", "pl-ph", el("h2", "", "Queued"), el("span", "pl-mu", String(list.length))),
@@ -877,7 +886,7 @@
       if (x.audit) for (const l of B.auditLines(x.audit)) out.push(el("p", "pl-mu", typeof l === "string" ? l : [].concat(l).join(": ")));
       const mode = x.listable === true && x.term_key ? "delete" : x.listable === false ? "forget" : null;
       if (mode === "forget") out.push(el("p", "pl-mu", x.unlisted === "home" ? "This is the home folder, not a repository." : "Its folder is missing."));
-      if (mode && env.repoDialog) out.push(button("pl-btn", mode === "delete" ? "Delete " + x.project + "…" : "Remove from list…", "rx:" + x.project, (b) => dialog(x, mode, b)));
+      if (mode && env.repoDialog && !(S.n && S.n.me && !S.n.me.admin)) out.push(button("pl-btn", mode === "delete" ? "Delete " + x.project + "…" : "Remove from list…", "rx:" + x.project, (b) => dialog(x, mode, b)));
       return el("div", "pl-in", ...out);
     }
     /** The old Repositories page's own dialog (board_repo_dialog.js): it asks, with the Terminal login, before anything moves. */

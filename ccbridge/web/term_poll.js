@@ -231,7 +231,7 @@
             p.state = "running"; p.exitCode = null; setMsg(p, ""); paint(p); reattach(p);   // restarted by ccbridge
           }
         }
-      }, (e) => { if (gen === S.gen && e && e.status === 404) loadRepos(); })   // the open repo went (renamed?)
+      }, (e) => { if (gen === S.gen && e && (e.status === 404 || e.status === 503)) loadRepos(); })   // the open repo went (renamed?); 503: the list says that the terminal server is away
         .then(next, (e) => { next(); throw e; });           // an error in applying the answer: the poll goes on, the console has it
     }
     /** No repo open: the repo list's markers alone, then again after POLL_MS (the same timer). One read at a time. */
@@ -245,7 +245,7 @@
         if (!still()) return;
         reposVersion(j && j.repos_version);
         gotWaiting(j);
-      }, () => {}).then(next, (e) => { next(); throw e; });
+      }, (e) => { if (still() && e && e.status === 503) loadRepos(); }).then(next, (e) => { next(); throw e; });
     }
     /** The poll's `repos_version` (the server's fingerprint of the repo registry): the repo list again only when it
      *  changed, so a repo a pane created, renamed or deleted shows within one poll, with no request of its own. */

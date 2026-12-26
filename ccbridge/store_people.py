@@ -173,6 +173,13 @@ def sees_sql(column):
     return f"NOT EXISTS (SELECT 1 FROM repos seen WHERE {column} IN (seen.key, seen.path) AND seen.person <> %(person)s)"
 
 
+def shut(tx, person, rid):
+    """Is `rid`, the id of a task or plan or the folder's name of one's run, in a private repository of somebody else than `person`?"""
+    got = tx.all(f"SELECT {sees_sql('tasks.repo')} AS yes FROM tasks "
+                 "WHERE id = %(id)s OR right(beacon_run, length(%(id)s) + 1) = '/' || %(id)s", {"id": rid, "person": person})
+    return not all(r["yes"] for r in got)
+
+
 def owners_sql(*columns):
     """The same question for a look that many share: whose private repository one of `columns` names, as the text of a JSON list. A list
     shows a row when nobody but the person who looks is in it."""
@@ -183,6 +190,11 @@ def owners_sql(*columns):
 def sees(tx, person, repo):
     """Whether `repo` (key or path) is on this person's lists: shared, his own, or not known to be anybody's."""
     return tx.one(f"SELECT {sees_sql('%(repo)s')} AS yes", {"repo": repo, "person": person})["yes"]
+
+
+def shut_repos(tx, person):
+    """The keys of the private repositories of everybody else than `person`."""
+    return {r["key"] for r in tx.all("SELECT key FROM repos WHERE person <> %(person)s", {"person": person})}
 
 
 def _task(tx, task_id):

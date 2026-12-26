@@ -17,7 +17,7 @@ from unittest import mock
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from board_http import stop_board  # noqa: E402
+from board_http import allow_board, stop_board  # noqa: E402
 from test_ccbridge import DETACH, Base  # noqa: E402
 
 from ccbridge import autostart_linux as al  # noqa: E402
@@ -54,8 +54,9 @@ elif a[0] == "restart" and not os.environ.get("FAKE_RESTART_NOOP"):
     pl = al.read_unit()
     env = dict(HOME=os.environ["HOME"], INVOCATION_ID="abc", JOURNAL_STREAM="8:1", CCBRIDGE_PYTHON=sys.executable)
     env.update(pl["EnvironmentVariables"])
-    if os.environ.get("PYTHONUSERBASE"):        # the suite's plugin shim: the same code fingerprint as the caller's
-        env["PYTHONUSERBASE"] = os.environ["PYTHONUSERBASE"]
+    for k in ("PYTHONUSERBASE", "CCBRIDGE_TEST_BOARD"):     # the suite's shim: the caller's code fingerprint, a board allowed
+        if os.environ.get(k):
+            env[k] = os.environ[k]
     p = subprocess.Popen(["/bin/sh", "-c", 'sleep "$0"; exec "$@"', late, sys.executable, "-S", os.environ["FAKE_DETACH"], *pl["ProgramArguments"]], env=env,
                          stdin=subprocess.DEVNULL, stdout=open(os.path.join(d, "serve.log"), "a"),
                          stderr=subprocess.STDOUT, start_new_session=True)
@@ -79,6 +80,7 @@ class LinuxBase(Base):
         for f in (fake, login):
             f.chmod(0o755)
         self.unit = self.fhome / ".config" / "systemd" / "user" / UNIT
+        allow_board(self.addCleanup, self.home, self.env)
         self.aenv = {"HOME": str(self.fhome), "CCBRIDGE_SYSTEMCTL": str(fake), "CCBRIDGE_LOGINCTL": str(login),
                      "FAKE_SYSTEMD_DIR": str(self.sdir), "FAKE_LINGER": "no", "FAKE_ROOT": str(ROOT),
                      "FAKE_DETACH": DETACH[-1]}

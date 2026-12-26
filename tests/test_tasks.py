@@ -11,7 +11,7 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from board_http import BoardConnection  # noqa: E402
+from board_http import BoardConnection, allow_board  # noqa: E402
 from test_ccbridge import ROOT, Base  # noqa: E402
 
 from ccbridge import tasks, termlaunch  # noqa: E402
@@ -372,6 +372,7 @@ class TestParallel(TaskBase):
 
 class TestPlans(TaskBase):
     def test_plan_tracks_the_orchestrators_own_work_and_serves_the_graph(self):
+        allow_board(self.addCleanup, self.home, self.env)
         ck = self.tmp / "plan.md"
         ck.write_text("# My plan\n- [ ] P1 check the VMs\n- [ ] P2 write the report\n")
         out = self.cc("plan", "new", "--checklist", str(ck), "--workdir", str(self.repo)).stdout

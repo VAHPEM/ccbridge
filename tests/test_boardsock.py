@@ -7,7 +7,6 @@ import io
 import json
 import os
 import shutil
-import signal
 import socket
 import stat
 import subprocess
@@ -22,7 +21,7 @@ from unittest import mock
 ROOT = Path(__file__).resolve().parent.parent
 sys.path[:0] = [str(ROOT), str(ROOT / "tests")]
 
-from board_http import BoardConnection, on_thread, serve  # noqa: E402
+from board_http import BoardConnection, allow_board, on_thread, serve  # noqa: E402
 from term_helpers import ServerBase, alive, stop_all_hosts, wait_until  # noqa: E402
 
 from ccbridge import boardserver, boardsock, box, graphserver, jobs, proctree, termauth, termsess, worker_sandbox  # noqa: E402
@@ -529,14 +528,7 @@ class Starter(Home):
             p = mock.patch.object(graphserver, name, return_value=True)
             p.start()
             self.addCleanup(p.stop)
-        self.addCleanup(self.end)
-
-    def end(self):
-        with contextlib.suppress(boardsock.NotOwn):
-            st = boardsock.state()
-            if st and st["pid"] != os.getpid():
-                with contextlib.suppress(OSError):
-                    os.kill(st["pid"], signal.SIGTERM)
+        allow_board(self.addCleanup, self.home)
 
     def start(self):
         return boardserver.ensure_server(self.cfg)

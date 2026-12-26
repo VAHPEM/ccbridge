@@ -11,6 +11,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+from board_http import allow_board  # noqa: E402
 from test_ccbridge import Base  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -79,6 +80,7 @@ class TestAutostart(AutostartBase):
         self.assertEqual(p.returncode, 2)
 
     def test_autostart_serve_starts_board_once_then_exits(self):
+        allow_board(self.addCleanup, self.home, self.env)
         p = self.cc("serve", extra_env=self.aenv)
         self.assertIn("started", p.stdout)
         p = self.cc("serve", extra_env=self.aenv)

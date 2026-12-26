@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
 """HTTP over the board's private socket for tests: `BoardConnection`, an `http.client` connection to the board of the
-current CCBRIDGE_HOME, and `serve(root, cleanup)`, a `graphserver.BoardServer` on a thread of this process."""
+current CCBRIDGE_HOME, `serve(root, cleanup)`, a `graphserver.BoardServer` on a thread of this process, and
+`allow_board(cleanup, home, env)` for a test in which ccbridge starts a real board (no other test gets one)."""
 import contextlib
 import http.client
 import json
@@ -73,3 +74,24 @@ def stop_board(home):
                 os.waitpid(pid, os.WNOHANG)
             os.kill(pid, 0)
             time.sleep(0.02)
+
+
+ALLOW = "CCBRIDGE_TEST_BOARD"        # read by tests/childshim/usercustomize.py, in this process and in children
+
+
+def allow_board(cleanup, home, env=None):
+    """This test wants the board that ccbridge starts for `home` (`boardserver._spawn`; every other test is refused one),
+    in this process and in the children that get os.environ or `env`. `cleanup` ends it: call this after the clean-up
+    that removes `home` was registered (`test_ccbridge.Base` ends it in its tearDown), for the board's record is there."""
+    before = os.environ.get(ALLOW)
+    os.environ[ALLOW] = "1"
+    if env is not None:
+        env[ALLOW] = "1"
+
+    def end():
+        if before is None:
+            os.environ.pop(ALLOW, None)
+        else:
+            os.environ[ALLOW] = before
+        stop_board(home)
+    cleanup(end)

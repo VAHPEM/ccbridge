@@ -16,7 +16,7 @@ from pathlib import Path
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from board_http import stop_board  # noqa: E402
+from board_http import allow_board  # noqa: E402
 
 from ccbridge import boardserver, boardsock, graphserver, ledgerio  # noqa: E402
 
@@ -59,7 +59,7 @@ class GraphBase(unittest.TestCase):
                   mock.patch.object(boardserver, "SPAWN_WAIT", 60.0)):          # a loaded machine
             p.start()
             self.addCleanup(p.stop)
-        self.addCleanup(stop_board, self.home)
+        allow_board(self.addCleanup, self.home)
 
     def get(self, path="/api/run/r1.json"):
         return boardsock.request("GET", path)

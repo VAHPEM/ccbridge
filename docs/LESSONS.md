@@ -1922,7 +1922,7 @@ Task t1210-101819-ccbridge-terminal-window; code `ccbridge/winstart.py` (opens),
 - **Trap:** a fake first on PATH does not hide the real program from a test that leaves the fake out. **Now:** `system_path`
   (`tests/test_run_linux_script.py`), a PATH without docker.
 - **Trap:** a test that runs `watch --plan` (it starts the board) on the default port finds Ve's own board on the Mac; where
-  none runs it leaves one there. **Now:** a free `CCBRIDGE_GRAPH_PORT`, and the pid in `graph-server.pid` is ended.
+  none runs it leaves one there. **Now:** `tests/board_http.py`'s `allow_board` (the last entry of this file).
 
 ## Containers, a loaded model and a game (P73, P75, Dec 2026)
 - **Trap: a test container without a network.** Every board a test starts runs `recover`, which waits up to 10 minutes for
@@ -2142,3 +2142,12 @@ Task t1210-101819-ccbridge-terminal-window; code `ccbridge/winstart.py` (opens),
 - **Showed up:** one test of 1,700, once in several runs, after the tests' HTTP client moved from the port to the socket.
 - **Rule:** a client of the socket ignores a broken write and reads the answer (`boardsock.request`,
   `board_http.BoardConnection.send`); no answer there is the error. Test it with a body larger than the socket's buffer.
+
+## Tests that started a board without asking (26 Dec 2026)
+- **Trap:** `req new`, `plan new`, `graph`, a task's start and the watch make sure that this home's board runs. In a test home
+  with the default port, the user's own board answered there ("other code: left alone"), so no test ever started one.
+- **Showed up:** when each home got its own socket, the merge queue's suite ended with "a process left running" for 11
+  tests that had passed. On the old code with the default port free, one board is left as well.
+- **Now:** the suite's shim (`tests/childshim/usercustomize.py`) refuses the start in the test process and in every child;
+  a test that wants a board calls `board_http.allow_board`, which also ends it.
+  **Rule:** a suite that is green only while the user's own program runs is not hermetic: run it once without that program.

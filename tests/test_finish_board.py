@@ -11,7 +11,7 @@ from pathlib import Path
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from board_http import stop_board  # noqa: E402
+from board_http import allow_board  # noqa: E402
 from term_helpers import ROOT, alive, stop_all_hosts  # noqa: E402
 from test_graph_restart import direct, other_board  # noqa: E402
 from test_tasks import TaskBase, git  # noqa: E402
@@ -46,7 +46,6 @@ class TestFinishRestartsBoard(TaskBase):
             q.start()
             self.addCleanup(q.stop)
         self.cfg = config.load()
-        self.addCleanup(stop_board, self.home)
 
     def reviewed(self):
         t, _ = self.new_task(None, None, "--worktree", "yes")
@@ -124,12 +123,12 @@ class TestFinishRestartsBoard(TaskBase):
         """A real board of an earlier version, a pane host started from it: the finish replaces the server and
         the host, its child and its socket are the same afterwards."""
         t = self.reviewed()
+        allow_board(self.addCleanup, self.home)
         short = Path(tempfile.mkdtemp(prefix="ccbf", dir="/tmp"))     # the host's socket path: < 104 bytes
         self.addCleanup(shutil.rmtree, short, True)
         runs = Path(config.expand(self.cfg["beacon_runs"]))
         runs.mkdir(parents=True, exist_ok=True)
         env = mock.patch.dict(os.environ, {"CCBRIDGE_HOME": str(short / "h")})
-        stop_board(self.home)                # creating the task may have started one
         self.addCleanup(stop_all_hosts, short / "h")
         with mock.patch.object(graphserver, "PKG", ROOT / "ccbridge"):
             old = other_board(short / "old", self.home, runs, SPAWN_PANE, PANE_REPO=str(self.repo), PANE_HOME=str(short / "h"))

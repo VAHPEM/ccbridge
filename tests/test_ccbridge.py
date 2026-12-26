@@ -49,7 +49,7 @@ class Base(unittest.TestCase):
         for j in jobs.all_jobs():
             if j.status() in jobs.ACTIVE:
                 jobs.stop(j, grace_int=2, grace_term=2)
-        stop_board(self.home)
+        stop_board(self.home)          # of a test that asked for one (`allow_board`): its record goes with the home
         shutil.rmtree(self.tmp, ignore_errors=True)
 
     def cc(self, *args, check=True, extra_env=None):

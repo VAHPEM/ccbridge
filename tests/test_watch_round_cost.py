@@ -21,7 +21,6 @@ import pytest
 from ccbridge import (cli_board, cli_watch, config, jobs, orch_base, orch_board, orch_owner, orch_tasks, overview_feed,
                       overview_watch, proctree, ptyhost, tasks, termsess, watch_round, webterm)
 from ccbridge import eureka_store as store
-from board_http import stop_board
 from term_helpers import stop_all_hosts
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -45,7 +44,6 @@ def home(tmp_path, monkeypatch):
         p.kill()
         p.wait()
         p.stdin.close()
-    stop_board(h)                                    # `watch --plan` started it. It opens panes too: none after the next line
     stop_all_hosts(h)
 
 

@@ -34,7 +34,8 @@ tells what went wrong before: read it before you write tests. Never read `ccbrid
 Web pages (WebFetch, curl): save to a file in your scratch folder and `rg -n` it; never read a page over 20k characters whole.
 
 Any file or command: `rg -n` first, then line ranges; never read or `cat` a file over 600 lines whole. Bound
-Bash output (`| tail -n 20`, `| head -n 60`; longer goes to a file; in a verify, never pipe the test).
+Bash output (`| tail -n 20`, `| head -n 60`, `sed -n` of 120 lines at most;
+under 8k chars a call; longer goes to a file; in a verify, never pipe the test).
 A worker past about 150k tokens of context records its evidence and ends at a checkpoint.
 
 ## Invariants for every change

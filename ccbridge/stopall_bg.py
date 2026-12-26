@@ -28,7 +28,7 @@ import subprocess
 import sys
 import time
 
-from . import config, procenv, proctree
+from . import config, procenv, proctree, store_freeze
 
 OWN_LABEL, SKIP_LABELS = "com.vahpem.ccbridge.", ("com.apple.", "application.")
 # ccbridge's own: `python -m ccbridge[.x]`, or the `ccbridge` command as the program or the script its interpreter
@@ -160,12 +160,12 @@ def write_private(path, obj):
     """Atomic JSON write, mode 0600 (stopall.json holds background work's argv / cwd / env)."""
     import json
     tmp = f"{path}.tmp{os.getpid()}"
-    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    with os.fdopen(fd, "w", encoding="utf-8") as fh:
-        os.fchmod(fh.fileno(), 0o600)
-        json.dump(obj, fh, indent=2, ensure_ascii=False)
-        fh.write("\n")
-    os.replace(tmp, str(path))
+    with store_freeze.write(path):
+        with open(tmp, "w", encoding="utf-8", opener=lambda p, how: os.open(p, how, 0o600)) as fh:
+            os.fchmod(fh.fileno(), 0o600)
+            json.dump(obj, fh, indent=2, ensure_ascii=False)
+            fh.write("\n")
+        os.replace(tmp, str(path))
 _now, _sleep = time.time, time.sleep
 
 

@@ -15,7 +15,7 @@ import os
 import re
 import time
 
-from . import box, config, holdroom, jobs, tasks
+from . import box, config, holdroom, jobs, store_freeze, tasks
 from .arbiter import ARBITERS, LEVELS, arbiter_order, effective_level, is_fifo, is_rr, lift  # noqa: F401 - `resources.X`
 from .holdroom import Hold, amounts, given, shown  # noqa: F401 - `resources.X`
 
@@ -136,6 +136,7 @@ def lock():
     try:
         _race_hook("ready")
         fcntl.flock(fd, fcntl.LOCK_EX)
+        store_freeze.look()                 # an import of the state: no job starts
         yield
     finally:
         os.close(fd)     # closing drops the flock on every path

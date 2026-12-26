@@ -13,7 +13,7 @@ import sys
 import time
 
 from . import (apiday, billing, box, config, desk, jobkill, jobs, jobtokens, jobunit, jobversion, leanstart, localmodel, proctree,
-               stream, tasks, testenv_broker, traceon, worker_sandbox)
+               store_freeze, stream, tasks, testenv_broker, traceon, worker_sandbox)
 from .contract import CONTRACT, job_contract
 from .ledgerio import PANE_VARS
 from .termlaunch import API_KEYS, SESSION_MARKERS, no_screen
@@ -390,10 +390,10 @@ def _end_sweep(job, state, status):
         jobkill.log(job, untrusted.strip_job(job, f"bare --mast job {status}"))     # never raises: cleanup retries
 
 
+@store_freeze.runner         # its writes wait for the end of an import, they are not refused
 @jobkill.alone
 def main(job_dir):
-    job = jobs.Job(job_dir)
-    state = {"child": None}
+    job, state = jobs.Job(job_dir), {"child": None}
 
     def forward(signum, _frame):
         # The runner itself was signalled: pass it on so the child ends its turn / writes its report.

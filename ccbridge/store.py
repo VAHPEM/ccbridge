@@ -22,7 +22,7 @@ import sys
 import threading
 import time
 
-from . import config, orch_base
+from . import config, orch_base, store_freeze
 from .store_schema import LATEST
 
 CLIENT = "2.9.13"               # psycopg2-binary, as requirements-store.txt pins it
@@ -323,7 +323,7 @@ class _Writer:
         self.actor = actor
 
     def _open(self, wait=WAIT):
-        return _transaction("factory", self.actor, wait=wait)
+        return store_freeze.around(_transaction("factory", self.actor, wait=wait))
 
     def _change(self, table, key, version, fn, ref):
         tried = []                                              # the first try's transaction id
@@ -406,7 +406,7 @@ class JobWriter(_Writer):
     @contextlib.contextmanager
     def _open(self, wait=WAIT):
         from . import jobs                                      # late: only a runner needs it
-        with _transaction("factory", self.actor, wait=wait) as tx:
+        with store_freeze.write(), _transaction("factory", self.actor, wait=wait) as tx:
             row = tx.one("SELECT task_id, host, runner_pid, runner_start FROM jobs WHERE id = %(id)s", {"id": self.job_id}) or {}
             began = jobs.proc_start(os.getpid())
             if not began or (row.get("host"), row.get("runner_pid")) != (host(), os.getpid()) \

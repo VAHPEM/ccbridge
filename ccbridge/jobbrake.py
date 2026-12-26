@@ -14,7 +14,7 @@ import os
 import signal
 import time
 
-from . import config, jobkill, jobs, jobstop, jobunit, proctree
+from . import config, jobkill, jobs, jobstop, jobunit, orch_base, proctree, store_freeze
 
 ASKED, LOCK = "stop.requested", "runner.lock"
 YOUNG, START_WAIT, RUNNER_WAIT = 600.0, 5.0, 20.0       # seconds: a start under way; for its runner to come; for a runner to record its end
@@ -98,8 +98,8 @@ def stop(job, grace_int=20.0, grace_term=10.0):
     """End this job without the store. -> what was done. RuntimeError: `ps` could not say whether it runs, or its worker did not end."""
     kept, starting = True, _starting(job)
     try:
-        job.p(ASKED).write_text(jobs.now_iso() + "\n")
-    except OSError:                                     # no disk: the signals end it all the same
+        store_freeze.put_text(job.p(ASKED), jobs.now_iso() + "\n")
+    except (OSError, orch_base.OrchestratorError):                     # no disk, or an import: the signals end it all the same
         kept = False
     until = time.monotonic() + START_WAIT
     while not (who := running([job]).get(job.id)) and starting and time.monotonic() < until:

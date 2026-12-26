@@ -109,8 +109,11 @@ class TestBackfill(BackfillBase):
         self.legacy()
         before = self.snapshot()
         names_store.backfill()
-        self.assertEqual(self.snapshot(), before)
-        self.assertEqual(sorted(p.name for p in self.home.iterdir()), ["names.json", "names.lock", "tasks"])
+        after = self.snapshot()
+        after.pop(str(self.home / "store" / "freeze.lock"), None)   # each write holds it shared (`store_freeze`), with the store off too
+        self.assertEqual(after, before)
+        self.assertEqual(sorted(p.name for p in self.home.iterdir()), ["names.json", "names.lock", "store", "tasks"])
+        self.assertEqual([p.name for p in (self.home / "store").iterdir()], ["freeze.lock"])
 
     def test_names_backfill_1000_dossiers_fast(self):
         for i in range(1000):

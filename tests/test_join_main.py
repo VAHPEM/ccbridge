@@ -1,5 +1,6 @@
 # -*- coding: utf-8 -*-
 """Main comes into a task's worktree by ccbridge (`joinmerge`, `task join-main`): real repositories, a faked worker."""
+import fcntl
 import os
 import sys
 import unittest
@@ -10,7 +11,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from join_base import BOTH, MINE, THEIRS, JoinBase, git  # noqa: E402
 
 from ccbridge import (commit_author, contract, gitsafe, joinmerge, jobs, mergeq, next_back, orch_ident, orch_owner,  # noqa: E402
-                      orch_tasks, orchestrator, stopall, store, tasks, worktree)
+                      orch_tasks, orchestrator, resources, stopall, store, store_freeze, tasks, worktree)
 from ccbridge.orch_base import OrchestratorError  # noqa: E402
 
 
@@ -150,6 +151,50 @@ class Join(JoinBase):
         self.main_moves({"README.md": "hello\nagain\n"})
         self.join(b)
         self.assertEqual((len(self.sent), len(self.added)), (2, 1))
+
+    def frozen(self):
+        jobs.write_json(self.home / "store" / store_freeze.MARKER, {"why": "ccbridge store import"})
+
+    def test_a_freeze_refuses_it_before_git_acts(self):
+        t = self.task("a", {"a.txt": "a\n"})
+        wd = Path(t.data["workdir"])
+        self.main_moves({"b.txt": "b\n"})
+        head, was = worktree.head(wd), git("status", "--porcelain", cwd=wd)
+        (self.home / "store").mkdir(exist_ok=True)
+        self.frozen()
+        with self.assertRaisesRegex(store.StoreError, "nothing was written"):
+            self.join(t)
+        self.assertEqual((worktree.head(wd), git("status", "--porcelain", cwd=wd), worktree.merge_heads(wd)), (head, was, []))
+
+    def test_no_import_begins_between_the_merge_and_its_note(self):
+        t = self.task("a", {"a.txt": "a\n"})
+        self.main_moves({"b.txt": "b\n"})
+        real, free = tasks.Task.append, []
+
+        def append(*a, **kw):
+            fd = os.open(resources.lock_path(), os.O_RDWR)
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)      # what an import takes before it freezes
+                free.append(True)
+            except BlockingIOError:
+                free.append(False)
+            finally:
+                os.close(fd)
+            return real(*a, **kw)
+        with mock.patch.object(tasks.Task, "append", append):
+            self.join(t)
+        self.assertTrue(len(free) >= 2 and not any(free), free)
+
+    def test_a_freeze_stages_nothing(self):
+        t, wd, _sha = self.in_conflict()
+        (wd / "README.md").write_text(BOTH)
+        (self.home / "store").mkdir(exist_ok=True)
+        self.frozen()
+        with self.assertRaisesRegex(store.StoreError, "nothing was written"):
+            joinmerge.stage(t)
+        self.assertEqual(sorted(joinmerge.unmerged(wd)), ["README.md"])
+        (self.home / "store" / store_freeze.MARKER).unlink()
+        self.assertIn("README.md", joinmerge.stage(t)[0])
 
     def test_main_contained_does_nothing(self):
         t = self.task("a", {"a.txt": "a\n"})

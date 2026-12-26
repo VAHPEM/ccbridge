@@ -3,7 +3,6 @@ paths:
   - "ccbridge/term*.py"
   - "ccbridge/pty*.py"
   - "ccbridge/ctxsched.py"
-  - "ccbridge/win*.py"
   - "ccbridge/webterm*.py"
   - "ccbridge/cli_term.py"
   - "ccbridge/cli_watch.py"
@@ -27,6 +26,5 @@ paths:
 - **A pane's own `ccbridge watch` never blocks its restart**; a restart re-arms it by first message (validated values
   only).
 - **A pane is `stopped` only once its host is gone**; a failed `ps` is "could not look", never "gone".
-- **Only ccbridge's own Terminal windows are closed**, once their job stopped, never by title.
 - **Repo delete / forget only move to the Trash** (never `rm`; `termforget`: task history too); refusals compare
   (st_dev, st_ino); the folder is rechecked before the move.

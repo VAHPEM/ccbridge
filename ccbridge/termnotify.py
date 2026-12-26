@@ -193,9 +193,12 @@ class Closed:
 def start_loop(every=EVERY, notifier=None, idle=None, overview=None, awake=None, closed=None, plans=None):
     """The board server's notification thread (daemon): the questions' round, the quiet repos' (`termidle`), then the
     Overview feed's (`overview_watch.notify_round`), the plans' (`plan_notice`); never raises. -> an Event: set it to end the loop."""
-    from . import keepawake, overview_watch, pause_step, plan_notice, termidle    # they import this module
+    from . import overview_watch, pause_step, plan_notice, termidle    # they import this module
+    if not awake and sys.platform == "darwin":
+        from .macos import keepawake
+        awake = keepawake.Round()
     done, rounds = threading.Event(), (notifier or Notifier(), idle or termidle.Watcher(), overview or overview_watch.Round(),
-                    awake or keepawake.Round(), closed or Closed(), pause_step.Round(),
+                    *([awake] if awake else []), closed or Closed(), pause_step.Round(),
                     plans or plan_notice.Round())
 
     def loop():

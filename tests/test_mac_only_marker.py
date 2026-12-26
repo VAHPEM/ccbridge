@@ -69,7 +69,8 @@ def test_forgotten_reason_is_an_error_not_a_skip():
 
 
 def test_mac_branch_only_for_the_named_modules(monkeypatch):
-    from ccbridge import keepawake, orch_base, proctree, termguard
+    from ccbridge import orch_base, proctree, termguard
+    from ccbridge.macos import keepawake
     monkeypatch.setattr(sys, "platform", "linux")
     with mac_branch(termguard):
         assert "macOS folder" in (termguard.path_refusal("/Library") or "")

@@ -374,7 +374,8 @@ ccbridge plan priority PLAN high --ve-words "<Ve's words>"   # high|normal|low: 
     Token usage (see **Token use**): in `runs.json` each run has `tokens`; each repo `tokens` (all time),
     `tokens_7d`, `tokens_24h`, `tokens_1h`, `panes`, `panes_7d` and `alerts`; the top level `usage` =
     `{"total_7d", "total_24h", "total_1h", "by_repo", "other_repos"}` (`other_repos`: known repos with interactive usage
-    and no runs; they are in the totals and `by_repo`, not in `repos`).
+    and no runs; they are in the totals and `by_repo`, not in `repos`); with more than one person known also `people`:
+    `[{"person", "total_7d", "total_24h", "total_1h", "repos": [{"repo": id, "name", the same three}]}]`.
 - **"Needs you" means you.** The page's "Needs you" (purple: its header count, the tab title
   "(N) ccbridge", a repository's "Needs you" sidebar entry, the "N needs you" badge on runs) counts
   and lists only `who == "ve"` items; with none it says "Nothing needs your decision." Everything the
@@ -1260,6 +1261,11 @@ being spent now). A repo's detail adds the last 24 hours, the last hour and the 
 - **Repos without runs:** a repo the Terminal tab knows (its registry, or a pane conversation) that has interactive
   usage is in the box and has the same detail; it is not added to the home page's repository list. Rows are named by
   folder name, so two folders of one name share a row.
+- **Per person:** once a second person is known (a task of theirs, or they acted here), the box has a line per person: their
+  tokens of 7 days and in which repositories, all clones of one together. A run counts for the person whose task it is, the
+  interactive sessions of this home for its person; what nobody can be named for is `unknown`. Jobs without a task (`ccbridge
+  run`) count here for the home's person, at their end; they are in no repository's total. Numbers only, nothing is held back.
+  In the terminal: `ccbridge usage [--person ID] [--days N] [--json]`, also for one person.
 - **When it counts:** at each message's own time, not the session's start. A finished session keeps the totals of its
   `result` event, spread over time as its messages are.
 - **Burn alert** ("42M tokens in 3 h, 8.2x its usual"): the tokens of the last `usage_burn_hours` (default 3) are at
@@ -1298,6 +1304,7 @@ run|status|reset|ack`, config `token_audit*`. Without the plugin core keeps work
 | `local_max_turns` / `local_max_minutes` | `40` / `30` | a `--model local` run: turns per session / minutes per job |
 | `arbiter` / `arbiter_aging_min` | `priority` / `30` | queued work's order: level, then FIFO (`priority_rr`: round-robin across owners inside a level; `fifo`: first come first served); minutes per level of aging (0: none) |
 | `worktrees_dir` / `worktree_links` | `~/.ccbridge/worktrees` / `.env .ssh_keys .venv venv node_modules` | |
+| `people` | `{}` | a person's git name and address: the author of the commits made for their tasks, the committer stays `git_name` / `git_email`; set with `ccbridge person ID --name N --email E` (`--clear`), kept in the store when it is on |
 | `git_name` / `git_email` / `commit_trailers` | git's own / `Co-Authored-By: Claude …` | task commits |
 | `finish_exclude` | `.codex/ AGENTS.md .agents/` | untracked paths (root-relative; `dir/` = a directory without tracked files) a finish commit never stages |
 | `trusted_filters` | `["lfs"]` | git filters (`filter.<name>`) that may run on files a worker wrote; name one only when its program does not come from the repository (see "Git filters and workers' files") |

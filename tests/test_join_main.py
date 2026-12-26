@@ -9,8 +9,8 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from join_base import BOTH, MINE, THEIRS, JoinBase, git  # noqa: E402
 
-from ccbridge import (contract, gitsafe, joinmerge, jobs, mergeq, next_back, orch_ident, orch_owner, orch_tasks,  # noqa: E402
-                      orchestrator, stopall, tasks, worktree)
+from ccbridge import (commit_author, contract, gitsafe, joinmerge, jobs, mergeq, next_back, orch_ident, orch_owner,  # noqa: E402
+                      orch_tasks, orchestrator, stopall, tasks, worktree)
 from ccbridge.orch_base import OrchestratorError  # noqa: E402
 
 
@@ -40,6 +40,36 @@ class Join(JoinBase):
         self.main_moves({"b.txt": "b\n"})
         self.join(t)
         self.assertIn("Co-Authored-By: C", git("log", "-1", "--format=%B", cwd=t.data["workdir"]))
+
+    def anas(self, files):
+        self.write_cfg(person="ana", people={"ana": {"name": "Ana Example", "email": "ana@example.com"}})
+        orch_ident.forget()
+        self.addCleanup(orch_ident.forget)
+        t = self.task("a", files)
+        t.update(owner="ana:app:x")
+        return tasks.resolve(t.id)
+
+    def who(self, wd, ref="HEAD"):
+        return git("log", "-1", "--format=%an <%ae>|%cn", ref, cwd=wd).strip()
+
+    def test_the_commit_has_the_tasks_person_as_author(self):
+        t = self.anas({"a.txt": "a\n"})
+        self.main_moves({"b.txt": "b\n"})
+        out = self.join(t)
+        self.assertEqual(self.who(t.data["workdir"]), "Ana Example <ana@example.com>|Tester")
+        self.assertNotIn("ana@example.com", out)
+        self.merged(t)
+        merge = next(x for x in git("log", "--format=%H %P", "main", cwd=self.repo).splitlines() if len(x.split()) == 3)
+        self.assertEqual(self.who(self.repo, merge.split()[0]), "Ana Example <ana@example.com>|Tester")
+
+    def test_a_record_that_cannot_be_read_changes_nothing(self):
+        t = self.anas({"a.txt": "a\n"})
+        wd = t.data["workdir"]
+        self.main_moves({"b.txt": "b\n"})
+        before = (worktree.head(wd), git("status", "--porcelain", cwd=wd))
+        with mock.patch.object(commit_author, "_all", side_effect=OrchestratorError("the store is away")):
+            self.refused(lambda: self.join(t), "the store is away")
+        self.assertEqual((worktree.head(wd), git("status", "--porcelain", cwd=wd)), before)
 
     def test_an_ignored_file_that_main_brings_is_not_lost(self):
         self.main_moves({".gitignore": "local.cfg\ndir\nfile\nsame\nother\n"})
@@ -218,7 +248,7 @@ class Join(JoinBase):
         self.assertGreater(n, 15)
 
     def test_a_merge_cut_off_half_way_is_kept_and_made_anew(self):
-        t = self.task("a", MINE)
+        t = self.anas(MINE)
         wd, sha = Path(t.data["workdir"]), self.main_moves(THEIRS)
         real = gitsafe.run
 
@@ -237,6 +267,7 @@ class Join(JoinBase):
         ref = f"refs/ccbridge/join/{t.id}"
         self.assertIn(ref, out)
         self.assertEqual(git("show", f"{ref}:README.md", cwd=wd), "half\n<<<<<<< HEAD\n")
+        self.assertEqual(self.who(wd, ref), "Ana Example <ana@example.com>|Tester")
         self.assertEqual((worktree.merge_heads(wd), (wd / "b.txt").read_text()), ([sha], "b\n"))
         self.assertNotIn("half", (wd / "README.md").read_text())
 

@@ -12,9 +12,9 @@ class GitError(Exception):
 
 
 def _run(args, cwd, identity=None, **kw):
-    """git with the box's guard (`gitsafe`): a tree that a worker wrote runs nothing here."""
+    """git with the box's guard (`gitsafe`): a tree that a worker wrote runs nothing here. `identity`: the committer, and the `author` if it has one."""
     try:
-        return gitsafe.run(args, cwd, _identity_args(identity), text=True, **kw)
+        return gitsafe.run(args, cwd, _identity_args(identity), text=True, env=author_env((identity or {}).get("author")), **kw)
     except gitsafe.Unsafe as e:
         raise GitError(f"refused: {e}") from e
 
@@ -228,6 +228,12 @@ def _identity_args(identity):
     if (identity or {}).get("email"):
         out += ["-c", f"user.email={identity['email']}"]
     return out
+
+
+def author_env(author):
+    """The environment of a git that commits as `author` {"name", "email"}, its committer as ever; None (inherited) without one.
+    Not an argument: those are shown by `ps` and in git's errors."""
+    return dict(os.environ, GIT_AUTHOR_NAME=author["name"], GIT_AUTHOR_EMAIL=author["email"]) if author else None
 
 
 def can_merge(repo, base_branch):

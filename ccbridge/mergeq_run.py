@@ -17,11 +17,10 @@ import sys
 import time
 import traceback
 
-from . import config, merge_gate, mergeq, mergeq_outside, mergeq_store, mergeq_yield, orchestrator, pause, stopall, tasks, worktree
+from . import commit_author, config, merge_gate, mergeq, mergeq_outside, mergeq_store, mergeq_yield, orchestrator, pause, stopall, tasks, worktree
 from . import mergeq_clones as clones, mergeq_patch as mp
 from .mergeq import requeue_front
 from .mergeq_take import _arbiter, take  # noqa: F401 - the tests' names for them
-from .orch_base import identity
 
 RETESTS = 5         # re-tests of one batch (main moved, a patch changed, a refusal) before it goes back to the queue
 
@@ -46,9 +45,10 @@ class Run:
         """Suite on base + entries' prepared commits, merged in order. -> (passed, {"head": the tested commit,
         "tree": the tree the suite ran on} or None, failing ids, {task: why it did not merge})."""
         self.out = None                          # this run's suite output (none: it did not run)
+        ident = mergeq_store.steady(lambda: commit_author.batch(self.cfg, entries))     # before `still_ours`: it may wait for the store
         self.still_ours()
         merged, conflicts, head = mp.build(self.repo, self.wt, base,
-                                           [(e["task"], e["head"], e["msg"]) for e in entries], identity(self.cfg))
+                                           [(e["task"], e["head"], e["msg"]) for e in entries], ident)
         if conflicts and not check_flake:        # a subset of a batch that merged together: a failure
             return False, None, [], conflicts
         self.n += 1

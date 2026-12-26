@@ -20,8 +20,8 @@ import os
 import re
 import subprocess
 
-from . import box, gitsafe, jobs, mergeq, mergeq_clones, orch_person, resources, review_need, review_steps, stopall, tasks, watch_round, worktree
-from .orch_base import WORKER_OPEN, OperationFailed, OrchestratorError, identity, ledger_state, refuse_inside_worker
+from . import box, commit_author, gitsafe, jobs, mergeq, mergeq_clones, orch_person, resources, review_need, review_steps, stopall, tasks, watch_round, worktree
+from .orch_base import WORKER_OPEN, OperationFailed, OrchestratorError, ledger_state, refuse_inside_worker
 
 _content = gitsafe.content
 KEY = "join"            # task.json: the last one: {main, step: merge | conflict | staged, head, job, seen: {path: _sign}}
@@ -34,10 +34,10 @@ HOW = {(1, 2, 3): "changed on both sides", (2, 3): "added on both sides", (1, 2)
        (3,): "new on main, its place is taken here"}
 
 
-def _git(args, wd, pre=(), check=True):
+def _git(args, wd, pre=(), check=True, env=None):
     """git's output as bytes (`check=False`: the finished process). A git that fails, hangs or would run a program of the tree: GitError."""
     try:
-        p = gitsafe.run(args, wd, pre)
+        p = gitsafe.run(args, wd, pre, env=env)
     except gitsafe.Unsafe as e:
         raise worktree.GitError(f"refused: {e}") from e
     except (OSError, subprocess.SubprocessError) as e:
@@ -215,7 +215,7 @@ def _raw(wd, main):
     return gitsafe.left_raw(wd, main, "--cached", "HEAD") if worktree.merge_heads(wd) else ""
 
 
-def _undo_half(t, wd, d, cfg):
+def _undo_half(t, wd, d, cfg, ident):
     """A merge that died before git wrote MERGE_HEAD: the worktree goes back to the commit it began on; whatever differs is kept."""
     from . import orch_finish
     rec, head = d.get(KEY) or {}, worktree.head(wd)
@@ -228,7 +228,7 @@ def _undo_half(t, wd, d, cfg):
         return []
     new = [os.fsdecode(x) for x in _git(["diff", "--name-only", "--no-renames", "--diff-filter=A", "-z", head, tree], wd).split(b"\0") if x]
     kept = _git(["commit-tree", tree, "-p", head, "-m", f"{t.id}: left by a merge that was interrupted"], wd,
-                worktree._identity_args(identity(cfg))).decode().strip()
+                worktree._identity_args(ident), env=worktree.author_env(ident.get("author"))).decode().strip()
     ref = f"refs/ccbridge/join/{t.id}"
     _git(["update-ref", ref, kept], wd)
     _git(["reset", "-q", "--hard", head], wd)
@@ -238,7 +238,7 @@ def _undo_half(t, wd, d, cfg):
     return [f"a merge begun earlier was interrupted: what it left is kept in {ref} ({kept[:10]}), the worktree is back at {head[:10]}"]
 
 
-def _commit(t, wd, cfg):
+def _commit(t, wd, cfg, ident):
     """The worker's work, committed on its branch as a finish commits it. -> output lines."""
     from . import orch_finish
     try:
@@ -248,7 +248,7 @@ def _commit(t, wd, cfg):
     trailers = orch_finish.dedupe_trailers([orch_finish.tilde(x) for x in cfg.get("commit_trailers") or []])
     out = orch_finish.teardown(cfg, t)
     worktree.unlink_links(wd, t.data.get("linked"))
-    sha = orch_finish._commit(t, wd, orch_finish._default_message(t, s, trailers), identity(cfg), out,
+    sha = orch_finish._commit(t, wd, orch_finish._default_message(t, s, trailers), ident, out,
                               "beacon wiring removed, linked files unlinked", cfg)
     return out + [f"committed the task's work as {sha[:10]} on {t.data['branch']}" if sha else "the task had nothing uncommitted"]
 
@@ -261,7 +261,8 @@ def _merge(t, cfg):
     gitsafe.check(wd)
     main = mergeq_clones.main_of(d["repo"], name)
     ready = f"run its tests on it, then `ccbridge merge enqueue {t.id}`"
-    out = _undo_half(t, wd, d, cfg)
+    ident = commit_author.identity(cfg, t)          # before anything is written: a store that is away changes nothing
+    out = _undo_half(t, wd, d, cfg, ident)
     heads = worktree.merge_heads(wd)
     un, left, unseen = _look(t, wd, heads)
     if un and not heads:
@@ -280,9 +281,9 @@ def _merge(t, cfg):
         raise OrchestratorError("\n".join(out + [f"refused: .gitignore names {_names(lost)} in {wd}, so no commit holds it, and {name} "
                                                  f"{main[:10]} brings a file in its place: move it away, or delete it when nobody needs it, then "
                                                  f"`ccbridge task join-main {t.id}` again. Nothing was committed or merged"]))
-    out += _commit(t, wd, cfg)
+    out += _commit(t, wd, cfg, ident)
     t.update(**{KEY: {"main": main, "step": "merge", "head": worktree.head(wd), "job": _job(t), "at": jobs.now_iso()}})
-    p = _git(["merge", "--no-commit", "--no-ff", "-q", main], wd, (*PLAIN, *worktree._identity_args(identity(cfg))), check=False)
+    p = _git(["merge", "--no-commit", "--no-ff", "-q", main], wd, (*PLAIN, *worktree._identity_args(ident)), check=False)
     un = unmerged(wd)
     if not worktree.merge_heads(wd) or (p.returncode and not un):
         t.update(**{KEY: None})

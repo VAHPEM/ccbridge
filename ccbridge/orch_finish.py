@@ -8,11 +8,11 @@ import os
 import subprocess
 import time
 
-from . import (ext, graphserver, jobs, ledgerio, mergeq, joinmerge, orch_incommit, orch_reqtasks, review_need, stream, tasks, untrusted,
+from . import (commit_author, ext, graphserver, jobs, joinmerge, ledgerio, mergeq, orch_incommit, orch_reqtasks, review_need, stream, tasks, untrusted,
                worktree)
 from .runner import beacon_env, notify
 from .orch_base import (
-    OperationFailed, OrchestratorError, WIRED_FILES, beacon_paths, identity, ledger_state, refuse_inside_worker
+    OperationFailed, OrchestratorError, WIRED_FILES, beacon_paths, ledger_state, refuse_inside_worker
 )
 from .orch_trailers import (  # noqa: F401 - re-exported (orchestrator, tests)
     TRAILER_RE, _default_message, _ends_in_trailer_block, _trailer_key, dedupe_trailers, tilde, with_trailers
@@ -196,7 +196,7 @@ def finish_task(t, cfg, commit=True, message=None, trailers=None, force=False, n
     d = t.data
     if commit and d.get("worktree") and d.get("base_branch"):
         ok, detail = worktree.merge_into(d["repo"], d["branch"], d["base_branch"], merge_message(t, res["trailers"]),
-                                         identity(cfg))
+                                         commit_author.identity(cfg, t))
         out.append(detail)
         if not ok:
             t.update(finish_error=detail)
@@ -230,8 +230,8 @@ def finish_prepare(t, cfg, commit=True, message=None, trailers=None, force=False
         t.note(f"finished outside the merge queue (--no-queue): {no_queue_why.strip()}")
     trailers = dedupe_trailers([tilde(x) for x in list(cfg.get("commit_trailers") or []) + list(trailers or [])])
     msg = with_trailers(tilde(message), trailers) if message else _default_message(t, s, trailers)
+    wd, repo, ident = d["workdir"], d["repo"], commit_author.identity(cfg, t)      # before the teardown: a store that is away changes nothing
     out = teardown(cfg, t)
-    wd, repo, ident = d["workdir"], d["repo"], identity(cfg)
     res = {"commit": None, "merged": False, "trailers": trailers, "merged_in": orch_incommit.find(t, into)[0], "no_commit": not commit}
     if d.get("worktree") and not commit:
         # --no-commit never creates a commit (no merge commit either) and never discards work: the worktree

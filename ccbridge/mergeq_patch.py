@@ -47,7 +47,7 @@ def drop_worktree(repo, wt):
 
 def build(repo, wt, base, merges, ident=None):
     """A fresh temp worktree `wt` (detached) at `base` with each (task id, commit, merge message) merged in order
-    like `worktree.merge_into`. -> (merged ids, {task id: why it did not merge}, the resulting commit), the
+    like `worktree.merge_into`; `ident["authors"]`: {task id: whose merge commit it is} (`commit_author.batch`). -> (merged ids, {task id: why it did not merge}, the resulting commit), the
     worktree left in place."""
     drop_worktree(repo, wt)
     _git(["worktree", "add", "--detach", str(wt), base], repo)
@@ -56,7 +56,8 @@ def build(repo, wt, base, merges, ident=None):
         if _run(["merge", "--ff-only", "-q", commit], wt).returncode == 0:
             merged.append(tid)
             continue
-        p = _run(["merge", "--no-ff", "-q", "-m", message, commit], wt, worktree._identity_args(ident))
+        p = _run(["merge", "--no-ff", "-q", "-m", message, commit], wt, worktree._identity_args(ident),
+                 env=worktree.author_env(((ident or {}).get("authors") or {}).get(tid)))
         if p.returncode == 0:
             merged.append(tid)
         else:

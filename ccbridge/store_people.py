@@ -81,6 +81,20 @@ def person(tx, pid):
     return rows[pid]
 
 
+def authors(tx):
+    """{person: {"name", "email"}} of all, also of one who left, that have a git name and an address on record."""
+    return {p["id"]: {"name": p["git_name"], "email": p["git_mail"]}
+            for p in tx.all("SELECT id, git_name, git_mail FROM people WHERE git_name <> '' AND git_mail <> ''")}
+
+
+def set_author(tx, pid, name, email, by):
+    """`authors`, one person's: both, or None and None. The event names no address."""
+    person(tx, pid)
+    tx.run("UPDATE people SET git_name = %(name)s, git_mail = %(mail)s, version = version + 1 WHERE id = %(id)s",
+           {"id": pid, "name": name, "mail": email})
+    _note(tx, by, f"the git name and address of {pid}'s commits were {'set' if name else 'cleared'}")
+
+
 def writer(what):
     """(a writer, the caller's id) for a command about `what`; refused in a worker and while the store is off."""
     orch_base.refuse_inside_worker()

@@ -100,7 +100,7 @@ def _inputs(cfg, t, reviews, s):
     d = t.data
     return _sha(CODE, _now_for(t), {k: v for k, v in d.items() if k not in _OWN}, t.last_job.status(), s,
                 sorted((r.id, r.status(), r.data.get("review_base"), r.data.get("review_since")) for r in reviews),
-                review_need.now_tree(cfg, t), _wiring(cfg, d["workdir"]), review_delta.own_base(d), repoid.name(d["repo"]),
+                review_need.now_tree(cfg, t), _wiring(cfg, d["workdir"]), review_delta.own_base(d), repoid.key(d["repo"]), repoid.name(d["repo"]),
                 [cfg.get(k) for k in ("next_step", "merge_queue", "merge_suite", "review_risk_paths")])
 
 

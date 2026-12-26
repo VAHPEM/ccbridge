@@ -31,7 +31,7 @@ DEFAULTS = {       # a `~/<repo>` of siblings.REPOS: the folder beside the main 
     "worktrees_dir": "~/.ccbridge/worktrees",   # git worktrees of tasks that need isolation
     # untracked files a worktree gets as symlinks to the main checkout (secrets, venvs: not in git)
     "worktree_links": [".env", ".ssh_keys", ".venv", "venv", "node_modules"],
-    "git_name": "", "git_email": "",    # commit identity for task commits ("" = git's own config)
+    "git_name": "", "git_email": "", "people": {},   # commit identity for task commits ("" = git's own config); people: commit_author
     "commit_trailers": ["Co-Authored-By: Claude <noreply@anthropic.com>"],
     # other tools' untracked files (Codex, ...): never staged by a finish; root-relative, "dir/" = dir with no tracked file
     "finish_exclude": [".codex/", "AGENTS.md", ".agents/"],
@@ -326,9 +326,9 @@ def validate(cfg):
     if isinstance(rl, bool) or not isinstance(rl, int) or rl < 1 or not isinstance(rp, dict) or not all(
             isinstance(v, list) and all(isinstance(g, str) and g for g in v) for v in rp.values()):
         raise SystemExit("ccbridge: review_min_lines must be a whole number >= 1, review_risk_paths an object: repo name -> a list of path globs")
-    from . import box, ext, helper_quiet, jobunit, localmodel, orch_headsup, overview_watch, resources, small_path, store, traceon, webmachine        # late: they import config
+    from . import box, commit_author, ext, helper_quiet, jobunit, localmodel, orch_headsup, overview_watch, resources, small_path, store, traceon, webmachine        # late: they import config
     ext.validate_plugins(cfg)
-    for m in (resources, orch_headsup, overview_watch, traceon, store, box, helper_quiet, jobunit, localmodel, small_path, webmachine):
+    for m in (resources, orch_headsup, overview_watch, traceon, store, box, commit_author, helper_quiet, jobunit, localmodel, small_path, webmachine):
         m.check_config(cfg)
     for key in ("worktree_links", "commit_trailers", "finish_exclude", "merge_shortlist", "test_env"):
         if not isinstance(cfg[key], list) or not all(isinstance(x, str) for x in cfg[key]):

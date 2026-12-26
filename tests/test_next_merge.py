@@ -804,6 +804,21 @@ class TestWhoseAndWhichRepository(NextBase):
         self.tick()
         self.assertNotIn("no merge queue with a suite", self.board(t))
 
+    def test_clean_review_merges_a_joined_clone_of_the_same_name_is_asked_again(self):
+        """The settings stand under the other clone's id: the join changes the id alone, the name stays."""
+        far = self.other("proj")
+        rid = repoid.meet(far)
+        self.write_cfg(merge_queue={rid: True}, merge_suite={rid: "true"}, review_risk_paths={rid: ["risky/**"]})
+        t = self.ready("a")
+        self.inline = False
+        self.tick()
+        self.assertIn("no merge queue with a suite", self.board(t))
+        name = repoid.name(str(self.repo))
+        repoid.join(str(self.repo), far)
+        self.assertEqual(repoid.name(str(self.repo)), name)
+        self.tick()
+        self.assertNotIn("no merge queue with a suite", self.board(t))
+
     def test_clean_review_merges_never_another_persons_task(self):
         t = self.ready("a")
         with mock.patch.object(orch_merge.orch_owner, "effective_owner", return_value="ana:app:x"):

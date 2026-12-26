@@ -17,10 +17,9 @@ import sys
 import time
 import traceback
 
-from . import config, jobs, merge_gate, mergeq, mergeq_yield, orchestrator, pause, resources, stopall, tasks, worktree
+from . import commit_author, config, jobs, merge_gate, mergeq, mergeq_yield, orchestrator, pause, resources, stopall, tasks, worktree
 from . import mergeq_clones as clones, mergeq_patch as mp
 from .mergeq import requeue_front
-from .orch_base import identity
 
 RETESTS = 5         # re-tests of one batch (main moved, a patch changed, a refusal) before it goes back to the queue
 
@@ -42,7 +41,7 @@ class Run:
         "tree": the tree the suite ran on} or None, failing ids, {task: why it did not merge})."""
         self.out = None                          # this run's suite output (none: it did not run)
         merged, conflicts, head = mp.build(self.repo, self.wt, base,
-                                           [(e["task"], e["head"], e["msg"]) for e in entries], identity(self.cfg))
+                                           [(e["task"], e["head"], e["msg"]) for e in entries], commit_author.batch(self.cfg, entries))
         if conflicts and not check_flake:        # a subset of a batch that merged together: a failure
             return False, None, [], conflicts
         self.n += 1

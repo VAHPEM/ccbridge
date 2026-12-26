@@ -168,7 +168,7 @@ def commit_all(path, message, identity=None, exclude=()):
     if git(["diff", "--cached", "--quiet"], path, check=False).returncode == 0:
         return None
     p = subprocess.run(["git", *_identity_args(identity), "commit", "-q", "-F", "-"], cwd=str(path), input=message,
-                       capture_output=True, text=True, timeout=300)
+                       capture_output=True, text=True, timeout=300, env=author_env((identity or {}).get("author")))
     if p.returncode != 0:
         raise GitError(f"git commit: {(p.stderr or p.stdout).strip()[-800:]}")
     return head(path)
@@ -181,6 +181,12 @@ def _identity_args(identity):
     if (identity or {}).get("email"):
         out += ["-c", f"user.email={identity['email']}"]
     return out
+
+
+def author_env(author):
+    """The environment of a git that commits as `author` {"name", "email"}, its committer as ever; None (inherited) without one.
+    Not an argument: those are shown by `ps` and in git's errors."""
+    return dict(os.environ, GIT_AUTHOR_NAME=author["name"], GIT_AUTHOR_EMAIL=author["email"]) if author else None
 
 
 def can_merge(repo, base_branch):
@@ -203,7 +209,7 @@ def merge_into(repo, branch, base_branch, message, identity=None):
     if git(["merge", "--ff-only", "-q", branch], repo, check=False).returncode == 0:
         return True, f"fast-forwarded {base_branch} to {branch}"
     p = subprocess.run(["git", *_identity_args(identity), "merge", "--no-ff", "-q", "-m", message, branch],
-                       cwd=str(repo), capture_output=True, text=True, timeout=300)
+                       cwd=str(repo), capture_output=True, text=True, timeout=300, env=author_env((identity or {}).get("author")))
     if p.returncode != 0:
         git(["merge", "--abort"], repo, check=False)
         return False, "merge conflict, aborted: " + (p.stdout + p.stderr).strip()[-800:]

@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
 """The window of `ccbridge app`: GTK 3 + WebKitGTK 4.1 through `gi`, imported only in `load_gi` (the suite passes a
-fake one). Everything that needs no window is in `deskapp`.
+fake one). Everything that needs no window is in `deskapp`; the page reaches the board through `deskapp_scheme` (requests)
+and `deskapp_panes` (panes), over the board's socket: no TCP connection is made.
 
 One `Gtk.Application` per user (`APP_ID` on the session bus): a second start only activates the first, which comes to
 the front. The page is WebKit's only one; other origins never load (`on_policy`). In full screen a slim bar at the
@@ -14,7 +15,7 @@ import sys
 import threading
 import time
 
-from . import config, deskapp, orchestrator
+from . import config, deskapp, deskapp_panes, deskapp_scheme, orchestrator
 
 # the board is dark whatever the system says (web/shell.css --p-bg): so is the window before the page has loaded
 BACK = "#0a0d13"
@@ -53,6 +54,7 @@ await new Promise((taken) => ccbTaken.push(taken));
 """
 UNTAKEN = 2           # this many Backspaces on the way to the page: a repeat more would only queue
 ANSWER_S = 1.0
+SMALLEST = (700, 500)
 
 
 def load_gi():
@@ -70,6 +72,11 @@ def in_thread(work):
     threading.Thread(target=work, daemon=True).start()
 
 
+def connect():
+    from . import boardsock
+    return boardsock.connect()
+
+
 class App:
     def __init__(self, g, port, background=in_thread):
         self.g, self.port, self.background = g, int(port), background
@@ -77,6 +84,9 @@ class App:
         self.win = self.web = self.login = None
         self.busy = self.closing = self.on_link = self.pasting = False
         self.down = set()                 # F5 and Backspace while held, by hardware code
+        self.scheme = deskapp_scheme.Scheme(g, self.headers, self.soon)
+        self.panes = deskapp_panes.Panes(connect, self.headers, self.soon,
+                                         lambda script, done: deskapp_scheme.in_page(self.web, script, done))
         self.untaken, self.sent_at = 0, 0.0         # Backspaces the page has not taken yet, when the last one went
         self.app = g.Gtk.Application(application_id=deskapp.APP_ID)
         self.app.connect("activate", self.on_activate)
@@ -86,6 +96,16 @@ class App:
         for sig in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):      # the login record is dropped then too
             self.g.GLib.unix_signal_add(self.g.GLib.PRIORITY_DEFAULT, sig, self.on_signal)
         return self.app.run(None)
+
+    def soon(self, fn, *args):
+        """`fn(*args)` once on GTK's main loop, before it draws: a pane's echo does not wait for a frame."""
+        def once():
+            fn(*args)
+            return False
+        self.g.GLib.idle_add(once, priority=self.g.GLib.PRIORITY_DEFAULT)
+
+    def headers(self):
+        return deskapp.headers(self.port, self.login)
 
     def on_signal(self):
         self.close()
@@ -110,6 +130,7 @@ class App:
         self.win = win = Gtk.ApplicationWindow(application=self.app, title="ccbridge")
         win.get_style_context().add_class("ccwindow")
         win.set_default_size(self.state["width"], self.state["height"])
+        win.set_size_request(*SMALLEST)
         head = Gtk.HeaderBar(title="ccbridge", show_close_button=True)
         head.pack_start(self.button("Reload", self.reload))
         head.pack_end(self.button("Full screen (F11)", self.toggle))
@@ -166,11 +187,11 @@ class App:
         WebKit2 = self.g.WebKit2
         base = str(deskapp.app_dir() / "web")
         data = WebKit2.WebsiteDataManager(base_data_directory=base, base_cache_directory=base + "-cache")
-        # no proxy: the only address is this machine's. Cookies stay in memory: no persistent storage is ever set
-        data.set_network_proxy_settings(WebKit2.NetworkProxyMode.NO_PROXY, None)
         self.ctx = WebKit2.WebContext.new_with_website_data_manager(data)
         self.ctx.connect("download-started", lambda _c, d: d.cancel())
-        web = WebKit2.WebView.new_with_context(self.ctx)
+        self.scheme.register(self.ctx)
+        web = WebKit2.WebView(web_context=self.ctx, user_content_manager=deskapp_scheme.shell(self.g, self.panes.message))
+        deskapp_scheme.no_network(self.g, data, web.get_settings())
         back = self.g.Gdk.RGBA()
         back.parse(BACK)
         web.set_background_color(back)                  # WebKit's own is white until the page paints
@@ -181,6 +202,7 @@ class App:
         web.connect("button-release-event", self.on_release)
         web.connect("create", lambda _w, _a: None)
         web.connect("permission-request", self.on_permission)
+        web.connect("load-changed", self.on_load_changed)
         web.connect("load-failed", self.on_load_failed)
         web.connect("web-process-terminated", self.on_crash)
         return web
@@ -194,7 +216,7 @@ class App:
 
         def work():
             try:
-                why = deskapp.ensure_board(self.port)
+                why = deskapp.ensure_board()
                 login = None if why else deskapp.mint(self.port, self.login)
             except Exception as e:  # noqa: BLE001 - whatever it is, the window shows it
                 why, login = f"{type(e).__name__}: {e}", None
@@ -205,43 +227,36 @@ class App:
         self.busy = False
         if self.closing:                  # closed meanwhile: on_shutdown did not know this login
             deskapp.forget(login)
-        elif why:                         # the covered page may still send its cookie to whatever holds the port
+        elif why:
             deskapp.forget(self.login)    # the next good start makes a new one
             self.login = None
             self.status("The board could not be opened", why, failed=True)
         else:
             self.login = login
-            Soup = self.g.Soup
-            c = Soup.Cookie.new(deskapp.termauth.cookie_name(self.port), login, "127.0.0.1", "/api/term",
-                                deskapp.termauth.MAX_AGE)
-            c.set_http_only(True)
-            c.set_same_site_policy(Soup.SameSitePolicy.STRICT)
-            self.ctx.get_cookie_manager().add_cookie(c, None, self.on_cookie)
+            self.stack.set_visible_child_name("web")
+            if deskapp.own(self.web.get_uri()):
+                self.web.reload()         # the tab Ve was on stays
+            else:
+                self.web.load_uri(deskapp.board_url())
+            self.web.grab_focus()
         return False
-
-    def on_cookie(self, jar, result):
-        try:
-            jar.add_cookie_finish(result)
-        except Exception as e:  # noqa: BLE001 - GLib.Error: the board still opens, its Terminal tab locked
-            print(f"login cookie not set: {e}", file=sys.stderr, flush=True)
-        uri = self.web.get_uri()
-        self.stack.set_visible_child_name("web")
-        if uri and deskapp.own(uri, self.port):
-            self.web.reload()             # the tab Ve was on stays
-        else:
-            self.web.load_uri(deskapp.board_url(self.port))
-        self.web.grab_focus()
 
     def reload(self):
         self.start()                      # the same way as at the start: a stopped board, an ended login
 
     def status(self, title, detail, failed=False):
         self.title.set_text(title)
-        self.detail.set_text(detail)
+        self.detail.set_text(detail.encode("utf-8", "replace").decode())        # a path in it may not be UTF-8: GTK refuses that
         self.again.set_visible(failed)
         self.spinner.set_visible(not failed)
         (self.spinner.stop if failed else self.spinner.start)()
         self.stack.set_visible_child_name("status")
+
+    def on_load_changed(self, _web, event):
+        """Another page is there: the panes of the one before end. Not at STARTED: a load given up before it commits (an outside
+        link clicked while the board is slow) leaves the page shown, and its panes with it."""
+        if event == self.g.WebKit2.LoadEvent.COMMITTED:
+            self.panes.reset()
 
     def on_load_failed(self, _web, _event, uri, error):
         W = self.g.WebKit2
@@ -253,16 +268,17 @@ class App:
 
     def on_crash(self, _web, reason):
         self.untaken = 0
+        self.panes.reset()
         self.status("The page's process ended", str(getattr(reason, "value_nick", reason)), failed=True)
 
     # ---- only the board loads here
     def on_policy(self, web, decision, kind):
         T = self.g.WebKit2.PolicyDecisionType
         if kind == T.RESPONSE:
-            return False
+            return self.no_page(decision)
         act = decision.get_navigation_action()
         uri, new = act.get_request().get_uri(), kind == T.NEW_WINDOW_ACTION
-        todo = deskapp.decide(uri, self.port, act.is_user_gesture(), new)
+        todo = deskapp.decide(uri, act.is_user_gesture(), new)
         if todo == "load" and not new:
             return False                  # WebKit goes on
         decision.ignore()
@@ -270,6 +286,15 @@ class App:
             web.load_uri(uri)
         elif todo == "browser":
             self.browse(uri)
+        return True
+
+    def no_page(self, decision):
+        """The page itself got no answer from the board (`deskapp_scheme` says 502 or 504): the reason with "Try again"."""
+        answer = decision.get_response()
+        if not decision.is_main_frame_main_resource() or answer.get_status_code() < 500:
+            return False
+        decision.ignore()
+        self.status("The board could not be opened", self.scheme.trouble(answer) or "The board answered with an error.", failed=True)
         return True
 
     def browse(self, uri):

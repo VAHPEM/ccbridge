@@ -211,6 +211,8 @@ class TestNewRepo(V2Base):
 
 # ------------------------------------------------------------------------------------------------ F9 wired
 class TestWsIdleWired(V2Base):
+    OVER_PORT = True                                       # it knows the server's socket by its port
+
     def setUp(self):
         super().setUp()
         self.post("/api/term/start", {"repo": self.key, "pane": 0})

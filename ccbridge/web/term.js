@@ -22,7 +22,7 @@
   const PARTS = ["core", "menu", "repos", "top", "conn", "keys", "touch", "pace", "card", "poll", "keep"];                // the view's parts in order, after "base"
   let L = null;                                                        // term_base.js's shared object, once all registered
 
-  /** env: document, window, fetch, setTimeout, clearTimeout, WebSocket, ResizeObserver, loadAsset(url) -> Promise,
+  /** env: document, window, fetch, setTimeout, clearTimeout, openPane, ResizeObserver, loadAsset(url) -> Promise,
    *  getComputedStyle(elem), onChange() (the repo count changed: the board redraws its tab), go(key) (the board
    *  navigates to #/terminal/<key>: a new repository opens). */
   function createTerm(env) {

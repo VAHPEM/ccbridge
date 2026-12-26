@@ -356,13 +356,12 @@ def _threads(old, new, ids, undo):
     """headsup.json: `new` stands for `old` in the collision threads of the tasks `ids`: it owes the answers `old` owed,
     and what `old` had answered (also since the last scan) is answered."""
     from . import orch_aware, orch_headsup
-    path = orch_comm.root() / orch_headsup.STATE
 
     def swap(a, b, only):
         done = []
         with jobs.locked(orch_comm.root() / "headsup.lock"):
-            st = jobs.read_json(path, {})
-            threads = st.get("threads") if isinstance(st, dict) else None
+            st = orch_headsup.raw()
+            threads = st.get("threads")
             threads = {k: t for k, t in (threads if isinstance(threads, dict) else {}).items() if isinstance(t, dict)}
             if threads and isinstance(st.get("scan"), dict):
                 msgs, st["scan"] = orch_aware._Answers().since(st["scan"])
@@ -373,9 +372,9 @@ def _threads(old, new, ids, undo):
                         t[f] = [b if x == a else x for x in t.get(f) or ()]
                     done.append(k)
             if done:
-                jobs.write_json(path, st)
+                orch_headsup.save(st)
         return done
-    if path.exists():
+    if orch_headsup.raw():
         done = swap(old, new, lambda _k, t: set(t.get("tasks") or ()) & ids)
         if done:
             undo.append(lambda: swap(new, old, lambda k, _t: k in done))

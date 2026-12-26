@@ -15,6 +15,7 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import detach  # noqa: E402
+import store_both  # noqa: E402
 from test_eureka_tasks import EurekaBase  # noqa: E402
 from test_tasks import ROOT  # noqa: E402
 
@@ -49,14 +50,14 @@ class TestAb(EurekaBase):
         self.ok("ab", "on")
         ab = config.DEFAULTS["ab_experiment"]
         (self.home / "ab").mkdir(exist_ok=True)
-        self.state_file().write_text(json.dumps({"experiment": ab["name"], "arms": sorted(ab["arms"]),
-                                                 "block_size": ab["block_size"], "remaining": [arm]}))
+        store_both.put_doc(self.state_file(), {"experiment": ab["name"], "arms": sorted(ab["arms"]),
+                                               "block_size": ab["block_size"], "remaining": [arm]})
 
     def state_file(self):
         return self.home / "ab" / "g4-1.json"
 
     def state(self):
-        return json.loads(self.state_file().read_text())
+        return store_both.doc(self.state_file())
 
     def made(self, *more):
         """`task new`, its job ended -> (task, output, the --set items its run was created with)."""
@@ -167,20 +168,23 @@ class TestAb(EurekaBase):
         more = dict(size12, arms=dict(ab["arms"], opus={"model": "opus"}))
         # (the partly used block, what changed): every name left in the old block is still a valid arm
         for old, new in ((ab, size3), (size3, ab), (size12, more)):
-            self.state_file().unlink(missing_ok=True)
+            if tasks.on() or self.state_file().exists():
+                store_both.put_doc(self.state_file(), None)
             ab_experiment.draw(old)
             n = new["block_size"]
             self.assertEqual(Counter(ab_experiment.draw(new) for _ in range(n)),
                              dict.fromkeys(new["arms"], n // len(new["arms"])))
             self.assertEqual(self.state()["remaining"], [])
-        self.state_file().unlink()
+        store_both.put_doc(self.state_file(), None)
         ab_experiment.draw(ab)
         two = dict(ab, arms={"control": {}, "opus": {"model": "opus"}})
         want = {"control": 3, "opus": 3}
         self.assertEqual(Counter(ab_experiment.draw(two) for _ in range(6)), want)
         for broken in ("{", "[]", json.dumps(dict(self.state(), remaining=[["x"]])),
                        json.dumps(dict(self.state(), remaining=5))):
-            self.state_file().write_text(broken)
+            if tasks.on() and broken == "{":
+                continue                                            # no row can say that
+            store_both.put_doc(self.state_file(), json.loads(broken)) if tasks.on() else self.state_file().write_text(broken)
             self.assertEqual(Counter(ab_experiment.draw(two) for _ in range(6)), want, broken)
 
     # --- eligibility -------------------------------------------------------------------------------------------------
@@ -330,8 +334,8 @@ class TestAbMulti(TestAb):
     def force(self, name, arms, arm, block_size):
         """The next draw of experiment `name` is `arm`."""
         (self.home / "ab").mkdir(exist_ok=True)
-        (self.home / "ab" / f"{name}.json").write_text(json.dumps(
-            {"experiment": name, "arms": sorted(arms), "block_size": block_size, "remaining": [arm]}))
+        store_both.put_doc(self.home / "ab" / f"{name}.json",
+                           {"experiment": name, "arms": sorted(arms), "block_size": block_size, "remaining": [arm]})
 
     def check(self, old=None, more=()):
         config.check_abs({"ab_experiment": dict(config.DEFAULTS["ab_experiment"], **(old or {})),
@@ -449,11 +453,11 @@ class TestAbMulti(TestAb):
     def test_ab_multi_assign_repos_filter(self):
         self.write_cfg(ab_experiments=[dict(P1, repos=["elsewhere"])])
         self.force("g9-1", P1["arms"], "p1", 2)
-        before = (self.home / "ab" / "g9-1.json").read_text()
+        before = store_both.doc(self.home / "ab" / "g9-1.json")
         t, out, _sets = self.made()
         self.assertEqual(("ab" in t.data, t.data["ab_all"], t.data["features"]), (False, [], []))
         self.assertNotIn("A/B", out)
-        self.assertEqual((self.home / "ab" / "g9-1.json").read_text(), before)     # no draw used up
+        self.assertEqual(store_both.doc(self.home / "ab" / "g9-1.json"), before)     # no draw used up
         self.write_cfg(ab_experiments=[dict(P1, repos=["elsewhere", self.repo.name])])
         t, _out, _sets = self.made()
         self.assertEqual((t.data["ab"]["arm"], t.data["features"]), ("p1", ["handoff", "logfilter"]))
@@ -475,15 +479,15 @@ class TestAbMulti(TestAb):
     def test_ab_multi_assign_draws_are_independent(self):
         a, b = dict(P1, name="exp-a", block_size=6), dict(P1, name="exp-b", block_size=4)
         seq = [ab_experiment.draw(a) for _ in range(3)]
-        state_a = (self.home / "ab" / "exp-a.json").read_text()
-        rest = json.loads(state_a)["remaining"]
+        state_a = store_both.doc(self.home / "ab" / "exp-a.json")
+        rest = state_a["remaining"]
         for _ in range(9):                                          # drawing in b leaves a's sequence alone
             ab_experiment.draw(b)
-        self.assertEqual((self.home / "ab" / "exp-a.json").read_text(), state_a)
+        self.assertEqual(store_both.doc(self.home / "ab" / "exp-a.json"), state_a)
         seq += [ab_experiment.draw(a) for _ in range(3)]
         self.assertEqual(seq[3:], rest)
         self.assertEqual(Counter(seq), {"control": 3, "p1": 3})
-        self.assertEqual(json.loads((self.home / "ab" / "exp-b.json").read_text())["remaining"].__len__(), 3)
+        self.assertEqual(len(store_both.doc(self.home / "ab" / "exp-b.json")["remaining"]), 3)
         model, sets, got = ab_experiment.assign([a, b], "", ["k=v"])
         self.assertEqual([g["experiment"] for g in got], ["exp-a", "exp-b"])
         self.assertEqual((model, sets), ("", ["k=v"]))

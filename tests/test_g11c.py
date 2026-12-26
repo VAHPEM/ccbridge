@@ -6,8 +6,10 @@ snapshot (`review_snap`). Against the fake beacon. Every test name contains `g11
 import json
 import os
 import re
+import socket
 import subprocess
 import sys
+import tempfile
 import time
 from pathlib import Path
 from unittest import mock
@@ -47,6 +49,21 @@ class G11CBase(ReviewBase):
 
     def inproc(self):
         return mock.patch.dict(os.environ, self.env)
+
+
+def leave_special(folder):
+    """A test board's `run/board.sock`, a FIFO and, beside them, a file and a link to the socket."""
+    (folder / "run").mkdir(parents=True)
+    old = os.getcwd()
+    os.chdir(folder / "run")                     # a socket's path has at most 107 bytes
+    try:
+        with socket.socket(socket.AF_UNIX) as s:
+            s.bind("board.sock")
+        os.mkfifo("pipe")
+        os.symlink("board.sock", "link")
+        Path("board.json").write_text("{}")
+    finally:
+        os.chdir(old)
 
 
 # --- (a)(ii) auto continue ----------------------------------------------------------------------------------------
@@ -545,6 +562,44 @@ class TestSnapshot(G11CBase):
         pre = impl.p("reviews") / rev.id / "pre" / "untracked"
         self.assertEqual((pre / "sub" / "inner.txt").read_text(), "nested work\n")
         self.assertFalse((pre / "sub" / ".git").exists())
+
+    def only_files_and_links(self, run):
+        self.assertEqual(sorted(os.listdir(run)), ["board.json", "link"])
+        self.assertEqual((run / "board.json").read_text(), "{}")
+        self.assertEqual(os.readlink(run / "link"), "board.sock")
+
+    def test_g11c_snapshot_leaves_out_sockets_and_fifos(self):
+        impl = self.settled_task()
+        wd = Path(impl.data["workdir"])
+        leave_special(wd / "home")
+        subprocess.run(["git", "init", "-q", str(wd / "sub")], check=True)
+        leave_special(wd / "sub" / "home")
+        (wd / "sub" / "inner.txt").write_text("nested work\n")
+        rev, p = self.review_new(impl)
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        pre = impl.p("reviews") / rev.id / "pre" / "untracked"
+        self.only_files_and_links(pre / "home" / "run")
+        self.only_files_and_links(pre / "sub" / "home" / "run")
+        self.assertEqual(sorted(os.listdir(pre / "sub")), ["home", "inner.txt"])
+
+    def test_g11c_snapshot_apply_leaves_out_sockets_and_fifos(self):
+        impl, rev = self.reviewed([finding("F1")])
+        src = Path(rev.data["workdir"]) / "review"
+        leave_special(src / "f1" / "home")
+        p = self.apply(impl, rev)
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        dest = impl.p("reviews") / rev.id
+        self.only_files_and_links(dest / "f1" / "home" / "run")
+        self.assertLessEqual(set(os.listdir(src)) - {"tree"}, set(os.listdir(dest)))
+
+    def test_g11c_snapshot_names_no_copy_can_bring(self):
+        from ccbridge import review_snap
+        with tempfile.TemporaryDirectory() as d:
+            leave_special(Path(d))
+            names = os.listdir(os.path.join(d, "run"))
+            self.assertEqual(sorted(review_snap.special(os.path.join(d, "run"), names + ["gone"])),
+                             ["board.sock", "pipe"])
+        self.assertEqual(review_snap.special("/dev", ["null"]), ["null"])
 
     def test_g11c_snapshot_kept_by_apply_and_dropped_by_a_refused_review(self):
         impl, rev = self.reviewed([finding("F1")])

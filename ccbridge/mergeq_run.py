@@ -17,9 +17,10 @@ import sys
 import time
 import traceback
 
-from . import commit_author, config, jobs, merge_gate, mergeq, mergeq_yield, orchestrator, pause, resources, stopall, tasks, worktree
+from . import commit_author, config, merge_gate, mergeq, mergeq_store, mergeq_yield, orchestrator, pause, stopall, tasks, worktree
 from . import mergeq_clones as clones, mergeq_patch as mp
 from .mergeq import requeue_front
+from .mergeq_take import _arbiter, take  # noqa: F401 - the tests' names for them
 
 RETESTS = 5         # re-tests of one batch (main moved, a patch changed, a refusal) before it goes back to the queue
 
@@ -36,12 +37,18 @@ class Run:
     def note(self, text):
         mergeq.log_event(self.name, f"{self.id}: {text}")
 
+    def still_ours(self):
+        """Before `wt` is cleared: `Replaced` when it is another runner's by now."""
+        mergeq_store.still_ours(self.name)
+
     def test(self, base, entries, check_flake=False):
         """Suite on base + entries' prepared commits, merged in order. -> (passed, {"head": the tested commit,
         "tree": the tree the suite ran on} or None, failing ids, {task: why it did not merge})."""
         self.out = None                          # this run's suite output (none: it did not run)
+        ident = mergeq_store.steady(lambda: commit_author.batch(self.cfg, entries))     # before `still_ours`: it may wait for the store
+        self.still_ours()
         merged, conflicts, head = mp.build(self.repo, self.wt, base,
-                                           [(e["task"], e["head"], e["msg"]) for e in entries], commit_author.batch(self.cfg, entries))
+                                           [(e["task"], e["head"], e["msg"]) for e in entries], ident)
         if conflicts and not check_flake:        # a subset of a batch that merged together: a failure
             return False, None, [], conflicts
         self.n += 1
@@ -100,56 +107,6 @@ def _result(name, e, state, detail, **extra):
     mergeq.update(name, lambda st: mergeq.add_result(st, e["task"], state, detail, **merge_gate.mark(st, e), **extra))
 
 
-def take(name, n):
-    """A running batch whose runner is gone goes back to the front; then up to `n` entries (`_arbiter`; fifo: FIFO;
-    one base branch) become the running batch. -> its entries ([] = nothing to do)."""
-    cfg = config.load()
-
-    def fn(st):
-        front, datas = set(), {}
-        if st.get("running"):
-            back = mergeq.in_batch(st)                               # a result since it began: its owner was told
-            ids = {e["task"] for e in back}
-            st["queue"] = back + [e for e in st["queue"] if e["task"] not in ids]
-            st["running"], front = None, ids
-        live = []
-        for e in st["queue"]:
-            try:
-                t = tasks.resolve(e["task"])
-            except Exception:  # noqa: BLE001 - a deleted dossier leaves the queue
-                continue
-            if t.status() not in tasks.FINAL:
-                datas[t.id] = d = t.data
-                live.append(dict(e, base_branch=d.get("base_branch"), repo=clones.first(d.get("repo"))))
-        live = _arbiter(live, datas, front, cfg)
-        batch = []
-        for e in live:
-            if len(batch) < max(1, n) and (not batch or (e["base_branch"], e["repo"]) == (batch[0]["base_branch"],
-                                                                                         batch[0]["repo"])):
-                batch.append(e)
-        st["queue"] = [e for e in live if e not in batch]
-        if batch:
-            st["seq"] = int(st.get("seq") or 0) + 1
-            st["running"] = {"id": f"b{st['seq']}", "entries": batch, "since": jobs.now_iso(), "since_ts": time.time(),
-                             "tasks": [e["task"] for e in batch], "base": None, "out": None}
-            gone = mergeq.prune_runs(name, st)          # under the state's flock: no batch starts meanwhile
-            if gone:
-                mergeq.log_event(name, f"runs/ pruned: {len(gone)} old suite output(s)")
-        return batch, (st["running"] or {}).get("id")
-    return mergeq.update(name, fn)
-
-
-def _arbiter(live, datas, front, cfg):
-    """`live` in `resources.arbiter_order` (plan priority, aging); a lost batch (`front`) first; fifo: as is."""
-    rest = [e for e in live if e["task"] not in front]
-    if resources.is_fifo(cfg) or len(rest) < 2:
-        return live
-    alld = dict({t.id: t.data for t in tasks.all_tasks()}, **datas)
-    last = resources.owner_last_starts(alld)
-    ws = [dict(resources.waiter(datas[e["task"]], e.get("enqueued_ts"), alld, last), entry=e) for e in rest]
-    return [e for e in live if e["task"] in front] + [w["entry"] for w in resources.arbiter_order(ws, time.time(), cfg)]
-
-
 def run_batch(run, entries):
     for _ in range(RETESTS):
         entries = _prepare(run, entries)
@@ -178,10 +135,6 @@ def run_batch(run, entries):
                 f"changing): `ccbridge merge enqueue {e['task']}` again once it is still")
 
 
-def _changed(t):
-    return worktree.git(["status", "--porcelain", "-uall"], t.data["workdir"]).stdout
-
-
 def _prepare(run, entries):
     """Each entry's finish up to its merge (`finish_prepare`: every refusal check, teardown, the finish commit on
     its branch; again on a prepared task: nothing new). A refusal or an error: that task leaves the batch with its
@@ -190,14 +143,19 @@ def _prepare(run, entries):
     for e in merge_gate.staying(run, entries):      # a rule's entry is asked again first; one by hand passes
         try:
             t = tasks.resolve(e["task"])
-            lines, res = orchestrator.finish_prepare(t, run.cfg, commit=True, message=e.get("message"),
-                                                     trailers=e.get("trailers"), queued=True)
+            tries = []
+            lines, res = mergeq_store.steady(lambda: tries.append(1) or orchestrator.finish_prepare(
+                t, run.cfg, commit=True, message=e.get("message"), trailers=e.get("trailers"), queued=True))
             head = clones.head(run.repo, t.data)
+            if len(tries) > 1 and not res["commit"]:        # the try the store left made the commit, and nobody was told
+                res["commit"] = t.data.get("queue_commit") or head
             if res["commit"]:
-                t.update(queue_commit=res["commit"])
-                t.note(f"merge queue: prepared (batch {run.id}): " + " | ".join(lines))
-            out.append(dict(e, head=head, msg=orchestrator.merge_message(t, res["trailers"]), status=_changed(t),
+                mergeq_store.steady(lambda: t.update(queue_commit=res["commit"]))
+                mergeq_store.steady(lambda: t.note(f"merge queue: prepared (batch {run.id}): " + " | ".join(lines)))
+            out.append(dict(e, head=head, msg=orchestrator.merge_message(t, res["trailers"]), status=clones.changed(t.data),
                             commit=res["commit"] or t.data.get("queue_commit")))
+        except mergeq_store.gave_up():      # the store's failure, not the task's: the batch is taken up again
+            raise
         except Exception as ex:  # noqa: BLE001 - one task's refusal or failure: that task only, nothing merged
             _result(run.name, e, "refused", f"finish refused or failed before any merge ({run.branch} unchanged; "
                     f"the task stays finishable): {ex}")
@@ -257,15 +215,16 @@ def _merge(run, base, entries, tested):
     if mp.rev(run.repo, run.branch) != base:
         run.note(f"{run.branch} moved since the test: re-test ({run.branch} not moved by the queue)")
         return entries
-    refused, changed = [], []
+    refused, changed, docs = [], [], {}
     for e in entries:
         t = tasks.resolve(e["task"])
+        docs[e["task"]] = d = t.data
         why = orchestrator.merge_refusal(t, run.cfg) or merge_gate.why(run, e, t)
         if why:
             _result(run.name, e, "refused", f"finish refused ({run.branch} unchanged; the task stays finishable): "
                     f"{why}")
             refused.append(e)
-        elif clones.head(run.repo, t.data) != e["head"] or _changed(t) != e["status"]:
+        elif clones.head(run.repo, d) != e["head"] or clones.changed(d) != e["status"]:
             changed.append(e["task"])
     if refused or changed:
         run.note(f"not merged ({run.branch} unchanged), re-test: " + "; ".join(
@@ -275,11 +234,23 @@ def _merge(run, base, entries, tested):
         run.note(f"the merge result's tree {got[:10]} is not the tested tree {tested['tree'][:10]}: {run.branch} "
                  "unchanged, re-test")
         return entries
+    ff = {"head": tested["head"], "tree": tested["tree"], "ts": time.time(), "repo": str(run.repo),
+          "branch": run.branch, "out": tested["out"], "commits": {e["task"]: e["commit"] for e in entries}}
+    if mergeq_store.db():
+        ff["was"] = {e["task"]: [e["head"], clones.mark(e["status"])] for e in entries}
+    mergeq_store.about_to(run.name, ff)                   # store on: before main moves, so a merge is never repeated
     if len(stay := merge_gate.last_call(run, entries)) < len(entries):
+        mergeq_store.about_to(run.name)
         return stay
+    # store on: the runner may have waited for it since its look at the worktrees: once more, and from here to the fast-forward only git is asked
+    if late := [x for x, d in docs.items() if mergeq_store.db() and clones.late(ff, d)]:
+        mergeq_store.about_to(run.name)
+        run.note(f"not merged ({run.branch} unchanged), re-test: {', '.join(late)} changed after the test")
+        return entries
     cur = worktree.current_branch(run.repo)         # right before: a fast-forward moves the checked-out branch
     p = worktree.git(["merge", "--ff-only", "-q", tested["head"]], run.repo, check=False) if cur == run.branch else None
     if p is None or p.returncode != 0:
+        mergeq_store.about_to(run.name)
         if mp.rev(run.repo, run.branch) != base:
             run.note(f"{run.branch} moved before the fast-forward: re-test")
             return entries
@@ -292,8 +263,7 @@ def _merge(run, base, entries, tested):
         return []
     if mp.rev(run.repo, run.branch) != tested["head"]:
         run.note(f"{run.branch} is not the tested {tested['head'][:10]} after the fast-forward: check {run.branch}")
-    ff = run.ff = {"head": tested["head"], "tree": tested["tree"], "ts": time.time(), "repo": str(run.repo),
-                   "branch": run.branch, "out": tested["out"], "commits": {e["task"]: e["commit"] for e in entries}}
+    run.ff = ff = dict(ff, ts=time.time())
     try:                                # `run.ff`: a runner error from here on: finish, never `failed` (`_work`)
         mergeq.update(run.name, lambda st: st["running"] and st["running"].update(ff=ff))  # a restart: finish
     except Exception as ex:  # noqa: BLE001 - the record only serves crash recovery: close now all the same
@@ -308,12 +278,14 @@ def _close(cfg, name, bid, entries, ff, n, after=""):
     for e in entries:
         line = (f"merged into {ff['branch']} (batch {bid}, {n} task(s), {ff['branch']} fast-forwarded to "
                 f"the tested {ff['head'][:10]}{after}, suite {ff['out']})")
-        try:
+        def close(e=e, line=line):
             t = tasks.resolve(e["task"])
             if t.status() not in tasks.FINAL:
                 lines = orchestrator.finish_close(t, cfg, ["merge queue: " + line],
-                                                  {"commit": ff["commits"][e["task"]], "merged": True}, queued=True)
+                                                  {"commit": ff["commits"][e["task"]], "merged": True, "late": lambda d: clones.late(ff, d)}, queued=True)
                 mergeq.log_quiet(name, f"{bid}: {e['task']} finished: " + " | ".join(lines)[:600])
+        try:
+            mergeq_store.steady(close)
         except Exception as ex:  # noqa: BLE001 - the tested tree is on main: report, never undo
             line += f"; WARNING: closing the task failed: {ex}"
             mergeq.log_quiet(name, f"{bid}: {e['task']}: {line}")
@@ -334,7 +306,10 @@ def recover_ff(name, cfg):
     untold, e.g. untested after a bisection) go back to the queue's front. -> True when the batch was finished."""
     st = mergeq.read(name)
     lost = st.get("running") or {}
-    ff = lost.get("ff")
+    ff, about = lost.get("ff"), lost.get("about")
+    if about and not ff and not mp.ff_gone(about):          # merged in git, not yet in the store's table
+        ff = about
+        mergeq.update(name, lambda st: st["running"] and st["running"].update(ff=ff))
     if not ff:
         return False
     bid = lost.get("id")
@@ -356,6 +331,11 @@ def recover_ff(name, cfg):
 
 
 def main(name):
+    with mergeq_store.runner_waits():
+        return _main(name)
+
+
+def _main(name):
     """Run batches while work is queued (queued as the lock is released: lock again); code changed: `exec_runner`."""
     start = mergeq.code_fingerprint()       # the code this process runs, read once: each fresh process takes its own
     while True:
@@ -363,10 +343,13 @@ def main(name):
         if fd is None:
             return 0                        # another runner holds the repo's lock: it does the work
         try:
+            mergeq_store.sign(fd)
             stale = _work(name, start)
         finally:
-            mergeq.update(name, lambda st: st.update(runner=None))
-            os.close(fd)
+            try:
+                mergeq_store.release(name)
+            finally:
+                os.close(fd)
         if pause.no_merge() or not mergeq.needs_runner(mergeq.read(name)):
             return 0
         start = mergeq.exec_runner(name, stale, start)  # stale: a fresh process; back: not, or exec failed
@@ -396,6 +379,12 @@ def _work(name, start=None):
             requeue_front(name, mergeq.in_batch(mergeq.read(name)))
             run.note(f"{pause.cut_by()}: back to the queue's front")
             return
+        except mergeq_store.Replaced:       # the queue and `wt` are the new runner's
+            run, keep = None, True
+            raise
+        except mergeq_store.gave_up() as ex:    # the batch stays: finished when main has moved, else run again
+            keep = True
+            print(f"merge queue: batch {bid}: {ex}: it is taken up again", file=sys.stderr, flush=True)
         except Exception as ex:  # noqa: BLE001 - a broken batch must not loop the runner forever
             traceback.print_exc()
             mergeq.log_quiet(name, f"{bid}: runner error: {ex}")
@@ -404,10 +393,12 @@ def _work(name, start=None):
             if not ff:
                 _fail_pending(name, entries, since, f"merge queue error: {ex}")
         finally:
+            if not keep:                    # first: one that was replaced learns it here, and leaves `wt` alone
+                mergeq.update(name, lambda st: st.update(running=None))
+            elif run is not None:
+                run.still_ours()
             if run is not None:
                 mp.drop_worktree(run.repo, run.wt)
-            if not keep:
-                mergeq.update(name, lambda st: st.update(running=None))
 
 
 def _after_ff_error(name, cfg, bid, entries, since, ff, ex):

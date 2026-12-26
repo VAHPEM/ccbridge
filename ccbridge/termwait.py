@@ -194,8 +194,8 @@ def _waiting_stored(who):
     reads files until its step of the store (docs/design/STORE.md 5, step 4)."""
     from . import boardfacts, mergeq, orch_aware, pause, repoid_now, store_names, webparts, webread, webruns
     held, queued, renames, root, out = None, set(), repoid_now.rows(), boardfacts.board_root(), {}
-    for name in mergeq.names():
-        batch, queue = boardfacts.queues(mergeq.read(name))
+    for _name, st in mergeq.states():
+        batch, queue = boardfacts.queues(st)
         queued |= {*batch, *queue}
     for tid, d in store_names.open_docs().items():
         dirs = who.get(orch_aware.owner_of(webruns._T(tid, d))) if tid not in queued else None

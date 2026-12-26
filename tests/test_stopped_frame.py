@@ -11,8 +11,10 @@ from pathlib import Path
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from ccbridge import ptyhost, termframe, termsess, webterm  # noqa: E402
+from test_web_terminal import NODE, run_node  # noqa: E402
 
 E = b"\x1b"
 ENTER = E + b"[?1049h"
@@ -199,6 +201,7 @@ class StoppedFrame(unittest.TestCase):
         self.assertEqual(b"".join(ws.out), data)
 
     # criterion 4: a resumed pane draws from a clean state
+    @unittest.skipIf(NODE is None, "node not installed")
     def test_stopped_frame_resume_gets_raw_replay_and_page_resets(self):
         data = START + FRAME2 + EXIT
         d = Path(tempfile.mkdtemp(prefix="ccb-stopped-frame-"))
@@ -207,9 +210,28 @@ class StoppedFrame(unittest.TestCase):
             self.assertEqual(termsess.replay("k", 2), data)  # the restart prelude: the stored stream, untrimmed
         os.unlink(d / "replay.bin")
         os.rmdir(d)
-        js = (Path(webterm.__file__).parent / "web" / "term_conn.js").read_text()
-        opened = js[js.index('ws.addEventListener("open"'):]
-        self.assertIn("p.term.reset();", opened[:opened.index("});")])
+        # the page's own files under node: every stream's opening empties a terminal that was written to, before its
+        # first byte (bytes left from the old stream, or a reset after the new ones, would show in the texts)
+        out = run_node("""
+          const p = (s) => ({state: s, exit_code: null});
+          const t = await H.boot({hash: "#/terminal/mast", panes: {mast: [null, p("running"), p("stopped")]}});
+          const shown = () => [1, 2].map((n) => t.xOf(n).text());
+          const xs = [1, 2].map((n) => t.xOf(n)), first = [1, 2].map((n) => t.wsOf(n)), steps = [];
+          xs[1].write(new Uint8Array(Buffer.from("LEFT")));        // the stopped pane's terminal, before its replay opens
+          await t.openAll(); steps.push(shown());
+          first[0].bin("LIVE"); first[1].bin("FRAME"); steps.push(shown());
+          first[0].drop(); await t.settle();                      // the running pane's stream breaks: a new one
+          for (let i = 0; i < 5 && t.wsOf(1) === first[0]; i++) await t.timers.fire();
+          t.btn(t.cards().find((c) => c.getAttribute("data-k") === "pane2"), "Start").click();      // the resume
+          await t.settle(); steps.push(shown());
+          const next = [1, 2].map((n) => t.wsOf(n));
+          await t.openAll(); steps.push(shown());
+          next[0].bin("AGAIN"); next[1].bin("RESUMED"); steps.push(shown());
+          return {steps, fresh: next.map((w, i) => w !== first[i]), same: [1, 2].map((n, i) => t.xOf(n) === xs[i])};
+        """)
+        self.assertEqual(out["fresh"], [True, True])         # new streams,
+        self.assertEqual(out["same"], [True, True])          # on the same terminals
+        self.assertEqual(out["steps"], [["", ""], ["LIVE", "FRAME"], ["LIVE", "FRAME"], ["", ""], ["AGAIN", "RESUMED"]])
         # and nothing of the trim is left on: alternate screen aside, every input mode is off
         on, kitty = modes_after(termframe.last_frame(data))
         self.assertEqual([m for m in INPUT_MODES if on.get(m)], [])

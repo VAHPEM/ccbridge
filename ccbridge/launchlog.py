@@ -266,9 +266,32 @@ def prune(record, loaded, now=None):
         os.close(fd)
 
 
+KEY, _last = "stopall.notrec", {}
+
+
+def _kv():
+    """`store_kv` with config `store` on, else None."""
+    from . import tasks
+    if not tasks.on():
+        return None
+    from . import store_kv
+    return store_kv
+
+
 def save_notrec(home, items, now=None):
-    """The last look's launchd jobs found under a ccbridge path but not in the record (stopall-notrec.json, 0600)."""
+    """The last look's launchd jobs found under a ccbridge path but not in the record (stopall-notrec.json, 0600). Config `store` on: the
+    document `stopall.notrec`, the machine's, without what a job runs (`what` may name arguments, and every role reads the row); it
+    is written only when the list changed, and a store that is away keeps no Stop all from its work."""
     import json
+    if (kv := _kv()) is not None:
+        items = [dict(x, what=f"launchd job {x.get('label')}") for x in items]
+        _last["items"] = items
+        try:
+            kv.change(KEY, lambda d: d if isinstance(d, dict) and d.get("items") == items else {
+                "at": time.time() if now is None else now, "items": items})
+        except kv.store.orch_base.OrchestratorError:       # away, or a dry run where nothing may be written
+            pass
+        return
     path = os.path.join(str(home), NOTREC)
     tmp = f"{path}.tmp{os.getpid()}"
     fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o600)
@@ -280,11 +303,17 @@ def save_notrec(home, items, now=None):
 def notrec(home):
     """-> [{"kind", "label", "what", "why"}] the last look listed as not by record; [] when none / unreadable."""
     import json
-    try:
-        with open(os.path.join(str(home), NOTREC), encoding="utf-8") as fh:
-            d = json.load(fh)
-    except (OSError, ValueError):
-        return []
+    if (kv := _kv()) is not None:
+        try:
+            d = kv.read(KEY)
+        except kv.store.StoreError:
+            d = _last                           # what this process saw
+    else:
+        try:
+            with open(os.path.join(str(home), NOTREC), encoding="utf-8") as fh:
+                d = json.load(fh)
+        except (OSError, ValueError):
+            return []
     items = d.get("items") if isinstance(d, dict) else None
     return [x for x in items if isinstance(x, dict)] if isinstance(items, list) else []
 

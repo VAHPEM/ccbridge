@@ -121,6 +121,13 @@ def sees_sql(column):
     return f"NOT EXISTS (SELECT 1 FROM repos seen WHERE {column} IN (seen.key, seen.path) AND seen.person <> %(person)s)"
 
 
+def owners_sql(*columns):
+    """The same question for a look that many share: whose private repository one of `columns` names, as the text of a JSON list. A list
+    shows a row when nobody but the person who looks is in it."""
+    return ("(SELECT coalesce(json_agg(seen.person), '[]') FROM repos seen WHERE seen.person IS NOT NULL "
+            f"AND ({' OR '.join(f'{c} IN (seen.key, seen.path)' for c in columns)}))::text")
+
+
 def sees(tx, person, repo):
     """Whether `repo` (key or path) is on this person's lists: shared, his own, or not known to be anybody's."""
     return tx.one(f"SELECT {sees_sql('%(repo)s')} AS yes", {"repo": repo, "person": person})["yes"]

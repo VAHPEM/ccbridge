@@ -5,7 +5,7 @@ queue holds work and none runs (a batch whose runner died is re-run from the sta
 import os
 import time
 
-from . import jobs, merge_gate, mergeq, mergeq_clones, mergetry, orch_ident, orch_owner, orch_person, repoid, review_need
+from . import jobs, merge_gate, mergeq, mergeq_clones, mergeq_store, mergetry, orch_ident, orch_owner, orch_person, repoid, review_need, tasks
 from .orch_base import OrchestratorError, refuse_inside_worker
 from .orch_finish import finish_checks
 
@@ -76,10 +76,12 @@ def enqueue(t, cfg, trailers=None, message=None, rule=BY_HAND):
         """Printed, never a refusal; before the runner may start."""
         rn = review_need.warning(cfg, t, fresh=True)
         return [f"WARNING (not blocking): {rn['line']}"] if rn and rn["kind"] != "none" else []
-    where = None if rule else merge_gate.take_over(name, t.id, trailers, message)
+    with tasks.together([t]):               # store on: the entry and what the task says of it are saved together, here and below
+        where = None if rule else merge_gate.take_over(name, t.id, trailers, message)
+        if where:
+            t.note(f"merge queue: its entry in {name} is one by hand now")
+            t.log_decision("merge enqueue", t.id, f"queue={name}; the rule's entry is one by hand now", "")
     if where:
-        t.note(f"merge queue: its entry in {name} is one by hand now")
-        t.log_decision("merge enqueue", t.id, f"queue={name}; the rule's entry is one by hand now", "")
         warn = warned()
         return [f"{t.id} was in the merge queue of {name} by rule; its entry is one by hand now" + (
             " (its batch runs already: the commit message stays)" if where == "batch" and (message or trailers) else "")
@@ -103,12 +105,13 @@ def enqueue(t, cfg, trailers=None, message=None, rule=BY_HAND):
             return False
         st["queue"].append(entry)
         return len(st["queue"])
-    pos = mergeq.update(name, fn)
-    if pos is False:
-        raise OrchestratorError(f"task {t.id} is already in the merge queue of {name}")
-    queued()
-    t.note(f"merge queue: enqueued in {name} (position {pos})")
-    t.log_decision(("by rule: " if rule else "") + "merge enqueue", t.id, f"queue={name}; position={pos}", "")
+    with tasks.together([t]):
+        pos = mergeq.update(name, fn)
+        if pos is False:
+            raise OrchestratorError(f"task {t.id} is already in the merge queue of {name}")
+        queued()
+        t.note(f"merge queue: enqueued in {name} (position {pos})")
+        t.log_decision(("by rule: " if rule else "") + "merge enqueue", t.id, f"queue={name}; position={pos}", "")
     return [f"queued {t.id} in the merge queue of {name} (position {pos}); `ccbridge watch --task {t.id}` says "
             "merge_done / merge_failed / merge_conflict"] + mergeq.ensure_runner(name) + warn
 
@@ -159,15 +162,16 @@ def dequeue(t, why=None):
         return pos
     find(mergeq.read(name))                 # a repo without a queue: refused before its folder is made
     why = " ".join((why or "").split())
-    undo = merge_gate.hold(t, name, why)    # before it leaves: a rule never finds it free and unmarked
-    try:
-        pos = mergeq.update(name, fn)       # fn raises: nothing written
-    except BaseException:
-        undo()
-        raise
-    mergeq.log_quiet(name, f"{t.id} dequeued by {me} (was position {pos})" + (f": {why}" if why else ""))
-    t.note(f"merge queue: taken out of {name} (was position {pos})" + (f": {why}" if why else ""))
-    t.log_decision("merge dequeue", t.id, f"queue={name}; position={pos}", why)
+    with tasks.together([t]):
+        undo = merge_gate.hold(t, name, why)    # before it leaves: a rule never finds it free and unmarked
+        try:
+            pos = mergeq.update(name, fn)       # fn raises: nothing written
+        except BaseException:
+            tasks.on() or undo()                # store on: the transaction takes it back
+            raise
+        mergeq.log_quiet(name, f"{t.id} dequeued by {me} (was position {pos})" + (f": {why}" if why else ""))
+        t.note(f"merge queue: taken out of {name} (was position {pos})" + (f": {why}" if why else ""))
+        t.log_decision("merge dequeue", t.id, f"queue={name}; position={pos}", why)
     return [f"took {t.id} out of the merge queue of {name} (was position {pos}); `ccbridge merge enqueue {t.id}` "
             "queues it again"]
 
@@ -187,40 +191,45 @@ def merge_items():
         return []
 
 
-def merge_status(repo=None):
-    """`merge status [--repo R]`: each queue, its running batch and its last results. -> text."""
-    names = [mergeq.folder_from(repo)] if repo else mergeq.names()
-    if not names:
-        return "no merge queue has been used yet"
-    out = []
-    for n in names:
-        st = mergeq.read(n)
-        alive = mergeq.runner_alive(st)
-        r = st.get("runner") or {}
-        out.append(f"merge queue {n} ({st.get('repo') or '?'}): {len(st['queue'])} queued; runner "
-                   + (f"{r.get('pid')} since {r.get('since')}" if alive else "none")
-                   + f"; flakes {st.get('flakes', 0)}")
-        for i, e in enumerate(st["queue"], 1):
-            out.append(f"  {i}. {e['task']} (enqueued {e.get('enqueued')})")
-        if alive and (st.get("restore_wait") or {}).get("text"):         # mergeq_yield: before a batch starts
-            out.append(f"  {st['restore_wait']['text']}")
-        b = st.get("running")
-        if b:
-            out.append(f"  running batch {b.get('id')}: {', '.join(b.get('tasks') or [])} on base "
-                       f"{(b.get('base') or '?')[:10]} since {b.get('since')}; suite output {b.get('out') or '-'}"
-                       + ("" if alive else " (runner gone: the next tick / watch / enqueue re-runs it)"))
-        for res in (st.get("results") or [])[-STATUS_RESULTS:]:
-            out.append(f"  {res.get('when')} {mergeq.event_line(res)}")
-        log = mergeq.qdir(n) / "events.log"
-        if os.path.exists(log):
-            out.append(f"  log: {log}")
+def merge_status(repo=None, log=False):
+    """`merge status [--repo R] [--log]`: each queue, its running batch and its last results (`log`: the newest lines of its log). -> text."""
+    one = mergeq.folder_from(repo) if repo else None
+    if one and (db := mergeq_store.db()) and not db.shown(one):
+        return f"merge queue {one}: a private repository of somebody else"
+    states = [(one, mergeq.read(one))] if repo else mergeq.states()
+    return "\n".join(status_of(n, st, log) for n, st in states) or "no merge queue has been used yet"
+
+
+def status_of(n, st, log=False):
+    """The lines of `merge status` for the queue `n` in the state `st`."""
+    alive = mergeq.runner_alive(st)
+    r = st.get("runner") or {}
+    out = [f"merge queue {n} ({st.get('repo') or '?'}): {len(st['queue'])} queued; runner "
+           + (f"{r.get('pid')} since {r.get('since')}" if alive else "none") + f"; flakes {st.get('flakes', 0)}"]
+    for i, e in enumerate(st["queue"], 1):
+        out.append(f"  {i}. {e['task']} (enqueued {e.get('enqueued')})")
+    if alive and (st.get("restore_wait") or {}).get("text"):         # mergeq_yield: before a batch starts
+        out.append(f"  {st['restore_wait']['text']}")
+    b = st.get("running")
+    if b:
+        out.append(f"  running batch {b.get('id')}: {', '.join(b.get('tasks') or [])} on base "
+                   f"{(b.get('base') or '?')[:10]} since {b.get('since')}; suite output {b.get('out') or '-'}"
+                   + ("" if alive else " (runner gone: the next tick / watch / enqueue re-runs it)"))
+    for res in (st.get("results") or [])[-STATUS_RESULTS:]:
+        out.append(f"  {res.get('when')} {mergeq.event_line(res)}")
+    path = mergeq.qdir(n) / "events.log"
+    if log:
+        out += [f"  {ln}" for ln in mergeq_store.log_tail(n)]
+    elif tasks.on():
+        out.append(f"  log: ccbridge merge status --repo {n} --log")
+    elif os.path.exists(path):
+        out.append(f"  log: {path}")
     return "\n".join(out)
 
 
 def merge_pending():
     """Task ids queued or in a running batch: `watch` holds a watched task's end until its merge result is out."""
     out = set()
-    for n in mergeq.names():
-        st = mergeq.read(n)
+    for _n, st in mergeq.states():
         out.update(e["task"] for e in list(st["queue"]) + mergeq.in_batch(st))
     return out

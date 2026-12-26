@@ -192,11 +192,12 @@ def _copied(dest):
 
 def _copy(src, dest):
     """review/ without the reviewer's copy of the tree (`review/tree/`) and a `pre/` into the dossier, once, next to
-    the pre-review snapshot (`review_snap`); `findings.json` last, as the marker."""
+    the pre-review snapshot (`review_snap`); `findings.json` last, as the marker. No sockets, FIFOs or devices."""
     if _copied(dest):
         return False
     shutil.copytree(src, dest, symlinks=True, dirs_exist_ok=True, ignore=lambda d, names: [
-        n for n in names if os.path.samefile(d, src) and n in ("tree", "pre", "findings.json")])
+        n for n in names if os.path.samefile(d, src) and n in ("tree", "pre", "findings.json")]
+        + review_snap.special(d, names))
     tmp = os.path.join(dest, "findings.json.tmp")
     shutil.copy2(os.path.join(src, "findings.json"), tmp)
     os.replace(tmp, os.path.join(dest, "findings.json"))

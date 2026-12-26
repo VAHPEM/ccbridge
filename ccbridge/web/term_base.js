@@ -1,5 +1,5 @@
 /* ccbridge Terminal tab, pure logic: constants and limits, `cards()` (which panes have a card), the server's answers
-   normalised, token formats, the WebSocket url and frames, the xterm.js adapter (window.Terminal + window.FitAddon).
+   normalised, token formats, the server's text frames, the xterm.js adapter (window.Terminal + window.FitAddon).
    First of the Terminal files (term.js, loaded by board.js on the tab's first visit, loads the term_*.js in order): it
    makes the shared object `L` (window.ccbTermParts; under node this module's exports). */
 (function () {
@@ -333,11 +333,6 @@
     const v = Math.floor(Number(n));
     return Number.isFinite(v) && v > 0 ? Math.min(1000, Math.max(2, v)) : null;
   }
-  /** pane: a pane number, or an Eureka pid `e:<owner>` (the Eureka tab). */
-  function wsUrl(loc, key, pane) {
-    const proto = loc && loc.protocol === "https:" ? "wss:" : "ws:";
-    return proto + "//" + str(loc && loc.host) + "/api/term/ws?repo=" + encodeURIComponent(key) + "&pane=" + encodeURIComponent(String(pane));
-  }
   /** A server text frame -> {type: "exit", code} or null (anything else is ignored). */
   function parseServerText(data) {
     let j = null;
@@ -493,7 +488,7 @@
 
   const LOGIC = { PANES, AUTOSTART, MAX_CLAUDE, MAX_SHOWN, EUREKA_PANE, cards, layoutClass, plusLimit, restartCuts, countText, normalizeSlots, slotMarks, marksText, machineFigures, NOT_SLASH, MODELS, EFFORTS, CTX_AMBER, CTX_RED, CTX_TIP, NOT_INSTALLED, LOCKED, OPEN_CMD,
     THEME_VARS, paneDef, validKey, termHash, shortPath, normalizeRepos, orderRepos, renameLine, normalizeWaiting, waitText, waitSig, normalizeQuiet, quietText, quietSig, normalizeRunning, runningText, runningSig, filterRepos, normalizePanes, paneState, fmtTokens,
-    ctxLevel, retryDelay, clampSize, wsUrl, parseServerText, themeFrom, makeAdapter };
+    ctxLevel, retryDelay, clampSize, parseServerText, themeFrom, makeAdapter };
 
   Object.assign(L, LOGIC, { LOGIC, closable, planLabels, isStr, SECRET_RE, TOKEN_RE, VENDOR_CSS, VENDOR_JS, str, PLUS_KINDS, PLUS_FULL,
     REPOS_RETRY_MS, GONE_TRIES, renameSeenKey, FIT_MS, stateWord, WAIT_KINDS, POLL_MS, LIMIT, normalizeNames, nameTip });

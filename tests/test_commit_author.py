@@ -7,8 +7,9 @@ from unittest import mock
 
 import pytest
 
-from store_both import BOTH, setting
+from store_both import BOTH, QueueOn, setting, works_for
 from test_merge_queue import MQBase, git
+from test_store_merge_away import Away
 
 from ccbridge import cli, commit_author, config, orch_base, orch_finish, orch_ident, store_people, tasks, worktree
 from ccbridge.orch_base import OrchestratorError
@@ -102,6 +103,40 @@ class TestCommits(MQBase):
         self.assertIn(" commit ", argv[-1])
         for text in (str(e.exception), *argv):
             self.assertNotIn("ana", text.replace(str(self.tmp), "").lower())
+
+
+class PeopleOn(QueueOn):
+    """The same with config `store` "on": the people and what is on record for them are rows, the queue too."""
+
+    def setUp(self):
+        super().setUp()
+        works_for(self.db, "ve")
+
+    def as_person(self, pid, people=None, **more):
+        self.write_cfg(**more)
+        for p in ("ve", "ana"):
+            a = ({"ana": ANA} if people is None else people).get(p) or {"name": None, "email": None}
+            self.db.admin("UPDATE people SET git_name = %s, git_mail = %s WHERE id = %s", (a["name"], a["email"], p))
+        works_for(self.db, pid)
+
+
+class TestCommitsOn(PeopleOn, TestCommits): pass
+
+
+class TestCommitsAway(PeopleOn, Away):
+    def test_author_is_asked_again_when_the_store_went_away(self):
+        self.as_person("ana")
+        ts = [self.task(n, {f"{n}.txt": n + "\n"}) for n in "ab"]
+        for t in ts:
+            t.update(owner="ana:app:x")
+        self.enqueue(*ts)
+        with self.gone_at(store_people, "authors", nth=3):       # the two finish commits asked first: this is the batch's merge
+            self.assertEqual(self.run_queue(), 0)
+        self.assertEqual(len(self.calls), 5)          # one for each task, the third again
+        self.all_merged(*ts)
+        out = git("log", "--format=%s|%an <%ae>", "main", cwd=self.repo).splitlines()
+        self.assertEqual({x.split("|")[1] for x in out if not x.startswith("init|")}, {BY_ANA})
+        self.assertTrue([x for x in out if x.startswith("Merge ")], out)
 
 
 # --- ccbridge person -----------------------------------------------------------------------------------------------------

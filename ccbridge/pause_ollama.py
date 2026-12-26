@@ -14,7 +14,7 @@ waited for), started by `pause.pause` and `pause_step.nudge`: a hanging Ollama d
   request ENDS, so one long request looks idle too: each time a model is asked again its wait doubles (1, 2, 4 ... min),
   and a job that still uses it reloads it a few times at most. An `expires_at` in the past: a request runs (or the model
   was asked and is about to go), never idle. ccbridge never loads a model.
-- **State** `<home>/pause-models.json` (writer: the round): {"t", "holds": [key], "models": {name: {"exp", "since", "n"
+- **State** `<home>/pause-models.json` (config `store` on: the document `pause.models`, the machine's; writer: the round): {"t", "holds": [key], "models": {name: {"exp", "since", "n"
   (times asked again), "asked": {"size"} (until it is gone or used again), "told" (the "still loaded" line)}}}.
 
 Its answers are another program's output: types, sizes and names are checked. `http.client`: no proxy, no redirect; only a
@@ -29,9 +29,9 @@ import threading
 import time
 import urllib.parse
 
-from . import config, health, pause
+from . import config, health, pause, tasks
 
-NAME, LOCK, VAR = "pause-models.json", "pause-models.lock", "CCBRIDGE_OLLAMA_URL"
+KEY, NAME, LOCK, VAR = "pause.models", "pause-models.json", "pause-models.lock", "CCBRIDGE_OLLAMA_URL"
 LOOK_S, GAP_S, IDLE_S = 60.0, 15.0, 60.0        # s between two rounds of an open app / two one process starts / unused
 TRIES, TRY_S = 3, 5.0                           # looks at the begin of a pause (no later round repeats it), s between
 GET_S, POST_S, GONE_S = 3.0, 5.0, 20.0          # s for a whole answer; for a model to be gone after it was asked
@@ -41,7 +41,7 @@ SILENT = "it did not answer"
 NAME_RE = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.:/@+-]{0,254}")
 TIME_RE = re.compile(r"(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)(?:\.\d+)?(Z|[+-]\d\d:\d\d)")     # Go's RFC 3339, nanoseconds
 _now, _mono, _sleep = time.time, time.monotonic, time.sleep
-_spawned = {"t": None}
+_spawned, _kept = {"t": None}, {"doc": None}
 
 
 # --- Ollama -------------------------------------------------------------------------------------------------------------
@@ -129,9 +129,16 @@ def on(cfg):
 
 
 def _holds(app, d):
-    """{key: for what}: an app that is open (each opening is a new one) and a pause (a `pause on` during it is not)."""
-    out = {f"app:{app.get('open_ts', app.get('since_ts'))}": str(app.get("name"))} if app and app.get("open") else {}
-    return dict(out, **({f"pause:{d.get('on_seq', d.get('since_ts'))}": "the pause"} if d["paused"] else {}))
+    """{key: for what}: an app that is open (each opening is a new one) and a pause (a `pause on` during it is not). With the store
+    the models are the machine's and a pause a person's: its key has the person."""
+    who = ""
+    if tasks.on():
+        try:
+            who = store_kv().me() + ":"
+        except Exception:  # noqa: BLE001 - a server that is away: this home's own
+            who = "?:"
+    out = {f"app:{who}{app.get('open_ts', app.get('since_ts'))}": str(app.get("name"))} if app and app.get("open") else {}
+    return dict(out, **({f"pause:{who}{d.get('on_seq', d.get('since_ts'))}": "the pause"} if d["paused"] else {}))
 
 
 def _held(cfg):
@@ -158,13 +165,19 @@ def _entry(name, m):
             and type(m.get("n")) is int and m["n"] >= 0 and bool(NAME_RE.fullmatch(name)))
 
 
+def store_kv():
+    from . import store_kv as kv
+    return kv
+
+
 def _read():
-    """The state, well-formed: what is not as a round writes it counts as missing."""
+    """The state, well-formed: what is not as a round writes it counts as missing. Config `store` on: the document `pause.models`; a
+    server that is away: what this process wrote last."""
     from .jobs import read_json
     try:
-        d = read_json(config.home() / NAME, {})
+        d = store_kv().read(KEY, {}) if tasks.on() else read_json(config.home() / NAME, {})
     except Exception:  # noqa: BLE001 - unreadable: as a missing one
-        d = {}
+        d = (_kept["doc"] or {}) if tasks.on() else {}
     d = d if isinstance(d, dict) else {}
     ms = d.get("models") if isinstance(d.get("models"), dict) else {}
     return {"t": d["t"] if _num(d.get("t")) else None,
@@ -174,6 +187,13 @@ def _read():
 
 def _write(st):
     from .stopall_bg import write_private
+    if tasks.on():
+        _kept["doc"] = json.loads(json.dumps(st))
+        try:
+            store_kv().change(KEY, lambda _d: st)       # the only writer: a round, under LOCK
+        except Exception as e:  # noqa: BLE001 - the memory is freed without the store too; a later round may ask once more
+            print(f"pause models: not saved: {e}", file=sys.stderr)
+        return
     write_private(config.home() / NAME, st)
 
 
@@ -249,6 +269,15 @@ def _settle(cfg, models, now, what, errors, out):
             pause._log(cfg, out[-1], "warn" if name in errors else "info")
 
 
+def _others(st, held):
+    """Store on: the last holds of other people (one of each kind), which this round's do not replace."""
+    if not tasks.on():
+        return []
+    who = {k.split(":")[1] for k in held}
+    last = {tuple(k.split(":")[:2]): k for k in st["holds"] if k.count(":") == 2 and k.split(":")[1] not in who}
+    return list(last.values())
+
+
 def one_round(cfg=None):
     """-> the lines it logged."""
     from . import stopall
@@ -266,10 +295,10 @@ def one_round(cfg=None):
                 now = look()
         st["t"] = t
         if now is None:                         # no usable answer: an open app's begin is tried again, a pause's is over
-            st["holds"] = [k for k in held if k not in fresh or k.startswith("pause:")]
+            st["holds"] = _others(st, held) + [k for k in held if k not in fresh or k.startswith("pause:")]
             _write(st)
             return out
-        st["holds"] = list(held)
+        st["holds"] = _others(st, held) + list(held)
         if fresh:
             st["models"] = {}
         models = st["models"]

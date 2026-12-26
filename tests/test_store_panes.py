@@ -200,8 +200,7 @@ def test_store_panes_waiting_work_is_what_ended(setting, on, repo, pane, monkeyp
     make(repo, "held", status="held")
     queued = make(repo, "in the queue", job="done")
     theirs = make(repo, "theirs", job="done", owner="repo/p2")
-    monkeypatch.setattr(boardfacts.mergeq, "names", lambda: ["repo"])
-    monkeypatch.setattr(boardfacts.mergeq, "read", lambda name: {"queue": [{"task": queued.id}]})
+    boardfacts.mergeq.update("repo", lambda st: st.update(queue=[{"task": queued.id}]))
     d2 = pane.with_name("p2")
     assert termwait.waiting_work([pane, d2]) == {pane: sorted([ended.id, failed.id]), d2: [theirs.id]}
     assert termwait.waiting_work([pane.with_name("p4")]) == {}

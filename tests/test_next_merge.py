@@ -220,8 +220,8 @@ class TestIntoTheQueue(NextBase):
         self.assertNotEqual(self.states_of(t), ["done"])
         for _ in range(2):
             self.tick()
-        self.assertEqual((self.queued(), len(self.began)), ([], 1))
-        self.assertIn("it was queued by rule and did not merge", self.board(t))
+        self.assertEqual((self.queued(), [k.split(":")[0] for _t, k in self.began]), ([], ["merge", "back"]))
+        self.assertIn("waits for its orchestrator: red in the merge queue, not surely its fault", self.board(t))
 
     def test_clean_review_merges_never_a_refused_check_as_by_hand(self):
         t = self.ready("a")

@@ -18,7 +18,8 @@ system message (`orch_comm.post`), when their work collides, in plain English wi
 
 Runs from the tick step (`orch_board._tick_items`, so `tick` and `watch`) after the queued starts, outside the start
 lock; never raises (one line on stderr instead). State: `<orch dir>/headsup.json` (`write_json` under `headsup.lock`, taken
-non-blocking: a second process skips the round); a thread is dropped once one of its tasks is closed. Tasks without
+non-blocking: a second process skips the round); store on: the document `orch.headsup`, saved with the round's messages in one
+transaction at its end (`save`), the lock stays that file. A thread is dropped once one of its tasks is closed. Tasks without
 an `owner` cannot be addressed: skipped as recipients, named `no owner` as the other side."""
 import fcntl
 import os
@@ -29,6 +30,7 @@ import time
 from . import config, harness, jobs, mergeq, names, orch_aware, orch_comm, orch_ident, repoid, resources, review_need, tasks
 
 STATE = "headsup.json"
+DOC = "orch.headsup"            # store on: its key in `kv`
 HEAVY = 3                       # an owner running this many slots hears about a long slot wait
 HEAVY_EVERY = 3600.0            # ... at most once per this many seconds
 FILES_MAX = 5                   # files named in an overlap message, then "and N more files"
@@ -81,16 +83,32 @@ def _locked_round(cfg, now):
         except BlockingIOError:
             return 0                    # another tick / watch is sending this round
         st = load()
-        sent = Round(cfg, now, st).run()
-        jobs.write_json(d / STATE, st)
-        return sent
+        r = Round(cfg, now, st)
+        r.run()
+        save(st, r.held or ())
+        return r.sent
     finally:
         os.close(fd)
 
 
+def raw():
+    """The state as it is saved ({}: none), an object of the caller's own."""
+    st = orch_comm._kv().read(DOC) if tasks.on() else jobs.read_json(config.orch_dir() / STATE, {})
+    return st if isinstance(st, dict) else {}
+
+
+def save(st, msgs=()):
+    """Under `headsup.lock`. Store on: together with the messages the round wants to send, all or nothing."""
+    if not tasks.on():
+        return jobs.write_json(config.orch_dir() / STATE, st)
+    with tasks.together():
+        if msgs:
+            orch_comm.store(msgs)
+        orch_comm._kv().change(DOC, lambda _old: st)
+
+
 def load():
-    st = jobs.read_json(config.orch_dir() / STATE, {})
-    st = st if isinstance(st, dict) else {}
+    st = raw()
     for k in ("slot", "heavy", "threads", "slot_root"):
         if not isinstance(st.get(k), dict):
             st[k] = {}
@@ -138,17 +156,29 @@ class Round:
 
     def __init__(self, cfg, now, st):
         self.cfg, self.now, self.st, self.sent = cfg, now, st, 0
+        self.held = [] if tasks.on() else None      # the round's messages, until `save`
         self.ts = tasks.all_tasks()
         self.data = {t.id: t.data for t in self.ts}
         self.status = {t.id: t.status() for t in self.ts}
         self.cache = dict(self.data)
         self.queued, self.info = resources.queued_view(self.ts, self.status, cfg, now)
         self._statuses = None
+        self.others = self._others()
+
+    def _others(self):
+        """Store on: {id: state} of the tasks this state names that are not on this person's lists. The state is everybody's: a round of one
+        person never drops what is about another's private repository."""
+        ids = {x for t in self.st["threads"].values() if isinstance(t, dict) for x in t.get("tasks") or ()} | {k.split("|")[0] for k in self.st["slot"]}
+        ids -= set(self.status)
+        if self.held is None or not ids:
+            return {}
+        from . import store_plans
+        return store_plans.elsewhere(ids)
 
     def run(self):
-        threads = self.st["threads"]
+        threads, status = self.st["threads"], dict(self.others, **self.status)
         for k in [k for k, t in threads.items() if not isinstance(t, dict)
-                  or any(self.status.get(x, "lost") in CLOSED for x in t.get("tasks") or ("?",))]:
+                  or any(status.get(x, "lost") in CLOSED for x in t.get("tasks") or ("?",))]:
             del threads[k]              # one of its tasks closed: the collision is over, no reply needed any more
         orch_aware.replies(self.st, self.now, self.cfg, self.post)     # answers seen, reminders due
         self.holds()
@@ -205,7 +235,8 @@ class Round:
             return None
         if len(text) > orch_comm.TEXT_MAX:
             text = text[:orch_comm.TEXT_MAX - 3] + "..."
-        m = orch_comm.post(to, text, re=re, subject=subject, needs_reply=to if needs else None)
+        m = orch_comm.post(to, text, re=re, subject=subject, needs_reply=to if needs else None,
+                           **({} if self.held is None else {"hold": self.held}))
         self.sent += 1
         return m
 
@@ -260,7 +291,7 @@ class Round:
         sent, heavy = self.st["slot"], self.st["heavy"]
         wait = self.cfg.get("heads_up_slot_wait_min", 20) * 60
         live = {f"{t.id}|{self.data[t.id].get('queued_ts')}" for t in self.queued}
-        for k in [k for k in sent if k not in live]:
+        for k in [k for k in sent if k not in live and self.others.get(k.split("|")[0]) != "queued"]:
             del sent[k]
         for o in [o for o, at in heavy.items() if not isinstance(at, (int, float)) or self.now - at >= HEAVY_EVERY]:
             del heavy[o]

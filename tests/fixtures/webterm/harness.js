@@ -150,6 +150,11 @@ function makeWS() {
   return FakeWS;
 }
 
+/** The page's `openPane` (transport.js itself, as in a browser without the app's shell) over the fake WebSocket `WS`. */
+function openPaneOf(WS, win) {
+  return require("../../../ccbridge/web/transport.js").create({ WebSocket: WS, location: win.location, console }).openPane;
+}
+
 /** The vendored xterm.js itself, headless (never opened: no DOM), for tests that need its real screen. */
 function realXterm() {
   const g = global, had = "window" in g;
@@ -239,7 +244,7 @@ async function boot(opts) {
   const app = W.board.createApp({ document: doc, window: win, fetch, setTimeout: timers.setTimeout,
     clearTimeout: timers.clearTimeout, now: () => Date.UTC(2026, 10, 27, 12, 0, 0), logs: opts.logs,
     loadTerm: async () => { if (opts.noTerm) throw new Error("404 /web/term.js"); return term; },
-    termEnv: { WebSocket: WS, ResizeObserver: RO, loadAsset, clipboard: { writeText: (t) => { copied.push(t); } },
+    termEnv: { openPane: openPaneOf(WS, win), ResizeObserver: RO, loadAsset, clipboard: { writeText: (t) => { copied.push(t); } },
       confirm: (t) => { confirms.push(t); return opts.confirm === undefined ? true : opts.confirm; },
       getComputedStyle: () => ({ getPropertyValue: (n) => VARS[n] || "" }) } });
   app.start();
@@ -288,4 +293,4 @@ async function boot(opts) {
     settle: W.settle, TOKEN, TOKEN2, SECRET };
 }
 
-module.exports = { W, makeTermServer, makeWS, makeXterm, makeRO, boot, term, board: W.board, makeDoc: W.makeDoc, settle: W.settle, VARS, REPOS, TOKEN, TOKEN2, SECRET };
+module.exports = { W, makeTermServer, makeWS, openPaneOf, makeXterm, makeRO, boot, term, board: W.board, makeDoc: W.makeDoc, settle: W.settle, VARS, REPOS, TOKEN, TOKEN2, SECRET };

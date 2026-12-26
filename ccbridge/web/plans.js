@@ -996,7 +996,7 @@
   window.PlansPage = {
     mount(el, feed) {
       if (!page) {
-        page = create({ document, window, fetch: window.fetch.bind(window), setTimeout: window.setTimeout.bind(window), clearTimeout: window.clearTimeout.bind(window), repoDialog: window.ccbRepoDialog || null,
+        page = create({ document, window, fetch: window.ccbTransport.request, setTimeout: window.setTimeout.bind(window), clearTimeout: window.clearTimeout.bind(window), repoDialog: window.ccbRepoDialog || null,
           copy: (t) => (window.navigator.clipboard ? window.navigator.clipboard.writeText(t) : Promise.reject(new Error("no clipboard"))) });
       }
       page.mount(el, feed);

@@ -1,18 +1,20 @@
 # -*- coding: utf-8 -*-
-"""The login secret and a login cookie go to one's own board only (`boardproof`): `term open`, the Eureka pane and the
-desktop app against a listener that copies the board's answers and records what arrives. Its owner is faked where the
+"""The login secret and a login cookie go to one's own board only: the desktop app over the board's socket (`boardsock`),
+and over the port (`boardproof`) `term open` and the Eureka pane against a listener that copies the board's answers and records what arrives. Its owner is faked where the
 uid is read (`boardproof.listeners`): a test cannot be another account. The boards and listeners run in this process:
 `pid_file()` makes it the board's, `pid_file(other)` another program."""
 import contextlib
 import http.client
 import http.server
 import io
+import json
 import os
 import socket
 import subprocess
 import sys
 import tempfile
 import threading
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -24,8 +26,8 @@ import deskapp_fakes as fakes  # noqa: E402
 from ports import closed_port, own_port  # noqa: E402
 from term_helpers import TermBase  # noqa: E402
 
-from ccbridge import (boardproof, boardserver, cli, cli_remote, cli_term, config, deskapp_win,  # noqa: E402
-                      eureka_pane, graphserver, proctree, termauth)
+from ccbridge import (boardproof, boardserver, cli, cli_remote, cli_term, config, deskapp,  # noqa: E402
+                      deskapp_win, eureka_pane, graphserver, proctree, termauth)
 
 LINUX = sys.platform.startswith("linux")
 REAL = boardproof.listeners
@@ -220,42 +222,93 @@ class ForeignListener(TermBase):
         self.assertIn("another program", err)
 
 
-@unittest.skipUnless(LINUX, "the owner is read from /proc")
-class ForeignListenerApp(fakes.Case):
-    def test_desktop_app_gives_a_foreign_listener_no_login(self):
-        srv = copycat(self)
-        pid_file()
-        a = deskapp_win.App(fakes.fake_gi(), srv.server_port, background=lambda work: work())
-        with mock.patch.object(boardproof, "listeners", foreign):
+LISTENER = """import os, socket, sys
+s = socket.socket(socket.AF_UNIX); s.bind(sys.argv[1]); s.listen(9); print(os.getpid(), flush=True)
+while True:
+    c = s.accept()[0]
+    with open(sys.argv[2], "ab", 0) as f:
+        for data in iter(lambda: c.recv(9999), b""):
+            f.write(data); c.sendall(b"HTTP/1.1 200 OK\\r\\nContent-Length: 2\\r\\n\\r\\n{}")
+"""
+
+
+@unittest.skipUnless(LINUX, "the window is Linux only")
+class AppOnTheSocket(fakes.Case):
+    """The app makes no login, and sends nothing, before `boardsock` has proved that the socket is its own board's."""
+
+    def listener(self):
+        """Another program of this account on the board's socket; what it is sent goes to `self.sent`. -> its pid"""
+        at, self.sent = fakes.boardsock.path(), self.tmp / "sent"
+        at.parent.mkdir(parents=True, exist_ok=True)
+        p = subprocess.Popen([sys.executable, "-c", LISTENER, str(at), str(self.sent)], stdout=subprocess.PIPE, text=True)
+        self.addCleanup(p.stdout.close)
+        self.addCleanup(p.wait)
+        self.addCleanup(p.kill)
+        self.assertEqual(int(p.stdout.readline()), p.pid)
+        return p.pid
+
+    def record(self, pid):
+        """board.json names `pid`."""
+        (fakes.boardsock.path().parent / "board.json").write_text(json.dumps(
+            {"pid": pid, "code": graphserver.current_code(), "by": "direct", "why": "", "ts": time.time()}))
+
+    def refused(self, a):
+        with self.assertRaises(fakes.boardsock.NotOwn) as e:
+            fakes.boardsock.state()
+        self.assertNotIsInstance(e.exception, fakes.boardsock.Stopped)
+        with mock.patch.object(deskapp, "SETTLE_S", 0.3), mock.patch.object(deskapp, "serve") as serve:
             a.on_activate(None)
+        serve.assert_not_called()
         self.assertIsNone(a.login)
-        a.g.Soup.Cookie.new.assert_not_called()
         a.web.load_uri.assert_not_called()
         self.assertIsNone(termauth.read_secret())
-        self.assertNotIn("Cookie:", "\n".join(srv.seen))
-        self.assertIn("not by your own board", a.detail.set_text.call_args[0][0])
-        a.reload()                                                         # the control: one's own again
-        self.assertTrue(termauth.still_valid(a.login, srv.server_port))
+        status, _headers, body, why = a.scheme.ask("GET", "/api/state", {}, b"")
+        self.assertEqual((status, why), (502, str(e.exception)))
+        self.assertFalse(self.sent.exists() and self.sent.read_bytes())
+        for said in (a.detail.set_text.call_args[0][0], body.decode()):
+            self.assertIn(str(e.exception), said)
+
+    def accepted(self, a):
+        """The control: the same listener, proven, gets a login and requests."""
+        a.reload()
+        self.assertTrue(termauth.still_valid(a.login, fakes.PORT))
+        status, _headers, _body, why = a.scheme.ask("GET", "/api/state", {}, b"")
+        self.assertEqual((status, why), (200, ""))
+        self.assertIn(b"Cookie: ", self.sent.read_bytes())
+
+    def app(self):
+        return deskapp_win.App(fakes.fake_gi(), fakes.PORT, background=lambda work: work())
+
+    def test_desktop_app_gives_a_foreign_listener_no_login(self):
+        self.record(self.listener())
+        real, a = fakes.boardsock.peer, self.app()
+        with mock.patch.object(fakes.boardsock, "peer", lambda s: (real(s)[0], real(s)[1] + 1)):
+            self.refused(a)
+        self.accepted(a)
+
+    def test_desktop_app_gives_no_login_to_a_program_board_json_does_not_name(self):
+        pid, a = self.listener(), self.app()
+        self.record(os.getpid())
+        self.refused(a)
+        self.record(pid)
+        self.accepted(a)
+
+    def test_desktop_app_gives_no_login_without_a_record(self):
+        self.listener()
+        self.refused(self.app())
+
+    def test_desktop_app_waits_for_the_record_of_a_board_that_just_listens(self):
+        pid, a = self.listener(), self.app()
+        t = threading.Timer(0.3, self.record, (pid,))
+        t.start()
+        self.addCleanup(t.join)
+        a.on_activate(None)
+        self.assertTrue(termauth.still_valid(a.login, fakes.PORT))
 
 
 @unittest.skipUnless(LINUX, "the pid file is asked on Linux")
 class PidFileOtherCallers(fakes.Case):
     """A program of this account with the board's mark that graph-server.pid does not name."""
-
-    def test_desktop_app_gives_no_login_to_a_program_the_pid_file_does_not_name(self):
-        srv = copycat(self)
-        a = deskapp_win.App(fakes.fake_gi(), srv.server_port, background=lambda work: work())
-        with mock.patch.object(boardproof, "WAIT", 0.3):
-            a.on_activate(None)
-        self.assertIsNone(a.login)
-        a.g.Soup.Cookie.new.assert_not_called()
-        a.web.load_uri.assert_not_called()
-        self.assertIsNone(termauth.read_secret())
-        self.assertNotIn("Cookie:", "\n".join(srv.seen))
-        self.assertIn("does not name as your board", a.detail.set_text.call_args[0][0])
-        pid_file()
-        a.reload()                                                         # the control: the file names it
-        self.assertTrue(termauth.still_valid(a.login, srv.server_port))
 
     def test_remote_setup_publishes_no_program_the_pid_file_does_not_name(self):
         srv = copycat(self)

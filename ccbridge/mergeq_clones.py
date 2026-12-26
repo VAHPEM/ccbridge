@@ -1,7 +1,9 @@
 # -*- coding: utf-8 -*-
 """One merge queue for several clones of a repository in one account (docs/ARCHITECTURE.md "Repositories and their clones"): the queue works
 in the repository's first clone (`repoid.main`), whose main is the one every task is tested against. A task of another clone has its branch
-there: `head` fetches its commits, `follow` brings the other clones' main along after the fast-forward, before the tasks are closed."""
+there: `head` fetches its commits, `follow` brings the other clones' main along after the fast-forward, before the tasks are closed.
+Also: whether a task's branch and worktree are still as they were tested (`late`)."""
+import hashlib
 import os
 
 from . import mergeq, repoid, worktree
@@ -58,3 +60,25 @@ def follow(name, bid, ff):
                 mergeq.log_quiet(name, f"{bid}: {branch} of the clone {clone} is not brought along: {why}")
         except Exception as e:  # noqa: BLE001
             mergeq.log_quiet(name, f"{bid}: the clone {clone} is not brought along: {e}")
+
+
+# --- a task's worktree, as it was tested -------------------------------------------------------------------------------
+def changed(d):
+    return worktree.git(["status", "--porcelain", "-uall"], d["workdir"]).stdout
+
+
+def mark(status):
+    return hashlib.sha256(status.encode("utf-8", "replace")).hexdigest() if status else ""
+
+
+def late(ff, d):
+    """For `finish_close`, right before it removes the worktree of the task `d` (task.json): what was done there after the test, while the
+    runner waited for the store. That is on no main: the worktree stays."""
+    was = (ff.get("was") or {}).get(d["id"])
+    if not was or not os.path.isdir(d["workdir"]):
+        return []
+    try:
+        same = [head(ff["repo"], d), mark(changed(d))] == list(was)
+    except Exception as ex:  # noqa: BLE001 - not known: kept
+        return [f"perhaps work newer than the tested commit ({ex})"]
+    return [] if same else ["work newer than the tested commit"]

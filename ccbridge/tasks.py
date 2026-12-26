@@ -53,7 +53,7 @@ def _on():
         sig = (str(p),)
     if _switch["sig"] != sig:
         try:
-            now = config.load()["store"]
+            now = config.load().get("store")
         except SystemExit:              # a key of a newer ccbridge, a typo: no reason to end a process that only reads a task
             from . import store
             now = store.said(p)

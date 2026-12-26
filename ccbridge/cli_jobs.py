@@ -54,7 +54,7 @@ def _new_job(title, kind, holds=None, **fields):
             raise UsageError(f"{flag}: {resources.reason(blocked)}; try again when it is free")
         me, own = os.getpid(), {"billing": fields.pop("billing", None)}     # its own --billing -> the decision
         return jobs.new_job(title, kind, starter_pid=me, starter_start=jobs.proc_start(me), **({"holds": holds} if holds
-                            else {}), **fields, **billing.with_chrome(config.load(), dict(fields, **own)))
+                            else {}), **fields, **billing.for_job(config.load(), dict(fields, **own)))
 
 
 def launch(job, cfg, args):

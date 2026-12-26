@@ -196,7 +196,7 @@ def change(t, cfg, model=None, choice=None, rule=None):
     """`task continue --model / --billing`: checks what the task would have after both (Refused, billing.Refused,
     ValueError) and writes nothing. -> a function for `continue_task(apply=)`, which writes both once nothing refuses
     the continue any more, -> lines. `rule`: why no person chose the model (the short path)."""
-    from . import billing, config, jobs
+    from . import apiday, billing, config, jobs
     from .orch_base import OrchestratorError
     d = t.data
     if choice:
@@ -204,7 +204,7 @@ def change(t, cfg, model=None, choice=None, rule=None):
     if model:
         if d.get("review_of"):
             not_for_review(model)
-        checked(cfg, config.check_model(model), choice or d.get("billing"))
+        checked(cfg, config.check_model(model), choice or apiday.named(d))
     elif choice:
         _pair(d.get("model"), choice)
 
@@ -218,12 +218,12 @@ def change(t, cfg, model=None, choice=None, rule=None):
 
 def set_model(t, cfg, model, choice=None, rule=None):
     """The model of the task's next jobs (`choice`: their new billing), with the session limit that fits it. -> a line."""
-    from . import config, store_routes, tasks
+    from . import apiday, config, store_routes, tasks
     from .orch_base import ledger_op
     d = t.data
     if d.get("review_of"):
         not_for_review(model)
-    model = checked(cfg, config.check_model(model), choice or d.get("billing"))
+    model = checked(cfg, config.check_model(model), choice or apiday.named(d))
     new = dict(d, model=model)
     if os.path.exists(os.path.join(d.get("beacon_run") or "", "ledger.db")):
         size = context_of(cfg, new)

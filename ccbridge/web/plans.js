@@ -895,7 +895,7 @@
       const asks = new Map();                                             // repository -> its open Eureka questions
       for (const r of (doc_(EUREKA) || { reqs: [] }).reqs) if (!CLOSED_REQ.includes(r.state)) asks.set(r.project, (asks.get(r.project) || 0) + 1);
       const out = [el("div", "pl-ph", el("h2", "", "Repositories"), el("span", "pl-mu", [q ? all.length + " of " + every.length : n.repos.length, use.total_7d ? fmtTokens(use.total_7d.total) + " tokens in 7 days" : "", use.total_1h ? fmtTokens(use.total_1h.total) + " in the last hour" : ""].filter(Boolean).join(" · ")))];
-      if (use.api && (use.api.on || use.api.today_jobs)) out.push(el("p", "pl-mu", "API billing " + (use.api.on ? "on" : "off") + ", today " + count(use.api.today_jobs, "job") + ", $" + use.api.today_usd.toFixed(2)));
+      if (use.api && (use.api.on || use.api.today_jobs)) out.push(el("p", "pl-mu", "API billing " + (use.api.on ? "on" : "off") + ", today " + count(use.api.today_jobs, "job") + ", $" + use.api.today_usd.toFixed(2) + " of $" + use.api.limit + (use.api.on ? ", " + use.api.share + " % of new tasks" : "")));
       const spent = (t) => (t ? t.total : 0);
       for (const p of use.people || []) if (spent(p.total_7d)) out.push(el("p", "pl-mu", p.person + ": " + fmtTokens(spent(p.total_7d)) + " tokens in 7 days (" + p.repos.filter((r) => spent(r.total_7d)).map((r) => r.name + " " + fmtTokens(r.total_7d.total)).join(", ") + ")"));
       const [rows, more] = cut("repos", all, 12);

@@ -6,7 +6,7 @@ import json
 import os
 import time
 
-from . import ab_experiment, billing, box, config, ext, gitsafe, jobs, leanstart, ledgerio, pause, resources, stopall, tasks, untrusted, view
+from . import ab_experiment, apiday, billing, box, config, ext, gitsafe, jobs, leanstart, ledgerio, pause, resources, stopall, tasks, untrusted, view
 from .contract import beacon_prompt, task_node
 from .runner import beacon_command, beacon_env, display_command
 from .orch_base import (
@@ -82,7 +82,7 @@ def create_task(cfg, repo, title, spec_text, checklist_text, worktree_mode="auto
         raise OrchestratorError(str(e)) from e
     held = _mast_hook(why_mast, "held_by", top, mast_info, bhome) if mast_info else []
     mode = mode if mode is not None else cfg["permission_mode"]
-    with contextlib.ExitStack() as guard:       # the decision and task.json's `worktree` vs. an Eureka pane opening meanwhile
+    with apiday.share_place() as with_share, contextlib.ExitStack() as guard:       # the decision and task.json's `worktree` vs. an Eureka pane opening meanwhile
         guard.enter_context(eureka_pane.guard_lock())
         use_wt, why = eureka_pane.decide_worktree(top, worktree_mode, can_wt, held)
         all_links, base_at = list(cfg["worktree_links"]) + list(links), rq["fields"].get("base_req_commit")
@@ -92,7 +92,7 @@ def create_task(cfg, repo, title, spec_text, checklist_text, worktree_mode="auto
         model, sets, ab_all = ab_experiment.assign([x for x in in_ab if ab_experiment.in_repos(x, top)], model, sets)
         t = tasks.new_task(title, task_id=task_id, repo=top, mode="beacon", permission_mode=mode, worktree=use_wt, model=model,
                            sets=list(sets or []), allow_labhand=allow_labhand, draft=True, allow_mac=allow_mac, holds=holds, mast=mast_info,
-                           want_chrome=chrome, **(extra or {}), **({"plan": plan} if plan else {}),
+                           want_chrome=chrome, **with_share(cfg, extra, mast=mast_info, allow_labhand=allow_labhand, holds=holds, want_chrome=chrome, model=model), **({"plan": plan} if plan else {}),
                            **({"mast_auto": mast_auto} if mast_auto else {}), **ab_experiment.fields(ab_all))
         if use_wt or t.draft is None:       # else (store on) held until a pane can see the task
             guard.close()
@@ -193,7 +193,7 @@ def _new_task_job(t, d, wd, run, bhome, bpy, cfg):
         return None, f"queued: {cfg['max_parallel']} job(s) already running (`ccbridge tick` starts it)"
     if d.get("req"):                 # the REQ's caps as they are now, into the run's beacon config
         orch_reqtasks.apply_caps(cfg, t, d)
-    me, more = os.getpid(), dict(billing.with_chrome(cfg, d), **({"holds": holds} if holds else {}))
+    me, more = os.getpid(), dict(billing.for_job(cfg, d), **({"holds": holds} if holds else {}))
     # as a bare job's meta: `worker_sandbox.worker_mcp_servers` keeps labhand only for allow_labhand without Mast
     more.update(allow_labhand=bool(d.get("allow_labhand")), mast=d.get("mast") or None, allow_desktop=desk.given(d), **leanstart.task_meta(d))
     return jobs.new_job(d["title"], "beacon", cwd=wd, beacon_home=bhome, beacon_python=bpy, beacon_run=run,

@@ -24,7 +24,7 @@ Desktop Commander and calls this CLI.
 never calls the Anthropic API, and the runner strips `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`,
 `BEACON_API_KEY` and `BEACON_API_KEY_FILE` from the worker's environment. Claude Code itself runs on
 the subscription login, unless the orchestrator bills a worker job or an Eureka pane to the API (config
-`api_billing`, `--billing api`: the key from the macOS Keychain, `ccbridge-anthropic-api`, into that child's env only;
+`api_billing`, `--billing api`: the key from the macOS Keychain, `ccbridge-anthropic-api`, on Linux from `ccbridge apikey set`, which that child's Claude Code reads itself, never through an env;
 never orchestrator panes or untrusted work; `ccbridge/billing.py`). What beacon's lighthouse / decider / classifier would have done reaches the
 orchestrator instead: questions to answer, candidates to verify, and stalls where it adds the next lead.
 
@@ -1319,6 +1319,9 @@ run|status|reset|ack`, config `token_audit*`. Without the plugin core keeps work
 | `pane_fullscreen` | `true` | orchestrator and Eureka panes start in Claude Code's fullscreen renderer: the input box stays at the bottom while you scroll (panes started afterwards; a `CLAUDE_CODE_NO_FLICKER` or `CLAUDE_CODE_SCROLL_SPEED` of your own wins); `false`: Claude Code chooses |
 | `pane_scroll_speed` | `6` | lines per notch of the mouse wheel in those panes: a number above 0, at most 20, fractions too. It counts for panes started afterwards. To change the speed now and for ever in one step, type `/scroll-speed` in a pane: Claude Code saves it, and a saved speed wins over this key |
 | `lean_starts` | `true` | sessions leave out what their role never uses, panes and Eureka too (see "Lean starts"); `false`: the start as before |
+| `api_billing` | `false` | `true`: worker jobs may bill the Anthropic API instead of the subscription; which ones and how much, the three keys below say. `--billing api` on one task works without it |
+| `api_share` | `100` | the API's part of the new tasks in percent, 0 to 100 (50: every second one); below 100 single jobs and Eureka panes stay on the subscription unless they have their own choice |
+| `api_day_usd_max` / `api_job_usd_max` | `50` / `10` | USD of worker jobs on the API per local day (0: never the API) / per job. A job starts on the API only if its whole ceiling still fits; one that reaches it is ended and its task goes on with the subscription. What can still go over: `docs/ARCHITECTURE.md`, "API billing: share and limit". An Eureka pane on the API is not counted |
 | `worker_chrome` | `false` | `true`: every worker job starts with `--chrome` (never lab / `--mast` work, nor a `task new --no-chrome` task); off: opt in with `task new --chrome` |
 | `auto_round` / `auto_round_grace` | `{}` / `120` | REQ-16's automatic round per repo name (`{"ccbridge": true}`; off by default): every `tick` / `watch` round applies a settled review (`review apply`) and continues a task whose only next step is `continue` once its last decision is `auto_round_grace` s old; never verifies, accepts or rejects. One `auto: ...` watch line per action (docs/ARCHITECTURE.md "Automatic round") |
 | `small_max_lines` / `small_max_files` | `40` / `3` | `task new --small`: above either (`*.md` counted) the change needs the normal path's review |
@@ -1586,6 +1589,19 @@ Paste one block at a time and wait until it has ended.
   out what it can read. NVIDIA and AMD cards work. An empty `~/.ssh` is made if you have none, so that it can be hidden.
   Without bubblewrap, or where the system refuses it user namespaces, a run does not start and the refusal says why;
   `ccbridge doctor` tries a tiny run and shows the result.
+- **The API key** (jobs that bill the Anthropic API). Store it in a terminal of your own; it is asked for without being shown:
+
+  ```bash
+  ccbridge apikey set       # or from a password manager through a pipe
+  ccbridge apikey status    # stored and readable? never shows any part of it
+  ccbridge config api_billing=true api_share=50
+  ccbridge apikey remove
+  ```
+
+  It lies encrypted in the ccbridge home (`systemd-creds --user`, systemd 256 or newer) and opens only for your user on
+  this machine. With an older systemd nothing is stored and jobs stay on the subscription. Workers are refused the
+  commands and the file by name, which is best effort: a program that runs as you could still decrypt it; only a
+  `--mast` job has a real boundary. While the box is on (`box` or `store`), jobs do not bill the API: the box hides the key.
 - **A folder whose name is not UTF-8** (an old disk, an unpacked archive) gets no task or plan: rename it first.
 
 **The run board as a desktop app (Linux).** Once, in a terminal of the desktop, from the main checkout:
@@ -1621,7 +1637,7 @@ Details, keys and what was tested: `docs/desktop-app.md`.
 
 - the notification at the end of each job (config `notify`);
 - windows that open for a job and close themselves: use the board or `ccbridge tail JOB`;
-- keeping the machine awake, `--allow-mac`, and API billing with the key from the Mac's Keychain.
+- keeping the machine awake, and `--allow-mac`.
 
 ## Third-party code
 

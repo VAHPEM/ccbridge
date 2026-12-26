@@ -1489,16 +1489,17 @@ How Terminal.app starts, keeps and names windows (macOS): `docs/macos/LESSONS.md
 - **Trap:** the API key in a child's environment.
 - **Showed up:** `ANTHROPIC_API_KEY` in the env together with `CLAUDE_CODE_SUBPROCESS_ENV_SCRUB=1` made Claude Code print
   "Permission mode forced to default": a `-p` job could use no tool (an interactive pane would prompt).
-- **Rule:** the key reaches Claude Code only as `apiKeyHelper` (the Keychain read command, `billing.key_helper`) in the
+- **Rule:** the key reaches Claude Code only as `apiKeyHelper` (the read command, `billing.key_helper`) in the
   `--settings` the child already gets; no env var is set (`billing.SCRUB_VAR` notes it). Tests
   `test_api_billing_bare_job_uses_helper`, `test_api_billing_eureka_pane_uses_helper`.
 - **Trap:** the key somewhere it can leak.
-- **Rule:** it lives only in the macOS Keychain (service `ccbridge-anthropic-api`); never in a file, argv, log, env or
-  board field. beacon's lighthouse reads `ANTHROPIC_API_KEY`, so a beacon job's supervisor must never hold it
+- **Rule:** it lives only in the macOS Keychain (service `ccbridge-anthropic-api`), on Linux only encrypted by
+  `systemd-creds --user` in one 0600 file (`apikey.py`; no systemd-creds of 256 or newer: no key); never in a plain file,
+  argv, log, env, error text or board field. beacon's lighthouse reads `ANTHROPIC_API_KEY`, so a beacon job's supervisor must never hold it
   (beacon's own API roles stay off).
 - **Trap:** untrusted work billed to the API.
 - **Rule:** untrusted / Mast / lab / `--chrome` work never bills the API (`billing.check`, `Refused`). The worker Bash
-  deny of the Keychain read (`worker_sandbox`) goes by command text: best effort, Mast is the only OS boundary.
+  deny of the key's read commands (`worker_sandbox`) goes by command text: best effort, Mast is the only OS boundary.
 - **Trap:** an internal `argparse.Namespace` built without a new CLI field.
 - **Showed up:** `recover_jobs.py` and `stopall_parts.py` build the `Namespace` for `cmd_resume`; without `billing`
   the resume crashed. Only the whole suite caught it.

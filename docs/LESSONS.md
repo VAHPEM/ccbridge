@@ -277,6 +277,7 @@ or splitting a run into parallel tasks. One section per trap. Add one only when 
   fresh process takes its own start, and a failed exec adopts the current one (no restart loop).
 
 ## Claude in Chrome needs a /login sign-in
+Gone since 26 Dec 2026: the board in Chrome and its login cookie. The rules stay: Chrome is signed in to Ve's other accounts.
 - **Trap:** moving panes to an API key or a `claude setup-token` token (the CLI suggests it for unattended jobs when
   a sign-in is about to end) and losing the browser without an error to point at.
 - **Showed up:** from the Claude Code docs (`code.claude.com/docs/en/chrome.md`, read 29 Nov), not measured here:
@@ -315,6 +316,7 @@ or splitting a run into parallel tasks. One section per trap. Add one only when 
   files now get 2 s more (`FILES_WAIT`), then the proven board is taken without them (`-k start_files`).
 
 ## A stale launchd run: the caller's code is older than the checkout
+Gone since 26 Dec 2026: the board on a Mac, its LaunchAgent and the port. The rule holds for the systemd service too.
 
 - **Seen (10-11 Dec):** 2 of 8 merge-queue batches (b114, b137) ended "replaced the graph server running other code"
   twice, then "started (directly: launchd's run did not answer with this code within 20s)": doctor WARN. launchd's
@@ -323,7 +325,7 @@ or splitting a run into parallel tasks. One section per trap. Add one only when 
   in b137 config.json held keys the runner's old `config.DEFAULTS` did not know (`config.save` writes every default),
   so its `config.load` refused and `plugin_files` dropped the plugins from its hash (runner.log: "unknown key(s)").
 - **Rule:** "this checkout's code" is what a fresh process computes (`graphserver.current_code()`), never a
-  long-lived caller's in-memory functions; `-k stale_launchd_run` (`tests/test_board_launchd.py`) pins it.
+  long-lived caller's in-memory functions.
 
 ## macOS privacy (TCC) charges the responsible process: `docs/macos/LESSONS.md`
 
@@ -1532,6 +1534,7 @@ How Terminal.app starts, keeps and names windows (macOS): `docs/macos/LESSONS.md
   button (in-page question, no JS dialog); it resumes and re-arms its watch. Never answer its question for Ve.
 
 ## Phone remote (P64, 14 Dec 2026)
+Gone since 26 Dec 2026: the board on a phone, and with it every way to the board but the app. The traps stay true.
 - **Trap:** `ccbridge/config.py` sits at its 450-line cap.
 - **Showed up:** two parallel tasks each added config keys (`remote_host`; `ntfy_topic` / `ntfy_server` / `keep_awake`),
   pushed it to 455 lines and the merge queue went red (batch b308).
@@ -2106,3 +2109,11 @@ How Terminal.app starts, keeps and names windows (macOS): `docs/macos/LESSONS.md
   output of what it started before it takes something away from it.
 - **Trap:** a time limit on a real stop (4 s) to prove "the server is not waited for". **Rule:** count the waits in the process itself
   (`sitecustomize.WAITS_ENV`); a clock measures the machine's load.
+
+## A long task and its own texts (26 Dec 2026)
+- **Trap:** an answer that changed the task was given to the worker only as a message. **Showed up:** its context was compacted, the
+  answer was gone, and it went on by the old text. **Rule:** an answer that changes the specification goes into `spec.md` as well.
+- **Trap:** a design got a new round at its end, while a sentence of an old round still said the opposite; the next worker read the
+  old one. **Rule:** correct or delete the sentence that is no longer true, do not only add the new one.
+- **Trap:** a task that touches many files keeps losing its place in the merge queue: each time main has moved, and it merges and
+  tests again. **Rule:** it asks the orchestrator for a slot, and the others wait for that one merge.

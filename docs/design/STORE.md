@@ -180,18 +180,18 @@ None here yet; layout from `eureka_store.py`.
 | `clean_stop.json` | bootinfo | bootinfo | each clean stop | - | until next boot | file: as boot.json |
 | `recover.lock` | recover | recover | held over a recovery | 5 | for ever | file: a process's life |
 | `recover.log` | recover | a person | per boot | 46 | for ever | file: must work when the store does not |
-| `graph-server.start.json` | boardserver | boardserver, doctor | per start | 105 | rewritten | file: who started the server, asked when it is down |
+| `graph-server.start.json` | - | - | never now | 105 | for ever | file: written until the board had only the app; nothing reads or deletes it now |
 | `run/kick.json` (`graph-server.kick.json` until the port went) | boardserver | boardserver | per restart | - | rewritten | file: as above |
-| `graph-server.pid` | boardserver | boardserver, stop, proctree | per start | 7 | rewritten | file: a process's identity |
+| `graph-server.pid` | - | - | never now | 7 | for ever | file: written until the board had only the app; nothing reads or deletes it now. The board's record is `run/board.json` |
 | `graph-server.lock` | boardserver | - | held over a start | 0 | for ever | file: held across subprocesses |
 | `run/board.json` | boardsock | boardsock, boardserver, boarddial, proctree | per start | 150 | rewritten | file: a process's identity, read before a byte is sent |
 | `run/<name>.lock` | boardsock | - | held while the server lives | 0 | for ever | file: the kernel frees it with the process |
 | `run/<name>.sock` | boardsock | every client of the board | per start | 0 | for ever | file: a socket, no data |
 | `graph-server.log` | graphserver | a person | **every request** | 349k in 2.5 h | for ever | file, but only errors, cut at 1 MB: request lines are the "silent logging" Ve wants gone |
-| `autostart.log` | cli_autostart | a person | per login | - | for ever | file: launchd appends to it |
+| `autostart.log` | cli_autostart | a person | per login | - | for ever | file: the service appends to it |
 | `app/window.json` | deskapp | deskapp | when the desktop window closes or changes | 81 | rewritten | file: this screen's window size; read before the board answers |
 | `app/app.log` | cli_app | cli_app, a person | per start of the window | 240 | one start | file: raw output of a child; must work when the store does not |
-| `app/web/*`, `app/web-cache/*` | (WebKit, for the desktop window) | WebKit | while the window is open | 68 / 1.0M | for ever | file: a browser's own folder |
+| `app/web/*`, `app/web-cache/*` | (WebKit, for the desktop window) | WebKit | while the window is open | 68 / 1.0M | for ever | file: WebKit's own folder |
 | `store/server.json` | cli_store | store, `doctor` | per `store setup` | 130 | for ever | file: says where the store is |
 | `store/<role>.pass` | cli_store | store | once | 49 | for ever | file: a secret |
 | `store/freeze`, `store/freeze.lock` | (new: store_freeze) | every write path | per import / `store off` | - | the marker: until its end; the lock: for ever | file: stops every write, also while the server is down |
@@ -220,16 +220,16 @@ None here yet; layout from `eureka_store.py`.
 
 ### 1.6 The Terminal: all of `term/` stays files
 
-One reason for all rows: no worker may read this folder (login secret, cookies, sockets, screen content), while workers may
+One reason for all rows: no worker may read this folder (logins, sockets, screen content), while workers may
 read the store; the hooks that write here are standalone scripts inside Claude Code; panes must live on when the store does not.
 A rename, delete, restart or handoff also writes an `events` row.
 
 | path under H | writer | readers | how often | size | kept | fate |
 |---|---|---|---|---|---|---|
-| `term/board.secret` | termauth | termauth | once, `--rotate` | - | for ever | file: a secret |
+| `term/board.secret` | - | - | never now | - | for ever | file: a secret; written until the board had only the app; nothing reads or deletes it now |
 | `term/logins.json`, `term/logins.lock` | termauth | termauth | each login / renewal | - | 64 records | file: a secret |
-| `term/devices.json`, `term/devices.lock` | termdevice, termauth | termdevice | per device | - | for ever | file: a secret |
-| `term/open/<page>.html` | cli_term | the browser, once | per `term open` | - | 2 min | file: holds a one-shot login |
+| `term/devices.json`, `term/devices.lock` | - | - | never now | - | for ever | file: a secret; written until the board had only the app; nothing reads or deletes it now |
+| `term/open/<page>.html` | - | - | never now | - | 2 min | file: held a one-shot login for a browser |
 | `term/repos.json`, `term/repos.lock` | termrepos | the Terminal tab, logread | per repo change | - | for ever | file |
 | `term/sessions.json`, `term/sessions.lock` | termlaunch, termrename, termdelete | panes, termctx | per pane start | - | for ever | file |
 | `term/sessions.owner.json` | termlaunch | the test suite's guard | when either file above is made | - | rewritten | file |
@@ -1007,18 +1007,13 @@ socket that only one person reaches could name the person instead: so a containe
 with `actor` and `person` set by itself. What a function passed to `change` works out stays with the caller, who reads, computes, sends row, version, new fields and events; a `Conflict` starts over. So the store modules of steps 5 to 7 stay as they
 are, and a command needs no database client. The door is not in the box.
 
-**In the browser** the person is the one signed in; without a sign-in nothing is shown, reading included. From there on the person is an argument, down to every store call, and part of every cache key. On the machine itself: the loopback port with the
-board's own login, a secret and cookie per person; the secret lies in that person's home, the core has its sha256. From another machine Tailscale Serve names the login, and the name counts only if **all** of this holds, else 403, never "then it is Ve":
+**In the app** the person is the account the kernel names for the caller of the board's socket (`SO_PEERCRED`; `boardsock.person(uid)`, the one place that turns an account into a person; `docs/design/APP-ONLY.md`, section 1). Today it knows this
+account alone and refuses every other. For several people it answers from `people`; no message changes, because a client never says who it is. From there on the person is an argument, down to every store call, and part of every cache key.
+There is no port and no sign-in page. The login that the window makes for itself (`X-CCB-Login`) stays beside this: a worker outside the box runs under its person's own account, so the account alone does not say that it is the person.
 
-1. **The way in**: only a Unix socket of the board, mode `0600`, caller's uid 0 (`SO_PEERCRED`). Root sets it up once: `tailscale serve --bg unix:<path>`. The loopback port refuses every request with a `Tailscale-*`, `X-Forwarded-*` or `Forwarded` header.
-2. **The address**: exactly one `X-Forwarded-For`, in `100.64.0.0/10` or `fd7a:115c:a1e0::/48` and none of the machine's own (`Self.TailscaleIPs` in `tailscale status --json`; not readable: refuse). From the machine itself, Serve names its owner for every program of every account.
-3. **The name**: exactly one `Tailscale-User-Login`, equal to `people.login` of an active person. Missing, empty or unknown, or `Tailscale-Funnel-Request` present: refuse.
-4. **The site**: `X-Forwarded-Host` is the configured name (or with `:443`). On the socket `Host` is always `localhost`, so `webremote.classify`, which looks at `Host`, changes.
-5. **Never read**: `X-Real-Ip` and names with `_` (both arrive as the caller forged them), and `Forwarded`; on the port, `Forwarded` is only a reason to refuse.
-6. **An open WebSocket** belongs to the person of its upgrade request. Ping every 30 s, closed after 60 s without an answer. Every 60 s, and at once when `people` changes, the board asks `people` and `tailscale whois` again; another login, a tag, expired or no answer: closed.
-   Taking somebody out of Tailscale's rules does not end an open one, and `whois` does not show it: `people` is the switch.
-
-Measured on 25 Dec 2026 with Tailscale 1.106.6; HTTPS and a suspended user are untested, and the rule itself is not built yet.
+**From another machine** the way in is `ccbridge app dial` over SSH: SSH proves the account, the command runs as it and reaches the socket like a window on the machine, so `person(uid)` answers there too. The host's SSH settings and `people` say who
+may come in. The command is built; no client for another machine exists, and it was not tried over a real SSH line. (Until 25 Dec 2026 this section planned a sign-in in the browser with Tailscale Serve naming the person. That plan is
+dropped with the web version.)
 
 **Is it a worker?** `refuse_inside_worker` reads its own process: its environment and the panes' `H/term/*/state.json`. The core can read neither for a caller of another account, so the check is in three parts. A refusal by either side is a refusal;
 what cannot be looked up is refused.
@@ -1034,8 +1029,8 @@ This finds mistakes and a worker that got out by accident; the wall is still the
 | who | way | may write |
 |---|---|---|
 | core (`factory`) | `store.writer`, with the password | all tables, by function |
-| a person's commands, panes, browser | the door, the board | **their own plans and tasks only**: start, answer, note, accept, `task finish`, merge; the ledger and the worktree lie in their home, so this runs there, as today. Reading is open. Another person's task: only after its owner's `plan give`; before that, a message |
-| Ve, signed in on the board | the board, never the door | besides: approvals, worker slots, "pause this person" |
+| a person's commands, panes, app | the door, the board | **their own plans and tasks only**: start, answer, note, accept, `task finish`, merge; the ledger and the worktree lie in their home, so this runs there, as today. Reading is open. Another person's task: only after its owner's `plan give`; before that, a message |
+| Ve, in the app | the board, never the door | besides: approvals, worker slots, "pause this person" |
 | a person's runner | the door | besides: `claim`, state, end, `now` and ledger rows of that person's jobs, `people.seen`. That keeps order, it is no wall: runner and commands are the same uid |
 | worker and all else in the box | nothing | nothing |
 
@@ -1043,7 +1038,7 @@ This finds mistakes and a worker that got out by accident; the wall is still the
 one more commit, and there is no yes. No function of the door writes this table.
 
 ```sql step 10
-ALTER TABLE people ADD login text UNIQUE, ADD secret_sha256 text UNIQUE,         -- the browser: on another machine, on this one
+ALTER TABLE people                                     -- who calls: `account`; the kernel names it to the board
   DROP CONSTRAINT people_state_check, ADD CHECK (state IN ('active','paused','left')),
   DROP CONSTRAINT people_check, ADD CHECK (state <> 'left' OR slots = 0);
 CREATE TABLE approvals (                               -- never changed, never deleted

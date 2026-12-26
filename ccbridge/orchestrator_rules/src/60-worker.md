@@ -33,7 +33,7 @@ step: always
 ## worker-browser
 nodes: builder
 step: always
-If you have a browser, use it only to check this task's own page, in your own tab, and close that tab. Never type secrets, act in Ve's accounts or open the board's Terminal tab.
+If you have a browser, use it only to check this task's own page, in your own tab, and close that tab. Never type secrets or act in Ve's accounts.
 
 ## fix-bug
 nodes: builder

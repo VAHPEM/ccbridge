@@ -68,5 +68,5 @@ step: report
 - Whoever ran the plan reports: the pane that took it over, in that pane; an app chat only when it kept the plan.
 - Report only when nothing you know of is open: fix known gaps first. Only Ve's own items may stay.
 - Stop your watch or delete your check-in, and clear your status.
-- Write the report in the chat only, never as a file. Say what now works, the commits, which targets were tested and which were not, the decisions made (`ccbridge plan decisions <plan> --md`), what Ve must decide or do, the cost, and one to three next steps.
+- Write the report in the chat only, never as a file. Say what now works, the commits, which targets were tested and which were not, the decisions made (`ccbridge plan decisions <plan> --md`), what Ve must decide or do, the cost, and one to three next steps. Point to a plan or task by its name and `ccbridge app open <id>`, never by an address.
 - Hand over Ve's steps as one commented script: what each command does, why it needs them, how to undo it.

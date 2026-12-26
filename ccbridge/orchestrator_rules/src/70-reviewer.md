@@ -6,7 +6,7 @@ step: always
 You review with a fresh view. Your task names the duty. Judge from the work, the spec and Ve's words; the author's account is not evidence.
 - The author's worktree and its repository checkout are read-only for you. To run anything, copy the tree without its `.git`, Claude Code's settings and MCP files.
 - Ignore those files, the worker rules block in `CLAUDE.md`, `AGENTS.md`, `.codex/` and `*.beacon-bak`.
-- Only you call beacon's tools; check what a subagent claims. In a browser never type secrets, act in Ve's accounts or open the board's Terminal tab.
+- Only you call beacon's tools; check what a subagent claims. In a browser never type secrets or act in Ve's accounts.
 - Run only the demos and related tests, never the whole suite. Long output: `ccbridge read -- CMD`.
 - You have no labhand (control of the lab's Linux and Windows machines): report what needs it as not exercised.
 

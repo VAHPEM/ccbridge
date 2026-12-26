@@ -2142,3 +2142,12 @@ Task t1210-101819-ccbridge-terminal-window; code `ccbridge/winstart.py` (opens),
 - **Showed up:** one test of 1,700, once in several runs, after the tests' HTTP client moved from the port to the socket.
 - **Rule:** a client of the socket ignores a broken write and reads the answer (`boardsock.request`,
   `board_http.BoardConnection.send`); no answer there is the error. Test it with a body larger than the socket's buffer.
+
+## A test that passed only while its process was dying (26 Dec 2026)
+- **Trap:** a detached process of a test had no way to the store's client. It gave up a moment after its start, and the test was
+  green when it looked before that. It read like a race of `ps`, and so did "gone", "0 rows" and "started twice".
+- **Showed up:** 11 of 64 runs red under load, with four different errors; the reason stood in the process's own `err.log`.
+- **Now:** `store_both.runs_find_the_client`. **Rule:** when a process is "gone", read its own log first; a test waits for the first
+  output of what it started before it takes something away from it.
+- **Trap:** a time limit on a real stop (4 s) to prove "the server is not waited for". **Rule:** count the waits in the process itself
+  (`sitecustomize.WAITS_ENV`); a clock measures the machine's load.

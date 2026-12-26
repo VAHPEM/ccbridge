@@ -7,7 +7,6 @@ import time
 import pytest
 
 import store_both
-import store_cluster
 from test_stopall import env as files_env  # noqa: F401 - the fixture
 from test_req_bg import (bgenv, start, state, wait_for, test_cli_start_prints_log_paths_and_list_reads, test_escape_a_runs_child_is_refused_by_refuse_inside_worker,  # noqa: F401
                          test_escape_daemonized_child_setsid_reparented_still_refused, test_escape_fully_detached_child_refused,
@@ -22,8 +21,6 @@ from test_req_bg import (bgenv, start, state, wait_for, test_cli_start_prints_lo
                          test_stopall_never_lists_a_run_as_an_anonymous_proc, test_stopall_stops_through_the_record_and_restart_all_starts_exactly_one,
                          test_unseen_start_time_never_signals_by_pid_alone)
 
-from timing_gate import sitecustomize
-
 from ccbridge import config, eureka_store as store, jobs, orch_reqbg, reqbg_proc, store_tasks
 from ccbridge.orch_base import OrchestratorError
 
@@ -32,10 +29,7 @@ from ccbridge.orch_base import OrchestratorError
 def env(files_env, monkeypatch):  # noqa: F811
     home = config.home()
     with store_both.setting("store", home):
-        # the wrapper is a process of its own; the client comes to it on a way the environment of a run does not let through
-        more = {sitecustomize.STORE_ENV: store_cluster.client(), "PYTHONPATH": os.pathsep.join([sitecustomize.HERE, str(store_cluster.ROOT)])}
-        real = reqbg_proc.spawn
-        monkeypatch.setattr(reqbg_proc, "spawn", lambda rid, name, token, argv, cwd, e, *out: real(rid, name, token, argv, cwd, dict(e, **more), *out))
+        store_both.runs_find_the_client(monkeypatch)
         yield files_env
         assert store_both.eureka_files(home) == []
 

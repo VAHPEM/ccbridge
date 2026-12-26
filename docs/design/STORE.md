@@ -292,7 +292,7 @@ out: `*.key`, `*secret*.json`, `credentials*.json`; for the new files that go in
 Paths of other repos in `config.py`'s review rules: `mast*.py`, `orch_mast.py`, `policy.py`, `envelope.py`, `remote.py`, `jobs.py`,
 `safety.py`, `output.py`, `gate*.py`, `hooks.py`. URL paths and hosts: `runs.json`, `runs-delta.json`, `eureka.json`, `overview.json`,
 `home.json`, `plans.json`, `machine.json`, `machine-live.json`, `pair.js`, `ntfy.sh`. `Node.js` is a label on the Machine page. `run_parallel.py` is matched in a command line. `merge_rule.py`'s
-risk paths: `next_*.py`, `cli_next.py`, `review_*.py`, `orch_auto.py`, `orch_review.py`, `merge*.py`, `repoid*.py`, `repoaddr.py`, `conftest.py`, `premerge.py`.
+risk paths: `next_*.py`, `cli_next.py`, `review_*.py`, `orch_auto.py`, `orch_review.py`, `merge*.py`, `repoid*.py`, `repoaddr.py`, `conftest.py`, `premerge.py`, `suite_tmp.py`.
 `test_*.py` and `run_suite.sh` in `mergeq_guards.py` are the merge queue's short list (config `merge_shortlist`) and the suite that takes it. A checkout's wiring folder is part of the row `<repo>/*`. A name
 that is all variable but its suffix (`*.py`, `*.log`, `*.pid`: `pause_step`'s two stems) is listed here because the scan cannot
 see more. A `.tmp` beside a file is that file's atomic write.

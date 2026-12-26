@@ -1829,3 +1829,27 @@ verifies run only related tests; the orchestrator runs the whole suite once, ser
 the ledger helper or the beacon wiring, also run one real task on a scratch repo
 (`ccbridge task new …`, `tick --wait 170`, answer, finish) and read the digest. Say which targets
 you ran (macOS arm64 and/or Linux); never infer an untested one.
+
+## The suite's private /tmp
+On Linux `tests/run_suite.sh` starts itself again, once, by `tests/suite_tmp.py` under `bwrap --dev-bind / / --size <4 GB> --tmpfs /tmp
+--unshare-pid --proc /proc --die-with-parent` (measured as REQ-1: a killed suite left 892 to 3,237 entries in the shared /tmp, so none
+in 5 of 5 runs). The kernel ends every process and frees the tmpfs with the run, however that ends; no code cleans up. /dev/shm and System V
+IPC are private too (1 GB; not part of that measurement): the tests' PostgreSQL ends with the namespace, by SIGKILL, and would leave its segments there.
+- **The switch** `CCBRIDGE_SUITE_TMP`: `private` (default, by hand) or `shared`. The merge queue says `shared`, on one marked line of
+  `mergeq_patch._suite` (its suites and its re-runs of failing ids), until 10 suites each way have been compared: suites in a private /tmp had
+  a red test in 3 of 5 runs, each green alone, not explained.
+- **No second one inside a private /tmp.** The sign (`suite_tmp.is_private`): /tmp is a mount of its own, belongs to this user, and nobody else may
+  write to it. So bwrap makes it (the box, a suite around this one); a machine's is root's and 1777, a tmpfs too or not. The variable
+  `CCBRIDGE_SUITE_TMP_STARTED` only tells the script that it was started from there; it does not reach the tests.
+- **Back to the shared one, one line on stderr:** not Linux (macOS: as before, untested), no bwrap, bwrap refused, a Python built without pidfd, or the tree, a plugin checkout, `TMPDIR`
+  or the Python below /tmp, where the new mount would hide it.
+- **A start that fails** (Docker changes a mount meanwhile) is made again, 5 in all. The last step inside says that it stands and begins only at the
+  parent's word; after that nothing is started twice, and the suite's exit code is the run's.
+- **Ctrl-C, TERM, HUP** go on to the script by a pidfd (bwrap itself has them blocked); the script stops as it does in the shared /tmp, with the same exit code.
+- **What others must read goes elsewhere**: the tests' files are gone with the run, and a program outside (the Docker daemon) does not see them. So
+  `tests/test_store_bench.py` has its folder in /var/tmp (a killed run's goes with the next one). Containers outlive the namespace, and their watcher
+  inside does not: a small process outside (`suite_tmp.cleaner`) waits for the run's end and removes those whose owner label names this namespace.
+- **Times files** (longest first): `${XDG_CACHE_HOME:-~/.cache}/ccbridge/suite-times/<part>.json`, in both modes; replaced whole, so several suites may
+  write them; a place that cannot be written costs the order only. The tests have a HOME of their own and never write the real ones.
+
+Tests: `tests/test_suite_tmp.py`; in a private /tmp it runs itself again where /tmp looks like a machine's.

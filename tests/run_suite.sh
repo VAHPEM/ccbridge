@@ -11,9 +11,19 @@
 #     the FAILED / ERROR lines, so they re-run from this cwd too. A leading `--` is ignored: the queue's command is
 #     `tests/run_suite.sh --` (its re-run drops trailing relative paths that exist in the tree: the script itself).
 # Exit non-zero if any part fails or a needed checkout is missing (one line naming its variable).
+#
+# Private /tmp (Linux): the script starts itself again, once, under bwrap with an empty tmpfs of 4 GB on /tmp
+#   (tests/suite_tmp.py). However the run ends, `kill -9` too, the kernel frees it: nothing stays in the shared /tmp.
+#     CCBRIDGE_SUITE_TMP=private (default) or shared (as before; the merge queue sets it, ccbridge/mergeq_patch.py).
+#   Inside a private /tmp already (the box, a suite in a suite): no second one. Not Linux, no bwrap, bwrap refused, or the
+#   tree, a plugin checkout or TMPDIR below /tmp: the shared one, and one line on stderr says why.
+# Times files (longest first): ${XDG_CACHE_HOME:-~/.cache}/ccbridge/suite-times/, one per part, kept from run to run.
 TREE=$(pwd -P)
+HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
+STARTED=${CCBRIDGE_SUITE_TMP_STARTED-}
+unset CCBRIDGE_SUITE_TMP_STARTED        # for this start only, not for a suite that a test starts
 PYTEST=(python3 -m pytest -q -p no:cacheprovider)
-. "$(dirname "${BASH_SOURCE[0]}")/sibling.sh"
+. "$HERE/sibling.sh"
 export CCBRIDGE_MAST_SRC="${CCBRIDGE_MAST_SRC:-$(sibling "$TREE" ccbridge-mast)}"
 export CCBRIDGE_TOKAUDIT_SRC="${CCBRIDGE_TOKAUDIT_SRC:-$(sibling "$TREE" ccbridge-tokaudit)}"
 [ "${1-}" = "--" ] && shift
@@ -26,6 +36,15 @@ fi
 case $JOBS in
     0*|*[!0-9]*) echo "run_suite: CCBRIDGE_SUITE_JOBS is a number from 1, not '$JOBS'" >&2; exit 2 ;;
 esac
+case ${CCBRIDGE_SUITE_TMP:=private} in
+    private|shared) ;;
+    *) echo "run_suite: CCBRIDGE_SUITE_TMP is private or shared, not '$CCBRIDGE_SUITE_TMP'" >&2; exit 2 ;;
+esac
+
+own_tmp() {     # ids: this script again in a private /tmp; goes on here when it has been started so, or is to stay shared
+    [ -n "$STARTED" ] || [ "$CCBRIDGE_SUITE_TMP" = shared ] && return
+    exec python3 -I -S "$HERE/suite_tmp.py" start "$HERE/run_suite.sh" "$@"
+}
 
 checkout() {    # name variable dir -> prints the checkout (symlinks resolved), or the one line and fails
     if [ -f "$3/ccbridge_$1/__init__.py" ] && [ -d "$3/tests" ]; then
@@ -44,6 +63,7 @@ plugin_tests() {    # checkout, pytest args: its tests against this tree; its FA
     return "${PIPESTATUS[0]}"
 }
 
+TIMES=${XDG_CACHE_HOME:-${HOME-}/.cache}/ccbridge/suite-times      # on the disk: a private /tmp goes with its run
 # the parallel parts run in the background: bash runs a trap at once only while it waits
 PARTS=()
 POOL=""
@@ -63,7 +83,7 @@ whole() {       # name, folder, CCBRIDGE_SRC or "": starts every test of that fo
     local src=()
     [ -n "$3" ] && src=("CCBRIDGE_SRC=$3")
     env ${src[@]+"${src[@]}"} python3 "$TREE/tests/run_parallel.py" --files -j "$JOBS" --pool "$POOL" --root "$2" \
-        ${3:+--absolute} --times "${TMPDIR:-/tmp}/ccbridge-suite-times-$1.json" tests &
+        ${3:+--absolute} --times "$TIMES/$1.json" tests &
     PARTS+=($!)
 }
 
@@ -79,6 +99,8 @@ rc=0
 if [ $# -eq 0 ] && [ "$JOBS" -gt 1 ]; then
     mast=$(checkout mast CCBRIDGE_MAST_SRC "$CCBRIDGE_MAST_SRC") || exit 2
     tok=$(checkout tokaudit CCBRIDGE_TOKAUDIT_SRC "$CCBRIDGE_TOKAUDIT_SRC") || exit 2
+    own_tmp
+    mkdir -p "$TIMES" 2>/dev/null       # cannot be made: a run without known times
     trap stop INT TERM HUP
     POOL=$(mktemp -d "${TMPDIR:-/tmp}/ccb-suite-XXXXXX") || exit 2
     head_line core "$TREE" ""
@@ -91,10 +113,11 @@ if [ $# -eq 0 ] && [ "$JOBS" -gt 1 ]; then
     rm -rf "$POOL"
     exit $rc
 fi
-trap 'exit 130' INT     # Ctrl-C reaches the running pytest itself; no further part starts
 if [ $# -eq 0 ]; then
     mast=$(checkout mast CCBRIDGE_MAST_SRC "$CCBRIDGE_MAST_SRC") || exit 2
     tok=$(checkout tokaudit CCBRIDGE_TOKAUDIT_SRC "$CCBRIDGE_TOKAUDIT_SRC") || exit 2
+    own_tmp
+    trap 'exit 130' INT     # Ctrl-C reaches the running pytest itself; no further part starts
     echo "== run_suite: core tests of $TREE"
     "${PYTEST[@]}" tests || rc=1
     plugin_tests "$mast" tests || rc=1
@@ -102,6 +125,8 @@ if [ $# -eq 0 ]; then
     exit $rc
 fi
 
+own_tmp "$@"
+trap 'exit 130' INT     # as above
 core=()
 mast_ids=()
 tok_ids=()

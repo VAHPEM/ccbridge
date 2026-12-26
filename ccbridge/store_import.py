@@ -8,12 +8,12 @@ there was a COMMIT is asked of the server, under the lock the import's transacti
 
 - One transaction per source; the proofs run inside it on the rows read back from it. What differs rolls all of it back.
 - An original is only read. The rows come from the dated copy, whose files have the hash that was listed.
-- `--dry-run`: the list, the rows in memory and the way back; no marker, no server, nothing is written."""
+- `--dry-run`: the list, the rows in memory and the way back; no marker, nothing is written; the server is asked only about config `people`."""
 import contextlib
 import json
 import os
 
-from . import config, repoid_rows, resources, store, store_export, store_files, store_foreign, store_freeze, store_load, store_load_more, store_quiet
+from . import config, repoid_rows, resources, store, store_export, store_files, store_foreign, store_freeze, store_load, store_load_more, store_people, store_quiet
 from .store_load import KEYS, TABLES, Stop
 
 WHY = "ccbridge store import"
@@ -201,22 +201,13 @@ def dry_run(folder=None, say=print, leave=()):
     l, files = _load(source, ls, read)
     if source != HOME and store.enabled():
         with store.reader() as r:
-            names = store_foreign.adapt(l, _taken(r))
-        _say_names(names, say)
+            names = store_foreign.adapt(l, store_foreign.taken(r))
+        store_foreign.say_names(names, say)
     allowed = prove(l, l.rows, files, read)
-    for line in report(ls, l, allowed):
+    for line in report(ls, l, allowed) + (store_people.authors_seen() if source == HOME else []):
         say(line)
     say("dry run: nothing was changed")
     return 0
-
-
-def _taken(tx):
-    return {t: {r["id"] for r in tx.all(f"SELECT id FROM {t}")} for t in store_foreign.IDS}
-
-
-def _say_names(names, say):
-    for old, new in sorted(names.items()):
-        say(f"{old} is in the store already: the imported one is {new}")
 
 
 # --- the import --------------------------------------------------------------------------------------------------------
@@ -363,7 +354,7 @@ def _take_in(h, source, root, before, say, leave):
     with _writer().transaction() as tx:
         _alone(tx)
         if source != HOME:
-            _say_names(store_foreign.adapt(l, _taken(tx)), say)
+            store_foreign.say_names(store_foreign.adapt(l, store_foreign.taken(tx)), say)
         clash = clashes(tx, l)
         if clash:
             raise Stop(f"nothing was imported, the store has {len(clash)} of these already: " + ", ".join(list(dict.fromkeys(clash))[:20]))
@@ -377,6 +368,9 @@ def _take_in(h, source, root, before, say, leave):
         lines = report(ls, l, allowed)
         tx.event("system", "ccbridge", ("store import: " + lines[-1 if len(lines) < 2 else [x.startswith("rows per") for x in lines].index(True)])[:500],
                  ref=f"import:{source}")
+        if source == HOME:
+            with store_load.quietly("people"):
+                lines += store_people.take_authors(tx, config.load()["people"])
         _step(h, "look again")
         changed = store_files.differ(ls, store_files.listing(root, leave))
         if changed:
@@ -436,12 +430,15 @@ def export(dest, say=print):
         rows = {t: r.all(f"SELECT {'*' if t != 'jobs' else 'id, task_id, state, doc, result'} FROM {t} ORDER BY {order.get(t, ', '.join(KEYS[t]))}")
                 for t in TABLES}
         paths = {x["path"]: x["target"] for x in r.all("SELECT path, target FROM imports WHERE source = %(s)s", {"s": HOME})}
+        authors = store_people.old_authors(r, config.load()["people"])
     from . import store_brake
     private = {}
     for p in ("pause.json", "stopall.json"):
         f = store_brake._path(store_load_more.spec(p), "private", store_load.WHO)
         private[f.name] = store_brake._load(f)
     old = store_export.Old(rows, paths, private=private)
+    if authors:
+        old.files["config.json"] = {"people": authors}          # the one key of it that the store has taken over
     n = store_export.write(old, os.path.abspath(os.path.expanduser(dest)))
     say(f"{n} files written to {dest}")
     if old.left:

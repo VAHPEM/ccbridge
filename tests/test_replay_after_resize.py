@@ -12,17 +12,15 @@ Here: a test PTY host (never claude, never a live pane) runs INK, a stand-in dra
 does; one WebSocket viewer resizes it (230 then 60 columns, as a Maximize then the iPhone); then a page connects.
 Server half: the frames a new viewer gets. Page half: the real headless xterm in the webterm harness, and (Chrome
 installed) the real board in headless Chrome against the test board server: the screen's text."""
-import html
 import json
 import os
-import re
 import shutil
-import subprocess
 import sys
-import tempfile
+import time
 import unittest
 
-from term_helpers import ServerBase
+from chrome_shell import page
+from term_helpers import ServerBase, no_machine
 from test_pane_size_sync import Viewer
 from test_term_csp import CHROME
 from test_web_board import WEB, read
@@ -178,28 +176,31 @@ PROBE = r"""(() => {
 
 @unittest.skipUnless(os.access(CHROME, os.X_OK), "Google Chrome not installed")
 class ReplayAfterResizeChrome(ReplayBase):
+    def setUp(self):
+        no_machine(self)
+        super().setUp()
+
     def chrome(self):
-        prof = tempfile.mkdtemp(prefix="ccbridge-replay-chrome-")
-        self.addCleanup(shutil.rmtree, prof, True)
-        p = subprocess.run([CHROME, "--headless=new", "--disable-gpu", "--no-first-run", "--no-default-browser-check",
-                            "--window-size=1400,900", f"--user-data-dir={prof}", "--virtual-time-budget=15000",
-                            "--dump-dom", f"{self.origin}/#/terminal/{self.key}?k={self.secret}"],
-                           capture_output=True, text=True, timeout=120)
-        m = re.search(r'<pre id="out">([^<]*)</pre>', p.stdout)
-        self.assertIsNotNone(m, p.stderr[-1500:])
-        return json.loads(html.unescape(m.group(1)))
+        end = time.monotonic() + 60
+        with page(self.login, f"/#/terminal/{self.key}") as (_shell, call, js):
+            call("Emulation.setDeviceMetricsOverride", width=1400, height=900, deviceScaleFactor=1, mobile=False)
+            while time.monotonic() < end:
+                text = js('(document.getElementById("out") || {}).textContent')
+                if text:
+                    return dict(json.loads(text), shell=js("ccbErrors"))
+                time.sleep(0.1)
+        self.fail("the page's probe did not end")
 
     def test_replay_after_resize_chrome_board_screen_has_no_overlap(self):
         shutil.rmtree(self.web)
         shutil.copytree(WEB, self.web)
-        page = read("index.html")
-        (self.web / "index.html").write_text(page.replace("</head>", '<script src="/web/probe.js" defer></script></head>'))
+        (self.web / "index.html").write_text(read("index.html").replace("</head>", '<script src="/web/probe.js" defer></script></head>'))
         (self.web / "probe.js").write_text(PROBE)
         self.history()
         first = self.chrome()                                          # the page connects: its own size, a redraw
         again = self.chrome()                                          # a reload: the ring now holds three sizes
         for out in (first, again):
-            self.assertEqual((out["errs"], out["settled"]), ([], True))
+            self.assertEqual((out["errs"], out["shell"], out["settled"]), ([], [], True))
             screen = out["screens"][0]
             self.assertEqual(screen_ok(screen), {"status": 1, "prompt": 1, "rules": 2, "mixed": []}, "\n".join(screen))
 

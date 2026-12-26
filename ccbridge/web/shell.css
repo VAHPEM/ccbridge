@@ -37,7 +37,7 @@ body{display:grid;grid-template-columns:var(--rail) minmax(0,1fr);min-width:0;ba
 .found{position:absolute;z-index:40;top:calc(100% + 4px);left:0;width:max(100%,34rem);max-width:90vw;padding:.3rem;border:1px solid var(--p-edge);border-radius:8px;background:var(--p-panel);box-shadow:0 8px 24px #0006}
 .found a{display:grid;grid-template-columns:5.2rem minmax(0,1fr) auto;gap:.6rem;align-items:baseline;padding:.45rem .6rem;border-radius:6px;color:var(--p-fg)}
 .found a.on,.found a:hover{background:var(--p-btn);text-decoration:none}.found small{color:var(--p-mu);font-size:.87rem}
-.tools{display:flex;flex-wrap:wrap;align-items:center;gap:.93rem}.tools:empty,.dev:empty,.ctl:empty{display:none}
+.tools{display:flex;flex-wrap:wrap;align-items:center;gap:.93rem}.tools:empty,.ctl:empty{display:none}
 .hclock{font:.93rem var(--p-mono);color:var(--p-mu)}
 /* machine_live.js's mark: are the machine's numbers those of the last second */
 .live{display:inline-flex;align-items:center;gap:.45rem;font-size:.87rem;white-space:nowrap;color:var(--p-mu)}
@@ -47,7 +47,7 @@ body{display:grid;grid-template-columns:var(--rail) minmax(0,1fr);min-width:0;ba
 .hseg{display:flex;border:1px solid var(--p-edge);border-radius:7px;overflow:hidden}
 .hseg button{border:0;padding:.53rem .93rem;font:500 .93rem var(--p-sans);color:var(--p-mu2);background:var(--p-panel);cursor:pointer}
 .hseg button:hover{color:var(--p-hi)}.hseg button.on{color:var(--p-hi);background:var(--p-seg);box-shadow:inset 0 -2px 0 var(--c-1)}
-.top .ctl,.top .dev{padding:0;font-size:.87rem}.top .ctl{gap:.6rem}
+.top .ctl{padding:0;font-size:.87rem}.top .ctl{gap:.6rem}
 .ctlstate:empty{display:none}.top .ctlb{border:1px solid var(--p-edge);border-radius:7px;padding:.5rem 1rem;font:500 .93rem var(--p-sans);color:var(--p-fg);background:var(--p-btn)}
 .banner{padding:.4rem 1.33rem}
 .page{max-width:none;padding:.6rem 1.33rem 1.33rem}.tpage{padding:.3rem 1.33rem 1rem}

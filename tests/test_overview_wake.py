@@ -9,7 +9,6 @@ import json
 import os
 import shutil
 import sys
-import tempfile
 import time
 import unittest
 from pathlib import Path
@@ -18,6 +17,7 @@ from unittest import mock
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
+import tmp_owner  # noqa: E402
 from ccbridge import cli, config, jobs, logs, orch_trigger, overview_feed, overview_logs, overview_watch, tasks  # noqa: E402,E501
 
 T0 = 1797000000.0
@@ -41,8 +41,8 @@ class Feed:
 
 class Base(unittest.TestCase):
     def setUp(self):
-        self.tmp = Path(tempfile.mkdtemp(prefix="ccbridge-ovwake-"))
-        self.addCleanup(shutil.rmtree, self.tmp, True)
+        self.tmp = Path(tmp_owner.folder("ccbridge-ovwake-"))
+        self.addCleanup(tmp_owner.remove, self.tmp)
         self.home = self.tmp / "home"
         (self.home / "tasks").mkdir(parents=True)
         (self.tmp / "repoA").mkdir()
@@ -138,8 +138,8 @@ class OverviewWakeRule(Base):
 
 class OverviewNewKinds(unittest.TestCase):
     def setUp(self):
-        self.tmp = Path(tempfile.mkdtemp(prefix="ccbridge-ovkind-"))
-        self.addCleanup(shutil.rmtree, self.tmp, True)
+        self.tmp = Path(tmp_owner.folder("ccbridge-ovkind-"))
+        self.addCleanup(tmp_owner.remove, self.tmp)
         self.home = self.tmp / "home"
         (self.home / "tasks").mkdir(parents=True)
         self.repo = self.tmp / "repoA"

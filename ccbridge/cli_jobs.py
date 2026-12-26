@@ -40,18 +40,18 @@ def _model(cfg, explicit, kept=None):
 
 def _new_job(title, kind, holds=None, **fields):
     """A single job's meta.json, written under the start lock (`resources.lock()`, the one every job start takes:
-    task jobs in `orch_tasks._new_task_job`) right after its checks: one job per working tree, and with `holds`
-    that no live job holds them nor an older queued task waits for them. Records its starter (pid + start time),
-    so the job counts as starting for as long as this process lives (beacon's first steps can be slow)."""
+    task jobs in `orch_tasks._new_task_job`) right after its checks: one job per working tree, and for what
+    it holds or may use (`resources.claims`) no live job and no queued task in its way. Records its starter (pid + start
+    time), so the job counts as starting for as long as this process lives (beacon's first steps can be slow)."""
     with resources.lock():
         busy = jobs.active_job_in(fields["cwd"])
-        blocked = resources.blockers(_NO_TASK, holds) if holds and not busy else []
+        blocked = [] if busy else resources.blockers(_NO_TASK, resources.claims(dict(fields, holds=holds)))
         resources._race_hook("checked")
         if busy:
             raise UsageError(_busy_text(busy, fields["cwd"]))
-        if holds:
-            if blocked:
-                raise UsageError(f"--allow-mac: {resources.reason(blocked)}; try again when it is free")
+        if blocked:
+            flag = "--allow-mac" if resources.MAC in {b[0] for b in blocked} else "--allow-labhand"
+            raise UsageError(f"{flag}: {resources.reason(blocked)}; try again when it is free")
         me, own = os.getpid(), {"billing": fields.pop("billing", None)}     # its own --billing -> the decision
         return jobs.new_job(title, kind, starter_pid=me, starter_start=jobs.proc_start(me), **({"holds": holds} if holds
                             else {}), **fields, **billing.with_chrome(config.load(), dict(fields, **own)))

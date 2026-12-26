@@ -8,6 +8,9 @@ TOKEN = "sk-ant-MADEUP-0123456789"            # a secret as it could stand in an
 AT, TS = "2026-12-01T10:00:00+07:00", 1796094000.25
 OLD = "2026-11-02T08:30:00.123456+07:00"
 P, T, R, Q = "t1201-090000-plan", "t1201-100000-alpha", "t1201-110000-review", "t1202-100000-waits"
+# what is known of the tests outside the box: one file still to run, one red
+OUTSIDE = {"seen": "c1", "skips": [3], "listed": ["tests/test_a.py", "tests/test_b.py"], "red": {"tests/test_a.py::test_x": "b1"}, "owed": [], "all_ts": TS,
+           "want": {"repo": "/x", "branch": "main", "head": "c1", "batch": "b1", "files": ["tests/test_b.py"], "all": False, "tasks": [T], "tries": 1}}
 
 
 def put(home, path, value, mode=0o600):
@@ -71,7 +74,7 @@ def whole(home, folder):
     _documents(home)
     _eureka(home, a, b)
     res = {"task": T, "result": "merged", "ts": TS}
-    put(home, "mergeq/alpha/state.json", {"repo": a, "queue": [{"task": Q, "enqueued_ts": TS}, {"task": T, "enqueued_ts": TS - 5}], "running": None, "flakes": 2, "seq": 3,
+    put(home, "mergeq/alpha/state.json", {"repo": a, "queue": [{"task": Q, "enqueued_ts": TS}, {"task": T, "enqueued_ts": TS - 5}], "running": None, "flakes": 2, "seq": 3, "outside": OUTSIDE,
                                           "results": [dict(res, seq=1, batch="b1"), dict(res, seq=2, batch="b1"), dict(res, seq=3)]})
     put(home, "mergeq/alpha/events.log", f"{AT} batch b1 begins\nno time here\n{OLD}  two  blanks\n")
     put(home, "mergeq/alpha/suite.json", {"pid": 1})

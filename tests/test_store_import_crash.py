@@ -12,7 +12,7 @@ import pytest
 
 import store_cluster
 import store_home
-from ccbridge import config, jobs, orch_ident, procenv, reqbg_proc, store, store_files, store_freeze, store_import, store_quiet, tasks
+from ccbridge import config, jobs, mergeq, orch_ident, procenv, reqbg_proc, store, store_files, store_freeze, store_import, store_quiet, tasks
 
 CHILD = os.path.join(os.path.dirname(os.path.abspath(__file__)), "store_import_child.py")
 BEFORE = ("quiet", "list", "copy", "in the copy", "load", "prove", "look again", "commit")
@@ -219,6 +219,20 @@ def test_running_work_refuses_the_import_and_nothing_is_left(home, make):
         if make is a_run:
             store_home.put(home.path, "eureka/reqs/R1/req.json", {"id": "R1", "title": "x", "state": "completed", "repo": None})
         assert store_import.run(say=lambda s: None) == 0
+
+
+def test_tests_outside_the_box_refuse_the_import(home):
+    """They go on after the batch and its runner are gone, and write what they found into the queue's state."""
+    store_home.put(home.path, "mergeq/alpha/state.json", {"repo": "/x", "queue": [], "running": None, "results": [], "flakes": 0, "seq": 1, "outside": store_home.OUTSIDE})
+    with open(store_home.put(home.path, "mergeq/alpha/outside.lock", "")) as fh:
+        fcntl.flock(fh, fcntl.LOCK_EX)
+        was = home.tree()
+        with pytest.raises(store.StoreError, match="tests outside the box of alpha run"):
+            store_import.run(say=lambda s: None)
+        assert home.tree() == was and store_freeze.marker() is None
+    assert store_import.run(say=lambda s: None) == 0
+    st = mergeq.read("alpha")
+    assert {k: st["outside"][k] for k in store_home.OUTSIDE} == store_home.OUTSIDE
 
 
 def test_the_overviews_watch_and_a_watch_of_another_home(home):

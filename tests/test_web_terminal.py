@@ -6,10 +6,11 @@ import json
 import os
 import re
 import subprocess
-import tempfile
 import unittest
 
 from test_web_board import BOARD_JS, NODE, TERM_JS, WEB, board_src, code_only, read, term_src
+
+import tmp_owner
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 HARNESS = os.path.join(ROOT, "tests", "fixtures", "webterm", "harness.js")
@@ -21,7 +22,7 @@ def run_node(body, timeout=60):
               "const txt = (e) => (e ? e.textContent : null);\n(async () => {\n%s\n})().then("
               "(v) => { process.stdout.write(JSON.stringify(v === undefined ? null : v)); },"
               "(e) => { process.stderr.write(String(e && e.stack || e)); process.exit(1); });\n") % (json.dumps(HARNESS), body)
-    with tempfile.TemporaryDirectory() as d:
+    with tmp_owner.TemporaryDirectory() as d:
         path = os.path.join(d, "t.js")
         with open(path, "w", encoding="utf-8") as f:
             f.write(script)
@@ -54,7 +55,7 @@ class TermStatic(unittest.TestCase):
         # href only ever a #/terminal/<encoded key> route
         self.assertEqual(re.findall(r'setAttribute\("href",\s*(.+?)\);', js), ["termHash(r.key)"])
         # fetch: /api/term/ and the machine's figures only
-        self.assertEqual(re.findall(r"\benv\.fetch\(\s*([^,]+),", js), ['"/api/term/login"', '"/api/term/token"', "path", '"/api/term/repos"',
+        self.assertEqual(re.findall(r"\benv\.fetch\(\s*([^,]+),", js), ["path", '"/api/term/repos"',
                          '"/api/machine.json?range=30m"'])
         self.assertIn('if (!isStr(path) || !path.startsWith("/api/term/")) throw', js)
 
@@ -69,8 +70,7 @@ class TermStatic(unittest.TestCase):
         for name in TERM_JS:
             self.assertRegex(name, r"^[a-z0-9_-]+\.(html|js|css|svg)$")   # servable under /web/<name>
         self.assertEqual(sorted(re.findall(r"\s(?:src|href)\s*=\s*\"([^\"]*)\"", read("index.html"))),
-                         sorted(["/web/board.css", "/web/shell.css", "/web/mobile.css",
-                                 "/web/manifest.webmanifest", "/web/apple-touch-icon.png"] + ["/web/" + n for n in BOARD_JS]))   # term.js only on demand
+                         sorted(["/web/board.css", "/web/shell.css"] + ["/web/" + n for n in BOARD_JS]))   # term.js only on demand
 
     def test_theme_term_css_uses_board_variables(self):
         css = read("board.css")
@@ -241,10 +241,9 @@ class Sidebar(unittest.TestCase):
         self.assertEqual(out["nomatch"], "No repository matches.")
         self.assertEqual(out["unknown"], "Unknown repository: nope")
         self.assertEqual(out["ws"], 0)
-        # nothing started without a repo (the list's markers are only read); the token is asked once (a 401 would show
-        # the locked note at once)
-        self.assertEqual(out["calls"][:2], ["/api/term/repos", "/api/term/token"])
-        self.assertEqual(set(out["calls"][2:]), {"/api/term/panes?markers=1"})
+        # nothing started without a repo: the list's markers are only read (a 401 there shows the locked note at once)
+        self.assertEqual(out["calls"][0], "/api/term/repos")
+        self.assertEqual(set(out["calls"][1:]), {"/api/term/panes?markers=1"})
 
     def test_sidebar_escapes_repo_names(self):
         out = run_node("""
@@ -665,13 +664,13 @@ class ClaudePanes(unittest.TestCase):
           const b = hd.findAll((e) => e.tagName === "BUTTON")[0];
           const label = [txt(b), b.getAttribute("aria-label"), txt(hd.findAll((e) => e.tagName === "SPAN")[0])];
           b.click(); await t.settle();
-          const post = t.ts.log.filter((l) => l.path === "/api/term/repos/new").map((l) => [l.method, l.body, l.token === H.TOKEN]);
+          const post = t.ts.log.filter((l) => l.path === "/api/term/repos/new").map((l) => [l.method, l.body]);
           return {label, post, hash: t.win.location.hash, on: t.page().byClass("trepo").filter((a) => a.className.includes("on")).map(txt),
                   title: txt(t.page().byClass("ttitle")[0].findAll((e) => e.tagName === "H1")[0]),
                   starts: t.ts.log.filter((l) => l.path === "/api/term/start").map((l) => [l.body.repo, l.body.pane])};
         """)
         self.assertEqual(out["label"], ["+ New", "new repository", "Repositories"])
-        self.assertEqual(out["post"], [["POST", {}, True]])
+        self.assertEqual(out["post"], [["POST", {}]])
         self.assertEqual(out["hash"], "#/terminal/n3wkey")
         self.assertEqual(out["title"], "new-repository")
         self.assertEqual(out["starts"], [["n3wkey", 1]])
@@ -789,26 +788,21 @@ class ClaudePanes(unittest.TestCase):
 # ---------------------------------------------------------------------------------------------- protocol client
 @unittest.skipIf(NODE is None, "node not installed")
 class Protocol(unittest.TestCase):
-    def test_protocol_token_once_header_order(self):
+    def test_protocol_order_and_no_login_in_the_page(self):
         out = run_node("""
           const t = await H.boot({shell: true, hash: "#/terminal/mast"});
           await t.go("#/terminal/labhand");
           await t.go("#/terminal/mast");
           const log = t.ts.log;
-          return {tokens: log.filter((l) => l.path === "/api/term/token").length,
-                  first: log.slice(0, 4).map((l) => l.method + " " + l.path),
-                  headers: log.filter((l) => !/token|repos/.test(l.path)).every((l) => l.token === H.TOKEN),
-                  ws: t.WS.all[0].url, bin: t.WS.all[0].binaryType, hash: t.win.location.hash,
-                  pushes: t.win.pushes.concat(t.win.replaces).some((u) => u.includes(H.TOKEN))};
+          return {first: log.slice(0, 3).map((l) => l.method + " " + l.path),
+                  headers: Array.from(new Set(log.flatMap((l) => Object.keys(l.headers)))),
+                  ws: t.WS.all[0].url, hash: t.win.location.hash};
         """)
-        self.assertEqual(out["tokens"], 1)
-        self.assertEqual(out["first"], ["GET /api/term/repos", "GET /api/term/token", "GET /api/term/panes?repo=mast",
+        self.assertEqual(out["first"], ["GET /api/term/repos", "GET /api/term/panes?repo=mast",
                                         "POST /api/term/start"])
-        self.assertTrue(out["headers"])
-        self.assertEqual(out["ws"], "ws://127.0.0.1:8765/api/term/ws?repo=mast&pane=0")   # no token in a URL
-        self.assertEqual(out["bin"], "arraybuffer")
+        self.assertEqual(out["headers"], ["Content-Type"])           # the window adds the login: the page has none
+        self.assertEqual(out["ws"], "/api/term/ws?repo=mast&pane=0")
         self.assertEqual(out["hash"], "#/terminal/mast")
-        self.assertFalse(out["pushes"])
 
     def test_protocol_output_exit_input_resize(self):
         out = run_node("""
@@ -844,7 +838,7 @@ class Protocol(unittest.TestCase):
           await t.go("#/plans");                                 // the Terminal route is left: nothing is kept (test_term_keep.py)
           await t.go("#/terminal/labhand");
           await t.timers.fire();
-          t.WS.all[0].fire("message", {data: new Uint8Array([65]).buffer});   // a late frame on a closed socket
+          t.WS.all[0].bin("A");   // a late frame on a closed socket
           return {closed: old.every((w) => w.readyState === 3 && w.closedByClient), disposed: oldX.every((x) => x.disposed),
                   ro: oldRO.every((o) => o.off), newWs: t.WS.all.slice(2).map((w) => w.url.match(/repo=([^&]+)&pane=(\\d)/).slice(1).join(":")),
                   oldSent: old[0].sent.length, live: t.liveX().length, late: oldX[0].text(),
@@ -889,30 +883,6 @@ class Protocol(unittest.TestCase):
         self.assertEqual(out["starts"], ["labhand"])        # the repo that was left gets nothing started
         self.assertEqual((out["xterms"], out["live"], out["cards"]), (2, 2, 2))
 
-    def test_protocol_403_refetches_token(self):
-        out = run_node("""
-          const t = await H.boot({shell: true, hash: "#/plans"});
-          await t.go("#/terminal");                               // token fetched (the locked probe)
-          t.ts.token = H.TOKEN2;                                  // ... a new server start in between
-          await t.go("#/terminal/mast");
-          const n = t.ts.log.filter((l) => l.path === "/api/term/token").length;
-          const starts = t.ts.log.filter((l) => l.path === "/api/term/start" && l.token === H.TOKEN2).length;
-          return {n, ws: t.WS.all.length, starts, url: t.WS.all[0] && t.WS.all[0].url.includes("token")};
-        """)
-        self.assertEqual((out["n"], out["ws"], out["starts"], out["url"]), (2, 2, 1, False))
-        out = run_node("""
-          const t = await H.boot({shell: true, hash: "#/terminal/mast"});
-          t.ts.token = H.TOKEN2;                                  // the server restarted: the old token is refused
-          await t.openAll();
-          t.btn(t.cards()[1], "Stop").click(); await t.settle();
-          const tokens = t.ts.log.filter((l) => l.path === "/api/term/token").length;
-          const stop = t.ts.log.filter((l) => l.path === "/api/term/stop").map((l) => l.token);
-          return {tokens, stop, state: txt(t.cards()[1].byClass("tst")[0])};
-        """)
-        self.assertEqual(out["tokens"], 2)
-        self.assertEqual(out["stop"], ["ab" * 32, "cd" * 32])
-        self.assertEqual(out["state"], "stopped")
-
 
 # ---------------------------------------------------------------------------------------------- reconnect
 @unittest.skipIf(NODE is None, "node not installed")
@@ -945,26 +915,18 @@ class Reconnect(unittest.TestCase):
         self.assertEqual(out["cleared"], "")
         self.assertEqual(out["others"], 1)
 
-    def test_reconnect_refused_handshake_refetches_token(self):
+    def test_reconnect_not_after_a_refused_login(self):
         out = run_node("""
-          const t = await H.boot({shell: true, hash: "#/terminal/mast"});
-          await t.openAll();
-          t.ts.token = H.TOKEN2;
-          t.WS.all[0].drop();                                     // the server went away
-          await t.timers.fire();                                  // reconnect: panes (403 -> new token) and a socket
-          const w2 = t.WS.all[2];
-          const last = t.ts.log.filter((l) => l.path.startsWith("/api/term/panes")).pop();
-          return {tok: !w2.url.includes("token") && last.token === H.TOKEN2,
-                  tokens: t.ts.log.filter((l) => l.path === "/api/term/token").length};
+          const go = async (end) => {
+            const t = await H.boot({shell: true, hash: "#/terminal/mast"}), n = t.WS.all.length;
+            end(t.WS.all[0]); await t.settle();
+            const locked = t.page().byClass("tlocked").length;
+            await t.timers.fire(); await t.settle();
+            return {locked, cards: t.cards().length, again: t.WS.all.length - n};
+          };
+          return [await go((w) => w.refuse()), await go((w) => w.drop())];
         """)
-        self.assertEqual(out, {"tok": True, "tokens": 2})
-        out = run_node("""
-          const t = await H.boot({shell: true, hash: "#/terminal/mast"});
-          t.WS.all[0].drop();                                     // never opened: refused (e.g. a stale token)
-          await t.timers.fire();
-          return t.ts.log.filter((l) => l.path === "/api/term/token").length;
-        """)
-        self.assertEqual(out, 2)
+        self.assertEqual(out, [{"locked": 1, "cards": 0, "again": 0}, {"locked": 0, "cards": 2, "again": 1}])
 
     def test_reconnect_none_after_exit_or_leaving(self):
         out = run_node("""
@@ -1041,59 +1003,54 @@ class Fallback(unittest.TestCase):
         self.assertEqual(out["sz"], {"cols": 80, "rows": 24})
 
 
+@unittest.skipIf(NODE is None, "node not installed")
+class PaneLink(unittest.TestCase):
+    def test_deeplink_pane_route(self):
+        out = run_node("""
+          const P = (h) => { const r = B.parseRoute(h); return [r.view, r.term, r.termPane, B.routeHash(r)]; };
+          return ["#/terminal/mast/2", "#/terminal/mast/0", "#/terminal/mast/9", "#/terminal/mast/x", "#/terminal/mast"].map(P);
+        """)
+        self.assertEqual(out[0], ["terminal", "mast", 2, "#/terminal/mast/2"])
+        self.assertEqual(out[1], ["terminal", "mast", 0, "#/terminal/mast/0"])
+        self.assertEqual(out[2][0], "home")
+        self.assertEqual(out[3][0], "home")
+        self.assertEqual(out[4], ["terminal", "mast", None, "#/terminal/mast"])
+
+    def test_deeplink_pane_shown_alone(self):
+        out = run_node("""
+          const panes = {mast: [null, {state: "running", exit_code: null}, {state: "running", exit_code: null}]};
+          const t = await H.boot({hash: "#/terminal/mast/2", panes});
+          const first = [t.layout(), t.split().filter((s) => s.cls.includes("tmax")).map((s) => s.k)];
+          t.btn(t.cards()[1], "Restore").click(); await t.settle();
+          await t.timers.fire();                                       // renders and polls: the link is not applied again
+          const restored = t.layout();
+          await t.go("#/terminal/mast/1");
+          const other = t.split().filter((s) => s.cls.includes("tmax")).map((s) => s.k);
+          await t.go("#/terminal/mast/3");                             // no such card: nothing changes
+          return {first, restored, other, none: t.layout()};
+        """)
+        self.assertIn(" max", out["first"][0])
+        self.assertEqual(out["first"][1], ["pane2"])
+        self.assertNotIn(" max", out["restored"])
+        self.assertEqual(out["other"], ["pane1"])
+        self.assertIn(" max", out["none"])                               # pane 1 stays shown alone
+
+
 if __name__ == "__main__":
     unittest.main()
 
 
-# ---------------------------------------------------------------------------------------------- login / locked (R1 F1)
+# ---------------------------------------------------------------------------------------------- locked (R1 F1)
 @unittest.skipIf(NODE is None, "node not installed")
-class LoginLocked(unittest.TestCase):
-    def test_login_from_fragment_secret_leaves_url_and_history(self):
+class Locked(unittest.TestCase):
+    def test_locked_without_a_login_says_what_to_press_and_shows_no_pane(self):
         out = run_node("""
-          const t = await H.boot({shell: true, hash: "#/terminal/mast?k=" + H.SECRET, locked: true});
-          await t.settle();
-          const urls = t.win.history.entries.map((e) => e.url).concat(t.win.pushes, t.win.replaces.slice(1));
-          return {logins: t.ts.logins, hash: t.win.location.hash, leak: urls.some((u) => String(u).includes(H.SECRET)),
-                  first: t.win.replaces[0], entries: t.win.history.entries.length,
-                  cards: t.cards().length, ws: t.WS.all.map((w) => w.url),
-                  starts: t.ts.log.filter((l) => l.path === "/api/term/start").length,
-                  order: t.ts.log.map((l) => l.path).filter((p) => p !== "/api/term/repos").slice(0, 2)};
-        """)
-        self.assertEqual(out["logins"], ["5e" * 32])
-        self.assertEqual(out["hash"], "#/terminal/mast")
-        self.assertFalse(out["leak"])
-        self.assertEqual(out["first"], "#/terminal/mast")       # the very first history write is already clean
-        self.assertEqual(out["entries"], 1)                      # replaced, not pushed: no entry keeps the secret
-        self.assertEqual(out["order"], ["/api/term/login", "/api/term/token"])   # the cookie before the token
-        self.assertEqual((out["cards"], out["starts"]), (2, 1))
-        self.assertEqual(out["ws"], ["ws://127.0.0.1:8765/api/term/ws?repo=mast&pane=%d" % i for i in range(2)])
-
-    def test_login_pasted_into_open_tab_unlocks(self):
-        out = run_node("""
-          const t = await H.boot({shell: true, hash: "#/terminal/mast", locked: true});
-          const before = {cards: t.cards().length, text: txt(t.page().byClass("tmain")[0])};
-          await t.go("#/terminal/mast?k=" + H.SECRET);
-          await t.settle();
-          return {before, hash: t.win.location.hash, cards: t.cards().length, logins: t.ts.logins,
-                  locked: t.page().byClass("tlocked").length, ws: t.WS.all.length};
-        """)
-        self.assertEqual(out["before"]["cards"], 0)
-        self.assertIn("ccbridge term open", out["before"]["text"])
-        self.assertEqual(out["hash"], "#/terminal/mast")
-        self.assertEqual((out["cards"], out["locked"], out["ws"]), (2, 0, 2))
-        self.assertEqual(out["logins"], ["5e" * 32])
-
-    def test_locked_without_cookie_shows_command_not_panes(self):
-        out = run_node("""
-          const copied = [];
           const t = await H.boot({hash: "#/terminal/mast", locked: true});
-          const box = t.page().byClass("tlocked")[0];
-          const code = box.byClass("tcmd")[0];
-          return {text: txt(box), code: txt(code), cards: t.cards().length, ws: t.WS.all.length,
+          return {text: txt(t.page().byClass("tlocked")[0]), cards: t.cards().length, ws: t.WS.all.length, said: T.LOCKED,
                   posts: t.ts.log.filter((l) => l.method === "POST").length, repos: t.page().byClass("trepo").length};
         """)
-        self.assertEqual(out["code"], "ccbridge term open")
-        self.assertIn("locked", out["text"])
+        self.assertEqual(out["said"], "Press F5 to log in again. If that does not help, close the window and open it again.")
+        self.assertIn(out["said"], out["text"])
         self.assertEqual((out["cards"], out["ws"], out["posts"]), (0, 0, 0))
         self.assertEqual(out["repos"], 3)                        # the repo list stays (public, read-only)
 
@@ -1104,51 +1061,16 @@ class LoginLocked(unittest.TestCase):
         """)
         self.assertEqual(out["locked"], 1)
 
-    def test_login_wrong_secret_stays_locked(self):
-        out = run_node("""
-          const t = await H.boot({hash: "#/terminal/mast?k=" + "0".repeat(64), locked: true});
-          await t.settle();
-          return {hash: t.win.location.hash, text: txt(t.page().byClass("tlocked")[0]), cards: t.cards().length,
-                  starts: t.ts.log.filter((l) => l.path === "/api/term/start").length};
-        """)
-        self.assertEqual(out["hash"], "#/terminal/mast")
-        self.assertIn("refused", out["text"])
-        self.assertIn("ccbridge term open", out["text"])
-        self.assertEqual((out["cards"], out["starts"]), (0, 0))
-
-    def test_locked_when_cookie_stops_working(self):
+    def test_locked_when_the_login_ends(self):
         out = run_node("""
           const t = await H.boot({hash: "#/terminal/mast"});
           await t.openAll();
-          t.ts.cookie = false;                                    // `ccbridge term open --rotate`, or expired
+          t.ts.login = false;                                     // `ccbridge term logout`, or expired
           t.btn(t.cards()[0], "Stop").click(); await t.settle();
           return {locked: t.page().byClass("tlocked").length, cards: t.cards().length,
                   live: t.WS.live().length};
         """)
         self.assertEqual((out["locked"], out["cards"], out["live"]), (1, 0, 0))
-
-    def test_login_secret_kept_until_terminal_loads(self):
-        out = run_node("""
-          const t = await H.boot({shell: true, hash: "#/?k=" + H.SECRET, locked: true});
-          const hash = t.win.location.hash;
-          const early = t.ts.logins.length;
-          await t.go("#/terminal/mast");
-          return {hash, early, logins: t.ts.logins, cards: t.cards().length};
-        """)
-        self.assertEqual(out["hash"], "#/")
-        self.assertEqual(out["early"], 0)
-        self.assertEqual(out["logins"], ["5e" * 32])
-        self.assertEqual(out["cards"], 2)
-
-    def test_login_take_secret_logic(self):
-        out = run_node("""
-          const f = B.takeSecret;
-          return [f("#/terminal?k=abc"), f("#/terminal/mast?x=1&k=abc&k=zz"), f("#/terminal/mast"), f("#run=a&k=1"),
-                  f("#/terminal?k")];
-        """)
-        self.assertEqual(out, [{"secret": "abc", "hash": "#/terminal"},
-                               {"secret": "abc", "hash": "#/terminal/mast?x=1"}, None, None,
-                               {"secret": "", "hash": "#/terminal"}])
 
 
 # ---------------------------------------------------------------------------------------------- FP: plans dialog

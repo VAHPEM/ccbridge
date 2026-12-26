@@ -3,10 +3,8 @@
 import io
 import os
 import re
-import shutil
 import signal
 import sys
-import tempfile
 import unittest
 from contextlib import redirect_stdout
 from pathlib import Path
@@ -15,6 +13,7 @@ from unittest import mock
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 
+import tmp_owner  # noqa: E402
 from ccbridge import cli, jobs, view  # noqa: E402
 from ccbridge.macos import windows  # noqa: E402
 
@@ -64,7 +63,7 @@ def tab(window, tty, busy=False, nproc=2, tabs=1):
 
 class WinBase(unittest.TestCase):
     def setUp(self):
-        self.tmp = Path(tempfile.mkdtemp(prefix="ccbridge-win-"))
+        self.tmp = Path(tmp_owner.folder("ccbridge-win-"))
         self.old_home = os.environ.get("CCBRIDGE_HOME")
         os.environ["CCBRIDGE_HOME"] = str(self.tmp / "home")
         self.jobs_dir = os.path.abspath(str(self.tmp / "home" / "jobs"))
@@ -86,7 +85,7 @@ class WinBase(unittest.TestCase):
             os.environ.pop("CCBRIDGE_HOME", None)
         else:
             os.environ["CCBRIDGE_HOME"] = self.old_home
-        shutil.rmtree(self.tmp, ignore_errors=True)
+        tmp_owner.remove(self.tmp)
 
     def job(self, title, status):
         j = jobs.new_job(title, "claude", cwd=str(self.tmp))

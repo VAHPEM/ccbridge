@@ -7,12 +7,12 @@ import os
 import shutil
 import subprocess
 import sys
-import tempfile
 import time
 import unittest
 from pathlib import Path
 from unittest import mock
 
+import tmp_owner
 from ccbridge import names, names_store
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -20,8 +20,8 @@ ROOT = Path(__file__).resolve().parent.parent
 
 class BackfillBase(unittest.TestCase):
     def setUp(self):
-        self.tmp = Path(tempfile.mkdtemp(prefix="ccbridge-names-bf-"))
-        self.addCleanup(shutil.rmtree, self.tmp, True)
+        self.tmp = Path(tmp_owner.folder("ccbridge-names-bf-"))
+        self.addCleanup(tmp_owner.remove, self.tmp)
         self.use_home(self.tmp / "home")
         self.repo = self.tmp / "ccbridge"
         (self.repo / ".git").mkdir(parents=True)

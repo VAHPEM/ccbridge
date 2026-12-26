@@ -8,7 +8,7 @@
 
   L.parts.push(function (A) {
     const { env } = A;
-    const { alive, api, openPane, getToken, win, S } = A;
+    const { alive, api, openPane, win, S } = A;
 
     function setMsg(p, text) {
       if (p.msg.textContent !== text) p.msg.textContent = text;
@@ -28,15 +28,15 @@
       noFollowFit(p);
     }
     function send(p, obj) {
-      if (obj.type === "input" && p.follow && !p.wheeling) sendSize(p, true);   // typing here (no swipe, term_touch.js): this screen's size first (G-16 J)
+      if (obj.type === "input" && p.follow) sendSize(p, true);   // typing here: this screen's size first (G-16 J)
       const ws = p.ws;
       return !!ws && p.opened && ws.send(JSON.stringify(obj));
     }
     /** This screen's size to the PTY: on connect (force), when the card resizes, and while following (G-16 J) on
      *  focus, input or "Fit here" (force). A following card sends on its own only when the window's width changed
-     *  (window resize, rotation): in the phone layout's auto-height rows its height follows its grid, and the page
-     *  scrollbar that growth brings narrows only the card; a phone keyboard changes only the window's height.
-     *  A card that is not shown (another maximized, a phone's hidden panes, a closed tab) has no size: it never sends one,
+     *  (window resize, rotation): in a narrow window's auto-height rows its height follows its grid, and the page
+     *  scrollbar that growth brings narrows only the card.
+     *  A card that is not shown (another maximized, a closed tab) has no size: it never sends one,
      *  or the terminal's default would resize the pane on every other screen. Shown (ResizeObserver), it sends its own. */
     function sendSize(p, force) {
       if (!p.term || !p.ws || !p.opened || p.fixed) return;          // a sized replay: never reflowed
@@ -197,51 +197,46 @@
       if (!alive(p) || !p.term || p.ws || p.state !== "running" || !openPane) return;
       closeView(p);
       if (p.timer !== null) { env.clearTimeout(p.timer); p.timer = null; }
-      const seq = ++p.seq;
-      return getToken().then(() => {                // the stream itself carries no token: the login lets it in
-        if (!alive(p) || p.ws || p.state !== "running" || seq !== p.seq) return;
-        const ws = openPane({ repo: p.key, pane: p.def.pane });
-        p.ws = ws;
+      const ws = openPane({ repo: p.key, pane: p.def.pane });
+      p.ws = ws;
+      p.opened = false;
+      ws.onopen = () => {
+        if (p.ws !== ws) return;
+        p.opened = true;
+        p.retries = 0;
+        // The server replays the pane's buffer (no doubled output), and before it the modes set earlier that are
+        // still on (ptymodes: mouse tracking, so the wheel reaches Claude). The page adds no mode of its own: it
+        // cannot know what the program turned off while the repo was not open.
+        unfix(p);
+        if (p.wroteAt !== null) p.term.reset();             // a new terminal is empty
+        p.shown = ws;
+        setMsg(p, "");
+        sendSize(p, true);
+      };
+      // A size frame: the host was gone when this socket reached the server (webterm.bridge's stopped branch), so
+      // the rest is the stopped replay: written at its recorded size like view(), and no resize is sent on it.
+      // Queued steps outlive the socket (its exit and close come before xterm parsed the bytes): owned by p.shown, which
+      // the next socket's open (this one's, view()'s) takes over.
+      const out = sizedWriter(p, () => p.shown === ws && (!p.ws || p.ws === ws) && !!p.term);
+      ws.ontext = (text) => {
+        const m = p.ws === ws ? parseServerText(text) : null;
+        if (m && m.type === "exit") { p.state = "exited"; p.exitCode = m.code; A.paint(p); }
+        else if (m && m.type === "size") out.size(m);
+        else if (m && m.type === "pty_size") follow(p, m, () => p.ws === ws && p.shown === ws);
+      };
+      ws.ondata = (b) => {                        // no Promise: xterm.write keeps its own queue
+        if (p.ws !== ws) return;
+        if (p.held) p.held.answered(Date.now());
+        out.write(b);
+      };
+      ws.onclose = (end) => {
+        if (p.ws !== ws) return;                  // closed on purpose (stop, close, repo switch, leaving the tab)
+        p.ws = null;
         p.opened = false;
-        ws.onopen = () => {
-          if (p.ws !== ws) return;
-          p.opened = true;
-          p.retries = 0;
-          // The server replays the pane's buffer (no doubled output), and before it the modes set earlier that are
-          // still on (ptymodes: mouse tracking, so the wheel reaches Claude). The page adds no mode of its own: it
-          // cannot know what the program turned off while the repo was not open.
-          unfix(p);
-          if (p.wroteAt !== null) p.term.reset();             // a new terminal is empty
-          p.shown = ws;
-          setMsg(p, "");
-          sendSize(p, true);
-        };
-        // A size frame: the host was gone when this socket reached the server (webterm.bridge's stopped branch), so
-        // the rest is the stopped replay: written at its recorded size like view(), and no resize is sent on it.
-        // Queued steps outlive the socket (its exit and close come before xterm parsed the bytes): owned by p.shown, which
-        // the next socket's open (this one's, view()'s) takes over.
-        const out = sizedWriter(p, () => p.shown === ws && (!p.ws || p.ws === ws) && !!p.term);
-        ws.ontext = (text) => {
-          const m = p.ws === ws ? parseServerText(text) : null;
-          if (m && m.type === "exit") { p.state = "exited"; p.exitCode = m.code; A.paint(p); }
-          else if (m && m.type === "size") out.size(m);
-          else if (m && m.type === "pty_size") follow(p, m, () => p.ws === ws && p.shown === ws);
-        };
-        ws.ondata = (b) => {                        // no Promise: xterm.write keeps its own queue
-          if (p.ws !== ws) return;
-          if (p.held) p.held.answered(Date.now());
-          out.write(b);
-        };
-        ws.onclose = () => {
-          if (p.ws !== ws) return;                  // closed on purpose (stop, close, repo switch, leaving the tab)
-          const opened = p.opened;
-          p.ws = null;
-          p.opened = false;
-          p.last = null;
-          if (!opened) S.token = null;              // refused handshake (401: cookie gone; 403): ask the server again
-          if (alive(p) && p.state === "running") scheduleReconnect(p);
-        };
-      }, () => { if (alive(p)) scheduleReconnect(p); });
+        p.last = null;
+        if (end && end.code === 4401) { A.setLocked(); return; }     // refused: the login is over
+        if (alive(p) && p.state === "running") scheduleReconnect(p);
+      };
     }
     async function doStart(p, fresh) {
       if (p.def.kind === "eureka") return false;      // opened by ccbridge only (the server answers 403)

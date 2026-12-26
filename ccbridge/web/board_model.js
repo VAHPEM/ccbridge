@@ -233,22 +233,6 @@
     if (/^[1-9][0-9]{0,4}$/.test(str(q.page))) r.page = parseInt(q.page, 10);
     return r;
   }
-  /** The Terminal tab's login secret in a hash (`#/terminal?k=<secret>`, what `ccbridge term open` opens) ->
-   *  {secret, hash: the same hash without k} (the caller replaces the history entry: the secret leaves the address
-   *  bar and the history at once), or null when the hash has no k. */
-  function takeSecret(hash) {
-    const s = str(hash);
-    const qi = s.indexOf("?");
-    if (!s.startsWith("#/") || qi < 0) return null;
-    const keep = [];
-    let secret = null;
-    for (const part of s.slice(qi + 1).split("&")) {
-      const name = safeDecode(part.split("=")[0]);
-      if (name === "k") { if (secret === null) secret = safeDecode(part.slice(2)) || ""; } else if (part) keep.push(part);
-    }
-    if (secret === null) return null;
-    return { secret, hash: s.slice(0, qi) + (keep.length ? "?" + keep.join("&") : "") };
-  }
   /** Shaped like a `names` short ref (P3, P3.T2, REQ-38.T1, P3.T1.R1; any case), not a run id. */
   const REF_RE = /^(?:p\d+|req-\d+)(?:\.t\d+(?:\.r\d+)?)?$/i;
   /** The runs of the route's repo whose runs.json `ref` is the route's id when that id is not a run id but is shaped
@@ -364,6 +348,6 @@
 
   Object.assign(B, { decisionBadge, decisionWarn, tasksOfPlan, problemsOf, childrenOf, waveColumns, planLayout, chunk, unlinkedTasks, DONE_PLANS,
     termProject, plansOf, repoPlans, needsByRun, matchText, runMatches, repoRuns, sideCounts, needSentence, handlingSentence,
-    handlingChip, isCliHint, pageOf, tabTitle, parseRoute, takeSecret, refMatches, refRoute, routeHash, runRoute, splitLines,
+    handlingChip, isCliHint, pageOf, tabTitle, parseRoute, refMatches, refRoute, routeHash, runRoute, splitLines,
     nodeLog, fmtTs, nodeDecisions, timelineItems });
 })();

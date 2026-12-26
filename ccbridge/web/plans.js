@@ -808,7 +808,7 @@
       if (v.project) paint("eureka", [doc_(EUREKA), S.open.has("ideas")], () => eurekaPart(v.project, doc_(EUREKA)));
       paint("queued", [n.runs, q, S.minute, S.more.get("queued")], () => queuedPart(n, q));
       paint("alerts", [n.repos, n.usage.others], () => alertsPart(n));
-      paint("repos", [n.repos, n.usage.others, n.runs, S.minute, openKeys("r:"), S.more.get("repos"), q, v.project ? null : doc_(EUREKA)], () => (v.project ? repoPart(v.project, n) : repoTable(n, q)));
+      paint("repos", [n.repos, n.usage.others, n.usage.people, n.runs, S.minute, openKeys("r:"), S.more.get("repos"), q, v.project ? null : doc_(EUREKA)], () => (v.project ? repoPart(v.project, n) : repoTable(n, q)));
       paint("runs", [n.runs, n.needs, n.handling, q, JSON.stringify(S.filter), S.more.get("runs"), S.minute], () => runTable(v, n, q));
     }
     function listHead(v) {
@@ -856,7 +856,7 @@
       return [el("div", "pl-ph", el("h2", "", "Queued"), el("span", "pl-mu", String(list.length))),
         ...rows.map((r) => tip(link(runRoute(r), "pl-line", runName(r, true), el("small", "", (r.queued_reason || "waits for a slot") + " · since " + fmtWhen(r.created, now()))), r.id)), more];
     }
-    /** Every token alert as a sentence: a chip's tooltip is nothing on a phone. */
+    /** Every token alert as a sentence: a chip's tooltip is easily missed. */
     function alertsPart(n) {
       const rows = n.repos.concat(n.usage.others || []).flatMap((x) => (x.alerts || []).map((a) => link(routeHash({ view: "repo", project: x.project, tab: "runs" }), "pl-line", el("b", "", x.project),
         el("span", "pl-warn", " " + B.ALERT_CHIP[a.kind] + ": " + a.text))));
@@ -896,6 +896,8 @@
       for (const r of (doc_(EUREKA) || { reqs: [] }).reqs) if (!CLOSED_REQ.includes(r.state)) asks.set(r.project, (asks.get(r.project) || 0) + 1);
       const out = [el("div", "pl-ph", el("h2", "", "Repositories"), el("span", "pl-mu", [q ? all.length + " of " + every.length : n.repos.length, use.total_7d ? fmtTokens(use.total_7d.total) + " tokens in 7 days" : "", use.total_1h ? fmtTokens(use.total_1h.total) + " in the last hour" : ""].filter(Boolean).join(" · ")))];
       if (use.api && (use.api.on || use.api.today_jobs)) out.push(el("p", "pl-mu", "API billing " + (use.api.on ? "on" : "off") + ", today " + count(use.api.today_jobs, "job") + ", $" + use.api.today_usd.toFixed(2)));
+      const spent = (t) => (t ? t.total : 0);
+      for (const p of use.people || []) if (spent(p.total_7d)) out.push(el("p", "pl-mu", p.person + ": " + fmtTokens(spent(p.total_7d)) + " tokens in 7 days (" + p.repos.filter((r) => spent(r.total_7d)).map((r) => r.name + " " + fmtTokens(r.total_7d.total)).join(", ") + ")"));
       const [rows, more] = cut("repos", all, 12);
       rows.forEach((x, i) => {
         const key = "r:" + x.project + ":" + (x.term_key || x.repo || i);

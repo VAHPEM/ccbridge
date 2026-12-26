@@ -274,7 +274,7 @@ def check(a, tmp, procs):
     tree, files = mergetry.attempt(root, commit, base)
     if files:
         raise Stop(1, f"conflict with {onto} in: {', '.join(files)}\nrun `git merge --no-commit --no-ff {name}`, resolve, "
-                      "leave it staged, then run this again")
+                      "leave it staged, then run this again (in the box: the orchestrator does it, `ccbridge task join-main`)")
     if left := added_markers(base, tree, root):
         raise Stop(1, f"conflict markers are left in {', '.join(left)}: resolve them, stage the files, then run this again")
     out = lay_out(tree, tmp, objects)

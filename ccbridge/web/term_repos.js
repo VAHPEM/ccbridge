@@ -10,7 +10,7 @@
 
   L.parts.push(function (A) {
     const { env } = A;
-    const { S, doc, setDisabled, bNewRepo, api, dropAsk, el, button, main, list, paintSide } = A;
+    const { S, doc, setDisabled, bNewRepo, api, dropAsk, el, button, main, list } = A;
 
     function retryRepos() {
       if (!S.shown || doc.hidden) return;
@@ -99,8 +99,6 @@
 
     // ---- sidebar
     function renderList() {
-      if (S.listFor !== S.key) { S.listFor = S.key; S.listOpen = false; }   // a repo chosen: the phone's list folds
-      paintSide();
       const kids = [];
       if (S.newErr) kids.push(el("div", "tempty terr", S.newErr));
       if (S.repos === null) kids.push(el("div", "tempty", S.reposErr || "Loading…"));
@@ -113,7 +111,6 @@
           a.setAttribute("href", termHash(r.key));
           a.setAttribute("title", r.path || r.name);
           if (on) a.setAttribute("aria-current", "page");
-          a.addEventListener("click", () => { if (S.listOpen) { S.listOpen = false; paintSide(); } });   // the same repo
           a.setAttribute("data-k", "trepo:" + r.key);
           const marks = A.marksOf(r.key), named = A.namesOf(r.key);
           a.append(el("span", "tn", r.name), A.marksEl(marks, named), el("span", twice(r) ? "tp same" : "tp", shortPath(r.path)));
@@ -140,8 +137,7 @@
             a.append(el("span", "tidle", !any ? "closed" : up ? "idle" : "stopped"));
           }
           a.append(...A.paneLines(marks, named));
-          // `tlive`: a pane working or Ve needed (the markers above); a phone lists these first (mobile.css `order`)
-          const w = el("div", "trepow" + (on ? " on" : "") + (wt || rt ? " tlive" : ""));
+          const w = el("div", "trepow" + (on ? " on" : ""));
           const del = button("tdel", "", "Move " + r.name + " to the Trash", () => { onDelete(r, del); });
           del.setAttribute("title", "Move to the Trash\u2026");
           del.setAttribute("data-k", "tdel:" + r.key);

@@ -377,16 +377,18 @@ def holds_now(job):
     (same pid, same start time). Nothing is stored apart from the job, so a job that ended however it ended
     (done, failed, stopped, needs_human, runner killed, reboot) holds nothing."""
     m = job.meta
-    holds = list(m.get("holds") or [])
-    if not holds or m.get("status") not in ACTIVE or _on() and _store().elsewhere(m):
-        return []
+    return list(m["holds"]) if m.get("holds") and lives_here(job, m) else []
+
+
+def lives_here(job, m):
+    """`holds_now`'s "live", for the job's meta `m`."""
+    if m.get("status") not in ACTIVE or _on() and _store().elsewhere(m):
+        return False
     pid = job.runner_pid or m.get("runner_pid")
     if pid:
-        return holds if pid_alive(pid, expect=job.id) else []
-    if starter_alive(m):
-        return holds
+        return pid_alive(pid, expect=job.id)
     # the starter is gone: a runner it spawned just before dying, before runner.pid / meta named it
-    return holds if _runner_in_ps(job) else []
+    return bool(starter_alive(m) or _runner_in_ps(job))
 
 
 def all_jobs():

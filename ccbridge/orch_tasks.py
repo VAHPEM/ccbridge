@@ -6,7 +6,7 @@ import json
 import os
 import time
 
-from . import ab_experiment, billing, config, ext, jobs, leanstart, ledgerio, pause, resources, stopall, tasks, untrusted, view
+from . import ab_experiment, billing, box, config, ext, gitsafe, jobs, leanstart, ledgerio, pause, resources, stopall, tasks, untrusted, view
 from .contract import beacon_prompt, task_node
 from .runner import beacon_command, beacon_env, display_command
 from .orch_base import (
@@ -61,7 +61,7 @@ def create_task(cfg, repo, title, spec_text, checklist_text, worktree_mode="auto
     except untrusted.MastRefused as e:
         raise OrchestratorError(str(e)) from e
     try:
-        holds = resources.parse(list(holds or ()) + ([resources.MAC] if allow_mac else []))
+        holds, added = resources.asked(list(holds or ()) + ([resources.MAC] if allow_mac else []))
     except resources.ResourceError as e:
         raise OrchestratorError(str(e))
     bhome, _ = beacon_paths(cfg)
@@ -102,7 +102,7 @@ def create_task(cfg, repo, title, spec_text, checklist_text, worktree_mode="auto
         t.write("spec.md", spec_text)
         t.write("checklist.md", checklist_text)
         lines = [f"task {t.id} created" + (f" · holds {', '.join(holds)}" if holds else "") + (" · Mac access (labhand-mac)" if allow_mac else "")
-                 + (f" · lab tools through Mast ({mast_info['policy']})" if mast_info else "")]
+                 + (f" · lab tools through Mast ({mast_info['policy']})" if mast_info else "")] + added
         if ab_all:
             lines += [ab_experiment.line(a) for a in ab_all] + [f"  {ab_experiment.HINT}"]
         fields = {"beacon_run": os.path.join(config.expand(cfg["beacon_runs"]), t.id), "worktree": use_wt, "worktree_reason": why}
@@ -114,12 +114,12 @@ def create_task(cfg, repo, title, spec_text, checklist_text, worktree_mode="auto
                 t.save(asked)
                 raise OperationFailed(f"could not create the worktree: {e}")
             fields.update(workdir=wt, branch=branch, base_branch=base_branch, base_commit=base_commit, linked=linked)
-            lines.append(f"worktree {wt} on branch {branch} (from {base_branch or 'detached'} {base_commit[:10]}; {why})" + (f"; linked {', '.join(linked)}" if linked else ""))
+            lines.append(f"worktree {wt} on branch {branch} (from {base_branch or 'detached'} {base_commit[:10]}; {why})" + (f"; linked {', '.join(linked)}" if linked else "") + (f"; {raw}" if (raw := gitsafe.left_raw(wt, "HEAD")) else ""))
             lines += _mast_hook(why_mast, "link_warning", mast_info, links, linked) if mast_info else []
         else:
             # what was already changed in the checkout is Ve's, never part of the task's commit
             fields.update(workdir=top, base_branch=worktree.current_branch(top) if can_wt else "", base_commit=worktree.head(top) if can_wt else "",
-                          dirty_at_start=worktree.status_lines(top) if is_git else [])
+                          dirty_at_start=worktree.checkout_status(top) if is_git else [])
             lines.append(f"works in the checkout {top}")
         fields.update(pre_wired=is_wired(fields["workdir"]), bak_before=backups_in(fields["workdir"]), **rq["fields"],
                       **({"status": orch_reqtasks.WAITING} if rq["waiting"] else {} if start else {"status": tasks.HELD}))
@@ -172,7 +172,7 @@ def _new_task_job(t, d, wd, run, bhome, bpy, cfg):
     def look():
         if busy := jobs.active_job_in(wd):
             raise OrchestratorError(f"job {busy.id} already runs in {wd}")
-        blocked = resources.blockers(t.id, holds) if holds else []
+        blocked = resources.blockers(t.id, resources.claims(d))
         return blocked, not blocked and len(jobs.active_jobs()) >= cfg["max_parallel"]
     blocked, full = look()
     if why := orch_reqtasks.start_refusal(d):
@@ -230,7 +230,7 @@ def start_task(t, cfg, window=True):
         adv = ab_experiment.pretask_advice(cfg, t, job, wd)     # A/B feature advice: the coach's `pretask advise`
         rt = _mast_hook(f"task {t.id} runs with --repo-test", "repo_test_paragraph", t) \
             if untrusted.gate_options(t) else ""                  # --repo-test: its rules, once
-        append = beacon_prompt(t.id, t.read("spec.md"), note=note, handoff=hand, advice=adv, mast=rt, holds=d.get("holds"), node=task_node(d), testenv=testenv_broker.told(cfg, d))
+        append = beacon_prompt(t.id, t.read("spec.md"), note=note, handoff=hand, advice=adv, mast=rt, holds=d.get("holds"), node=task_node(d), testenv=testenv_broker.told(cfg, d), boxed=box.on(cfg))
         job.p("append_prompt.txt").write_text(append, encoding="utf-8")
         steps, first = [], not os.path.exists(os.path.join(run, "ledger.db"))
         wires = not d.get("pre_wired") and not d.get("wired")
@@ -256,7 +256,7 @@ def start_task(t, cfg, window=True):
                        "skipped) and its .mcp.json has no labhand-mac server")
         out += orch_problems.features_start(cfg, t, job, first)     # A/B features logfilter / handoff
         if "logfilter" in (d.get("features") or []) and job.meta.get("settings_hook"):     # the hook is in place
-            append = beacon_prompt(t.id, t.read("spec.md"), note=note, handoff=hand, logfilter=True, advice=adv, mast=rt, holds=d.get("holds"), node=task_node(d), testenv=testenv_broker.told(cfg, d))
+            append = beacon_prompt(t.id, t.read("spec.md"), note=note, handoff=hand, logfilter=True, advice=adv, mast=rt, holds=d.get("holds"), node=task_node(d), testenv=testenv_broker.told(cfg, d), boxed=box.on(cfg))
             job.p("append_prompt.txt").write_text(append, encoding="utf-8")
         if d.get("mast"):
             out += _wire_mast(t, job, wd, run)
@@ -388,7 +388,9 @@ def _accept_policy(t):
 def _wire_mast(t, job, wd, run):
     """Put Mast in front of the lab tools (the plugin's `wire_task`); any failure refuses the start."""
     try:        # the plugin's own failure (OrchestratorError) already failed the job and the start
-        return untrusted.hook(f"task {t.id} runs with Mast", "wire_task", t, job, wd, run, keep=(OrchestratorError,))
+        lines = untrusted.hook(f"task {t.id} runs with Mast", "wire_task", t, job, wd, run, keep=(OrchestratorError,))
+        untrusted.check_free(t, job)
+        return lines
     except untrusted.MastRefused as e:
         why = f"--mast wiring failed: {e}"
         fail_job(job, why)
@@ -404,7 +406,7 @@ def set_holds(t, holds=(), clear=False, why="", no_mast=False):
     if not clear and not holds:
         raise OrchestratorError("name at least one resource, or --clear")
     try:
-        new = [] if clear else resources.parse(holds)
+        new, added = ([], []) if clear else resources.asked(holds)
     except resources.ResourceError as e:
         raise OrchestratorError(str(e))
     d = t.data
@@ -424,7 +426,7 @@ def set_holds(t, holds=(), clear=False, why="", no_mast=False):
     with tasks.together([t]):
         t.update(holds=new)
         t.log_decision("hold", t.id, f"holds: {', '.join(new) or '(none)'} (was {', '.join(old) or '(none)'})", why)
-    out = [f"task {t.id} holds {', '.join(new) or 'nothing'} (was {', '.join(old) or 'nothing'})"] + mast_lines
+    out = [f"task {t.id} holds {', '.join(new) or 'nothing'} (was {', '.join(old) or 'nothing'})"] + added + mast_lines
     if kept:
         out.append(f"{resources.MAC} kept: the task was created with --allow-mac (the labhand-mac tools drive this Mac's one mouse and keyboard)")
     j = t.last_job

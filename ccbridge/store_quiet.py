@@ -1,13 +1,13 @@
 # -*- coding: utf-8 -*-
 """`ccbridge store import`, step "quiet" (docs/design/STORE.md 4): what still runs in this home, asked after the marker is there, so nothing can start
 unseen. `running()` -> sentences, [] when nothing runs. It only reads, and names what it finds by its kind and id, never by its command line:
-a job that runs or is just starting; an open merge batch or a living merge runner; a background run of a request; a board watch."""
+a job that runs or is just starting; an open merge batch or a living merge runner; tests outside the box after a merge; a background run of a request; a board watch."""
 import errno
 import fcntl
 import os
 import re
 
-from . import config, jobs, mergeq, orch_reqbg, reqbg_proc, store, tasks
+from . import config, jobs, mergeq, mergeq_outside, orch_reqbg, reqbg_proc, store, tasks
 
 _WATCH = re.compile(r"(?:\S*/)?(?:[Pp]ython[\d.]*\s+(?:-\S+\s+)*)?(?:\S*/)?(?:ccbridge(?:\.py)?|-m ccbridge)\s+(?:--as\s+\S+\s+)?(?:overview\s+)?watch(?:\s|$)")
 
@@ -19,6 +19,8 @@ def running():
     for name in mergeq.names():
         if (mergeq.read(name) or {}).get("running") or _held(config.home() / "mergeq" / name / "runner.lock"):
             out.append(f"the merge queue of {name} is at work")
+        if _held(config.home() / "mergeq" / name / mergeq_outside.LOCK):
+            out.append(f"the tests outside the box of {name} run")
     for rid, name, rec in _bg():
         if isinstance(rec, dict) and rec.get("state") in orch_reqbg.LIVE and reqbg_proc.look(rec) != "gone":
             out.append(f"the background run {name} of {rid} is {rec['state']}")

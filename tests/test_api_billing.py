@@ -460,7 +460,7 @@ class TestApiBillingChoice(ChoiceBase):
             with mock.patch.object(cli_review.orchestrator, "refuse_inside_worker"), \
                     mock.patch.object(cli_review.tasks, "resolve", return_value=impl), \
                     mock.patch.object(cli_review.orchestrator, "review_new", return_value=(mock.Mock(), [])) as rn, \
-                    mock.patch.object(cli_review.orchestrator, "board_url", return_value="u"), \
+                    mock.patch.object(cli_review.orchestrator, "board_open", return_value="u"), \
                     contextlib.redirect_stdout(io.StringIO()):
                 cli_review.cmd_review_new(args)
             return rn.call_args.kwargs["billing"]
@@ -484,7 +484,7 @@ class TestApiBillingChoice(ChoiceBase):
             with mock.patch.object(cli_review.orchestrator, "refuse_inside_worker"), \
                     mock.patch.object(cli_review.tasks, "resolve", return_value=impl), \
                     mock.patch.object(cli_review.orchestrator, "review_new", return_value=(mock.Mock(), [])) as rn, \
-                    mock.patch.object(cli_review.orchestrator, "board_url", return_value="u"), \
+                    mock.patch.object(cli_review.orchestrator, "board_open", return_value="u"), \
                     contextlib.redirect_stdout(io.StringIO()):
                 cli_review.cmd_review_new(args)
             return rn.call_args.kwargs["billing"]
@@ -520,7 +520,7 @@ class TestApiBillingChoice(ChoiceBase):
                 mock.patch.object(cli_tasks, "read_text_arg", return_value="x"), \
                 mock.patch.object(cli_tasks.orchestrator, "verify_lint", return_value=[]), \
                 mock.patch.object(cli_tasks.orchestrator, "create_task", return_value=(t, [])) as ct, \
-                mock.patch.object(cli_tasks.orchestrator, "board_url", return_value="u"), \
+                mock.patch.object(cli_tasks.orchestrator, "board_open", return_value="u"), \
                 contextlib.redirect_stdout(io.StringIO()):
             cli_tasks.cmd_task_new(args)
         self.assertEqual(ct.call_args.kwargs["extra"], {"billing": "api", "allow_passing": []})
@@ -575,7 +575,7 @@ class TestApiBillingChoice(ChoiceBase):
         with mock.patch.object(cli_review.orchestrator, "refuse_inside_worker"), \
                 mock.patch.object(cli_review.tasks, "resolve", return_value=mock.Mock(id="T1")), \
                 mock.patch.object(cli_review.orchestrator, "review_new", return_value=(mock.Mock(), [])) as rn, \
-                mock.patch.object(cli_review.orchestrator, "board_url", return_value="u"), \
+                mock.patch.object(cli_review.orchestrator, "board_open", return_value="u"), \
                 contextlib.redirect_stdout(io.StringIO()):
             cli_review.cmd_review_new(args)
         self.assertEqual(rn.call_args.kwargs["billing"], "subscription")

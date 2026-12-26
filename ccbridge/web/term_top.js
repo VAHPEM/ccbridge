@@ -1,5 +1,5 @@
 /* ccbridge Terminal tab, what stands around the panes: the marks of a repo row (five Claude slots, the terminal), how
-   many panes are open against the limits, a pane's working / idle word, the phone's pane strip, the machine's figures
+   many panes are open against the limits, a pane's working / idle word, the machine's figures
    (/api/machine.json, the Machine page's, and over it the last second's: machine_live.js; without both nothing is shown).
    A part of the view: `L.parts` in order, each called once with the view's object `A` (env + what the parts before it
    added). What a later part adds is called as `A.name()`. */
@@ -9,7 +9,7 @@
   const { slotMarks, marksText, countText, machineFigures, stateWord, nameTip } = L;
 
   L.parts.push(function (A) {
-    const { env, S, doc, el, button, mach } = A;
+    const { env, S, doc, el, mach } = A;
     const live = env.live || null, mark = live ? live.mark() : null, MACH_MS = 15000;
 
     /** A repo's marks: the poll's slots; the open repo's cards know better what started or stopped since. */
@@ -67,54 +67,11 @@
         p.actEl.className = "tact" + (show ? "" : " hidden");
       }
       if (!S.panes.includes(p)) return;
-      paintStrip();
       A.marksChanged();
     }
-    /** The strip a phone picks its pane in (term.css shows it there only, and one card at a time). */
-    function paintStrip() {
-      if (!S.strip) return;
-      const order = S.panes.filter((p) => p.def.pane).concat(S.panes.filter((p) => !p.def.pane));
-      const solo = S.max === null ? S.solo : S.max;
-      const was = S.strip.solo, at = S.strip.scrollLeft;
-      const sig = order.map((p) => p.def.pane + actOf(p) + p.def.title).join("|") + "#" + solo;
-      if (S.strip.sig === sig) return;
-      S.strip.sig = sig;
-      const had = doc.activeElement && doc.activeElement.parentNode === S.strip ? doc.activeElement.getAttribute("data-k") : null;
-      S.strip.replaceChildren(...order.map((p) => {
-        const act = actOf(p), b = button("tpk", null, null, () => pick(p.def.pane));
-        b.setAttribute("data-k", "tpk" + p.def.pane);
-        b.setAttribute("data-act", act.split(" ")[0]);
-        if (p.def.pane === solo) b.setAttribute("aria-current", "true");
-        const dot = el("span", "tdot");
-        dot.setAttribute("aria-hidden", "true");
-        b.append(dot, el("span", "tpkn", p.def.title), el("small", null, act + (p.def.pane ? " · " + p.def.pane : "")));
-        b.setAttribute("title", p.named ? nameTip(p.named) : p.def.title);
-        if (had === "tpk" + p.def.pane) S.strip.focusTo = b;
-        return b;
-      }));
-      S.strip.scrollLeft = at;
-      const cur = S.strip.childNodes[order.findIndex((p) => p.def.pane === solo)];
-      if (was !== solo && cur) S.strip.scrollLeft = cur.offsetLeft - S.strip.offsetLeft - 24;      // the picked one is seen
-      S.strip.solo = solo;
-      if (S.strip.focusTo) { S.strip.focusTo.focus(); S.strip.focusTo = null; }
-    }
-    function pick(n) {
-      S.solo = n;
-      if (S.max !== null) S.max = n;
-      A.paintGrid();
-    }
-    /** After every layout change: the count, the phone's one card (at first the pane that waits for Ve, else the first
-     *  Claude pane; then only a tap or that card's end changes it) and the strip. `shown`: the cards' pane numbers. */
+    /** After every layout change: the count. `shown`: the cards' pane numbers. */
     function paintTop(shown) {
       if (S.count) S.count.textContent = S.ready ? countText(shown) : "";
-      if (S.ready && !shown.includes(S.solo)) {
-        const w = (S.waiting.get(S.open) || []).find((x) => shown.includes(x.pane));
-        const first = shown.find((n) => n > 0);
-        S.solo = w ? w.pane : first === undefined ? (shown.length ? 0 : null) : first;
-      }
-      const solo = S.max === null ? S.solo : S.max;
-      for (const p of S.panes) p.card.setAttribute("data-one", p.def.pane === solo ? "1" : "");
-      paintStrip();
       A.marksChanged();
     }
 

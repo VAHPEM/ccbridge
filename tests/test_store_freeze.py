@@ -15,7 +15,7 @@ import pytest
 
 import store_both
 import store_home
-from ccbridge import (billing, cli, config, eureka_store, jobs, launchlog, localmodel, logs, merge_marks, mergeq, mergeq_run, names_store, orch_adopt,
+from ccbridge import (billing, cli, config, eureka_store, jobs, launchlog, localmodel, logs, merge_marks, mergeq, mergeq_outside, mergeq_run, names_store, orch_adopt,
                       orch_base, orch_comm, orch_finish, orch_ident, orch_plans, orch_problems, reqbg_proc, resources, runner, small_path, stopall_bg,
                       store, store_freeze, store_kv, tasks)
 
@@ -147,7 +147,7 @@ def test_store_freeze_a_marker_that_cannot_be_read_is_one(home):
         jobs.write_json(home / "names.json", {})
 
 
-@pytest.mark.parametrize("who", ["runner", "mergeq_run", "reqbg_proc"])
+@pytest.mark.parametrize("who", ["runner", "mergeq_run", "mergeq_outside", "reqbg_proc"])
 def test_store_freeze_a_runner_says_it_is_one(who):
     with open(os.path.join(ROOT, "ccbridge", who + ".py"), encoding="utf-8") as fh:
         text = fh.read()
@@ -166,18 +166,19 @@ def _main(monkeypatch, who, home, end):
         seen.append(store_freeze._patient.get("pid") == os.getpid())
         if end == "raises" or who == "reqbg_proc":
             raise _Ends()
-        return False
-    mod = {"runner": runner, "mergeq_run": mergeq_run, "reqbg_proc": reqbg_proc}[who]
-    monkeypatch.setattr(*{"runner": (jobs.Job, "own"), "mergeq_run": (mergeq_run, "_main"), "reqbg_proc": (reqbg_proc, "_own_start")}[who], step)
+        return None if who == "mergeq_outside" else False
+    mod = {"runner": runner, "mergeq_run": mergeq_run, "mergeq_outside": mergeq_outside, "reqbg_proc": reqbg_proc}[who]
+    monkeypatch.setattr(*{"runner": (jobs.Job, "own"), "mergeq_run": (mergeq_run, "_main"), "mergeq_outside": (mergeq, "hold_runner_lock"),
+                          "reqbg_proc": (reqbg_proc, "_own_start")}[who], step)
     monkeypatch.setattr(signal, "signal", lambda *a: None)
     (home / "jobs" / "j1").mkdir(parents=True, exist_ok=True)
     with contextlib.suppress(_Ends):
-        mod.main({"runner": str(home / "jobs" / "j1"), "mergeq_run": "r", "reqbg_proc": ["REQ-1", "n", "tok", str(home), "--", "true"]}[who])
+        mod.main({"runner": str(home / "jobs" / "j1"), "mergeq_run": "r", "mergeq_outside": "r", "reqbg_proc": ["REQ-1", "n", "tok", str(home), "--", "true"]}[who])
     return seen
 
 
 @pytest.mark.parametrize("end", ["returns", "raises"])
-@pytest.mark.parametrize("who", ["runner", "mergeq_run", "reqbg_proc"])
+@pytest.mark.parametrize("who", ["runner", "mergeq_run", "mergeq_outside", "reqbg_proc"])
 def test_store_freeze_patience_ends_with_the_runner(home, monkeypatch, who, end):
     """A process that goes on after a runner's `main` (this one) is refused by a marker again; it waited for ever, and so did the whole suite."""
     assert _main(monkeypatch, who, home, end) == [True]

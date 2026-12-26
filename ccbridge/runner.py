@@ -26,7 +26,7 @@ BEACON_FAILURES = ("integrity", "gate_integrity", "hooks_disabled", "no_gate", "
 # --- the worker's browser (Claude in Chrome) -----------------------------------------------------
 # A worker with Chrome acts in Ve's real, signed-in browser: never for lab / Mast work, where text from a hostile
 # sample could steer it. Decided once per job at its start (`chrome_fields`, kept in meta.json), argv follows meta.
-LAB_HOLDS = frozenset(("windows-desktop", "utm", "kali"))       # the lab VMs' resource names (`--hold`)
+LAB_HOLDS = frozenset(("windows-desktop", "utm", "kali", "ubuntu-desktop"))     # the lab VMs' resource names (`--hold`)
 
 
 def _lab_reason(src):

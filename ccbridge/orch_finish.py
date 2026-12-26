@@ -8,10 +8,10 @@ import os
 import subprocess
 import time
 
-from . import (ext, graphserver, jobs, ledgerio, mergeq, orch_incommit, orch_reqtasks, review_need, stream, tasks, untrusted,
+from . import (boardserver, commit_author, ext, graphserver, jobs, joinmerge, ledgerio, mergeq, orch_incommit, orch_reqtasks, review_need, stream, tasks, untrusted,
                worktree)
 from .runner import beacon_env, notify
-from .orch_base import OperationFailed, OrchestratorError, WIRED_FILES, beacon_paths, identity, ledger_state, refuse_inside_worker
+from .orch_base import OperationFailed, OrchestratorError, WIRED_FILES, beacon_paths, ledger_state, refuse_inside_worker
 from .orch_trailers import (  # noqa: F401 - re-exported (orchestrator, tests)
     TRAILER_RE, _default_message, _ends_in_trailer_block, _trailer_key, dedupe_trailers, tilde, with_trailers
 )
@@ -149,7 +149,7 @@ def finish_checks(t, cfg, commit=True, force=False, queued=False, no_queue_why=N
         return f"task {t.id} is running; stop it or wait", None, None
     if st in tasks.FINAL:
         return f"task {t.id} is already {st}", None, None
-    why = orch_reqtasks.finish_refusal(t, commit) or mast_refusal(t) or orch_incommit.refusal(t, commit, into)
+    why = orch_reqtasks.finish_refusal(t, commit) or mast_refusal(t) or orch_incommit.refusal(t, commit, into) or joinmerge.refusal(t, commit)
     if why:
         return why, None, None
     d = t.data
@@ -194,7 +194,7 @@ def finish_task(t, cfg, commit=True, message=None, trailers=None, force=False, n
     d = t.data
     if commit and d.get("worktree") and d.get("base_branch"):
         ok, detail = worktree.merge_into(d["repo"], d["branch"], d["base_branch"], merge_message(t, res["trailers"]),
-                                         identity(cfg))
+                                         commit_author.identity(cfg, t))
         out.append(detail)
         if not ok:
             t.update(finish_error=detail)
@@ -227,8 +227,8 @@ def finish_prepare(t, cfg, commit=True, message=None, trailers=None, force=False
         t.note(f"finished outside the merge queue (--no-queue): {no_queue_why.strip()}")
     trailers = dedupe_trailers([tilde(x) for x in list(cfg.get("commit_trailers") or []) + list(trailers or [])])
     msg = with_trailers(tilde(message), trailers) if message else _default_message(t, s, trailers)
+    wd, repo, ident = d["workdir"], d["repo"], commit_author.identity(cfg, t)      # before the teardown: a store that is away changes nothing
     out = teardown(cfg, t)
-    wd, repo, ident = d["workdir"], d["repo"], identity(cfg)
     res = {"commit": None, "merged": False, "trailers": trailers, "merged_in": orch_incommit.find(t, into)[0], "no_commit": not commit}
     if d.get("worktree") and not commit:
         # --no-commit never creates a commit (no merge commit either) and never discards work: worktree and branch stay for Ve when they hold any, else
@@ -285,17 +285,16 @@ def finish_close(t, cfg, out, res, queued=False):
 
 def restart_board(cfg, repo):
     """After a finish merged into `repo` or committed in it (checkout mode): when that is the checkout this ccbridge runs from and the running board server
-    started from other code (its record on the socket, else the port's `X-Ccbridge-Code`; static files are read per request, Python is not),
+    started from other code (its record; static files are read per request, Python is not),
     `ledgerio.ensure_server` replaces it, by its own rules (never from a worktree or a copy). Terminal pane hosts
     are detached processes and live on. No server answering: none is started. -> output lines; never raises."""
     try:
         if not any(_same(repo, d) for d in [graphserver.PKG.parent] + [d for _, d in ext.plugin_dirs(cfg)]):
             return []    # neither ccbridge's own checkout nor a plugin repo the board loads
-        ours, code = ledgerio._probe(ledgerio.server_url(cfg) + "/")       # on its socket, else on the port
-        if not ours or code == graphserver.current_code():     # a fresh process's: the runner's code is older
+        rec = boardserver.running()
+        if not rec or rec.get("code") == graphserver.current_code():     # a fresh process's: the runner's code is older
             return []
-        url, what = ledgerio.ensure_server(cfg)
-        return [f"run board {url}: {what}"]
+        return [f"run board: {ledgerio.ensure_server(cfg)}"]
     except Exception as e:  # noqa: BLE001 - the work is in: a restart failure must not fail the finish
         return [f"run board not restarted: {stream.one_line(str(e), 300)}. Run `ccbridge serve`"]
 
@@ -385,7 +384,7 @@ def _commit(t, path, msg, ident, out, done, cfg):
     if drop:
         out.append(f"not committed (finish_exclude, other tools' untracked files): {', '.join(drop)}")
     try:
-        return worktree.commit_all(path, msg, ident, exclude=commit_exclude(path, t.data, drop))
+        return worktree.commit_all(path, msg, ident, exclude=commit_exclude(path, t.data, drop), main=t.data.get("base_branch") or "")
     except (worktree.GitError, subprocess.TimeoutExpired) as e:
         why = f"commit failed: {stream.one_line(str(e), 500)}"
         t.update(finish_error=why)

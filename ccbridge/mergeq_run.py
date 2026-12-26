@@ -17,11 +17,10 @@ import sys
 import time
 import traceback
 
-from . import config, merge_gate, mergeq, mergeq_store, mergeq_yield, orchestrator, pause, stopall, store_freeze, tasks, worktree
+from . import commit_author, config, merge_gate, mergeq, mergeq_outside, mergeq_store, mergeq_yield, orchestrator, pause, stopall, store_freeze, tasks, worktree
 from . import mergeq_clones as clones, mergeq_patch as mp
 from .mergeq import requeue_front
 from .mergeq_take import _arbiter, take  # noqa: F401 - the tests' names for them
-from .orch_base import identity
 
 RETESTS = 5         # re-tests of one batch (main moved, a patch changed, a refusal) before it goes back to the queue
 
@@ -46,9 +45,10 @@ class Run:
         """Suite on base + entries' prepared commits, merged in order. -> (passed, {"head": the tested commit,
         "tree": the tree the suite ran on} or None, failing ids, {task: why it did not merge})."""
         self.out = None                          # this run's suite output (none: it did not run)
+        ident = mergeq_store.steady(lambda: commit_author.batch(self.cfg, entries))     # before `still_ours`: it may wait for the store
         self.still_ours()
         merged, conflicts, head = mp.build(self.repo, self.wt, base,
-                                           [(e["task"], e["head"], e["msg"]) for e in entries], identity(self.cfg))
+                                           [(e["task"], e["head"], e["msg"]) for e in entries], ident)
         if conflicts and not check_flake:        # a subset of a batch that merged together: a failure
             return False, None, [], conflicts
         self.n += 1
@@ -116,8 +116,8 @@ def run_batch(run, entries):
         ok, tested, ids, conflicts = run.test(base, entries, check_flake=True)
         while conflicts:
             for e in [e for e in entries if e["task"] in conflicts]:
-                _result(run.name, e, "conflict", f"does not merge on {run.branch} {base[:10]}: merge {run.branch} in "
-                        f"its worktree, then `ccbridge merge enqueue {e['task']}` again ({conflicts[e['task']]})")
+                _result(run.name, e, "conflict", f"does not merge on {run.branch} {base[:10]}: `ccbridge task join-main "
+                        f"{e['task']}`, then `ccbridge merge enqueue {e['task']}` again ({conflicts[e['task']]})")
             entries = [e for e in entries if e["task"] not in conflicts]
             if not entries:
                 return
@@ -235,7 +235,8 @@ def _merge(run, base, entries, tested):
                  "unchanged, re-test")
         return entries
     ff = {"head": tested["head"], "tree": tested["tree"], "ts": time.time(), "repo": str(run.repo),
-          "branch": run.branch, "out": tested["out"], "commits": {e["task"]: e["commit"] for e in entries}}
+          "branch": run.branch, "out": tested["out"], "commits": {e["task"]: e["commit"] for e in entries},
+          "outside": mergeq_outside.seen(base, tested["out"], run.cfg)}
     if mergeq_store.db():
         ff["was"] = {e["task"]: [e["head"], clones.mark(e["status"])] for e in entries}
     mergeq_store.about_to(run.name, ff)                   # store on: before main moves, so a merge is never repeated
@@ -248,7 +249,7 @@ def _merge(run, base, entries, tested):
         run.note(f"not merged ({run.branch} unchanged), re-test: {', '.join(late)} changed after the test")
         return entries
     cur = worktree.current_branch(run.repo)         # right before: a fast-forward moves the checked-out branch
-    p = worktree.git(["merge", "--ff-only", "-q", tested["head"]], run.repo, check=False) if cur == run.branch else None
+    p = worktree.git(["merge", "--ff-only", "-q", tested["head"]], run.repo, check=False, filters=True) if cur == run.branch else None
     if p is None or p.returncode != 0:
         mergeq_store.about_to(run.name)
         if mp.rev(run.repo, run.branch) != base:
@@ -295,6 +296,7 @@ def _close(cfg, name, bid, entries, ff, n, after=""):
             err = err or ex
     for ln in orchestrator.restart_board(cfg, ff["repo"]):      # once per batch
         mergeq.log_quiet(name, f"{bid}: {ln}")
+    mergeq_outside.after(cfg, name, bid, ff, [e["task"] for e in entries])      # a process of its own: the next batch does not wait
     if err:
         raise err
 

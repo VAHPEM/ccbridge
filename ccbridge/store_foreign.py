@@ -17,6 +17,15 @@ OVER = {"tasks": ("status", names_store.FINAL), "goals": ("state", ("locked", "s
 FILE = {"tasks": "tasks/{}/task.json", "goals": "eureka/goals/{}/goal.json", "reqs": "eureka/reqs/{}/req.json", "ideas": "eureka/ideas/{}/idea.json"}
 
 
+def taken(tx):
+    return {t: {r["id"] for r in tx.all(f"SELECT id FROM {t}")} for t in IDS}
+
+
+def say_names(names, say):
+    for old, new in sorted(names.items()):
+        say(f"{old} is in the store already: the imported one is {new}")
+
+
 def adapt(l, taken):
     """Change the rows of `l` (a `store_load.Load` with `foreign`); `taken` {table: the ids the store has}."""
     from .store_export import rename

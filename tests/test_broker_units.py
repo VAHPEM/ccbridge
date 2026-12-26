@@ -10,13 +10,14 @@ from pathlib import Path
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import box_hides  # noqa: E402
 import private_systemd  # noqa: E402
 from box_world import real_box  # noqa: E402
 from broker_world import CLIENT, CREATED, only_linux, w, wait_for, write  # noqa: E402,F401
 
 from ccbridge import jobs, jobunit  # noqa: E402
 
-WHY = private_systemd.why_not()
+WHY = box_hides.why(private_systemd.why_not())
 pytestmark = [only_linux, pytest.mark.skipif(bool(WHY), reason=f"no private systemd --user here: {WHY}")]
 BOX = pytest.mark.parametrize("box", ["off", pytest.param("on", marks=real_box)])
 WORKER = f"trap 'exit 130' INT\n{CLIENT} > $OUT 2>&1 &\nwait\nsleep 60 &\nwait"

@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """`ccbridge autostart` on Linux: a systemd USER service (~/.config/systemd/user/ccbridge-board.service) that runs
 `<this checkout>/bin/ccbridge serve` when the user's systemd starts: at the first login, or at boot when lingering is
-on (`loginctl enable-linger`: said by `status` and `doctor`, never run by ccbridge). The macOS twin: `cli_autostart`.
+on (`loginctl enable-linger`: said by `status` and `doctor`, never run by ccbridge). The commands: `cli_autostart`.
 
 Type=oneshot + RemainAfterExit=yes: `serve` starts the detached server and exits; the service then counts as active
 and keeps its control group, where the server and its panes live. Restart=no: systemd never respawns or fights a
@@ -11,11 +11,9 @@ does not stop the service. ManagedOOMPreference=avoid: systemd-oomd kills a whol
 every pane and job, so it takes this one only when no other is left (`avoid`, not `omit`). StartLimitIntervalSec=0:
 several merges in a row are never "start request repeated too quickly".
 
-`boardserver` starts the board through it (`restart --no-block`), as through `launchctl kickstart` on macOS; the
-service's own run is known by $CCBRIDGE_BOARD_UNIT, set in the unit and removed from the server's environment.
-systemctl / loginctl are $CCBRIDGE_SYSTEMCTL / $CCBRIDGE_LOGINCTL when set (tests: fakes). With only
-$CCBRIDGE_LAUNCHCTL or launchd's own XPC_SERVICE_NAME set (the suite's launchd tests, on any system) systemd is not
-used."""
+`boardserver` starts the board through it (`restart --no-block`); the service's own run is known by
+$CCBRIDGE_BOARD_UNIT, set in the unit and removed from the server's environment. systemctl / loginctl are
+$CCBRIDGE_SYSTEMCTL / $CCBRIDGE_LOGINCTL when set (tests: fakes)."""
 import os
 import re
 import shlex
@@ -33,12 +31,6 @@ LINGER = "loginctl enable-linger"
 RESTART = f"systemctl --user restart {UNIT}"
 # what systemd sets for the service's own process: wrong in the server and its panes
 SERVICE_VARS = (MARK, "INVOCATION_ID", "JOURNAL_STREAM", "SYSTEMD_EXEC_PID")
-
-
-def uses_systemd():
-    if os.environ.get("CCBRIDGE_SYSTEMCTL"):
-        return proctree._linux()
-    return proctree._linux() and not (os.environ.get("CCBRIDGE_LAUNCHCTL") or os.environ.get("XPC_SERVICE_NAME"))
 
 
 def under_service():
@@ -107,7 +99,7 @@ def unit_text():
 
 
 def read_unit():
-    """The installed unit as a plist's keys ({ProgramArguments, EnvironmentVariables}); FileNotFoundError without one,
+    """The installed unit ({ProgramArguments, EnvironmentVariables}); FileNotFoundError without one,
     ValueError when it cannot be read."""
     argv, env = [""], {}
     for line in unit_path().read_text(encoding="utf-8").splitlines():
@@ -211,25 +203,11 @@ def print_status():
 
 def doctor_rows(cfg):
     """-> [(level, name, detail)]: is the board the service's, and does it start without a login."""
-    from . import boardserver as bs
+    from . import boardserver
     name, night = "board started by systemd", "board start without a login"
     if not unit_path().exists():
         return [("INFO", name, "the service is not installed: run `ccbridge serve` after each login, or once "
                                "`ccbridge autostart install`")]
-    st, url = state(), bs.server_url(cfg)
-    said = f"service {state_text(st)}"
-    pid, rec = bs._own_server(config.home() / "graph-server.pid", int(cfg["graph_port"])), bs.read_start()
-    target, why = bs.agent_target(cfg)
-    if not target or st.get("UnitFileState") != "enabled":
-        row = ("WARN", name, f"{why or 'the service does not start by itself'}; {said}; fix: `ccbridge autostart "
-                             "install`")
-    elif not bs._answers(url + "/"):
-        row = ("WARN", name, f"no ccbridge board answers on {url}; {said}; fix: `{RESTART}`")
-    elif pid and rec.get("pid") == pid and rec.get("launchd"):
-        row = ("OK", name, f"yes (pid {pid}); {said}")
-    else:
-        how = rec.get("why") if pid and rec.get("pid") == pid else "not started by this ccbridge home"
-        row = ("WARN", name, f"no (pid {pid or '?'}: {how or 'direct spawn'}): it belongs to the program that called "
-                             f"ccbridge and may end with it; {said}; fix: `{RESTART}` (it takes the board over)")
+    level, detail = boardserver.service_row(cfg)
     on, words = linger()
-    return [row, ("OK" if on else "WARN" if on is False else "INFO", night, words)]
+    return [(level, name, detail), ("OK" if on else "WARN" if on is False else "INFO", night, words)]

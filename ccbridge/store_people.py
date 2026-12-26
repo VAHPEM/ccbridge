@@ -10,7 +10,7 @@ There is one administrator (3.2); private repositories stay unused for now, and 
 import os
 import pwd
 
-from . import orch_base, orch_ident, repoid, store, store_repos
+from . import config, orch_base, orch_ident, repoid, store, store_repos
 
 # take a queued job, if a slot of its person's share or an idle one is free and nobody holds what it wants (2.2)
 CLAIM = r"""
@@ -79,6 +79,61 @@ def person(tx, pid):
     if pid not in rows:
         raise store.StoreError(f"nobody here is {pid}; there is {', '.join(rows)}: nothing was changed")
     return rows[pid]
+
+
+def authors(tx):
+    """{person: {"name", "email"}} of all, also of one who left, that have a git name and an address on record."""
+    return {p["id"]: {"name": p["git_name"], "email": p["git_mail"]}
+            for p in tx.all("SELECT id, git_name, git_mail FROM people WHERE git_name <> '' AND git_mail <> ''")}
+
+
+def set_author(tx, pid, name, email, by):
+    """`authors`, one person's: both, or None and None. The event names no address."""
+    person(tx, pid)
+    tx.run("UPDATE people SET git_name = %(name)s, git_mail = %(mail)s, version = version + 1 WHERE id = %(id)s",
+           {"id": pid, "name": name, "mail": email})
+    _note(tx, by, f"the git name and address of {pid}'s commits were {'set' if name else 'cleared'}")
+
+
+def take_authors(tx, had, write=True):
+    """`ccbridge store import`: `had` (config `people`) into the empty columns of the people this store has. A filled one that says otherwise stays, and
+    with it that person's other one: a commit never gets half of each. `write=False` only looks. -> lines for the report, without a name or an address"""
+    if not had:
+        return []
+    rows = {p["id"]: (p["git_name"] or None, p["git_mail"] or None)
+            for p in tx.all("SELECT id, git_name, git_mail FROM people ORDER BY id" + " FOR UPDATE" * write)}
+    new, same, other, nobody = [], [], [], []
+    for pid, a in sorted(had.items()):
+        want, has = (a["name"], a["email"]), rows.get(pid)
+        kind = nobody if has is None else same if has == want else new if all(h in (None, w) for h, w in zip(has, want)) else other
+        kind.append(pid)
+        if write and kind is new:
+            tx.run("UPDATE people SET git_name = %(name)s, git_mail = %(mail)s, version = version + 1 WHERE id = %(id)s",
+                   {"id": pid, "name": want[0], "mail": want[1]})
+    if write and new:
+        tx.event("system", "ccbridge", f"store import: the git name and address of commits were set for {', '.join(new)}"[:500], ref="import:people")
+    out = [f"authors of commits, config people: {what}: {', '.join(ids)}" for what, ids in (("taken over", new), ("the store has the same", same)) if ids]
+    how = "`ccbridge person {} --name NAME --email ADDRESS`"
+    out += [f"authors of commits, config people: NOT taken over: {pid}, the store has another name or address and keeps it; to change it: {how.format(pid)}" for pid in other]
+    return out + [f"authors of commits, config people: NOT taken over: {pid}, no person of this store; once there is one: {how.format(pid)}" for pid in nobody]
+
+
+def authors_seen():
+    """`take_authors` for a dry run: only looks, and asks no server when config `people` names nobody."""
+    had = config.load()["people"]
+    try:
+        if had:
+            with store.reader() as r:
+                return take_authors(r, had, write=False)
+    except store.StoreError:
+        return [f"authors of commits, config people: {', '.join(sorted(had))}: the store could not be asked who of them it knows; the import says it"]
+    return []
+
+
+def old_authors(tx, had):
+    """`ccbridge store export`: config `people` as the files have it: the store's word about everybody it knows, `had` about the others."""
+    known = {p["id"] for p in people(tx)}
+    return dict({pid: a for pid, a in had.items() if pid not in known}, **authors(tx))
 
 
 def writer(what):

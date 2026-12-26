@@ -263,10 +263,10 @@ class Round:
         want = any(resources.task_holds(t) for t in self.queued)
         held = resources.holders() if want else {}
         for t in self.queued:
-            mine = resources.task_holds(t)
+            mine = resources.sought(resources.task_holds(t))        # as `blockers` looks
             a = self.owner(t.id)
             for r in mine:
-                waiters = [q.id for q in self.queued if r in resources.task_holds(q)]
+                waiters = [q.id for q in self.queued if r in resources.sought(resources.task_holds(q))]
                 place = waiters.index(t.id) + 1
                 for j, htid in held.get(r, []):
                     b = self.owner(htid)

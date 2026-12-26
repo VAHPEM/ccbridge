@@ -3,22 +3,21 @@
 `ccbridge_decisions` from `orch_decisions` (markers of every step, warnings of open steps, their count), cached by the
 files' stats; a missing / broken decisions.json leaves graph.json unchanged; the page shows a badge and a warning per
 wave step and the count in the plan's header, user text as text (fake DOM of tests/fixtures/webboard/harness.js)."""
-import http.client
 import json
 import os
 import sys
 import tempfile
-import threading
 import unittest
 from pathlib import Path
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+from board_http import BoardConnection, serve  # noqa: E402
 from term_helpers import rewrite  # noqa: E402
 from test_web_board import NODE, PLAN  # noqa: E402
 from test_web_terminal import run_node  # noqa: E402
 
-from ccbridge import eureka_store as store, graphserver, orch_decisions, tasks, webapi  # noqa: E402
+from ccbridge import eureka_store as store, orch_decisions, tasks, webapi  # noqa: E402
 
 RID = "t1206-100000-plan-decisions"
 XSS = "<img src=x onerror=alert(1)> is plain text, never markup"
@@ -76,17 +75,11 @@ class Base(unittest.TestCase):
         return None if b is None else json.loads(b.raw)
 
     def serve(self):
-        srv = graphserver.make_server(0, str(self.root))
-        srv.RequestHandlerClass.log_message = lambda *a: None
-        srv.RequestHandlerClass.port = srv.server_address[1]
-        threading.Thread(target=srv.serve_forever, daemon=True).start()
-        self.addCleanup(srv.server_close)
-        self.addCleanup(srv.shutdown)
-        return srv.server_address[1]
+        serve(self.root, self.addCleanup).RequestHandlerClass.log_message = lambda *a: None
 
-    def get(self, port, etag=None, rid=RID):
-        c = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
-        h = {"Host": f"127.0.0.1:{port}"}
+    def get(self, etag=None, rid=RID):
+        c = BoardConnection(timeout=10)
+        h = {}
         if etag:
             h["If-None-Match"] = etag
         c.request("GET", f"/api/run/{rid}.json", headers=h)
@@ -102,8 +95,8 @@ class TestApi(Base):
         r13 = self.req(13, "canceled", why="out of budget")
         self.mark(P1=("build", None, None), P2=("req", r12, None), P3=("no_req", None, XSS), P4=("req", r13, None))
         self.write_graph(graph({"P1": "done", "P2": "done"}))
-        port = self.serve()
-        st, _tag, raw = self.get(port)
+        self.serve()
+        st, _tag, raw = self.get()
         self.assertEqual(st, 200)
         d = json.loads(raw)
         f = d[webapi.DECISIONS]
@@ -135,8 +128,8 @@ class TestApi(Base):
         d = json.loads(self.t.p("task.json").read_text())
         rewrite(self.t.p("task.json"), json.dumps(dict(d, mode="task")))
         self.assertIsNone(self.body())                            # a task's graph.json is served as it is
-        port = self.serve()
-        self.assertEqual(self.get(port)[2], self.gpath.read_bytes())
+        self.serve()
+        self.assertEqual(self.get()[2], self.gpath.read_bytes())
 
     def test_long_note_cut_by_beacon_takes_the_checklist_note(self):
         note = "plain words " * 200 + "then choose the writer"   # the decision word past char 1500
@@ -186,14 +179,14 @@ class TestApi(Base):
     def test_unchanged_poll_is_304_and_small(self):
         rid = self.req(12, "done", verdict="adopt")
         self.mark(P2=("req", rid, None), P3=("no_req", None, XSS))
-        port = self.serve()
-        st, tag, raw = self.get(port)
+        self.serve()
+        st, tag, raw = self.get()
         self.assertEqual(st, 200)
         self.assertIn(webapi.DECISIONS.encode(), raw)
-        st2, tag2, raw2 = self.get(port, etag=tag)
+        st2, tag2, raw2 = self.get(etag=tag)
         self.assertEqual((st2, tag2, raw2), (304, tag, b""))
         self.set_req(rid, verdict="reject")
-        st3, tag3, _raw3 = self.get(port, etag=tag)
+        st3, tag3, _raw3 = self.get(etag=tag)
         self.assertEqual(st3, 200)
         self.assertNotEqual(tag3, tag)
         self.assertLessEqual(len(json.dumps(json.loads(raw)[webapi.DECISIONS])), 10 * 1024)
@@ -210,26 +203,26 @@ class TestMissing(Base):
             out.setdefault(sig.split(":")[2], []).append(sig.split(":")[3])
         return out
 
-    def check_served(self, port, want_warns):
+    def check_served(self, want_warns):
         d = json.loads(webapi.plan_graph(RID, str(self.root), str(self.gpath)).raw)
         f = d.pop(webapi.DECISIONS)
         self.assertEqual(d, json.loads(self.gpath.read_text()))      # the plan renders: graph.json whole
         self.assertEqual(f["steps"], {})                              # no badges
         self.assertEqual({k: [w["code"] for w in v] for k, v in f["warnings"].items()}, want_warns)
         self.assertEqual(f["count"], sum(len(v) for v in want_warns.values()))
-        st, _t, raw = self.get(port)
+        st, _t, raw = self.get()
         self.assertEqual(st, 200)
         self.assertEqual(json.loads(raw)[webapi.DECISIONS], f)
 
     def test_missing_decisions_json_shows_tick_warnings_only(self):
         self.assertFalse(self.t.p("decisions.json").exists())
-        port = self.serve()
+        self.serve()
         want = self.tick_view()
         self.assertEqual(want, {"P2": ["unmarked"], "P3": ["unmarked"], "P4": ["unmarked"]})
-        self.check_served(port, want)
+        self.check_served(want)
         self.write_graph(graph({"P2": "done", "P3": "done", "P4": "done"}))     # nothing left to warn about
         self.assertNotIn(webapi.DECISIONS, self.body())
-        self.assertEqual(self.get(port)[2], self.gpath.read_bytes())          # graph.json unchanged
+        self.assertEqual(self.get()[2], self.gpath.read_bytes())          # graph.json unchanged
 
     def test_missing_decisions_json_finished_plan_unchanged(self):
         d = json.loads(self.t.p("task.json").read_text())
@@ -240,21 +233,21 @@ class TestMissing(Base):
         self.assertEqual((sorted(f["steps"]), f["warnings"], f["count"]), (["P1"], {}, 0))   # markers stay
 
     def test_broken_decisions_json_is_treated_as_missing(self):
-        port = self.serve()
+        self.serve()
         want = self.tick_view()
         for text in ("{not json", "[]", '{"v": 1, "steps": []}', '{"v": 1, "steps": {"P1": {"kind": "maybe"}}}',
                      '{"v": 1, "steps": {"P2": {"kind": "req", "req": 12}}}', ""):
             self.t.p("decisions.json").write_text(text)
             webapi._dec_cache.clear()
             self.assertEqual(self.tick_view(), want, text)
-            self.check_served(port, want)
+            self.check_served(want)
 
     def test_broken_store_reading_falls_back(self):
         self.mark(P1=("build", None, None))
         with mock.patch.object(orch_decisions, "plan_warnings", side_effect=RuntimeError("boom")):
             self.assertIsNone(webapi.plan_graph(RID, str(self.root), str(self.gpath)))
-            port = self.serve()
-            self.assertEqual(self.get(port)[2], self.gpath.read_bytes())
+            self.serve()
+            self.assertEqual(self.get()[2], self.gpath.read_bytes())
 
     def test_broken_graph_json_is_not_spliced(self):
         self.mark(P1=("build", None, None))

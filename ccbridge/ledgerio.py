@@ -358,8 +358,6 @@ def state(beacon_python, beacon_home, run):
     return call(beacon_python, beacon_home, run, "state")
 
 
-# --- the run board in a browser --------------------------------------------------------------------
-# The run board is served on localhost only (a plain link Ve opens in his browser), never as file:// pages; its
-# start (launchd first) lives in `boardserver`, re-exported here (callers and tests use `ledgerio.X`).
-from .boardserver import (_answers, _ensure_server, _old_server, _own_server, _probe, _stop_stale,  # noqa: E402,F401
-                          ensure_server, server_url)
+# --- the run board ----------------------------------------------------------------------------------------------
+# Its start lives in `boardserver`, re-exported here (callers and tests use `ledgerio.ensure_server`).
+from .boardserver import ensure_server  # noqa: E402,F401

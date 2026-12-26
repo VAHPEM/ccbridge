@@ -358,7 +358,7 @@ def build_parser():
     t.add_argument("pane", type=int, choices=(0, 1, 2, 3))
     t.add_argument("--fresh", action="store_true", help="a new conversation instead of resuming the pane's")
     tsub.add_parser("logout", help="revoke every Terminal tab login and close every open terminal connection")
-    g = tsub.add_parser("restore", help="the panes that come back after a Mac restart").add_mutually_exclusive_group(required=True)
+    g = tsub.add_parser("restore", help="the panes that come back after a computer restart").add_mutually_exclusive_group(required=True)
     for f in ("--dry-run", "--status", "--hold", "--go"):      # writes nothing / this boot's state / keep stopped / now
         g.add_argument(f, dest="how", action="store_const", const=f[2:])
     p.set_defaults(fn=cmd_term)

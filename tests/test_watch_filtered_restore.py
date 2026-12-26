@@ -380,7 +380,7 @@ def test_restore_owner_wake_idle_owner_gets_message(env, monkeypatch):
     run(env)
     by = {c["pane"]: c["restart"] for c in env.calls}
     msg = by[1].get("message", "")
-    assert msg == (f"[ccbridge] The Mac restarted at {termrestore._iso(BOOT)}; ccbridge started this pane again with "
+    assert msg == (f"[ccbridge] The computer restarted at {termrestore._iso(BOOT)}; ccbridge started this pane again with "
                    "the same conversation. Your open tasks' jobs may have been cut: read your notes. Run `ccbridge "
                    "tick --wait 0` once to catch up, start one `ccbridge watch --once` in the background again (Bash "
                    "run_in_background) as your rules say, then continue where you were.")

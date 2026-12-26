@@ -143,7 +143,7 @@ def _tick_baseline(cfg):
 
 
 def add_recover_parser(sub):
-    p = sub.add_parser("recover", help="after a Mac restart: resume the jobs it lost, once (README \"After a restart\")")
+    p = sub.add_parser("recover", help="after a computer restart: resume the jobs it lost, once (README \"After a restart\")")
     p.add_argument("--dry-run", action="store_true", help="print what it would do; change nothing")
     p.add_argument("--source", choices=("cli", "boot", "tick", "watch"), default="cli", help=argparse.SUPPRESS)
     g = p.add_mutually_exclusive_group()

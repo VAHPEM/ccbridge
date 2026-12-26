@@ -12,7 +12,7 @@ from .cli_frozen import cmd_refresh_frozen
 from .cli_stray import cmd_stray
 from .cli_term import cmd_term
 from .cli_repo import add_more_parsers, add_repo_parsers, cmd_repo
-from .cli_review import add_review_parsers, add_round
+from .cli_review import add_review_parsers
 from .cli_watch import cmd_watch
 from .cli_jobs import (cmd_beacon, cmd_digest, cmd_list, cmd_result, cmd_resume, cmd_run, cmd_status, cmd_stop,
                        cmd_tail, cmd_view, cmd_wait, cmd_window)
@@ -145,12 +145,13 @@ def build_parser():
     p.add_argument("--why", required=True)
     p.set_defaults(fn=cmd_task_abandon)
     cli_merge.add_join(tsub)
-    add_round(tsub)
     p = tsub.add_parser("hold", help="change the exclusive resources a task holds (from its next job on)")
     p.add_argument("task")
     p.add_argument("resources", nargs="*", metavar="R")
     p.add_argument("--clear", action="store_true", help="hold nothing")
-    p.add_argument("--why")
+    p.add_argument("--no-lab", action="store_true", help="with --clear and --why: the task gives back its lab access (--allow-labhand without Mast) "
+                   "from its next job on; refused while a job of it runs. It cannot get it again: lab work then needs a new task")
+    p.add_argument("--why", help="the reason, recorded in the task's decisions")
     p.add_argument("--no-mast", action="store_true", help="add a lab hold to a task without Mast; needs --why (recorded)")
     p.set_defaults(fn=cmd_task_hold)
     p = tsub.add_parser("ask-ve", help="flag a decision only Ve can make (the run board's \"Needs you\"), or --clear it")
@@ -213,7 +214,7 @@ def build_parser():
     p.add_argument("--allow-passing", action="store_true", help="accept a verify that already passes today")
     p.add_argument("--why", required=True)
     p.set_defaults(fn=cmd_problem_set_verify)
-    add_review_parsers(sub)     # review new / apply
+    add_review_parsers(sub, tsub)     # review new / apply, task round
     p = sub.add_parser("pick", help="choose which open node goes next")
     p.add_argument("task")
     p.add_argument("node")
@@ -242,6 +243,7 @@ def build_parser():
     p.add_argument("--checklist")
     p.add_argument("--workdir", help="cwd for the checklist's verify commands (default: here)")
     p.add_argument("--run", help="adopt this existing beacon run instead of creating one")
+    p.add_argument("--goal", metavar="G", help="the locked goal it is made for: no free pane is offered that one any more")
     p.add_argument("--set", action="append", metavar="KEY=VALUE")
     p.set_defaults(fn=cmd_plan_new)
     p = psub.add_parser("start", help="mark a todo solution / approach in progress")

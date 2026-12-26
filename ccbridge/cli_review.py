@@ -18,7 +18,7 @@ def cmd_review_new(args):
     since = tasks.resolve(args.since_review) if args.since_review else None
     d = impl.data   # API never for a review of untrusted work, nor when config gives its workers Chrome: nothing exists
     try:
-        billing.check(getattr(args, "billing", None), mast=bool(d.get("mast")), labhand=bool(d.get("allow_labhand")),
+        billing.check(getattr(args, "billing", None), mast=bool(d.get("mast")), labhand=billing.lab(d),
                       holds=d.get("holds") or (), cfg=cfg, what="review new --billing api")
     except billing.Refused as e:
         raise UsageError(f"{e}; nothing was created")
@@ -68,7 +68,8 @@ def add_round(tsub):
     p.set_defaults(fn=cmd_task_round)
 
 
-def add_review_parsers(sub):
+def add_review_parsers(sub, tsub):
+    add_round(tsub)
     pr = sub.add_parser("review", help="the independent review loop: start a review of a task, apply its findings")
     rsub = pr.add_subparsers(dest="review_cmd", required=True)
     p = rsub.add_parser("new", help="create and start the review task of IMPL (fresh context, own worktree, the "

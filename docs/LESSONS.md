@@ -1965,6 +1965,17 @@ Gone since 26 Dec 2026: the board on a phone, and with it every way to the board
   too early after fast typing (1.7 s again). The page must answer from its own keydown (`TAKEN_JS`).
 - **Trap:** mouse events made by a script do not end a composition as a real click does: text seemed lost in WebKitGTK only
   because of that. The lab moves a real pointer (mutter's `NotifyPointerMotionRelative`).
+- **Trap (WebKitGTK, 26 Dec 2026):** after a held Backspace the next space was lost. xterm's textarea is `white-space: nowrap`: a
+  space at its end that a script wrote ("là " after a deletion) goes when text is put after it. The next word then sent a DEL
+  that no key asked for, and a typed space was never sent. **Now:** `imeInput` sets `white-space: pre`.
+- **Trap (Wayland):** Space pressed before Backspace is up: the input method takes the Space, GTK does not see it and goes on
+  repeating Backspace, which deleted that space. **Now:** `holdBack` drops repeats once another key or its text came.
+- **Trap:** two listeners on one element: `stopPropagation` does not keep an event from the second. `imeInput` took a dropped repeat
+  for the end of the word: "việt " typed over the hold came out as "v". **Now:** `mount` puts `holdBack` on before the adapter,
+  and it calls `stopImmediatePropagation`. Only a key pressed while Backspace is down ends a hold: in Chrome a hold that starts in
+  an open word has no keydown for its press, only repeats.
+- **Rule:** let the hold end inside a word, after a word and after a space, and overlap the keys as fast hands do, with a
+  space and with a letter: 24 of 24 runs passed without the last two.
 
 ## A page load that starts may never arrive (26 Dec 2026)
 - **Trap:** the app's window ended the panes' streams at WebKit's `STARTED`. A load that is given up (an outside link clicked, or

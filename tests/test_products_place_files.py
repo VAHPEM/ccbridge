@@ -6,8 +6,10 @@ import os
 import re
 import shutil
 import subprocess
+import sqlite3
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -368,9 +370,14 @@ class TestScripts(unittest.TestCase):
             top = Path(scratch)
             (top / "bin").mkdir()
             self.fake(top, "kubectl", 'case "$*" in\n*"get namespace"*jsonpath*) echo true ;;\n'
+                      '*"get pvc files"*jsonpath*) echo 1Gi ;;\n*"get deployment"*mountPath*) echo /data ;;\n'
+                      '*"get pvc files"*) echo "%s" ;;\n*"get cronjob dump-files"*) echo "%s" ;;\n*"get cronjob dump "*) echo "%s" ;;\n'
                       '*"get pvc data-db-0"*) echo "%s" ;;\n*"get statefulset db"*) echo "%s" ;;\n'
-                      '*" wait "*job/*) exit %d ;;\n*"get job"*) echo True ;;\nesac'
-                      % (state.get("claim", ""), state.get("base", ""), state.get("dump_fails", False)))
+                      '*"create job"*) all="$*"; echo "${all##*--from=}" >> "%s/log"\n'
+                      '  case "$*" in *dump-files) f=files ;; *) f=dump ;; esac; : > "%s/dumps/two/two-1-nightly.$f" ;;\n'
+                      '*" wait "*job/%s*) exit %d ;;\n*" wait "*job/*) exit 0 ;;\n*"get job"*) echo True ;;\nesac'
+                      % (state.get("files", ""), state.get("copier", ""), state.get("dumper", ""), state.get("claim", ""),
+                         state.get("base", ""), top, top, state.get("fails", ""), state.get("dump_fails", False)))
             self.fake(top, "helm", 'echo "$1" >> "%s/log"\n[[ "$*" != *--no-hooks* ]] || echo no-hooks >> "%s/log"\n[ "$1" != template ] || echo "kind: %s"' % (top, top, state.get("new", "")))
             self.fake(top, "curl", "echo 200")
             (top / "values.yaml").write_text("")
@@ -378,6 +385,7 @@ class TestScripts(unittest.TestCase):
                                PRODUCTS_HELM=str(top / "bin" / "helm"), PRODUCTS_DUMPS=str(top / "dumps"), HOME=scratch,
                                PATH="%s/bin:%s" % (top, os.environ["PATH"]))
             log = top / "log"
+            self.kept = sorted(path.name for path in top.glob("dumps/two/*"))
             return done, log.read_text().split() if log.exists() else []
 
     def test_products_place_remove_refuses_a_database_that_was_switched_off(self):
@@ -387,12 +395,12 @@ class TestScripts(unittest.TestCase):
         self.assertIn("kubectl -n two delete statefulset/db pvc/data-db-0", done.stdout)
         self.assertIn("run remove again", done.stdout)
         # With a database helm makes the last dump too; without one there is nothing to dump, whatever the release says.
-        for state, asked in (({"claim": "pvc/data-db-0", "base": "statefulset/db"}, ["uninstall"]), ({}, ["uninstall", "no-hooks"])):
+        for state, asked in (({"claim": "pvc/data-db-0", "base": "statefulset/db"}, ["cronjob/dump", "uninstall"]), ({}, ["uninstall", "no-hooks"])):
             self.assertEqual(asked, self.products("remove", "two", **state)[1])
 
     def test_products_place_remove_leaves_the_release_alone_when_the_dump_fails(self):
         done, helm = self.products("remove", "two", claim="pvc/data-db-0", base="statefulset/db", dump_fails=True)
-        self.assertEqual((1, []), (done.returncode, helm), done.stdout)
+        self.assertEqual((1, ["cronjob/dump"]), (done.returncode, helm), done.stdout)
         self.assertRegex(done.stdout, r"(?s)last dump of two failed\. Nothing was deleted.*delete statefulset/db.*run remove again")
 
     def test_products_place_up_refuses_to_switch_off_a_database_with_data(self):
@@ -404,11 +412,224 @@ class TestScripts(unittest.TestCase):
             done, helm = self.products("up", "two", "values.yaml", **state)
             self.assertEqual((0, ["template", "upgrade"]), (done.returncode, helm), done.stdout)
 
+    # --- the same for a product that keeps files
+
+    FILES = {"files": "pvc/files", "copier": "cronjob/dump-files"}
+    BASE = {"claim": "pvc/data-db-0", "base": "statefulset/db", "dumper": "cronjob/dump"}
+
+    def test_products_place_remove_never_deletes_files_without_a_copy(self):
+        done, asked = self.products("remove", "two", files="pvc/files")
+        self.assertEqual((1, []), (done.returncode, asked), done.stdout)
+        self.assertRegex(done.stdout, r"(?s)files\.dump is not set\. Nothing was deleted.*files\.dump set, then remove again.*"
+                                      r"kubectl -n two delete deployment/app pvc/files.*run remove again")
+        done, asked = self.products("remove", "two", fails="dump-files", dump_fails=True, **self.FILES)
+        self.assertEqual((1, ["cronjob/dump-files"]), (done.returncode, asked), done.stdout)
+        self.assertRegex(done.stdout, r"(?s)last copy of the files of two failed\. Nothing was deleted.*pvc/files.*run remove again")
+        both = dict(self.FILES, **self.BASE)
+        done, asked = self.products("remove", "two", fails="dump-files", dump_fails=True, **both)
+        self.assertEqual((1, ["cronjob/dump", "cronjob/dump-files"]), (done.returncode, asked), done.stdout)
+        done, asked = self.products("remove", "two", **both)
+        self.assertEqual((0, ["cronjob/dump", "cronjob/dump-files", "uninstall"]), (done.returncode, asked), done.stdout)
+
+    def test_products_place_remove_after_one_part_was_deleted_by_hand(self):
+        """helm's own last job for that part could never run; the other part's copy must stay for good all the same."""
+        for state, job, kept in ((dict(self.BASE, copier="cronjob/dump-files"), "cronjob/dump", "two-1-final.dump"),
+                                 (dict(self.FILES, dumper="cronjob/dump"), "cronjob/dump-files", "two-1-final.files")):
+            done, asked = self.products("remove", "two", **state)
+            self.assertEqual((0, [job, "uninstall", "no-hooks"]), (done.returncode, asked), done.stdout)
+            self.assertEqual([kept], self.kept)
+
+    def test_products_place_up_refuses_to_switch_off_files_that_are_there(self):
+        done, asked = self.products("up", "two", "values.yaml", new="Deployment", **self.FILES)
+        self.assertEqual((1, ["template"]), (done.returncode, asked), done.stdout)
+        self.assertRegex(done.stdout, r"(?s)switches the files of two off.*Nothing was changed.*products\.sh dump two.*"
+                                      r"delete deployment/app pvc/files.*run the same up again")
+        claim, job = "\n---\nkind: PersistentVolumeClaim\nmetadata:\n  name: files", "\n---\nkind: CronJob\nmetadata:\n  name: dump-files"
+        # A product may be called `files` or `dump-files`: its namespace is neither the folder nor the copy of it.
+        space = "Namespace\nmetadata:\n  name: %s\n---\nkind: PersistentVolumeClaim\nmetadata:\n  name: dumps"
+        done, asked = self.products("up", "files", "values.yaml", new=space % "files", **self.FILES)
+        self.assertEqual((1, ["template"]), (done.returncode, asked), done.stdout)
+        done, asked = self.products("up", "dump-files", "values.yaml", new=space % "dump-files" + claim, **self.FILES)
+        self.assertEqual((0, ["template", "upgrade"]), (done.returncode, asked), done.stdout)
+        self.assertIn("WARNING: the files of dump-files are in no backup", done.stdout)
+        done = self.products("up", "files", "values.yaml", new=space % "files")[0]
+        self.assertEqual((0, False), (done.returncode, "WARNING" in done.stdout), done.stdout)
+        for new, warned in (("Deployment" + claim, True), ("Deployment" + claim + job, False)):
+            done, asked = self.products("up", "two", "values.yaml", new=new, **self.FILES)
+            self.assertEqual((0, ["template", "upgrade"]), (done.returncode, asked), done.stdout)
+            self.assertEqual(warned, "WARNING: the files of two are in no backup" in done.stdout, done.stdout)
+
+    def test_products_place_dump_takes_both_and_says_what_it_cannot(self):
+        both = dict(self.FILES, **self.BASE)
+        self.assertEqual(["cronjob/dump", "cronjob/dump-files"], self.products("dump", "two", **both)[1])
+        self.assertEqual(["cronjob/dump-files"], self.products("dump", "two", **self.FILES)[1])
+        done, asked = self.products("dump", "two", fails="dump-[0-9]", dump_fails=True, **both)
+        self.assertEqual((1, ["cronjob/dump", "cronjob/dump-files"]), (done.returncode, asked), done.stdout)
+        done, asked = self.products("dump", "two", **dict(both, copier=""))
+        self.assertEqual((1, ["cronjob/dump"]), (done.returncode, asked), done.stdout)
+        self.assertIn("files.dump is not set", done.stdout)
+
+    def test_products_place_status_says_when_files_are_in_no_backup(self):
+        done = self.products("status", "two", files="pvc/files")[0]
+        self.assertRegex(done.stdout, r"files: .* in /data, 1Gi asked for[^\n]*\n +last copy: +NONE IS MADE, .*no backup")
+        done = self.products("status", "two", **self.FILES)[0]
+        self.assertRegex(done.stdout, r"last copy: +none yet in ")
+
+    def test_products_place_status_table_shows_what_is_saved_worst(self):
+        source = read("products.sh")
+        parts = [re.search(r"(?ms)^%s\(\) \{(?:[^\n]* \}|.*?^\})$" % name, source).group(0)
+                 for name in ("newest", "last_dump", "data", "files", "copies", "oldest_save")]
+        with tempfile.TemporaryDirectory() as scratch:
+            top = Path(scratch)
+            (top / "two").mkdir()
+            script = top / "script"
+            script.write_text('set -euo pipefail\nDUMPS=$PWD_TOP\nk() { case "$*" in %s esac; }\n' % " ".join(
+                '*"%s"*) echo "$%s" ;;' % pair for pair in (("pvc files", "F"), ("cronjob dump-files", "C"), ("pvc data-db-0", "D")))
+                + "\n".join(parts) + "\noldest_save two\n")
+
+            def said(**env):
+                full = dict(F="", C="", D="", PWD_TOP=scratch, TZ="UTC")
+                full.update(env)
+                return self.run_it(script, **full).stdout.strip()
+
+            self.assertEqual("NO COPY OF FILES", said(F="x", D="x"))
+            for name, stamp in (("two-1-nightly.dump", 86400), ("two-1-nightly.files", 2 * 86400)):
+                self.assertEqual("none yet", said(F="x", C="x", D="x"))
+                (top / "two" / name).touch()
+                os.utime(str(top / "two" / name), (stamp, stamp))
+            self.assertEqual("1970-01-02 00:00", said(F="x", C="x", D="x"))
+            self.assertEqual("1970-01-03 00:00", said(F="x", C="x"))
+            self.assertEqual("1970-01-02 00:00", said(D="x"))
+
     def test_products_place_user_script_refuses_bad_names_before_anything_else(self):
         for name in ("", "Hello", "a/b", "../x", "-x", "x" * 31):
             done = self.run_it(PLACE / "products.sh", "remove", name, KUBECONFIG="/nonexistent")
             self.assertEqual(1, done.returncode, name)
             self.assertIn("a product's name", done.stdout)
+
+
+WRITER = """
+import sqlite3, sys, time
+base = sqlite3.connect(sys.argv[1], timeout=30, isolation_level=None)
+base.execute("PRAGMA journal_mode=" + sys.argv[2])
+base.execute("CREATE TABLE one(n INTEGER, t TEXT)"); base.execute("CREATE TABLE two(n INTEGER, t TEXT)")
+print("ready", flush=True)
+n = 0
+while True:
+    n += 1
+    base.execute("BEGIN IMMEDIATE")
+    base.execute("INSERT INTO one VALUES(?, ?)", (n, "x" * 3000)); base.execute("INSERT INTO two VALUES(?, ?)", (n, "y" * 3000))
+    base.execute("COMMIT")
+    time.sleep(0.0005)
+"""
+
+
+@unittest.skipUnless(LINUX, "the scripts of the copy run in Linux containers")
+class TestCopyOfFiles(unittest.TestCase):
+    """The two scripts of the chart's copy and the command and the way back of the README, without a cluster."""
+
+    def setUp(self):
+        scratch = tempfile.TemporaryDirectory()
+        self.addCleanup(scratch.cleanup)
+        self.top = Path(scratch.name)
+        for name in ("data", "handover", "dumps"):
+            (self.top / name).mkdir()
+        pod = read("chart", "product", "templates", "_helpers.tpl").split('define "product.copypod"')[1]
+        self.scripts = []
+        for block in re.findall(r"(?m)^        - \|\n((?:          .*\n)+)", pod):
+            for old, new in (("{{ .root.Release.Name }}", "guard"), ("{{ .kind }}", "nightly"), ("{{ $db.dump.keep }}", "3"),
+                             ("/handover", str(self.top / "handover")), ("/dumps", str(self.top / "dumps"))):
+                block = block.replace(old, new)
+            self.assertNotIn("{{", block)
+            self.scripts.append(block)
+        self.assertEqual(2, len(self.scripts))
+        self.command = self.top / "save_files.py"             # the name the README gives it: another may hide a module
+        self.assertIn("/app/%s," % self.command.name, read("README.md"))
+        self.command.write_text(re.search(r"(?s)```python\n(.*?)```", read("README.md")).group(1))
+
+    def copy(self, *command):
+        """What the pod does: the second container runs only when the first ended well. True when a copy was stored."""
+        for words in (["sh", "-euc", self.scripts[0], "sh"] + [str(word) for word in command], ["bash", "-euc", self.scripts[1]]):
+            done = subprocess.run(words, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, universal_newlines=True, timeout=60)
+            self.said = done.stdout
+            if done.returncode:
+                return False
+        return True
+
+    def stored(self):
+        return sorted(path.name for path in (self.top / "dumps").iterdir())
+
+    def test_products_place_a_failed_copy_leaves_nothing(self):
+        old = self.top / "dumps" / "guard-20200101T000000Z-nightly.files"
+        old.write_text("old")
+        for command in (["sh", "-c", "echo half; exit 3"], ["true"], ["no-such-command"],
+                        [sys.executable, self.command, self.top / "data", "missing.db"]):
+            self.assertFalse(self.copy(*command), command)
+            self.assertEqual([old.name], self.stored())
+        self.assertIn("unable to open database file", self.said)
+        self.assertFalse((self.top / "data" / "missing.db").exists())
+
+    def test_products_place_a_copy_that_cannot_be_stored_leaves_nothing(self):
+        (self.top / "handover" / "copy").write_text("x" * 100000)
+        done = subprocess.run(["bash", "-c", 'ulimit -f 8; exec bash -euc "$0"', self.scripts[1]], stdout=subprocess.PIPE,
+                              stderr=subprocess.STDOUT, timeout=30)
+        self.assertNotEqual(0, done.returncode)
+        self.assertEqual([], self.stored())
+
+    def test_products_place_old_copies_go_the_last_one_and_the_dumps_stay(self):
+        dumps = self.top / "dumps"
+        for day in range(1, 6):
+            for end in ("nightly.files", "nightly.dump"):
+                (dumps / ("guard-2020010%dT000000Z-%s" % (day, end))).write_text("x")
+        (dumps / "guard-20190101T000000Z-final.files").write_text("x")
+        self.assertTrue(self.copy("echo", "new"))
+        left = self.stored()
+        self.assertEqual(3, len([name for name in left if name.endswith("nightly.files")]))
+        self.assertIn("guard-20200105T000000Z-nightly.files", left)
+        self.assertIn("guard-20190101T000000Z-final.files", left)
+        self.assertEqual(5, len([name for name in left if name.endswith(".dump")]))
+
+    def test_products_place_a_live_database_is_copied_whole_and_comes_back(self):
+        rounds = int(os.environ.get("PRODUCTS_TRIAL_ROUNDS", "3"))
+        data = self.top / "data"
+        (data / "session.key").write_text("not a real key")
+        (data / "session.key").chmod(0o600)
+        back = re.search(r"exec -i files -- sh -c '(.*?)' < FILE", read("README.md")).group(1)
+        for mode in ("WAL", "DELETE"):
+            for old in data.glob("guard.db*"):
+                old.unlink()
+            writer = subprocess.Popen([sys.executable, "-c", WRITER, str(data / "guard.db"), mode], stdout=subprocess.PIPE)
+            try:
+                self.assertEqual(b"ready\n", writer.stdout.readline())
+                seen = []
+                for number in range(rounds):
+                    time.sleep(0.3)
+                    for old in (self.top / "dumps").iterdir():
+                        old.unlink()
+                    self.assertTrue(self.copy(sys.executable, self.command, data, "guard.db", "session.key"), self.said)
+                    self.assertIsNone(writer.poll(), "the writer must not be disturbed")
+                    folder = self.top / ("%s%d" % (mode, number))
+                    folder.mkdir()
+                    for end in ("-wal", "-shm", "-journal"):                 # left by the database that is replaced
+                        (folder / ("guard.db" + end)).write_text("old")
+                    with (self.top / "dumps" / self.stored()[0]).open("rb") as file:
+                        subprocess.run(["sh", "-euc", back.replace("/files", str(folder))], stdin=file, check=True, timeout=30)
+                    self.assertEqual(["guard.db", "session.key"], sorted(path.name for path in folder.iterdir()))
+                    self.assertEqual(0o600, (folder / "session.key").stat().st_mode & 0o777)
+                    base = sqlite3.connect(str(folder / "guard.db"))
+                    self.assertEqual("ok", base.execute("PRAGMA integrity_check").fetchone()[0])
+                    one, two = [base.execute("SELECT count(*), max(n) FROM " + table).fetchone() for table in ("one", "two")]
+                    base.close()
+                    self.assertEqual(one, two)                               # never half a transaction
+                    self.assertEqual(one[0], one[1])
+                    seen.append(one[0])
+                    if rounds > 3:
+                        print("%s copy %d: %d rows in each table, integrity_check ok" % (mode, number + 1, one[0]))
+                self.assertEqual(sorted(set(seen)), seen)                    # the writer wrote on between the copies
+                self.assertGreater(seen[0], 0)
+            finally:
+                writer.kill()
+                writer.communicate()
 
 
 if __name__ == "__main__":

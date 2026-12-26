@@ -2,6 +2,7 @@
 """`plan adopt` (an orphan plan to an orchestrator of the same repo), `plan next` (the plan's next action), `plan
 show`, and the not-owner guard: after an adopt, the old owner's writes on the plan and its tasks are refused.
 Lock order: `~/.ccbridge/orch/adopt.lock`, then one task's flock at a time (`Task.update`)."""
+import contextlib
 import os
 import re
 import time
@@ -17,7 +18,7 @@ MOVING = "moving.json"          # a handoff's move while it is under way (`move`
 _CTRL = re.compile("[\x00-\x1f\x7f-\x9f\u061c\u200b-\u200f\u2028-\u202e\u2060-\u2069\ufeff\ud800-\udfff]")
 _TOP = ("answer", "verify", "accept", "reject", "pick", "reopen", "lead")
 _TASK = ("continue", "finish", "abandon", "hold", "note", "round", "ask-ve")
-_PLAN_FREE = ("new", "show", "decisions", "adopt", "next", "orphans", "handoff", "give")  # read-only / own checks
+_PLAN_FREE = ("new", "show", "decisions", "adopt", "next", "orphans", "handoff", "give", "take", "refuse", "keep")  # read-only / own checks
 
 
 def _own():
@@ -170,20 +171,54 @@ def finish(last):
         give_back([])
         _unlink(orch_comm.root() / MOVING)
         return [], ""
-    sets = move(rows, j["why"], j["boot"], lambda s, undo: (give_back(undo), last(s, undo)), resume=j["ts"])[1]
+    sets = move(rows, j["why"], j["boot"], lambda s, undo: (give_back(undo), last(s, undo)), resume=j["ts"], extra=j.get("extra"))[1]
     return sets, j["why"]
 
 
-def move(rows, why, boot=None, last=None, resume=None):
+def aside_rec(active, last=0.0):
+    return {"active": active, "until": float(int(max(time.time(), last)) + 1)}       # `updated` has whole seconds
+
+
+def aside(p, active):
+    """What was written on plan `p` up to now (a keep, a refusal, its move) is no work on it: its last activity stays `active`
+    until something newer is written (`orch_nextplan._Look.changed`). The last write of such a command."""
+    p.update(idle=aside_rec(active, _own().plan_activity(p)))
+
+
+def noted_active():
+    """Before `finish`: {plan id: its last activity} of each `plan refuse` that was cut off (only its note has `idle`): with the plan
+    given back already, what was done on it since counts. A plan whose records cannot be read is absent: `given_back` leaves it."""
+    from . import orch_nextplan
+    j, out = moving() or {}, {}
+    for pid, _old, new, _offer in j.get("rows") or ():
+        idle = ((j.get("extra") or {}).get(pid) or {}).get("idle")
+        if isinstance(idle, dict):
+            with contextlib.suppress(Exception):
+                p = tasks.Task(config.tasks_dir() / pid)
+                out[pid] = orch_nextplan.activity(config.load(), new, p) if _moved_by(p.data, new, j["ts"]) else idle["active"]
+    return out
+
+
+def given_back(sets, active):
+    """`finish` has ended and logged the move of `sets`: that is no work on the plans in `active` (`noted_active`). -> sets."""
+    for p, *_rest in sets:
+        if p.id in active:
+            with contextlib.suppress(Exception):        # a view, as the rest of the records
+                aside(p, active[p.id])
+    return sets
+
+
+def move(rows, why, boot=None, last=None, resume=None, extra=None):
     """The one ownership move, under adopt.lock: `rows` [(plan, old owner, new owner)], each plan with its open tasks /
     reviews, whole or not at all: any error puts every dossier back, then is raised. A plan's tasks are written before
     the plan: after a kill in between it is still its old owner's, and `finish` moves the rest. `last(sets, undo)`:
     a handoff's messages, the final step; such a move is noted in `MOVING` until it is whole, and `finish` (`resume`: its
-    ts) ends one that was killed. -> (ts, sets [(plan, old, new, its members)])."""
+    ts) ends one that was killed. `extra` {plan id: more fields}: written with the plan's new owner, noted too. -> (ts, sets [(plan, old, new, its members)])."""
+    extra = extra or {}
     ts, undo, note = resume or jobs.now_iso(), [], orch_comm._dir() / MOVING
     sets = [(p, old, new, plan_members(p)) for p, old, new in rows]
     if last and not resume:
-        jobs.write_json(note, {"ts": ts, "why": why, "boot": boot, "rows": [
+        jobs.write_json(note, {"ts": ts, "why": why, "boot": boot, "extra": extra, "rows": [
             [p.id, old, new, (p.data.get("handoff") or {}).get("ts")] for p, old, new in rows]})
 
     def put(t, **fields):               # one task lock at a time
@@ -204,10 +239,13 @@ def move(rows, why, boot=None, last=None, resume=None):
                 rec = {"by": new, "from": old, "ts": ts, "why": why, "boot": boot}
                 for t in members:
                     put(t, owner=new, adopted=rec)
-                more, h = {}, p.data.get("handoff")
+                more, h = {k: None for k in ("idle", "took") if p.data.get(k)}, p.data.get("handoff")      # theirs ends with an ownership
                 if last:                    # a handoff: who gave it to whom (`board`), and its offer is used up
                     more["handed"] = (list(p.data.get("handed") or ()) + [{"from": old, "to": new, "ts": ts}])[-HIST_MAX:]
                     more.update({"handoff": dict(h, done=ts)} if isinstance(h, dict) else {})
+                more.update(extra.get(p.id, {}))
+                if isinstance(more.get("idle"), dict):      # its `until` is this write, however long the tasks before it took
+                    more["idle"] = aside_rec(more["idle"]["active"])
                 put(p, owner=new, owner_source="adopt", adopted=rec, owner_prev=old, **more)
         if last:
             last(sets, undo)

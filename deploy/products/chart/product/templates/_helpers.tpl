@@ -67,3 +67,125 @@ spec:
     - name: dumps
       persistentVolumeClaim: {claimName: dumps}
 {{- end -}}
+
+{{- /* Database dumps and copies of the files lie in one folder. */ -}}
+{{- define "product.dumpsvolume" -}}
+# The dumps lie in a plain folder of the machine and stay there when the product goes.
+apiVersion: v1
+kind: PersistentVolume
+metadata:
+  name: {{ .Release.Name }}-dumps
+  labels:
+    app.kubernetes.io/part-of: {{ .Release.Name }}
+spec:
+  capacity: {storage: 1Gi}
+  accessModes: [ReadWriteOnce]
+  persistentVolumeReclaimPolicy: Retain
+  storageClassName: ""
+  claimRef: {namespace: {{ .Release.Name }}, name: dumps}
+  hostPath:
+    path: {{ .Values.database.dump.folder }}/{{ .Release.Name }}
+    type: Directory
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: dumps
+  {{- include "product.meta" . | nindent 2 }}
+spec:
+  accessModes: [ReadWriteOnce]
+  storageClassName: ""
+  volumeName: {{ .Release.Name }}-dumps
+  resources:
+    requests: {storage: 1Gi}
+{{- end -}}
+
+{{- /* One copy of the files. The product's image makes it, as the product's user and beside the running product; the owner of
+       the dumps' folder, who cannot read the product's files, stores it. Nothing is stored when the command fails.
+       Call with dict "root" $ "kind" "nightly" or "final". */ -}}
+{{- define "product.copypod" -}}
+{{- $db := .root.Values.database -}}
+{{- $files := .root.Values.files -}}
+metadata:
+  labels: {role: copy}
+spec:
+  restartPolicy: Never
+  automountServiceAccountToken: false
+  enableServiceLinks: false
+  securityContext:
+    runAsNonRoot: true
+    runAsUser: {{ $db.dump.user }}
+    runAsGroup: {{ $db.dump.group }}
+    seccompProfile: {type: RuntimeDefault}
+  initContainers:
+    # As in the product's own pod: nothing of the product runs before the network rules are there.
+    - name: wait
+      image: {{ $db.image }}
+      command: [sleep, "2"]
+      resources:
+        requests: {cpu: 10m, memory: 16Mi}
+        limits: {cpu: 200m, memory: 64Mi, ephemeral-storage: 64Mi}
+      securityContext:
+        {{- include "product.container" .root | nindent 8 }}
+    - name: copy
+      image: {{ .root.Values.image }}
+      command:
+        - sh
+        - -euc
+        - |
+          umask 022
+          "$@" > /handover/copy
+        - sh
+        {{- range $files.dump }}
+        - {{ . | quote }}
+        {{- end }}
+      {{- with .root.Values.env }}
+      env:
+        {{- range $name, $value := . }}
+        - {name: {{ $name | quote }}, value: {{ $value | toString | quote }}}
+        {{- end }}
+      {{- end }}
+      resources:
+        requests: {cpu: 10m, memory: 64Mi}
+        limits: {cpu: "1", memory: 512Mi, ephemeral-storage: {{ .root.Values.resources.disk }}}
+      securityContext:
+        runAsUser: {{ .root.Values.user }}
+        runAsGroup: {{ .root.Values.user }}
+        {{- include "product.container" .root | nindent 8 }}
+      volumeMounts:
+        # Not read-only: SQLite takes its locks in files beside the database, also to read.
+        - {name: files, mountPath: {{ $files.path | quote }}}
+        - {name: handover, mountPath: /handover}
+  containers:
+    - name: store
+      image: {{ $db.image }}
+      command:
+        - bash
+        - -euc
+        - |
+          umask 077
+          cd /dumps
+          file="{{ .root.Release.Name }}-$(date -u +%Y%m%dT%H%M%SZ)-{{ .kind }}.files"
+          trap 'rm -f "$file.part"' EXIT
+          [ -s /handover/copy ] || { echo "the command wrote nothing: no copy"; exit 1; }
+          cp /handover/copy "$file.part"
+          cmp /handover/copy "$file.part"
+          mv "$file.part" "$file"
+          echo "wrote $file, $(stat -c %s "$file") bytes"
+          ls -1 | grep -E -- '-nightly\.files$' | sort | head -n -{{ $db.dump.keep }} | xargs -r rm -f --
+      resources:
+        requests: {cpu: 10m, memory: 64Mi}
+        limits: {cpu: "1", memory: 256Mi, ephemeral-storage: 256Mi}
+      securityContext:
+        {{- include "product.container" .root | nindent 8 }}
+      volumeMounts:
+        - {name: handover, mountPath: /handover, readOnly: true}
+        - {name: dumps, mountPath: /dumps}
+  volumes:
+    - name: files
+      persistentVolumeClaim: {claimName: files}
+    - name: dumps
+      persistentVolumeClaim: {claimName: dumps}
+    - name: handover
+      emptyDir: {}
+{{- end -}}

@@ -1,0 +1,2 @@
+# Known false finds: one per line, "<fingerprint> <reason>". The scan prints the fingerprint next to each finding; it holds
+# for that rule, that file and that value only. The reason is required. An entry says "this may be public": never a real secret.

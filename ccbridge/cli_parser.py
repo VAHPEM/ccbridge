@@ -99,7 +99,8 @@ def build_parser():
     p.add_argument("--allow-mac", action="store_true", help="setup-project --allow-mac: the labhand-mac MCP server (this Mac's "
                    "own mouse, keyboard, screen); implies --hold mac-desktop")
     p.add_argument("--hold", action="append", metavar="R[,R...]",
-                   help="exclusive lab resource(s) its jobs hold (repeatable): windows-desktop, utm, kali, mac-desktop, or any "
+                   help="exclusive lab resource(s) its jobs hold (repeatable): kali, windows-desktop, ubuntu-desktop (free lab mode: "
+                        "all three), utm, mac-desktop, or any "
                         "[a-z0-9][a-z0-9-]* name; the task is queued while another task's live job holds one")
     p.add_argument("--plan", metavar="PLAN", help="the plan this task belongs to (the run board lists it under it)")
     add_task_req_args(p)

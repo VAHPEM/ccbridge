@@ -83,6 +83,27 @@ def test_hold_wait_tells_waiter_once_with_holder_status_place_and_aging(home, mo
     assert len(msgs()) == 1                                             # the holder: not higher, nothing
 
 
+def test_hold_wait_free_task_behind_utm_tells_both(home, monkeypatch):
+    """The lab's three machines and `utm` shut each other out: the task that waits names no `utm` itself."""
+    machines = ["kali", "ubuntu-desktop", "windows-desktop"]
+    for held, wanted, more, name in ((["utm"], machines, {}, "utm"), (machines, ["utm"], {}, "utm"),
+                                     ([], machines, {"allow_labhand": True}, "lab tools")):
+        holder = tasks.new_task("beta work", owner=B)
+        j = Job("j-hold", holder.id)
+        j.meta.update(more, holds=held)
+        monkeypatch.setattr(jobs, "recorded_live", lambda j=j: [(j, j.meta)])
+        monkeypatch.setattr(jobs, "holds_now", lambda job: list(job.meta["holds"]))
+        monkeypatch.setattr(jobs, "lives_here", lambda job, m: True)
+        before = len(msgs())
+        w = queued("alpha work", A, wanted)
+        assert orch_headsup.step(cfg()) == 1
+        (m,) = msgs()[before:]
+        assert m["to"] == [A, B] and w.id in m["text"] and holder.id in m["text"]
+        assert f"waits for the hold {name}, " in m["text"] and f"1 of 1 in line for {name}" in m["text"]
+        assert orch_headsup.step(cfg()) == 0
+        w.update(status="done", queued_ts=None)
+
+
 def test_hold_holder_told_when_waiter_first_and_higher(home, monkeypatch):
     plan = tasks.new_task("alpha plan", owner=A, mode="plan", priority="high")
     holder = tasks.new_task("beta work", owner=B)

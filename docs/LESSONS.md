@@ -1489,8 +1489,8 @@ How Terminal.app starts, keeps and names windows (macOS): `docs/macos/LESSONS.md
 - **Trap:** the API key in a child's environment.
 - **Showed up:** `ANTHROPIC_API_KEY` in the env together with `CLAUDE_CODE_SUBPROCESS_ENV_SCRUB=1` made Claude Code print
   "Permission mode forced to default": a `-p` job could use no tool (an interactive pane would prompt).
-- **Rule:** the key reaches Claude Code only as `apiKeyHelper` (the read command, `billing.key_helper`) in the
-  `--settings` the child already gets; no env var is set (`billing.SCRUB_VAR` notes it). Tests
+- **Rule:** a key or token reaches Claude Code only as `apiKeyHelper` in the `--settings` the child already gets (a job on Linux:
+  `cat` of its relay's token; an Eureka pane, macOS: the read command, `billing.key_helper`); no env var holds it (`billing.SCRUB_VAR` notes it). Tests
   `test_api_billing_bare_job_uses_helper`, `test_api_billing_eureka_pane_uses_helper`.
 - **Trap:** the key somewhere it can leak.
 - **Rule:** it lives only in the macOS Keychain (service `ccbridge-anthropic-api`), on Linux only encrypted by
@@ -1499,7 +1499,7 @@ How Terminal.app starts, keeps and names windows (macOS): `docs/macos/LESSONS.md
   (beacon's own API roles stay off).
 - **Trap:** untrusted work billed to the API.
 - **Rule:** untrusted / Mast / lab / `--chrome` work never bills the API (`billing.check`, `Refused`). The worker Bash
-  deny of the key's read commands (`worker_sandbox`) goes by command text: best effort, Mast is the only OS boundary.
+  deny of the key's read commands (`worker_sandbox`) goes by command text: best effort; the OS boundaries are the box and Mast's sandbox.
 - **Trap:** an internal `argparse.Namespace` built without a new CLI field.
 - **Showed up:** `recover_jobs.py` and `stopall_parts.py` build the `Namespace` for `cmd_resume`; without `billing`
   the resume crashed. Only the whole suite caught it.
@@ -2079,6 +2079,26 @@ Gone since 26 Dec 2026: the board on a phone, and with it every way to the board
 - **Showed up:** one test of 1,700, once in several runs, after the tests' HTTP client moved from the port to the socket.
 - **Rule:** a client of the socket ignores a broken write and reads the answer (`boardsock.request`,
   `board_http.BoardConnection.send`); no answer there is the error. Test it with a body larger than the socket's buffer.
+
+## A relay that holds the API key for a worker (26 Dec 2026)
+- **Trap:** a copy of a secret in the box, as the login has one. That copy ends by itself; an API key does not, and a worker with a
+  network could carry it away. **Rule:** a lasting key stays with a process outside the box; the worker gets a token of its job.
+- **Trap:** another base address alone makes Claude Code treat the server as a foreign gateway and leave features out. **Rule:** compare
+  its requests at a fake API, direct and through the new way, before you build on it, and again after its updates.
+- **Trap:** the process that holds the key belongs to the same user, so `/proc/<pid>/mem` is open to the worker without a box.
+  **Rule:** `PR_SET_DUMPABLE` 0 before the key is read; refuse to start when that fails.
+- **Trap:** an answer that broke off has no last usage count, so a worker that hangs up would hide its cost. **Rule:** price it by its
+  length, and by the request's when no count came; end the request at the API as well.
+- **Trap:** a money limit that looks only at what has been spent: 60 requests sent at once all passed under $10 and cost $134. **Rule:**
+  what is under way holds the most it can cost, and a new request passes only while there is room for it (`Meter`). The refusal for want
+  of room is one that is tried again; only the reached ceiling is final.
+- **Trap:** whoever fits at the moment passes: three subagents with small requests kept a large one of the main session out for all its
+  tries. **Rule:** a wait for a shared amount is a line, oldest first, and one who is told to try again keeps its place for a short time.
+- **Trap:** the counts on top of a `usage` are not all that is billed: an advisor's and a compaction's tokens stand only in `iterations`.
+  **Rule:** read the billing part of the documentation for each field, and price what the request may switch on, not only what is usual.
+- **Trap:** a server that answers with an error and closes before it read the body: the client loses the answer. **Rule:** half close, read
+  the rest for a bounded time, then close (`Handler.refuse`).
+- **Rule:** a process that must not outlive its starter reads a pipe from it: the pipe's end comes also after SIGKILL.
 
 ## Tests that started a board without asking (26 Dec 2026)
 - **Trap:** `req new`, `plan new`, `graph`, a task's start and the watch make sure that this home's board runs. In a test home

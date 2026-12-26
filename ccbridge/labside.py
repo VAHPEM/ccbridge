@@ -3,7 +3,11 @@
 beside the worker in a box of its own, with what the worker's box does not have (labhand's folder and key, libvirt's socket) and without
 what the worker has (Claude Code's folder). The worker reaches it by one socket only, `H/lab/<job>/mcp.sock`; its MCP server is a relay to
 that (`lab_relay.py`). What starts there comes from files no worker writes: the plugin's record in the task, the user's own settings,
-never the project's `.mcp.json`. It ends with the job; when it does not start, the job does not."""
+never the project's `.mcp.json`. It ends with the job; when it does not start, the job does not.
+
+It also has the system bus's socket and `/run/systemd/system` (read-only; without it `systemctl` says the machine has no systemd): the Mast
+plugin asks there whether the host firewall's unit is active. No new power: this box already holds libvirt's socket, which is as good as
+root, and the worker reaches it by the relay only. Where they are missing the box starts all the same, and the plugin's check refuses."""
 import glob
 import json
 import os
@@ -23,6 +27,8 @@ RELAY = os.path.join(os.path.dirname(os.path.abspath(__file__)), "lab_relay.py")
 TOOLS = ("venvs", ".local/bin", ".local/share/uv", "labhand")       # of the home; not Claude Code, not its folder
 DOWNLOADS = "labhand-downloads"         # labhand's own folder for them: in both boxes a link to the job's
 READY_S = 60.0
+BUS = "/run/dbus/system_bus_socket"     # what `systemctl show` needs, in this box only: the socket,
+BOOTED = "/run/systemd/system"          # and the folder by which it knows a machine that runs systemd
 
 
 def needed(meta):
@@ -115,7 +121,7 @@ def lab_box(job, meta, cfg, entry):
     if run and os.path.islink(os.path.join(run, "mast")):       # an earlier worker's: it would open what it points at
         raise box.BoxError("<run>/mast is a link")
     b = box.Box(cfg, write=[cwd, str(job.dir), *own] + ([os.path.join(run, "mast")] if run and meta.get("mast") else []), trees=[cwd],
-                tool_paths=lab_tools(cfg, entry), sockets=[box.HOLDS["libvirt"]])
+                tool_paths=lab_tools(cfg, entry), read=[BOOTED], sockets=[box.HOLDS["libvirt"], BUS])
     with open(RELAY, encoding="utf-8") as fh:
         b.files[SERVE_IN] = fh.read()
     b.symlinks[os.path.join(home, DOWNLOADS)] = down

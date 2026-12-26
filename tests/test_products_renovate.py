@@ -117,6 +117,7 @@ class Pins(unittest.TestCase):
     def test_the_parts_ve_named_are_found_with_their_version(self):
         found = {(name, path[len("deploy/products/"):]) for path, name, _, _ in renovate.pins(CONFIG, place_files())}
         for one in (("k3s", "admin.sh"), ("helm", "products.sh"), ("grype", "scan.py"),
+                    ("sops", "sealed.py"), ("age", "sealed.py"), ("headlamp", "headlamp/headlamp.yaml"),
                     ("library/postgres", "chart/product/values.yaml"), ("library/postgres", "files-pod.yaml"),
                     ("library/postgres", "watch/langfuse/values.yaml"), ("langfuse chart", "watch/versions.env"),
                     ("langfuse/langfuse", "watch/langfuse/values.yaml"), ("valkey/valkey", "watch/langfuse/values.yaml"),
@@ -127,10 +128,22 @@ class Pins(unittest.TestCase):
                     ("renovate/renovate", "renovate/renovate.py")):
             self.assertIn(one, found)
 
-    def test_sops_and_age_are_found_when_a_script_pins_them_like_helm(self):
-        text = "#!/bin/sh\nSOPS_VERSION=v3.13.3\nSOPS_SHA256=%s\nAGE_VERSION=v1.3.1\nAGE_SHA256=%s\n" % (SUM, SUM)
-        self.assertEqual([("sops", "v3.13.3"), ("age", "v1.3.1")],
-                         [one[1:3] for one in renovate.pins(CONFIG, {"deploy/products/products.sh": text})])
+    def test_sops_and_age_are_found_with_the_version_and_the_sum_that_are_used(self):
+        path = "deploy/products/sealed.py"
+        text = place_files()[path]
+        spec = importlib.util.spec_from_file_location("products_sealed_pins", str(PLACE / "sealed.py"))
+        sealed = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(sealed)
+        found = {name: (version, text[start:end]) for _, name, version, (start, end) in renovate.pins(CONFIG, {path: text})}
+        self.assertEqual({"sops", "age"}, set(found))
+        for name, tool in (("sops", "sops"), ("age", "age-keygen")):
+            version, line = found[name]
+            address, wanted = sealed.TOOLS[tool][3:]
+            self.assertIn("/download/%s/" % version, address)
+            self.assertIn('"%s"' % wanted, line)
+            rule = next(one for one in CONFIG["customManagers"] if one["depNameTemplate"] == name)
+            self.assertIn("(?<currentDigest>", rule["matchStrings"][0])        # without it no new sum is offered
+            self.assertIn('"digest": $substringAfter(', CONFIG["customDatasources"][name]["transformTemplates"][0])
 
     def test_headlamp_is_found_by_the_version_in_its_comment(self):
         text = ("# Version 0.47.0 of 2026-12-21, https://github.com/kubernetes-sigs/headlamp/releases/tag/v0.47.0 (looked up).\n"
@@ -420,8 +433,8 @@ class Limit(unittest.TestCase):
 
     def test_the_need_is_one_request_for_each_list_of_releases(self):
         self.assertEqual(0, renovate.github_needs(CONFIG, {"deploy/products/requirements.txt": "thing==1.0\n"}))
-        files = {path: text for path, text in place_files().items() if "/headlamp/" not in path}
-        self.assertEqual(4, renovate.github_needs(CONFIG, files), "k3s, helm, Grype, kube-state-metrics")
+        self.assertEqual(7, renovate.github_needs(CONFIG, place_files()),
+                         "k3s, helm, Grype, sops, age, Headlamp, kube-state-metrics")
 
 
 DOCKER = r"""#!%s

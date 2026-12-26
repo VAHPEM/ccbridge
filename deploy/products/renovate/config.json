@@ -82,17 +82,17 @@
     },
     {
       "customType": "regex",
-      "description": "sops, as soon as a script pins it the way helm is pinned",
-      "managerFilePatterns": ["/^deploy/products/.+\\.sh$/"],
-      "matchStrings": ["(?:^|\\n)SOPS_VERSION=(?<currentValue>v\\S+)\\nSOPS_SHA256=(?<currentDigest>[0-9a-f]{64})"],
+      "description": "sops",
+      "managerFilePatterns": ["/^deploy/products/sealed\\.py$/"],
+      "matchStrings": ["\\nSOPS_VERSION, SOPS_SHA256 = \"(?<currentValue>v[^\"]+)\", \"(?<currentDigest>[0-9a-f]{64})\""],
       "depNameTemplate": "sops",
       "datasourceTemplate": "custom.sops"
     },
     {
       "customType": "regex",
-      "description": "age, the same",
-      "managerFilePatterns": ["/^deploy/products/.+\\.sh$/"],
-      "matchStrings": ["(?:^|\\n)AGE_VERSION=(?<currentValue>v\\S+)\\nAGE_SHA256=(?<currentDigest>[0-9a-f]{64})"],
+      "description": "age, whose archive holds age-keygen",
+      "managerFilePatterns": ["/^deploy/products/sealed\\.py$/"],
+      "matchStrings": ["\\nAGE_VERSION, AGE_SHA256 = \"(?<currentValue>v[^\"]+)\", \"(?<currentDigest>[0-9a-f]{64})\""],
       "depNameTemplate": "age",
       "datasourceTemplate": "custom.age"
     },

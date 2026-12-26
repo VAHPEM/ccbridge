@@ -19,7 +19,7 @@
 (function () {
   "use strict";
   const node = typeof module !== "undefined" && module.exports;
-  const PARTS = ["core", "menu", "repos", "top", "conn", "keys", "touch", "pace", "card", "poll", "keep"];                // the view's parts in order, after "base"
+  const PARTS = ["select", "core", "menu", "repos", "top", "conn", "keys", "touch", "pace", "card", "poll", "keep"];                // the view's parts in order, after "base"
   let L = null;                                                        // term_base.js's shared object, once all registered
 
   /** env: document, window, fetch, setTimeout, clearTimeout, openPane, ResizeObserver, loadAsset(url) -> Promise,

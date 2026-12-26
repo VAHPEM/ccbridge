@@ -22,6 +22,7 @@ def cmd_review_new(args):
                       holds=d.get("holds") or (), cfg=cfg, what="review new --billing api")
     except billing.Refused as e:
         raise UsageError(f"{e}; nothing was created")
+    billing.tell(getattr(args, "billing", None))
     choice = getattr(args, "billing", None)
     if choice is None and billing.untrusted(d):     # round 4 F1: config api_billing never reaches such a review
         choice = billing.SUB

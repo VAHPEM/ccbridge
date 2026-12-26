@@ -1,13 +1,21 @@
 # -*- coding: utf-8 -*-
 """What a request to the API costs, for an API job's relay (`api_relay_server.py`): `Asked`, the most it can come to, by its body, before
-it is sent; `Bill`, one answer's cost, read from its bytes as they pass; `usd_of`, the price of a `usage`. Prices: `jobscan.PRICES`."""
+it is sent; `Bill`, one answer's cost, read from its bytes as they pass; `usd_of`, the price of a `usage`. Prices: `jobscan.PRICES`.
+`refusal`: whether an error refuses the account or its key, not this one request."""
 import json
+import re
 
 from . import jobscan
 
 SEARCH_USD = 0.01                       # one web search on Anthropic's side
 US_ONLY = 1.1                           # `inference_geo` "us": the price of every token
 WINDOW, IMAGE = 1000000, 5000           # tokens: no request is longer; the most that one image counts
+ERROR_MAX = 64 << 10                    # so much of an error is read
+# how Anthropic's own sentences of a 400 begin, up to their first full stop at most (`_names`), and the kind (`api_rest.KINDS`)
+SENTENCES = (("Your credit balance is too low to access the ", "credit"), ("This API key is not scoped to a workspace", "right"),
+             ("You have reached your specified API usage limits", "limit"), ("You have reached your specified workspace API usage limits", "limit"))
+CAP = "enforced_spend_limit_reached"        # `error.details.error_code` of a 429: the month's spend cap of the usage tier, no rate limit
+STEERS = re.compile(r"workspace|organi[sz]ation", re.I)     # a header that chooses for whom the key speaks: Claude Code sends none
 
 
 def _n(v):
@@ -126,3 +134,38 @@ def _json(raw):
     except (ValueError, RecursionError):
         return {}
     return e if isinstance(e, dict) else {}
+
+
+# --- does an error refuse the account? -----------------------------------------------------------------------------------
+def refusal(status, raw, body, headers):
+    """The kind of an error that refuses the account or its key: "credit", "limit", "key", "right"; "" for any other. By the status, the error's
+    type and, for a 400, the beginning of Anthropic's sentence, for a 429 its `error_code`. `raw`: the answer; `body`, `headers`: the request, which a worker may have written.
+    An error about a request repeats its text further on, but it can begin with the name of a field: `_names`."""
+    e = _json(raw).get("error")
+    kind, said = (e.get("type"), e.get("message")) if isinstance(e, dict) else (None, None)
+    if status == 402 and kind == "billing_error":
+        return "credit"
+    own = not any(STEERS.search(k) or (k.lower() == "anthropic-beta" and "oauth" in v.lower()) for k, v in headers)
+    if status in (401, 403):
+        return {(401, "authentication_error"): "key", (403, "permission_error"): "right"}.get((status, kind), "") if own else ""
+    if status == 429 and kind == "rate_limit_error":
+        more = e.get("details")
+        return "limit" if own and isinstance(more, dict) and more.get("error_code") == CAP else ""
+    if status == 400 and kind == "invalid_request_error" and isinstance(said, str):
+        for begins, what in SENTENCES:
+            if said.startswith(begins) and (own or what == "credit"):
+                return "" if _names(body, begins) else what
+    return ""
+
+
+def _names(body, text):
+    """A field of the request has `text` in its name, or that cannot be told."""
+    hit = []
+
+    def look(pairs):
+        hit.extend(k for k, _ in pairs if text in k)
+    try:
+        json.loads(body, object_pairs_hook=look)
+    except (ValueError, RecursionError):
+        return True
+    return bool(hit)

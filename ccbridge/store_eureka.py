@@ -17,6 +17,7 @@ import contextlib
 import hashlib
 import json
 import os
+import re
 import secrets
 import time
 
@@ -105,9 +106,9 @@ def exists(kind, ident):
 
 
 def docs(kind):
-    """The documents of the list of `kind`, by number."""
+    """The documents of the list of `kind`, by number; an imported one may be called `G-1-mac` (`store_foreign`)."""
     got = _look(kind)
-    return [json.loads(got[i][0]) for i in sorted(got, key=lambda i: int(i.rpartition("-")[2])) if not got[i][1]]
+    return [json.loads(got[i][0]) for i in sorted(got, key=lambda i: (int((re.search(r"\d+", i) or "0")[0]), i)) if not got[i][1]]
 
 
 def stamps(ids):

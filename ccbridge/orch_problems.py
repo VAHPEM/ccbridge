@@ -6,7 +6,7 @@ import os
 import re
 import shlex
 
-from . import config, contract, handoff_wrap, ledgerio, merge_marks, stream
+from . import config, contract, handoff_wrap, ledgerio, merge_marks, store_freeze, stream
 from .orch_base import OperationFailed, OrchestratorError, beacon_paths, ledger_op, ledger_state, refuse_inside_worker
 
 
@@ -59,18 +59,14 @@ def review_problem(cfg, t, problem, accept, why):
     if not accept and len(why) < MIN_REASON:
         raise OrchestratorError(f"a rejection needs a reason of at least {MIN_REASON} characters (beacon's MIN_REASON); "
                                 f"--why {why!r} is too short: say why the problem is out of scope or not a problem")
-    try:
-        s = ledger_state(cfg, t)
-    except ledgerio.LedgerOpError as e:
-        raise OrchestratorError(f"task {t.id}: ledger not readable ({e})")
-    p = next((p for p in s["problems"] if p["id"] == problem), None)
+    p = next((p for p in _state(cfg, t)["problems"] if p["id"] == problem), None)
     if p is None:
         raise OrchestratorError(f"task {t.id} has no problem {problem}")
     if p["status"] != "proposed":
         raise OrchestratorError(f"{problem} is not a proposed problem (it is {p['status']})")
-    r = ledger_op(cfg, t, "accept_problem", problem=problem, accept=accept, note=why)
-    t.log_decision("accept problem" if accept else "reject problem", problem,
-                   f"{p['title']}\nRationale: {stream.one_line(p.get('rationale') or '', 1200)}", why)
+    with store_freeze.write():      # the ledger and why: one write, an import waits for both
+        r = ledger_op(cfg, t, "accept_problem", problem=problem, accept=accept, note=why)
+        t.log_decision("accept problem" if accept else "reject problem", problem, f"{p['title']}\nRationale: {stream.one_line(p.get('rationale') or '', 1200)}", why)
     return r
 
 
@@ -121,8 +117,7 @@ def _check_where(cfg, t):
     try:
         wd, vt = ledgerio.check_context(bpy, bhome, run)
     except ledgerio.LedgerOpError as e:
-        raise OrchestratorError(f"task {t.id}: could not ask the run where beacon runs a verify ({e}); nothing "
-                                "was changed")
+        raise OrchestratorError(f"task {t.id}: could not ask the run where beacon runs a verify ({e}); nothing was changed")
     if not os.path.isdir(wd):
         raise OrchestratorError(f"the run's working directory {wd} does not exist: the verify command cannot be "
                                 "checked on the current code; nothing was changed")
@@ -169,8 +164,7 @@ def _finish_hint(t, pid, status, verify, allow_passing):
     if status == "proposed":
         steps.append(f"ccbridge accept {t.id} {pid} --why '...'")
     if verify:
-        steps.append(f"ccbridge problem set-verify {t.id} {pid} {shlex.quote(verify)}"
-                     + (" --allow-passing" if allow_passing else "") + " --why '...'")
+        steps.append(f"ccbridge problem set-verify {t.id} {pid} {shlex.quote(verify)}" + (" --allow-passing" if allow_passing else "") + " --why '...'")
     return " && ".join(steps)
 
 
@@ -181,7 +175,6 @@ def _state(cfg, t):
         raise OrchestratorError(f"task {t.id}: ledger not readable ({e})")
 
 
-@merge_marks.adding
 def add_problem(cfg, t, title, rationale, verify=None, allow_passing=False, why=""):
     """`ccbridge problem add`: a problem of the orchestrator's own (e.g. a review round's finding), with a verify
     command that fails on the current code. One helper call: beacon's propose_problem as orchestrator, its
@@ -207,30 +200,33 @@ def add_problem(cfg, t, title, rationale, verify=None, allow_passing=False, why=
     lines = []
     if verify is not None:
         verify = verify.strip()
-        lines, _ = check_verify_fails(cfg, t, verify, allow_passing)
+        lines, _ = check_verify_fails(cfg, t, verify, allow_passing)        # minutes: not under the lock of the freeze
+    return _add_now(cfg, t, title, rationale, verify=verify, allow_passing=allow_passing, why=why, before=before, lines=lines)
+
+
+@store_freeze.whole
+@merge_marks.adding
+def _add_now(cfg, t, title, rationale, verify, allow_passing, why, before, lines):
+    """The writes of `add_problem`: the ledger, the task's marks and decisions.md."""
     try:
         r = ledger_op(cfg, t, "add_problem", title=title, rationale=rationale, verify=verify or "",
                       note=f"added by the orchestrator: {why}")
     except OrchestratorError as e:
         if not str(e).startswith("ledger op '"):        # beacon refused propose_problem: nothing exists
-            raise OrchestratorError("\n".join(lines + [f"problem add refused by beacon: "
-                                                       f"{str(e).partition('refused: ')[2] or e}; nothing was added"]))
+            raise OrchestratorError("\n".join(lines + [f"problem add refused by beacon: {str(e).partition('refused: ')[2] or e}; nothing was added"]))
         # a helper crash or timeout: the write may or may not have been made. Say what exists now.
         try:
             s = ledger_state(cfg, t)
         except (ledgerio.LedgerOpError, OrchestratorError) as e2:
-            raise OperationFailed(f"{e}\nThe ledger could not be read afterwards ({e2}): look at it "
-                                  f"(`ccbridge board`, the run board) before retrying.")
+            raise OperationFailed(f"{e}\nThe ledger could not be read afterwards ({e2}): look at it (`ccbridge board`, the run board) before retrying.")
         old = {p["id"] for p in before}
         p = next((p for p in s["problems"] if p["id"] not in old and _norm(p["title"]) == _norm(title)), None)
         if p is None:
             raise OperationFailed(f"{e}\nNothing was added (no new problem titled {title!r} in the ledger).")
         have = p.get("verify_cmd") or None
         hint = _finish_hint(t, p["id"], p["status"], verify if verify and have != verify else None, allow_passing)
-        t.log_decision("problem add (partial)", p["id"], f"{title}\nRationale: {rationale}\n"
-                       f"Exists now: {p['status']}, verify {have or '(none)'}\nError: {e}", why)
-        raise OperationFailed(f"{e}\nNow: {p['id']} exists ({p['status']}, verify {have or '(none)'})."
-                              + (f" To finish it: {hint}" if hint else ""))
+        t.log_decision("problem add (partial)", p["id"], f"{title}\nRationale: {rationale}\nExists now: {p['status']}, verify {have or '(none)'}\nError: {e}", why)
+        raise OperationFailed(f"{e}\nNow: {p['id']} exists ({p['status']}, verify {have or '(none)'})." + (f" To finish it: {hint}" if hint else ""))
     pid, status, verify_now = r["id"], r["status"], r.get("verify_cmd")
     t.log_decision("problem add", pid, f"{title}\nRationale: {rationale}\nVerify: {verify_now or '(none)'}"
                    + (f"\n{lines[0].splitlines()[0]}" if lines else "")
@@ -245,7 +241,6 @@ def add_problem(cfg, t, title, rationale, verify=None, allow_passing=False, why=
     return r, lines + [f"added {pid} [{status}]{accepted}: {title}", f"  verify: {verify_now or '(none)'}"] + more
 
 
-@merge_marks.setting
 def set_verify(cfg, t, problem, cmd, allow_passing=False, why=""):
     """`ccbridge problem set-verify`: replace a problem's verify command (beacon's set_verify_cmd as orchestrator)
     with one that fails on the current code; logged in decisions.md. -> report lines."""
@@ -263,15 +258,21 @@ def set_verify(cfg, t, problem, cmd, allow_passing=False, why=""):
         raise OrchestratorError(f"set-verify refused: {problem} is {p['status']}; reopen it first (`ccbridge "
                                 f"reopen {t.id} {problem} --note '...' --why '...'`) or add the finding as a new problem (`ccbridge "
                                 f"problem add {t.id} TITLE --rationale ... --verify CMD --why ...`); nothing was changed, the verify was not run")
-    lines, _ = check_verify_fails(cfg, t, cmd, allow_passing)       # the original, never the handoff wrapper
+    lines, _ = check_verify_fails(cfg, t, cmd, allow_passing)       # the original, never the handoff wrapper; not under the freeze's lock
+    return _set_now(cfg, t, problem, cmd, allow_passing=allow_passing, why=why, p=p, lines=lines)
+
+
+@store_freeze.whole
+@merge_marks.setting
+def _set_now(cfg, t, problem, cmd, allow_passing, why, p, lines):
+    """The writes of `set_verify`: the ledger, task.json and decisions.md."""
     co, off = _handoff(cfg, t)
     try:
         _margin(cfg, t) if co else None
         ledger_op(cfg, t, "set_verify", problem=problem, verify=wrap_verify(co, t, problem, cmd) if co else cmd)
     except OrchestratorError as e:
         kind = OperationFailed if isinstance(e, OperationFailed) else OrchestratorError   # helper crash: exit 1
-        raise kind("\n".join(lines + [f"{e}; {problem}'s verify is unchanged "
-                                      f"({shown_verify(t, p) or '(none)'})"
+        raise kind("\n".join(lines + [f"{e}; {problem}'s verify is unchanged ({shown_verify(t, p) or '(none)'})"
                                       if not str(e).startswith("ledger op '") else str(e)]))
     old = (t.data.get("handoff_verify") or {}).get(problem) or p.get("verify_cmd")
     t.update(lambda d: d.setdefault("handoff_verify", {}).update({problem: cmd}) if co else
@@ -331,8 +332,8 @@ def _margin(cfg, t):
     vt = float(vt) if isinstance(vt, (int, float)) or str(vt or "").replace(".", "", 1).isdigit() else 100.0
     ledger_op(cfg, t, "set_config", pairs=[("verify_timeout", f"{vt + m:g}")])
     t.update(handoff_margin={"base": vt, "margin": m})
-    t.log_decision("config", t.id, f"verify_timeout={vt + m:g} (was {vt:g})", f"A/B feature handoff: +{m:g} s "
-                   "for the coach's snapshot of the worktree (config handoff_verify_margin)")
+    t.log_decision("config", t.id, f"verify_timeout={vt + m:g} (was {vt:g})",
+                   f"A/B feature handoff: +{m:g} s for the coach's snapshot of the worktree (config handoff_verify_margin)")
 
 
 WRAP_LINE = "  run through the coach's `handoff verify` (A/B feature handoff; the line above is the original)"
@@ -347,8 +348,7 @@ def maybe_wrap(cfg, t, pid, cmd):
         _wrap_set(cfg, t, co, pid, cmd)
     except OrchestratorError as e:
         return False, _not_applied(t, "handoff", f"{pid}'s verify stays unwrapped: {e}")
-    t.log_decision("handoff verify", pid, f"Run through the coach's `handoff verify`; the original: {cmd}", "A/B "
-                   "feature handoff")
+    t.log_decision("handoff verify", pid, f"Run through the coach's `handoff verify`; the original: {cmd}", "A/B feature handoff")
     return True, [WRAP_LINE]
 
 
@@ -383,6 +383,7 @@ def _logfilter(cfg, t, job):
     return [f"A/B feature logfilter: Bash hook in {path}; full logs in {logs}"]
 
 
+@store_freeze.whole
 def _handoff_checklist(cfg, t):
     """Wrap the open problems' verify commands not yet wrapped (`handoff_verify`; `_margin` first);
     `handoff_wrapped` once nothing is left to retry."""
@@ -406,8 +407,7 @@ def _handoff_checklist(cfg, t):
             failed.append(f"{p['id']}: {e}")
     if done:
         t.log_decision("handoff verify", ", ".join(x.partition(":")[0] for x in done),
-                       "Verify commands run through the coach's `handoff verify` (records in "
-                       f"{_hdir(co, t)}); the originals:\n" + "\n".join(done), "A/B feature handoff")
+                       f"Verify commands run through the coach's `handoff verify` (records in {_hdir(co, t)}); the originals:\n" + "\n".join(done), "A/B feature handoff")
     if not failed:
         t.update(handoff_wrapped=True)
     return ([f"A/B feature handoff: {len(done)} verify command(s) run through `handoff verify`"] if done else []) \

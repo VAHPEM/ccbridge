@@ -71,7 +71,12 @@ def alive(pid):
     try:                                  # a zombie child of ours counts as gone
         return os.waitpid(pid, os.WNOHANG) == (0, 0)
     except ChildProcessError:
-        return True
+        pass
+    try:                                  # so does another's: it has ended, and its parent has not looked yet
+        with open(f"/proc/{pid}/stat", "rb") as fh:
+            return fh.read().rpartition(b")")[2].split()[0] != b"Z"
+    except (FileNotFoundError, ProcessLookupError):       # gone meanwhile; no /proc (macOS): it is there
+        return not os.path.isdir("/proc/self")
 
 
 def stop_all_hosts(home):

@@ -22,7 +22,7 @@ import store_cluster
 from test_store_pages_cost import PAGES, Asked, a_world, fill, world  # noqa: F401  (world: a fixture)
 
 from ccbridge import (boardpages, boardpeople, boardrows, boardsock, config, graphserver, orch_ident, overview_feed, store, store_limit, store_live, store_spool, store_tasks, tasks, termauth, termpoll, termsess, watch_round, webapi,
-                      webterm, webwriter)
+                      store_freeze, webterm, webwriter)
 
 
 def filled(w):
@@ -173,6 +173,37 @@ def test_store_pages_live_takes_the_spool_in(board, live):
         live.step(0)
         live.step(0)
     assert take.call_count == 2
+
+
+def test_store_pages_live_goes_on_while_the_state_is_frozen(board, capsys):
+    """`store import --from` freezes a home whose store is on: pages and `public/` go on, the spool waits, one line in the log, no busy loop."""
+    db, runs = board
+    odd = store_spool.folder() / "odd name"
+    odd.parent.mkdir(mode=0o700, exist_ok=True)
+    odd.write_text("x")                                     # its refusal is a row: a write
+    said = "SELECT count(*) FROM events WHERE text LIKE '%%odd name%%'"
+    one, takes, real = store_live.Live(), [], store_spool.take
+    with mock.patch.object(store_spool, "take", lambda: (takes.append(1), real())[1]):
+        th = threading.Thread(target=one.run, daemon=True)
+        with store_freeze.hold("ccbridge store import --from x") as h:
+            th.start()
+            end = time.monotonic() + 20
+            while not one.rounds and time.monotonic() < end:
+                time.sleep(0.05)
+            assert one.rounds and (config.home() / "public" / "tasks.json").is_file()
+            n, cpu, began = len(takes), time.process_time(), time.monotonic()
+            time.sleep(2.5)
+            assert len(takes) - n <= time.monotonic() - began + 2 and time.process_time() - cpu < 1.0
+            assert get("runs.json", runs).code == 200 and th.is_alive() and db.admin(said) == [(0,)]
+            err = capsys.readouterr().err
+            assert err.count("store: ") == 1 and "store: the spool: StoreError: refused, nothing was written" in err
+            h.lift()
+        end = time.monotonic() + 20
+        while db.admin(said) == [(0,)] and time.monotonic() < end:
+            time.sleep(0.05)
+    one.stop()
+    th.join(10)
+    assert db.admin(said) == [(1,)] and not th.is_alive()
 
 
 def test_store_pages_live_writes_the_file_of_a_changed_task_only(board, live):

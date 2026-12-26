@@ -486,7 +486,10 @@ class TestRestartWaits(RestartBase):
         self.assertTrue(wait_until(lambda: proctree.env_tags(p.pid)))
         self.assertEqual(proctree.env_tags(p.pid), {tag, tag[::-1]}, "the environment only, never an argument")
         self.assertEqual(proctree.env_tags(p.pid), proctree.ps_table()[p.pid][3])
-        self.assertEqual((proctree.env_tags(1), proctree.env_tags(2 ** 30)), (frozenset(), frozenset()))
+        none = subprocess.Popen(["/bin/sleep", "60"], env={})         # not pid 1: in a box's own pid namespace that is bwrap, with our tags
+        self.addCleanup(none.wait)
+        self.addCleanup(none.kill)
+        self.assertEqual((proctree.env_tags(none.pid), proctree.env_tags(2 ** 30)), (frozenset(), frozenset()))
 
     def test_auto_restart_watch_match_is_strict(self):
         def line(cmd, head="/bin/zsh -c source /Users/v/.claude/shell-snapshots/snapshot-zsh-1-a.sh 2>/dev/null || true "

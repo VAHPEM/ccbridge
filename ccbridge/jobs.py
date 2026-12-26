@@ -8,8 +8,7 @@ One job = one detached runner process = one `claude -p` invocation (kind "claude
     meta.lock       the flock every read-modify-write of meta.json holds (`Job.update`)
     brief.md        the prompt sent to Claude Code (kind claude) / checklist.md (kind beacon)
     runner.pid      pid of the runner (written once at the start, read by everyone); runner.lock: held while it lives
-    child.pid       pid of claude / beacon watch (written once by the runner)
-    stream.jsonl    Claude Code's stream-json output, line by line (kind claude)
+    child.pid       pid of claude / beacon watch (written once by the runner); stream.jsonl: Claude Code's output (kind claude)
     watch.out       beacon watch's stdout (kind beacon)
     stderr.log      the child's stderr
     runner.log      the runner's own log
@@ -30,7 +29,7 @@ import sys
 import time
 from pathlib import Path
 
-from . import config, procenv, proctree, stopall, watch_round
+from . import config, procenv, proctree, stopall, store_freeze, watch_round
 
 ACTIVE = ("starting", "running")
 GIVEN_UP = "start.failed"                # `jobfind.give_up`
@@ -48,10 +47,11 @@ def slug(text, n=32):
 def write_json(path, obj):
     path = Path(path)
     tmp = path.with_name(f"{path.name}.tmp{os.getpid()}")
-    with open(tmp, "w", encoding="utf-8", errors="backslashreplace") as fh:     # a lone surrogate: its JSON escape
-        json.dump(obj, fh, indent=2, ensure_ascii=False)
-        fh.write("\n")
-    os.replace(tmp, path)
+    with store_freeze.write(path):
+        with open(tmp, "w", encoding="utf-8", errors="backslashreplace") as fh:     # a lone surrogate: its JSON escape
+            json.dump(obj, fh, indent=2, ensure_ascii=False)
+            fh.write("\n")
+        os.replace(tmp, path)
 
 
 @contextlib.contextmanager
@@ -59,13 +59,14 @@ def locked(path):
     """An exclusive flock on `path` (created) for a read-modify-write of the file beside it; the kernel drops it
     when the descriptor closes, on every path and when the process dies. Innermost lock: nothing else is taken
     while it is held (`Job.update`, `Task.update`)."""
-    fd = os.open(str(path), os.O_RDWR | os.O_CREAT, 0o600)
-    try:
-        fcntl.flock(fd, fcntl.LOCK_EX)
-        with watch_round.fresh():
-            yield
-    finally:
-        os.close(fd)
+    with store_freeze.write(path):
+        fd = os.open(str(path), os.O_RDWR | os.O_CREAT, 0o600)
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX)
+            with watch_round.fresh():
+                yield
+        finally:
+            os.close(fd)
 
 
 def read_json(path, default=None):
@@ -255,7 +256,7 @@ class Job:
         if _on():
             _store().ask_stop(self, now_iso())
         else:
-            self.p("stop.requested").write_text(now_iso() + "\n")
+            store_freeze.put_text(self.p("stop.requested"), now_iso() + "\n")
 
     @property
     def touched(self):
@@ -280,7 +281,7 @@ class Job:
         if _on():
             _store().update(self, {"child_pid": pid})
         else:
-            self.p("child.pid").write_text(f"{pid}\n")
+            store_freeze.put_text(self.p("child.pid"), f"{pid}\n")
 
     def status(self, m=None):
         """Recorded status, corrected when the runner died without recording its end. `m`: its meta, already read. A
@@ -370,9 +371,8 @@ def starter_alive(m):
 
 def holds_now(job):
     """The resources `job` holds right now: its recorded `holds` (store on: its rows in `holds`) while it is live, else []. Live = recorded as
-    starting / running AND its runner is alive (runner.pid, or the pid the runner wrote into meta, checked with
-    the job id on its command line); before a runner exists, the ccbridge process that is starting it is alive
-    (same pid, same start time). A job that ended however it ended (killed runner, reboot) holds nothing."""
+    starting / running AND its runner is alive (runner.pid or its meta's, with the job id on its command line), before that its
+    starter (same pid, same start time). A job that ended however it ended (killed runner, reboot) holds nothing."""
     m = job.meta
     holds = _store().holds(job) if _on() else list(m.get("holds") or [])
     return holds if holds and lives_here(job, m) else []

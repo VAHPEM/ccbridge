@@ -369,14 +369,23 @@ def _is(info, start, tail):
     return info[1].endswith(tail) and (not start or info[0] == start)     # a zombie's command is not it either
 
 
+def _ending(pid):
+    """Linux: is `pid` on its way out, without a command line but no zombie yet? For about 1 ms it still holds its files and sockets."""
+    try:
+        with open(f"/proc/{pid}/stat", "rb") as st, open(f"/proc/{pid}/cmdline", "rb") as cmd:
+            return st.read().rpartition(b")")[2].split()[0] not in (b"Z", b"X") and not cmd.read()
+    except (OSError, IndexError):
+        return False
+
+
 def lives(host, tail, info_of):
     """Does `host` (pid, recorded start or None; None: no host) still run? `info_of(pid)` -> (start, command) or None.
-    False: no host, pid gone, or another process now. None: `ps` cannot tell (not gone, and nothing to signal)."""
+    False: no host, pid gone, or another process now. None: `ps` cannot tell, or it is just ending (not gone, and nothing to signal)."""
     if not host or not _exists(host[0]):
         return False
     info = info_of(host[0])
     if info is not None:
-        return _is(info, host[1], tail)
+        return _is(info, host[1], tail) or (None if _ending(host[0]) and host[1] in (None, info[0]) else False)
     return None if _exists(host[0]) else False
 
 

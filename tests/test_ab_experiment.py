@@ -2,6 +2,7 @@
 """The A/B experiment on new tasks (docs/ab-experiment.md): off by default, permuted-block assignment applied to the
 task and its run and recorded in task.json `ab`, ineligible tasks untouched, `ab on|off|status`, `task show`."""
 import contextlib
+import fcntl
 import io
 import json
 import os
@@ -277,11 +278,14 @@ class TestAb(EurekaBase):
 
     def test_ab_review_f03_ab_off_survives_a_config_write_that_read_before_it(self):
         self.ok("ab", "on")
-        real, other = config.validate, []
+        real, other = config._file, []
 
-        def paused(cfg):                                            # pane A has read the file, not yet written it
-            cfg = real(cfg)
-            if not other:
+        def paused():                                               # pane A has read the file, not yet written it
+            cfg = real()
+            # only the read that `save` writes back: the look for a freeze reads the config too, before the lock
+            if not other and sys._getframe(1).f_code is config.save.__code__:
+                with open(self.home / "config.lock") as fh, self.assertRaises(BlockingIOError):    # it is made under the lock
+                    fcntl.flock(fh, fcntl.LOCK_EX | fcntl.LOCK_NB)
                 p = subprocess.Popen([*detach.PREFIX, sys.executable, "-c", AB_OFF], env=self.env, cwd=str(ROOT), text=True,
                                      stdout=subprocess.PIPE)
                 other.append(p)
@@ -289,7 +293,7 @@ class TestAb(EurekaBase):
                 with self.assertRaises(subprocess.TimeoutExpired):  # pane B waits for A
                     p.wait(timeout=1)
             return cfg
-        with mock.patch.object(config, "validate", paused):
+        with mock.patch.object(config, "_file", paused):
             config.save({"max_parallel": 5})
         out, _ = other[0].communicate(timeout=60)
         self.assertEqual(other[0].returncode, 0, out)

@@ -13,7 +13,7 @@ import subprocess
 import time
 from pathlib import Path
 
-from . import box, config, gitsafe, mergeq_guards, mergeq_store, testenv_broker, worktree
+from . import box, config, gitsafe, mergeq_guards, mergeq_store, store_freeze, testenv_broker, worktree
 
 SUITE_REC = "suite.json"
 FAIL_RE = re.compile(r"^(?:FAILED|ERROR) ([^\s\[]*\[.*?\](?= - |$)|\S+)", re.M)
@@ -112,7 +112,8 @@ def _suite_ended(wt):
     if db:
         return db.steady(lambda: db.suite(name))
     try:
-        suite_record(wt).unlink()
+        with store_freeze.write(suite_record(wt)):
+            suite_record(wt).unlink()
     except OSError:
         pass
 
@@ -202,6 +203,8 @@ def _suite(cmd, wt, out_path, timeout, ids, cfg, broker):
             fh.write(f"\nmerge queue: suite killed after {timeout} s\n".encode())
             rc = -1
         finally:
+            if p.poll() is not None and not box.ended(p):       # in the box: what the suite detached is gone before `wt` is used again
+                fh.write(b"\nmerge queue: processes of the suite's box are still ending\n")
             _suite_ended(wt)
     with open(out_path, encoding="utf-8", errors="replace") as fh:
         ids_out = list(dict.fromkeys(FAIL_RE.findall(fh.read())))

@@ -159,7 +159,7 @@ def test_store_jobs_read_off_is_the_files_and_no_client(tmp_path):
     d, = (home / "jobs").iterdir()
     assert sorted(f.name for f in d.iterdir()) == ["child.pid", "meta.json", "meta.lock", "result.json", "stop.requested"]
     m = json.loads((d / "meta.json").read_text(encoding="utf-8"))
-    assert (m["status"], m["a"], m["holds"], m["exit_code"]) == ("done", 1, ["card"], 0) and not (home / "store").exists() and not (home / "spool").exists()
+    assert (m["status"], m["a"], m["holds"], m["exit_code"]) == ("done", 1, ["card"], 0) and {x.name for x in (home / "store").glob("*")} <= {"freeze.lock"} and not (home / "spool").exists()
 
 
 BOTH = {"jobs", "boardrows", "termback", "termforget", "termidle", "termpoll", "otlp_usage", "tracetree", "jobfind", "tasks", "usage_people"}      # they ask `tasks.on()` first
@@ -174,7 +174,7 @@ def test_store_jobs_read_nobody_else_reads_a_jobs_record_from_its_files():
             if re.search(r"[\"'/](meta\.json|stop\.requested|child\.pid|meta\.lock)[\"']", ln) or \
                     re.search(r"(\.p\(|jobs_dir|jid|folder|jobs/).*result\.json[\"']", ln):
                 found.setdefault(p.relative_to(src).with_suffix("").as_posix(), []).append(ln.strip())
-    names = {"helper_quiet", "overview_feed", "jobbrake"}   # names of files whose times they look at; the brake's request without a server
+    names = {"helper_quiet", "overview_feed", "jobbrake", "store_export"}   # files whose times they look at; the brake's request without a server; the old layout `store export` writes
     assert set(found) - BOTH - names == set(), found
     for stem in BOTH & set(found) - {"jobs"}:
         assert "tasks.on()" in (src / f"{stem}.py").read_text(encoding="utf-8") or stem == "tasks"

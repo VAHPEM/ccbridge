@@ -80,4 +80,6 @@ def test_pgstore_off_no_other_module_uses_the_store():
                      "orch_headsup.py", "store_merge.py", "stopall_merge.py", "mergeq_store.py", "store_brake.py", "pause.py", "pause_ollama.py", "pause_step.py", "stopall.py", "stopall_parts.py", "reqbg_stopall.py", "launchlog.py",
                      "jobstray.py", "ab_experiment.py", "eureka_docs.py",
                      "store_jobs.py", "store_jobrun.py", "store_jobstart.py", "store_holds.py", "jobtokens.py", "jobs.py", "jobfind.py", "resources.py", "recover_jobs.py", "traceon.py",
-                     "store_board.py", "store_live.py", "store_public.py", "boardrows.py", "boardpages.py", "mapfacts.py", "graphserver.py", "webpeople.py"}
+                     "store_board.py", "store_live.py", "store_public.py", "boardrows.py", "boardpages.py", "mapfacts.py", "graphserver.py", "webpeople.py",
+                     # `store import` and `store export`
+                     "cli_store_move.py", "store_import.py", "store_quiet.py", "store_load.py", "store_load_more.py", "store_export.py", "store_freeze.py"}

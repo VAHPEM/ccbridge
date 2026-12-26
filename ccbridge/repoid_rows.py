@@ -61,6 +61,24 @@ def keep_machine():
         tmp.unlink(missing_ok=True)
 
 
+def well_formed(rows):
+    """Are these the rows of a repos.json? AttributeError, KeyError or TypeError also say no."""
+    return all(isinstance(r, dict) and all(isinstance(c["path"], str) for c in [*(r.get("clones") or ()), *(r.get("left") or ())]) for r in rows.values())
+
+
+def own(rows, here=None):
+    """The rows of a repos.json as the machine `here`'s (None: this one): the file lies in one home, whatever its machine was called when it was written."""
+    here = here or machine()
+    for r in rows.values():
+        for c in [*(r.get("clones") or ()), *(r.get("left") or ()), *(r.get("handed") or ())]:
+            c["machine"] = here
+        if r.get("names"):
+            r["names"] = {here: list(r["names"].values())[-1]}
+        if r.get("second"):
+            r["second"] = [here]
+    return rows
+
+
 class Table:
     """The rows as one reader sees them, with the paths of this machine."""
 

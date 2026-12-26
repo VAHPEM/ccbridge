@@ -250,4 +250,6 @@ def test_store_pages_cost_of_questions_is_fixed(world, capsys):
     grown = [(when, p, a[p], b[p]) for when, a, b in zip(("first", "again"), few, many) for p in a if b[p] > a[p]]
     assert grown == [], grown
     assert max(many[0].values()) <= MOST
-    assert db.admin("SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND usename = 'factory_read'")[0][0] <= 3        # the two page threads', this one's
+    there = db.admin("SELECT pid, backend_type, state, now() - backend_start, now() - state_change, left(query, 200) FROM pg_stat_activity "
+                     "WHERE datname = current_database() AND usename = 'factory_read'")
+    assert len(there) <= 3, there               # the two page threads', this one's

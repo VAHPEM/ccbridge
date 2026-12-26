@@ -4,6 +4,7 @@ nothing but SIGKILL reaches it) is killed, identity-checked; one that survives t
 import json
 import os
 import signal
+import socket
 import subprocess
 import sys
 import time
@@ -68,6 +69,30 @@ class TestStop(_Stuck, TermBase):
         ptyhost.write_json(str(d / "state.json"), dict(termsess.read_state(d), state="stopped"))
         self.assertEqual(termsess.stop(self.KEY, 2), "stopped")
         self.assertFalse(alive(host), "stop() said stopped while the host lives")
+
+    @unittest.skipUnless(sys.platform.startswith("linux"), "/proc")
+    def test_a_killed_host_is_gone_only_when_its_socket_is(self):
+        """The kernel takes a killed process's command line about 1 ms before its sockets. A fast `ps` (few processes: a pid namespace) sees
+        that moment; here /proc is read directly, which sees it in about half of the rounds."""
+        code = "import socket, sys, time; s = socket.socket(socket.AF_UNIX); s.bind(sys.argv[1]); s.listen(); print(1, flush=True); time.sleep(60)"
+
+        def info(pid):
+            try:
+                with open(f"/proc/{pid}/cmdline", encoding="utf-8") as fh:
+                    return "start", " ".join(fh.read().split("\0")).strip()
+            except OSError:
+                return None
+        for n in range(30):
+            path = str(self.tmp / f"{n}.sock")
+            p = subprocess.Popen([sys.executable, "-I", "-S", "-c", code, path], stdout=subprocess.PIPE)
+            self.addCleanup(lambda p=p: (p.kill(), p.wait(), p.stdout.close()))
+            p.stdout.readline()
+            self.assertIs(proctree.lives((p.pid, "start"), path, info), True)
+            p.kill()
+            while proctree.lives((p.pid, "start"), path, info) is not False:
+                pass
+            with socket.socket(socket.AF_UNIX) as s:
+                self.assertRaises(ConnectionRefusedError, s.connect, path)
 
     def test_stop_reports_alive_host_never_kills_a_reused_pid(self):
         other = subprocess.Popen(["/bin/sleep", "60"])

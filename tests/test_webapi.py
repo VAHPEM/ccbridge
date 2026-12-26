@@ -5,10 +5,8 @@ import gzip
 import http.client
 import json
 import os
-import shutil
 import subprocess
 import sys
-import tempfile
 import threading
 import time
 import unittest
@@ -18,6 +16,7 @@ from unittest import mock
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
+import tmp_owner  # noqa: E402
 from ccbridge import ext, graphserver, webapi, webread, webruns, webusage  # noqa: E402
 from ports import own_port  # noqa: E402
 
@@ -36,7 +35,7 @@ def graph(problems, questions=0):
 
 class WebBase(unittest.TestCase):
     def setUp(self):
-        self.tmp = Path(tempfile.mkdtemp(prefix="ccbridge-webapi-"))
+        self.tmp = Path(tmp_owner.folder("ccbridge-webapi-"))
         self.home, self.runs, self.web = self.tmp / "home", self.tmp / "runs", self.tmp / "web"
         for d in (self.home / "tasks", self.home / "jobs", self.runs, self.web):
             d.mkdir(parents=True)
@@ -52,7 +51,7 @@ class WebBase(unittest.TestCase):
         th = threading.Thread(target=self.srv.serve_forever, args=(0.05,), daemon=True)
         th.start()
         self.addCleanup(lambda: (self.srv.shutdown(), self.srv.server_close()))
-        self.addCleanup(shutil.rmtree, self.tmp, True)
+        self.addCleanup(tmp_owner.remove, self.tmp)
         self.ts = 1_700_000_000
 
     def task(self, tid, **d):

@@ -6,12 +6,10 @@ import base64
 import http.client
 import json
 import os
-import shutil
 import signal
 import socket
 import struct
 import sys
-import tempfile
 import threading
 import time
 import unittest
@@ -21,6 +19,7 @@ from unittest import mock
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
+import tmp_owner  # noqa: E402
 from ccbridge import boardsock, graphserver, proctree, ptyhost, termauth, termsess  # noqa: E402
 from board_http import BoardConnection, on_thread  # noqa: E402
 from ports import own_port  # noqa: E402
@@ -111,13 +110,13 @@ class TermBase(unittest.TestCase):
     CMD = staticmethod(CAT)
 
     def setUp(self):
-        self.tmp = Path(tempfile.mkdtemp(prefix="ccbt", dir="/tmp"))
+        self.tmp = Path(tmp_owner.folder("ccbt", dir="/tmp"))
         self.home, self.repo = self.tmp / "h", self.tmp / "repo"
         self.home.mkdir()
         self.repo.mkdir()
         p = mock.patch.dict(os.environ, {"CCBRIDGE_HOME": str(self.home)})
         p.start()
-        self.addCleanup(shutil.rmtree, self.tmp, True)
+        self.addCleanup(tmp_owner.remove, self.tmp)
         self.addCleanup(p.stop)
         self.addCleanup(stop_all_hosts, self.home)
         p2 = mock.patch.object(termsess, "pane_command", self.CMD)

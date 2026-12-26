@@ -7,8 +7,6 @@ import os
 import signal
 import subprocess
 import sys
-import tempfile
-import shutil
 import time
 import unittest
 from pathlib import Path
@@ -18,6 +16,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
 from ccbridge import boardserver, ledgerio  # noqa: E402
+import tmp_owner  # noqa: E402
 from ports import own_port  # noqa: E402
 
 
@@ -53,7 +52,8 @@ class PatientClock:
 
 class GraphBase(unittest.TestCase):
     def setUp(self):
-        self.tmp = Path(tempfile.mkdtemp(prefix="ccbridge-graph-"))
+        self.tmp = Path(tmp_owner.folder("ccbridge-graph-"))
+        self.addCleanup(tmp_owner.remove, str(self.tmp))
         self.home = self.tmp / "home"
         self.runs = self.tmp / "runs"
         (self.runs / "r1").mkdir(parents=True)
@@ -78,7 +78,9 @@ class GraphBase(unittest.TestCase):
             except ProcessLookupError:
                 pass
         self.patch.stop()
-        shutil.rmtree(self.tmp, ignore_errors=True)
+        end = time.monotonic() + 30
+        while any(tmp_owner.start_of(p) for p in self.pids) and time.monotonic() < end:     # a server that still ends writes
+            time.sleep(0.02)                                                                # into the folder again
 
     def get(self, host, path="/api/run/r1.json"):
         c = http.client.HTTPConnection("127.0.0.1", self.port, timeout=5)

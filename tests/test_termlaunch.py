@@ -7,7 +7,6 @@ import os
 import stat
 import subprocess
 import sys
-import tempfile
 import threading
 import unittest
 from pathlib import Path
@@ -18,6 +17,7 @@ from mac_only import mac_branch
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
+import tmp_owner  # noqa: E402
 from ccbridge import config, eureka_ids, jobs, leanstart, ledgerio, orch_base, proctree, rulepack, runner, termlaunch  # noqa: E402
 
 FAKE_CLAUDE = str(ROOT / "tests" / "fake_claude.py")
@@ -25,7 +25,7 @@ FAKE_CLAUDE = str(ROOT / "tests" / "fake_claude.py")
 
 class TermBase(unittest.TestCase):
     def setUp(self):
-        self.tmp = tempfile.TemporaryDirectory()
+        self.tmp = tmp_owner.TemporaryDirectory()
         t = Path(self.tmp.name)
         self.home, self.claude_dir = t / "ccb", t / "claude-config"
         self.repo = t / "work" / "myrepo"

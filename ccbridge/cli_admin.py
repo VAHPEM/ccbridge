@@ -282,6 +282,8 @@ def cmd_doctor(args):
         row("OK", "jobs dir", str(config.jobs_dir()))
     except OSError as e:
         row("FAIL", "jobs dir", str(e))
+    from . import tmpspace
+    row(*tmpspace.doctor_row())
     if sys.platform == "darwin":
         level, detail = winstart.doctor_row(shutil.which)
         row(level, "Terminal windows", detail)

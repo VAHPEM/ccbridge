@@ -2142,3 +2142,14 @@ Task t1210-101819-ccbridge-terminal-window; code `ccbridge/winstart.py` (opens),
 - **Showed up:** one test of 1,700, once in several runs, after the tests' HTTP client moved from the port to the socket.
 - **Rule:** a client of the socket ignores a broken write and reads the answer (`boardsock.request`,
   `board_http.BoardConnection.send`); no answer there is the error. Test it with a body larger than the socket's buffer.
+
+## A shared /tmp runs out of inodes, not of bytes (26 Dec 2026)
+- **Trap:** clean-up in an exit handler only. SIGTERM and SIGKILL skip it, and a stopped job is an everyday thing here.
+- **Showed up:** /tmp (a tmpfs) had no inode left, and a merge suite failed with 148 "No space left on device"; folders of
+  killed test runs, of pytest and hand-named scratch folders held them. pytest frees a killed run's folder only after 3 days.
+- **Rule:** a temporary folder records its owner (pid, start time, pid namespace), and the next run removes a dead owner's
+  (`tests/tmp_owner.py`: `folder`, `remove`). From another pid namespace every owner looks dead: that means "unknown", keep.
+- **Rule:** remove a folder only after the processes that write into it have ended: a stopped server can write into a folder
+  that `rmtree` is just emptying. A command that outlived its killed test even made the swept folder again, without its record,
+  so it stayed for good: the sweep ends what carries the dead run's marker, and a folder still in use is emptied and keeps its record.
+- **Trap:** `tempfile.gettempdir()` to ask how full /tmp is: it writes a trial file, and on a full /tmp it answers /var/tmp.

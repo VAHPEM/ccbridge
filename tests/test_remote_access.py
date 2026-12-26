@@ -5,9 +5,7 @@ No tailscale, no osascript: the Mac notification is replaced."""
 import http.client
 import json
 import os
-import shutil
 import sys
-import tempfile
 import threading
 import time
 import unittest
@@ -18,6 +16,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "tests"))
 
+import tmp_owner  # noqa: E402
 from ccbridge import graphserver, termauth, termdevice, webremote  # noqa: E402
 from ports import own_port  # noqa: E402
 
@@ -30,8 +29,8 @@ class RemoteBase(unittest.TestCase):
     remote_host = RH
 
     def setUp(self):
-        self.tmp = Path(tempfile.mkdtemp(prefix="ccbridge-remote-"))
-        self.addCleanup(shutil.rmtree, self.tmp, True)
+        self.tmp = Path(tmp_owner.folder("ccbridge-remote-"))
+        self.addCleanup(tmp_owner.remove, self.tmp)
         self.home, self.runs, self.web = self.tmp / "home", self.tmp / "runs", self.tmp / "web"
         for d in (self.home / "tasks", self.home / "jobs", self.runs, self.web):
             d.mkdir(parents=True)

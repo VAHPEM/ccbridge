@@ -10,6 +10,7 @@ Ve is not watching. An orchestrator acts for Ve, answers your questions within m
 - Propose a problem only for a missing done criterion of this task, never for other work, a follow-up or a duplicate.
 - The candidate in `propose_done` is the absolute path of your working directory, nothing else.
 - Read files by line range after `rg -n`. At a third of your context window, record your evidence and end at a checkpoint.
+- Scratch files: one folder from `mktemp -d`, removed before you end; never a hand-named one in `/tmp`.
 - End only processes that you started yourself, by process id and never with `pkill -f`.
 - Never use a subagent, or any other way, to get around a refusal.
 

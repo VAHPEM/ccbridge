@@ -7,7 +7,6 @@ import json
 import os
 import subprocess
 import sys
-import tempfile
 import time
 import unittest
 from pathlib import Path
@@ -16,6 +15,7 @@ from unittest import mock
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
+import tmp_owner  # noqa: E402
 from ccbridge import (cli_watch, config, jobs, mergeq, mergeq_patch, mergeq_run, mergeq_store, mergetry, orch_finish,  # noqa: E402
                       orch_merge, orchestrator, repoid, tasks)
 from ccbridge.orch_base import OrchestratorError  # noqa: E402
@@ -74,8 +74,8 @@ def log_text(name="proj"):
 
 class MQBase(unittest.TestCase):
     def setUp(self):
-        self.tmp = Path(tempfile.mkdtemp(prefix="ccb-mq-")).resolve()
-        self.addCleanup(lambda: subprocess.run(["rm", "-rf", str(self.tmp)]))
+        self.tmp = Path(tmp_owner.folder("ccb-mq-")).resolve()
+        self.addCleanup(tmp_owner.remove, self.tmp)
         self.home = self.tmp / "home"
         self.home.mkdir()
         self.repo = self.tmp / "proj"

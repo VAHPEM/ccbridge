@@ -30,7 +30,7 @@ Which file does what: `rg -n NAME docs/MAP.md`. Files are in `ccbridge/` unless 
 `docs/ARCHITECTURE.md` has the internals and every invariant in full: find the section with `rg -n`. `docs/LESSONS.md`
 tells what went wrong before: read it before you write tests. Never read `ccbridge/web/vendor/xterm/`.
 
-Web pages (WebFetch, curl): save to a file under the run dir and `rg -n` it; never read a page over 20k characters whole.
+Web pages (WebFetch, curl): save to a file in your scratch folder and `rg -n` it; never read a page over 20k characters whole.
 
 Any file or command: `rg -n` first, then line ranges; never read or `cat` a file over 600 lines whole. Bound
 Bash output (`| tail -n 20`, `| head -n 60`; longer goes to a file; in a verify, never pipe the test).

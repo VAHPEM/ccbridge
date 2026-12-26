@@ -39,7 +39,7 @@ def no_mast(args):
     if "--mast" in args or "--no-mast" in args or any(a.startswith("--mast=") for a in args):
         return ()
     words = {w for a in args for w in a.replace("=", ",").split(",")}
-    return NO_MAST if words & {"--allow-labhand", "kali", "windows-desktop", "utm"} else ()
+    return NO_MAST if words & {"--allow-labhand", "kali", "windows-desktop", "ubuntu-desktop", "utm"} else ()
 
 
 class ResBase(TaskBase):
@@ -317,9 +317,9 @@ class TestResourceCli(ResBase):
             self.assertIn("bad resource name", p.stderr)
             self.assertIsNone(t, bad)                                # nothing created
         t, _ = self.task("--hold", "windows-desktop,utm", "--hold", "kali", "--hold", "my-thing2", "--hold", "utm")
-        self.assertEqual(t.data["holds"], ["kali", "my-thing2", "utm", "windows-desktop"])
+        self.assertEqual(t.data["holds"], ["kali", "my-thing2", "ubuntu-desktop", "utm", "windows-desktop"])
         self.wait_job(t)
-        self.assertEqual(t.last_job.meta["holds"], ["kali", "my-thing2", "utm", "windows-desktop"])
+        self.assertEqual(t.last_job.meta["holds"], ["kali", "my-thing2", "ubuntu-desktop", "utm", "windows-desktop"])
 
     def test_resource_cli_task_hold_and_show(self):
         a = self.holder("a")

@@ -29,7 +29,7 @@ def bad(tmp_path, monkeypatch):
 
     def make(n, end=f"echo '{GONE.replace(chr(39), chr(39) + chr(92) + chr(39) + chr(39))}' >&2; exit 1"):
         count.write_text("")
-        # `--help` (`box._overlay` asks it once per process) is no start
+        # `--help` (`box._can` asks it once per process) is no start
         fake.write_text(f'#!/bin/sh\n[ "$1" = --help ] && exec {REAL} --help\n'
                         f'echo >> "{count}"\nif [ "$(wc -l < "{count}")" -le {n} ]; then {end}; fi\nexec {REAL} "$@"\n')
         fake.chmod(0o755)

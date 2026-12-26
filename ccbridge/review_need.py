@@ -30,7 +30,7 @@ import subprocess
 import tempfile
 import time
 
-from . import jobs, repoid, review_delta, small_path, tasks
+from . import gitsafe, jobs, repoid, review_delta, small_path, tasks
 
 WIRING = (".claude", ".mcp.json", "CLAUDE.md.beacon-bak", "AGENTS.md", ".codex", ".agents")
 GIT_TIMEOUT = 120
@@ -44,9 +44,8 @@ class GitError(OSError):
 def _git(args, cwd, index=None, data=None):
     env = dict(os.environ, GIT_INDEX_FILE=index) if index else None
     try:
-        p = subprocess.run(["git", *args], cwd=str(cwd), env=env, input=data, capture_output=True,
-                           timeout=GIT_TIMEOUT)
-    except (subprocess.TimeoutExpired, OSError) as e:
+        p = gitsafe.run(args, cwd, env=env, input=data, timeout=GIT_TIMEOUT)
+    except (subprocess.TimeoutExpired, OSError, gitsafe.Unsafe) as e:
         raise GitError(f"git {' '.join(args[:2])}: {e}")
     if p.returncode != 0:
         raise GitError(f"git {' '.join(args[:2])}: {(p.stderr or p.stdout).decode(errors='replace').strip()[-300:]}")

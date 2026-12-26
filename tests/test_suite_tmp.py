@@ -22,6 +22,7 @@ import pytest
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
+import box_hides  # noqa: E402
 from box_world import real_box  # noqa: E402
 from ccbridge import box, mergeq_patch, proctree, testenv  # noqa: E402
 from tests import run_parallel, suite_tmp  # noqa: E402
@@ -91,7 +92,9 @@ class Suite:
 
     def start(self, *args, prefix=(), **env):
         return subprocess.Popen([*prefix, "tests/run_suite.sh", *args], cwd=str(self.tree), env=dict(self.env, **env), text=True,
-                                stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True)
+                                stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True,
+                                # pytest started with `&` by a script: INT is ignored, in all it starts too, and bash cannot trap it
+                                preexec_fn=lambda: signal.signal(signal.SIGINT, signal.SIG_DFL))
 
     def run(self, *args, **env):
         p = self.start(*args, **env)
@@ -186,7 +189,7 @@ def test_suite_tmp_green_and_red_leaves_nothing(suite, jobs):
 @can
 def test_suite_tmp_killed_in_the_shared_one_does_leave_them(suite):
     """The control: these tests would see an entry that stays."""
-    p = long_one(suite, CCBRIDGE_SUITE_TMP="shared")
+    p = long_one(suite, CCBRIDGE_SUITE_TMP="shared", TMPDIR=str(suite.base))        # its pool folder stays, too: not in /tmp
     os.killpg(p.pid, signal.SIGKILL)
     p.communicate(timeout=60)
     assert suite.left() == [suite.word, suite.word + "-2"]
@@ -507,7 +510,7 @@ def test_suite_tmp_bench_folder_is_outside_tmp_and_gone(suite, mode):
     before = set(os.listdir("/tmp"))
     docker, calls = shutil.which("docker"), suite.base / "docker-calls"
     if not docker or subprocess.run([docker, "image", "inspect", "postgres:18"], capture_output=True).returncode:
-        pytest.skip("needs Docker and the image postgres:18")
+        pytest.skip(box_hides.why("needs Docker and the image postgres:18"))
     (suite.bin / "docker").write_text(f'''#!/bin/sh
 if [ "$1" = run ]; then printf "%s\\n" "$@" >> "{calls}"; tr "\\0" "\\n" < /proc/$PPID/cmdline > "{calls}.argv.$$"; fi
 exec {docker} "$@"

@@ -17,7 +17,7 @@ sys.path.insert(0, str(ROOT))
 
 import tmp_owner  # noqa: E402
 from ccbridge import (cli_watch, config, jobs, mergeq, mergeq_patch, mergeq_run, mergeq_store, mergetry, orch_finish,  # noqa: E402
-                      orch_merge, orchestrator, repoid, tasks)
+                      orch_merge, orchestrator, repoid, tasks, worktree)
 from ccbridge.orch_base import OrchestratorError  # noqa: E402
 DETACH = [sys.executable, "-S", os.path.join(os.path.dirname(os.path.abspath(__file__)), "detach.py")]  # P12
 
@@ -114,7 +114,7 @@ class MQBase(unittest.TestCase):
         t = tasks.new_task(title or f"task {name}", repo=str(repo), worktree=True, mode="beacon", linked=[])
         wt, branch = self.tmp / "wt" / t.id, f"ccbridge/{t.id}"
         wt.parent.mkdir(exist_ok=True)
-        git("worktree", "add", "-q", "-b", branch, str(wt), "main", cwd=repo)
+        worktree.git(["worktree", "add", "-q", "-b", branch, str(wt), "main"], repo)       # as `worktree.create`
         for rel, text in files.items():
             (wt / rel).parent.mkdir(parents=True, exist_ok=True)
             (wt / rel).write_text(text)

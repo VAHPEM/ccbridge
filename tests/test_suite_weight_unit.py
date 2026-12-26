@@ -30,8 +30,9 @@ time.sleep(float(sys.argv[1]))
 @pytest.fixture(params=["off", pytest.param("on", marks=real_box)])
 def tree(world, request, monkeypatch):  # noqa: F811
     monkeypatch.setenv("XDG_RUNTIME_DIR", f"/run/user/{os.getuid()}")
-    for k in ("DBUS_SESSION_BUS_ADDRESS", "CCBRIDGE_SYSTEMD_RUN", "CCBRIDGE_SYSTEMCTL"):
-        monkeypatch.delenv(k, raising=False)
+    monkeypatch.delenv("DBUS_SESSION_BUS_ADDRESS", raising=False)
+    for k, name in (("CCBRIDGE_SYSTEMD_RUN", "systemd-run"), ("CCBRIDGE_SYSTEMCTL", "systemctl")):
+        monkeypatch.setenv(k, f"/usr/bin/{name}")     # by its path: the bare name is the shim of tests/no_terminal_bin, which refuses
     world.set(box=request.param, suite_weight=300)
     (world.wt / "run.py").write_text(RUN)
     yield world

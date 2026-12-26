@@ -13,15 +13,18 @@ lost job, or a killed one, keeps the larger of what can be measured and what its
 whole ceiling. A job counts on the day it started (`api_day`).
 
 Ceiling: `Guard` looks at the job's live cost every LOOK_EVERY_S seconds and ends it at the ceiling, softly first. Its
-task is then queued again on the subscription (`go_on`), same worktree, same ledger. What can still go over: the
-requests that are under way when the ceiling is reached, and those begun within one look and the soft end's GRACE_S;
-their cost is known only once they answer. docs/ARCHITECTURE.md "API billing: share and limit" has the numbers.
+task is then queued again on the subscription (`go_on`), same worktree, same ledger. On Linux the cost is the larger of the
+transcripts' and what the job's relay counted (`api_relay`), and the relay lets no new request through from the ceiling on:
+only the requests under way at that moment can still go over (macOS: those begun within one look and the soft end's
+GRACE_S too); their cost is known only once they answer. docs/ARCHITECTURE.md "API billing: share and limit" has the numbers.
 
 A runner that dies takes the guard along, so its child must not work on: on Linux the kernel sends it SIGINT then (`bound`),
 and `end_orphans` (every `tick`, the step after a pause, each job start) ends what is still there.
 
 Config `store` on: the day's jobs come from their table in one question, everybody's, those on another machine too
 (`of_days`). A runner may not write its task there (docs/design/STORE.md 3), so `look` in `tick` does `go_on` for it.
+
+When the API refuses the account or the key, the job ends the same way with its own reason, and the API rests: `api_rest`.
 
 An Eureka pane is no job: its cost is neither reserved nor counted (a limit of 0 keeps panes off the API too)."""
 import contextlib
@@ -35,7 +38,7 @@ import signal
 import sys
 import time
 
-from . import config, jobkill, jobs, jobscan, jobtokens, localmodel, proctree, tasks
+from . import api_rest, config, jobkill, jobs, jobscan, jobtokens, localmodel, proctree, tasks
 
 API, SUB = "api", "subscription"
 CHOICES = (API, SUB)
@@ -114,6 +117,8 @@ def with_share(cfg, extra, _took=None, **d):
     src = dict(d, **extra)
     if extra.get("billing") in CHOICES or cfg.get("api_billing") is not True or billing.barred(cfg, src):
         return extra
+    if setting(cfg, "api_share") and (rest := api_rest.closed()):       # not counted: no burst of API tasks once the rest is over
+        return dict(extra, billing=SUB, billing_why=api_rest.WHY[rest["kind"]])
     take = False
 
     def one_more(n, api):
@@ -127,8 +132,8 @@ def with_share(cfg, extra, _took=None, **d):
 
 
 def named(d):
-    """The billing of task data `d` that a person named (or its ceiling set), None when the share picked it."""
-    return None if d.get("billing_why") == SHARE else d.get("billing")
+    """The billing of task data `d` that a person named (or its ceiling set), None when the share or the API's rest picked it."""
+    return None if d.get("billing_why") in (SHARE, *api_rest.WHY.values()) else d.get("billing")
 
 
 # --- what a job costs --------------------------------------------------------------------------------------------
@@ -186,11 +191,11 @@ def closing(job, result):
     m = job.meta
     if m.get("billing") != API:
         return {}
-    top = {"api_ceiling": True} if result.get("api_ceiling") else {}
+    top = {k: result[k] for k in ("api_ceiling", "api_refused") if result.get(k)}
     try:
         usd = _known(job, m, result, jobtokens.clean(result.get("usage")))
         if usd is None:
-            usd = _ceiling(config.load(), m) if job.child_pid else 0.0
+            usd = _ceiling(config.load(), m) if job.child_pid and "api_refused" not in top else 0.0
         return dict(top, api_usd=round(usd, 6))
     except Exception as e:  # noqa: BLE001 - never costs the job its end; `held` measures it then
         print(f"API cost of {job.id} not settled: {type(e).__name__}: {e}")
@@ -236,20 +241,47 @@ def spend(days=1, now=None):
 
 # --- while a job runs, and after its ceiling ------------------------------------------------------------------------
 class Guard(localmodel.Guard):
-    """Ends an API job at its ceiling: SIGINT, then SIGTERM to its group, then SIGKILL. `why`: the sentence."""
+    """Ends an API job at its ceiling, or when the API refuses the account (`refused`: the kind): SIGINT, then SIGTERM to its group, then
+    SIGKILL. `why`: the sentence. `relay`: the job's `api_relay.Relay`, None on macOS."""
+    refused = ""
 
-    def __init__(self, job, cfg, child):
+    def __init__(self, job, cfg, child, relay=None):
         super().__init__(cfg, child)
-        self.job, self.meta = job, job.meta
+        self.job, self.meta, self.relay = job, job.meta, relay
         self.ceiling = _ceiling(cfg, self.meta)
+        self.over = f"stopped at its API ceiling of ${self.ceiling:g} (config api_job_usd_max)"
+
+    def stop(self):
+        """-> why. A child that ended by itself when its relay let nothing more through ended at its ceiling, too; or by a refusal."""
+        super().stop()
+        if self.relay:
+            self.relay.settle()         # the child ended: what its last answer was is known now
+        if not self.why and self._refused(ended=True):
+            self.why = self._no()
+        if not self.why and self.relay and self.relay.usd >= self.ceiling:
+            self.why = self.over
+        return self.why
+
+    def _refused(self, ended=False):
+        self.refused = api_rest.heard(self.job, self.relay, ended)
+        return self.refused
+
+    def _no(self):
+        return f"stopped, the API refused it: {api_rest.SAID[self.refused]}"
 
     def _run(self):
         blind, none, told = 0, 0, 0.0
         lost = "stopped: its API cost could not be read, so its ceiling could not be kept"
         while not self._done.wait(LOOK_EVERY_S) and self.child.poll() is None:
+            if self._refused():
+                return self._end(self._no())
+            if self.relay and not self.relay.alive():
+                return self._end("stopped: its relay to the API ended")
+            by_relay = self.relay.usd if self.relay else 0.0
             try:
                 # `ended_ts` now: no question to the store who came after it, so a server that is away blinds no look
                 usd = cost(self.job, self.meta, jobtokens.measure(self.job, dict(self.job.meta, ended_ts=time.time())))
+                usd = max(usd or 0.0, by_relay) if usd is not None or by_relay else None
                 blind, none = 0, none + 1 if usd is None else 0
                 if none >= NONE_LOOKS:
                     return self._end(lost)
@@ -261,16 +293,18 @@ class Guard(localmodel.Guard):
                 blind += 1
                 if blind >= BLIND_LOOKS:
                     return self._end(lost)
-                continue
+                usd = by_relay
             if usd >= self.ceiling:
-                return self._end(f"stopped at its API ceiling of ${self.ceiling:g} (config api_job_usd_max)")
+                if self.relay:
+                    self.relay.shut()           # the transcripts' measure may be the larger one
+                return self._end(self.over)
 
 
-def guard(job, cfg, child):
+def guard(job, cfg, child, relay=None):
     """The started guard of an API job, None for every other. The child's start is noted, for `end_orphans`."""
     if job.meta.get("billing") != API:
         return None
-    g = Guard(job, cfg or config.load(), child).start()
+    g = Guard(job, cfg or config.load(), child, relay).start()
     job.update(child_start=jobs.proc_start(job.child_pid))
     return g
 
@@ -354,20 +388,20 @@ def finish(job, status, result, g):
     if not isinstance(g, Guard) or not g.why or status not in ("stopped", "failed", "ended") \
             or job.stop_asked:
         return status, result
-    return "ended", dict(result, status="ended", why=g.why, api_ceiling=True)
+    return "ended", dict(result, status="ended", why=g.why, **({"api_refused": g.refused} if g.refused else {"api_ceiling": True}))
 
 
 def go_on(job, result):
-    """After a job's end is recorded: a task whose job reached its ceiling is queued again, on the subscription. The
-    choice is in task.json and decisions.md. Never raises: the task then waits for the orchestrator like any other.
+    """After a job's end is recorded: a task whose job reached its ceiling, or was refused by the API, is queued again, on the
+    subscription. The choice is in task.json and decisions.md. Never raises: the task then waits for the orchestrator like any other.
     Store on: a runner may not write its task, so the next `look` does it."""
     m = job.meta
-    if not result.get("api_ceiling") or not m.get("task") or tasks.on():
+    if not (result.get("api_ceiling") or result.get("api_refused")) or not m.get("task") or tasks.on():
         return
     try:
-        _queue_again(tasks.Task(config.tasks_dir() / m["task"]), job, result["why"])
+        _queue_again(tasks.Task(config.tasks_dir() / m["task"]), job, result["why"], result.get("api_refused"))
     except Exception as e:  # noqa: BLE001
-        print(f"{m['task']} not queued again after its API ceiling: {type(e).__name__}: {e}")    # runner.log
+        print(f"{m['task']} not queued again after its API job: {type(e).__name__}: {e}")    # runner.log
 
 
 def _gone_on(found):
@@ -375,21 +409,26 @@ def _gone_on(found):
     from . import orch_person
     out = []
     for _, job, m in found:
-        if not m.get("api_ceiling") or m.get("api_went_on") or not m.get("task"):
+        no = m.get("api_refused")
+        if not (m.get("api_ceiling") or no) or m.get("api_went_on") or not m.get("task"):
             continue
         try:
             t = tasks.Task(config.tasks_dir() / m["task"])
             if not orch_person.mine(t):
                 continue
-            if _queue_again(t, job, (job.result or {}).get("why") or "stopped at its API ceiling"):
-                out.append(f"queued {t.id}: its API job reached its ceiling, it goes on with the subscription")
+            if _queue_again(t, job, (job.result or {}).get("why") or "stopped at its API ceiling", no):
+                out.append(f"queued {t.id}: its API job {_ended_by(no)}, it goes on with the subscription")
             job.update(api_went_on=jobs.now_iso())
         except Exception as e:  # noqa: BLE001 - the next look tries again
-            out.append(f"{m['task']} not queued again after its API ceiling: {type(e).__name__}: {e}")
+            out.append(f"{m['task']} not queued again after its API job: {type(e).__name__}: {e}")
     return out
 
 
-def _queue_again(t, job, why):
+def _ended_by(refused):
+    return f"was refused ({api_rest.SAID[refused]})" if refused else "reached its ceiling"
+
+
+def _queue_again(t, job, why, refused=None):
     """-> True: `t` waits for a job on the subscription now. Not when it is over, queued, or went on after `job`."""
     took = []
 
@@ -397,37 +436,11 @@ def _queue_again(t, job, why):
         del took[:]
         if d.get("status") in tasks.FINAL + ("queued",) or (d.get("jobs") or [None])[-1] != job.id:
             return
-        d.update(billing=SUB, billing_why=CEILING, status="queued", queued=jobs.now_iso(), queued_ts=time.time(),
-                 queued_reason="its API job reached its ceiling: goes on with the subscription", waiting_for=None)
+        d.update(billing=SUB, billing_why=api_rest.WHY[refused] if refused else CEILING, status="queued", queued=jobs.now_iso(),
+                 queued_ts=time.time(), queued_reason=f"its API job {_ended_by(refused)}: goes on with the subscription", waiting_for=None)
         took.append(1)
     with tasks.together([t]):
         t.update(change)
         if took:
             t.log_decision("task billing", t.id, f"billing={SUB}", f"job {job.id} {why}")
     return bool(took)
-
-
-# --- the usage limit of the subscription ----------------------------------------------------------------------------
-class Walls:
-    """`tick`: which queued tasks wait because a live job waits for a usage limit. The subscription and the API have
-    limits of their own: a task waits only behind a job on its own account."""
-
-    def __init__(self, cfg, waits):
-        self.cfg, self.key = cfg, None
-        self.waits = {a: [w["usage"] for w in waits if (w.get("billing") == API) == (a == API)] for a in CHOICES}
-
-    def bills_api(self, d):
-        """The task's next job would bill the API now: its choice, the day's room, a key that can be read."""
-        from . import billing
-        if billing.with_chrome(self.cfg, d)["billing"] != API:
-            return False
-        if self.key is None:
-            self.key = billing.read_key() is not None
-        return self.key
-
-    def of(self, t):
-        """The usage limit task `t` waits for, or None."""
-        if not any(self.waits.values()):
-            return None
-        mine = self.waits[API if self.bills_api(t.data) else SUB]
-        return max(mine, key=lambda u: u["until"]) if mine else None

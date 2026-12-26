@@ -80,7 +80,7 @@ from .cli_ideas import (  # noqa: F401
 )
 from .cli_ab import cmd_ab, cmd_advise  # noqa: F401
 from .cli_merge import cmd_merge_dequeue, cmd_merge_enqueue, cmd_merge_hold, cmd_merge_shadow, cmd_merge_status, cmd_task_join_main  # noqa: F401
-from .cli_review import cmd_review_new, cmd_review_apply  # noqa: F401
+from .cli_review import cmd_review_new, cmd_review_apply, cmd_task_round  # noqa: F401
 from .cli_store import cmd_share, cmd_store  # noqa: F401
 from .cli_log import (  # noqa: F401
     cmd_log

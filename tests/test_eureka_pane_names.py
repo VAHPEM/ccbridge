@@ -260,8 +260,8 @@ class Sites(Base):
                                   "plans": []})
         self.assertEqual(got["e:ccbridge/p1"]["name"], "Eureka P1 · ✓ REQ-2: p1 work")
         self.assertEqual(got["e:app:ai-engineering"]["name"], "Eureka ai-engineering")
-        self.assertEqual(got[1]["name"], "P1: eureka names")              # plan pane: unchanged
-        self.assertEqual(got[2]["name"], "ccbridge · pane 2")
+        self.assertEqual(got[1]["name"], "1 · eureka names")
+        self.assertEqual(got[2]["name"], "2 · free")
         self.assertNotIn("name", got[0])                                   # the shell keeps its own
 
     def test_eureka_names_sites_terminal_repo_list_waiting_marker(self):

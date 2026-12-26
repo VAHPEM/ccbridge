@@ -8,7 +8,7 @@
   "use strict";
   const L = typeof module !== "undefined" && module.exports ? require("./term_base.js") : window.ccbTermParts;
   const { stateWord, paneState, normalizePanes, ctxLevel, fmtTokens, CTX_TIP, CTX_RED, cards, layoutClass, MODELS, EFFORTS,
-    NOT_INSTALLED, isStr, closable, nameTip } = L;
+    NOT_INSTALLED, isStr, closable, nameTip, spoken } = L;
 
   L.parts.push(function (A) {
     const { env } = A;
@@ -238,9 +238,7 @@
       p.word = el("span", "tst", "");
       p.tt = el("b", "tt", def.title);
       p.actEl = def.kind === "claude" ? el("span", "tact hidden") : null;      // working | idle, in place of "running"
-      p.noEl = def.kind === "claude" ? el("small", "tno", String(def.pane)) : null;     // the slot's number, small
-      if (p.noEl) p.noEl.setAttribute("title", "pane " + def.pane);
-      hd.append(p.dot, p.tt, ...(p.noEl ? [p.noEl] : []), p.word, ...(p.actEl ? [p.actEl] : []), el("span", "sp"));
+      hd.append(p.dot, p.tt, p.word, ...(p.actEl ? [p.actEl] : []), el("span", "sp"));
       p.bStart = def.kind === "eureka" ? null : icon("start", "Start", "start " + def.title, () => onStart(p));
       p.bStop = def.kind === "eureka" ? null : icon("stop", "Stop", "stop " + def.title, () => onStop(p));
       if (def.kind === "claude") {
@@ -300,14 +298,17 @@
     }
     function mount(p, ad) {
       if (ad) {
-        try { p.term = ad.create(p.body, theme(), font(), A.fontSize()); } catch (e) { p.term = null; }
+        p.offHeld = A.holdBack(p);                           // a held Backspace and a stalled pane (term_keys.js); before xterm's listeners
+        try { p.term = ad.create(p.body, theme(), font(), A.fontSize()); } catch (e) {
+          p.term = null;
+          p.offHeld(); p.offHeld = null;                     // the card stays and may try again: one guard at a time
+        }
       }
       if (p.term) {
         A.pace(p);
         p.offData = p.term.onData((data) => send(p, { type: "input", data: String(data) }));
         if (RO) { p.ro = new RO(() => scheduleFit(p)); p.ro.observe(p.body); }
         p.body.addEventListener("focusin", () => { if (p.follow) takeSize(p); });   // tapped / clicked into: its size
-        p.offHeld = A.holdBack(p);                           // a held Backspace and a stalled pane (term_keys.js)
       } else p.body.append(el("div", "tnone", NOT_INSTALLED));
     }
     /** The terminal off the card (sockets closed, timers stopped, xterm disposed) while the card stays: an Eureka card
@@ -338,23 +339,24 @@
       if (S.max === p.def.pane) S.max = null;
       paintGrid();
     }
-    /** The pane's name from the poll (`name`: "P1: title", "P3 + P4", "✓ P1: title", "<repo> · pane 2"), shown as its
-     *  title everywhere `def.title` is used; the hover lists each open plan's full label ("P3 + P4"), else the name. */
+    /** The pane's title from the poll ("1 · Board only as the app", "2 · Store +2", "3 · free"; an Eureka's name) onto
+     *  its header; the hover lists every open plan. Questions and the buttons' names say "pane 1 · ..." (`def.title`). */
     function paintName(p, s) {
       if (!s.name || p.def.kind === "shell") return;
       p.named = { name: s.name, plans: s.plans || [] };
-      if (s.name !== p.def.title) {
+      const said = p.def.kind === "claude" ? spoken(p.def.pane, s.name) : s.name;
+      if (said !== p.def.title) {
         const old = p.def.title;                             // the buttons' labels named the pane: they follow it
         for (const b of [p.bStart, p.bStop, p.selModel, p.selEffort, p.bCompact, p.bNew, p.bRules, p.bFit, p.bMax, p.bClose]) {
           const v = b && b.getAttribute ? b.getAttribute("aria-label") : null;
-          if (isStr(v) && v.includes(old)) b.setAttribute("aria-label", v.split(old).join(s.name));
+          if (isStr(v) && v.includes(old)) b.setAttribute("aria-label", v.split(old).join(said));
           const h = b && b.getAttribute ? b.getAttribute("title") : null;
-          if (isStr(h) && h.includes(old)) b.setAttribute("title", h.split(old).join(s.name));
+          if (isStr(h) && h.includes(old)) b.setAttribute("title", h.split(old).join(said));
         }
-        p.def = Object.assign({}, p.def, { title: s.name });
+        p.def = Object.assign({}, p.def, { title: said });
       }
       if (p.tt) {
-        const more = / \+\d+$/.exec(s.name);             // "+2" stays in sight when the header cuts the title
+        const more = p.named.plans.length > 1 && / \+\d+$/.exec(s.name);   // "+2" stays in sight when the header cuts the title
         if (more) p.tt.replaceChildren(el("span", "tpre", s.name.slice(0, more.index)), el("span", "tmore", more[0]));
         else p.tt.textContent = s.name;
         p.tt.setAttribute("title", nameTip(p.named));

@@ -1,0 +1,53 @@
+{{- if .Values.files.path }}
+{{- $db := .Values.database }}
+# The product's own folder. products.sh refuses to switch it off or to remove the product while no copy holds it.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: files
+  {{- include "product.meta" . | nindent 2 }}
+  annotations:
+    helm.sh/resource-policy: keep
+spec:
+  accessModes: [ReadWriteOnce]
+  resources:
+    requests: {storage: {{ .Values.files.storage }}}
+{{- if .Values.files.dump }}
+{{- if not $db.enabled }}
+---
+{{ include "product.dumpsvolume" . }}
+{{- end }}
+---
+# ReadWriteOnce ties the folder to one machine, not to one pod: the copy reads it beside the running product.
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: dump-files
+  {{- include "product.meta" . | nindent 2 }}
+spec:
+  schedule: {{ $db.dump.schedule | quote }}
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: 43200       # the machine was off at night: made up for in the morning
+  successfulJobsHistoryLimit: 1
+  failedJobsHistoryLimit: 1
+  jobTemplate:
+    spec:
+      backoffLimit: 2
+      template:
+        {{- include "product.copypod" (dict "root" $ "kind" "nightly") | nindent 8 }}
+---
+# Runs before anything is deleted. When it fails, nothing is deleted.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: dump-files-final
+  {{- include "product.meta" . | nindent 2 }}
+  annotations:
+    helm.sh/hook: pre-delete
+    helm.sh/hook-delete-policy: before-hook-creation,hook-succeeded
+spec:
+  backoffLimit: 0
+  template:
+    {{- include "product.copypod" (dict "root" $ "kind" "final") | nindent 4 }}
+{{- end }}
+{{- end }}

@@ -123,7 +123,7 @@
    *  name: "Eureka ccbridge · REQ-30: … question"), or "". */
   function waitText(list, names) {                         // names: {pane: {name}} (normalizeNames), when known
     if (!list || !list.length) return "";
-    return "waiting for you: " + list.map((x) => (!x.label && names && names[x.pane] ? WAIT_KINDS[x.kind] + " in " + names[x.pane].name
+    return "waiting for you: " + list.map((x) => (!x.label && names && names[x.pane] ? WAIT_KINDS[x.kind] + " in " + spoken(x.pane, names[x.pane].name)
       : (x.label || "pane " + x.pane) + " " + WAIT_KINDS[x.kind])).join(", ");
   }
   /** A signature of the waiting map (a change re-draws the list, the headers and the tab title). */
@@ -208,13 +208,15 @@
   }
   /** The marks in words (their tooltip and what a screen reader says); `names`: as waitText's. */
   function marksText(marks, names) {
-    const on = marks.filter((m) => m.word), nm = (n) => (names && names[n] ? " (" + names[n].name + ")" : "");
-    return on.length ? on.map((m) => (m.pane ? "pane " + m.pane + nm(m.pane) : "terminal") + " " + m.word).join(", ") : "no pane open";
+    const on = marks.filter((m) => m.word), nm = (n) => (names && names[n] ? spoken(n, names[n].name) : "pane " + n);
+    return on.length ? on.map((m) => (m.pane ? nm(m.pane) : "terminal") + " " + m.word).join(", ") : "no pane open";
   }
-  /** A pane entry's name (termpoll.pane_name) -> {name, plans} (plans: the full labels behind "P3 + P4"), or null. */
+  /** A Claude pane's title ("1 · Board only as the app") in a question, a button's name, a sentence: "pane 1 · Board ...". */
+  function spoken(n, name) { return name.startsWith(n + " · ") ? "pane " + name : "pane " + n + " (" + name + ")"; }
+  /** A pane entry's name (termpoll.pane_title) -> {name, plans} (plans: every open plan in full, the tooltip), or null. */
   function nameOf(x) {
     if (!x || !isStr(x.name) || !x.name.trim()) return null;
-    return { name: str200(x.name), plans: (Array.isArray(x.plans) ? x.plans : []).filter((l) => isStr(l) && l).slice(0, 8).map(str200) };
+    return { name: str200(x.name), plans: (Array.isArray(x.plans) ? x.plans : []).filter((l) => isStr(l) && l).slice(0, 100).map((l) => l.slice(0, 2000)) };
   }
   /** The poll's `names` (termpoll.names_of) -> Map repo key -> {pane number: {name, plans}}; malformed: dropped. */
   function normalizeNames(m) {
@@ -301,7 +303,7 @@
         context_tokens: count(x.context_tokens), tokens_today: count(x.tokens_today) || 0 };
       if (x.started !== undefined) e.started = startedWith(x.started);
       e.rules = rulesOf(x.rules);
-      if (x.pane > 0) Object.assign(e, nameOf(x), L.noWatchOf(x));  // names.owner_label (the shell keeps "Terminal"), term_poll.js
+      if (x.pane > 0) Object.assign(e, nameOf(x), L.noWatchOf(x));  // termpoll.pane_title (the shell keeps "Terminal"), term_poll.js
       by.set(x.pane, e);
     }
     if (!Array.from(by.keys()).some((n) => n > 0)) for (const n of AUTOSTART) by.set(n, blankPane(n));
@@ -368,6 +370,7 @@
   function imeInput(t, elem) {
     const a = t.textarea, view = a && elem.querySelector(".composition-view");
     if (!view) return () => {};
+    Object.assign(a.style, { whiteSpace: "pre" });       // xterm's `nowrap` lets WebKit drop a space we wrote at the end once text follows it
     let sent = "", comp = null, typed = null, timer = 0, was = "", back = false;
     /** The textarea's text. WebKit swaps U+00A0 and spaces in it: which one it is, the event's `text` (put in at `at`) or `sent` says. */
     const val = (text = "", at = a.selectionEnd - text.length) => a.value.replace(/[ \u00a0]/g, (_, i, v) =>
@@ -481,5 +484,5 @@
     ctxLevel, retryDelay, clampSize, parseServerText, themeFrom, makeAdapter };
 
   Object.assign(L, LOGIC, { LOGIC, closable, planLabels, isStr, VENDOR_CSS, VENDOR_JS, str, PLUS_KINDS, PLUS_FULL,
-    REPOS_RETRY_MS, GONE_TRIES, renameSeenKey, FIT_MS, stateWord, WAIT_KINDS, POLL_MS, LIMIT, normalizeNames, nameTip });
+    REPOS_RETRY_MS, GONE_TRIES, renameSeenKey, FIT_MS, stateWord, WAIT_KINDS, POLL_MS, LIMIT, normalizeNames, nameTip, spoken });
 })();

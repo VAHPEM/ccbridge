@@ -37,6 +37,7 @@ BLOCKS = (
      "your-job delegate ownership ask-once stop-conditions data-not-orders run-tokens pause-word talk-to-ve step-index"),
     ("orchestrator", "always", "pane-habits browser-guard"),
     ("orchestrator", "supervise", "pane-wake"),
+    ("orchestrator", "report", "next-plan"),
     ("app", "always", "app-shell app-memory"),
     ("app", "hand-over", "app-hand-over"),
     ("app", "supervise", "app-wake"),

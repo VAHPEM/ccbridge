@@ -18,7 +18,7 @@ from ccbridge import (boardfacts, boardpeople, names, orch_ident, overview_feed,
 ROOT = Path(__file__).resolve().parent.parent
 KEYED = ("webapi._last", "webapi._runs", "webdelta._known", "webwriter._writers", "boardfacts._docs", "webplans._docs",
          "webpeople._plan_views", "boardpeople._asked", "names._cache", "orch_ident._state")
-WATCHED = re.compile(r"(web|board|map|names$|eureka_names|orch_ident|req_plan|repoid$|term(poll|idle|wait|repos)|machine_live)")
+WATCHED = re.compile(r"(web|usage_|board|map|names$|eureka_names|orch_ident|req_plan|repoid$|term(poll|idle|wait|repos)|machine_live)")
 
 
 class Asked(TwoPeople):
@@ -123,7 +123,7 @@ class Kept(unittest.TestCase):
                 ts, vs = (t.elts if isinstance(t, ast.Tuple) else [t] for t in (node.targets[0], node.value))
                 for t, v in zip(ts, vs):
                     name = getattr(t, "id", "")
-                    empty = isinstance(v, (ast.Dict, ast.List)) and not getattr(v, "keys", getattr(v, "elts", None))
+                    empty = (isinstance(v, (ast.Dict, ast.List)) or isinstance(v, ast.Call) and getattr(v.func, "id", "") == "set") and not getattr(v, "keys", getattr(v, "elts", None))
                     if name.startswith("_") and (empty or name in ("_cache", "_own", "_state", "_best")):
                         found.add(f"{p.stem}.{name}")
         self.assertGreater(len(found), 20)

@@ -19,8 +19,8 @@ import os
 import re
 import time
 
-from . import config, jobs, merge_checks, merge_rule, mergeq, mergeq_clones, mergeq_patch, mergetry, next_merge, next_step, orch_auto, \
-    orch_person, orch_trigger, pause, review_delta, review_need, review_steps, stopall, tasks, watch_round
+from . import box, config, jobs, joinmerge, merge_checks, merge_rule, mergeq, mergeq_clones, mergeq_patch, mergetry, next_merge, next_step, \
+    orch_auto, orch_person, orch_trigger, pause, review_delta, review_need, review_steps, stopall, tasks, watch_round
 from .orch_base import OrchestratorError, ledger_op
 
 KEY = "sent_back"               # task.json: {"conflict" | "red": {"key", "ts"}}
@@ -296,9 +296,9 @@ def _note(t, head, files=()):
     args = ["log", "--no-merges", "--format=%h %s", f"{review_delta.own_base(d)}..{head}", "--",
             *(f":(top,literal){f}" for f in files)]
     rows = [review_steps._line(x, 120) for x in mergeq_patch._git(args, d["workdir"]).decode("utf-8", "replace").splitlines()]
-    text = (f"The merge queue sent this task back to you: see the new problem. Merge {ref} in this worktree (`git merge --no-commit "
-            f"--no-ff {ref}`, resolve, leave it staged; no commit), repair what the problem names, run its tests, then close it "
-            "with evidence.")
+    how = ("ccbridge brings main into this worktree, you edit the files" if box.on() else
+           f"Merge {ref} in this worktree (`git merge --no-commit --no-ff {ref}`, resolve, leave it staged; no commit)")
+    text = f"The merge queue sent this task back to you: see the new problem. {how}, repair what the problem names, run its tests, then close it with evidence."
     if not rows:
         return text
     more = f"> and {len(rows) - COMMITS} more\n" if len(rows) > COMMITS else ""
@@ -327,8 +327,9 @@ def _go(cfg, t, rec, window):
         if next_step._wanted([t]) or _held(cfg, t):
             return None
         from . import orchestrator      # late: tests patch orchestrator.X
+        note = plan["note"] + joinmerge.for_back(t, cfg)
         with orch_trigger.given("by rule: back"):
-            job, out = orchestrator.continue_task(t, cfg, note=plan["note"], window=window)
+            job, out = orchestrator.continue_task(t, cfg, note=note, window=window)
         return _over(t, key, _told(plan, pid, f"job {job.id}" if job else "; ".join(out)[:200]), True)
     except Exception as e:  # noqa: BLE001 - recorded: never retried by itself
         if _held(cfg, t):

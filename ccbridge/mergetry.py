@@ -10,8 +10,9 @@ import shutil
 import subprocess
 import tempfile
 
-from . import harness, mergeq_clones, orch_finish, review_need, tasks
+from . import gitsafe, harness, mergeq_clones, orch_finish, review_need, tasks
 from .review_need import _git
+from .worktree import merge_heads
 
 OURS = tuple(f for f in harness.WIRED_FILES if f != harness.RULES_FILE) + (harness.SETUP_RECORD,)
 WHO = {f"GIT_{who}_{key}": val for who in ("AUTHOR", "COMMITTER")
@@ -25,9 +26,9 @@ class Unable(Exception):
 def attempt(repo, commit, base):
     """Merge `commit` into `base` without touching anything. -> (the result's tree, the files in conflict)."""
     try:
-        p = subprocess.run(["git", "merge-tree", "--write-tree", "-z", "--name-only", "--no-messages", base, commit],
-                           cwd=str(repo), capture_output=True, timeout=review_need.GIT_TIMEOUT)
-    except (OSError, subprocess.SubprocessError) as e:
+        p = gitsafe.run(["merge-tree", "--write-tree", "-z", "--name-only", "--no-messages", base, commit], repo,
+                        timeout=review_need.GIT_TIMEOUT)
+    except (OSError, subprocess.SubprocessError, gitsafe.Unsafe) as e:
         raise Unable(f"git merge-tree did not run ({e})")
     out = [os.fsdecode(x) for x in p.stdout.split(b"\0") if x]
     if p.returncode == 0 and out:
@@ -59,7 +60,7 @@ def _as_finish(wd, tree, paths, links):
     task has no change of its own there."""
     if not paths and not links:
         return tree
-    other = _merge_heads(wd)[:1]
+    other = merge_heads(wd)[:1]
     tmp = tempfile.mkdtemp(prefix="ccbtry.")
     try:
         idx = os.path.join(tmp, "index")
@@ -110,21 +111,12 @@ def _with_rules(wd, tree, text):
         shutil.rmtree(tmp, ignore_errors=True)
 
 
-def _merge_heads(wd):
-    """The commits a merge in progress brings in; [] without one."""
-    path = os.path.join(wd, os.fsdecode(_git(["rev-parse", "--git-path", "MERGE_HEAD"], wd).rstrip(b"\n")))
-    if not os.path.isfile(path):
-        return []
-    with open(path, encoding="ascii") as fh:
-        return fh.read().split()
-
-
 def _commit(wd, tree):
     """A commit object of `tree` as `git commit` would make it on HEAD (a merge in progress: its parents too); HEAD
-    itself when nothing changed."""
-    if _git(["rev-parse", "HEAD^{tree}"], wd).decode().strip() == tree:
+    itself when nothing changed and no merge is in progress."""
+    if not merge_heads(wd) and _git(["rev-parse", "HEAD^{tree}"], wd).decode().strip() == tree:
         return _git(["rev-parse", "HEAD"], wd).decode().strip()
-    parents = [x for c in ("HEAD", *_merge_heads(wd)) for x in ("-p", c)]
+    parents = [x for c in ("HEAD", *merge_heads(wd)) for x in ("-p", c)]
     try:
         p = subprocess.run(["git", "commit-tree", tree, *parents, "-m", "try"], cwd=str(wd), env=dict(os.environ, **WHO),
                            capture_output=True, timeout=review_need.GIT_TIMEOUT)

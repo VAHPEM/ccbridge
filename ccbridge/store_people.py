@@ -81,6 +81,20 @@ def person(tx, pid):
     return rows[pid]
 
 
+def authors(tx):
+    """{person: {"name", "email"}} of all, also of one who left, that have a git name and an address on record."""
+    return {p["id"]: {"name": p["git_name"], "email": p["git_mail"]}
+            for p in tx.all("SELECT id, git_name, git_mail FROM people WHERE git_name <> '' AND git_mail <> ''")}
+
+
+def set_author(tx, pid, name, email, by):
+    """`authors`, one person's: both, or None and None. The event names no address."""
+    person(tx, pid)
+    tx.run("UPDATE people SET git_name = %(name)s, git_mail = %(mail)s, version = version + 1 WHERE id = %(id)s",
+           {"id": pid, "name": name, "mail": email})
+    _note(tx, by, f"the git name and address of {pid}'s commits were {'set' if name else 'cleared'}")
+
+
 def writer(what):
     """(a writer, the caller's id) for a command about `what`; refused in a worker and while the store is off."""
     orch_base.refuse_inside_worker()
@@ -124,6 +138,11 @@ def owners_sql(*columns):
 def sees(tx, person, repo):
     """Whether `repo` (key or path) is on this person's lists: shared, his own, or not known to be anybody's."""
     return tx.one(f"SELECT {sees_sql('%(repo)s')} AS yes", {"repo": repo, "person": person})["yes"]
+
+
+def shut_repos(tx, person):
+    """The keys of the private repositories of everybody else than `person`."""
+    return {r["key"] for r in tx.all("SELECT key FROM repos WHERE person <> %(person)s", {"person": person})}
 
 
 def _task(tx, task_id):

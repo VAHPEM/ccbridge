@@ -4,10 +4,8 @@ CCBRIDGE_HOME, beacon_runs and web dir; plain HTTP requests."""
 import gzip
 import json
 import os
-import shutil
 import subprocess
 import sys
-import tempfile
 import threading
 import time
 import unittest
@@ -17,6 +15,7 @@ from unittest import mock
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
+import tmp_owner  # noqa: E402
 from ccbridge import ext, graphserver, webapi, webread, webruns, webusage  # noqa: E402
 from board_http import BoardConnection, serve  # noqa: E402
 
@@ -35,7 +34,7 @@ def graph(problems, questions=0):
 
 class WebBase(unittest.TestCase):
     def setUp(self):
-        self.tmp = Path(tempfile.mkdtemp(prefix="ccbridge-webapi-"))
+        self.tmp = Path(tmp_owner.folder("ccbridge-webapi-"))
         self.home, self.runs, self.web = self.tmp / "home", self.tmp / "runs", self.tmp / "web"
         for d in (self.home / "tasks", self.home / "jobs", self.runs, self.web):
             d.mkdir(parents=True)
@@ -46,7 +45,7 @@ class WebBase(unittest.TestCase):
                                          "CLAUDE_CONFIG_DIR": str(self.tmp / "claude")})
         p.start()
         self.addCleanup(p.stop)
-        self.addCleanup(shutil.rmtree, self.tmp, True)
+        self.addCleanup(tmp_owner.remove, self.tmp)
         self.srv = serve(self.runs, self.addCleanup, web_dir=self.web)
         self.ts = 1_700_000_000
 

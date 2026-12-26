@@ -9,7 +9,6 @@ import re
 import signal
 import subprocess
 import sys
-import tempfile
 import threading
 import time
 import unittest
@@ -21,6 +20,7 @@ import judge  # noqa: E402
 import run_builder  # noqa: E402
 import sandbox  # noqa: E402
 sys.path.remove(str(TOOLS))
+import tmp_owner  # noqa: E402
 
 BAD, GOOD = "def add(a, b):\n    return a - b\n", "def add(a, b):\n    return a + b\n"
 KEEP = "from calc import add\n\n\ndef test_zero():\n    assert add(0, 0) == 0\n"
@@ -142,7 +142,7 @@ def judges_venv():
 @unittest.skipUnless(sandbox.have() and judges_venv(), "needs bubblewrap and a venv with pytest, of a Python under /usr")
 class WithoutAModel(unittest.TestCase):
     def setUp(self):
-        t = tempfile.TemporaryDirectory(prefix="ccbridge-test-bakeoff-")
+        t = tmp_owner.TemporaryDirectory(prefix="ccbridge-test-bakeoff-")
         self.addCleanup(t.cleanup)
         self.top = pathlib.Path(t.name)
         self.mark = self.top / "ran-outside"

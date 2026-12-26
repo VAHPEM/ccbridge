@@ -36,6 +36,15 @@ def refused(person, rid):
     return store_people.shut(store_tasks._Rows(), person, rid)
 
 
+def shut_repos():
+    """The ids of the private repositories of somebody else than who reads (`viewing`; else whose process this is)."""
+    if not tasks.on():
+        return set()
+    from . import store_people, store_tasks
+    tx = store_tasks._Rows()
+    return store_people.shut_repos(tx, store_tasks._now.who or store_people.me(tx))
+
+
 def forget_plan_views():
     _plan_views.clear()
 

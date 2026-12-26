@@ -7,20 +7,20 @@ import io
 import json
 import os
 import shutil
-import tempfile
 import threading
 import time
 import unittest
 from pathlib import Path
 from unittest import mock
 
+import tmp_owner
 from ccbridge import names, names_store, orch_ident, tasks
 
 
 class NamesBase(unittest.TestCase):
     def setUp(self):
-        self.tmp = Path(tempfile.mkdtemp(prefix="ccbridge-names-"))
-        self.addCleanup(shutil.rmtree, self.tmp, True)
+        self.tmp = Path(tmp_owner.folder("ccbridge-names-"))
+        self.addCleanup(tmp_owner.remove, self.tmp)
         self.home = self.tmp / "home"
         env = mock.patch.dict(os.environ, {"CCBRIDGE_HOME": str(self.home)})
         env.start()

@@ -22,7 +22,7 @@ PREFIXES = ("CCBRIDGE_",)
 NAMES = ("BEACON_RUN", "BEACON_WATCHDOG", "CLAUDECODE",
          "BEACON_CANDIDATE", "BEACON_API_URL", "BEACON_API_KEY", "BEACON_API_KEY_FILE",
          "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "XPC_SERVICE_NAME")
-CLAUDE_PREFIX = "ccbridge-test-config-"     # conftest: the suite's CLAUDE_CONFIG_DIR, a temporary directory
+CLAUDE_DIR = "claude-config"     # conftest: the suite's CLAUDE_CONFIG_DIR, in the run's temporary folder
 # the desktop's own folders: with one set, ccbridge and xdg-user-dir look there instead of under HOME
 USER_DIRS = ("XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME", "XDG_CACHE_HOME", "XDG_DESKTOP_DIR")
 # what tests need of the real home, linked into the suite's when it exists: checkouts and Pythons that tests run (they

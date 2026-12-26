@@ -277,6 +277,7 @@ or splitting a run into parallel tasks. One section per trap. Add one only when 
   fresh process takes its own start, and a failed exec adopts the current one (no restart loop).
 
 ## Claude in Chrome needs a /login sign-in
+Gone since 26 Dec 2026: the board in Chrome and its login cookie. The rules stay: Chrome is signed in to Ve's other accounts.
 - **Trap:** moving panes to an API key or a `claude setup-token` token (the CLI suggests it for unattended jobs when
   a sign-in is about to end) and losing the browser without an error to point at.
 - **Showed up:** from the Claude Code docs (`code.claude.com/docs/en/chrome.md`, read 29 Nov), not measured here:
@@ -315,6 +316,7 @@ or splitting a run into parallel tasks. One section per trap. Add one only when 
   files now get 2 s more (`FILES_WAIT`), then the proven board is taken without them (`-k start_files`).
 
 ## A stale launchd run: the caller's code is older than the checkout
+Gone since 26 Dec 2026: the board on a Mac, its LaunchAgent and the port. The rule holds for the systemd service too.
 
 - **Seen (10-11 Dec):** 2 of 8 merge-queue batches (b114, b137) ended "replaced the graph server running other code"
   twice, then "started (directly: launchd's run did not answer with this code within 20s)": doctor WARN. launchd's
@@ -323,7 +325,7 @@ or splitting a run into parallel tasks. One section per trap. Add one only when 
   in b137 config.json held keys the runner's old `config.DEFAULTS` did not know (`config.save` writes every default),
   so its `config.load` refused and `plugin_files` dropped the plugins from its hash (runner.log: "unknown key(s)").
 - **Rule:** "this checkout's code" is what a fresh process computes (`graphserver.current_code()`), never a
-  long-lived caller's in-memory functions; `-k stale_launchd_run` (`tests/test_board_launchd.py`) pins it.
+  long-lived caller's in-memory functions.
 
 ## macOS privacy (TCC) charges the responsible process: `docs/macos/LESSONS.md`
 
@@ -1184,7 +1186,7 @@ How Terminal.app starts, keeps and names windows (macOS): `docs/macos/LESSONS.md
   trimmed at a trailing leave; a replay whose last leave is followed by printed text (a shell prompt, the restart
   separator) is left as is.
 - **A pane test socket path must fit macOS's 103 bytes.** Long pytest tmp paths broke `tests/test_pane_restore.py`;
-  it makes a short home (`tempfile.mkdtemp(prefix="ccbpr-", dir="/tmp")`).
+  it makes a short home (`tmp_owner.folder("ccbpr-", dir="/tmp")`).
 - **A filtered watch is still the pane's own watch.** After the 11 Dec 2026 restart pane 3 sat idle 40 min with its
   plan's job cut: its Monitor ran the skill's form `cd ~; ccbridge watch ... | grep --line-buffered -vE "..."; echo
   "watch ended"`, which `termscan.only_watch` called background work, so `intended.json` said `watch: false` and the
@@ -1532,6 +1534,7 @@ How Terminal.app starts, keeps and names windows (macOS): `docs/macos/LESSONS.md
   button (in-page question, no JS dialog); it resumes and re-arms its watch. Never answer its question for Ve.
 
 ## Phone remote (P64, 14 Dec 2026)
+Gone since 26 Dec 2026: the board on a phone, and with it every way to the board but the app. The traps stay true.
 - **Trap:** `ccbridge/config.py` sits at its 450-line cap.
 - **Showed up:** two parallel tasks each added config keys (`remote_host`; `ntfy_topic` / `ntfy_server` / `keep_awake`),
   pushed it to 455 lines and the merge queue went red (batch b308).
@@ -2106,3 +2109,22 @@ How Terminal.app starts, keeps and names windows (macOS): `docs/macos/LESSONS.md
   output of what it started before it takes something away from it.
 - **Trap:** a time limit on a real stop (4 s) to prove "the server is not waited for". **Rule:** count the waits in the process itself
   (`sitecustomize.WAITS_ENV`); a clock measures the machine's load.
+
+## A long task and its own texts (26 Dec 2026)
+- **Trap:** an answer that changed the task was given to the worker only as a message. **Showed up:** its context was compacted, the
+  answer was gone, and it went on by the old text. **Rule:** an answer that changes the specification goes into `spec.md` as well.
+- **Trap:** a design got a new round at its end, while a sentence of an old round still said the opposite; the next worker read the
+  old one. **Rule:** correct or delete the sentence that is no longer true, do not only add the new one.
+- **Trap:** a task that touches many files keeps losing its place in the merge queue: each time main has moved, and it merges and
+  tests again. **Rule:** it asks the orchestrator for a slot, and the others wait for that one merge.
+
+## A shared /tmp runs out of inodes, not of bytes (26 Dec 2026)
+- **Trap:** clean-up in an exit handler only. SIGTERM and SIGKILL skip it, and a stopped job is an everyday thing here.
+- **Showed up:** /tmp (a tmpfs) had no inode left, and a merge suite failed with 148 "No space left on device"; folders of
+  killed test runs, of pytest and hand-named scratch folders held them. pytest frees a killed run's folder only after 3 days.
+- **Rule:** a temporary folder records its owner (pid, start time, pid namespace), and the next run removes a dead owner's
+  (`tests/tmp_owner.py`: `folder`, `remove`). From another pid namespace every owner looks dead: that means "unknown", keep.
+- **Rule:** remove a folder only after the processes that write into it have ended: a stopped server can write into a folder
+  that `rmtree` is just emptying. A command that outlived its killed test even made the swept folder again, without its record,
+  so it stayed for good: the sweep ends what carries the dead run's marker, and a folder still in use is emptied and keeps its record.
+- **Trap:** `tempfile.gettempdir()` to ask how full /tmp is: it writes a trial file, and on a full /tmp it answers /var/tmp.

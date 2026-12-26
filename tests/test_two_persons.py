@@ -15,7 +15,7 @@ from chrome_shell import page as shell_page
 from term_helpers import ServerBase, WSClient, no_machine, sh, wait_until
 from two_people import TwoPeople
 
-from ccbridge import (boardforward, boardpeople, boardsock, config, orch_ident, pause, stopall, store, tasks, termsess, termwait, webmachine,
+from ccbridge import (boardforward, boardpeople, boardsock, config, jobs, orch_ident, pause, stopall, store, tasks, termsess, termwait, webmachine,
                       webterm)
 
 HAS = "(s) => { const e = document.querySelector(s); return !!e && e.getClientRects().length > 0; }"
@@ -253,6 +253,7 @@ class Private(TwoPeople):
             with store.Writer("ve").transaction() as tx:
                 tx.run("UPDATE tasks SET person = %(p)s WHERE id = %(id)s", {"p": owner, "id": f"t-{who}"})
                 tx.run("UPDATE repos SET person = %(p)s WHERE key = (SELECT repo FROM tasks WHERE id = %(id)s)", {"p": None if who == "all" else who, "id": f"t-{who}"})
+            jobs.new_job("work", "claude", cwd=str(d)).end("done", {"usage": {"input": 7, "sessions": 1}})
         self.assertTrue(config.load()["store"])
 
     def test_private_pages_answer_403_and_no_list_names_them(self):
@@ -263,6 +264,9 @@ class Private(TwoPeople):
                     self.assertEqual(st, 200)
                     self.assertNotIn(f"secret of {other}", json.dumps(doc))
                     self.assertNotIn(f"r-{other}", json.dumps(doc))
+            with self.subTest(who=who, what="the tokens of jobs without a task"):
+                used = self.ask(who, "/api/runs.json")[1]["usage"]["people"]
+                self.assertEqual(sorted(r["name"] for p in used for r in p["repos"]), ["r-all", f"r-{who}"])
             for kind in ("plan", "task", "run"):
                 with self.subTest(who=who, kind=kind):
                     for name in (f"run-{other}", f"t-{other}"):                                # by its run's name and by its task's

@@ -17,7 +17,8 @@ import tempfile
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import claude_plan  # noqa: E402
 import judge  # noqa: E402
-import relay  # noqa: E402
+import relay  # noqa: E402  (puts tests/ on the path)
+import tmp_owner  # noqa: E402
 import run_builder  # noqa: E402
 import sandbox  # noqa: E402
 
@@ -99,7 +100,7 @@ def main(argv=None):
     except claude_plan.NoLogin as e:
         raise SystemExit(str(e))
     before = os.stat(login).st_mtime_ns
-    with tempfile.TemporaryDirectory(prefix="bakeoff-mini-") as top:
+    with tmp_owner.TemporaryDirectory(prefix="bakeoff-mini-") as top:
         task = made_up(pathlib.Path(top))
         judge.SIBLINGS, run_builder.tasks = top, lambda ids=None: [task]
         code = run_builder.main(["--model", a.model, "--claude-model", a.model, "--out", str(out), "--runs", "1", "--at-once",

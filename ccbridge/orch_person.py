@@ -23,6 +23,15 @@ def of(t):
         return orch_ident.person_of(t.data.get("owner"))
 
 
+def known(t):
+    """`of`, but None when nobody can be named: a dossier without an owner, or whose plan has none (`usage_people`, `commit_author`)."""
+    try:
+        o = orch_owner.effective_owner(t)
+    except (OSError, ValueError):
+        o = t.data.get("owner")
+    return orch_ident.person_of(o) if isinstance(o, str) and o and o != orch_owner.LEGACY else None
+
+
 def mine(t, pid=None):
     return of(t) == (orch_ident.person() if pid is None else pid)
 

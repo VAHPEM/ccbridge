@@ -10,7 +10,7 @@ from .cli_base import UsageError, read_text_arg
 BY_HAND = {("review", "new"), ("review", "apply"), ("review", "skip"), ("merge", "enqueue"), ("merge", "hold"), ("problem", "add"),
            ("problem", "set-verify"), ("answer", None), ("verify", None), ("accept", None), ("reject", None),
            ("reopen", None), ("lead", None), ("pick", None), ("task", "continue"), ("task", "finish"),
-           ("task", "abandon"), ("task", "hold"), ("task", "ask-ve")}
+           ("task", "abandon"), ("task", "hold"), ("task", "ask-ve"), ("task", "join-main")}
 
 
 def add_args(p):

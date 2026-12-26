@@ -3,6 +3,8 @@
 container that ends by itself after a SIGKILL of ccbridge is in test_testenv_live.py."""
 import json
 import os
+import re
+import shutil
 import signal
 import subprocess
 import sys
@@ -14,7 +16,7 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from testenv_world import ENV, World, end, wait_for, write  # noqa: E402
 
-from ccbridge import cli, orchestrator, testenv  # noqa: E402
+from ccbridge import cli, orchestrator, proctree, testenv  # noqa: E402
 from ccbridge.macos import windows  # noqa: E402
 
 pytestmark = pytest.mark.skipif(not sys.platform.startswith("linux"), reason="`ccbridge test` runs on Linux only")
@@ -148,9 +150,10 @@ def test_env_gone_cleanup_touches_nothing_else(w, monkeypatch, capsys):
     monkeypatch.setattr(windows, "report_lines", lambda rep, dry: [])
     testenv.state_dir()
     me = f"{os.getpid()}:{testenv.started(os.getpid())}"
-    container(w, "dead", ccbridge_test="1", ccbridge_test_owner=dead_owner(), ccbridge_test_repo="product")
-    container(w, "reused", ccbridge_test="1", ccbridge_test_owner=f"{os.getpid()}:1")      # the pid, another process
-    container(w, "live", ccbridge_test="1", ccbridge_test_owner=me)
+    here = proctree.pid_space()                     # "" but in a suite with a private /tmp
+    container(w, "dead", ccbridge_test="1", ccbridge_test_owner=dead_owner() + here, ccbridge_test_repo="product")
+    container(w, "reused", ccbridge_test="1", ccbridge_test_owner=f"{os.getpid()}:1" + here)      # the pid, another process
+    container(w, "live", ccbridge_test="1", ccbridge_test_owner=me + here)
     container(w, "nobody", ccbridge_test="1")                                                # no owner: not ours to judge
     container(w, "byhand", ccbridge_test_image="product")
     container(w, "database", other="1")
@@ -164,6 +167,27 @@ def test_env_gone_cleanup_touches_nothing_else(w, monkeypatch, capsys):
     assert w.containers() == ["byhand", "database", "live", "nobody"] and len(w.snapshots()) == 2
     assert {tuple(c[:2]) for c in w.calls("rm")} == {("rm", "-f")} and w.calls("image") == []
     assert all("-v" in c for c in w.calls("rm"))
+
+
+@pytest.mark.parametrize("here, goes", [("", "own"), ("@7", "seven")])
+def test_env_gone_judges_no_owner_of_another_pid_namespace(w, monkeypatch, here, goes):
+    """A suite with a private /tmp (tests/suite_tmp.py) sees no pid of the machine: every other run's owner would look gone, and
+    its own ones to the machine."""
+    for name, space in (("own", ""), ("seven", "@7"), ("eight", "@8")):
+        container(w, name, ccbridge_test="1", ccbridge_test_owner=dead_owner() + space)
+    monkeypatch.setattr(proctree, "pid_space", lambda: here)
+    assert len(testenv.sweep()) == 1 and w.containers() == sorted({"own", "seven", "eight"} - {goes})
+
+
+@pytest.mark.skipif(not shutil.which("bwrap"), reason="no bwrap")
+def test_env_gone_the_pid_namespace_has_a_name_of_its_own_in_bwrap():
+    r = subprocess.run(["bwrap", "--dev-bind", "/", "/", "--unshare-pid", "--proc", "/proc", "--die-with-parent", sys.executable, "-c",
+                        "from ccbridge import proctree; print(proctree.pid_space())"], cwd=str(Path(__file__).parent.parent),
+                       capture_output=True, text=True, timeout=60)
+    if r.returncode and "bwrap: " in r.stderr:
+        pytest.skip("bwrap cannot run here: " + r.stderr.strip()[:200])
+    got = r.stdout.strip()
+    assert re.fullmatch("@[0-9]+", got) and got != proctree.pid_space(), r.stdout + r.stderr
 
 
 def test_env_gone_cleanup_asks_no_docker_where_the_feature_never_ran(w):

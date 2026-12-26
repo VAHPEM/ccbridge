@@ -327,6 +327,16 @@ def _thread_id(pid):
     return False
 
 
+def pid_space():
+    """"@<number>" of this process's pid namespace where it is not the machine's own (a suite or box with --unshare-pid): there a
+    pid of another one names nothing, or somebody else. "" in the machine's own, and where there are none."""
+    try:
+        ns = os.readlink("/proc/self/ns/pid")
+    except OSError:
+        return ""
+    return "" if ns == "pid:[4026531836]" else "@" + ns[5:-1]       # Linux's PROC_PID_INIT_INO
+
+
 def probe(pid):
     """`os.kill(pid, 0)` (same exceptions; each caller keeps its own rule for them) that asks for a PROCESS: Linux's
     kill() also answers for a thread's number, which `ps -p` never lists. That one raises ProcessLookupError."""

@@ -2,7 +2,7 @@
 """The argparse parser of every command; each command's handler lives in its group module."""
 import argparse
 
-from . import __version__, apikey, billing, cli_ab, cli_log, cli_merge, cli_names, cli_next, cli_orch, cli_parser_overview, cli_people, cli_read, cli_rules, cli_store, cli_test, ext, orch_vlint, orchestrator, small_path, untrusted
+from . import __version__, apikey, billing, cli_ab, cli_log, cli_merge, cli_names, cli_next, cli_orch, cli_parser_overview, cli_people, cli_read, cli_rules, cli_store, cli_test, desk, ext, orch_vlint, orchestrator, small_path, untrusted
 from .cli_admin import cmd_cleanup, cmd_config, cmd_doctor, cmd_window_internal
 from .cli_parser_eureka import add_eureka_parsers, add_task_req_args
 from .cli_app import app_parser
@@ -75,6 +75,7 @@ def build_parser():
     untrusted.auto_args(p, bare=True)
     p.add_argument("--allow-mac", action="store_true", help="setup-project --allow-mac: the labhand-mac MCP server (this Mac's "
                    "mouse, keyboard, screen); the job holds mac-desktop (refused while another live job holds it)")
+    desk.add_arg(p)
     p.add_argument("--no-window", action="store_true")
     p.add_argument("--wait", type=float, metavar="SECONDS")
     p.set_defaults(fn=cmd_beacon)
@@ -98,9 +99,10 @@ def build_parser():
     untrusted.auto_args(p)
     p.add_argument("--allow-mac", action="store_true", help="setup-project --allow-mac: the labhand-mac MCP server (this Mac's "
                    "own mouse, keyboard, screen); implies --hold mac-desktop")
+    desk.add_arg(p)
     p.add_argument("--hold", action="append", metavar="R[,R...]",
                    help="exclusive lab resource(s) its jobs hold (repeatable): kali, windows-desktop, ubuntu-desktop (free lab mode: "
-                        "all three), utm, mac-desktop, or any "
+                        "all three), utm, mac-desktop, desktop, or any "
                         "[a-z0-9][a-z0-9-]* name; the task is queued while another task's live job holds one")
     p.add_argument("--plan", metavar="PLAN", help="the plan this task belongs to (the run board lists it under it)")
     add_task_req_args(p)

@@ -3,7 +3,7 @@
 import argparse
 import os
 
-from . import ab_experiment, billing, cli_names, cli_next, config, digest, jobs, jobtokens, localmodel, next_merge, next_step, orch_vlint, orchestrator, resources, review_steps, small_path, store_public, tasks, untrusted
+from . import ab_experiment, billing, cli_names, cli_next, config, desk, digest, jobs, jobtokens, localmodel, next_merge, next_step, orch_vlint, orchestrator, resources, review_steps, small_path, store_public, tasks, untrusted
 from .cli_base import UsageError, check_mode, read_text_arg, title_of
 from .cli_board import cmd_tick
 from .runner import chrome_fields
@@ -40,6 +40,8 @@ def cmd_task_new(args):
         except (orchestrator.OrchestratorError, LookupError) as e:
             raise UsageError(str(e))
     cfg = config.load()
+    if why := desk.new_refusal(args, holds, cfg):
+        raise UsageError(why)
     bill = getattr(args, "billing", None)
     try:
         localmodel.checked(cfg, args.model, bill)
@@ -53,7 +55,7 @@ def cmd_task_new(args):
     except untrusted.MastRefused as e:     # ext.MastUnavailable too: the plugin absent or broken
         raise UsageError(str(e))
     _billing_check(bill, args, holds, mast_policy is not None)     # ... nor for work Mast was chosen for
-    extra = dict({"billing": bill} if bill else {}, **cli_next.fields(args))
+    extra = dict({"billing": bill} if bill else {}, **cli_next.fields(args), **({"allow_desktop": True} if desk.given(vars(args)) else {}))
     if args.small:
         if mast_policy is not None:      # a lab hold
             raise UsageError("--small does not go with work that needs Mast (a lab hold): use --spec and --checklist")
@@ -179,7 +181,8 @@ def show_parts(cfg, t):
     holds = list(d.get("holds") or [])
     say("holds " + (", ".join(holds) if holds else "nothing") + " (exclusive resources, for each new job)")
     access = (["labhand (the lab VMs)"] if d.get("allow_labhand") else []) + \
-        (["mac: labhand-mac (this Mac's mouse, keyboard, screen)"] if d.get("allow_mac") else [])
+        (["mac: labhand-mac (this Mac's mouse, keyboard, screen)"] if d.get("allow_mac") else []) + \
+        ([f"desktop: {desk.NAME} (a hidden desktop of this machine)"] if desk.given(d) else [])
     if d.get("mast"):
         access[0:1] = [f"labhand through Mast (policy {d['mast'].get('policy')}"
                        + (f"; audit and taint {d['mast_dir']}/audit" if d.get("mast_dir") else "") + ")"]

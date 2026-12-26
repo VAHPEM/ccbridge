@@ -91,6 +91,7 @@ connectors of Ve's login).
 | plain (beacon run) | `--strict-mcp-config --mcp-config <JSON>`: the project's `.mcp.json` servers the project enabled locally (`.claude/settings.local.json`, the `~/.claude.json` project entry or `~/.claude/settings.json`: `enabledMcpjsonServers` / `enableAllProjectMcpServers`; a committed `.claude/settings.json` may only disable): `beacon` |
 | `--allow-labhand` | the same plus the user-scope `labhand` entry, read (never written) from `~/.claude.json` |
 | `--mast` | the project's `mast` server (wired by ccbridge), no direct `labhand` (Mast starts its own upstream) |
+| `--allow-desktop` | the same plus `labhand-desktop` (`ccbridge/desk.py`), never from the project's file |
 | `--allow-mac` / hold `mac-desktop` | not strict (`--strict-mcp-config` connects no plugin server, and these jobs keep the desktop plugin); servers as before |
 | `--chrome` | strict; Claude in Chrome stays (its config joins the dynamic MCP config that strict keeps; measured below) |
 | token audit (`strict_mcp`), handoff fork | unchanged (no MCP server) |
@@ -138,6 +139,14 @@ characters before its first answer): list of bundled skills 11,357, list of agen
 task shrinks it). First request: **50,937 tokens**.
 
 A real pane's first request after this change: measured by the orchestrator.
+
+## The hidden desktop in an orchestrator pane
+
+`labhand-desktop` adds about **120 tokens** to a pane's first request, and to a worker's with `--allow-desktop`; nothing to any other.
+Computed 2026-12-26 without a model call: the server lists 8 tools and no instructions, and a deferred tool is its name alone. The probe
+above measured 478 tokens for the 33 deferred tools of `labhand` (26,571 - 26,093), 14.5 per tool; 8 tools make 116 (their names have 261
+characters, about 100 tokens at 2.7). Not deferred it would be 3,185 characters of descriptions and schemas, about 1,200 tokens in every
+turn: so the pane gets `ENABLE_TOOL_SEARCH=true` like every worker, unless the user set that variable. A real pane's first request was not measured.
 
 ## Characters per token of the rule texts
 

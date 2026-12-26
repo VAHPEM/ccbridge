@@ -12,7 +12,7 @@ import subprocess
 import sys
 import time
 
-from . import (apiday, billing, box, config, jobkill, jobs, jobtokens, jobunit, jobversion, leanstart, localmodel, proctree,
+from . import (apiday, billing, box, config, desk, jobkill, jobs, jobtokens, jobunit, jobversion, leanstart, localmodel, proctree,
                stream, tasks, testenv_broker, traceon, worker_sandbox)
 from .contract import CONTRACT, job_contract
 from .ledgerio import PANE_VARS
@@ -147,7 +147,7 @@ def watch_mcp(meta, cfg=None):
     cfg = config.load() if cfg is None else cfg
     args = mcp_args(meta, cfg)
     if worker_sandbox.strips_beacon(args):
-        return [], {}, "mcp: trimmed MCP config lacks beacon: started untrimmed (no --strict-mcp-config)"
+        return [], {}, desk.lost(meta, "its MCP list has no `beacon`") or "mcp: trimmed MCP config lacks beacon: started untrimmed (no --strict-mcp-config)"
     return args, mcp_env(meta, cfg), None
 
 

@@ -299,6 +299,8 @@ def cmd_doctor(args):
     row("INFO", "frozen copy", frozen_row(cfg))
     from . import labcheck
     row(*labcheck.doctor_row(cfg))
+    from . import desk
+    row(*desk.doctor_row())
     from . import autostart_linux
     try:
         if linux:

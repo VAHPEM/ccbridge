@@ -14,17 +14,17 @@ from .orch_base import (
     refuse_inside_worker, refuse_mac_access, run_steps, setup_step, write_graph)
 from .orch_finish import backups_in, is_wired
 from .untrusted import auto_log, kept_on_failure
-from . import eureka_pane, labcheck, localmodel, names_store, orch_person, orch_problems, orch_reqtasks, orch_trigger, store_routes, testenv_broker, watch_round, worktree
+from . import desk, eureka_pane, labcheck, localmodel, names_store, orch_person, orch_problems, orch_reqtasks, orch_trigger, store_routes, testenv_broker, watch_round, worktree
 
 
 # --- Mast: only through the plugin (`ext`, `untrusted`), FAIL CLOSED -------------------------------------------
 def _mast(t):
-    """A start / continue is refused: --mast, the plugin absent or broken; direct lab access, no labhand server; another person's task."""
+    """A start / continue is refused: --mast, the plugin absent or broken; direct lab access, no labhand server; `desk.refusal`; another person's task."""
     orch_person.refuse(t)
+    if why := desk.refusal(t.data, config.load()) or labcheck.refusal(t.data.get("allow_labhand"), t.data.get("mast"), t.data.get("workdir")):
+        raise OrchestratorError(why)
     if t.data.get("mast"):
         return _mast_hook(f"task {t.id} runs with Mast", None)
-    if why := labcheck.refusal(t.data.get("allow_labhand"), None, t.data.get("workdir")):
-        raise OrchestratorError(why)
 
 
 def _mast_hook(why, name, *a):
@@ -101,7 +101,7 @@ def create_task(cfg, repo, title, spec_text, checklist_text, worktree_mode="auto
         auto_log(t, mast_auto)
         t.write("spec.md", spec_text)
         t.write("checklist.md", checklist_text)
-        lines = [f"task {t.id} created" + (f" · holds {', '.join(holds)}" if holds else "") + (" · Mac access (labhand-mac)" if allow_mac else "")
+        lines = [f"task {t.id} created" + (f" · holds {', '.join(holds)}" if holds else "") + (" · Mac access (labhand-mac)" if allow_mac else "") + (f" · hidden desktop ({desk.NAME})" if desk.given(extra) else "")
                  + (f" · lab tools through Mast ({mast_info['policy']})" if mast_info else "")] + added
         if ab_all:
             lines += [ab_experiment.line(a) for a in ab_all] + [f"  {ab_experiment.HINT}"]
@@ -195,7 +195,7 @@ def _new_task_job(t, d, wd, run, bhome, bpy, cfg):
         orch_reqtasks.apply_caps(cfg, t, d)
     me, more = os.getpid(), dict(billing.for_job(cfg, d), **({"holds": holds} if holds else {}))
     # as a bare job's meta: `worker_sandbox.worker_mcp_servers` keeps labhand only for allow_labhand without Mast
-    more.update(allow_labhand=bool(d.get("allow_labhand")), mast=d.get("mast") or None, **leanstart.task_meta(d))
+    more.update(allow_labhand=bool(d.get("allow_labhand")), mast=d.get("mast") or None, allow_desktop=desk.given(d), **leanstart.task_meta(d))
     return jobs.new_job(d["title"], "beacon", cwd=wd, beacon_home=bhome, beacon_python=bpy, beacon_run=run,
                         permission_mode=d.get("permission_mode"), model=d.get("model"), session_id=None, task=t.id,
                         repo=d.get("repo"), starter_pid=me, starter_start=jobs.proc_start(me), **more), None

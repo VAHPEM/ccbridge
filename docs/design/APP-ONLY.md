@@ -2,6 +2,20 @@
 
 Ve's decision (25 Dec 2026): the board has no web version any more. Port 8765 closes. The app talks to ccbridge over a Unix socket. The commands that open a browser and the board on a phone go. From another machine the app comes in over SSH.
 
+**What is built** (26 Dec 2026):
+
+| step | what | commits on main |
+|---|---|---|
+| design | this document and its measurements | 821f9a7 |
+| A | the socket beside the port, `app dial` | 8e74395, 8042bba |
+| B | the window over the socket, `web/transport.js` | 228d725, ef1be50 |
+| C | the port, the browser and the phone are gone; `app open`; a notice's click | 05c8602, 60a12d4, f40a749, 85d0377 |
+| D | the texts, and `tests/test_app_only_texts.py`, which keeps them so | the commit that adds this table |
+
+Not built: an app for another machine (`app dial` is the board's end only, tried over a pipe and not over a real SSH line), a
+window on macOS or Windows, and more than one person (`person(uid)` answers one account). Sections 1 to 12 are written as the
+plan was, so "today", "now" and "then" in them mean before step A; the code and `docs/ARCHITECTURE.md` say how it is.
+
 This document is the contract for steps A, B, C and D (section 10). `H` is the ccbridge home (`config.home()`). Measured on Linux x86-64, WebKitGTK 2.52.6, GTK 3, Python 3.14. Section 12 has the numbers and what is untested.
 
 ## 1. The socket

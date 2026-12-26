@@ -7,13 +7,13 @@ import os
 import shutil
 import stat
 import subprocess
-import tempfile
 import time
 
 import pytest
 
 import box_hides
 import store_cluster
+import tmp_owner
 from ccbridge import cli, cli_store, orch_base, store, store_backup
 
 WRAP = r"""#!/bin/sh
@@ -40,11 +40,8 @@ def why_not():
 
 class Stack:
     def __init__(self, monkeypatch, conf=()):
-        for old in glob.glob("/tmp/ccb-bk-*-*"):              # a killed run's
-            if os.lstat(old).st_uid == os.getuid() and not store_cluster._stat(int(old.split("-")[2])):
-                shutil.rmtree(old, ignore_errors=True)
         store_cluster.sweep_containers()
-        self.dir = os.path.realpath(tempfile.mkdtemp(prefix=f"ccb-bk-{os.getpid()}-", dir="/tmp"))      # a socket's path is short
+        self.dir = os.path.realpath(tmp_owner.folder("ccb-bk-", dir="/tmp"))      # a socket's path is short
         self.home, self.stack, self.disk = (os.path.join(self.dir, x) for x in ("h", "s", "disk"))
         self.to = os.path.join(self.disk, "barman")
         self.real, self.capture = shutil.which("docker"), None
@@ -88,7 +85,7 @@ class Stack:
         for w in self.watchers:
             w.kill()
             w.wait()
-        shutil.rmtree(self.dir, ignore_errors=True)
+        tmp_owner.remove(self.dir)
         left = subprocess.run([self.real, "ps", "-aq"] + [x for n in self.names for x in ("--filter", f"name={n}")], capture_output=True, text=True)
         assert not left.stdout.strip() and not os.path.exists(self.dir)
 

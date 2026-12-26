@@ -1,0 +1,15 @@
+# Test files that the merge suite's box hides something from (the user's systemd, Docker, the user's own programs): run on the merged
+# main, outside the box (`tests/run_suite.sh --outside`, `ccbridge/mergeq_outside.py`). A file that skips because of the box and is not here
+# fails the suite (`tests/box_hides.py`).
+# file, then path patterns (fnmatch; `*` also takes `/`) of what it covers: run when a batch changes one of them or the file; all once a day.
+tests/test_job_units.py ccbridge/job*.py ccbridge/runner.py ccbridge/recover_jobs.py ccbridge/stopall*.py ccbridge/proctree.py ccbridge/autostart_linux.py ccbridge/box*.py tests/private_systemd.py tests/box_world.py
+tests/test_broker_units.py ccbridge/job*.py ccbridge/runner.py ccbridge/testenv*.py tests/private_systemd.py tests/broker_world.py tests/box_world.py
+tests/test_box_units.py ccbridge/box*.py ccbridge/job*.py ccbridge/runner.py ccbridge/testenv*.py tests/private_systemd.py tests/broker_world.py tests/box_world.py tests/test_broker_units.py
+tests/test_store_jobs_units.py ccbridge/store_job*.py ccbridge/job*.py ccbridge/runner.py ccbridge/box*.py tests/test_job_units.py tests/private_systemd.py tests/box_world.py
+tests/test_store_jobs_brake.py ccbridge/store_job*.py ccbridge/job*.py ccbridge/runner.py ccbridge/stopall*.py ccbridge/pause*.py tests/test_job_units.py tests/test_store_jobs_units.py tests/private_systemd.py
+tests/test_testenv_live.py ccbridge/testenv*.py tests/testenv_world.py
+tests/test_box_labside.py ccbridge/labside.py ccbridge/box*.py tests/box_world.py
+tests/test_store_bench_leftover.py tests/tools/store_bench.py tests/store_cluster.py
+tests/test_suite_tmp.py tests/suite_tmp.py tests/disk_dir.py tests/run_suite.sh tests/run_parallel.py tests/test_store_bench.py tests/tools/store_bench.py
+tests/test_ledger_timeout.py ccbridge/ledgerio.py ccbridge/proctree.py
+tests/test_problem_cmds.py ccbridge/ledgerio.py ccbridge/orch_problem*.py

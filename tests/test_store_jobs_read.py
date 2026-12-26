@@ -163,7 +163,7 @@ def test_store_jobs_read_off_is_the_files_and_no_client(tmp_path):
 
 
 PAGES = {"boardfacts", "mapfacts", "webeureka", "webplans", "webruns"}      # step 4 moves them
-BOTH = {"jobs", "termback", "termforget", "termidle", "termpoll", "otlp_usage", "tracetree", "jobfind", "tasks"}      # they ask `tasks.on()` first
+BOTH = {"jobs", "termback", "termforget", "termidle", "termpoll", "otlp_usage", "tracetree", "jobfind", "tasks", "usage_people"}      # they ask `tasks.on()` first
 
 
 def test_store_jobs_read_nobody_else_reads_a_jobs_record_from_its_files():

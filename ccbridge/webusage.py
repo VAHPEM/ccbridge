@@ -391,8 +391,8 @@ def _annotate(root, runs, repos, now, reals):
     where = {}                           # real repo path -> project, for the interactive sessions
     for r in runs:
         rid, project = r["id"], r["project"]
-        if r.get("repo"):
-            where.setdefault(reals[r["repo"]], project)
+        if r.get("repo") and (real := reals[r["repo"]]) not in where:       # `repo` is its first clone: the others count as well
+            where.update((p, project) for p in (real, *repoid.clones(real)) if p not in where)
         sess = run_sessions(root, rid)
         keys.add((root, rid))
         part = _kept((root, rid), [s.series for s in sess], now, hours)

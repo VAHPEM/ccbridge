@@ -13,25 +13,25 @@ import signal
 import subprocess
 import time
 
-from . import config, jobs, mergeq, proctree, stopall_items, store
+from . import config, jobs, mergeq, mergeq_outside, proctree, stopall_items, store
 
 WAIT_S = 20.0               # for a step of the runner's own
 BOARD = " -m ccbridge.graphserver "
 
 
-def runner(name):
+def runner(name, lock="runner.lock"):
     """{"pid", "start"} of the process that is the queue's runner now, None without one. RuntimeError: there is one, and which is not known."""
     for _ in range(10):                     # it signs the lock right after it took it
-        if mergeq.runner_free(name):
+        if mergeq.runner_free(name, lock):
             return None
         try:
-            r = json.loads((mergeq.qdir(name) / "runner.lock").read_text(encoding="utf-8"))
+            r = json.loads((mergeq.qdir(name) / lock).read_text(encoding="utf-8"))
             if _same(r):
                 return {"pid": int(r["pid"]), "start": r["start"]}
         except (OSError, ValueError, KeyError, TypeError):
             pass
         time.sleep(0.2)
-    raise RuntimeError(f"merge queue {name} has a runner, but its runner.lock does not say which process: not stopped")
+    raise RuntimeError(f"merge queue {name} has a runner, but its {lock} does not say which process: not stopped")
 
 
 def _same(r):
@@ -47,6 +47,9 @@ def stored():
             es = r.get("entries") or [{}]
             if stopall_items.mine("merge", {"tasks": [e.get("task") for e in es if e.get("task")]}):
                 out.append({"repo": es[0].get("repo"), "batch": r.get("id"), "name": name})
+        for x in mergeq_outside.live(name, st):
+            if stopall_items.mine("merge", {"tasks": x.pop("tasks")}):
+                out.append(x)
     return out
 
 
@@ -56,20 +59,26 @@ def live(look):
         return look()
     except store.StoreError:
         out = []
-    for p in sorted((config.home() / "mergeq").glob("*/runner.lock")):
+    for p in sorted((config.home() / "mergeq").glob("*/*.lock")):
+        if p.name not in ("runner.lock", mergeq_outside.LOCK):
+            continue
         try:
-            if runner(p.parent.name) is None:
+            if runner(p.parent.name, p.name) is None:
                 continue
         except ValueError:                  # no queue's folder
             continue
         except RuntimeError:                # listed: `end` says why it cannot stop it
             pass
-        out.append({"repo": p.parent.name, "batch": None, "name": p.parent.name})
+        out.append({"repo": p.parent.name, "batch": mergeq_outside.BATCH if p.name == mergeq_outside.LOCK else None, "name": p.parent.name})
     return out
 
 
 def stop(x, usual):
     """`usual(x)` for a batch the store named; `end(x)` for a runner found without it, or when it went away since."""
+    if x["batch"] == mergeq_outside.BATCH:  # nothing of a merge: its whole tree is killed, the tests run again after Restart all
+        end(x)
+        mergeq_outside.stopped(x["name"])
+        return x
     if x["batch"] is not None:
         try:
             return usual(x)
@@ -129,7 +138,7 @@ def _send(pid, sig):
 
 def end(x):
     """Stop the runner of the queue `x["name"]` and all it runs. -> x. RuntimeError when it cannot be told, or is still in a step."""
-    r = runner(x["name"])
+    r = runner(x["name"], mergeq_outside.LOCK if x["batch"] == mergeq_outside.BATCH else "runner.lock")
     if r is None:                           # it ended by itself; an open batch waits for the next one
         return x
     pid, until = r["pid"], time.monotonic() + WAIT_S

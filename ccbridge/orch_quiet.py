@@ -57,7 +57,9 @@ def recent_done(done, include_done=DONE_MAX, now=None):
 
 
 def is_merge_done(item):
-    return item.get("kind") == "merge" and any(str(s).startswith("merge:done:") for s in item.get("signals") or ())
+    """The merge is all the item says: one that also carries e.g. "main is red outside the box" (`mergeq_outside.add_items`) is shown."""
+    signals = item.get("signals") or ()
+    return item.get("kind") == "merge" and bool(signals) and all(str(s).startswith("merge:done:") for s in signals)
 
 
 class _Owners:

@@ -11,12 +11,11 @@ import time
 from . import (boardserver, commit_author, ext, graphserver, jobs, joinmerge, ledgerio, mergeq, orch_incommit, orch_reqtasks, review_need, stream, tasks, untrusted,
                worktree)
 from .runner import beacon_env, notify
-from .orch_base import (
-    OperationFailed, OrchestratorError, WIRED_FILES, beacon_paths, ledger_state, refuse_inside_worker
-)
+from .orch_base import OperationFailed, OrchestratorError, WIRED_FILES, beacon_paths, ledger_state, refuse_inside_worker
 from .orch_trailers import (  # noqa: F401 - re-exported (orchestrator, tests)
     TRAILER_RE, _default_message, _ends_in_trailer_block, _trailer_key, dedupe_trailers, tilde, with_trailers
 )
+from . import store_freeze
 
 
 def is_wired(path):
@@ -77,8 +76,7 @@ def folder_gone(wd):
 
 
 def teardown(cfg, t):
-    """Remove beacon's wiring that this task added (never wiring that was there before), and the
-    backups beacon made of the project's files. -> list of what changed."""
+    """Remove beacon's wiring that this task added (never wiring that was there before), and the backups beacon made. -> list of what changed."""
     d = t.data
     out = strip_mast(t)       # first: beacon's teardown then finds its files as its setup left them
     if folder_gone(d.get("workdir")):     # nothing can run there, and nothing may run anywhere else in its place
@@ -87,8 +85,7 @@ def teardown(cfg, t):
         return out
     bhome, bpy = beacon_paths(cfg)
     wd = d["workdir"]
-    code = ("import json, sys\nfrom beacon.project import teardown_project\n"
-            "print(json.dumps(teardown_project(sys.argv[1], dry_run=False)))")
+    code = ("import json, sys\nfrom beacon.project import teardown_project\nprint(json.dumps(teardown_project(sys.argv[1], dry_run=False)))")
     p = subprocess.run([bpy, "-c", code, wd], capture_output=True, text=True, timeout=120,
                        env=beacon_env({"beacon_home": bhome}), cwd=wd)
     if p.returncode != 0:
@@ -187,9 +184,10 @@ def finish_checks(t, cfg, commit=True, force=False, queued=False, no_queue_why=N
     return None, None, s
 
 
+@store_freeze.whole
 def finish_task(t, cfg, commit=True, message=None, trailers=None, force=False, no_queue_why=None, into=None):
     """Teardown, commit as Ve, merge a worktree's branch into the checkout, close the task. The merge queue runs
-    the same steps (`finish_prepare`, its own one fast-forward of every tested merge, `finish_close`)."""
+    the same steps (`finish_prepare`, its own one fast-forward of every tested merge, `finish_close`). `whole`: a freeze refuses it before the merge."""
     rn = review_need.warning(cfg, t, fresh=True) if commit else None      # printed, never a refusal
     out, res = finish_prepare(t, cfg, commit, message, trailers, force, no_queue_why, into=into)
     out[:0] = [f"WARNING (not blocking): {rn['line']}"] if rn and rn["kind"] != "none" else []
@@ -216,9 +214,8 @@ def merge_message(t, trailers):
 
 
 def finish_prepare(t, cfg, commit=True, message=None, trailers=None, force=False, no_queue_why=None, queued=False, into=None):
-    """A finish up to its merge: every refusal check first (a refusal changes nothing), then teardown and the
-    finish commit (on a worktree's branch, or in the checkout). Run again on a prepared task, it commits nothing
-    new. -> (output lines, {"commit", "merged": False, "trailers"})."""
+    """A finish up to its merge: every refusal check first (a refusal changes nothing), then teardown and the finish commit (on a worktree's branch, or
+    in the checkout). Run again on a prepared task, it commits nothing new. -> (output lines, {"commit", "merged": False, "trailers"})."""
     refuse_inside_worker()
     why, record, s = finish_checks(t, cfg, commit, force, queued, no_queue_why, into)
     if why:
@@ -234,8 +231,8 @@ def finish_prepare(t, cfg, commit=True, message=None, trailers=None, force=False
     out = teardown(cfg, t)
     res = {"commit": None, "merged": False, "trailers": trailers, "merged_in": orch_incommit.find(t, into)[0], "no_commit": not commit}
     if d.get("worktree") and not commit:
-        # --no-commit never creates a commit (no merge commit either) and never discards work: the worktree
-        # and its branch stay for Ve when they hold any, else they are removed (_kept_worktree). The symlinked links go, so a later `git add -A` there cannot sweep them in.
+        # --no-commit never creates a commit (no merge commit either) and never discards work: worktree and branch stay for Ve when they hold any, else
+        # they are removed (_kept_worktree). The symlinked links go, so a later `git add -A` there cannot sweep them in.
         worktree.unlink_links(wd, d.get("linked"))
         out += _kept_worktree(t.data)     # after teardown: its kept_backups
     elif d.get("worktree"):
@@ -319,8 +316,7 @@ def commit_exclude(path, d, droppings=()):
 
 
 def work_end(t):
-    """When the task's worker stopped writing: its last job's `ended_ts`, else (a runner that died without
-    recording its end) the job's meta.json mtime, its last recorded change. None without a job."""
+    """When the task's worker stopped writing: its last job's `ended_ts`, else (a runner that died) its meta's last change. None without a job."""
     job = t.last_job
     if job is None:
         return None
@@ -349,11 +345,10 @@ def _changed_at(path, rel):
 
 def checkout_refusal(t, cfg):
     """Why a checkout-mode finish commit is refused, or None. Checked before teardown, so a refusal changes
-    nothing. The checkout must still be on the branch the task started on (a repo that had commits then), and
-    every change the commit would take must be the task's: one made after the task's last job ended (mtime or
-    ctime later than `work_end`, `_changed_at`) cannot be the worker's, so it is Ve's (or another tool's) and is
-    never committed. Backups and `finish_exclude` droppings are left out of the commit anyway. Residuals: a change
-    Ve makes (or moves in) while the job runs cannot be told from the worker's; a clock set back; and anything
+    nothing. The checkout must still be on the branch the task started on (a repo that had commits then), and every change the commit would
+    take must be the task's: one made after the task's last job ended (mtime or ctime later than `work_end`, `_changed_at`) cannot be the
+    worker's, so it is Ve's (or another tool's) and is never committed. Backups and `finish_exclude` droppings are left out of the commit
+    anyway. Residuals: a change Ve makes (or moves in) while the job runs cannot be told from the worker's; a clock set back; and anything
     that touches a worker's file's inode later (chmod, an xattr) makes the finish refuse it (the safe side)."""
     d = t.data
     wd = d["workdir"]
@@ -432,8 +427,13 @@ def abandon_task(t, cfg, why):
         raise OrchestratorError(f"task {t.id} is {st}: a finished task cannot be abandoned")
     if mast_refusal(t):       # before the job is stopped: a refusal changes nothing
         raise OrchestratorError(mast_refusal(t))
-    if st == "running":
+    if st == "running":             # its first step is a write: refused before the signal. Not in `_abandon`: the runner's end is a write too
         jobs.stop(t.last_job)
+    return _abandon(t, cfg, why, st)
+
+
+@store_freeze.whole
+def _abandon(t, cfg, why, st):
     out = []
     try:   # beacon's wiring is ccbridge's: never leave it in Ve's checkout
         out += teardown(cfg, t)

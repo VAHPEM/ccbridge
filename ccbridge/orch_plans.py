@@ -6,7 +6,7 @@ import re
 import shutil
 import subprocess
 
-from . import config, jobs, ledgerio, names_store, orch_decisions, tasks
+from . import config, jobs, ledgerio, names_store, orch_decisions, store_freeze, tasks
 from .runner import beacon_env
 from .orch_base import (OperationFailed, OrchestratorError, beacon_paths, init_steps, ledger_op, refuse_inside_worker,
                         board_open, write_graph)
@@ -92,6 +92,7 @@ def _pairs(sets):
     return out
 
 
+@store_freeze.whole
 def adopt_config(bpy, bhome, run, t, sets):
     """An adopted run (`plan new --run`): the user's --set values go to the run (beacon's set_config, actor
     orchestrator); the plan's default verify_timeout only when the run has none of its own. -> report lines."""
@@ -133,8 +134,9 @@ def run_config(cfg, t, sets=(), why=""):
         except ledgerio.LedgerOpError as e:
             raise OrchestratorError(f"config refused: {e}")
         return r.get("config") or {}, []
-    r = ledger_op(cfg, t, "set_config", pairs=pairs) or {}
-    t.log_decision("config", t.id, ", ".join(f"{k}={v}" for k, v in pairs), why or "")
+    with store_freeze.write():      # the ledger and why: one write
+        r = ledger_op(cfg, t, "set_config", pairs=pairs) or {}
+        t.log_decision("config", t.id, ", ".join(f"{k}={v}" for k, v in pairs), why or "")
     return r.get("config") or {}, [k for k, _ in pairs]
 
 

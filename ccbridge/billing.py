@@ -20,7 +20,7 @@ import json
 import os
 import subprocess
 
-from . import api_relay, apiday, apikey, proctree
+from . import api_relay, apiday, apikey, proctree, store_freeze
 from .apiday import API, CHOICES, SUB
 LOCAL = "local"         # a `--model local` job (`localmodel`): a label only, never a choice
 SERVICE = apikey.NAME
@@ -248,7 +248,7 @@ def eureka_set(repo, pane, choice):
     import fcntl
     path = _store()
     path.parent.mkdir(parents=True, exist_ok=True)
-    with open(str(path) + ".lock", "a") as lk:
+    with store_freeze.write(path), open(str(path) + ".lock", "a") as lk:
         fcntl.flock(lk, fcntl.LOCK_EX)
         try:
             with open(path, encoding="utf-8") as f:

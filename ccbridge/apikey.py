@@ -18,7 +18,7 @@ import shutil
 import subprocess
 import sys
 
-from . import config
+from . import config, store_freeze
 
 NAME = "ccbridge-anthropic-api"
 CREDS = "/usr/bin/systemd-creds"
@@ -121,19 +121,20 @@ def store(value):
         raise OperationFailed("nothing was stored: systemd-creds could not encrypt the key and read it back")
     config.home().mkdir(parents=True, exist_ok=True)
     tmp = f"{path()}.{os.getpid()}.tmp"
-    try:
-        os.unlink(tmp)
-    except FileNotFoundError:
-        pass
-    try:
-        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
-        with os.fdopen(fd, "w", encoding="utf-8") as f:
-            f.write(blob)
-        os.replace(tmp, path())
-    except OSError:
-        if os.path.lexists(tmp):
+    with store_freeze.write(path()):
+        try:
             os.unlink(tmp)
-        raise
+        except FileNotFoundError:
+            pass
+        try:
+            fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+            with os.fdopen(fd, "w", encoding="utf-8") as f:
+                f.write(blob)
+            os.replace(tmp, path())
+        except OSError:
+            if os.path.lexists(tmp):
+                os.unlink(tmp)
+            raise
 
 
 # --- the command -------------------------------------------------------------------------------------------------
@@ -171,11 +172,13 @@ def cmd_apikey(args):
     if args.op == "set":
         if why := trouble():                # before anybody types a key
             raise OrchestratorError(f"nothing was stored: {why}")
+        store_freeze.look()                 # an import under way refuses it: also before
         store(_ask())
         print("API key: stored, encrypted for this user on this machine (jobs use it with `ccbridge config api_billing=true`)")
         return 0
     try:
-        os.unlink(path())
+        with store_freeze.write(path()):
+            os.unlink(path())
         print("API key: removed; jobs use the subscription")
     except FileNotFoundError:
         print("API key: none was stored")

@@ -292,12 +292,14 @@ def save_notrec(home, items, now=None):
         except kv.store.orch_base.OrchestratorError:       # away, or a dry run where nothing may be written
             pass
         return
+    from . import store_freeze
     path = os.path.join(str(home), NOTREC)
     tmp = f"{path}.tmp{os.getpid()}"
-    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o600)
-    with os.fdopen(fd, "w", encoding="utf-8") as fh:
-        json.dump({"at": time.time() if now is None else now, "items": items}, fh, ensure_ascii=False)
-    os.replace(tmp, path)
+    with store_freeze.write(path):
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            json.dump({"at": time.time() if now is None else now, "items": items}, fh, ensure_ascii=False)
+        os.replace(tmp, path)
 
 
 def notrec(home):

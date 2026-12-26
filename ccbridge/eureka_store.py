@@ -17,7 +17,7 @@ import os
 import re
 from pathlib import Path
 
-from . import config, jobs
+from . import config, jobs, store_freeze
 from .eureka_rule import METHODS, RULE_KEYS, check_rule, rule_defaults  # noqa: F401 - the pure rule schema
 from .orch_base import OrchestratorError
 
@@ -143,12 +143,11 @@ def write_file(path, text, mode=0o600):
     path = Path(path)
     path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     tmp = path.with_name(f"{path.name}.tmp{os.getpid()}")
-    fd = os.open(str(tmp), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
     try:
-        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+        with store_freeze.write(path), open(tmp, "w", encoding="utf-8", opener=lambda p, how: os.open(p, how, 0o600)) as fh:
             fh.write(text)
-        os.chmod(tmp, mode)
-        os.replace(tmp, path)
+            os.chmod(tmp, mode)
+            fh.flush(), os.replace(tmp, path)
     except BaseException:
         with contextlib.suppress(OSError):
             os.unlink(tmp)
@@ -157,11 +156,12 @@ def write_file(path, text, mode=0o600):
 
 def _append(path, text):
     """O_APPEND write; the caller holds the file's own flock."""
-    fd = os.open(str(path), os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600)
-    try:
-        os.write(fd, text.encode("utf-8"))
-    finally:
-        os.close(fd)
+    with store_freeze.write(path):
+        fd = os.open(str(path), os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600)
+        try:
+            os.write(fd, text.encode("utf-8"))
+        finally:
+            os.close(fd)
 
 
 def read_only(path):

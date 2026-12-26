@@ -15,7 +15,7 @@ import hashlib
 import os
 import re
 
-from . import ledgerio, review_check, review_need, tasks
+from . import ledgerio, review_check, review_need, store_freeze, tasks
 from .orch_base import OrchestratorError, beacon_paths, ledger_state
 
 KEY = "step_verdicts"       # the implementer's task.json
@@ -213,8 +213,9 @@ def settle(cfg, impl, rev):
                            "or proposed again); left to the orchestrator")
                 continue
             note = f"judged by review {rev.id}: holds: {kept[p['id']]['why']}"
-            orchestrator.ledger_op(cfg, impl, "verify", problem=p["id"], accept=True, note=note)
-            impl.log_decision("by rule: verify", p["id"], f"accepted: {note}", "config next_step=all: a step without a check command")
+            with store_freeze.write():      # the ledger and why: one write
+                orchestrator.ledger_op(cfg, impl, "verify", problem=p["id"], accept=True, note=note)
+                impl.log_decision("by rule: verify", p["id"], f"accepted: {note}", "config next_step=all: a step without a check command")
             out.append(f"{p['id']}: settled: the review {rev.id} says it holds")
     except (ledgerio.LedgerOpError, OrchestratorError, OSError) as e:
         out.append(f"a step was not settled by rule ({_line(e, 300)}); left to the orchestrator")

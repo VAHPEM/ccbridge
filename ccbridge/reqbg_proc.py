@@ -19,7 +19,7 @@ import sys
 import time
 from pathlib import Path
 
-from . import box, box_check, config, proctree, reqbg_bwrap
+from . import box, box_check, config, proctree, reqbg_bwrap, store_freeze
 
 PKG_PARENT = str(Path(__file__).resolve().parent.parent)      # `-m ccbridge.reqbg_proc` imports from here
 OWN_VARS = ("CCBRIDGE_HOME", config.FORBID_VAR)               # the wrapper's own: never the run's
@@ -240,6 +240,7 @@ def _own_start(rid, name, token):
         return f"its record could not be written: {e}" if stored else None    # without a pid there it would be started twice
 
 
+@store_freeze.runner        # how the run ended must not be lost to an import
 def main(argv):
     rid, name, token, cwd = argv[:4]
     run = argv[5:] if len(argv) > 4 and argv[4] == "--" else argv[4:]

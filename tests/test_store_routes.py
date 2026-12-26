@@ -32,15 +32,16 @@ def new(asked="", **fields):
     return t
 
 
-def ran(t, tmp_path=None, model=None, verdicts=(), usd=0.5):
+def ran(t, tmp_path=None, model=None, verdicts=(), usd=0.5, over=True):
     """A job of `t` that ran for 2 s and spent something; `verdicts`: (problem, verdict) of the run."""
     j = jobs.new_job("j", "beacon", model=model or t.data.get("model"), task=t.id)
     t.add_job(j)
     store_routes.started(t, j, None, status="active")
-    j.update(status="done", started_ts=100.0, ended_ts=102.0)
     usage = dict({k: 250 for k in store_routes.jobtokens.FIELDS}, total=1000, usd=usd, sessions=1, ctx=0,
                  usd_by_session={j.id: usd}, usd_own_by_session={})
-    jobs.write_json(j.p("result.json"), {"usage": usage})
+    j.update(status="running", started_ts=100.0)
+    if over:
+        j.end("done", {"usage": usage}, ended_ts=102.0)
     if verdicts:
         run = tmp_path / "run"
         run.mkdir(exist_ok=True)
@@ -116,9 +117,7 @@ def test_store_routes_change_of_model_that_fails_changes_nothing(on):
 def test_store_routes_facts_are_read_before_the_transaction(on, tmp_path):
     """A lost job: its numbers come from its files, its state from `ps`; the task's row is not locked meanwhile."""
     t = new(model="sonnet")
-    j = ran(t, tmp_path)
-    j.p("result.json").unlink()
-    j.update(status="running", ended_ts=None)
+    j = ran(t, tmp_path, over=False)
     j.p("runner.pid").write_text(str(os.getpid()))
     seen, start, read = [], subprocess.run, store_routes.jobtokens.of_job
 
@@ -169,13 +168,13 @@ def test_store_routes_unreadable_numbers_never_stop_an_end(on, tmp_path):
 
 def test_store_routes_a_worker_writes_none(on, monkeypatch):
     t = new(model="opus")
+    j = jobs.new_job("j", "beacon", model="opus", task=t.id)
     before = whole(on), routes(on, "to_jsonb(routes)::text")
 
     def refuse():
         raise orch_base.OrchestratorError("inside a worker")
     monkeypatch.setattr(orch_base, "refuse_inside_worker", refuse)
     store_tasks._passed.clear()
-    j = jobs.new_job("j", "beacon", model="opus", task=t.id)
     for call in (lambda: store_routes.again(t, "sonnet"), lambda: store_routes.started(t, j, None, status="active"),
                  lambda: t.update(status="done"), lambda: new("opus", model="opus", title="b")):
         with pytest.raises(orch_base.OrchestratorError, match="inside a worker"):

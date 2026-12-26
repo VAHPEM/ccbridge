@@ -108,7 +108,7 @@ def orphans(since, adopter=None, meta=None, unsure=None):
         e = epoch(st)
         if e is not None and since is not None and e >= since and int(f[0]) not in (os.getpid(), 1):
             out.append((int(f[0]), st, f[9]))
-    return out
+    return [(p, *row) for p, row in procenv.named({p: row for p, *row in out}, 1).items()]     # one of ccbridge's own that only starts: `OWN`
 
 
 def _inside(path, dirs):
@@ -117,11 +117,13 @@ def _inside(path, dirs):
 
 
 def _other_job_dirs(mine):
-    """{working dir: meta} of the other running jobs (one job per working tree)."""
+    """{working dir: meta} of the other running jobs (one job per working tree). None: the store does not answer, any folder may be another's."""
+    from . import jobs, orch_base
     try:
-        from . import jobs
         metas = [j.meta for j in jobs.active_jobs()]
         dirs = {os.path.realpath(m["cwd"]): m for m in metas if m.get("cwd")}
+    except orch_base.OperationFailed:
+        return None
     except Exception:     # noqa: BLE001
         return {}
     home = os.path.realpath(os.path.expanduser("~"))
@@ -181,6 +183,8 @@ def held(table, adopter, since, dirs, tag):
     where = cwds(list(found)) if found else {}
     found = {p: st for p, st in found.items() if p in where and _inside(where[p], dirs) and _shed(p, tag)}
     jobs_ = _other_job_dirs(dirs) if found else {}
+    if jobs_ is None:
+        return {p: st for p, st in found.items() if tag in table[p][3]}
     return {p: st for p, st in found.items() if not _theirs(where[p], st, table[p][3], dirs, _seen(jobs_, p, table), tag)}
 
 
@@ -213,7 +217,9 @@ def strays(dirs, since, spare=(), tag=None, spared=None, adopter=None, meta=None
     kill, listed = {}, []
     for pid, st, cmd in found:
         ours = bool(dirs) and _own_group(pid, table) and pid in where and _inside(where[pid], dirs)
-        others = _seen(running, pid, table)
+        if running is None and not (pid in table and tag in table[pid][3]):
+            ours = False                                    # maybe a neighbour's: said, not killed
+        others = _seen(running or {}, pid, table)
         if ours and _theirs(where[pid], st, table[pid][3], dirs, others, tag):
             continue                                        # another running job's: its own sweep decides
         shed = ours and _shed(pid, tag)
@@ -266,7 +272,9 @@ def environments():
     """-> {pid: (start, env)} of every process: env = the text `ps -E` adds past the plain command line, "" when
     it adds none (a platform binary's environment is hidden, or it is empty); None when ps -E failed.
     Linux (`procenv.rows`): a process whose environment could not be read is left out."""
-    withenv, plain = proctree._ps(proctree.PS_CMD), proctree._ps(proctree.PS_NOENV)
+    from . import procenv
+    withenv = proctree._ps(proctree.PS_CMD)
+    plain = procenv.plain(withenv, lambda _env: proctree._ps(proctree.PS_NOENV))
     if withenv is None or plain is None:
         return None
     out = {}

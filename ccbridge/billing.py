@@ -258,12 +258,15 @@ def pane_argv(spec):
 def spend(days=1, now=None):
     """API jobs per day: [(YYYY-MM-DD, jobs, usd)] for the last `days` days, today first. A job counts on the day it
     was created (its id's date), its cost from its result (Claude Code's `total_cost_usd`, beacon's sum of them)."""
-    from . import jobs
+    from . import jobs, tasks
     today = (now or datetime.datetime.now()).date()
     want = [(today - datetime.timedelta(days=i)).strftime("%Y%m%d") for i in range(days)]
     out = {d: [0, 0.0] for d in want}
     root = jobs.config.jobs_dir()
-    names = os.listdir(root) if root.is_dir() else []
+    if tasks.on():
+        names = [j.id for j in jobs.all_jobs()]
+    else:
+        names = os.listdir(root) if root.is_dir() else []
     for name in names:
         day = name[:8]
         if day not in out:

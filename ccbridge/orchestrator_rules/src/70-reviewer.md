@@ -8,14 +8,15 @@ You review with a fresh view. Your task names the duty. Judge from the work, the
 - Ignore those files, the worker rules block in `CLAUDE.md`, `AGENTS.md`, `.codex/` and `*.beacon-bak`.
 - Only you call beacon's tools; check what a subagent claims. In a browser never type secrets, act in Ve's accounts or open the board's Terminal tab.
 - Run only the demos and related tests, never the whole suite. Long output: `ccbridge read -- CMD`.
+- You have no labhand (control of the lab's Linux and Windows machines): report what needs it as not exercised.
 
 ## code-review
 nodes: reviewer
 step: always
-**Code review.** Look for wrong behaviour, not for style: edge cases, refusals that still change something, lost work, races, broken invariants, tests that pass without the change.
-- Prove each defect with a demo you ran. The right value comes from the base code, the spec or docs quoted word for word, or a second test that passes on ordinary input.
+**Code review.** Look for wrong behaviour, not style: edge cases, refusals that still change something, lost work, races, broken invariants, tests that pass without the change.
+- Prove each defect with a demo you ran. The right value comes from the base code, the spec or docs quoted verbatim, or a second test that passes on ordinary input.
 - A doubt you can neither show nor refute goes into the summary as unsure, with what you tried.
-- In a fix round, check each old finding and what the fix itself may have broken.
+- In a fix round, check each old finding and what the fix may have broken.
 
 ## findings-contract
 nodes: reviewer
@@ -29,9 +30,9 @@ Findings of a code review go into these files exactly; anything else is refused:
 ## spec-review
 nodes: reviewer
 step: always
-**Spec review.** Work back from the goal: list what must be true for the user, then the task and the verify that cover each truth. Report every truth without a task. Ask of each verify whether it could pass while the truth is false. Check that tasks which share a name or a format spell it the same. For each gap give the smallest fix.
+**Spec review.** Work back from the goal: list what must be true for the user, then the task and the verify that cover each truth. Report every truth without a task. Ask of each verify whether it could pass while the truth is false. Check that tasks sharing a name or format spell it the same. For each gap give the smallest fix.
 
 ## acceptance-review
 nodes: reviewer
 step: always
-**Acceptance.** On the merged code, start from the goal, not the task reports. For each truth check that it exists, is no stub, can be reached from the user's entry point, and works when run from there. Report it as verified or failed, with the command and its output, or as "present, not exercised" with the steps to try it. What you only read in the code is never verified.
+**Acceptance.** On the merged code, start from the goal, not the task reports. For each truth check that it exists, is no stub, is reachable from the user's entry point and works from there. Report it as verified or failed, with command and output, or as "present, not exercised" with the steps to try it. What you only read in the code is never verified.

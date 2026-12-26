@@ -372,12 +372,13 @@ import os, sys, time, unittest
 from pathlib import Path
 import chrome_page, tmp_owner
 import mast_task_bases, term_helpers, test_ccbridge, test_merge_queue, test_names, test_names_backfill, test_overview_wake
-import test_overview_watch, test_stray_noise, test_termlaunch, test_watch_cursor, test_webapi, test_windows, test_worker_mcp
+import test_overview_watch, test_stray_noise, test_termlaunch, test_watch_cursor, test_webapi, test_worker_mcp
 import deskapp_fakes, test_remote_access, test_suite_guard_owner, test_term_pane_names, test_webusage
 from test_handoff_mine_pane import short
 from test_pane_restore import env
 sys.path.insert(0, os.path.join(os.path.dirname(tmp_owner.__file__), "tools", "model_bakeoff"))
-import relay
+sys.path.insert(0, os.path.join(os.path.dirname(tmp_owner.__file__), "macos"))
+import relay, test_windows
 ALL = [mast_task_bases.Rev3Unit, term_helpers.TermBase, test_ccbridge.Base, test_merge_queue.MQBase, test_names.NamesBase,
        test_names_backfill.BackfillBase, test_overview_wake.Base, test_overview_watch.Base, test_stray_noise.StrayBase,
        test_termlaunch.TermBase, test_watch_cursor.Base, test_webapi.WebBase, test_windows.WinBase, test_worker_mcp.Base,
@@ -483,7 +484,10 @@ OWN_SWEEP = {"box_trial", "claude_plan", "run_parallel", "store_bench", "store_c
 def unowned_shared(folder):
     """["module.name:line"]: a call that makes a temporary folder or file without an owner, in code of `folder` that another
     file there imports: the imported name itself, or what that uses in its own module (a base class, a fixture, a function)."""
-    trees = {f.stem: ast.parse(f.read_text(encoding="utf-8")) for f in folder.rglob("*.py")}
+    trees = {}
+    for f in sorted(folder.rglob("*.py")):
+        tree = ast.parse(f.read_text(encoding="utf-8"))
+        trees.setdefault(f.stem, ast.Module([], [])).body.extend(tree.body)        # two files of one name (conftest): both count
     used = collections.defaultdict(set)                         # module -> the names other files take from it
     for me_, tree in trees.items():
         alias = {}
@@ -798,13 +802,13 @@ def test_rules_tell_a_worker_where_scratch_files_go(node, monkeypatch, tmp_path)
     """In the text its session starts with, not only in the source file."""
     monkeypatch.setenv("CCBRIDGE_HOME", str(tmp_path / "ccb"))
     text = contract.beacon_prompt("t1", "the task", node=node)
-    assert text.count("- Scratch files: one folder from `mktemp -d`, removed before you end; never a hand-named one in `/tmp`.") == 1
+    assert text.count("- Scratch: one folder from `mktemp -d`, removed before you end; never a hand-named one in `/tmp`.") == 1
 
 
 @pytest.mark.parametrize("node", ["orchestrator", "app"])
 def test_rules_tell_an_orchestrator_where_scratch_files_go(node):
     text, packed = rulepack.rules(node)
-    assert packed and text.count("scratch files in `~/.ccbridge/scratch/`, never in a folder in `/tmp`; remove large ones at the end.") == 1
+    assert packed and text.count("scratch files in `~/.ccbridge/scratch/`, never in `/tmp`; remove large ones at the end.") == 1
 
 
 def test_rules_stay_within_the_caps():

@@ -224,7 +224,7 @@ def start(job, argv, env):
 
 def _start(job, argv, launch):
     """-> "" when the job runs in its unit, else why it does not (and never will: the launch file is taken back)."""
-    from . import autostart_linux
+    from . import autostart_linux, orch_base
     said, cut = "", None
     for n in range(1, NAMES + 1):
         name = f"ccb-job-{job.id}{'' if n == 1 else f'.{n}'}.service"
@@ -243,7 +243,7 @@ def _start(job, argv, launch):
         there, late = _await_pid(job, name)         # the unit took it, whatever systemd-run said
         cut = cut or late
     if there:
-        with contextlib.suppress(OSError):          # a full disk: the job runs all the same, and the runner notes this too
+        with contextlib.suppress(OSError, orch_base.OperationFailed):   # a full disk, the store away: the job runs, and the runner notes this too
             job.update(**fields(job.id, job.runner_pid))    # {} when it has ended
     elif not cut:
         autostart_linux.systemctl("stop", name)     # it must not begin after this start was reported as failed
@@ -268,9 +268,7 @@ def finish(job, wait=10.0):
     if _folder(meta):
         return [f"unit {meta['unit']} not stopped ({rc}): {out}"]
     if job.meta.get("status") in jobs.ACTIVE:       # the runner hung: it can no longer say how the job ended
-        if not job.result:
-            jobs.write_json(job.p("result.json"), {"status": "stopped", "exit_code": None, "why": "its runner did not end when asked"})
-        job.update(status="stopped", ended=jobs.now_iso(), ended_ts=time.time())
+        job.end("stopped", None if job.result else {"status": "stopped", "exit_code": None, "why": "its runner did not end when asked"})
     return [f"stopped unit {meta['unit']}"]
 
 

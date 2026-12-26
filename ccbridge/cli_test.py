@@ -26,7 +26,11 @@ def cmd_test(args):
             return testenv_wire.ask(sock, args.args, args.repo, args.env_from_tree)
         job = logs.identity()[1]
         if job is not None:
-            raise testenv.SetupError(testenv_broker.why_none(jobs.Job(config.jobs_dir() / job).meta))
+            try:
+                meta = jobs.Job(config.jobs_dir() / job).meta
+            except orchestrator.OrchestratorError:          # in the box there is no store
+                meta = {}
+            raise testenv.SetupError(testenv_broker.why_none(meta))
         orchestrator.refuse_inside_worker()
         return testenv.run(args.repo, args.args, args.env_from_tree)
     except testenv.SetupError as e:

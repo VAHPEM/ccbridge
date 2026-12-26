@@ -16,7 +16,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import plugin_checkouts  # noqa: E402
 from mast_task_bases import WHY, AutoBase  # noqa: E402
 
-from ccbridge import cli, ext, jobs, orchestrator, runner, tasks, untrusted, windows  # noqa: E402
+from ccbridge import cli, ext, jobs, orchestrator, runner, tasks, untrusted  # noqa: E402
+from ccbridge.macos import windows  # noqa: E402
 
 UNTRUSTED = (("--allow-labhand",), ("--untrusted", "files from a USB drive", "--allow-labhand"),
              ("--hold", "kali", "--allow-labhand"))
@@ -431,8 +432,14 @@ API_V1_HOOKS_CALLED = frozenset((
 
 
 def _core_files():
-    """ccbridge/*.py without the shims of the moved modules."""
-    return [p for p in sorted((ROOT / "ccbridge").glob("*.py")) if p.stem not in MOVED]
+    """ccbridge/*.py without the shims of the moved modules, and ccbridge/macos/*.py."""
+    code = ROOT / "ccbridge"
+    return [p for p in sorted(code.glob("*.py")) if p.stem not in MOVED] + sorted((code / "macos").glob("*.py"))
+
+
+def _core_name(p):
+    """`macos/windows.py`, not `windows.py`: a file's path in ccbridge/."""
+    return p.relative_to(ROOT / "ccbridge").as_posix()
 
 
 def _const(node):
@@ -452,8 +459,8 @@ def hooks_core_calls():
     out = {}
 
     def add(h, p, n):
-        if h and f"{p.name}:{n.lineno}" not in out.get(h, []):
-            out.setdefault(h, []).append(f"{p.name}:{n.lineno}")
+        if h and f"{_core_name(p)}:{n.lineno}" not in out.get(h, []):
+            out.setdefault(h, []).append(f"{_core_name(p)}:{n.lineno}")
     for p in _core_files():
         tree = ast.parse(p.read_text(encoding="utf-8"))
         for fn in [tree] + [n for n in ast.walk(tree) if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))]:
@@ -534,7 +541,7 @@ class TestPluginGates(unittest.TestCase):
                         [n.module or ""] + [a.name for a in n.names] if isinstance(n, ast.ImportFrom) else [])
                 if any(m.split(".")[0] in MOVED + ("ccbridge_mast",) or m.startswith("ccbridge_mast")
                        or m.split(".")[-1] in MOVED for m in mods):
-                    bad.append(f"{p.name}:{n.lineno}")
+                    bad.append(f"{_core_name(p)}:{n.lineno}")
         self.assertEqual(bad, [])
 
     def test_plugin_single_writer_no_state_files_no_start_lock(self):

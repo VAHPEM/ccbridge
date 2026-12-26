@@ -19,7 +19,7 @@ import os
 import stat
 from pathlib import Path
 
-from . import config, proctree, repoid, resources, store, store_people, tasks, termdelete, termforget, termguard as guard, termrepos as tr
+from . import config, jobs, proctree, repoid, resources, store, store_people, tasks, termdelete, termforget, termguard as guard, termrepos as tr
 
 HISTORY = "ccbridge history "
 
@@ -102,12 +102,12 @@ def _history(d, doc):
         _refuse("the manifest's list of tasks does not fit its moves")
     if len({b for *_x, b in out}) != len(out):
         _refuse("the manifest names a folder twice")
-    for kind, name, at, _src in out:
+    for kind, name, at, src in out:
         if _folder(os.path.join(d, kind)) is False and os.path.lexists(os.path.join(d, kind)):
             _refuse(f"{os.path.join(d, kind)} is not a plain folder")
         if not os.path.lexists(at):
             continue
-        whose = name if kind != "jobs" else _json(os.path.join(at, "meta.json")).get("task")
+        whose = name if kind != "jobs" else (jobs.Job(src).meta if tasks.on() else _json(os.path.join(at, "meta.json"))).get("task")
         if whose not in listed or not _folder(at):
             _refuse(f"{at} is not a folder of a task of this manifest")
         if kind == "tasks" and not doc.get("store") and not termforget.same_repo(_json(os.path.join(at, "task.json")).get("repo"), doc["repo"]):

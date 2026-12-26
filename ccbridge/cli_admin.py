@@ -6,7 +6,7 @@ import shutil
 import subprocess
 import sys
 
-from . import __version__, billing, config, jobs, logs, orchestrator, proctree, tasks, untrusted, windows, winprofile, winstart
+from . import __version__, billing, config, jobs, logs, orchestrator, proctree, tasks, untrusted
 from .orchestrator import OrchestratorError
 from .cli_base import UsageError, _executable, find_claude
 
@@ -14,6 +14,7 @@ from .cli_base import UsageError, _executable, find_claude
 def cmd_cleanup(args):
     if not args.dry_run:
         orchestrator.refuse_inside_worker()     # closing windows acts for Ve
+    from .macos import windows      # at the command's start: Linux loads it for `cleanup` only
     rep = windows.cleanup(dry_run=args.dry_run)
     for line in windows.report_lines(rep, args.dry_run):
         print(line)
@@ -32,7 +33,8 @@ def cmd_cleanup(args):
 
 
 def cmd_window_internal(args):
-    """Hidden `_window`: steps run inside Terminal windows (see windows.py)."""
+    """Hidden `_window`: steps run inside Terminal windows (see macos/windows.py)."""
+    from .macos import windows
     if args.op == "close":
         return windows.close_job_window(jobs.resolve(args.job), args.tty)
     if args.op == "wait":
@@ -285,6 +287,7 @@ def cmd_doctor(args):
     from . import tmpspace
     row(*tmpspace.doctor_row())
     if sys.platform == "darwin":
+        from .macos import winprofile, winstart
         level, detail = winstart.doctor_row(shutil.which)
         row(level, "Terminal windows", detail)
         level, detail = winprofile.profile_drift()

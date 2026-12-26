@@ -10,11 +10,12 @@ from contextlib import redirect_stdout
 from pathlib import Path
 from unittest import mock
 
-ROOT = Path(__file__).resolve().parent.parent
+ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 
 import tmp_owner  # noqa: E402
-from ccbridge import cli, jobs, view, windows  # noqa: E402
+from ccbridge import cli, jobs, view  # noqa: E402
+from ccbridge.macos import windows  # noqa: E402
 
 DENIED = "execution error: Not authorized to send Apple events to Terminal. (-1743)"
 

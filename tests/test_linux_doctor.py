@@ -58,8 +58,8 @@ class Base(unittest.TestCase):
                   mock.patch("ccbridge.cli_pause.doctor_row", lambda row: None),
                   mock.patch.object(reqbg_bwrap, "probe", lambda home=None: None),
                   mock.patch.object(orchestrator, "usage_waits", lambda cfg: []),
-                  mock.patch.object(cli_admin.winstart, "doctor_row", lambda which: ("OK", "open")),
-                  mock.patch.object(cli_admin.winprofile, "profile_drift", lambda: ("OK", "clean"))):
+                  mock.patch("ccbridge.macos.winstart.doctor_row", lambda which: ("OK", "open")),
+                  mock.patch("ccbridge.macos.winprofile.profile_drift", lambda: ("OK", "clean"))):
             p.start()
             self.addCleanup(p.stop)
 

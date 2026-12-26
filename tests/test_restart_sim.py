@@ -17,7 +17,7 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from test_tasks import TaskBase, git  # noqa: E402
 
-from ccbridge import (bootinfo, config, jobs, orch_base, orch_comm, orch_ident, orch_owner,  # noqa: E402
+from ccbridge import (bootinfo, config, jobs, jobstop, orch_base, orch_comm, orch_ident, orch_owner,  # noqa: E402
                       orchestrator, recover, tasks)
 from ccbridge.cli_watch import event_line  # noqa: E402
 
@@ -32,7 +32,7 @@ def kill9(j):
         time.sleep(0.05)
     assert j.meta.get("status") == "running", j.meta.get("status")
     pid = j.runner_pid or j.meta.get("runner_pid")
-    tree = list(jobs.descendants(pid))
+    tree = list(jobstop.descendants(pid))
     try:
         os.killpg(os.getpgid(pid), signal.SIGKILL)      # the runner's own session: runner and child at once
     except (ProcessLookupError, PermissionError):

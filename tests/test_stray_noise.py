@@ -19,6 +19,7 @@ from pathlib import Path
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+import store_both  # noqa: E402
 from ccbridge import cli, config, jobkill, jobs, jobstray, orch_board, proctree  # noqa: E402
 
 ST = "Wed Nov 25 19:23:53 2026"
@@ -189,7 +190,7 @@ class TestStrayNoiseAck(StrayBase):
         self.assertEqual(code, 0, out)
         self.assertIsNone(jobstray.summary())
         self.assertEqual([r[0] for r in self.doctor_rows()], ["INFO"])
-        data = json.loads(self.ackfile().read_text())
+        data = store_both.doc(self.ackfile())
         self.assertEqual({(r["pid"], r["start"]) for r in data["acked"]}, set(LIVE.items()))
         self.assertEqual([p.name for p in Path(self.tmp).iterdir() if ".tmp" in p.name], [])   # write_json: atomic
 
@@ -260,7 +261,7 @@ class TestStrayNoiseAck(StrayBase):
         self.cc("stray", "ack", "21224")
         del self.live[21224]
         self.cc("stray", "ack", "21253")
-        pids = [r["pid"] for r in json.loads(self.ackfile().read_text())["acked"]]
+        pids = [r["pid"] for r in store_both.doc(self.ackfile())["acked"]]
         self.assertEqual(pids, [21253])
 
 

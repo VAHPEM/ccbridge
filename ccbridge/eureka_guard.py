@@ -19,7 +19,7 @@ import json
 import os
 import time
 
-from . import config, jobs, repoid_now, tasks
+from . import config, eureka_docs, jobs, repoid_now, tasks
 
 
 @contextlib.contextmanager
@@ -79,7 +79,7 @@ def pane_listed(top) -> bool:
         # open REQs, waiting markers) that name this checkout
         from . import termrepos
         names = [r.get("path") for r in termrepos._read_registry()] + [repoid_now.of(r) for r in eureka_pane.open_reqs()]
-        names = {os.path.realpath(p) for p in names + [rp for rp, _ in waiting_panes()] if isinstance(p, str) and p}
+        names = {os.path.realpath(p) for p in names + [x[0] for x in waiting_pids(strict=True)] if isinstance(p, str) and p}
         return any(_on(cid, p) and eureka_pane.is_open(p) for p in names)
     except Exception:  # noqa: BLE001 - an unreadable pane state counts as listed: the safe side is a worktree
         return True
@@ -193,6 +193,8 @@ def wait_text(real, tid) -> str:
 
 def mark_waiting(real, tid, pid=7) -> str:
     """Record that the Eureka `pid` of `real` waits for task `tid` ("" = leftover wiring). -> "waiting: <why>"."""
+    if tasks.on():
+        return "waiting: " + wait_text(real, tid) + eureka_docs.mark(os.path.realpath(real), tid, pid)
     _wait_dir().mkdir(parents=True, exist_ok=True, mode=0o700)
     jobs.write_json(_marker(real, pid), {"repo": os.path.realpath(real), "task": tid or "", "since": time.time(),
                                          **({"pid": pid} if pid != 7 else {})})
@@ -200,6 +202,8 @@ def mark_waiting(real, tid, pid=7) -> str:
 
 
 def clear_waiting(real, pid=7) -> None:
+    if tasks.on():
+        return eureka_docs.clear(os.path.realpath(real), pid)
     try:
         os.unlink(_marker(real, pid))
     except OSError:
@@ -211,8 +215,11 @@ def waiting_panes() -> list:
     return [(real, tid) for real, tid, _pid in waiting_pids()]
 
 
-def waiting_pids() -> list:
-    """[(real repo, task id or "", pid)] of every Eureka that waits (malformed markers skipped)."""
+def waiting_pids(strict=False) -> list:
+    """[(real repo, task id or "", pid)] of every Eureka that waits (malformed markers skipped). Config `store` on: the rows
+    (`eureka_docs`); a store that is away: none, so none is opened (`strict`: raises)."""
+    if tasks.on():
+        return eureka_docs.waiting(strict)
     from . import eureka_ids
     out, base = [], _wait_dir()
     try:

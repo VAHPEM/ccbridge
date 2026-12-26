@@ -16,7 +16,7 @@ import store_cluster
 import test_ccbridge
 from timing_gate import sitecustomize
 
-from ccbridge import box, config, orch_base, orch_ident, store, store_people, tasks
+from ccbridge import box, config, orch_base, orch_ident, store, store_kv, store_people, tasks
 
 GONE = ("task.json", "spec.md", "checklist.md", "decisions.md", "progress.md", "decisions.json", "review_need.json", "task.lock", "decisions.lock")
 EUREKA_GONE = ("goal.json", "req.json", "idea.json", "bg.json", "brief.md", "clarifications.md", "rule.json", "analysis.json", "result.json", "result.md",
@@ -112,6 +112,34 @@ def book(t, text):
         t.p("decisions.md").write_text(text, encoding="utf-8")
 
 
+def doc(path):
+    """A single document as it is saved now: the file `path`, or (store on) its row."""
+    if not tasks.on():
+        with open(path, encoding="utf-8") as fh:
+            return json.load(fh)
+    return store_kv.read(key_of(path))
+
+
+def put_doc(path, d):
+    """The document says `d` now; None: there is none."""
+    if tasks.on():
+        store_kv.change(key_of(path), lambda _d: d)
+    elif d is None:
+        os.unlink(path)
+    else:
+        with open(path, "w", encoding="utf-8") as fh:
+            json.dump(d, fh)
+
+
+def key_of(path):
+    folder, name = os.path.split(str(path))
+    return "ab." + name[:-5] if os.path.basename(folder) == "ab" else DOCS[name]()
+
+
+DOCS = {"stray_ack.json": lambda: "stray_ack", "stopall-notrec.json": lambda: "stopall.notrec", "pause.json": lambda: store_kv.mine("pause"),
+        "sched_closed.json": lambda: "eureka.sched_closed", "stopall.json": lambda: store_kv.mine("stopall"), "pause-models.json": lambda: "pause.models"}
+
+
 @contextlib.contextmanager
 def down(home):
     """The server of this home is away: its socket's folder is an empty one."""
@@ -130,6 +158,38 @@ def down(home):
         yield
     finally:
         put(was)
+
+
+@contextlib.contextmanager
+def answer_lost(home, when, saved):
+    """The answer to the first COMMIT for which `when(tx)` is true never comes, and the server is away from then on. `saved`: whether the server
+    made that change. -> a list with one entry once it happened."""
+    real, hit, away = store.Writer.transaction, [], down(home)
+
+    class Undo(Exception):
+        pass
+
+    @contextlib.contextmanager
+    def transaction(self, wait=store.WAIT):
+        now = False
+        try:
+            with real(self, wait) as tx:
+                yield tx
+                now = not hit and bool(when(tx))
+                if now and not saved:
+                    raise Undo
+        except Undo:
+            pass
+        if now:
+            hit.append(1)
+            away.__enter__()
+            raise store.Down("the connection broke while saving")
+    with mock.patch.object(store.Writer, "transaction", transaction):
+        try:
+            yield hit
+        finally:
+            if hit:
+                away.__exit__(None, None, None)
 
 
 def side_by_side(*fns):

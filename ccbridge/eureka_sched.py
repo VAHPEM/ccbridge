@@ -19,7 +19,7 @@
    are never closed for memory. Such a reopen also waits while this boot's pane restore is held or waits
    (`termrestore.status()`: `pane restore (<why>)`, `_restore_hold`); a first open or `eureka open` does not. Wiring: the first owner to pass those checks gets the repo's one marker from
    `ensure_open` and nobody opens; once it is gone the waiting Eurekas open through the same checks (no retry).
-Each (repo, owner) wait reason that changes is logged once (`logs.write`; state `<home>/eureka/sched.json`).
+Each (repo, owner) wait reason that changes is logged once (`logs.write`; state `<home>/eureka/sched.json`; all documents: `eureka_docs`).
 Until the role gate knows owners (`eureka_ids.gate_ready`) every REQ is the shared Eureka's, as before.
 `why(cfg, repo, owner)` is the read-only reason (Eureka tab, watch): it never opens, closes or writes.
 Standard library only."""
@@ -29,7 +29,7 @@ import time
 from contextlib import contextmanager
 from datetime import datetime
 
-from . import config, eureka_ids, eureka_release, eureka_sleep, jobs, repoid_now, tasks
+from . import config, eureka_docs, eureka_ids, eureka_release, eureka_sleep, jobs, repoid_now, tasks
 
 MAX_DEFAULT = 6                      # Ve: "6 (= số pane)"; also the ceiling of `eureka_max`
 OPEN_PER_ROUND = 2                   # opens a round at most: a tick never spends minutes opening
@@ -247,11 +247,7 @@ def _markers(want, real, lines):
     "(task X ended or moved)" note of the open that follows; a marker or note whose folder is gone or whose owner
     has no open REQ is dropped."""
     from . import eureka_guard
-    marks, ended, p = {}, {}, config.home() / "eureka" / "sched_ended.json"
-    old = jobs.read_json(p, [])
-    for x in old if isinstance(old, list) else []:
-        if isinstance(x, list) and len(x) == 3 and isinstance(x[0], str):
-            ended[(x[0], x[1])] = x[2]
+    marks, ended = {}, eureka_docs.ended(want)
     for r, tid, pid in eureka_guard.waiting_pids():
         rp = os.path.realpath(r)
         if real is not None and rp != real:
@@ -274,13 +270,6 @@ def _markers(want, real, lines):
                                              pid not in {eureka_ids.of_owner(o) for o, _ in want.get(rp, [])}):
             del ended[(rp, pid)]
     return marks, ended
-
-
-def _save_ended(ended):
-    p = config.home() / "eureka" / "sched_ended.json"
-    new = [[rp, pid, tid] for (rp, pid), tid in sorted(ended.items(), key=str)]
-    if new != (jobs.read_json(p, []) or []):
-        jobs.write_json(p, new)
 
 
 def _wired(rp, waiting, marks, status):
@@ -383,17 +372,7 @@ def _note_waits(waits, scope):
     """Log each (repo, owner) wait whose reason kind is new or changed (`waits`: {(rp, owner): (reason, kind)}; the
     kind, not the text with live numbers, is kept); forget the ones in `scope` (a repo or None = all) that no longer
     wait."""
-    p = config.home() / "eureka" / "sched.json"
-    old = jobs.read_json(p, {})
-    old = old if isinstance(old, dict) else {}
-    new = {k: v for k, v in old.items() if scope is not None and not k.startswith(scope + "#")}
-    for (rp, o), (reason, kind) in waits.items():
-        k = f"{rp}#{o or ''}"
-        new[k] = kind
-        if old.get(k) != kind:
-            _log(rp, o, reason)
-    if new != old:
-        jobs.write_json(p, new)
+    eureka_docs.note_waits(waits, scope, _log)
 
 
 def round(cfg, repo=None, now=None, owner=_ANY):    # noqa: A001 - the design's name
@@ -421,7 +400,7 @@ def round(cfg, repo=None, now=None, owner=_ANY):    # noqa: A001 - the design's 
             if rp == real:
                 status = st
         _note_waits(waits, real)
-        _save_ended(marks[1])
+        eureka_docs.save_ended(marks[1], real)
     if owner is _ANY:
         return lines
     st = status.get(owner)

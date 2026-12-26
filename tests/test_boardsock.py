@@ -21,7 +21,7 @@ from unittest import mock
 ROOT = Path(__file__).resolve().parent.parent
 sys.path[:0] = [str(ROOT), str(ROOT / "tests")]
 
-from board_http import BoardConnection, allow_board, on_thread, serve  # noqa: E402
+from board_http import BoardConnection, allow_board, on_thread, serve, stop_board  # noqa: E402
 from term_helpers import ServerBase, alive, stop_all_hosts, wait_until  # noqa: E402
 
 from ccbridge import boardserver, boardsock, box, graphserver, jobs, proctree, termauth, termsess, worker_sandbox  # noqa: E402
@@ -49,7 +49,7 @@ class Home(unittest.TestCase):
         p = subprocess.Popen([sys.executable, "-m", "ccbridge.graphserver", *map(str, argv)], cwd=str(ROOT),
                              env=dict(os.environ, PYTHONPATH=str(ROOT), **env), stdin=subprocess.DEVNULL,
                              stdout=subprocess.DEVNULL, stderr=open(self.tmp / "log", "ab"), start_new_session=True)
-        self.addCleanup(lambda: (p.kill(), p.wait()))
+        self.addCleanup(lambda: (p.kill(), p.wait(), stop_board(self.home)))        # its terminal server too (`allow_board`)
         return p
 
     def log(self):
@@ -281,17 +281,17 @@ class Server(ServerBase):
             self.assertEqual(self.req("/api/term/panes?repo=" + self.key, headers={"Cookie": f"{name}={self.login}"})[0], 401)
 
     def test_board_person_asked_once_before_any_handler(self):
-        from ccbridge import webapi, webterm
+        from ccbridge import boardforward, webapi
         asked, seen, real = [], [], boardsock.person
-        ways = mock.patch.object(webterm, "route", side_effect=lambda h, m, person, head=False: seen.append(person)), \
+        ways = mock.patch.object(boardforward, "route", side_effect=lambda h, m, person, head=False: seen.append(person)), \
             mock.patch.object(webapi, "route", side_effect=lambda h, person, head=False: seen.append(person))
         with ways[0], ways[1], mock.patch.object(boardsock, "person", side_effect=lambda u: asked.append(u) or real(u)):
             self.assertEqual(self.req("/")[0], 404)
-        self.assertEqual((asked, seen), ([os.getuid()], ["owner"] * 2))
+        self.assertEqual((asked, seen), ([os.getuid()], ["ve"] * 2))
 
     def test_board_only_our_own_account_is_somebody(self):
         me = os.getuid()
-        self.assertEqual(boardsock.person(me), "owner")
+        self.assertEqual(boardsock.person(me), "ve")
         for uid in {0, 1, me - 1, me + 1, 65534, 2 ** 32 - 1, -1, None} - {me}:
             with self.subTest(uid=uid):
                 self.assertIsNone(boardsock.person(uid))
@@ -363,6 +363,7 @@ class Processes(Home):
         term.mkdir(parents=True, mode=0o700)
         for n, text in old.items():
             (self.home / n).write_text(text)
+        allow_board(self.addCleanup, self.home)                       # with its terminal server
         p = self.child(8765, self.runs)
         self.answers(p.pid)
         browser = {"Host": "127.0.0.1:8765", "Origin": "http://127.0.0.1:8765", "Sec-Fetch-Site": "same-origin"}

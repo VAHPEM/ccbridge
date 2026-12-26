@@ -47,6 +47,7 @@ ENDPOINTS = {"/api/term/ws": "GET", "/api/term/prefs": "POST", "/api/term/panes"
              "/api/term/repos/delete": "POST", "/api/term/repos/forget": "POST", "/api/term/control": "GET, POST",
              "/api/term/repos": "GET", "/api/term/stop": "POST", "/api/term/eureka": "POST", "/api/term/eurekas": "GET",
              "/api/term/machine": "POST"}
+FACTORY = ("/api/term/control", "/api/term/machine")     # they act on the factory: the board answers them itself (`boardforward`)
 
 
 def ws_io_timeout():
@@ -170,11 +171,11 @@ def route(h, method, person, head=False):
     termauth.renew(login)                              # sliding renewal
     if path == "/api/term/panes":                      # + repos_version (the page's live repo list): termpoll
         rows = repos(h.directory)
-        send_json(h, *(termpoll.markers_answer(rows) if one("markers") == "1" and not one("repo") else
-                       termpoll.panes_answer(one("repo"), {r["key"]: r["path"] for r in rows}.get, rows)))
+        send_json(h, *(termpoll.markers_answer(rows, person) if one("markers") == "1" and not one("repo") else
+                       termpoll.panes_answer(one("repo"), {r["key"]: r["path"] for r in rows}.get, rows, person)))
         return True
     if path in ("/api/term/control", "/api/term/eurekas", "/api/term/machine"):   # webterm_<name> (Stop all, ...)
-        return __import__("ccbridge.webterm_" + path[len("/api/term/"):], fromlist=["x"]).route(h, method)
+        return __import__("ccbridge.webterm_" + path[len("/api/term/"):], fromlist=["x"]).route(h, method, person)
     doc = read_body(h)
     if isinstance(doc, tuple):
         send_json(h, doc[0], {"error": doc[1]})

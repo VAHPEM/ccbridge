@@ -10,7 +10,7 @@ import unittest
 
 import pytest
 
-from ccbridge import cli, config, jobs, orch_base, orch_ident, repoid, store, store_tasks, tasks, usage_people, webruns, webusage
+from ccbridge import boardpeople, cli, config, jobs, orch_base, orch_ident, repoid, store, store_tasks, tasks, usage_people, webruns, webusage
 from store_both import works_for
 from test_store_jobs_rows import clean  # noqa: F401  (a fixture)
 from test_store_tasks_core import on  # noqa: F401  (a fixture)
@@ -265,7 +265,10 @@ def test_unknown_is_never_silently_somebody(w, monkeypatch):
     w.pane(a, 400)
     monkeypatch.setattr(orch_ident, "person", away)
     w.task("t-bob", a, 5, owner="bob:app:x")
-    assert totals(w.usage()["people"]) == {"ana": 1000, "unknown": 423, "bob": 5}
+    assert totals(w.usage()["people"]) == {"ana": 1000, "ve": 400, "unknown": 23, "bob": 5}       # whose home it was known to be
+    boardpeople._kept_file().unlink()
+    monkeypatch.setitem(boardpeople._own, "at", None)
+    assert totals(w.usage()["people"]) == {"ana": 1000, "unknown": 423, "bob": 5}                  # never known
 
 
 def test_one_person_has_the_same_keys_as_before(w):

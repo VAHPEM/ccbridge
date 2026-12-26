@@ -116,15 +116,19 @@ def lstart(pid, command=False):
 
 
 def board_server():
-    """{(pid, start)} of the live board server: the pid the real home's run/board.json names (`boardsock`) while
-    it runs `-m ccbridge.graphserver`, its start from ps. Empty when the file is missing / bad or ps fails (no board seen: its panes count)."""
-    try:
-        with open(os.path.join(real_homes()[0], "run", "board.json"), encoding="utf-8") as fh:
-            pid = int(json.load(fh)["pid"])
-    except (OSError, ValueError, KeyError, TypeError):
-        return set()
-    got = lstart(pid, command=True) if pid > 1 else None   # a reused pid runs another program: not the board
-    return {(pid, got[0])} if got and " -m ccbridge.graphserver " in f" {got[1]} " else set()
+    """{(pid, start)} of the live board server and terminal server: the pids the real home's run/board.json and term.json name
+    (`boardsock`) while they run `-m ccbridge.graphserver` / `term_server`, their start from ps. A file missing / bad or a failed ps: not in it (its panes count)."""
+    out = set()
+    for name, module in (("board", "ccbridge.graphserver"), ("term", "ccbridge.term_server")):
+        try:
+            with open(os.path.join(real_homes()[0], "run", name + ".json"), encoding="utf-8") as fh:
+                pid = int(json.load(fh)["pid"])
+        except (OSError, ValueError, KeyError, TypeError):
+            continue
+        got = lstart(pid, command=True) if pid > 1 else None   # a reused pid runs another program: not the server
+        if got and f" -m {module} " in f" {got[1]} ":
+            out.add((pid, got[0]))
+    return out
 
 
 def host_of(d):

@@ -47,9 +47,9 @@ class WriterBase(WebBase):
         self.calls, real = [], webruns.runs_doc           # (thread name) of every runs_doc build
         self.now = time.time()                            # the builds' clock: an open run's duration steps each whole minute
 
-        def counted(root, now=None):
+        def counted(root, now=None, person=None):
             self.calls.append(threading.current_thread().name)
-            return real(root, self.now if now is None else now)
+            return real(root, self.now if now is None else now, person=person)
         p = mock.patch.object(webruns, "runs_doc", counted)
         p.start()
         self.addCleanup(p.stop)
@@ -204,10 +204,10 @@ class TestFailure(WriterBase):
         w = self.warm_up()
         logged, real = [], webruns.runs_doc
 
-        def broken(root, now=None):
+        def broken(root, now=None, person=None):
             if threading.current_thread().name == WRITER:
                 raise OSError("disk says no")
-            return real(root, now)
+            return real(root, now, person=person)
         with mock.patch.object(webruns, "runs_doc", broken), mock.patch.object(webwriter, "_log", logged.append):
             self.assertTrue(wait_for(lambda: len(logged) == 1 and not w.warm()))
             time.sleep(0.3)                                         # several more failing builds

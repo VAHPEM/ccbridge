@@ -97,7 +97,7 @@ def index():
     """The index, rebuilt only when the store, the rename files or the list of repositories changed (stats only, no open)."""
     term = config.home() / "term"       # what `termalias.renames()` reads: the record, the status, the log
     key = (names_store.stamp(), _stat(termalias.record_path()), _stat(term / "rename_status.json"),
-           _stat(term / "rename.log"), repoid.table())
+           _stat(term / "rename.log"), repoid.table(), names_store.reader())
     with _lock:
         if _cache["key"] != key or _cache["ix"] is None:
             _cache["ix"], _cache["key"] = _build(names_store.read()), key
@@ -372,10 +372,10 @@ def plans_order(repo):
 PANE = re.compile(r"^(?P<repo>.+)/p(?P<n>[1-6])$")
 
 
-def owner_label(identity, *, repo=False):
-    """An orchestrator's display name (Terminal pane, log, messages); see the contract in docs/ARCHITECTURE.md."""
+def owner_label(identity, *, repo=False, me=None):
+    """An orchestrator's display name (Terminal pane, log, messages) for person `me`; see the contract in docs/ARCHITECTURE.md."""
     from . import orch_ident
-    return orch_ident.shown(identity, _owner_label(str(identity or ""), orch_ident.bare(identity), repo))
+    return orch_ident.shown(identity, _owner_label(str(identity or ""), orch_ident.bare(identity), repo), me)
 
 
 def _owner_label(full, ident, repo):        # `full`: with its person, as in the plans; `ident`: without

@@ -41,7 +41,7 @@ class TestDeltaApi(WebBase):
         self.forget()
         self.doc = {"schema": "ccbridge.runs/2", "repos": [{"project": "a"}], "runs": [run(i) for i in range(6)],
                     "terminal_waiting": 0}
-        p = mock.patch.object(webruns, "runs_doc", lambda root, now=None: copy.deepcopy(self.doc))
+        p = mock.patch.object(webruns, "runs_doc", lambda root, now=None, person=None: copy.deepcopy(self.doc))
         p.start()
         self.addCleanup(p.stop)
 

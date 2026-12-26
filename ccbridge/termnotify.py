@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """Terminal: a macOS notification when a Claude pane starts waiting for Ve's answer (`termwait`).
 
-The board server starts `start_loop()` next to termrestart's loop (`graphserver.serve`). Each round (every `EVERY`
+The terminal server starts `start_loop()` next to termrestart's loop (`term_server`). Each round (every `EVERY`
 s, a few small files per pane) it posts ONE notification per waiting episode (a pane's `ask_at`), at most one per
 repo per `PER_REPO` s (an episode held back by that limit goes out on a later round if it still waits). Episodes
 already waiting when the server starts are taken as seen (a board restart never repeats them). The text is built
@@ -252,14 +252,14 @@ class Closed:
 
 
 def start_loop(every=EVERY, notifier=None, idle=None, overview=None, awake=None, closed=None, plans=None):
-    """The board server's notification thread (daemon): the questions' round, the quiet repos' (`termidle`), then the
+    """The terminal server's notification thread (daemon): the questions' round, the quiet repos' (`termidle`), then the
     Overview feed's (`overview_watch.notify_round`), the plans' (`plan_notice`); never raises. -> an Event: set it to end the loop."""
-    from . import overview_watch, pause_step, plan_notice, termidle    # they import this module
+    from . import overview_watch, plan_notice, termidle    # they import this module
     if not awake and sys.platform == "darwin":
         from .macos import keepawake
         awake = keepawake.Round()
     done, rounds = threading.Event(), (notifier or Notifier(), idle or termidle.Watcher(), overview or overview_watch.Round(),
-                    *([awake] if awake else []), closed or Closed(), pause_step.Round(),
+                    *([awake] if awake else []), closed or Closed(),
                     plans or plan_notice.Round())
 
     def loop():

@@ -52,6 +52,11 @@ def read():
     return doc
 
 
+def reader():
+    """For whom `read` leaves out private repositories, when a request says it (`webpeople.viewing`); None: this process's person, or files."""
+    return _store().reader() if _store() else None
+
+
 def stamp():
     """Changes whenever `read` may give something else."""
     if _store():

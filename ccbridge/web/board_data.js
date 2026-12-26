@@ -73,6 +73,7 @@
       id: r.id, kind, title: str(r.title) || r.id, status,
       open: typeof r.open === "boolean" ? r.open : !CLOSED_RUN.has(status),
       project: validProject(r.project) ? r.project : "other", repo: str(r.repo), worktree: r.worktree === true,
+      person: str(r.person),
       labels: (Array.isArray(r.labels) ? r.labels : []).filter((l) => isStr(l) && l && l.length <= 40).slice(0, 8),
       plan, inferred_plan: !plan && validRunId(r.inferred_plan) ? r.inferred_plan : null, links,
       done: count(r.done), total: count(r.total), q: count(r.q), v: count(r.v), p: count(r.p), job, ctx: count(r.ctx),
@@ -250,7 +251,9 @@
     const slots = remember(old, next, "slots", "", isObj(doc.slots) ? doc.slots : {}, (sl) => ({ running: count(sl.running), max: count(sl.max) }));
     const totals = remember(old, next, "totals", "", [u.total_7d, u.total_1h, u.api, u.people], (t) => ({ total_7d: normTokens(t[0]), total_1h: normTokens(t[1]), people: normPeople(t[3]),
       api: isObj(t[2]) ? { on: t[2].on === true, today_jobs: count(t[2].today_jobs), today_usd: num(t[2].today_usd) || 0, share: num(t[2].share) || 0, limit: num(t[2].limit) || 0 } : null }));
-    return { runs, repos, needs, handling, slots, generated: num(doc.generated), termWaiting: count(doc.terminal_waiting),
+    // who reads this, only while there is more than one person (`webpeople.mark`): null with one, and then no page shows a difference
+    const me = remember(old, next, "me", "", isObj(doc.me) ? doc.me : null, (m) => (m && str(m.id) ? { id: m.id, admin: m.admin === true } : null));
+    return { me, runs, repos, needs, handling, slots, generated: num(doc.generated), termWaiting: count(doc.terminal_waiting),
       termQuiet: count(doc.terminal_quiet), usage: Object.assign({ others }, totals), memory: next };
   }
   /** `usage.people` (only there when several people are known) -> [{person, total_7d, repos: [{name, total_7d}]}]. */

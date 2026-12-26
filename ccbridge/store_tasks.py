@@ -68,12 +68,12 @@ def transaction(ts=()):
         with w.transaction() as tx:
             who = store_people.me(tx)
             tx._actor = who if name == orch_ident.UNKNOWN else name
-            _now.tx, _now.who = tx, who
+            was, _now.tx, _now.who = _now.who, tx, who
             try:
                 lock(ts)
                 yield tx
             finally:
-                _now.tx = _now.who = None
+                _now.tx, _now.who = None, was
                 (watch_round.kept() or {}).pop("tasks", None)
             sent.append(tx.one("SELECT pg_current_xact_id()::text AS x")["x"])
     except store.Down as e:

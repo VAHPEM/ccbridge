@@ -10,6 +10,7 @@ import contextlib
 import os
 import subprocess
 import sys
+import threading
 
 from . import config, pause, pause_ollama, tasks
 
@@ -69,10 +70,18 @@ def _take_in():
                 update(lambda d: None)
 
 
-class Round:
-    """One of the board server's rounds (`termnotify.start_loop`)."""
-    def round(self):
-        nudge()
+def start_loop(every=5.0):
+    """The board server's round (a daemon thread); never raises. -> an Event: set it to end the loop."""
+    done = threading.Event()
+
+    def run():
+        while not done.wait(every):
+            try:
+                nudge()
+            except Exception as e:  # noqa: BLE001 - the loop keeps running
+                print(f"pause_step: {type(e).__name__}: {e}", file=sys.stderr)
+    threading.Thread(target=run, name="pause_step", daemon=True).start()
+    return done
 
 
 def _spawn():

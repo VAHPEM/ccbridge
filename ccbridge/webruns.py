@@ -19,7 +19,7 @@ A plan's run also carries `owner` (task.json `owner`, else derived), `next` (its
 import os
 import time
 
-from . import (billing, config, helper_quiet, pause, proctree, repoid, resources, tasks, termguard, termwait, traceon, webcache,
+from . import (billing, config, helper_quiet, pause, proctree, repoid, resources, tasks, termguard, termwait, traceon, usage_people, webcache,
                webparts, webread, webusage)
 from .webparts import (ACTIVE, FINAL, RUN_ID, _day, _num, board_route, iso, kind_of, labels, parse_ts,  # noqa: F401
                        project_of, repo_now, route_of, run_name, task_status, ts_of)                # - re-exported
@@ -438,7 +438,7 @@ def _runs_doc(root, board, now):
         order = [i for path, p in fs.items() for i in board.names.plan_order(path, p)]
         live = {rid for p in fs.values() for _t, rid, o in p if o} if len(fs) > 1 else ()
         x["plan_order"] = sorted(order, key=lambda i: i not in live) if live else order
-    usage = webusage.annotate(root, runs, repos, now, reals)
+    usage = usage_people.annotate(webusage.annotate(root, runs, repos, now, reals), root, ts, [t for _run, _g, t in rows], now)
     traceon.annotate(cfg := config.load(), rows, states, ACTIVE, jobs)      # `live` while a job runs, `trace`
     helper_quiet.annotate(cfg, root, rows, jobs, now)
     usage["api"] = billing.board(cfg)         # the usage box: API billing on/off, today's API jobs and spend

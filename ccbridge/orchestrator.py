@@ -37,6 +37,7 @@ from .orch_problems import (  # noqa: F401
 )
 from .merge_marks import hold as merge_hold  # noqa: F401,E402
 from .next_shadow import report as merge_shadow  # noqa: F401,E402
+from .joinmerge import bring as join_main  # noqa: F401,E402
 from .orch_merge import dequeue as merge_dequeue, enqueue as merge_enqueue, merge_items, merge_pending, merge_refusal, merge_status, merge_tick  # noqa: F401,E402,E501
 from .orch_goals import (  # noqa: F401,E402
     BRIEF_SECTIONS, COVERAGE, COVERAGE_LEVELS, brief_problems, goal_new, goal_note, goal_brief, goal_lock, goal_show,

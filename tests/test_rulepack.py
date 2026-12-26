@@ -18,6 +18,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+import tmp_owner
 from term_helpers import ROOT, TermBase, key_of, wait_until
 
 from ccbridge import (cli, cli_admin, cli_rules, cli_watch, contract, eureka_launch, orch_board, orch_ident, orch_review, orchestrator,
@@ -71,7 +72,7 @@ PANE = "/r/repo/p1"
 
 class Base(unittest.TestCase):
     def setUp(self):
-        tmp = tempfile.TemporaryDirectory()
+        tmp = tmp_owner.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.tmp = Path(tmp.name)
         self.repo = self.tmp / "myrepo"

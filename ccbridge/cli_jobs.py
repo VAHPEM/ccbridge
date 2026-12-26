@@ -7,7 +7,7 @@ import os
 import sys
 import uuid
 
-from . import billing, config, digest, eureka_guard, jobs, localmodel, orchestrator, resources, tasks, untrusted, view
+from . import billing, config, desk, digest, eureka_guard, jobs, localmodel, orchestrator, resources, tasks, untrusted, view
 from .orchestrator import OperationFailed, OrchestratorError
 from .runner import beacon_command, beacon_env, claude_command, display_command
 from .cli_base import (
@@ -72,7 +72,8 @@ def launch(job, cfg, args):
     print(f"  kind {m['kind']} · cwd {m['cwd']} · mode {m.get('permission_mode') or 'default'}"
           + f" · model {m.get('model') or 'default'}"
           + (f" · session {m['session_id']}" if m.get("session_id") else "")
-          + (f" · run {m['beacon_run']}" if m.get("beacon_run") else ""))
+          + (f" · run {m['beacon_run']}" if m.get("beacon_run") else "")
+          + (f" · hidden desktop ({desk.NAME})" if desk.given(m) else ""))
     print(f"  files {job.dir}")
     if cfg.get("window") and not getattr(args, "no_window", False):
         ok, why = view.open_window(job)
@@ -176,8 +177,10 @@ def cmd_beacon(args):
     title = args.title or title_of(checklist_text, os.path.basename(project))
     fields = dict(cwd=project, beacon_home=bhome, beacon_python=bpy, beacon_run=run, permission_mode=mode,
                   model=_model(cfg, args.model), session_id=None, allow_labhand=bool(args.allow_labhand),
-                  allow_mac=bool(getattr(args, "allow_mac", False)))
+                  allow_mac=bool(getattr(args, "allow_mac", False)), allow_desktop=desk.given(vars(args)))
     orchestrator.refuse_mac_access(fields["allow_mac"])
+    if why := desk.new_refusal(args, (), cfg):
+        raise UsageError(why)
     try:        # Mast on by itself for untrusted work (untrusted.auto_decide); every refusal before the job exists
         policy, rec, mast_lines = untrusted.auto_decide(cfg, args.mast, args.no_mast, args.why, args.untrusted,
                                                         args.allow_labhand)

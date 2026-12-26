@@ -6,14 +6,17 @@ import pathlib
 import shutil
 import stat
 import subprocess
+import sys
 import tarfile
-import tempfile
 import xml.etree.ElementTree as ET
 
 try:
     from . import sandbox
 except ImportError:
     import sandbox
+
+sys.path.append(str(pathlib.Path(__file__).resolve().parents[2]))
+import tmp_owner  # noqa: E402
 
 SIBLINGS = os.path.expanduser(os.environ.get("BAKEOFF_REPOS", "~/software-factory"))
 VENVS = os.path.expanduser(os.environ.get("BAKEOFF_VENVS", "~/venvs"))
@@ -71,9 +74,15 @@ def init_git(tree):
         subprocess.run(["git", *who, *a], cwd=tree, env=env, check=True, capture_output=True)
 
 
+def room(prefix):
+    """A temporary folder; what a killed judge left goes first (a tree has about 1,000 entries)."""
+    tmp_owner.sweep()
+    return pathlib.Path(tmp_owner.folder(prefix))
+
+
 def run_tests(repo, tree, files, timeout=600, log=None):
     """-> {test id: "pass" | "fail" | "skip"}; {} when pytest never reported. `tree` is used up."""
-    out = pathlib.Path(tempfile.mkdtemp(prefix="bakeoff-judge-"))
+    out = room("bakeoff-judge-")
     try:
         cmd = ["/venv/bin/python3", "-B", "-m", "pytest", "-q", "-p", "no:cacheprovider", "-ra",
                "--junitxml=/out/r.xml", "-o", "junit_family=xunit1", *files]
@@ -93,7 +102,7 @@ def run_tests(repo, tree, files, timeout=600, log=None):
             res[tid] = state if res.get(tid) in (None, "pass") else res[tid]     # a subtest's failure stays
         return res
     finally:
-        shutil.rmtree(out, ignore_errors=True)
+        tmp_owner.remove(str(out))
 
 
 def not_copied(folder, names):
@@ -106,7 +115,7 @@ def not_copied(folder, names):
 
 def tests_on(repo, tests_of, files, base=None, tree=None, timeout=600, log=None):
     """The tests of commit `tests_of` on the code of commit `base` or of the folder `tree` (copied)."""
-    top = pathlib.Path(tempfile.mkdtemp(prefix="bakeoff-tree-"))
+    top = room("bakeoff-tree-")
     try:
         t = top / repo
         if tree:
@@ -117,7 +126,7 @@ def tests_on(repo, tests_of, files, base=None, tree=None, timeout=600, log=None)
         init_git(t)
         return run_tests(repo, t, files, timeout, log)
     finally:
-        shutil.rmtree(top, ignore_errors=True)
+        tmp_owner.remove(str(top))
 
 
 def file_of(test_id, files):

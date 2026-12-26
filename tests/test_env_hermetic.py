@@ -14,6 +14,7 @@ ROOT = Path(__file__).resolve().parents[1]
 TESTS = Path(__file__).resolve().parent
 sys.path.insert(0, str(TESTS))
 import hermetic_env  # noqa: E402
+import tmp_owner  # noqa: E402
 
 # what a verify / worker run hands the suite (values that break a test which passes them on)
 INHERITED = {
@@ -59,8 +60,8 @@ class TestEnvHermetic(unittest.TestCase):
         from ccbridge import termlaunch, termrepos
         start = hermetic_env.AT_START[0]
         cfg = os.path.realpath(start.get("CLAUDE_CONFIG_DIR", ""))
-        self.assertTrue(os.path.basename(cfg).startswith(hermetic_env.CLAUDE_PREFIX), cfg)
-        self.assertEqual(os.path.dirname(cfg), os.path.realpath(tempfile.gettempdir()))
+        self.assertEqual(cfg, os.path.join(tmp_owner.RUN, hermetic_env.CLAUDE_DIR))
+        self.assertEqual(os.path.dirname(tmp_owner.RUN), os.path.realpath(tempfile.gettempdir()))
         with mock.patch.dict(os.environ, start, clear=True):
             self.assertEqual(os.path.realpath(termlaunch._claude_config_dir()), cfg)
             self.assertEqual(os.path.realpath(termrepos.claude_projects()), os.path.join(cfg, "projects"))

@@ -6,7 +6,7 @@ import shutil
 import subprocess
 import sys
 
-from . import __version__, billing, config, jobs, logs, orchestrator, proctree, tasks, untrusted
+from . import __version__, billing, commit_author, config, jobs, logs, orchestrator, proctree, tasks, untrusted
 from .orchestrator import OrchestratorError
 from .cli_base import UsageError, _executable, find_claude
 
@@ -87,7 +87,7 @@ def cmd_config(args):
         print(f"updated {config.path()}: {', '.join(updates)}")
     cfg = config.load()
     print(f"# {config.path()}" + ("" if config.path().exists() else " (not created: defaults; `ccbridge config --init`)"))
-    print(json.dumps(cfg, indent=2, ensure_ascii=False))
+    print(json.dumps(commit_author.masked(cfg), indent=2, ensure_ascii=False))
     return 0
 
 
@@ -284,6 +284,8 @@ def cmd_doctor(args):
         row("OK", "jobs dir", str(config.jobs_dir()))
     except OSError as e:
         row("FAIL", "jobs dir", str(e))
+    from . import tmpspace
+    row(*tmpspace.doctor_row())
     if sys.platform == "darwin":
         from .macos import winprofile, winstart
         level, detail = winstart.doctor_row(shutil.which)
@@ -297,6 +299,8 @@ def cmd_doctor(args):
     row("INFO", "frozen copy", frozen_row(cfg))
     from . import labcheck
     row(*labcheck.doctor_row(cfg))
+    from . import desk
+    row(*desk.doctor_row())
     from . import autostart_linux
     try:
         if linux:

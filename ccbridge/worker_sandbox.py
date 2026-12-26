@@ -138,7 +138,8 @@ def worker_settings(mcp_opt_in=False, bash_hook=None, own_path=None, repo=None, 
     (`bash_max_chars`), above 0, is `bashOutputMaxChars` in the JSON. `api_helper`: `apiKeyHelper` (`billing`; Claude
     Code runs it, not the Bash tool, whose Keychain reads are denied: best effort, Mast is the only OS boundary). `meta`: the job's
     meta, for what its role leaves out (`leanstart.job_settings`; None: a plain worker's)."""
-    deny = term_secret_rules() + term_bash_rules() + worker_mcp_rules(opt_in=mcp_opt_in) + \
+    from . import desk
+    deny = term_secret_rules() + term_bash_rules() + worker_mcp_rules(opt_in=mcp_opt_in) + desk.deny(meta) + \
         [f"{t}({r})" for r in _rule_paths(str(config.home() / "launchlog.jsonl")) for t in ("Edit", "Write")] + \
         ["Bash(*launchlog.jsonl*)"] + relay_rules() + \
         [f"Bash(*{p}*)" for p in (billing.SERVICE, "find-generic-password", "dump-keychain")]   # best effort, as above
@@ -274,14 +275,23 @@ def worker_mcp_servers(meta, read=None):
     lab = user.get("mcpServers").get(LABHAND) if isinstance(user.get("mcpServers"), dict) else None
     if meta.get("allow_labhand") and not meta.get("mast") and isinstance(lab, dict):
         out.setdefault(LABHAND, lab)
+    from . import desk          # the hidden desktop: by the job's flag alone, never by the project's own file
+    out.pop(desk.NAME, None)
+    if desk.given(meta) and (own := desk.entry()):
+        out[desk.NAME] = own
     return out
 
 
 def mcp_args(meta, cfg):
-    """The MCP part of a worker's claude argv ([] when not trimmed)."""
+    """The MCP part of a worker's claude argv ([] when not trimmed). `desk.Refused`: a job with `--allow-desktop` would
+    start without its server."""
+    from . import desk
     if not mcp_trimmed(meta, cfg) or mcp_opt_in(meta) or _connectors(meta, cfg):
+        desk.lost(meta, "ccbridge does not list this worker's MCP servers (worker_mcp_trim, connectors, mac-desktop)")
         return []
     servers = worker_mcp_servers(meta)
+    if desk.given(meta) and desk.NAME not in servers:
+        desk.lost(meta, desk.look()[3])
     conf = json.dumps({"mcpServers": servers}, separators=(",", ":"))
     return ["--strict-mcp-config"] + (["--mcp-config", conf] if servers else [])
 

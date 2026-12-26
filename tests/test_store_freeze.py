@@ -585,3 +585,11 @@ def test_a_job_can_be_asked_to_stop_with_the_store_on(home):
         assert job.p(jobbrake.ASKED).read_text().strip()
         with pytest.raises(store.StoreError, match="is in the store now"):
             jobs.write_json(job.p("meta.json"), {})
+
+
+@pytest.mark.skipif(not os.path.isdir("/proc/self"), reason="the filter looks into /proc")
+def test_a_watch_that_ended_does_not_count():
+    """`store_home.readable_watches`: a watch that ends between the list and the look is no running one."""
+    p = subprocess.Popen([sys.executable, "-c", ""])
+    p.wait()                                            # reaped: its pid has no /proc entry any more
+    assert store_home.readable_watches(lambda: [p.pid, os.getpid()])() == [os.getpid()]

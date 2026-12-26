@@ -15,15 +15,16 @@ OUTSIDE = {"seen": "c1", "skips": [3], "listed": ["tests/test_a.py", "tests/test
 
 def readable_watches(look):
     """`store_quiet._watches` without the machine's real watches that this process may not look into (in the box: all of them). The import counts such a one,
-    for it cannot tell its home; no test may depend on who works on the machine. A watch that a test started can be read."""
+    for it cannot tell its home; no test may depend on who works on the machine. A watch that a test started can be read. One that ended between the
+    list and this look is taken out as well."""
     def closed(pid):
         try:
             with open(f"/proc/{pid}/environ", "rb"):
                 return False
-        except PermissionError:
-            return True
         except OSError:
-            return False
+            return True
+    if not os.path.isdir("/proc/self"):         # macOS: nothing to ask
+        return look
     return lambda: [pid for pid in look() if not closed(pid)]
 
 

@@ -91,7 +91,7 @@ def create_task(cfg, repo, title, spec_text, checklist_text, worktree_mode="auto
         # after every refusal: a refused task uses up no draw; one arm per experiment, each from its own blocks
         model, sets, ab_all = ab_experiment.assign([x for x in in_ab if ab_experiment.in_repos(x, top)], model, sets)
         t = tasks.new_task(title, task_id=task_id, repo=top, mode="beacon", permission_mode=mode, worktree=use_wt, model=model,
-                           sets=list(sets or []), allow_labhand=allow_labhand, draft=True, allow_mac=allow_mac, holds=holds, mast=mast_info,
+                           sets=list(sets or []), allow_labhand=allow_labhand, draft=True, allow_mac=allow_mac, holds=holds, **resources.given(holds), mast=mast_info,
                            want_chrome=chrome, **with_share(cfg, extra, mast=mast_info, allow_labhand=allow_labhand, holds=holds, want_chrome=chrome, model=model), **({"plan": plan} if plan else {}),
                            **({"mast_auto": mast_auto} if mast_auto else {}), **ab_experiment.fields(ab_all))
         if use_wt or t.draft is None:       # else (store on) held until a pane can see the task
@@ -167,12 +167,10 @@ def _new_task_job(t, d, wd, run, bhome, bpy, cfg):
     one (`resources.blockers`), or `max_parallel` jobs already run. Every job records its starter (pid + start
     time), so it counts as starting (a slot, its working tree, its holds) for as long as that process lives.
     A task of a REQ (`--req` / `--after`) that may not start now is refused (`orch_reqtasks.start_refusal`)."""
-    holds = list(d.get("holds") or [])
-
     def look():
         if busy := jobs.active_job_in(wd):
             raise OrchestratorError(f"job {busy.id} already runs in {wd}")
-        blocked = resources.blockers(t.id, resources.claims(d))
+        blocked = resources.blockers(t.id, resources.claims(d), given=d.get("hold_amounts") or {})
         return blocked, not blocked and len(jobs.active_jobs()) >= cfg["max_parallel"]
     blocked, full = look()
     if why := orch_reqtasks.start_refusal(d):
@@ -193,12 +191,16 @@ def _new_task_job(t, d, wd, run, bhome, bpy, cfg):
         return None, f"queued: {cfg['max_parallel']} job(s) already running (`ccbridge tick` starts it)"
     if d.get("req"):                 # the REQ's caps as they are now, into the run's beacon config
         orch_reqtasks.apply_caps(cfg, t, d)
-    me, more = os.getpid(), dict(billing.for_job(cfg, d), **({"holds": holds} if holds else {}))
+    me, more = os.getpid(), dict(billing.for_job(cfg, d), **resources.of_task(d))
     # as a bare job's meta: `worker_sandbox.worker_mcp_servers` keeps labhand only for allow_labhand without Mast
     more.update(allow_labhand=bool(d.get("allow_labhand")), mast=d.get("mast") or None, allow_desktop=desk.given(d), **leanstart.task_meta(d))
-    return jobs.new_job(d["title"], "beacon", cwd=wd, beacon_home=bhome, beacon_python=bpy, beacon_run=run,
-                        permission_mode=d.get("permission_mode"), model=d.get("model"), session_id=None, task=t.id,
-                        repo=d.get("repo"), starter_pid=me, starter_start=jobs.proc_start(me), **more), None
+    try:
+        return jobs.new_job(d["title"], "beacon", cwd=wd, beacon_home=bhome, beacon_python=bpy, beacon_run=run,
+                            permission_mode=d.get("permission_mode"), model=d.get("model"), session_id=None, task=t.id,
+                            repo=d.get("repo"), starter_pid=me, starter_start=jobs.proc_start(me), **more), None
+    except resources.NotNow as e:        # store on: the claim has the last word, nothing was changed
+        _queue(t, str(e), waiting_for=e.names)
+        return None, f"queued: {e} (`ccbridge tick` starts it when it is free)"
 
 
 def start_task(t, cfg, window=True):
@@ -230,7 +232,7 @@ def start_task(t, cfg, window=True):
         adv = ab_experiment.pretask_advice(cfg, t, job, wd)     # A/B feature advice: the coach's `pretask advise`
         rt = _mast_hook(f"task {t.id} runs with --repo-test", "repo_test_paragraph", t) \
             if untrusted.gate_options(t) else ""                  # --repo-test: its rules, once
-        append = beacon_prompt(t.id, t.read("spec.md"), note=note, handoff=hand, advice=adv, mast=rt, holds=d.get("holds"), node=task_node(d), testenv=testenv_broker.told(cfg, d), boxed=box.on(cfg))
+        append = beacon_prompt(t.id, t.read("spec.md"), note=note, handoff=hand, advice=adv, mast=rt, holds=resources.told(job.meta), node=task_node(d), testenv=testenv_broker.told(cfg, d), boxed=box.on(cfg))
         job.p("append_prompt.txt").write_text(append, encoding="utf-8")
         steps, first = [], not os.path.exists(os.path.join(run, "ledger.db"))
         wires = not d.get("pre_wired") and not d.get("wired")
@@ -256,7 +258,7 @@ def start_task(t, cfg, window=True):
                        "skipped) and its .mcp.json has no labhand-mac server")
         out += orch_problems.features_start(cfg, t, job, first)     # A/B features logfilter / handoff
         if "logfilter" in (d.get("features") or []) and job.meta.get("settings_hook"):     # the hook is in place
-            append = beacon_prompt(t.id, t.read("spec.md"), note=note, handoff=hand, logfilter=True, advice=adv, mast=rt, holds=d.get("holds"), node=task_node(d), testenv=testenv_broker.told(cfg, d), boxed=box.on(cfg))
+            append = beacon_prompt(t.id, t.read("spec.md"), note=note, handoff=hand, logfilter=True, advice=adv, mast=rt, holds=resources.told(job.meta), node=task_node(d), testenv=testenv_broker.told(cfg, d), boxed=box.on(cfg))
             job.p("append_prompt.txt").write_text(append, encoding="utf-8")
         if d.get("mast"):
             out += _wire_mast(t, job, wd, run)
@@ -273,9 +275,8 @@ def start_task(t, cfg, window=True):
         fail_start(job, e)       # a job that never got its runner must not stay "starting"
         raise
     out.append(f"job {job.id} started (runner pid {pid}) · cwd {wd} · run {run}"
-               + (f" · holds {', '.join(job.meta.get('holds'))}" if job.meta.get("holds") else ""))
-    if url:
-        out.append(f"run board: {url}")
+               + (f" · holds {', '.join(resources.told(job.meta))}" if job.meta.get("holds") else ""))
+    out += [f"run board: {url}"] if url else []
     if cfg.get("window") and window:
         ok, why = view.open_window(job)
         out.append("Terminal window opened" if ok else f"(no Terminal window: {why})")
@@ -424,9 +425,9 @@ def set_holds(t, holds=(), clear=False, why="", no_mast=False):
     except untrusted.MastRefused as e:
         raise OrchestratorError(str(e)) from e
     with tasks.together([t]):
-        t.update(holds=new)
-        t.log_decision("hold", t.id, f"holds: {', '.join(new) or '(none)'} (was {', '.join(old) or '(none)'})", why)
-    out = [f"task {t.id} holds {', '.join(new) or 'nothing'} (was {', '.join(old) or 'nothing'})"] + added + mast_lines
+        t.update(holds=new, **({"hold_amounts": resources.amounts(new) or None} if tasks.on() else {}))
+        t.log_decision("hold", t.id, f"holds: {', '.join(map(resources.shown, new)) or '(none)'} (was {', '.join(old) or '(none)'})", why)
+    out = [f"task {t.id} holds {', '.join(map(resources.shown, new)) or 'nothing'} (was {', '.join(old) or 'nothing'})"] + added + mast_lines
     if kept:
         out.append(f"{resources.MAC} kept: the task was created with --allow-mac (the labhand-mac tools drive this Mac's one mouse and keyboard)")
     j = t.last_job

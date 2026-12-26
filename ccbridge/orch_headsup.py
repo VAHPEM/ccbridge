@@ -27,7 +27,7 @@ import subprocess
 import sys
 import time
 
-from . import config, harness, jobs, mergeq, names, orch_aware, orch_comm, orch_ident, repoid, resources, review_need, tasks
+from . import config, harness, holdroom, jobs, mergeq, names, orch_aware, orch_comm, orch_ident, repoid, resources, review_need, tasks
 
 STATE = "headsup.json"
 DOC = "orch.headsup"            # store on: its key in `kv`
@@ -263,12 +263,13 @@ class Round:
         want = any(resources.task_holds(t) for t in self.queued)
         held = resources.holders() if want else {}
         for t in self.queued:
-            mine = resources.sought(resources.task_holds(t))        # as `blockers` looks
+            mine, have = resources.sought(resources.task_holds(t)), getattr(held, "have", {})     # as `blockers` looks; set up (store on): held is not yet full
+            mine = [b[0] for b in resources.blockers(t.id, resources.task_holds(t), held, self.queued)] if mine and have else mine
             a = self.owner(t.id)
             for r in mine:
                 waiters = [q.id for q in self.queued if r in resources.sought(resources.task_holds(q))]
                 place = waiters.index(t.id) + 1
-                for j, htid in held.get(r, []):
+                for j, htid in (x for m in holdroom.members(r, have) for x in held.get(m, [])):
                     b = self.owner(htid)
                     if (htid == t.id or not htid or self.status.get(htid, "lost") in CLOSED
                             or (b == a and a != "?") or not (addressable(a) or addressable(b))):

@@ -14,7 +14,7 @@ import store_both
 import test_ccbridge
 from test_store_tasks_core import events, on, table  # noqa: F401  (`on` is a fixture)
 
-from ccbridge import config, jobfind, jobs, store, store_jobs, store_spool, tasks
+from ccbridge import config, jobfind, jobs, store, store_jobs, store_jobstart, store_spool, tasks
 
 CHILD = ("import sys, time\nfrom ccbridge import config, jobs, orch_base, store, store_jobs\norch_base.refuse_inside_worker = lambda: None\n"
          "j = jobs.Job(config.jobs_dir() / %r)\n")
@@ -70,7 +70,7 @@ def test_store_jobs_rows_a_new_job_is_a_row_and_no_file(on, tmp_path):
     j = jobs.new_job("work", "beacon", cwd=str(tmp_path), task=t.id, holds=["card", "docker", "card"])
     assert list(j.dir.iterdir()) == []
     assert table(on, "jobs", "id, task_id, kind, state, wants, host, cwd, person, version, ended") == [
-        (j.id, t.id, "beacon", "starting", ["card", "docker"], store.host(), os.path.realpath(tmp_path), "ve", 1, None)]
+        (j.id, t.id, "beacon", "starting", ["card", "docker"], store.host(), os.path.realpath(tmp_path), "ve", 2, None)]
     assert events(on, t)[-1] == ("state", "orchestrator", "job starting: work", "ve")
     m = j.meta
     assert (m["id"], m["kind"], m["title"], m["status"], m["holds"]) == (j.id, "beacon", "work", "starting", ["card", "docker", "card"])
@@ -132,7 +132,7 @@ def test_store_jobs_rows_an_error_never_shows_the_row(on, tmp_path, monkeypatch)
     j = jobs.new_job("a", "claude", cwd=str(tmp_path / "x"))
     j.update(argv=["claude", "PLANTED"])
     runs_here(j)
-    calls = [lambda: store_jobs.create(jobs.Job(config.jobs_dir() / "j-new"), m),
+    calls = [lambda: store_jobstart.create(jobs.Job(config.jobs_dir() / "j-new"), m),
              lambda: store.job_writer(j.id).job(lambda tx, row: {"state": None})]
     for call in calls:
         with pytest.raises(store.StoreError) as e:
@@ -176,7 +176,7 @@ def test_store_jobs_rows_two_writers_at_once_lose_nothing(on, tmp_path):
         assert p.communicate(timeout=60)[1] == "" and p.returncode == 0
     doc = row(on, j)[2]
     assert doc["n"] == 80 and all(doc[f"{w}{i}"] == i for w in "xyz" for i in range(40))
-    assert row(on, j, "version")[0] == 2 + 2 * 80 + 40              # new, the runner's name, each change once
+    assert row(on, j, "version")[0] == 3 + 2 * 80 + 40              # new, the claim, the runner's name, each change once
 
 
 def test_store_jobs_rows_stop_and_a_starting_child_see_each_other(on, tmp_path):
@@ -221,7 +221,7 @@ def test_store_jobs_rows_a_round_sees_its_own_and_others_writes(on, tmp_path):
 def test_store_jobs_rows_another_machines_job_is_not_judged_by_its_pid(on, tmp_path):
     j = jobs.new_job("work", "claude", cwd=str(tmp_path), holds=["card"])
     j.update(status="running", runner_pid=4194000, host="elsewhere", created_ts=0)
-    assert j.status() == "running" and jobs.holds_now(j) == []
+    assert j.status() == "running" and jobs.holds_now(j) == ["card"]         # its row counts for the claim too
 
 
 def test_store_jobs_rows_an_end_inside_a_round_is_never_lost(on, tmp_path):

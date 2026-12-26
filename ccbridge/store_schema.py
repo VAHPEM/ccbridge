@@ -250,7 +250,39 @@ DROP TRIGGER private_repo ON tasks;
 CREATE TRIGGER private_repo BEFORE INSERT OR UPDATE OF person, repo, ended, hidden_at ON tasks FOR EACH ROW     -- also reopened, or shown again
   WHEN (NEW.ended IS NULL AND NEW.hidden_at IS NULL AND NEW.repo IS NOT NULL) EXECUTE FUNCTION private_repo();
 """
-MIGRATIONS = ((1, V1), (2, V2), (3, V3))
+# holds with an amount, resources with a capacity (step 6c)
+V4 = r"""
+-- first the end of a job under way: it is committed and seen here, or it waits and meets `job_over`
+LOCK TABLE jobs, holds IN ACCESS EXCLUSIVE MODE;
+-- what jobs hold when this runs: a job of version 3 has its names in `wants` only
+DELETE FROM holds USING jobs j WHERE j.id = job_id AND j.ended IS NOT NULL;
+CREATE TABLE resources (                               -- what a job can hold; a name nobody set up gets a row with capacity 1 when a job wants it
+  name text PRIMARY KEY, capacity int NOT NULL CHECK (capacity > 0), unit text NOT NULL DEFAULT 'piece',
+  grp text);                                           -- several of a kind: `card` = any card with room
+INSERT INTO resources (name, capacity) SELECT resource, count(*) FROM holds GROUP BY resource;
+INSERT INTO resources (name, capacity) SELECT DISTINCT w, 1 FROM jobs, unnest(wants) w WHERE ended IS NULL ON CONFLICT DO NOTHING;
+INSERT INTO holds (resource, job_id, at) SELECT DISTINCT ON (w) w, id, coalesce(claimed, created) FROM jobs, unnest(wants) w     -- two live rows
+  WHERE ended IS NULL AND state <> 'queued' AND NOT EXISTS (SELECT 1 FROM holds h WHERE h.resource = w)     -- with one name: the older one's runner is dead
+  ORDER BY w, coalesce(claimed, created) DESC, id DESC;
+ALTER TABLE jobs ADD amounts int[] NOT NULL DEFAULT '{}',                -- beside `wants` (a resource or a group), in its order; empty: 1 of each
+  ADD CHECK (cardinality(amounts) IN (0, cardinality(wants)) AND 0 < ALL (amounts) AND array_position(amounts, NULL) IS NULL);
+ALTER TABLE holds DROP CONSTRAINT holds_pkey, DROP COLUMN slot,
+  ADD amount int NOT NULL DEFAULT 1 CHECK (amount > 0), ADD PRIMARY KEY (resource, job_id), ADD FOREIGN KEY (resource) REFERENCES resources;
+CREATE FUNCTION holds_fit() RETURNS trigger LANGUAGE plpgsql AS $$          -- also when some other code than the claim writes
+  DECLARE most int; BEGIN
+    SELECT capacity INTO most FROM resources WHERE name = NEW.resource FOR UPDATE;
+    IF NEW.amount + (SELECT coalesce(sum(amount), 0) FROM holds WHERE resource = NEW.resource) > most THEN
+      RAISE EXCEPTION 'no room for % on %', NEW.amount, NEW.resource; END IF;
+    RETURN NEW; END $$;
+CREATE TRIGGER holds_fit BEFORE INSERT ON holds FOR EACH ROW EXECUTE FUNCTION holds_fit();
+CREATE FUNCTION job_over() RETURNS trigger LANGUAGE plpgsql AS $$           -- also when a runner with the code of version 3 writes the end
+  BEGIN DELETE FROM holds WHERE job_id = NEW.id; RETURN NULL; END $$;
+CREATE TRIGGER job_over AFTER UPDATE ON jobs FOR EACH ROW WHEN (OLD.ended IS NULL AND NEW.ended IS NOT NULL) EXECUTE FUNCTION job_over();
+GRANT SELECT ON resources TO factory, factory_read;
+GRANT INSERT, UPDATE ON resources TO factory;
+GRANT SELECT (amounts) ON jobs TO factory_read;
+"""
+MIGRATIONS = ((1, V1), (2, V2), (3, V3), (4, V4))
 LATEST = MIGRATIONS[-1][0]
 
 # run once by the superuser of a new, empty server; %(role)s is a quoted SCRAM verifier (`store_migrate.verifier`), never the password

@@ -53,8 +53,11 @@ def _new_job(title, kind, holds=None, **fields):
             flag = "--allow-mac" if resources.MAC in {b[0] for b in blocked} else "--allow-labhand"
             raise UsageError(f"{flag}: {resources.reason(blocked)}; try again when it is free")
         me, own = os.getpid(), {"billing": fields.pop("billing", None)}     # its own --billing -> the decision
-        return jobs.new_job(title, kind, starter_pid=me, starter_start=jobs.proc_start(me), **({"holds": holds} if holds
-                            else {}), **fields, **billing.for_job(config.load(), dict(fields, **own)))
+        try:
+            return jobs.new_job(title, kind, starter_pid=me, starter_start=jobs.proc_start(me), **({"holds": holds} if holds
+                                else {}), **fields, **billing.for_job(config.load(), dict(fields, **own)))
+        except resources.NotNow as e:       # store on: the claim
+            raise UsageError(f"no job was started: {e}; try again when it is free")
 
 
 def launch(job, cfg, args):

@@ -5,21 +5,22 @@ Billing is "subscription" (Claude Code's login) or "api" (Claude Code's `apiKeyH
 new worker jobs and Eureka panes is config `api_billing` (`ccbridge config api_billing=true|false`, the one switch); a
 task (`task new` / `task continue` / `review new --billing`) or a single job (`run --billing`) names its own. The key
 lives only in the macOS login Keychain (generic password, service SERVICE), on Linux in a file that systemd-creds
-encrypted (`apikey`). When a job's runner (`runner.run_claude`
-/ `run_beacon`: `helper_meta`) or an Eureka pane's PTY host (`ptyhost`: `pane_argv`) starts the child, it only checks
-that a key can be read; that child's Claude Code gets the read command (`key_helper`) as `apiKeyHelper` in the
+encrypted (`apikey`). On Linux a job's runner (`runner.run_claude` / `run_beacon`: `helper_meta`) starts a relay that holds
+the key and speaks to the API for the job (`api_relay`), with the box and without it; the child's `apiKeyHelper` prints a
+token of this job only. On macOS, and for an Eureka pane on both (its PTY host, `ptyhost`: `pane_argv`), the starter only
+checks that a key can be read; that child's Claude Code gets the read command (`key_helper`) as `apiKeyHelper` in the
 `--settings` it already receives and runs it itself. The key is in no env (P59 T2: ANTHROPIC_API_KEY plus
 CLAUDE_CODE_SUBPROCESS_ENV_SCRUB made Claude Code force permission mode default: a `-p` job could use no tool), file
 (meta, task.json, spec.json, settings, logs), argv, output or the board; an inherited ANTHROPIC_API_KEY is still
 stripped (`termlaunch.API_KEYS`). Never the API for lab / Mast / untrusted work or a worker with Chrome, never
 orchestrator panes 0-6 or the Overview pane, never beacon's own API roles (budgets 0; its supervisor never holds it).
-A worker's Bash reading the stored key itself is denied by command text (`worker_sandbox`), best effort: the only OS
-boundary is Mast's sandbox."""
+A worker's Bash reading the stored key itself is denied by command text (`worker_sandbox`), best effort: the OS boundaries
+are the box, which does not show the stored key, and Mast's sandbox."""
 import json
 import os
 import subprocess
 
-from . import apiday, apikey, proctree
+from . import api_relay, apiday, apikey, proctree
 from .apiday import API, CHOICES, SUB
 LOCAL = "local"         # a `--model local` job (`localmodel`): a label only, never a choice
 SERVICE = apikey.NAME
@@ -58,8 +59,8 @@ def read_key(timeout=10):
 
 
 def key_helper():
-    """Claude Code's `apiKeyHelper` for an API-billed job or Eureka pane: the Keychain read command, on Linux the decrypt
-    command (never the key). Claude Code runs it itself, so no env (beacon's supervisor, hooks, MCP servers, the
+    """Claude Code's `apiKeyHelper` for an API-billed Eureka pane, on macOS for a job too: the Keychain read command, on
+    Linux the decrypt command (never the key). Claude Code runs it itself, so no env (beacon's supervisor, hooks, MCP servers, the
     worker's Bash) holds it."""
     import shlex
     if not keychain():
@@ -67,13 +68,24 @@ def key_helper():
     return f"{shlex.quote(os.environ.get(TEST_SECURITY) or SECURITY)} find-generic-password -s {SERVICE} -w"
 
 
-def helper_meta(job, meta):
-    """`runner.run_claude` / `run_beacon`: meta with `api_key_helper` when the job bills the API and a key can be
-    read (the read only checks; the key is dropped), else the fallback recorded and the meta on the subscription."""
+def helper_meta(job, meta, state):
+    """`runner.run_claude` / `run_beacon`: meta with `api_key_helper` when the job bills the API and its relay stands
+    (Linux; `state["api"]`, for the runner to stop) or a key can be read (macOS: the read only checks), else the fallback
+    recorded and the meta on the subscription."""
     if meta.get("billing") != API:
         return meta
-    if not read_key():
-        why = NO_CREDS if not keychain() and apikey.trouble() else MISSING
+    why = ""
+    if keychain():
+        why = "" if read_key() else MISSING
+    else:
+        try:
+            relay = state["api"] = api_relay.Relay(job).start(apiday._ceiling(state["cfg"], meta))
+            return dict(meta, api_key_helper=relay.helper())
+        except api_relay.Trouble as e:
+            why = f"the API relay did not start ({e}): subscription"
+            if str(e) == api_relay.NO_KEY:
+                why = NO_CREDS if apikey.trouble() else MISSING
+    if why:
         job.update(billing=SUB, billing_why=why)
         return dict(meta, billing=SUB, billing_why=why)
     return dict(meta, api_key_helper=key_helper())
@@ -114,7 +126,6 @@ def keychain():
 def barred(cfg, src, chrome=None):
     """Why work with the data `src` (task.json's or a job's own names) never bills the API, or "". `chrome`: the job's
     `runner.chrome_fields`, None: what the config and `want_chrome` will make of it."""
-    from . import box
     if src.get("model") == LOCAL:
         return "this machine's model: cost 0"
     if (chrome or {}).get("chrome_lab") or untrusted(src):
@@ -122,8 +133,6 @@ def barred(cfg, src, chrome=None):
     want = src.get("want_chrome")
     if chrome.get("chrome") if chrome is not None else want is True or (want is None and cfg.get("worker_chrome") is True):
         return "chrome: subscription"
-    if not keychain() and box.on(cfg):
-        return "the box hides the key: subscription"
     if src.get("review_of"):                          # a review reads its implementer's output
         from . import tasks
         try:
@@ -324,10 +333,8 @@ def doctor_row(cfg):
     """("OK" | "WARN" | "INFO", "API billing", detail): on/off, whether a key can be read (never the key), today's jobs."""
     s = summary(cfg, 1)
     if not keychain():
-        from . import box
         has, line = apikey.state()
-        if has and box.on(cfg):
-            has, line = False, "a key is stored, but the box hides it from every worker job: jobs use the subscription"
+        line += " (a relay beside each job uses it; no worker gets it)" if has else ""
         return "OK" if has else "WARN" if s["on"] else "INFO", "API billing", (
             f"{'on' if s['on'] else 'off'} (config api_billing) · {line} · today {s['today_jobs']} API job(s), ${s['today_usd']:.2f}")
     has = key_present()

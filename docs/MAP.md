@@ -60,6 +60,7 @@ A new `ccbridge/*.py` gets a row here and there, one in `macos/` here and in `do
 | `mergeq_guards.py` `mergetry.py` | the list of guard tests; does a task merge now? (`tests/premerge.py`) |
 | `ab_experiment.py` `cli_ab.py` `handoff_wrap.py` | `docs/ab-experiment.md`; handoff |
 | `config.py` `siblings.py` `billing.py` `apiday.py` `apikey.py` | defaults, `~/.ccbridge/config.json`, `CCBRIDGE_*` env |
+| `api_relay.py` `api_relay_server.py` `api_relay_bill.py` | an API job's way to the Anthropic API on Linux: start and stop in the runner; the server that holds the key; what a request costs |
 | `ccbridge-mast` / `ccbridge-tokaudit` | plugin repos beside it; API v1 via `ext.py` |
 | `localmodel.py` | `--model local`: loopback only |
 | `small_path.py` | `task new --small` |

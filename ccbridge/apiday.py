@@ -13,9 +13,10 @@ lost job, or a killed one, keeps the larger of what can be measured and what its
 whole ceiling. A job counts on the day it started (`api_day`).
 
 Ceiling: `Guard` looks at the job's live cost every LOOK_EVERY_S seconds and ends it at the ceiling, softly first. Its
-task is then queued again on the subscription (`go_on`), same worktree, same ledger. What can still go over: the
-requests that are under way when the ceiling is reached, and those begun within one look and the soft end's GRACE_S;
-their cost is known only once they answer. docs/ARCHITECTURE.md "API billing: share and limit" has the numbers.
+task is then queued again on the subscription (`go_on`), same worktree, same ledger. On Linux the cost is the larger of the
+transcripts' and what the job's relay counted (`api_relay`), and the relay lets no new request through from the ceiling on:
+only the requests under way at that moment can still go over (macOS: those begun within one look and the soft end's
+GRACE_S too); their cost is known only once they answer. docs/ARCHITECTURE.md "API billing: share and limit" has the numbers.
 
 A runner that dies takes the guard along, so its child must not work on: on Linux the kernel sends it SIGINT then (`bound`),
 and `end_orphans` (every `tick`, the step after a pause, each job start) ends what is still there.
@@ -236,20 +237,33 @@ def spend(days=1, now=None):
 
 # --- while a job runs, and after its ceiling ------------------------------------------------------------------------
 class Guard(localmodel.Guard):
-    """Ends an API job at its ceiling: SIGINT, then SIGTERM to its group, then SIGKILL. `why`: the sentence."""
+    """Ends an API job at its ceiling: SIGINT, then SIGTERM to its group, then SIGKILL. `why`: the sentence. `relay`: the
+    job's `api_relay.Relay`, None on macOS."""
 
-    def __init__(self, job, cfg, child):
+    def __init__(self, job, cfg, child, relay=None):
         super().__init__(cfg, child)
-        self.job, self.meta = job, job.meta
+        self.job, self.meta, self.relay = job, job.meta, relay
         self.ceiling = _ceiling(cfg, self.meta)
+        self.over = f"stopped at its API ceiling of ${self.ceiling:g} (config api_job_usd_max)"
+
+    def stop(self):
+        """-> why. A child that ended by itself when its relay let nothing more through ended at its ceiling, too."""
+        super().stop()
+        if not self.why and self.relay and self.relay.usd >= self.ceiling:
+            self.why = self.over
+        return self.why
 
     def _run(self):
         blind, none, told = 0, 0, 0.0
         lost = "stopped: its API cost could not be read, so its ceiling could not be kept"
         while not self._done.wait(LOOK_EVERY_S) and self.child.poll() is None:
+            if self.relay and not self.relay.alive():
+                return self._end("stopped: its relay to the API ended")
+            by_relay = self.relay.usd if self.relay else 0.0
             try:
                 # `ended_ts` now: no question to the store who came after it, so a server that is away blinds no look
                 usd = cost(self.job, self.meta, jobtokens.measure(self.job, dict(self.job.meta, ended_ts=time.time())))
+                usd = max(usd or 0.0, by_relay) if usd is not None or by_relay else None
                 blind, none = 0, none + 1 if usd is None else 0
                 if none >= NONE_LOOKS:
                     return self._end(lost)
@@ -261,16 +275,18 @@ class Guard(localmodel.Guard):
                 blind += 1
                 if blind >= BLIND_LOOKS:
                     return self._end(lost)
-                continue
+                usd = by_relay
             if usd >= self.ceiling:
-                return self._end(f"stopped at its API ceiling of ${self.ceiling:g} (config api_job_usd_max)")
+                if self.relay:
+                    self.relay.shut()           # the transcripts' measure may be the larger one
+                return self._end(self.over)
 
 
-def guard(job, cfg, child):
+def guard(job, cfg, child, relay=None):
     """The started guard of an API job, None for every other. The child's start is noted, for `end_orphans`."""
     if job.meta.get("billing") != API:
         return None
-    g = Guard(job, cfg or config.load(), child).start()
+    g = Guard(job, cfg or config.load(), child, relay).start()
     job.update(child_start=jobs.proc_start(job.child_pid))
     return g
 

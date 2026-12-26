@@ -24,8 +24,9 @@ Desktop Commander and calls this CLI.
 never calls the Anthropic API, and the runner strips `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`,
 `BEACON_API_KEY` and `BEACON_API_KEY_FILE` from the worker's environment. Claude Code itself runs on
 the subscription login, unless the orchestrator bills a worker job or an Eureka pane to the API (config
-`api_billing`, `--billing api`: the key from the macOS Keychain, `ccbridge-anthropic-api`, on Linux from `ccbridge apikey set`, which that child's Claude Code reads itself, never through an env;
-never orchestrator panes or untrusted work; `ccbridge/billing.py`). What beacon's lighthouse / decider / classifier would have done reaches the
+`api_billing`, `--billing api`; the key is in the macOS Keychain, `ccbridge-anthropic-api`, on Linux where `ccbridge apikey set` put it.
+On Linux a relay beside the job's runner uses it and the worker never gets it; on a Mac, and in an Eureka pane, Claude Code reads
+it itself; never through an env, never orchestrator panes or untrusted work; `ccbridge/billing.py`). What beacon's lighthouse / decider / classifier would have done reaches the
 orchestrator instead: questions to answer, candidates to verify, and stalls where it adds the next lead.
 
 ## Tasks (the normal path)
@@ -1599,8 +1600,12 @@ Paste one block at a time and wait until it has ended.
 
   It lies encrypted in the ccbridge home (`systemd-creds --user`, systemd 256 or newer) and opens only for your user on
   this machine. With an older systemd nothing is stored and jobs stay on the subscription. Workers are refused the
-  commands and the file by name, which is best effort: a program that runs as you could still decrypt it; only a
-  `--mast` job has a real boundary. While the box is on (`box` or `store`), jobs do not bill the API: the box hides the key.
+  commands and the file by name, which is best effort: without the box, a program that runs as you could still decrypt it. With the
+  box on (`box` or `store`) the stored key is not there for a worker, and its jobs bill the API all the same: a small relay
+  beside each job holds the key and passes only Claude Code's own requests to the Anthropic API, until the job ends or reaches
+  its ceiling. When the relay cannot start, the job uses the subscription and says why (`billing_why`). It rests on two settings of Claude Code
+  that are not documented for users: if after an update every job on the API fails at once, set `ccbridge config
+  api_billing=false` (`docs/ARCHITECTURE.md`, "The relay of an API job").
 - **A folder whose name is not UTF-8** (an old disk, an unpacked archive) gets no task or plan: rename it first.
 
 **The run board as a desktop app (Linux).** Once, in a terminal of the desktop, from the main checkout:

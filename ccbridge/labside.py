@@ -7,7 +7,10 @@ never the project's `.mcp.json`. It ends with the job; when it does not start, t
 
 It also has the system bus's socket and `/run/systemd/system` (read-only; without it `systemctl` says the machine has no systemd): the Mast
 plugin asks there whether the host firewall's unit is active. No new power: this box already holds libvirt's socket, which is as good as
-root, and the worker reaches it by the relay only. Where they are missing the box starts all the same, and the plugin's check refuses."""
+root, and the worker reaches it by the relay only. Where they are missing the box starts all the same, and the plugin's check refuses.
+
+And it writes the gate's own folders, `stage` and `quarantine` of the run's policy copy (`gate_folders`: checked, never their parents). No
+other box has them: a worker could swap an upload after its check, or read foreign data."""
 import glob
 import json
 import os
@@ -29,6 +32,7 @@ DOWNLOADS = "labhand-downloads"         # labhand's own folder for them: in both
 READY_S = 60.0
 BUS = "/run/dbus/system_bus_socket"     # what `systemctl show` needs, in this box only: the socket,
 BOOTED = "/run/systemd/system"          # and the folder by which it knows a machine that runs systemd
+GATE = {"stage": "mast-stage", "quarantine": "lab-quarantine"}      # the policy copy's [gate] key: the folder of H it lies below
 
 
 def needed(meta):
@@ -112,15 +116,43 @@ def _env(entry):
     return {k: v for k, v in (entry.get("env") or {}).items() if isinstance(v, str)}
 
 
+def gate_folders(run):
+    """The folders the gate writes, by the run's policy copy; [] when it names none (strict mode). BoxError for a path that is not a real
+    folder of its own below its place in H: a link on the way or a `..` would open something else."""
+    copy, home, out = os.path.join(run, "mast", "policy.toml"), str(config.home()), []
+    try:
+        import tomllib              # not above: Python 3.11, and only a Mast job in the box needs it
+        with open(copy, "rb") as fh:
+            gate = tomllib.load(fh).get("gate")
+    except FileNotFoundError:       # `mast serve` says so itself
+        return []
+    except (ImportError, OSError, ValueError) as e:
+        raise box.BoxError(f"the gate's folders cannot be read from {copy}: {e}") from e
+    for key, place in GATE.items():
+        p = gate.get(key) if isinstance(gate, dict) else None
+        if p in (None, ""):
+            continue
+        top = os.path.join(os.path.realpath(home), place)
+        real = os.path.realpath(p) if isinstance(p, str) and "\0" not in p else ""
+        name = real[len(top) + 1:] if real.startswith(top + "/") else ""
+        if not name or p not in (real, os.path.join(home, place, name)):
+            raise box.BoxError(f"the gate's {key} folder {p!r} is refused: it must lie below {top}, without a link or `..` on the way")
+        if not os.path.isdir(real):
+            raise box.BoxError(f"the gate's {key} folder {p!r} is not there")
+        out.append(p)
+    return out
+
+
 def lab_box(job, meta, cfg, entry):
-    """The lab's box: it writes the worktree, the job's folder, `<run>/mast`, `~/.mast`, `~/.labhand`."""
+    """The lab's box: it writes the worktree, the job's folder, `<run>/mast`, the gate's folders, `~/.mast`, `~/.labhand`."""
     cwd, run, home = box.tree_ok(meta["cwd"]), meta.get("beacon_run"), os.path.expanduser("~")
     down, own = str(job.p("downloads")), [os.path.join(home, x) for x in (".mast", ".labhand")]
     for d in [down] + own:
         os.makedirs(d, mode=0o700, exist_ok=True)
     if run and os.path.islink(os.path.join(run, "mast")):       # an earlier worker's: it would open what it points at
         raise box.BoxError("<run>/mast is a link")
-    b = box.Box(cfg, write=[cwd, str(job.dir), *own] + ([os.path.join(run, "mast")] if run and meta.get("mast") else []), trees=[cwd],
+    gate = [os.path.join(run, "mast"), *gate_folders(run)] if run and meta.get("mast") else []
+    b = box.Box(cfg, write=[cwd, str(job.dir), *own, *gate], trees=[cwd],
                 tool_paths=lab_tools(cfg, entry), read=[BOOTED], sockets=[box.HOLDS["libvirt"], BUS])
     with open(RELAY, encoding="utf-8") as fh:
         b.files[SERVE_IN] = fh.read()

@@ -3,7 +3,7 @@
 import os
 import time
 
-from . import (boardrows, config, digest, eureka_sleep, eureka_store, ext, helper_quiet, jobs, jobtokens, ledgerio, logs, orch_decisions, orch_quiet,
+from . import (apiday, boardrows, config, digest, eureka_sleep, eureka_store, ext, helper_quiet, jobs, jobtokens, ledgerio, logs, orch_decisions, orch_quiet,
                orch_reqclose, orch_reqtasks, names, orch_headsup, pause, pause_step, repoid_now, resources, review_need, small_path, stopall, stream, tasks, tmpspace, watch_round)
 from .orch_base import OrchestratorError, ledger_state
 from .orch_tasks import start_task
@@ -51,7 +51,7 @@ def task_view(cfg, t, held=None, queued=None, st=None, info=None):
         arb = "" if bl else "; ".join(x for x in (f"behind {prev} ({levels[prev]})" if prev in levels else "",
                                                   resources.explain(t.id, [], info, cfg, time.time())) if x)
     v = {"after_req": d.get("after_req"), "req": d.get("req"), "holds": holds, "waiting": waiting, "arb": arb,
-         "prio": resources.task_priority(d) if st not in tasks.FINAL else "normal", "mac": bool(d.get("allow_mac")), "mast": bool(d.get("mast")), "model": d.get("model") or "", "small": small_path.mark(d), "id": t.id, "title": d.get("title"), "status": st, "repo": os.path.basename(d.get("repo") or ""),
+         "prio": resources.task_priority(d) if st not in tasks.FINAL else "normal", "mac": bool(d.get("allow_mac")), "desktop": bool(d.get("allow_desktop")), "mast": bool(d.get("mast")), "model": d.get("model") or "", "small": small_path.mark(d), "id": t.id, "title": d.get("title"), "status": st, "repo": os.path.basename(d.get("repo") or ""),
          "worktree": bool(d.get("worktree")), "job": j.id if j else None, "job_status": j.status() if j else None,
          "elapsed": digest.fmt_dur(j.elapsed()) if j else "", "why": (j.result or {}).get("why") if j else None,
          "questions": [], "pending": [], "proposed": [], "problems": [], "ctx": 0, "error": d.get("finish_error") or d.get("error"),
@@ -178,7 +178,7 @@ def _line(v, indent="  "):
             + (f" · ctx {v['ctx'] // 1000}k" if v["ctx"] else "")
             + (f" · {jobtokens.short(v['tokens'])}" if v.get("tokens") else "")
             + (f" · model {v['model']}" if v.get("model") else "") + (v.get("small") or "")    # model "" = Claude Code's own default
-            + (" · mac" if v.get("mac") else "") + (" · API" if v.get("billing") == "api" else "")   # mac: labhand-mac
+            + (" · mac" if v.get("mac") else "") + (" · desktop" if v.get("desktop") else "") + (" · API" if v.get("billing") == "api" else "")   # mac: labhand-mac
             + (" · mast" if v.get("mast") else "")     # --mast: the lab tools go through the Mast gateway
             + (f" · holds {','.join(v['holds'])}" if v["holds"] else "")
             + (f" · {v['waiting']}" if v["waiting"] else "")
@@ -343,7 +343,7 @@ def usage_waits(cfg):
         if run and j and j.meta.get("kind") == "beacon" and t.status() == "running":
             lim = digest.usage_limit(run)
             if lim:
-                out.append({"id": t.id, "usage": lim})
+                out.append({"id": t.id, "usage": lim, "billing": j.meta.get("billing")})
     return out
 
 
@@ -372,6 +372,7 @@ def tick_items(cfg, window=True, only=None):
 def _tick_items(cfg, window, only=None, factory=True):
     started, extra, held = logs.intake(cfg), [], pause.line(cfg)       # store=on: the spool, the workers' lines
     pause_step.nudge(cfg)
+    started += apiday.look()            # API jobs whose runner died, or that reached their ceiling: before any rule looks at their tasks
     if factory:
         from .recover import tick_run
         started += tick_run(cfg)            # after a Mac restart: lost jobs resume once (one boot.json read if settled)
@@ -385,14 +386,13 @@ def _tick_items(cfg, window, only=None, factory=True):
         more, extra = rounds(cfg, window)       # `task new --small`'s second try; REQ-16's auto_round (off by default)
         started += more
     from . import orch_person
-    # a live job waiting for the usage limit: a job started now would hit the same wall, so start none
-    limited = usage_waits(cfg)
-    wall = digest.usage_text(max((w["usage"] for w in limited), key=lambda u: u["until"])) if limited else None
+    # a live job waiting for the usage limit: a job started now on the same account would hit the same wall
+    walls = apiday.Walls(cfg, usage_waits(cfg))
     for t in [] if held else resources.queued_ordered(cfg=cfg):     # arbiter's order; a start re-checks under the lock
         if t.status() != "queued" or (only is not None and not only(t)) or not orch_person.mine(t):
             continue
-        if wall:
-            started.append(f"still queued {t.id}: {wall}{named(t.id, True)}")
+        if wall := walls.of(t):
+            started.append(f"still queued {t.id}: {digest.usage_text(wall)}{named(t.id, True)}")
             continue
         if len(jobs.active_jobs()) >= cfg["max_parallel"]:
             break

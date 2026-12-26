@@ -329,7 +329,7 @@ class ReqTaskTick(WatchBase):
 
         with mock.patch.object(orch_reqtasks, "pane_alive", return_value=True), \
                 mock.patch.object(orch_reqtasks, "reap_panes", side_effect=end_req):
-            code, out, err = self.run_cli("tick", "--no-window", "--wait", "5", "--interval", "0.2")
+            code, out, err = self.run_cli("tick", "--no-window", "--wait", "120", "--interval", "0.2")  # the event ends it
         self.assertEqual(code, 0, out + err)
         self.assertEqual(len(rounds), 2, out)
         self.assertIn(f"{orch_board.named(t.id)}: all problems settled", out)
@@ -678,7 +678,9 @@ class TickReqSignals(WatchBase):
         self.assertIn("req_input", needs)
 
     def wait_with_event(self, event):
-        """`tick --wait` beside a running job; `event` happens in its 2nd round. -> (code, out, rounds)."""
+        """`tick --wait` beside a running job; `event` happens in its 2nd round. -> (code, out, rounds).
+        An awaited event ends the wait itself, however slow the rounds are (its limit only catches a hang); without one it runs out."""
+        limit = "120" if event else "2"
         rounds = []
 
         def reap(_cfg):
@@ -688,7 +690,7 @@ class TickReqSignals(WatchBase):
             return []
 
         with mock.patch.object(orch_reqtasks, "reap_panes", side_effect=reap):
-            code, out, err = self.run_cli("tick", "--no-window", "--wait", "2", "--interval", "0.2")
+            code, out, err = self.run_cli("tick", "--no-window", "--wait", limit, "--interval", "0.2")
         return code, out + err, len(rounds)
 
     def another_running_job(self):

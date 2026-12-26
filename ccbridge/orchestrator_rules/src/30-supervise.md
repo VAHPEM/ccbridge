@@ -7,7 +7,7 @@ step: supervise
 - Not for main, or must wait for another task: `--hold-merge "<reason>"`.
 - Give a worker a browser (`--chrome`) only when it must check its own page, never when it reads untrusted content.
 - Mark work that reads foreign data with `--untrusted "<what>"`. Never use `--no-mast` to get past a refusal.
-- Never set an API key or `--permission-mode bypassPermissions`, and leave beacon's budgets at 0. Work runs on the subscription. `--billing api` is for a task near the usage limit or long mechanical work, never for untrusted, lab or browser work.
+- Never set an API key or `--permission-mode bypassPermissions`, and leave beacon's budgets at 0. ccbridge itself bills a share of the tasks to the API: name `--billing` only for a reason, `api` never for untrusted, lab or browser work.
 
 ## steer-tasks
 nodes: orchestrator, app

@@ -59,12 +59,12 @@ A new `ccbridge/*.py` gets a row here and there, one in `macos/` here and in `do
 | `mergeq_outside.py` | after a boxed suite's merge: the tests the box hides (`tests/OUTSIDE_BOX`), outside it |
 | `mergeq_guards.py` `mergetry.py` | the list of guard tests; does a task merge now? (`tests/premerge.py`) |
 | `ab_experiment.py` `cli_ab.py` `handoff_wrap.py` | `docs/ab-experiment.md`; handoff |
-| `config.py` `siblings.py` `billing.py` | defaults, `~/.ccbridge/config.json`, `CCBRIDGE_*` env |
+| `config.py` `siblings.py` `billing.py` `apiday.py` `apikey.py` | defaults, `~/.ccbridge/config.json`, `CCBRIDGE_*` env |
 | `ccbridge-mast` / `ccbridge-tokaudit` | plugin repos beside it; API v1 via `ext.py` |
 | `localmodel.py` | `--model local`: loopback only |
 | `small_path.py` | `task new --small` |
 | `untrusted.py` | who needs Mast; fail-closed gates |
-| `worker_sandbox.py` `leanstart.py` `labcheck.py` | worker settings; deny; what a role leaves out; labhand |
+| `worker_sandbox.py` `leanstart.py` `labcheck.py` `desk.py` | worker settings; deny; what a role leaves out; labhand; the hidden desktop (`--allow-desktop`) |
 | `ext.py` | plugin loader (`mast()` `tokaudit()`), config `plugins` |
 | `harness.py` | wired files, test snapshots |
 | `testenv.py` `testenv_setup.py` `testenv_files.py` `cli_test.py` | `ccbridge test`: image, run; env.json; snapshot filter |

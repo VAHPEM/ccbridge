@@ -15,7 +15,7 @@ from test_ccbridge import Base  # noqa: E402
 import plugin_checkouts  # noqa: E402
 from mast_task_bases import Rev5Unit  # noqa: E402
 
-from ccbridge import runner, worker_sandbox  # noqa: E402
+from ccbridge import desk, runner, worker_sandbox  # noqa: E402
 mast_protect, mast_sandbox = plugin_checkouts.mast("mast_protect"), plugin_checkouts.mast("mast_sandbox")
 
 try:
@@ -136,7 +136,7 @@ class TermSecretDenyRunnerArgs(unittest.TestCase):
                 self.assertIn(rule, deny)
         for opted in (dict(self.META, allow_mac=True), dict(self.META, holds=["mac-desktop"])):
             deny = _settings_of(runner.claude_command(opted, {}, "brief"))["permissions"]["deny"]
-            self.assertFalse([r for r in deny if r.startswith("mcp__")])
+            self.assertEqual([r for r in deny if r.startswith("mcp__")], desk.deny(None))     # the hidden desktop: only by its flag
             self.assertIn("Bash(*board.secret*)", deny)                      # the term denies stay
 
     def test_worker_mcp_deny_config_list_and_allow(self):

@@ -42,7 +42,7 @@ DEFAULTS = {       # a `~/<repo>` of siblings.REPOS: the folder beside the main 
     "term_notify_idle": True,           # ... and when a repo has gone quiet (termidle); term_notify false: neither
     "pane_resume_max_tokens": 150_000,  # ... resuming its conversation below this context, else a handoff summary
     "pane_ctx_restart": {},             # REQ-22: repo / <repo>:<pane> -> tokens: idle summary restart (termctxrestart)
-    "lean_starts": True, "worker_chrome": False, "api_billing": False,   # lean_starts: leave out what a role never uses (`leanstart.py`); workers' Chrome (never lab) / API billing (`billing.py`)
+    "lean_starts": True, "worker_chrome": False, "api_billing": False, "api_share": 100, "api_day_usd_max": 50, "api_job_usd_max": 10,   # lean_starts: leave out what a role never uses (`leanstart.py`); workers' Chrome (never lab) / API billing (`billing.py`), its share in %, USD per day and per job (`apiday.py`)
     "worker_mcp_trim": True,            # workers load only the MCP servers their task needs, schemas deferred (runner)
     "worker_bash_max_output": {},        # repo name -> 4000..128000 chars: bashOutputMaxChars in that repo's workers
     "worker_claudeai_connectors": False,  # ... and claude.ai connectors (Gmail, Drive, ...) only when this is true
@@ -326,9 +326,9 @@ def validate(cfg):
     if isinstance(rl, bool) or not isinstance(rl, int) or rl < 1 or not isinstance(rp, dict) or not all(
             isinstance(v, list) and all(isinstance(g, str) and g for g in v) for v in rp.values()):
         raise SystemExit("ccbridge: review_min_lines must be a whole number >= 1, review_risk_paths an object: repo name -> a list of path globs")
-    from . import box, commit_author, ext, helper_quiet, jobunit, localmodel, orch_headsup, overview_watch, resources, small_path, store, termscroll, traceon, webmachine        # late: they import config
+    from . import apiday, box, commit_author, ext, helper_quiet, jobunit, localmodel, orch_headsup, overview_watch, resources, small_path, store, termscroll, traceon, webmachine        # late: they import config
     ext.validate_plugins(cfg)
-    for m in (resources, orch_headsup, overview_watch, traceon, store, box, commit_author, helper_quiet, jobunit, localmodel, small_path, termscroll, webmachine):
+    for m in (resources, orch_headsup, overview_watch, traceon, store, box, commit_author, helper_quiet, jobunit, localmodel, small_path, termscroll, webmachine, apiday):
         m.check_config(cfg)
     for key in ("worktree_links", "commit_trailers", "finish_exclude", "merge_shortlist", "test_env", "trusted_filters"):
         if not isinstance(cfg[key], list) or not all(isinstance(x, str) for x in cfg[key]):

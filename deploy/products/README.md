@@ -162,6 +162,56 @@ not host names.
 A new pod gets its network rules some 20 to 40 ms after its start; the chart runs a waiting step first, so nothing of
 the product runs in that gap.
 
+## Secrets beside the code, and `ship`
+
+**`ship` does not deploy yet.** It builds, scans, pushes and checks what is on main, then says that nothing was deployed. The
+part that gives it to the cluster (Flux) comes next; until then `up` brings a product up to date, as above. The whole plan:
+`docs/design/PRODUCTS-DEPLOY.md`.
+
+In a product's repository: `Dockerfile`, `deploy/values.yaml`, and if needed `deploy/secrets.sops.yaml` with `.sops.yaml`, and
+`deploy/holes.txt` (exceptions for the scan, as in `holes.txt` above).
+
+**Your key, once**: `./products.sh key` makes it, says where it lies and never shows it. **Put a copy of that file into the
+password manager at once**: without a copy a lost disk loses all secrets. A second run changes nothing.
+
+**A secret**, in the product's working tree (any branch), then commit and merge:
+
+    products.sh secrets hello                        # all of them, in your editor: vim, nvim, nano or emacs
+    products.sh secrets hello keys TOKEN < value     # one value; without `<` it asks, and shows nothing
+
+- The first call makes `.sops.yaml`; it says who can read the secrets, for now only you.
+- Open text is only in memory (`$XDG_RUNTIME_DIR`). Without such a folder the command refuses: log in with a session of your
+  own. The editor runs without your own settings, because those can bring back a copy, an undo file or a history.
+- The file has one allowed shape: secrets of this product's namespace, each value a text (a number needs quotes), no comments,
+  no empty value, no secret `db`. A message names the line, never what is on it.
+- `secrets hello SECRET KEY` changes only the first secret in the file; for another one use the editor.
+- A value that was committed open counts as known: replace it where it came from. Taking it out of the file is not enough.
+
+**What is on main**: `./products.sh ship hello REPOSITORY`. It takes the last commit of main out of git, so nothing uncommitted and no other
+branch gets in, and there is no option for a branch. Each file is built as it was committed: no filter and no `.gitattributes` changes
+it, a file in Git LFS is only its pointer, and a submodule stops. The first failure stops it:
+
+| Exit code | Stopped because | Next |
+|---|---|---|
+| 40 | main holds a file `deploy/HOLD` | take it away with a merge |
+| 41 | another ship of this product is running | wait |
+| 42 | the commit is not in main, or main was rewritten after the last time | look at main; the message names the note to delete when it is right |
+| 43 | a file is missing, or a name or link in the commit leads out of it | repair, merge |
+| 44, 45 | the build or the scan failed | repair, merge; after new versions of packages: `ship hello --again` |
+| 46 | the secrets file or `deploy/values.yaml` is not right | repair, merge |
+| 1, 2 | something else on this machine; wrong words | the message says it |
+
+- A commit that failed by itself is not tried twice; `--again` does it, and builds with fresh base images. What may pass by
+  itself (no network, no registry, no docker) is tried again, at most 10 minutes apart.
+- `--commit COMMIT` takes an older commit of main, if it comes after the last one that went through.
+- The build gets no secret and no variable of your account.
+- The notes lie in `~/.local/share/products/ship`: per product the last commit, its image and the result.
+
+**The timer**: `./products.sh ship --install` looks each minute at every product that follows its main, `--uninstall` takes it
+away. No product can follow yet, so `--install` refuses. It runs a copy of these scripts: `--install` again after a change of them. It
+goes on without a login only after `loginctl enable-linger`; the output is in `journalctl --user -u products-ship`. A failure goes to
+Alertmanager (`PRODUCTS_ALERTS`, `http://127.0.0.1:9093` when not set) and ends after the repair. A timer that does not run cannot say so.
+
 ## Extra parts, beyond what k3s brings (Traefik, storage class, DNS, metrics)
 
 | Part | Why |

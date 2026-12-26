@@ -59,6 +59,7 @@ A new `ccbridge/*.py` gets a row here and there, one in `macos/` here and in `do
 | `next_merge.py` `next_shadow.py` `merge_marks.py` | into the queue by rule; `merge shadow`; `--hold-merge`, `allow_passing` |
 | `joinmerge.py` `gitsafe.py` | `task join-main`: main into a worktree, conflicts staged; git on a worker's tree runs nothing of it |
 | `mergeq_outside.py` | after a boxed suite's merge: the tests the box hides (`tests/OUTSIDE_BOX`), outside it |
+| `suite_scope.py` | config `suite_weight`: the queue's test runs in a scope of their own in `ccb.slice` |
 | `mergeq_guards.py` `mergetry.py` | the list of guard tests; does a task merge now? (`tests/premerge.py`) |
 | `ab_experiment.py` `cli_ab.py` `handoff_wrap.py` | `docs/ab-experiment.md`; handoff |
 | `config.py` `siblings.py` `billing.py` `apiday.py` `apikey.py` | defaults, `~/.ccbridge/config.json`, `CCBRIDGE_*` env |
@@ -87,7 +88,7 @@ A new `ccbridge/*.py` gets a row here and there, one in `macos/` here and in `do
 | `store_backup.py` `store_older.py` `store_drill.py` `autostart_timers.py` | the store's backup: Barman, dump, doctor's rows; a server older than its backup; restore drill; timers |
 | `store_off.py` `store_back.py` `store_again.py` `store_rows.py` | `store off`, the way back; the old layout of a store in use; what the import after it takes in; rows in and out of the tables, for both |
 | `boardfacts.py` `plan_notice.py` | Home's facts; notices |
-| `box.py` `box_check.py` `box_job.py` `box_login.py` `box_seal.py` `labside.py` `lab_relay.py` | the box: workers, verifies, suites; lab beside it; off |
+| `box.py` `box_bind.py` `box_check.py` `box_job.py` `box_login.py` `box_seal.py` `labside.py` `lab_relay.py` | the box: workers, verifies, suites; lab beside it; off |
 | `ccbridge/web/` | board; pages `home.js` `plans.js` `term.js` `eureka.js` `map.js` `machine.js`; Ctrl K `finder.js` |
 | `ccbridge/web/term_select.js` | drag to select and the copy key in a pane |
 | `tests/` | fakes, tests |

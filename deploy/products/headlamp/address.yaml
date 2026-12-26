@@ -1,0 +1,28 @@
+# The browser may talk to this page only: Headlamp's page would otherwise ask other servers for icons and new versions.
+# Not on /clusters: there Headlamp sets a stricter rule of its own on what comes from the cluster.
+apiVersion: traefik.io/v1alpha1
+kind: Middleware
+metadata:
+  name: only-here
+  namespace: headlamp
+  labels: {app: headlamp}
+spec:
+  headers:
+    contentSecurityPolicy: "connect-src 'self'; img-src 'self' data: blob:; object-src 'none'; form-action 'self'; frame-ancestors 'none'"
+---
+apiVersion: traefik.io/v1alpha1
+kind: IngressRoute
+metadata:
+  name: here
+  namespace: headlamp
+  labels: {app: headlamp}
+spec:
+  entryPoints: [web]
+  routes:
+    - kind: Rule
+      match: Host(`headlamp.localhost`)
+      middlewares: [{name: only-here}]
+      services: [{name: headlamp, port: 80}]
+    - kind: Rule
+      match: Host(`headlamp.localhost`) && PathPrefix(`/clusters`)
+      services: [{name: headlamp, port: 80}]

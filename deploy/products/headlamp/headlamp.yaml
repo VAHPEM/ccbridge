@@ -1,0 +1,128 @@
+# Headlamp: a page that shows the cluster. It has no rights and holds no token; each person brings their own.
+#
+# Version 0.47.0 of 2026-12-21, https://github.com/kubernetes-sigs/headlamp/releases/tag/v0.47.0 (looked up 2026-12-27).
+# The digest is that of ghcr.io/headlamp-k8s/headlamp:v0.47.0, all platforms. A newer version: change both here, read its
+# release notes, run the tests. Nothing updates it by itself.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: headlamp
+  labels:
+    app: headlamp
+    # No host network, host ports, host folders or root: a pod that asks for one is refused.
+    pod-security.kubernetes.io/enforce: restricted
+---
+# Nothing is bound to this account. The accounts of the people (person-NAME) are made by headlamp.sh.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: headlamp
+  namespace: headlamp
+  labels: {app: headlamp}
+automountServiceAccountToken: false
+---
+# Headlamp does not start inside a cluster without a token file, but uses only the token of the person who asks. So it gets
+# an empty file: there is nothing in this pod that could be taken or used without signing in.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: no-token
+  namespace: headlamp
+  labels: {app: headlamp}
+data:
+  token: ""
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: headlamp
+  namespace: headlamp
+  labels: {app: headlamp}
+spec:
+  replicas: 1
+  revisionHistoryLimit: 2
+  selector:
+    matchLabels: {role: page}
+  template:
+    metadata:
+      labels: {role: page}
+    spec:
+      serviceAccountName: headlamp
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 100
+        runAsGroup: 101
+        fsGroup: 101
+        seccompProfile: {type: RuntimeDefault}
+      initContainers:
+        # The network rules reach a new pod some 20 to 40 ms after it starts. Nothing of Headlamp runs before.
+        - name: wait
+          image: ghcr.io/headlamp-k8s/headlamp@sha256:184b32c5df4ee137cd250dc9a8a70749bc4849b772f2842a56f44480500c43da
+          command: [sleep, "2"]
+          resources:
+            requests: {cpu: 10m, memory: 16Mi}
+            limits: {cpu: 200m, memory: 64Mi, ephemeral-storage: 16Mi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+      containers:
+        - name: headlamp
+          image: ghcr.io/headlamp-k8s/headlamp@sha256:184b32c5df4ee137cd250dc9a8a70749bc4849b772f2842a56f44480500c43da
+          # Everything that could do more than pass a person's request on is off, also where that is the default today.
+          args:
+            - -in-cluster
+            - -session-ttl=86400
+            - -unsafe-use-service-account-token=false
+            - -proxy-auth=false
+            - -proxy-urls=
+            - -enable-helm=false
+            - -enable-service-proxy=false
+            - -enable-dynamic-clusters=false
+            - -enable-namespace-discovery=false
+            - -allow-kubeconfig-changes=false
+            - -watch-plugins-changes=false
+            - -cache-enabled=false
+            - -tracing-enabled=false
+            - -metrics-enabled=false
+          env:
+            - {name: HEADLAMP_STATIC_PLUGINS_DIR, value: ""}      # not even the plugin that comes in the image
+            - {name: XDG_CONFIG_HOME, value: /tmp/config}
+            - {name: XDG_CACHE_HOME, value: /tmp/cache}
+            - {name: XDG_DATA_HOME, value: /tmp/data}
+          ports:
+            - {name: http, containerPort: 4466}
+          readinessProbe:
+            httpGet: {path: /config, port: http}
+            periodSeconds: 5
+          resources:
+            requests: {cpu: 50m, memory: 64Mi}
+            limits: {cpu: "1", memory: 256Mi, ephemeral-storage: 64Mi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          volumeMounts:
+            - {name: tmp, mountPath: /tmp}
+            - {name: cluster, mountPath: /var/run/secrets/kubernetes.io/serviceaccount, readOnly: true}
+      volumes:
+        - name: tmp
+          emptyDir: {sizeLimit: 32Mi}
+        - name: cluster
+          projected:
+            sources:
+              - configMap: {name: kube-root-ca.crt}
+              - configMap: {name: no-token}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: headlamp
+  namespace: headlamp
+  labels: {app: headlamp}
+spec:
+  selector: {role: page}
+  ports:
+    - {name: http, port: 80, targetPort: http}

@@ -112,6 +112,8 @@ spec:
 {{- if .Values.address.tailnet }}
 ---
 # The machine has one name in the tailnet, so the port tells the products apart. Tailscale passes it on in this header.
+# Browsers send cookies to every port of a name, and Headlamp keeps a person's token in cookies for these two paths. So no
+# product gets a request for them here.
 apiVersion: traefik.io/v1alpha1
 kind: IngressRoute
 metadata:
@@ -121,7 +123,7 @@ spec:
   entryPoints: [web]
   routes:
     - kind: Rule
-      match: Header(`X-Forwarded-Host`, `{{ .Values.address.tailnet }}`)
+      match: Header(`X-Forwarded-Host`, `{{ .Values.address.tailnet }}`) && !PathPrefix(`/clusters`) && !PathPrefix(`/wsMultiplexer`)
       services:
         - {name: app, port: 80}
 {{- end }}

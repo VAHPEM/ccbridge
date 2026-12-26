@@ -9,7 +9,7 @@ import re
 
 from . import billing, config, leanstart, repoid
 
-CCB_NAMES = ("config.json", "tasks", "jobs", "races", "cleanup", "resources.lock", "graph-server.pid",
+CCB_NAMES = ("config.json", "tasks", "jobs", "races", "cleanup", "resources.lock",
              "graph-server.log", "briefs", "reviews", "evidence", "term", "mast-stage", "run")
 
 

@@ -362,7 +362,7 @@ def finish_delete(real, confirm_name):
 
 
 def web_forget(h, doc):
-    """POST /api/term/repos/forget {"path", "confirm"?} (webterm checked cookie, Origin and token). No "confirm":
+    """POST /api/term/repos/forget {"path", "confirm"?} (webterm checked the login). No "confirm":
     200 `preview`. "confirm": 200 `forget`; a refusal 409, a malformed body 400, anything else 500, both {"error"}."""
     from .webterm import send_json
     confirm = doc.get("confirm")

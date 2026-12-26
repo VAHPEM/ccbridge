@@ -22,7 +22,7 @@ sys.path[:0] = [str(ROOT), str(ROOT / "tests")]
 from board_http import on_thread  # noqa: E402
 from term_helpers import ServerBase, WSClient, wait_until  # noqa: E402
 
-from ccbridge import boarddial, boardsock, cli_app, orch_base, orchestrator, proctree, termauth  # noqa: E402
+from ccbridge import boarddial, boardsock, cli_app, orch_base, orchestrator, proctree  # noqa: E402
 from ccbridge.boarddial import CHUNK, CREDIT, DATA, END, HEAD, HELLO, OPEN, RESET, STREAMS, WINDOW  # noqa: E402
 
 LINUX = unittest.skipUnless(proctree._linux(), "the board's socket is Linux only")
@@ -199,12 +199,11 @@ class Dial(ServerBase):
     def setUp(self):
         super().setUp()
         self.before = self.logins()
-        with mock.patch.dict(os.environ, {"CCBRIDGE_GRAPH_PORT": str(self.port), "PYTHONPATH": str(ROOT)}):
+        with mock.patch.dict(os.environ, {"PYTHONPATH": str(ROOT)}):
             self.p, self.c = boarddial.start(MAIN)
         self.addCleanup(self.end)
         self.ask = functools.partial(boardsock.request, connect=self.c.connect, timeout=60)
-        self.head = {"Host": f"127.0.0.1:{self.port}", "Origin": self.origin,
-                     "Cookie": f"{termauth.cookie_name(self.port)}={self.c.login}"}
+        self.head = {boardsock.LOGIN: self.c.login}
 
     def end(self):
         self.p.kill()
@@ -219,22 +218,22 @@ class Dial(ServerBase):
     def test_dial_requests_with_its_login(self):
         self.assertEqual(self.c.code, self.srv.RequestHandlerClass.code)
         self.assertEqual(len(self.logins()), len(self.before) + 1)
-        st, _, b = self.ask("GET", "/api/term/token", self.head)
-        self.assertEqual((st, json.loads(b)["token"]), (200, self.token))
-        self.assertEqual(self.ask("GET", "/api/term/token", {"Host": self.head["Host"]})[0], 403)
-        self.assertEqual(self.ask("GET", "/api/term/token", dict(self.head, Cookie="x=y"))[0], 401)
+        panes = "/api/term/panes?repo=" + self.key
+        self.assertEqual(self.ask("GET", panes, self.head)[0], 200)
+        self.assertEqual(self.ask("GET", panes, {})[0], 401)
+        self.assertEqual(self.ask("GET", panes, {boardsock.LOGIN: "0" * 64})[0], 401)
         self.assertEqual(self.ask("GET", "/api/runs.json", self.head)[0], 200)
         self.assertTrue(wait_until(lambda: not self.c.mux.streams))
 
     def test_dial_a_refusal_before_the_body_was_read(self):
-        st, _, b = self.ask("POST", "/api/term/start", dict(self.head, **{"X-CCB-Token": self.token}), b"x" * 3_000_000)
+        st, _, b = self.ask("POST", "/api/term/start", self.head, b"x" * 3_000_000)
         self.assertEqual((st, json.loads(b)["error"]), (413, "body too large"))
 
     def test_dial_panes_beside_many_requests(self):
         for pane in (1, 2):
             self.assertEqual(self.post("/api/term/start", {"repo": self.key, "pane": pane})[0], 200)
-        panes = [WSClient(self.port, f"/api/term/ws?repo={self.key}&pane={n}", origin=self.origin,
-                          headers={"Cookie": self.head["Cookie"]}, sock=self.c.connect()) for n in (1, 2)]
+        panes = [WSClient(f"/api/term/ws?repo={self.key}&pane={n}",
+                          headers=self.head, connect=self.c.connect) for n in (1, 2)]
         self.addCleanup(lambda: [ws.close_sock() for ws in panes])
         self.assertEqual([ws.status for ws in panes], [101, 101])
         big, bad = b"0123456789abcdef" * 65536, []                # 1 MiB: four windows
@@ -261,7 +260,7 @@ class Dial(ServerBase):
         self.addCleanup(lambda: [s.close() for s in socks])
         with self.assertRaises(ConnectionError):
             self.c.connect()
-        line = f"GET /api/term/repos HTTP/1.0\r\nHost: {self.head['Host']}\r\n\r\n".encode()
+        line = b"GET /api/term/repos HTTP/1.0\r\n\r\n"
         for s in socks:
             s.settimeout(60)
             s.sendall(line)
@@ -284,8 +283,8 @@ class Dial(ServerBase):
     def test_dial_client_that_reads_nothing_and_then_goes(self):
         """The pipe to the client is full, so the writer is stuck in it; then the client's other half ends."""
         (self.web / "big.js").write_bytes(b"x" * 3_000_000)
-        line = f"GET /web/big.js HTTP/1.0\r\nHost: {self.head['Host']}\r\n\r\n".encode()
-        with mock.patch.dict(os.environ, {"CCBRIDGE_GRAPH_PORT": str(self.port), "PYTHONPATH": str(ROOT)}):
+        line = b"GET /web/big.js HTTP/1.0\r\n\r\n"
+        with mock.patch.dict(os.environ, {"PYTHONPATH": str(ROOT)}):
             p = subprocess.Popen(MAIN, stdin=subprocess.PIPE, stdout=subprocess.PIPE, bufsize=0)
         self.addCleanup(lambda: (p.kill(), p.wait(), p.stdout.close()))
         sid, kind, n = HEAD.unpack(p.stdout.read(HEAD.size))
@@ -323,8 +322,8 @@ class Dial(ServerBase):
             self.ask("POST", "/", self.head)
 
     def test_dial_board_gone_then_back(self):
-        self.local.shutdown()
-        self.local.server_close()
+        self.srv.shutdown()
+        self.srv.server_close()
         with self.assertRaises(ConnectionError):
             self.ask("GET", "/api/runs.json", self.head)
         on_thread(self.srv.RequestHandlerClass, self.addCleanup)
@@ -355,8 +354,8 @@ class Command(ServerBase):
         self.assertEqual((self.home / "term" / "logins.json").read_bytes(), before)
 
     def test_dial_without_a_board_says_so_and_starts_none(self):
-        self.local.shutdown()
-        self.local.server_close()
+        self.srv.shutdown()
+        self.srv.server_close()
         with mock.patch.object(orchestrator, "refuse_inside_worker"):
             rc, err = self.dial()
         self.assertEqual(rc, 1)

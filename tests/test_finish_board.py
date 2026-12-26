@@ -1,11 +1,9 @@
 # -*- coding: utf-8 -*-
 """`task finish` restarts the run board after a merge or a checkout-mode commit in ccbridge's own checkout when the running server's code
 is not the checkout's (`orch_finish.restart_board` -> `ledgerio.ensure_server`). The task repo stands in for the
-checkout (`graphserver.PKG` patched); every server runs on a temporary port with a temporary CCBRIDGE_HOME."""
+checkout (`graphserver.PKG` patched); every server runs on the socket of a temporary CCBRIDGE_HOME."""
 import os
 import shutil
-import signal
-import subprocess
 import sys
 import tempfile
 import unittest
@@ -13,13 +11,12 @@ from pathlib import Path
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from term_helpers import ROOT, alive, stop_all_hosts, wait_until  # noqa: E402
-from test_graph_host import PatientClock, direct  # noqa: E402
-from test_graph_restart import OLD_SERVER  # noqa: E402
+from board_http import stop_board  # noqa: E402
+from term_helpers import ROOT, alive, stop_all_hosts  # noqa: E402
+from test_graph_restart import direct, other_board  # noqa: E402
 from test_tasks import TaskBase, git  # noqa: E402
 
-from ccbridge import (boardproof, boardserver, config, graphserver, ledgerio, orch_finish, orchestrator,  # noqa: E402
-                      ptyhost, termsess)
+from ccbridge import boardserver, boardsock, config, graphserver, ledgerio, orch_finish, orchestrator, ptyhost, termsess  # noqa: E402
 
 # A pane host as the old board server starts one: from a child of the server, through `termsess.start`.
 START_PANE = '''
@@ -31,7 +28,7 @@ termsess.start("k", sys.argv[1], 1, command=lambda repo, pane, **kw: {
 SPAWN_PANE = f'''
 import os, subprocess, sys
 subprocess.run([sys.executable, "-c", {START_PANE!r}, os.environ["PANE_REPO"]], check=True,
-               cwd={str(ROOT)!r}, env=dict(os.environ, PYTHONPATH={str(ROOT)!r}))
+               cwd={str(ROOT)!r}, env=dict(os.environ, PYTHONPATH={str(ROOT)!r}, CCBRIDGE_HOME=os.environ["PANE_HOME"]))
 '''
 
 
@@ -49,9 +46,7 @@ class TestFinishRestartsBoard(TaskBase):
             q.start()
             self.addCleanup(q.stop)
         self.cfg = config.load()
-        self.port = int(self.cfg["graph_port"])
-        self.assertNotEqual(self.port, 8765)
-        self.url = f"http://127.0.0.1:{self.port}"
+        self.addCleanup(stop_board, self.home)
 
     def reviewed(self):
         t, _ = self.new_task(None, None, "--worktree", "yes")
@@ -59,18 +54,10 @@ class TestFinishRestartsBoard(TaskBase):
         self.assertEqual(t.status(), "review")
         return t
 
-    def stop_board(self):
-        """Stop the board server this test's home names (graph-server.pid), if one answers on the test port."""
-        pidfile = self.home / "graph-server.pid"
-        pid = graphserver.own_server(pidfile, self.port)
-        if pid:
-            os.kill(pid, signal.SIGTERM)
-            self.assertTrue(wait_until(lambda: ledgerio._answers(self.url + "/") is None, 30))
-
-    def finish(self, t, probe=(True, "0" * 16), ensure=None, **kw):
-        """finish_task with the board's answer and `ensure_server` faked. -> (output lines, the ensure mock)."""
-        ensure = ensure or mock.Mock(return_value=(self.url, "replaced it; started"))
-        with mock.patch.object(ledgerio, "_probe", return_value=probe), \
+    def finish(self, t, code="0" * 16, ensure=None, **kw):
+        """finish_task with the board's record and `ensure_server` faked. -> (output lines, the ensure mock)."""
+        ensure = ensure or mock.Mock(return_value="replaced it; started")
+        with mock.patch.object(boardserver, "running", return_value={"pid": 1, "code": code}), \
                 mock.patch.object(ledgerio, "ensure_server", ensure):
             return orchestrator.finish_task(t, self.cfg, **kw), ensure
 
@@ -78,14 +65,14 @@ class TestFinishRestartsBoard(TaskBase):
         out, ensure = self.finish(self.reviewed())
         self.assertIn("fast-forwarded", "\n".join(out))
         ensure.assert_called_once_with(self.cfg)
-        self.assertIn(f"run board {self.url}: replaced it; started", out)
+        self.assertIn("run board: replaced it; started", out)
 
     def test_finish_restarts_board_after_a_merge_commit(self):
         t = self.reviewed()
         (self.repo / "other.txt").write_text("x\n")
         git("add", "other.txt", cwd=self.repo)
         git("commit", "-q", "-m", "other", cwd=self.repo)
-        out, ensure = self.finish(t, probe=(True, None))      # a server older than the code header
+        out, ensure = self.finish(t)
         self.assertIn("(merge commit)", "\n".join(out))
         ensure.assert_called_once_with(self.cfg)
 
@@ -97,7 +84,7 @@ class TestFinishRestartsBoard(TaskBase):
         out, ensure = self.finish(t)
         self.assertRegex("\n".join(out), r"(?m)^committed [0-9a-f]{10}$")
         ensure.assert_called_once_with(self.cfg)
-        self.assertIn(f"run board {self.url}: replaced it; started", out)
+        self.assertIn("run board: replaced it; started", out)
 
     def test_finish_restarts_board_not_without_a_merge(self):
         out, ensure = self.finish(self.reviewed(), commit=False)
@@ -106,26 +93,18 @@ class TestFinishRestartsBoard(TaskBase):
 
     def test_finish_restarts_board_only_when_it_runs_other_code(self):
         ensure = mock.Mock()
-        for probe in ((True, graphserver.fingerprint()), (None, None), (False, None)):   # current, none, foreign
-            with mock.patch.object(ledgerio, "_probe", return_value=probe), \
+        for rec in ({"pid": 1, "code": graphserver.fingerprint()}, None):      # current; none, or not proven to be ours
+            with mock.patch.object(boardserver, "running", return_value=rec), \
                     mock.patch.object(ledgerio, "ensure_server", ensure):
-                self.assertEqual(orch_finish.restart_board(self.cfg, str(self.repo)), [], probe)
+                self.assertEqual(orch_finish.restart_board(self.cfg, str(self.repo)), [], rec)
         ensure.assert_not_called()
 
-    def test_finish_restarts_board_asks_the_socket_and_else_the_port(self):
-        ensure = mock.Mock(return_value=(self.url, "replaced it; started"))
-        with mock.patch.object(ledgerio, "ensure_server", ensure), \
-                mock.patch.object(boardserver, "_ask_port", return_value=(True, "0" * 16)) as port, \
-                mock.patch.object(boardserver.boardsock, "state") as state:
-            state.return_value = {"pid": 1, "code": graphserver.fingerprint()}
+    def test_finish_restarts_board_a_stranger_on_the_socket_starts_nothing(self):
+        srv = boardsock.listen()                                  # listens, but no record names it
+        self.addCleanup(srv.close)
+        with mock.patch.object(ledgerio, "ensure_server") as ensure:
             self.assertEqual(orch_finish.restart_board(self.cfg, str(self.repo)), [])
-            state.return_value = {"pid": 1, "code": "0" * 16}
-            self.assertTrue(orch_finish.restart_board(self.cfg, str(self.repo)))
-            port.assert_not_called()
-            state.return_value = None                             # a board from before the socket
-            self.assertTrue(orch_finish.restart_board(self.cfg, str(self.repo)))
-            port.assert_called_once()
-        self.assertEqual(ensure.call_count, 2)
+        ensure.assert_not_called()
 
     def test_finish_restarts_board_not_for_another_repo(self):
         with mock.patch.object(graphserver, "PKG", self.tmp / "elsewhere" / "ccbridge"):
@@ -142,43 +121,32 @@ class TestFinishRestartsBoard(TaskBase):
         self.assertIn("run board not restarted", Path(t.p("progress.md")).read_text())
 
     def test_finish_restarts_board_for_real_and_panes_survive(self):
-        """A real stale server on a temporary port, a pane host started from it: the finish replaces the server and
+        """A real board of an earlier version, a pane host started from it: the finish replaces the server and
         the host, its child and its socket are the same afterwards."""
         t = self.reviewed()
         short = Path(tempfile.mkdtemp(prefix="ccbf", dir="/tmp"))     # the host's socket path: < 104 bytes
         self.addCleanup(shutil.rmtree, short, True)
-        pkg = short / "old" / "ccbridge"
-        pkg.mkdir(parents=True)
-        (pkg / "__init__.py").write_text("")
-        (pkg / "graphserver.py").write_text(SPAWN_PANE + OLD_SERVER)
         runs = Path(config.expand(self.cfg["beacon_runs"]))
         runs.mkdir(parents=True, exist_ok=True)
         env = mock.patch.dict(os.environ, {"CCBRIDGE_HOME": str(short / "h")})
-        self.stop_board()                    # creating the task started one on this port
-        old = subprocess.Popen([sys.executable, "-m", "ccbridge.graphserver", str(self.port), str(runs)],
-                               cwd=str(short / "old"), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                               env=dict(os.environ, PYTHONPATH=str(short / "old"), PANE_REPO=str(self.repo),
-                                        CCBRIDGE_HOME=str(short / "h")), start_new_session=True)
-        self.addCleanup(lambda: (old.kill(), old.wait()))
+        stop_board(self.home)                # creating the task may have started one
         self.addCleanup(stop_all_hosts, short / "h")
-        self.assertTrue(wait_until(lambda: ledgerio._answers(self.url + "/"), 30))
+        with mock.patch.object(graphserver, "PKG", ROOT / "ccbridge"):
+            old = other_board(short / "old", self.home, runs, SPAWN_PANE, PANE_REPO=str(self.repo), PANE_HOME=str(short / "h"))
+        self.addCleanup(lambda: (old.kill(), old.wait()))
         with env:
             d = termsess.pane_dir("k", 1)
         before = termsess.read_state(d)
         self.assertTrue(termsess.host_alive(before, d), before)
         host, child = before["host_pid"], before["child_pid"]
         self.assertNotEqual(os.getpgid(host), os.getpgid(old.pid))     # detached from the server
-        (self.home / "graph-server.pid").write_text(f"{old.pid}\n")
 
-        self.addCleanup(self.stop_board)       # the replacement
         with mock.patch.object(graphserver, "main_checkout", return_value=True), \
-                mock.patch.object(boardserver, "time", PatientClock(self.url + "/")):
+                mock.patch.object(boardserver, "SPAWN_WAIT", 60.0):
             out = orchestrator.finish_task(t, self.cfg)
-        self.assertIn(f"run board {self.url}: replaced the graph server running other code (pid {old.pid}); started",
-                      [direct(x) for x in out])
+        self.assertIn(f"run board: replaced the board running other code (pid {old.pid}); started", [direct(x) for x in out])
         old.wait(timeout=10)
-        boardproof.host(self.port, wait=0)     # graph-server.pid names the replacement: it gets the login
-        self.assertEqual(ledgerio._probe(self.url + "/"), (True, graphserver.fingerprint()))
+        self.assertEqual(boardsock.state()["code"], graphserver.fingerprint())
         self.assertTrue(termsess.host_alive(termsess.read_state(d), d))
         self.assertTrue(alive(host) and alive(child))
         s = termsess.connect(d)                                       # the socket still answers: /bin/cat echoes

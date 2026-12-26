@@ -2,6 +2,7 @@
 """Shared by the orchestrator modules: OrchestratorError, refuse_inside_worker, paths and identity,
 the beacon init / setup / graph steps, running a job's steps, ledger state / ops of a task or plan."""
 import os
+import shlex
 import subprocess
 import time
 
@@ -270,18 +271,17 @@ def init_steps(bpy, run, checklist, workdir, title, mode, sets, defaults=()):
     return cmd
 
 
-def board_url(cfg, task):
-    """The run board's link to a task or plan (a `tasks.Task` or its id): `http://127.0.0.1:<graph_port>/` +
-    `webruns.board_route` (`#/r/<project>/plan/<id>`, `#/r/<project>/run/<id>`, named as runs.json names them)."""
-    from . import tasks, webruns
-    t = tasks.resolve(task) if isinstance(task, str) else task
-    return f"{ledgerio.server_url(cfg)}/{webruns.board_route(t.data, t.id, cfg['beacon_runs'])}"
+def board_open(cfg, task):
+    """The command that shows a task or plan (a `tasks.Task` or its id) in the app: `ccbridge app open ID`. A system
+    without the app: the one that prints it."""
+    tid = task if isinstance(task, str) else task.id
+    return shlex.join(["ccbridge", "app", "open", tid] if proctree._linux() else ["ccbridge", "task", "show", tid])
 
 
 def write_graph(cfg, t):
     """Rewrite task `t`'s run graph now (`beacon graph --run RUN --no-open`, valid with old and new beacon; its
-    hooks keep graph.json current during a session) and make sure the local server runs. -> the run board's link
-    to it (`board_url`), None when it has no run or beacon cannot read it."""
+    hooks keep graph.json current during a session) and make sure the board runs. -> the command that
+    shows it (`board_open`), None when it has no run or beacon cannot read it."""
     bhome, bpy = beacon_paths(cfg)
     run = t.data.get("beacon_run") or ""
     if not run or not os.path.isdir(run):
@@ -294,7 +294,7 @@ def write_graph(cfg, t):
     if p.returncode != 0:
         return None
     ledgerio.ensure_server(cfg)
-    return board_url(cfg, t)
+    return board_open(cfg, t)
 
 
 def refuse_mac_access(allow_mac):

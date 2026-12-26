@@ -79,7 +79,7 @@ def texts(plans, told):
 
 def notify_round(root=None, now=None, post=None, on=True):
     """One round -> the texts posted. The ids are written before the first post: a crash never repeats one."""
-    from . import overview_feed, termnotify
+    from . import termnotify
     p = path()
     st = _read(p)
     told = set(st["told"]) if st else set()
@@ -93,7 +93,7 @@ def notify_round(root=None, now=None, post=None, on=True):
     sent = []
     for text, run in new:
         msg = f"{termnotify.clean(run['project'])}: {text}"
-        (post or termnotify.post)(termnotify.osascript, msg, overview_feed._repo_key(run["repo"]) or None)
+        (post or termnotify.post)(termnotify.osascript, msg, webparts.route_of(run["project"], "plan", run["id"]))
         sent.append(msg)
     return sent
 

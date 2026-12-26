@@ -1,6 +1,6 @@
-"""The run board's links (`orch_base.board_url`, `webruns.board_route`): `#/r/<project>/plan/<id>` for a plan,
+"""The run board's pages and the command that opens one (`webruns.board_route`, `orch_base.board_open`): `#/r/<project>/plan/<id>` for a plan,
 `#/r/<project>/run/<id>` for a task, project and id exactly as runs.json names the run; `write_graph` runs
-`beacon graph --run RUN --no-open` and answers the board link (what `task.json`'s `graph_url` keeps)."""
+`beacon graph --run RUN --no-open` and answers that command (what `task.json`'s `graph_url` keeps)."""
 import json
 import os
 import subprocess
@@ -15,7 +15,7 @@ sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "tests"))
 from test_webapi import WebBase  # noqa: E402
 
-from ccbridge import ledgerio, orch_base, orchestrator  # noqa: E402
+from ccbridge import ledgerio, orch_base, orchestrator, webruns  # noqa: E402
 
 FAKE_BEACON = ROOT / "tests" / "fake_beacon"
 
@@ -23,30 +23,31 @@ FAKE_BEACON = ROOT / "tests" / "fake_beacon"
 class BoardUrlBase(WebBase):
     def setUp(self):
         super().setUp()
-        self.cfg = {"graph_port": 8765, "beacon_runs": str(self.runs), "beacon_home": str(FAKE_BEACON),
+        self.cfg = {"beacon_runs": str(self.runs), "beacon_home": str(FAKE_BEACON),
                     "beacon_python": sys.executable}
 
-    def url(self, tid, d):
-        return orchestrator.board_url(self.cfg, SimpleNamespace(id=tid, data=d))
+    def route(self, tid, d):
+        return webruns.board_route(d, tid, str(self.runs))
 
     def listed(self):
         return {r["id"]: r for r in self.runs_json()["runs"]}
 
 
 class TestBoardUrl(BoardUrlBase):
-    def test_board_url_plan_and_task(self):
+    def test_board_url_plan_task_and_review(self):
         p = self.task("t-plan", mode="plan", status="active", repo="/work/proj")
         t = self.task("t-a", status="queued", repo="/work/proj")
-        self.assertEqual(self.url("t-plan", p), "http://127.0.0.1:8765/#/r/proj/plan/t-plan")
-        self.assertEqual(self.url("t-a", t), "http://127.0.0.1:8765/#/r/proj/run/t-a")
-
-    def test_board_url_review_is_a_run(self):
         d = self.task("t-r", title="Independent review of x", repo="/work/proj")
-        self.assertEqual(self.url("t-r", d), "http://127.0.0.1:8765/#/r/proj/run/t-r")
+        self.assertEqual(self.route("t-plan", p), "#/r/proj/plan/t-plan")
+        self.assertEqual(self.route("t-a", t), "#/r/proj/run/t-a")
+        self.assertEqual(self.route("t-r", d), "#/r/proj/run/t-r")
 
-    def test_board_url_by_task_id(self):
-        self.task("t-a", repo="/work/proj")
-        self.assertEqual(orchestrator.board_url(self.cfg, "t-a"), "http://127.0.0.1:8765/#/r/proj/run/t-a")
+    def test_board_url_command_by_id_or_task(self):
+        for task in ("t-a", SimpleNamespace(id="t-a")):
+            self.assertEqual(orchestrator.board_open(self.cfg, task), "ccbridge app open t-a")
+        self.assertEqual(orchestrator.board_open(self.cfg, "a b;c"), "ccbridge app open 'a b;c'")      # it is pasted
+        with mock.patch.object(sys, "platform", "darwin"):                     # no app there: the one that prints it
+            self.assertEqual(orchestrator.board_open(self.cfg, "t-a"), "ccbridge task show t-a")
 
     def test_board_url_project_naming_matches_runs_json(self):
         """project: basename of repo (a trailing slash dropped), "other" without one, URL-quoted; id: the run's
@@ -60,18 +61,13 @@ class TestBoardUrl(BoardUrlBase):
         want = {"t-a": "proj/run/t-a", "t-b": "other/run/t-b", "t-c": "my%20proj%231/run/t-c",
                 "t-d": "proj/run/adopted-run", "t-e": "proj/run/t-e"}
         for tid, d in ds.items():
-            url = self.url(tid, d)
-            self.assertEqual(url, "http://127.0.0.1:8765/#/r/" + want[tid], tid)
+            url = self.route(tid, d)
+            self.assertEqual(url, "#/r/" + want[tid], tid)
             rid = url.rsplit("/", 1)[1]
             run = listed[rid]
             from urllib.parse import quote
             self.assertEqual(url.split("#", 1)[1], f"/r/{quote(run['project'], safe='')}/run/{run['id']}", tid)
             self.assertEqual(run["graph"], "#" + url.split("#", 1)[1], tid)     # runs.json's own link agrees
-
-    def test_board_url_port_from_config(self):
-        d = self.task("t-a", repo="/work/proj")
-        self.cfg["graph_port"] = "9123"
-        self.assertTrue(self.url("t-a", d).startswith("http://127.0.0.1:9123/#/r/"))
 
 
 class TestBoardUrlGraphStep(BoardUrlBase):
@@ -87,10 +83,10 @@ class TestBoardUrlGraphStep(BoardUrlBase):
         os.rmdir(self.runs / "t-a")
         self.init_run(self.runs / "t-a")
         log = self.tmp / "beacon.log"
-        with mock.patch.object(ledgerio, "ensure_server", return_value=("u", "started")) as ens, \
+        with mock.patch.object(ledgerio, "ensure_server", return_value="started") as ens, \
                 mock.patch.dict(os.environ, {"FAKE_BEACON_LOG": str(log)}):
             url = orch_base.write_graph(self.cfg, SimpleNamespace(id="t-a", data=d))
-        self.assertEqual(url, "http://127.0.0.1:8765/#/r/proj/run/t-a")
+        self.assertEqual(url, "ccbridge app open t-a")
         ens.assert_called_once()
         self.assertIn(["graph", "--run", str(self.runs / "t-a"), "--no-open"],
                       [json.loads(x) for x in log.read_text().splitlines()])

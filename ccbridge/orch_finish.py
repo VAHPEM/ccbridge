@@ -8,7 +8,7 @@ import os
 import subprocess
 import time
 
-from . import (ext, graphserver, jobs, ledgerio, mergeq, orch_incommit, orch_reqtasks, review_need, stream, tasks, untrusted,
+from . import (boardserver, ext, graphserver, jobs, ledgerio, mergeq, orch_incommit, orch_reqtasks, review_need, stream, tasks, untrusted,
                worktree)
 from .runner import beacon_env, notify
 from .orch_base import (
@@ -263,7 +263,7 @@ def finish_close(t, cfg, out, res, queued=False):
     d = t.data
     wd, repo = d["workdir"], d["repo"]
     if res["merged"]:
-        left = worktree_backups(t.data)
+        left = worktree_backups(t.data) or res.get("late", lambda _d: [])(d)
         if left:   # `git worktree remove --force` would delete a backup that may hold the only copy
             out.append(f"worktree {wd} and branch {d['branch']} kept: the worktree still holds "
                        f"{', '.join(left)} (not committed; it may hold the only copy). Save what you need, then "
@@ -276,29 +276,28 @@ def finish_close(t, cfg, out, res, queued=False):
                 out.append(f"WARNING: merged, but worktree {wd} / branch {d['branch']} not removed: "
                            f"{stream.one_line(str(e), 300)}. Remove them by hand: "
                            f"`git worktree remove --force {wd}` and `git branch -d {d['branch']}`")
-    t.update(status="done", finished=jobs.now_iso(), finish_error=None, commit=res["commit"], merged=res["merged"],
-             merged_in=res.get("merged_in"))
     out = [tilde(x) if res.get("no_commit") else x for x in out + orch_incommit.lines(res)]     # --no-commit's message
     if not queued and (res["merged"] or (res["commit"] and not d.get("worktree"))):     # new commits
         out += restart_board(cfg, repo)
-    t.note("finished:\n" + "\n".join(out))
+    with tasks.together([t]):       # a finished task is not closed again: what the note says must not be lost after "done"
+        t.update(status="done", finished=jobs.now_iso(), finish_error=None, commit=res["commit"], merged=res["merged"], merged_in=res.get("merged_in"))
+        t.note("finished:\n" + "\n".join(out))
     notify(cfg, "ccbridge: task done", d["title"])
     return out
 
 
 def restart_board(cfg, repo):
     """After a finish merged into `repo` or committed in it (checkout mode): when that is the checkout this ccbridge runs from and the running board server
-    started from other code (its record on the socket, else the port's `X-Ccbridge-Code`; static files are read per request, Python is not),
+    started from other code (its record; static files are read per request, Python is not),
     `ledgerio.ensure_server` replaces it, by its own rules (never from a worktree or a copy). Terminal pane hosts
     are detached processes and live on. No server answering: none is started. -> output lines; never raises."""
     try:
         if not any(_same(repo, d) for d in [graphserver.PKG.parent] + [d for _, d in ext.plugin_dirs(cfg)]):
             return []    # neither ccbridge's own checkout nor a plugin repo the board loads
-        ours, code = ledgerio._probe(ledgerio.server_url(cfg) + "/")       # on its socket, else on the port
-        if not ours or code == graphserver.current_code():     # a fresh process's: the runner's code is older
+        rec = boardserver.running()
+        if not rec or rec.get("code") == graphserver.current_code():     # a fresh process's: the runner's code is older
             return []
-        url, what = ledgerio.ensure_server(cfg)
-        return [f"run board {url}: {what}"]
+        return [f"run board: {ledgerio.ensure_server(cfg)}"]
     except Exception as e:  # noqa: BLE001 - the work is in: a restart failure must not fail the finish
         return [f"run board not restarted: {stream.one_line(str(e), 300)}. Run `ccbridge serve`"]
 

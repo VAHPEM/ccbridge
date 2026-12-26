@@ -21,7 +21,7 @@ import pytest
 from ccbridge import (cli_board, cli_watch, config, jobs, orch_base, orch_board, orch_owner, orch_tasks, overview_feed,
                       overview_watch, proctree, ptyhost, tasks, termsess, watch_round, webterm)
 from ccbridge import eureka_store as store
-from ports import own_port
+from board_http import stop_board
 from term_helpers import stop_all_hosts
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -31,12 +31,10 @@ OPENS_MAX = 4        # opens of one file: the watch's start, its round, and a re
 
 
 @pytest.fixture
-def home(tmp_path, monkeypatch, request):
+def home(tmp_path, monkeypatch):
     h = tmp_path / "h"
     h.mkdir()
     monkeypatch.setenv("CCBRIDGE_HOME", str(h))
-    # `watch --plan` starts the board: on the default port it would be the user's own board, or one that stays there
-    monkeypatch.setenv("CCBRIDGE_GRAPH_PORT", str(own_port(request.addfinalizer)))
     fake = tmp_path / "fake-agent"                   # a watch opens the Eureka pane of an open REQ
     fake.write_text("#!/bin/sh\nexec sleep 600\n")
     fake.chmod(0o755)
@@ -47,10 +45,7 @@ def home(tmp_path, monkeypatch, request):
         p.kill()
         p.wait()
         p.stdin.close()
-    with contextlib.suppress(FileNotFoundError, ProcessLookupError):
-        board = int((h / "graph-server.pid").read_text())
-        os.kill(board, signal.SIGTERM)
-        until(lambda: not alive(board))              # it opens panes too: none after the next line
+    stop_board(h)                                    # `watch --plan` started it. It opens panes too: none after the next line
     stop_all_hosts(h)
 
 

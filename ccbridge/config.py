@@ -36,7 +36,6 @@ DEFAULTS = {       # a `~/<repo>` of siblings.REPOS: the folder beside the main 
     # other tools' untracked files (Codex, ...): never staged by a finish; root-relative, "dir/" = dir with no tracked file
     "finish_exclude": [".codex/", "AGENTS.md", ".agents/"],
     "frozen_source": "~/labhand",       # repo whose beacon/ and labhand/ `ccbridge refresh-frozen` copies
-    "graph_port": 8765,                 # localhost port serving the run board (Ve opens its link himself)
     "term_chrome": True, "pane_fullscreen": True,   # Claude panes start with `--chrome` (Claude in Chrome); in the fullscreen renderer (termlaunch.SCREEN)
     "pane_auto_restart": True,          # a Claude pane whose rules changed restarts by itself once idle (termrestart)
     "term_notify": True,                # a macOS notification when a Claude pane waits for Ve's answer (termnotify)
@@ -106,7 +105,7 @@ DEFAULTS = {       # a `~/<repo>` of siblings.REPOS: the folder beside the main 
     "recover_interrupt_window_s": 600, "hold_health": {}, "hold_health_vm": {}, "boot_panes_max": 2, "boot_min_gap_min": 30, "boot_crash_resume_max": 1,
     "boot_swap_free_min_mb": 2048, "boot_mem_free_min_pct": 15, "boot_start_spacing_s": 120, "boot_hold_min": 3, "boot_wake_plan_h": 24,
     "plugins": {"mast": "~/ccbridge-mast", "tokaudit": "~/ccbridge-tokaudit"},   # dirs of ccbridge_<name>/ (ext.py); never env
-    "person": "", "store": "off", "box": "off", "job_units": "off", "box_tools": [], "test_env": [], "ntfy_topic": "", "ntfy_server": "https://ntfy.sh", "keep_awake": True, "prometheus_url": "http://127.0.0.1:9090", "support_model_url": "", "remote_host": "", "metrics_otlp_url": "", "traces_otlp_url": "", "traces_page_url": "",   # webmachine; store.py: on = PostgreSQL, off = files; the last three: `otlp` ("" = off, loopback only), the board's link; G-16 C ntfy ("" = off), Mac kept awake; remote_host: the Mac's Tailscale Serve name `<name>.ts.net` ("" = off): webremote, remote setup
+    "person": "", "store": "off", "box": "off", "job_units": "off", "box_tools": [], "test_env": [], "ntfy_topic": "", "ntfy_server": "https://ntfy.sh", "keep_awake": True, "prometheus_url": "http://127.0.0.1:9090", "support_model_url": "", "metrics_otlp_url": "", "traces_otlp_url": "", "traces_page_url": "",   # webmachine; store.py: on = PostgreSQL, off = files; the last three: `otlp` ("" = off, loopback only), the board's link; G-16 C ntfy ("" = off), Mac kept awake
 }
 
 USAGE_KEYS = tuple(k for k in DEFAULTS if k.startswith("usage_"))
@@ -115,6 +114,7 @@ CTX_MIN = 50_000    # pane_ctx_restart's floor: above a fresh conversation with 
 CTX_DAY_START_HOUR = 6    # a pane-day starts at 06:00 local; pane_ctx_restart schedules are keyed by its date (ctxsched)
 COACH_MIN = (3, 12)     # agent-usage-coach's interpreter floor (`coach`)
 
+GONE = ("graph_port", "remote_host")      # settings of earlier versions: a file that has them loads, they do nothing
 _ENV = {
     "CCBRIDGE_CLAUDE": "claude", "CCBRIDGE_PERMISSION_MODE": "permission_mode", "CCBRIDGE_MODEL": "model", "CCBRIDGE_WORKER_MODEL": "worker_model",
     "CCBRIDGE_BEACON_HOME": "beacon_home", "CCBRIDGE_BEACON_PYTHON": "beacon_python", "CCBRIDGE_MAST_TIMEOUT": "mast_timeout",
@@ -171,6 +171,7 @@ def _file():
         raise SystemExit(f"ccbridge: cannot read {p}: {e}")
     if not isinstance(user, dict):
         raise SystemExit(f"ccbridge: {p} must hold a JSON object")
+    user = {k: v for k, v in user.items() if k not in GONE}
     unknown = sorted(set(user) - set(DEFAULTS))
     if unknown:
         raise SystemExit(f"ccbridge: unknown key(s) in {p}: {', '.join(unknown)}")
@@ -263,13 +264,12 @@ def validate(cfg):
         raise SystemExit(f"ccbridge: permission_mode must be one of {', '.join(PERMISSION_MODES)}")
     try:
         cfg["max_parallel"] = max(1, int(cfg["max_parallel"]))
-        cfg["graph_port"] = int(cfg["graph_port"])
         cfg["mast_timeout"] = max(1.0, float(cfg["mast_timeout"]))
         cfg["handoff_verify_margin"] = max(0.0, float(cfg["handoff_verify_margin"]))
         for key in USAGE_KEYS:
             cfg[key] = float(cfg[key])
     except (TypeError, ValueError):
-        raise SystemExit("ccbridge: max_parallel, graph_port, mast_timeout, handoff_verify_margin, usage_* must be numbers")
+        raise SystemExit("ccbridge: max_parallel, mast_timeout, handoff_verify_margin, usage_* must be numbers")
     try:
         sessions, usd = cfg["eureka_budget_sessions"], float(cfg["eureka_budget_usd"])
         if isinstance(sessions, bool) or float(sessions) != int(sessions) or int(sessions) < 1 or not usd > 0 \
@@ -424,7 +424,7 @@ def load() -> dict:
     cfg = siblings.apply(_merge(dict(DEFAULTS), _file()), DEFAULTS)
     cfg.update({key: os.environ[var] for var, key in _ENV.items() if os.environ.get(var)})
     for var, key, val in (("CCBRIDGE_NO_WINDOW", "window", False), ("CCBRIDGE_NO_NOTIFY", "notify", False),
-                          ("CCBRIDGE_MAX_PARALLEL", "max_parallel", None), ("CCBRIDGE_GRAPH_PORT", "graph_port", None)):
+                          ("CCBRIDGE_MAX_PARALLEL", "max_parallel", None)):
         if os.environ.get(var):
             cfg[key] = os.environ[var] if val is None else val
     GOOD[str(path())] = validate(cfg)["store"]

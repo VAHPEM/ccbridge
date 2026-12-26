@@ -1,8 +1,8 @@
 # -*- coding: utf-8 -*-
 """The board's private socket (`boardsock`, `graphserver.BoardServer`; docs/design/APP-ONLY.md, sections 1 to 3). Every
-test has a home and a port of its own; servers of their own processes are ended by their pid."""
+test has a home of its own; servers of their own processes are ended by their pid."""
 import contextlib
-import http.client
+import hashlib
 import io
 import json
 import os
@@ -23,13 +23,12 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path[:0] = [str(ROOT), str(ROOT / "tests")]
 
 from board_http import BoardConnection, on_thread, serve  # noqa: E402
-from ports import own_port  # noqa: E402
 from term_helpers import ServerBase, alive, stop_all_hosts, wait_until  # noqa: E402
 
 from ccbridge import boardserver, boardsock, box, graphserver, jobs, proctree, termauth, termsess, worker_sandbox  # noqa: E402
 
 LINUX = unittest.skipUnless(proctree._linux(), "the socket is Linux only")
-SERVER = "from ccbridge import graphserver as g; import sys; g.serve(int(sys.argv[1]), sys.argv[2])"
+SERVER = "from ccbridge import graphserver as g; import sys; g.serve(sys.argv[1])"
 
 
 class Home(unittest.TestCase):
@@ -38,12 +37,11 @@ class Home(unittest.TestCase):
         self.addCleanup(shutil.rmtree, self.tmp, True)
         self.home, self.runs = self.tmp / "h", self.tmp / "runs"
         self.runs.mkdir()
-        self.port = own_port(self.addCleanup)
         self.use(self.home)
         boardsock._started.clear()
 
     def use(self, home):
-        p = mock.patch.dict(os.environ, {"CCBRIDGE_HOME": str(home), "CCBRIDGE_GRAPH_PORT": str(self.port)})
+        p = mock.patch.dict(os.environ, {"CCBRIDGE_HOME": str(home)})
         p.start()
         self.addCleanup(p.stop)
 
@@ -82,7 +80,7 @@ class Socket(Home):
         home = self.tmp / ("a" * 200) / ("b" * 200) / "h"
         self.use(home)
         self.assertGreater(len(str(boardsock.path())), 400)
-        serve(self.runs, self.addCleanup, self.port)
+        serve(self.runs, self.addCleanup)
         self.assertEqual(boardsock.state()["pid"], os.getpid())
         self.assertEqual(boardsock.request("GET", "/api/runs.json")[0], 200)
 
@@ -266,55 +264,40 @@ class Request(Home):
 
 
 @LINUX
-class Both(ServerBase):
-    """socket_and_port: one handler class behind two listeners."""
+class Server(ServerBase):
+    """The board's server behind the socket: who is let in, what the login header opens."""
 
-    def ask(self, over_port, path, method="GET", headers=None, body=None):
-        with mock.patch.object(self, "OVER_PORT", over_port):
-            st, h, b = self.req(path, method, headers=headers, body=body)
-        return st, {k: v for k, v in h.items() if k != "date"}, b
-
-    def test_socket_and_port_same_answers(self):
-        cookie = {"Cookie": self.cookie, "Origin": self.origin}
-        for path, method, headers, body in (
-                ("/", "GET", {}, None), ("/", "HEAD", {}, None), ("/nothing", "GET", {}, None),
-                ("/api/runs.json", "GET", {}, None), ("/", "PUT", {}, None), ("/x", "POST", {}, {}),
-                ("/api/term/repos", "GET", {}, None), ("/api/term/token", "GET", cookie, None),
-                ("/api/term/token", "GET", dict(cookie, Origin="http://evil.example"), None),
-                ("/api/term/panes?repo=" + self.key, "GET", self.auth(), None),
-                ("/api/term/start", "POST", dict(self.auth(), **{"X-CCB-Token": "x"}), {})):
-            with self.subTest(path=path, method=method):
-                self.assertEqual(self.ask(False, path, method, headers, body),
-                                 self.ask(True, path, method, headers, body))
-        self.assertEqual(self.req("/", host="evil.example")[0], 403)
-
-    def test_socket_and_port_locked_without_a_login(self):
-        for path, method in (("/api/term/token", "GET"), ("/api/term/panes", "GET"), ("/api/term/start", "POST"),
+    def test_board_locked_without_a_login(self):
+        for path, method in (("/api/term/panes", "GET"), ("/api/term/start", "POST"),
                              ("/api/term/ws", "GET"), ("/api/term/eureka", "POST"), ("/api/term/control", "GET")):
-            for over_port in (False, True):
-                with self.subTest(path=path, over_port=over_port):
-                    st, _, b = self.ask(over_port, path, method, {"Origin": self.origin}, {} if method == "POST" else None)
+            for login in (None, "0" * 64, "x", self.login.upper()):
+                with self.subTest(path=path, login=login):
+                    st, _, b = self.req(path, method, headers={boardsock.LOGIN: login} if login else {},
+                                        body={} if method == "POST" else None)
                     self.assertEqual((st, json.loads(b)["error"]), (401, "locked"))
 
-    def test_socket_and_port_person_asked_once_before_any_handler(self):
+    def test_board_asks_for_no_host_and_takes_no_cookie(self):
+        self.assertEqual(self.req("/", headers={"Host": "evil.example"})[0], 200)
+        for name in ("ccbridge_term", "ccbridge_term_8765"):
+            self.assertEqual(self.req("/api/term/panes?repo=" + self.key, headers={"Cookie": f"{name}={self.login}"})[0], 401)
+
+    def test_board_person_asked_once_before_any_handler(self):
         from ccbridge import webapi, webterm
         asked, seen, real = [], [], boardsock.person
         ways = mock.patch.object(webterm, "route", side_effect=lambda h, m, person, head=False: seen.append(person)), \
             mock.patch.object(webapi, "route", side_effect=lambda h, person, head=False: seen.append(person))
         with ways[0], ways[1], mock.patch.object(boardsock, "person", side_effect=lambda u: asked.append(u) or real(u)):
-            self.assertEqual(self.ask(False, "/")[0], 404)
-            self.assertEqual((asked, seen), ([os.getuid()], ["owner"] * 2))
-            self.assertEqual(self.ask(True, "/")[0], 404)
-            self.assertEqual((asked, seen), ([os.getuid()], ["owner"] * 4))      # the port: "owner" until it goes
+            self.assertEqual(self.req("/")[0], 404)
+        self.assertEqual((asked, seen), ([os.getuid()], ["owner"] * 2))
 
-    def test_socket_and_port_only_our_own_account_is_somebody(self):
+    def test_board_only_our_own_account_is_somebody(self):
         me = os.getuid()
         self.assertEqual(boardsock.person(me), "owner")
         for uid in {0, 1, me - 1, me + 1, 65534, 2 ** 32 - 1, -1, None} - {me}:
             with self.subTest(uid=uid):
                 self.assertIsNone(boardsock.person(uid))
 
-    def test_socket_and_port_another_account_is_closed_unread(self):
+    def test_board_another_account_is_closed_unread(self):
         """The kernel's answer is replaced, `person` is the real one."""
         def reset(c):
             try:
@@ -339,30 +322,23 @@ class Both(ServerBase):
                     self.assertTrue(wait_until(lambda: reset(c), 10), "not closed, or read before")
                     self.assertEqual(handled, [])
 
-    def test_socket_and_port_request_with_a_login(self):
-        value = self.cookie.partition("=")[2]
-        with mock.patch.dict(os.environ, {"CCBRIDGE_GRAPH_PORT": str(self.port)}):
-            st, _, b = boardsock.request("GET", "/api/term/token", login=value)
-        self.assertEqual((st, json.loads(b)["token"]), (200, self.token))
+    def test_board_request_with_a_login(self):
+        path = "/api/term/panes?repo=" + self.key
+        self.assertEqual(boardsock.request("GET", path, login=self.login)[0], 200)
+        self.assertEqual(boardsock.request("GET", path)[0], 401)
 
 
 @LINUX
 class Processes(Home):
     """The server as a process of its own."""
 
-    def answers(self, pid, port=None):
+    def answers(self, pid):
         self.assertEqual(boardsock.wait(30)["pid"], pid)
-        self.assertEqual(boardsock.request("GET", "/api/runs.json", {"Host": f"127.0.0.1:{port or self.port}"})[0], 200)
-        c = http.client.HTTPConnection("127.0.0.1", port or self.port, timeout=10)
-        self.addCleanup(c.close)
-        c.request("GET", "/api/runs.json")
-        r = c.getresponse()
-        self.assertEqual((r.status, r.getheader("X-Ccbridge-Pid")), (200, str(pid)))
-        return json.loads(r.read())
+        self.assertEqual(boardsock.request("GET", "/api/runs.json")[0], 200)
 
     def test_boardsock_starts_with_root_and_with_port_root(self):
         (self.runs / "r1").mkdir()
-        for argv in ((self.runs,), (self.port, self.runs), (self.port, self.runs, ROOT / "ccbridge" / "web")):
+        for argv in ((self.runs,), (8765, self.runs), (8765, self.runs, ROOT / "ccbridge" / "web")):
             p = self.child(*argv)
             self.answers(p.pid)
             self.assertEqual(boardsock.state()["by"], "direct")
@@ -373,14 +349,52 @@ class Processes(Home):
         with self.assertRaises(SystemExit):
             graphserver.arguments(["1"])
 
+    def test_boardsock_what_a_board_with_a_port_kept_lets_nobody_in_and_stays(self):
+        """Made-up files of an earlier version: nothing reads them, no code deletes or changes them."""
+        secret, cookie, phone = "5" * 64, "c" * 64, "d" * 64
+        later, term = time.time() + 86400, self.home / "term"
+        record = {"port": 8765, "exp": later, "fp": hashlib.sha256(b"ccbridge terminal secret fp\0" + secret.encode()).hexdigest()}
+        device = {"code": "ABCDEF", "state": "approved", "first_seen": 1.0, "ua": "iPhone Safari", "ts_user": "", "approved_at": 2.0}
+        old = {"term/board.secret": secret + "\n",
+               "term/logins.json": json.dumps({termauth._digest(cookie): record}),
+               "term/devices.json": json.dumps({hashlib.sha256(b"ccbridge device\0" + phone.encode()).hexdigest(): device}),
+               "term/devices.lock": "", "graph-server.pid": "1", "graph-server.start.json": '{"by": "direct"}',
+               "graph-server.kick.json": '{"ts": 1, "target": "x"}',
+               "config.json": json.dumps({"graph_port": 8765, "remote_host": "board.example.ts.net"})}
+        term.mkdir(parents=True, mode=0o700)
+        for n, text in old.items():
+            (self.home / n).write_text(text)
+        p = self.child(8765, self.runs)
+        self.answers(p.pid)
+        browser = {"Host": "127.0.0.1:8765", "Origin": "http://127.0.0.1:8765", "Sec-Fetch-Site": "same-origin"}
+        away = {"Host": "board.example.ts.net", "Origin": "https://board.example.ts.net", "X-Forwarded-Proto": "https"}
+        cookies = f"ccb_term_8765={cookie}; ccb_dev_8765={phone}"
+        tries = [{}, dict(browser, Cookie=cookies), dict(away, Cookie=cookies),
+                 *({boardsock.LOGIN: v} for v in (secret, cookie, phone, termauth._digest(cookie))),
+                 *(dict(browser, Cookie=cookies, **{"X-CCB-Token": v}) for v in (secret, cookie))]
+        for headers in tries:
+            for path in ("/api/term/panes?repo=0123456789ab", f"/api/term/eurekas?k={secret}"):
+                with self.subTest(path=path, headers=headers):
+                    self.assertEqual(boardsock.request("GET", path, headers=headers)[0], 401)
+        body = json.dumps({"secret": secret}).encode()
+        got = boardsock.request("POST", "/api/term/login", headers=dict(browser, **{"Content-Type": "application/json"}), body=body)
+        self.assertEqual(got[0], 405)
+        self.assertNotIn("set-cookie", [k.lower() for k, _ in got[1]])
+        self.assertEqual({n: (self.home / n).read_text() for n in old}, old)
+        self.assertEqual(boardsock.request("GET", "/api/term/eurekas", login=termauth.new_login())[0], 200)     # a real one does
+        del old["term/logins.json"]                                   # the one file still in use: that login is in it now
+        p.terminate()
+        p.wait(20)
+        self.answers(self.child(self.runs).pid)                       # nor does a later start
+        self.assertEqual({n: (self.home / n).read_text() for n in old}, old)
+
     def test_boardsock_two_starts_at_once(self):
-        other = own_port(self.addCleanup)
-        ps = [self.child(self.port, self.runs), self.child(other, self.runs)]
+        ps = [self.child(self.runs), self.child(8765, self.runs)]
         self.assertTrue(wait_until(lambda: any(p.poll() is not None for p in ps), 30))
         lost, won = sorted(ps, key=lambda p: p.poll() is None)
         self.assertIsNone(won.poll())
         self.assertEqual(lost.returncode, 1)
-        self.answers(won.pid, self.port if won is ps[0] else other)
+        self.answers(won.pid)
         self.assertIn("another process serves this home", self.log())
 
     def test_boardsock_killed_with_panes_alive(self):
@@ -402,31 +416,31 @@ class Processes(Home):
         self.assertTrue(alive(host))
         self.assertIsNone(boardsock.state())
         self.assertTrue(boardsock.let_go())                           # the pane holds nothing of it
-        q = self.child(self.port, self.runs)
+        q = self.child(self.runs)
         self.answers(q.pid)
         self.assertTrue(alive(host))
 
     def test_boardsock_restart_between_two_calls(self):
-        p = self.child(self.port, self.runs)
+        p = self.child(self.runs)
         self.answers(p.pid)
         p.terminate()
         p.wait()
-        q = self.child(self.port, self.runs)
+        q = self.child(self.runs)
         self.answers(q.pid)
 
     def test_boardsock_variables_do_not_reach_the_server(self):
-        p = self.child(self.port, self.runs, CCBRIDGE_BOARD_BY="systemd", CCBRIDGE_BOARD_WHY="")
+        p = self.child(self.runs, CCBRIDGE_BOARD_BY="systemd", CCBRIDGE_BOARD_WHY="")
         self.assertEqual(boardsock.wait(30)["by"], "systemd")
         self.assertEqual(p.poll(), None)
 
-    def test_boardsock_full_disk_the_port_goes_on_and_the_record_comes_later(self):
+    def test_boardsock_full_disk_the_record_comes_later(self):
         real, full = jobs.write_json, [True]
 
         def write(path, obj):
             if full[0] and Path(path).name == "board.json":
                 raise OSError(28, "No space left on device")
             return real(path, obj)
-        handler = graphserver.make_handler(self.port, self.runs)
+        handler = graphserver.make_handler(self.runs)
         with mock.patch.object(jobs, "write_json", write), mock.patch.object(graphserver, "SOCKET_RETRY", 0.05):
             srv, listening = graphserver._open_socket(handler)
             self.assertIsNone(srv)
@@ -446,7 +460,7 @@ class Processes(Home):
             if full[0] and Path(path).name == "board.json":
                 raise OSError(28, "No space left on device")
             return real(path, obj)
-        handler = graphserver.make_handler(self.port, self.runs)
+        handler = graphserver.make_handler(self.runs)
         fds = len(os.listdir("/proc/self/fd"))
         with mock.patch.object(jobs, "write_json", write), mock.patch.object(graphserver, "SOCKET_RETRY", 0.3):
             srv, listening = graphserver._open_socket(handler)
@@ -464,7 +478,7 @@ class Processes(Home):
                 time.sleep(0.5)
                 full[0] = False
                 boardsock.wait(10)
-                early.sendall(b"GET /api/runs.json HTTP/1.0\r\nHost: 127.0.0.1:%d\r\n\r\n" % self.port)
+                early.sendall(b"GET /api/runs.json HTTP/1.0\r\n\r\n")
                 self.assertIn(b" 200 ", early.recv(100))
             self.assertEqual(boardsock.request("GET", "/api/runs.json")[0], 200)
 
@@ -481,8 +495,8 @@ class Processes(Home):
                 failed.append(thread)
                 raise RuntimeError("can't start new thread")
             return start(thread)
-        handler = graphserver.make_handler(self.port, self.runs)
-        ask = b"GET /api/runs.json HTTP/1.0\r\nHost: 127.0.0.1:%d\r\n\r\n" % self.port
+        handler = graphserver.make_handler(self.runs)
+        ask = b"GET /api/runs.json HTTP/1.0\r\n\r\n"
         with mock.patch.object(jobs, "write_json", write), mock.patch.object(graphserver, "SOCKET_RETRY", 0.3), \
                 mock.patch.object(threading.Thread, "start", no_thread), contextlib.redirect_stderr(io.StringIO()):
             srv, listening = graphserver._open_socket(handler)
@@ -501,7 +515,7 @@ class Processes(Home):
 
     def test_boardsock_full_disk_before_the_bind(self):
         with mock.patch.object(boardsock, "_lock", side_effect=OSError(28, "No space left on device")):
-            self.assertEqual(graphserver._open_socket(graphserver.make_handler(self.port, self.runs)), (None, None))
+            self.assertEqual(graphserver._open_socket(graphserver.make_handler(self.runs)), (None, None))
 
 
 @LINUX
@@ -510,7 +524,7 @@ class Starter(Home):
 
     def setUp(self):
         super().setUp()
-        self.cfg = {"beacon_runs": str(self.runs), "graph_port": self.port}
+        self.cfg = {"beacon_runs": str(self.runs)}
         for name in ("main_checkout",):
             p = mock.patch.object(graphserver, name, return_value=True)
             p.start()
@@ -524,99 +538,41 @@ class Starter(Home):
                 with contextlib.suppress(OSError):
                     os.kill(st["pid"], signal.SIGTERM)
 
-    def start(self, **cfg):
-        return boardserver.ensure_server(dict(self.cfg, **cfg))[1]
+    def start(self):
+        return boardserver.ensure_server(self.cfg)
 
-    def test_boardsock_starter_reads_the_record_not_the_pid_file(self):
+    def test_boardsock_starter_reads_the_record(self):
         self.assertTrue(self.start().startswith("started"))
         st = boardsock.state()
         self.assertEqual(st["by"], "direct")
         self.assertTrue(st["why"])
-        self.assertEqual((self.home / "graph-server.pid").read_text().strip(), str(st["pid"]))
-        self.assertEqual(boardserver.read_start()["pid"], st["pid"])
-        for n in ("graph-server.pid", "graph-server.start.json"):
-            (self.home / n).unlink()
+        self.assertEqual([p.name for p in self.home.glob("graph-server.*") if p.suffix not in (".lock", ".log")], [])
         self.assertEqual(self.start(), "already running")
-        self.assertIn(f"pid {st['pid']}", boardserver.launchd_row(self.cfg)[1])
         with mock.patch.object(graphserver, "current_code", return_value="0" * 16):
-            self.assertIn(f"replaced the graph server running other code (pid {st['pid']}); started", self.start())
+            self.assertIn(f"replaced the board running other code (pid {st['pid']}); started", self.start())
         self.assertFalse(alive(st["pid"]))
         self.assertNotEqual(boardsock.state()["pid"], st["pid"])
 
-    def test_boardsock_starter_moves_the_homes_board_to_another_port(self):
-        self.start()
-        old, new = boardsock.state()["pid"], own_port(self.addCleanup)
-        with mock.patch.object(graphserver, "main_checkout", return_value=False):
-            self.assertIn("left alone", self.start(graph_port=new))
-        self.assertEqual(boardsock.state()["pid"], old)
-        self.assertIn(f"replaced this home's board on port {self.port} (pid {old}); started", self.start(graph_port=new))
-        self.assertFalse(alive(old))
-        self.assertEqual(boardserver._serving_pid(f"http://127.0.0.1:{new}/"), boardsock.state()["pid"])
+    def test_boardsock_starter_names_only_its_own_child(self):
+        """A board that answers and is not the child: the child is stopped, nothing is called started."""
+        self.home.mkdir()
+        with mock.patch.object(boardserver, "running", return_value={"pid": 1}), \
+                mock.patch.object(boardserver, "SPAWN_WAIT", 0.3):
+            self.assertIn("no answer within", boardserver._spawn(str(self.runs), False, ""))
+        self.assertTrue(wait_until(lambda: boardsock.state() is None, 10))
 
-    def test_boardsock_starter_refused_port_leaves_the_board_running(self):
-        self.start()
-        old, taken = boardsock.state()["pid"], own_port(self.addCleanup)
-        with socket.socket() as s:                                    # a program that speaks no HTTP
-            s.bind(("127.0.0.1", taken))
-            s.listen(1)
-            got = self.start(graph_port=taken)
-        self.assertIn("is taken", got)
-        self.assertIn(f"not started; the board stays on port {self.port}", got)
-        self.assertEqual(boardsock.state()["pid"], old)
-        self.assertEqual(boardserver._serving_pid(f"http://127.0.0.1:{self.port}/"), old)
-
-    def test_boardsock_starter_takes_a_child_seen_on_either(self):
-        url = f"http://127.0.0.1:{self.port}"
-        with mock.patch.object(boardserver, "_proven", return_value={"pid": 7}), \
-                mock.patch.object(boardserver, "_serving_pid", return_value=None):       # the next step: no port
-            self.assertTrue(boardserver._names(url, 7))
-            self.assertFalse(boardserver._names(url, 8))
-        with mock.patch.object(boardserver, "_proven", return_value=None), \
-                mock.patch.object(boardserver, "_serving_pid", return_value=7):          # the step before: no socket
-            self.assertTrue(boardserver._names(url, 7))
-
-    def kicked(self, files_after=None):
-        """`ensure_server` after a kick, with a proven current board (pid 4242) and start files that name 1111 until
-        `files_after` looks at them. -> (what, the calls of the start step, the pids the files name at the return)."""
-        self.home.mkdir(exist_ok=True)
-
-        def files(pid):
-            (self.home / "graph-server.pid").write_text(f"{pid}\n")
-            jobs.write_json(boardserver.start_file(), {"pid": pid, "launchd": True})
-        files(1111)
-        starts, looks, want = [], [], graphserver.current_code()
-
-        def step(cfg, why=None, want=None):
-            starts.append(why)
-            return "url", "", why is None
-
-        def proven():
-            looks.append(1)
-            if len(looks) == files_after:
-                files(4242)
-            return {"pid": 4242, "code": want}
-        with mock.patch.object(boardserver, "_ensure_server", side_effect=step), \
-                mock.patch.object(boardserver, "_proven", side_effect=proven), \
-                mock.patch.dict(os.environ, {"CCBRIDGE_LAUNCHD_WAIT": "1"}):
-            what = self.start()
-        pid = int((self.home / "graph-server.pid").read_text())
-        return what, starts, (pid, boardserver.read_start()["pid"])
-
-    def test_boardsock_starter_start_files_that_come_late_are_waited_for(self):
-        self.assertEqual(self.kicked(files_after=4), (f"started by {boardserver.manager()}", [None], (4242, 4242)))
-
-    def test_boardsock_starter_start_files_that_never_come_are_not_needed(self):
-        t0 = time.monotonic()                      # longer than the whole wait of 1 s: still no failure, no second start
-        self.assertEqual(self.kicked(), (f"started by {boardserver.manager()}", [None], (1111, 1111)))
-        self.assertGreaterEqual(time.monotonic() - t0, boardserver.FILES_WAIT)
-        self.assertLess(time.monotonic() - t0, boardserver.FILES_WAIT + 5)
+    def test_boardsock_starter_another_program_on_the_socket_is_left_alone(self):
+        srv = boardsock.listen()
+        self.addCleanup(srv.close)
+        got = self.start()
+        self.assertTrue(got.startswith("not started"), got)
 
 
 class Helpers(Home):
     @LINUX
     def test_boardsock_board_connection(self):
-        on_thread(graphserver.make_handler(self.port, self.runs), self.addCleanup)
-        c = BoardConnection(f"127.0.0.1:{self.port}")
+        on_thread(graphserver.make_handler(self.runs), self.addCleanup)
+        c = BoardConnection()
         self.addCleanup(c.close)
         c.request("GET", "/api/runs.json")
         self.assertEqual(c.getresponse().status, 200)

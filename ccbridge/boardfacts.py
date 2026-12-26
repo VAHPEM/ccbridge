@@ -130,8 +130,8 @@ class Facts:
         self._median, self._who = {}, {}
 
     def _queues(self):
-        for name in mergeq.names():
-            batch, queue = queues(mergeq.read(name))
+        for _name, st in mergeq.states():
+            batch, queue = queues(st)
             self.batch.update(batch)
             for tid, place in queue.items():
                 self.queue.setdefault(tid, place)

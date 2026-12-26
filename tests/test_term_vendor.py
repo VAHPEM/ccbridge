@@ -7,15 +7,13 @@ import hashlib
 import json
 import os
 import re
-import threading
 import unittest
 
 from test_web_board import BOARD_JS, NODE, TERM_JS, term_src
 from test_web_terminal import run_node
-from ports import own_port
 from test_webapi import ROOT, WebBase
 
-from ccbridge import graphserver, webapi
+from ccbridge import webapi
 
 VENDOR = ROOT / "ccbridge" / "web" / "vendor" / "xterm"
 SERVED = {"xterm.js": "text/javascript; charset=utf-8", "addon-fit.js": "text/javascript; charset=utf-8",
@@ -125,10 +123,7 @@ class TestVendorServed(WebBase):
         self.assertNotIn(b"SECRET", body)
 
     def test_vendor_real_files_served_by_default_web_dir(self):
-        self.port = own_port(self.addCleanup)
-        srv = graphserver.make_server(self.port, self.runs)              # no web_dir: ccbridge/web
-        threading.Thread(target=srv.serve_forever, args=(0.05,), daemon=True).start()
-        self.addCleanup(lambda: (srv.shutdown(), srv.server_close()))
+        self.srv.RequestHandlerClass.web_dir = None              # ccbridge/web
         for name, ctype in SERVED.items():
             st, h, body = self.req("/web/vendor/xterm/" + name)
             self.assertEqual((st, h["content-type"]), (200, ctype), name)

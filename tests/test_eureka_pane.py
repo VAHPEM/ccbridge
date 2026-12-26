@@ -1,8 +1,7 @@
 # -*- coding: utf-8 -*-
 """The Eureka pane (docs/design/EUREKA.md "Pane plan"): pane 7, kind / role eureka, the launch argv
-(`eureka_launch.command`), `POST /api/term/eureka` on a real board server on a thread (cookie / token / Origin / Host
-refusals, idempotent open, close forgets), `pane_post` refusing pane 7, the CLI's one-shot login (revoked on every
-path, never evicting a browser login), `reap` after IDLE_CLOSE with a given clock, `termrepos.register` / `in_use`.
+(`eureka_launch.command`), `POST /api/term/eureka` on a real board server on a thread (refused without a login, idempotent open, close forgets), `pane_post` refusing pane 7, the CLI's one-shot login (revoked on every
+path, never evicting another login), `reap` after IDLE_CLOSE with a given clock, `termrepos.register` / `in_use`.
 Temp home; the PTY host runs a fake claude (a script that records its argv and then runs /bin/cat), never `claude`."""
 import json
 import os
@@ -14,16 +13,10 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from ports import closed_port
 from term_helpers import ROOT, PATH, ServerBase, TermBase, key_of, wait_until
 
 from ccbridge import (config, eureka_launch, eureka_pane, proctree, rulepack, termauth, termctx, termlaunch,
                       termrepos, termsess, webterm)
-
-
-def _cookie_ok(header, port):
-    """A login cookie in `header` is live on `port` (`termauth.session`)."""
-    return termauth.session(header, port) is not None
 
 
 REAL_PANE_COMMAND = termsess.pane_command          # the real launcher (termlaunch), captured before any patch
@@ -133,7 +126,7 @@ class Launch(FakeMixin, TermBase):
             self.assertNotIn("fallback", sp)
             self.assertNotIn("fallback", a[-1])
             self.assertIn(str(eureka_launch.notes_path("repo")), sp)
-            self.assertIn(termlaunch.board_link(config.load(), "repo"), sp)
+            self.assertIn(termlaunch.board_open(config.load(), "repo"), sp)
 
     def test_pane_env_no_secret_key_or_marker(self):
         cmd = REAL_PANE_COMMAND(str(self.repo), 7, fresh=True)
@@ -141,8 +134,7 @@ class Launch(FakeMixin, TermBase):
         self.assertEqual(env[termlaunch.PANE_VAR], "repo:eureka")
         for k in ("ANTHROPIC_API_KEY", "BEACON_RUN", "CCBRIDGE_KILL_TAG", termlaunch.TOKEN_VAR):
             self.assertNotIn(k, env)
-        secret = termauth.ensure_secret()
-        self.assertNotIn(secret, json.dumps(cmd))
+        self.assertNotIn(termauth.new_login(), json.dumps(cmd))
         self.assertEqual(cmd["cwd"], str(self.repo))
         with self.assertRaises(ValueError):
             termlaunch.pane_command(str(self.repo), 7, model="opus")
@@ -195,7 +187,6 @@ class Endpoint(FakeMixin, ServerBase):
 
     def setUp(self):
         super().setUp()
-        (self.home / "graph-server.pid").write_text(f"{os.getpid()}\n")       # the board runs in this process
         self.fake_setup()
 
     def eureka(self, op="open", **headers):
@@ -225,19 +216,7 @@ class Endpoint(FakeMixin, ServerBase):
 
     def test_refusals(self):
         body = {"repo": self.key, "op": "open"}
-        st, _, _ = self.req("/api/term/eureka", "POST", headers={"X-CCB-Token": self.token, "Origin": self.origin},
-                            body=body)
-        self.assertEqual(st, 401)                                 # no cookie
-        self.assertEqual(self.eureka(**{"X-CCB-Token": "0" * 64})[0], 403)            # wrong token
-        st, _, _ = self.req("/api/term/eureka", "POST", headers={"Origin": self.origin, "Cookie": self.cookie},
-                            body=body)
-        self.assertEqual(st, 403)                                 # no token
-        self.assertEqual(self.eureka(Origin="http://evil.example")[0], 403)           # foreign Origin
-        self.assertEqual(self.eureka(Origin=f"http://127.0.0.1:{self.port + 1}")[0], 403)
-        self.assertEqual(self.eureka(**{"Sec-Fetch-Site": "cross-site"})[0], 403)
-        for host in ("evil.example", f"rebind.example:{self.port}"):                  # foreign Host
-            st, _, _ = self.req("/api/term/eureka", "POST", host=host, headers=self.auth(), body=body)
-            self.assertEqual(st, 403, host)
+        self.locked_out("/api/term/eureka", "POST", body)
         self.assertEqual(self.post("/api/term/eureka", {"repo": self.key, "op": "start"})[0], 400)
         self.assertEqual(self.post("/api/term/eureka", {"repo": "nope", "op": "open"})[0], 404)
         self.assertEqual(self.req("/api/term/eureka", headers=self.auth())[0], 405)
@@ -411,8 +390,8 @@ class Endpoint(FakeMixin, ServerBase):
         d = self.home / "eureka" / "reqs" / "REQ-1"
         d.mkdir(parents=True)
         (d / "req.json").write_text(json.dumps(dict(req_doc("REQ-1", real, "working", iso(now - 7200)), owner="app:bob")))
-        cfg = dict(config.load(), graph_port=self.port)
-        with mock.patch("ccbridge.boardserver.ensure_server", lambda c: (self.port, "")):
+        cfg = config.load()
+        with mock.patch("ccbridge.boardserver.ensure_server", lambda c: ""):
             lines = eureka_pane.reap(cfg, now=now + 2 * eureka_pane.IDLE_CLOSE)
         self.assertTrue(any("e:app:amy" in x and "closed" in x for x in lines), lines)
         self.assertTrue((termsess.pane_path(self.key, "e:app:bob") / "state.json").exists())
@@ -423,14 +402,7 @@ class Endpoint(FakeMixin, ServerBase):
         d = termsess.pane_path(self.key, 7)
         host = termsess.read_state(d)["host_pid"]
         body = {"repo": self.key, "op": "restart"}
-        full = {"X-CCB-Token": self.token, "Origin": self.origin, "Cookie": self.cookie}
-        for drop, want in (("Cookie", 401), ("X-CCB-Token", 403)):
-            st, _, _ = self.req("/api/term/eureka", "POST", headers={k: v for k, v in full.items() if k != drop}, body=body)
-            self.assertEqual(st, want, drop)
-        self.assertEqual(self.eureka("restart", **{"X-CCB-Token": "0" * 64})[0], 403)
-        self.assertEqual(self.eureka("restart", Origin="http://evil.example")[0], 403)
-        self.assertEqual(self.eureka("restart", Origin=f"http://127.0.0.1:{self.port + 1}")[0], 403)
-        self.assertEqual(self.req("/api/term/eureka", "POST", host="evil.example", headers=full, body=body)[0], 403)
+        self.locked_out("/api/term/eureka", "POST", body)
         self.assertEqual(self.post("/api/term/eureka", {"repo": "nope", "op": "restart"})[0], 404)
         self.assertEqual(termsess.read_state(d)["host_pid"], host)                    # untouched by all of them
         self.assertEqual(self.post("/api/term/start", {"repo": self.key, "pane": 7})[0], 403)
@@ -501,7 +473,7 @@ class Endpoint(FakeMixin, ServerBase):
 
     # ------------------------------------------------------------------ the CLI side through this server
     def cfg(self):
-        return dict(config.load(), graph_port=self.port)
+        return config.load()
 
     def logins(self):
         try:
@@ -511,7 +483,7 @@ class Endpoint(FakeMixin, ServerBase):
 
     def test_ensure_open_and_close_one_shot_login_revoked(self):
         before = self.logins()
-        with mock.patch("ccbridge.boardserver.ensure_server", return_value=(self.origin, "already running")) as es:
+        with mock.patch("ccbridge.boardserver.ensure_server", return_value="already running") as es:
             self.assertEqual(eureka_pane.ensure_open(self.cfg(), str(self.repo)), "running")
             self.assertEqual(self.logins(), before)               # the one-shot login is gone again
             self.assertEqual(eureka_pane.ensure_open(self.cfg(), str(self.repo)), "already running")
@@ -519,65 +491,42 @@ class Endpoint(FakeMixin, ServerBase):
             self.assertEqual(eureka_pane.close(self.cfg(), str(self.repo)), "not open")
         self.assertEqual(es.call_count, 3)
         self.assertEqual(self.logins(), before)
-        self.assertTrue(_cookie_ok(self.cookie, self.port))  # the browser's login still works
+        self.assertTrue(termauth.still_valid(self.login))  # the window's login still works
         self.assertFalse(termsess.pane_path(self.key, 7).exists())
 
     def test_one_shot_login_revoked_on_error(self):
         before = self.logins()
-        with mock.patch("ccbridge.boardserver.ensure_server", return_value=(self.origin, "")), \
+        with mock.patch("ccbridge.boardserver.ensure_server", return_value=""), \
                 mock.patch.object(eureka_pane, "_key", lambda real: "nope"):
             with self.assertRaises(eureka_pane.PaneError) as cm:
                 eureka_pane.ensure_open(self.cfg(), str(self.repo))
         self.assertIn("404", str(cm.exception))
         self.assertEqual(self.logins(), before)
 
-    def test_one_shot_login_never_evicts_browser_logins(self):
-        browsers = [termauth.new_login(self.port, self.secret) for _ in range(termauth.MAX_LOGINS - 1)]
-        with mock.patch("ccbridge.boardserver.ensure_server", return_value=(self.origin, "")):
+    def test_one_shot_login_never_evicts_other_logins(self):
+        windows = [termauth.new_login() for _ in range(termauth.MAX_LOGINS - 1)]
+        with mock.patch("ccbridge.boardserver.ensure_server", return_value=""):
             eureka_pane.ensure_open(self.cfg(), str(self.repo))
         self.assertEqual(len(self.logins()), termauth.MAX_LOGINS)
-        for v in browsers:
-            self.assertTrue(termauth.still_valid(v, self.port))
-        self.assertTrue(_cookie_ok(self.cookie, self.port))
-
-    @unittest.skipUnless(proctree._linux(), "the socket is Linux only")
-    def test_client_uses_the_socket_and_not_the_port(self):
-        with mock.patch("ccbridge.boardserver.ensure_server", return_value=(self.origin, "already running")), \
-                mock.patch.object(eureka_pane, "_by_port", side_effect=AssertionError("the port was asked")), \
-                mock.patch("ccbridge.boardproof.host", side_effect=AssertionError("the port was asked")):
-            self.assertEqual(eureka_pane.ensure_open(self.cfg(), str(self.repo)), "running")
-            self.assertEqual(eureka_pane.close(self.cfg(), str(self.repo)), "closed")
-
-    @unittest.skipUnless(proctree._linux(), "the socket is Linux only")
-    def test_client_falls_back_to_the_port_of_a_board_without_a_socket(self):
-        self.local.shutdown()
-        self.local.server_close()
-        before, real = self.logins(), eureka_pane._by_port
-        with mock.patch("ccbridge.boardserver.ensure_server", return_value=(self.origin, "already running")), \
-                mock.patch.object(eureka_pane, "_by_port", side_effect=real) as port:
-            self.assertEqual(eureka_pane.ensure_open(self.cfg(), str(self.repo)), "running")
-        self.assertEqual(port.call_count, 2)                      # the token, then the open
-        self.assertEqual(self.logins(), before)
+        for v in windows:
+            self.assertTrue(termauth.still_valid(v))
+        self.assertTrue(termauth.still_valid(self.login))
 
     def test_client_never_sends_twice(self):
-        """Sent, and the answer never came: the board may have done it, so the port is not asked as well."""
+        """Sent, and the answer never came: the board may have done it."""
         for lost in (ConnectionError("gone"), TimeoutError("nothing for 60 s")):
-            with mock.patch("ccbridge.boardsock.request", side_effect=lost) as sent, \
-                    mock.patch.object(eureka_pane, "_by_port") as port, self.assertRaises(eureka_pane.PaneError):
-                eureka_pane._http(self.port, "POST", "/api/term/eureka", {}, {"op": "open"})
-            port.assert_not_called()
-            self.assertEqual(sent.call_args.kwargs["timeout"], eureka_pane.HTTP_TIMEOUT)
+            with mock.patch("ccbridge.boardsock.request", side_effect=lost) as sent, self.assertRaises(eureka_pane.PaneError):
+                eureka_pane._http("POST", "/api/term/eureka", "l", {"op": "open"})
+            self.assertEqual((sent.call_count, sent.call_args[1]["timeout"]), (1, eureka_pane.HTTP_TIMEOUT))
 
     def test_no_board_server_is_pane_error(self):
-        dead = closed_port(self.addCleanup)
         before = self.logins()
-        if self.local:                                 # nor on the socket
-            self.local.shutdown()
-            self.local.server_close()
-        with mock.patch("ccbridge.boardserver.ensure_server", return_value=("x", "not started")):
+        self.srv.shutdown()
+        self.srv.server_close()
+        with mock.patch("ccbridge.boardserver.ensure_server", return_value="not started"):
             with self.assertRaises(eureka_pane.PaneError) as cm:
-                eureka_pane.ensure_open(dict(config.load(), graph_port=dead), str(self.repo))
-        self.assertIn("No ccbridge board answers", str(cm.exception))
+                eureka_pane.ensure_open(config.load(), str(self.repo))
+        self.assertIn("No ccbridge board runs", str(cm.exception))
         self.assertIn("(not started)", str(cm.exception))
         self.assertEqual(self.logins(), before)
         with mock.patch("ccbridge.boardserver.ensure_server", side_effect=OSError("boom")):
@@ -587,14 +536,14 @@ class Endpoint(FakeMixin, ServerBase):
     def test_ensure_open_registers_unknown_repo(self):
         other = self.tmp / "other"
         other.mkdir()
-        with mock.patch("ccbridge.boardserver.ensure_server", return_value=(self.origin, "")):
+        with mock.patch("ccbridge.boardserver.ensure_server", return_value=""):
             self.assertEqual(eureka_pane.ensure_open(self.cfg(), str(other)), "running")
         self.assertIn(os.path.realpath(other), [r["path"] for r in termrepos.extra_repos()])
         self.assertIn(7, termsess.listed(key_of(other)))
 
     # ------------------------------------------------------------------ reap
     def test_reap_after_idle_close(self):
-        with mock.patch("ccbridge.boardserver.ensure_server", return_value=(self.origin, "")):
+        with mock.patch("ccbridge.boardserver.ensure_server", return_value=""):
             eureka_pane.ensure_open(self.cfg(), str(self.repo))
             launched = os.stat(termsess.pane_path(self.key, 7) / "role.json").st_mtime
             t0 = launched + 100
@@ -614,19 +563,19 @@ class Endpoint(FakeMixin, ServerBase):
 
     def test_reap_rechecks_reqs_before_close_f02(self):
         """F02: a REQ opened after reap's scan (it lands while the board is being ensured) keeps its pane."""
-        with mock.patch("ccbridge.boardserver.ensure_server", return_value=(self.origin, "")):
+        with mock.patch("ccbridge.boardserver.ensure_server", return_value=""):
             eureka_pane.ensure_open(self.cfg(), str(self.repo))
         launched = os.stat(termsess.pane_path(self.key, 7) / "role.json").st_mtime
 
         def req_new(cfg):
             self.write_req("REQ-9", self.repo, "submitted", iso(time.time()))
-            return self.origin, ""
+            return ""
         posted = []
         real_http = eureka_pane._http
 
-        def spy(port, method, path, headers, body=None):
+        def spy(method, path, login, body=None):
             posted.append((path, body))
-            return real_http(port, method, path, headers, body)
+            return real_http(method, path, login, body)
         before = self.logins()
         with mock.patch("ccbridge.boardserver.ensure_server", side_effect=req_new), \
                 mock.patch.object(eureka_pane, "_http", spy):
@@ -654,7 +603,7 @@ class Endpoint(FakeMixin, ServerBase):
         self.assertEqual(self.eureka("close"), (200, {"pane": 7, "state": "forgotten"}))
 
     def test_reap_counts_from_launch_without_reqs(self):
-        with mock.patch("ccbridge.boardserver.ensure_server", return_value=(self.origin, "")):
+        with mock.patch("ccbridge.boardserver.ensure_server", return_value=""):
             eureka_pane.ensure_open(self.cfg(), str(self.repo))
             launched = os.stat(termsess.pane_path(self.key, 7) / "role.json").st_mtime
             self.write_req("REQ-1", self.repo, "completed", iso(launched - 10000))     # older than the launch
@@ -674,7 +623,7 @@ class Endpoint(FakeMixin, ServerBase):
         self.write_req("REQ-1", self.repo, "submitted", iso(time.time()))     # `req new`: the REQ the pane is for
         (self.repo / "CLAUDE.md").write_text("# repo\n<!-- beacon worker rules -->\n")   # the task's wiring
         before = {n: (self.repo / n).read_bytes() for n in os.listdir(self.repo) if (self.repo / n).is_file()}
-        with mock.patch("ccbridge.boardserver.ensure_server", return_value=(self.origin, "")):
+        with mock.patch("ccbridge.boardserver.ensure_server", return_value=""):
             state = eureka_pane.ensure_open(self.cfg(), str(self.repo))
             self.assertTrue(state.startswith("waiting: the checkout holds task t-b's wiring; the Eureka pane of repo "
                                              "starts after t-b ends or moves to a worktree"), state)
@@ -696,7 +645,7 @@ class Endpoint(FakeMixin, ServerBase):
     def test_eureka_pane_waits_for_wiring_not_for_worktree_or_finished_tasks(self):
         self.checkout_task("t-w", worktree=True)
         self.checkout_task("t-d", status="abandoned")
-        with mock.patch("ccbridge.boardserver.ensure_server", return_value=(self.origin, "")):
+        with mock.patch("ccbridge.boardserver.ensure_server", return_value=""):
             self.assertEqual(eureka_pane.ensure_open(self.cfg(), str(self.repo)), "running")
 
     def test_eureka_pane_waits_for_wiring_check_and_open_hold_the_guard_lock(self):
@@ -720,7 +669,7 @@ class Endpoint(FakeMixin, ServerBase):
 
     def test_eureka_pane_waits_for_wiring_close_drops_the_wait(self):
         self.checkout_task("t-b")
-        with mock.patch("ccbridge.boardserver.ensure_server", return_value=(self.origin, "")):
+        with mock.patch("ccbridge.boardserver.ensure_server", return_value=""):
             self.assertTrue(eureka_pane.ensure_open(self.cfg(), str(self.repo)).startswith("waiting: "))
             self.assertEqual(len(eureka_pane.waiting_panes()), 1)
             self.assertEqual(eureka_pane.close(self.cfg(), str(self.repo)), "not open")
@@ -979,22 +928,20 @@ class AuthAndRepos(FakeMixin, TermBase):
         self.fake_setup()
 
     def test_revoke_drops_only_that_login(self):
-        s = termauth.ensure_secret()
-        a, b = termauth.new_login(9, s), termauth.new_login(9, s, ttl=60)
-        self.assertTrue(termauth.still_valid(b, 9))
+        a, b = termauth.new_login(), termauth.new_login(ttl=60)
+        self.assertTrue(termauth.still_valid(b))
         termauth.revoke(b)
-        self.assertFalse(termauth.still_valid(b, 9))
-        self.assertTrue(termauth.still_valid(a, 9))
+        self.assertFalse(termauth.still_valid(b))
+        self.assertTrue(termauth.still_valid(a))
         termauth.revoke("not-a-cookie")
         termauth.revoke(None)
-        self.assertTrue(termauth.still_valid(a, 9))
+        self.assertTrue(termauth.still_valid(a))
 
     def test_ttl_login_expires(self):
-        s = termauth.ensure_secret()
-        v = termauth.new_login(9, s, ttl=60)
+        v = termauth.new_login(ttl=60)
         rec = json.loads((self.home / "term" / "logins.json").read_text())
         self.assertLess(max(r["exp"] for r in rec.values()), time.time() + 61)
-        self.assertTrue(termauth.still_valid(v, 9))
+        self.assertTrue(termauth.still_valid(v))
 
     def test_register(self):
         self.assertTrue(termrepos.register(str(self.repo)))

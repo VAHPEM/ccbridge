@@ -142,7 +142,16 @@ def test_turn_end_unwatched_a_task_closed_since_the_sample_is_no_work(owner, hoo
     (t / "task.json").write_text('{"status": "done"}')
     assert hook(owner) == ""
     monkeypatch.setattr(tasks, "on", lambda: True)          # the store: the file is dead, the sample decides
+    monkeypatch.setattr(stopall, "stopped", lambda: False)  # it answers: nothing is stopped, nothing paused
+    monkeypatch.setattr(pause, "read", lambda: {"paused": False})
     assert hook(owner)
+
+
+def test_turn_end_unwatched_a_store_that_is_away_keeps_the_hook_silent(owner, hook, monkeypatch):
+    assert hook(owner)
+    monkeypatch.setattr(tasks, "on", lambda: True)          # and there is no server in this home
+    assert stopall.read()["down"] and pause.read()["down"]
+    assert hook(owner) == "" and act(owner)["state"] == "idle"
 
 
 def test_turn_end_unwatched_not_for_an_api_error(owner, hook):

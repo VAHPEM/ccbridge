@@ -11,6 +11,7 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import test_merge_rule as base  # noqa: E402
+from test_merge_queue import log_text  # noqa: E402
 from test_next_merge import SITE, Died, NextBase  # noqa: E402
 
 from ccbridge import (jobs, merge_checks, mergeq, mergeq_run, next_back, next_merge, next_step, orch_board, orch_owner,  # noqa: E402
@@ -427,7 +428,7 @@ class TestStays(BackBase):
             self.stays(t, "main is red by itself")
         said = [i for i in next_step.items(tasks.all_tasks()) if "red by itself" in i["attention"]]
         self.assertEqual(len(said), 1)
-        self.assertEqual((mergeq.qdir("proj") / "events.log").read_text().count("is red by itself"), 1)
+        self.assertEqual(log_text().count("is red by itself"), 1)
         boards = [self.board(t) for t in (a, b)]
         self.assertEqual(sum("red by itself" in x for x in boards), 1, boards)
         self.assertEqual(sum("it was queued by rule and did not merge" in x for x in boards), 1, boards)

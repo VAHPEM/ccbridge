@@ -8,7 +8,7 @@ from pathlib import Path
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from test_merge_queue import MQBase  # noqa: E402
+from test_merge_queue import MQBase, log_text  # noqa: E402
 
 from ccbridge import mergeq, mergeq_run  # noqa: E402
 
@@ -51,7 +51,7 @@ class TestMergeqFreshRunner(MQBase):
         self.assertEqual((path, argv), (sys.executable, [sys.executable, "-m", "ccbridge.mergeq_run", "proj"]))
         self.assertTrue(free)                       # the lock released before the exec: the fresh process takes it
         self.assertIsNone(runner)
-        self.assertIn("runner restarts on the new code", (mergeq.qdir("proj") / "events.log").read_text())
+        self.assertIn("runner restarts on the new code", log_text())
         self.assertEqual(self.run_with(self.tmp / "elsewhere"), 0)         # the fresh process: b
         self.assertEqual(self.states(), ["done", "done"])
         self.assertEqual(len(self.execs), 1)
@@ -74,7 +74,7 @@ class TestMergeqFreshRunner(MQBase):
         self.assertEqual(self.run_with(self.repo, execv=fail), 0)
         self.assertEqual(self.states(), ["done", "done"])
         self.assertEqual(len(self.execs), 1)                # the last batch: nothing queued, no exec
-        self.assertIn("restart failed (no exec)", (mergeq.qdir("proj") / "events.log").read_text())
+        self.assertIn("restart failed (no exec)", log_text())
         st = mergeq.read("proj")
         self.assertEqual((st["queue"], st["running"], st["runner"]), ([], None, None))
 

@@ -251,7 +251,7 @@ The Terminal's `harness.js` keeps its fake server side (`WS.all`, `WS.live`, `ur
 
 Panes and jobs live on in every row. Before C is merged, its notice for Ve must say: close the ccbridge window and open it again after the merge.
 
-**The way back.** Steps are taken back newest first: C, then B, then A, because B's window needs A's module and socket. After a revert of C or of B, close the window and open it again: one opened under C sends its login in a header that the earlier server does not read, and one opened under B gets the old page, whose WebSocket does not exist in the window's scheme. A window opened under A or before goes on, after a revert of C with one `F5`: C's first start removed the secret, the earlier server makes a new one, and every login from before C is over. No other state is lost.
+**The way back.** Steps are taken back newest first: C, then B, then A, because B's window needs A's module and socket. After a revert of C or of B, close the window and open it again: one opened under C sends its login in a header that the earlier server does not read, and one opened under B gets the old page, whose WebSocket does not exist in the window's scheme. A window opened under A or before goes on, after a revert of C with one `F5`: the secret is still on disk and the earlier server reads it again, but the login records with a `port` are over once C has written `logins.json`, so the window needs a new login. No other state is lost.
 
 ## 11. What goes, what changes, what stays
 
@@ -287,7 +287,7 @@ Searched in this repository and its two plugin repositories (`ccbridge-mast`, `c
 | `web/board_repo_dialog.js`, `web/control.js`, `web/machine.js` | `OPEN_CMD` in their messages, `X-CCB-Token` in `makeApi` |
 | `web/term_keys.js`, `web/term_card.js`, `web/term_top.js`, `web/term.css` | the phone's key bar, `touchScroll`, the pane strip and `@media (max-width:600px)`; stays: `holdBack`, `fontSize`, layouts above 600 px |
 
-**State files C leaves behind, removed once by the board's first start after C:** `graph-server.pid`, `graph-server.start.json`, `graph-server.kick.json`, and in `H/term` the secret and the devices' list. `graph-server.lock` and `graph-server.log` stay.
+**State files C leaves behind:** `graph-server.pid`, `graph-server.start.json`, `graph-server.kick.json`, and in `H/term` the secret and the devices' list. They stay on disk, nothing reads them, and no code deletes them: whether they go is the user's decision. The deny rules and guards that name the secret's file stay. `graph-server.lock` and `graph-server.log` are still in use.
 
 **Tests C deletes:** `test_remote_access.py`, `test_remote_cli.py`, `test_remote_ws.py`, `test_web_devices.py`, `test_web_mobile.py`, `test_web_touch_scroll.py`, `test_term_open_own_board.py`, `test_term_open_pane.py`, `test_graph_host.py`, `test_linux_port.py`, `test_board_launchd.py`.
 

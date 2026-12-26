@@ -158,8 +158,6 @@ class PlansApi(PlansBase):
         for path in ("/api/task/../t-a.json", "/api/task/.t.json", "/api/plan/a%2Fb.json"):
             self.assertEqual(self.req(path)[0], 404, path)
         self.assertEqual(self.req("/api/plans.json", method="POST")[0], 405)
-        st, h, _ = self.req("/api/plans.json", host="evil.example")
-        self.assertEqual(st, 403)
         st, h, _ = self.req("/api/plans.json")
         self.assertEqual(self.req("/api/plans.json", headers={"If-None-Match": h["etag"]})[0], 304)
 

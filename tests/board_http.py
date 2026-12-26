@@ -3,8 +3,12 @@
 current CCBRIDGE_HOME, and `serve(root, cleanup)`, a `graphserver.BoardServer` on a thread of this process."""
 import contextlib
 import http.client
+import json
+import os
+import signal
 import sys
 import threading
+import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
@@ -13,7 +17,7 @@ from ccbridge import boardsock, graphserver  # noqa: E402
 
 
 class BoardConnection(http.client.HTTPConnection):
-    """Like an HTTPConnection, over the socket. Host is the caller's or, `host`, what the server's Host rule takes."""
+    """Like an HTTPConnection, over the socket. The board asks for no Host."""
 
     def __init__(self, host="localhost", timeout=30, name="board"):
         super().__init__(host, timeout=timeout)
@@ -39,6 +43,33 @@ def on_thread(handler, cleanup, record=True):
     return srv
 
 
-def serve(root, cleanup, port=8765, web_dir=None):
-    """A board for `root` on this home's socket only. `port`: what its Host, Origin and cookie rules take."""
-    return on_thread(graphserver.make_handler(port, root, web_dir), cleanup)
+def serve(root, cleanup, web_dir=None):
+    """A board for `root` on this home's socket."""
+    return on_thread(graphserver.make_handler(root, web_dir), cleanup)
+
+
+def board_pid(home):
+    """The pid that `home`'s board record names, or None."""
+    try:
+        return int(json.loads((Path(home) / "run" / "board.json").read_text())["pid"])
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+
+
+def stop_board(home):
+    """End the board process of a test's own `home`, if one runs, and wait until it has."""
+    pid = board_pid(home)
+    try:
+        line = Path(f"/proc/{pid}/cmdline").read_bytes().split(b"\0")
+    except OSError:
+        return
+    if pid == os.getpid() or b"ccbridge.graphserver" not in line:     # it ended, its number may be another program's
+        return
+    with contextlib.suppress(ProcessLookupError):
+        os.kill(pid, signal.SIGTERM)
+        end = time.monotonic() + 20
+        while time.monotonic() < end:
+            with contextlib.suppress(ChildProcessError):
+                os.waitpid(pid, os.WNOHANG)
+            os.kill(pid, 0)
+            time.sleep(0.02)

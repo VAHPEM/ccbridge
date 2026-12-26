@@ -319,7 +319,10 @@ def entry_line(e, acked=False):
             + (" · ACKNOWLEDGED" if acked else "") + f" · {e['cmd'][:120]}")
 
 
-ACK_FILE, ACK_LOCK = "stray_ack.json", "stray_ack.lock"
+ACK_FILE, ACK_LOCK, ACK_KEY = "stray_ack.json", "stray_ack.lock", "stray_ack"
+
+
+STAMP = "%Y-%m-%dT%H:%M:%S"
 
 
 def _ack_path(name=ACK_FILE):
@@ -330,7 +333,15 @@ def _ack_path(name=ACK_FILE):
 def acks():
     """-> ({(pid, start): record} of the processes a person marked as theirs (`ccbridge stray ack`), problem text
     or None). A missing file: none; an unreadable / malformed one: none, and the problem says so (every process is
-    warned about again: the safe side)."""
+    warned about again: the safe side). Config `store` on: the document `stray_ack`, the machine's; a store that is away: as an
+    unreadable file."""
+    from . import tasks
+    if tasks.on():
+        from . import store, store_kv
+        try:
+            return _recs(store_kv.read(ACK_KEY, {"acked": []}), f"document {ACK_KEY}")
+        except store.StoreError as e:
+            return {}, f"acknowledged processes not known: {e}"
     p = _ack_path()
     try:
         data = json.loads(p.read_text(encoding="utf-8"))
@@ -338,9 +349,13 @@ def acks():
         return {}, None
     except (OSError, ValueError) as e:
         return {}, f"ack file {p} unreadable ({type(e).__name__}): ignored"
+    return _recs(data, f"file {p}")
+
+
+def _recs(data, name):
     recs = data.get("acked") if isinstance(data, dict) else None
     if not isinstance(recs, list):
-        return {}, f"ack file {p} malformed: ignored"
+        return {}, f"ack {name} malformed: ignored"
     return {(r["pid"], r["start"]): r for r in recs if isinstance(r, dict) and type(r.get("pid")) is int
             and isinstance(r.get("start"), str)}, None
 
@@ -353,7 +368,8 @@ def acknowledge(pids=(), every=False, force=False):
     """Mark listed leftover processes as the person's own, by pid + start time (a reused pid is not covered).
     `every`: every listed one. A process that carries a job's kill tag, or whose attribution cannot be read, is
     refused unless `force`. Acks of processes no longer alive are dropped. -> (acked entries, [(pid, why)])."""
-    from . import jobs
+    from . import jobs, tasks
+    before = acks()[0] if tasks.on() else {}        # ahead of `ps`: what is new in the document later, somebody marked meanwhile
     rows = jobs._ps_rows(["-A"]) or {}
     starts = {p: row[1] for p, row in rows.items()}
     entries = attribute(leftovers(starts=starts))
@@ -372,6 +388,14 @@ def acknowledge(pids=(), every=False, force=False):
             ok.append(e)
     if not ok:
         return [], refused
+    if tasks.on():
+        from . import store_kv
+
+        def change(d):                          # the command line stays out (it may hold a secret); what somebody marked meanwhile stays
+            cur = {k: r for k, r in _recs(d or {"acked": []}, ACK_KEY)[0].items() if starts.get(k[0]) == k[1] or k not in before}
+            return _with(cur, [dict(e, cmd=None) for e in ok])
+        store_kv.change(ACK_KEY, change)
+        return ok, refused
     path = _ack_path()
     path.parent.mkdir(parents=True, exist_ok=True)
     with jobs.locked(_ack_path(ACK_LOCK)):
@@ -379,12 +403,15 @@ def acknowledge(pids=(), every=False, force=False):
         if problem and path.exists():
             os.replace(path, path.with_name(path.name + ".corrupt"))     # kept for a look, a fresh file follows
         cur = {k: r for k, r in cur.items() if starts.get(k[0]) == k[1]}      # dead (or pid reused): dropped
-        stamp = time.strftime("%Y-%m-%dT%H:%M:%S")
-        for e in ok:
-            cur[(e["pid"], e["start"])] = {"pid": e["pid"], "start": e["start"], "cmd": e["cmd"], "jobs": e["jobs"],
-                                           "attr": list(e["attr"]), "at": stamp}
-        jobs.write_json(path, {"acked": sorted(cur.values(), key=lambda r: r["pid"])})
+        jobs.write_json(path, _with(cur, ok))
     return ok, refused
+
+
+def _with(cur, new):
+    for e in new:
+        cur[(e["pid"], e["start"])] = {"pid": e["pid"], "start": e["start"], "cmd": e["cmd"], "jobs": e["jobs"],
+                                       "attr": list(e["attr"]), "at": time.strftime(STAMP)}
+    return {"acked": sorted(cur.values(), key=lambda r: r["pid"])}
 
 
 def summary(entries=None):

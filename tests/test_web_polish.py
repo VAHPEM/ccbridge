@@ -11,7 +11,7 @@ from test_web_board import NODE, read
 from test_web_plans_page import PlansPage
 from test_web_terminal import run_node
 
-OPEN = "~/src/ccbridge/bin/ccbridge term open"
+AGAIN = "Press F5 to log in again. If that does not help, close the window and open it again."
 
 
 def shell_page(body_class, script):
@@ -92,21 +92,21 @@ for _name in [n for n in dir(PlansPage) if n.startswith("test_")]:
 del PlansPage
 
 
-@unittest.skipIf(NODE is None, "node not installed")
 class Locked(unittest.TestCase):
-    def test_polish_locked_text_names_no_mac(self):
-        for name in ("term_base.js", "control.js", "board_repo_dialog.js"):
-            self.assertNotIn("terminal on this Mac", read(name))
-            self.assertIn("this computer", read(name))
+    def test_polish_locked_text_says_what_to_press_and_names_no_command(self):
+        for name in ("term_base.js", "board_repo_dialog.js", "machine.js"):
+            self.assertIn(AGAIN, read(name))
+        for p in WEB.glob("*.js"):
+            self.assertNotRegex(p.read_text(encoding="utf-8"), r"term open|this Mac|this computer run", p.name)
 
-    def test_polish_locked_eureka_page_has_the_full_command_and_copy(self):
+    @unittest.skipIf(NODE is None, "node not installed")
+    def test_polish_locked_eureka_page_says_so(self):
         got = run_node(PJS + """
-          const t = await boot([], null, {locked: true, open: %s});
+          const t = await boot([], null, {locked: true});
           await H.settle(); await H.settle();
-          const box = t.by("eu-locked")[0];
-          return [txt(box.byClass("tcmd")[0]), box.findAll((e) => e.tagName === "BUTTON").map(txt), txt(box)];""" % json.dumps(OPEN))
-        self.assertEqual(got[:2], [OPEN, ["Copy"]])
-        self.assertIn("this computer", got[2])
+          return [txt(t.by("eu-locked")[0]), t.by("tcmd").length];""")
+        self.assertIn(AGAIN, got[0])
+        self.assertEqual(got[1], 0)
 
 
 if __name__ == "__main__":

@@ -10,9 +10,10 @@ import shlex
 import shutil
 import signal
 import subprocess
+import time
 from pathlib import Path
 
-from . import box, config, mergeq_guards, testenv_broker, worktree
+from . import box, config, mergeq_guards, mergeq_store, testenv_broker, worktree
 
 SUITE_REC = "suite.json"
 FAIL_RE = re.compile(r"^(?:FAILED|ERROR) ([^\s\[]*\[.*?\](?= - |$)|\S+)", re.M)
@@ -92,12 +93,30 @@ def suite_record(wt):
     return Path(wt).parent / SUITE_REC
 
 
+def _stored(wt):
+    """(the store's module, the queue's name) when `wt` is a queue's own worktree and its state is in the store: no file then. Else (None, "")."""
+    home = Path(wt).parent
+    db = mergeq_store.db() if home.parent == config.home() / "mergeq" else None
+    return db, home.name if db else ""
+
+
+def _suite_ended(wt):
+    db, name = _stored(wt)
+    if db:
+        return db.steady(lambda: db.suite(name))
+    try:
+        suite_record(wt).unlink()
+    except OSError:
+        pass
+
+
 def kill_suite(wt):
     """Stop all: kill the suite group `suite_record(wt)` names, identity-checked (same start time, a group leader),
     and the groups its own descendants lead (setsid helpers); nothing else of the runner (board server, ledger helpers, finish steps) is touched. -> killed."""
     from . import jobs
+    db, name = _stored(wt)
     try:
-        rec = json.loads(suite_record(wt).read_text())
+        rec = db.suite_of(name) if db else json.loads(suite_record(wt).read_text())
         pid, start = int(rec["pid"]), rec.get("start")
     except (OSError, ValueError, KeyError, TypeError):
         return False                        # no suite runs now
@@ -129,18 +148,19 @@ def run_suite(cmd, wt, out_path, timeout, ids=None):
     """One serial suite run in `wt` (its own process group, killed whole at `timeout`), output to `out_path`; while it
     runs, `suite_record(wt)` names it. -> (passed, failing test ids)."""
     from . import jobs
-    cfg, rec = config.load(), suite_record(wt)
+    cfg = config.load()
 
     def building(pid):                              # Stop all ends the build of the tests' image, as it ends a suite
-        jobs.write_json(rec, {"pid": pid, "start": jobs.proc_start(pid)})
+        db, name = _stored(wt)
+        if db:
+            db.steady(lambda: db.suite(name, pid, jobs.proc_start(pid)))
+        else:
+            jobs.write_json(suite_record(wt), {"pid": pid, "start": jobs.proc_start(pid)})
     try:
         with testenv_broker.beside(cfg, str(wt), during=building) as broker:       # for a suite with `ccbridge test`
             return _suite(cmd, wt, out_path, timeout, ids, cfg, broker)
     finally:
-        try:
-            rec.unlink()
-        except OSError:
-            pass
+        _suite_ended(wt)
 
 
 def _suite(cmd, wt, out_path, timeout, ids, cfg, broker):
@@ -148,7 +168,7 @@ def _suite(cmd, wt, out_path, timeout, ids, cfg, broker):
     argv = shlex.split(cmd)
     if ids:
         argv = rerun_argv(argv, wt, ids)
-    rec = suite_record(wt)
+    db, name = _stored(wt)
     with open(out_path, "wb") as fh:
         if broker and broker.p.poll() is not None:
             fh.write(b"suite did not start: stopped while the image for its tests was built\n")
@@ -163,18 +183,19 @@ def _suite(cmd, wt, out_path, timeout, ids, cfg, broker):
             fh.write(f"suite did not start: {e}\n".encode())
             return False, []
         try:
-            jobs.write_json(rec, {"pid": p.pid, "start": jobs.proc_start(p.pid)})
-            rc = p.wait(timeout=timeout)
+            began, start = time.monotonic(), jobs.proc_start(p.pid)
+            if db:
+                db.suite_runs(name, p, start, timeout)
+            else:
+                jobs.write_json(suite_record(wt), {"pid": p.pid, "start": start})
+            rc = p.wait(timeout=max(0.1, timeout - (time.monotonic() - began)) if db else timeout)
         except subprocess.TimeoutExpired:
             os.killpg(p.pid, signal.SIGKILL)        # its own group (start_new_session): never by pattern
             p.wait()
             fh.write(f"\nmerge queue: suite killed after {timeout} s\n".encode())
             rc = -1
         finally:
-            try:
-                rec.unlink()
-            except OSError:
-                pass
+            _suite_ended(wt)
     with open(out_path, encoding="utf-8", errors="replace") as fh:
         ids_out = list(dict.fromkeys(FAIL_RE.findall(fh.read())))
     return rc == 0, ids_out
@@ -222,6 +243,7 @@ def short_then_suite(run, cmd, limit, base, merged, head):
             return False, ids
         if not ok:                          # e.g. a listed file without a test: no verdict on the batch
             run.note(f"short list red without a failing test's name ({run.out}): the whole suite decides")
+        getattr(run, "still_ours", bool)()  # as in `_failing_on`: replaced meanwhile, `wt` is the new runner's
         clean(run.wt, head)                 # the suite runs on the merge result, not on what the short list left
         run.show(base, merged)
     return stopall.halting(run_suite, cmd, run.wt, run.out, limit)
@@ -248,6 +270,7 @@ def _failing_on(run, base, entries, ids):
     fail, output); None instead of the ids: unclear (does not merge alone, red without one of the ids)."""
     from . import mergeq, stopall
     from .orch_base import identity
+    getattr(run, "still_ours", bool)()                  # the queue's runner (not `merge_checks`): `build` clears `wt`
     merged, conflicts, _ = build(run.repo, run.wt, base, [(e["task"], e["head"], e["msg"]) for e in entries],
                                  identity(run.cfg))
     if conflicts:

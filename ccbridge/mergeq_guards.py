@@ -59,7 +59,6 @@ tests/test_token_discipline.py
 tests/test_overview_wake.py::OverviewNew::test_new_in_docs
 tests/test_review_need.py::TestThreshold::test_threshold_risk_ccbridge_mast_repo
 tests/test_term_layout_menu_restart.py::RestartButton::test_term_layout_texts_name_claude_code_only
-tests/test_term_renew.py::Texts::test_text_readme_architecture_say_30_days
 tests/test_rulepack.py::Cards
 tests/test_rulepack.py::Doctor
 tests/test_rulepack.py::Handover

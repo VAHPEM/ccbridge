@@ -127,7 +127,7 @@ def test_store_public_field_by_field(on):
     t = new(on, "t-own", pending_note=SECRET, ledger_token=SECRET, review_need={"x": SECRET})
     store_public.write()
     got = everything(on)
-    assert set(got) == {"tasks.json", "task-t-own.json"}
+    assert set(got) == {"tasks.json", "merge.json", "task-t-own.json"}
     assert set(got["tasks.json"]) == {"format", "written", "tasks"}
     assert got["tasks.json"]["tasks"] == [{"id": t.id, "final": False, "line": cli_tasks.list_line(t)}]
     doc = got["task-t-own.json"]
@@ -147,7 +147,7 @@ def test_store_public_hidden_tasks_and_private_repositories_of_others_are_not_in
     on.db.admin("UPDATE tasks SET person = 'p2' WHERE id = 't-theirs'")
     on.db.admin("UPDATE repos SET person = 'p2' WHERE key = (SELECT repo FROM tasks WHERE id = 't-theirs')")
     store_public.write(changed=[])                      # their files go, whatever changed
-    assert set(everything(on)) == {"tasks.json", "task-t-seen.json"}
+    assert set(everything(on)) == {"tasks.json", "merge.json", "task-t-seen.json"}
     assert not {"t-gone", "t-theirs"} & {r["id"] for r in everything(on)["tasks.json"]["tasks"]} and "t-theirs" not in json.dumps(everything(on))
 
 

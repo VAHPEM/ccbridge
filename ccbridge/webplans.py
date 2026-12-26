@@ -153,8 +153,7 @@ class Facts:
                     self.children.setdefault(plan["id"], []).append(run)
         self.finishing = {n["run"] for n in self.doc["needs"] if n["kind"] == "finish"}
         self.batch, self.queue = set(), {}
-        for name in mergeq.names():
-            st = mergeq.read(name)
+        for _name, st in mergeq.states():
             run = st.get("running") if isinstance(st.get("running"), dict) else {}
             self.batch.update(t for t in run.get("tasks") or [e.get("task") for e in run.get("entries") or ()
                                                               if isinstance(e, dict)] if isinstance(t, str))

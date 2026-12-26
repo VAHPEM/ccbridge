@@ -11,6 +11,7 @@ from unittest import mock
 
 import pytest
 
+import store_both
 from eureka_put import put_req
 from test_eureka_close_done import ARMED, BOB, LOOP, PID, REAL_SCAN, SHOWN, activity, processes
 from test_eureka_pane import iso
@@ -462,7 +463,7 @@ def test_no_alarm_and_no_slot_while_asleep(e):
     rnd(e)
     old()
     e.mem[0] = (False, "low")
-    (e.home / "eureka" / "sched_closed.json").unlink()              # its pane closed long ago
+    store_both.put_doc(e.home / "eureka" / "sched_closed.json", None)            # its pane closed long ago
     assert live(e) == [] and alarms(e) == set() and eureka_sched.why(e.cfg, e.real, BOB) is None
     e.mem[0] = (True, "ok")
     req(e, "REQ-2", "app:amy")

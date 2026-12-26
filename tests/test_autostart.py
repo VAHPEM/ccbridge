@@ -1,23 +1,23 @@
 # -*- coding: utf-8 -*-
 """`ccbridge serve` and `ccbridge autostart install|uninstall|status` (test_autostart_*): a temporary HOME and a fake
 launchctl ($CCBRIDGE_LAUNCHCTL) only; the real ~/Library/LaunchAgents is never touched."""
+import contextlib
+import io
 import json
 import os
-import plistlib
 import pwd
-import stat
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from mac_only import mac_only  # noqa: E402
 from test_ccbridge import Base  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 from unittest import mock  # noqa: E402
 
-from ccbridge import cli_autostart  # noqa: E402
+from ccbridge import cli_autostart, orchestrator  # noqa: E402
 
 LABEL = "com.vahpem.ccbridge.board"
 FAKE_LAUNCHCTL = """#!/usr/bin/env python3
@@ -70,90 +70,6 @@ class AutostartBase(Base):
 
 
 class TestAutostart(AutostartBase):
-    @mac_only("the LaunchAgent")
-    def test_autostart_install_writes_plist_and_bootstraps(self):
-        p = self.auto("install")
-        self.assertIn("loaded", p.stdout)
-        with open(self.plist, "rb") as fh:
-            pl = plistlib.load(fh)
-        self.assertEqual(pl["Label"], LABEL)
-        self.assertEqual(pl["ProgramArguments"], [str(ROOT / "bin" / "ccbridge"), "serve"])   # this checkout (C03)
-        self.assertIs(pl["RunAtLoad"], True)
-        self.assertNotIn("KeepAlive", pl)                          # no fight with ensure_server
-        self.assertEqual(pl["ProcessType"], "Interactive")         # the server inherits it: Background throttles it
-        self.assertIs(pl["AbandonProcessGroup"], True)             # the detached server outlives `serve`
-        log = str(self.home.resolve() / "autostart.log")
-        self.assertEqual((pl["StandardOutPath"], pl["StandardErrorPath"]), (log, log))
-        self.assertEqual(stat.S_IMODE(os.stat(log).st_mode), 0o600)
-        self.assertEqual(pl["EnvironmentVariables"]["CCBRIDGE_HOME"], str(self.home.resolve()))
-        path = pl["EnvironmentVariables"]["PATH"].split(":")
-        for tool in ("python3", "git"):
-            self.assertTrue(any(os.access(os.path.join(d, tool), os.X_OK) for d in path), tool)
-        uid = os.getuid()
-        self.assertIn(["bootstrap", f"gui/{uid}", str(self.plist)], self.calls())
-
-    def test_autostart_relative_home_written_absolute(self):
-        with mock.patch.dict(os.environ, {"CCBRIDGE_HOME": "rel_ccb", "HOME": str(self.fhome)}):
-            pl = cli_autostart.plist_dict()
-        want = os.path.join(os.path.realpath(os.getcwd()), "rel_ccb")
-        self.assertEqual(pl["EnvironmentVariables"]["CCBRIDGE_HOME"], want)
-        self.assertEqual(pl["StandardOutPath"], os.path.join(want, "autostart.log"))
-        self.assertIn(str(self.fhome / ".local" / "bin"), pl["EnvironmentVariables"]["PATH"].split(":"))
-
-    def test_autostart_refuses_non_executable_program(self):
-        bad = self.tmp / "nobin" / "ccbridge"
-        with mock.patch.dict(os.environ, dict(self.aenv, CCBRIDGE_HOME=str(self.home))), \
-                mock.patch.object(cli_autostart, "program", return_value=str(bad)):
-            self.assertEqual(cli_autostart.install(), 2)
-        self.assertFalse(self.plist.exists())
-        self.assertEqual(self.calls(), [])
-
-    @mac_only("the LaunchAgent")
-    def test_autostart_install_again_reloads(self):
-        self.auto("install")
-        self.auto("install")
-        ops = [c[0] for c in self.calls() if c[0] != "print"]
-        self.assertEqual(ops, ["bootstrap", "bootout", "bootstrap"])
-
-    @mac_only("the LaunchAgent")
-    def test_autostart_existing_log_made_0600(self):
-        self.home.mkdir(parents=True, exist_ok=True)
-        log = self.home / "autostart.log"
-        log.write_text("old\n")
-        log.chmod(0o644)
-        self.auto("install")
-        self.assertEqual(stat.S_IMODE(os.stat(log).st_mode), 0o600)
-        self.assertEqual(log.read_text(), "old\n")
-
-    @mac_only("the LaunchAgent")
-    def test_autostart_bootstrap_failure_exit_1(self):
-        p = self.auto("install", check=False, env={"FAKE_LAUNCHCTL_FAIL": "bootstrap"})
-        self.assertEqual(p.returncode, 1)
-        self.assertIn("bootstrap failed", p.stderr)
-
-    @mac_only("the LaunchAgent")
-    def test_autostart_uninstall_boots_out_and_removes(self):
-        self.auto("install")
-        p = self.auto("uninstall")
-        self.assertFalse(self.plist.exists())
-        self.assertIn(["bootout", f"gui/{os.getuid()}/{LABEL}"], self.calls())
-        self.assertIn("removed", p.stdout)
-        p = self.auto("uninstall")                                  # idempotent
-        self.assertIn("nothing to remove", p.stdout)
-
-    @mac_only("the LaunchAgent")
-    def test_autostart_status_reports_plist_loaded_and_board(self):
-        out = self.auto("status").stdout
-        self.assertIn("missing", out)
-        self.assertIn("loaded: no", out)
-        self.assertIn("nothing answers", out)
-        self.auto("install")
-        self.cc("serve", extra_env=self.aenv)
-        out = self.auto("status").stdout
-        self.assertIn("exists", out)
-        self.assertIn("loaded: yes", out)
-        self.assertIn("ccbridge's run board answers", out)
-
     def test_autostart_refused_inside_worker(self):
         p = self.auto("install", check=False, env={"CLAUDECODE": "1"})
         self.assertEqual(p.returncode, 2)
@@ -167,3 +83,48 @@ class TestAutostart(AutostartBase):
         self.assertIn("started", p.stdout)
         p = self.cc("serve", extra_env=self.aenv)
         self.assertIn("already running", p.stdout)
+
+
+class TestMac(AutostartBase):
+    """macOS has no board (docs/design/APP-ONLY.md, section 9). `sys.platform` is patched: no Mac runs this."""
+
+    def setUp(self):
+        super().setUp()
+        for p in (mock.patch.object(sys, "platform", "darwin"),
+                  mock.patch.dict(os.environ, dict(self.aenv, CCBRIDGE_HOME=str(self.home))),
+                  mock.patch.object(cli_autostart, "plist_path", lambda: self.plist),        # conftest hides the host's
+                  mock.patch.object(orchestrator, "refuse_inside_worker", lambda: None)):
+            p.start()
+            self.addCleanup(p.stop)
+
+    def said(self, fn, *a):
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            rc = fn(*a)
+        return rc, out.getvalue(), err.getvalue()
+
+    def op(self, op):
+        return self.said(cli_autostart.cmd_autostart, SimpleNamespace(op=op))
+
+    def test_autostart_mac_install_and_serve_say_linux_only(self):
+        rc, out, err = self.op("install")
+        self.assertEqual((rc, out), (1, ""))
+        self.assertIn("Linux only", err)
+        self.assertEqual((self.plist.exists(), self.calls()), (False, []))
+        rc, out, _ = self.said(cli_autostart.cmd_serve, None)
+        self.assertEqual(rc, 1)
+        self.assertIn("not started: ", out)
+        self.assertIn("Linux only", out)
+
+    def test_autostart_mac_an_agent_of_before_is_named_and_removed(self):
+        self.plist.parent.mkdir(parents=True)
+        self.plist.write_text("x")
+        (self.ldir / "loaded").write_text("x")
+        rc, out, _ = self.op("status")
+        self.assertEqual(rc, 0)
+        self.assertIn("ccbridge autostart uninstall", out)
+        rc, out, _ = self.op("uninstall")
+        self.assertEqual((rc, self.plist.exists()), (0, False))
+        self.assertIn(["bootout", f"gui/{os.getuid()}/{LABEL}"], self.calls())
+        self.assertIn("nothing to remove", self.op("uninstall")[1])
+        self.assertNotIn("uninstall", self.op("status")[1])

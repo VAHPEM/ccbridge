@@ -19,7 +19,7 @@ from urllib.parse import unquote
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from ccbridge import (billing, boardserver, bootinfo, cli, cli_autostart, cli_jobs, cli_remote,  # noqa: E402
+from ccbridge import (billing, boardserver, bootinfo, cli, cli_autostart, cli_jobs,  # noqa: E402
                       jobstray, keepawake, orch_base, orch_tasks, proctree, reqbg_bwrap, reqbg_proc, runner, stopall_bg, stopall_vms,
                       termdelete, termforget, termguard, termlaunch, termnotify, termproject, termrepos,
                       view, windows)
@@ -78,7 +78,6 @@ class TestQuiet(Base):
     def test_start_at_login_status(self):       # install / uninstall: tests/test_linux_autostart.py
         os.environ["CCBRIDGE_SYSTEMCTL"] = os.environ["CCBRIDGE_LOGINCTL"] = str(self.tmp / "none")
         self.addCleanup(lambda: [os.environ.pop(k, None) for k in ("CCBRIDGE_SYSTEMCTL", "CCBRIDGE_LOGINCTL")])
-        self.patch(cli_autostart.ledgerio, "_probe", lambda url: (None, ""))
         rc, out, _ = self.said(cli_autostart.cmd_autostart, SimpleNamespace(op="status"))
         self.assertEqual(rc, 0)
         self.assertIn("the user's systemd does not answer", out)
@@ -86,7 +85,7 @@ class TestQuiet(Base):
         self.nothing_tried()
 
     def test_the_board_starts_without_launchd(self):
-        target, why = boardserver.agent_target({"graph_port": 1, "beacon_runs": "~/x"})
+        target, why = boardserver.agent_target({"beacon_runs": "~/x"})
         self.assertIsNone(target)
         self.assertIn("systemd service ccbridge-board.service not installed", why)
 
@@ -102,7 +101,7 @@ class TestQuiet(Base):
 
     def test_a_notice_still_goes_to_the_phone(self):
         sent = []
-        self.patch(termnotify.ntfy, "notify", lambda msg, key=None: sent.append(msg))
+        self.patch(termnotify.ntfy, "notify", lambda msg: sent.append(msg))
         termnotify.post(termnotify.osascript, "pane 2 waits")
         self.assertEqual(sent, ["pane 2 waits"])
         self.nothing_tried()
@@ -123,15 +122,6 @@ class TestQuiet(Base):
     def test_the_shell_pane_has_a_shell_linux_has(self):
         self.patch(termlaunch, "_check", lambda repo, pane: str(self.tmp))
         self.assertEqual(termlaunch.describe(str(self.tmp), 0)["command"]["argv"], ["/bin/bash", "-l"])
-
-    def test_tailscale_advice(self):
-        self.patch(cli_remote.orchestrator, "refuse_inside_worker", lambda: None)
-        self.patch(cli_remote, "find_tailscale", lambda: None)
-        self.patch(cli_remote, "_port", lambda a: 1)
-        rc, out, _ = self.said(cli_remote.remote_setup, SimpleNamespace())
-        self.assertEqual(rc, 1)
-        self.assertIn("tailscale.com/download/linux", out)
-        self.assertNotIn("Mac", out)
 
 
 class TestRefused(Base):

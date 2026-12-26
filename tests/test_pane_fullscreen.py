@@ -12,11 +12,12 @@ import time
 import unittest
 from unittest import mock
 
-from chrome_page import CHROME, WEB, live
-from term_helpers import PATH, ServerBase, wait_until
+from chrome_page import CHROME, WEB
+from chrome_shell import page
+from term_helpers import PATH, ServerBase, no_machine, wait_until
 from test_pane_size_sync import Viewer
 
-from ccbridge import deskapp_win, machine_local, termlaunch, termsess, webmachine
+from ccbridge import deskapp_win, termlaunch, termsess
 
 FAKE = str(WEB.parent.parent / "tests" / "fake_fullscreen.py")
 SCREEN = """(() => { const r = document.querySelectorAll(".xterm-rows"); if (!r.length) return [];
@@ -26,15 +27,7 @@ SCREEN = """(() => { const r = document.querySelectorAll(".xterm-rows"); if (!r.
 @unittest.skipIf(CHROME is None, "Chrome not installed")
 class PaneFullscreen(ServerBase):
     def setUp(self):
-        # the board's page asks for the machine's numbers: none of the real one's (stopped after the server has ended)
-        webmachine.forget()
-        self.addCleanup(webmachine.forget)
-        for name, new in (("cards", machine_local.Kept(lambda: None, 10)), ("watch_backup", lambda: None),
-                          ("programs", lambda: []), ("PROC", "/nonexistent"),
-                          ("next_backup", machine_local.Kept(lambda: None, 300))):
-            p = mock.patch.object(machine_local, name, new)
-            p.start()
-            self.addCleanup(p.stop)
+        no_machine(self)
         super().setUp()
         (self.home / "config.json").write_text(json.dumps({"prometheus_url": ""}))
         shutil.rmtree(self.web)
@@ -52,9 +45,8 @@ class PaneFullscreen(ServerBase):
 
     @contextlib.contextmanager
     def page(self, width=1400, height=900):
-        with live("<!doctype html>", timeout=90) as (call, js):
+        with page(self.login, f"/#/terminal/{self.key}") as (_shell, call, js):
             call("Emulation.setDeviceMetricsOverride", width=width, height=height, deviceScaleFactor=1, mobile=False)
-            call("Page.navigate", url=f"{self.origin}/#/terminal/{self.key}?k={self.secret}")
             self.call, self.js = call, js
             self.settled(lambda s: any(x.startswith("STATUS") for x in s))
             yield
@@ -187,7 +179,7 @@ class PaneFullscreen(ServerBase):
             ws = self.ws(f"/api/term/ws?repo={self.key}&pane=1")
             self.addCleanup(ws.close_sock)
             v = Viewer(ws)
-            v.resize(60, 20)                                           # a phone takes the size
+            v.resize(60, 20)                                           # another machine takes the size
             v.until(lambda v: v.sizes()[-1:] == [(60, 20)] and v.out().endswith(b"\x1b[19;3H"))
             s = self.settled(lambda s: len(s) == 20)
             self.whole(s)                                              # the board page follows, whole

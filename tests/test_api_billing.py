@@ -11,7 +11,6 @@ import json
 import os
 import stat
 import sys
-import tempfile
 import time
 import unittest
 from pathlib import Path
@@ -23,6 +22,7 @@ sys.path.insert(0, str(TESTS))
 from ccbridge import (billing, cli_admin, cli_parser, cli_review, cli_tasks, config, jobs, orch_board,  # noqa: E402
                       orch_tasks, ptyhost, runner, tasks, termlaunch, termsess, webruns)
 from mac_only import mac_branch  # noqa: E402
+import tmp_owner  # noqa: E402
 from term_helpers import TermBase, key_of, wait_until  # noqa: E402
 from test_ccbridge import Base as RunBase  # noqa: E402
 from test_eureka_pane import REAL_PANE_COMMAND, FakeMixin  # noqa: E402
@@ -163,7 +163,7 @@ class TestApiBillingEnvRun(RunBase):
 
 class TestApiBillingEnvUnit(unittest.TestCase):
     def setUp(self):
-        self.tmp = tempfile.TemporaryDirectory()
+        self.tmp = tmp_owner.TemporaryDirectory()
         self.d = self.tmp.name
         p = mock.patch.dict(os.environ, {"CCBRIDGE_HOME": os.path.join(self.d, "h"),
                                          billing.TEST_SECURITY: fake_security(self.d)})
@@ -373,7 +373,7 @@ class TestApiBillingEnvEureka(FakeMixin, TermBase):
 # ---------------------------------------------------------------------------------------------- P2: choice
 class ChoiceBase(unittest.TestCase):
     def setUp(self):
-        self.tmp = tempfile.TemporaryDirectory()
+        self.tmp = tmp_owner.TemporaryDirectory()
         self.home = Path(self.tmp.name) / "ccb"
         self.home.mkdir()
         p = mock.patch.dict(os.environ, {"CCBRIDGE_HOME": str(self.home),
@@ -656,7 +656,8 @@ class TestApiBillingChoice(ChoiceBase):
         s = billing.summary(config.load())
         self.assertEqual((s["on"], s["today_jobs"], s["today_usd"]), (True, 1, 0.5))
         self.assertIn("today 1 API job(s) $0.50", billing.line(config.load()))
-        self.assertEqual(billing.board(config.load()), {"on": True, "today_jobs": 1, "today_usd": 0.5})
+        self.assertEqual(billing.board(config.load()), {"on": True, "today_jobs": 1, "today_usd": 0.5,
+                                                            "share": 100, "limit": 50})
         row = webruns._job({"meta": job.meta, "jid": job.id, "jst": "done", "h": {"finished": None}}, time.time(),
                            True, str(job.dir), str(self.home))
         self.assertEqual(row["billing"], "api (config)")

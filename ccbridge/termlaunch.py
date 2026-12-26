@@ -30,7 +30,7 @@ import sys
 import uuid
 from pathlib import Path
 
-from . import config, eureka_ids, leanstart, proctree, rulepack, termclose, termscroll
+from . import config, desk, eureka_ids, leanstart, proctree, rulepack, termclose, termscroll
 
 RULES_DIR = Path(__file__).resolve().parent / "orchestrator_rules"
 PERMISSION_MODE = "auto"
@@ -434,7 +434,7 @@ def describe(repo_path, pane, *, fresh=False, model=None, effort=None, restart=N
             d.mkdir(parents=True, exist_ok=True)
         sid, resume = session_for(repo, pane, fresh=fresh)
         argv = [find_claude(cfg), "--permission-mode", PERMISSION_MODE,
-                *leanstart.pane_args("orchestrator", cfg=cfg),
+                *leanstart.pane_args("orchestrator", cfg=cfg), *desk.pane_args(),
                 "--settings", json.dumps(settings(cfg), separators=(",", ":")),
                 "--append-system-prompt", build_prompt(repo, pane, cfg)]
         argv += ["--resume", sid] if resume else ["--session-id", sid]
@@ -445,5 +445,5 @@ def describe(repo_path, pane, *, fresh=False, model=None, effort=None, restart=N
         argv += ["--chrome"] if cfg["term_chrome"] else []
         argv += [first] if first else []                     # the session's first message (positional)
         env[PANE_VAR] = f"{name}:{pane}"
-        added += [PANE_VAR, *screen_env(env, cfg)]
+        added += [PANE_VAR, *screen_env(env, cfg), *desk.pane_env(env, argv)]
     return {"command": {"argv": argv, "cwd": repo, "env": env, **extra}, "removed": removed, "added": sorted(added)}

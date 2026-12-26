@@ -222,7 +222,7 @@ def add_eureka_parsers(sub):
     esub = ep.add_subparsers(dest="eureka_cmd", required=True)
     p = esub.add_parser("open", help="open the repo's Eureka pane in its Terminal tab (idempotent)")
     p.add_argument("--repo", required=True)
-    billing.add_arg(p, "this Eureka pane from its next start (config: back to config api_billing)",
+    billing.add_arg(p, "this Eureka pane from its next start (config: back to config api_billing, which bills panes only while api_share is 100; below, a pane needs its own choice)",
                     choices=billing.CHOICES + ("config",))
     _owner(p)
     p.set_defaults(fn=cmd_eureka_open)

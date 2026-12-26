@@ -24,6 +24,7 @@ WELL_KNOWN = {
     "kali": "a long job that occupies the Kali VM",
     "ubuntu-desktop": "the Ubuntu VM with its GNOME desktop (labhand host `ubuntu`)",
     "mac-desktop": "the Mac's own desktop: mouse, keyboard, screen (labhand-mac tools)",
+    "desktop": "the user's real screen on this machine, its one mouse and keyboard (a hidden desktop, --allow-desktop, needs no hold)",
 }
 MAC = "mac-desktop"      # implied by `--allow-mac` (two workers driving one mouse / keyboard would collide)
 

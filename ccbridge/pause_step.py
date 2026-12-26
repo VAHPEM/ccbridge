@@ -154,16 +154,19 @@ def resume_run(x):
 
 # --- after it -----------------------------------------------------------------------------------------------------------
 def _drain(cfg):
-    from . import jobs, orch_board, orch_merge, orch_person, orch_reqtasks, orch_tasks, recover, resources, stopall
+    from . import apiday, digest, jobs, orch_board, orch_merge, orch_person, orch_reqtasks, orch_tasks, recover, resources, stopall
     from .orch_base import OrchestratorError
     out, last, failed = [], None, set()
     lost = recover.run(cfg, "step")
     waits = [ln for ln in lost if any(f": waiting: {w}" in ln for w in PASSING)]
     out += lost + orch_merge.merge_tick() + orch_reqtasks.release_waiting(cfg)
-    if orch_board.usage_waits(cfg):             # a job started now would hit the same wall, as in `tick`
-        return out + ["queued tasks wait for the usage limit's reset"]
+    out += apiday.look()
+    walls = apiday.Walls(cfg, orch_board.usage_waits(cfg))      # a job on the same account would hit the same wall, as in `tick`
     for t in resources.queued_ordered(cfg=cfg):
         if t.status() != "queued" or not orch_person.mine(t):
+            continue
+        if wall := walls.of(t):
+            out.append(f"still queued {t.id}: {digest.usage_text(wall)}")
             continue
         if len(jobs.active_jobs()) >= cfg["max_parallel"]:
             break

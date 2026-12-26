@@ -139,6 +139,8 @@ None here yet; layout from `eureka_store.py`.
 | `eureka_guard.lock` | eureka_guard | - | held over a wiring change | 0 | for ever | file: held across subprocesses |
 | `eureka_billing.json` | billing | billing, board | each API session, RMW | - | rewritten | table `kv` (`billing.eureka`) |
 | `eureka_billing.json.lock` | billing | - | each RMW | - | for ever | dropped: transaction |
+| `api_share.json` | apiday | apiday | each new task that may bill the API, and one whose creation fails, under `api_share.lock` | - | rewritten; counts of the day only | file: a lost one only begins the day's count anew |
+| `ccbridge-anthropic-api.cred` | apikey | billing, Claude Code's `apiKeyHelper` | `ccbridge apikey set` | - | until `apikey remove` | file: encrypted by systemd-creds, never in a database |
 | `scratch/eureka/<name>/notes.md` | (the pane) | the pane | - | - | for ever | file: a pane's own notes |
 | `scratch/eureka/reqbg/<req>/<run>/out.log` | reqbg_proc | `req bg`, board | append | - | for ever | file: raw output of a child |
 | `scratch/eureka/reqbg/<req>/<run>/err.log` | reqbg_proc | as above | append | - | for ever | file: as above |
@@ -198,6 +200,8 @@ None here yet; layout from `eureka_store.py`.
 | `app/web/*`, `app/web-cache/*` | (WebKit, for the desktop window) | WebKit | while the window is open | 68 / 1.0M | for ever | file: WebKit's own folder |
 | `store/server.json` | cli_store | store, `doctor` | per `store setup` | 130 | for ever | file: says where the store is |
 | `store/<role>.pass` | cli_store | store | once | 49 | for ever | file: a secret |
+| `store/backup.json` | store_backup, store_older, store_drill | `store check`, `doctor` | per `store backup`, per drill | 200 | rewritten | file: where the backup is, a gap not told yet, folders that are ahead of the server with the ids of their copies, how the last drill ended; read while the server is down |
+| `store/backup.lock` | store_backup | backup, dump, drill | per run | 0 | for ever | file: a lock |
 | `store/freeze`, `store/freeze.lock` | (new: store_freeze) | every write path | per import / `store off` | - | the marker: until its end; the lock: for ever | file: stops every write, also while the server is down |
 | `before-store-<date>/*`, `replaced-<date>/*` | (new: store_import) | a person; the way back | per import; per `store off` | - | until Ve deletes them | file: the originals |
 | `public/tasks.json`, `public/task-<id>.json`, `public/merge.json` | store_public (step 4: called by the board server) | `task list`, `task show`, `merge status` in the box | after a change | - | rewritten | file: for who cannot reach the store (section 3) |
@@ -267,11 +271,17 @@ A rename, delete, restart or handoff also writes an `events` row.
 | `<frozen beacon>/FROZEN.json` | cli_frozen | doctor | per refresh | - | for ever | file: describes that folder |
 | `~/Library/LaunchAgents/*.plist` | cli_autostart, stopall_bg | launchd | per install | - | for ever | file: launchd's |
 | `~/.config/systemd/user/ccbridge-board.service` | autostart_linux | systemd (user) | per install | - | for ever | file: systemd's |
+| `~/.config/systemd/user/ccbridge-store-*.timer`, `ccbridge-store-*.service` | autostart_timers | systemd (user) | per `store timers install` | - | until `store timers uninstall` | file: systemd's |
 | `<data>/applications/com.vahpem.ccbridge.desktop`, the same on the desktop, `<data>/icons/hicolor/*` | deskapp_install | the desktop | per `app install` | - | until `app uninstall` | file: the desktop's |
 | `/srv/stacks/postgres/compose.yaml`, `postgresql.conf`, `pg_hba.conf`, `.env`, `.home` | cli_store | Docker, PostgreSQL, cli_store | per `store setup` | 79 / 1.3k | for ever | file: the server's settings, read before it runs |
 | `/srv/stacks/postgres/.setup.lock` | cli_store | - | held over a `store setup` | 0 | for ever | file: held across subprocesses |
 | `/srv/stacks/postgres/data/*`, `/srv/stacks/postgres/run/*` | (PostgreSQL; cli_store makes them) | PostgreSQL; `run/`: store | always | 67M | for ever | file: the store itself and its socket |
-| `/srv/stacks/postgres/dump/*.dump` | cli_store | a person | before each migration | - | newest 2 | file: the way back from a migration |
+| `/srv/stacks/postgres/barman/Dockerfile`, `barman.conf`, `run.sh`, `drill.sh` | store_backup | Docker | per `store backup` | 3k | for ever | file: what Barman's image is made of (section 8) |
+| `/srv/stacks/postgres/dump/before-migration-*.dump` | store_backup | a person | before each migration | - | newest 2 | file: the way back from a migration |
+| `/srv/stacks/postgres/dump/*.dump`, `dump/roles.sql` | store_backup | the nightly restic run | nightly | - | the last | file: the second format (section 8) |
+| `/backup/postgres/barman/*` | (Barman) | store_backup | always | - | 14 days | file: the backup |
+| `/backup/postgres/barman/store/wals/store-xlog.db` | Barman | Barman, store_drill | per WAL segment | 100 per segment | the segments' | file: Barman's own list of the log; the drill holds it against the files |
+| `/backup/postgres/barman-drill/*` | store_drill | the drill's container | per drill | - | the drill | file: the restored copy |
 | `~/.local/share/ccbridge/client-*/*`, `~/.cache/ccbridge/pg-*/*` | cli_store | store; the test suite | per version | 12M, 82M | for ever | file: programs (6.3, 6.4) |
 | `/run/user/<uid>/ccbridge-box/<job>/.credentials.json`, `<job>.lock`, `renew.lock` | box_login (the job's runner) | the worker in its box | a new login | 4k | the job; `renew.lock` till the next boot | file: in memory, the login's copy without what renews it (section 3) |
 | `/run/user/<uid>/ccbridge-jobs/<job>.<random>` | jobunit (the starter) | the job's unit, which removes it as it starts | per job with `job_units` on | 4k | a moment; after a killed starter until the next start 10 min later | file: a start's environment, 0600, in memory |
@@ -1160,7 +1170,7 @@ today's file code beside its own. A step's number is its name; the order is the 
 | 6 | jobs (`Job.meta`, `update`, `result`), holds with amount and capacity and their claim (`sql step 6`, schema version 4), merge queue, with their events and usage; no new recovery (2.2): today's `recover` takes the spool in first; in the box `merge status` and `resources` print `public/*.json` | new `store_jobs.py`, `store_jobrun.py`, `jobfind.py`, `jobstop.py`, and for the merge queue (6b, built) `store_merge.py`, `mergeq_store.py`, `mergeq_take.py`, `stopall_merge.py`; `mergeq_run.py`, `store_public.py`, `store.py`, `overview_feed.py`, `store_people.py`, `store_schema.py`, `jobs.py`, `jobunit.py`, `jobtokens.py`, `runner.py`, `resources.py`, `recover.py`, `recover_jobs.py`, `orch_base.py`, `orch_finish.py`, `orch_merge.py`, `mergeq.py`, `mergeq_patch.py`, `cli_merge.py`, `cli_board.py`, `termidle.py`, `termpoll.py`, `macos/windows.py`, `macos/winstart.py`, `jobversion.py`, `otlp_metrics.py`, `otlp_usage.py`, `tracetree.py`, `helper_quiet.py` (reads a running job's kind, start and folder from its meta), `usage_people.py` (person, end, folder, run and stored usage of jobs without a task: `store_jobs.bare`) | 2, 3, 5 | B |
 | 7a | goals, REQs, ideas, background runs, with their events | new `store_eureka.py`; `eureka_store.py`, `eureka_names.py`, `eureka_pane.py`, `orch_goals.py`, `orch_reqs.py`, `req_live.py`, `webterm_eurekas.py` | 1b, 5 | A |
 | 7b | first half: messages, cursors, `orch.status`, `orch.headsup`; second half: the other single documents (`kv`), Eureka's too | new `store_kv.py`, `store_messages.py`, `orch_files.py`; first half: `orch_comm.py`, `orch_headsup.py`, `orch_aware.py`, `plan_notice.py`, `overview_watch.py`, `overview_relay.py`, `watch_cursor.py`, `cli_rules.py`, `cli_orch.py`, `cli_watch.py`; second half: `store_brake.py`, `stopall_items.py`, `eureka_docs.py`, `pause*.py`, `stopall.py`, `stopall_parts.py`, `reqbg_stopall.py`, `launchlog.py`, `jobstray.py`, `ab_experiment.py`, `eureka_sched.py`, `eureka_release.py`, `eureka_guard.py`, `billing.py` | 1b | C |
-| 8 | Barman on `/backup`, its timer, the first restore drill; the freeze in every write path; import, export, proofs; tests, both directions: a running job or batch refuses and leaves no marker, one that ends meanwhile keeps its end, a waiting spool file is in the export, a bad one stops; import on the Linux workstation, then the Mac; `store=on` | new `store_import.py`, `store_backup.py`, `store_freeze.py`; `cli_store.py`, and the guard's one line where a file is written | 2-7b | A |
+| 8 | Barman on `/backup`, its timer, the first restore drill; the freeze in every write path; import, export, proofs; tests, both directions: a running job or batch refuses and leaves no marker, one that ends meanwhile keeps its end, a waiting spool file is in the export, a bad one stops; import on the Linux workstation, then the Mac; `store=on` | new `store_import.py`, `store_freeze.py`, and for the backup (8c, built) `store_backup.py`, `store_drill.py`, `autostart_timers.py`, `deploy/postgres/barman/*`; `cli_store.py`, and the guard's one line where a file is written | 2-7b | A |
 | 9 | two weeks later: the file code and `store=off` go; request lines out of `graph-server.log` | the modules above | 8 | A |
 | 10 | **the split**, still in **one** account: terminal server and board are two servers, core and runner two services of Ve's; the person is an argument in every request and cache key; commands go through the door; `plan give` between two runners (the command and the right to change only what is one's own: stage **names**); sign-in per person, approvals (`sql step 10`, schema version 5); the check for workers in three parts; what 3.2 lists per person; tested with two accounts in a container | new `store_door.py`, `person_runner.py`, `term_server.py`, `deploy/factory/*`; `orch_base.py`, `orch_board.py`, `cli_ledger.py`, `cli_tasks.py`, `cli_merge.py`, `store.py`, `store_people.py`, `store_schema.py`, `runner.py`, `recover.py`, `pause*.py`, `stopall.py`, `graphserver.py`, `webruns.py`, `webterm.py`, `termauth.py`, `termws.py`, `cli_plans.py` | 4, 8 | B |
 | 11 | **the core's own account** (5.1): core to `factory` with its programs in `/srv/factory/app/`, `factory update`, shared repositories and their deploy keys, `ccb-helper`, Ve's everyday account out of the administrator groups, schema version 6; an hour with two accounts in a throw-away machine; **then the second person** | new `store_move.py`, `ccb_helper.py`; `box.py`, `cli_store.py`, `cli_parser.py`, `cli_admin.py`, `config.py`, `store_schema.py`, `worktree.py`, `mergeq.py`, `mergeq_patch.py`, `orch_finish.py`, `ntfy.py` | 10 | A |
@@ -1540,7 +1550,15 @@ DBOS on this same database is the way out for supervision if Temporal's trial fa
 ## 8. Backup
 
 **Barman**, streaming, in a second container of the same compose file (the server's image plus Debian's `barman`, so the versions match):
-it sees `run/` and `/backup/postgres`, not `data/`. The folder: 8.1.
+it sees `run/`, its own folder `/backup/postgres/barman` and the password's file, not `data/`, and has no network. The folder: 8.1.
+
+| command | does |
+|---|---|
+| `ccbridge store backup` | the one command that starts and repairs: builds the image, starts Barman (compose profile `backup`), gives the role its rights, makes a lost slot anew, takes a base backup. `--full`; `--drop-oldest` makes room; `--to DIR` the first time for another folder |
+| `ccbridge store check` | a row each for Barman, its place in the log, base backup, folder, dump, drill, timers; a bad row names its one command. `doctor` has the same rows once `store backup` ran, also with `store=off` |
+| `ccbridge store dump` | the second format, for restic |
+| `ccbridge store drill` | the restore drill |
+| `ccbridge store timers install`, `uninstall`, `status` | systemd **user** timers: backup 02:30, dump 03:00, drill on the 1st at 04:00. A nightly run that fails is a `needs-ve` event |
 
 Taken because `pg_receivewal` copies each change within seconds through a slot, unfinished segment included, and restore to a time is one command. Not pgBackRest: it archives whole 16 MB segments, so on a quiet server the copy is as old as `archive_timeout`.
 Not a script of our own: catalogue, retention and checks would be ours to write and test.
@@ -1549,16 +1567,35 @@ Not a script of our own: catalogue, retention and checks would be ours to write 
 |---|---|
 | copy | WAL without a break (slot `barman`); base backup daily at 02:30, incremental, a full one on Sunday; kept: 14 days to any moment (`RECOVERY WINDOW OF 14 DAYS`) |
 | how old | measured: a committed row was confirmed on the backup disk after 5 s; `pg_receivewal` confirms at least every 10 s |
-| Barman stops | WAL waits in the slot, at most 20 GB (`max_slot_wal_keep_size`), then the slot is lost and a new base backup is due; `doctor`: `barman check`, age of the last base backup, slot lag |
-| nightly restic (03:17) | never the live `data/` (8.1). At 03:00 (a system timer: `docker exec` needs root or the group) `pg_dump -Fc` per database and the roles go to `/srv/stacks/postgres/dump/` (temp name, then rename); restic takes that. One snapshot per database, a second format, readable by newer versions |
+| Barman stops | WAL waits in the slot, at most 20 GB (`max_slot_wal_keep_size`), then the slot is lost; `doctor` says so, `ccbridge store backup` makes a new slot and a full copy (a `milestone` event names the gap, also when the first copy after it fails). If Barman cannot follow while its slot is there (full disk, rights), the run fails with the cause and what waits is kept. Only when the server says that it can never give the piece Barman's copy ends with (removed, or not in its history: back to an earlier `--to`, a disk that came back late, a restored server) does the same command begin anew in the same way: new slot, full copy, the gap named. A server that is older than its backup (old files put back, a restore undone) needs another folder, and the error says so: `--to`. That folder stays refused, also after its disk was away, Barman is stopped if it is the one in use, and it is seen also when the server's log has passed the folder's meanwhile: copies made there then could not be restored. Emptied by hand it is a new folder, but not when its disk was away as it was refused and was not seen since. When the list of Barman's copies cannot be read, the run fails before it changes anything: whether there is a gap to tell is not known then. The limit must be well above what a base backup writes: `pg_receivewal` confirms each 10 s only, and a limit of two segments (tests) cost a slot that was being followed |
+| nightly restic (03:17) | never the live `data/` (8.1). At 03:00 (a user timer: the account is in the group `docker` until step 11) `pg_dump -Fc` per database and the roles go to `/srv/stacks/postgres/dump/` (temp name, then rename); restic takes that. One snapshot per database, a second format, readable by newer versions |
+| its folder | never one that holds, is or lies in the stack or ccbridge's store folder; one whose earlier copies are gone is an error (disk not mounted), never a new begin: `--to` another one |
 | not covered | `/backup` is another disk in the same machine: fire or theft takes both. A restic copy elsewhere is Ve's decision |
 
-**Restore drill**, monthly by timer, into a temporary folder, never over the live server: `barman restore --target-time ... --get-wal`,
-start on a socket of its own, compare row counts with `imports` and the newest `events.id`, run `pg_amcheck`, write a `milestone` or `needs-ve` event,
-remove it. Done by hand on 24 Dec 2026 (Barman 3.20.1, PostgreSQL 18.7), server ended at once without a clean stop: restore to a time 101 of 101 rows in
+**Restore drill**, monthly by timer, into a temporary folder beside the copy (`<folder>-drill`), never over the live server. As built: a named restore point in the live
+server's log while a short `SHARE` lock keeps writers out, and the row counts of every table and the newest `events.id` at that moment (not `imports`: that
+proves the import only); once Barman has confirmed it, a container without network that has the copy read-only runs `barman verify-backup` and
+`barman restore --skip-archive-wal --target-name ... --get-wal`, starts it on a socket of its own, counts the same rows and runs `pg_amcheck`. Then a `milestone` or `needs-ve`
+event; folder and container are removed also after a failure or SIGTERM, a killed drill's by the next one. Without `--skip-archive-wal` a
+restore first files what waits in `streaming/`, which the read-only copy refuses: a false alarm whenever the server had just closed a segment. The restore
+does not read Barman's list of the log (`wals/store-xlog.db`), so it is held against the files in Barman's own container under its lock: missing, it is made
+anew; damaged, the drill fails and names `barman rebuild-xlogdb`. Done by hand on 24 Dec 2026 (Barman 3.20.1, PostgreSQL 18.7), server ended at once without a clean stop: restore to a time 101 of 101 rows in
 1.2 s, to the end 1,101 of 1,101 in 1.3 s, base backup 7 s.
-In earnest: stop the board and jobs, move `data/` aside (never delete), restore into a new `data/`, start, `ccbridge store check`, then the spool
-brings what came later.
+In earnest: stop the board and jobs, move `data/` aside (never delete), restore into a new `data/`, start, `ccbridge store backup` (a new slot, a full copy),
+`ccbridge store check`, then the spool brings what came later. Barman's container replays the log, because only it has the copy; the server must not start
+before the replay has ended, it has no `barman` program. Wait until the restored server takes connections, not until `recovery.signal` is gone: that file goes shortly before the new timeline is written, and a stop in between (5 of 12 runs) gave a server on the old timeline with all the log, also what came after the moment asked for. Done on 26 Dec 2026 on a throw-away server: every row came
+back, also those of an unfinished segment. In `/srv/stacks/postgres`:
+
+```sh
+docker compose --profile backup stop
+mv data "data.old-$(date +%F)" && install -d -m 0700 data data/18
+docker compose --profile backup run --rm --no-deps -v "$PWD/data/18:/restore" barman sh -c '
+  P=/usr/lib/postgresql/18/bin; mkdir -p /run/barman/none
+  barman restore --get-wal store latest /restore/docker &&      # to a time: --target-time "2026-12-26 11:00:00+07" --target-action promote
+  $P/pg_ctl -D /restore/docker -w -t 3600 -o "-c listen_addresses= -c unix_socket_directories=/run/barman -c hot_standby=off" start &&
+  until $P/pg_isready -q -h /run/barman; do $P/pg_ctl -D /restore/docker status > /dev/null || exit 1; sleep 1; done && $P/pg_ctl -D /restore/docker -w stop'
+docker compose up -d
+```
 
 ### 8.1 What only Ve can do (`sudo`)
 

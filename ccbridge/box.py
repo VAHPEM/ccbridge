@@ -394,11 +394,12 @@ def run_tree(run):
 
 def worker(job, meta, cfg, login=None, lab=None):
     """A worker with beacon's watch, its tools and every verify they start. `login`: `box_login.Login`; `lab`: `labside.Lab` or None."""
-    from . import box_login
+    from . import box_login, desk
     H, cwd, run = config.home(), tree_ok(meta["cwd"]), meta.get("beacon_run")
     now = H / "logs" / "inbox" / job.id
     now.mkdir(parents=True, exist_ok=True, mode=0o700)
     read, trees = task_paths(meta.get("task"))
+    read += desk.box_paths(meta, cfg)
     if cfg.get("store") == "on":            # there before its first file: one written later is seen in the box too
         (H / "public").mkdir(exist_ok=True, mode=0o700)
         read.append(str(H / "public"))    # what its read commands print (`store_public`); store off: one from before is stale

@@ -89,11 +89,8 @@ def test_hold_wait_free_task_behind_utm_tells_both(home, monkeypatch):
     for held, wanted, more, name in ((["utm"], machines, {}, "utm"), (machines, ["utm"], {}, "utm"),
                                      ([], machines, {"allow_labhand": True}, "lab tools")):
         holder = tasks.new_task("beta work", owner=B)
-        j = Job("j-hold", holder.id)
-        j.meta.update(more, holds=held)
-        monkeypatch.setattr(jobs, "recorded_live", lambda j=j: [(j, j.meta)])
-        monkeypatch.setattr(jobs, "holds_now", lambda job: list(job.meta["holds"]))
-        monkeypatch.setattr(jobs, "lives_here", lambda job, m: True)
+        me = os.getpid()                # a real record of a live job (this process starts it): `resources.holders` finds it by its own rule
+        j = jobs.new_job("hold", "beacon", cwd=str(home), task=holder.id, holds=held, starter_pid=me, starter_start=jobs.proc_start(me), **more)
         before = len(msgs())
         w = queued("alpha work", A, wanted)
         assert orch_headsup.step(cfg()) == 1
@@ -102,6 +99,8 @@ def test_hold_wait_free_task_behind_utm_tells_both(home, monkeypatch):
         assert f"waits for the hold {name}, " in m["text"] and f"1 of 1 in line for {name}" in m["text"]
         assert orch_headsup.step(cfg()) == 0
         w.update(status="done", queued_ts=None)
+        j.end("done", {"status": "done"})
+        assert resources.holders() == {}
 
 
 def test_hold_holder_told_when_waiter_first_and_higher(home, monkeypatch):

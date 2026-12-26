@@ -34,7 +34,7 @@ HELD_MAX = 64                         # versions pages hold kept at most (hashes
 PREP = 8.0                            # s: `prepare` makes deltas only from held versions asked this recently (a hidden
                                       # or failing tab's: not)
 _lock = threading.Lock()
-_known = {}                           # runs root -> Versions
+_known = {}                           # (runs root, person) -> Versions
 
 
 def _text(value):
@@ -149,14 +149,14 @@ class Versions:
             return body
 
 
-def versions(root):
+def versions(root, person):
     with _lock:
-        return _known.setdefault(str(root), Versions())
+        return _known.setdefault((str(root), person), Versions())
 
 
-def body(root, full, since):
-    return versions(root).answer(full, since)
+def body(root, person, full, since):
+    return versions(root, person).answer(full, since)
 
 
-def prepare(root, full):
-    versions(root).prepare(full)
+def prepare(root, person, full):
+    versions(root, person).prepare(full)

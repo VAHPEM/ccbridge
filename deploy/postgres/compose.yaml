@@ -1,6 +1,6 @@
 # ccbridge's store: one PostgreSQL server, reached only through the socket in run/ (docs/design/STORE.md 6.1).
 # `ccbridge store setup` copies this file to the stack folder and writes .env: STORE_UID, STORE_GID (the owner of
-# data/ and run/), COMPOSE_PROJECT_NAME (a name of this stack's own; the folder's name could be another stack's too).
+# data/ and run/), COMPOSE_PROJECT_NAME (a name of this stack's own; the folder's name could be another stack's too), and what the backup needs.
 services:
   postgres:
     image: postgres:18.7-trixie@sha256:5bf055c7e002b432aea71501b03b09c53097f68e4456a87529efb48637fae579
@@ -19,6 +19,33 @@ services:
       - ./pg_hba.conf:/etc/postgresql/pg_hba.conf:ro
     tmpfs:
       - /run/superuser:mode=1777      # the superuser's socket: nobody outside the container sees it
+    logging:
+      driver: json-file
+      options: {max-size: 10m, max-file: "3"}
+
+  # the backup (docs/design/STORE.md 8), started by `ccbridge store backup`. It never sees data/: the socket, its own folder on the backup
+  # disk, the password's file. A folder that is not there is an error, never made (the backup disk may not be mounted).
+  barman:
+    profiles: [backup]
+    image: "ccbridge-barman:${STORE_BARMAN_TAG:?run ccbridge store setup}"
+    build:
+      context: ./barman
+      args: {STORE_UID: "${STORE_UID}"}
+    user: "${STORE_UID}:${STORE_GID}"
+    network_mode: none
+    init: true
+    read_only: true
+    restart: unless-stopped
+    stop_grace_period: 30s
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    volumes:
+      - {type: bind, source: ./run, target: /run/store, bind: {create_host_path: false}}
+      - {type: bind, source: "${STORE_BACKUP:?run ccbridge store setup}", target: /backup, bind: {create_host_path: false}}
+      - {type: bind, source: "${STORE_BARMAN_PASS:?run ccbridge store setup}", target: /run/secrets/barman, read_only: true, bind: {create_host_path: false}}
+    tmpfs:
+      - "/run/barman:mode=0700,uid=${STORE_UID},gid=${STORE_GID}"
+      - /tmp
     logging:
       driver: json-file
       options: {max-size: 10m, max-file: "3"}

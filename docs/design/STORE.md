@@ -192,6 +192,8 @@ None here yet; layout from `eureka_store.py`.
 | `graph-server.pid` | - | - | never now | 7 | for ever | file: written until the board had only the app; nothing reads or deletes it now. The board's record is `run/board.json` |
 | `graph-server.lock` | boardserver | - | held over a start | 0 | for ever | file: held across subprocesses |
 | `run/board.json` | boardsock | boardsock, boardserver, boarddial, proctree | per start | 150 | rewritten | file: a process's identity, read before a byte is sent |
+| `run/term.json` | boardsock | boardsock, term_start, doctor | per start | 150 | rewritten | file: as `run/board.json`, the terminal server's |
+| `run/person.json` | boardpeople | boardpeople | when this home's person changes | 13 | rewritten | file: whose home this is while the store is away |
 | `run/<name>.lock` | boardsock | - | held while the server lives | 0 | for ever | file: the kernel frees it with the process |
 | `run/<name>.sock` | boardsock | every client of the board | per start | 0 | for ever | file: a socket, no data |
 | `graph-server.log` | graphserver | a person | **every request** | 349k in 2.5 h | for ever | file, but only errors, cut at 1 MB: request lines are the "silent logging" Ve wants gone |
@@ -201,9 +203,11 @@ None here yet; layout from `eureka_store.py`.
 | `app/web/*`, `app/web-cache/*` | (WebKit, for the desktop window) | WebKit | while the window is open | 68 / 1.0M | for ever | file: WebKit's own folder |
 | `store/server.json` | cli_store | store, `doctor` | per `store setup` | 130 | for ever | file: says where the store is |
 | `store/<role>.pass` | cli_store | store | once | 49 | for ever | file: a secret |
+| `store/backup.json` | store_backup, store_older, store_drill | `store check`, `doctor` | per `store backup`, per drill | 200 | rewritten | file: where the backup is, a gap not told yet, folders that are ahead of the server with the ids of their copies, how the last drill ended; read while the server is down |
+| `store/backup.lock` | store_backup | backup, dump, drill | per run | 0 | for ever | file: a lock |
 | `store/freeze`, `store/freeze.lock` | (new: store_freeze) | every write path | per import / `store off` | - | the marker: until its end; the lock: for ever | file: stops every write, also while the server is down |
 | `before-store-<date>/*`, `replaced-<date>/*` | (new: store_import) | a person; the way back | per import; per `store off` | - | until Ve deletes them | file: the originals |
-| `public/tasks.json`, `public/task-<id>.json`, `public/merge.json` | store_public (step 4: called by the board server) | `task list`, `task show`, `merge status` in the box | after a change | - | rewritten | file: for who cannot reach the store (section 3) |
+| `public/tasks.json`, `public/task-<id>.json`, `public/merge.json`, `public/resources.json` | store_public (step 4: called by the board server) | `task list`, `task show`, `merge status`, `resources` in the box | after a change | - | rewritten | file: for who cannot reach the store (section 3) |
 | `orders/<id>.json` | - | - | - | - | - | dropped: never built, nobody sends orders to another's runner (3.2) |
 | `ab/<name>.json` | ab_experiment | ab_experiment | each draw, RMW | - | for ever | table `kv` (`ab.<name>`) |
 | `ab/<name>.lock` | ab_experiment | - | each RMW | - | for ever | dropped: transaction |
@@ -270,11 +274,17 @@ A rename, delete, restart or handoff also writes an `events` row.
 | `<frozen beacon>/FROZEN.json` | cli_frozen | doctor | per refresh | - | for ever | file: describes that folder |
 | `~/Library/LaunchAgents/*.plist` | cli_autostart, stopall_bg | launchd | per install | - | for ever | file: launchd's |
 | `~/.config/systemd/user/ccbridge-board.service` | autostart_linux | systemd (user) | per install | - | for ever | file: systemd's |
+| `~/.config/systemd/user/ccbridge-store-*.timer`, `ccbridge-store-*.service` | autostart_timers | systemd (user) | per `store timers install` | - | until `store timers uninstall` | file: systemd's |
 | `<data>/applications/com.vahpem.ccbridge.desktop`, the same on the desktop, `<data>/icons/hicolor/*` | deskapp_install | the desktop | per `app install` | - | until `app uninstall` | file: the desktop's |
 | `/srv/stacks/postgres/compose.yaml`, `postgresql.conf`, `pg_hba.conf`, `.env`, `.home` | cli_store | Docker, PostgreSQL, cli_store | per `store setup` | 79 / 1.3k | for ever | file: the server's settings, read before it runs |
 | `/srv/stacks/postgres/.setup.lock` | cli_store | - | held over a `store setup` | 0 | for ever | file: held across subprocesses |
 | `/srv/stacks/postgres/data/*`, `/srv/stacks/postgres/run/*` | (PostgreSQL; cli_store makes them) | PostgreSQL; `run/`: store | always | 67M | for ever | file: the store itself and its socket |
-| `/srv/stacks/postgres/dump/*.dump` | cli_store | a person | before each migration | - | newest 2 | file: the way back from a migration |
+| `/srv/stacks/postgres/barman/Dockerfile`, `barman.conf`, `run.sh`, `drill.sh` | store_backup | Docker | per `store backup` | 3k | for ever | file: what Barman's image is made of (section 8) |
+| `/srv/stacks/postgres/dump/before-migration-*.dump` | store_backup | a person | before each migration | - | newest 2 | file: the way back from a migration |
+| `/srv/stacks/postgres/dump/*.dump`, `dump/roles.sql` | store_backup | the nightly restic run | nightly | - | the last | file: the second format (section 8) |
+| `/backup/postgres/barman/*` | (Barman) | store_backup | always | - | 14 days | file: the backup |
+| `/backup/postgres/barman/store/wals/store-xlog.db` | Barman | Barman, store_drill | per WAL segment | 100 per segment | the segments' | file: Barman's own list of the log; the drill holds it against the files |
+| `/backup/postgres/barman-drill/*` | store_drill | the drill's container | per drill | - | the drill | file: the restored copy |
 | `~/.local/share/ccbridge/client-*/*`, `~/.cache/ccbridge/pg-*/*` | cli_store | store; the test suite | per version | 12M, 82M | for ever | file: programs (6.3, 6.4) |
 | `/run/user/<uid>/ccbridge-box/<job>/.credentials.json`, `<job>.lock`, `renew.lock` | box_login (the job's runner) | the worker in its box | a new login | 4k | the job; `renew.lock` till the next boot | file: in memory, the login's copy without what renews it (section 3) |
 | `/run/user/<uid>/ccbridge-jobs/<job>.<random>` | jobunit (the starter) | the job's unit, which removes it as it starts | per job with `job_units` on | 4k | a moment; after a killed starter until the next start 10 min later | file: a start's environment, 0600, in memory |
@@ -292,7 +302,7 @@ Modules that call a write function but own no row above (helpers used by the own
 `proctree`, `cli_repo`, `untrusted`, `merge_own` (three files in a nameless temporary folder, for `git merge-file`), `testenv_setup` (an image build's input, a tar in testenv's nameless temporary file).
 Names in the code that are no state of ccbridge: `AGENTS.md`, `CLAUDE.md`, `.mcp.json`, `.claude.json`, `settings.json`,
 `settings.local.json`, `SUMMARY.md`, `_demo.sh`, `rules.md`, `tokens.md`, `eureka.md`, `overview.md`, `handoff.md`, `index.html`,
-`map.json` (`web/`, the Map's drawing), `requirements-store.txt`, `CLAUDE.local.md`, `addon-fit.js`, `xterm.js`, `xterm.css`, `__init__.py`, `__main__.py`, `termask.py`, `termhook.py`, `ext.py`, `jobkill.py`, `jobunit.py`,
+`map.json` (`web/`, the Map's drawing), `requirements-store.txt`, `CLAUDE.local.md`, `addon-fit.js`, `xterm.js`, `xterm.css`, `__init__.py`, `__main__.py`, `system.py` (labhand's), `termask.py`, `termhook.py`, `ext.py`, `jobkill.py`, `jobunit.py`,
 `ledgerio.py`, `mergeq*.py`, `orch_base.py`, `orch_finish.py`, `orch_merge.py`, `orch_trailers.py`, `proctree.py`, `pty*.py`,
 `resources.py`, `tasks.py`, `term*.py`, `termauth.py`, `untrusted.py`, `webterm*.py`, `worker_sandbox.py`, `worktree.py`,
 `launchlog.py`, `_test.py`, `box_seal.py`, `seal.py`, `lab_relay.py`, `keybindings.json` (Claude Code's), `direct_url.json` (pip's), `docker.sock`, `managed-settings.json` (Claude Code's; only read),
@@ -606,7 +616,7 @@ CREATE TRIGGER private_repo BEFORE INSERT OR UPDATE OF person, repo, ended, hidd
 | `tasks.repo` | holds `repos.key`, a fixed id (`repoid`, stage **names**, built): the clones are a list in `repos.doc` (`clones`: machine, path; `was`: paths it had; `left`: clones that were deleted, for `repo restore`; `names`: {machine: name}, kept when the first clone there leaves; `handed`: when another clone became the first), the machine being the id in `machine-id`, not `store.host`, and the hash of a path is only the id a new repository gets |
 | private | **stays unused for now:** everybody sees all plans and all code. Columns, triggers and commands stay as built: the other person's lists leave such a repository out, no job of theirs starts in it (the claim looks too), and a `give`, a new, a reopened or a restored task there is refused, as is making a repository private while somebody else has open work in it; a hidden task is none. It would be order, **not secrecy**: the shared copies are readable for the group `people` |
 | single documents (`kv`), `cursors` | what one person has of his own (`pause`, a `watch` cursor) begins with `<person>/` |
-| **versions 4, 5, 6** | 4: step 6 (`sql step 6`, 2.2). 5: step 10 (`sql step 10`, 3.2). 6: step 11 takes the defaults `'ve'` away, also in `usage_person`: with two people a forgotten `person` is an error, not Ve's. A step that needs a version earlier takes the next free number, and these move up in the same order |
+| **versions 4, 5, 6** | 4: step 6c (`sql v4`, 2.2, built). 5: step 10 (`sql step 10`, 3.2). 6: step 11 takes the defaults `'ve'` away, also in `usage_person`: with two people a forgotten `person` is an error, not Ve's. A step that needs a version earlier takes the next free number, and these move up in the same order |
 
 **As built in step 1b** (`store_people.py`; each function takes the caller's open transaction, so rows and events are saved together):
 
@@ -715,7 +725,7 @@ SELECT t.id, n.n, t.title, t.kind, t.repo, t.plan_id, t.state, e.text AS result,
 | `accepted` / `rejected` | the judge -> the proposer | verify, `accept`, `reject` | the proposal |
 | `finding` | reviewer -> builder | one per finding | - |
 | `merge` | merge_queue -> github or orchestrator | a batch is merged | - |
-| `usage` | the role, no `to_role` | per session and model, at its end: tokens, cost, `work_ms`, `wait_ms` (it stood waiting for an answer or a hold) | - |
+| `usage` | the role, no `to_role` | per job, session and model, at the job's end (`usage:<job>:<session>:<model>`): tokens, cost, `work_ms`, `wait_ms` (its task stood waiting for a hold; both in the job's first row only). A bare `resume` goes on in the same session: each job's rows say what that job added, whoever sums usage sums the rows | - |
 
 `model` on a `handover` is the taker's, on `usage` and `proposal` the one that did it, on `merge` the one that built it. Research is Eureka's work;
 the local model is the `decider` and one of the builders, not a role of its own.
@@ -762,11 +772,21 @@ SELECT doc->>'kind' AS kind, doc->>'difficulty' AS difficulty, used AS model, co
 | live board | the server keeps one connection with `LISTEN events`; on a signal, and every 30 s, it reads the list again. A lost signal costs 30 s, never a row |
 | a reader's cursor (`watch`) | `(tx, id) > (last_tx, last_id) AND tx < pg_snapshot_xmin(pg_current_snapshot()) ORDER BY tx, id`: a plain `id >` skips rows whose transaction commits late. Messages do not wait for the oldest open transaction: see "Step 7b in two halves". After a dump and load `cursors` starts anew (keys seen are in `doc`) |
 
-As built in step 1b, for holds without an amount:
+As built in step 6c (1b had it without amounts). `keep` is what the older waiting jobs need (`store_holds.kept`), so the claim takes nothing of it:
 
 ```sql claim
 SELECT pg_advisory_xact_lock(hashtextextended('slots', 0));
-WITH free AS (SELECT * FROM jobs j WHERE state = 'queued' AND NOT EXISTS (SELECT 1 FROM holds h WHERE h.resource = ANY (j.wants))
+INSERT INTO resources (name, capacity) SELECT DISTINCT w, 1 FROM jobs, unnest(wants) w WHERE id = %(id)s AND state = 'queued'
+   AND NOT EXISTS (SELECT 1 FROM resources WHERE grp = w) ON CONFLICT DO NOTHING;
+WITH want AS (SELECT j.id, w.name, sum(coalesce(w.amount, 1)) AS amount FROM jobs j, unnest(j.wants, j.amounts) AS w (name, amount)
+     WHERE j.state = 'queued' GROUP BY 1, 2),
+ rest AS (SELECT r.name, r.grp, r.capacity - coalesce((SELECT sum(h.amount) FROM holds h WHERE h.resource = r.name), 0)
+                 - coalesce((%(keep)s::jsonb ->> r.name)::int, 0) AS n FROM resources r),       -- keep: what older waiting jobs need
+ pick AS (SELECT DISTINCT ON (w.id, w.name) w.id, w.name, w.amount, r.name AS resource     -- of a group: the fullest one that still has room
+            FROM want w JOIN rest r ON r.n >= w.amount AND (r.grp = w.name OR r.name = w.name AND NOT EXISTS (SELECT 1 FROM resources WHERE grp = w.name))
+           ORDER BY w.id, w.name, r.n, r.name),
+ free AS (SELECT * FROM jobs j WHERE state = 'queued'
+     AND NOT EXISTS (SELECT 1 FROM want w LEFT JOIN pick p USING (id, name) WHERE w.id = j.id AND p.id IS NULL)
      AND NOT EXISTS (SELECT 1 FROM tasks t JOIN repos r ON t.repo IN (r.key, r.path) WHERE t.id = j.task_id AND r.person <> j.person)
      AND NOT EXISTS (SELECT 1 FROM tasks t WHERE t.id = j.task_id AND t.hidden_at IS NOT NULL)),
  share AS (
@@ -775,11 +795,11 @@ WITH free AS (SELECT * FROM jobs j WHERE state = 'queued' AND NOT EXISTS (SELECT
  room AS (SELECT sum(slots) - sum(used) AS n,
                  coalesce(sum(least(waiting, greatest(slots - used, 0))) FILTER (WHERE id <> %(person)s), 0) AS kept FROM share),
  next AS (
-  SELECT j.id, j.wants FROM jobs j JOIN share s ON s.id = j.person CROSS JOIN room r
+  SELECT j.id FROM jobs j JOIN share s ON s.id = j.person CROSS JOIN room r
    WHERE j.id = %(id)s AND j.person = %(person)s AND j.id IN (SELECT id FROM free)
      AND r.n > CASE WHEN s.used < s.slots THEN 0 ELSE r.kept END
      FOR UPDATE OF j SKIP LOCKED),
- held AS (INSERT INTO holds (resource, job_id) SELECT unnest(wants), id FROM next)
+ held AS (INSERT INTO holds (resource, job_id, amount) SELECT p.resource, p.id, p.amount FROM pick p JOIN next USING (id))
 UPDATE jobs SET state = 'starting', claimed = now(), version = version + 1 FROM next WHERE jobs.id = next.id RETURNING jobs.id;
 ```
 
@@ -788,14 +808,24 @@ inside one's share: whenever one is free. Beyond it: only what the others' waiti
 give a slot back: it comes back when its job ends, and then the one below his share goes first. The jobs of somebody whose runner is off or paused
 keep no slot free. Holds are the machine's, not a person's. The lock makes two claims take turns (measured with 300 jobs waiting and 20,000 old ones, each with its task and repository: 4.9 ms, 99 % under 7 ms, at load 37).
 
-**Step 6 adds this as a new migration, version 4,** and changes `sql claim` and `store_people.CLAIM` as in the second block: a job is free when each thing
-it wants has **room for the amount** (before: when nobody holds the name), and the holds carry resource and amount. An error of `holds_fit` or a unique error means
-"not yours": roll back, take the next row.
+**Step 6c added a new migration, version 4** (`sql step 6` in section 5)**.** A job is free when each thing it wants has **room for the amount** (before: when nobody holds the name), and the
+holds carry resource and amount. An error of `holds_fit` or a unique error means "not yours": roll back, take the next. Its first lines give the jobs that
+run while the store goes from 3 to 4 their rows in `holds` (6a kept the names in `wants` only). Their runners keep the old code in memory, which knows no
+holds: the trigger `job_over` gives back what a job held, whoever writes its end.
 
-```sql step 6
+```sql v4
+-- first the end of a job under way: it is committed and seen here, or it waits and meets `job_over`
+LOCK TABLE jobs, holds IN ACCESS EXCLUSIVE MODE;
+-- what jobs hold when this runs: a job of version 3 has its names in `wants` only
+DELETE FROM holds USING jobs j WHERE j.id = job_id AND j.ended IS NOT NULL;
 CREATE TABLE resources (                               -- what a job can hold; a name nobody set up gets a row with capacity 1 when a job wants it
   name text PRIMARY KEY, capacity int NOT NULL CHECK (capacity > 0), unit text NOT NULL DEFAULT 'piece',
   grp text);                                           -- several of a kind: `card` = any card with room
+INSERT INTO resources (name, capacity) SELECT resource, count(*) FROM holds GROUP BY resource;
+INSERT INTO resources (name, capacity) SELECT DISTINCT w, 1 FROM jobs, unnest(wants) w WHERE ended IS NULL ON CONFLICT DO NOTHING;
+INSERT INTO holds (resource, job_id, at) SELECT DISTINCT ON (w) w, id, coalesce(claimed, created) FROM jobs, unnest(wants) w     -- two live rows
+  WHERE ended IS NULL AND state <> 'queued' AND NOT EXISTS (SELECT 1 FROM holds h WHERE h.resource = w)     -- with one name: the older one's runner is dead
+  ORDER BY w, coalesce(claimed, created) DESC, id DESC;
 ALTER TABLE jobs ADD amounts int[] NOT NULL DEFAULT '{}',                -- beside `wants` (a resource or a group), in its order; empty: 1 of each
   ADD CHECK (cardinality(amounts) IN (0, cardinality(wants)) AND 0 < ALL (amounts) AND array_position(amounts, NULL) IS NULL);
 ALTER TABLE holds DROP CONSTRAINT holds_pkey, DROP COLUMN slot,
@@ -807,28 +837,37 @@ CREATE FUNCTION holds_fit() RETURNS trigger LANGUAGE plpgsql AS $$          -- a
       RAISE EXCEPTION 'no room for % on %', NEW.amount, NEW.resource; END IF;
     RETURN NEW; END $$;
 CREATE TRIGGER holds_fit BEFORE INSERT ON holds FOR EACH ROW EXECUTE FUNCTION holds_fit();
+CREATE FUNCTION job_over() RETURNS trigger LANGUAGE plpgsql AS $$           -- also when a runner with the code of version 3 writes the end
+  BEGIN DELETE FROM holds WHERE job_id = NEW.id; RETURN NULL; END $$;
+CREATE TRIGGER job_over AFTER UPDATE ON jobs FOR EACH ROW WHEN (OLD.ended IS NULL AND NEW.ended IS NOT NULL) EXECUTE FUNCTION job_over();
 GRANT SELECT ON resources TO factory, factory_read;
 GRANT INSERT, UPDATE ON resources TO factory;
 GRANT SELECT (amounts) ON jobs TO factory_read;
 ```
 
-```sql step 6 claim
-SELECT pg_advisory_xact_lock(hashtextextended('slots', 0));
-WITH want AS (SELECT j.id, w.name, sum(coalesce(w.amount, 1)) AS amount FROM jobs j, unnest(j.wants, j.amounts) AS w (name, amount)
-     WHERE j.state = 'queued' GROUP BY 1, 2),
- rest AS (SELECT r.name, r.grp, r.capacity - coalesce((SELECT sum(h.amount) FROM holds h WHERE h.resource = r.name), 0) AS n FROM resources r),
- pick AS (SELECT DISTINCT ON (w.id, w.name) w.id, w.name, w.amount, r.name AS resource     -- of a group: the fullest one that still has room
-            FROM want w JOIN rest r ON w.name IN (r.name, r.grp) AND r.n >= w.amount ORDER BY w.id, w.name, r.n, r.name),
- free AS (SELECT * FROM jobs j WHERE state = 'queued'
-     AND NOT EXISTS (SELECT 1 FROM want w LEFT JOIN pick p USING (id, name) WHERE w.id = j.id AND p.id IS NULL)
-     -- from here to `next` as in `sql claim`, then:
- held AS (INSERT INTO holds (resource, job_id, amount) SELECT p.resource, p.id, p.amount FROM pick p JOIN next USING (id))
--- and its UPDATE
-```
-
 Tried on PostgreSQL 18.7 with 300 jobs waiting and 20,000 old ones: 5.5 ms, 99 % under 9 ms, at load 16. Tests that change with it: `test_store_people_a_job_is_claimed_once_by_its_persons_runner`,
 the claim's checks in `test_store_schema.py` (they need rows in `resources`), `test_store_migrate_schema_is_the_documents` (these blocks). New ones: two jobs share a card and the third
 waits; "any card" takes the fullest with room; two wants, one without room: nothing is taken; 20 claims at once never pass the capacity; too much, past the claim, is refused.
+
+**What 6c decided where nothing was written above** (`holdroom.py` counts, `store_holds.py` has the rows and the claim, `store_jobstart.py` the start, `store_usage.py` the usage):
+
+- **A start is one transaction**: the job's row as `queued`, its claim, `starting`. No room or no slot: all of it goes back and the task stays queued. So no `queued` row is ever
+  seen by others, and fair shares between two people count waiting jobs only from step 10 on; until then the arbiter alone keeps room for an older waiting job (`resources.kept`).
+- **Room for an older job** is kept, of a group, on a member that is big enough for it, by what the config says now. A job that wants more than there is (the capacity was
+  lowered while it waited) keeps nothing, also not of its other wants: it stays queued with its reason, and the younger ones go on.
+- **What is set up** stands in the config: `resources` (name: capacity, unit, group), and beside it what the local model always keeps of one. Fixed numbers, never
+  measured, so a pause that unloads the model changes no capacity. Both are empty by default; the difference must stay above 0. Each claim copies them into the table, but a
+  resource somebody holds stays as it was until it is free: raised under a job that holds the whole, a second would join it. A name that left the config has capacity 1 again, by the same rule.
+- **Without an amount a job takes the whole**, written out in the claim (of a group: the whole of one free member), so a hold without a number is exclusive as ever.
+  `--hold card=8000` asks for a part. Refused in one sentence: an amount with `store=off`, or above every capacity.
+- **What a name stands for** (`resources.reach`) is asked before `wants` is written, by files and rows alike. The lab's two marks that no `--hold` can name (`lab tools`: may use any machine; `whole lab`: free
+  mode, nobody beside it) are one resource in the table, `lab tools`: the first takes one of it, the second the whole (`resources.needs`). A lab job that began at version 3 has in `wants` only the names it was
+  given: what it shuts out, or that it is a bare lab job, is not in the table until it ends, so migrate while no lab job runs.
+- **The migration takes `jobs` and `holds` for itself first**: an end that is being written is waited for and seen, a later one waits and meets `job_over`. Else a job could end between the look at `jobs` and the trigger, and its hold would stay for ever.
+- **`resources.lock` stays**: with `store=off` it is THE start lock; with the store on it still covers what is no row (one start at a time looks at the working tree, Stop all, the frozen copy).
+  The capacity does not depend on it: the claim's advisory lock and `holds_fit` keep that.
+- **`starting` without a process**: dead after 60 s once its starter is gone; a living starter (beacon's first steps) is a process. `Job.status` asks for the processes first, then the spool, then the row afresh.
+- **Another machine's job** holds by its row alone: nobody here can look for its process.
 
 ### 2.3 Versions and retention
 
@@ -906,13 +945,14 @@ abstract socket outside (X11, multipathd), no signal to a process outside. A ker
 | way in | one socket, `H/lab/<job>/mcp.sock`, made by the runner, its folder read-only in the worker's box. The worker's MCP settings name a relay (stdin and stdout to that socket) in place of `mast serve`; beacon and Claude Code see an ordinary MCP server |
 | behind it | `mast serve` with the run's policy copy, and labhand as its child; one connection at a time, each a new Mast session as today. So the worker has Mast's tool calls and nothing else. A job with `--allow-labhand` and no Mast gets labhand there |
 | the lab box | the same block, because labhand's `upload_file` reads any path it is given: loose, it would copy the password to a VM. Instead of the worker's `{tools}`: the Mast and labhand checkouts (with labhand's settings and key), `~/venvs`, the plugin; and libvirt's socket. No `H/store`, no server socket, no Docker, no `~/.claude`. Downloads go to `jobs/<id>/downloads/` |
+| the system bus | the lab box also gets `/run/dbus/system_bus_socket` and `/run/systemd/system` (read-only), nothing else of `/run`: the Mast plugin asks `systemctl show` whether the host firewall's unit is active. No new power: the box already holds libvirt's socket, as good as root, and the worker reaches it by the relay only (look again at step 11, when that socket leaves). No other box has them; where they are missing, the plugin refuses |
 | libvirt's socket | until step 11, then it leaves the lab box and power goes through `ccb-helper` (3.2). It is as good as root, so only labhand's own calls stand before it: no tool may take a VM definition or a `virsh` argument list; a test in step 2 checks the tool list for that |
 | end | the lab box carries the job's kill tag and ends with the job; if it does not start, the job does not start |
 
 **Tried** on the Linux workstation with the real Mast and labhand (no VM touched): a client in the worker's box gets Mast's 36 tools through the socket; `virsh list` exits 0 in the
 lab box, 1 in the worker's; the labhand checkout is only in the lab box, the password file in neither. Not tried: a tool call that reaches a VM.
 
-`setuid` programs (`sudo`, `crontab`) do nothing in the box (no new privileges). Processes keep their ids (no pid namespace), so
+`setuid` programs (`sudo`, `crontab`) do nothing in the box (no new privileges). Processes keep their ids (no pid namespace; only a merge suite's box and a REQ run's have one, `docs/ARCHITECTURE.md`), so
 `refuse_inside_worker` and the tree kill from outside work as today; Claude Code's own sandbox and Mast's start inside it. **Measured** with the block above,
 network on (part `isolation` of `store_bench.py`, run by `test_store_bench_quick_isolation`): not one of the listening sockets outside accepts a
 connect, only the worktree is written, a tree under review is read and copied but not written, `git status` and `ccbridge log` work, a sandbox starts inside. The bench calls `ccbridge/box.py`.
@@ -1015,9 +1055,12 @@ socket that only one person reaches could name the person instead: so a containe
 with `actor` and `person` set by itself. What a function passed to `change` works out stays with the caller, who reads, computes, sends row, version, new fields and events; a `Conflict` starts over. So the store modules of steps 5 to 7 stay as they
 are, and a command needs no database client. The door is not in the box.
 
-**In the app** the person is the account the kernel names for the caller of the board's socket (`SO_PEERCRED`; `boardsock.person(uid)`, the one place that turns an account into a person; `docs/design/APP-ONLY.md`, section 1). Today it knows this
-account alone and refuses every other. For several people it answers from `people`; no message changes, because a client never says who it is. From there on the person is an argument, down to every store call, and part of every cache key.
+**In the app** the person is the account the kernel names for the caller of the board's socket (`SO_PEERCRED`; `boardsock.person(uid)`, the one place that turns an account into a person; `docs/design/APP-ONLY.md`, section 1 and "People"). Today it knows this
+account alone and refuses every other. For several people it answers from `people`; no message changes, because a client never says who it is. From there on the person is an argument, down to every store call, and part of the key of every answer that depends on it.
 There is no port and no sign-in page. The login that the window makes for itself (`X-CCB-Login`) stays beside this: a worker outside the box runs under its person's own account, so the account alone does not say that it is the person.
+
+**As built (26 Dec 2026; `APP-ONLY.md`, "The terminal server"):** the board forwards `/api/term/*` to the terminal server of the caller's person, over that person's socket. Today that is one account and one row. When the core has an account of its own, two
+checks change: `boardsock.person` and `boardpeople.terminals` answer from `people`, and `term_server.caller` believes the core's user id instead of its own.
 
 **From another machine** the way in is `ccbridge app dial` over SSH: SSH proves the account, the command runs as it and reaches the socket like a window on the machine, so `person(uid)` answers there too. The host's SSH settings and `people` say who
 may come in. The command is built; no client for another machine exists, and it was not tried over a real SSH line. (Until 25 Dec 2026 this section planned a sign-in in the browser with Tailscale Serve naming the person. That plan is
@@ -1164,9 +1207,9 @@ today's file code beside its own. A step's number is its name; the order is the 
 | 6 | jobs (`Job.meta`, `update`, `result`), holds with amount and capacity and their claim (`sql step 6`, schema version 4), merge queue, with their events and usage; no new recovery (2.2): today's `recover` takes the spool in first; in the box `merge status` and `resources` print `public/*.json` | new `store_jobs.py`, `store_jobrun.py`, `jobfind.py`, `jobstop.py`, and for the merge queue (6b, built) `store_merge.py`, `mergeq_store.py`, `mergeq_take.py`, `stopall_merge.py`; `mergeq_run.py`, `store_public.py`, `store.py`, `overview_feed.py`, `store_people.py`, `store_schema.py`, `jobs.py`, `jobunit.py`, `jobtokens.py`, `runner.py`, `resources.py`, `recover.py`, `recover_jobs.py`, `orch_base.py`, `orch_finish.py`, `orch_merge.py`, `mergeq.py`, `mergeq_patch.py`, `cli_merge.py`, `cli_board.py`, `termidle.py`, `termpoll.py`, `macos/windows.py`, `macos/winstart.py`, `jobversion.py`, `otlp_metrics.py`, `otlp_usage.py`, `tracetree.py`, `helper_quiet.py` (reads a running job's kind, start and folder from its meta), `usage_people.py` (person, end, folder, run and stored usage of jobs without a task: `store_jobs.bare`) | 2, 3, 5 | B |
 | 7a | goals, REQs, ideas, background runs, with their events | new `store_eureka.py`; `eureka_store.py`, `eureka_names.py`, `eureka_pane.py`, `orch_goals.py`, `orch_reqs.py`, `req_live.py`, `webterm_eurekas.py` | 1b, 5 | A |
 | 7b | first half: messages, cursors, `orch.status`, `orch.headsup`; second half: the other single documents (`kv`), Eureka's too | new `store_kv.py`, `store_messages.py`, `orch_files.py`; first half: `orch_comm.py`, `orch_headsup.py`, `orch_aware.py`, `plan_notice.py`, `overview_watch.py`, `overview_relay.py`, `watch_cursor.py`, `cli_rules.py`, `cli_orch.py`, `cli_watch.py`; second half: `store_brake.py`, `stopall_items.py`, `eureka_docs.py`, `pause*.py`, `stopall.py`, `stopall_parts.py`, `reqbg_stopall.py`, `launchlog.py`, `jobstray.py`, `ab_experiment.py`, `eureka_sched.py`, `eureka_release.py`, `eureka_guard.py`, `billing.py` | 1b | C |
-| 8 | Barman on `/backup`, its timer, the first restore drill; the freeze in every write path; import, export, proofs; tests, both directions: a running job or batch refuses and leaves no marker, one that ends meanwhile keeps its end, a waiting spool file is in the export, a bad one stops; import on the Linux workstation, then the Mac; `store=on` | new `store_import.py`, `store_backup.py`, `store_freeze.py`; `cli_store.py`, and the guard's one line where a file is written | 2-7b | A |
+| 8 | Barman on `/backup`, its timer, the first restore drill; the freeze in every write path; import, export, proofs; tests, both directions: a running job or batch refuses and leaves no marker, one that ends meanwhile keeps its end, a waiting spool file is in the export, a bad one stops; import on the Linux workstation, then the Mac; `store=on` | new `store_import.py`, `store_freeze.py`, and for the backup (8c, built) `store_backup.py`, `store_drill.py`, `autostart_timers.py`, `deploy/postgres/barman/*`; `cli_store.py`, and the guard's one line where a file is written | 2-7b | A |
 | 9 | two weeks later: the file code and `store=off` go; request lines out of `graph-server.log` | the modules above | 8 | A |
-| 10 | **the split**, still in **one** account: terminal server and board are two servers, core and runner two services of Ve's; the person is an argument in every request and cache key; commands go through the door; `plan give` between two runners (the command and the right to change only what is one's own: stage **names**); sign-in per person, approvals (`sql step 10`, schema version 5); the check for workers in three parts; what 3.2 lists per person; tested with two accounts in a container | new `store_door.py`, `person_runner.py`, `term_server.py`, `deploy/factory/*`; `orch_base.py`, `orch_board.py`, `cli_ledger.py`, `cli_tasks.py`, `cli_merge.py`, `store.py`, `store_people.py`, `store_schema.py`, `runner.py`, `recover.py`, `pause*.py`, `stopall.py`, `graphserver.py`, `webruns.py`, `webterm.py`, `termauth.py`, `termws.py`, `cli_plans.py` | 4, 8 | B |
+| 10 | **the split**, still in **one** account: terminal server and board are two servers and the person is an argument in every request and cache key (both **built** 26 Dec: `term_server.py`, `term_start.py`, `boardforward.py`, `boardpeople.py`, `webpeople.py`; the board starts the terminal server, no unit of its own; "Mine / All" and 403 on the pages); open: core and runner two services of Ve's; commands go through the door; `plan give` between two runners (the command and the right to change only what is one's own: stage **names**); sign-in per person, approvals (`sql step 10`, schema version 5); the check for workers in three parts; what 3.2 lists per person; tested with two accounts in a container | new `store_door.py`, `person_runner.py`, `term_server.py`, `deploy/factory/*`; `orch_base.py`, `orch_board.py`, `cli_ledger.py`, `cli_tasks.py`, `cli_merge.py`, `store.py`, `store_people.py`, `store_schema.py`, `runner.py`, `recover.py`, `pause*.py`, `stopall.py`, `graphserver.py`, `webruns.py`, `webterm.py`, `termauth.py`, `termws.py`, `cli_plans.py` | 4, 8 | B |
 | 11 | **the core's own account** (5.1): core to `factory` with its programs in `/srv/factory/app/`, `factory update`, shared repositories and their deploy keys, `ccb-helper`, Ve's everyday account out of the administrator groups, schema version 6; an hour with two accounts in a throw-away machine; **then the second person** | new `store_move.py`, `ccb_helper.py`; `box.py`, `cli_store.py`, `cli_parser.py`, `cli_admin.py`, `config.py`, `store_schema.py`, `worktree.py`, `mergeq.py`, `mergeq_patch.py`, `orch_finish.py`, `ntfy.py` | 10 | A |
 
 At once: 1 and 2; then 1b and 3; then 5; then the stages below; then 6, 7a and 7b; then 4. After that 8, 10, 11, one by one; 9 whenever its two weeks are over; Temporal's trial last. Step 1 stays as it is built. Steps side by side share no file, step 4 needs every step that fills a table its queries read, and
@@ -1229,8 +1272,8 @@ What 5b does otherwise, or decided where nothing was written above:
 - **`public/`**: the parts `task show` prints, each text at most 400 lines and 100,000 characters. Nothing calls `store_public.write` before step 4; until then the
   box says that no file is there. With the store off the box shows no `public/`: files from before would be old.
 
-**Step 6 in three parts.** 6a (built): jobs. 6b: the merge queue. 6c: holds with amounts, capacities, the claim, schema version 4; until then holds are the names in
-`doc.holds` (copied to `wants`), counted from the live rows, and every start checks under `resources.lock()` until its row is written. No new schema version in 6a.
+**Step 6 in three parts.** 6a (built): jobs. 6b (built): the merge queue. 6c (built, end of 2.2): holds with amounts, capacities, the claim, schema version 4; until then holds were the names in
+`doc.holds` (copied to `wants`), counted from the live rows, and every start checked under `resources.lock()` until its row was written. No new schema version in 6a.
 What 6a does otherwise, or decided where nothing was written above:
 
 - **One class knows where a job lies**: `jobs.Job`. New beside `meta`, `update`, `result`: `change(fn)` (under the lock), `end`, `ask_stop` / `stop_asked`, `child_pid`,
@@ -1241,8 +1284,8 @@ What 6a does otherwise, or decided where nothing was written above:
 - **The runner begins** only after its row names it (pid and start time, written by the starter after the process is there); not named within 60 s, or its row is over:
   it starts no child. So a start whose last write failed leaves no worker. A server away later costs it nothing but one short look every 5 s.
 - **An end that neither disk nor row takes** is tried again for 10 minutes. One part of a result over 1 MB is left out, so the record stays under the spool's limit.
-- **`lost` stays a finding of the reader** (row live, runner gone), as with files, after a look into the spool. It is written in one place: another job starts in the same
-  working tree, for `jobs_one_per_tree` allows one live row. `recover` counts such a row as one that died with the reboot.
+- **`lost` stays a finding of the reader** (row live, runner gone), as with files, after a look into the spool. It is written in one place (`store_jobstart`): another job starts and
+  the dead one has its working tree, a resource it wants or the last slot. `recover` counts such a row as one that died with the reboot.
 - **No answer is an error, never "none"**: `recorded_live` raises, so slots, holds, `cleanup`, the sleep guard and the quiet repositories hold back; a `ccbridge stop`
   whose request cannot be saved signals nothing. The sweep of strays says what it finds in another folder and kills only what carries the job's tag.
 - **Stop all and `pause on` need no server** (`jobbrake.py`). A runner is taken for a job's only when its pid lives, its command line is that job's and its start time is the
@@ -1544,7 +1587,15 @@ DBOS on this same database is the way out for supervision if Temporal's trial fa
 ## 8. Backup
 
 **Barman**, streaming, in a second container of the same compose file (the server's image plus Debian's `barman`, so the versions match):
-it sees `run/` and `/backup/postgres`, not `data/`. The folder: 8.1.
+it sees `run/`, its own folder `/backup/postgres/barman` and the password's file, not `data/`, and has no network. The folder: 8.1.
+
+| command | does |
+|---|---|
+| `ccbridge store backup` | the one command that starts and repairs: builds the image, starts Barman (compose profile `backup`), gives the role its rights, makes a lost slot anew, takes a base backup. `--full`; `--drop-oldest` makes room; `--to DIR` the first time for another folder |
+| `ccbridge store check` | a row each for Barman, its place in the log, base backup, folder, dump, drill, timers; a bad row names its one command. `doctor` has the same rows once `store backup` ran, also with `store=off` |
+| `ccbridge store dump` | the second format, for restic |
+| `ccbridge store drill` | the restore drill |
+| `ccbridge store timers install`, `uninstall`, `status` | systemd **user** timers: backup 02:30, dump 03:00, drill on the 1st at 04:00. A nightly run that fails is a `needs-ve` event |
 
 Taken because `pg_receivewal` copies each change within seconds through a slot, unfinished segment included, and restore to a time is one command. Not pgBackRest: it archives whole 16 MB segments, so on a quiet server the copy is as old as `archive_timeout`.
 Not a script of our own: catalogue, retention and checks would be ours to write and test.
@@ -1553,16 +1604,35 @@ Not a script of our own: catalogue, retention and checks would be ours to write 
 |---|---|
 | copy | WAL without a break (slot `barman`); base backup daily at 02:30, incremental, a full one on Sunday; kept: 14 days to any moment (`RECOVERY WINDOW OF 14 DAYS`) |
 | how old | measured: a committed row was confirmed on the backup disk after 5 s; `pg_receivewal` confirms at least every 10 s |
-| Barman stops | WAL waits in the slot, at most 20 GB (`max_slot_wal_keep_size`), then the slot is lost and a new base backup is due; `doctor`: `barman check`, age of the last base backup, slot lag |
-| nightly restic (03:17) | never the live `data/` (8.1). At 03:00 (a system timer: `docker exec` needs root or the group) `pg_dump -Fc` per database and the roles go to `/srv/stacks/postgres/dump/` (temp name, then rename); restic takes that. One snapshot per database, a second format, readable by newer versions |
+| Barman stops | WAL waits in the slot, at most 20 GB (`max_slot_wal_keep_size`), then the slot is lost; `doctor` says so, `ccbridge store backup` makes a new slot and a full copy (a `milestone` event names the gap, also when the first copy after it fails). If Barman cannot follow while its slot is there (full disk, rights), the run fails with the cause and what waits is kept. Only when the server says that it can never give the piece Barman's copy ends with (removed, or not in its history: back to an earlier `--to`, a disk that came back late, a restored server) does the same command begin anew in the same way: new slot, full copy, the gap named. A server that is older than its backup (old files put back, a restore undone) needs another folder, and the error says so: `--to`. That folder stays refused, also after its disk was away, Barman is stopped if it is the one in use, and it is seen also when the server's log has passed the folder's meanwhile: copies made there then could not be restored. Emptied by hand it is a new folder, but not when its disk was away as it was refused and was not seen since. When the list of Barman's copies cannot be read, the run fails before it changes anything: whether there is a gap to tell is not known then. The limit must be well above what a base backup writes: `pg_receivewal` confirms each 10 s only, and a limit of two segments (tests) cost a slot that was being followed |
+| nightly restic (03:17) | never the live `data/` (8.1). At 03:00 (a user timer: the account is in the group `docker` until step 11) `pg_dump -Fc` per database and the roles go to `/srv/stacks/postgres/dump/` (temp name, then rename); restic takes that. One snapshot per database, a second format, readable by newer versions |
+| its folder | never one that holds, is or lies in the stack or ccbridge's store folder; one whose earlier copies are gone is an error (disk not mounted), never a new begin: `--to` another one |
 | not covered | `/backup` is another disk in the same machine: fire or theft takes both. A restic copy elsewhere is Ve's decision |
 
-**Restore drill**, monthly by timer, into a temporary folder, never over the live server: `barman restore --target-time ... --get-wal`,
-start on a socket of its own, compare row counts with `imports` and the newest `events.id`, run `pg_amcheck`, write a `milestone` or `needs-ve` event,
-remove it. Done by hand on 24 Dec 2026 (Barman 3.20.1, PostgreSQL 18.7), server ended at once without a clean stop: restore to a time 101 of 101 rows in
+**Restore drill**, monthly by timer, into a temporary folder beside the copy (`<folder>-drill`), never over the live server. As built: a named restore point in the live
+server's log while a short `SHARE` lock keeps writers out, and the row counts of every table and the newest `events.id` at that moment (not `imports`: that
+proves the import only); once Barman has confirmed it, a container without network that has the copy read-only runs `barman verify-backup` and
+`barman restore --skip-archive-wal --target-name ... --get-wal`, starts it on a socket of its own, counts the same rows and runs `pg_amcheck`. Then a `milestone` or `needs-ve`
+event; folder and container are removed also after a failure or SIGTERM, a killed drill's by the next one. Without `--skip-archive-wal` a
+restore first files what waits in `streaming/`, which the read-only copy refuses: a false alarm whenever the server had just closed a segment. The restore
+does not read Barman's list of the log (`wals/store-xlog.db`), so it is held against the files in Barman's own container under its lock: missing, it is made
+anew; damaged, the drill fails and names `barman rebuild-xlogdb`. Done by hand on 24 Dec 2026 (Barman 3.20.1, PostgreSQL 18.7), server ended at once without a clean stop: restore to a time 101 of 101 rows in
 1.2 s, to the end 1,101 of 1,101 in 1.3 s, base backup 7 s.
-In earnest: stop the board and jobs, move `data/` aside (never delete), restore into a new `data/`, start, `ccbridge store check`, then the spool
-brings what came later.
+In earnest: stop the board and jobs, move `data/` aside (never delete), restore into a new `data/`, start, `ccbridge store backup` (a new slot, a full copy),
+`ccbridge store check`, then the spool brings what came later. Barman's container replays the log, because only it has the copy; the server must not start
+before the replay has ended, it has no `barman` program. Wait until the restored server takes connections, not until `recovery.signal` is gone: that file goes shortly before the new timeline is written, and a stop in between (5 of 12 runs) gave a server on the old timeline with all the log, also what came after the moment asked for. Done on 26 Dec 2026 on a throw-away server: every row came
+back, also those of an unfinished segment. In `/srv/stacks/postgres`:
+
+```sh
+docker compose --profile backup stop
+mv data "data.old-$(date +%F)" && install -d -m 0700 data data/18
+docker compose --profile backup run --rm --no-deps -v "$PWD/data/18:/restore" barman sh -c '
+  P=/usr/lib/postgresql/18/bin; mkdir -p /run/barman/none
+  barman restore --get-wal store latest /restore/docker &&      # to a time: --target-time "2026-12-26 11:00:00+07" --target-action promote
+  $P/pg_ctl -D /restore/docker -w -t 3600 -o "-c listen_addresses= -c unix_socket_directories=/run/barman -c hot_standby=off" start &&
+  until $P/pg_isready -q -h /run/barman; do $P/pg_ctl -D /restore/docker status > /dev/null || exit 1; sleep 1; done && $P/pg_ctl -D /restore/docker -w stop'
+docker compose up -d
+```
 
 ### 8.1 What only Ve can do (`sudo`)
 

@@ -45,6 +45,16 @@ def client_env():
     return {sitecustomize.STORE_ENV: store_cluster.client(), "PYTHONPATH": os.pathsep.join([sitecustomize.HERE, str(store_cluster.ROOT)])}
 
 
+def board_finds_the_client(test):
+    """`test`'s commands get a HOME with the store's client where `ccbridge store setup` puts it: a board has no PYTHONPATH but its own
+    code (`boardserver._spawn`), so `client_env` does not reach it."""
+    home = test.tmp / "userhome"
+    d = home / os.path.relpath(store.client_dir(), os.path.expanduser("~"))
+    d.parent.mkdir(parents=True)
+    d.symlink_to(store_cluster.client())
+    test.env["HOME"] = str(home)
+
+
 def runs_find_the_client(monkeypatch):
     """The wrapper of a REQ's run is a process of its own, and the environment of a run lets no PYTHONPATH through. Without its client it cannot
     write its record and gives up a moment after its start (right so): a test then sees a run only when it looks before that."""
@@ -166,7 +176,8 @@ def job_record(jid, doc):
         jobs.write_json(j.p("meta.json"), doc)
         return j
     if not j.known:
-        store_jobs.create(j, dict({"kind": "beacon", "id": jid}, **dict(doc, status="starting")))
+        from ccbridge import store_jobstart
+        store_jobstart.create(j, dict({"kind": "beacon", "id": jid}, **dict(doc, status="starting")))
     j.update(**doc)
     return j
 

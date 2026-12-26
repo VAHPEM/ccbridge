@@ -10,7 +10,7 @@ import pytest
 
 import store_both
 from ccbridge import (cli, cli_jobs, config, eureka_store as store, jobs, mergeq, mergeq_run, orch_board, orch_reqbg, orch_tasks,
-                      pause, pause_step, recover, stopall, termnotify, webruns)
+                      pause, pause_step, recover, stopall, webruns)
 from ccbridge import proctree
 from ccbridge.orch_base import OrchestratorError
 from mac_only import mac_only
@@ -293,12 +293,11 @@ def test_by_itself_more_tasks_than_slots_and_low_memory(g, monkeypatch):
 
 
 def test_by_itself_board_server_loop_drives_it(g, monkeypatch):
-    """`termnotify.start_loop` holds the round: no new daemon, no pane."""
+    """The board holds the round (`graphserver.serve`): no new daemon, no pane."""
     import threading
     ran = threading.Event()
     monkeypatch.setattr(pause_step, "nudge", lambda *a, **k: ran.set())
-    none = types.SimpleNamespace(round=lambda *a, **k: None)
-    done = termnotify.start_loop(0.01, notifier=none, idle=none, overview=none, awake=none, closed=none)
+    done = pause_step.start_loop(0.01)
     try:
         assert ran.wait(5)
     finally:

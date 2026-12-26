@@ -5,8 +5,9 @@ neither the store nor its client is. Written by the trusted side with config `st
 - `tasks.json`: {"format", "written", "tasks": [{"id", "final", "line"}]}, a line as `task list` prints it.
 - `task-<id>.json`: {"format", "written", "id", "head", "spec", "decisions", "progress", "end"}: what `task show` prints, in its parts.
 - `merge.json` (step 6b): {"format", "written", "queues": [{"name", "repo", "text"}]}: what `merge status` prints, without its log.
+- `resources.json` (step 6c): {"format", "written", "text"}: what `resources` prints.
 
-All are made by the commands' own functions (`cli_tasks.list_line`, `show_parts`, `orch_merge.status_of`), so nothing is in them that the command would not say:
+All are made by the commands' own functions (`cli_tasks.list_line`, `show_parts`, `orch_merge.status_of`, `resources.report`), so nothing is in them that the command would not say:
 no field of the document beside those, no message between orchestrators. Only the tasks on the lists of the person who writes: none that is
 hidden, none of another person's private repository; the file of one that left the lists goes."""
 import os
@@ -39,7 +40,7 @@ def _at(name):
 def write(changed=None):
     """Write the list, and the files of the tasks whose ids are in `changed`; None: of every open task and of an ended one that has none.
     Files of tasks that are on no list any more go first. Only with the store on; a worker is refused."""
-    from . import cli_tasks, mergeq, orch_base, orch_merge, tasks, watch_round
+    from . import cli_tasks, mergeq, orch_base, orch_merge, resources, tasks, watch_round
     if not tasks.on():
         return
     orch_base.refuse_inside_worker()
@@ -56,6 +57,7 @@ def write(changed=None):
         on_lists = {t.id for t in ts}
         queues = [(n, dict(st, **{k: [e for e in st[k] if e["task"] in on_lists] for k in ("queue", "results")})) for n, st in mergeq.states()]
         _put("merge.json", queues=[{"name": n, "repo": st.get("repo"), "text": orch_merge.status_of(n, st)} for n, st in queues])
+        _put("resources.json", text=resources.report())
         for t, r in zip(ts, rows):
             if t.id in changed if changed is not None else not r["final"] or not _at(f"task-{t.id}.json").exists():
                 _put(f"task-{t.id}.json", id=t.id, **cli_tasks.show_parts(cfg, t),
@@ -106,6 +108,14 @@ def merges(repo=None, log=False):
     got = [q for q in doc["queues"] if name in (None, q["name"], os.path.basename(str(q["repo"])))]
     return "\n".join([age(doc)] + ([q["text"] for q in got] or ["no merge queue has been used yet"])
                      + (["(its log is not in the copy)"] if log and got else []))
+
+
+def held():
+    """What `resources` prints in the box, None when it is to look itself (`merges`)."""
+    if not in_box() or not _at("").is_dir():
+        return None
+    doc = _read("resources.json")
+    return "which resources are held is not known" + NOTHING.replace("tasks.json", "resources.json") if doc is None else f"{age(doc)}\n{doc['text']}"
 
 
 def age(doc):

@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""After a Mac restart, every pane that was running comes back (task t1210-165853; design: scratch
+"""After a restart of the computer, every pane that was running comes back (task t1210-165853; design: scratch
 restart-recovery-1210 `## Panes at boot`, `### Guards`). Prior art: tmux-resurrect + tmux-continuum.
 - **The record** (`termrecord`): the panes that should be running; `seed()` at board start. **The restore**
   (`run_once`, the board server's one-shot thread `start_once`; config `restore_panes`): at the first board start of a
@@ -132,10 +132,10 @@ def first_message(pane, bt, armed, mid, asked=None, owns=False, d=None):
     """Fixed text, the boot's ISO time, own ids (`d`). None: an idle pane without a watch, owning nothing open."""
     from . import termrestart
     when = _iso(bt)
-    extra = " It was in the middle of a turn when the Mac went down." if mid else ""
+    extra = " It was in the middle of a turn when the computer went down." if mid else ""
     if armed or mid and owns:
-        return termrestart.rearm(pane, f"the Mac restarted at {when}", asked, d) + extra
-    head = f"[ccbridge] The Mac restarted at {when}; ccbridge started this pane again with the same conversation."
+        return termrestart.rearm(pane, f"the computer restarted at {when}", asked, d) + extra
+    head = f"[ccbridge] The computer restarted at {when}; ccbridge started this pane again with the same conversation."
     return (f"{head}{extra} {termrecord.go_on(d, brief=True)}" if mid else f"{head} Your open tasks' jobs may "
             f"have been cut: read your notes. {termrecord.go_on(d)}" if owns else None)
 
@@ -168,7 +168,7 @@ def _claude(cfg, item, bt):
     if isinstance(tokens, int) and tokens >= int(cfg.get("pane_resume_max_tokens", 150000)):
         text, why = _handoff(d, repo, termctx.session_id(repo, pane))
         if text:
-            msg = termrestart.handoff_message(termhandoff.path(d), text, "the Mac restarted")
+            msg = termrestart.handoff_message(termhandoff.path(d), text, "the computer restarted")
             spec, how = {"mode": "summary", "handoff": msg}, "summary"
         else:
             how = f"resume (no handoff: {why})"
@@ -176,11 +176,11 @@ def _claude(cfg, item, bt):
         return "already running", "the handoff was written; the pane was started meanwhile"
     if note_:
         spec["message"] = note_
-    sep = termrestart._sep("Mac restarted", "same conversation" if spec["mode"] == "resume" else
+    sep = termrestart._sep("Computer restarted", "same conversation" if spec["mode"] == "resume" else
                            "new conversation with a handoff summary")
     got = termrecord.start_owing(d, what, lambda: termsess.start(
         key, repo, pane, prelude=termsess.replay(key, pane) + sep, restart=spec, asked=what["asked"]))
-    termrestart.log({"at": _now(), "repo": repo, "pane": pane, "reason": "Mac restarted", "mode": spec["mode"],
+    termrestart.log({"at": _now(), "repo": repo, "pane": pane, "reason": "Computer restarted", "mode": spec["mode"],
                      "context_tokens": tokens, "result": got})
     return got, how
 
@@ -253,8 +253,8 @@ def _first_sight(cfg, bi, bt):
     if not made.get("n"):
         return None
     if loop:
-        return f"Mac restarted, like a crash loop ({lwhy})"[:120] + f": {made['n']} panes stay stopped; {CCB} --go"
-    return f"Mac restarted: {made['n']} panes restart from {_hhmm(made['hu'])}; {CCB} --hold keeps them stopped"
+        return f"Computer restarted, like a crash loop ({lwhy})"[:120] + f": {made['n']} panes stay stopped; {CCB} --go"
+    return f"Computer restarted: {made['n']} panes restart from {_hhmm(made['hu'])}; {CCB} --hold keeps them stopped"
 
 
 def _set(bi, bt, fn):
@@ -397,7 +397,7 @@ def _due():
 
 
 def start_once(cfg=None):
-    """`graphserver.serve`: the restore pass in a daemon thread; None when off. The record's samples start either way."""
+    """`term_server`: the restore pass in a daemon thread; None when off. The record's samples start either way."""
     termrecord.start_sampling()
     cfg = config.load() if cfg is None else cfg
     if not cfg.get("restore_panes", True):

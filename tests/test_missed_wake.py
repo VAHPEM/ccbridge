@@ -42,7 +42,7 @@ def test_boot_start_says_what_the_restore_says(env, monkeypatch, case, want):  #
     key, d, rp = recorded(env, watch=case == "watch", state="busy" if case == "mid" else "idle")
     assert termrestart.page_start(key, rp, 1) == "running"
     got = message(env.calls[-1])
-    assert (want in got and "he Mac restarted at" in got) if want else got is None
+    assert (want in got and "he computer restarted at" in got) if want else got is None
     run(env)                                            # the fake start left no host: the restore starts it as well
     assert len(env.calls) == 2 and message(env.calls[-1]) == got
 
@@ -247,7 +247,7 @@ def test_odd_rearm_file_never_stops_a_start(env, how):  # noqa: F811
     assert termrestart.page_start(key, rp, 1) == "running"
     assert termrestore.start_pane(env.cfg, item, BOOT)[0] == "started"
     assert len(env.calls) == 2
-    assert all("the Mac restarted at" in message(c) and "ccbridge watch --once" in message(c) for c in env.calls)
+    assert all("the computer restarted at" in message(c) and "ccbridge watch --once" in message(c) for c in env.calls)
     termrecord.note("drop", key, None, 1, "stopped")                  # a pane Ve stopped: the plain re-arm
     assert termrestart.page_start(key, rp, 1) == "running"
     assert "by Ve, from the page" in message(env.calls[-1])

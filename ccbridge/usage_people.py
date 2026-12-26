@@ -13,7 +13,7 @@
 import contextlib
 import os
 
-from . import config, jobs, jobtokens, repoid, tasks, termalias, webparts, websums, webusage
+from . import config, jobs, jobtokens, repoid, tasks, termalias, webparts, webpeople, websums, webusage
 from .orch_base import OperationFailed
 from .webread import read_json
 
@@ -43,7 +43,7 @@ def known(recs, home):
     if len(seen) > 1:
         return True
     try:
-        return orch_ident.several()
+        return home != UNKNOWN and orch_ident.several(home)
     except Exception:  # noqa: BLE001 - as `home_person`
         return False
 
@@ -207,6 +207,7 @@ def people(root, recs, shown, others, home, now, windows=WINDOWS):
             sums.by.setdefault(pid, {})[rid] = {w: dict(t) for w, t in had[1].items()}
     if windows is WINDOWS:
         _folded = kept
+    shut = webpeople.shut_repos()                       # their jobs are left out, as their tasks are
     renames, tops = None, {"": ""}                      # folder -> its repository's: many jobs start in one
     for pid, cwd, end, u in _bare_jobs(home, now, now - max(age for _, age in windows), _Runs(root, recs)):
         renames = termalias.renames() if renames is None else renames
@@ -214,16 +215,19 @@ def people(root, recs, shown, others, home, now, windows=WINDOWS):
         if at not in tops:
             tops[at] = _in_repo(at)
         rid = sums.repo(tops[at])
+        if rid in shut:
+            continue
         for w, age in windows:
             if end > now - age:
                 websums.add(sums.row(pid, rid)[w], [u[k] for k in websums.KEYS], u["usd"] or 0.0, u["sessions"])
     return sums.rows()
 
 
-def annotate(usage, root, recs, shown, now):
+def annotate(usage, root, recs, shown, now, home=None):
     """`usage` (runs.json's) with `people` when more than one person is known here, else as it is; also when the store does not answer: the
-    page goes on, and shows no sums that lack a part."""
-    home = home_person()
+    page goes on, and shows no sums that lack a part. `home`: whose home this is (the board: `boardpeople.own`; default: `home_person`),
+    not who reads the page."""
+    home = home_person() if home is None else home
     if known(recs, home):
         with contextlib.suppress(OperationFailed):
             usage["people"] = people(root, recs, shown, usage["other_repos"], home, now)

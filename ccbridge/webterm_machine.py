@@ -114,7 +114,7 @@ def run(op):
         _busy.release()
 
 
-def route(h, method):
+def route(h, method, person):
     from . import webterm
     doc = webterm.read_body(h)
     if isinstance(doc, tuple):

@@ -1,11 +1,13 @@
 # -*- coding: utf-8 -*-
-"""CLI: `store setup | start | status | migrate | product NAME`: the PostgreSQL server that can hold ccbridge's state
-(docs/design/STORE.md 6), `share` (2.2), and `doctor_rows`. Nothing reads or writes the store while config `store` is "off" (the default).
+"""CLI: `store setup | start | status | migrate | product NAME`: the PostgreSQL server that can hold ccbridge's state (docs/design/STORE.md
+6), `share` (2.2), and `doctor_rows`; the parsers of `store backup | check | dump` (`store_backup`), `drill` (`store_drill`) and `timers`
+(`autostart_timers`). Nothing reads or writes the store while config `store` is "off" (the default).
 
 `setup` can be run again at any time: it installs the client for this Python, writes the server's files into the stack folder (from
 deploy/postgres/), the passwords into `H/store/<role>.pass` (0600), and makes the database cluster once, in a container of its own
 without a network, beside its final place: a setup that broke off leaves no half server. Passwords are never printed, never an
 argument, never in an environment variable; the server gets only their SCRAM verifiers."""
+import argparse
 import contextlib
 import hashlib
 import os
@@ -20,11 +22,8 @@ import time
 from . import config, jobs, orch_base, store, store_migrate, store_people, store_schema
 
 STACK = "/srv/stacks/postgres"
-BACKUP, RESTIC = "/backup/postgres", "/etc/restic-excludes"
 FILES = ("compose.yaml", "postgresql.conf", "pg_hba.conf")
-SUPER = ("-u", "postgres")                      # `docker exec`: the image's own user, on the socket only the container has
 READY_S = 120                                   # for a new server to answer its first query
-DUMPS = 2                                       # kept from before migrations
 # the server's programs, their shared libraries (not the C library: the host's own), its data files; no JIT: 150 MB of LLVM
 COPY = r"""cd / && B=/usr/lib/postgresql/18 && { ldd $B/bin/postgres $B/bin/initdb $B/bin/psql $(ls $B/lib/*.so | grep -v llvmjit) 2>/dev/null \
  | sed -n 's/.*=> \(\/[^ ]*\) .*/\1/p' | sort -u | grep -Ev '/(libc|libm|libdl|librt|libpthread|libresolv|ld-linux[^/]*)\.so' ; \
@@ -226,20 +225,8 @@ def make_cluster(stack, passwords):
     os.rename(new, os.path.join(stack, "data"))
 
 
-def backup_text():
-    """One sentence on what is missing for the backup, or ""."""
-    missing = [] if os.path.isdir(BACKUP) else [f"the folder {BACKUP}"]
-    try:
-        with open(RESTIC, encoding="utf-8") as fh:
-            listed = f"{STACK}/data" in fh.read().split()
-    except OSError:
-        listed = False
-    if not listed:
-        missing.append(f"the line {STACK}/data in {RESTIC}")
-    return f"no backup yet, missing: {' and '.join(missing)} (docs/design/STORE.md 8.1, needs sudo)" if missing else ""
-
-
 def cmd_setup(args):
+    from . import store_backup
     stack = os.path.realpath(os.path.expanduser(args.dir))
     if not sys.platform.startswith("linux"):
         raise store.StoreError("the store's server runs on Linux; this machine uses files (config store=off)")
@@ -267,7 +254,7 @@ def cmd_setup(args):
                                    "back, or use the home that made it; the server was not changed")
         if have:
             refuse_other_home(stack, mine, known)
-        env = f"STORE_UID={os.getuid()}\nSTORE_GID={os.getgid()}\nCOMPOSE_PROJECT_NAME={project(stack)}\n"
+        env = store_backup.env_text(stack)
         if have and _read(os.path.join(stack, ".env")) != env:
             refuse_other_project(stack)
         passwords = {r: make_password(r) for r in store_schema.LOGINS}
@@ -284,7 +271,7 @@ def cmd_setup(args):
     print(f"server: {stack}, " + ("as it was" if have else "made"))
     if have and changed:
         print(f"changed: {', '.join(changed)}; it counts after: docker compose -f {stack}/compose.yaml up -d --force-recreate")
-    print("backup: " + (backup_text() or "its folder is there"))
+    print(f"backup: {store_backup.state_text()}")
     new = install_programs(programs_dir())
     print(f"test suite's programs: {'copied to' if new else 'there:'} {programs_dir()}")
     print("next: ccbridge store start")
@@ -307,35 +294,9 @@ def cmd_start(args):
     return cmd_status(args)
 
 
-def before_migration(stack):
-    """What `migrate` does first with a store that holds data: a dump, then a named restore point."""
-    def go(version):
-        d = os.path.join(stack, "dump")
-        os.makedirs(d, mode=0o700, exist_ok=True)
-        path = os.path.join(d, f"before-migration-v{version}-{time.strftime('%Y%m%d-%H%M%S')}.dump")
-        inside = _compose(stack, "exec", "-T", *SUPER, "postgres")
-        try:
-            with os.fdopen(os.open(path + ".tmp", os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "wb") as out:
-                p = subprocess.run(inside + ["pg_dump", "-h", "/run/superuser", "-Fc", "factory"], stdout=out, stderr=subprocess.PIPE,
-                                   timeout=1800)
-                os.fsync(out.fileno())
-            if p.returncode:
-                raise store.StoreError(f"the dump before the migration failed, nothing was changed: {_last(p.stderr.decode(errors='replace'))}")
-            os.rename(path + ".tmp", path)
-        finally:
-            if os.path.exists(path + ".tmp"):
-                os.unlink(path + ".tmp")
-        _run(inside + ["psql", "-X", "-q", "-h", "/run/superuser", "-c", store_migrate.RESTORE_POINT % version, "factory"], "the restore point before the migration")
-        old = sorted((f for f in os.listdir(d) if re.fullmatch(r"before-migration-v\d+-\d{8}-\d{6}\.dump", f)),
-                     key=lambda f: f.rsplit("-", 2)[1:])
-        for f in old[:-DUMPS]:
-            os.unlink(os.path.join(d, f))
-        print(f"dump: {path}")
-    return go
-
-
 def cmd_migrate(args):
-    had, done = store_migrate.migrate(before_migration(store.place()["stack"]))
+    from . import store_backup
+    had, done = store_migrate.migrate(store_backup.before_migration(store.place()["stack"]))
     print(f"the store is version {store_schema.LATEST}" + (f" (was {had})" if done else ": nothing to do"))
     return 0
 
@@ -384,6 +345,7 @@ def _files():
 
 
 def cmd_status(args):
+    from . import store_backup
     at, code = store.place(), 0
     print(f"config store: {config.load()['store']}")
     print(f"stack: {at['stack']}\ncontainer: {_container(at['stack'])}")
@@ -399,13 +361,20 @@ def cmd_status(args):
         code = 1
     good, text = _files()
     print(f"passwords: {text}")
-    print("backup: " + (backup_text() or "its folder is there"))
+    print(f"backup: {store_backup.state_text()}")
     return code if good else 1
 
 
 def cmd_store(args):
-    if args.store_cmd != "status":
+    if args.store_cmd not in ("status", "check"):
         orch_base.refuse_inside_worker()
+    if args.store_cmd == "timers":
+        from . import autostart_timers
+        return autostart_timers.cmd(args.op)
+    if args.store_cmd in ("backup", "check", "drill", "dump"):
+        from . import store_backup, store_drill
+        fn = getattr(store_drill if args.store_cmd == "drill" else store_backup, f"cmd_{args.store_cmd}")
+        return store_backup.by_timer(fn, args) if getattr(args, "timer", False) else fn(args)
     return {"setup": cmd_setup, "start": cmd_start, "status": cmd_status, "migrate": cmd_migrate,
             "product": cmd_product}[args.store_cmd](args)
 
@@ -419,10 +388,12 @@ def cmd_share(args):
 
 
 def doctor_rows(cfg, row):
-    """`doctor`: while the store is off one INFO row, without a look at the server or the client."""
+    """`doctor`: while the store is off one INFO row, without a look at the server or the client; the backup's rows once one was begun."""
+    from . import store_backup
     if not store.enabled(cfg):
         there = (store.folder() / "server.json").exists()
         row("INFO", "store", "off: ccbridge keeps its state in files" + (" (a server is set up: ccbridge store status)" if there else ""))
+        store_backup.doctor_rows(cfg, row)
         return
     try:
         f = store_migrate.facts()
@@ -432,8 +403,7 @@ def doctor_rows(cfg, row):
         row("FAIL", "store", str(e))
     good, text = _files()
     row("OK" if good else "FAIL", "store passwords", text)
-    if backup_text():
-        row("WARN", "store backup", backup_text())
+    store_backup.doctor_rows(cfg, row)
 
 
 def add_parser(sub):
@@ -445,6 +415,16 @@ def add_parser(sub):
     ssub.add_parser("status", help="server, schema version, memory, files; exit 1 when something is wrong")
     ssub.add_parser("migrate", help="bring the tables to this ccbridge's version, after a dump")
     ssub.add_parser("product", help="a database and a role of its own for a product").add_argument("name", metavar="NAME")
+    s = ssub.add_parser("backup", help="take a base backup; starts Barman, and gives it a new place in the server's log when that is lost")
+    s.add_argument("--full", action="store_true", help="a full one (else: on Sunday, the first, or when the last is a week old)")
+    s.add_argument("--to", metavar="DIR", help="Barman's own folder on the backup disk (remembered)")
+    s.add_argument("--drop-oldest", action="store_true", help="take none: remove the oldest full one, to make room")
+    more = [s, ssub.add_parser("dump", help="each database and the roles as files for the nightly restic run"),
+            ssub.add_parser("drill", help="restore the backup into a temporary folder, compare it with the live server, remove it")]
+    for s in more:
+        s.add_argument("--timer", action="store_true", help=argparse.SUPPRESS)
+    ssub.add_parser("check", help="is the backup in order; exit 1 when a row is not OK")
+    ssub.add_parser("timers", help="the nightly backup and dump, the monthly drill").add_argument("op", choices=("install", "uninstall", "status"))
     p.set_defaults(fn=cmd_store)
     p = sub.add_parser("share", help="worker slots per person (store on): show them, or set them with ve=12 bo=12")
     p.add_argument("slots", nargs="*", metavar="PERSON=N"), p.set_defaults(fn=cmd_share)

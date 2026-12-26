@@ -10,7 +10,7 @@ from . import mergeq_guards, siblings
 DEFAULTS = {       # a `~/<repo>` of siblings.REPOS: the folder beside the main checkout when it exists
     "permission_mode": "auto",          # how Claude Code starts; "auto" = its classifier reviews each action
     "worker_model": "",                 # --model for every new worker job ("" = Claude Code's own default)
-    "model": "", "support_model_url": "", "support_model_name": "", "support_model_context": 131_072,   # model: older worker_model; support_*: `--model local` (localmodel)
+    "model": "", "support_model_url": "", "support_model_name": "", "support_model_context": 131_072, "support_model_keeps": {}, "resources": {},   # model: older worker_model; support_*: `--model local` (localmodel)
     # beacon config every new run gets unless `--set` overrides it (docs/token-costs.md: why this value)
     "beacon_defaults": {"max_session_context_tokens": 150000},
     # the A/B experiment of goal G-4 on new tasks (docs/ab-experiment.md): OFF until Ve approves; user file: `_merge`d

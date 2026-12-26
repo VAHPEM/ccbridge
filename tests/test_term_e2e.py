@@ -5,6 +5,7 @@ stdlib WebSocket client (Contract A): locked without a login, then with one: rep
 login shell, never `claude`: panes 1-3 are never started), a command typed and its output read back, resize then
 `stty size`, re-attach replay, stop, state `stopped`, start again and see the new session's replay on a second client;
 the server log holds no query string; `ccbridge term logout` (the real CLI) locks the login out."""
+import base64
 import json
 import os
 import random
@@ -18,10 +19,10 @@ from unittest import mock
 
 import detach          # `term logout` refuses what descends from a job: this test may run inside one
 from a_shell import SHELL
-from board_http import BoardConnection
+from board_http import BoardConnection, allow_board
 from term_helpers import WSClient, stop_all_hosts, wait_until
 
-from ccbridge import boardsock, termauth
+from ccbridge import boardsock, deskapp_panes, deskapp_scheme, termauth
 
 ROOT = Path(__file__).resolve().parent.parent
 TIMEOUT = 30
@@ -43,6 +44,7 @@ class TestTermE2E(unittest.TestCase):
             "updated": "2026-11-28T10:00:00+0100", "repo": str(self.repo), "beacon_run": str(self.runs / "t-e2e")}))
         env = {k: v for k, v in os.environ.items() if not k.startswith("CCBRIDGE_")}
         env.update(CCBRIDGE_HOME=str(self.home), HOME=str(self.uhome), SHELL=SHELL, LANG="en_US.UTF-8")
+        allow_board(self.addCleanup, self.home, env)                  # the board and the terminal server it starts
         env.pop("PYTHONPATH", None)
         env.pop("ZDOTDIR", None)
         self.env = {k: v for k, v in env.items() if not k.startswith(("BEACON", "CLAUDE"))}
@@ -160,7 +162,7 @@ class TestTermE2E(unittest.TestCase):
                                    ["state"] == "stopped", timeout=5))
         self.assertEqual(self.srv.poll(), None)            # the board server itself kept running
 
-        log = (self.tmp / "server.log").read_text()
+        log = (self.tmp / "server.log").read_text() + (self.home / "graph-server.log").read_text()     # board, terminal server
         self.assertIn("/api/term/ws?-", log)
         for leak in (secret, "repo=" + key, "pane=0"):
             self.assertNotIn(leak, log)
@@ -169,6 +171,31 @@ class TestTermE2E(unittest.TestCase):
                            capture_output=True, text=True, timeout=TIMEOUT)
         self.assertEqual(p.returncode, 0, p.stderr)
         self.assertEqual(self.api(f"/api/term/panes?repo={key}"), (401, {"error": "locked"}))
+
+    def test_term_e2e_the_windows_panes_pass_the_forwarder(self):
+        """The window's own two clients (`deskapp_scheme.board_request`, `deskapp_panes.Panes`) with a shell pane."""
+        head = {boardsock.LOGIN: termauth.new_login()}
+
+        def ask(method, path, doc=None):
+            st, _, body = deskapp_scheme.board_request(method, path, {**head, "Content-Type": "application/json"},
+                                                       json.dumps(doc).encode() if doc is not None else b"", TIMEOUT)
+            return st, json.loads(body)
+        key = next(r["key"] for r in ask("GET", "/api/term/repos")[1]["repos"] if r["path"] == str(self.repo))
+        self.assertEqual(ask("POST", "/api/term/start", {"repo": key, "pane": 0})[1]["state"], "running")
+        got, said = bytearray(), []
+
+        def call(script, done):
+            for _, kind, data in json.loads(script[script.index("(") + 1:-1]):
+                got.extend(base64.b64decode(data)) if kind == "b" else said.append((kind, data))
+            done()
+        panes = deskapp_panes.Panes(boardsock.connect, lambda: dict(head), lambda fn: fn(), call)
+        self.addCleanup(panes.reset)
+        panes.message(json.dumps({"id": "aaaaaaaa-1", "op": "open", "repo": key, "pane": 0}))
+        self.assertTrue(wait_until(lambda: got or said, timeout=TIMEOUT))
+        panes.message(json.dumps({"id": "aaaaaaaa-1", "op": "send", "data": json.dumps({"type": "input", "data": "echo win-$((6*7))\r"})}))
+        self.assertTrue(wait_until(lambda: b"win-42" in got, timeout=TIMEOUT), (bytes(got[-300:]), said))
+        self.assertEqual(ask("POST", "/api/term/stop", {"repo": key, "pane": 0})[1]["state"], "stopped")
+        self.assertTrue(wait_until(lambda: any(kind == "c" for kind, _ in said), timeout=TIMEOUT), said)
 
 
 if __name__ == "__main__":

@@ -6,6 +6,7 @@ An ALLOW-list under bubblewrap: the disk read-only, then /run, /tmp, /srv, the b
 bound back. Order is precedence (the last mount wins): tools, own folders, git (read-only again), what stays hidden inside them.
 The last step inside is `box_seal.py`; it reports on a pipe, so `popen` returns only when the box stands, else BoxError: nothing ever
 starts without its box. `Popen.pid` is bwrap's; `pid(p)` the program's own, the one to interrupt (bwrap dies of a SIGINT, and all with it).
+Both are the machine's numbers, also for a box with a pid namespace of its own, where the program calls itself 2.
 
 Who gets which: `worker`, `checked` (a verify command, a demo), `helper` (beacon's `propose`, which runs a verify), `suite`, `reqbg`; the
 lab's box is `labside.py`, the login in a worker's box `box_login.py`. Standard library only; config imports this at every start: keep it light."""
@@ -145,11 +146,13 @@ class Box:
     """What one box shows: `read` / `write` paths, `trees` (working trees: their git is read-only), `hide` (folders inside `write` that
     stay empty), `files` ({path inside: text}), `at` ([(outside, inside)] read-only binds to another place), `links` ({path: target})."""
 
-    def __init__(self, cfg, read=(), write=(), trees=(), hide=(), files=None, at=(), symlinks=None, sockets=(), tool_paths=None, strict=False):
+    def __init__(self, cfg, read=(), write=(), trees=(), hide=(), files=None, at=(), symlinks=None, sockets=(), tool_paths=None, strict=False,
+                 pids=False):
         self.tools = list(tools(cfg) if tool_paths is None else tool_paths)
         self.read, self.write, self.trees, self.hide = list(read), list(write), list(trees), list(hide)
         self.files, self.at, self.symlinks = dict(files or {}), list(at), dict(symlinks or {})
         self.sockets, self.strict = list(sockets), strict       # strict: a REQ run, today's limits on top (`reqbg_bwrap`)
+        self.pids = pids        # a pid namespace of its own: the kernel ends every process with the box, detached ones too (`ended`)
 
     def argv(self, cwd, seal_fd, data):
         """bwrap's arguments up to `--`. `data(text)` -> an fd bwrap reads `text` from. A path that is not there is left out."""
@@ -162,7 +165,7 @@ class Box:
                     out.extend([how, real, real])
                     if os.path.abspath(p) != real:              # its other spelling: a link on the way is not in the box
                         out.extend([how, real, os.path.abspath(p)])
-        out += ["--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc"]
+        out += (["--unshare-pid"] if self.pids else []) + ["--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc"]
         if self.strict:
             from . import reqbg_bwrap
             import glob
@@ -218,16 +221,17 @@ def _can(option):
 
 def popen(box, cmd, cwd=None, leader=False, keep=(), **kw):
     """`subprocess.Popen` of the list `cmd` in `box`, once the box stands; BoxError when it cannot. `leader`: `cmd` leads a session of its
-    own (`pid(p)` is then also its process group). `keep`: open files the program gets."""
+    own (`pid(p)` is then also its process group); always so in a pid namespace of its own, where it would else be in session and group 0,
+    whose leaders are outside. `keep`: open files the program gets."""
     if not sys.platform.startswith("linux"):
         raise BoxError("the box needs Linux (bubblewrap): it is off with store=off and box=off")
     if not os.access(BWRAP, os.X_OK):
         raise BoxError(f"no {BWRAP}, and nothing starts without its box: sudo apt install bubblewrap")
     from .reqbg_bwrap import STARTS, say_again
     for left in reversed(range(STARTS)):
-        p, said = _start(box, cmd, cwd or os.getcwd(), leader, keep, kw)
+        p, said, own, first = _start(box, cmd, cwd or os.getcwd(), leader, keep, kw)
         if said.startswith("ok "):
-            p.box_pid = int(said[3:])
+            p.box_pid, p.box_first = own, first
             return p
         _end(p)
         if said or not left or p.returncode != 1:            # bwrap's own failure, before the program: a mount that went (`STARTS`)
@@ -237,7 +241,9 @@ def popen(box, cmd, cwd=None, leader=False, keep=(), **kw):
 
 
 def _start(box, cmd, cwd, leader, keep, kw):
-    """One start. -> (the process, the seal's line)"""
+    """One start. -> (the process, the seal's line, the program's pid on this machine, an open pidfd of the first process of the box's own
+    pid namespace or None)"""
+    import socket
     fds = []
 
     def data(text):
@@ -248,34 +254,44 @@ def _start(box, cmd, cwd, leader, keep, kw):
             left = left[os.write(fd, left):]
         os.lseek(fd, 0, os.SEEK_SET)
         return fd
-    r, w = os.pipe()
+    r, w = socket.socketpair()
+    r.setsockopt(socket.SOL_SOCKET, socket.SO_PASSCRED, 1)      # who writes: the kernel tells the pid as THIS pid namespace counts it
     p = None
     try:
-        argv = box.argv(cwd, w, data) + ["1" if leader else "0"] + [os.fspath(c) for c in cmd]
-        p = subprocess.Popen(argv, cwd=cwd, pass_fds=[w, *keep] + fds, **kw)
+        argv = box.argv(cwd, w.fileno(), data) + ["2" if box.pids else "1" if leader else "0"] + [os.fspath(c) for c in cmd]
+        p = subprocess.Popen(argv, cwd=cwd, pass_fds=[w.fileno(), *keep] + fds, **kw)
     except OSError as e:
         raise BoxError(f"the box did not start: {e}") from e
     finally:
-        for fd in fds + [w] + ([] if p else [r]):
+        for fd in fds:
             os.close(fd)
+        w.close()
+        if not p:
+            r.close()
     try:
-        said = _said(p, r)
+        return (p, *_said(p, r))
     except BaseException:
         _end(p)
         raise
     finally:
-        os.close(r)
-    return p, said
+        r.close()
 
 
 def _said(p, r):
-    """The seal's one line; "" when bwrap ended without one."""
-    got, end, ended = b"", time.monotonic() + START_S, False
+    """(the seal's one line, its pid here, the pidfd it sent or None); "" when bwrap ended without one."""
+    import socket
+    import struct
+    got, end, ended, own, first = b"", time.monotonic() + START_S, False, None, None
     while b"\n" not in got:
         if time.monotonic() > end:
-            return f"no no word from it in {START_S:g} s"
+            return f"no no word from it in {START_S:g} s", None, None
         if select.select([r], [], [], 0.2)[0]:
-            part = os.read(r, 4096)
+            part, more, _, _ = r.recvmsg(4096, socket.CMSG_SPACE(12) + socket.CMSG_SPACE(4), socket.MSG_CMSG_CLOEXEC)
+            for level, kind, raw in more:
+                if (level, kind) == (socket.SOL_SOCKET, socket.SCM_CREDENTIALS):
+                    own = struct.unpack("3i", raw)[0]
+                elif (level, kind) == (socket.SOL_SOCKET, socket.SCM_RIGHTS):
+                    first = open(struct.unpack("i", raw)[0], "rb", buffering=0)
             if not part:
                 break
             got += part
@@ -283,7 +299,19 @@ def _said(p, r):
             break
         else:                                   # ended: one more look, it may have said its line after the first
             ended = p.poll() is not None
-    return got.decode("utf-8", "replace").strip()
+    return got.decode("utf-8", "replace").strip(), own, first
+
+
+def ended(p, seconds=30.0):
+    """Wait until every process of `p`'s box is gone, once `p` itself has ended -> are they? Only a box with a pid namespace of its own
+    knows (else True at once). bwrap ends first; the kernel then kills the namespace, whose first process ends as the last one."""
+    first = getattr(p, "box_first", None)
+    if first is None or first.closed:
+        return True
+    if not select.select([first], [], [], seconds)[0]:
+        return False                            # still open: the next call asks again
+    first.close()
+    return True
 
 
 def _end(p):
@@ -298,7 +326,7 @@ def _end(p):
 
 
 def pid(p):
-    """The program's own pid (`p`'s when it runs without a box)."""
+    """The program's own pid on this machine, never the one it has inside (`p`'s when it runs without a box)."""
     return getattr(p, "box_pid", p.pid)
 
 
@@ -403,9 +431,10 @@ def helper(cfg, tree, run):
 
 
 def suite(cfg, wt):
-    """A merge suite: it also reads the plugins' checkouts, whose tests run too."""
+    """A merge suite: it also reads the plugins' checkouts, whose tests run too. Its tests detach servers (sessions of their own): the pid
+    namespace ends them with it, and so frees its /tmp."""
     more = [config.expand(x) for x in (cfg.get("plugins") or {}).values() if isinstance(x, str) and x]
-    return Box(cfg, read=[p for p in more if not secret(p)] + links(wt, cfg), write=[wt], trees=[wt])
+    return Box(cfg, read=[p for p in more if not secret(p)] + links(wt, cfg), write=[wt], trees=[wt], pids=True)
 
 
 def reqbg(cfg, cwd, out):

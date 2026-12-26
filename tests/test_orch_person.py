@@ -172,9 +172,9 @@ def test_new_dossier_in_a_shell_says_whose(w):
 
 def test_shown_only_with_several_people(w, monkeypatch):
     w.person("ve")
-    monkeypatch.setattr(orch_ident, "several", lambda: False)
+    monkeypatch.setattr(orch_ident, "several", lambda me=None: False)
     assert orch_ident.shown("repoA/p1") == "repoA/p1" and orch_headsup.who("app:x") == "app chat · x"
-    monkeypatch.setattr(orch_ident, "several", lambda: True)
+    monkeypatch.setattr(orch_ident, "several", lambda me=None: True)
     assert orch_ident.shown("repoA/p1") == "ve: repoA/p1" and orch_ident.shown("ana:repoA/p1") == "ana: repoA/p1"
     assert orch_headsup.who("ana:app:x") == "ana: app chat · x"
 
@@ -183,9 +183,9 @@ def test_board_row_names_the_person_only_with_several(w, monkeypatch):
     from ccbridge import webruns
     w.person("ve")
     d = {"mode": "plan", "owner": "repoA/p1"}
-    monkeypatch.setattr(orch_ident, "several", lambda: False)
+    monkeypatch.setattr(orch_ident, "several", lambda me=None: False)
     assert webruns.plan_fields("p", d, (set(), {})) == {"owner": "repoA/p1", "next": None, "orphan": False}       # as ever
-    monkeypatch.setattr(orch_ident, "several", lambda: True)
+    monkeypatch.setattr(orch_ident, "several", lambda me=None: True)
     assert webruns.plan_fields("p", d, (set(), {}))["owner_shown"] == "ve: repoA/p1"
 
 

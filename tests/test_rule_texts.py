@@ -251,6 +251,7 @@ def test_who_is_told_of_the_hidden_desktop():
             assert lines == [], node
             continue
         assert len(lines) == 1 and "the lab's Linux and Windows machines" in lines[0] and "`--allow-desktop`" in lines[0]
+        assert ("system tools `sys_*`" in lines[0]) == (node != "builder"), node      # a worker's server never has them
     assert ("allow_desktop", "--allow-desktop") in small_path.REFUSED
 
 

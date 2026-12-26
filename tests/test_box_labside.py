@@ -5,6 +5,7 @@ import glob
 import json
 import os
 import pwd
+import shutil
 import signal
 import socket
 import subprocess
@@ -20,7 +21,7 @@ from ccbridge.runner import main as runner_main
 
 pytestmark = real_box
 SERVER = """#!/usr/bin/python3 -I
-import json, os, sys
+import json, os, subprocess, sys
 for line in sys.stdin:
     q = json.loads(line)
     if q["do"] == "see":
@@ -33,6 +34,9 @@ for line in sys.stdin:
                 r.append(p)
             except OSError:
                 pass
+    elif q["do"] == "run":
+        p = subprocess.run(q["argv"], stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=30)
+        r = [p.returncode, p.stdout, p.stderr]
     elif q["do"] == "end":
         sys.exit(0)
     else:
@@ -109,7 +113,13 @@ def test_the_worker_sees_nothing_of_the_lab_and_the_lab_nothing_of_the_store(lab
     monkeypatch.chdir(sys_d)
     door.bind("libvirt-sock")
     monkeypatch.setattr(box, "HOLDS", {"docker": "/run/docker.sock", "libvirt": str(sys_d / "libvirt-sock")})
-    own = [str(lab.user / "labhand" / ".env"), str(lab.user / ".labhand" / "k"), str(sys_d / "libvirt-sock")]
+    bus = socket.socket(socket.AF_UNIX)
+    bus.bind("bus")
+    (sys_d / "booted").mkdir()
+    monkeypatch.setattr(labside, "BUS", str(sys_d / "bus"))
+    monkeypatch.setattr(labside, "BOOTED", str(sys_d / "booted"))
+    own = [str(lab.user / "labhand" / ".env"), str(lab.user / ".labhand" / "k"), str(sys_d / "libvirt-sock"),
+           labside.BUS, labside.BOOTED]
     hidden = [str(p) for n, p in lab.secrets.items() if n != ".labhand/k"] + ["/run/docker.sock", f"/run/user/{os.getuid()}", str(lab.H / "config.json"),
                                                                              str(lab.other / "a.py")]
     with Side(lab) as s:
@@ -119,11 +129,44 @@ def test_the_worker_sees_nothing_of_the_lab_and_the_lab_nothing_of_the_store(lab
         assert ask(s.box, "print(json.dumps(os.listdir(A[0])))", str(lab.H / "lab")) == [lab.job.id]
         assert ask(s.box, "print(json.dumps(os.listdir(A[0])))", str(lab.H / "lab" / lab.job.id)) == [labside.SOCK]
         may = [str(lab.wt / "from-lab"), str(lab.dir / "downloads" / "f"), str(lab.user / ".mast" / "f"), str(lab.user / ".labhand" / "f")]
-        not_ = [str(lab.dotgit / "config"), str(lab.wt / ".git"), str(lab.user / "labhand" / ".env"), str(lab.prog)]
+        not_ = [str(lab.dotgit / "config"), str(lab.wt / ".git"), str(lab.user / "labhand" / ".env"), str(lab.prog),
+                labside.BOOTED + "/f"]
         assert s.say(p, do="write", paths=may + not_) == may
         bye(p)
     door.close()
+    bus.close()
     assert (lab.wt / "from-lab").read_text() == "lab"
+
+
+SHOW = ["systemctl", "show", "-p", "ActiveState", "basic.target"]          # a unit every systemd machine has
+
+
+def test_systemctl_answers_in_the_lab_and_not_in_the_worker(lab):
+    if not (shutil.which("systemctl") and os.path.isdir(labside.BOOTED) and os.path.exists(labside.BUS)):
+        pytest.skip(box_hides.why("no systemd with a system bus here"))
+    with Side(lab) as s:
+        p = s.client()
+        got = s.say(p, do="run", argv=SHOW)
+        assert got[0] == 0 and got[1].startswith("ActiveState="), got
+        bye(p)
+        assert ask(s.box, """try:
+    socket.socket(socket.AF_UNIX).connect(A[0])
+    print(1)
+except FileNotFoundError:
+    print(0)""", labside.BUS) == 0
+        code, out, _ = run(s.box, SHOW)
+        assert code and "ActiveState" not in out
+
+
+def test_without_a_system_bus_the_lab_starts_and_systemctl_says_nothing(lab, monkeypatch):
+    monkeypatch.setattr(labside, "BUS", str(lab.tmp / "no-bus"))
+    with Side(lab) as s:
+        p = s.client()
+        assert s.say(p, do="who")["argv"] == ["a1"]
+        if shutil.which("systemctl"):
+            got = s.say(p, do="run", argv=SHOW)
+            assert got[0] and "ActiveState" not in got[1], got
+        bye(p)
 
 
 def test_the_worker_cannot_take_the_socket_away_nor_put_another_there(lab):

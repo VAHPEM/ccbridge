@@ -277,6 +277,7 @@ def record(name, job, n, key):
 def apply(tx, row, rec, ref):
     """The columns of the job's row this record changes; writes its events, the first with `ref`. A signed end replaces `lost`, also late;
     an end that somebody else recorded stays (only a missing result is filled in)."""
+    from . import store_holds, store_usage
     new, ended, note = dict(rec["set"]), row["ended"] is not None, ""
     end, lost = "ended" in new, ended and row["state"] == "lost"
     if ended and not lost:
@@ -301,6 +302,10 @@ def apply(tx, row, rec, ref):
         if e["kind"] == "state":
             given["person"] = row["person"]         # who did it; without one an event is its task owner's, and a bare job has no task
         tx.event(**{**ids, **given, "text": text, "at": _time(rec["at"]), "ref": ref if not i else f"{ref}:{i}"})
+    if isinstance(new.get("result"), dict):
+        store_usage.write(tx, row, new["result"].get("usage"), new.get("ended") or row["ended"])
+    if end and not ended:
+        store_holds.release(tx, row["id"])
     if lost and end and row["task_id"]:
         other = tx.one("SELECT id FROM jobs WHERE task_id = %(task)s AND id <> %(id)s AND created > %(at)s ORDER BY created LIMIT 1",
                        {"task": row["task_id"], "id": row["id"], "at": row["created"]})

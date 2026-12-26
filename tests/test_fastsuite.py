@@ -265,6 +265,22 @@ class TestFastSuite(unittest.TestCase):
     def test_fastsuite_a_kill_of_the_script_ends_every_process(self):
         self.stopped_by(lambda p: os.kill(p.pid, signal.SIGTERM))
 
+    def test_fastsuite_stop_at_any_moment_its_folder_is_made(self):
+        """A stop between making the run's folder and knowing its name."""
+        code = f"""import os, sys, tempfile
+sys.path.insert(0, {str(ROOT / "tests")!r})
+import run_parallel
+make = tempfile.mkdtemp
+def mkdtemp(**kw):
+    d = make(**kw)
+    os.kill(os.getpid(), int(sys.argv[1]))
+    return d
+tempfile.mkdtemp = mkdtemp
+sys.exit(run_parallel.main(["--root", {str(self.tree)!r}]))"""
+        for sig in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
+            r = subprocess.run([sys.executable, "-c", code, str(int(sig))], env=self.env, capture_output=True, text=True, timeout=60)
+            self.assertEqual((r.returncode, list(self.tmp.glob("ccb-par-*"))), (130, []), r.stdout + r.stderr)
+
     def test_fastsuite_the_queues_stop_ends_every_process(self):
         p, pids = self.start_long()
         wt = self.tmp / "q" / "wt"

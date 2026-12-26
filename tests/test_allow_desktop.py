@@ -26,7 +26,7 @@ NAME, FLAG = "labhand-desktop", "--allow-desktop"
 LINUX = sys.platform.startswith("linux")
 
 
-def make_labhand(top, desktop=True, at_root=False, base=os.path.realpath(sys.executable)):
+def make_labhand(top, desktop=True, at_root=False, base=os.path.realpath(sys.executable), system=False):
     """A virtual environment whose `labhand` is an editable checkout with settings and a key; -> its server's program. `at_root`: made in
     the checkout's own folder; `base`: the Python it was made from."""
     src = top / "labsrc"
@@ -42,6 +42,8 @@ def make_labhand(top, desktop=True, at_root=False, base=os.path.realpath(sys.exe
     if desktop:
         (src / "labhand" / "desktop" / "__init__.py").write_text("")
         (src / "labhand" / "desktop" / "__main__.py").write_text("print('hidden desktop server')\n")
+    if system:
+        (src / "labhand" / "desktop" / "system.py").write_text("")
     (src / ".env").write_text("KEY=1\n")
     (src / ".ssh_keys").mkdir()
     (site / "labhand.pth").write_text(f"{src}\n")
@@ -112,6 +114,13 @@ class TestFlag(Lab, ResBase):
         self.assertIn(NAME, self.cc("task", "show", t.id).stdout)
         self.assertIn(" · desktop", self.cc("board").stdout)
         self.assertIn(" · desktop", digest.status_line(t.last_job))
+
+    def test_no_worker_has_the_system_tools(self):
+        register(self.cdir, make_labhand(self.tmp / "new", system=True))
+        t, _ = self.task(FLAG)
+        self.wait_job(t)
+        self.assertEqual(servers(self.watched()[-1])[NAME]["args"], ["-I", "-m", "labhand.desktop"])
+        self.assertIn("--system", desk.pane_args()[1])          # the same labhand has them for a pane
 
     def test_other_worker_has_none_and_is_denied_the_tools(self):
         t, _ = self.task()
@@ -368,6 +377,13 @@ class TestPane(Lab, TermBase):
     def test_no_other_pane(self):
         self.assertNotIn(NAME, " ".join(self.argv(0)))
         self.assertNotIn(NAME, " ".join(self.argv(7)))
+
+    def test_system_tools_in_a_pane_when_labhand_has_them(self):
+        """An older labhand refuses `--system`: its pane would have no server at all."""
+        plain = ["-I", "-m", "labhand.desktop"]
+        self.assertEqual(servers(self.argv(2))[NAME]["args"], plain)
+        register(self.cdir, make_labhand(Path(self.tmp.name) / "new", system=True))
+        self.assertEqual(servers(self.argv(2))[NAME]["args"], plain + ["--system"])
 
     def test_pane_starts_without_it(self):
         register(self.cdir, "")

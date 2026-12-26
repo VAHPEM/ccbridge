@@ -179,7 +179,8 @@ def show_parts(cfg, t):
     if ve:
         say(f"NEEDS VE: {ve.get('question')} (since {ve.get('since')}; `ccbridge task ask-ve {t.id} --clear`)")
     holds = list(d.get("holds") or [])
-    say("holds " + (", ".join(holds) if holds else "nothing") + " (exclusive resources, for each new job)")
+    many = d.get("hold_amounts") or {}
+    say("holds " + (", ".join(f"{h}={many[h]}" if h in many else h for h in holds) if holds else "nothing") + " (exclusive resources, for each new job)")
     access = (["labhand (the lab VMs)"] if d.get("allow_labhand") else []) + \
         (["mac: labhand-mac (this Mac's mouse, keyboard, screen)"] if d.get("allow_mac") else []) + \
         ([f"desktop: {desk.NAME} (a hidden desktop of this machine)"] if desk.given(d) else [])
@@ -195,7 +196,7 @@ def show_parts(cfg, t):
         say("browser " + (f"off: {off}" if off else "on (--chrome)"))
         say("billing " + billing.label(billing.with_chrome(cfg, d)) + " (next job; `task continue --billing`)")
     if t.status() == "queued":
-        why = resources.reason(resources.blockers(t.id, resources.claims(d)))
+        why = resources.reason(resources.blockers(t.id, resources.claims(d), given=many))
         say("queued: " + (why or "waiting for a free slot (`ccbridge tick` starts it)"))
     if t.status() == tasks.HELD:
         say(f"held: not started; read its spec, then `ccbridge task continue {t.id}`")

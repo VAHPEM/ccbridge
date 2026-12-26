@@ -5,10 +5,13 @@ one line; ids -> exactly those, plugin ids (printed absolute) back in their chec
 and re-run argv work with it. A fake `python3` on PATH records argv / cwd / env: no real pytest runs here."""
 import json
 import os
+import re
 import shlex
 import shutil
+import signal
 import subprocess
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -158,6 +161,153 @@ class TestRunSuite(RunSuiteBase):
     def test_run_suite_parallel_runner_defaults_to_core_tests_only(self):
         src = (ROOT / "tests" / "run_parallel.py").read_text()
         self.assertIn('paths = a.paths or ["tests"]', src)
+
+
+class TestStops(RunSuiteBase):
+    """A stop to the whole process group, as a terminal's Ctrl-C, at fixed moments: a stand-in for the program that runs just then
+    sends it. Every run ends within seconds, by itself, with nothing of it running and its pool folder gone."""
+
+    def setUp(self):
+        super().setUp()
+        self.pools = self.tmp / "pools"
+        self.pools.mkdir()
+        self.program("python3", f'echo "$*" >> "{self.log}"\nexec sleep 0.2')
+
+    def program(self, name, text):
+        (self.bin / name).write_text(f"#!/bin/bash\n{text}\n")
+        os.chmod(self.bin / name, 0o755)
+
+    def stopped(self, jobs="3", **env):
+        """One run. -> (exit code, output, how often a stand-in of python3 ran)"""
+        if self.log.exists():
+            self.log.unlink()
+        e = {k: v for k, v in os.environ.items() if not k.startswith("CCBRIDGE_")}
+        e.update(PATH=f"{self.bin}{os.pathsep}{e['PATH']}", HOME=str(self.home), TMPDIR=str(self.pools),
+                 XDG_CACHE_HOME=str(self.tmp / "cache"), CCBRIDGE_SUITE_JOBS=jobs, CCBRIDGE_SUITE_TMP="shared", **env)
+        # started in the background, a shell's children ignore INT, and bash cannot trap that
+        p = subprocess.Popen(["tests/run_suite.sh"], cwd=self.tree, env=e, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                             stderr=subprocess.STDOUT, start_new_session=True,
+                             preexec_fn=lambda: signal.signal(signal.SIGINT, signal.SIG_DFL))
+        try:
+            out = p.communicate(timeout=8)[0].decode(errors="replace")
+        except subprocess.TimeoutExpired:
+            os.killpg(p.pid, signal.SIGKILL)
+            self.fail("the stopped suite goes on: " + p.communicate()[0].decode(errors="replace")[:300])
+        end = time.monotonic() + 5
+        while True:
+            try:
+                os.killpg(p.pid, 0)
+            except (ProcessLookupError, PermissionError):       # macOS: PermissionError when only zombies are left
+                break
+            self.assertLess(time.monotonic(), end, "something of the suite still runs")
+            time.sleep(0.02)
+        self.assertEqual(os.listdir(str(self.pools)), [])
+        return p.returncode, out, len(self.log.read_text().splitlines()) if self.log.exists() else 0
+
+    def test_run_suite_stop_at_any_moment_before_anything_runs(self):
+        for threads, sig, code in (("8", "INT", 130), ("8", "TERM", 130), ("8", "HUP", 130),
+                                   ("2", "INT", 130), ("2", "TERM", -signal.SIGTERM), ("2", "HUP", -signal.SIGHUP)):
+            with self.subTest(threads=threads, sig=sig):        # 2 threads: one pytest after the other
+                self.program("getconf", f"trap '' {sig}\nkill -{sig} 0\necho {threads}")
+                self.assertEqual(self.stopped(jobs=""), (code, "", 0))
+
+    def test_run_suite_stop_at_any_moment_a_foreground_child_ends_as_if_nothing_had_been(self):
+        """Without a trap bash then forgets an INT; on the base that `mkdir` came just before the traps, and the suite ran on."""
+        for sig in ("INT", "TERM", "HUP"):
+            self.program("mkdir", f"trap '' {sig}\nkill -{sig} 0\nexit 0")
+            self.assertEqual(self.stopped(), (130, "", 0), sig)
+
+    def test_run_suite_stop_at_any_moment_while_bash_waits_for_a_substitution(self):
+        """The program has given its answer and closed its output, and has not ended yet: in a `$(...)` bash forgets an INT that comes
+        then, though its trap is set. (A part may have started by then: the exit code decides.) Around these two a subshell
+        dies of the INT, and bash notices that: so the script's text is read, too."""
+        self.assertEqual(re.findall(r"(?m)^[^#\n]*\b\w+=\"?\$\((?!\().*", SCRIPT.read_text()), [])
+        for name in ("dirname", "getconf"):     # dirname: the script's own folder, sibling.sh
+            real = shutil.which(name)
+            for sig in ("INT", "TERM", "HUP"):
+                once = self.tmp / f"once.{name}.{sig}"
+                answer = "echo 8" if name == "getconf" else f'{real} "$@"'
+                with self.subTest(name=name, sig=sig):
+                    self.program(name, f"""[ -e "{once}" ] && exec {real} "$@"
+trap '' INT TERM HUP
+: > "{once}"
+{answer}
+exec >&-
+sleep 0.05
+kill -{sig} 0""")
+                    self.assertEqual(self.stopped(jobs="" if name == "getconf" else "3")[0], 130)
+                    self.assertTrue(once.exists())
+            (self.bin / name).unlink()
+
+    def test_run_suite_stop_at_any_moment_pool_folder_made_and_its_name_not_read_yet(self):
+        """The folder is there, the program that made it has not ended (and, `mktemp`, not said its name): the script knows it. The
+        stand-in does not ignore the stop itself: the script must have seen to that, or the answer is lost with it."""
+        for name in ("mkdir", "mktemp"):        # whichever makes it
+            real = shutil.which(name)
+            self.program(name, f"""case "$*" in *ccb-suite-*) ;; *) exec {real} "$@" ;; esac
+answer=$({real} "$@") || exit
+echo "made $answer" >> "{self.tmp}/made"
+kill -$SIG 0
+sleep 0.1
+[ -z "$answer" ] || echo "$answer\"""")
+        for sig in ("INT", "TERM", "HUP"):
+            with self.subTest(sig=sig):
+                self.assertEqual(self.stopped(SIG=sig), (130, "", 0))
+        self.assertEqual(len((self.tmp / "made").read_text().splitlines()), 3)
+
+    def test_run_suite_stop_at_any_moment_pool_folder_of_somebody_else_stays(self):
+        """Somebody makes a folder of the chosen name just before the script does: another name, and that folder is not touched."""
+        real, theirs = shutil.which("mkdir"), self.tmp / "theirs"
+        for sig, ran in (("0", 3), ("INT", 0), ("TERM", 0)):
+            with self.subTest(sig=sig):
+                self.program("mkdir", f"""case "$*" in *ccb-suite-*) ;; *) exec {real} "$@" ;; esac
+[ -e "{theirs}" ] && exec {real} "$@"
+for d in "$@"; do :; done
+{real} "$d" && : > "$d/keep" && echo "$d" > "{theirs}"
+kill -{sig} 0
+exec {real} "$@\"""")
+                with self.assertRaisesRegex(AssertionError, "ccb-suite-"):      # `stopped` finds that one folder
+                    self.stopped()
+                folder = theirs.read_text().strip()
+                self.assertEqual([str(p) for p in self.pools.glob("*")], [folder])
+                self.assertEqual(os.listdir(folder), ["keep"])
+                self.assertEqual(len(self.calls()), ran)
+                shutil.rmtree(folder)
+                theirs.unlink()
+
+    def test_run_suite_stop_at_any_moment_while_the_parts_start(self):
+        """The parts end in the moment of the stop: bash 5.3 forgets that one of them has, and a bare `wait` in the trap never ended
+        (on the base 15 of 20 such runs)."""
+        self.program("python3", 'case "$*" in *ccbridge-tokaudit*) kill -TERM 0 ;; esac\nexec sleep 30')
+        for _ in range(8):
+            self.assertEqual(self.stopped()[0], 130)
+
+    def test_run_suite_stop_at_any_moment_a_part_just_forked_loses_it(self):
+        self.program("python3", """trap '' TERM
+case "$*" in *ccbridge-tokaudit*) kill -TERM 0 ;; esac
+sleep 0.5
+trap - TERM
+exec sleep 30""")
+        self.assertEqual(self.stopped()[0], 130)
+
+    def test_run_suite_stop_at_any_moment_while_a_plugin_part_is_printed(self):
+        for sig in ("INT", "TERM", "HUP"):
+            self.program("cat", f"trap '' {sig}\nkill -{sig} 0\necho the text")
+            code, out, ran = self.stopped()
+            self.assertEqual((code, out.count("== run_suite: "), out.count("the text"), ran), (130, 2, 1, 3), out)
+
+    def test_run_suite_stop_at_any_moment_during_the_cleaning_up(self):
+        once, rm = self.tmp / "once", shutil.which("rm")
+        for sig in ("INT", "TERM", "HUP"):
+            self.program("rm", f'[ -e "{once}.{sig}" ] && exec {rm} "$@"\n: > "{once}.{sig}"\nkill -{sig} 0\nsleep 5')
+            code, out, ran = self.stopped()
+            self.assertEqual((code, out.count("== run_suite: "), ran), (130, 3, 3), out)
+
+    def test_run_suite_stop_at_any_moment_one_after_the_other(self):
+        """One job: the pytest that runs gets the stop itself, and none starts after it, also when it ends as if nothing had been."""
+        for sig, code in (("INT", 130), ("TERM", -signal.SIGTERM), ("HUP", -signal.SIGHUP)):
+            self.program("python3", f"echo x >> \"{self.log}\"\ntrap '' {sig}\nkill -{sig} 0\nexit 0")
+            self.assertEqual(self.stopped(jobs="1")[0::2], (code, 1))
 
 
 if __name__ == "__main__":

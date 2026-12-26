@@ -119,20 +119,24 @@ def ancestry(pid=None, table=None):
     return None
 
 
+SERVERS = {"term": "ccbridge.term_server", "board": "ccbridge.graphserver"}      # `boardsock` name -> what runs; a pane's maker
+
+
 def owner(home):
     """owner.json of a pane dir made in the user's own `home`: {"chain": `ancestry()`, "board": [pid, start] of the
-    chain's process that `home`/run/board.json names while it runs `-m ccbridge.graphserver`, else None}; the
+    chain's process that `home`/run/term.json or board.json names while it runs `term_server` / `graphserver`, else None}; the
     board is settled now, from one ps, so a board restart before the L1 guard looks does not unsettle it."""
     t, board = _ps(PS_NOENV), None
     chain = ancestry(table=t) if t else None
-    try:
-        with open(os.path.join(home, "run", "board.json"), encoding="utf-8") as fh:
-            bp = int(json.load(fh)["pid"])
-    except (OSError, ValueError, KeyError, TypeError):
-        bp = None
-    for pid, start in chain or ():
-        if pid == bp and pid > 1 and " -m ccbridge.graphserver " in f" {t[pid][3]} ":
-            board = [pid, start]
+    for name, module in SERVERS.items():
+        try:
+            with open(os.path.join(home, "run", name + ".json"), encoding="utf-8") as fh:
+                bp = int(json.load(fh)["pid"])
+        except (OSError, ValueError, KeyError, TypeError):
+            continue
+        for pid, start in chain or ():
+            if pid == bp and pid > 1 and f" -m {module} " in f" {t[pid][3]} ":
+                board = [pid, start]
     return {"chain": chain, "board": board}
 
 
@@ -365,14 +369,23 @@ def _is(info, start, tail):
     return info[1].endswith(tail) and (not start or info[0] == start)     # a zombie's command is not it either
 
 
+def _ending(pid):
+    """Linux: is `pid` on its way out, without a command line but no zombie yet? For about 1 ms it still holds its files and sockets."""
+    try:
+        with open(f"/proc/{pid}/stat", "rb") as st, open(f"/proc/{pid}/cmdline", "rb") as cmd:
+            return st.read().rpartition(b")")[2].split()[0] not in (b"Z", b"X") and not cmd.read()
+    except (OSError, IndexError):
+        return False
+
+
 def lives(host, tail, info_of):
     """Does `host` (pid, recorded start or None; None: no host) still run? `info_of(pid)` -> (start, command) or None.
-    False: no host, pid gone, or another process now. None: `ps` cannot tell (not gone, and nothing to signal)."""
+    False: no host, pid gone, or another process now. None: `ps` cannot tell, or it is just ending (not gone, and nothing to signal)."""
     if not host or not _exists(host[0]):
         return False
     info = info_of(host[0])
     if info is not None:
-        return _is(info, host[1], tail)
+        return _is(info, host[1], tail) or (None if _ending(host[0]) and host[1] in (None, info[0]) else False)
     return None if _exists(host[0]) else False
 
 

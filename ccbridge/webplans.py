@@ -24,7 +24,7 @@ import stat
 import threading
 import time
 
-from . import config, mergeq, orch_ident, webparts, webplans_git, webread, webruns
+from . import config, mergeq, orch_ident, webparts, webpeople, webplans_git, webread, webruns
 from .webparts import parse_ts, ts_of
 
 STATES = ("working", "review", "merging", "merge", "done", "needs_you", "hold", "waiting", "dropped")
@@ -63,13 +63,13 @@ def _keep(cache, key, value, most):
     return value
 
 
-def _doc(root):
+def _doc(root, person):
     """runs.json as a dict (read-only: shared while its body is the same)."""
     from . import webapi                  # late: it imports this module
-    body = webapi.runs_body(root)
-    hit = _docs.get(root)
+    body = webapi.runs_body(root, person)
+    hit = _docs.get((root, person))
     if hit is None or hit[0] is not body:
-        hit = _keep(_docs, root, (body, json.loads(body.raw)), 4)
+        hit = _keep(_docs, (root, person), (body, json.loads(body.raw)), 4)
     return hit[1]
 
 
@@ -128,11 +128,12 @@ def findings_of(p):
 
 
 class Facts:
-    """One look at the files: runs.json, the dossiers behind it, the merge queues."""
+    """One look at the files for `person` (default: whose process this is): runs.json, the dossiers behind it, the merge queues."""
 
-    def __init__(self, root, now=None):
+    def __init__(self, root, now=None, person=None):
+        self.person = orch_ident.person() if person is None else person
         self.root, self.now = os.path.normpath(config.expand(str(root))), time.time() if now is None else now
-        self.doc = _doc(self.root)
+        self.doc = _doc(self.root, self.person)
         self.runs = {r["id"]: r for r in self.doc["runs"]}
         self.data, self.of_task, self.tid = {}, {}, {}       # run id -> task.json; task id -> run; run id -> task id
         for r in webparts.records(self.root, webparts.Reals()):
@@ -169,7 +170,8 @@ class Facts:
         if st == "abandoned":
             return "dropped", "stopped for good"
         if isinstance(d.get("needs_ve"), dict) and _s(d["needs_ve"].get("question")).strip():
-            return "needs_you", _cut(" ".join(d["needs_ve"]["question"].split()), 300)
+            who = webpeople.other(run, self.person)
+            return ("waiting", f"{who}'s answer") if who else ("needs_you", _cut(" ".join(d["needs_ve"]["question"].split()), 300))
         if tid in self.batch:
             return "merging", "merging now"
         busy = [i for i, r in enumerate(self.reviews.get(tid, ())) if r["status"] == "running"]
@@ -410,7 +412,7 @@ class Facts:
         plan = self.of_task.get(of) or self.runs.get(of)
         return {"id": run["id"], "plan": {"id": plan["id"], "task": self.tid.get(plan["id"])} if plan else None, "row": row, "from": came, "jobs": self.jobs(run), "talk": talk, "changes": webplans_git.changes(tid, d),
                 "review_of": self.of_task[d["review_of"]]["id"] if d.get("review_of") in self.of_task else None,
-                "owner": orch_ident.shown(_s(d.get("owner")))[:80], "events": events[:LIST_MAX], "decisions": decisions[:LIST_MAX]}
+                "owner": orch_ident.shown(_s(d.get("owner")), me=self.person)[:80], "events": events[:LIST_MAX], "decisions": decisions[:LIST_MAX]}
 
 
 def _full(root, rid):
@@ -419,10 +421,10 @@ def _full(root, rid):
 
 
 # --- HTTP -----------------------------------------------------------------------------------------------------------------
-def body(root, path):
+def body(root, path, person=None):
     """-> (status, the document) for one of the three paths."""
     kind, _, rid = path[len("/api/"):-len(".json")].partition("/")
-    f = Facts(root)
+    f = Facts(root, person=person)
     if kind == "plans":
         return 200, f.plans()
     run = f.runs.get(rid)
@@ -431,12 +433,12 @@ def body(root, path):
     return 200, f.plan(run) if kind == "plan" else f.task(run)
 
 
-def answer(root, path):
+def answer(root, path, person=None):
     """(status, body bytes) for `path`, None when it is not one of this module's."""
     if path != "/api/plans.json" and not re.fullmatch(r"/api/(?:plan|task)/[A-Za-z0-9][A-Za-z0-9._-]{0,127}\.json", path):
         return None
     try:
-        st, doc = body(root, path)
+        st, doc = body(root, path, person)
     except Exception as e:  # noqa: BLE001 - never a traceback page: the page shows the error
         st, doc = 500, {"error": f"{path[5:]} failed: {type(e).__name__}"}
     return st, json.dumps(doc, ensure_ascii=False).encode("utf-8")

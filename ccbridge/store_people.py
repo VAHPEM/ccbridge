@@ -7,15 +7,26 @@ to be called for that one to work. Every function takes an open transaction `tx`
 `me`, `sees` and the two `check_*` a reader's too), so the caller writes its own rows and events in the same one; a refusal is a
 `StoreError` and rolls all of it back. `person`, `by` and `to` are ids of `people`.
 There is one administrator (3.2); private repositories stay unused for now, and are order, not secrecy."""
+import json
 import os
 import pwd
 
 from . import orch_base, orch_ident, repoid, store, store_repos
 
-# take a queued job, if a slot of its person's share or an idle one is free and nobody holds what it wants (2.2)
+# take a queued job, if a slot of its person's share or an idle one is free and each thing it wants has room for the amount (2.2)
 CLAIM = r"""
 SELECT pg_advisory_xact_lock(hashtextextended('slots', 0));
-WITH free AS (SELECT * FROM jobs j WHERE state = 'queued' AND NOT EXISTS (SELECT 1 FROM holds h WHERE h.resource = ANY (j.wants))
+INSERT INTO resources (name, capacity) SELECT DISTINCT w, 1 FROM jobs, unnest(wants) w WHERE id = %(id)s AND state = 'queued'
+   AND NOT EXISTS (SELECT 1 FROM resources WHERE grp = w) ON CONFLICT DO NOTHING;
+WITH want AS (SELECT j.id, w.name, sum(coalesce(w.amount, 1)) AS amount FROM jobs j, unnest(j.wants, j.amounts) AS w (name, amount)
+     WHERE j.state = 'queued' GROUP BY 1, 2),
+ rest AS (SELECT r.name, r.grp, r.capacity - coalesce((SELECT sum(h.amount) FROM holds h WHERE h.resource = r.name), 0)
+                 - coalesce((%(keep)s::jsonb ->> r.name)::int, 0) AS n FROM resources r),       -- keep: what older waiting jobs need
+ pick AS (SELECT DISTINCT ON (w.id, w.name) w.id, w.name, w.amount, r.name AS resource     -- of a group: the fullest one that still has room
+            FROM want w JOIN rest r ON r.n >= w.amount AND (r.grp = w.name OR r.name = w.name AND NOT EXISTS (SELECT 1 FROM resources WHERE grp = w.name))
+           ORDER BY w.id, w.name, r.n, r.name),
+ free AS (SELECT * FROM jobs j WHERE state = 'queued'
+     AND NOT EXISTS (SELECT 1 FROM want w LEFT JOIN pick p USING (id, name) WHERE w.id = j.id AND p.id IS NULL)
      AND NOT EXISTS (SELECT 1 FROM tasks t JOIN repos r ON t.repo IN (r.key, r.path) WHERE t.id = j.task_id AND r.person <> j.person)
      AND NOT EXISTS (SELECT 1 FROM tasks t WHERE t.id = j.task_id AND t.hidden_at IS NOT NULL)),
  share AS (
@@ -24,11 +35,11 @@ WITH free AS (SELECT * FROM jobs j WHERE state = 'queued' AND NOT EXISTS (SELECT
  room AS (SELECT sum(slots) - sum(used) AS n,
                  coalesce(sum(least(waiting, greatest(slots - used, 0))) FILTER (WHERE id <> %(person)s), 0) AS kept FROM share),
  next AS (
-  SELECT j.id, j.wants FROM jobs j JOIN share s ON s.id = j.person CROSS JOIN room r
+  SELECT j.id FROM jobs j JOIN share s ON s.id = j.person CROSS JOIN room r
    WHERE j.id = %(id)s AND j.person = %(person)s AND j.id IN (SELECT id FROM free)
      AND r.n > CASE WHEN s.used < s.slots THEN 0 ELSE r.kept END
      FOR UPDATE OF j SKIP LOCKED),
- held AS (INSERT INTO holds (resource, job_id) SELECT unnest(wants), id FROM next)
+ held AS (INSERT INTO holds (resource, job_id, amount) SELECT p.resource, p.id, p.amount FROM pick p JOIN next USING (id))
 UPDATE jobs SET state = 'starting', claimed = now(), version = version + 1 FROM next WHERE jobs.id = next.id RETURNING jobs.id;
 """
 # a plan with its open tasks, their reviews and what is queued for them; what is over or runs stays (2)
@@ -121,6 +132,13 @@ def sees_sql(column):
     return f"NOT EXISTS (SELECT 1 FROM repos seen WHERE {column} IN (seen.key, seen.path) AND seen.person <> %(person)s)"
 
 
+def shut(tx, person, rid):
+    """Is `rid`, the id of a task or plan or the folder's name of one's run, in a private repository of somebody else than `person`?"""
+    got = tx.all(f"SELECT {sees_sql('tasks.repo')} AS yes FROM tasks "
+                 "WHERE id = %(id)s OR right(beacon_run, length(%(id)s) + 1) = '/' || %(id)s", {"id": rid, "person": person})
+    return not all(r["yes"] for r in got)
+
+
 def owners_sql(*columns):
     """The same question for a look that many share: whose private repository one of `columns` names, as the text of a JSON list. A list
     shows a row when nobody but the person who looks is in it."""
@@ -131,6 +149,11 @@ def owners_sql(*columns):
 def sees(tx, person, repo):
     """Whether `repo` (key or path) is on this person's lists: shared, his own, or not known to be anybody's."""
     return tx.one(f"SELECT {sees_sql('%(repo)s')} AS yes", {"repo": repo, "person": person})["yes"]
+
+
+def shut_repos(tx, person):
+    """The keys of the private repositories of everybody else than `person`."""
+    return {r["key"] for r in tx.all("SELECT key FROM repos WHERE person <> %(person)s", {"person": person})}
 
 
 def _task(tx, task_id):
@@ -162,11 +185,11 @@ def check_start(tx, person, task_id):
 
 
 # --- worker slots and the claim ----------------------------------------------------------------------------------------
-def claim(tx, job_id, person):
-    """Take a queued job for its person's runner: True, and it is `starting` with its holds. False: not now (no slot, a hold is
-    taken, it is gone or somebody else's). `store.Duplicate`: another claim or a job in the same tree was faster, also not now, and
-    the transaction is lost: let the error out of it."""
-    return bool(tx.run(CLAIM, {"id": job_id, "person": person}))
+def claim(tx, job_id, person, keep=None):
+    """Take a queued job for its person's runner: True, and it is `starting` with its holds. False: not now (no slot, no room for an
+    amount, it is gone or somebody else's). `keep` {resource: amount}: the room that older waiting jobs need, not to be taken.
+    `store.Duplicate`, or the error of `holds_fit`: somebody else was faster, also not now, and the transaction is lost: let it out."""
+    return bool(tx.run(CLAIM, {"id": job_id, "person": person, "keep": json.dumps(keep or {})}))
 
 
 def set_slots(tx, slots, by):

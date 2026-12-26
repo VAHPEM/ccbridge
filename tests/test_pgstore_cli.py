@@ -14,7 +14,7 @@ import tempfile
 import pytest
 
 import store_cluster
-from ccbridge import cli, cli_store, orch_base, store, store_migrate, store_schema
+from ccbridge import cli, cli_store, orch_base, store, store_backup, store_migrate, store_schema
 
 DOCKER = r"""#!/bin/sh
 D=$(dirname "$0"); echo "$*" >> "$D/argv"
@@ -51,8 +51,8 @@ def docker(tmp_path, monkeypatch):
     client, programs = store_cluster.client(), store_cluster.programs()
     monkeypatch.setattr(store, "client_dir", lambda: client)
     monkeypatch.setattr(cli_store, "programs_dir", lambda: programs)
-    monkeypatch.setattr(cli_store, "BACKUP", str(tmp_path / "no-backup"))
-    monkeypatch.setattr(cli_store, "RESTIC", str(tmp_path / "no-excludes"))
+    monkeypatch.setattr(store_backup, "BACKUP", str(tmp_path / "no-backup"))
+    monkeypatch.setattr(store_backup, "RESTIC", str(tmp_path / "no-excludes"))
     return d
 
 
@@ -105,7 +105,9 @@ def test_pgstore_cli_setup_makes_everything_and_shows_no_password(home, docker, 
     assert (docker / "stdin").read_text().count("SCRAM-SHA-256$4096:") == 4
     for f in cli_store.FILES:
         assert (stack / f).read_text() == cli_store.source(f).read_text()
-    assert (stack / ".env").read_text() == f"STORE_UID={os.getuid()}\nSTORE_GID={os.getgid()}\nCOMPOSE_PROJECT_NAME={cli_store.project(str(stack))}\n"
+    assert (stack / ".env").read_text() == (f"STORE_UID={os.getuid()}\nSTORE_GID={os.getgid()}\nCOMPOSE_PROJECT_NAME={cli_store.project(str(stack))}\n"
+                                            f"STORE_BACKUP={os.path.realpath(store_backup.BACKUP)}/barman\n"
+                                            f"STORE_BARMAN_PASS={os.path.realpath(home)}/store/barman.pass\nSTORE_BARMAN_TAG={store_backup.tag()}\n")
     assert mode(stack / "run") == 0o700 and mode(stack / "data") == 0o700 and not (stack / "data.new").exists()
     assert (stack / "data" / "18" / "docker" / "pg_hba.conf").read_text() == cli_store.source("pg_hba.conf").read_text()
     assert out.count("no backup yet, missing: the folder ") == 1 and "sudo" in out and "next: ccbridge store start" in out

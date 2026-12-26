@@ -13,6 +13,7 @@ import pytest
 import board_http
 import detach
 from ccbridge import config, logs, mergeq, orch_comm, store, store_freeze, store_import, tasks
+from model_args import named
 from store_home import AT, P, R, T, put
 from store_off_case import again, back, db, files, home, load, on, one  # noqa: F401 - three are fixtures
 
@@ -289,7 +290,7 @@ def test_the_commands_work_on_the_files_and_nothing_is_doubled_or_lost(home, on,
                FAKE_CLAUDE_ARGS=str(tmp_path / "args.jsonl"))
 
     def cc(*args):
-        p = subprocess.run([*detach.PREFIX, sys.executable, "-m", "ccbridge", *args], env=env, cwd=str(tmp_path), capture_output=True, text=True, timeout=120)
+        p = subprocess.run([*detach.PREFIX, sys.executable, "-m", "ccbridge", *named(args)], env=env, cwd=str(tmp_path), capture_output=True, text=True, timeout=120)
         assert p.returncode == 0, (args, p.stdout, p.stderr)
         return p.stdout
     (tmp_path / "list.md").write_text("- [ ] P1: one\n")

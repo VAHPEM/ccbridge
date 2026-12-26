@@ -146,7 +146,7 @@ class TestRefused(Base):
         project = self.tmp / "project"
         project.mkdir()
         args = SimpleNamespace(cwd=str(project), permission_mode="auto", run=None, checklist=str(self.tmp / "list.md"),
-                               title="x", model="", allow_labhand=False, allow_mac=True)
+                               title="x", model="opus", model_why="a test of the refusal", allow_labhand=False, allow_mac=True)
         with self.assertRaisesRegex(orch_base.OrchestratorError, "--allow-mac is Mac only"):
             cli_jobs.cmd_beacon(args)
 

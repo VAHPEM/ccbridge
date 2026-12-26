@@ -6,7 +6,7 @@ import json
 import os
 import time
 
-from . import ab_experiment, apiday, billing, box, config, ext, gitsafe, jobs, leanstart, ledgerio, pause, resources, stopall, tasks, untrusted, view
+from . import ab_experiment, apiday, billing, box, config, ext, gitsafe, jobs, leanstart, ledgerio, model_table, pause, resources, stopall, tasks, untrusted, view
 from .contract import beacon_prompt, task_node
 from .runner import beacon_command, beacon_env, display_command
 from .orch_base import (
@@ -40,7 +40,7 @@ def _mast_hook(why, name, *a):
 def create_task(cfg, repo, title, spec_text, checklist_text, worktree_mode="auto", links=(), model="",
                 mode=None, sets=(), allow_labhand=False, window=True, holds=(), task_id=None, extra=None,
                 allow_mac=False, mast_policy=None, plan=None, chrome=None, req=None, after=None, base=None,
-                mast_auto=None, start=True, no_ab=False):
+                mast_auto=None, start=True, no_ab=False, model_why=""):
     """-> (task, list of lines describing what happened). `holds`: the exclusive resources its jobs hold.
     `allow_mac`: setup-project --allow-mac (the labhand-mac server); implies the hold `mac-desktop`.
     `task_id` / `extra`: an exact task id and extra task.json fields (a token-audit follow-up). `plan`: its plan's id.
@@ -48,7 +48,7 @@ def create_task(cfg, repo, title, spec_text, checklist_text, worktree_mode="auto
     `mast_auto`: the automatic Mast decision (`untrusted.auto_decide`), kept in task.json and logged in decisions.md.
     `req` / `after` / `base`: `task new --req / --after / --base` (`orch_reqtasks.on_create`).
     `start=False`: status `held` (no job, no queue place): `tick` never starts it, only `task continue` does.
-    `no_ab`: `--no-ab`, never an arm of an A/B experiment (`ab_experiment` / `ab_experiments`, off by default)."""
+    `no_ab`: `--no-ab`, never an arm of an A/B experiment (`ab_experiments`, off by default). `model_why`: `model_table.stored`."""
     refuse_inside_worker()
     if start:
         stopall.refuse()         # Stop all: no task starts (nothing is created) until Restart all
@@ -90,7 +90,7 @@ def create_task(cfg, repo, title, spec_text, checklist_text, worktree_mode="auto
             raise OrchestratorError(no_lab)
         # after every refusal: a refused task uses up no draw; one arm per experiment, each from its own blocks
         model, sets, ab_all = ab_experiment.assign([x for x in in_ab if ab_experiment.in_repos(x, top)], model, sets)
-        t = tasks.new_task(title, task_id=task_id, repo=top, mode="beacon", permission_mode=mode, worktree=use_wt, model=model,
+        t = tasks.new_task(title, task_id=task_id, repo=top, mode="beacon", permission_mode=mode, worktree=use_wt, model=model, model_why=model_table.stored(cfg, asked, model, model_why, ab_all, extra),
                            sets=list(sets or []), allow_labhand=allow_labhand, draft=True, allow_mac=allow_mac, holds=holds, **resources.given(holds), mast=mast_info,
                            want_chrome=chrome, **with_share(cfg, extra, mast=mast_info, allow_labhand=allow_labhand, holds=holds, want_chrome=chrome, model=model), **({"plan": plan} if plan else {}),
                            **({"mast_auto": mast_auto} if mast_auto else {}), **ab_experiment.fields(ab_all))
@@ -127,7 +127,7 @@ def create_task(cfg, repo, title, spec_text, checklist_text, worktree_mode="auto
         untrusted.repo_test_fill(t)
         d = t.data       # one key=value line; free text JSON-quoted (`; ` never splits it)
         t.log_decision("task new", t.id, f"title={json.dumps(title)}; repo={os.path.basename(os.path.normpath(d['repo']))}"
-                       f"; worktree={'yes' if d.get('worktree') else 'no'}; mode={d.get('mode') or '-'}", "")
+                       f"; worktree={'yes' if d.get('worktree') else 'no'}; mode={d.get('mode') or '-'}; model={model or 'default'}; model_why={json.dumps(d.get('model_why') or '', ensure_ascii=False)}", "")
         t.save(asked)
     names_store.allocate(t)     # T<n> of its plan / REQ / repo, a review's R<n> (display only)
     if after:        # req.lock after the task.lock writes, never under them; a `--req` task's link: after its start
@@ -161,12 +161,11 @@ def _worker_model(cfg, explicit):
         raise OrchestratorError(f"--model: {e}")
 
 
-def _new_task_job(t, d, wd, run, bhome, bpy, cfg):
+def _new_task_job(t, d, wd, run, bhome, bpy, cfg, away=""):
     """The job's meta.json, called under the start lock (`resources.lock()`): -> (job, None), or (None, the line
     saying why it was queued): another task's live job holds one of its resources, an older queued task waits for
-    one (`resources.blockers`), or `max_parallel` jobs already run. Every job records its starter (pid + start
-    time), so it counts as starting (a slot, its working tree, its holds) for as long as that process lives.
-    A task of a REQ (`--req` / `--after`) that may not start now is refused (`orch_reqtasks.start_refusal`)."""
+    one (`resources.blockers`), or `max_parallel` jobs already run. Every job records its starter (pid + start time), so it counts as
+    starting (a slot, its working tree, its holds) while that process lives. A REQ's task that may not start now: `start_refusal`."""
     def look():
         if busy := jobs.active_job_in(wd):
             raise OrchestratorError(f"job {busy.id} already runs in {wd}")
@@ -183,8 +182,7 @@ def _new_task_job(t, d, wd, run, bhome, bpy, cfg):
             blocked, full = look()
     resources._race_hook("checked")
     if blocked:
-        why = resources.reason(blocked)
-        _queue(t, why, waiting_for=sorted({b[0] for b in blocked}))
+        _queue(t, why := resources.reason(blocked), waiting_for=sorted({b[0] for b in blocked}))
         return None, f"queued: {why} (`ccbridge tick` starts it when the resource is free)"
     if full:
         _queue(t)
@@ -195,9 +193,10 @@ def _new_task_job(t, d, wd, run, bhome, bpy, cfg):
     # as a bare job's meta: `worker_sandbox.worker_mcp_servers` keeps labhand only for allow_labhand without Mast
     more.update(allow_labhand=bool(d.get("allow_labhand")), mast=d.get("mast") or None, allow_desktop=desk.given(d), **leanstart.task_meta(d))
     try:
-        return jobs.new_job(d["title"], "beacon", cwd=wd, beacon_home=bhome, beacon_python=bpy, beacon_run=run,
-                            permission_mode=d.get("permission_mode"), model=d.get("model"), session_id=None, task=t.id,
-                            repo=d.get("repo"), starter_pid=me, starter_start=jobs.proc_start(me), **more), None
+        with model_table.fitted(t, cfg, away):
+            return jobs.new_job(d["title"], "beacon", cwd=wd, beacon_home=bhome, beacon_python=bpy, beacon_run=run,
+                                permission_mode=d.get("permission_mode"), model=d.get("model"), model_why=d.get("model_why") or "", session_id=None, task=t.id,
+                                repo=d.get("repo"), starter_pid=me, starter_start=jobs.proc_start(me), **more), None
     except resources.NotNow as e:        # store on: the claim has the last word, nothing was changed
         _queue(t, str(e), waiting_for=e.names)
         return None, f"queued: {e} (`ccbridge tick` starts it when it is free)"
@@ -210,19 +209,20 @@ def start_task(t, cfg, window=True):
     _mast(t)                     # FAIL CLOSED: before any job exists
     bhome, bpy = beacon_paths(cfg)
     # lock order: the start lock, then a file's own lock (task.lock / meta.lock); never the other way round
-    wd, run = t.data["workdir"], t.data["beacon_run"]
+    wd, run, away = t.data["workdir"], t.data["beacon_run"], model_table.away(t.data, cfg)       # asks the server: not under the lock
     with resources.lock():       # the start lock: from the checks until the new job's meta is written
         d = t.data_now           # as it is now (a `task hold` may have changed its holds meanwhile)
-        job, why = _new_task_job(t, d, wd, run, bhome, bpy, cfg)
+        job, why = _new_task_job(t, model_table.fallen(d, away), wd, run, bhome, bpy, cfg, away)
         if job is None:
             return None, [why]
         try:
+            model_table.fall_back(t, d, cfg, away)       # only now: a queued task keeps its model
             t.add_job(job)
         except BaseException as e:
             fail_start(job, e)
             raise
     try:
-        localmodel.require_up(t, job, cfg)      # `--model local`: its server away or asleep ends the start here
+        localmodel.require_up(t, job, cfg)      # `--model local` with a refused address
         if d.get("worktree") and os.path.isdir(wd):
             # links are removed before a commit (task finish); a task continued after a refused merge needs them back
             if relinked := worktree.link(d["repo"], wd, d.get("linked") or []):
@@ -264,8 +264,7 @@ def start_task(t, cfg, window=True):
         if d.get("mast"):
             out += _wire_mast(t, job, wd, run)
         elif d.get("allow_labhand"):
-            warn = _mast_hook("--allow-labhand", "direct_denied_warning", wd) if ext.mast() else None
-            out += [warn] if warn else []
+            out += [w for w in [_mast_hook("--allow-labhand", "direct_denied_warning", wd) if ext.mast() else None] if w]
         if url := write_graph(cfg, t):
             t.update(graph_url=url)
         job.update(command=display_command(beacon_command(job.meta, append), append_prompt=append))
@@ -419,12 +418,13 @@ def set_holds(t, holds=(), clear=False, why="", no_mast=False):
     if kept:     # --allow-mac implies mac-desktop for as long as the task has Mac access: never dropped silently
         new = sorted(new + [resources.MAC])
     old = list(d.get("holds") or [])
+    model_table.hold(d, new)
     try:
         mast_lines = untrusted.hold_check(t, new, no_mast, why)     # refused before the holds change
     except untrusted.MastRefused as e:
         raise OrchestratorError(str(e)) from e
-    with tasks.together([t]):
-        t.update(holds=new, **({"hold_amounts": resources.amounts(new) or None} if tasks.on() else {}))
+    with resources.lock(), tasks.together([t]):         # the lock: no start between the look at its jobs and the change
+        t.update(holds=new, **model_table.gave_back(t), **({"hold_amounts": resources.amounts(new) or None} if tasks.on() else {}))
         t.log_decision("hold", t.id, f"holds: {', '.join(map(resources.shown, new)) or '(none)'} (was {', '.join(old) or '(none)'})", why)
     out = [f"task {t.id} holds {', '.join(map(resources.shown, new)) or 'nothing'} (was {', '.join(old) or 'nothing'})"] + added + mast_lines
     if kept:

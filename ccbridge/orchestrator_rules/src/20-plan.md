@@ -5,7 +5,7 @@ nodes: orchestrator, app
 step: plan
 - Look for prior art first, here and outside, and reuse it or say why not.
 - Write the steps to a new file in `~/.ccbridge/briefs/`, one per line: `- [ ] P<n>: wave <k>: <what must be true>`, each with `verify: <command>` or `note:` under it. The last step checks the whole.
-- Run `ccbridge plan new --checklist <file> --workdir <repo> --title "<title>"` and give Ve the link it prints. A step added later also carries its wave. Then name the plan with `ccbridge rename <plan> "<at most 48 characters>"`.
+- Run `ccbridge plan new --checklist <file> --workdir <repo> --title "<title>"` and give Ve the plan's name and the command it prints (`ccbridge app open <plan>`), never an address. A step added later also carries its wave. Then name the plan with `ccbridge rename <plan> "<at most 48 characters>"`.
 - Create every task with `--plan <plan>`. Record your own steps with `ccbridge plan add`, `start`, `evidence`, `close` and `propose`.
 - A wave holds tasks that neither depend on each other nor write the same files. Give work on the same files to one worker. Ve allows up to 24 jobs at once; ccbridge queues what goes beyond its setting `max_parallel`. Put cheap end-to-end probes first; the last wave integrates and tests the whole without fakes.
 - When tasks share names, formats or files, write them into one contract file first, and let every spec cite it.

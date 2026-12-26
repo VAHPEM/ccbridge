@@ -103,8 +103,7 @@ batch rule, notifications), `ccbridge/cli_overview.py` (`cmd_overview`, `cmd_ove
 
 **API** `overview_feed.build(now=None, cfg=None) -> dict` (cached `overview_feed.TTL = 5` s per process, keyed on
 the inputs' mtimes; never writes). `GET /api/overview.json` (webapi tuple `:321`, same `_send`: ETag / 304 / gzip,
-read-only, loopback Host like `/api/runs.json`; no cookie: the cookie path is `/api/term`, and runs.json already shows
-the same titles). Shape:
+read-only, no login, like `/api/runs.json`, which already shows the same titles). Shape:
 
 ```json
 {"schema": "ccbridge.overview/1", "generated": 1797080186.9, "running": 2,
@@ -222,8 +221,8 @@ files; one `ps`. The 5 s cache keeps board polls (every 5 s) at one build per wi
   `ccbridge plan priority <plan> <level> --ve-words "<verbatim>"`; keep one `ccbridge overview watch --once` running in the background.
 - **Role**: by ancestry only (`overview_ids.caller`), never env. `orch_ident.pane_of_dir` maps the Overview pane dir
   to identity `overview` (new constant `orch_ident.OVERVIEW`; `valid` accepts it), so `orch msg` and `whoami` work.
-- **API**: new `ccbridge/webterm_overview.py`: `POST /api/term/overview {"op": "open"|"restart"|"close"}` (cookie +
-  `X-CCB-Token` + own Origin, like `webterm_eureka.post`), `GET /api/term/overview` -> `{"key","pane":"ov","state",
+- **API**: new `ccbridge/webterm_overview.py`: `POST /api/term/overview {"op": "open"|"restart"|"close"}` (behind the
+  Terminal's login, like `webterm_eureka.post`), `GET /api/term/overview` -> `{"key","pane":"ov","state",
   "model","watch": bool}`. `webterm_eurekas.ws_pane` returns `"ov"` when `key == overview_ids.key()` and pane is `ov`;
   `webterm.repo_path` resolves that key to `home()`.
 - **First message** (fresh start and `termrestart.rearm` for this pane): "Start `ccbridge overview watch --once` in the
@@ -355,7 +354,7 @@ word in `test_runs_writer_delta.py`, no test name). Fakes: `tests/` home fixture
 - **pane** `tests/test_overview_pane.py` (class `OverviewPane*`): `command` argv (sonnet default, menu model wins,
   rules file, cwd = home); `eureka_ids.norm("ov")`; `overview_ids.caller` true only under the real host (pid + start
   time), false for a forged `CCBRIDGE_TERM_PANE` / `CCBRIDGE_ORCH` env and for another pane's host; `whoami` ->
-  `overview`; record + restore round trip; `only_watch("ccbridge overview watch")`; one pane dir per Mac.
+  `overview`; record + restore round trip; `only_watch("ccbridge overview watch")`; one pane dir per machine.
 - **relay** `tests/test_overview_relay.py` (class `OverviewRelay*`): T5 marked only with caller true AND verbatim
   typed turn; plain information for: caller false, forged env with caller false, text only in a tool_result /
   task-notification / system-reminder, too short, turn too old, second relay of the same turn to the same recipient;

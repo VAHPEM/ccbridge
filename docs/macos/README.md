@@ -64,34 +64,16 @@ What only a Mac has, moved out of the top `README.md`. The code is in `ccbridge/
   close itself is closed by the next `cleanup` (recognised by its script path and its
   `ccbridge cleanup · <stamp>` line). On other systems all of this is a no-op.
 
-## Autostart (launchd)
+## The run board
 
-**The run board at every login (autostart; on Linux: see Install on Linux).** Install the LaunchAgent once:
+A Mac has the command line but no run board: the board's window is a Linux program, and nothing else shows the board. So
+there is no Terminal tab and no Eureka pane here either. Tasks, jobs, reviews and merges work; `ccbridge board` and
+`ccbridge task show ID` print what the board would show. `ccbridge serve`, `ccbridge app` and `ccbridge autostart install` say
+"Linux only".
+
+An earlier ccbridge could install a LaunchAgent that started the board at every login. Take it away once:
 
 ```bash
-ccbridge autostart install     # writes ~/Library/LaunchAgents/com.vahpem.ccbridge.board.plist, loads it
-ccbridge autostart status      # plist there? loaded? does 127.0.0.1:8765 answer?
-ccbridge autostart uninstall   # unload and remove it (a running board keeps running)
+ccbridge autostart status      # names the agent when one is still there
+ccbridge autostart uninstall   # unload and remove it
 ```
-
-From then on, after every boot and login, Chrome can open `http://127.0.0.1:8765/` straight away: launchd runs
-`~/ccbridge/bin/ccbridge serve` once at login, which starts the board (the same `ensure_server` every ccbridge
-command uses, so a board running old code is still replaced from the main checkout) and exits; launchd never
-restarts or fights it (`RunAtLoad`, no `KeepAlive`). Output goes to `~/.ccbridge/autostart.log` (0600). The
-agent's PATH holds the python3 and git found when you installed it; re-run `install` after moving either. An agent
-installed before 4 Dec 2026 runs the board at background priority (`ps -o pri` of the server: 4), which makes it several
-times slower: re-run `install` once, then restart the board server (a running one, and its panes, keep the old
-priority). The
-Terminal tab still needs `ccbridge term open` once per browser (its cookie then lasts 30 days, renewed while the tab is used); the rest of the
-board needs nothing. `ccbridge serve` by hand does the same as the agent: start the board if it is not up.
-
-**The board is started by launchd whenever the agent is loaded.** macOS attributes a process's Automation requests
-(Apple Events: UTM, Finder) to its *responsible process*, inherited by everything it spawns. A board started from
-another program's tree (Desktop Commander's `node`, a pane) passes that on to every Terminal pane, which then can
-never be granted Automation (UTM `vm_status` OSStatus -1743). So with the agent installed for this checkout and
-`~/.ccbridge` and loaded, every board start or replacement (`serve`, `graph`, the restart after `task finish`)
-asks `launchctl kickstart -k gui/<uid>/com.vahpem.ccbridge.board` and waits for the board (a second start meanwhile
-waits for that kick, never kicks again); otherwise (or when that fails, or when the port / runs folder come from
-your environment rather than `config.json`, which the agent would not see) it starts the board directly and says why. `ccbridge doctor` shows `board started by launchd: yes / no`;
-on "no" it gives the fix (`launchctl kickstart -k gui/<uid>/com.vahpem.ccbridge.board`: the agent's run takes the
-board over; panes started before keep their old attribution until reopened).

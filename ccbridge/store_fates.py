@@ -80,7 +80,7 @@ table    brake        (pause|stopall)\.json
 table    kv           pause-models\.json|stopall-notrec\.json|stray_ack\.json|ab/[^/]+\.json
 dropped  -            stray_ack\.lock|ab/[^/]+\.lock|orders/[^/]+\.json
 file     -            (pause|stopall)-(private|wait)(-[^/]+)?\.json(\.corrupt)?
-file     -            api_share\.(json|lock)|ccbridge-anthropic-api\.cred
+file     -            api_(share|rest)\.(json|lock)|ccbridge-anthropic-api\.cred
 file     -            api-\d+-\d+-[^/]+/(s|token)
 file     -            config\.(json|lock)|resources\.lock|pause(-on|-item|-start|-step|-models)?\.lock|pause-(step|models)\.(log|pid)
 file     -            stopall\.lock|restartall\.lock|stopall\.drive\.lock|stopall-driver\.(log|pid)|stopall-bg/.+|launchlog\.jsonl

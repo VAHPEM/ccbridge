@@ -33,7 +33,7 @@ def _lab_reason(src):
     """Why `src` (task.json data or job fields) is lab work, else ""."""
     if src.get("mast"):
         return "a --mast task reads hostile samples"
-    if src.get("allow_labhand"):
+    if src.get("allow_labhand") or src.get("had_labhand"):      # now, or before it gave the lab back
         return "--allow-labhand: lab work on hostile samples"
     if LAB_HOLDS & set(src.get("holds") or []):
         return "it holds a lab VM"

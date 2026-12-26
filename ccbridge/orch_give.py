@@ -277,8 +277,9 @@ def _moved(rows, why):
 
 def finish():
     """Under adopt.lock: end a move that was killed halfway, with its records. -> (its sets, its why)."""
+    active = orch_adopt.noted_active()
     sets, why = orch_adopt.finish(move_mail)
-    return (_records(sets, why) if sets else []), why
+    return (orch_adopt.given_back(_records(sets, why), active) if sets else []), why
 
 
 def _records(sets, why):

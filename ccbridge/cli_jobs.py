@@ -118,6 +118,7 @@ def _billing_check(args, cfg):
         billing.check(args.billing, cfg=cfg)        # config worker_chrome gives the job Chrome: no API (F4)
     except billing.Refused as e:
         raise UsageError(str(e))
+    billing.tell(args.billing)
 
 
 def cmd_resume(args):

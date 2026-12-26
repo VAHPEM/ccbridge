@@ -52,13 +52,14 @@ def bring_back(cfg, by, due=False):
 
 def _one(p, kind, e, cfg, by, when, out):
     """One entry, under ITEM. -> its state ("gone": no longer listed; "held": a pause or an app came first)."""
+    from . import jobbrake
     e = next((x for x in pause.read()["stopped"][kind] if _same(x, e)), None)
     if e is None:
         return "gone"                           # Restart all took it, or a new pause listed it again
     name = pause._label(kind, e)
     if e.get("starting"):
         state, why = _cut_off(e, by)
-    elif _ending(kind, e["item"]):
+    elif jobbrake.unknown(kind, e["item"]) or _ending(kind, e["item"]):
         state, why = "wait", ENDING
     else:
         state, why = "go", None
@@ -115,7 +116,7 @@ def _ending(kind, x):
     from . import jobs, pause_step, reqbg_stopall, stopall_bg
     if kind == "jobs":
         j = jobs.Job(config.jobs_dir() / x["job"])
-        return j.p("stop.requested").exists() and j.status() in jobs.ACTIVE
+        return j.stop_asked and j.status() in jobs.ACTIVE
     if kind != "bg" or not x.get("stopping"):
         return False
     if x.get("kind") == "reqbg":
@@ -136,8 +137,9 @@ def _drop(kind, x):
 
 def _cut_off(e, by):
     """An entry marked `starting`: whether its process runs decides; by hand it starts once that was said."""
-    from . import stopall_bg
-    table, plain = stopall_bg.osl.ps(True), stopall_bg.osl.ps(False)
+    from . import procenv, stopall_bg
+    table = stopall_bg.osl.ps(True)
+    plain = procenv.plain(table, stopall_bg.osl.ps)
     if table is None or plain is None:
         return "kept", "ps failed: could not look whether its last start runs"
     x = e["item"]
@@ -150,8 +152,10 @@ def _cut_off(e, by):
 
 def _start(p, kind, e, cfg, by, when):
     """-> ("started" | "skipped" | "failed" | "kept" | "hand" | "held" | "wait", why). "hand": only a person can."""
-    from . import jobs, jobtokens, pause_step, resources, tasks
-    x = dict(e["item"])
+    from . import jobbrake, jobs, jobtokens, pause_step, resources, tasks
+    x, why = jobbrake.item(e["item"]) if kind == "jobs" else (dict(e["item"]), None)
+    if why:
+        return "skipped", why
     if kind == "runs":
         return pause_step.resume_run(x)
     if kind == "bg":
@@ -182,7 +186,7 @@ def _start(p, kind, e, cfg, by, when):
         x["note"] = NOTE                        # a bare job's prompt speaks of the pause, not of Stop all
         if j.meta.get("kind") != "claude" or not j.meta.get("session_id"):
             return "hand", f"a {j.meta.get('kind')} job without a session to resume: start it again by hand"
-        if any(c.meta.get("parent") == x["job"] and _ran(c) for c in jobs.all_jobs()):
+        if any(_ran(c) for c in jobs.where("parent", x["job"])):
             return "skipped", "resumed already"     # an earlier try died between the start and the list
     return p.start(kind, x, cfg, by, when)
 

@@ -40,7 +40,7 @@ import shlex
 import sys
 import time
 
-from . import (config, eureka_ids, eureka_store, jobs, repoid_now, termnotify, termrestart, termsess, termwait, webread,
+from . import (config, eureka_ids, eureka_store, jobfind, jobs, repoid_now, tasks, termnotify, termrestart, termsess, termwait, webread,
                webruns)
 
 QUIET_FOR = 120.0               # seconds without any activity before a repo counts as quiet
@@ -169,13 +169,14 @@ class Work:
     def __init__(self):
         self.ids, self.tasks, self.jobs, self.reqs, self.live = {}, {}, {}, {}, {}
         renames, root = repoid_now.rows(), config.tasks_dir()
-        for name in os.listdir(root) if root.is_dir() else ():
-            d = webread.read_json(str(root / name / "task.json"))
+        on = tasks.on()             # no answer raises: whoever makes this look then knows nothing, which is never "quiet"
+        for d in [t.data for t in tasks.all_tasks()] if on else [webread.read_json(str(root / name / "task.json"))
+                                                                for name in (os.listdir(root) if root.is_dir() else ())]:
             if d:
                 self.tasks.setdefault(self._id(webruns.repo_now(d, renames).get("repo")), []).append(d)
         root = config.jobs_dir()
-        for name in os.listdir(root) if root.is_dir() else ():
-            m = webread.read_json(str(root / name / "meta.json"))
+        for name, m in [(j.id, m) for j, m in jobs.recorded_live()] if on else [
+                (name, webread.read_json(str(root / name / "meta.json"))) for name in (os.listdir(root) if root.is_dir() else ())]:
             if m and not m.get("task"):
                 for top in self._above(m.get("cwd")):
                     self.jobs.setdefault(top, []).append((name, m.get("status")))
@@ -214,7 +215,7 @@ class Work:
         return self.live[jid]
 
     def _last_runs(self, js):
-        meta, status = webruns.job_state(js[-1]) if js else (None, None)
+        meta, status = jobfind.state(js[-1]) if js else (None, None)
         return meta is not None and self._runs(js[-1], status)
 
     def repos(self):

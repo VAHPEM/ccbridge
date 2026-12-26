@@ -7,7 +7,7 @@ import math
 import sys
 import time
 
-from . import config, orchestrator, pause, pause_ollama
+from . import config, orch_base, orchestrator, pause, pause_ollama
 
 _sleep = time.sleep
 
@@ -29,7 +29,7 @@ def add_parsers(sub):
 
 
 def running_holders():
-    """{resource: n jobs} of the live jobs that hold a resource now ([] on any failure: the line is still right)."""
+    """{job: its resources} of the live jobs that hold one now ({} on a failure: the line is still right; None: the store does not answer)."""
     try:
         from . import resources
         jobs_ = {}
@@ -37,6 +37,8 @@ def running_holders():
             for j, _ in js:
                 jobs_.setdefault(j.id, set()).add(res)
         return jobs_
+    except orch_base.OperationFailed:
+        return None
     except Exception:  # noqa: BLE001 - a hold's line never breaks for its count
         return {}
 
@@ -44,6 +46,8 @@ def running_holders():
 def count_text():
     """'1 running job that holds gpu goes on' for the running jobs that hold a resource; '' when none."""
     held = running_holders()
+    if held is None:
+        return "which jobs go on is not known: the store does not answer"
     if not held:
         return ""
     res = ", ".join(sorted(set().union(*held.values())))

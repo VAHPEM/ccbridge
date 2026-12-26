@@ -16,11 +16,14 @@ import store_cluster
 import test_ccbridge
 from timing_gate import sitecustomize
 
-from ccbridge import box, config, mergeq, orch_base, orch_ident, store, store_kv, store_people, tasks
+from ccbridge import box, config, jobs, mergeq, orch_base, orch_ident, reqbg_proc, store, store_jobs, store_kv, store_people, tasks
 
 GONE = ("task.json", "spec.md", "checklist.md", "decisions.md", "progress.md", "decisions.json", "review_need.json", "task.lock", "decisions.lock")
 EUREKA_GONE = ("goal.json", "req.json", "idea.json", "bg.json", "brief.md", "clarifications.md", "rule.json", "analysis.json", "result.json", "result.md",
                "observations.jsonl", "ids.json", "ids.lock", "reqs.lock", "goal.lock", "req.lock", "bg.lock", "idea.lock", "handoffs")
+
+
+JOB_GONE = ("meta.json", "meta.lock", "result.json", "stop.requested", "child.pid")
 
 
 def turn_on(home):
@@ -37,6 +40,18 @@ def turn_on(home):
     return db
 
 
+def client_env():
+    """What a process started by a test needs to find the store's client."""
+    return {sitecustomize.STORE_ENV: store_cluster.client(), "PYTHONPATH": os.pathsep.join([sitecustomize.HERE, str(store_cluster.ROOT)])}
+
+
+def runs_find_the_client(monkeypatch):
+    """The wrapper of a REQ's run is a process of its own, and the environment of a run lets no PYTHONPATH through. Without its client it cannot
+    write its record and gives up a moment after its start (right so): a test then sees a run only when it looks before that."""
+    real, more = reqbg_proc.spawn, client_env()
+    monkeypatch.setattr(reqbg_proc, "spawn", lambda rid, name, token, argv, cwd, e, *out: real(rid, name, token, argv, cwd, dict(e, **more), *out))
+
+
 def eureka_files(home):
     return sorted(str(p) for p in (home / "eureka").rglob("*") if p.name in EUREKA_GONE)
 
@@ -48,8 +63,7 @@ class StoreOn:
         def base(test):                             # before a subclass's setUp makes its first task
             real(test)
             test.db = turn_on(test.home)
-            test.env.update({sitecustomize.STORE_ENV: store_cluster.client(),
-                             "PYTHONPATH": os.pathsep.join([sitecustomize.HERE, str(store_cluster.ROOT)])})
+            test.env.update(client_env())
             for p in (mock.patch.object(orch_base, "refuse_inside_worker"),     # this process may be a job's: a suite in the merge queue
                       mock.patch.object(box, "on", lambda cfg=None: False)):
                 p.start()
@@ -60,6 +74,7 @@ class StoreOn:
     def tearDown(self):
         try:
             left = [str(p) for name in GONE for p in (self.home / "tasks").glob("*/" + name)] + eureka_files(self.home)
+            left += [str(p) for name in JOB_GONE for p in (self.home / "jobs").glob("*/" + name)]
             self.assertEqual(left, [], "files whose place is a table")
         finally:
             super().tearDown()
@@ -80,8 +95,7 @@ class QueueOn:
     def write_cfg(self, **more):
         if not hasattr(self, "db"):                 # the first of `setUp`: the home is there, no task yet
             self.db = turn_on(self.home)
-            os.environ.update({sitecustomize.STORE_ENV: store_cluster.client(),      # a detached runner's; `setUp` puts them back
-                               "PYTHONPATH": os.pathsep.join([sitecustomize.HERE, str(store_cluster.ROOT)])})
+            os.environ.update(client_env())             # a detached runner's; `setUp` puts them back
             self.addCleanup(self.db.drop)
             self.addCleanup(store.close)
             p = mock.patch.object(box, "on", lambda cfg=None: False)
@@ -144,6 +158,19 @@ def saved(t):
     return [t.stamp(), t.data, t.read("decisions.md")]
 
 
+def job_record(jid, doc):
+    """A job `jid` whose record says `doc`, made or changed, its times as given: meta.json, or its row."""
+    j = jobs.Job(config.jobs_dir() / jid)
+    j.dir.mkdir(parents=True, exist_ok=True)
+    if not tasks.on():
+        jobs.write_json(j.p("meta.json"), doc)
+        return j
+    if not j.known:
+        store_jobs.create(j, dict({"kind": "beacon", "id": jid}, **dict(doc, status="starting")))
+    j.update(**doc)
+    return j
+
+
 def book(t, text):
     """A decisions book that says just `text` (store on: after its title)."""
     if tasks.on():
@@ -181,8 +208,8 @@ DOCS = {"stray_ack.json": lambda: "stray_ack", "stopall-notrec.json": lambda: "s
 
 
 @contextlib.contextmanager
-def down(home):
-    """The server of this home is away: its socket's folder is an empty one."""
+def down(home, db=None):
+    """The server of this home is away: its socket's folder is an empty one. With `db` other processes lose their connections too."""
     p = os.path.join(str(home), "store", "server.json")
     with open(p, encoding="utf-8") as fh:
         was = fh.read()
@@ -190,10 +217,13 @@ def down(home):
     os.makedirs(empty, exist_ok=True)
 
     def put(text):
-        with open(p, "w", encoding="utf-8") as fh:
+        with open(p + ".new", "w", encoding="utf-8") as fh:
             fh.write(text)
+        os.replace(p + ".new", p)               # whole for a runner that reads it now
         store.close()
     put(json.dumps(dict(json.loads(was), run=empty)))
+    if db is not None:
+        db.admin("SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = current_database() AND pid <> pg_backend_pid()")
     try:
         yield
     finally:

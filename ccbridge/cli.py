@@ -10,7 +10,7 @@ re-exports every name (`ccbridge.cli.X`) and holds `main`."""
 import subprocess
 import sys
 
-from . import __version__, config, digest, eureka_role, jobs, orchestrator, resources, tasks, view, windows  # noqa: F401
+from . import __version__, config, digest, eureka_role, jobs, orchestrator, resources, tasks, view  # noqa: F401
 from . import cli_next, cli_rules, orch_ident, orch_owner, repoid, watch_round
 from .orchestrator import OperationFailed, OrchestratorError
 from .worktree import GitError

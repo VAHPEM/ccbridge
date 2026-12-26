@@ -102,7 +102,8 @@ def _ps(cmd, until=None):
         f = ln.split(None, 8)                    # pid ppid pgid + lstart's 5 words + command (and environment)
         if len(f) >= 8 and all(x.isdigit() for x in f[:3]):
             rows[int(f[0])] = (int(f[1]), int(f[2]), fix(f[3:8]), f[8] if len(f) > 8 else "")
-    return rows
+    from . import procenv
+    return procenv.named(rows, 3)
 
 
 def ancestry(pid=None, table=None):

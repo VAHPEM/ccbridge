@@ -325,7 +325,7 @@ def work_end(t):
     if job is None:
         return None
     try:
-        return float(job.meta.get("ended_ts") or os.stat(job.p("meta.json")).st_mtime)
+        return float(job.meta.get("ended_ts") or job.touched)
     except (OSError, TypeError, ValueError):
         return None
 

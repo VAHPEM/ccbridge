@@ -136,7 +136,8 @@ class TestLinuxTid(Base):
 
     def test_linux_tid_no_bare_liveness_kill_left(self):
         bare = re.compile(r"os\.kill\(.+, *0\)")
-        hits = [f"{p.name}: {ln.strip()}" for p in sorted((ROOT / "ccbridge").glob("*.py"))
+        code = ROOT / "ccbridge"
+        hits = [f"{p.relative_to(code).as_posix()}: {ln.strip()}" for p in sorted(code.glob("*.py")) + sorted((code / "macos").glob("*.py"))
                 for ln in p.read_text(encoding="utf-8").splitlines() if bare.search(ln) and "`os.kill" not in ln]
         self.assertEqual(hits, ["proctree.py: os.kill(pid, 0)"])
 

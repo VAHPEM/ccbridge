@@ -14,7 +14,7 @@ from store_both import QueueOn
 from test_merge_queue import MQBase
 from test_store_merge_away import Away
 
-from ccbridge import jobs, mergeq, proctree, stopall_merge, stopall_parts, tasks
+from ccbridge import jobs, jobstop, mergeq, proctree, stopall_merge, stopall_parts, tasks
 
 
 def until(fn, seconds=30):
@@ -41,7 +41,7 @@ class TestRealRunner(Away):
         until(self.runs)
         r = stopall_merge.runner("proj")
         self.addCleanup(stopall_merge._send, r["pid"], signal.SIGKILL)
-        below = jobs.descendants(r["pid"])
+        below = jobstop.descendants(r["pid"])
         self.assertTrue(below)
         for p in below:
             self.addCleanup(stopall_merge._send, p, signal.SIGKILL)

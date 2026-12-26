@@ -9,7 +9,7 @@ import os
 import threading
 import time
 
-from . import config, jobs, mergeq, overview_logs, repoid, repoid_now, tasks, webparts, webread
+from . import config, jobfind, jobs, mergeq, overview_logs, repoid, repoid_now, tasks, webparts, webread
 from .orch_adopt import clean_text
 
 SCHEMA = "ccbridge.overview/1"
@@ -335,18 +335,13 @@ def job_events(since, live):
     from .orch_board import STALL_WHYS
     out = []
     with jobs.ps_snapshot():
-        for j in jobs.all_jobs():
-            mt = _mtime(j.p("meta.json"))
-            old = not mt or mt < since          # an old meta matters only while recorded active (never ended)
-            if old and j.p("result.json").exists():
-                continue
-            m = j.meta
+        for j, old, m in jobfind.changed(since):
             if old and m.get("status") not in jobs.ACTIVE:
                 continue
             tid = _s(m.get("task"))
             repo, plan, who = repo_name(m.get("repo") or m.get("cwd")), plan_short(tid), short(tid) or j.id
             why, ended = _s(m.get("why")), _num(m.get("ended_ts"))
-            st = j.status(m) if m.get("status") in jobs.ACTIVE else None
+            st = j.status(m) if m.get("status") in (*jobs.ACTIVE, "lost") else None     # store on: a next start in its tree records `lost`
             if st in jobs.ACTIVE:
                 live.add(tid)
             if any(why.endswith(s) for s in STALL_WHYS) and ended:

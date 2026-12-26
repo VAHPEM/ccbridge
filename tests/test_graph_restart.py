@@ -144,6 +144,18 @@ class TestGraphRestart(GraphBase):
         (root / "plugins" / "x" / "d.py").write_text("D = 1\n")    # the old in-tree place: not loaded, not counted
         self.assertEqual(graphserver.fingerprint(pkg), seen[-1])
 
+    def test_graph_restart_fingerprint_covers_macos_folder(self):
+        """A Mac's board and merge runner load `ccbridge/macos/`: a change there is new code, under its own name."""
+        pkg = self.tmp / "tree" / "ccbridge"
+        (pkg / "macos").mkdir(parents=True)
+        (pkg / "a.py").write_text("A = 1\n")
+        seen = [graphserver.fingerprint(pkg)]
+        (pkg / "macos" / "a.py").write_text("A = 1\n")
+        seen.append(graphserver.fingerprint(pkg))
+        (pkg / "macos" / "a.py").write_text("A = 2\n")
+        seen.append(graphserver.fingerprint(pkg))
+        self.assertEqual(len(set(seen)), 3)
+
     def test_graph_restart_fingerprint_plugin_default_dirs(self):
         """No `plugins` in the config: the default dirs ext loads (in the suite: the plugin checkouts)."""
         from ccbridge import ext

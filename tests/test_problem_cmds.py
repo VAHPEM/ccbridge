@@ -12,6 +12,7 @@ from unittest import mock
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import box_hides  # noqa: E402
 from test_ledger_timeout import LABHAND, PlanBase, _gone  # noqa: E402
 from test_tasks import git  # noqa: E402
 
@@ -217,7 +218,7 @@ class TestRealBeacon(ProblemBase):
     """The helper ops against beacon's real Ledger (~/labhand's checkout, read only; the run lives in /tmp)."""
 
     @unittest.skipUnless((LABHAND / "beacon" / "ledger.py").exists(),
-                         f"needs the real beacon checkout at {LABHAND} (not present on this machine)")
+                         box_hides.why(f"needs the real beacon checkout at {LABHAND} (not present on this machine)"))
     def test_orch_problem_add_real_beacon_ops(self):
         for approval in ("human", "auto"):
             run, wd = self.tmp / f"run-{approval}", self.tmp / f"wd-{approval}"
@@ -448,7 +449,7 @@ class TestCheckRound2(ProblemBase):
         self.assertNotIn("BEACON_WATCHDOG", seen)
 
     @unittest.skipUnless((LABHAND / "beacon" / "ledger.py").exists(),
-                         f"needs the real beacon checkout at {LABHAND} (not present on this machine)")
+                         box_hides.why(f"needs the real beacon checkout at {LABHAND} (not present on this machine)"))
     def test_orch_check_env_plan_matches_real_beacons_verify(self):
         """The real beacon runs a plan's verify (ledgerio propose) and ccbridge runs the pre-check: same command,
         same directory, same environment apart from the candidate."""

@@ -154,6 +154,10 @@ None here yet; layout from `eureka_store.py`.
 | `mergeq/<repo>/runner.log` | mergeq | a person | append | 0 | for ever | file: must work when the store does not |
 | `mergeq/<repo>/suite.json` | mergeq_patch | mergeq_run, stop | per suite run | 59 | rewritten | table `merge_batches` (`suite_pid`, `suite_start`) |
 | `mergeq/<repo>/runs/<batch>-<n>.out`, `<batch>-<n>-alone.out`, `<batch>-<n>-together.out`, `<batch>-<n>-short.out`, `<batch>-<n>-culprit.out` | mergeq_run, mergeq_patch | merge status, a person | each suite run | 4.2k | newest 5 batches | file: raw output of a child |
+| `mergeq/<repo>/outside.lock` | mergeq_outside, mergeq | stopall_merge | the life of a run outside the box | 60 | for ever | file: a process's life |
+| `mergeq/<repo>/outside.pid`, `outside.log` | mergeq | a person | per run | 7 | rewritten; for ever | file: as `runner.*` |
+| `mergeq/<repo>/runs/<batch>-0-outside.out` | mergeq_outside | merge status, a person | each run outside the box | 1k | newest 5 batches | file: raw output of a child |
+| `mergeq/<repo>/outside/wt/*` | mergeq_outside | the tests outside the box | each such run | 27M | removed after it | file: a git worktree |
 | `mergeq/<repo>/wt/*` | mergeq_run | the suite | each batch | 27M in all | rewritten | file: a git worktree |
 | `config.json` | config | everything | when Ve changes it | 5.4k | for ever | file: a person edits it |
 | `config.lock` | config | - | each `config` write | 0 | for ever | file: goes with config.json |

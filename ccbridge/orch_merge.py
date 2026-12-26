@@ -5,8 +5,8 @@ queue holds work and none runs (a batch whose runner died is re-run from the sta
 import os
 import time
 
-from . import (joinmerge, jobs, merge_gate, mergeq, mergeq_clones, mergeq_store, mergetry, orch_ident, orch_owner, orch_person, repoid, resources,
-               review_need, tasks)
+from . import (joinmerge, jobs, merge_gate, mergeq, mergeq_clones, mergeq_outside, mergeq_store, mergetry, orch_ident, orch_owner,
+               orch_person, repoid, resources, review_need, tasks)
 from .orch_base import OrchestratorError, refuse_inside_worker
 from .orch_finish import finish_checks
 
@@ -223,6 +223,7 @@ def status_of(n, st, log=False):
                    + ("" if alive else " (runner gone: the next tick / watch / enqueue re-runs it)"))
     for res in (st.get("results") or [])[-STATUS_RESULTS:]:
         out.append(f"  {res.get('when')} {mergeq.event_line(res)}")
+    out += [f"  {ln}" for ln in mergeq_outside.lines(st)]
     path = mergeq.qdir(n) / "events.log"
     if log:
         out += [f"  {ln}" for ln in mergeq_store.log_tail(n)]

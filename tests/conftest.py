@@ -10,6 +10,7 @@ import sys
 import tempfile
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import box_hides  # noqa: E402
 import hermetic_env  # noqa: E402
 import leftovers  # noqa: E402
 import ollama_guard  # noqa: E402
@@ -92,6 +93,19 @@ def pytest_terminal_summary(terminalreporter, exitstatus, config):
     if _REAL_TERM.line():
         terminalreporter.write_line(_REAL_TERM.line())
     leftovers.pytest_terminal_summary(terminalreporter)
+    box_hides.summary(terminalreporter)
+
+
+@pytest.hookimpl(hookwrapper=True)
+def pytest_runtest_makereport(item, call):
+    """What the box hides from a test is counted, and has to be run elsewhere (`box_hides.check`)."""
+    box_hides.check((yield).get_result())
+
+
+@pytest.hookimpl(hookwrapper=True)
+def pytest_make_collect_report(collector):
+    """The same for a file that skips as a whole (`pytest.skip` or `importorskip` at module level): it has no test report."""
+    box_hides.check((yield).get_result())
 
 
 @pytest.fixture(autouse=True)

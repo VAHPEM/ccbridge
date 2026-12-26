@@ -11,6 +11,7 @@ from pathlib import Path
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import box_hides  # noqa: E402
 from testenv_world import ENV, World, end, wait_for, write  # noqa: E402
 
 BASE = "python:3.13-alpine"
@@ -67,7 +68,7 @@ def ready():
 @pytest.fixture
 def w(tmp_path):
     if not ready():
-        pytest.skip(f"no Docker, or {BASE} is not on this machine")
+        pytest.skip(box_hides.why(f"no Docker, or {BASE} is not on this machine"))
     name = f"livetest{os.getpid()}"
     # its own user, entry point and volume: none of them counts
     world = World(tmp_path, name, dict(ENV, command=["python"], default=["probe.py"], inputs=["third_party"], timeout=60),

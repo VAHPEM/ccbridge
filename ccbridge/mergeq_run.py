@@ -17,7 +17,7 @@ import sys
 import time
 import traceback
 
-from . import config, merge_gate, mergeq, mergeq_store, mergeq_yield, orchestrator, pause, stopall, tasks, worktree
+from . import config, merge_gate, mergeq, mergeq_outside, mergeq_store, mergeq_yield, orchestrator, pause, stopall, tasks, worktree
 from . import mergeq_clones as clones, mergeq_patch as mp
 from .mergeq import requeue_front
 from .mergeq_take import _arbiter, take  # noqa: F401 - the tests' names for them
@@ -235,7 +235,8 @@ def _merge(run, base, entries, tested):
                  "unchanged, re-test")
         return entries
     ff = {"head": tested["head"], "tree": tested["tree"], "ts": time.time(), "repo": str(run.repo),
-          "branch": run.branch, "out": tested["out"], "commits": {e["task"]: e["commit"] for e in entries}}
+          "branch": run.branch, "out": tested["out"], "commits": {e["task"]: e["commit"] for e in entries},
+          "outside": mergeq_outside.seen(base, tested["out"], run.cfg)}
     if mergeq_store.db():
         ff["was"] = {e["task"]: [e["head"], clones.mark(e["status"])] for e in entries}
     mergeq_store.about_to(run.name, ff)                   # store on: before main moves, so a merge is never repeated
@@ -295,6 +296,7 @@ def _close(cfg, name, bid, entries, ff, n, after=""):
             err = err or ex
     for ln in orchestrator.restart_board(cfg, ff["repo"]):      # once per batch
         mergeq.log_quiet(name, f"{bid}: {ln}")
+    mergeq_outside.after(cfg, name, bid, ff, [e["task"] for e in entries])      # a process of its own: the next batch does not wait
     if err:
         raise err
 

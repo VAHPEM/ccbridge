@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """git outside the box, on a tree that a boxed worker wrote: nothing of the worker's may run there. Every git call of `worktree`,
-`review_need`, `mergetry` and `mergeq_patch` gets its command line here (`argv`); with the box off it is the plain one, except inside
+`review_need`, `mergetry`, `mergeq_patch` and `mergeq_outside` gets its command line here (`argv`); with the box off it is the plain one, except inside
 `always()` (`joinmerge`).
 
 What a tree can make git run, and what stops it:

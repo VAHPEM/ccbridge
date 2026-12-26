@@ -446,7 +446,7 @@
         const fit = new Fit();
         t.loadAddon(fit);
         t.open(elem);
-        const offIme = imeInput(t, elem);
+        const offIme = imeInput(t, elem), offSelect = L.termSelect ? L.termSelect(t, elem) : () => {};      // term_select.js
         return {
           write(b, done) { t.write(b, done); },     // done: once xterm parsed it (a resize must wait for that)
           resize(cols, rows) { t.resize(cols, rows); },
@@ -470,7 +470,7 @@
           bottom() { t.scrollToBottom(); },
           focus() { t.focus(); },
           setTheme(th) { t.options.theme = th; },
-          dispose() { offIme(); t.dispose(); },
+          dispose() { offIme(); offSelect(); t.dispose(); },
         };
       },
     };

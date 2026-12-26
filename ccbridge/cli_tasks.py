@@ -16,7 +16,7 @@ MODEL_HINT = ("model: default (opus). Mechanical work (docs, integration, small 
 # --- tasks --------------------------------------------------------------------------------------
 def _holds_arg(values):
     try:
-        return resources.parse(values)
+        return resources.asked(values)[0]     # as the task will hold them: for the checks before it exists
     except resources.ResourceError as e:
         raise UsageError(str(e))
 
@@ -73,7 +73,7 @@ def cmd_task_new(args):
         cfg, args.repo, title, spec, checklist, worktree_mode=args.worktree, links=args.link or [],
         model=args.model or "", mode=check_mode(args.permission_mode) if args.permission_mode else None,
         sets=args.set or [], allow_labhand=args.allow_labhand, allow_mac=allow_mac, window=not args.no_window,
-        holds=holds, mast_policy=mast_policy, mast_auto=mast_rec, plan=plan, chrome=args.chrome,
+        holds=args.hold, mast_policy=mast_policy, mast_auto=mast_rec, plan=plan, chrome=args.chrome,
         no_ab=bool(getattr(args, "no_ab", False)), extra=extra or None, **rq)
     print("\n".join(mast_lines + lines))
     print(f"  dossier {t.dir}")
@@ -192,7 +192,7 @@ def show_parts(cfg, t):
         say("browser " + (f"off: {off}" if off else "on (--chrome)"))
         say("billing " + billing.label(billing.with_chrome(cfg, d)) + " (next job; `task continue --billing`)")
     if t.status() == "queued":
-        why = resources.reason(resources.blockers(t.id, holds)) if holds else ""
+        why = resources.reason(resources.blockers(t.id, resources.claims(d)))
         say("queued: " + (why or "waiting for a free slot (`ccbridge tick` starts it)"))
     if t.status() == tasks.HELD:
         say(f"held: not started; read its spec, then `ccbridge task continue {t.id}`")

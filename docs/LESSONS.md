@@ -2085,6 +2085,19 @@ How Terminal.app starts, keeps and names windows (macOS): `docs/macos/LESSONS.md
   a test that wants a board calls `board_http.allow_board`, which also ends it.
   **Rule:** a suite that is green only while the user's own program runs is not hermetic: run it once without that program.
 
+## A selection in xterm.js that vanished by itself (26 Dec 2026)
+- **Trap:** xterm.js counts a mouse report as the user's input, and input ends the selection. With mode 1003 on, the first
+  hover after a drag cleared the highlight. It also clears it, and ends a drag under way, at every DECSET of a mouse mode,
+  even one that is already on; a program may send those at any time.
+- **Trap:** the selection is a place, not a text: after the program printed there, the copy was the new text.
+- **Trap:** the first repair played the press again after every `CSI ? h/l`, also for a hidden cursor. xterm starts an
+  interval timer at each press, so every frame during a drag left one running, and after a scroll the press hit other text.
+- **Now:** `web/term_select.js` keeps the text of the release, puts the highlight back after a hover, and keeps xterm from
+  ending a drag at a mouse mode, so nothing is played again.
+- **Rule:** a test of a selection moves the mouse, prints over it and sets the modes again before it copies, and prints
+  whole frames (cursor, synchronized output, a scroll) while the button is down. In
+  `Input.dispatchMouseEvent` a `mouseMoved` with `button="left"` is a drag; a hover needs `button="none"`.
+
 ## A test that passed only while its process was dying (26 Dec 2026)
 - **Trap:** a detached process of a test had no way to the store's client. It gave up a moment after its start, and the test was
   green when it looked before that. It read like a race of `ps`, and so did "gone", "0 rows" and "started twice".

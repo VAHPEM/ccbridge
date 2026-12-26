@@ -60,7 +60,8 @@ class RunSuiteBase(unittest.TestCase):
     def run_suite(self, *args, cmd=None, **env):
         e = {k: v for k, v in os.environ.items() if not k.startswith("CCBRIDGE_")}
         e.update(PATH=f"{self.bin}{os.pathsep}{os.environ.get('PATH', '/usr/bin:/bin')}", HOME=str(self.home),
-                 FAKE_LOG=str(self.log), CCBRIDGE_SUITE_JOBS="1", **env)    # in parallel: tests/test_fastsuite.py
+                 FAKE_LOG=str(self.log), CCBRIDGE_SUITE_JOBS="1", CCBRIDGE_SUITE_TMP="shared", **env)    # in parallel:
+        # tests/test_fastsuite.py; a private /tmp: tests/test_suite_tmp.py
         argv = list(cmd) if cmd else [str(SCRIPT), *args]
         return subprocess.run(argv, cwd=self.tree, env=e, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                               universal_newlines=True, timeout=60, stdin=subprocess.DEVNULL)

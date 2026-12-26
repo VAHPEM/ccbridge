@@ -111,7 +111,7 @@ def test_store_panes_a_poll_asks_the_same_few_questions_for_any_number_of_plans(
     make(repo, "work", plan=ps[1].id)
     poll()                                              # the index is made
     name, few = poll()
-    assert name == "P2: plan 1 +1"
+    assert name == "1 · plan 1 +1"
     ps += [make(repo, f"plan {i}", mode="plan", status="active") for i in range(2, 12)]
     for p in ps:
         make(repo, "of it", plan=p.id, req="REQ-7")

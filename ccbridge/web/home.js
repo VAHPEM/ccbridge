@@ -101,13 +101,13 @@
     }
     function paintPlans(plans, now) {
       const rows = plans.map((p) => [p, M.planWhen(p, now)]);
-      part("plans", P.plans.body, [S.homeErr && !S.home, rows.map(([p, w]) => [p.id, p.title, M.planSub(p), p.state, p.now, w, p.done, p.total, p.tasks.map((t) => t.state)])],
+      part("plans", P.plans.body, [!S.home, S.homeErr && !S.home, rows.map(([p, w]) => [p.id, p.title, M.planSub(p), p.state, p.now, w, p.done, p.total, p.tasks.map((t) => t.state)])],
         () => (!S.home ? [wait()] : !plans.length ? [none("No plan is open.")] : rows.map(([p, w]) => keyed(add(link(p.link, "hplan"),
           add(el("span", "hpn"), attr(el("b", null, p.title), { title: p.title }), attr(el("small", null, M.planSub(p)), { title: M.planSub(p) })),
           add(el("span", "hpp"), cells(p), attr(el("span", "hnow", p.now), { title: p.now })),
           el("span", "hnum", p.done + " of " + p.total), el("span", "hwhen", w),
           add(el("span", "hst p-" + p.state), deco("hdot"), el("span", null, M.PLAN_WORD[p.state] || p.state))), p.id))));
-      part("plansnote", P.plans.note, plans.length > 0, () => (plans.length ? legend([["s-done", "done"], ["s-review", "in review"], ["s-merge", "to merge"],
+      part("plansnote", P.plans.note, [!S.home, plans.length > 0], () => (plans.length ? legend([["s-done", "done"], ["s-review", "in review"], ["s-merge", "to merge"],
         ["s-working", "working"], ["s-needs_you", "needs you"], ["s-waiting", "waiting"]]) : []));
     }
     function legend(items) { return items.map(([cls, word]) => add(el("span", "hkey"), deco(cls), el("span", null, word))); }

@@ -214,7 +214,7 @@ def build_parser():
     p.add_argument("--allow-passing", action="store_true", help="accept a verify that already passes today")
     p.add_argument("--why", required=True)
     p.set_defaults(fn=cmd_problem_set_verify)
-    add_review_parsers(sub)     # review new / apply
+    add_review_parsers(sub, tsub)     # review new / apply, task round
     p = sub.add_parser("pick", help="choose which open node goes next")
     p.add_argument("task")
     p.add_argument("node")

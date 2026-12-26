@@ -55,6 +55,7 @@ def cmd_task_new(args):
     except untrusted.MastRefused as e:     # ext.MastUnavailable too: the plugin absent or broken
         raise UsageError(str(e))
     _billing_check(bill, args, holds, mast_policy is not None)     # ... nor for work Mast was chosen for
+    billing.tell(bill)
     extra = dict({"billing": bill} if bill else {}, **cli_next.fields(args), **({"allow_desktop": True} if desk.given(vars(args)) else {}))
     if args.small:
         if mast_policy is not None:      # a lab hold

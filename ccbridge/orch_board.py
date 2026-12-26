@@ -3,7 +3,7 @@
 import os
 import time
 
-from . import (apiday, boardrows, config, digest, eureka_sleep, eureka_store, ext, helper_quiet, jobs, jobtokens, ledgerio, logs, orch_decisions, orch_quiet,
+from . import (api_rest, apiday, boardrows, config, digest, eureka_sleep, eureka_store, ext, helper_quiet, jobs, jobtokens, ledgerio, logs, orch_decisions, orch_quiet,
                orch_reqclose, orch_reqtasks, names, orch_headsup, pause, pause_step, repoid_now, resources, review_need, small_path, stopall, stream, tasks, tmpspace, watch_round)
 from .orch_base import OrchestratorError, ledger_state
 from .orch_tasks import start_task
@@ -389,7 +389,7 @@ def _tick_items(cfg, window, only=None, factory=True):
         started += more
     from . import orch_person
     # a live job waiting for the usage limit: a job started now on the same account would hit the same wall
-    walls = apiday.Walls(cfg, usage_waits(cfg))
+    walls = api_rest.Walls(cfg, usage_waits(cfg))
     for t in [] if held else resources.queued_ordered(cfg=cfg):     # arbiter's order; a start re-checks under the lock
         if t.status() != "queued" or (only is not None and not only(t)) or not orch_person.mine(t):
             continue

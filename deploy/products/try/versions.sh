@@ -15,13 +15,14 @@ K3D_SHA256=06d8f25bc3a971c4eb29e0ff08429b180402db0f4dec838c9eac427e296800a0
 K3S=rancher/k3s:$(sed -n 's/^VERSION=//p' "$PLACE/admin.sh" | tr + -)
 POSTGRES=$(sed -n 's/^  image: \(.*postgres:.*\)/\1/p' "$PLACE/chart/product/values.yaml")
 BEFORE=129c9b81c7cd611bd18df5e1866be38a86af2be9      # the last chart without all this (0.1.0)
-CASES="copy full never changed changed-files wrong secret old old-files"
+CASES="copy full never changed changed-files wrong secret typo old old-files"
 
 [ "$(id -u)" != 0 ] || { echo "not as root: the dumps belong to a user" >&2; exit 2; }
 for tool in docker kubectl git curl; do command -v $tool > /dev/null || { echo "$tool is missing" >&2; exit 2; }; done
 WORK=$(mktemp -d)
 export KUBECONFIG=$WORK/kubeconfig PRODUCTS_DUMPS=$WORK/dumps
 K3D=$WORK/k3d
+THEN=$WORK/then                        # deploy/products of that commit
 PIDS=()
 
 finish() {
@@ -106,7 +107,7 @@ env: {A: b}"
 }
 
 case_full() {
-    begins
+    begins; visit > /dev/null
     docker exec "$NODE" sh -c "mount -t tmpfs -o size=4k,mode=777 full '$PRODUCTS_DUMPS/$NAME' && head -c 9000 /dev/zero > '$PRODUCTS_DUMPS/$NAME/fill'" 2> /dev/null
     ok "1 the folder of the dumps is full: no upgrade" code 1
     ok "1 and that is told" said 'IT IS FULL'
@@ -146,6 +147,8 @@ $CHECK"
     ok "3 the old version does not start on the changed database either: down, exit 4" code 4
     ok "3 it says so" said "$NAME is DOWN and NEEDS YOU"
     ok "3 nothing was brought back by itself: the copy lies there" [ "$(copies | wc -l)" = 1 ]
+    ok "3 the next up of a product that ran and is down: still down" code 4
+    ok "3 and it copied what is there first" [ "$(copies | wc -l)" = 2 ]
 }
 
 case_wrong() {
@@ -180,7 +183,7 @@ secrets: [{env: KEY, secret: mine, key: KEY}]"
     ok "a first installation without its secret: exit 4, and the product stays" code 4
     echo KEY=a | "$PLACE/products.sh" secret "$NAME" mine > "$WORK/$NAME.out" 2>&1
     k -n "$NAME" wait --for=condition=Available deployment/app --timeout=150s > /dev/null 2>&1
-    pod=$(uid)
+    visit > /dev/null; pod=$(uid)
     ok "and it starts when the secret is there" [ -n "$pod" ]
     values good "$SLOW
 secrets: [{env: KEY, secret: mine, key: KEY}]
@@ -190,13 +193,28 @@ secretsRevision: \"2e1\""
     ok "with a copy from before" readable
 }
 
-old_begins() {                         # the products of today, with the chart and the products.sh of then
-    values good "$1"
-    ok "$NAME: runs with the chart of today" env_old
-    visit > /dev/null; visit > /dev/null
-    "$WORK/then/deploy/products/products.sh" dump "$NAME" >> "$WORK/$NAME.out" 2>&1
+case_typo() {
+    values no-such-tag "$FAST
+$FOLDER"
+    ok "a first installation with a wrong image name: exit 4" code 4
+    values good "$SLOW
+$FOLDER"
+    ok "the repair goes through: no version ever ran, so there is nothing to copy" code 0
+    ok "it says so" said "no version of $NAME ever ran"
+    visit > /dev/null
+    ok "the next up copies as always" code 0
+    ok "and the copy is whole" readable_files
 }
-env_old() { PRODUCTS=$WORK/then/deploy/products/products.sh code 0; }
+
+old_begins() {                         # LINES: a product with the chart and the products.sh of then; fails when there is none
+    values good "$1"
+    ok "$NAME: runs with the chart of then, visited and copied" old_runs
+    [ -e "$WORK/$NAME.runs" ]
+}
+old_runs() {
+    PRODUCTS=$THEN/products.sh code 0 && [ "$(visit)" -gt 0 ] && [ "$(visit)" -gt 1 ] \
+        && "$THEN/products.sh" dump "$NAME" >> "$WORK/$NAME.out" 2>&1 && touch "$WORK/$NAME.runs"
+}
 
 old_goes_on() {                        # LINES READABLE
     local kept count nightly
@@ -218,13 +236,14 @@ $CHECK"
 }
 
 case_old() { old_goes_on "" readable; }
-case_old_files() { old_begins "$FOLDER"; old_goes_on "$FOLDER" readable_files; }
+case_old_files() { old_begins "$FOLDER" && old_goes_on "$FOLDER" readable_files; }
 
 # ---------------------------------------------------------------- the cluster
 
 begin=$SECONDS
-mkdir -p "$PRODUCTS_DUMPS" "$WORK/then"
-git -C "$PLACE" archive "$BEFORE:deploy/products" | tar -x -C "$WORK/then" --one-top-level=deploy/products || stop "commit $BEFORE is not here: git fetch"
+mkdir -p "$PRODUCTS_DUMPS" "$THEN"
+git -C "$PLACE" archive "$BEFORE" | tar -x -C "$THEN"      # started in a folder, git packs this folder only, without its path
+[ -x "$THEN/products.sh" ] && [ -f "$THEN/chart/product/Chart.yaml" ] || stop "no deploy/products of commit $BEFORE here: git fetch"
 curl -fsSL -o "$K3D" "https://github.com/k3d-io/k3d/releases/download/$K3D_VERSION/k3d-linux-amd64" || stop "cannot download k3d"
 echo "$K3D_SHA256  $K3D" | sha256sum --check --status || stop "the checksum of k3d is wrong"
 chmod +x "$K3D"
@@ -248,7 +267,8 @@ for _ in $(seq 60); do k -n kube-system get deployment coredns > /dev/null 2>&1 
 k -n kube-system wait --for=condition=Available deployment --all --timeout=120s > /dev/null || stop "the cluster does not come up"
 echo "the cluster runs after $((SECONDS - begin)) s"
 
-NAME=old; old_begins "" > "$WORK/old.begin"      # alone: products.sh may still have to fetch helm
+NAME=old                               # alone, because products.sh may still have to fetch helm
+old_begins "" > "$WORK/old.begin" || { cat "$WORK/old.begin"; stop "the old version does not run, so there is nothing to take over"; }
 for NAME in $CASES; do
     "case_${NAME//-/_}" > "$WORK/$NAME.lines" 2>&1 & PIDS+=($!)
 done

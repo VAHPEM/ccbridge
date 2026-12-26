@@ -6,6 +6,7 @@ import http.server
 import json
 import os
 import re
+import signal
 import socket
 import sqlite3
 import subprocess
@@ -18,6 +19,7 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
+from tests.ports import own_port
 from tests.test_products_place_chart import CHART, HELM, PLACE, documents, render
 
 OLD = "example/hello:old"
@@ -234,9 +236,7 @@ class TestHello(unittest.TestCase):
 
     def serve(self, folder, kind):
         """Starts one; its address, or None when it ends by itself."""
-        with socket.socket() as free:
-            free.bind(("127.0.0.1", 0))
-            port = free.getsockname()[1]
+        port = own_port(self.addCleanup)
         app = subprocess.Popen([sys.executable, str(PLACE / "hello" / "app.py")], stderr=subprocess.DEVNULL,
                                env=dict(os.environ, HELLO_IS=kind, FOLDER=folder, PORT=str(port)))
         self.addCleanup(app.wait)
@@ -284,6 +284,21 @@ class TestHello(unittest.TestCase):
             self.assertIn(part, trial)
         self.assertNotIn("localhost:5000", trial)
 
+    def test_products_place_before_the_trial_finds_the_old_chart(self):
+        """The takeover is only tried when the files of then are really there."""
+        trial = (PLACE / "try" / "versions.sh").read_text(encoding="utf-8")
+        commit = re.search(r"^BEFORE=(\w+)", trial, re.M).group(1)
+        if subprocess.run(["git", "-C", str(PLACE), "cat-file", "-e", commit], stderr=subprocess.DEVNULL).returncode:
+            self.skipTest("a clone without the old commit")
+        lines = re.search(r"^git -C \"\$PLACE\" archive .*\n.*\n", trial, re.M).group(0)
+        for before, wanted in ((commit, 0), ("0" * 40, 2)):
+            with tempfile.TemporaryDirectory() as then:
+                done = subprocess.run(["bash", "-uo", "pipefail", "-c", "stop() { exit 2; }\n" + lines], stderr=subprocess.DEVNULL,
+                                      env=dict(os.environ, PLACE=str(PLACE), THEN=then, BEFORE=before))
+                self.assertEqual(wanted, done.returncode)
+                if not wanted:
+                    self.assertIn("version: 0.1.0", Path(then, "chart", "product", "Chart.yaml").read_text())
+
 
 KUBECTL = r"""
 case "$*" in
@@ -291,6 +306,8 @@ case "$*" in
     *"jsonpath={.spec.template}"*) cat "$T/shape" ;;
     *Progressing*) cat "$T/reason" ;;
     *progressDeadlineSeconds*) echo -20 ;;
+    *'type=="Available"'*) cat "$T/available" ;;
+    *"get pvc"*creationTimestamp*) cat "$T/made" ;;
     *"status=deployed"*) cat "$T/deployed" ;;
     *"status in (pending"*) cat "$T/pending" ;;
     *"status!=unknown"*) cat "$T/last" ;;
@@ -313,8 +330,10 @@ class TestUp(unittest.TestCase):
     WENT_BACK = "echo 3 > $T/last; exit 1"
 
     def up(self, *more, **state):
-        """`up two` in a small world of files. What helm does is bash in upgrade, rollback and test. (code, said, asked)"""
-        world = dict(ready="yes", shape="old", deployed="1\n", pending="", last="1\n", failed="", reason="", files="", new="", upgrade="echo 2 > $T/last",
+        """`up two` in a small world of files. What helm does is bash in upgrade, rollback and test. (code, said, asked)
+        `run` takes the place of subprocess.run: it gets the command and its environment, and gives (code, said)."""
+        run = state.pop("run", None)
+        world = dict(ready="yes", shape="old", deployed="1\n", pending="", last="1\n", failed="", reason="", files="", new="", available="", made="", upgrade="echo 2 > $T/last",
                      rollback="true", test="true")
         world.update(state)
         with tempfile.TemporaryDirectory() as scratch:
@@ -328,13 +347,17 @@ class TestUp(unittest.TestCase):
                 (top / "bin" / name).write_text("#!/bin/bash\n" + body)
                 (top / "bin" / name).chmod(0o755)
             (top / "values.yaml").write_text("")
-            done = subprocess.run(["bash", str(PLACE / "products.sh"), "up", "two", str(top / "values.yaml")] + list(more),
-                                  env={"PATH": "%s/bin:%s" % (top, os.environ["PATH"]), "HOME": scratch, "T": scratch, "LC_ALL": "C",
-                                       "TMPDIR": scratch, "PRODUCTS_HELM": str(top / "bin" / "helm"), "PRODUCTS_DUMPS": str(top / "dumps")},
-                                  stdout=subprocess.PIPE, stderr=subprocess.STDOUT, universal_newlines=True, timeout=60)
+            command = ["bash", str(PLACE / "products.sh"), "up", "two", str(top / "values.yaml")] + list(more)
+            env = {"PATH": "%s/bin:%s" % (top, os.environ["PATH"]), "HOME": scratch, "T": scratch, "LC_ALL": "C",
+                   "TMPDIR": scratch, "PRODUCTS_HELM": str(top / "bin" / "helm"), "PRODUCTS_DUMPS": str(top / "dumps")}
+            if run:
+                code, said = run(command, env)
+            else:
+                done = subprocess.run(command, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, universal_newlines=True, timeout=60)
+                code, said = done.returncode, done.stdout
             self.assertEqual([], list(top.glob("tmp*")), "scratch files are left")
             asked = [line for line in (top / "log").read_text().splitlines() if not line.startswith("template")]
-            return done.returncode, done.stdout, asked
+            return code, said, asked
 
     def test_products_place_before_a_good_version_runs(self):
         code, said, asked = self.up(new=self.CHECK, upgrade="echo 2 > $T/last; mkdir -p $T/dumps/two; : > $T/dumps/two/two-1-before.dump")
@@ -419,6 +442,86 @@ class TestUp(unittest.TestCase):
         code, said, _asked = self.up(files="pvc/files", new=claim)
         self.assertEqual(0, code, said)
         self.assertIn("WARNING: no copy of the files of two before this version", said)
+
+    # A new version that answers wrong, and the old one that comes back and answers right.
+    WRONG = dict(new=CHECK, upgrade="/bin/sleep 0.3; echo new > $T/shape; echo 2 > $T/last", test="grep -q old $T/shape",
+                 rollback="echo old > $T/shape; echo 3 > $T/last")
+    WENT = ["upgrade", "test", "rollback", "test"]
+
+    def test_products_place_before_a_closed_pipe_does_not_stop_it(self):
+        def lost(command, env):
+            job = subprocess.Popen(command, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+            first = job.stdout.readline().decode()
+            job.stdout.close()
+            return job.wait(60), first
+        code, said, asked = self.up(run=lost, **self.WRONG)
+        self.assertEqual((3, self.WENT), (code, [line.split()[0] for line in asked]), said)
+
+    def test_products_place_before_closed_streams_do_not_hold_it(self):
+        """`up` gives its answer and ends, and the product's lock is free for the next one."""
+        for closed in (">&- 2>&-", "<&- >&- 2>&-", "<&-", ">&-", "2>&-"):
+            def shut(command, env):
+                job = subprocess.Popen(["bash", "-c", 'exec "$@" ' + closed, "up"] + command, env=env, start_new_session=True,
+                                       stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                try:
+                    first = job.wait(20)
+                except subprocess.TimeoutExpired:
+                    os.killpg(job.pid, signal.SIGKILL)
+                    job.wait()
+                    first = "it hangs"
+                after = subprocess.run(command, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=60)
+                return (first, after.returncode), after.stdout.decode()
+            with self.subTest(closed=closed):
+                code, said, asked = self.up(run=shut, **dict(self.WRONG, rollback="echo old > $T/shape; echo 1 > $T/last"))
+                self.assertEqual(((3, 3), self.WENT * 2), (code, [line.split()[0] for line in asked]), said)
+
+    def test_products_place_before_a_hangup_does_not_stop_it(self):
+        """The whole group gets it, again and again from the first word on: helm, the wait for the ingress, the check, the way back."""
+        def hung(command, env):
+            job = subprocess.Popen(command, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, start_new_session=True)
+            said = job.stdout.readline()
+            while job.poll() is None:
+                os.killpg(job.pid, signal.SIGHUP)
+                time.sleep(0.02)
+            said += job.stdout.read()
+            job.stdout.close()
+            return job.returncode, said.decode()
+        code, said, asked = self.up(run=hung, **self.WRONG)
+        self.assertEqual((3, self.WENT), (code, [line.split()[0] for line in asked]), said)
+        self.assertIn("two WENT BACK", said)
+
+    def test_products_place_before_one_up_at_a_time(self):
+        """Also while the first asks its check, when helm calls the version `deployed`. Afterwards the way is free at once."""
+        def twice(command, env):
+            first = subprocess.Popen(command, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+            limit = time.time() + 30
+            while not Path(env["T"], "asking").exists() and time.time() < limit:
+                time.sleep(0.02)
+            second = subprocess.run(command, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=60)
+            Path(env["T"], "go").write_text("")
+            said = first.communicate(timeout=60)[0]
+            third = subprocess.run(command, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=60)
+            return (first.returncode, second.returncode, third.returncode), (said + second.stdout + third.stdout).decode()
+        ask = ": > $T/asking; for _ in $(seq 500); do [ -e $T/go ] && break; /bin/sleep 0.02; done"
+        code, said, asked = self.up(run=twice, new=self.CHECK, test=ask)
+        self.assertEqual(((0, 1, 0), ["upgrade", "test"] * 2), (code, [line.split()[0] for line in asked]), said)
+        self.assertIn("another up of two is running. Nothing was changed.", said)
+
+    def test_products_place_before_no_copy_of_a_product_that_never_ran(self):
+        made = "2026-12-27T10:00:05Z\n2026-12-27T10:00:01Z\n"
+        claim = "kind: PersistentVolumeClaim\nmetadata:\n  name: files\n"
+        repair = dict(files="pvc/files", new=claim, ready="", upgrade="echo 2 > $T/last; : > $T/ready")
+        for state, copied in (({"available": "False 2026-12-27T10:00:03Z", "made": made}, False),
+                              ({"available": "", "made": made}, False),
+                              ({"available": "False 2026-12-27T10:00:40Z", "made": made}, True),      # it ran, and is down now
+                              ({"available": "True 2026-12-27T10:00:03Z", "made": made}, True),
+                              ({"available": "False 2026-12-27T10:00:03Z", "made": ""}, True),        # in doubt
+                              ({"available": "False what", "made": made}, True),
+                              ({"available": "", "made": made, "shape": ""}, True)):                  # the deployment was deleted
+            with self.subTest(**state):
+                code, said, asked = self.up(**dict(repair, **state))
+                self.assertEqual((0, copied), (code, "--no-hooks" not in asked[0]), said)
+                self.assertEqual(not copied, "no version of two ever ran, so there is nothing to copy" in said)
 
 
 if __name__ == "__main__":

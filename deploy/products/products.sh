@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # Products on this machine: bring up, look, take away. No administrator rights (admin.sh ran once before).
 #
+#   ./products.sh push NAME:TAG [FILE]    scan an image of docker, and put it into the registry when it has no serious hole
+#   ./products.sh holes [NAME:TAG]        do the images that run now have new serious holes? or: all about one image
 #   ./products.sh up NAME VALUES.yaml     bring a product up, or bring it up to date: a copy of its data first, then the new
 #                                         version, then its check; when it does not start or answers wrong, the old one
 #                                         comes back. With --without-copy at the end: no copy, for a broken database
@@ -12,6 +14,10 @@
 #   ./products.sh dump NAME               a dump of the database and a copy of the files now
 #   ./products.sh remove NAME             a last dump and copy, then everything of the product is deleted but these
 set -euo pipefail
+
+# The caller may have closed these two. Open them on nothing, or the next file or pipe of this script takes their numbers.
+true >&2 || exec 2> /dev/null
+{ true >&1; } 2>/dev/null || exec > /dev/null
 
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 HELM_VERSION=v4.3.3
@@ -86,6 +92,9 @@ up() {
     esac
     cluster_ok; get_helm
     folder "$name"
+    # One `up` at a time, to its very end: the way back of one must not take away the version of the next.
+    exec 9< "$DUMPS/$name"
+    flock -n 9 || die "another up of $name is running. Nothing was changed. Run the same up again when it has ended."
     set -- "$name" "$HERE/chart/product" --namespace "$RELEASES" --values "$values" --set-string "database.dump.folder=$DUMPS" \
         --set "database.dump.user=$(id -u),database.dump.group=$(id -g)"
     new=$("$HELM" template "$@")
@@ -119,8 +128,14 @@ $(throw_away_files "$name")
         echo "$name does not run now, so there is no version to go back to"
         was=''
     fi
+    if [ -n "$claim$folder" ] && [ ${#hooks[@]} -eq 0 ] && ! ran "$name"; then
+        echo "no version of $name ever ran, so there is nothing to copy"
+        hooks=(--no-hooks)
+    fi
     NOTES=$(mktemp -d); trap leave EXIT
-    trap 'exec > /dev/null 2>&1' HUP   # the connection is lost: go on to the end, a half-made update is worse
+    # From here on a lost connection stops nothing, a half-made update is worse: neither this script nor what it starts.
+    trap '' HUP PIPE
+    exec > >(relay) 2>&1; RELAY=$!
     bring "$name" "$was" "$@" ${hooks[@]+"${hooks[@]}"}
     if holds PersistentVolumeClaim files <<< "$new" && ! holds CronJob dump-files <<< "$new"; then
         echo "WARNING: the files of $name are in no backup: files.dump is not set in $values"
@@ -136,10 +151,18 @@ $(throw_away_files "$name")
     echo "$name is up: $(address "$name")"
 }
 
-leave() { [ -z "${WATCHER:-}" ] || kill "$WATCHER" 2>/dev/null || true; rm -rf "$NOTES"; }
+leave() {
+    [ -z "${WATCHER:-}" ] || kill "$WATCHER" 2>/dev/null || true
+    rm -rf "$NOTES"
+    [ -z "${RELAY:-}" ] || { exec > /dev/null 2>&1; wait "$RELAY" || true; }     # its last lines come before the end
+}
 
-# helm lives through a lost connection, as this script does.
-helm_on() { (trap '' HUP; exec "$HELM" "$@" --namespace "$RELEASES" --timeout 15m) > /dev/null 2> "$NOTES/helm"; }
+relay() {                              # passes on what is said, and reads on when nobody is there to hear it
+    local line
+    while IFS= read -r line || [ -n "$line" ]; do printf '%s\n' "$line" 2>/dev/null || true; done
+}
+
+helm_on() { "$HELM" "$@" --namespace "$RELEASES" --timeout 15m > /dev/null 2> "$NOTES/helm"; }
 
 revision() {                           # NAME SELECTOR: the newest revision in helm's notes with this status
     k -n "$RELEASES" get secret -l "owner=helm,name=$1,$2" -o 'jsonpath={range .items[*]}{.metadata.labels.version}{"\n"}{end}' --ignore-not-found | sort -n | tail -n 1
@@ -153,6 +176,20 @@ came() {                               # is the version that is wanted there, re
     [[ "$seen" =~ ^([0-9]+)=([0-9]+)\ ([1-9])=([1-9])\ ([1-9])=([1-9])\ ([1-9])=([1-9])$ ]] || return 1
     [ "${BASH_REMATCH[1]}" = "${BASH_REMATCH[2]}" ] && [ "${BASH_REMATCH[3]}" = "${BASH_REMATCH[4]}" ] \
         && [ "${BASH_REMATCH[5]}" = "${BASH_REMATCH[6]}" ] && [ "${BASH_REMATCH[7]}" = "${BASH_REMATCH[8]}" ]
+}
+
+# Did a version of the product ever run? Its deployment is "not available" from its first moment, which is that of the first
+# volume; a later moment means that it was available in between. When in doubt it ran, and there is something to copy.
+ran() {
+    local seen made
+    ! came "$1" || return 0
+    [ -n "$(shape "$1")" ] || return 0
+    seen=$(k -n "$1" get deployment app -o 'jsonpath={range .status.conditions[?(@.type=="Available")]}{.status} {.lastTransitionTime}{end}') || return 0
+    [ -n "$seen" ] || return 1         # nobody has looked at it yet
+    made=$(k -n "$1" get pvc -o 'jsonpath={range .items[*]}{.metadata.creationTimestamp}{"\n"}{end}' | sort | head -n 1) || return 0
+    [[ "$seen" = "False "* ]] && [ -n "$made" ] || return 0
+    seen=$(date -d "${seen#* }" +%s) && made=$(date -d "$made" +%s) || return 0
+    [ $((seen - made)) -gt 10 ]
 }
 
 settled() {                            # waits for it. Neither helm's word nor one look is enough: after a way back the
@@ -200,7 +237,7 @@ bring() {                              # NAME REVISION-TO-GO-BACK-TO WORDS-FOR-H
     SHAPE=$(shape "$name")
     old=$(k -n "$name" get pods -l role=app -o 'jsonpath={range .items[*]}{.metadata.labels.pod-template-hash}{"\n"}{end}' --ignore-not-found | sort -u | paste -sd, -)
     echo "waiting for $name ..."
-    watch_new "$name" "$old" > /dev/null 2>&1 & WATCHER=$!
+    watch_new "$name" "$old" > /dev/null 2>&1 9<&- & WATCHER=$!      # its last sleep must not keep the lock
     disown "$WATCHER"
     # A first installation that fails is not taken away again: often only a secret is missing, and it needs the product to exist.
     [ -z "$was" ] || set -- "$@" --rollback-on-failure --wait
@@ -333,12 +370,10 @@ status_one() {
 }
 
 secret() {
-    local file
     known "$1"; [ -n "${2:-}" ] || die "use: products.sh secret NAME SECRET < file with KEY=VALUE lines"
     [ "$2" != db ] || die "the secret db belongs to the database"
-    file=$(mktemp); trap 'rm -f "$file"' EXIT
-    cat > "$file"
-    k -n "$1" create secret generic "$2" --from-env-file="$file" --dry-run=client -o yaml | k apply -f - >/dev/null
+    # The open values touch no file. cat, because /dev/stdin cannot be opened when it is a socket, as over ssh.
+    cat | k -n "$1" create secret generic "$2" --from-env-file=/dev/stdin --dry-run=client -o yaml | k apply -f - >/dev/null
     echo "secret $2 is set; the product sees it at its next start: kubectl -n $1 rollout restart deployment/app"
 }
 
@@ -449,6 +484,8 @@ $(throw_away_files "$1")
 
 command=${1:-}; [ $# -eq 0 ] || shift
 case "$command" in
+    push)   exec python3 "$HERE/scan.py" push "$@" ;;
+    holes)  [ $# -gt 0 ] || cluster_ok; exec python3 "$HERE/scan.py" holes "$@" ;;
     up)     up "$@" ;;
     status) cluster_ok; if [ $# -gt 0 ]; then name_ok "$1"; status_one "$1"; else status_all; fi ;;
     logs)   name_ok "${1:-}"; cluster_ok; known "$1"; k -n "$1" logs deployment/app -c app --tail=100 ;;

@@ -66,9 +66,10 @@ KEPT = {
                "never cut off", "auto_round", "logged with its trigger"),
     "plans": ("never touch a checkout", "decision:"),
     "panes": ("never types into a pane", "only when idle", "never blocks its restart", "validated values",
-              "only once its host is gone", "never by title", "Trash", "st_dev, st_ino"),
-    "board": ("only via `/api/term/*`", "read-only", "CSP", "login cookie", "X-CCB-Token", "Origin", "Tailscale",
-              "approved device", "--rotate", "shownNow", "ProcessType"),
+              "only once its host is gone", "Trash", "st_dev, st_ino"),
+    "macos": ("runs its tests", "Never import `ccbridge.macos` at the top", "never by title", "stays refused on Linux"),
+    "board": ("only via `/api/term/*`", "read-only", "CSP", "private socket", "`person(uid)`", "X-CCB-Login", "refuse_inside_worker()",
+              "app's window", "term logout", "shownNow"),
     "eureka": ("process ancestry", "never sees worker wiring", "req_wiring", "sandboxed", "AppleEvents", "never run",
                "`tick` and `watch`"),
     "mast": ("Untrusted work gets Mast", "--no-mast --why", "fail closed", "config `plugins`", "API_VERSION", "loopback"),
@@ -78,7 +79,7 @@ KEPT = {
     "tests": ("docs/LESSONS.md", "120 lines", "tests/test_web_terminal.py"),
 }
 KEPT_IN_CORE = ("Standard library only", "its own python", "Single writer per file", "write_json", "flock", "450 lines",
-                "start_new_session", "no inherited pipes", "windows.py", "refuse_inside_worker()",
+                "start_new_session", "no inherited pipes", "ccbridge/macos/", "refuse_inside_worker()",
                 "never `human`", "resources.lock()", "web/vendor/xterm", "20k characters",
                 "tests/run_suite.sh", "tests/run_linux.sh", "/usr/bin/python3", "Co-Authored-By", "never commit",
                 "the orchestrator does", ".env")
@@ -118,7 +119,7 @@ class AreaRules(unittest.TestCase):
                             "ccbridge/orch_finish.py": {"commands", "tasks", "mast"},
                             "ccbridge/runner.py": {"jobs", "mast"}, "ccbridge/ledgerio.py": {"ledger", "jobs"},
                             "ccbridge/termdelete.py": {"panes", "jobs"}, "ccbridge/webterm.py": {"board", "panes"},
-                            "ccbridge/reqbg_bwrap.py": {"eureka"}, "ccbridge/web/board.js": {"board"},
+                            "ccbridge/reqbg_bwrap.py": {"eureka"}, "ccbridge/macos/windows.py": {"macos"}, "ccbridge/view.py": {"macos"}, "ccbridge/web/board.js": {"board"},
                             "ccbridge/orch_plans.py": {"plans", "ledger", "store"}, "ccbridge/untrusted.py": {"mast"},
                             # the billing gate; making and ending a login; who passes the guard; Eureka wiring
                             "ccbridge/cli_tasks.py": {"jobs", "tasks", "ledger", "mast"},

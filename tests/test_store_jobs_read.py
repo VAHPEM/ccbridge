@@ -16,7 +16,8 @@ from test_store_jobs_rows import child, clean  # noqa: F401  (`clean` is a fixtu
 from test_store_tasks_core import on  # noqa: F401  (a fixture)
 from test_store_tasks_off import asked, poll  # noqa: F401  (`asked` is a fixture)
 
-from ccbridge import cli, cli_watch, config, jobs, jobtokens, keepawake, otlp_usage, overview_feed, repoid, resources, store, store_jobs, store_tasks, tasks, termidle, traceon, watch_round
+from ccbridge import cli, cli_watch, config, jobs, jobtokens, otlp_usage, overview_feed, repoid, resources, store, store_jobs, store_tasks, tasks, termidle, traceon, watch_round
+from ccbridge.macos import keepawake
 
 OLD = """INSERT INTO jobs (id, task_id, kind, state, wants, host, cwd, spool_key, doc, result, person, created, claimed, ended)
 SELECT '20250101-' || lpad(i::text, 6, '0') || '-old', CASE WHEN i %% 10 = 0 THEN %s END, 'beacon', 'done', '{}', 'h', '/w/' || i, '\\x00',
@@ -162,22 +163,22 @@ def test_store_jobs_read_off_is_the_files_and_no_client(tmp_path):
 
 
 PAGES = {"boardfacts", "mapfacts", "webeureka", "webplans", "webruns"}      # step 4 moves them
-BOTH = {"jobs", "termback", "termforget", "termidle", "termpoll", "otlp_usage", "tracetree", "jobfind", "tasks"}      # they ask `tasks.on()` first
+BOTH = {"jobs", "termback", "termforget", "termidle", "termpoll", "otlp_usage", "tracetree", "jobfind", "tasks", "usage_people"}      # they ask `tasks.on()` first
 
 
 def test_store_jobs_read_nobody_else_reads_a_jobs_record_from_its_files():
-    found = {}
-    for p in sorted((config.repo_root() / "ccbridge").glob("*.py")):
+    found, src = {}, config.repo_root() / "ccbridge"
+    for p in sorted([*src.glob("*.py"), *src.glob("macos/*.py")]):
         code = re.sub(r'""".*?"""', "", p.read_text(encoding="utf-8"), flags=re.S)
         for ln in code.splitlines():
             ln = re.sub(r"\s#.*", "", ln)
             if re.search(r"[\"'/](meta\.json|stop\.requested|child\.pid|meta\.lock)[\"']", ln) or \
                     re.search(r"(\.p\(|jobs_dir|jid|folder|jobs/).*result\.json[\"']", ln):
-                found.setdefault(p.stem, []).append(ln.strip())
+                found.setdefault(p.relative_to(src).with_suffix("").as_posix(), []).append(ln.strip())
     names = {"helper_quiet", "overview_feed", "jobbrake"}   # names of files whose times they look at; the brake's request without a server
     assert set(found) - PAGES - BOTH - names == set(), found
     for stem in BOTH & set(found) - {"jobs"}:
-        assert "tasks.on()" in (config.repo_root() / "ccbridge" / f"{stem}.py").read_text(encoding="utf-8") or stem == "tasks"
+        assert "tasks.on()" in (src / f"{stem}.py").read_text(encoding="utf-8") or stem == "tasks"
 
 
 def test_store_jobs_read_lost_jobs_cost_no_question_each(world, asked):  # noqa: F811

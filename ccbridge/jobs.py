@@ -30,7 +30,7 @@ import sys
 import time
 from pathlib import Path
 
-from . import config, proctree, stopall, watch_round
+from . import config, procenv, proctree, stopall, watch_round
 
 ACTIVE = ("starting", "running")
 GIVEN_UP = "start.failed"                # `jobfind.give_up`
@@ -113,7 +113,7 @@ def _ps_rows(args):
         f = ln.split(None, 7)            # pid, stat, lstart (5 words: "Sat Nov 21 21:03:06 2026"), command
         if len(f) >= 7 and f[0].isdigit():
             rows[int(f[0])] = (f[1], fix(f[2:7]), f[7] if len(f) > 7 else "")
-    return rows
+    return procenv.named(rows, 2) if args[0] == "-p" else rows       # `-A`: the board's polls, its kernel threads
 
 
 def _table():
@@ -353,7 +353,7 @@ def _runner_in_ps(job):
     """A runner process for `job` in `ps` (the runner's command line ends with the job's dir): in the snapshot, else
     in a fresh `ps` (a runner spawned after the snapshot is never missed). Rare: a starter that died."""
     tail = f"_runner {job.dir}"
-    for table in (_table(), _ps_rows(["-A"])):
+    for table in (_table(), procenv.named(_ps_rows(["-A"]), 2)):
         if table and any(not st.startswith("Z") and cmd.rstrip().endswith(tail) for st, _, cmd in table.values()):
             return True
     return False
@@ -375,16 +375,18 @@ def holds_now(job):
     (same pid, same start time). Nothing is stored apart from the job, so a job that ended however it ended
     (done, failed, stopped, needs_human, runner killed, reboot) holds nothing."""
     m = job.meta
-    holds = list(m.get("holds") or [])
-    if not holds or m.get("status") not in ACTIVE or _on() and _store().elsewhere(m):
-        return []
+    return list(m["holds"]) if m.get("holds") and lives_here(job, m) else []
+
+
+def lives_here(job, m):
+    """`holds_now`'s "live", for the job's meta `m`."""
+    if m.get("status") not in ACTIVE or _on() and _store().elsewhere(m):
+        return False
     pid = job.runner_pid or m.get("runner_pid")
     if pid:
-        return holds if pid_alive(pid, expect=job.id) else []
-    if starter_alive(m):
-        return holds
+        return pid_alive(pid, expect=job.id)
     # the starter is gone: a runner it spawned just before dying, before runner.pid / meta named it
-    return holds if _runner_in_ps(job) else []
+    return bool(starter_alive(m) or _runner_in_ps(job))
 
 
 def all_jobs():

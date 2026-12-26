@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
-"""A Claude Code pane is named after the plan it works on (names.owner_label), in its head, the repository list, the
-phone's strip and every label and question; its number is a small mark; a long title is whole in the name and the hover."""
+"""A Claude Code pane is named after the plan it works on (names.owner_label), in its head, the repository list and
+every label and question; its number is a small mark; a long title is whole in the name and the hover."""
 import unittest
 
 from test_term_pane_names import Base
@@ -39,7 +39,7 @@ class PlanNamesServer(Base):
 
 @unittest.skipIf(NODE is None, "node not installed")
 class PlanNamesPage(unittest.TestCase):
-    def test_web_term_plan_names_head_list_strip_labels_and_questions(self):
+    def test_web_term_plan_names_head_list_labels_and_questions(self):
         out = run_node("""
           const R = (o) => Object.assign({state: "running", exit_code: null}, o);
           const t = await H.boot({hash: "#/terminal/mast", panes: {mast: [null, R({name: "P1: first <b>", plans: []}), R({name: "P2 + P3", plans: ["P2: two", "P3: three"]})]}});
@@ -51,23 +51,22 @@ class PlanNamesPage(unittest.TestCase):
           const res = {heads: c.map((x) => [txt(x.byClass("tt")[0]), x.byClass("tt")[0].getAttribute("title"), txt(x.byClass("tno")[0]), x.byClass("tno")[0].tagName]),
             old: lab(1).concat(lab(2 - 1), lab(0)).filter((l) => /Claude Code \\d/.test(l)), stop: lab(0).filter((l) => /^stop/.test(l)),
             lines: t.page().byClass("tpane").map((l) => [txt(l.byClass("tpln")[0]), txt(l.byClass("tno")[0]), l.getAttribute("title")]),
-            strip: t.page().byClass("tpk").map((b) => txt(b.byClass("tpkn")[0])), waits: t.page().byClass("trepo").flatMap((r) => r.byClass("twait").map(txt))};
+            waits: t.page().byClass("trepo").flatMap((r) => r.byClass("twait").map(txt))};
           t.split()[1].close.click(); await t.settle();
           res.ask = txt(t.dialog());
           await t.answerDialog(false);
           t.ts.panes.mast[1].name = "P9: renamed"; await t.timers.fire(); await t.settle();
-          res.after = [txt(t.cards()[0].byClass("tt")[0]), txt(t.page().byClass("tpk")[0].byClass("tpkn")[0]), t.page().byClass("tpane").map((l) => txt(l.byClass("tpln")[0]))];
+          res.after = [txt(t.cards()[0].byClass("tt")[0]), t.page().byClass("tpane").map((l) => txt(l.byClass("tpln")[0]))];
           return res;
         """)
         self.assertEqual(out["heads"], [["P1: first <b>", "P1: first <b>", "1", "SMALL"], ["P2 + P3", "P2: two\nP3: three", "2", "SMALL"]])
         self.assertEqual((out["old"], out["stop"]), ([], ["stop P1: first <b>"]))
         self.assertEqual(sorted(out["lines"]), sorted([["P1: first <b>", "1", "P1: first <b>\npane 1: needs you"],
                          ["P2 + P3", "2", "P2: two\nP3: three\npane 2: working"], ["✓ P7: other repo", "1", "✓ P7: other repo\npane 1: needs you"]]))
-        self.assertEqual(out["strip"], ["P1: first <b>", "P2 + P3"])
         self.assertEqual(sorted(w.split(" in ", 1)[1] for w in out["waits"]), ["P1: first <b>", "✓ P7: other repo"])
         self.assertIn("P2 + P3", out["ask"])
-        self.assertEqual(out["after"][:2], ["P9: renamed"] * 2)
-        self.assertIn("P9: renamed", out["after"][2])
+        self.assertEqual(out["after"][0], "P9: renamed")
+        self.assertIn("P9: renamed", out["after"][1])
 
 
 if __name__ == "__main__":

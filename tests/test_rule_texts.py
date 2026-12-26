@@ -13,7 +13,7 @@ import pytest
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
-from ccbridge import cli_parser, contract, eureka_launch, rulepack, termlaunch  # noqa: E402
+from ccbridge import cli_parser, contract, eureka_launch, rulepack, small_path, termlaunch  # noqa: E402
 
 ORCH, PANE, APP, EUREKA = ("orchestrator", "app"), ("orchestrator",), ("app",), ("eureka",)
 ALL3 = ("orchestrator", "app", "eureka")
@@ -140,13 +140,12 @@ RULES = {
     # workers
     "worker-common": (("builder", "reviewer"), "always", [
         "do not commit and do not push", "within minutes", "default you stated", "decides the scope", "untested",
-        "absolute path of your working directory", "line range", "checkpoint", "never with `pkill -f`",
+        "absolute path of your working directory", "one folder from `mktemp -d`", "line range", "checkpoint", "never with `pkill -f`",
         "get around a refusal"]),
     "worker-build": (BUILDER, "always", ["never the whole suite", "a test that fails without it", r"`\.env`"]),
     "worker-subagents": (BUILDER, "always", ["at most one subagent may write", "only you call beacon's tools",
                                              "raw output as evidence"]),
-    "worker-browser": (BUILDER, "always", ["only to check this task's own page", "never type secrets", "ve's accounts",
-                                           "terminal tab"]),
+    "worker-browser": (BUILDER, "always", ["only to check this task's own page", "never type secrets", "ve's accounts"]),
     "fix-bug": (BUILDER, "bugfix", ["one command that goes red", "through the real path", "red without your fix",
                                     "see it refuse something real", "after three failed fixes, stop"]),
     "small-job": (SMALL, "always", ["one small change", "never change the check or a test to make it pass", "need_info",
@@ -154,7 +153,7 @@ RULES = {
     "small-never": (SMALL, "always", ["commit, push", "outside your working directory", r"\.env", "whole test suite",
                                       "after something was refused", "settings files"]),
     # reviewers
-    "reviewer-stance": (REVIEWER, "always", ["read-only for you", r"without its `\.git`", "fresh view",
+    "reviewer-stance": (REVIEWER, "always", ["read-only for you", r"leave out `\.git`, Claude Code's settings and MCP files", "fresh view",
                                              "never the whole suite"]),
     "code-review": (REVIEWER, "always", ["with a demo you ran", "as unsure", "in a fix round"]),
     "findings-contract": (REVIEWER, "always", [r"review/summary\.md", r"review/findings\.json", r"_demo\.sh", "`defect`",
@@ -201,6 +200,17 @@ RULES = {
 }
 
 
+# what labhand is, and how the role gets it. Not `small`: its path refuses --allow-labhand; not `reader`: web tools only
+LABHAND = {
+    "orchestrator": ["worker with lab access", "`task new --allow-labhand` gives it", "ccbridge rules step lab"],
+    "app": ["worker with lab access", "`task new --allow-labhand` gives it", "ccbridge rules step lab"],
+    "builder": ["only a task made with `--allow-labhand` has it", r"tell the orchestrator \(`ask`\)",
+                "never give up or hand the step to ve"],
+    "reviewer": ["you have no labhand", "report what needs it as not exercised"],
+    "eureka": ["a task's worker through `--allow-labhand`", "ccbridge rules step lab"],
+}
+
+
 def flat(text):
     return " ".join(text.split())
 
@@ -217,6 +227,21 @@ def test_rule_kept(bid):
     assert (set(nodes), step) == (set(b["nodes"]), b["step"])
     text = flat(b["text"])
     assert [w for w in words if not re.search(w, text, re.I)] == []
+
+
+@pytest.mark.parametrize("node", sorted(LABHAND))
+def test_the_role_knows_labhand_from_its_start(node):
+    """In one line of the pack, so no step has to be loaded first."""
+    lines = [ln for ln in rulepack.pack(node).splitlines() if "the lab's Linux and Windows machines" in ln]
+    assert len(lines) == 1 and "labhand" in lines[0]
+    assert [w for w in LABHAND[node] if not re.search(w, lines[0], re.I)] == []
+
+
+def test_roles_that_can_never_have_labhand_are_not_told_of_it():
+    assert set(rulepack.NODES) - set(LABHAND) == {"small", "reader"}
+    assert ("allow_labhand", "--allow-labhand") in small_path.REFUSED
+    assert "labhand" not in rulepack.pack("small") + rulepack.pack("reader")
+    assert "labhand-desktop" not in "".join(b["text"] for b in rulepack.blocks())      # not built yet
 
 
 def test_every_block_is_pinned():

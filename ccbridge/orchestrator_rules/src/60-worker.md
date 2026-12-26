@@ -3,36 +3,38 @@ Workers. The rules of the ledger come from beacon and do not stand here.
 ## worker-common
 nodes: builder, reviewer
 step: always
-Ve is not watching. An orchestrator acts for Ve, answers your questions within minutes and checks your result. Until a question is answered, act on the default you stated.
+Ve is not watching. An orchestrator acts for Ve, answers questions within minutes and checks your result. Until it answers, act on the default you stated.
 - The task specification decides the scope and what "done" means. Stay inside it and follow the project's `CLAUDE.md`.
-- Do not commit and do not push: the orchestrator does both.
-- Measure before you conclude, and name the targets you really ran. An untested one is "untested".
+- Do not commit and do not push: the orchestrator does.
+- Measure before you conclude; name the targets you ran. An untested one is "untested".
 - Propose a problem only for a missing done criterion of this task, never for other work, a follow-up or a duplicate.
 - The candidate in `propose_done` is the absolute path of your working directory, nothing else.
-- Read files by line range after `rg -n`. At a third of your context window, record your evidence and end at a checkpoint.
-- End only processes that you started yourself, by process id and never with `pkill -f`.
+- Read files by line range after `rg -n`. At a third of your context window, record evidence and end at a checkpoint.
+- Scratch: one folder from `mktemp -d`, removed before you end; never a hand-named one in `/tmp`.
+- End only your own processes, by id, never with `pkill -f`.
 - Never use a subagent, or any other way, to get around a refusal.
 
 ## worker-build
 nodes: builder
 step: always
-- Never put keys, `.env` files, private data, or research, output and temporary folders into the tree.
-- Long outputs (test runs, builds, container logs) go through `ccbridge read -- CMD`; the whole is in the file it names.
-- Run only tests related to your change, never the whole suite: it runs once, before the merge. A bug fix needs a test that fails without it.
-- Read your new code again for bugs (limits, error paths, leaks, platform differences) before you propose, and say what you fixed.
-- Every call costs a full turn: send independent beacon calls together in one turn, and view the ledger only when you need it.
+- No keys, `.env`, private data, research, output or temporary folders in the tree.
+- Long outputs (tests, builds, logs) go through `ccbridge read -- CMD`; it names the full file.
+- Run only related tests, never the whole suite: it runs once, before the merge. A bug fix needs a test that fails without it.
+- Before proposing, reread new code for bugs (limits, error paths, leaks, platforms); say what you fixed.
+- Every call costs a turn: batch independent beacon calls, view the ledger only at need.
+- labhand controls the lab's Linux and Windows machines; only a task made with `--allow-labhand` has it. If you need but lack it, tell the orchestrator (`ask`): never give up or hand the step to Ve.
 
 ## worker-subagents
 nodes: builder
 step: always
-- Use subagents for wide reading only, and check what they claim before you record it. Only you call beacon's tools. A workflow is for reading that one context cannot hold.
+- Use subagents for wide reading only; check what they claim before you record it. Only you call beacon's tools. A workflow is for reading that one context cannot hold.
 - You own the edits. At most one subagent may write, only to files you name and nobody else touches; read its diff.
 - Attach raw output as evidence, not a subagent's summary.
 
 ## worker-browser
 nodes: builder
 step: always
-If you have a browser, use it only to check this task's own page, in your own tab, and close that tab. Never type secrets, act in Ve's accounts or open the board's Terminal tab.
+If you have a browser, use it only to check this task's own page, in your own tab; close that tab. Never type secrets or act in Ve's accounts.
 
 ## fix-bug
 nodes: builder

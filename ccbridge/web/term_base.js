@@ -49,13 +49,8 @@
   const FIT_MS = 60;                     // resize storms: at most one fit + resize message per pane per FIT_MS
   const REPOS_RETRY_MS = 5000;
   const GONE_TRIES = 12;                               // list reads after the open repo vanished (a rename in progress)
-  const TOKEN_RE = /^[0-9a-f]{64}$/;
   const RENAME_STATES = ["renaming", "failed", "partial"];   // a successful rename shows nothing (rename.log has it)
-  const SECRET_RE = /^[0-9a-f]{64}$/;
-  const OPEN_CMD = "ccbridge term open";   // fallback; a 401's "open" names the serving checkout's bin/ccbridge
-  const LOCKED = "The terminal is locked: only a browser holding the board's secret may use it. In a terminal on " +
-    "this computer run the command below; it opens this page with the secret, which this browser then keeps as a " +
-    "cookie (30 days, renewed while you use this tab).";
+  const LOCKED = "Press F5 to log in again. If that does not help, close the window and open it again.";
   const NOT_SLASH = "Claude Code's own /restart does not apply ccbridge's rules: use this Restart button";
   const NOT_INSTALLED = "Terminal renderer not installed: xterm.js is missing under /web/vendor/xterm/. " +
     "The pane still runs on the server; Start / Stop work.";
@@ -451,7 +446,7 @@
         const fit = new Fit();
         t.loadAddon(fit);
         t.open(elem);
-        const offIme = imeInput(t, elem);
+        const offIme = imeInput(t, elem), offSelect = L.termSelect ? L.termSelect(t, elem) : () => {};      // term_select.js
         return {
           write(b, done) { t.write(b, done); },     // done: once xterm parsed it (a resize must wait for that)
           resize(cols, rows) { t.resize(cols, rows); },
@@ -471,25 +466,20 @@
               n = Math.max(MIN_FONT, Math.min(n - 1, Math.floor(n * Math.min(d.cols / cols, d.rows / rows)) + 1));
             }
           },
-          /** Where a swipe's wheel events go (term_touch.js): xterm's screen element and a row's height in px. */
-          touchScreen() {
-            const s = t.element && t.element.querySelector(".xterm-screen");
-            return s && t.rows > 0 ? { el: s, row: s.getBoundingClientRect().height / t.rows } : null;
-          },
           dims() { try { return fit.proposeDimensions(); } catch (e) { return null; } }, reset() { t.reset(); },
           bottom() { t.scrollToBottom(); },
           focus() { t.focus(); },
           setTheme(th) { t.options.theme = th; },
-          dispose() { offIme(); t.dispose(); },
+          dispose() { offIme(); offSelect(); t.dispose(); },
         };
       },
     };
   }
 
-  const LOGIC = { PANES, AUTOSTART, MAX_CLAUDE, MAX_SHOWN, EUREKA_PANE, cards, layoutClass, plusLimit, restartCuts, countText, normalizeSlots, slotMarks, marksText, machineFigures, NOT_SLASH, MODELS, EFFORTS, CTX_AMBER, CTX_RED, CTX_TIP, NOT_INSTALLED, LOCKED, OPEN_CMD,
+  const LOGIC = { PANES, AUTOSTART, MAX_CLAUDE, MAX_SHOWN, EUREKA_PANE, cards, layoutClass, plusLimit, restartCuts, countText, normalizeSlots, slotMarks, marksText, machineFigures, NOT_SLASH, MODELS, EFFORTS, CTX_AMBER, CTX_RED, CTX_TIP, NOT_INSTALLED, LOCKED,
     THEME_VARS, paneDef, validKey, termHash, shortPath, normalizeRepos, orderRepos, renameLine, normalizeWaiting, waitText, waitSig, normalizeQuiet, quietText, quietSig, normalizeRunning, runningText, runningSig, filterRepos, normalizePanes, paneState, fmtTokens,
     ctxLevel, retryDelay, clampSize, parseServerText, themeFrom, makeAdapter };
 
-  Object.assign(L, LOGIC, { LOGIC, closable, planLabels, isStr, SECRET_RE, TOKEN_RE, VENDOR_CSS, VENDOR_JS, str, PLUS_KINDS, PLUS_FULL,
+  Object.assign(L, LOGIC, { LOGIC, closable, planLabels, isStr, VENDOR_CSS, VENDOR_JS, str, PLUS_KINDS, PLUS_FULL,
     REPOS_RETRY_MS, GONE_TRIES, renameSeenKey, FIT_MS, stateWord, WAIT_KINDS, POLL_MS, LIMIT, normalizeNames, nameTip });
 })();

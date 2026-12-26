@@ -8,7 +8,6 @@ import unittest
 from chrome_page import WEB
 from test_web_board import read
 
-from ccbridge import webremote
 
 SHEETS = ("board.css", "shell.css", "map.css", "machine.css")
 
@@ -133,7 +132,7 @@ class Rules(unittest.TestCase):
 
 class OneTheme(unittest.TestCase):
     def test_theme_no_page_asks_what_the_system_wants(self):
-        files = [p for p in WEB.glob("*") if p.suffix in (".css", ".js", ".html", ".webmanifest")]
+        files = [p for p in WEB.glob("*") if p.suffix in (".css", ".js", ".html")]
         self.assertGreater(len(files), 30)
         for p in files:
             text = p.read_text(encoding="utf-8")
@@ -143,12 +142,9 @@ class OneTheme(unittest.TestCase):
     def test_theme_dark_before_any_stylesheet_arrives(self):
         meta = '<meta name="color-scheme" content="dark">'
         self.assertIn(meta, read("index.html"))
-        self.assertIn(meta, webremote.PAIR_HTML.decode())
-        manifest = json.loads(read("manifest.webmanifest"))
         metas = re.findall(r'<meta name="theme-color" content="(#[0-9a-f]{6})">', read("index.html"))
         self.assertEqual(len(metas), 1)
-        for c in (manifest["background_color"], manifest["theme_color"], metas[0]):
-            self.assertLess(luminance(c), 0.05, c)
+        self.assertLess(luminance(metas[0]), 0.05, metas[0])
 
 
 if __name__ == "__main__":

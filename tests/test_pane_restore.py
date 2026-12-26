@@ -8,12 +8,13 @@ import json
 import os
 import shutil
 import subprocess
-import tempfile
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
-from ccbridge import (cli, config, eureka_pane, graphserver, logs, proctree, ptyhost, runner, termctx, termdelete,
+import tmp_owner
+from ccbridge import (boardsock, cli, config, eureka_pane, graphserver, logs, proctree, ptyhost, runner, termctx, termdelete,
                       termforget, termhandoff, termnotify, termrecord, termrename, termrepos, termrestart, termrestore,
                       termsess)
 
@@ -64,8 +65,8 @@ class FakeBoot:
 
 @pytest.fixture
 def env(tmp_path, monkeypatch, request):
-    home = Path(tempfile.mkdtemp(prefix="ccbpr-", dir="/tmp"))   # short: a pane socket path fits macOS's 103 bytes
-    request.addfinalizer(lambda: shutil.rmtree(home, ignore_errors=True))
+    home = Path(tmp_owner.folder("ccbpr-", dir="/tmp"))   # short: a pane socket path fits macOS's 103 bytes
+    request.addfinalizer(lambda: tmp_owner.remove(home))
     monkeypatch.setenv("CCBRIDGE_HOME", str(home))
     for v in ("BEACON_RUN", "BEACON_WATCHDOG", "CLAUDECODE", proctree.TAG_VAR):
         monkeypatch.delenv(v, raising=False)
@@ -615,22 +616,14 @@ def test_pane_restore_guard_real_bootinfo(env, monkeypatch, clean):
 def test_pane_restore_wired_serve_starts_once(env, monkeypatch):
     started = []
 
-    class Srv:
-        def __enter__(self):
-            return self
-
-        def __exit__(self, *a):
-            return False
-
-        def serve_forever(self):
-            pass
-    monkeypatch.setattr(graphserver, "make_server", lambda *a, **k: Srv())
+    monkeypatch.setattr(graphserver, "_open_socket", lambda handler: (SimpleNamespace(serve_forever=lambda: None), None))
+    monkeypatch.setattr(boardsock, "take_start", lambda: None)
     monkeypatch.setattr(termrestart, "start_loop", lambda *a, **k: None)
     monkeypatch.setattr(termnotify, "start_loop", lambda *a, **k: None)
     monkeypatch.setattr(termrestore, "start_once", lambda *a, **k: started.append(1))
     from ccbridge import recover
     monkeypatch.setattr(recover, "spawn_boot", lambda *a, **k: started.append("recover"))    # never a real process
-    graphserver.serve(0, str(env.tmp))
+    graphserver.serve(str(env.tmp))
     assert started == [1, "recover"]
 
 

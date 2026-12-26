@@ -12,6 +12,7 @@ import time
 
 import pytest
 
+import box_hides
 import store_cluster
 from ccbridge import cli, cli_store, orch_base, store, store_backup
 
@@ -27,7 +28,10 @@ SWITCH = "SELECT pg_logical_emit_message(true, 'x', repeat('x', 1000)); SELECT p
 
 
 def why_not():
-    """Why these tests cannot run here, or ""."""
+    """Why these tests cannot run here, or "". In a box also with Docker's socket (a hold): the box has a /tmp of its own, Docker mounts the
+    machine's, and makes the folders it does not find there, as root."""
+    if box_hides.inside():
+        return box_hides.why("needs Docker for real containers: they do not see the box's own /tmp (the logic is tested with a stand-in in test_store_backup.py)")
     if not shutil.which("docker"):
         return "needs Docker for real containers: there is no `docker` here (the logic is tested with a stand-in in test_store_backup.py)"
     r = store_cluster._docker("info", "--format", "{{.ServerVersion}}")

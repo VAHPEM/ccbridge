@@ -1,8 +1,7 @@
 # -*- coding: utf-8 -*-
 """ntfy push: the same short notices `termnotify` posts to macOS also go to `<ntfy_server>/<ntfy_topic>` (config; an
 empty topic is off). Only what the caller built leaves the Mac: a title, a text made of the repo folder's name, a pane
-number and a fixed phrase (never Claude's output, task text, code or secrets), and a deep link `https://<remote_host>/#/r/<repo key>`
-when config `remote_host` is set. The POST runs in a daemon thread (timeout `TIMEOUT` s): a slow or dead network never
+number and a fixed phrase (never Claude's output, task text, code or secrets); no link: the board is the app's alone. The POST runs in a daemon thread (timeout `TIMEOUT` s): a slow or dead network never
 holds a round; a failure is printed at most once per `LOG_EVERY` s, never raised. Standard library only."""
 import atexit
 import os
@@ -82,22 +81,14 @@ def _cfg():
         return {}
 
 
-def click_for(repo_key):
-    """`https://<remote_host>/#/r/<repo key>`, or None without a configured `remote_host`."""
-    host = str(_cfg().get("remote_host") or "").strip().strip("/")
-    return f"https://{host}/#/r/{repo_key}" if host and repo_key else (f"https://{host}/" if host else None)
-
-
 def _header(v):
     return " ".join(str(v).split()).encode("latin-1", "replace").decode("latin-1")
 
 
-def _post(url, title, body, click, tags):
+def _post(url, title, body, tags):
     h = {"Title": _header(title), "Content-Type": "text/plain; charset=utf-8"}
     if tags:
         h["Tags"] = ",".join(_header(t) for t in tags)
-    if click:
-        h["Click"] = _header(click)
     try:
         with _open(urllib.request.Request(url, data=str(body).encode("utf-8"), headers=h, method="POST"),
                    timeout=TIMEOUT):
@@ -109,14 +100,14 @@ def _post(url, title, body, click, tags):
             print(f"ntfy: {type(e).__name__}: {e}", file=sys.stderr)
 
 
-def send(title, body, click=None, tags=(), wait=False):
+def send(title, body, tags=(), wait=False):
     """POST a notice when `ntfy_topic` is set; -> the thread (None when off). `wait`: join it (a test, `send_test`)."""
     cfg = _cfg()
     topic = str(cfg.get("ntfy_topic") or "").strip().strip("/")
     if not topic:
         return None
     url = str(cfg.get("ntfy_server") or "https://ntfy.sh").rstrip("/") + "/" + topic
-    t = threading.Thread(target=_post, args=(url, title, body, click, tuple(tags)), name="ntfy", daemon=True)
+    t = threading.Thread(target=_post, args=(url, title, body, tuple(tags)), name="ntfy", daemon=True)
     _threads[:] = [x for x in _threads if x.is_alive()] + [t]
     t.start()
     if wait:
@@ -125,9 +116,9 @@ def send(title, body, click=None, tags=(), wait=False):
 
 
 def send_test():
-    return send("ccbridge", "test notification from ccbridge", click_for(None), ("white_check_mark",), wait=True)
+    return send("ccbridge", "test notification from ccbridge", ("white_check_mark",), wait=True)
 
 
-def notify(msg, repo_key=None, tags=()):
-    """A `termnotify` text, also to ntfy: title "ccbridge", the link to the repo's page."""
-    return send("ccbridge", msg, click_for(repo_key), tags)
+def notify(msg, tags=()):
+    """A `termnotify` text, also to ntfy: title "ccbridge"."""
+    return send("ccbridge", msg, tags)

@@ -8,16 +8,17 @@ On Linux it is skipped only where bubblewrap cannot run (none installed, user na
 `reqbg_bwrap.probe` said as the reason. A test of the macOS profile itself keeps `mac_only("sandbox-exec")`;
 `linux_sandbox` is for one of the bubblewrap limits."""
 import sys
-import tempfile
 
 import pytest
+
+import tmp_owner
 
 
 def _why():
     if not sys.platform.startswith("linux"):
         return None
     from ccbridge import reqbg_bwrap
-    with tempfile.TemporaryDirectory(prefix="ccb-probe-") as home:
+    with tmp_owner.TemporaryDirectory(prefix="ccb-probe-") as home:
         return reqbg_bwrap.probe(home)
 
 

@@ -60,7 +60,7 @@ class Base(unittest.TestCase):
         with contextlib.redirect_stdout(out), mock.patch("ccbridge.orchestrator.questions_text", return_value=""), \
                 mock.patch("ccbridge.orchestrator.task_view", return_value={}), \
                 mock.patch("ccbridge.orchestrator.attention", return_value=""), \
-                mock.patch("ccbridge.orchestrator.board_url", return_value="u"):
+                mock.patch("ccbridge.orchestrator.board_open", return_value="u"):
             cli_tasks.cmd_task_show(args)
         return [line for line in out.getvalue().splitlines() if line.startswith("browser ")]
 
@@ -107,7 +107,7 @@ class TestWorkerChromeFlag(Base):
                  str(self.home / "ck"), *extra])
             ret = (mock.Mock(id="t", dir="d"), [])
             with mock.patch("ccbridge.orchestrator.create_task", return_value=ret) as made, \
-                    mock.patch("ccbridge.orchestrator.board_url", return_value="u"), \
+                    mock.patch("ccbridge.orchestrator.board_open", return_value="u"), \
                     contextlib.redirect_stdout(io.StringIO()):
                 cli_tasks.cmd_task_new(ns)
             self.assertIs(made.call_args.kwargs["chrome"], want, extra)
@@ -169,13 +169,14 @@ class TestWorkerChromeFlag(Base):
         self.assertTrue(all(len(line) <= 120 for line in lines), lines)
         text = " ".join(contract.BROWSER_RULES.split())
         for phrase in ("only to check this task's own work", "own tab", "close the tabs you opened",
-                       "never type passwords, keys or secrets", "never act in Ve's accounts", "Terminal tab"):
+                       "never type passwords, keys or secrets", "never act in Ve's accounts"):
             self.assertIn(phrase, text)
+        self.assertNotIn("Terminal tab", text)          # no browser shows the board
         self.assertEqual(contract.CONTRACT.count(contract.BROWSER_RULES), 1)
         self.assertNotIn("{browser}", contract.CONTRACT)
         task = " ".join(contract.beacon_prompt("t1", "spec {braces}").split())
         for phrase in ("use it only to check this task's own page", "in your own tab", "close that tab",
-                       "Never type secrets, act in Ve's accounts or open the board's Terminal tab"):
+                       "Never type secrets or act in Ve's accounts"):
             self.assertEqual(task.count(phrase), 1, phrase)
 
 

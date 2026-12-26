@@ -225,7 +225,7 @@ def test_a_real_link_to_the_main_checkout_works(wall):
 
 def test_a_tool_of_uv_is_installed_for_the_box_alone(wall):
     """`uvx` writes its tool below uv's folder of programs: that works, and is thrown away with the box."""
-    if not box._overlay():
+    if not box._can("--tmp-overlay"):
         pytest.skip("this bwrap has no --tmp-overlay (0.11)")
     there = wall.file(wall.user / ".local" / "share" / "uv" / "python" / "x", "kept")
     new = there.parents[1] / "tools" / "t"

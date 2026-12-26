@@ -7,7 +7,6 @@ import json
 import os
 import subprocess
 import sys
-import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -16,6 +15,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import plugin_checkouts  # noqa: E402
 from test_resources import ResBase  # noqa: E402
 
+import tmp_owner  # noqa: E402
 from ccbridge import config, jobs, tasks  # noqa: E402
 
 try:
@@ -185,7 +185,8 @@ class Rev3Unit(unittest.TestCase):
     """A fake home with labhand's layout, a beacon_home with its symlinks, a project and a run dir."""
 
     def setUp(self):
-        self.root = Path(tempfile.mkdtemp(prefix="rev3-"))
+        self.root = Path(tmp_owner.folder("rev3-"))
+        self.addCleanup(tmp_owner.remove, self.root)
         self.home = self.root / "home"
         lab = self.home / "labhand"
         (lab / ".ssh_keys").mkdir(parents=True)

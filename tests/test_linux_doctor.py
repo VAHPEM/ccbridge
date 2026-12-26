@@ -5,13 +5,13 @@ import contextlib
 import io
 import os
 import sys
-import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
+import tmp_owner  # noqa: E402
 from ccbridge import boardserver, cli_admin, ext, orchestrator, proctree, reqbg_bwrap  # noqa: E402
 
 MAC_ROWS = ("Terminal windows", "keep awake", "labhand-mac", "API billing")
@@ -34,7 +34,7 @@ class Base(unittest.TestCase):
     platform = "linux"
 
     def setUp(self):
-        tmp = tempfile.TemporaryDirectory(prefix="ccb-linuxdoc-")
+        tmp = tmp_owner.TemporaryDirectory(prefix="ccb-linuxdoc-")
         self.addCleanup(tmp.cleanup)
         self.tmp = Path(os.path.realpath(tmp.name))
         self.bhome = self.tmp / "bhome"
@@ -53,13 +53,13 @@ class Base(unittest.TestCase):
                   mock.patch.object(proctree, "PS", self.claude),          # any program: whether it is there
                   mock.patch.object(cli_admin, "_coach_row", lambda cfg, row: None),
                   mock.patch.object(cli_admin, "_version_of", lambda prog: "1"),
-                  mock.patch.object(boardserver, "_answers", lambda url: False),
+                  mock.patch.object(boardserver, "running", lambda: None),
                   mock.patch("ccbridge.cli_stray.stray_rows", lambda row: None),
                   mock.patch("ccbridge.cli_pause.doctor_row", lambda row: None),
                   mock.patch.object(reqbg_bwrap, "probe", lambda home=None: None),
                   mock.patch.object(orchestrator, "usage_waits", lambda cfg: []),
-                  mock.patch.object(cli_admin.winstart, "doctor_row", lambda which: ("OK", "open")),
-                  mock.patch.object(cli_admin.winprofile, "profile_drift", lambda: ("OK", "clean"))):
+                  mock.patch("ccbridge.macos.winstart.doctor_row", lambda which: ("OK", "open")),
+                  mock.patch("ccbridge.macos.winprofile.profile_drift", lambda: ("OK", "clean"))):
             p.start()
             self.addCleanup(p.stop)
 

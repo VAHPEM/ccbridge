@@ -3,12 +3,12 @@ import datetime
 import json
 import os
 import shutil
-import tempfile
 import time
 import unittest
 from pathlib import Path
 from unittest import mock
 
+import tmp_owner
 from ccbridge import config, webusage
 
 REAL_THRESHOLDS = webusage._thresholds
@@ -38,8 +38,8 @@ def tok(i=0, w=0, r=0, o=0, usd=0.0, sessions=1):
 
 class UsageBase(unittest.TestCase):
     def setUp(self):
-        self.root = tempfile.mkdtemp(prefix="ccbridge-usage-")
-        self.addCleanup(shutil.rmtree, self.root, True)
+        self.root = tmp_owner.folder("ccbridge-usage-")
+        self.addCleanup(tmp_owner.remove, self.root)
         self.addCleanup(webusage._cache.clear)
         self.now = time.time()
         env = mock.patch.dict(os.environ, {"CCBRIDGE_HOME": os.path.join(self.root, "home"),   # no real panes

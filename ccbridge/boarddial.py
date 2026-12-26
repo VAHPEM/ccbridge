@@ -422,7 +422,7 @@ def _ended(*_):
 
 def main():
     """-> exit code. The caller has refused workers. Starts no board."""
-    from . import boardsock, config, termauth
+    from . import boardsock, termauth
     try:
         rec = boardsock.state()
     except boardsock.NotOwn as e:
@@ -438,7 +438,7 @@ def main():
     try:
         for s in SIGNALS:
             signal.signal(s, _ended)
-        login = termauth.new_login(int(config.load()["graph_port"]), termauth.ensure_secret(), ttl=termauth.MAX_AGE)
+        login = termauth.new_login(ttl=termauth.MAX_AGE)
         mux.hail({"v": VERSION, "code": rec["code"], "login": login})
         mux.start()
         mux.done.wait()

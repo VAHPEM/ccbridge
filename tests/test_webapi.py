@@ -2,13 +2,10 @@
 """The run board API (Contract B): ccbridge.webapi behind ccbridge.graphserver. A real server on a thread, a temp
 CCBRIDGE_HOME, beacon_runs and web dir; plain HTTP requests."""
 import gzip
-import http.client
 import json
 import os
-import shutil
 import subprocess
 import sys
-import tempfile
 import threading
 import time
 import unittest
@@ -18,11 +15,12 @@ from unittest import mock
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
+import tmp_owner  # noqa: E402
 from ccbridge import ext, graphserver, webapi, webread, webruns, webusage  # noqa: E402
-from ports import own_port  # noqa: E402
+from board_http import BoardConnection, serve  # noqa: E402
 
 CSP = ("default-src 'none'; script-src 'self'; style-src 'self'; style-src-elem 'self' 'unsafe-inline'; "
-       "style-src-attr 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; manifest-src 'self'; "
+       "style-src-attr 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; "
        "frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
 
 
@@ -36,7 +34,7 @@ def graph(problems, questions=0):
 
 class WebBase(unittest.TestCase):
     def setUp(self):
-        self.tmp = Path(tempfile.mkdtemp(prefix="ccbridge-webapi-"))
+        self.tmp = Path(tmp_owner.folder("ccbridge-webapi-"))
         self.home, self.runs, self.web = self.tmp / "home", self.tmp / "runs", self.tmp / "web"
         for d in (self.home / "tasks", self.home / "jobs", self.runs, self.web):
             d.mkdir(parents=True)
@@ -47,12 +45,8 @@ class WebBase(unittest.TestCase):
                                          "CLAUDE_CONFIG_DIR": str(self.tmp / "claude")})
         p.start()
         self.addCleanup(p.stop)
-        self.port = own_port(self.addCleanup)
-        self.srv = graphserver.make_server(self.port, self.runs, web_dir=self.web)
-        th = threading.Thread(target=self.srv.serve_forever, args=(0.05,), daemon=True)
-        th.start()
-        self.addCleanup(lambda: (self.srv.shutdown(), self.srv.server_close()))
-        self.addCleanup(shutil.rmtree, self.tmp, True)
+        self.addCleanup(tmp_owner.remove, self.tmp)
+        self.srv = serve(self.runs, self.addCleanup, web_dir=self.web)
         self.ts = 1_700_000_000
 
     def task(self, tid, **d):
@@ -81,11 +75,10 @@ class WebBase(unittest.TestCase):
         p.start()
         self.addCleanup(p.stop)
 
-    def req(self, path, method="GET", host=None, headers=None):
-        c = http.client.HTTPConnection("127.0.0.1", self.port, timeout=5)
+    def req(self, path, method="GET", headers=None):
+        c = BoardConnection(timeout=5)
         try:
             c.putrequest(method, path, skip_host=True, skip_accept_encoding=True)
-            c.putheader("Host", host or f"127.0.0.1:{self.port}")
             for k, v in (headers or {}).items():
                 c.putheader(k, v)
             c.endheaders()
@@ -688,15 +681,6 @@ class TestHeaders(WebBase):
                 self.assertEqual(st, 405, (m, path))
                 self.assertEqual(h["allow"], "GET, HEAD")
 
-    def test_host_check_everywhere(self):
-        self.task("t-a", status="queued")
-        (self.runs / "t-a" / "graph.json").write_text("{}")
-        for path in ("/api/runs.json", "/api/run/t-a.json", "/", "/web/board.js", "/api/nothing"):
-            for m in ("GET", "HEAD", "POST"):
-                st, _, body = self.req(path, method=m, host="evil.example")
-                self.assertEqual(st, 403, (m, path))
-                self.assertNotIn(b"t-a", body)
-
 
 class TestRunGraph(WebBase):
     def test_run_graph_bytes_unchanged(self):
@@ -798,7 +782,6 @@ class TestWeb(WebBase):
                 self.assertNotIn(secret, body)
                 self.assertNotIn(b"Directory listing", body)
                 self.assertEqual(h["x-content-type-options"], "nosniff", (path, method))
-                self.assertEqual((h.get("x-ccbridge-graph"), h["x-ccbridge-code"]), ("1", graphserver.fingerprint()))
 
     def test_no_static_graph_html_404(self):
         """The board is the only view: a run's graph.html (or any other run file) is never served."""

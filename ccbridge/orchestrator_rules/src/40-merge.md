@@ -21,7 +21,7 @@ step: review
 nodes: orchestrator, app
 step: merge
 - Run merge commands from your home folder. Merge when every problem is verified and the needed review is applied. Do not wait for Ve.
-- Let the worker bring current main into its branch right before the merge, with a real `git merge`; copied files do not count.
+- Bring current main into the task right before the merge, with a real `git merge`: `ccbridge task join-main <task>`; copied files do not count.
 - With the merge queue on, run `ccbridge merge enqueue <task>`. It tests the whole suite on main plus the change and moves main only to a tested tree. Wait for `merge_done`; never search `git log` for the task.
 - Who enqueues: you, also with config `next_step` = `review` or `shadow`. Only with `all` a task with a clean review goes in by rule; for every other one the board says why it waits for you. `ccbridge merge hold <task> --why "..."` keeps a task from that rule, `--clear` ends it.
 - With the queue off, run the whole suite once yourself on the merged result, in the background and serially, and note the commit before and after; if main moved, the run does not count. Then run `ccbridge task finish <task>`, one task at a time.
@@ -33,17 +33,17 @@ step: merge
 nodes: orchestrator, app
 step: merge-trouble
 - Main is unchanged. `ccbridge merge status` shows why.
-- Red suite: add the failing tests as a problem and continue the task. If they pass on the branch alone, the worker first merges main. Do not call a test flaky before you ran it alone, on main too; tests that depend on their order are a real fault.
+- Red suite: add the failing tests as a problem and continue the task. If they pass on the branch alone, run `ccbridge task join-main <task>` first. Do not call a test flaky before you ran it alone, on main too; tests that depend on their order are a real fault.
 - Refused: remove the cause and enqueue again. If a running batch still holds the task, wait for its result.
 
 ## merge-conflict
 nodes: orchestrator, app
 step: merge-trouble
-- Continue the task with this note: run `git merge --no-commit --no-ff main`, resolve, run the related tests, leave the merge staged; never reset, abort or stash it. Then enqueue again.
-- Ask for this only as the last step of the work, because a staged merge cannot be repeated. If main moved again after it, finish commits the branch and refuses the merge; the worker then merges main once more.
+- Run `ccbridge task join-main <task>` (`--note "..."` for more words to the worker). It commits the work on the task's branch, merges main and leaves the merge staged. On a conflict it starts the worker, which edits the files; `ccbridge merge enqueue` stages them. Then enqueue again.
+- It says what it finds when you run it again, so run it again after an interruption. In the box (config `box`) a worker cannot run git's writing commands; outside it may merge itself: `git merge --no-commit --no-ff main`, resolve, leave it staged. Never reset, abort or stash the merge.
+- Do this only as the last step of the work. If main moved again after it, run `join-main` once more.
 - If beacon's own changes to `CLAUDE.md` or its settings files block the merge, keep them out of the commit and never use `git add -N .`. Compare a kept backup of `CLAUDE.md` with the old base before you delete it.
 - To predict a conflict, use `git merge-tree --write-tree main <commit>` with a commit of the whole working tree, without beacon's files, not only of what is staged.
-- If the worker cannot merge, bring main in yourself and let the worker resolve only the conflict markers.
 
 ## push-main
 nodes: orchestrator, app
@@ -68,5 +68,5 @@ step: report
 - Whoever ran the plan reports: the pane that took it over, in that pane; an app chat only when it kept the plan.
 - Report only when nothing you know of is open: fix known gaps first. Only Ve's own items may stay.
 - Stop your watch or delete your check-in, and clear your status.
-- Write the report in the chat only, never as a file. Say what now works, the commits, which targets were tested and which were not, the decisions made (`ccbridge plan decisions <plan> --md`), what Ve must decide or do, the cost, and one to three next steps.
+- Write the report in the chat only, never as a file. Say what now works, the commits, which targets were tested and which were not, the decisions made (`ccbridge plan decisions <plan> --md`), what Ve must decide or do, the cost, and one to three next steps. Point to a plan or task by its name and `ccbridge app open <id>`, never by an address.
 - Hand over Ve's steps as one commented script: what each command does, why it needs them, how to undo it.

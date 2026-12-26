@@ -19,7 +19,7 @@ import pytest
 
 import store_both
 import store_cluster
-from ccbridge import autostart_linux, autostart_timers, cli, cli_store, orch_base, store, store_backup, store_drill, store_older
+from ccbridge import autostart_linux, autostart_timers, cli, cli_store, orch_base, proctree, store, store_backup, store_drill, store_older
 
 DOCKER = r"""#!/bin/sh
 D=$(dirname "$0"); echo "$*" >> "$D/argv"
@@ -779,7 +779,7 @@ def test_store_backup_timers_are_installed_and_removed_by_command(at, capsys):
 def test_store_backup_timers_that_systemd_refuses(at, capsys, monkeypatch):
     at.d("deaf")
     assert run(capsys, "timers", "install")[0] == 1 and "no answer" in autostart_timers.row()[2]
-    monkeypatch.setattr(autostart_linux, "uses_systemd", lambda: False)
+    monkeypatch.setattr(proctree, "_linux", lambda: False)
     assert run(capsys, "timers", "install")[0] == 2
 
 
@@ -801,8 +801,20 @@ def test_store_backup_a_worker_may_only_look(at, capsys, monkeypatch):
 
 def test_store_backup_skip_without_docker_says_why(monkeypatch):
     import store_docker
+    monkeypatch.setattr(store_docker.box_hides, "inside", lambda: False)
     monkeypatch.setenv("PATH", "/nonexistent")
-    assert "needs Docker" in store_docker.why_not()
+    assert "needs Docker" in store_docker.why_not() and "there is no `docker`" in store_docker.why_not()
+
+
+def test_store_backup_skip_in_a_box_also_with_dockers_socket(monkeypatch):
+    """Docker mounts the machine's /tmp, not the box's: the tests failed there and left folders of root behind."""
+    import store_docker
+    monkeypatch.setattr(store_docker.store_cluster, "_docker", lambda *a: types.SimpleNamespace(returncode=0, stdout="", stderr=""))
+    monkeypatch.setattr(store_docker.shutil, "which", lambda name: "/usr/bin/" + name)
+    monkeypatch.setattr(store_docker.box_hides, "inside", lambda: True)
+    assert "needs Docker" in store_docker.why_not() and store_docker.box_hides.MARK in store_docker.why_not()
+    monkeypatch.setattr(store_docker.box_hides, "inside", lambda: False)
+    assert store_docker.why_not() == ""
 
 
 def test_store_backup_counts_and_moment_are_one_state(store_db):

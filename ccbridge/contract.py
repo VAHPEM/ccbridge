@@ -25,7 +25,7 @@ TOKEN_RULES = """\
 BROWSER_RULES = """\
 - Browser (if you have it): only to check this task's own work (e.g. a UI change in a real page), else not at all.
   Open your own tab and close the tabs you opened; never type passwords, keys or secrets; never act in Ve's
-  accounts; never open the run board's Terminal tab.
+  accounts.
 """
 
 # `ccbridge log` (logs.py): the one ccbridge command a worker may run. Always loaded.
@@ -153,6 +153,10 @@ TEST_ENV_RULE = ("Run this repository's tests with `ccbridge test -- <command>` 
                  "`inputs` counts only after merge: say so in the ledger.")
 
 
+BOX_GIT_RULE = ("This job runs in a box: the repository's `.git` is read-only, so git's writing commands (add, commit, merge, checkout, stash) are "
+                "refused. ccbridge commits, merges main in and stages what you resolved; you edit the files.")
+
+
 def spec_text(spec, limit=16000):
     """The task's specification as `beacon_prompt` puts it in."""
     spec = (spec or "").strip() or "(no specification file; follow the checklist)"
@@ -160,13 +164,15 @@ def spec_text(spec, limit=16000):
         spec[:limit] + f"\n… (cut at {limit} characters; the rest is in the task's spec.md)"
 
 
-def beacon_prompt(task_id, spec, limit=16000, note="", handoff="", logfilter=False, advice="", mast="", holds=(), node="builder", testenv=False):
-    """`node`'s rules (`worker_rules`) + spec appended to a task session; then `TEST_ENV_RULE` (`testenv`), `mast` (the --repo-test rules,
+def beacon_prompt(task_id, spec, limit=16000, note="", handoff="", logfilter=False, advice="", mast="", holds=(), node="builder", testenv=False, boxed=False):
+    """`node`'s rules (`worker_rules`) + spec appended to a task session; then `BOX_GIT_RULE` (`boxed`), `TEST_ENV_RULE` (`testenv`), `mast` (the --repo-test rules,
     `orch_mast.repo_test_paragraph`), the log filter section (`logfilter`: A/B feature applied to this job), `advice` (the coach's `pretask advise`, A/B feature advice), `handoff` (the coach's `handoff
     status`, A/B feature handoff) and `note` (from `task continue --note`) go last; empty ones add nothing."""
     out = PACKED.format(pack=worker_rules(node), task_id=task_id, spec=spec_text(spec, limit))
     if holds:
         out = out.rstrip("\n") + "\n\n" + PAUSE_WAIT_RULE.format(path=_BIN) + "\n"
+    if boxed:
+        out = out.rstrip("\n") + f"\n\n{BOX_GIT_RULE}\n"
     if testenv:
         out = out.rstrip("\n") + f"\n\n{TEST_ENV_RULE}\n"
     if (mast or "").strip():

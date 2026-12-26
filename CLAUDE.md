@@ -18,7 +18,8 @@ Which file does what: `rg -n NAME docs/MAP.md`. Files are in `ccbridge/` unless 
 | `stopall*.py`, `pause*.py`, `recover*.py` | stop, pause, restart recovery |
 | `tasks.py`, `worktree.py`, `mergeq*.py` | task dossier, git, merge queue |
 | `ledgerio.py`, `review_*.py` | beacon's ledger, reviews |
-| `term*.py`, `pty*.py`, `win*.py` | panes, the Terminal |
+| `term*.py`, `pty*.py` | panes, the Terminal |
+| `macos/` | Mac only, also `tests/macos/`, `docs/macos/`; `rg` skips them unless named |
 | `web*.py`, `web/` | run board: server, page |
 | `eureka_*.py`, `req*.py` | Eureka, requests, `req bg` |
 | `untrusted.py`, `worker_sandbox.py`, `ext.py`, `box*.py` | Mast, sandbox, plugins, the box |
@@ -30,7 +31,7 @@ Which file does what: `rg -n NAME docs/MAP.md`. Files are in `ccbridge/` unless 
 `docs/ARCHITECTURE.md` has the internals and every invariant in full: find the section with `rg -n`. `docs/LESSONS.md`
 tells what went wrong before: read it before you write tests. Never read `ccbridge/web/vendor/xterm/`.
 
-Web pages (WebFetch, curl): save to a file under the run dir and `rg -n` it; never read a page over 20k characters whole.
+Web pages (WebFetch, curl): save to a file in your scratch folder and `rg -n` it; never read a page over 20k characters whole.
 
 Any file or command: `rg -n` first, then line ranges; never read or `cat` a file over 600 lines whole. Bound
 Bash output (`| tail -n 20`, `| head -n 60`; longer goes to a file; in a verify, never pipe the test).
@@ -46,7 +47,7 @@ A worker past about 150k tokens of context records its evidence and ends at a ch
 - **Single writer per file**, atomic writes (`write_json`); a read-modify-write of `task.json` or `meta.json` holds its
   flock.
 - **Detached processes**: `start_new_session`, no inherited pipes.
-- **At most 450 lines** per `ccbridge/*.py`; `windows.py` is longer and must not grow.
+- **At most 450 lines** per `ccbridge/*.py`, also in `ccbridge/macos/`.
 - A new module gets a row in `docs/MAP.md` and in `docs/ARCHITECTURE.md`.
 
 ## Test

@@ -12,7 +12,6 @@ import json
 import os
 import subprocess
 import sys
-import tempfile
 import time
 import unittest
 from pathlib import Path
@@ -20,6 +19,7 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import store_both  # noqa: E402
+import tmp_owner  # noqa: E402
 from ccbridge import cli, config, jobkill, jobs, jobstray, orch_board, proctree  # noqa: E402
 
 ST = "Wed Nov 25 19:23:53 2026"
@@ -49,7 +49,8 @@ ENVS = {21224: (ST, "HOME=/Users/v PATH=/usr/bin"), 21253: (ST, "HOME=/Users/v")
 
 class StrayBase(unittest.TestCase):
     def setUp(self):
-        self.tmp = tempfile.mkdtemp(prefix="ccb-stray-")
+        self.tmp = tmp_owner.folder("ccb-stray-")
+        self.addCleanup(tmp_owner.remove, self.tmp)
         self.env = mock.patch.dict(os.environ, {"CCBRIDGE_HOME": self.tmp})
         self.env.start()
         for v in ("BEACON_RUN", "BEACON_WATCHDOG", "CLAUDECODE"):

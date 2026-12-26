@@ -10,7 +10,7 @@ re-exports every name (`ccbridge.cli.X`) and holds `main`."""
 import subprocess
 import sys
 
-from . import __version__, config, digest, eureka_role, jobs, orchestrator, resources, tasks, view, windows  # noqa: F401
+from . import __version__, config, digest, eureka_role, jobs, orchestrator, resources, tasks, view  # noqa: F401
 from . import cli_next, cli_rules, orch_ident, orch_owner, repoid, watch_round
 from .orchestrator import OperationFailed, OrchestratorError
 from .worktree import GitError
@@ -55,7 +55,6 @@ from .cli_stray import (  # noqa: F401
 from .cli_term import (  # noqa: F401
     cmd_term
 )
-from .cli_remote import cmd_device, cmd_remote  # noqa: F401
 from .cli_app import cmd_app  # noqa: F401
 from .cli_autostart import (  # noqa: F401
     cmd_autostart, cmd_serve
@@ -80,13 +79,14 @@ from .cli_ideas import (  # noqa: F401
     cmd_idea_park, cmd_idea_list, cmd_idea_show, cmd_idea_promote, cmd_idea_drop
 )
 from .cli_ab import cmd_ab, cmd_advise  # noqa: F401
-from .cli_merge import cmd_merge_dequeue, cmd_merge_enqueue, cmd_merge_hold, cmd_merge_shadow, cmd_merge_status  # noqa: F401
+from .cli_merge import cmd_merge_dequeue, cmd_merge_enqueue, cmd_merge_hold, cmd_merge_shadow, cmd_merge_status, cmd_task_join_main  # noqa: F401
 from .cli_review import cmd_review_new, cmd_review_apply  # noqa: F401
 from .cli_store import cmd_share, cmd_store  # noqa: F401
 from .cli_log import (  # noqa: F401
     cmd_log
 )
 from .cli_read import cmd_read  # noqa: F401
+from .cli_people import cmd_person, cmd_usage  # noqa: F401
 from .cli_rules import cmd_rules  # noqa: F401
 from .cli_test import cmd_test  # noqa: F401
 from .cli_orch import cmd_orch_list, cmd_orch_status, cmd_orch_msg, cmd_orch_inbox, cmd_orch_thread  # noqa: F401

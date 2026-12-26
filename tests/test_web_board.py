@@ -7,8 +7,9 @@ import os
 import re
 import shutil
 import subprocess
-import tempfile
 import unittest
+
+import tmp_owner
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 WEB = os.path.join(ROOT, "ccbridge", "web")
@@ -38,13 +39,13 @@ def node_bin():
 
 NODE = node_bin()
 # the board's scripts in load order: index.html lists exactly these
-BOARD_JS = ["transport.js", "board_base.js", "board_data.js", "board_model.js", "board_core.js", "board_parts.js", "board_repo_dialog.js", "control.js", "devices.js",
+BOARD_JS = ["transport.js", "board_base.js", "board_data.js", "board_model.js", "board_core.js", "board_parts.js", "board_repo_dialog.js", "control.js",
             "board_plan.js", "board_dialog.js", "machine_live.js", "home_model.js", "home.js", "board.js"]
 # the Terminal tab's parts in load order: board.js loads term.js on the tab's first visit, which loads these
 # add-ons among BOARD_JS: listed and small like the board's files, but the board boots without them (board.js uses
 # window.ccbControl only when present): control.js is the header's Stop all / Restart all on every tab
-ADDON_JS = ["control.js", "devices.js", "machine_live.js", "home_model.js", "home.js"]
-TERM_PARTS = ["term_base.js", "term_core.js", "term_menu.js", "term_repos.js", "term_top.js", "term_conn.js", "term_keys.js", "term_touch.js",
+ADDON_JS = ["control.js", "machine_live.js", "home_model.js", "home.js"]
+TERM_PARTS = ["term_base.js", "term_select.js", "term_core.js", "term_menu.js", "term_repos.js", "term_top.js", "term_conn.js", "term_keys.js",
               "term_pace.js", "term_card.js", "term_poll.js", "term_keep.js"]
 TERM_JS = TERM_PARTS + ["term.js"]
 
@@ -70,7 +71,7 @@ def run_node(body, timeout=60, tz="UTC"):
     script = ("const H = require(%s); const B = H.board;\n(async () => {\n%s\n})().then("
               "(v) => { process.stdout.write(JSON.stringify(v === undefined ? null : v)); },"
               "(e) => { process.stderr.write(String(e && e.stack || e)); process.exit(1); });\n") % (json.dumps(HARNESS), body)
-    with tempfile.TemporaryDirectory() as d:
+    with tmp_owner.TemporaryDirectory() as d:
         path = os.path.join(d, "t.js")
         with open(path, "w", encoding="utf-8") as f:
             f.write(script)
@@ -167,8 +168,7 @@ class CspStatic(unittest.TestCase):
         for attrs, body in scripts:
             self.assertEqual(body.strip(), "", "inline script body")
         refs = re.findall(r"\s(?:src|href)\s*=\s*\"([^\"]*)\"", html, re.I)
-        self.assertEqual(sorted(refs), sorted(["/web/board.css", "/web/shell.css", "/web/mobile.css",
-                                               "/web/manifest.webmanifest", "/web/apple-touch-icon.png"] + ["/web/" + n for n in BOARD_JS]))
+        self.assertEqual(sorted(refs), sorted(["/web/board.css", "/web/shell.css"] + ["/web/" + n for n in BOARD_JS]))
         self.assertIsNone(re.search(r"(https?:)?//[a-z]", html, re.I))
         self.assertIsNone(re.search(r"javascript:", html, re.I))
         self.assertIsNone(re.search(r"<svg|<img", html, re.I))

@@ -17,16 +17,17 @@ import sys
 from . import ext, labcheck
 from .ext import MastRefused, MastUnavailable  # noqa: F401  (MastRefused: the one class every refusal shares)
 
-# Untrusted: `--allow-labhand` (lab tools on hostile samples), a lab hold (`kali`, `windows-desktop`, `utm`) or
+# Untrusted: `--allow-labhand` (lab tools on hostile samples), a lab hold (`LAB_HOLDS`) or
 # `--untrusted "<what>"` (foreign data: samples, files from a USB drive, downloaded archives, web content to analyse).
 # Such a start gets `--mast` without being asked; `--no-mast --why "<reason>"` turns it off, the reason recorded
 # (task.json `mast_auto`, decisions.md). Fail closed: when Mast is required but cannot be set up, the start is refused
 # with the reason and the opt-out, never started without Mast. Every check runs before anything exists.
 MIN_WHY = 8        # characters of a --no-mast reason
 OPT_OUT = 'or opt out with --no-mast --why "<reason, at least 8 characters>"'
-LAB_HOLDS = frozenset(("windows-desktop", "utm", "kali"))       # = runner.LAB_HOLDS (a test keeps them equal)
+LAB_HOLDS = frozenset(("windows-desktop", "utm", "kali", "ubuntu-desktop"))     # = runner.LAB_HOLDS (a test keeps them equal)
 SCRATCH = "tmp/repo-test"    # a --repo-test worktree's snapshot scratch (index, objects, tars): never committed
-HOST_HOLDS = {"kali": ("kali",), "windows": ("utm", "windows-desktop")}    # a repo-test host -> the holds that cover it
+# a repo-test host -> the holds that cover it (the last one: the machine's own, which free mode needs)
+HOST_HOLDS = {"kali": ("kali",), "windows": ("utm", "windows-desktop"), "ubuntu": ("ubuntu-desktop",)}
 
 
 class HookFailed(MastRefused):
@@ -376,6 +377,17 @@ def held_hosts(t, hosts):
     job takes, so `task hold --clear` / another hold drops a host from the next job's gate, never drifts."""
     held = set(t.data.get("holds") or ())
     return [h for h in hosts if held & set(HOST_HOLDS.get(h, ()))]
+
+
+def check_free(t, job):
+    """After the wiring: free lab mode only on machines this very JOB holds. The plugin decides from task.json, which a
+    `task hold` may have changed since the start's checks. MastRefused: the start is refused."""
+    lab, held = t.data.get("mast_lab") or {}, set(job.meta.get("holds") or ())
+    if lab.get("mode") == "free":
+        gone = [h for h in lab.get("hosts") or [] if HOST_HOLDS.get(h, ("",))[-1] not in held]
+        if gone:
+            raise MastRefused(f"the task's holds changed while it started: this job does not hold {', '.join(gone)}, so it "
+                              "gets no free lab mode; continue the task")
 
 
 def common_git_dir(workdir):

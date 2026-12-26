@@ -56,7 +56,7 @@ ever held across a subprocess, a network call or a sleep.**
 | `jobs/<id>/out/<n>.txt` | cli_read, helper_read | the worker, by the path it was told | each `ccbridge read -- CMD`, append | at most 50 MB | newest 50 a job | file: raw output of a child |
 | `jobs/<id>/runner.log` | jobfind, jobkill | board, digest | append | 77 / 18k | for ever | file: must work when the store does not |
 | `jobs/<id>/setup.log` | orch_base | errors shown by `task` | append | 4.4k / 5.3k | for ever | file: raw output of git and beacon |
-| `jobs/<id>/window.log` | windows | cleanup | macOS only | - | for ever | dropped: an event when closing fails |
+| `jobs/<id>/window.log` | macos/windows | cleanup | macOS only | - | for ever | dropped: an event when closing fails |
 | `jobs/<id>/brief.md` | cli_jobs | runner, by path | once | 23k | for ever | file: the child reads it |
 | `jobs/<id>/checklist.md` | cli_jobs | beacon init, by path | once | - | for ever | file: beacon reads it |
 | `jobs/<id>/append_prompt.txt` | orch_tasks | runner | once | 8.5k / 13k | for ever | file: the child reads it |
@@ -156,6 +156,10 @@ None here yet; layout from `eureka_store.py`.
 | `mergeq/<repo>/runner.log` | mergeq | a person | append | 0 | for ever | file: must work when the store does not |
 | `mergeq/<repo>/suite.json` | mergeq_patch | mergeq_run, stop | per suite run | 59 | rewritten | table `merge_batches` (`suite_pid`, `suite_start`) |
 | `mergeq/<repo>/runs/<batch>-<n>.out`, `<batch>-<n>-alone.out`, `<batch>-<n>-together.out`, `<batch>-<n>-short.out`, `<batch>-<n>-culprit.out` | mergeq_run, mergeq_patch | merge status, a person | each suite run | 4.2k | newest 5 batches | file: raw output of a child |
+| `mergeq/<repo>/outside.lock` | mergeq_outside, mergeq | stopall_merge | the life of a run outside the box | 60 | for ever | file: a process's life |
+| `mergeq/<repo>/outside.pid`, `outside.log` | mergeq | a person | per run | 7 | rewritten; for ever | file: as `runner.*` |
+| `mergeq/<repo>/runs/<batch>-0-outside.out` | mergeq_outside | merge status, a person | each run outside the box | 1k | newest 5 batches | file: raw output of a child |
+| `mergeq/<repo>/outside/wt/*` | mergeq_outside | the tests outside the box | each such run | 27M | removed after it | file: a git worktree |
 | `mergeq/<repo>/wt/*` | mergeq_run | the suite | each batch | 27M in all | rewritten | file: a git worktree |
 | `config.json` | config | everything | when Ve changes it | 5.4k | for ever | file: a person edits it |
 | `config.lock` | config | - | each `config` write | 0 | for ever | file: goes with config.json |
@@ -180,18 +184,18 @@ None here yet; layout from `eureka_store.py`.
 | `clean_stop.json` | bootinfo | bootinfo | each clean stop | - | until next boot | file: as boot.json |
 | `recover.lock` | recover | recover | held over a recovery | 5 | for ever | file: a process's life |
 | `recover.log` | recover | a person | per boot | 46 | for ever | file: must work when the store does not |
-| `graph-server.start.json` | boardserver | boardserver, doctor | per start | 105 | rewritten | file: who started the server, asked when it is down |
-| `graph-server.kick.json` | boardserver | boardserver | per restart | - | rewritten | file: as above |
-| `graph-server.pid` | boardserver | boardserver, stop, proctree | per start | 7 | rewritten | file: a process's identity |
+| `graph-server.start.json` | - | - | never now | 105 | for ever | file: written until the board had only the app; nothing reads or deletes it now |
+| `run/kick.json` (`graph-server.kick.json` until the port went) | boardserver | boardserver | per restart | - | rewritten | file: as above |
+| `graph-server.pid` | - | - | never now | 7 | for ever | file: written until the board had only the app; nothing reads or deletes it now. The board's record is `run/board.json` |
 | `graph-server.lock` | boardserver | - | held over a start | 0 | for ever | file: held across subprocesses |
-| `run/<name>.json` | boardsock | boardsock, boardserver, boarddial | per start | 150 | rewritten | file: a process's identity, read before a byte is sent |
+| `run/board.json` | boardsock | boardsock, boardserver, boarddial, proctree | per start | 150 | rewritten | file: a process's identity, read before a byte is sent |
 | `run/<name>.lock` | boardsock | - | held while the server lives | 0 | for ever | file: the kernel frees it with the process |
 | `run/<name>.sock` | boardsock | every client of the board | per start | 0 | for ever | file: a socket, no data |
 | `graph-server.log` | graphserver | a person | **every request** | 349k in 2.5 h | for ever | file, but only errors, cut at 1 MB: request lines are the "silent logging" Ve wants gone |
-| `autostart.log` | cli_autostart | a person | per login | - | for ever | file: launchd appends to it |
+| `autostart.log` | cli_autostart | a person | per login | - | for ever | file: the service appends to it |
 | `app/window.json` | deskapp | deskapp | when the desktop window closes or changes | 81 | rewritten | file: this screen's window size; read before the board answers |
 | `app/app.log` | cli_app | cli_app, a person | per start of the window | 240 | one start | file: raw output of a child; must work when the store does not |
-| `app/web/*`, `app/web-cache/*` | (WebKit, for the desktop window) | WebKit | while the window is open | 68 / 1.0M | for ever | file: a browser's own folder |
+| `app/web/*`, `app/web-cache/*` | (WebKit, for the desktop window) | WebKit | while the window is open | 68 / 1.0M | for ever | file: WebKit's own folder |
 | `store/server.json` | cli_store | store, `doctor` | per `store setup` | 130 | for ever | file: says where the store is |
 | `store/<role>.pass` | cli_store | store | once | 49 | for ever | file: a secret |
 | `store/backup.json` | store_backup, store_older, store_drill | `store check`, `doctor` | per `store backup`, per drill | 200 | rewritten | file: where the backup is, a gap not told yet, folders that are ahead of the server with the ids of their copies, how the last drill ended; read while the server is down |
@@ -202,8 +206,8 @@ None here yet; layout from `eureka_store.py`.
 | `orders/<id>.json` | - | - | - | - | - | dropped: never built, nobody sends orders to another's runner (3.2) |
 | `ab/<name>.json` | ab_experiment | ab_experiment | each draw, RMW | - | for ever | table `kv` (`ab.<name>`) |
 | `ab/<name>.lock` | ab_experiment | - | each RMW | - | for ever | dropped: transaction |
-| `cleanup/<stamp>.json`, `cleanup/<stamp>.command` | windows | windows | macOS only, per cleanup | - | minutes | file: executed / its answer |
-| `ccbridge-window.sh`, `ccbridge.terminal`, `window-requests/*` | winstart | Terminal | macOS only, per window | - | minutes | file: executed / its request |
+| `cleanup/<stamp>.json`, `cleanup/<stamp>.command` | macos/windows | macos/windows | macOS only, per cleanup | - | minutes | file: executed / its answer |
+| `ccbridge-window.sh`, `ccbridge.terminal`, `window-requests/*` | macos/winstart | Terminal | macOS only, per window | - | minutes | file: executed / its request |
 | `review_check/review_check-<sha>.py` | orch_review | verifies, by path | per version | 4.0k | for ever | file: executed, name is its digest |
 | `vlint/<run>/*` | orch_vlint | the linted verify | per lint | 0 | minutes | file: scratch |
 | `vlint/red-<task>-<pid>/*`, `run-<n>-culprit.out` | merge_checks | the suite | per question whose red it is | 0 | minutes | file: scratch |
@@ -222,16 +226,16 @@ None here yet; layout from `eureka_store.py`.
 
 ### 1.6 The Terminal: all of `term/` stays files
 
-One reason for all rows: no worker may read this folder (login secret, cookies, sockets, screen content), while workers may
+One reason for all rows: no worker may read this folder (logins, sockets, screen content), while workers may
 read the store; the hooks that write here are standalone scripts inside Claude Code; panes must live on when the store does not.
 A rename, delete, restart or handoff also writes an `events` row.
 
 | path under H | writer | readers | how often | size | kept | fate |
 |---|---|---|---|---|---|---|
-| `term/board.secret` | termauth | termauth | once, `--rotate` | - | for ever | file: a secret |
+| `term/board.secret` | - | - | never now | - | for ever | file: a secret; written until the board had only the app; nothing reads or deletes it now |
 | `term/logins.json`, `term/logins.lock` | termauth | termauth | each login / renewal | - | 64 records | file: a secret |
-| `term/devices.json`, `term/devices.lock` | termdevice, termauth | termdevice | per device | - | for ever | file: a secret |
-| `term/open/<page>.html` | cli_term | the browser, once | per `term open` | - | 2 min | file: holds a one-shot login |
+| `term/devices.json`, `term/devices.lock` | - | - | never now | - | for ever | file: a secret; written until the board had only the app; nothing reads or deletes it now |
+| `term/open/<page>.html` | - | - | never now | - | 2 min | file: held a one-shot login for a browser |
 | `term/repos.json`, `term/repos.lock` | termrepos | the Terminal tab, logread | per repo change | - | for ever | file |
 | `term/sessions.json`, `term/sessions.lock` | termlaunch, termrename, termdelete | panes, termctx | per pane start | - | for ever | file |
 | `term/sessions.owner.json` | termlaunch | the test suite's guard | when either file above is made | - | rewritten | file |
@@ -302,7 +306,7 @@ out: `*.key`, `*secret*.json`, `credentials*.json`; for the new files that go in
 Paths of other repos in `config.py`'s review rules: `mast*.py`, `orch_mast.py`, `policy.py`, `envelope.py`, `remote.py`, `jobs.py`,
 `safety.py`, `output.py`, `gate*.py`, `hooks.py`. URL paths and hosts: `runs.json`, `runs-delta.json`, `eureka.json`, `overview.json`,
 `home.json`, `plans.json`, `machine.json`, `machine-live.json`, `pair.js`, `ntfy.sh`. `Node.js` is a label on the Machine page. `run_parallel.py` is matched in a command line. `merge_rule.py`'s
-risk paths: `next_*.py`, `cli_next.py`, `review_*.py`, `orch_auto.py`, `orch_review.py`, `merge*.py`, `repoid*.py`, `repoaddr.py`, `conftest.py`, `premerge.py`.
+risk paths: `next_*.py`, `cli_next.py`, `review_*.py`, `orch_auto.py`, `orch_review.py`, `merge*.py`, `repoid*.py`, `repoaddr.py`, `conftest.py`, `premerge.py`, `suite_tmp.py`.
 `test_*.py` and `run_suite.sh` in `mergeq_guards.py` are the merge queue's short list (config `merge_shortlist`) and the suite that takes it. A checkout's wiring folder is part of the row `<repo>/*`. A name
 that is all variable but its suffix (`*.py`, `*.log`, `*.pid`: `pause_step`'s two stems) is listed here because the scan cannot
 see more. A `.tmp` beside a file is that file's atomic write.
@@ -866,8 +870,8 @@ accept, merge, and need Docker, the user's bus and git over ssh): no box, they u
 --proc /proc
 --tmpfs /run                         # every system socket: Docker, libvirt, the buses, ssh, snapd, tailscale
 --ro-bind /run/systemd/resolve/stub-resolv.conf /run/systemd/resolve/stub-resolv.conf
---tmpfs /tmp
---tmpfs /var/tmp
+--size 4294967296 --tmpfs /tmp      # a full one: "No space left" for this box alone (bwrap before 0.9: no size)
+--size 4294967296 --tmpfs /var/tmp
 --tmpfs /srv                         # the server's socket and data
 --tmpfs /backup                      # the copy of the data
 --tmpfs {home}
@@ -889,7 +893,7 @@ abstract socket outside (X11, multipathd), no signal to a process outside. A ker
 | root's Docker and libvirt (a VM may mount the host's disk): both as good as root | not there, and no other Docker socket either. **The runner is the broker** for containers of jobs: outside the box, it calls the person's own rootless Docker with fixed options (`ccbridge test`; its own plan builds it, `testenv_broker.py`, no step of section 5 does). A request holds test arguments only: no mount, network, device or user. Not for jobs with Mast or labhand, nor untrusted ones. A job that must speak to Docker itself needs the hold `docker`: that socket opens the person's whole home to it, so never for untrusted work. A card in a person's container: `--device nvidia.com/gpu=<n>` (CDI). Until stage **containers** (5) `docker` and `libvirt` give root's sockets |
 | the user's bus (`systemd-run --user` starts a program outside; with the box off a worker reaches it, and so can start and stop units, other jobs' too: `job_units`), ssh and gpg agents, `~/.ssh`, tokens in `~/.config` | not there |
 | `{tools}`, read-only | the ccbridge checkout in use, the client's folder (6.3), beacon, `~/venvs`, `~/.local/bin`, `~/.local/lib` (packages of `pip install --user`: pytest here), `~/.local/share/claude`, `~/.local/share/uv`, `~/.cache/ccbridge`, `~/.gitconfig`, `H/review_check/`, the reviews of its task, `H/lab/<job>/`; a review: the tree under review (below); more by config `box_tools` |
-| the repository's `.git` and a worktree's `.git` file | read-only: `hooks/`, `config` and `commondir` run or steer code in the orchestrator's git later. `git status`, `diff`, `log` work; `add`, `commit`, `stash` do not: the orchestrator commits |
+| the repository's `.git` and a worktree's `.git` file | read-only: `hooks/`, `config` and `commondir` run or steer code in the orchestrator's git later. `git status`, `diff`, `log` work; `add`, `commit`, `merge`, `stash` do not: ccbridge runs them outside the box, on the orchestrator's command. The finish commit is the merge queue's or `task finish`'s; `task join-main` (`joinmerge.py`) commits the work on the task's branch and merges main into the worktree, the worker edits the files in conflict, `merge enqueue` stages them. That git reads a tree a worker wrote: `gitsafe.py` keeps every program of the tree from running |
 | start files (`~/.bashrc`, `~/.profile`), caches (`uv`, `pip`) | the box has an empty home of its own: what is written there is gone at its end. The caches and `~/.local/share/uv` (`uvx` installs its tool there) are read through a throw-away layer (`--tmp-overlay`, bwrap 0.11; an older one: read-only) |
 | `~/.claude` | read-only (settings, hooks, plugins, skills run in panes later), but writable: `projects/<its folder>/`; everything else Claude Code writes there is the box's own and gone with it; `~/.claude.json` as a copy without other projects and MCP servers. **The login** (step 2, instead of a writable `.credentials.json`: Claude Code renews it by a rename, so a bound file goes stale, and a renewal in the box would use up the refresh token every pane shares): a copy with the access token alone, in memory, which the runner replaces when the real file changes; renewing stays outside |
 | other processes | `/proc/<pid>/root`, `/proc/<pid>/mem`: refused by the kernel (the box is a user namespace of its own); no signal |
@@ -1015,18 +1019,13 @@ socket that only one person reaches could name the person instead: so a containe
 with `actor` and `person` set by itself. What a function passed to `change` works out stays with the caller, who reads, computes, sends row, version, new fields and events; a `Conflict` starts over. So the store modules of steps 5 to 7 stay as they
 are, and a command needs no database client. The door is not in the box.
 
-**In the browser** the person is the one signed in; without a sign-in nothing is shown, reading included. From there on the person is an argument, down to every store call, and part of every cache key. On the machine itself: the loopback port with the
-board's own login, a secret and cookie per person; the secret lies in that person's home, the core has its sha256. From another machine Tailscale Serve names the login, and the name counts only if **all** of this holds, else 403, never "then it is Ve":
+**In the app** the person is the account the kernel names for the caller of the board's socket (`SO_PEERCRED`; `boardsock.person(uid)`, the one place that turns an account into a person; `docs/design/APP-ONLY.md`, section 1). Today it knows this
+account alone and refuses every other. For several people it answers from `people`; no message changes, because a client never says who it is. From there on the person is an argument, down to every store call, and part of every cache key.
+There is no port and no sign-in page. The login that the window makes for itself (`X-CCB-Login`) stays beside this: a worker outside the box runs under its person's own account, so the account alone does not say that it is the person.
 
-1. **The way in**: only a Unix socket of the board, mode `0600`, caller's uid 0 (`SO_PEERCRED`). Root sets it up once: `tailscale serve --bg unix:<path>`. The loopback port refuses every request with a `Tailscale-*`, `X-Forwarded-*` or `Forwarded` header.
-2. **The address**: exactly one `X-Forwarded-For`, in `100.64.0.0/10` or `fd7a:115c:a1e0::/48` and none of the machine's own (`Self.TailscaleIPs` in `tailscale status --json`; not readable: refuse). From the machine itself, Serve names its owner for every program of every account.
-3. **The name**: exactly one `Tailscale-User-Login`, equal to `people.login` of an active person. Missing, empty or unknown, or `Tailscale-Funnel-Request` present: refuse.
-4. **The site**: `X-Forwarded-Host` is the configured name (or with `:443`). On the socket `Host` is always `localhost`, so `webremote.classify`, which looks at `Host`, changes.
-5. **Never read**: `X-Real-Ip` and names with `_` (both arrive as the caller forged them), and `Forwarded`; on the port, `Forwarded` is only a reason to refuse.
-6. **An open WebSocket** belongs to the person of its upgrade request. Ping every 30 s, closed after 60 s without an answer. Every 60 s, and at once when `people` changes, the board asks `people` and `tailscale whois` again; another login, a tag, expired or no answer: closed.
-   Taking somebody out of Tailscale's rules does not end an open one, and `whois` does not show it: `people` is the switch.
-
-Measured on 25 Dec 2026 with Tailscale 1.106.6; HTTPS and a suspended user are untested, and the rule itself is not built yet.
+**From another machine** the way in is `ccbridge app dial` over SSH: SSH proves the account, the command runs as it and reaches the socket like a window on the machine, so `person(uid)` answers there too. The host's SSH settings and `people` say who
+may come in. The command is built; no client for another machine exists, and it was not tried over a real SSH line. (Until 25 Dec 2026 this section planned a sign-in in the browser with Tailscale Serve naming the person. That plan is
+dropped with the web version.)
 
 **Is it a worker?** `refuse_inside_worker` reads its own process: its environment and the panes' `H/term/*/state.json`. The core can read neither for a caller of another account, so the check is in three parts. A refusal by either side is a refusal;
 what cannot be looked up is refused.
@@ -1042,8 +1041,8 @@ This finds mistakes and a worker that got out by accident; the wall is still the
 | who | way | may write |
 |---|---|---|
 | core (`factory`) | `store.writer`, with the password | all tables, by function |
-| a person's commands, panes, browser | the door, the board | **their own plans and tasks only**: start, answer, note, accept, `task finish`, merge; the ledger and the worktree lie in their home, so this runs there, as today. Reading is open. Another person's task: only after its owner's `plan give`; before that, a message |
-| Ve, signed in on the board | the board, never the door | besides: approvals, worker slots, "pause this person" |
+| a person's commands, panes, app | the door, the board | **their own plans and tasks only**: start, answer, note, accept, `task finish`, merge; the ledger and the worktree lie in their home, so this runs there, as today. Reading is open. Another person's task: only after its owner's `plan give`; before that, a message |
+| Ve, in the app | the board, never the door | besides: approvals, worker slots, "pause this person" |
 | a person's runner | the door | besides: `claim`, state, end, `now` and ledger rows of that person's jobs, `people.seen`. That keeps order, it is no wall: runner and commands are the same uid |
 | worker and all else in the box | nothing | nothing |
 
@@ -1051,7 +1050,7 @@ This finds mistakes and a worker that got out by accident; the wall is still the
 one more commit, and there is no yes. No function of the door writes this table.
 
 ```sql step 10
-ALTER TABLE people ADD login text UNIQUE, ADD secret_sha256 text UNIQUE,         -- the browser: on another machine, on this one
+ALTER TABLE people                                     -- who calls: `account`; the kernel names it to the board
   DROP CONSTRAINT people_state_check, ADD CHECK (state IN ('active','paused','left')),
   DROP CONSTRAINT people_check, ADD CHECK (state <> 'left' OR slots = 0);
 CREATE TABLE approvals (                               -- never changed, never deleted
@@ -1166,12 +1165,12 @@ today's file code beside its own. A step's number is its name; the order is the 
 | 3 | spool, inbox, intake of `now`; `ccbridge log` without progress lines, `--done` | new `store_spool.py`, `store_intake.py`; `logs.py`, `cli_log.py` | 1 | C |
 | 4 | the views, last: `boardfacts.py` (`plans()`, `needs_you()`, `just_finished()`, `map_counts(since, until)`) from the tables when `store=on`, from the files when off, same shapes; the board server's intake each second, `LISTEN`, red bar and `public/*.json`; "done"; what is left of the Log tab goes (`logread.py`, once the Mast plugin's repo reads nothing through it) | `boardfacts.py`, `mapfacts.py`, `webplans.py`, `graphserver.py`, `webapi.py`, `webparts.py`, `webruns.py`, `webeureka.py`, `webterm.py`, `logread.py`, `overview_logs.py`, `overview_feed.py` | 3, 5, 6, 7a, 7b | C |
 | 5 | (from here on each step fills `person`) tasks, texts, notes, decisions, findings, names, repos behind the functions that exist (`Task.data`, `update`, `read`, `append`), with their events; `routes`; forget, restore, undone start; in the box `task list` / `show` print `public/*.json` | new `store_tasks.py`, `store_plans.py`, `store_names.py`, `store_routes.py`, `store_public.py`, `termback.py`, `repoid.py`, `repoid_rows.py`, `store_repos.py`; `tasks.py`, `box.py`, `localmodel.py`, `cli_parser.py`, `cli_tasks.py`, `cli_ledger.py`, `cli_plans.py`, `cli_repo.py`, `orch_tasks.py`, `orch_plans.py`, `orch_decisions.py`, `orch_adopt.py`, `orch_give.py`, `orch_owner.py`, `orch_review.py`, `orch_trigger.py`, `merge_rule.py`, `next_step.py`, `orch_reqtasks.py`, `review_need.py`, `review_snap.py`, `req_plan.py`, `names.py`, `names_store.py`, `logwho.py`, `termalias.py`, `termforget.py`, `termdelete.py` | 1b, 2 | A |
-| 6 | jobs (`Job.meta`, `update`, `result`), holds with amount and capacity and their claim (`sql step 6`, schema version 4), merge queue, with their events and usage; no new recovery (2.2): today's `recover` takes the spool in first; in the box `merge status` and `resources` print `public/*.json` | new `store_jobs.py`, `store_jobrun.py`, `jobfind.py`, `jobstop.py`, and for the merge queue (6b, built) `store_merge.py`, `mergeq_store.py`, `mergeq_take.py`, `stopall_merge.py`; `mergeq_run.py`, `store_public.py`, `store.py`, `overview_feed.py`, `store_people.py`, `store_schema.py`, `jobs.py`, `jobunit.py`, `jobtokens.py`, `runner.py`, `resources.py`, `recover.py`, `recover_jobs.py`, `orch_base.py`, `orch_finish.py`, `orch_merge.py`, `mergeq.py`, `mergeq_patch.py`, `cli_merge.py`, `cli_board.py`, `termidle.py`, `termpoll.py`, `windows.py`, `winstart.py`, `jobversion.py`, `otlp_metrics.py`, `otlp_usage.py`, `tracetree.py`, `helper_quiet.py` (reads a running job's kind, start and folder from its meta) | 2, 3, 5 | B |
+| 6 | jobs (`Job.meta`, `update`, `result`), holds with amount and capacity and their claim (`sql step 6`, schema version 4), merge queue, with their events and usage; no new recovery (2.2): today's `recover` takes the spool in first; in the box `merge status` and `resources` print `public/*.json` | new `store_jobs.py`, `store_jobrun.py`, `jobfind.py`, `jobstop.py`, and for the merge queue (6b, built) `store_merge.py`, `mergeq_store.py`, `mergeq_take.py`, `stopall_merge.py`; `mergeq_run.py`, `store_public.py`, `store.py`, `overview_feed.py`, `store_people.py`, `store_schema.py`, `jobs.py`, `jobunit.py`, `jobtokens.py`, `runner.py`, `resources.py`, `recover.py`, `recover_jobs.py`, `orch_base.py`, `orch_finish.py`, `orch_merge.py`, `mergeq.py`, `mergeq_patch.py`, `cli_merge.py`, `cli_board.py`, `termidle.py`, `termpoll.py`, `macos/windows.py`, `macos/winstart.py`, `jobversion.py`, `otlp_metrics.py`, `otlp_usage.py`, `tracetree.py`, `helper_quiet.py` (reads a running job's kind, start and folder from its meta), `usage_people.py` (person, end, folder, run and stored usage of jobs without a task: `store_jobs.bare`) | 2, 3, 5 | B |
 | 7a | goals, REQs, ideas, background runs, with their events | new `store_eureka.py`; `eureka_store.py`, `eureka_names.py`, `eureka_pane.py`, `orch_goals.py`, `orch_reqs.py`, `req_live.py`, `webterm_eurekas.py` | 1b, 5 | A |
 | 7b | first half: messages, cursors, `orch.status`, `orch.headsup`; second half: the other single documents (`kv`), Eureka's too | new `store_kv.py`, `store_messages.py`, `orch_files.py`; first half: `orch_comm.py`, `orch_headsup.py`, `orch_aware.py`, `plan_notice.py`, `overview_watch.py`, `overview_relay.py`, `watch_cursor.py`, `cli_rules.py`, `cli_orch.py`, `cli_watch.py`; second half: `store_brake.py`, `stopall_items.py`, `eureka_docs.py`, `pause*.py`, `stopall.py`, `stopall_parts.py`, `reqbg_stopall.py`, `launchlog.py`, `jobstray.py`, `ab_experiment.py`, `eureka_sched.py`, `eureka_release.py`, `eureka_guard.py`, `billing.py` | 1b | C |
 | 8 | Barman on `/backup`, its timer, the first restore drill; the freeze in every write path; import, export, proofs; tests, both directions: a running job or batch refuses and leaves no marker, one that ends meanwhile keeps its end, a waiting spool file is in the export, a bad one stops; import on the Linux workstation, then the Mac; `store=on` | new `store_import.py`, `store_freeze.py`, and for the backup (8c, built) `store_backup.py`, `store_drill.py`, `autostart_timers.py`, `deploy/postgres/barman/*`; `cli_store.py`, and the guard's one line where a file is written | 2-7b | A |
 | 9 | two weeks later: the file code and `store=off` go; request lines out of `graph-server.log` | the modules above | 8 | A |
-| 10 | **the split**, still in **one** account: terminal server and board are two servers, core and runner two services of Ve's; the person is an argument in every request and cache key; commands go through the door; `plan give` between two runners (the command and the right to change only what is one's own: stage **names**); sign-in per person, approvals (`sql step 10`, schema version 5); the check for workers in three parts; what 3.2 lists per person; tested with two accounts in a container | new `store_door.py`, `person_runner.py`, `term_server.py`, `deploy/factory/*`; `orch_base.py`, `orch_board.py`, `cli_ledger.py`, `cli_tasks.py`, `cli_merge.py`, `store.py`, `store_people.py`, `store_schema.py`, `runner.py`, `recover.py`, `pause*.py`, `stopall.py`, `graphserver.py`, `webruns.py`, `webterm.py`, `webremote.py`, `termauth.py`, `termws.py`, `cli_plans.py` | 4, 8 | B |
+| 10 | **the split**, still in **one** account: terminal server and board are two servers, core and runner two services of Ve's; the person is an argument in every request and cache key; commands go through the door; `plan give` between two runners (the command and the right to change only what is one's own: stage **names**); sign-in per person, approvals (`sql step 10`, schema version 5); the check for workers in three parts; what 3.2 lists per person; tested with two accounts in a container | new `store_door.py`, `person_runner.py`, `term_server.py`, `deploy/factory/*`; `orch_base.py`, `orch_board.py`, `cli_ledger.py`, `cli_tasks.py`, `cli_merge.py`, `store.py`, `store_people.py`, `store_schema.py`, `runner.py`, `recover.py`, `pause*.py`, `stopall.py`, `graphserver.py`, `webruns.py`, `webterm.py`, `termauth.py`, `termws.py`, `cli_plans.py` | 4, 8 | B |
 | 11 | **the core's own account** (5.1): core to `factory` with its programs in `/srv/factory/app/`, `factory update`, shared repositories and their deploy keys, `ccb-helper`, Ve's everyday account out of the administrator groups, schema version 6; an hour with two accounts in a throw-away machine; **then the second person** | new `store_move.py`, `ccb_helper.py`; `box.py`, `cli_store.py`, `cli_parser.py`, `cli_admin.py`, `config.py`, `store_schema.py`, `worktree.py`, `mergeq.py`, `mergeq_patch.py`, `orch_finish.py`, `ntfy.py` | 10 | A |
 
 At once: 1 and 2; then 1b and 3; then 5; then the stages below; then 6, 7a and 7b; then 4. After that 8, 10, 11, one by one; 9 whenever its two weeks are over; Temporal's trial last. Step 1 stays as it is built. Steps side by side share no file, step 4 needs every step that fills a table its queries read, and

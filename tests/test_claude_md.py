@@ -28,17 +28,23 @@ def read(rel):
 
 
 def map_names(text):
-    """File names in a markdown table's first column (`ccbridge/a.py` / `b.py` -> a.py, b.py)."""
+    """Files in a markdown table's first column, by their path in ccbridge/ (`ccbridge/a.py` / `b.py` / `macos/c.py` ->
+    a.py, b.py, macos/c.py: a file of the subfolder is not the one of the same name above it)."""
     names = set()
     for line in text.splitlines():
         if line.startswith("| `"):
             first = line.split("|")[1]
-            names.update(os.path.basename(n) for n in re.findall(r"`([^`]+\.py)`", first))
+            for n in re.findall(r"`([^`]+\.py)`", first):
+                n = n[len("ccbridge/"):] if n.startswith("ccbridge/") else n
+                names.add(n if n.startswith("macos/") else os.path.basename(n))
     return names
 
 
 def modules():
-    return sorted(os.path.basename(p) for p in glob.glob(os.path.join(ROOT, "ccbridge", "*.py")))
+    """Every module by its path in ccbridge/, those of `macos/` too."""
+    code = os.path.join(ROOT, "ccbridge")
+    return sorted(os.path.relpath(p, code).replace(os.sep, "/") for d in ("", "macos")
+                  for p in glob.glob(os.path.join(code, d, "*.py")))
 
 
 # a repo path: starts with one of the repo's top-level dirs, or a root-level *.md / *.py file
@@ -64,8 +70,14 @@ class ClaudeMd(unittest.TestCase):
         self.assertEqual(missing, [], "modules missing from docs/MAP.md")
 
     def test_claude_md_every_module_in_architecture(self):
-        missing = [m for m in modules() if m not in map_names(read("docs/ARCHITECTURE.md"))]
-        self.assertEqual(missing, [], "modules missing from docs/ARCHITECTURE.md's map")
+        have = map_names(read("docs/ARCHITECTURE.md")) | map_names(read("docs/macos/ARCHITECTURE.md"))
+        missing = [m for m in modules() if m not in have]
+        self.assertEqual(missing, [], "modules missing from docs/ARCHITECTURE.md's map (macos/: docs/macos/ARCHITECTURE.md's)")
+
+    def test_claude_md_a_file_of_the_subfolder_needs_its_own_row(self):
+        self.assertIn("macos/windows.py", modules())
+        self.assertEqual(map_names("| `ccbridge/a.py` `windows.py` `macos/b.py` `ccbridge/macos/c.py` | x |"),
+                         {"a.py", "windows.py", "macos/b.py", "macos/c.py"})
 
     def test_claude_md_names_the_docs(self):
         for doc in ("docs/MAP.md", "docs/ARCHITECTURE.md", "docs/LESSONS.md"):

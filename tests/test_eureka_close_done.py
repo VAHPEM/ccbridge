@@ -490,17 +490,16 @@ class RealHosts(FakeMixin, ServerBase):
 
     def setUp(self):
         super().setUp()
-        (self.home / "graph-server.pid").write_text(f"{os.getpid()}\n")       # the board runs in this process
         self.fake_setup()
 
     def test_close_then_a_fresh_conversation(self):
-        cfg, real = dict(config.load(), graph_port=self.port), os.path.realpath(self.repo)
+        cfg, real = config.load(), os.path.realpath(self.repo)
         d = termsess.pane_path(webterm.repo_key(real), 7)
 
         def sid():
             return json.loads((self.home / "term" / "sessions.json").read_text())[f"{real}#7"]
         self.write_req("REQ-1", real, "working", iso(time.time()))
-        with mock.patch("ccbridge.boardserver.ensure_server", return_value=(self.origin, "")), \
+        with mock.patch("ccbridge.boardserver.ensure_server", return_value=""), \
                 mock.patch("ccbridge.bootinfo.memory_ok", return_value=(True, "ok")), \
                 mock.patch.object(eureka_ids, "gate_ready", lambda: True):
             self.assertEqual(eureka_pane.reap(cfg), ["Eureka pane of repo: running"])

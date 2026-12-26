@@ -5,10 +5,12 @@ import collections
 import contextlib
 import os
 import re
-import shutil
 import socket
-import tempfile
+import sys
 import threading
+
+sys.path.append(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
+import tmp_owner  # noqa: E402
 
 HEAD_MAX, WAIT_S, NAMES_MAX, PART = 16_384, 30, 20, 8
 
@@ -22,7 +24,7 @@ class Relay:
         self._listen()
 
     def _listen(self):
-        self.dir = tempfile.mkdtemp(prefix="bakeoff-relay-")
+        self.dir = tmp_owner.folder("bakeoff-relay-")
         self.sock = socket.socket(socket.AF_UNIX)
         self.sock.bind(os.path.join(self.dir, "s"))
         self.sock.listen(64)
@@ -80,7 +82,7 @@ class Relay:
                 s.connect(os.path.join(self.dir, "s"))
         self.thread.join()
         self.sock.close()
-        shutil.rmtree(self.dir, ignore_errors=True)
+        tmp_owner.remove(self.dir)
 
 
 class Tunnel(Relay):

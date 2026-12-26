@@ -1,10 +1,12 @@
 # -*- coding: utf-8 -*-
 """The suite never starts the user's Claude Code and leaves no process behind: the guards themselves, seen refusing
-(`no_real_terminal.py`: the shim on PATH; `leftovers.py`: the check at the end of a run)."""
+(`no_real_terminal.py`: the shim on PATH; `leftovers.py`: the check at the end of a run). Nor does it start a run board
+that no test asked for (`childshim/usercustomize.py`, `board_http.allow_board`)."""
 import os
 import shutil
 import subprocess
 import sys
+import tempfile
 import textwrap
 import time
 from pathlib import Path
@@ -14,10 +16,11 @@ import pytest
 
 TESTS = Path(__file__).resolve().parent
 sys.path.insert(0, str(TESTS))
+import board_http  # noqa: E402
 import leftovers  # noqa: E402
 import no_real_terminal  # noqa: E402
 
-from ccbridge import cli_base, config  # noqa: E402
+from ccbridge import boardserver, boardsock, cli_base, config  # noqa: E402
 
 AGENT = "claude"
 linux = pytest.mark.skipif(not os.path.isdir("/proc/self"), reason="needs /proc: a process's environment by its pid")
@@ -120,3 +123,33 @@ def test_suite_no_real_claude_this_run_is_checked():
         p.kill()
         p.wait()
     assert p.pid not in leftovers.running()
+
+
+@linux
+def test_suite_no_board_unless_a_test_asks_for_it(monkeypatch):
+    """In this process and in a child; the test that asks gets one that is gone after its clean-up."""
+    home, ends = Path(tempfile.mkdtemp(prefix="ccbn")), []
+
+    def serve(env):
+        return subprocess.run([sys.executable, "-S", str(TESTS / "detach.py"), str(TESTS.parent / "bin" / "ccbridge"), "serve"],
+                              capture_output=True, text=True, env=env, timeout=60)
+    try:
+        monkeypatch.setenv("CCBRIDGE_HOME", str(home))
+        monkeypatch.setattr(boardserver, "SPAWN_WAIT", 60.0)
+        env = dict(os.environ)
+        assert "allow_board" in boardserver.ensure_server(config.load())
+        p = serve(env)
+        assert p.returncode == 1 and "allow_board" in p.stdout + p.stderr, p
+        assert boardsock.state() is None and board_http.board_pid(home) is None
+
+        board_http.allow_board(ends.append, home, env)
+        assert boardserver.ensure_server(config.load()).startswith("started")
+        first = boardsock.state()["pid"]
+        assert "already running" in serve(env).stdout
+        ends[0]()
+        assert gone(first) and board_http.ALLOW not in os.environ
+        assert "started" in serve(env).stdout                      # a child whose `env` still asks
+    finally:
+        for end in ends:
+            end()
+        shutil.rmtree(home, ignore_errors=True)

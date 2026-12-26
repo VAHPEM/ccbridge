@@ -4,7 +4,7 @@ import pytest
 
 import store_cluster
 import store_home
-from ccbridge import orch_ident, store, store_import
+from ccbridge import orch_ident, store, store_import, store_quiet
 from store_home import TOKEN
 
 
@@ -15,6 +15,7 @@ def home(tmp_path, monkeypatch):
     monkeypatch.setenv("CCBRIDGE_HOME", str(h))
     monkeypatch.setattr(orch_ident, "worker_above", lambda host_tag=None: False)
     store_cluster.client()
+    monkeypatch.setattr(store_quiet, "_watches", store_home.readable_watches(store_quiet._watches))
     orch_ident.forget()
     yield h
     store.close()

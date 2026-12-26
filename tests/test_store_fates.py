@@ -7,7 +7,7 @@ import pytest
 import test_store_inventory as inv
 from ccbridge import store_fates
 
-ELSEWHERE = ("<run>", "<frozen", "~/", "<data>", "/srv", "/run", "<Trash>", "<repo>/")      # rows of 1.7: outside the home
+ELSEWHERE = ("<run>", "<frozen", "~/", "<data>", "/srv", "/backup", "/run", "<Trash>", "<repo>/")      # rows of 1.7: outside the home
 
 
 def samples():

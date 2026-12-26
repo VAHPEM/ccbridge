@@ -102,8 +102,8 @@ def build_parser():
     desk.add_arg(p)
     p.add_argument("--hold", action="append", metavar="R[,R...]",
                    help="exclusive lab resource(s) its jobs hold (repeatable): kali, windows-desktop, ubuntu-desktop (free lab mode: "
-                        "all three), utm, mac-desktop, desktop, or any "
-                        "[a-z0-9][a-z0-9-]* name; the task is queued while another task's live job holds one")
+                        "all three), utm, mac-desktop, desktop, or any [a-z0-9][a-z0-9-]* name (store on: R=AMOUNT for a part of a shared one); "
+                        "the task is queued while another task's live job holds one")
     p.add_argument("--plan", metavar="PLAN", help="the plan this task belongs to (the run board lists it under it)")
     add_task_req_args(p)
     orch_vlint.add_args(p)
@@ -358,7 +358,7 @@ def build_parser():
     t.add_argument("pane", type=int, choices=(0, 1, 2, 3))
     t.add_argument("--fresh", action="store_true", help="a new conversation instead of resuming the pane's")
     tsub.add_parser("logout", help="revoke every Terminal tab login and close every open terminal connection")
-    g = tsub.add_parser("restore", help="the panes that come back after a Mac restart").add_mutually_exclusive_group(required=True)
+    g = tsub.add_parser("restore", help="the panes that come back after a computer restart").add_mutually_exclusive_group(required=True)
     for f in ("--dry-run", "--status", "--hold", "--go"):      # writes nothing / this boot's state / keep stopped / now
         g.add_argument(f, dest="how", action="store_const", const=f[2:])
     p.set_defaults(fn=cmd_term)

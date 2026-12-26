@@ -86,8 +86,8 @@ file     -            stopall\.lock|restartall\.lock|stopall\.drive\.lock|stopal
 file     -            boot\.(json|lock)|clean_stop\.json|recover\.(lock|log)|graph-server\.(start\.json|kick\.json|pid|lock|log)
 file     -            run/[^/]+\.(json|lock|sock)|autostart\.log|mergecheck-[^/]+\.lock
 file     -            app/(window\.json|app\.log|web/.+|web-cache/.+)
-file     -            store/(server\.json|[^/]+\.pass)
-file     -            public/(tasks|task-[^/]+|merge)\.json
+file     -            store/(server\.json|backup\.(json|lock)|[^/]+\.pass)
+file     -            public/(tasks|task-[^/]+|merge|resources)\.json
 file     -            cleanup/[^/]+\.(json|command)|ccbridge-window\.sh|ccbridge\.terminal|window-requests/.+
 file     -            review_check/review_check-[^/]+\.py|vlint/.+|testenv/.+|testsock-[^/]+/s|lab/ID/mcp\.sock
 file     -            lab-quarantine/.+

@@ -27,6 +27,7 @@ def home(tmp_path, monkeypatch):
     monkeypatch.setenv("CCBRIDGE_HOME", str(h))
     monkeypatch.setattr(orch_ident, "worker_above", lambda host_tag=None: False)
     store_cluster.client()
+    monkeypatch.setattr(store_quiet, "_watches", store_home.readable_watches(store_quiet._watches))
     orch_ident.forget()
     store_home.small(h, tmp_path)
     db = store_cluster.Database(h)
@@ -274,9 +275,12 @@ def test_a_file_written_past_the_freeze_rolls_all_back(home, monkeypatch):
     assert store_freeze.marker() is None and home.rows("tasks") == 0 and home.copies() == [] and "Beta" in path.read_text()
 
 
-FAR_CHILD = """import os, sys
-from ccbridge import orch_ident, store_import
+FAR_CHILD = f"""import os, sys
+sys.path.insert(0, {os.path.dirname(CHILD)!r})
+from ccbridge import orch_ident, store_import, store_quiet
+import store_home
 orch_ident.worker_above = lambda host_tag=None: False
+store_quiet._watches = store_home.readable_watches(store_quiet._watches)
 store_import._at = lambda step: os.kill(os.getpid(), 9) if step == sys.argv[2] else None
 store_import.run(sys.argv[1])
 """

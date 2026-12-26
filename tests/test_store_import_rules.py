@@ -202,3 +202,22 @@ def test_a_row_the_server_refuses_is_named_by_its_table_only(home, db, monkeypat
     put(home, "names.json", put_at(doc, ("items", store_home.T, "n"), TOKEN))
     assert "refused a row of names (" in stops("nothing was imported")
     assert one(db, "SELECT count(*) FROM tasks") == (0,)
+
+
+def test_store_import_an_old_jobs_holds_and_usage_make_no_row(home, db):
+    """Schema version 4: names in `wants`, nothing held; what it used stays in its result."""
+    store_home.job(home, "j2", holds=["vm", "card0", "vm"], hold_amounts={"card0": 4000}, waited_ms=5)
+    put(home, "jobs/j2/result.json", json.dumps({"usage": {"in": 3, "out": 4}}))
+    put(home, "store/backup.json", "{}")
+    put(home, "store/backup.lock", "")
+    put(home, "public/resources.json", "{}")
+    go()
+    assert one(db, "SELECT wants, amounts, doc->'hold_amounts'->>'card0', result->'usage'->>'out' FROM jobs WHERE id = 'j2'") == (["card0", "vm"], [], "4000", "4")
+    assert one(db, "SELECT (SELECT count(*) FROM holds) + (SELECT count(*) FROM resources) + (SELECT count(*) FROM events WHERE kind = 'usage')") == (0,)
+
+
+def test_store_import_a_later_column_of_jobs_stays_empty(home, db):
+    db.admin("ALTER TABLE jobs ADD repo_id text")
+    store_home.job(home, "j2")
+    go()
+    assert one(db, "SELECT count(*), count(repo_id) FROM jobs")[1] == 0 and one(db, "SELECT count(*) FROM jobs WHERE id = 'j2'") == (1,)

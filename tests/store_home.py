@@ -13,6 +13,20 @@ OUTSIDE = {"seen": "c1", "skips": [3], "listed": ["tests/test_a.py", "tests/test
            "want": {"repo": "/x", "branch": "main", "head": "c1", "batch": "b1", "files": ["tests/test_b.py"], "all": False, "tasks": [T], "tries": 1}}
 
 
+def readable_watches(look):
+    """`store_quiet._watches` without the machine's real watches that this process may not look into (in the box: all of them). The import counts such a one,
+    for it cannot tell its home; no test may depend on who works on the machine. A watch that a test started can be read."""
+    def closed(pid):
+        try:
+            with open(f"/proc/{pid}/environ", "rb"):
+                return False
+        except PermissionError:
+            return True
+        except OSError:
+            return False
+    return lambda: [pid for pid in look() if not closed(pid)]
+
+
 def put(home, path, value, mode=0o600):
     p = os.path.join(str(home), path)
     os.makedirs(os.path.dirname(p), mode=0o700, exist_ok=True)

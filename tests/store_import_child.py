@@ -5,10 +5,12 @@ import os
 import signal
 import sys
 
-from ccbridge import orch_ident, store_files, store_import
+import store_home
+from ccbridge import orch_ident, store_files, store_import, store_quiet
 
 step, what = sys.argv[1], (sys.argv[2:] or ["import"])[0]
 orch_ident.worker_above = lambda host_tag=None: False
+store_quiet._watches = store_home.readable_watches(store_quiet._watches)
 
 
 def die(at):

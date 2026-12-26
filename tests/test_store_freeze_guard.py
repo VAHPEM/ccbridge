@@ -20,10 +20,10 @@ MODULES = {
     "the desktop window's own folder `app/`, which goes on during a freeze": "cli_app deskapp",
     "what the board server says about itself (`graph-server.*`, `run/`), which goes on during a freeze": "boardserver",
     "the way in and the freeze itself": "store_freeze store_import store_export store_files",
-    "outside CCBRIDGE_HOME: units, desktop files, browser pages, a login in memory": "autostart_linux cli_autostart cli_frozen cli_term deskapp_install box_login",
+    "outside CCBRIDGE_HOME: units, desktop files, browser pages, a login in memory": "autostart_linux autostart_timers cli_autostart cli_frozen cli_term deskapp_install box_login",
     "macOS windows: scripts that run and their answers": "macos/windows macos/winstart view",
     "a test run's own folders": "testenv testenv_broker testenv_files testenv_server testenv_setup",
-    "the store's own server, programs and spool (`store/`, `spool/`): they take rows, no old file": "cli_store store_spool store_intake store_brake store_public",
+    "the store's own server, programs and spool (`store/`, `spool/`): they take rows, no old file": "cli_store store_spool store_intake store_brake store_public store_backup store_drill store_older",
 }
 # `module.function`: each writes only a file whose fate is `file` or `dropped` (its names are checked against section 1), or a temporary one.
 FUNCTIONS = {
@@ -46,7 +46,7 @@ FUNCTIONS = {
     "beacon's coach folder": "cli_ledger._drop_record",
     "called only under a write that is behind the freeze": "orch_comm._rotate",
     "takes back what it made itself when a start failed; the import looks again and says so": """orch_plans.create_plan orch_reqtasks.first_start
-        tasks.drafting store_jobs.begin_row store_jobs._given_up""",
+        tasks.drafting store_jobstart.begin_row store_jobs._given_up""",
 }
 UNDER = {"orch_comm._rotate"}
 

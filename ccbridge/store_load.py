@@ -376,6 +376,11 @@ def decisions(l, p):
 
 
 # --- jobs --------------------------------------------------------------------------------------------------------------
+def _names(holds):
+    """`wants` of a job that is over: the names it was given. It holds nothing, so no row of `holds` or `resources` comes of them, and no amount."""
+    return sorted({h for h in holds if isinstance(h, str)}) if isinstance(holds, list) else []
+
+
 def job(l, p):
     from . import jobs, store_jobs
     d, jid, at = l.json(p), p.split("/")[1], l.at(p)
@@ -387,7 +392,7 @@ def job(l, p):
         l.active[jid], state = state, "lost"
     began = when(d.get("started_ts")) or when(d.get("started"))
     tid = d.get("task") if isinstance(d.get("task"), str) and d["task"] in l.tasks else None
-    return l.add("jobs", id=jid, task_id=tid, kind=d["kind"] if isinstance(d.get("kind"), str) else "unknown", state=state, wants=store_jobs._wants(d),
+    return l.add("jobs", id=jid, task_id=tid, kind=d["kind"] if isinstance(d.get("kind"), str) else "unknown", state=state, wants=_names(d.get("holds")),
                  host=d["host"] if isinstance(d.get("host"), str) and d["host"] else store.host(), cwd=store_jobs._cwd(d),
                  created=when(d.get("created_ts")) or when(d.get("created")) or began or at, claimed=began, doc=d, result=None,
                  ended=when(d.get("ended_ts")) or when(d.get("ended")) or at)

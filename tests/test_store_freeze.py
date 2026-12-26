@@ -516,12 +516,13 @@ sys.stdin.readline()
 @pytest.mark.parametrize("what", ["queue", "queue log", "task", "note"])
 def test_a_write_that_waited_goes_into_the_store(tmp_path, monkeypatch, what):
     import store_cluster
-    from ccbridge import store_import
+    from ccbridge import store_import, store_quiet
     h = tmp_path / "h"
     h.mkdir(mode=0o700)
     monkeypatch.setenv("CCBRIDGE_HOME", str(h))
     monkeypatch.setattr(orch_ident, "worker_above", lambda host_tag=None: False)
     store_cluster.client()
+    monkeypatch.setattr(store_quiet, "_watches", store_home.readable_watches(store_quiet._watches))
     orch_ident.forget()
     db = store_cluster.Database(h)
     p = None

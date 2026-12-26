@@ -122,6 +122,7 @@ def test_store_migrate_schema_is_the_documents():
     assert text("sql") == " ".join(store_schema.V1.split())
     assert text("sql v2") == " ".join(store_schema.V2.split())
     assert text("sql v3") == " ".join(store_schema.V3.split())
+    assert text("sql v4") == " ".join(store_schema.V4.split())
     assert text("sql claim") == " ".join(store_people.CLAIM.split()) and text("sql give") == " ".join(store_people.GIVE.split())
     assert text("sql roles") == " ".join(store_schema.ROLES.split())
     assert text("sql product") == " ".join(store_schema.PRODUCT.split())
@@ -286,6 +287,7 @@ def test_store_migrate_people_failing_leaves_version_one(one, monkeypatch, where
 def test_store_migrate_people_fills_person_by_itself(store_db):
     """Code that names no person writes as before: the rows are Ve's, a usage row the one's whose job it was."""
     with store.Writer("t").transaction() as tx:
+        tx.run("INSERT INTO resources (name, capacity) VALUES ('vm', 1)")
         tx.run(ROWS)
     got = contents(store_db)
     assert {r["person"] for t in OWNED for r in got[t]} == {"ve"} and {r["person"] for r in got["repos"]} == {None}

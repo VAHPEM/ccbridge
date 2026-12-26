@@ -8,8 +8,7 @@ One job = one detached runner process = one `claude -p` invocation (kind "claude
     meta.lock       the flock every read-modify-write of meta.json holds (`Job.update`)
     brief.md        the prompt sent to Claude Code (kind claude) / checklist.md (kind beacon)
     runner.pid      pid of the runner (written once at the start, read by everyone); runner.lock: held while it lives
-    child.pid       pid of claude / beacon watch (written once by the runner)
-    stream.jsonl    Claude Code's stream-json output, line by line (kind claude)
+    child.pid       pid of claude / beacon watch (written once by the runner); stream.jsonl: Claude Code's output (kind claude)
     watch.out       beacon watch's stdout (kind beacon)
     stderr.log      the child's stderr
     runner.log      the runner's own log
@@ -294,13 +293,13 @@ class Job:
             return st
         runner = self.runner_pid or m.get("runner_pid")
         if st in ACTIVE and not pid_alive(runner, expect=self.id):
+            # no runner yet, its starter is at work (beacon's first steps): asked first, so what a starter that ended recorded is read below
+            starts = st == "starting" and (time.time() - float(m.get("created_ts") or 0) < (60 if _on() and not runner else 20) or not runner and starter_alive(m))
             again = _store().again(self) if _on() else self.meta    # the runner may have recorded its end and exited since `m` was read
             if again.get("status", st) not in ACTIVE:
                 return again["status"]
-            if st == "starting" and (time.time() - float(m.get("created_ts") or 0) < 20
-                                     or (not runner and starter_alive(m))):
-                return "starting"       # no runner yet and its starter is still at work (beacon's first steps)
-            return "lost"
+            late = None if starts or runner else self.runner_pid or again.get("runner_pid")     # spawned since, and its starter has gone
+            return "starting" if starts else again.get("status", st) if late and pid_alive(late, expect=self.id, fresh=True) else "lost"
         return st
 
     def elapsed(self):
@@ -325,7 +324,7 @@ def new_job(title, kind, **meta):
         m = dict(meta, id=job.id, kind=kind, title=title, status="starting", created=now_iso(), created_ts=time.time())
         if not _on():
             write_json(job.p("meta.json"), m)
-        elif not _store().begin_row(job, m):
+        elif not _store().begin(job, m):
             continue
         return job
     raise RuntimeError("could not allocate a job directory")
@@ -371,24 +370,25 @@ def starter_alive(m):
 
 
 def holds_now(job):
-    """The resources `job` holds right now: its recorded `holds` while it is live, else []. Live = recorded as
-    starting / running AND its runner is alive (runner.pid, or the pid the runner wrote into meta, checked with
-    the job id on its command line); before a runner exists, the ccbridge process that is starting it is alive
-    (same pid, same start time). Nothing is stored apart from the job, so a job that ended however it ended
-    (done, failed, stopped, needs_human, runner killed, reboot) holds nothing."""
+    """The resources `job` holds right now: its recorded `holds` (store on: its rows in `holds`) while it is live, else []. Live = recorded as
+    starting / running AND its runner is alive (runner.pid or its meta's, with the job id on its command line), before that its
+    starter (same pid, same start time). A job that ended however it ended (killed runner, reboot) holds nothing."""
     m = job.meta
-    return list(m["holds"]) if m.get("holds") and lives_here(job, m) else []
+    holds = _store().holds(job) if _on() else list(m.get("holds") or [])
+    return holds if holds and lives_here(job, m) else []
 
 
 def lives_here(job, m):
-    """`holds_now`'s "live", for the job's meta `m`."""
-    if m.get("status") not in ACTIVE or _on() and _store().elsewhere(m):
+    """`holds_now`'s rule; `m`: the job's meta. Another machine's job counts by its row alone."""
+    if _on() and _store().elsewhere(m):
+        return True
+    if m.get("status") not in ACTIVE:
         return False
     pid = job.runner_pid or m.get("runner_pid")
     if pid:
         return pid_alive(pid, expect=job.id)
     # the starter is gone: a runner it spawned just before dying, before runner.pid / meta named it
-    return bool(starter_alive(m) or _runner_in_ps(job))
+    return starter_alive(m) or _runner_in_ps(job)
 
 
 def all_jobs():

@@ -908,7 +908,7 @@ abstract socket outside (X11, multipathd), no signal to a process outside. A ker
 **Tried** on the Linux workstation with the real Mast and labhand (no VM touched): a client in the worker's box gets Mast's 36 tools through the socket; `virsh list` exits 0 in the
 lab box, 1 in the worker's; the labhand checkout is only in the lab box, the password file in neither. Not tried: a tool call that reaches a VM.
 
-`setuid` programs (`sudo`, `crontab`) do nothing in the box (no new privileges). Processes keep their ids (no pid namespace), so
+`setuid` programs (`sudo`, `crontab`) do nothing in the box (no new privileges). Processes keep their ids (no pid namespace; only a merge suite's box and a REQ run's have one, `docs/ARCHITECTURE.md`), so
 `refuse_inside_worker` and the tree kill from outside work as today; Claude Code's own sandbox and Mast's start inside it. **Measured** with the block above,
 network on (part `isolation` of `store_bench.py`, run by `test_store_bench_quick_isolation`): not one of the listening sockets outside accepts a
 connect, only the worktree is written, a tree under review is read and copied but not written, `git status` and `ccbridge log` work, a sandbox starts inside. The bench calls `ccbridge/box.py`.

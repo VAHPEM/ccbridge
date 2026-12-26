@@ -299,7 +299,7 @@ Modules that call a write function but own no row above (helpers used by the own
 `proctree`, `cli_repo`, `untrusted`, `merge_own` (three files in a nameless temporary folder, for `git merge-file`), `testenv_setup` (an image build's input, a tar in testenv's nameless temporary file).
 Names in the code that are no state of ccbridge: `AGENTS.md`, `CLAUDE.md`, `.mcp.json`, `.claude.json`, `settings.json`,
 `settings.local.json`, `SUMMARY.md`, `_demo.sh`, `rules.md`, `tokens.md`, `eureka.md`, `overview.md`, `handoff.md`, `index.html`,
-`map.json` (`web/`, the Map's drawing), `requirements-store.txt`, `CLAUDE.local.md`, `addon-fit.js`, `xterm.js`, `xterm.css`, `__init__.py`, `__main__.py`, `termask.py`, `termhook.py`, `ext.py`, `jobkill.py`, `jobunit.py`,
+`map.json` (`web/`, the Map's drawing), `requirements-store.txt`, `CLAUDE.local.md`, `addon-fit.js`, `xterm.js`, `xterm.css`, `__init__.py`, `__main__.py`, `system.py` (labhand's), `termask.py`, `termhook.py`, `ext.py`, `jobkill.py`, `jobunit.py`,
 `ledgerio.py`, `mergeq*.py`, `orch_base.py`, `orch_finish.py`, `orch_merge.py`, `orch_trailers.py`, `proctree.py`, `pty*.py`,
 `resources.py`, `tasks.py`, `term*.py`, `termauth.py`, `untrusted.py`, `webterm*.py`, `worker_sandbox.py`, `worktree.py`,
 `launchlog.py`, `_test.py`, `box_seal.py`, `seal.py`, `lab_relay.py`, `keybindings.json` (Claude Code's), `direct_url.json` (pip's), `docker.sock`, `managed-settings.json` (Claude Code's; only read),

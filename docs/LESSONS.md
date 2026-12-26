@@ -2130,6 +2130,11 @@ Gone since 26 Dec 2026: the board on a phone, and with it every way to the board
   so it stayed for good: the sweep ends what carries the dead run's marker, and a folder still in use is emptied and keeps its record.
 - **Trap:** `tempfile.gettempdir()` to ask how full /tmp is: it writes a trial file, and on a full /tmp it answers /var/tmp.
 
+## A new known hold has a second place (26 Dec 2026)
+- **Trap:** a hold added to `resources.WELL_KNOWN` only. `health.unchecked` then lists it as a hold without a check, and `doctor`
+  shows a line for it. **Rule:** a hold that needs no check (this machine's own screen) also goes into `NO_CHECK_NEEDED` in
+  `ccbridge/health.py`; any other one gets a check there. `tests/test_hold_health.py` has the list.
+
 ## A pid namespace makes `ps` fast, and that shows races (26 Dec 2026)
 - **What happened:** a killed merge suite left the servers its tests had detached, and with them its private /tmp in memory: a signal to a
   process group does not reach a session of its own. **Now:** the suite's box has a pid namespace (`--unshare-pid`;

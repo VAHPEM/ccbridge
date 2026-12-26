@@ -182,10 +182,14 @@ class Settled(MQBase):
         """A task whose job ended; without `files` its change needs a review."""
         t = self.task(name, files or {f"{name}.py": "x = 1\n" * 150})
         t.update(status="active")
-        j = jobs.new_job("x", "beacon", cwd=t.data["workdir"], task=t.id)
-        j.update(status="done", ended_ts=time.time())
-        t.add_job(j)
+        self.job(t, "done")
         return tasks.resolve(t.id)
+
+    def job(self, t, status):
+        """A job of the task that ended so: an end that is recorded stays (config `store` on), so each has its own."""
+        j = jobs.new_job("x", "beacon", cwd=t.data["workdir"], task=t.id)
+        j.update(status=status, ended_ts=time.time())
+        t.add_job(j)
 
     def round(self):
         next_step._SEEN.clear()
@@ -287,9 +291,9 @@ class TestLimits(Settled):
             self.state = dict(DONE, **more)
             self.none()
         self.state = dict(DONE)
-        t.last_job.update(status="stopped")
+        self.job(t, "stopped")
         self.none()
-        t.last_job.update(status="done")
+        self.job(t, "done")
         self.round()
         self.assertEqual(self.started, [t.id])         # each of them was what held it
         t.update(status="abandoned")

@@ -127,7 +127,7 @@ def cmd_resume(args):
     sid = (parent.result or {}).get("session_id") or pm.get("session_id")
     if not sid:
         raise UsageError(f"job {parent.id} has no session id to resume")
-    busy = [j.id for j in jobs.all_jobs() if j.meta.get("session_id") == sid and j.status() in jobs.ACTIVE]
+    busy = [j.id for j in jobs.where("session_id", sid) if j.status() in jobs.ACTIVE]
     if busy:
         raise UsageError(f"session {sid} is in use by running job {busy[0]}")
     prompt = read_brief(args)

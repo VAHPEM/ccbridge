@@ -133,7 +133,7 @@ def rows(sql, args=None):
         except pg.Error as e:
             err = store._error(e, store.place())
             if not (again and isinstance(err, store.Down)):
-                raise err from e
+                raise err from None
             again = store._local.patience()
             with contextlib.suppress(pg.Error):
                 c and c.close()

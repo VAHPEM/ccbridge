@@ -184,11 +184,11 @@ def _points(doc):
 
 # --- the two that start sessions ------------------------------------------------------------------------------------
 def of_job(cfg, job):
-    from . import config, jobs
+    from . import config, tasks
     from .runner import is_review_task
     meta = job.meta
     task = str(meta.get("task") or "")
-    d = jobs.read_json(config.tasks_dir() / task / "task.json", {}) if task else {}
+    d = tasks.Task(config.tasks_dir() / task).data if task else {}
     plan = d.get("plan") if isinstance(d, dict) else None
     role = "job" if not task else "reviewer" if is_review_task(task) else "worker"
     return Sums(cfg[KEY], {"task": short_id(task), "plan": short_id(str(plan or "")), "role": role}, instance_of(job.id),

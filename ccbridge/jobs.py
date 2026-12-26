@@ -25,7 +25,6 @@ import fcntl
 import json
 import os
 import re
-import signal
 import subprocess
 import sys
 import time
@@ -34,6 +33,7 @@ from pathlib import Path
 from . import config, proctree, stopall, watch_round
 
 ACTIVE = ("starting", "running")
+GIVEN_UP = "start.failed"                # `jobfind.give_up`
 
 
 def now_iso():
@@ -181,24 +181,21 @@ def pid_alive(pid, expect=None, fresh=False):
     return expect is None or expect in row[2]
 
 
-def descendants(pid):
-    """All descendant pids of `pid` (children first), from one `ps` snapshot."""
-    try:
-        out = subprocess.run(["/bin/ps", "-A", "-o", "pid=,ppid="], capture_output=True, text=True,
-                             timeout=5, env={"LC_ALL": "C", "PATH": "/usr/bin:/bin"}).stdout
-    except (OSError, subprocess.SubprocessError):
-        return []
-    kids, found, todo = {}, [], [pid]
-    for p, parent in (f for f in map(str.split, out.splitlines()) if len(f) == 2):
-        kids.setdefault(int(parent), []).append(int(p))
-    while todo:
-        new = [p for p in kids.get(todo.pop(0), ()) if p != pid and p not in found]
-        found += new
-        todo += new
-    return found
+def _on():
+    from . import tasks
+    return tasks.on()
+
+
+def _store():
+    from . import store_jobs            # store on only
+    return store_jobs
 
 
 class Job:
+    """One job. What it is stands in its folder's files, or with config `store` on in its row of `jobs` (`store_jobs`): only this class
+    knows which. Transcripts, logs and runner.pid are files in both."""
+    at = None            # store on: where a list showed it (`store_jobs.every`)
+
     def __init__(self, path):
         self.dir = Path(path)
         self.id = self.dir.name
@@ -206,20 +203,69 @@ class Job:
     def p(self, name):
         return self.dir / name
 
+    def own(self):
+        """The first step of the job's runner. False: this process must start nothing (`store_jobrun.begin`)."""
+        if _on():
+            from . import store_jobrun
+            return store_jobrun.begin(self)
+        return True
+
+    @property
+    def known(self):
+        """There is a record of this job."""
+        return bool(_store().known([self.id])) if _on() else self.p("meta.json").exists()
+
     @property
     def meta(self):
-        return read_json(self.p("meta.json"), {}) or {}
+        return _store().meta(self) if _on() else read_json(self.p("meta.json"), {}) or {}
 
     def update(self, **fields):
-        with locked(self.p("meta.lock")):      # two writers (runner, `stop` / fail_job) never drop a field
+        return _store().update(self, fields) if _on() else self.change(lambda m: m.update(fields))
+
+    def change(self, fn):
+        """`fn(meta)` changes the meta in place, under its lock: two writers (runner, `stop` / fail_job) never drop a field. False from it:
+        nothing is written. -> the meta."""
+        if _on():
+            return _store().change(self, fn)
+        with locked(self.p("meta.lock")):
             m = self.meta
-            m.update(fields)
-            write_json(self.p("meta.json"), m)
+            if fn(m) is not False:
+                write_json(self.p("meta.json"), m)
         return m
 
     @property
     def result(self):
-        return read_json(self.p("result.json"))
+        return _store().result(self) if _on() else read_json(self.p("result.json"))
+
+    def end(self, status, result=None, **fields):
+        """The job is over. `result` None: the one there is stays."""
+        fields = dict({"ended": now_iso(), "ended_ts": time.time()}, **fields)
+        if _on():
+            _store().end(self, status, result, fields)
+            return
+        if result is not None:
+            write_json(self.p("result.json"), result)
+        self.update(status=status, **fields)
+
+    @property
+    def stop_asked(self):
+        return self.p("stop.requested").exists() or _on() and bool(_store().hidden(self, "stop_requested"))      # store on: the file is `jobbrake`'s
+
+    def ask_stop(self):
+        if _on():
+            _store().ask_stop(self, now_iso())
+        else:
+            self.p("stop.requested").write_text(now_iso() + "\n")
+
+    @property
+    def touched(self):
+        """When its record last changed, in seconds; None: there is none."""
+        if _on():
+            return _store().touched(self)
+        try:
+            return os.stat(self.p("meta.json")).st_mtime
+        except FileNotFoundError:
+            return None
 
     @property
     def runner_pid(self):
@@ -227,7 +273,14 @@ class Job:
 
     @property
     def child_pid(self):
-        return read_pid(self.p("child.pid"))
+        return _store().hidden(self, "child_pid") if _on() else read_pid(self.p("child.pid"))
+
+    @child_pid.setter
+    def child_pid(self, pid):
+        if _on():
+            _store().update(self, {"child_pid": pid})
+        else:
+            self.p("child.pid").write_text(f"{pid}\n")
 
     def status(self, m=None):
         """Recorded status, corrected when the runner died without recording its end. `m`: its meta, already read. A
@@ -235,9 +288,11 @@ class Job:
         read ended as recorded, never `lost`."""
         m = self.meta if m is None else m
         st = m.get("status", "unknown")
+        if st in ACTIVE and _on() and _store().elsewhere(m):
+            return st
         runner = self.runner_pid or m.get("runner_pid")
         if st in ACTIVE and not pid_alive(runner, expect=self.id):
-            again = self.meta                   # the runner may have recorded its end and exited since `m` was read
+            again = _store().again(self) if _on() else self.meta    # the runner may have recorded its end and exited since `m` was read
             if again.get("status", st) not in ACTIVE:
                 return again["status"]
             if st == "starting" and (time.time() - float(m.get("created_ts") or 0) < 20
@@ -265,8 +320,11 @@ def new_job(title, kind, **meta):
         except FileExistsError:
             continue
         job = Job(d)
-        write_json(job.p("meta.json"), dict(meta, id=job.id, kind=kind, title=title, status="starting",
-                                            created=now_iso(), created_ts=time.time()))
+        m = dict(meta, id=job.id, kind=kind, title=title, status="starting", created=now_iso(), created_ts=time.time())
+        if not _on():
+            write_json(job.p("meta.json"), m)
+        elif not _store().begin_row(job, m):
+            continue
         return job
     raise RuntimeError("could not allocate a job directory")
 
@@ -277,27 +335,9 @@ _DETACH = ("import subprocess, sys; p = subprocess.Popen(sys.argv[2:], start_new
 
 
 def spawn_runner(job):
-    """Start the detached runner for `job` (new session, no inherited pipes, double fork: launchd's child); records
-    runner.pid. A pane's stop kills what descends from its host or carries its tag: a job started from a pane outlives
-    it, so the runner gets a tag of its own (no killer knows it; `refuse_inside_worker` still refuses) for the host's."""
-    from . import jobunit, ledgerio, ptyhost, termlaunch   # here: the board server must start without them
-    drop = termlaunch.SESSION_MARKERS + termlaunch.API_KEYS + ledgerio.PANE_VARS   # a worker can ps -E its parent
-    env = {k: v for k, v in termlaunch.no_screen(os.environ).items() if k not in drop}
-    tags, host = env.get(proctree.TAG_VAR, "").split(","), os.environ.get(ptyhost.HOST_TAG_VAR)
-    if host and host in tags:
-        env[proctree.TAG_VAR] = ",".join([t for t in tags if t != host] + [proctree.new_tag()])
-    env["PYTHONPATH"] = os.pathsep.join(x for x in (str(config.repo_root()), env.get("PYTHONPATH")) if x)
-    argv = [sys.executable, "-m", "ccbridge", "_runner", str(job.dir)]
-    if jobunit.start(job, argv, env):       # config job_units: a control group of its own
-        return job.runner_pid
-    with open(job.p("runner.log"), "ab") as log:
-        p = subprocess.Popen([sys.executable, "-I", "-S", "-c", _DETACH, str(job.p("runner.pid")), *argv], cwd=str(job.dir),
-                             stdin=subprocess.DEVNULL, stdout=log, stderr=log, env=env, start_new_session=True)
-    if cut := proctree.wait_through(p):     # an interrupt waits until the runner's pid is known: it runs all the same
-        raise cut
-    if p.returncode or not job.runner_pid:
-        raise OSError(f"the runner did not start (exit {p.returncode}): see {job.p('runner.log')}")
-    return job.runner_pid
+    """Start `job`'s detached runner; records runner.pid -> its pid (`jobfind.spawn_runner`)."""
+    from . import jobfind
+    return jobfind.spawn_runner(job)
 
 
 def proc_start(pid):
@@ -320,9 +360,9 @@ def _runner_in_ps(job):
 
 
 def starter_alive(m):
-    """The ccbridge process that created the job (meta `starter_pid`) still lives: same pid, same start time."""
+    """The ccbridge process that created the job (meta `starter_pid`) still lives: same pid, same start time; and has not given the start up."""
     starter = m.get("starter_pid")
-    if not starter or not pid_alive(starter):
+    if not starter or not pid_alive(starter) or (config.jobs_dir() / str(m.get("id")) / GIVEN_UP).exists():
         return False
     want, now = m.get("starter_start"), proc_start(starter)
     return not want or not now or " ".join(want.split()) == " ".join(now.split())
@@ -336,7 +376,7 @@ def holds_now(job):
     (done, failed, stopped, needs_human, runner killed, reboot) holds nothing."""
     m = job.meta
     holds = list(m.get("holds") or [])
-    if not holds or m.get("status") not in ACTIVE:
+    if not holds or m.get("status") not in ACTIVE or _on() and _store().elsewhere(m):
         return []
     pid = job.runner_pid or m.get("runner_pid")
     if pid:
@@ -349,20 +389,31 @@ def holds_now(job):
 
 def all_jobs():
     root = config.jobs_dir()
+    if _on():
+        return _store().every(lambda i: Job(root / i))
     if not root.is_dir():
         return []
     return sorted((Job(d) for d in root.iterdir() if d.is_dir() and (d / "meta.json").exists()),
                   key=lambda j: j.id)
 
 
+def where(key, value):
+    """The jobs whose meta says `key`: `value` (a text), by id."""
+    if _on():
+        return _store().where(lambda i: Job(config.jobs_dir() / i), key, value)
+    return [j for j in all_jobs() if j.meta.get(key) == value]
+
+
+def recorded_live():
+    """[(job, its meta)] of the jobs recorded as starting / running, dead ones too. Store on: one question; no answer raises, it is never []."""
+    if _on():
+        return _store().live(lambda i: Job(config.jobs_dir() / i))
+    return [(j, m) for j, m in ((j, j.meta) for j in all_jobs()) if m.get("status") in ACTIVE]
+
+
 def active_jobs():
-    """Jobs recorded as starting / running whose runner (or starter) still lives; an ended job costs one meta read."""
-    out = []
-    for j in all_jobs():
-        m = j.meta
-        if m.get("status") in ACTIVE and j.status(m) in ACTIVE:
-            out.append(j)
-    return out
+    """Jobs recorded as starting / running whose runner (or starter) still lives; an ended job costs one meta read (store on: nothing)."""
+    return [j for j, m in recorded_live() if j.status(m) in ACTIVE]
 
 
 def active_job_in(cwd, exclude=None):
@@ -375,22 +426,9 @@ def active_job_in(cwd, exclude=None):
 
 
 def resolve(ref=None):
-    """A job by id, unique id prefix, unique substring, or the newest one (ref None / 'last')."""
-    jobs = all_jobs()
-    if not jobs:
-        raise LookupError("no jobs yet")
-    if not ref or ref in ("last", "latest"):
-        return jobs[-1]
-    for j in jobs:
-        if j.id == ref:
-            return j
-    for test in (lambda j: j.id.startswith(ref), lambda j: ref in j.id):
-        hits = [j for j in jobs if test(j)]
-        if len(hits) == 1:
-            return hits[0]
-        if len(hits) > 1:
-            raise LookupError(f"{ref!r} matches {len(hits)} jobs: " + ", ".join(j.id for j in hits[-5:]))
-    raise LookupError(f"no job matches {ref!r}")
+    """A job by id, unique id prefix, unique substring, or the newest one (`jobfind.resolve`)."""
+    from . import jobfind
+    return jobfind.resolve(ref)
 
 
 def _wait_gone(pid, seconds):
@@ -402,49 +440,7 @@ def _wait_gone(pid, seconds):
     return not pid_alive(pid, fresh=True)
 
 
-def _signal_group(pid, sig):
-    try:
-        os.killpg(pid, sig)
-    except (ProcessLookupError, PermissionError):
-        try:
-            os.kill(pid, sig)
-        except (ProcessLookupError, PermissionError):
-            pass
-
-
 def stop(job, grace_int=20.0, grace_term=10.0):
-    """Stop a job: SIGINT to the child (Claude Code ends its turn; beacon watch ends cleanly and writes its report), then
-    SIGTERM to its group, SIGKILL to it and every descendant, then the job's unit if any. Returns a list of what was done."""
-    from . import jobkill, jobunit
-    job.p("stop.requested").write_text(now_iso() + "\n")
-    done = []
-    child = job.child_pid
-    alive = bool(child) and pid_alive(child, fresh=True)
-    seen = jobkill.snapshot_tree(child, job.meta.get("kill_tag")) if alive else {}   # G1: before any signal
-    if child and pid_alive(child, fresh=True) and _kill(child, signal.SIGINT):
-        done.append(f"SIGINT -> {child}")
-        if not _wait_gone(child, grace_int):
-            kids = descendants(child)
-            _signal_group(child, signal.SIGTERM)
-            done.append(f"SIGTERM -> group {child}")
-            if not _wait_gone(child, grace_term):
-                for p in [child] + kids + descendants(child):
-                    try:
-                        os.kill(p, signal.SIGKILL)
-                    except (ProcessLookupError, PermissionError):
-                        pass
-                done.append(f"SIGKILL -> {child} and {len(kids)} descendant(s)")
-    runner = job.runner_pid
-    if runner and pid_alive(runner, fresh=True) and not _wait_gone(runner, 10) and _kill(runner, signal.SIGTERM):
-        done.append(f"SIGTERM -> runner {runner}")
-    # G1: what the job started and left behind (background shells re-parented to pid 1, their groups)
-    done += [x for x in jobkill.sweep(job, seen, why="ccbridge stop") if "killed pid" in x] + jobunit.finish(job)
-    return done or ["nothing was running"]
-
-
-def _kill(pid, sig):
-    """Signal `pid`; False when it is already gone (it can end between the liveness check and the signal)."""
-    try:
-        return os.kill(pid, sig) is None
-    except ProcessLookupError:
-        return False
+    """Stop a job. Returns a list of what was done (`jobstop.stop`)."""
+    from . import jobstop
+    return jobstop.stop(job, grace_int, grace_term)

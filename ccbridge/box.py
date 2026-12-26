@@ -16,7 +16,8 @@ import subprocess
 import sys
 import time
 
-from . import config
+from . import box_bind, config
+from .box_bind import under
 
 BWRAP = "/usr/bin/bwrap"                # by path: PATH is the caller's
 PYTHON = "/usr/bin/python3"             # the seal's: a system one, visible in every box
@@ -73,10 +74,6 @@ def users():
 
 def homes():
     return list(dict.fromkeys(os.path.realpath(h) for h in [str(config.home())] + [os.path.join(u, ".ccbridge") for u in users()]))
-
-
-def under(p, top):
-    return p == top or p.startswith(top.rstrip("/") + "/")
 
 
 def secret(p):
@@ -163,9 +160,8 @@ class Box:
             for p in paths:
                 if p and os.path.exists(p):
                     real = os.path.realpath(p)
-                    out.extend([how, real, real])
-                    if os.path.abspath(p) != real:              # its other spelling: a link on the way is not in the box
-                        out.extend([how, real, os.path.abspath(p)])
+                    for place in box_bind.places(out, p):       # its other spelling too, unless a link in the box leads there
+                        out.extend([how, real, place])
         out += (["--unshare-pid"] if self.pids else []) + ["--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc"]
         if self.strict:
             from . import reqbg_bwrap
@@ -187,8 +183,8 @@ class Box:
             common, gitfile = git_parts(t)
             bind("--ro-bind", common, gitfile)
         for d in self.hide:
-            if os.path.isdir(d):
-                out += ["--tmpfs", d, "--remount-ro", d]
+            for place in box_bind.places(out, d) if os.path.isdir(d) else []:      # hidden under both spellings
+                out += ["--tmpfs", place, "--remount-ro", place]
         for src, dest in self.at:
             out += ["--ro-bind", src, dest]
         for path, text in self.files.items():
@@ -220,28 +216,27 @@ def _can(option):
     return option in _HELP[0].split()
 
 
-def popen(box, cmd, cwd=None, leader=False, keep=(), **kw):
+def popen(box, cmd, cwd=None, leader=False, keep=(), start=None, **kw):
     """`subprocess.Popen` of the list `cmd` in `box`, once the box stands; BoxError when it cannot. `leader`: `cmd` leads a session of its
     own (`pid(p)` is then also its process group); always so in a pid namespace of its own, where it would else be in session and group 0,
-    whose leaders are outside. `keep`: open files the program gets."""
+    whose leaders are outside. `keep`: open files the program gets. `start`: in place of `subprocess.Popen` (`suite_scope`)."""
     if not sys.platform.startswith("linux"):
         raise BoxError("the box needs Linux (bubblewrap): it is off with store=off and box=off")
     if not os.access(BWRAP, os.X_OK):
         raise BoxError(f"no {BWRAP}, and nothing starts without its box: sudo apt install bubblewrap")
     from .reqbg_bwrap import STARTS, say_again
     for left in reversed(range(STARTS)):
-        p, said, own, first = _start(box, cmd, cwd or os.getcwd(), leader, keep, kw)
+        p, said, own, first = _start(box, cmd, cwd or os.getcwd(), leader, keep, kw, start or subprocess.Popen)
         if said.startswith("ok "):
             p.box_pid, p.box_first = own, first
             return p
-        _end(p)
+        words = _end(p)
         if said or not left or p.returncode != 1:            # bwrap's own failure, before the program: a mount that went (`STARTS`)
-            raise BoxError("the box did not start: " + (said[3:] if said.startswith("no ") else said or f"bwrap ended (exit {p.returncode}); "
-                           "its own words are in the error output"))
+            raise BoxError(f"the box did not start: {said[3:] if said.startswith('no ') else said}" if said else box_bind.refusal(p.returncode, words))
         say_again(kw)
 
 
-def _start(box, cmd, cwd, leader, keep, kw):
+def _start(box, cmd, cwd, leader, keep, kw, start):
     """One start. -> (the process, the seal's line, the program's pid on this machine, an open pidfd of the first process of the box's own
     pid namespace or None)"""
     import socket
@@ -260,7 +255,7 @@ def _start(box, cmd, cwd, leader, keep, kw):
     p = None
     try:
         argv = box.argv(cwd, w.fileno(), data) + ["2" if box.pids else "1" if leader else "0"] + [os.fspath(c) for c in cmd]
-        p = subprocess.Popen(argv, cwd=cwd, pass_fds=[w.fileno(), *keep] + fds, **kw)
+        p = start(argv, cwd=cwd, pass_fds=[w.fileno(), *keep] + fds, **kw)
     except OSError as e:
         raise BoxError(f"the box did not start: {e}") from e
     finally:
@@ -316,14 +311,17 @@ def ended(p, seconds=30.0):
 
 
 def _end(p):
+    """End `p`, close its pipes -> the last line that was in them (`box_bind.last_words`)."""
     try:
         p.wait(timeout=1)
     except subprocess.TimeoutExpired:
         p.kill()
         p.wait()
+    words = box_bind.last_words(p)
     for fh in (p.stdin, p.stdout, p.stderr):
         if fh:
             fh.close()
+    return words
 
 
 def pid(p):

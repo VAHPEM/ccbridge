@@ -1,6 +1,6 @@
 # A merge brings a product's new version by itself
 
-Design of 27 December 2026; nothing here is built. The place itself: `deploy/products/README.md`. Ve chose Flux with SOPS.
+Design of 27 December 2026. Built: steps 3 to 6 at the end; `ship` stops after its step 6 and deploys nothing yet. The place itself: `deploy/products/README.md`. Ve chose Flux with SOPS.
 [S1] and so on are the sources at the end. "Not tried" means read in the source, never run.
 
 1. A merge into main, on this machine. A user timer sees the commit within a minute and runs `products.sh ship NAME`.
@@ -13,7 +13,7 @@ Design of 27 December 2026; nothing here is built. The place itself: `deploy/pro
 ours or helm's either way, and a script with helm's own rollback does the rest. SOPS is worth it with or without Flux, so the
 build steps put first what both ways share, and Flux last.
 
-Ve has chosen Flux, so the design is complete for Flux; question 1 asks whether that stays. Section 8 has the comparison.
+Ve has read this and chosen Flux again (question 1), so the design is complete for Flux. Section 8 has the comparison.
 
 ## 1. Where Flux reads from
 **Decision: an OCI artifact in the machine's own registry, named by its digest.** `ship` runs `flux push artifact` [S1] and
@@ -54,14 +54,18 @@ it runs without a login only after `loginctl enable-linger`.
 `ship NAME` is one step with one lock (`flock`) per product, and stops at the first failure:
 1. Read `refs/heads/main`. Already handled: only look at the state (section 4). A file `deploy/HOLD` in it: stop, "held".
 2. The commit must descend from the last shipped one; else history was rewritten, and a person looks.
-3. `git archive COMMIT` into a new folder under `~/.local/share/products/build`, removed at the end: nothing uncommitted or from
-   another branch gets in. **There is no option for a branch**; a commit that is not in main is refused (`git merge-base --is-ancestor`).
+3. The files of the commit into a new folder under `~/.local/share/products/build`, removed at the end: nothing uncommitted or from
+   another branch gets in. As built, with `git ls-tree` and `git cat-file`: `git archive` obeys git's configuration and `.gitattributes`. **There is no option for a branch**; a commit that is not in main is refused (`git merge-base --is-ancestor`).
 4. `docker build` there, tag `localhost:5000/NAME:COMMIT` (12 characters). The build gets no secret.
 5. `products.sh push NAME:COMMIT`: scan, then push. Read back the image's digest.
-6. Check the values with `helm template` (the chart has a schema) and the secrets file (section 5).
+6. Check the values with `helm template` (the chart has a schema) and the secrets file (section 5). As built, the secrets file is
+   looked at before the build already: else an open value would lie in the pushed image of a `COPY . .`.
 7. Push the chart if this version is not there yet (`helm push --plain-http`), pack the release, `flux push artifact`.
 8. Write the digest into the `OCIRepository`. Until here the running product was not touched.
 9. Wait for the end; note commit, digest and result in `~/.local/share/products/ship/NAME.json` (whole file, then rename).
+
+As built: which products follow main is in `~/.local/share/products/follow/NAME.json` (`{"repository": "/path"}`), for `follow` to write;
+the timer refuses to be installed while there is none. The note's result is `built` after step 6: checked, never deployed.
 
 A failed build, scan or check is not tried again for the same commit without `--again`; an unreachable cluster or registry is. After
 a crash the note is missing, so the commit is built again.
@@ -218,16 +222,17 @@ Steps 1 to 6 are the same with and without Flux. Until step 9 all trials run in 
 | 4 | `products.sh secrets`, the shape check, `.sops.yaml` | an open value, a foreign namespace and an unencrypted file are refused, no value is in the output, no temporary file stays on the disk |
 | 5 | `ship` 1 to 6 (needs `products.sh push`); stand-ins for docker and the cluster | a commit outside main, a rewritten main, a failed build and a failed scan each stop before the next step; an uncommitted file is not in the image |
 | 6 | The message and the timer | a failed build rings the phone once and ends after the repair; a killed `ship` is made up for a minute later |
-| 7 | **Question 1.** Without Flux: section 8 in place of step 8 | Ve's answer is noted here |
+| 7 | **Question 1.** Without Flux: section 8 in place of step 8 | Answered: Flux, so step 8 is next |
 | 8 | `deploy/products/flux/`; `follow`, `ship` 7 to 9, `back`, `auto`, `status`, `remove`, `up` refuses | `hello` in four versions again; a push to the registry alone changes nothing; source opens no internet address; memory noted; a restart in the middle of an upgrade ends well |
 | 9 | The product with the SQLite folder, on the real machine (section 3) | volume UIDs and checksums as before; then one good merge, one broken one, `back` once |
 | 10 | The product with the database | the same; and a `-before` dump restored into a throwaway database |
 | 11 | README: section 7, a lost disk, updating Flux, and bringing a copy back: `auto NAME off`, `dump NAME`, stop the app, **empty the database** (`pg_restore --clean` drops only what is in the dump [S19]), restore, start the old version | the second person ships and goes back with the README alone |
 
 ## Questions only Ve can answer
-1. **Flux now, or the script first?** Recommended: the script; steps 1 to 6 stay useful, Flux can follow. No answer: Flux, as chosen.
-2. **Where is the copy of your age key?** Without it a lost disk loses all secrets. Recommended: the password manager and one paper.
-3. **Who else may read the secrets of which product?** It needs that person's public key. No answer: only Ve.
+Answered on 27 December 2026.
+1. **Flux now, or the script first?** Recommended was the script. **Answer: Flux with SOPS**, chosen again after reading the verdict.
+2. **Where is the copy of your age key?** Without it a lost disk loses all secrets. Recommended was the password manager and one paper. **Answer: in the password manager.**
+3. **Who else may read the secrets of which product?** It needs that person's public key. **Answer: for now only Ve.**
 
 ## Sources, and what was not checked
 Read on 27 December 2026 in the source of these versions. HC, SC, KC: `https://github.com/fluxcd/` + `helm-controller/blob/v1.7.3/`,

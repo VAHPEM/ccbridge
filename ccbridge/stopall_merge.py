@@ -13,7 +13,7 @@ import signal
 import subprocess
 import time
 
-from . import config, jobs, mergeq, mergeq_outside, proctree, stopall_items, store
+from . import config, jobs, mergeq, mergeq_outside, proctree, stopall_items, store, suite_scope
 
 WAIT_S = 20.0               # for a step of the runner's own
 BOARD = tuple(f" -m {m} " for m in proctree.SERVERS.values())       # the board and the terminal server
@@ -54,7 +54,8 @@ def stored():
 
 
 def live(look):
-    """`look()`; when the store does not answer, the queues with a runner. Their `batch` is not known (None), of `repo` only the folder's name."""
+    """`look()`; when the store does not answer, the queues with a runner, or with tests that a killed one left in their scope. Their
+    `batch` is not known (None), of `repo` only the folder's name."""
     try:
         return look()
     except store.StoreError:
@@ -63,7 +64,7 @@ def live(look):
         if p.name not in ("runner.lock", mergeq_outside.LOCK):
             continue
         try:
-            if runner(p.parent.name, p.name) is None:
+            if runner(p.parent.name, p.name) is None and not suite_scope.still(_wt(p.parent.name, p.name == mergeq_outside.LOCK)):
                 continue
         except ValueError:                  # no queue's folder
             continue
@@ -136,10 +137,16 @@ def _send(pid, sig):
         pass
 
 
+def _wt(name, outside):
+    return mergeq.qdir(name) / ("outside" if outside else "") / "wt"
+
+
 def end(x):
     """Stop the runner of the queue `x["name"]` and all it runs. -> x. RuntimeError when it cannot be told, or is still in a step."""
-    r = runner(x["name"], mergeq_outside.LOCK if x["batch"] == mergeq_outside.BATCH else "runner.lock")
-    if r is None:                           # it ended by itself; an open batch waits for the next one
+    outside = x["batch"] == mergeq_outside.BATCH
+    r, wt = runner(x["name"], mergeq_outside.LOCK if outside else "runner.lock"), _wt(x["name"], outside)
+    if r is None:                           # it ended by itself, or was killed; an open batch waits for the next one
+        suite_scope.end_left(wt)            # a scope does not end with its starter
         return x
     pid, until = r["pid"], time.monotonic() + WAIT_S
     done = False
@@ -147,6 +154,7 @@ def end(x):
         while True:
             if not _same(r):                # looked at before each signal: never a stranger with its pid
                 done = True
+                suite_scope.end_left(wt)
                 return x
             _send(pid, signal.SIGSTOP)
             table = _table()
@@ -160,6 +168,7 @@ def end(x):
         _kill_below(pid)
         _send(pid, signal.SIGKILL)
         done = True
+        suite_scope.end_left(wt)
     finally:
         if not done and _same(r):
             _send(pid, signal.SIGCONT)

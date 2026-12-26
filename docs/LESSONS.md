@@ -2193,3 +2193,28 @@ Beside "A shared /tmp runs out of inodes, not of bytes" (above); the private one
 - **Rule:** `trap - INT TERM HUP` before `exec`: a stop that bash has only noted is gone with it.
 - **Trap (measuring):** a program started with `&` by a script has INT ignored, and so has all it starts; bash cannot trap it then. A test of
   Ctrl-C sets it back first (`signal.signal(SIGINT, SIG_DFL)` in the child), or it measures that.
+
+## A pid namespace makes `ps` fast, and that shows races (26 Dec 2026)
+- **What happened:** a killed merge suite left the servers its tests had detached, and with them its private /tmp in memory: a signal to a
+  process group does not reach a session of its own. **Now:** the suite's box has a pid namespace (`--unshare-pid`;
+  `tests/test_box_suite_end.py`). **Rule:** "nothing is left" is the kernel's
+  work (a namespace, a cgroup); a list of pids or groups misses what detached itself.
+- **Measured before building on it** (each file 100 times each way, same private /tmp, at most 6 at a time): `test_term_ws.py`,
+  `test_term_ptyhost.py`, `test_stopall_race.py`, `test_restart_sim.py`: 0 red of 100 with the namespace, 0 of 100 without. One test of
+  `test_term_stop.py`: 7 of 100 with it, 0 of 100 without. After the repair
+  below, in the real box of a suite: `test_term_ws.py`, `test_term_stop.py`, `test_stop_orphans.py`, `test_ledger_orphan.py`: 0 red of 100 each
+  with the namespace, 0 of 100 each without.
+- **Cause:** one `ps` took 3 ms among the namespace's few processes and 48 ms among the machine's 1,300. A killed process loses its command line up to
+  1.4 ms before the kernel closes its sockets, and only then is it a zombie. The fast `ps` landed in that gap, and `proctree.lives` took
+  "no command line" for "gone". **Now:** such a process is "cannot tell yet", and every caller waits.
+  **Rule:** "red only in the sandbox" can be a race of the product that the slow machine hid. Look for what became faster, before
+  you blame the sandbox or repeat the test.
+- **Trap:** the first repair waited for the symptom (the socket "still served") and passed every single test run; 100 runs showed 3 red with another
+  message ("the host lives"). **Rule:** repair where the wrong answer is made, and measure again with as many runs as found the fault.
+- **Trap:** in such a namespace pid 1 is bwrap with the starter's environment, kill tags too, not a stranger; and the first program is in
+  session and process group 0, until it calls `setsid`. **Rule:** a test that needs a stranger starts one.
+- **Trap:** a pid that a process in a namespace says about itself is not the machine's. **Rule:** let the kernel translate it (`SO_PASSCRED`,
+  `SO_PEERCRED`), or pass a pidfd.
+- **Trap:** the number in `/proc/<pid>/ns/mnt` goes to the next namespace as soon as the old one is gone. "Nobody is in it" met a parallel test's
+  new box: 17 of 180 runs red, six at a time, then 0 of 180. **Rule:** hold the namespace's file open for as long as you compare its number.
+- **Trap:** a test file started with `&` in a shell script has SIGINT ignored: a Ctrl-C test is red there, and nowhere else.

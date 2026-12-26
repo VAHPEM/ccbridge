@@ -231,10 +231,11 @@ class TestScripts(unittest.TestCase):
             (top / name).mkdir()
         for name in ("log", "mounts"):
             (top / name).write_text("")
-        for name in ("rm", "ip", "nft", "umount", "systemctl", "ss", "curl", "install", "ip6tables-save", "iptables-save",
-                     "iptables-restore", "ip6tables-restore"):
+        for name in ("rm", "ip", "nft", "umount", "systemctl", "ss", "curl", "install", "ip6tables-save", "iptables-save"):
             self.fake(top, name, 'echo "$(basename "$0") $*" >> "%s/log"' % top)
         self.fake(top, "id", "echo 0")
+        for name in ("iptables-restore", "ip6tables-restore"):         # the real ones read their input to the end
+            self.fake(top, name, 'cat > /dev/null; echo "$(basename "$0") $*" >> "%s/log"' % top)
         text = read("admin.sh")
         for old, new in (("UNITS=/etc/systemd/system", "UNITS=%s/units" % top), ("ETC=/etc/rancher/k3s", "ETC=%s/etc" % top),
                          ("DATA=/var/lib/rancher/k3s", "DATA=%s/data" % top), ("/proc/self/mounts", "%s/mounts" % top),

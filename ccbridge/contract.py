@@ -25,7 +25,7 @@ TOKEN_RULES = """\
 BROWSER_RULES = """\
 - Browser (if you have it): only to check this task's own work (e.g. a UI change in a real page), else not at all.
   Open your own tab and close the tabs you opened; never type passwords, keys or secrets; never act in Ve's
-  accounts; never open the run board's Terminal tab.
+  accounts.
 """
 
 # `ccbridge log` (logs.py): the one ccbridge command a worker may run. Always loaded.

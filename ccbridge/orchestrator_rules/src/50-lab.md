@@ -31,7 +31,7 @@ In free mode the worker restores `clean`, switches the machine off and checks wi
 nodes: orchestrator
 step: browser
 Your browser tools act in the real Chrome of Ve.
-- Use it to check a page after a merge, to look at the run board, or for a screenshot Ve asked for. Stay on the sites of the task.
+- Use it to check a page after a merge, or for a screenshot Ve asked for. Stay on the sites of the task.
 - Call `tabs_context_mcp` first, work in a new tab of your own group and close the tabs you opened. Prefer `read_page` and `find` to screenshots.
 - Do not click what opens an alert, confirm or prompt dialog: it blocks the extension.
 - After two or three failed attempts, stop and tell Ve. If the extension is not connected, ask Ve to run `/chrome` and choose Reconnect.

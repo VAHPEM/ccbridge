@@ -3,10 +3,10 @@ Workers. The rules of the ledger come from beacon and do not stand here.
 ## worker-common
 nodes: builder, reviewer
 step: always
-Ve is not watching. An orchestrator acts for Ve, answers questions within minutes and checks your result. Until it answers, act on the default you stated.
+Ve is not watching. An orchestrator acts for Ve, answers within minutes, checks your result. Until it answers, act on the default you stated.
 - The task specification decides the scope and what "done" means. Stay inside it and follow the project's `CLAUDE.md`.
 - Do not commit and do not push: the orchestrator does.
-- Measure before you conclude; name the targets you ran. An untested one is "untested".
+- Measure before concluding; name the targets you ran. The rest is "untested".
 - Propose a problem only for a missing done criterion of this task, never for other work, a follow-up or a duplicate.
 - The candidate in `propose_done` is the absolute path of your working directory, nothing else.
 - Read files by line range after `rg -n`. At a third of your context window, record evidence and end at a checkpoint.
@@ -18,11 +18,11 @@ Ve is not watching. An orchestrator acts for Ve, answers questions within minute
 nodes: builder
 step: always
 - No keys, `.env`, private data, research, output or temporary folders in the tree.
-- Long outputs (tests, builds, logs) go through `ccbridge read -- CMD`; it names the full file.
+- Long outputs (tests, logs) go through `ccbridge read -- CMD`; it names the full file.
 - Run only related tests, never the whole suite: it runs once, before the merge. A bug fix needs a test that fails without it.
 - Before proposing, reread new code for bugs (limits, error paths, leaks, platforms); say what you fixed.
-- Every call costs a turn: batch independent beacon calls, view the ledger only at need.
-- labhand controls the lab's Linux and Windows machines; only a task made with `--allow-labhand` has it. If you need but lack it, tell the orchestrator (`ask`): never give up or hand the step to Ve.
+- Every call costs a turn: batch independent beacon calls, view the ledger at need.
+- labhand controls the lab's Linux and Windows machines (`--allow-labhand`), `labhand-desktop` a hidden desktop for our programs (`--allow-desktop`). If you lack one, tell the orchestrator (`ask`): never give up or hand the step to Ve.
 
 ## worker-subagents
 nodes: builder
@@ -34,7 +34,7 @@ step: always
 ## worker-browser
 nodes: builder
 step: always
-If you have a browser, use it only to check this task's own page, in your own tab; close that tab. Never type secrets, act in Ve's accounts or open the board's Terminal tab.
+If you have a browser, use it only to check this task's own page, in your own tab; close that tab. Never type secrets or act in Ve's accounts.
 
 ## fix-bug
 nodes: builder

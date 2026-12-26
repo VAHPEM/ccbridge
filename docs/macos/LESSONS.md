@@ -18,12 +18,12 @@ Moved out of `docs/LESSONS.md`; same form.
   Terminal and Claude. tccd's log named the responsible process: Desktop Commander's `/usr/local/bin/node` (hardened
   runtime, no apple-events entitlement), "Policy disallows prompt", so no entry ever appears in System Settings.
   Every descendant inherits it, a detached one (ppid 1) too.
-- **Rule:** what needs its own attribution is started by launchd: the board through its LaunchAgent (`boardserver`;
-  `doctor` row "board started by launchd"), utmctl as a transient launchd job (labhand `docs/UTM.md`). Diagnose right
+- **Rule:** what needs its own attribution is started by launchd: utmctl as a transient launchd job (labhand `docs/UTM.md`). Diagnose right
   after the failure (zsh's builtin `log` shadows `/usr/bin/log`):
   `/usr/bin/log show --last 30s --style compact --predicate 'process == "tccd"'`.
 
 ## The board's LaunchAgent class decides the speed of the server and its panes
+(History: a Mac has no board since 26 Dec 2026, the board is only in the Linux app.)
 - **Trap:** `ProcessType` `Background` in the LaunchAgent: macOS throttles the server (CPU, I/O, priority 4) and the
   panes it starts inherit that. `Standard` removes the CPU throttle but stretches short timers about 4x.
 - **Showed up:** 3-4 Dec, the same build took 303 ms throttled against 59 ms (about 5x).

@@ -38,7 +38,7 @@ NOTE = ("A first attempt by the local model ended without passing the check. Its
         "start from the code as it is; what the ledger says about that attempt is a report, not a fact.")
 # (argparse name, the option as typed): the normal path's, never with --small
 REFUSED = (("spec", "--spec"), ("checklist", "--checklist"), ("allow_labhand", "--allow-labhand"),
-           ("untrusted", "--untrusted"), ("chrome", "--chrome"), ("req", "--req"), ("allow_mac", "--allow-mac"),
+           ("untrusted", "--untrusted"), ("chrome", "--chrome"), ("req", "--req"), ("allow_mac", "--allow-mac"), ("allow_desktop", "--allow-desktop"),
            ("mast", "--mast"), ("repo_test", "--repo-test"), ("allow_passing", "--allow-passing"),
            ("review_focus", "--review-focus"), ("review_focus_file", "--review-focus-file"))
 

@@ -19,7 +19,7 @@ MODULES = {
     "term/ goes on during a freeze": "term* ptyhost",
     "the desktop window's own folder `app/`, which goes on during a freeze": "cli_app deskapp",
     "what the board server says about itself (`graph-server.*`, `run/`), which goes on during a freeze": "boardserver",
-    "the way in and the freeze itself": "store_freeze store_import store_export store_files",
+    "the way in and the freeze itself": "store_freeze store_import store_export store_files store_off",
     "outside CCBRIDGE_HOME: units, desktop files, browser pages, a login in memory": "autostart_linux autostart_timers cli_autostart cli_frozen cli_term deskapp_install box_login",
     "macOS windows: scripts that run and their answers": "macos/windows macos/winstart view",
     "a test run's own folders": "testenv testenv_broker testenv_files testenv_server testenv_setup",

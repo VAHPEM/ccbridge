@@ -14,15 +14,11 @@ import json
 import os
 
 from . import config, repoid_rows, resources, store, store_export, store_files, store_foreign, store_freeze, store_load, store_load_more, store_people, store_quiet
-from .store_load import KEYS, TABLES, Stop
+from .store_load import TABLES, Stop
+from .store_rows import HOME, alone, clashes, insert, note, read_back
 
 WHY = "ccbridge store import"
-HOME = "home"                   # `imports.source` of this home's own files; else the folder of `--from`
 STEPS = ("quiet", "list", "copy", "load", "prove", "look again", "commit", "saved", "switch", "done")      # `_at`: the tests kill it at each
-LOCK = "ccbridge store import"  # an advisory lock from the first row to the COMMIT
-CHUNK = 500                     # rows per INSERT
-BY_PATH = ("tasks", "jobs", "goals", "reqs", "ideas", "texts", "notes", "kv", "counters")        # their keys come from names of files, not out of them
-ONE = ("tasks",)                # its rows name each other: one statement
 
 
 def _at(step):
@@ -34,94 +30,13 @@ def _writer():
     return store.Writer(store_load.ACTOR)
 
 
-def _alone(tx):
-    tx.run("SET LOCAL lock_timeout = '60s'")
-    tx.run("SET LOCAL idle_in_transaction_session_timeout = 0")         # the proofs take their time between two questions
-    tx.run("SELECT pg_advisory_xact_lock(hashtextextended(%(k)s, 0))", {"k": LOCK})
-
-
 def imported(source):
     """{path: sha256} of what this source has in the store. An import whose process died is waited for: its COMMIT may still be on its way.
     A reader: the marker of a dead import does not stop it."""
     with store.reader() as tx:
-        _alone(tx)
+        alone(tx)
         rows = tx.all("SELECT DISTINCT ON (path) path, sha256 FROM imports WHERE source = %(s)s ORDER BY path, rev DESC", {"s": source})
-    return {r["path"]: r["sha256"] for r in rows}
-
-
-def _where(table, rows):
-    """The rows of the store that have the keys of `rows`."""
-    cols = KEYS[table]
-    on = " AND ".join(f"t.{c} = k.{c}" for c in cols)
-    return (f"FROM {table} t JOIN unnest({', '.join(f'%({c})s::text[]' for c in cols)}) AS k({', '.join(cols)}) ON {on}",
-            {c: [r[c] for r in rows] for c in cols})
-
-
-def _row(table, r):
-    """How a text names a row: by its key where that is a file's or folder's name, else only by its table."""
-    return f"{table} {' '.join(str(r[c]) for c in KEYS[table])}" if table in BY_PATH else f"a row of {table}"
-
-
-def clashes(tx, l):
-    """What the store has already under a key of the import: nothing is written over. A repository both know is one: its row stays."""
-    out = []
-    for t in TABLES:
-        if not l.rows[t] or t in ("texts", "notes", "decisions", "findings"):       # they hang on an id that is looked at itself
-            continue
-        sql, args = _where(t, l.rows[t])
-        had = tx.all(f"SELECT {', '.join('t.' + c for c in KEYS[t])} {sql}", args)
-        if t == "repos":
-            keys = {r["key"] for r in had}
-            l.rows[t] = [r for r in l.rows[t] if r["key"] not in keys]
-        else:
-            out += [_row(t, r) for r in had]
-    return out
-
-
-def insert(tx, l):
-    """All rows, table after table in the order the foreign keys need."""
-    now = tx.one("SELECT pg_current_xact_id()::text AS x")["x"]
-    for t in TABLES:
-        rows = l.rows[t]
-        if not rows:
-            continue
-        if t == "cursors":
-            refs = [r["last_id"] for r in rows if r["last_id"]]
-            ids = {r["ref"]: r["id"] for r in tx.all("SELECT ref, id FROM events WHERE ref = ANY(%(r)s)", {"r": refs})}
-            for r in rows:
-                if r["last_tx"] == store_load_more.IMPORT:
-                    r["last_tx"], r["last_id"] = now, ids[r["last_id"]]
-        cols = list(rows[0])
-        if any(set(r) != set(cols) for r in rows):
-            raise RuntimeError(f"rows of {t} with different columns")
-        size = len(rows) if t in ONE else CHUNK
-        for i in range(0, len(rows), size):
-            with store_load.quietly(t):
-                tx.run(f"INSERT INTO {t} ({', '.join(cols)}) SELECT {', '.join(cols)} FROM json_populate_recordset(NULL::{t}, %(rows)s::json)",
-                       {"rows": json.dumps(rows[i:i + size], default=lambda v: v.isoformat(), ensure_ascii=False)})
-
-
-def read_back(tx, l):
-    """The rows as the store has them, in the order of `l.rows`. Stop: a value is not what was written."""
-    out = {}
-    for t in TABLES:
-        rows, out[t] = l.rows[t], []
-        for i in range(0, len(rows), CHUNK):
-            part = rows[i:i + CHUNK]
-            sql, args = _where(t, part)
-            got = {}
-            for r in tx.all(f"SELECT {', '.join('t.' + c for c in part[0])} {sql}", args):
-                k = tuple(r[c] for c in KEYS[t])
-                if k in got:
-                    raise Stop(f"nothing was imported: two rows of {t} have one key")
-                got[k] = r
-            for r in part:
-                k = tuple(r[c] for c in KEYS[t])
-                if got.get(k) != r:
-                    bad = [c for c in r if (got.get(k) or {}).get(c) != r[c]]
-                    raise Stop(f"nothing was imported: {_row(t, r)} came back from the store with another {', '.join(bad)}")
-                out[t].append(got[k])
-    return out
+    return {r["path"]: r["sha256"] for r in rows if r["sha256"]}        # without one: a file that is gone (`store_back.GONE`)
 
 
 # --- the proofs --------------------------------------------------------------------------------------------------------
@@ -173,12 +88,7 @@ def _load(source, ls, read):
     l = store_load.Load(source, files, read, known, store_foreign.ORIGIN if foreign else None)
     for p, f in ls.files.items():
         if f.kind == "findings":                                # the file stays; its rows are for lists
-            with contextlib.suppress(OSError, ValueError, RecursionError, TypeError, AttributeError), open(os.path.join(ls.root, p), "rb") as fh:
-                d = store_load.parse(fh.read().decode("utf-8"))
-                items = d.get("findings") if isinstance(d, dict) else d
-                if isinstance(items, list):
-                    _t, impl, _r, review, _f = p.split("/")
-                    store_load_more.findings(l, impl, review, items)
+            store_load_more.load_findings(l, ls.root, p)
     return l, files
 
 
@@ -193,8 +103,18 @@ def _source(folder):
     return root, root
 
 
-def dry_run(folder=None, say=print, leave=()):
+def dry_run(folder=None, say=print, leave=(), take=(), keep=()):
     source, root = _source(folder)
+    if source == HOME and not store.enabled() and (config.home() / "store" / "server.json").exists():
+        try:
+            back = _open(source)
+        except store.Down:
+            back = False
+            say("no server answers: whether the store has some of this from before is not known; the files are counted as for a first import")
+        if back:
+            from . import store_again
+            return store_again.dry_run(root, say, store_files.leave(root, leave), take, keep)
+    _nothing_to_choose(take, keep)
     ls = store_files.listing(root, store_files.leave(root, leave))
     store_files.check(ls)
     read = store_files.reader(root, ls.files, {})
@@ -225,9 +145,14 @@ def _note(h, **more):
     h.stage(h.marker.get("stage"))
 
 
-def _step(h, name):
+def step(h, name):
     h.stage(name)
     _at(name)
+
+
+def _nothing_to_choose(take, keep):
+    if take or keep:
+        raise Stop("--take and --keep are for files that changed after `ccbridge store off`; nothing was changed")
 
 
 def _changed(ls, had):
@@ -235,11 +160,13 @@ def _changed(ls, had):
     return sorted(p for p in set(files) | set(had) if p not in files or files[p].sha != had.get(p))
 
 
-def run(folder=None, dry=False, before=None, say=print, leave=()):
-    """`before()`: a restore point, asked for before the first row. `leave`: folders at the top that hold no state; the marker keeps them. -> the exit code; StoreError: nothing was changed, or what to do is in it."""
+def run(folder=None, dry=False, before=None, say=print, leave=(), take=(), keep=()):
+    """`before()`: a restore point, asked for before the first row. `leave`: folders at the top that hold no state; the marker keeps them. `take`, `keep`:
+    `store_again`. -> the exit code; StoreError: nothing was changed, or what to do is in it."""
     if dry:
-        return dry_run(folder, say, leave)
+        return dry_run(folder, say, leave, take, keep)
     config.refuse_forbidden_home("import into the store", store.StoreError)
+    _no_way_back(store_freeze.marker())
     dead = (store_freeze.marker() or {}).get("source")
     if dead not in (None, HOME) and (folder is None or os.path.realpath(os.path.expanduser(folder)) == dead) and imported(dead):
         if not os.path.isdir(dead):
@@ -253,6 +180,7 @@ def run(folder=None, dry=False, before=None, say=print, leave=()):
     if old is None and store.enabled():
         if not had and source == HOME:
             raise Stop("the store is on, so the files are not the truth any more: nothing was imported")
+        _nothing_to_choose(take, keep)
         if had:
             return _again(root, had, say, leave)
     if old is not None and old.get("source", source) != source:
@@ -263,24 +191,30 @@ def run(folder=None, dry=False, before=None, say=print, leave=()):
             leave = sorted({*leave, *store_files.left_before(root, h.marker.get("leave") or ())})
             _note(h, source=source, leave=leave)
             had = imported(source)
-            ls = None
-            if had:
+            changed = None
+            if had and not _open(source):
+                _nothing_to_choose(take, keep)
                 changed = _changed(store_files.listing(root, leave), had)
                 if changed and not resumed:
-                    raise Stop(f"{len(changed)} file(s) changed since the import, the store was off meanwhile: taking those in comes with `ccbridge store off`; "
-                               "nothing was changed: " + ", ".join(map(store_files.show, changed[:20])))
+                    raise Stop(f"{len(changed)} file(s) changed since the import, but the store was not switched off by `{store_freeze.OFF}`, so they may be older than "
+                               "what it has; nothing was changed: " + ", ".join(map(store_files.show, changed[:20])))
             else:
                 _undo(h.marker)
                 h.marker = {k: v for k, v in h.marker.items() if k not in ("copy", "made_machine_id")}
-                ls = _take_in(h, source, root, before, say, leave)
+                if had:
+                    from . import store_again
+                    store_again.take_in(h, root, say, leave, take, keep)
+                else:
+                    _nothing_to_choose(take, keep)
+                    _take_in(h, source, root, before, say, leave)
         except BaseException as e:
-            _refused(h, source, e, bool(had))
+            _refused(h, source, e)
             raise
-        _step(h, "switch")
+        step(h, "switch")
         _switch(root, source)
         _at("done")
         h.lift()
-    if ls is None:
+    if changed is not None:
         say("the rows were saved already" + (f"; {len(changed)} file(s) changed since and were NOT taken in: " + ", ".join(map(store_files.show, changed[:20]))
                                             if changed else ""))
     say("done: the store is on; the old files stay where they are, nothing reads them any more")
@@ -294,7 +228,7 @@ def _end_saved(source, say):
             h.lift()
         if h.marker.get("source") != source:
             raise Stop("that import was ended meanwhile: nothing was changed")
-        _step(h, "switch")
+        step(h, "switch")
         _switch(source, source)
         _at("done")
         h.lift()
@@ -312,25 +246,34 @@ def _again(root, had, say, leave):
     return 0
 
 
-def _refused(h, source, e, had):
+def _open(source):
+    """Was the store switched off by `store off`, and nothing of the files taken in since?"""
+    from . import store_again
+    if source != HOME:
+        return False
+    with store.reader() as r:
+        return store_again.away(r)
+
+
+def _refused(h, source, e):
     """An error before the switch: everything goes back, unless the rows are saved or nobody can say so. Then the marker stays."""
-    if not had:
-        if isinstance(e, store.Down) and getattr(e, "begun", False):
-            return
-        try:
-            if imported(source):
-                return
-        except store.StoreError:
-            if h.marker.get("stage") not in ("quiet", "list", "copy", None):
-                return
-        _undo(h.marker)
-    elif h.marker.get("stage") is not None:
+    if isinstance(e, store.Down) and getattr(e, "begun", False) and h.marker.get("stage") is not None:
         return
+    try:
+        if imported(source) and not _open(source):
+            if h.marker.get("stage") is None:
+                h.lift()
+            return
+    except store.StoreError:
+        if h.marker.get("stage") not in ("quiet", "list", "copy", None):
+            return
+    _undo(h.marker)
     h.lift()
 
 
-def _take_in(h, source, root, before, say, leave):
-    _step(h, "quiet")
+def copied(h, root, leave):
+    """The steps "quiet", "list" and "copy". -> (the listing, the folder of the copy)"""
+    step(h, "quiet")
     busy = store_quiet.running()
     if busy:
         raise Stop(f"{'; '.join(busy[:5])}{f'; and {len(busy) - 5} more' if len(busy) > 5 else ''}: nothing was changed. Wait for the end, or "
@@ -338,21 +281,33 @@ def _take_in(h, source, root, before, say, leave):
     if not (config.home() / repoid_rows.MACHINE).exists():
         _note(h, made_machine_id=True)
         repoid_rows.keep_machine()
-    _step(h, "list")
+    step(h, "list")
     ls = store_files.listing(root, leave)
     store_files.check(ls)
     name = store_files.copy_name(str(config.home()))
     _note(h, copy=name)
-    _step(h, "copy")
+    step(h, "copy")
     copy = os.path.join(os.path.realpath(config.home()), name)
     store_files.copy(ls, copy)
+    return ls, copy
+
+
+def look_again(ls, root, leave):
+    changed = store_files.differ(ls, store_files.listing(root, leave))
+    if changed:
+        raise Stop("nothing was imported, these changed meanwhile (a pane with old code that does not know the freeze?): " +
+                   ", ".join(map(store_files.show, changed[:20])))
+
+
+def _take_in(h, source, root, before, say, leave):
+    ls, copy = copied(h, root, leave)
     if before:
         before()
-    _step(h, "load")
+    step(h, "load")
     read = store_files.reader(copy, ls.files)
     l, files = _load(source, ls, read)
     with _writer().transaction() as tx:
-        _alone(tx)
+        alone(tx)
         if source != HOME:
             store_foreign.say_names(store_foreign.adapt(l, store_foreign.taken(tx)), say)
         clash = clashes(tx, l)
@@ -360,7 +315,7 @@ def _take_in(h, source, root, before, say, leave):
             raise Stop(f"nothing was imported, the store has {len(clash)} of these already: " + ", ".join(list(dict.fromkeys(clash))[:20]))
         insert(tx, l)
         _take_note(tx, source, files, l)
-        _step(h, "prove")
+        step(h, "prove")
         allowed = prove(l, read_back(tx, l), files, read)
         n = tx.one("SELECT count(*) AS n FROM imports WHERE source = %(s)s", {"s": source})["n"]
         if n != len(files):
@@ -371,13 +326,10 @@ def _take_in(h, source, root, before, say, leave):
         if source == HOME:
             with store_load.quietly("people"):
                 lines += store_people.take_authors(tx, config.load()["people"])
-        _step(h, "look again")
-        changed = store_files.differ(ls, store_files.listing(root, leave))
-        if changed:
-            raise Stop("nothing was imported, these changed meanwhile (a pane with old code that does not know the freeze?): " +
-                       ", ".join(map(store_files.show, changed[:20])))
-        _step(h, "commit")
-    _step(h, "saved")
+        step(h, "look again")
+        look_again(ls, root, leave)
+        step(h, "commit")
+    step(h, "saved")
     for line in lines:
         say(line)
     say(f"copy of the old files: {copy}")
@@ -385,10 +337,7 @@ def _take_in(h, source, root, before, say, leave):
 
 
 def _take_note(tx, source, files, l):
-    rows = [{"source": source, "path": p, "rev": 1, "sha256": f.sha, "bytes": f.bytes, "rows": l.n[p], "target": f.kind} for p, f in files.items()]
-    for i in range(0, len(rows), CHUNK):
-        tx.run("INSERT INTO imports (source, path, rev, sha256, bytes, rows, target, at) SELECT source, path, rev, sha256, bytes, rows, target, now() "
-               "FROM json_populate_recordset(NULL::imports, %(rows)s::json)", {"rows": json.dumps(rows[i:i + CHUNK])})
+    note(tx, [{"path": p, "rev": 1, "sha256": f.sha, "bytes": f.bytes, "rows": l.n[p], "target": f.kind} for p, f in files.items()], source)
 
 
 def _switch(root, source):
@@ -405,16 +354,22 @@ def _switch(root, source):
             config.save({"store": "on"}, defaults=False)
 
 
+def _no_way_back(m):
+    if (m or {}).get("why") == store_freeze.OFF:
+        raise Stop(f"`{store_freeze.OFF}` is not finished: end that one first, with the same command; nothing was changed")
+
+
 def abort(say=print):
     """Take the marker of an import that died away, and what it had made; refused once its rows are saved."""
     m = store_freeze.marker()
     if m is None:
         say("no import is under way: nothing to do")
         return 0
+    _no_way_back(m)
     with store_freeze.hold(m.get("why") or WHY, resources.lock) as h:
         source, stage = h.marker.get("source") or HOME, h.marker.get("stage")
         if stage not in (None, "quiet", "list", "copy"):        # before "load" no row was written: no need for the server
-            if imported(source):
+            if imported(source) and not _open(source):
                 raise store.StoreError("the rows are saved already: `ccbridge store import` again finishes it; nothing was changed")
         _undo(h.marker)
         h.lift()
@@ -425,22 +380,5 @@ def abort(say=print):
 # --- the way back ------------------------------------------------------------------------------------------------------
 def export(dest, say=print):
     """`ccbridge store export DIR`: the old layout of the whole store, into an empty folder."""
-    with store.reader() as r:
-        order = {"notes": "id", "events": "id", "decisions": "rev", "messages": "at, id"}
-        rows = {t: r.all(f"SELECT {'*' if t != 'jobs' else 'id, task_id, state, doc, result'} FROM {t} ORDER BY {order.get(t, ', '.join(KEYS[t]))}")
-                for t in TABLES}
-        paths = {x["path"]: x["target"] for x in r.all("SELECT path, target FROM imports WHERE source = %(s)s", {"s": HOME})}
-        authors = store_people.old_authors(r, config.load()["people"])
-    from . import store_brake
-    private = {}
-    for p in ("pause.json", "stopall.json"):
-        f = store_brake._path(store_load_more.spec(p), "private", store_load.WHO)
-        private[f.name] = store_brake._load(f)
-    old = store_export.Old(rows, paths, private=private)
-    if authors:
-        old.files["config.json"] = {"people": authors}          # the one key of it that the store has taken over
-    n = store_export.write(old, os.path.abspath(os.path.expanduser(dest)))
-    say(f"{n} files written to {dest}")
-    if old.left:
-        say(f"not in them: {old.left} events the store wrote itself; the old layout has no line for those yet")
-    return 0
+    from . import store_back
+    return store_back.export(dest, say)

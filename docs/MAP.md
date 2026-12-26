@@ -82,6 +82,7 @@ A new `ccbridge/*.py` gets a row here and there, one in `macos/` here and in `do
 | `store.py` `store_schema.py` `store_migrate.py` `store_people.py` `store_tasks.py` `store_plans.py` `store_names.py` `store_eureka.py` `store_routes.py` `store_jobs.py` `store_jobstart.py` `store_jobrun.py` `store_holds.py` `store_usage.py` `store_public.py` `store_kv.py` `store_merge.py` `store_brake.py` `store_messages.py` `store_spool.py` `store_intake.py` `cli_store.py` | PostgreSQL, off |
 | `store_import.py` `store_freeze.py` `store_quiet.py` `store_fates.py` `store_files.py` `store_load.py` `store_load_more.py` `store_foreign.py` `store_export.py` `cli_store_move.py` | `store import`, `store export`; the freeze every write asks |
 | `store_backup.py` `store_older.py` `store_drill.py` `autostart_timers.py` | the store's backup: Barman, dump, doctor's rows; a server older than its backup; restore drill; timers |
+| `store_off.py` `store_back.py` `store_again.py` `store_rows.py` | `store off`, the way back; the old layout of a store in use; what the import after it takes in; rows in and out of the tables, for both |
 | `boardfacts.py` `plan_notice.py` | Home's facts; notices |
 | `box.py` `box_check.py` `box_job.py` `box_login.py` `box_seal.py` `labside.py` `lab_relay.py` | the box: workers, verifies, suites; lab beside it; off |
 | `ccbridge/web/` | board; pages `home.js` `plans.js` `term.js` `eureka.js` `map.js` `machine.js`; Ctrl K `finder.js` |

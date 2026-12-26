@@ -375,7 +375,7 @@ def cmd_store(args):
         fn = getattr(store_drill if args.store_cmd == "drill" else store_backup, f"cmd_{args.store_cmd}")
         return store_backup.by_timer(fn, args) if getattr(args, "timer", False) else fn(args)
     return {"setup": cmd_setup, "start": cmd_start, "status": cmd_status, "migrate": cmd_migrate,
-            "product": cmd_product, "import": cli_store_move.cmd_import, "export": cli_store_move.cmd_export}[args.store_cmd](args)
+            "product": cmd_product, "import": cli_store_move.cmd_import, "export": cli_store_move.cmd_export, "off": cli_store_move.cmd_off}[args.store_cmd](args)
 
 
 def cmd_share(args):

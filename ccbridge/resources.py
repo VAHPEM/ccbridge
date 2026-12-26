@@ -118,6 +118,8 @@ def needs(holds, given=None):
     """{resource: amount, None for the whole} of `holds` (`claims`), store on. The two names no hold can have are one resource there, `LOOSE`:
     who may use some machine takes one of it, who needs the whole lab takes all of it."""
     names = reach(holds)
+    if WHOLE in names:              # the whole of each machine, whatever amount it was given: nobody beside it
+        given = {n: a for n, a in (given or {}).items() if n not in LAB_MACHINES | {"utm"}}
     out = holdroom.need([n for n in names if n not in OPPOSITE], given)
     return dict(out, **{LOOSE: 1 if LOOSE in names else None}) if set(OPPOSITE) & set(names) else out
 
@@ -227,6 +229,8 @@ def _short(task_id, holds, held, queued, given):
         if name == LOOSE:       # as with files: it waits for its opposite only, never for one of its own kind
             said = WHOLE if n else LOOSE
             ms, ahead = [said], [t.id for t in room.ahead if said in reach(task_holds(t))]
+            if not ahead and not any(tid != task_id or tid is None for _, tid in held.get(said, [])):
+                continue        # taken by its own kind: the machines say who has them
         first = ahead[0] if ahead else None
         live = [(tid, j.id) for m in ms for j, tid in held.get(m, []) if tid != task_id or tid is None]
         out.append((said, *live[0]) if live and (first is None or bare.fits(name, n) is None) else (said, first, None))

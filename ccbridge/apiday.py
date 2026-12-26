@@ -35,7 +35,7 @@ import signal
 import sys
 import time
 
-from . import config, jobkill, jobs, jobscan, jobtokens, localmodel, proctree, tasks
+from . import config, jobkill, jobs, jobscan, jobtokens, localmodel, proctree, store_freeze, tasks
 
 API, SUB = "api", "subscription"
 CHOICES = (API, SUB)
@@ -322,6 +322,7 @@ def end_orphans(found=None):
     return out
 
 
+@store_freeze.whole                      # refused before the kill, not between it and the word on it
 def _end_orphan(job):
     m, kid = job.meta, job.child_pid
     tag, start = m.get("kill_tag"), m.get("child_start")

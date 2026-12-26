@@ -355,10 +355,10 @@ def pause(by, words=None, dry_run=False):
 
 
 def _ended(p, kind, x, errs):
-    """Its stop found nothing to stop and did not fail: it ended by itself, nothing to bring back. A job another caller
-    stopped meanwhile did not."""
-    if any(e.startswith(p.label(kind, x)) for e in errs):
-        return False
+    """Nothing to bring back: its stop found nothing and did not fail (it ended by itself; a job another caller stopped meanwhile did
+    not), or it was only just being started and left running (`reqbg_stopall._known`): never stopped, no Continue can start it."""
+    if said := [e for e in errs if e.startswith(p.label(kind, x))]:
+        return bool(x.get("starting")) and any("was left running" in e for e in said)
     from . import jobbrake
     return kind != "jobs" or jobbrake.ended(x)
 

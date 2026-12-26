@@ -12,7 +12,7 @@ import time
 import pytest
 
 import store_cluster
-from ccbridge import cli, config, store, store_plans, store_tasks, tasks, watch_round
+from ccbridge import cli, config, repoid, store, store_plans, store_tasks, tasks, watch_round
 from test_store_tasks_core import on  # noqa: F401  (`on` is a fixture)
 
 FLOW = """
@@ -169,6 +169,20 @@ def test_store_tasks_off_on_a_poll_costs_the_same_with_more_tasks(asked, tmp_pat
     assert not any("doc" in q and "ANY" in q for q in asked)
     if cmd == ("board",):
         assert "24 open task(s)" in text
+
+
+def test_store_tasks_off_on_the_clock_costs_a_poll_the_list_of_repositories(asked, tmp_path, monkeypatch):
+    """Why the test above stops the clock: at each step of `repoid.FRESH` the repositories are read again, one question more in whichever poll it falls."""
+    now = time.monotonic()
+    monkeypatch.setattr(time, "monotonic", lambda: now)
+    tasks.new_task("one", mode="beacon", repo=str(tmp_path))
+    poll(asked, "board")
+    n, _ = poll(asked, "board")
+    before = list(asked)
+    now = (now // repoid.FRESH + 1) * repoid.FRESH
+    assert poll(asked, "board")[0] == n + 1
+    assert [q for q in asked if q not in before] == ["SELECT key, path, doc FROM repos ORDER BY key"]
+    assert poll(asked, "board")[0] == n
 
 
 def test_store_tasks_off_on_a_round_sees_what_changes(on, asked, monkeypatch):  # noqa: F811

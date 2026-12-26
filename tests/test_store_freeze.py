@@ -15,8 +15,8 @@ import pytest
 
 import store_both
 import store_home
-from ccbridge import (apikey, billing, cli, config, eureka_store, jobs, launchlog, localmodel, logs, merge_marks, mergeq, mergeq_outside, mergeq_run, names_store, orch_adopt,
-                      orch_base, orch_comm, orch_finish, orch_ident, orch_plans, orch_problems, orchestrator, reqbg_proc, resources, runner, small_path, stopall_bg,
+from ccbridge import (apiday, apikey, billing, cli, config, eureka_store, jobs, launchlog, localmodel, logs, merge_marks, mergeq, mergeq_outside, mergeq_run, names_store, orch_adopt,
+                      orch_base, orch_comm, orch_finish, orch_ident, orch_plans, orch_problems, orchestrator, proctree, reqbg_proc, resources, runner, small_path, stopall_bg,
                       store, store_freeze, store_kv, tasks)
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -585,6 +585,32 @@ def test_a_job_can_be_asked_to_stop_with_the_store_on(home):
         assert job.p(jobbrake.ASKED).read_text().strip()
         with pytest.raises(store.StoreError, match="is in the store now"):
             jobs.write_json(job.p("meta.json"), {})
+
+
+@pytest.fixture
+def orphan(home):
+    """An API job whose runner died and whose child, a process of this test, still works."""
+    kid = subprocess.Popen([sys.executable, "-c", "import time\ntry:\n    time.sleep(60)\nexcept KeyboardInterrupt:\n    pass"], start_new_session=True)
+    job = jobs.new_job("x", "beacon", cwd=str(home), billing="api", api_day=apiday.today(), api_reserved_usd=3)
+    job.p("child.pid").write_text(f"{kid.pid}\n")
+    job.update(status="running", runner_pid=999999999, created_ts=1, kill_tag=proctree.new_tag(), child_start=jobs.proc_start(kid.pid))
+    yield kid, job
+    if kid.poll() is None:
+        kid.kill()
+    kid.wait()
+
+
+def test_an_orphans_end_and_its_record_are_one_write(home, orphan):
+    """`tick` during a freeze leaves the child alone and says so; the first look after it ends the child, says it and records it."""
+    kid, job = orphan
+    freeze(home)
+    [said] = apiday.look()
+    assert "could not be ended" in said and "refused, nothing was written" in said and kid.poll() is None
+    thaw(home)
+    assert not job.meta.get("api_orphan")
+    said = "\n".join(apiday.look())
+    assert f"ended API job {job.id}" in said and job.meta["api_orphan"] and kid.wait(5) is not None
+    assert "ended" in job.p("runner.log").read_text(encoding="utf-8") and apiday.look() == []
 
 
 @pytest.mark.skipif(not os.path.isdir("/proc/self"), reason="the filter looks into /proc")

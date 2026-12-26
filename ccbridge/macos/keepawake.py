@@ -8,7 +8,7 @@ import subprocess
 import sys
 import time
 
-from . import config, proctree
+from .. import config, proctree
 
 CAFFEINATE = "/usr/bin/caffeinate"
 EVERY = 15.0
@@ -16,7 +16,7 @@ EVERY = 15.0
 
 def busy():
     """Does a job run or a Claude pane live? A failed look counts as busy (keep awake)."""
-    from . import jobs, termidle
+    from .. import jobs, termidle
     try:
         return bool(jobs.active_jobs()) or bool(termidle.running_panes())
     except Exception:  # noqa: BLE001

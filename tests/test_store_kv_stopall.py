@@ -16,9 +16,10 @@ del test_stop_all_merge_kills_only_the_suite  # noqa: F821 - it reads suite.json
 
 
 @pytest.fixture(autouse=True)
-def on(env, tmp_path):  # noqa: F811
+def on(env, tmp_path, monkeypatch):  # noqa: F811
     orch_ident.forget()
     with store_both.setting("on", tmp_path / "ccb") as db:
+        store_both.runs_find_the_client(monkeypatch)
         yield db
     orch_ident.forget()
 
@@ -246,7 +247,8 @@ def test_a_req_s_run_stops_without_the_server_and_starts_again_once(bgenv, on, t
     real = store.open_connection
     monkeypatch.setattr(store, "open_connection", lambda role, db=None, wait=0.0: real(role, db, 0.0))
     rid = bgenv.req()
-    rec = bg_start(bgenv, rid, "pipe", "sleep 30")
+    rec = bg_start(bgenv, rid, "pipe", "echo up; sleep 30")
+    assert wait_for(lambda: open(rec["out"]).read() == "up\n", 60)             # it runs: one that finds no server before that gives up, rightly
     monkeypatch.setattr(stopall_bg, "find", lambda cfg=None: [])
     with store_both.down(tmp_path / "ccb"):
         [x] = [x for x in reqbg_stopall.find({}) if x.get("req") == rid]

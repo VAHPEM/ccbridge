@@ -10,7 +10,7 @@ from . import mergeq_guards, siblings
 DEFAULTS = {       # a `~/<repo>` of siblings.REPOS: the folder beside the main checkout when it exists
     "permission_mode": "auto",          # how Claude Code starts; "auto" = its classifier reviews each action
     "worker_model": "",                 # --model for every new worker job ("" = Claude Code's own default)
-    "model": "", "support_model_url": "", "support_model_name": "", "support_model_context": 131_072,   # model: older worker_model; support_*: `--model local` (localmodel)
+    "model": "", "support_model_url": "", "support_model_name": "", "support_model_context": 131_072, "support_model_keeps": {}, "resources": {},   # model: older worker_model; support_*: `--model local` (localmodel)
     # beacon config every new run gets unless `--set` overrides it (docs/token-costs.md: why this value)
     "beacon_defaults": {"max_session_context_tokens": 150000},
     # the A/B experiment of goal G-4 on new tasks (docs/ab-experiment.md): OFF until Ve approves; user file: `_merge`d
@@ -37,7 +37,7 @@ DEFAULTS = {       # a `~/<repo>` of siblings.REPOS: the folder beside the main 
     "finish_exclude": [".codex/", "AGENTS.md", ".agents/"],
     "frozen_source": "~/labhand",       # repo whose beacon/ and labhand/ `ccbridge refresh-frozen` copies
     "graph_port": 8765,                 # localhost port serving the run board (Ve opens its link himself)
-    "term_chrome": True, "pane_fullscreen": True,   # Claude panes start with `--chrome` (Claude in Chrome); in the fullscreen renderer (termlaunch.SCREEN)
+    "term_chrome": True, "pane_fullscreen": True, "pane_scroll_speed": 6,   # Claude panes start with `--chrome` (Claude in Chrome); in the fullscreen renderer (termlaunch.SCREEN); lines per wheel notch there (termscroll)
     "pane_auto_restart": True,          # a Claude pane whose rules changed restarts by itself once idle (termrestart)
     "term_notify": True,                # a macOS notification when a Claude pane waits for Ve's answer (termnotify)
     "term_notify_idle": True,           # ... and when a repo has gone quiet (termidle); term_notify false: neither
@@ -326,9 +326,9 @@ def validate(cfg):
     if isinstance(rl, bool) or not isinstance(rl, int) or rl < 1 or not isinstance(rp, dict) or not all(
             isinstance(v, list) and all(isinstance(g, str) and g for g in v) for v in rp.values()):
         raise SystemExit("ccbridge: review_min_lines must be a whole number >= 1, review_risk_paths an object: repo name -> a list of path globs")
-    from . import box, ext, helper_quiet, jobunit, localmodel, orch_headsup, overview_watch, resources, small_path, store, traceon, webmachine        # late: they import config
+    from . import box, ext, helper_quiet, jobunit, localmodel, orch_headsup, overview_watch, resources, small_path, store, termscroll, traceon, webmachine        # late: they import config
     ext.validate_plugins(cfg)
-    for m in (resources, orch_headsup, overview_watch, traceon, store, box, helper_quiet, jobunit, localmodel, small_path, webmachine):
+    for m in (resources, orch_headsup, overview_watch, traceon, store, box, helper_quiet, jobunit, localmodel, small_path, termscroll, webmachine):
         m.check_config(cfg)
     for key in ("worktree_links", "commit_trailers", "finish_exclude", "merge_shortlist", "test_env"):
         if not isinstance(cfg[key], list) or not all(isinstance(x, str) for x in cfg[key]):

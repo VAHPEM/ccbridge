@@ -273,7 +273,7 @@ def test_an_ended_job_has_none(board):
 def test_helper_quiet_shown_by_the_board_and_the_page_only():
     """No notice, no watch line, no automatic step: whoever imports it shows it (`webread` keeps the graph's last record)."""
     src = Path(helper_quiet.__file__).parent
-    users = {p.name for p in src.glob("*.py") if "helper_quiet" in p.read_text(encoding="utf-8")}
+    users = {p.relative_to(src).as_posix() for p in [*src.glob("*.py"), *src.glob("macos/*.py")] if "helper_quiet" in p.read_text(encoding="utf-8")}
     assert users == {"config.py", "orch_board.py", "webread.py", "webruns.py", "webplans.py"}
 
 

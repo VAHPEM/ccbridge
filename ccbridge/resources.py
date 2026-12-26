@@ -15,34 +15,110 @@ import os
 import re
 import time
 
-from . import config, jobs, tasks
+from . import box, config, holdroom, jobs, tasks
+from .arbiter import ARBITERS, LEVELS, arbiter_order, effective_level, is_fifo, is_rr, lift  # noqa: F401 - `resources.X`
+from .holdroom import Hold, amounts, given, shown  # noqa: F401 - `resources.X`
 
 NAME_RE = re.compile(r"[a-z0-9][a-z0-9-]*\Z")
 WELL_KNOWN = {
     "windows-desktop": "the Windows interactive desktop (labhand win_* GUI tools, Frida with desktop=True)",
     "utm": "UTM power control (labhand.utm: start / stop / revert / snapshot)",
     "kali": "a long job that occupies the Kali VM",
+    "ubuntu-desktop": "the Ubuntu VM with its GNOME desktop (labhand host `ubuntu`)",
     "mac-desktop": "the Mac's own desktop: mouse, keyboard, screen (labhand-mac tools)",
 }
 MAC = "mac-desktop"      # implied by `--allow-mac` (two workers driving one mouse / keyboard would collide)
+
+# The lab machines share one network, so free mode (ccbridge-mast) needs the hold of every one of them.
+LAB_MACHINES = frozenset(("kali", "windows-desktop", "ubuntu-desktop"))
+FREE_PAIR = frozenset(("kali", "windows-desktop"))      # how free mode was asked for when there were two machines
+# Two names no `--hold` can have (NAME_RE), for what holds cannot say: a job with the lab tools and no lab hold may use any
+# machine (LOOSE), a job that may run in free mode allows none of those beside it (WHOLE). Each waits for the other only.
+LOOSE, WHOLE = holdroom.SHARED, "whole lab"
+OPPOSITE = {LOOSE: WHOLE, WHOLE: LOOSE}
 
 
 class ResourceError(ValueError):
     pass
 
 
+class NotNow(Exception):
+    """Store on: the claim did not take the job now, nothing was changed (`store_holds.claim`). `names`: what it waits for, [] when for a slot."""
+
+    def __init__(self, why, names=()):
+        super().__init__(why)
+        self.names = list(names)
+
+
+def of_task(d):
+    """What a new job's meta says of the holds of its task `d`, and how long the task stood waiting for them."""
+    out = {k: d[k] for k in ("holds", "hold_amounts") if d.get(k)}
+    if tasks.on() and d.get("waiting_for") and isinstance(d.get("queued_ts"), (int, float)):
+        out["waited_ms"] = max(0, int((time.time() - d["queued_ts"]) * 1000))
+    return out
+
+
 def parse(values):
-    """`--hold` values (each may be a comma list; the flag may repeat) -> sorted unique names; refuses a bad name."""
+    """`--hold` values (each may be a comma list; the flag may repeat) -> sorted unique names; refuses a bad name. Store on: `NAME=AMOUNT` too."""
     out = []
     for v in values or ():
-        for name in str(v).split(","):
-            name = name.strip()
+        for name in [v] if isinstance(v, Hold) else str(v).split(","):
+            if not isinstance(name, Hold):
+                name, eq, n = name.partition("=")
+                name = Hold(name.strip())
+                if eq:
+                    if not tasks.on():
+                        raise ResourceError(f"{name}={n}: an amount needs the store (config store on)")
+                    if not (n.strip().isascii() and n.strip().isdigit() and 0 < int(n) < 2 ** 31):
+                        raise ResourceError(f"{name}={n}: an amount is a whole number > 0, like card=8000")
+                    name.amount = int(n)
             if not NAME_RE.match(name):
                 raise ResourceError(f"bad resource name {name!r}: a name matches [a-z0-9][a-z0-9-]* "
                                     f"(well-known: {', '.join(WELL_KNOWN)})")
             if name not in out:
                 out.append(name)
+            elif out[out.index(name)].amount != name.amount:
+                raise ResourceError(f"{name} is named twice, with two amounts")
+    if tasks.on() and (why := holdroom.refusal(holdroom.need(out, amounts(out)), holdroom.table(config.load()))):
+        raise ResourceError(why)
     return sorted(out)
+
+
+def asked(values):
+    """The holds a task is given (`parse`) -> (names, lines to print): who names `FREE_PAIR` asks for free mode, so the
+    machines that miss are added. Only when a task is created or its holds are changed, never to a task as it waits."""
+    names = parse(values)
+    more = sorted(LAB_MACHINES - set(names)) if FREE_PAIR <= set(names) else []
+    return sorted(names + more), [f"hold {', '.join(more)} added: {' and '.join(sorted(FREE_PAIR))} ask for free lab mode, "
+                                  "which needs every machine of the lab's network"] if more else []
+
+
+def claims(d):
+    """What a task (task.json) or job (meta.json) `d` counts with: its holds, and `LOOSE` for the lab tools without a hold
+    of the lab. (The board gives it files as they are: a bad `holds` counts as none.)"""
+    holds = [h for h in d["holds"] if isinstance(h, str)] if isinstance(d.get("holds"), (list, tuple)) else []
+    return holds + [LOOSE] if d.get("allow_labhand") and not (LAB_MACHINES | {"utm"}) & set(holds) else holds
+
+
+def reach(holds):
+    """`holds` (`claims`) and what they shut out as well. A task with `FREE_PAIR` may run in free mode: until it ends nobody
+    else uses a machine of that network (it may hold two only, from before the third) nor `utm`, the power of them all. THE place for
+    a name that stands for several, or two that exclude each other: files and rows ask it alike (`needs`: before `wants` are written)."""
+    holds = list(holds or ())
+    return holds + sorted((LAB_MACHINES | {"utm", WHOLE}) - set(holds)) if FREE_PAIR <= set(holds) else holds
+
+
+def sought(holds):
+    """The names that must be free of others before a task with `holds` (`claims`) starts."""
+    return [OPPOSITE.get(r, r) for r in reach(holds)]
+
+
+def needs(holds, given=None):
+    """{resource: amount, None for the whole} of `holds` (`claims`), store on. The two names no hold can have are one resource there, `LOOSE`:
+    who may use some machine takes one of it, who needs the whole lab takes all of it."""
+    names = reach(holds)
+    out = holdroom.need([n for n in names if n not in OPPOSITE], given)
+    return dict(out, **{LOOSE: 1 if LOOSE in names else None}) if set(OPPOSITE) & set(names) else out
 
 
 def lock_path():
@@ -88,34 +164,95 @@ def _race_hook(stage):
             fh.readline()
 
 
+class Held(dict):
+    """`holders` with the store on: also what is set up and how much each one holds."""
+    want, have, rows = {}, {}, ()
+
+
 def holders():
-    """{resource: [(job, task id)]} of every live job that holds something now."""
+    """{resource: [(job, task id)]} of every live job that holds something now (`reach`)."""
+    if tasks.on():
+        from . import store_holds           # the store does not answer: raises, nothing counts as free
+        out, rows = Held(), store_holds.rows()
+        with jobs.ps_snapshot():            # one `ps` for all of them, not two for each
+            live = {j.id: j for j, m in jobs.recorded_live() if any(r["job_id"] == j.id for r in rows) and jobs.lives_here(j, m)} if rows else {}
+        rows = [r for r in rows if r["job_id"] in live]
+        for r in rows:
+            name = WHOLE if r["resource"] == LOOSE and r["amount"] > 1 else r["resource"]      # `needs`
+            out.setdefault(name, []).append((live[r["job_id"]], r["task_id"]))
+        out.rows, (out.want, out.have) = rows, store_holds.tables({r["resource"] for r in rows})
+        return out
     out = {}
-    for j, m in jobs.recorded_live():       # the store does not answer: raises, nothing counts as free
-        if not m.get("holds"):
-            continue
-        for r in jobs.holds_now(j):
+    for j, m in jobs.recorded_live():
+        mine = claims(m)
+        for r in reach(mine) if mine and jobs.lives_here(j, m) else ():
             out.setdefault(r, []).append((j, m.get("task")))
     return out
 
 
-def blockers(task_id, holds, held=None, queued=None):
+def _ahead(task_id, queued):
+    """The queued tasks ahead of this one; not queued yet: all of them."""
+    ids = [t.id for t in queued]
+    return queued[:ids.index(task_id)] if task_id in ids else [t for t in queued if t.id != task_id]
+
+
+def _needs(t):
+    return needs(task_holds(t), t.data.get("hold_amounts"))
+
+
+def _room(task_id, held, queued):
+    """What is left for this task: without the live holds of others, and without what the tasks ahead of it need (`room.ahead`: those that can start)."""
+    room = holdroom.Room(held.have, [(r["resource"], r["amount"]) for r in held.rows if r["task_id"] != task_id or task_id is None], held.want)
+    room.ahead = [t for t in _ahead(task_id, queued) if room.keep(_needs(t))]
+    return room
+
+
+def kept(task_id):
+    """{resource: amount} to leave for the queued tasks ahead of `task_id` (store on): the claim takes nothing of it."""
+    return _room(task_id, holders(), queued_ordered()).kept
+
+
+def _short(task_id, holds, held, queued, given):
+    """`blockers` with amounts: for each want without room who has it, else who is ahead."""
+    room, bare, out = _room(task_id, held, queued), _room(task_id, held, []), []
+    if given is None:
+        given = next((t.data.get("hold_amounts") for t in queued if t.id == task_id), None) or {}
+    for name, n in needs(holds, given).items():
+        if room.fits(name, n) and not holdroom.refusal({name: n}, held.want):      # else the claim would refuse it as an error
+            continue
+        ms, said = holdroom.members(name, held.have), name
+        ahead = [t.id for t in room.ahead if any(set(ms) & set(holdroom.members(x, held.have)) for x in _needs(t))]
+        if name == LOOSE:       # as with files: it waits for its opposite only, never for one of its own kind
+            said = WHOLE if n else LOOSE
+            ms, ahead = [said], [t.id for t in room.ahead if said in reach(task_holds(t))]
+        first = ahead[0] if ahead else None
+        live = [(tid, j.id) for m in ms for j, tid in held.get(m, []) if tid != task_id or tid is None]
+        out.append((said, *live[0]) if live and (first is None or bare.fits(name, n) is None) else (said, first, None))
+    return out
+
+
+def blockers(task_id, holds, held=None, queued=None, given=None):
     """[(resource, task, job or None)] for each of `holds` the task may not take now: held by another task's live
     job (job = that job's id), or reserved by a queued task ahead of it in `arbiter_order` that holds it too (job
     None): neither a newcomer (`task new`, `task continue`) nor a waiter behind overtakes it, and a task waiting for
-    several resources is not starved by later one-resource waiters.
-    `held` / `queued`: holders() / queued_ordered() computed once by the caller (None: computed here)."""
+    several resources is not starved by later one-resource waiters. `holds`: the task's `claims`; both sides count
+    with their `reach`, so a resource named here may be one that the task does not hold itself (`sought`).
+    `held` / `queued`: holders() / queued_ordered() computed once by the caller (None: computed here). Store on: it is about amounts, `given`
+    {name: amount} (None: the queued task's own), and what is ahead keeps only the room it needs."""
+    if not holds:
+        return []
     held = holders() if held is None else held
     queued = queued_ordered() if queued is None else queued
-    ids = [t.id for t in queued]
-    older = queued[:ids.index(task_id)] if task_id in ids else queued   # not queued yet: every queued task is ahead
+    if isinstance(held, Held):
+        return _short(task_id, holds, held, queued, given)
+    older = _ahead(task_id, queued)
     out = []
-    for r in holds or ():
+    for r in sought(holds):
         live = [(tid, j.id) for j, tid in held.get(r, []) if tid != task_id]
         if live:
             out.append((r, *live[0]))
             continue
-        first = next((t for t in older if t.id != task_id and r in task_holds(t)), None)
+        first = next((t for t in older if t.id != task_id and OPPOSITE.get(r, r) in sought(task_holds(t))), None)
         if first is not None:
             out.append((r, first.id, None))
     return out
@@ -125,14 +262,26 @@ def reason(blocked, levels=None):
     """"waiting for R (held by TASK, job JOB)" / "waiting for R: TASK queued earlier" for each blocker, joined.
     `levels` ({task id: effective level name}, `queued_view`): "waiting for R: behind TASK (high)" instead."""
     def ahead(r, tid):
+        if tid is None:
+            return f"waiting for {r}: there is less of it than the job wants"
         return f"waiting for {r}: behind {tid} ({levels[tid]})" if levels and tid in levels \
             else f"waiting for {r}: {tid} queued earlier"
     return "; ".join(f"waiting for {r} (held by {tid or 'no task'}, job {jid})" if jid
                      else ahead(r, tid) for r, tid, jid in blocked)
 
 
+def told(m):
+    """What a job (its meta) holds, for people and its worker: the names, store on with the amount of what is counted. What it only shuts out
+    (`reach`) is not said, as with files."""
+    have, held, mine = holdroom.table(config.load()), m.get("held"), list(m.get("holds") or [])
+    if not isinstance(held, dict):
+        return mine
+    out = {LOOSE, *reach(claims(m))} - set(mine)
+    return [f"{r} ({n} {have[r]['unit']})" if r in have and n != 1 else r for r, n in held.items() if r not in out]
+
+
 def task_holds(t):
-    return list(t.data.get("holds") or [])
+    return claims(t.data)
 
 
 def report():
@@ -146,26 +295,34 @@ def _report():
     cfg = config.load()
     held, now = holders(), time.time()
     queued, info = queued_view(cfg=cfg, now=now)
-    waiting = {}
+    waiting, blocked = {}, {t.id: blockers(t.id, task_holds(t), held, queued) for t in queued}
     for t in queued:
-        for r in task_holds(t):
+        listed = {b[0] for b in blocked[t.id]} | set(held) | set(t.data.get("holds") or ())
+        for r in (r for r in sought(task_holds(t)) if r in listed):
             waiting.setdefault(r, []).append(t)
-    names = sorted(set(held) | set(waiting))
+    have = {r: x for r, x in getattr(held, "have", {}).items() if x != holdroom.unset(r)}     # a single thing: said as ever
+    names = sorted(set(held) | set(waiting) | set(have))
     if not names:
         return "no resource is held or waited for"
     lines = []
     for r in names:
         known = f"  ({WELL_KNOWN[r]})" if r in WELL_KNOWN else ""
+        ms = holdroom.members(r, have)
+        if r in have:
+            h, used = have[r], {x["job_id"]: x["amount"] for x in held.rows if x["resource"] == r}
+            known += f"  {h['capacity'] - sum(used.values())} of {h['capacity']} {h['unit']} free" + (f", one of {h['group']}" if h["group"] else "")
+        elif ms != [r]:
+            known += f"  any of {', '.join(ms)}"
         lines.append(f"{r}{known}")
         for j, tid in held.get(r, []):
             m = j.meta
-            lines.append(f"  held by {tid or '(no task)'} · job {j.id} · {j.status()} · since "
+            lines.append(f"  held by {tid or '(no task)'} · job {j.id}" + (f" · {used[j.id]} {h['unit']}" if r in have else "") + f" · {j.status()} · since "
                          f"{m.get('started') or m.get('created') or '?'}")
-        if r not in held:
+        if r not in held and ms == [r]:
             lines.append("  free")
         for t in waiting.get(r, []):
             d = t.data
-            bl = blockers(t.id, task_holds(t), held, queued)
+            bl = blocked[t.id]
             why = explain(t.id, bl, info, cfg, now)
             if not bl:
                 why = "; ".join(x for x in ("resources free: `ccbridge tick` starts it", why) if x)
@@ -181,87 +338,15 @@ def queued_oldest_first(ts=None, statuses=None):
     return sorted(qs, key=lambda t: (float(t.data.get("queued_ts") or t.data.get("created_ts") or 0), t.id))
 
 
-# --- the arbiter: one order for job slots, holds and merge batches (docs/ARCHITECTURE.md "Arbiter") ----------
-LEVELS = ("low", "normal", "high")
-ARBITERS = ("priority", "priority_rr", "fifo")
-
-
 def check_config(cfg):
-    """config.validate: `arbiter` priority | priority_rr | fifo (an unknown value: refused, as before),
+    """config.validate: `resources`; `arbiter` priority | priority_rr | fifo (an unknown value: refused, as before),
     `arbiter_aging_min` whole minutes >= 0 (0: none)."""
+    holdroom.check_config(cfg, lambda n: isinstance(n, str) and NAME_RE.match(n), {*WELL_KNOWN, *box.HOLDS})
     if cfg.get("arbiter") not in ARBITERS:
         raise SystemExit(f"ccbridge: arbiter must be one of {', '.join(ARBITERS)}")
     a = cfg.get("arbiter_aging_min")
     if isinstance(a, bool) or not isinstance(a, int) or a < 0:
         raise SystemExit("ccbridge: arbiter_aging_min must be a whole number of minutes >= 0 (0: no aging)")
-
-
-def is_fifo(cfg):
-    return (cfg or {}).get("arbiter", "priority") == "fifo"
-
-
-def is_rr(cfg):
-    """arbiter priority_rr (opt-in): round-robin across owners inside a level (the merged C30)."""
-    return (cfg or {}).get("arbiter") == "priority_rr"
-
-
-def _aging_s(cfg):
-    a = (cfg or {}).get("arbiter_aging_min", 30)
-    return 0 if isinstance(a, bool) or not isinstance(a, int) or a <= 0 else a * 60
-
-
-def _owner(w):
-    return w.get("owner") or "?"
-
-
-def effective_level(w, now, cfg):
-    """A waiter's level (0 low, 1 normal, 2 high): its `prio` (else normal) + one per `arbiter_aging_min` minutes
-    since `since`, capped at high."""
-    lv = LEVELS.index(w.get("prio")) if w.get("prio") in LEVELS else 1
-    step = _aging_s(cfg)
-    if step:
-        lv += int(max(0.0, now - float(w.get("since") or 0)) // step)
-    return min(lv, len(LEVELS) - 1)
-
-
-def arbiter_order(waiting, now, cfg):
-    """THE order of waiters for a job slot, a hold or a merge batch (pure; the policy lives here alone). `waiting`:
-    dicts {"since": epoch it began waiting, "prio": low | normal | high (else normal), "owner": its orchestrator
-    (none: the shared owner "?"), "owner_last": epoch its owner's latest job started (0: never)} plus the caller's
-    own keys. -> a new list. cfg `arbiter` fifo: by `since` alone (today's order). priority (default, B30 of
-    REQ-38): effective level (`effective_level`) high first, then FIFO. priority_rr (opt-in, C30): equal levels
-    round-robin across owners (the owner whose job started least recently first, each pick counting as its start),
-    then FIFO. The input order breaks every remaining tie."""
-    fifo = [w for _, _, w in sorted((float(w.get("since") or 0), i, w) for i, w in enumerate(waiting))]
-    if is_fifo(cfg):
-        return fifo
-    if not is_rr(cfg):
-        lvs = [effective_level(w, now, cfg) for w in fifo]
-        return [w for _, _, w in sorted((-lv, i, w) for i, (w, lv) in enumerate(zip(fifo, lvs)))]
-    last = {}
-    for w in fifo:
-        last.setdefault(_owner(w), float(w.get("owner_last") or 0))
-    top, out = max([now] + list(last.values())), []
-    lvs = [effective_level(w, now, cfg) for w in fifo]
-    for lv in range(len(LEVELS) - 1, -1, -1):
-        group = [w for w, x in zip(fifo, lvs) if x == lv]
-        while group:
-            first = {}
-            for i, w in enumerate(group):
-                first.setdefault(_owner(w), i)
-            o = min(first, key=lambda k: (last[k], first[k]))
-            out.append(group.pop(first[o]))
-            last[o] = top + len(out)            # picked: as if its job started now, after every real start
-    return out
-
-
-def lift(w, now, cfg):
-    """(level now, next level, whole minutes until aging lifts it there) or None (high, no aging, or fifo)."""
-    step, lv = _aging_s(cfg), effective_level(w, now, cfg)
-    if is_fifo(cfg) or not step or lv >= len(LEVELS) - 1:
-        return None
-    left = step - max(0.0, now - float(w.get("since") or 0)) % step
-    return LEVELS[lv], LEVELS[lv + 1], max(1, int(-(-left // 60)))
 
 
 def _data_of(tid, cache):

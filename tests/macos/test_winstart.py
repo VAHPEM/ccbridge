@@ -14,11 +14,12 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-ROOT = Path(__file__).resolve().parent.parent
+ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "tests"))
 
-from ccbridge import jobs, view, windows, winprofile, winstart  # noqa: E402
+from ccbridge import jobs, view  # noqa: E402
+from ccbridge.macos import windows, winprofile, winstart  # noqa: E402
 from mac_only import mac_only  # noqa: E402
 from test_windows import FakeTerminal, WinBase, tab  # noqa: E402
 

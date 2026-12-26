@@ -61,10 +61,10 @@ def test_pgstore_off_no_other_module_uses_the_store():
     """The modules that name it are the commands (`store`, `share`, `repo share` / `private`), `repo rename`, doctor,
     the parser and config's check; whose process and whose plan it is (only with store=on); the log, tasks, plans, jobs with what lies beside them, the merge queue (only with store=on)."""
     d = os.path.join(store_cluster.ROOT, "ccbridge")
-    ours, found = {"store", "store_migrate", "store_schema", "store_people", "cli_store", "store_spool", "store_intake",
+    ours, found = {"store", "store_jobstart", "store_holds", "store_usage", "store_migrate", "store_schema", "store_people", "cli_store", "store_spool", "store_intake",
                    "store_tasks", "store_plans", "store_names", "store_routes", "store_repos", "store_eureka",
                    "store_kv", "store_messages", "store_merge", "store_brake", "store_jobs", "store_jobrun"}, set()
-    for f in os.listdir(d):
+    for f in os.listdir(d) + ["macos/" + x for x in os.listdir(os.path.join(d, "macos"))]:
         if f.endswith(".py"):
             with open(os.path.join(d, f), encoding="utf-8") as fh:
                 tree = ast.parse(fh.read())
@@ -79,4 +79,4 @@ def test_pgstore_off_no_other_module_uses_the_store():
                      "store_kv.py", "store_messages.py", "orch_comm.py", "watch_cursor.py", "cli_watch.py", "overview_watch.py", "plan_notice.py", "cli_rules.py",
                      "orch_headsup.py", "store_merge.py", "stopall_merge.py", "mergeq_store.py", "store_brake.py", "pause.py", "pause_ollama.py", "pause_step.py", "stopall.py", "stopall_parts.py", "reqbg_stopall.py", "launchlog.py",
                      "jobstray.py", "ab_experiment.py", "eureka_docs.py",
-                     "store_jobs.py", "store_jobrun.py", "jobs.py", "jobfind.py", "resources.py", "recover_jobs.py", "traceon.py"}
+                     "store_jobs.py", "store_jobrun.py", "store_jobstart.py", "store_holds.py", "jobtokens.py", "jobs.py", "jobfind.py", "resources.py", "recover_jobs.py", "traceon.py"}

@@ -73,13 +73,13 @@ def _n(v):
 class Rec:
     """One file's parse state: `msgs` id -> [seq, model, (in, cw, cr, out), cw1h, speed, main, ts]; `result` the last
     result's (usd, modelUsage counters or None, usage counters, ids seen before it) or None; `costs` its modelUsage's
-    {model: USD}; `version` Claude Code's, from the session's first line."""
-    __slots__ = ("ino", "size", "mtime", "offset", "mark", "sid", "msgs", "result", "costs", "version")
+    {model: USD}, `models` {model: its counters}; `version` Claude Code's, from the session's first line."""
+    __slots__ = ("ino", "size", "mtime", "offset", "mark", "sid", "msgs", "result", "costs", "models", "version")
 
     def __init__(self):
         self.ino = self.size = self.mtime = self.offset = 0
         self.mark = b""                     # the last `MARK` bytes before `offset`: a file rewritten in place is read anew
-        self.sid, self.msgs, self.result, self.costs, self.version = None, {}, None, {}, None
+        self.sid, self.msgs, self.result, self.costs, self.models, self.version = None, {}, None, {}, {}, None
 
     def feed(self, line):
         if len(line) > LINE_MAX or b'"usage"' not in line and b'"session_id"' not in line:
@@ -102,6 +102,7 @@ class Rec:
             usd = float(c) if isinstance(c, (int, float)) and not isinstance(c, bool) and c >= 0 else 0.0
             self.costs = {str(k): float(v["costUSD"]) for k, v in (e["modelUsage"] if mu else {}).items()
                           if isinstance(v, dict) and type(v.get("costUSD")) in (int, float) and v["costUSD"] >= 0}
+            self.models = {str(k): tuple(_n(v.get(x)) for x in MU) for k, v in (e["modelUsage"] if mu else {}).items() if isinstance(v, dict)}
             self.result = (usd, mu, tuple(_n(u.get(k)) for k in SRC), len(self.msgs))
         elif kind == "assistant" and isinstance(e.get("message"), dict):
             m = e["message"]

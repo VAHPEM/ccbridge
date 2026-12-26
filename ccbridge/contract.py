@@ -165,6 +165,8 @@ def beacon_prompt(task_id, spec, limit=16000, note="", handoff="", logfilter=Fal
     `orch_mast.repo_test_paragraph`), the log filter section (`logfilter`: A/B feature applied to this job), `advice` (the coach's `pretask advise`, A/B feature advice), `handoff` (the coach's `handoff
     status`, A/B feature handoff) and `note` (from `task continue --note`) go last; empty ones add nothing."""
     out = PACKED.format(pack=worker_rules(node), task_id=task_id, spec=spec_text(spec, limit))
+    if got := [h for h in holds or () if " (" in h]:
+        out = out.rstrip("\n") + f"\n\nThis job holds {', '.join(got)}: use that one, and no more of it than that.\n"
     if holds:
         out = out.rstrip("\n") + "\n\n" + PAUSE_WAIT_RULE.format(path=_BIN) + "\n"
     if testenv:

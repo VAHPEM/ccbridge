@@ -10,19 +10,19 @@
 - **Who runs is asked in one question**, the rows without an end (`live`). No answer raises `store.Down`: never "no job runs".
 - Reads: in a round (`watch_round`) one look at all versions holds for `LOOK` seconds, and the documents a round needs come in one answer. A job from a
   list that had ended is answered from that list (`Job.at`); 500 documents at a time.
-- **`lost` is written** only when another job starts in the same working tree (`create`): the table allows one live row for each."""
+- **`lost` is written** only when another job starts and the dead one is in its way (`store_jobstart`)."""
 import contextlib
 import json
 import os
 import threading
 import time
 
-from . import jobfind, jobs, orch_base, store, store_people, store_spool, store_tasks, watch_round
+from . import holdroom, jobs, orch_base, store, store_holds, store_people, store_spool, store_tasks, store_usage, watch_round
 
 HIDDEN = ("child_pid", "stop_requested")            # keys of `doc` that are not in the meta
 OVER = ("status", "ended", "ended_ts", "exit_code")  # what an end sets: not taken from a second one
 DOC = "j.id, j.version, j.ended IS NOT NULL AS over, (j.doc || jsonb_build_object('status', j.state))::text AS doc, j.result::text AS result"
-LOCKED = "SELECT id, task_id, kind, state, cwd, wants, doc, result, ended, version FROM jobs WHERE id = %(id)s FOR UPDATE"    # never the key
+LOCKED = "SELECT id, task_id, kind, state, cwd, doc, result, ended, version FROM jobs WHERE id = %(id)s FOR UPDATE"    # never the key
 LOOK, MANY = 0.25, 500
 _docs = {}                                          # (server, database, job) -> (version, over, the meta's text, the result's text)
 _looks = threading.local()
@@ -199,6 +199,16 @@ def elsewhere(m):
     return m.get("host") not in (None, store.host())
 
 
+def holds(job):
+    """The names of its rows in `holds`, but for the one that no `--hold` can name (`resources.needs`)."""
+    return [r for r in store_holds.of(job.id) if r != holdroom.SHARED]
+
+
+def begin(job, m):
+    from . import store_jobstart
+    return store_jobstart.begin_row(job, m)
+
+
 def settle(job):
     """The job's runner is gone without an end in its row: take in what it may have left in the spool, or its starter when it gave up
     (`jobfind.give_up`). -> True: the row was asked to change."""
@@ -303,10 +313,6 @@ def _cwd(d):
     return os.path.realpath(d["cwd"]) if isinstance(d.get("cwd"), str) and d["cwd"] else None
 
 
-def _wants(d):
-    return sorted({h for h in d.get("holds") or [] if isinstance(h, str)})
-
-
 def _write(tx, row, fields, res=None):
     """Set `fields` in the locked row. A `status` that is an end ends the job, once: what is recorded already stays, except `lost`."""
     d, new, over = store_spool.clean(dict(fields)), {}, row["ended"] is not None
@@ -323,9 +329,11 @@ def _write(tx, row, fields, res=None):
         new["state"] = state
     if state not in (*jobs.ACTIVE, "queued") and not over:
         new["ended"] = tx.one("SELECT now() AS at")["at"]
-    for k, v in (("wants", _wants(doc)), ("cwd", _cwd(doc))):
-        if v != row[k]:
-            new[k] = v
+        store_holds.release(tx, row["id"])
+    if res is not None:
+        store_usage.write(tx, dict(row, doc=doc), res.get("usage"), row["ended"])
+    if _cwd(doc) != row["cwd"]:
+        new["cwd"] = _cwd(doc)
     if new:
         tx.run(f"UPDATE jobs SET {', '.join(f'{k} = %({k})s' for k in new)}, version = version + 1 WHERE id = %(id)s", dict(new, id=row["id"]))
     if "state" in new and state not in jobs.ACTIVE:
@@ -373,66 +381,6 @@ def ask_stop(job, at):
         if row["ended"] is None and not row["doc"].get("stop_requested"):
             _event(tx, row, f"stop asked for: {_title(row)}")
         _write(tx, row, {"stop_requested": at})
-
-
-# --- a new job ---------------------------------------------------------------------------------------------------------
-def _dead_in(make, cwd):
-    """The live rows of this machine in the working tree `cwd` whose job is gone, as they are now; looked at (`ps`) before the transaction."""
-    out = []
-    for r in _rows("SELECT id, version FROM jobs WHERE host = %(h)s AND cwd = %(c)s AND ended IS NULL AND state <> 'queued'",
-                   {"h": store.host(), "c": cwd}) if cwd else ():
-        j = make(r["id"])
-        if j.status() == "lost" and not jobs._runner_in_ps(j):
-            out.append(r)
-    return out
-
-
-def create(job, m):
-    """The row of a new job (under `resources.lock`). `Duplicate`: the id is taken (`rule` jobs_pkey), or a live job is in that tree."""
-    doc = store_spool.clean({k: v for k, v in m.items() if k != "status"})
-    doc["host"], cwd = store.host(), _cwd(doc)
-    if doc.get("resume"):
-        doc["resumed"] = jobfind.chain(job, doc)      # its end needs them, and may have no server to ask
-    dead = _dead_in(lambda i: jobs.Job(job.dir.parent / i), cwd)
-    try:
-        with store_tasks.transaction() as tx:
-            for r in dead:
-                old = tx.one(LOCKED, {"id": r["id"]})
-                if old["version"] == r["version"]:      # else its runner spoke meanwhile, and the table refuses this one
-                    tx.run("UPDATE jobs SET state = 'lost', ended = now(), version = version + 1 WHERE id = %(id)s", r)
-                    _event(tx, old, f"job lost, its runner is gone: {_title(old)}", "ccbridge")
-            doc["person"] = store_tasks._now.who
-            row = {"id": job.id, "task": doc.get("task"), "kind": doc["kind"], "state": m["status"], "wants": _wants(doc), "host": doc["host"],
-                   "cwd": cwd, "key": store_spool.new_key(), "doc": doc, "person": doc["person"]}
-            tx.run("INSERT INTO jobs (id, task_id, kind, state, wants, host, cwd, spool_key, doc, person, created, claimed) VALUES (%(id)s, "
-                   "(SELECT id FROM tasks WHERE id = %(task)s), %(kind)s, %(state)s, %(wants)s, %(host)s, %(cwd)s, %(key)s, %(doc)s, %(person)s, "
-                   "now(), now())", row)
-            task = tx.one("SELECT task_id FROM jobs WHERE id = %(id)s", row)["task_id"]
-            _event(tx, {"id": job.id, "task_id": task, "doc": doc}, f"job starting: {doc.get('title') or job.id}")
-    except store.Duplicate as e:
-        if e.rule == "jobs_one_per_tree":
-            raise store.StoreError(f"another job runs in {cwd}: no job was started") from None
-        raise
-    finally:
-        _forget_look()
-
-
-def begin_row(job, m):
-    """`create` for `jobs.new_job`, whose folder claimed the id. -> False: a row has it already (its folder went away). A start that fails takes
-    the folder along. When nobody can say whether the row was saved, the folder stays and says that the start was given up: a row that is there
-    ends by it (`settle`), its starter may live on for hours."""
-    try:
-        create(job, m)
-        return True
-    except BaseException as e:
-        if getattr(e, "unsure", False):
-            jobfind.give_up(job, {"status": "failed", "error": f"start interrupted: {type(e).__name__}: {e}"})
-        else:
-            with contextlib.suppress(OSError):
-                os.rmdir(job.dir)
-        if isinstance(e, store.Duplicate) and e.rule == "jobs_pkey":
-            return False
-        raise
 
 
 def name_runner(job):

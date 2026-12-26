@@ -2,7 +2,7 @@
 
 One row per group of files: what each module is for. Nothing loads this file by itself: look a name up with
 `rg -n NAME docs/MAP.md`. The row with every name, seam and test: `docs/ARCHITECTURE.md`, "File map (full)".
-A new `ccbridge/*.py` gets a row here and there (`tests/test_claude_md.py`).
+A new `ccbridge/*.py` gets a row here and there, one in `macos/` here and in `docs/macos/ARCHITECTURE.md` (`tests/test_claude_md.py`).
 
 | file (in `ccbridge/` unless a path) | role |
 |---|---|
@@ -23,14 +23,14 @@ A new `ccbridge/*.py` gets a row here and there (`tests/test_claude_md.py`).
 | `orch_board.py` `orch_quiet.py` | board, signals, tick, quiet |
 | `orch_problems.py` `orch_review.py` `cli_review.py` `review_check.py` `review_snap.py` `review_need.py` `review_delta.py` `review_steps.py` | ledger review, `problem`; `review`; steps the reviewer judges |
 | `orch_auto.py` `orch_trigger.py` `orch_vlint.py` `next_step.py` `cli_next.py` | auto round, `continue` log, verify lint; next step by rule |
-| `resources.py` | `--hold`, THE start lock `lock()`, `arbiter_order` |
+| `resources.py` `arbiter.py` `holdroom.py` | `--hold`, THE start lock `lock()`; `arbiter_order`; amounts and room (store on) |
 | `tasks.py` `ledgerio.py` | task dossier; channel into beacon's ledger |
 | `boardserver.py` `boardsock.py` `boardproof.py` `proctree.py` `procenv.py` | `ensure_server`; private socket; whose board has the port; tree kill, env |
 | `bootinfo.py` `health.py` `recover.py` `recover_jobs.py` | boot, memory, holds, lost jobs |
 | `stopall.py` `stopall_items.py` `stopall_parts.py` `stopall_merge.py` `stopall_vms.py` `stopall_bg.py` `stopall_safe.py` `cli_stopall.py` `launchlog.py` `pause.py` `pause_back.py` `pause_step.py` `pause_ollama.py` `cli_pause.py` | stop, pause |
 | `worktree.py` `graphserver.py` | git: commit, merge, backups; board server |
 | `ptyhost.py` `ptymodes.py` `termws.py` `termframe.py` | PTY host, DEC modes, WebSocket, last frame |
-| `termsess.py` `termctx.py` `termrestart.py` `termasleep.py` `termctxrestart.py` `ctxsched.py` `termscan.py` `termhook.py` `termask.py` `termhandoff.py` `termwait.py` `termnotify.py` `ntfy.py` `keepawake.py` `termidle.py` `termpoll.py` | panes, poll |
+| `termsess.py` `termctx.py` `termrestart.py` `termasleep.py` `termctxrestart.py` `ctxsched.py` `termscan.py` `termhook.py` `termask.py` `termhandoff.py` `termwait.py` `termnotify.py` `ntfy.py` `termidle.py` `termpoll.py` | panes, poll |
 | `termrecord.py` `termrestore.py` `termclose.py` | restore; close |
 | `webterm.py` `webterm_control.py` | `/api/term/*`, control |
 | `termauth.py` `termdevice.py` `webremote.py` `cli_remote.py` | login, cookies; phone |
@@ -40,15 +40,14 @@ A new `ccbridge/*.py` gets a row here and there (`tests/test_claude_md.py`).
 | `runner.py` | detached: `claude -p` / `beacon watch` child, `result.json` |
 | `stream.py` `digest.py` `view.py` | stream-json, digest, viewer |
 | `helper_quiet.py` | mark "quiet for n min": a job without a record |
-| `windows.py` | closes its Terminal windows |
-| `winstart.py` `winprofile.py` | opens them (nothing typed) / checks |
+| `macos/__init__.py` `macos/windows.py` `macos/winstart.py` `macos/winprofile.py` `macos/keepawake.py` `macos/sandbox.py` | Mac only: closes, opens, checks Terminal windows; keep awake; `req bg`'s sandbox. `rg` skips `macos/`: name the folder |
 | `eureka_store.py` `eureka_rule.py` `eureka_role.py` `eureka_analyze.py` `eureka_owner.py` `eureka_names.py` `req_titles.py` `req_plan.py` `req_live.py` | role gate, owner, names; REQ plan, sleeping worker |
 | `orch_goals.py` `orch_reqs.py` `orch_reqchain.py` `orch_ideas.py` `orch_reqtasks.py` `orch_reqitems.py` `orch_reqclose.py` `orch_reqbg.py` `reqbg_proc.py` `reqbg_bwrap.py` `reqbg_stopall.py` | goals, REQs, ideas, `req bg` |
 | `cli_goals.py` `cli_reqs.py` `cli_ideas.py` `cli_reqbg.py` `cli_parser_eureka.py` | CLI |
 | `eureka_pane.py` `eureka_guard.py` `eureka_launch.py` `webterm_eureka.py` `webterm_eurekas.py` `eureka_ids.py` `eureka_sched.py` `eureka_docs.py` `eureka_release.py` `eureka_sleep.py` | API |
 | `overview_ids.py` `overview_pane.py` | Overview pane |
 | `contract.py` `rulepack.py` `cli_rules.py` | worker text; rules per role (`orchestrator_rules/src/`) |
-| `termlaunch.py` `termnotes.py` | `pane_command`: 0 shell, 1-6 claude, 7 Eureka; Ve's repo notes in its prompt |
+| `termlaunch.py` `termnotes.py` `termscroll.py` | `pane_command`: 0 shell, 1-6 claude, 7 Eureka; Ve's repo notes in its prompt; wheel speed |
 | `termrepos.py` `termrename.py` `termalias.py` `termproject.py` `termdelete.py` `termguard.py` `termforget.py` `termback.py` `cli_repo.py` | repos, pane data |
 | `cli_watch.py` `watch_cursor.py` `watch_round.py` `cli_orch.py` `orch_ident.py` `orch_comm.py` `orch_files.py` `orch_aware.py` `orch_headsup.py` `overview_relay.py` | talk |
 | `mergeq.py` `mergeq_store.py` `mergeq_patch.py` `mergeq_run.py` `mergeq_take.py` `mergeq_yield.py` `orch_merge.py` `cli_merge.py` | queue: files or rows, git, run, next batch, yield |
@@ -75,7 +74,7 @@ A new `ccbridge/*.py` gets a row here and there (`tests/test_claude_md.py`).
 | `cli_read.py` `helper_stop.py` `helper_read.py` `helper_judge.py` | `ccbridge read`: run; signals; the short, its patterns, the file; what is refused |
 | `overview_feed.py` `overview_logs.py` `overview_watch.py` `cli_overview.py` `cli_parser_overview.py` | Overview |
 | `repoid.py` `repoid_rows.py` `repoid_now.py` `repoaddr.py` `store_repos.py` `mergeq_clones.py` | a repository's fixed id, its clones: rows, rules, whose a document is now, `origin`; in the store; one queue |
-| `store.py` `store_schema.py` `store_migrate.py` `store_people.py` `store_tasks.py` `store_plans.py` `store_names.py` `store_eureka.py` `store_routes.py` `store_jobs.py` `store_jobrun.py` `store_public.py` `store_kv.py` `store_merge.py` `store_brake.py` `store_messages.py` `store_spool.py` `store_intake.py` `cli_store.py` | PostgreSQL, off |
+| `store.py` `store_schema.py` `store_migrate.py` `store_people.py` `store_tasks.py` `store_plans.py` `store_names.py` `store_eureka.py` `store_routes.py` `store_jobs.py` `store_jobstart.py` `store_jobrun.py` `store_holds.py` `store_usage.py` `store_public.py` `store_kv.py` `store_merge.py` `store_brake.py` `store_messages.py` `store_spool.py` `store_intake.py` `cli_store.py` | PostgreSQL, off |
 | `boardfacts.py` `plan_notice.py` | Home's facts; notices |
 | `box.py` `box_check.py` `box_job.py` `box_login.py` `box_seal.py` `labside.py` `lab_relay.py` | the box: workers, verifies, suites; lab beside it; off |
 | `ccbridge/web/` | board; pages `home.js` `plans.js` `term.js` `eureka.js` `map.js` `machine.js`; Ctrl K `finder.js` |

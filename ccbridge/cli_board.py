@@ -3,12 +3,12 @@
 import argparse
 import time
 
-from . import config, jobs, orch_quiet, orchestrator, resources, watch_round
+from . import config, jobs, orch_quiet, orchestrator, resources, store_public, watch_round
 from .cli_base import EXIT_RUNNING
 
 
 def cmd_resources(args):
-    print(resources.report())
+    print(store_public.held() or resources.report())
     return 0
 
 

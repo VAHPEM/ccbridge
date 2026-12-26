@@ -16,7 +16,7 @@ import store_cluster
 import test_ccbridge
 from timing_gate import sitecustomize
 
-from ccbridge import box, config, jobs, mergeq, orch_base, orch_ident, store, store_jobs, store_kv, store_people, tasks
+from ccbridge import box, config, jobs, mergeq, orch_base, orch_ident, reqbg_proc, store, store_jobs, store_kv, store_people, tasks
 
 GONE = ("task.json", "spec.md", "checklist.md", "decisions.md", "progress.md", "decisions.json", "review_need.json", "task.lock", "decisions.lock")
 EUREKA_GONE = ("goal.json", "req.json", "idea.json", "bg.json", "brief.md", "clarifications.md", "rule.json", "analysis.json", "result.json", "result.md",
@@ -40,6 +40,18 @@ def turn_on(home):
     return db
 
 
+def client_env():
+    """What a process started by a test needs to find the store's client."""
+    return {sitecustomize.STORE_ENV: store_cluster.client(), "PYTHONPATH": os.pathsep.join([sitecustomize.HERE, str(store_cluster.ROOT)])}
+
+
+def runs_find_the_client(monkeypatch):
+    """The wrapper of a REQ's run is a process of its own, and the environment of a run lets no PYTHONPATH through. Without its client it cannot
+    write its record and gives up a moment after its start (right so): a test then sees a run only when it looks before that."""
+    real, more = reqbg_proc.spawn, client_env()
+    monkeypatch.setattr(reqbg_proc, "spawn", lambda rid, name, token, argv, cwd, e, *out: real(rid, name, token, argv, cwd, dict(e, **more), *out))
+
+
 def eureka_files(home):
     return sorted(str(p) for p in (home / "eureka").rglob("*") if p.name in EUREKA_GONE)
 
@@ -51,8 +63,7 @@ class StoreOn:
         def base(test):                             # before a subclass's setUp makes its first task
             real(test)
             test.db = turn_on(test.home)
-            test.env.update({sitecustomize.STORE_ENV: store_cluster.client(),
-                             "PYTHONPATH": os.pathsep.join([sitecustomize.HERE, str(store_cluster.ROOT)])})
+            test.env.update(client_env())
             for p in (mock.patch.object(orch_base, "refuse_inside_worker"),     # this process may be a job's: a suite in the merge queue
                       mock.patch.object(box, "on", lambda cfg=None: False)):
                 p.start()
@@ -84,8 +95,7 @@ class QueueOn:
     def write_cfg(self, **more):
         if not hasattr(self, "db"):                 # the first of `setUp`: the home is there, no task yet
             self.db = turn_on(self.home)
-            os.environ.update({sitecustomize.STORE_ENV: store_cluster.client(),      # a detached runner's; `setUp` puts them back
-                               "PYTHONPATH": os.pathsep.join([sitecustomize.HERE, str(store_cluster.ROOT)])})
+            os.environ.update(client_env())             # a detached runner's; `setUp` puts them back
             self.addCleanup(self.db.drop)
             self.addCleanup(store.close)
             p = mock.patch.object(box, "on", lambda cfg=None: False)
@@ -156,7 +166,8 @@ def job_record(jid, doc):
         jobs.write_json(j.p("meta.json"), doc)
         return j
     if not j.known:
-        store_jobs.create(j, dict({"kind": "beacon", "id": jid}, **dict(doc, status="starting")))
+        from ccbridge import store_jobstart
+        store_jobstart.create(j, dict({"kind": "beacon", "id": jid}, **dict(doc, status="starting")))
     j.update(**doc)
     return j
 

@@ -108,7 +108,7 @@ def orphans(since, adopter=None, meta=None, unsure=None):
         e = epoch(st)
         if e is not None and since is not None and e >= since and int(f[0]) not in (os.getpid(), 1):
             out.append((int(f[0]), st, f[9]))
-    return out
+    return [(p, *row) for p, row in procenv.named({p: row for p, *row in out}, 1).items()]     # one of ccbridge's own that only starts: `OWN`
 
 
 def _inside(path, dirs):
@@ -272,7 +272,9 @@ def environments():
     """-> {pid: (start, env)} of every process: env = the text `ps -E` adds past the plain command line, "" when
     it adds none (a platform binary's environment is hidden, or it is empty); None when ps -E failed.
     Linux (`procenv.rows`): a process whose environment could not be read is left out."""
-    withenv, plain = proctree._ps(proctree.PS_CMD), proctree._ps(proctree.PS_NOENV)
+    from . import procenv
+    withenv = proctree._ps(proctree.PS_CMD)
+    plain = procenv.plain(withenv, lambda _env: proctree._ps(proctree.PS_NOENV))
     if withenv is None or plain is None:
         return None
     out = {}

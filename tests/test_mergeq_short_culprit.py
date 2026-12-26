@@ -60,7 +60,7 @@ class Base(mq.MQBase):
         return [res[t.id]["state"] for t in ts]
 
     def events(self):
-        return (mergeq.qdir("proj") / "events.log").read_text()
+        return mq.log_text()
 
 
 class TestShortlist(Base):

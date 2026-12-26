@@ -709,10 +709,10 @@
     return;
   }
   const loadAsset = window.ccbLoadAsset;         // the shell's loader (board.js): one list, so no file is loaded twice
-  window.EurekaPage = create({ document, window, fetch: (u, o) => window.fetch(u, o), setTimeout: (f, ms) => window.setTimeout(f, ms), clearTimeout: (t) => window.clearTimeout(t),
+  window.EurekaPage = create({ document, window, fetch: window.ccbTransport.request, setTimeout: (f, ms) => window.setTimeout(f, ms), clearTimeout: (t) => window.clearTimeout(t),
     loadTerm: () => loadAsset("/web/term.js").then(() => window.ccbTerm).then(() => {
       if (!window.ccbTermParts || !window.ccbTermParts.LOGIC) throw new Error("term.js is missing");
       return window.ccbTermParts;
     }),
-    termEnv: { loadAsset, WebSocket: window.WebSocket, ResizeObserver: window.ResizeObserver, getComputedStyle: (e) => window.getComputedStyle(e) } });
+    termEnv: { loadAsset, openPane: window.ccbTransport.openPane, ResizeObserver: window.ResizeObserver, getComputedStyle: (e) => window.getComputedStyle(e) } });
 })();

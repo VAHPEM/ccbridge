@@ -10,7 +10,8 @@ import signal
 
 import pytest
 
-from ccbridge import cli, launchlog, procenv, proctree, stopall, stopall_bg as bg, stopall_parts as sp
+import store_both
+from ccbridge import cli, launchlog, procenv, proctree, stopall, stopall_bg as bg, stopall_parts as sp, tasks
 from mac_only import mac_branch
 from test_stopall import env  # noqa: F401  (the fixture)
 
@@ -228,7 +229,7 @@ def test_stopall_bg_env_not_served_and_private(fos, monkeypatch):
         stopall.stop_all("cli", mode="now")
     finally:
         os.umask(old)
-    f = stopall.path()
+    f = stopall.path() if not tasks.on() else stopall.path().with_name(store_both.doc(stopall.path())["private"])
     assert os.stat(f).st_mode & 0o077 == 0                   # 0600: argv / cwd / env of background work
     rec = [x for x in stopall.read()["stopped"]["bg"] if x["kind"] == "proc"][0]
     assert rec["env"] == {"PATH": "/usr/bin", "LANG": "en_US.UTF-8", "TMPDIR": "/t"}   # an allowlist

@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """`ccbridge pause` and the hold while an app of config `pause_apps` is open (prior art: BOINC's `<exclusive_app>`).
 
-- **State** `<home>/pause.json` (0600; atomic writes under `pause.lock`; this module is its one writer) {"paused", "since",
+- **State** `<home>/pause.json` (config `store` on: the document `<person>/pause`, `store_brake`; 0600; atomic writes under `pause.lock`; this module is its one writer) {"paused", "since",
   "since_ts", "by", "words", "seq", "on_seq" (the `seq` that began this pause), "stopped": {kind: [entry]},
   "owed", "app"}. An entry: {"item" (`stopall_parts`' own), "name", "n" (the `seq` that listed it), "why" / "next_ts"
   after a start that failed}. Kinds: `KINDS` (what `pause`
@@ -21,7 +21,7 @@ import subprocess
 import sys
 import time
 
-from . import config
+from . import config, tasks
 
 NAME, LOCK, ON = "pause.json", "pause.lock", "pause-on.lock"
 KINDS = ("jobs", "bg", "merge")                 # in `pause_back`'s order
@@ -39,13 +39,21 @@ def path():
     return config.home() / NAME
 
 
-def read():
-    """The state, well-formed (a missing or broken file: free, nothing listed). Never writes, never raises."""
+def read(strict=""):
+    """The state, well-formed (a missing or broken file: free, nothing listed). Never writes, never raises. Config `store` on: the
+    document `<person>/pause`; a server that is away is no "free": "down" says so (`strict`: raises, "`strict` needs the store"), the rest is what this home knows."""
     from .jobs import read_json
+    if tasks.on():
+        from . import store_brake
+        return store_brake.view(SPEC, strict)
     try:
         d = read_json(path(), {})
     except Exception:  # noqa: BLE001 - unreadable: as a missing one
         d = {}
+    return _shape(d)
+
+
+def _shape(d):
     d = d if isinstance(d, dict) else {}
     st = d.get("stopped") if isinstance(d.get("stopped"), dict) else {}
     d["stopped"] = {k: [e for e in (st.get(k) if isinstance(st.get(k), list) else [])
@@ -57,10 +65,17 @@ def read():
     return d
 
 
-def update(fn):
+SPEC = ("pause", _shape, lambda e: e["item"])            # `store_brake`
+
+
+def update(fn, late=False):
+    """`late` (store on): what `fn` notes was done already, a stop or a start; without the server it waits in a file (`store_brake`)."""
     from . import stopall
     from .stopall_bg import write_private                # 0600: background work's argv / cwd / env
     with stopall._flock(LOCK):
+        if tasks.on():
+            from . import store_brake
+            return store_brake.update(SPEC, fn, late)
         d = read()
         fn(d)
         write_private(path(), d)
@@ -127,8 +142,9 @@ def _clock_back(d):
 def app_hold(cfg=None):
     """Look, write down what changed. -> the app's record while it holds new work, else None."""
     cfg = config.load() if cfg is None else cfg
-    mine, cur = apps(cfg), read()["app"]
-    if not mine and cur is None:
+    mine, known = apps(cfg), read()
+    cur = known["app"]
+    if not mine and cur is None or known.get("down"):       # down: `line` holds by itself, and nothing can be written
         return None
     if cur and cur["seen_ts"] > _now():
         cur = update(_clock_back)["app"]
@@ -174,12 +190,24 @@ def app_hold(cfg=None):
 def line(cfg=None):
     """The one line why nothing new starts, the same text for a whole pause / hold; None: free."""
     cfg = config.load() if cfg is None else cfg
-    app = app_hold(cfg)                         # also under a pause by hand: "last seen open" stays true
+    try:
+        app = app_hold(cfg)                     # also under a pause by hand: "last seen open" stays true
+    except Exception as e:  # noqa: BLE001 - store on: it went away before the note was saved; a worker may look, never write
+        from .store import StoreError, orch_base
+        if not (tasks.on() and isinstance(e, orch_base.OrchestratorError)):
+            raise
+        return _down(e) if isinstance(e, StoreError) else peek(cfg)
     d = read()
     if d["paused"]:
         return (f"ccbridge is paused since {_hhmm(d.get('since_ts'))} (by {d.get('by') or '?'}): nothing new starts; "
                 "`ccbridge pause off` continues")
+    if d.get("down"):
+        return _down(d["down"])
     return _app_text(app, cfg) if app else None
+
+
+def _down(why):                                 # no answer is never "free"
+    return f"held, nothing new starts: {why}"
 
 
 def _app_text(app, cfg):
@@ -193,6 +221,8 @@ def peek(cfg=None):
     d, cfg0 = read(), cfg or {}
     if d["paused"]:
         return f"ccbridge is paused since {_hhmm(d.get('since_ts'))} (by {d.get('by') or '?'}): nothing new starts"
+    if d.get("down"):
+        return _down(d["down"])
     app, comms = d["app"], (_look() if cfg and apps(cfg) else None)
     hit = next((a for a in apps(cfg) if comms and any(c.startswith(a["path"]) for c in comms)), None) if cfg else None
     if hit:
@@ -205,14 +235,15 @@ def peek(cfg=None):
 def refuse():
     msg = line()
     if msg:
-        from .orch_base import OrchestratorError
-        raise OrchestratorError(msg)
+        from . import store_brake
+        raise store_brake.refusal(msg, False)
 
 
 def cut_by():
     """What cut a batch (the runner's event line): "Stop all", "a pause", else "stopped" (it was over by now)."""
     from . import stopall
-    return "Stop all" if stopall.stopped() else "a pause" if read()["paused"] else "stopped"
+    d = stopall.read()                          # a store that is away holds starts back: that is nobody's Stop all
+    return "Stop all" if stopall.stopped() and (d["state"] in stopall.LOCKED or not d.get("down")) else "a pause" if read()["paused"] else "stopped"
 
 
 def no_merge():
@@ -275,11 +306,10 @@ def _entry(p, kind, x, n):
     x = dict(p.public(kind, x, keep=True), **({"stopping": x["stopping"]} if "stopping" in x else {}))
     name = x.get("name")
     if kind == "jobs":
-        from . import jobs, tasks
+        from . import jobs
         try:
-            name = (tasks.resolve(x["task"]).data if x.get("task") else jobs.Job(config.jobs_dir() / x["job"]).meta
-                    ).get("title")
-        except (LookupError, OSError):
+            name = (tasks.resolve(x["task"]).data if x.get("task") else jobs.Job(config.jobs_dir() / x["job"]).meta).get("title")
+        except Exception:  # noqa: BLE001 - no task, a server that is away: the job stops all the same
             name = None
         name = name or x["job"]
     elif kind == "bg":
@@ -329,14 +359,13 @@ def _ended(p, kind, x, errs):
     stopped meanwhile did not."""
     if any(e.startswith(p.label(kind, x)) for e in errs):
         return False
-    from . import jobs
-    return kind != "jobs" or jobs.Job(config.jobs_dir() / x["job"]).status() != "stopped"
+    from . import jobbrake
+    return kind != "jobs" or jobbrake.ended(x)
 
 
 def _pause(p, cfg, by, words):
-    from . import pause_ollama, resources
+    from . import jobbrake, pause_ollama, resources, stopall_items
     was = []
-
     def on(d):
         was.append(d["paused"])
         if not d["paused"]:
@@ -344,10 +373,10 @@ def _pause(p, cfg, by, words):
             d.update(paused=True, since_ts=t, since=_iso(t), by=str(by), words=None, on_seq=d["seq"] + 1)
         d.update(seq=d["seq"] + 1, owed=True, words=str(words)[:500] if words else d.get("words"))
     with resources.lock():                      # no start is between its check and its meta now: every one is seen
-        d = update(on)
+        d = update(on, late=True)
     if not was[0]:                              # `pause on` again: a model loaded since is Ve's
         pause_ollama.nudge(cfg, None, d, begin=True)    # a detached process: the loaded models leave the memory
-    counts, errors, seen = dict.fromkeys(("jobs", "merge", "bg"), 0), [], set()
+    counts, errors, seen = dict.fromkeys(("jobs", "merge", "bg"), 0), list(d.get("moved") or []), set()
     for _ in range(2):                          # twice: a start that raced the first look
         found, errs = _find(p, cfg)
         errors += [e for e in errs if e not in errors]
@@ -356,7 +385,7 @@ def _pause(p, cfg, by, words):
             break
         seen |= {(k, _ident(x)) for k, v in found.items() for x in v}
         listing = dict(found, bg=[dict(x, stopping=_now()) for x in found["bg"]])
-        update(lambda d, f=listing: _add(d, p, f))       # listed before it is stopped: the Mac may die in between
+        update(lambda d, f=listing: _add(d, p, f), late=True)       # listed before it is stopped: the Mac may die in between
         got, errs = p.stop_everything(cfg, found={k: [dict(x, why=WHY, by=SHOWN) if x.get("kind") == "reqbg" else x for x in v]
                                                   for k, v in found.items()})
         errors += errs
@@ -368,14 +397,16 @@ def _pause(p, cfg, by, words):
             d["stopped"].update({k: [e for e in d["stopped"][k] if (k, _key(e)) not in g] for k in KINDS})
             for e in d["stopped"]["bg"]:
                 e["item"].pop("stopping", None)
-        update(after)
+        update(after, late=True)
         for k in counts:
             counts[k] += sum(1 for kind, _ in ok if kind == k)
-    note = "paused already" if was[0] else None
-    if not note or any(counts.values()):
+    apart = stopall_items.apart(d, read()) or (jobbrake.NOTE if jobbrake.NOTE in errors else "")
+    errors = [e for e in errors if e != jobbrake.NOTE]
+    if not was[0] or any(counts.values()):
         _log(cfg, f"Pause by {by}: {counts['jobs']} jobs, {counts['merge']} merge batches, {counts['bg']} background runs "
              "stopped; nothing new starts until Continue" + (f"; {len(errors)} error(s)" if errors else ""),
              "warn" if errors else "info")
+    note = "; ".join((["paused already"] if was[0] else []) + ([apart] if apart else []))
     return dict({"counts": counts, "errors": errors, "pause": status()}, **({"note": note} if note else {}))
 
 
@@ -396,11 +427,11 @@ def resume(by, dry_run=False):
     from . import pause_back, pause_step, stopall
     cfg, out = config.load(), {"started": [], "waiting": [], "errors": [], "running": []}
     if dry_run:
-        d = read()
+        d = read(strict="pause off")
         names = [_label(k, e) for k, e in listed(d, kinds=KINDS)]
         return dict(out, started=names, pause=status(), **({} if d["paused"] or names else {"note": "not paused"}))
     with stopall._flock(ON):                    # a pause under way stops everything first, then it ends
-        d = read()
+        d = read(strict="pause off")
         if d["paused"]:
             update(lambda d: d.update(paused=False, owed=True))
     if not d["paused"] and not listed(d, kinds=KINDS):

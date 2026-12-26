@@ -178,6 +178,6 @@
   }
 
   if (typeof module !== "undefined" && module.exports) { module.exports = { create, join, tail }; return; }
-  window.ccbLive = create({ document, window, fetch: window.fetch.bind(window), AbortController: window.AbortController,
+  window.ccbLive = create({ document, window, fetch: window.ccbTransport.request, AbortController: window.AbortController,
     setTimeout: (f, ms) => window.setTimeout(f, ms), clearTimeout: (t) => window.clearTimeout(t) });
 })();

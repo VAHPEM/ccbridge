@@ -59,11 +59,11 @@ def test_pgstore_off_doctor_says_so_and_looks_no_further(tmp_path, monkeypatch):
 
 def test_pgstore_off_no_other_module_uses_the_store():
     """The modules that name it are the commands (`store`, `share`, `repo share` / `private`), `repo rename`, doctor,
-    the parser and config's check; whose process and whose plan it is (only with store=on); the log, and tasks and plans with what lies beside them (only with store=on)."""
+    the parser and config's check; whose process and whose plan it is (only with store=on); the log, tasks, plans, jobs with what lies beside them, the merge queue (only with store=on)."""
     d = os.path.join(store_cluster.ROOT, "ccbridge")
     ours, found = {"store", "store_migrate", "store_schema", "store_people", "cli_store", "store_spool", "store_intake",
                    "store_tasks", "store_plans", "store_names", "store_routes", "store_repos", "store_eureka",
-                   "store_kv", "store_messages"}, set()
+                   "store_kv", "store_messages", "store_merge", "store_brake", "store_jobs", "store_jobrun"}, set()
     for f in os.listdir(d):
         if f.endswith(".py"):
             with open(os.path.join(d, f), encoding="utf-8") as fh:
@@ -77,4 +77,6 @@ def test_pgstore_off_no_other_module_uses_the_store():
                      "termdelete.py", "termback.py", "store_routes.py", "orch_tasks.py", "localmodel.py", "box.py", "termwait.py", "store_repos.py", "repoid.py",
                      "orch_ident.py", "orch_person.py", "store_eureka.py", "eureka_store.py", "reqbg_proc.py",
                      "store_kv.py", "store_messages.py", "orch_comm.py", "watch_cursor.py", "cli_watch.py", "overview_watch.py", "plan_notice.py", "cli_rules.py",
-                     "orch_headsup.py"}
+                     "orch_headsup.py", "store_merge.py", "stopall_merge.py", "mergeq_store.py", "store_brake.py", "pause.py", "pause_ollama.py", "pause_step.py", "stopall.py", "stopall_parts.py", "reqbg_stopall.py", "launchlog.py",
+                     "jobstray.py", "ab_experiment.py", "eureka_docs.py",
+                     "store_jobs.py", "store_jobrun.py", "jobs.py", "jobfind.py", "resources.py", "recover_jobs.py", "traceon.py"}

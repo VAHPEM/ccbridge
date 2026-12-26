@@ -30,8 +30,7 @@ def _age(seconds):
 def _merge_entries():
     """{task id: "queued in NAME" | "merging in NAME"} of every merge queue."""
     out = {}
-    for n in mergeq.names():
-        st = mergeq.read(n)
+    for n, st in mergeq.states():
         for e in st.get("queue") or ():
             if isinstance(e, dict) and e.get("task"):
                 out[e["task"]] = f"queued in {n}"

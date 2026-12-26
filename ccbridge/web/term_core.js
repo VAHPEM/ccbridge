@@ -1,6 +1,6 @@
 /* ccbridge Terminal tab, the view's state `S`, element builders, the persistent skeleton (repo column, main area), login /
    token / API calls (same origin, /api/term/ only), the xterm adapter loaded once, the theme.
-   The token lives in memory only: never in a URL (the WebSocket is authenticated by the login cookie and its Origin),
+   The token lives in memory only: never in a URL (a pane's stream is let in by the login),
    browser storage or a log. The login secret is POSTed once to /api/term/login, whose answer sets an HttpOnly cookie,
    then forgotten. Any 401 {"error": "locked"} puts the tab in its locked state.
    A part of the view: `L.parts` in order, each called once with the view's object `A` (env + what the parts before it
@@ -21,7 +21,7 @@
 
     const doc = env.document;
     const win = env.window || {};
-    const WS = env.WebSocket || win.WebSocket;
+    const openPane = env.openPane;                  // a pane's stream (transport.js)
     const RO = env.ResizeObserver || win.ResizeObserver || null;
     const S = { made: {}, repos: null, reposErr: "", reposBusy: false, reposTimer: null, q: "", key: null, open: null, shown: false,
       gen: 0, token: null, tokenP: null, panes: [], max: null, adapterP: null, adapter: undefined,
@@ -225,7 +225,7 @@
     }
 
     const onOpenCmd = () => {};
-    Object.assign(A, { onOpenCmd, S, doc, setDisabled, bNewRepo, api, el, button, main, list, mach, alive, paneBy, copyText, lockedCmd, WS,
+    Object.assign(A, { onOpenCmd, S, doc, setDisabled, bNewRepo, api, el, button, main, list, mach, alive, paneBy, copyText, lockedCmd, openPane,
       getToken, win, ensureAdapter, theme, font, RO, login, host, paintSide });
   });
 })();

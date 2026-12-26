@@ -11,6 +11,7 @@ import time
 
 import pytest
 
+import store_both
 from ccbridge import (bootinfo, cli, cli_jobs, cli_watch, config, jobs, mergeq, mergeq_run, orch_board, orch_merge, orch_reqbg,
                       orch_tasks, orchestrator, pause, pause_back, pause_step, recover, reqbg_proc, reqbg_stopall, resources, stopall,
                       stopall_bg, stopall_parts as sp, tasks, webruns)
@@ -90,6 +91,7 @@ def make(env, mp):  # noqa: F811
     mp.setattr(recover, "_sleep", lambda s: None)
     recover._last.clear()
     mp.setattr(mergeq, "names", lambda: ["q"])
+    mp.setattr(mergeq, "states", lambda everyones=False: [("q", x.q)])
     mp.setattr(mergeq, "read", lambda n: x.q)
     mp.setattr(mergeq, "update", lambda n, fn: fn(x.q))
     mp.setattr(mergeq, "told_since", lambda st, ts: set())
@@ -120,7 +122,7 @@ def test_pause_on_state_first_then_stops_jobs_merge_and_background(w, monkeypatc
     real = jobs.stop
 
     def listed(kind):
-        d = json.loads(pause.path().read_text())           # on disk before the first stop
+        d = store_both.doc(pause.path())                   # saved before the first stop
         return d["paused"], len(d["stopped"][kind])
     monkeypatch.setattr(jobs, "stop", lambda j: seen.append(("job", listed("jobs"))) or real(j))
     res = pause.pause("board", words="mình chơi game")
@@ -133,7 +135,8 @@ def test_pause_on_state_first_then_stops_jobs_merge_and_background(w, monkeypatc
     assert st["stopped"] == {"jobs": [{"job": j.id, "task": t.id, "name": "parser"}],
                              "merge": [{"repo": "/r", "name": "q"}], "bg": [{"name": "background run pipe of REQ-1"}]}
     assert st["app"] is None and json.loads(json.dumps(st)) == st
-    assert stat.S_IMODE(os.stat(pause.path()).st_mode) == 0o600
+    if not tasks.on():
+        assert stat.S_IMODE(os.stat(pause.path()).st_mode) == 0o600
     assert len([x for x in w.env["logs"] if x.startswith("Pause by board")]) == 1
     again = pause.pause("cli")
     assert again["note"] == "paused already" and again["counts"]["jobs"] == 0 and again["pause"]["by"] == "board"
@@ -160,15 +163,15 @@ def test_pause_on_takes_the_start_lock_and_sees_a_start_that_raced(w, monkeypatc
         return real()
     monkeypatch.setattr(resources, "lock", lock)
     _, a = w.task("a")
-    b = w.task("b", job="done")[1]
-    stop = jobs.stop
+    raced, stop = [], jobs.stop
 
     def racing(j):
         stop(j)
         if j.id == a.id:
-            b.update(status="running")
+            raced.append(w.task("b")[1])
     monkeypatch.setattr(jobs, "stop", racing)
     res = pause.pause("cli")
+    [b] = raced
     assert held and res["counts"]["jobs"] == 2 and w.stops == [a.id, b.id]
     assert [x["job"] for x in res["pause"]["stopped"]["jobs"]] == [a.id, b.id]
 
@@ -226,9 +229,11 @@ def test_survives_a_restart_and_a_broken_state_file(w, monkeypatch):
     assert len(w.ids()) == 2 and len(set(w.ids())) == 2
     for bad in ("{", "[]", '{"paused": "yes", "stopped": 3, "app": 1, "seq": "x"}',
                 '{"stopped": {"jobs": [1, {"item": 2}]}}'):
-        pause.path().write_text(bad)
+        if tasks.on() and bad == "{":
+            continue                                                      # no row can say that
+        store_both.put_doc(pause.path(), json.loads(bad)) if tasks.on() else pause.path().write_text(bad)
         assert free(pause.status()) and pause.line() is None
-    pause.path().unlink()
+    store_both.put_doc(pause.path(), None)
     assert free(pause.status())
 
 
@@ -401,10 +406,10 @@ def test_pause_off_skips_what_ended_or_ran_since(w):
 def test_pause_off_dry_run_changes_nothing(w, capsys):
     w.task("a")
     pause.pause("cli")
-    before = pause.path().read_bytes()
+    before = store_both.doc(pause.path())
     assert pause.resume("cli", dry_run=True)["started"] == ["a"]
     assert cli.main(["pause", "off", "--dry-run"]) == 0 and "would start a" in capsys.readouterr().out
-    assert pause.path().read_bytes() == before and w.starts == []
+    assert store_both.doc(pause.path()) == before and w.starts == []
 
 
 # --- what the orchestrator sees ---------------------------------------------------------------------------------------------
@@ -679,7 +684,7 @@ def live_proc(w, mp):  # noqa: F811
     table = {1: (0, 1, "s", "launchd"), 4194000: (1, 4194000, "x", "/usr/bin/train")}
     spawned = proc(w, mp, table)
     item = pause.read()["stopped"]["bg"][0]["item"]
-    pause.path().unlink()
+    store_both.put_doc(pause.path(), None)
     mp.setattr(reqbg_stopall, "find", lambda cfg=None: [dict(item)] if 4194000 in table else [])
     return table, spawned
 
@@ -797,7 +802,7 @@ def test_restart_all_cut_off_leaves_one_list(w, monkeypatch, where):
     spawned = proc(w, monkeypatch)
     if where == "taking over":                                            # stopall.json written, pause.json not yet
         with monkeypatch.context() as m:
-            m.setattr(pause, "update", lambda fn: (_ for _ in ()).throw(Died()))
+            m.setattr(pause, "update", lambda fn, late=False: (_ for _ in ()).throw(Died()))
             dies(lambda: stopall.restart_all("board"))
         assert len(stopall.read()["stopped"]["bg"]) == len(pause.read()["stopped"]["bg"]) == 1
     else:                                                                 # `begin` listed it, `fin` never ran

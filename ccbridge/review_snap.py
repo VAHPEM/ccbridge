@@ -15,6 +15,7 @@
 import os
 import re
 import shutil
+import stat
 import subprocess
 import time
 
@@ -33,6 +34,20 @@ def _git(args, cwd):
     return p.stdout
 
 
+def special(folder, names):
+    """Those of `names` in `folder` no copy can bring: sockets (a test board leaves `run/board.sock`), FIFOs, devices.
+    A symbolic link is a link, whatever it names."""
+    out = []
+    for n in names:
+        try:
+            mode = os.lstat(os.path.join(folder, n)).st_mode
+        except OSError:                          # gone, or not ours to see: the copy itself says so
+            continue
+        if not (stat.S_ISREG(mode) or stat.S_ISDIR(mode) or stat.S_ISLNK(mode)):
+            out.append(n)
+    return out
+
+
 def take(impl, rid, review_spec, droppings=()):
     """Write `<impl>/reviews/<rid>/pre/`. -> its path. OSError when git or a copy fails (the caller removes the
     partial folder and refuses the review)."""
@@ -48,11 +63,15 @@ def take(impl, rid, review_spec, droppings=()):
              .split("\0") if n and not WIRING.match(n) and n not in skip
              and not any(n.startswith(x.rstrip("/") + "/") for x in skip)]
     (pre / "untracked").mkdir(mode=0o700)
+    left_out = set(special(wd, names))
     for n in names:
+        if n in left_out:
+            continue
         dest = pre / "untracked" / n.rstrip("/")
         dest.parent.mkdir(parents=True, exist_ok=True)
         if n.endswith("/"):         # git lists an untracked nested repo as `sub/`: its files, not its .git
-            shutil.copytree(os.path.join(wd, n), str(dest), symlinks=True, ignore=shutil.ignore_patterns(".git"))
+            shutil.copytree(os.path.join(wd, n), str(dest), symlinks=True,
+                            ignore=lambda d, inside: [".git", *special(d, inside)])
         else:
             shutil.copy2(os.path.join(wd, n), str(dest), follow_symlinks=False)
     (pre / "spec.md").write_text(impl.read("spec.md"), encoding="utf-8")

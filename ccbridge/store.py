@@ -31,7 +31,7 @@ VERSIONED = {"tasks": "id", "jobs": "id", "goals": "id", "reqs": "id", "ideas": 
 UPDATED = ("tasks", "goals", "reqs", "ideas", "kv")         # ... with a column `updated`
 JOB_MAY = ("state", "doc", "result", "ended", "now_text", "now_at")      # what a runner changes in its own row
 SOON = ("starting up", "shutting down", "recovery mode", "not yet accepting", "too many clients", "remaining connection slots")
-_local = threading.local()
+_local, _away = type("_Local", (threading.local,), {"patience": bool})(), {}       # may `open_connection` wait on?; {socket folder: until when it only tries}
 
 
 class StoreError(orch_base.OperationFailed):
@@ -41,6 +41,10 @@ class StoreError(orch_base.OperationFailed):
 class Down(StoreError):
     """No server answers (or it went away: then `begun`, a transaction was open)."""
     begun = False
+
+
+class Held(StoreError):
+    """Somebody else holds the row or table for longer than `lock_timeout`: nothing was changed, a repeat may go through."""
 
 
 class Unreadable(StoreError):
@@ -149,9 +153,9 @@ def down_text(at, why=None):
 
 def open_connection(role, db=None, wait=WAIT):
     """A new connection of `role`; waits up to `wait` seconds for a server that is away or starting."""
-    at, pg, secret = place(), client(), password(role)
-    end = time.monotonic() + wait
+    end = time.monotonic() + (0 if wait == WAIT and time.monotonic() < _away.get(place()["run"], 0) else wait)
     while True:
+        at, pg, secret = place(), client(), password(role)
         try:
             with socket.socket(socket.AF_UNIX) as s:            # is anybody there? libpq's own text differs by version
                 s.settimeout(5)
@@ -165,7 +169,8 @@ def open_connection(role, db=None, wait=WAIT):
             why = "it is starting or stopping" if "FATAL" in text else None
         except OSError as e:
             why = None if isinstance(e, (FileNotFoundError, ConnectionError)) else f"{at['run']}: {e.strerror or e}"
-        if time.monotonic() >= end:
+        if time.monotonic() >= end and not _local.patience():      # the merge runner's waits on (`store_merge`)
+            _away[at["run"]] = time.monotonic() + (0 if why else WAIT)
             raise Down(down_text(at, why))
         time.sleep(0.05)
 
@@ -174,8 +179,7 @@ def version_of(conn):
     """The database's schema version, 0 for an empty one. Ends the transaction it needed."""
     k = conn.cursor()
     k.execute("SELECT to_regclass('public.migrations') IS NOT NULL")
-    have = k.fetchone()[0]
-    if have:
+    if have := k.fetchone()[0]:
         k.execute("SELECT coalesce(max(version), 0) FROM migrations")
         have = k.fetchone()[0]
     conn.rollback()
@@ -216,18 +220,17 @@ def _connection(role, wait=WAIT):
             check_version(version_of(c))
             if role == "factory_read":
                 c.set_session(readonly=True)
-        except BaseException:
+        except BaseException as e:
             c.close()
-            raise
+            raise _error(e, at) if isinstance(e, client().Error) else e
         mine[key] = c
     return c
 
 
 def close():
     """Close this thread's connections."""
-    mine = _mine()
-    while mine:
-        mine.popitem()[1].close()
+    while _mine():
+        _mine().popitem()[1].close()
 
 
 # --- transactions ------------------------------------------------------------------------------------------------------
@@ -266,24 +269,23 @@ class Tx:
 
 
 def _error(e, at):
-    """The StoreError for a psycopg2 error."""
+    """The StoreError for a psycopg2 error; raise it `from None`: the other one's detail is the whole row, a job's key too."""
     code, first = e.pgcode or "", (str(e).strip().splitlines() or [type(e).__name__])[0]
+    err = StoreError(f"the store refused it, nothing was changed: {first}")
     if code == "23505":
-        d = Duplicate(f"the store has that row already: {first}")
-        d.rule = e.diag.constraint_name or ""
-        return d
-    if code == "55P03":
-        return StoreError("another writer held that row or table too long: nothing was changed, try again")
-    if code[:4] == "57P0" or code[:2] == "08" or not code and isinstance(e, (client().OperationalError, client().InterfaceError)):
-        return Down(down_text(at, "the connection broke"))
-    return StoreError(f"the store refused it, nothing was changed: {first}")
+        err = Duplicate(f"the store has that row already: {first}")
+    elif code == "55P03":
+        err = Held("another writer held that row or table too long: nothing was changed, try again")
+    elif code[:4] == "57P0" or code[:2] == "08" or not code and isinstance(e, (client().OperationalError, client().InterfaceError)):
+        err = Down(down_text(at, "the connection broke"))
+    err.rule, err.pgcode = e.diag.constraint_name or "", code
+    return err
 
 
 @contextlib.contextmanager
 def _transaction(role, actor=None, wait=WAIT):
     pg, at = client(), place()
-    c, committing = _connection(role, wait), False
-    busy = _local.busy
+    c, committing, busy = _connection(role, wait), False, _local.busy
     busy.add(role)
     try:
         yield Tx(c, actor)
@@ -301,7 +303,7 @@ def _transaction(role, actor=None, wait=WAIT):
             if committing:
                 err = Down(f"{err} (it broke while saving: look whether the change is there before you repeat it)")
             err.begun = True
-        raise err from e
+        raise err from None
     finally:
         busy.discard(role)
 
@@ -360,14 +362,13 @@ class _Writer:
 
     @staticmethod
     def _saved(tx, xid):
-        """Whether the first try's transaction was committed and only its answer was lost. One that the server still runs is
-        waited for: its lock on the row would hold the second try up anyway."""
+        """Whether the first try's transaction was committed and only its answer was lost; one that the server still runs is waited for."""
         for _ in range(100):
             st = tx.one("SELECT pg_xact_status(%(x)s::xid8) AS st", {"x": xid})["st"]
             if st != "in progress":
                 return st == "committed"
             time.sleep(0.05)
-        raise StoreError("the first try of this change is still open in the server: look again in a moment")
+        raise Held("the first try of this change is still open in the server: look again in a moment")
 
 
 class Writer(_Writer):
@@ -377,11 +378,10 @@ class Writer(_Writer):
         return self._open(wait)
 
     def change(self, table, key, version, fn, ref=None):
-        """Change one row, return it as it is then. `fn(tx, row)` returns {column: new value} (None or {}: leave the row) and
-        writes the change's event with `tx`; it may run twice, so it touches nothing but `tx`. `version`: the one the caller
-        read (`Conflict` when it is another now), None: whatever is there. `ref`: the unique `ref` of the event `fn` writes; a
-        change whose ref is in `events` was made before and is not made again. A broken connection is tried once more, only
-        with a `ref` or a `version`, and never when the first try was saved."""
+        """Change one row, return it as it is then. `fn(tx, row)` returns {column: new value} (None or {}: leave the row) and writes the
+        change's event with `tx`; it may run twice, so it touches nothing but `tx`. `version`: the one the caller read (`Conflict` when it is
+        another now), None: whatever is there. `ref`: the unique `ref` of the event `fn` writes; a change whose ref is in `events` was made
+        before and is not made again. A broken connection is tried once more, only with a `ref` or a `version`, never when the first was saved."""
         if table not in VERSIONED:
             raise ValueError(f"{table} has no version")
         return self._change(table, key, version, fn, ref)

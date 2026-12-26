@@ -8,7 +8,7 @@ from pathlib import Path
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from test_merge_queue import MQBase  # noqa: E402
+from test_merge_queue import MQBase, log_text  # noqa: E402
 
 from ccbridge import mergeq, mergeq_run, mergeq_yield, orchestrator, termrestore  # noqa: E402
 
@@ -39,8 +39,7 @@ class YieldBase(MQBase):
         self.t += s
 
     def events(self):
-        p = mergeq.qdir("proj") / "events.log"
-        return p.read_text() if p.exists() else ""
+        return log_text()
 
     def merged(self, t):
         return self.results().get(t.id, {}).get("state")

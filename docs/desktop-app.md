@@ -26,22 +26,45 @@ and logged in to the Terminal tab. No browser takes part. On a Mac the command s
 - **Links** to other addresses open in the default browser; only the board itself loads in the window. Downloads and
   requests for camera, location or notifications are refused.
 - **The board does not answer:** the app runs `ccbridge serve` and shows "Starting the board…"; a failure shows its
-  reason and "Try again". A login is given only when the board answers and the port is held by a
-  process of your own account that `~/.ccbridge/graph-server.pid` names, checked at the start and at every "Reload".
-  Any other program gets none, even one that answers like the board.
+  reason and "Try again". A login is made only when a board of your own account holds the socket, checked at the start and
+  at every "Reload" (`boardsock`). While the board is down or restarts, the window stays usable and its pages and panes come
+  back by themselves; only a page that is loaded in that time ends on the failure page.
 - **The window does not open:** run `ccbridge app` in a terminal, it prints the reason; the window's output is in
   `~/.ccbridge/app/app.log`.
 
+## How the window reaches the board
+
+Over the board's Unix socket (`~/.ccbridge/run/board.sock`), never over TCP. The contract is `docs/design/APP-ONLY.md`,
+sections 4 and 5.
+
+- **Pages and `/api/*`:** WebKit asks for `ccbridge://board/...` and the window answers (`deskapp_scheme.py`). The request
+  waits on a thread, never on GTK's loop: 12 threads for reads (time limit 60 s), 32 for actions, which have no limit, so
+  the page hears how a long restart ended. No answer from the board is a 502 (504 for a read over its limit) with the reason
+  as JSON. If the page itself gets that, the window shows the reason with "Try again"; it keeps the reason by the request's
+  address, because WebKitGTK hands back no headers for an answer of the window's own scheme.
+- **Panes:** the page's `web/transport.js` posts messages to the window; `deskapp_panes.py` holds one WebSocket over the
+  socket for each pane and hands output back as calls of `ccbTransport.deliver`: at most two at once, 256 KiB each, in which
+  the panes with output have equal shares. The first 512 KiB of a pane just opened may go beyond the two (16 at most): the
+  page draws a frame between two calls, and six panes opened together would come up one after the other. Up to 32 MiB per pane wait for a busy page, then the board waits. A new page
+  (at `COMMITTED`), a crashed page or a closed window ends the page's streams. Not the start of a load: WebKit may give it up
+  (an outside link clicked while the board is slow), and then the old page and its panes go on.
+- **`web/transport.js`** is the only page file that knows the way. Without the window's `ccbShell` it uses `fetch` and a
+  `WebSocket`.
+- **No network at all** (`deskapp_scheme.no_network`): WebKit used to connect to the host of an outside link as it was
+  clicked, although the default browser opens it. Its features that connect ahead are off, and all else a page may bring is
+  sent to a proxy address which the kernel refuses, so there is no look-up of a name either. Measured 26 Dec 2026
+  (WebKitGTK 2.52.6) with a library that logs each `connect` and look-up: links, preconnect, images, frames, `WebSocket` and
+  beacons, also on a page without the board's content policy: no connection, no look-up, only attempts at that address. With
+  only one of the two layers a click makes none either.
+- **Without a window:** `tests/chrome_shell.py` gives headless Chrome the same shell over the window's own two modules.
+
 ## Login
 
-The window's own process makes a login like the one a browser gets from `ccbridge term open` and puts its cookie into
-WebKit's memory. The secret is in no URL, command line, log or new file, and the cookie is on no disk. Closing the
-window ends that login. After `ccbridge term logout`, "Reload" logs in again. A worker is refused.
-
-Limit: a cookie belongs to the address, not to the process behind it. If the board stops while the window is open and
-another program takes its port, the open page's next requests go to that program with the cookie, as in a browser.
-A "Reload" that does not find your own board ends that login, and the next good start makes a new one. Until then only
-closing the window (its login) or `ccbridge term logout` (all) ends it.
+The window's own process makes a login like the one a browser gets from `ccbridge term open` and keeps it in its own memory.
+It adds the login to each request to the board and drops what a page sends in its place (`Cookie`, `Host`, `Origin`,
+`Sec-*`), so neither the page nor WebKit ever has it. The secret is in no URL, command line, log or new file, and the login
+is on no disk. Closing the window ends that login. After `ccbridge term logout`, "Reload" logs in again. A worker is refused.
+A "Reload" that finds another program on the socket ends the login, and the next good start makes a new one.
 
 ## Renderer
 

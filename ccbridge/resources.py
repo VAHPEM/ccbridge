@@ -91,9 +91,8 @@ def _race_hook(stage):
 def holders():
     """{resource: [(job, task id)]} of every live job that holds something now."""
     out = {}
-    for j in jobs.all_jobs():
-        m = j.meta
-        if not m.get("holds") or m.get("status") not in jobs.ACTIVE:
+    for j, m in jobs.recorded_live():       # the store does not answer: raises, nothing counts as free
+        if not m.get("holds"):
             continue
         for r in jobs.holds_now(j):
             out.setdefault(r, []).append((j, m.get("task")))
@@ -289,6 +288,11 @@ def task_priority(d, cache=None):
 def owner_last_starts(datas):
     """{owner: epoch its latest job started} over every job of the tasks in `datas` ({task id: task.json})."""
     own, out = {tid: (d.get("owner") or "?") for tid, d in datas.items()}, {}
+    if tasks.on():
+        from . import store_jobs
+        for tid, at in store_jobs.last_starts(own).items():
+            out[own[tid]] = max(out.get(own[tid], 0.0), at)
+        return out
     for j in jobs.all_jobs():
         m = j.meta
         o = own.get(m.get("task"))

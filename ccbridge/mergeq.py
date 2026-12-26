@@ -11,7 +11,7 @@ import subprocess
 import sys
 import time
 
-from . import config, jobs, repoid
+from . import config, jobs, mergeq_store, repoid
 
 RESULTS_KEEP = 40                       # results kept per repo (`merge status`, events)
 FAILING_KEEP = 50                       # failing test ids kept per result (`failing_total`: all of them)
@@ -68,6 +68,8 @@ def qdir(name):
 
 
 def names():
+    if db := mergeq_store.db():
+        return db.names()
     root = config.home() / "mergeq"
     try:
         return sorted(p.name for p in root.iterdir() if (p / "state.json").exists())
@@ -80,14 +82,26 @@ def _empty():
 
 
 def read(name):
+    if db := mergeq_store.db():
+        qdir(name)                          # a bad name is refused as with files
+        return db.read(name)
     st = jobs.read_json(qdir(name) / "state.json", None)
     return dict(_empty(), **st) if isinstance(st, dict) else _empty()
+
+
+def states(everyones=False):
+    """(name, state) of every queue; with the store one question for all of them, and those of another person's private repository
+    only with `everyones` (Stop all)."""
+    db = mergeq_store.db()
+    return db.states(everyones) if db else ((n, read(n)) for n in names())
 
 
 def update(name, fn):
     """fn(state) under the state's flock, then written atomically. -> fn's return value."""
     d = qdir(name)
     d.mkdir(parents=True, exist_ok=True, mode=0o700)
+    if db := mergeq_store.db():
+        return mergeq_store.update(db, name, fn)
     with jobs.locked(d / "state.json.lock"):
         st = read(name)
         out = fn(st)
@@ -98,6 +112,8 @@ def update(name, fn):
 def log_event(name, text):
     """One line in the queue's events.log (flakes, re-tests, recoveries), and in the factory's log."""
     d = qdir(name)
+    if db := mergeq_store.db():
+        return db.steady(lambda: db.log(name, text))
     d.mkdir(parents=True, exist_ok=True, mode=0o700)
     with open(d / "events.log", "a", encoding="utf-8") as fh:
         fh.write(f"{jobs.now_iso()} {text}\n")
@@ -155,6 +171,8 @@ _pushed = {}
 def _push(st, state):
     """The batch's end also to ntfy (fixed phrase + the repo folder's name; off without `ntfy_topic`); never raises.
     One push per (batch, repo, outcome): a batch's tasks all report the same; without a batch id, a minute."""
+    if mergeq_store.later(_push, st, state):
+        return
     try:
         bid = (st.get("running") or {}).get("id")
         key, now = (st.get("repo"), state, bid), time.monotonic()
@@ -235,6 +253,7 @@ def runner_free(name):
 
 def hold_runner_lock(name):
     """The runner's own lock: -> its fd (kept open for the runner's life), or None when another runner holds it."""
+    qdir(name).mkdir(parents=True, exist_ok=True, mode=0o700)
     fd = os.open(str(qdir(name) / "runner.lock"), os.O_RDWR | os.O_CREAT, 0o600)
     end = time.time() + 3          # `runner_free` holds it for an instant: a starting runner tries a little longer
     while True:
@@ -283,7 +302,8 @@ def own_code(ff):
 def claim_runner(name):
     """Record this process as the repo's runner (it holds `runner.lock`)."""
     me = {"pid": os.getpid(), "start": jobs.proc_start(os.getpid()), "since": jobs.now_iso()}
-    update(name, lambda st: st.update(runner=me))
+    db = mergeq_store.db()
+    db.steady(lambda: db.claim(name, me)) if db else update(name, lambda st: st.update(runner=me))
 
 
 def code_fingerprint():
@@ -358,7 +378,7 @@ def ensure_runner(name):
         return [f"merge queue {name}: no runner: {stopall.line() or pause.line()}"]
     pid = spawn(name)
     lost = st.get("running")
-    ff = (lost or {}).get("ff")
+    ff = (lost or {}).get("ff") or (lost or {}).get("about")
     if ff:
         head = str(ff.get("head") if isinstance(ff, dict) else ff)[:10]
         log_event(name, f"batch {lost.get('id')} found without its runner after its fast-forward: finished if "
@@ -370,9 +390,9 @@ def ensure_runner(name):
 
 def ensure_all():
     out = []
-    for n in names():
+    for n, st in states():
         try:
-            out += ensure_runner(n)
+            out += ensure_runner(n) if needs_runner(st) else []
         except OSError as e:
             out.append(f"merge queue {n}: runner not started: {e}")
     return out
@@ -394,9 +414,9 @@ def items(now=None):
     per result: a watch running while results land prints each), its line in `lines`."""
     now = now or time.time()
     out = []
-    for n in names():
+    for n, st in states():
         newest = {}
-        for r in read(n).get("results") or ():
+        for r in st.get("results") or ():
             if int(r.get("seq") or 0) >= int(newest.get(r["task"], {}).get("seq") or 0):
                 newest[r["task"]] = r
         for r in sorted(newest.values(), key=lambda r: int(r.get("seq") or 0)):

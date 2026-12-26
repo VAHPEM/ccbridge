@@ -38,7 +38,7 @@ def node_bin():
 
 NODE = node_bin()
 # the board's scripts in load order: index.html lists exactly these
-BOARD_JS = ["board_base.js", "board_data.js", "board_model.js", "board_core.js", "board_parts.js", "board_repo_dialog.js", "control.js", "devices.js",
+BOARD_JS = ["transport.js", "board_base.js", "board_data.js", "board_model.js", "board_core.js", "board_parts.js", "board_repo_dialog.js", "control.js", "devices.js",
             "board_plan.js", "board_dialog.js", "machine_live.js", "home_model.js", "home.js", "board.js"]
 # the Terminal tab's parts in load order: board.js loads term.js on the tab's first visit, which loads these
 # add-ons among BOARD_JS: listed and small like the board's files, but the board boots without them (board.js uses
@@ -183,11 +183,11 @@ class CspStatic(unittest.TestCase):
     def test_csp_fetch_only_api(self):
         js = code_only(board_src())
         sites = re.findall(r"\bfetch\s*\(([^,)]*)", js)
-        self.assertEqual(sites, ["path", "liveUrl(", "job.url("], "fetchJSON's env.fetch(path, ...), the live numbers and Home's two polls")
+        self.assertEqual(sites, ["path", "path", "path", "liveUrl(", "job.url("], "transport.js's own, fetchJSON's env.fetch(path, ...), the live numbers and Home's two polls")
         self.assertIn('const URL_ = "/api/machine-live.json";', js)
         self.assertEqual(re.findall(r"\burl: \(\) => ([^,]+),", js), ['"/api/home.json"', '"/api/machine.json?range=" + S.range'])
         self.assertIn('if (!isStr(path) || !path.startsWith("/api/")) throw', js)
-        self.assertIn("window.fetch.bind(window)", js)
+        self.assertIn("fetch: window.ccbTransport.request", js)
         for arg in re.findall(r"\bfetchJSON\(([^)]*)\)", js):
             arg = arg.strip()
             if arg == "path" or arg.startswith("path,"):

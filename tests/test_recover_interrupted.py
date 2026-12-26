@@ -7,6 +7,7 @@ Hermetic: test_recover_pass's fixture (scratch CCBRIDGE_HOME, stand-in boot time
 import json
 import os
 
+import store_both
 from ccbridge import bootinfo, jobs, recover, recover_jobs, stopall, tasks
 from test_recover_pass import entries, env, lost, run, task  # noqa: F401 - `env` is the fixture
 
@@ -104,7 +105,7 @@ def test_not_resumed_stop_all(env, monkeypatch):
     k = cut(env, u)                                 # even without the mark: listed in stopall.json's stopped jobs
     d = stopall.read()
     d["stopped"]["jobs"] = [{"job": j.id, "task": t.id}, {"job": k.id, "task": u.id}]
-    jobs.write_json(stopall.path(), d)
+    store_both.put_doc(stopall.path(), d)
     run(env)
     nothing(env, t, u)
 
@@ -202,7 +203,7 @@ def test_not_resumed_while_stop_all_holds(env):
     cut(env, t)
     d = stopall.read()
     d["state"] = "stopped"
-    jobs.write_json(stopall.path(), d)
+    store_both.put_doc(stopall.path(), d)
     run(env)
     nothing(env, t)
-    assert os.path.exists(stopall.path()) and tasks.Task(t.dir).status() == "needs_orchestrator"
+    assert stopall.stopped() and tasks.Task(t.dir).status() == "needs_orchestrator"

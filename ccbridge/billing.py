@@ -169,6 +169,10 @@ def _pane_key(repo, pane):
 
 def eureka_billing(repo, pane, cfg):
     """An Eureka pane's billing at its (re)start: its own `eureka open --billing`, else config `api_billing`."""
+    from . import eureka_docs, tasks
+    if tasks.on():                                # no answer of the store: never the API unasked
+        own = eureka_docs.billing(repo, pane, unknown=SUB)
+        return own if own in CHOICES else API if cfg.get("api_billing") is True else SUB
     try:
         with open(_store(), encoding="utf-8") as f:
             own = json.load(f).get(_pane_key(repo, pane))
@@ -179,7 +183,12 @@ def eureka_billing(repo, pane, cfg):
 
 def eureka_set(repo, pane, choice):
     """`eureka open --billing api|subscription|config` (config: forget the pane's own choice). Read-modify-write
-    under the file's flock, written atomically. -> the pane's choice before (None: none), to undo a refused open."""
+    under the file's flock, written atomically. -> the pane's choice before (None: none), to undo a refused open.
+    Config `store` on: the document `billing.eureka` under its row's lock (`eureka_docs`)."""
+    from . import eureka_docs, tasks
+    if tasks.on():
+        old = eureka_docs.set_billing(repo, pane, choice if choice in CHOICES else None)
+        return old if old in CHOICES else None
     import fcntl
     path = _store()
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -249,12 +258,15 @@ def pane_argv(spec):
 def spend(days=1, now=None):
     """API jobs per day: [(YYYY-MM-DD, jobs, usd)] for the last `days` days, today first. A job counts on the day it
     was created (its id's date), its cost from its result (Claude Code's `total_cost_usd`, beacon's sum of them)."""
-    from . import jobs
+    from . import jobs, tasks
     today = (now or datetime.datetime.now()).date()
     want = [(today - datetime.timedelta(days=i)).strftime("%Y%m%d") for i in range(days)]
     out = {d: [0, 0.0] for d in want}
     root = jobs.config.jobs_dir()
-    names = os.listdir(root) if root.is_dir() else []
+    if tasks.on():
+        names = [j.id for j in jobs.all_jobs()]
+    else:
+        names = os.listdir(root) if root.is_dir() else []
     for name in names:
         day = name[:8]
         if day not in out:

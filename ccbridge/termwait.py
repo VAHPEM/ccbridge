@@ -20,7 +20,7 @@ import re
 import sys
 import time
 
-from . import config, eureka_ids, proctree, ptyhost, termsess
+from . import config, eureka_ids, proctree, ptyhost, termsess, watch_round
 
 ANSWERS = {"question": (), "permission": ("sent", "esc", "digit"), "elicitation": ("sent", "esc"), "asked": ("sent",)}
 EUREKA_OWN = ("question", "asked")      # a Eureka pane's kinds that are its orchestrator's (`req ask`), never Ve's
@@ -174,7 +174,8 @@ def waiting_events(dirs):
     if not who:
         return {}
     if tasks.on():
-        return _waiting_stored(who)
+        with watch_round.one():         # one look at the jobs for all of them
+            return _waiting_stored(who)
     facts, root, out = boardfacts.Facts(), boardfacts.board_root(), {}
     needs = {}
     for n in facts.doc["needs"]:
@@ -192,17 +193,17 @@ def waiting_events(dirs):
 def _waiting_stored(who):
     """`waiting_events` with the store on, {identity: [pane dirs]}: the same rule over the open tasks' rows. The board's own list
     reads files until its step of the store (docs/design/STORE.md 5, step 4)."""
-    from . import boardfacts, mergeq, orch_aware, pause, repoid_now, store_names, webparts, webread, webruns
+    from . import boardfacts, jobfind, mergeq, orch_aware, pause, repoid_now, store_names, webparts, webread, webruns
     held, queued, renames, root, out = None, set(), repoid_now.rows(), boardfacts.board_root(), {}
-    for name in mergeq.names():
-        batch, queue = boardfacts.queues(mergeq.read(name))
+    for _name, st in mergeq.states():
+        batch, queue = boardfacts.queues(st)
         queued |= {*batch, *queue}
     for tid, d in store_names.open_docs().items():
         dirs = who.get(orch_aware.owner_of(webruns._T(tid, d))) if tid not in queued else None
         rec = webparts._record(d, tid, root, renames) if dirs else None
         if rec is None or rec["run"] is None:
             continue
-        meta, jst = webruns.job_state(rec["jid"]) if rec["jid"] else (None, None)
+        meta, jst = jobfind.state(rec["jid"]) if rec["jid"] else (None, None)
         run = dict(rec["run"], status=webparts.task_status(rec["d"], jst))
         held = held or pause.board_view()
         needs = webruns.needs_of(run, webread.read_graph(f"{root}/{run['id']}/graph.json"), dict(rec, meta=meta, jst=jst), held)

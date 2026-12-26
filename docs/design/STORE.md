@@ -43,16 +43,18 @@ ever held across a subprocess, a network call or a sleep.**
 | path under H | writer | readers | how often | size | kept | fate |
 |---|---|---|---|---|---|---|
 | `jobs/<id>/meta.json` | jobs, recover_jobs | board, resources, stop, digest | 4-8 per job, RMW | 14k / 23k | for ever | table `jobs` |
-| `jobs/<id>/result.json` | runner, jobunit, orch_base | board, digest, finish | once | 685 / 3.6k | for ever | table `jobs` (`result`) |
+| `jobs/<id>/result.json` | jobs (`Job.end`: runner, jobunit, orch_base) | board, digest, finish | once | 685 / 3.6k | for ever | table `jobs` (`result`) |
 | `jobs/<id>/meta.lock` | jobs, recover_jobs | - | each RMW | 0 | for ever | dropped: transaction |
-| `jobs/<id>/stop.requested` | jobs | runner | once per stop | 25 | for ever | table `jobs` (`stop_requested`) |
+| `jobs/<id>/stop.requested` | jobs, for jobstop; jobbrake, while the server is away | runner | once per stop | 25 | for ever | table `jobs` (`stop_requested`) |
+| `jobs/<id>/start.failed` | jobfind (a start that broke while the server was away) | jobs, store_jobs, jobbrake | once, seldom | 200 | until the row has the end | file: written because no row can be; `store_jobs.settle` makes it the row's end |
+| `jobs/<id>/runner.lock` | jobkill; jobbrake (the runner's pid and start time) | runner, jobbrake | once | 30 | for ever | file: a process's life; read while the server is away |
 | `jobs/<id>/runner.pid` | jobs | jobs, stop, recover | once | 7 | for ever | file: written by the detach stub (`-I -S`) before ccbridge is imported |
 | `jobs/<id>/child.pid` | runner | jobs, stop | once | 7 | for ever | table `jobs` (`child_pid`) |
 | `jobs/<id>/stream.jsonl` | runner | digest, view, webusage | every model turn, append | 122k | for ever | file: a worker's transcript |
 | `jobs/<id>/stderr.log` | runner | digest, board | append | 0 / 523 | for ever | file: raw output of a child |
 | `jobs/<id>/watch.out` | runner | view, board | append | 422 / 645 | for ever | file: raw output of a child |
 | `jobs/<id>/out/<n>.txt` | cli_read, helper_read | the worker, by the path it was told | each `ccbridge read -- CMD`, append | at most 50 MB | newest 50 a job | file: raw output of a child |
-| `jobs/<id>/runner.log` | jobs, jobkill | board, digest | append | 77 / 18k | for ever | file: must work when the store does not |
+| `jobs/<id>/runner.log` | jobfind, jobkill | board, digest | append | 77 / 18k | for ever | file: must work when the store does not |
 | `jobs/<id>/setup.log` | orch_base | errors shown by `task` | append | 4.4k / 5.3k | for ever | file: raw output of git and beacon |
 | `jobs/<id>/window.log` | windows | cleanup | macOS only | - | for ever | dropped: an event when closing fails |
 | `jobs/<id>/brief.md` | cli_jobs | runner, by path | once | 23k | for ever | file: the child reads it |
@@ -129,9 +131,9 @@ None here yet; layout from `eureka_store.py`.
 | `eureka/reqs/<id>/req.lock` | eureka_store | - | each RMW | - | for ever | dropped: transaction |
 | `eureka/reqs/<id>/bg.lock` | eureka_store | - | each RMW | - | for ever | dropped: transaction |
 | `eureka/ideas/<id>/idea.lock` | eureka_store | - | each RMW | - | for ever | dropped: transaction |
-| `eureka/sched.json` | eureka_sched | eureka_sched, board | each scheduler round | - | rewritten | table `kv` (`eureka.sched`) |
-| `eureka/sched_ended.json` | eureka_sched | eureka_sched | each round | - | rewritten | table `kv` (`eureka.sched_ended`) |
-| `eureka/sched_closed.json` | eureka_release | eureka_release, eureka_sched | each close | - | 1 day | table `kv` (`eureka.sched_closed`) |
+| `eureka/sched.json` | eureka_docs (eureka_sched) | eureka_sched | each scheduler round | - | rewritten | table `kv` (`eureka.sched`) |
+| `eureka/sched_ended.json` | eureka_docs (eureka_sched) | eureka_sched | each round | - | rewritten | table `kv` (`eureka.sched_ended`) |
+| `eureka/sched_closed.json` | eureka_docs (eureka_release) | orch_reqitems | each close | - | 1 day | table `kv` (`eureka.sched_closed`) |
 | `eureka/sched.lock` | eureka_sched | - | held while a pane starts | - | for ever | file: held across subprocesses |
 | `eureka/pane_wait/<key>.json` | eureka_guard | tick, eureka_guard | while a pane waits for wiring | - | until it starts | table `kv` (`eureka.pane_wait.<key>`) |
 | `eureka_guard.lock` | eureka_guard | - | held over a wiring change | 0 | for ever | file: held across subprocesses |
@@ -158,12 +160,13 @@ None here yet; layout from `eureka_store.py`.
 | `config.json` | config | everything | when Ve changes it | 5.4k | for ever | file: a person edits it |
 | `config.lock` | config | - | each `config` write | 0 | for ever | file: goes with config.json |
 | `resources.lock` | resources | - | every job start | 0 | for ever | file: THE start lock, held across subprocesses |
-| `pause.json` | pause, pause_step, pause_back | every start, board | each pause / resume | 268 | rewritten | table `kv` (`pause`) |
+| `pause.json` | pause, pause_step, pause_back | every start, board | each pause / resume | 268 | rewritten | table `kv` (`<person>/pause`) |
 | `pause-models.json` | pause_ollama | pause_ollama | each app hold | 77 | rewritten | table `kv` (`pause.models`) |
 | `pause.lock`, `pause-on.lock`, `pause-item.lock`, `pause-start.lock`, `pause-step.lock`, `pause-models.lock` | pause, pause_back, pause_step, pause_ollama | - | each pause | 0 | for ever | file: held while processes stop and start |
 | `pause-step.log`, `pause-models.log` | pause_step | a person | append | 26 | for ever | file: output of a detached step |
 | `pause-step.pid`, `pause-models.pid` | pause_step | pause | per step | 7 | rewritten | file: written by the detach stub |
-| `stopall.json` | stopall | restart all, board | each Stop all | - | rewritten | table `kv` (`stopall`) |
+| `stopall.json` | stopall | restart all, board | each Stop all | - | rewritten | table `kv` (`<person>/stopall`) |
+| `<pause or stopall>-<private or wait><-person>.json` | store_brake | pause, stopall | each change of the document with `store=on` | - | rewritten; the waiting one until it is taken in | file: 0600, argv, cwd and environment of background work, a secret; and what a brake did without the server. One that cannot be read is moved to `<file>.corrupt` by the next brake and kept for a look |
 | `stopall.lock`, `restartall.lock`, `stopall.drive.lock` | stopall, stopall_safe | - | held over a Stop all | - | for ever | file: held across subprocesses |
 | `stopall-driver.log` | stopall_safe | a person | append | - | for ever | file: output of a detached step |
 | `stopall-driver.pid` | stopall_safe | stopall_safe | per driver | - | rewritten | file: written by the detach stub |
@@ -181,6 +184,9 @@ None here yet; layout from `eureka_store.py`.
 | `graph-server.kick.json` | boardserver | boardserver | per restart | - | rewritten | file: as above |
 | `graph-server.pid` | boardserver | boardserver, stop, proctree | per start | 7 | rewritten | file: a process's identity |
 | `graph-server.lock` | boardserver | - | held over a start | 0 | for ever | file: held across subprocesses |
+| `run/<name>.json` | boardsock | boardsock, boardserver, boarddial | per start | 150 | rewritten | file: a process's identity, read before a byte is sent |
+| `run/<name>.lock` | boardsock | - | held while the server lives | 0 | for ever | file: the kernel frees it with the process |
+| `run/<name>.sock` | boardsock | every client of the board | per start | 0 | for ever | file: a socket, no data |
 | `graph-server.log` | graphserver | a person | **every request** | 349k in 2.5 h | for ever | file, but only errors, cut at 1 MB: request lines are the "silent logging" Ve wants gone |
 | `autostart.log` | cli_autostart | a person | per login | - | for ever | file: launchd appends to it |
 | `app/window.json` | deskapp | deskapp | when the desktop window closes or changes | 81 | rewritten | file: this screen's window size; read before the board answers |
@@ -190,7 +196,7 @@ None here yet; layout from `eureka_store.py`.
 | `store/<role>.pass` | cli_store | store | once | 49 | for ever | file: a secret |
 | `store/freeze`, `store/freeze.lock` | (new: store_freeze) | every write path | per import / `store off` | - | the marker: until its end; the lock: for ever | file: stops every write, also while the server is down |
 | `before-store-<date>/*`, `replaced-<date>/*` | (new: store_import) | a person; the way back | per import; per `store off` | - | until Ve deletes them | file: the originals |
-| `public/tasks.json`, `public/task-<id>.json` | store_public (step 4: called by the board server) | `task list`, `task show` in the box | after a change | - | rewritten | file: for who cannot reach the store (section 3) |
+| `public/tasks.json`, `public/task-<id>.json`, `public/merge.json` | store_public (step 4: called by the board server) | `task list`, `task show`, `merge status` in the box | after a change | - | rewritten | file: for who cannot reach the store (section 3) |
 | `orders/<id>.json` | - | - | - | - | - | dropped: never built, nobody sends orders to another's runner (3.2) |
 | `ab/<name>.json` | ab_experiment | ab_experiment | each draw, RMW | - | for ever | table `kv` (`ab.<name>`) |
 | `ab/<name>.lock` | ab_experiment | - | each RMW | - | for ever | dropped: transaction |
@@ -744,7 +750,7 @@ SELECT doc->>'kind' AS kind, doc->>'difficulty' AS difficulty, used AS model, co
 | after a crash | **step 6 brings no new recovery:** today's `recover` ends dead jobs (host, pid, start time) and continues them after a reboot, now from the rows. A runner that died without a reboot is shown and continued by hand, as today |
 | **the seam for Temporal** | after the claim's commit, where the runner is started (`jobs.spawn_runner`). As the last stage of all, after a trial, it may watch the job's unit there: a runner that died, a boot, a usage limit that is over. It gets ids only and never orders, claims or holds. Nothing depends on it: without it all of the above stays. Its trial fails: DBOS, or `recover` learns "died without a reboot" |
 | order | the arbiter's (`arbiter_order`: priority, aging, FIFO) stays Python: it sorts the queued rows, the claim takes them by id. It counts amounts too: an older waiting job keeps the room it needs |
-| merge queue | rows locked with `FOR UPDATE SKIP LOCKED`; `merge_one_running` allows one open batch per repo; every write names `runner`, so a replaced runner changes nothing. The runner's `flock` stays: it outlives a server restart, an advisory lock does not |
+| merge queue | the queue's head row locked for each change (6b, section 5); `merge_one_running` allows one open batch per repo; every write names `runner`, so a replaced runner changes nothing. The runner's `flock` stays: it outlives a server restart, an advisory lock does not |
 | advisory locks | only inside a transaction (`pg_advisory_xact_lock`), never over a subprocess |
 | live board | the server keeps one connection with `LISTEN events`; on a signal, and every 30 s, it reads the list again. A lost signal costs 30 s, never a row |
 | a reader's cursor (`watch`) | `(tx, id) > (last_tx, last_id) AND tx < pg_snapshot_xmin(pg_current_snapshot()) ORDER BY tx, id`: a plain `id >` skips rows whose transaction commits late. Messages do not wait for the oldest open transaction: see "Step 7b in two halves". After a dump and load `cursors` starts anew (keys seen are in `doc`) |
@@ -959,14 +965,15 @@ is reachable only inside the container (`docker exec -u postgres`, for the night
 
 | who | what happens |
 |---|---|
-| job runner, end of a job | first writes `H/spool/<job>-<n>.json` (temp file, `fsync`, rename), signed with HMAC-SHA256 by the job's `spool_key`, which it got at the start and keeps in memory; then the row; then it deletes the file. Without a server the file waits. The file cannot be written (disk full): the row is written all the same; only when that fails too the runner gets the error. If the server went away while saving, the row may be there all the same: step 6 looks at the row before it repeats such a `save` (a repeat is a new record) |
+| job runner, end of a job | first writes `H/spool/<job>-<n>.json` (temp file, `fsync`, rename), signed with HMAC-SHA256 by the job's `spool_key`, which it got at the start and keeps in memory; then the row; then it deletes the file. Without a server the file waits. The file cannot be written (disk full): the row is written all the same; only when that fails too the runner gets the error. If the server went away while saving, the row may be there all the same: the runner sends the same record again, and its number in the event's `ref` tells whether the row has it (`store_spool.store`) |
 | a worker's result, its `now` line, a hook's event | already files (`jobs/<id>/`, `logs/inbox/<job>/`): they wait |
 | who takes the spool in | the board server each second, else any command of the trusted side; each file one transaction, `ref` unique: a repeat adds nothing, a wrong signature is refused and shown once (20 new ones per round, the rest in the next rounds). **A signed end beats `lost`**: it replaces that state and its result, also late; a newer job of the task goes on, and the orchestrator gets a `problem` event that both exist |
 | orchestrator commands, a job's start | wait 5 s, then exit 1 and change nothing: `the store is down (no socket at ...). Start it: docker compose -f /srv/stacks/postgres/compose.yaml up -d` |
 | board | keeps the last view with its time and the same sentence in a red bar; tries every second |
-| merge runner | pauses between steps; a merge done in git but not in the table is found again by its commit trailer, never repeated |
+| merge runner | pauses between steps; a merge done in git but not in the table is found again in git by the commit its batch's row named before main moved (6b, section 5), never repeated |
 | the server restarts | connections break; `store.change` runs its transaction again **once**, and only when it holds a `ref` or a `version`, so an answer lost after the commit does no harm |
 | boot | Docker is enabled and the container has `restart: unless-stopped`; then board server (waits for the store up to 60 s); then the whole spool is taken in by `recover` itself, in the same pass and before it judges any job: a job with a spool file, also one it cannot read, is never started again (that one is shown). Store still down: `recover` judges nothing and tries again. Then panes and jobs |
+| Stop all, `pause on` | the emergency brake: they end the running jobs all the same (`jobbrake.py`), found by `runner.pid` with a live process of the noted start time and command line, everybody's; the ends wait in the spool. Everybody else reads the outage as "not known" |
 | disk full, data damaged | the server stops itself; same sentence, and `doctor` names the disk |
 
 Code rules: only `store*.py` import `psycopg2` or hold SQL (a test checks it); the import sits in the function that connects, so a command
@@ -1151,9 +1158,9 @@ today's file code beside its own. A step's number is its name; the order is the 
 | 3 | spool, inbox, intake of `now`; `ccbridge log` without progress lines, `--done` | new `store_spool.py`, `store_intake.py`; `logs.py`, `cli_log.py` | 1 | C |
 | 4 | the views, last: `boardfacts.py` (`plans()`, `needs_you()`, `just_finished()`, `map_counts(since, until)`) from the tables when `store=on`, from the files when off, same shapes; the board server's intake each second, `LISTEN`, red bar and `public/*.json`; "done"; what is left of the Log tab goes (`logread.py`, once the Mast plugin's repo reads nothing through it) | `boardfacts.py`, `mapfacts.py`, `webplans.py`, `graphserver.py`, `webapi.py`, `webparts.py`, `webruns.py`, `webeureka.py`, `webterm.py`, `logread.py`, `overview_logs.py`, `overview_feed.py` | 3, 5, 6, 7a, 7b | C |
 | 5 | (from here on each step fills `person`) tasks, texts, notes, decisions, findings, names, repos behind the functions that exist (`Task.data`, `update`, `read`, `append`), with their events; `routes`; forget, restore, undone start; in the box `task list` / `show` print `public/*.json` | new `store_tasks.py`, `store_plans.py`, `store_names.py`, `store_routes.py`, `store_public.py`, `termback.py`, `repoid.py`, `repoid_rows.py`, `store_repos.py`; `tasks.py`, `box.py`, `localmodel.py`, `cli_parser.py`, `cli_tasks.py`, `cli_ledger.py`, `cli_plans.py`, `cli_repo.py`, `orch_tasks.py`, `orch_plans.py`, `orch_decisions.py`, `orch_adopt.py`, `orch_give.py`, `orch_owner.py`, `orch_review.py`, `orch_trigger.py`, `merge_rule.py`, `next_step.py`, `orch_reqtasks.py`, `review_need.py`, `review_snap.py`, `req_plan.py`, `names.py`, `names_store.py`, `logwho.py`, `termalias.py`, `termforget.py`, `termdelete.py` | 1b, 2 | A |
-| 6 | jobs (`Job.meta`, `update`, `result`), holds with amount and capacity and their claim (`sql step 6`, schema version 4), merge queue, with their events and usage; no new recovery (2.2): today's `recover` takes the spool in first; in the box `merge status` and `resources` print `public/*.json` | new `store_jobs.py`; `store_people.py`, `store_schema.py`, `jobs.py`, `jobunit.py`, `jobtokens.py`, `runner.py`, `resources.py`, `recover.py`, `recover_jobs.py`, `orch_base.py`, `orch_finish.py`, `orch_merge.py`, `mergeq.py`, `mergeq_patch.py`, `cli_merge.py`, `cli_board.py`, `termidle.py`, `termpoll.py`, `windows.py`, `winstart.py`, `jobversion.py`, `otlp_metrics.py`, `otlp_usage.py`, `tracetree.py`, `helper_quiet.py` (reads a running job's kind, start and folder from its meta) | 2, 3, 5 | B |
+| 6 | jobs (`Job.meta`, `update`, `result`), holds with amount and capacity and their claim (`sql step 6`, schema version 4), merge queue, with their events and usage; no new recovery (2.2): today's `recover` takes the spool in first; in the box `merge status` and `resources` print `public/*.json` | new `store_jobs.py`, `store_jobrun.py`, `jobfind.py`, `jobstop.py`, and for the merge queue (6b, built) `store_merge.py`, `mergeq_store.py`, `mergeq_take.py`, `stopall_merge.py`; `mergeq_run.py`, `store_public.py`, `store.py`, `overview_feed.py`, `store_people.py`, `store_schema.py`, `jobs.py`, `jobunit.py`, `jobtokens.py`, `runner.py`, `resources.py`, `recover.py`, `recover_jobs.py`, `orch_base.py`, `orch_finish.py`, `orch_merge.py`, `mergeq.py`, `mergeq_patch.py`, `cli_merge.py`, `cli_board.py`, `termidle.py`, `termpoll.py`, `windows.py`, `winstart.py`, `jobversion.py`, `otlp_metrics.py`, `otlp_usage.py`, `tracetree.py`, `helper_quiet.py` (reads a running job's kind, start and folder from its meta) | 2, 3, 5 | B |
 | 7a | goals, REQs, ideas, background runs, with their events | new `store_eureka.py`; `eureka_store.py`, `eureka_names.py`, `eureka_pane.py`, `orch_goals.py`, `orch_reqs.py`, `req_live.py`, `webterm_eurekas.py` | 1b, 5 | A |
-| 7b | first half: messages, cursors, `orch.status`, `orch.headsup`; second half: the other single documents (`kv`), Eureka's too | new `store_kv.py`, `store_messages.py`, `orch_files.py`; first half: `orch_comm.py`, `orch_headsup.py`, `orch_aware.py`, `plan_notice.py`, `overview_watch.py`, `overview_relay.py`, `watch_cursor.py`, `cli_rules.py`, `cli_orch.py`, `cli_watch.py`; second half: `pause*.py`, `stopall.py`, `launchlog.py`, `jobstray.py`, `ab_experiment.py`, `eureka_sched.py`, `eureka_release.py`, `eureka_guard.py`, `billing.py` | 1b | C |
+| 7b | first half: messages, cursors, `orch.status`, `orch.headsup`; second half: the other single documents (`kv`), Eureka's too | new `store_kv.py`, `store_messages.py`, `orch_files.py`; first half: `orch_comm.py`, `orch_headsup.py`, `orch_aware.py`, `plan_notice.py`, `overview_watch.py`, `overview_relay.py`, `watch_cursor.py`, `cli_rules.py`, `cli_orch.py`, `cli_watch.py`; second half: `store_brake.py`, `stopall_items.py`, `eureka_docs.py`, `pause*.py`, `stopall.py`, `stopall_parts.py`, `reqbg_stopall.py`, `launchlog.py`, `jobstray.py`, `ab_experiment.py`, `eureka_sched.py`, `eureka_release.py`, `eureka_guard.py`, `billing.py` | 1b | C |
 | 8 | Barman on `/backup`, its timer, the first restore drill; the freeze in every write path; import, export, proofs; tests, both directions: a running job or batch refuses and leaves no marker, one that ends meanwhile keeps its end, a waiting spool file is in the export, a bad one stops; import on the Linux workstation, then the Mac; `store=on` | new `store_import.py`, `store_backup.py`, `store_freeze.py`; `cli_store.py`, and the guard's one line where a file is written | 2-7b | A |
 | 9 | two weeks later: the file code and `store=off` go; request lines out of `graph-server.log` | the modules above | 8 | A |
 | 10 | **the split**, still in **one** account: terminal server and board are two servers, core and runner two services of Ve's; the person is an argument in every request and cache key; commands go through the door; `plan give` between two runners (the command and the right to change only what is one's own: stage **names**); sign-in per person, approvals (`sql step 10`, schema version 5); the check for workers in three parts; what 3.2 lists per person; tested with two accounts in a container | new `store_door.py`, `person_runner.py`, `term_server.py`, `deploy/factory/*`; `orch_base.py`, `orch_board.py`, `cli_ledger.py`, `cli_tasks.py`, `cli_merge.py`, `store.py`, `store_people.py`, `store_schema.py`, `runner.py`, `recover.py`, `pause*.py`, `stopall.py`, `graphserver.py`, `webruns.py`, `webterm.py`, `webremote.py`, `termauth.py`, `termws.py`, `cli_plans.py` | 4, 8 | B |
@@ -1219,6 +1226,41 @@ What 5b does otherwise, or decided where nothing was written above:
 - **`public/`**: the parts `task show` prints, each text at most 400 lines and 100,000 characters. Nothing calls `store_public.write` before step 4; until then the
   box says that no file is there. With the store off the box shows no `public/`: files from before would be old.
 
+**Step 6 in three parts.** 6a (built): jobs. 6b: the merge queue. 6c: holds with amounts, capacities, the claim, schema version 4; until then holds are the names in
+`doc.holds` (copied to `wants`), counted from the live rows, and every start checks under `resources.lock()` until its row is written. No new schema version in 6a.
+What 6a does otherwise, or decided where nothing was written above:
+
+- **One class knows where a job lies**: `jobs.Job`. New beside `meta`, `update`, `result`: `change(fn)` (under the lock), `end`, `ask_stop` / `stop_asked`, `child_pid`,
+  `known`, `touched`; `jobs.recorded_live` (who runs, one question) and `jobs.where(key, value)`. `child_pid` and `stop_requested` are keys of `doc`, never part of the meta.
+- **Two ways to write.** The runner (`store_jobrun.Own`) has its row in memory and sends only the fields it sets; its start and its end go through the spool, its other fields
+  only when the row cannot be reached. Everybody else merges fields into the locked row. An end that is recorded stays, only `lost` gives way. A stop is an
+  event at its request ("stop asked for") and one at the end.
+- **The runner begins** only after its row names it (pid and start time, written by the starter after the process is there); not named within 60 s, or its row is over:
+  it starts no child. So a start whose last write failed leaves no worker. A server away later costs it nothing but one short look every 5 s.
+- **An end that neither disk nor row takes** is tried again for 10 minutes. One part of a result over 1 MB is left out, so the record stays under the spool's limit.
+- **`lost` stays a finding of the reader** (row live, runner gone), as with files, after a look into the spool. It is written in one place: another job starts in the same
+  working tree, for `jobs_one_per_tree` allows one live row. `recover` counts such a row as one that died with the reboot.
+- **No answer is an error, never "none"**: `recorded_live` raises, so slots, holds, `cleanup`, the sleep guard and the quiet repositories hold back; a `ccbridge stop`
+  whose request cannot be saved signals nothing. The sweep of strays says what it finds in another folder and kills only what carries the job's tag.
+- **Stop all and `pause on` need no server** (`jobbrake.py`). A runner is taken for a job's only when its pid lives, its command line is that job's and its start time is the
+  one it wrote into its `runner.lock`. The request is the file `stop.requested`, which the runner reads beside its row and copies into the row with the end. A young folder without a
+  runner counts as a start under way. The item has no task until Restart all or Continue can ask the row; what turns out to have ended by itself is not started. Only when `ps`
+  fails too Stop all stays "stopping" and looks again. With 5,000 old folders: one `ps`, 0.1 s. What was stopped is listed as in step 7b (`store_brake.py`: it waits in a file
+  until the server is back), and one sentence of the answer says that everybody's work was stopped; Restart all and Continue refuse until then.
+- **An error of the database is passed on without its detail** (`raise ... from None`): PostgreSQL's detail is the whole failing row, a job's key and argv in it.
+- **A runner found gone** (`Job.status`): first the spool, then the row anew (`store_jobs.again`), never the round's look, which may be older than the end. A round asks once
+  for all rows that run without a runner.
+- **A start that breaks while the server is away** has no runner and no key to sign with: the file `start.failed` in the job's folder ends it. From then on it holds no
+  slot, tree or resource, also while its starter lives; whoever asks for its status next, once the server is back, writes the end `failed` into the row. The same when
+  the row's own COMMIT got no answer: nobody can say then whether there is a row, and one that is there ends by the file.
+- **The usage of a job is measured at its end without a question**: a resumed job's row names the jobs before it (`resumed`) from its start on.
+- **`recover`** at boot waits up to 60 s for the server, also when Stop all's document cannot be read yet (no answer there is "held", not "stopped"), and asks that
+  document again after the wait; it judges only jobs of this machine and this person.
+- **What it costs**: a round asks for the versions of all jobs once, and for the documents that changed. With 5,000 old jobs: board 17 questions, `tick` 49, `watch` 34 (pause and Stop all among them), slots 1, as
+  many as with none (`tests/test_store_jobs_read.py`).
+- **Readers left**: the board's pages (`webruns.py`, `boardfacts.py`, `mapfacts.py`, `webplans.py`, `webeureka.py`) read files until step 4. `jobfind.state` is their
+  `job_state` for everybody else ("No watch armed", quiet repositories).
+
 **Step 7a** (built): `goals`, `reqs`, `ideas`, `bg_runs`, their `texts` and `notes`. What it does otherwise, or decided where nothing was written above:
 
 - **Order of locks**: tasks, `counters`, goals, REQs, ideas. The row `req` of `counters` is held over the look for a REQ's key and its creation; `reqs.key` is
@@ -1235,6 +1277,34 @@ What 5b does otherwise, or decided where nothing was written above:
   the look of the round around it never decides.
 - **Readers left**: the board's pages (`webeureka.py`, `mapfacts.py`, `webapi.py`) read files until step 4. `eureka_release.py`, `eureka_guard.py` and `billing.py` needed no
   change: they get their REQs through `eureka_pane` and `eureka_sched`, and what they write themselves is `kv` (7b).
+
+**Step 6b, the merge queue** (built): `merge_queue`, `merge_batches`, the queue's events. No new schema version. What it does otherwise, or decided where nothing was written above:
+
+- **The queue's head** is the row `mergeq/<repository id>` of `kv`: its folder's name, `seq`, `flakes`, `runner`, what merge by rule keeps beside the entries (`red_main`), and the batches that hold the newest
+  40 results. Every change locks it, after the rows of tasks. So no `SKIP LOCKED`: which task is next depends on all that wait (the arbiter's order), and one lock per repository is
+  what `mergeq.update` promises: one read-modify-write, a `seq` that is unique and rises.
+- **A result** is in `doc` of the batch it came from (`results`): the tables have no column for it, and a batch's row is kept for ever.
+- **What is about to be merged** (`about`: commit, tree, branch, tasks) is written into the batch's row right before main moves. The next runner asks git whether that commit is on the branch and holds the
+  tested tree: then the tasks are closed, nothing is tested or merged again; else the batch is run again and is not called merged. A trailer would not do: a task's commit carries it before it is merged.
+- **The runner waits** in the connection, as long as it takes (everybody else is told after 5 s), and says so in `runner.log` every 10 minutes. A step whose transaction broke is done again. The suite goes on;
+  its pid is written down once the server is back, and its time limit counts from its start.
+- **A runner that was replaced** learns it under the lock at its next change, writes nothing and ends; the last such look is the one right before main moves. It asks also before
+  it builds in or clears `wt` (also after the short list), one folder for all runners of the queue, and leaves it alone when it is the new one's.
+- **Asked again, not failed:** in the runner a lock that somebody holds longer than `lock_timeout` (`store.Held`: nothing was changed), a connection that breaks while it opens, and an unanswered
+  "was this COMMIT saved?" are asked until there is an answer; a step whose saving nobody can tell is never repeated.
+- **Work written into a worktree while the runner waits**: the branches and worktrees are looked at once more after the last question to the store before main moves (changed: tested again), and
+  once more right before a merged task's worktree is removed (changed: worktree and branch stay, and the finish says so:
+  "done" and the finish's note are one transaction, as a finished task is not closed again).
+- **Whose queues**: `merge status`, the watch and the board leave out the queue of another person's private repository; the runner and `update` see every one; Stop all takes the batches of the caller's own tasks (7b), without the server everybody's of this home.
+- **Stop all without the server** (`stopall_merge.py`): the batch is in the store, the runner is found without it. It holds `mergeq/<repo>/runner.lock` for its life and writes its pid and start time into it
+  (`runner.pid` will not do: a second start overwrites it). Both must fit, else nothing is touched and it is said. The runner is frozen, a step of its own (git) is let through to its end, then all
+  below it (suite, verify commands, helpers) is frozen too, look after look until one finds nobody new, and killed with the runner; a board server it started lives on. The batch's row stays open: the next runner takes the batch up again, no task is called failed.
+  What it returns has the shape `stopall_parts` has (`batch`: None); the list of what was stopped is `store_brake`'s (7b).
+- **A push to the phone** goes out after the change was saved, not from inside it.
+- **`merge status --log`** prints the newest 200 lines of the queue's log (both settings); with the store on the status names that command where it named the file. In the box `merge status` prints
+  `public/merge.json`, without the log; nothing calls `store_public.write` before step 4.
+- **One question for all queues** a round (`mergeq.states`). Reader left: `mapfacts.py` (step 4).
+- **The client**: the runner is started by the Python that runs ccbridge and finds the client as every process does (`store.client`, on the first connection). The suite's Python has none and needs none.
 
 **Step 7b in two halves.** First half (built): `store_kv.py`, messages, the cursors of `watch`, `inbox`, the Overview, the plan notices and the rule cards, the relays,
 `orch.status`, `orch.headsup`. Second half: `pause`, `stopall`, `launchlog`, `jobstray`, `ab_experiment`, and Eureka's single documents (`eureka/sched*.json`,
@@ -1264,6 +1334,33 @@ What 5b does otherwise, or decided where nothing was written above:
   them, and never drops what is about somebody else's private repository.
 - No document or cursor of this half belongs to a repository; messages to `repo:<name>` find it by its id (`repoid.name`).
 - Rows of tasks are locked before documents, documents before cursors.
+
+The second half (built) does otherwise, or decided:
+
+- **Secrets stay out of the database**: every role reads `kv`, so a `pause` or `stopall` row has of background work only what finds the process again (kind,
+  pid, start, group, tree, label, run, task) and the name of a 0600 file (`store_brake`: `pause-private-ve.json`) with argv, cwd, environment, its shown name and the
+  error texts. The file is written before the row. `stopall.notrec` has only the label of a launchd job, `stray_ack` no command line. None of it is in an event or a log line.
+- **No answer holds every start**: `pause.read` and `stopall.read` say `down`, `line()` says "held, nothing new starts: ...". It cuts nothing that runs, also when the server goes between two looks (`stopall.cutting`).
+- **The brake works without the server**: `pause on` and Stop all stop what runs in this home (REQ runs and checks are then found by `ps`, and only those whose own
+  environment names this home; one that does not say it is left running and named in the errors), and the document as they
+  left it waits in `pause-wait-<person>.json` (0600) with the one it began from. The next change that reaches the server, or the next round, takes it in within its own
+  transaction; the row keeps its id, so nothing is taken in twice. Had the row changed meanwhile, both lists are kept. What a start came to is noted the same way; to begin one,
+  `pause off` and Restart all need the server and say so.
+- **A COMMIT without an answer** leaves both halves in the private file, the change ("doc") and what was there before ("old"). Without the server the brake goes on from "old", which
+  is certain: the change is made once more and waits, and joins a row that has it or not. So nothing stopped is forgotten and nothing started is started again.
+- **An unreadable private or waiting file** holds every start, and `pause off` and Restart all refuse; but Stop all and `pause on` move it to `<file>.corrupt`, say so
+  in their errors and the log, and stop all the same. Work stopped before then may be missing from the list, or has no command line to start it by.
+- **Whose work**: with the store, Stop all and `pause` take the jobs, checks, merge batches and REQ runs of the caller's own tasks; what has no task (panes, bare jobs, VMs, other
+  background work) is this home's, so the caller's. The machine's own: a loaded Ollama model leaves the memory for anybody's pause, once for each; leftover processes are nobody's to stop.
+  The hold of an open app (`pause_apps`) pauses only the REQ runs of the person whose app it is.
+  Whose a task is cannot be asked while the server is away: then the brake stops everybody's work of this home (decided 26 Dec 2026: it is the emergency brake), keeps it
+  listed so that it comes back, and its answer says that it could not tell the people apart. Work of another ccbridge home is never touched, with the server or without.
+- **The lock files stay**; `eureka_billing.json.lock`, `ab/<name>.lock` and `stray_ack.lock` gave way to the row's lock. A draw joins the transaction that makes its task, so a task that was not made uses up none.
+- **`eureka_docs.py`** has all of Eureka's single documents. The three of the scheduler and the billing are the machine's, one row each; an entry begins with a person:
+  the round's (`sched`, `sched_ended`), else the pane's (its owner's name, the shared pane: whose process it is). Repositories stand there by id, a marker also has its path.
+- **Without an answer** the scheduler's notes are not saved (a line may be logged twice), a close counts as just made (no false alarm), and a pane runs on the subscription, never on the API unasked.
+- **Rounds** look before they change, so an idle one writes nothing: `pause_step` asks at most 4 questions, a round of the scheduler a fixed number, however many REQs wait (tests count both).
+- Not built here: the scheduler still goes over everybody's REQs, as in 7a; that a round serves one person's comes with step 10.
 
 ### 5.1 The core gets its own account
 

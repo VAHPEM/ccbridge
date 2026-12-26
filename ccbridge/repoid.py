@@ -394,8 +394,8 @@ def leave(clone):
 
 
 def _state(folder):
-    from . import jobs
-    st = jobs.read_json(config.home() / "mergeq" / folder / "state.json", None)
+    from . import jobs, mergeq
+    st = mergeq.read(folder) if _stored() else jobs.read_json(config.home() / "mergeq" / folder / "state.json", None)
     return st if isinstance(st, dict) else {}
 
 

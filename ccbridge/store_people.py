@@ -81,6 +81,20 @@ def person(tx, pid):
     return rows[pid]
 
 
+def authors(tx):
+    """{person: {"name", "email"}} of all, also of one who left, that have a git name and an address on record."""
+    return {p["id"]: {"name": p["git_name"], "email": p["git_mail"]}
+            for p in tx.all("SELECT id, git_name, git_mail FROM people WHERE git_name <> '' AND git_mail <> ''")}
+
+
+def set_author(tx, pid, name, email, by):
+    """`authors`, one person's: both, or None and None. The event names no address."""
+    person(tx, pid)
+    tx.run("UPDATE people SET git_name = %(name)s, git_mail = %(mail)s, version = version + 1 WHERE id = %(id)s",
+           {"id": pid, "name": name, "mail": email})
+    _note(tx, by, f"the git name and address of {pid}'s commits were {'set' if name else 'cleared'}")
+
+
 def writer(what):
     """(a writer, the caller's id) for a command about `what`; refused in a worker and while the store is off."""
     orch_base.refuse_inside_worker()
@@ -105,6 +119,15 @@ def _note(tx, by, text, **more):
 def sees_sql(column):
     """The condition for a list's WHERE: `column` (a `repo`) is no private repository of somebody else than %(person)s."""
     return f"NOT EXISTS (SELECT 1 FROM repos seen WHERE {column} IN (seen.key, seen.path) AND seen.person <> %(person)s)"
+
+
+def sees_folder_sql(*columns):
+    """`sees_sql` for rows that name a folder and no `repo`: none of `columns` is, or lies below, a folder such a repository has or had (each clone)."""
+    paths = " UNION ALL ".join(["SELECT seen.path"] + [
+        f"SELECT c->>'path' FROM jsonb_array_elements(coalesce(seen.doc->'{k}', '[]')) c" for k in ("clones", "left")] + [
+        "SELECT w FROM jsonb_array_elements_text(coalesce(seen.doc->'was', '[]')) w"])
+    under = " OR ".join(f"{c} = a.path OR starts_with({c}, a.path || '/')" for c in columns)
+    return f"NOT EXISTS (SELECT 1 FROM repos seen, LATERAL ({paths}) a(path) WHERE seen.person <> %(person)s AND ({under}))"
 
 
 def owners_sql(*columns):

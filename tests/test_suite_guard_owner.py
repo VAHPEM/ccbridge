@@ -5,10 +5,8 @@ of the run writes there fails one test, once, by name. Whole inner pytest runs w
 made-up "real home" (`term_guard.real_homes`, `termsess.OWN_HOME`); the user's own folder is never named."""
 import json
 import os
-import shutil
 import subprocess
 import sys
-import tempfile
 import textwrap
 import time
 import unittest
@@ -19,6 +17,7 @@ import pytest
 
 import leftovers
 import term_guard
+import tmp_owner
 from term_helpers import ROOT
 
 from ccbridge import config, proctree, termlaunch, termsess
@@ -60,8 +59,8 @@ def wait_for(path, within=60):
 
 class Case(unittest.TestCase):
     def setUp(self):
-        self.base = Path(tempfile.mkdtemp(prefix="ccbo", dir="/tmp"))
-        self.addCleanup(shutil.rmtree, self.base, True)
+        self.base = Path(tmp_owner.folder("ccbo", dir="/tmp"))
+        self.addCleanup(tmp_owner.remove, self.base)
         self.home = self.base / "real"
         (self.home / "term").mkdir(parents=True)
         self.env = dict(os.environ, PYTHONPATH=os.pathsep.join(

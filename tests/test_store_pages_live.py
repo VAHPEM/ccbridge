@@ -256,6 +256,8 @@ def test_store_pages_live_outage_every_page_is_the_last_one_marked_old(board):
             old, new = json.loads(good[p].body), json.loads(h.body)
             for d in (old, new):
                 d.pop("generated", None)
+                for r in d.get("runs") or () if p.startswith("runs") else ():
+                    r.pop("duration_s", None)               # by the clock: a page asked for after it may have built a newer runs.json
             assert new == old, p
     webwriter.stop_all()
     for p in pages:                                         # and back, without a restart

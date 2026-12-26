@@ -58,9 +58,9 @@ def steady(fn):
     return rows.steady(fn) if rows else fn()
 
 
-def sign(fd):
-    """Store on: who holds `runner.lock` (`fd`), written into it, for Stop all while the server is away (`stopall_merge`)."""
-    if db():
+def sign(fd, always=False):
+    """Store on, or `always`: who holds the lock `fd`, written into it, for Stop all, also while the server is away (`stopall_merge`)."""
+    if always or db():
         import json
         import os
 

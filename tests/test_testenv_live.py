@@ -13,6 +13,7 @@ from pathlib import Path
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import box_hides  # noqa: E402
 import disk_dir  # noqa: E402
 from testenv_world import ENV, World, end, wait_for, write  # noqa: E402
 
@@ -70,7 +71,7 @@ def ready():
 @contextlib.contextmanager
 def live_world():
     if not ready():
-        pytest.skip(f"no Docker, or {BASE} is not on this machine")
+        pytest.skip(box_hides.why(f"no Docker, or {BASE} is not on this machine"))
     name = f"livetest{secrets.token_hex(4)}"         # not the pid: two suites with a private /tmp may have the same
     with disk_dir.folder() as d:                    # the containers mount the snapshots in it
         world = make_world(d, name)

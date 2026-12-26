@@ -195,6 +195,14 @@ def since(make, at):
     return [(make(i), {k: v for k, v in json.loads(x[2]).items() if k not in HIDDEN}) for i, x in got.items()]
 
 
+def bare(at):
+    """[(person, when it ended, folder, beacon run, stored usage)] of the jobs without a task that ended at `at` (seconds) or later; one question.
+    None that ran in another person's private repository: its sums and its name are nobody else's."""
+    me, seen = (watch_round.kept() or {}).get("me") or store_people.me(store_tasks._Rows()), store_people.sees_folder_sql("j.cwd", "j.doc->>'cwd'")
+    return [tuple(json.loads(r["row"])) for r in _rows("SELECT jsonb_build_array(j.person, extract(epoch FROM j.ended)::float8, j.doc->'cwd', j.doc->'beacon_run', j.result->'usage')::text AS row "
+            f"FROM jobs j WHERE j.ended >= to_timestamp(%(at)s) AND coalesce(j.doc->>'task', '') = '' AND {seen}", {"at": at, "person": me})]
+
+
 def last_starts(ids):
     """{task: when its latest job was started, in seconds} of the tasks `ids`; one question."""
     return {r["task_id"]: r["at"] for r in _rows("SELECT task_id, extract(epoch FROM max(claimed))::float8 AS at FROM jobs WHERE task_id = "

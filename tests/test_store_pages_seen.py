@@ -54,10 +54,15 @@ def rows_of(w, repo, tid, person, hidden=False):
 
 def private(w):
     """The rows of `ana` in a repository of hers alone."""
-    w.db.admin("INSERT INTO repos (key, path, name, person, doc) VALUES ('k-ana', %s, %s, 'ana', '{}')", (f"/x/{SECRET}", SECRET))
+    w.db.admin("INSERT INTO repos (key, path, name, person, doc) VALUES ('k-ana', %s, %s, 'ana', %s)", (f"/x/{SECRET}", SECRET, json.dumps(
+        {"clones": [{"machine": None, "path": f"/x/{SECRET}"}, {"machine": None, "path": f"/y/{SECRET}2"}], "was": [f"/z/{SECRET}3"]})))
     rows_of(w, "k-ana", "t-ana", "ana")
     w.db.admin("INSERT INTO events (kind, from_role, actor, trust, repo, text, person, ref) VALUES ('needs-ve', 'orchestrator', 'x', 'orchestrator', 'k-ana', %s, "
                "'ana', 'log:ana')", (SECRET,))
+    for i, cwd in (("j-bare", f"/x/{SECRET}"), ("j-sub", f"/x/{SECRET}/sub"), ("j-clone", f"/y/{SECRET}2"), ("j-was", f"/z/{SECRET}3/a")):     # no task: `usage_people`
+        w.db.admin("INSERT INTO jobs (id, kind, state, host, doc, result, person, created, ended) VALUES (%s, 'claude', 'done', %s, %s, %s, 'ana', now(), now() - interval '1 hour')", (
+            i, store.host(), json.dumps({"id": i, "kind": "claude", "cwd": cwd, "created_ts": w.now - 200, "ended_ts": w.now - 100}),
+            json.dumps({"usage": {"input": 5, "output": 1, "total": 6, "sessions": 1, "usd": 9.0}})))
     w.db.admin("INSERT INTO reqs (id, state, title, repo, person, doc, created, updated) VALUES ('REQ-9', 'working', 'q', 'k-ana', 'ana', %s, now(), now())", (json.dumps({
         "id": "REQ-9", "kind": "experiment", "state": "working", "question": SECRET, "repo": f"/x/{SECRET}", "created": "2026-12-24T10:00:00+0700",
         "tasks": ["t-ana-run"]}),))
@@ -106,6 +111,7 @@ def test_store_pages_seen_the_owner_sees_her_rows(two):
     store_both.works_for(w.db, "ana")
     got = everything(w.runs)
     assert "t-ana-run" in {r["id"] for r in got["runs.json"][1]["runs"]} and "REQ-9" in {r["id"] for r in got["eureka.json"][1]["reqs"]}
+    assert {p["person"]: p["total_7d"]["total"] for p in got["runs.json"][1]["usage"]["people"]}["ana"] == 24
     assert SECRET in json.dumps(got["overview"]) and SECRET in json.dumps(got["map.json?range=today"]) + json.dumps(got["home.json"])
 
 

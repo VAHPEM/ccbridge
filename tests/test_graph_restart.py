@@ -8,7 +8,6 @@ import os
 import shutil
 import subprocess
 import sys
-import tempfile
 import threading
 import time
 import unittest
@@ -16,6 +15,7 @@ from pathlib import Path
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import tmp_owner  # noqa: E402
 from board_http import allow_board  # noqa: E402
 
 from ccbridge import boardserver, boardsock, graphserver, ledgerio  # noqa: E402
@@ -49,8 +49,8 @@ def other_board(folder, home, runs, first="", **env):
 
 class GraphBase(unittest.TestCase):
     def setUp(self):
-        self.tmp = Path(tempfile.mkdtemp(prefix="ccbridge-graph-"))
-        self.addCleanup(shutil.rmtree, self.tmp, True)
+        self.tmp = Path(tmp_owner.folder("ccbridge-graph-"))
+        self.addCleanup(tmp_owner.remove, self.tmp)
         self.home, self.runs = self.tmp / "home", self.tmp / "runs"
         (self.runs / "r1").mkdir(parents=True)
         (self.runs / "r1" / "graph.json").write_text('{"schema": "graph", "nodes": []}')

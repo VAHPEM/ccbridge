@@ -5,7 +5,8 @@ queue holds work and none runs (a batch whose runner died is re-run from the sta
 import os
 import time
 
-from . import jobs, merge_gate, mergeq, mergeq_clones, mergeq_store, mergetry, orch_ident, orch_owner, orch_person, repoid, review_need, tasks
+from . import (joinmerge, jobs, merge_gate, mergeq, mergeq_clones, mergeq_outside, mergeq_store, mergetry, orch_ident, orch_owner,
+               orch_person, repoid, resources, review_need, tasks)
 from .orch_base import OrchestratorError, refuse_inside_worker
 from .orch_finish import finish_checks
 
@@ -31,8 +32,9 @@ def refuse_conflict(t, cfg, name):
         ref, of = (got[0][:12], f" of {home}") if other else (main, "")
         more = f" (+{len(got[1]) - 10} more)" if len(got[1]) > 10 else ""
         raise OrchestratorError(f"refused: {t.id} does not merge on {main}{of} {got[0][:10]}, conflict in "
-                                f"{', '.join(got[1][:10])}{more}. Merge {ref} in its worktree (`git merge --no-commit "
-                                f"--no-ff {ref}`, resolve, leave it staged), then `ccbridge merge enqueue {t.id}` "
+                                f"{', '.join(got[1][:10])}{more}. `ccbridge task join-main {t.id}` merges {ref} into its worktree "
+                                "and starts its worker on the conflict (a worker outside the box may do it itself: `git merge --no-commit "
+                                f"--no-ff {ref}`, resolve, leave it staged); then `ccbridge merge enqueue {t.id}` "
                                 "again. Nothing was changed")
 
 
@@ -87,6 +89,7 @@ def enqueue(t, cfg, trailers=None, message=None, rule=BY_HAND):
             " (its batch runs already: the commit message stays)" if where == "batch" and (message or trailers) else "")
                 ] + mergeq.ensure_runner(name) + warn
     from . import next_shadow
+    told = joinmerge.stage(t)
     refuse_conflict(t, cfg, name)
     warn = warned()
     queued = (lambda: None) if rule else next_shadow.before_queue(cfg, t)
@@ -105,14 +108,17 @@ def enqueue(t, cfg, trailers=None, message=None, rule=BY_HAND):
             return False
         st["queue"].append(entry)
         return len(st["queue"])
-    with tasks.together([t]):
-        pos = mergeq.update(name, fn)
-        if pos is False:
-            raise OrchestratorError(f"task {t.id} is already in the merge queue of {name}")
-        queued()
-        t.note(f"merge queue: enqueued in {name} (position {pos})")
-        t.log_decision(("by rule: " if rule else "") + "merge enqueue", t.id, f"queue={name}; position={pos}", "")
-    return [f"queued {t.id} in the merge queue of {name} (position {pos}); `ccbridge watch --task {t.id}` says "
+    with resources.lock():                  # `task join-main` holds it while it changes the worktree, and looks at the queue under it
+        if why := joinmerge.refusal(t):
+            raise OrchestratorError(f"refused: {why}")
+        with tasks.together([t]):
+            pos = mergeq.update(name, fn)
+            if pos is False:
+                raise OrchestratorError(f"task {t.id} is already in the merge queue of {name}")
+            queued()
+            t.note(f"merge queue: enqueued in {name} (position {pos})")
+            t.log_decision(("by rule: " if rule else "") + "merge enqueue", t.id, f"queue={name}; position={pos}", "")
+    return told + [f"queued {t.id} in the merge queue of {name} (position {pos}); `ccbridge watch --task {t.id}` says "
             "merge_done / merge_failed / merge_conflict"] + mergeq.ensure_runner(name) + warn
 
 
@@ -217,6 +223,7 @@ def status_of(n, st, log=False):
                    + ("" if alive else " (runner gone: the next tick / watch / enqueue re-runs it)"))
     for res in (st.get("results") or [])[-STATUS_RESULTS:]:
         out.append(f"  {res.get('when')} {mergeq.event_line(res)}")
+    out += [f"  {ln}" for ln in mergeq_outside.lines(st)]
     path = mergeq.qdir(n) / "events.log"
     if log:
         out += [f"  {ln}" for ln in mergeq_store.log_tail(n)]

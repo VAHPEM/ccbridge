@@ -8,15 +8,14 @@ import builtins
 import contextlib
 import io
 import os
-import shutil
 import subprocess
 import sys
-import tempfile
 import time
 import unittest
 from pathlib import Path
 from unittest import mock
 
+import tmp_owner
 from ccbridge import jobs, names, names_store, orch_ident, tasks, termctx, termidle, termpoll, termscan, termsess, \
     termwait
 
@@ -25,8 +24,8 @@ class Base(unittest.TestCase):
     PANES = (0, 1, 2, 3, 7)
 
     def setUp(self):
-        self.tmp = Path(tempfile.mkdtemp(prefix="ccbridge-tpn-"))
-        self.addCleanup(shutil.rmtree, self.tmp, True)
+        self.tmp = Path(tmp_owner.folder("ccbridge-tpn-"))
+        self.addCleanup(tmp_owner.remove, self.tmp)
         self.home = self.tmp / "home"
         env = mock.patch.dict(os.environ, {"CCBRIDGE_HOME": str(self.home)})
         env.start()

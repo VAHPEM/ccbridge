@@ -92,6 +92,10 @@ def fill(db, tasks, jobs, first=0):
              "now(), now() FROM generate_series(1, %s) n ON CONFLICT DO NOTHING", ((first + tasks) // 20,))
     db.admin("INSERT INTO events (kind, from_role, actor, trust, text, person, ref) SELECT CASE WHEN n %% 2 = 0 THEN 'needs-ve' ELSE 'milestone' END, "
              "'orchestrator', 'pane 1', 'orchestrator', 'line ' || n, 've', 'log:' || random() FROM generate_series(1, %s) n", (tasks,))
+    store_both.works_for(db, "ve")              # two people: `usage_people` sums
+    db.admin("INSERT INTO jobs (id, kind, state, host, cwd, doc, result, person, created, ended) SELECT 'b' || n, 'claude', 'done', %s, '/x/repo' || n %% 5, "
+             "jsonb_build_object('id', 'b' || n, 'kind', 'claude', 'cwd', '/x/repo' || n %% 5), '{\"usage\": {\"input\": 5, \"output\": 1, \"sessions\": 1}}', "
+             "CASE n %% 2 WHEN 0 THEN 've' ELSE 'ana' END, now(), now() - interval '1 hour' FROM generate_series(%s, %s) n", (store.host(), first, first + tasks - 1))
 
 
 @pytest.fixture
@@ -226,9 +230,10 @@ def test_store_pages_cost_of_questions_is_fixed(world, capsys):
     graph(root)
     fill(db, 150, 600)                          # every kind of row is there: old jobs, a plan without an owner
     few = cost(root, True), cost(root, False)
-    assert len(ask("runs.json", root)["runs"]) == 150
+    doc = ask("runs.json", root)
+    assert len(doc["runs"]) == 150 and {p["person"] for p in doc["usage"]["people"]} == {"ana", "ve"}
     fill(db, 450, 5000, first=150)
-    assert db.admin("SELECT (SELECT count(*) FROM tasks), (SELECT count(*) FROM jobs)") == [(600, 5000)]
+    assert db.admin("SELECT (SELECT count(*) FROM tasks), (SELECT count(*) FROM jobs WHERE task_id IS NOT NULL)") == [(600, 5000)]
     many = cost(root, True), cost(root, False)
     assert len(ask("runs.json", root)["runs"]) == 600
     grown = [(when, p, a[p], b[p]) for when, a, b in zip(("first", "again"), few, many) for p in a if b[p] > a[p]]

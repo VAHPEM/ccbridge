@@ -253,7 +253,7 @@ def test_helper_quiet_shown_on_the_board_row_only_never_an_item_or_a_signal(boar
     v = orch_board.task_view(config.load(), t)
     assert v["quiet"]["min"] == 60
     rows = webruns.runs_doc(str(run.parent), time.time())["runs"]
-    assert [x["quiet"] for x in rows] == ([] if tasks.on() else [v["quiet"]])       # runs.json lists no task of the tables yet
+    assert [x["quiet"] for x in rows] == [v["quiet"]]
     assert orch_board.attention(v) is None and orch_board.signals(v) == []       # watch, tick's wake-up and notices go by these
     write(run / "graph.json", {"nodes": [{"id": "P1", "kind": "problem", "status": "in_progress", "evidence": [{"ts": time.time()}]}]})
     assert "quiet for" not in orch_board.board_items(config.load())[0]

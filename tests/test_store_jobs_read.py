@@ -162,7 +162,7 @@ def test_store_jobs_read_off_is_the_files_and_no_client(tmp_path):
     assert (m["status"], m["a"], m["holds"], m["exit_code"]) == ("done", 1, ["card"], 0) and not (home / "store").exists() and not (home / "spool").exists()
 
 
-BOTH = {"jobs", "boardrows", "termback", "termforget", "termidle", "termpoll", "otlp_usage", "tracetree", "jobfind", "tasks"}      # they ask `tasks.on()` first
+BOTH = {"jobs", "boardrows", "termback", "termforget", "termidle", "termpoll", "otlp_usage", "tracetree", "jobfind", "tasks", "usage_people"}      # they ask `tasks.on()` first
 
 
 def test_store_jobs_read_nobody_else_reads_a_jobs_record_from_its_files():

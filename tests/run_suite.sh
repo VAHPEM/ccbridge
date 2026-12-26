@@ -10,6 +10,9 @@
 #     Core ids are relative (`tests/...`); a plugin checkout's ids are printed absolute (`<checkout>/tests/...`) in
 #     the FAILED / ERROR lines, so they re-run from this cwd too. A leading `--` is ignored: the queue's command is
 #     `tests/run_suite.sh --` (its re-run drops trailing relative paths that exist in the tree: the script itself).
+#   --outside [FILE or test id ...]: what the box hides from the merge suite (the user's systemd, Docker), run outside the
+#     box after the merge (config `merge_outside`); no FILE: all of `tests/OUTSIDE_BOX`. Core tests only, two files at a time.
+#     SIGTERM ends every process of the run (tests/run_parallel.py).
 # Exit non-zero if any part fails or a needed checkout is missing (one line naming its variable).
 #
 # Private /tmp (Linux), only on request: the script starts itself again, once, under bwrap with an empty tmpfs of 4 GB on
@@ -27,6 +30,20 @@ PYTEST=(python3 -m pytest -q -p no:cacheprovider)
 export CCBRIDGE_MAST_SRC="${CCBRIDGE_MAST_SRC:-$(sibling "$TREE" ccbridge-mast)}"
 export CCBRIDGE_TOKAUDIT_SRC="${CCBRIDGE_TOKAUDIT_SRC:-$(sibling "$TREE" ccbridge-tokaudit)}"
 [ "${1-}" = "--" ] && shift
+if [ "${1-}" = "--outside" ]; then
+    shift
+    FILES=(--files)
+    for id in "$@"; do
+        case $id in *::*) FILES=() ;; esac      # single tests: exactly those
+    done
+    if [ $# -eq 0 ]; then
+        while read -r f _; do
+            case $f in ''|'#'*) ;; *) set -- "$@" "$f" ;; esac
+        done < tests/OUTSIDE_BOX
+    fi
+    [ $# -gt 0 ] || { echo "run_suite: tests/OUTSIDE_BOX names no file" >&2; exit 2; }
+    exec python3 tests/run_parallel.py ${FILES[@]+"${FILES[@]}"} -j 2 --times "${TMPDIR:-/tmp}/ccbridge-suite-times-outside.json" "$@"
+fi
 JOBS=${CCBRIDGE_SUITE_JOBS-}
 if [ -z "$JOBS" ]; then
     JOBS=$(($(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 2) / 2))

@@ -7,8 +7,9 @@ import os
 import re
 import shutil
 import subprocess
-import tempfile
 import unittest
+
+import tmp_owner
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 WEB = os.path.join(ROOT, "ccbridge", "web")
@@ -70,7 +71,7 @@ def run_node(body, timeout=60, tz="UTC"):
     script = ("const H = require(%s); const B = H.board;\n(async () => {\n%s\n})().then("
               "(v) => { process.stdout.write(JSON.stringify(v === undefined ? null : v)); },"
               "(e) => { process.stderr.write(String(e && e.stack || e)); process.exit(1); });\n") % (json.dumps(HARNESS), body)
-    with tempfile.TemporaryDirectory() as d:
+    with tmp_owner.TemporaryDirectory() as d:
         path = os.path.join(d, "t.js")
         with open(path, "w", encoding="utf-8") as f:
             f.write(script)

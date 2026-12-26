@@ -51,7 +51,8 @@ def follow(name, bid, ff):
             _fetch(clone, ff["repo"], f"refs/heads/{branch}")
             if worktree.current_branch(clone) == branch:
                 ok, why = worktree.can_merge(clone, branch)
-                p = worktree.git(["merge", "--ff-only", "--no-overwrite-ignore", "-q", ff["head"]], clone, check=False) if ok else None
+                p = worktree.git(["merge", "--ff-only", "--no-overwrite-ignore", "-q", ff["head"]], clone, check=False,
+                                 filters=True) if ok else None
             else:                                           # not checked out: git refuses what is no fast-forward
                 why, p = "", worktree.git(["fetch", "-q", "--no-tags", os.path.realpath(ff["repo"]), f"refs/heads/{branch}:refs/heads/{branch}"],
                                           clone, check=False)

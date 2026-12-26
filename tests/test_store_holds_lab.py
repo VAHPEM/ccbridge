@@ -1,11 +1,13 @@
 # -*- coding: utf-8 -*-
 """The lab's rules for holds, in both settings (docs/design/STORE.md 2.2; step 6c). What a name stands for is `resources.reach`'s word alone, for files and
 rows alike: the names of today collide with themselves only, and a rule that joins or shuts out names is kept by the claim too."""
+import json
+
 import pytest
 import store_both
 import test_lab_third_machine
 import test_resources
-from ccbridge import jobs, orch_base, resources
+from ccbridge import config, jobs, orch_base, resources
 from test_store_holds_claim import held
 from test_store_holds_start import begin, clean, task                           # noqa: F401 - `clean` is a fixture
 from test_store_tasks_core import on                                            # noqa: F401 - a fixture
@@ -135,3 +137,33 @@ def test_store_holds_lab_the_claim_keeps_tools_and_the_whole_lab_apart(on, tmp_p
     assert not run(tools[0]) and tools[0].status() == "queued"
     free.last_job.end("done", {"status": "done"})
     assert held(on) == [] and run(tools[0])
+
+
+@pytest.mark.parametrize("free_first", [True, False])
+def test_store_holds_lab_free_mode_takes_the_whole_of_each_machine(on, tmp_path, free_first):      # noqa: F811
+    """An amount given for a machine leaves no room beside a task in free mode, however many the machine is set up for."""
+    p = config.home() / "config.json"
+    c = json.loads(p.read_text()) if p.exists() else {}
+    p.write_text(json.dumps(dict(c, resources={"kali": {"capacity": 2, "unit": "job"}, "card": {"capacity": 9, "unit": "GB"}})))
+    one, two = task(tmp_path, "one", "kali=1"), task(tmp_path, "two", "kali=1")
+    assert run(one) and run(two)                                                    # without free mode the amount counts
+    for t in (one, two):
+        t.last_job.end("done", {"status": "done"})
+    free, other = task(tmp_path, "free", "kali=1,windows-desktop", "card=4"), task(tmp_path, "other", "kali=1", "card=5")
+    first, second = (free, other) if free_first else (other, free)
+    assert run(first) and not run(second)
+    assert "waiting for kali" in second.data["queued_reason"] and "card" not in second.data["queued_reason"]
+    first.last_job.end("done", {"status": "done"})
+    assert run(second)
+    if not free_first:
+        assert {r: n for r, _, n in held(on)}["card"] == 4                          # other amounts are kept
+
+
+def test_store_holds_lab_two_free_tasks_give_the_same_reasons(both, tmp_path):
+    a, b, c = (task(tmp_path, n, "kali", "windows-desktop") for n in "abc")
+    assert run(a) and not run(b) and not run(c)
+    assert b.data["waiting_for"] == sorted(LAB)
+    assert b.data["queued_reason"] == "; ".join(f"waiting for {r} (held by {a.id}, job {a.last_job.id})" for r in resources.reach(["kali", "windows-desktop"]) if r in LAB)
+    assert c.data["waiting_for"] == sorted(LAB) and "lab tools" not in c.data["queued_reason"]
+    a.last_job.end("done", {"status": "done"})
+    assert not run(c) and run(b)

@@ -5,7 +5,9 @@ emergency brake, single documents (docs/design/STORE.md 1.3-1.5, 4). Each `fn(l,
 - **Nothing opens**: a `needs-ve` line or a question of the old logs arrives closed. Open are only the question an unfinished task or REQ waits with now.
 - A JSONL line that is not of the known form is kept as it is, in the book `unreadable`; a `progress` line is counted and makes no row.
 - A reader's place in the messages is (`IMPORT`, the id of the event of the last message it has read), known once the events have their ids."""
+import contextlib
 import json
+import os
 import re
 
 from . import eureka_ids, mergeq, orch_ident, store, store_eureka, store_kv, store_merge, store_messages, store_tasks
@@ -363,6 +365,16 @@ def findings(l, impl, review, items):
         state = "problem" if res.startswith("P") else res.partition(":")[0].partition(" (")[0]
         l.add("findings", review_id=review, id=f["id"], task_id=impl, severity=f["severity"] if isinstance(f.get("severity"), str) else None, state=state,
               title=store_tasks.line(f.get("title") or ""), doc=dict(f, result=res))
+
+
+def load_findings(l, root, p):
+    """`findings` of a file that stays one; what is wrong with it is not this import's matter."""
+    with contextlib.suppress(OSError, ValueError, RecursionError, TypeError, AttributeError), open(os.path.join(root, p), "rb") as fh:
+        d = parse(fh.read().decode("utf-8"))
+        items = d.get("findings") if isinstance(d, dict) else d
+        if isinstance(items, list):
+            _t, impl, _r, review, _f = p.split("/")
+            findings(l, impl, review, items)
 
 
 def messages_in_time(l, p):

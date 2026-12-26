@@ -133,9 +133,11 @@ def _id(name):
     if got:
         return got[0]["key"][len(HEAD):]
     ids = [rid for rid, r in repoid.table().rows.items() if r.get("queue") == name] or [repoid.key(p) for p in repoid.named(name)]
-    if len(ids) == 1 and not store_tasks.rows("SELECT 1 AS x FROM kv WHERE key = %(k)s", {"k": HEAD + ids[0]}):
-        return ids[0]
-    return name                             # no repository of ours has it (or two do): the folder's name alone
+    if len(ids) == 1:
+        got = store_tasks.rows("SELECT doc ->> 'name' AS name FROM kv WHERE key = %(k)s", {"k": HEAD + ids[0]})
+        if not got or got[0]["name"] in (None, name):       # ours too when another writer made it since the first question
+            return ids[0]
+    return name                             # no repository of ours has it, or two do, or its row is another queue's: the folder's name alone
 
 
 # --- changing ----------------------------------------------------------------------------------------------------------

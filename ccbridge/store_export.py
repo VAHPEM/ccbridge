@@ -38,6 +38,7 @@ class Old:
         """`rows` {table: [row]} in their order, `paths` {path: kind} that were taken in, `private` {name: document} of the brake's 0600 files."""
         pre = KEEP + f"{source}/" * foreign
         self.foreign, self.rows, self.source, self.private, self.files, self.left = foreign, rows, source, private or {}, {}, 0
+        self.short = []                         # the brake's documents of which a private part is nowhere
         self.kv = {r["key"]: r["doc"] for r in rows["kv"]}
         self.kept = {k[len(pre):]: d for k, d in self.kv.items() if k.startswith(pre) and (foreign or not k.startswith(KEEP + "/"))}
         self.cursors = {r["reader"]: r["doc"] for r in rows["cursors"]}
@@ -155,7 +156,7 @@ class Old:
                 self._put_line(*at, d)
 
     def messages(self):
-        where = {i: (p, n) for p, ms in (self.kept.get(MESSAGES_AT) or {}).items() for i, n in ms}
+        where = {i: (p, n) for p, ms in (self.kept.get(MESSAGES_AT) or {}).items() if p for i, n in ms}
         for k, m in enumerate(self.rows["messages"]):
             self._put_line(*where.get(m["id"], ("orch/messages.jsonl", 10 ** 9 + k)), m["doc"])
 
@@ -183,7 +184,9 @@ class Old:
             row = self.kv.get(f"{WHO}/{s[0]}")
             if row is not None:
                 from . import store_brake
-                self.files[p] = store_brake._whole(s, row, [(self.private.get(row.get("private")) or {}).get("doc")])[0]
+                f = self.private.get(row.get("private")) or {}
+                self.files[p], ok = store_brake._whole(s, row, (f.get("old"), f.get("doc")))        # "old": of a change nobody confirmed (`store_brake.view`)
+                self.short += [] if ok else [p]
         if self.rows["names"]:
             self.files["names.json"] = {"v": 1, "items": {r["item_id"]: {k: v for k, v in r["doc"].items() if k != "origin"} for r in self.rows["names"]}}
 
@@ -326,16 +329,25 @@ def write(old, dest):
     if os.listdir(dest):
         raise Stop(f"{dest} is not empty: nothing was written")
     os.chmod(dest, 0o700)
-    for p, v in sorted(old.files.items()):
-        to = dest
-        for part in p.split("/")[:-1]:                          # each one 0700: `makedirs` gives its mode to the last only
-            to = os.path.join(to, part)
-            with contextlib.suppress(FileExistsError):
-                os.mkdir(to, 0o700)
-        to = os.path.join(dest, p)
-        if p == "repos.json":
-            v = {"repos": {k: {x: y for x, y in r.items() if x != "import"} for k, r in v["repos"].items()}}
-        text = v if isinstance(v, str) else v.text() if isinstance(v, Lines) else json.dumps(v, indent=2, ensure_ascii=False) + "\n"
-        with open(os.open(to, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o400 if p in old.locked else 0o600), "w", encoding="utf-8", newline="") as fh:
-            fh.write(text)
+    for p in sorted(old.files):
+        put(old, dest, p)
     return len(old.files)
+
+
+def text(old, p):
+    """The text of the file `p` of `old`."""
+    v = old.files[p]
+    if p == "repos.json":
+        v = {"repos": {k: {x: y for x, y in r.items() if x != "import"} for k, r in v["repos"].items()}}
+    return v if isinstance(v, str) else v.text() if isinstance(v, Lines) else json.dumps(v, indent=2, ensure_ascii=False) + "\n"
+
+
+def put(old, dest, p):
+    """One file of `old`, below `dest`."""
+    to = dest
+    for part in p.split("/")[:-1]:                              # each one 0700: `makedirs` gives its mode to the last only
+        to = os.path.join(to, part)
+        with contextlib.suppress(FileExistsError):
+            os.mkdir(to, 0o700)
+    with open(os.open(os.path.join(dest, p), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o400 if p in old.locked else 0o600), "w", encoding="utf-8", newline="") as fh:
+        fh.write(text(old, p))

@@ -12,7 +12,7 @@ import time
 import pytest
 
 import store_cluster
-from ccbridge import cli, config, store, store_plans, store_tasks, tasks, watch_round
+from ccbridge import cli, config, repoid, store, store_plans, store_tasks, tasks, watch_round
 from test_store_tasks_core import on  # noqa: F401  (`on` is a fixture)
 
 FLOW = """
@@ -169,6 +169,24 @@ def test_store_tasks_off_on_a_poll_costs_the_same_with_more_tasks(asked, tmp_pat
     assert not any("doc" in q and "ANY" in q for q in asked)
     if cmd == ("board",):
         assert "24 open task(s)" in text
+
+
+@pytest.mark.parametrize("cmd, more", [(("board",), []), (("tick", "--wait", "0", "--no-window"), ["SELECT key, path, doc FROM repos ORDER BY key"])])
+def test_store_tasks_off_on_the_clock_costs_a_poll_the_list_of_repositories(asked, tmp_path, monkeypatch, cmd, more):
+    """Why the test above stops the clock: at each step of `repoid.FRESH` the repositories are read again, one question more in whichever `tick` it
+    falls. A page of the board reads them once by itself, whatever the clock says."""
+    monkeypatch.setattr("ccbridge.cli_board.orchestrator.refuse_inside_worker", lambda: None)
+    now, wall = time.monotonic(), time.time()
+    monkeypatch.setattr(time, "monotonic", lambda: now)
+    monkeypatch.setattr(time, "time", lambda: wall)
+    tasks.new_task("one", mode="beacon", repo=str(tmp_path))
+    poll(asked, *cmd)
+    n, _ = poll(asked, *cmd)
+    before = list(asked)
+    now = (now // repoid.FRESH + 1) * repoid.FRESH
+    assert poll(asked, *cmd)[0] == n + len(more)
+    assert [q for q in asked if q not in before] == more
+    assert poll(asked, *cmd)[0] == n
 
 
 def test_store_tasks_off_on_a_round_sees_what_changes(on, asked, monkeypatch):  # noqa: F811

@@ -374,7 +374,7 @@ def of_plan(plan):
     for tid in sorted(set(v for v in links.values() if isinstance(v, str))):
         if not tid or os.path.basename(tid) != tid or tid in (".", "..") or tid == plan.id:
             continue
-        if (root / tid / "task.json").is_file():
+        if tasks.on() or (root / tid / "task.json").is_file():
             total = add(total, of_task(tasks.Task(root / tid)))
     return total
 

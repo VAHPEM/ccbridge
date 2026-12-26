@@ -10,8 +10,8 @@ import re
 import threading
 import time
 
-from . import config, names, repoid, repoid_now, small_path, termalias, webcache, webread
-from .webread import _list, _str, read_json
+from . import boardrows, config, names, repoid, repoid_now, small_path, termalias, webcache, webread
+from .webread import _list, _str
 
 RUN_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}")
 FINAL = ("done", "abandoned")
@@ -191,11 +191,7 @@ class Reals(dict):
 
 def records(root, reals):
     """[_record] of every readable task.json (unreadable ones skipped), by task id. Read-only for the caller."""
-    base = str(config.tasks_dir())
-    try:
-        names = sorted(os.listdir(base))
-    except OSError:
-        names = []
+    base, names, read = str(config.tasks_dir()), boardrows.task_ids(), boardrows.task_reader()
     board, out = board_of(root), []
     renames, zone = repoid_now.merged(termalias.renames()), time.localtime()
     zone = f"{zone.tm_zone} {zone.tm_gmtoff}"       # the dates in a part are local time
@@ -204,7 +200,7 @@ def records(root, reals):
         for name in names:
             if not RUN_ID.fullmatch(name):
                 continue
-            d = read_json(f"{base}/{name}/task.json")
+            d = read(name)
             if d is None:
                 continue
             repo = d.get("repo") if renames else None             # without renames its real path plays no part

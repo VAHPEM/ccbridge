@@ -19,7 +19,7 @@ import time
 
 from . import holdroom, jobs, orch_base, store, store_holds, store_people, store_spool, store_tasks, store_usage, watch_round
 
-HIDDEN = ("child_pid", "stop_requested")            # keys of `doc` that are not in the meta
+HIDDEN = ("child_pid", "stop_requested", "repo_id")  # keys of `doc` that are not in the meta
 OVER = ("status", "ended", "ended_ts", "exit_code")  # what an end sets: not taken from a second one
 DOC = "j.id, j.version, j.ended IS NOT NULL AS over, (j.doc || jsonb_build_object('status', j.state))::text AS doc, j.result::text AS result"
 LOCKED = "SELECT id, task_id, kind, state, cwd, doc, result, ended, version FROM jobs WHERE id = %(id)s FOR UPDATE"    # never the key
@@ -65,14 +65,9 @@ def _shown():
 
 def _list():
     """[{id, version, over, near}] of all jobs, by id; `near`: a round will ask for it."""
-    kept = watch_round.kept()
-    if kept is None:
-        person = store_people.me(store_tasks._Rows())
-    else:
-        person = kept["me"] = kept.get("me") or store_people.me(store_tasks._Rows())
     return _rows("SELECT j.id, j.version, j.ended IS NOT NULL AS over, (j.ended IS NULL OR t.id IS NOT NULL AND t.ended IS NULL OR "
                  "j.ended > now() - interval '2 days') AS near FROM jobs j LEFT JOIN tasks t ON t.id = j.task_id "
-                 f"WHERE {_shown()} ORDER BY j.id COLLATE \"C\"", {"person": person})
+                 f"WHERE {_shown()} ORDER BY j.id COLLATE \"C\"", {"person": store_people.viewer()})
 
 
 def _seen():
@@ -80,7 +75,7 @@ def _seen():
     kept = watch_round.kept()
     if kept is None or store_tasks._now.tx is not None:
         return None
-    if "jobs" not in kept or time.monotonic() - kept["jobs"][0] > LOOK:
+    if "jobs" not in kept or not watch_round.holds(kept["jobs"][0], LOOK):
         now, got = time.monotonic(), _list()
         base = _base()
         _ask([r["id"] for r in got if r["near"] and _docs.get((*base, r["id"]), (0,))[0] != r["version"]])
@@ -109,7 +104,16 @@ def _get(job):
         have = _docs.get((*_base(), job.id))
         if have is not None and have[0] == seen[job.id]:
             return have
+    if (page := _page()) and (far := page.far(job.id)):
+        return far[0]
     return _ask([job.id]).get(job.id)
+
+
+def _page():
+    """`store_board` while a page of the board is made: what it asks singly comes there in one answer for all. Else None."""
+    if watch_round.paged() and store_tasks._now.tx is None and not _own:
+        from . import store_board
+        return store_board
 
 
 def _doc(job):
@@ -142,7 +146,9 @@ def known(ids):
     ids = [i for i in ids if isinstance(i, str)]
     if not ids:
         return []
-    have = _seen()
+    have, page = _seen(), _page()
+    if page and all(i in have or page.far(i) for i in ids):
+        return [i for i in ids if i in have or page.far(i)[0]]
     if have is None or not all(i in have for i in ids):
         have = {r["id"] for r in _rows("SELECT id FROM jobs WHERE id = ANY(%(ids)s)", {"ids": ids})}
     return [i for i in ids if i in have]
@@ -160,8 +166,9 @@ def every(make):
 
 
 def live(make):
-    """[(job, its meta)] of the rows without an end, whoever's they are, asked now. Raises when there is no answer."""
-    got = _keep(_rows(f"SELECT {DOC} FROM jobs j WHERE j.ended IS NULL AND j.state <> 'queued' ORDER BY j.id COLLATE \"C\""))
+    """[(job, its meta)] of the rows without an end, whoever's they are, asked now (in a page once). Raises when there is no answer."""
+    got = store_holds.once("jobs.live", lambda: _keep(_rows(
+        f"SELECT {DOC} FROM jobs j WHERE j.ended IS NULL AND j.state <> 'queued' ORDER BY j.id COLLATE \"C\"")))
     return [(make(i), {k: v for k, v in json.loads(x[2]).items() if k not in HIDDEN}) for i, x in got.items()]
 
 
@@ -171,26 +178,33 @@ def where(make, key, value):
 
 
 def metas(key, value):
-    """[(id, meta)] of the jobs whose meta says `key`: `value`, by id; one question."""
+    """[(id, meta)] of the jobs whose meta says `key`: `value`, by id; one question, in a page one for all (`store_board.kin`)."""
+    if (page := _page()) and (kin := page.kin(key, value)) is not None:
+        return kin
     got = _keep(_rows(f"SELECT {DOC} FROM jobs j WHERE {'j.state' if key == 'status' else 'j.doc->>%(k)s'} = %(v)s ORDER BY j.id COLLATE \"C\"", {"k": key, "v": value}))
     return [(i, {k: v for k, v in json.loads(x[2]).items() if k not in HIDDEN}) for i, x in got.items()]
 
 
-def since(make, at):
-    """[(job, its meta)] of the jobs without an end, and of those that ended at `at` (seconds) or later; one question."""
-    got = _keep(_rows(f"SELECT {DOC} FROM jobs j WHERE j.ended IS NULL OR j.ended >= to_timestamp(%(at)s) ORDER BY j.id COLLATE \"C\"", {"at": at}))
+def since(make, at, billing=None):
+    """[(job, its meta)] of the jobs without an end, and of those that ended at `at` (seconds) or later (`billing`: only those whose meta
+    says it); one question."""
+    got = _keep(_rows(f"SELECT {DOC} FROM jobs j WHERE (j.ended IS NULL OR j.ended >= to_timestamp(%(at)s)) "
+                     "AND (%(b)s::text IS NULL OR j.doc->>'billing' = %(b)s) ORDER BY j.id COLLATE \"C\"", {"at": at, "b": billing}))
     return [(make(i), {k: v for k, v in json.loads(x[2]).items() if k not in HIDDEN}) for i, x in got.items()]
 
 
 def bare(at):
-    """[(person, when it ended, folder, beacon run, stored usage)] of the jobs without a task that ended at `at` (seconds) or later; one question."""
-    return [tuple(json.loads(r["row"])) for r in _rows("SELECT jsonb_build_array(person, extract(epoch FROM ended)::float8, doc->'cwd', doc->'beacon_run', result->'usage')::text AS row FROM jobs WHERE ended >= to_timestamp(%(at)s) AND coalesce(doc->>'task', '') = ''", {"at": at})]
+    """(ids of other people's private repositories, [(person, when it ended, folder, beacon run, stored usage, `repo_id`, on this machine)]) of the
+    jobs without a task that ended at `at` (seconds) or later; one question. None whose `repo_id` is one of those; the caller judges by the folder too."""
+    got = [(r["ids"], json.loads(r["row"])) for r in _rows(store_people.bare_sql(), {"at": at, "person": store_people.viewer(), "host": store.host()})]
+    return {i for ids, row in got if ids for i in row}, [tuple(row) for ids, row in got if not ids]
 
 
 def last_starts(ids):
     """{task: when its latest job was started, in seconds} of the tasks `ids`; one question."""
-    return {r["task_id"]: r["at"] for r in _rows("SELECT task_id, extract(epoch FROM max(claimed))::float8 AS at FROM jobs WHERE task_id = "
-                                                 "ANY(%(ids)s) AND claimed IS NOT NULL GROUP BY 1", {"ids": list(ids)})}
+    return store_holds.once(("jobs.last", frozenset(ids)), lambda: {r["task_id"]: r["at"] for r in _rows(
+        "SELECT task_id, extract(epoch FROM max(claimed))::float8 AS at FROM jobs WHERE task_id = ANY(%(ids)s) AND claimed IS NOT NULL GROUP BY 1",
+        {"ids": list(ids)})})
 
 
 def touched(job):
@@ -238,35 +252,18 @@ def _given_up(job):
 def again(job):
     """The meta for `Job.status`, whose runner was just found gone: an end that it recorded before it went is in it, also when a round's look is
     older. First the spool, whose file goes only after the row has the end. A round asks once for all the rows that run and that nobody can end
-    any more (`_gone`), and does not ask about them again; about this one it asks each time until it is one of them."""
+    any more (`store_board.gone`), and does not ask about them again; about this one it asks each time until it is one of them."""
     settle(job)
     kept = watch_round.kept()
     if kept is not None and store_tasks._now.tx is None and job.id not in _own:
+        from . import store_board
         sure = kept.setdefault("jobs_gone", set())
         if (job.id, job.runner_pid) not in sure:
-            seen, gone = _seen(), _gone(job)
+            seen, gone = _seen(), store_board.gone(job)
             if any(v[0] != seen.get(i) for i, v in _ask({job.id, *(i for i, _ in gone)}).items()):
                 _forget_look()
             sure |= gone
     return meta(job)
-
-
-def _gone(job):
-    """{(id, runner's pid)} of the look's jobs that run on, by their rows, but that nobody can end any more: the runner is gone, or there is none
-    and the starter is gone or gave up. The processes first, then the files: who is gone by then has left its end in a file or in its row, and
-    one with such a file is left out (whoever takes it in changes the row)."""
-    out, base = set(), _base()
-    for r in watch_round.kept()["jobs"][1]:
-        have = _docs.get((*base, r["id"]))
-        if r["over"] or not have:
-            continue
-        j, m = jobs.Job(job.dir.parent / r["id"]), json.loads(have[2])
-        pid = j.runner_pid
-        runner = pid or m.get("runner_pid")
-        if not elsewhere(m) and not (jobs.pid_alive(runner, expect=j.id) if runner else jobs.starter_alive(m)):
-            out.add((j.id, pid))
-    waits = store_spool.jobs_waiting()
-    return {(i, pid) for i, pid in out if i not in waits and not (job.dir.parent / i / jobs.GIVEN_UP).exists()}
 
 
 def _take_in():

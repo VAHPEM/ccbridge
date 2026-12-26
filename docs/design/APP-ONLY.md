@@ -96,7 +96,8 @@ What depends on the reader has the person in its key. An `ETag` is a hash of the
 
 | where | kept | who may get it |
 |---|---|---|
-| `webapi.py:53` | `_last` | per person: key (endpoint, person); `eureka.json` has None: the same for all |
+| `webapi.py:53` | `_last` | per person: key (endpoint, person); `eureka.json` from files has None: the same for all |
+| `boardpages.py:26` | `_last`, `_values` | per person: key (reader, address): the last pages and lists, for when the store is away; one of each server |
 | `webapi.py:54` | `_runs` | per person: key (runs root, person) |
 | `webdelta.py:37` | `_known` | per person: key (runs root, person): the versions a page holds are its reader's |
 | `webwriter.py:129` | `_writers` | per person: key (runs root, person, home): one writer thread per person whose pages ask, in memory only |

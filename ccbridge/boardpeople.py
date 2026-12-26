@@ -5,12 +5,13 @@ socket each one's terminal server listens. `boardsock.person(uid)` asks `own()`;
 One account today, so one row: the person of this home, whose terminal server is `<home>/run/term.sock`. When each person has an
 account of their own, `terminals()` and `boardsock.person` answer from `people` (docs/design/STORE.md 3.2) and nobody else changes.
 An address never comes from a request: the board looks the caller's person up here. Standard library only."""
+import contextlib
 import json
 import os
 import threading
 import time
 
-from . import boardsock, jobs, orch_ident
+from . import boardsock, jobs, orch_ident, tasks, watch_round
 
 RETRY = 5.0                     # s before a store that did not answer is asked again whose home this is
 ASK = 1.0                       # s that a terminal server has for its waiting panes
@@ -31,6 +32,11 @@ def _kept():
     return pid if orch_ident.valid_person(pid) else None
 
 
+def _brief():
+    """Around a look at the store that a request waits for on its own thread: no longer than a page does (`store_limit`)."""
+    return watch_round.listing() if tasks.on() else contextlib.nullcontext()
+
+
 def own():
     """The id of the person this home works for (`orch_ident.person`). While the store is away: the last known one, kept in
     `run/person.json` too, so that the board and the Terminal go on; never known: `unknown`, who owns nothing, and
@@ -40,7 +46,8 @@ def own():
         if _own["home"] == home and _own["at"] is not None and time.monotonic() - _own["at"] < RETRY:
             return _own["id"]
     try:
-        pid = orch_ident.person()
+        with _brief():
+            pid = orch_ident.person()
     except (Exception, SystemExit):  # noqa: BLE001 - the store is away, or config.json is broken
         pid = _kept() or orch_ident.UNKNOWN
         with _lock:
@@ -60,7 +67,8 @@ def own():
 def several(person):
     """Is there more than one person, `person` among them? A look that fails: no, as the pages were before there were people."""
     try:
-        return len(terminals()) > 1 or orch_ident.several(person)
+        with _brief():
+            return len(terminals()) > 1 or orch_ident.several(person)
     except (Exception, SystemExit):  # noqa: BLE001 - a view
         return False
 
@@ -71,7 +79,8 @@ def admin(person):
     if person == orch_ident.FIRST:
         return True
     try:
-        return len(terminals()) == 1 and not orch_ident.several(person)
+        with _brief():
+            return len(terminals()) == 1 and not orch_ident.several(person)
     except (Exception, SystemExit):  # noqa: BLE001 - the store is away: who knows whether they are alone
         return False
 

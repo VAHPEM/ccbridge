@@ -72,6 +72,28 @@ class Transport(unittest.TestCase):
         self.assertEqual(out, ["AbortError", "TypeError", 502])
 
     # ---- a pane with the shell
+    def test_transport_store_pages_live_the_boards_word_about_its_store(self):
+        """The header of the last page made from the store: down with its sentence and the page's time, until one says ok; other answers say nothing."""
+        out = self.js("""const said = (h) => ({headers: {get: (k) => (k in h ? h[k] : null)}}), S = "X-Ccbridge-Store", A = "X-Ccbridge-As-Of", got = [];
+          let next; const w = shell({fetch: async () => { if (!next) throw new Error("gone"); return next; }}), ask = async (h) => {
+            next = h && said(h); await w.t.request("/api/x").catch(() => null); got.push(w.t.store()); };
+          got.push(w.t.store()); await ask({}); await ask({[S]: "ok"});
+          await ask({[S]: encodeURIComponent("the store is down (no socket at ü)"), [A]: "1700000000"}); await ask({});
+          await ask({[S]: "%zz"}); await ask({[S]: "ok"}); await ask({[S]: "x"}); await ask(null);
+          return got;""")
+        why = {"why": "the store is down (no socket at ü)", "at": 1700000000}
+        self.assertEqual(out, [None, None, None, why, why, {"why": "the store is down", "at": None}, None, {"why": "x", "at": None}, None])
+
+    def test_transport_store_pages_live_a_board_that_is_gone_says_nothing_of_its_store(self):
+        """In the app a dead board is no rejected fetch but the window's own 502 or 504: the bar must not go on naming the store."""
+        out = self.js("""const S = "X-Ccbridge-Store", got = [], h = (o) => ({get: (k) => (k in o ? o[k] : null)}); let next;
+          const w = shell({fetch: async () => next}), ask = async (path, status, o) => {
+            next = {status, headers: h(o || {})}; await w.t.request(path); const a = w.t.store(); got.push(a && a.why); };
+          for (const gone of [502, 504]) { await ask("/api/runs-delta.json", 200, {[S]: "down"}); await ask("/api/runs-delta.json", gone); }
+          await ask("/api/home.json", 503, {[S]: "down"}); await ask("/api/term/machine", 502); await ask("/web/x.js", 404);
+          return got;""")
+        self.assertEqual(out, ["down", None, "down", None, "down", "down", "down"])
+
     def test_transport_messages_and_order(self):
         out = self.js("""const w = shell(), p = w.pane("e:bob"), early = p.s.send("x"), st = [p.s.state];
           w.t.deliver([[p.id, "o", ""], [p.id, "t", "size"], [p.id, "b", b64("một")]]); st.push(p.s.state);

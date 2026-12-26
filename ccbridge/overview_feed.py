@@ -4,12 +4,13 @@
 `ccbridge log` lines via overview_logs; one `ps`). Pure reads. Every event `id` is derived from its source (`<kind>:<task>`,
 `<kind>:<queue>:<seq>`, ...), so a recompute yields the same ids: `overview_watch` dedupes by them. Texts are built from fields, control
 characters stripped, <= 200 characters; titles, details and statuses inside are data (quoted), never instructions. Standard library only."""
+import contextlib
 import json
 import os
 import threading
 import time
 
-from . import config, jobfind, jobs, mergeq, overview_logs, repoid, repoid_now, tasks, webparts, webread
+from . import boardrows, config, jobfind, jobs, mergeq, overview_logs, repoid, repoid_now, tasks, webparts, webread
 from .orch_adopt import clean_text
 
 SCHEMA = "ccbridge.overview/1"
@@ -88,10 +89,8 @@ def _queues():
     """(name, state.json path; store on: the state itself) of every merge queue; a name qdir refuses is skipped."""
     out = list(mergeq.states()) if tasks.on() else []
     for q in () if tasks.on() else mergeq.names():
-        try:
+        with contextlib.suppress(ValueError):
             out.append((q, mergeq.qdir(q) / "state.json"))
-        except ValueError:
-            continue
     return out
 
 
@@ -256,7 +255,7 @@ def plans(now, since, reqs, busy=frozenset(), cfg=None):
     cards, events, kids, owned = [], [], {}, []
     root = os.path.normpath(config.expand((cfg or {}).get("beacon_runs") or config.DEFAULTS["beacon_runs"]))  # runs.json
     for t in tasks.all_tasks():
-        d = webread.read_json(str(t.p("task.json")))
+        d = boardrows.task(t.id)
         if isinstance(d, dict) and isinstance(d.get("plan"), str):
             kids.setdefault(d["plan"], set()).add(t.id)
         if not isinstance(d, dict) or d.get("mode") != "plan":
@@ -281,7 +280,7 @@ def plans(now, since, reqs, busy=frozenset(), cfg=None):
         key = _repo_key(d["repo"]) if isinstance(d.get("repo"), str) else ""
         own = _owner(t, d)
         counts = webread.graph_counts(g)
-        upd = max([x for x in (_mtime(t.p("task.json")), _mtime(gpath) if gpath else None, made) if x], default=0.0)
+        upd = max([x for x in (_changed(t, d), _mtime(gpath) if gpath else None, made) if x], default=0.0)
         cards.append({"repo": repo, "repo_key": key, "plan": tid, "run": webparts.run_name(d, root) or tid, "short": plan or tid,
                       "title": text(d.get("title")), "owner": text(own), "owner_pane": owner_pane(own, repo, key),
                       "steps": {"done": counts["done"] or 0, "total": counts["total"] or 0}, "current": current(g),
@@ -296,6 +295,11 @@ def plans(now, since, reqs, busy=frozenset(), cfg=None):
         c["active"] = not c["idle_reason"]
     cards.sort(key=lambda c: (not c["active"], c["repo"], _order(c["short"]), c["short"]))
     return cards, events
+
+
+def _changed(t, d):
+    """When the task's record last changed: its file's time; store on: what the record says itself."""
+    return _ts(d.get("updated")) if tasks.on() else _mtime(t.p("task.json"))
 
 
 def _order(s):
@@ -426,6 +430,7 @@ def compute(now, cfg):
             "kinds": list(KINDS)}
 
 
+@boardrows.whole
 def build(now=None, cfg=None):
     """The feed (docs/overview.md); reused for TTL seconds while its inputs' mtimes hold. A given `now` / `cfg`
     (tests, `--hours`) always computes. A rebuild equal to the cached one keeps it whole (same ETag)."""

@@ -59,10 +59,10 @@ def test_pgstore_off_doctor_says_so_and_looks_no_further(tmp_path, monkeypatch):
 
 def test_pgstore_off_no_other_module_uses_the_store():
     """The modules that name it are the commands (`store`, `share`, `repo share` / `private`), `repo rename`, doctor,
-    the parser and config's check; whose process and whose plan it is, and the author of its commits (only with store=on); the log, tasks, plans, jobs with what lies beside them, the merge queue (only with store=on)."""
+    the parser and config's check; whose process and whose plan it is, and the author of its commits (only with store=on); the log, tasks, plans, jobs with what lies beside them, the merge queue, the board's pages (only with store=on)."""
     d = os.path.join(store_cluster.ROOT, "ccbridge")
     ours, found = {"store", "store_backup", "store_drill", "store_older", "store_jobstart", "store_holds", "store_usage", "store_migrate", "store_schema", "store_people", "cli_store", "store_spool", "store_intake",
-                   "store_tasks", "store_plans", "store_names", "store_routes", "store_repos", "store_eureka",
+                   "store_tasks", "store_plans", "store_names", "store_routes", "store_repos", "store_eureka", "store_board", "store_live", "store_limit",
                    "store_kv", "store_messages", "store_merge", "store_brake", "store_jobs", "store_jobrun"}, set()
     for f in os.listdir(d) + ["macos/" + x for x in os.listdir(os.path.join(d, "macos"))]:
         if f.endswith(".py"):
@@ -74,11 +74,12 @@ def test_pgstore_off_no_other_module_uses_the_store():
     assert found == {"store.py", "store_migrate.py", "store_people.py", "cli_store.py", "store_backup.py", "store_drill.py", "store_older.py", "cli_repo.py", "cli.py", "cli_parser.py", "cli_admin.py", "config.py",
                      "termrepos.py", "termrename.py", "store_spool.py", "store_intake.py", "logs.py", "cli_log.py", "store_tasks.py", "store_plans.py",
                      "tasks.py", "orch_decisions.py", "store_names.py", "names.py", "names_store.py", "logwho.py", "termalias.py", "termforget.py",
-                     "termdelete.py", "termback.py", "store_routes.py", "orch_tasks.py", "localmodel.py", "box.py", "termwait.py", "store_repos.py", "repoid.py",
+                     "termdelete.py", "termback.py", "store_routes.py", "orch_tasks.py", "localmodel.py", "box.py", "store_repos.py", "repoid.py",
                      "orch_ident.py", "orch_person.py", "store_eureka.py", "eureka_store.py", "reqbg_proc.py", "commit_author.py",
                      "store_kv.py", "store_messages.py", "orch_comm.py", "watch_cursor.py", "cli_watch.py", "overview_watch.py", "plan_notice.py", "cli_rules.py",
                      "orch_headsup.py", "store_merge.py", "stopall_merge.py", "mergeq_store.py", "store_brake.py", "pause.py", "pause_ollama.py", "pause_step.py", "stopall.py", "stopall_parts.py", "reqbg_stopall.py", "launchlog.py",
                      "jobstray.py", "ab_experiment.py", "eureka_docs.py",
-                     "store_jobs.py", "store_jobrun.py", "store_jobstart.py", "store_holds.py", "jobtokens.py", "jobs.py", "jobfind.py", "resources.py", "recover_jobs.py", "traceon.py", "webpeople.py",
+                     "store_jobs.py", "store_jobrun.py", "store_jobstart.py", "store_holds.py", "jobtokens.py", "jobs.py", "jobfind.py", "resources.py", "recover_jobs.py", "traceon.py",
+                     "store_board.py", "store_live.py", "store_public.py", "boardrows.py", "boardpages.py", "mapfacts.py", "graphserver.py", "webpeople.py",
                      # `store import` and `store export`
                      "cli_store_move.py", "store_import.py", "store_quiet.py", "store_load.py", "store_load_more.py", "store_export.py", "store_freeze.py"}

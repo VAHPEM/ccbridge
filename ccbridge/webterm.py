@@ -37,7 +37,8 @@ import os
 import threading
 from urllib.parse import parse_qs, urlsplit
 
-from . import boardsock, termauth, termclose, termframe, termpoll, termsess, termguard, termws, webruns, webterm_eurekas
+from . import (boardpages, boardsock, termauth, termclose, termframe, termpoll, termsess, termguard, termws, webruns,
+               webterm_eurekas)
 
 JSON_TYPE = "application/json; charset=utf-8"
 BODY_MAX = 4096
@@ -67,13 +68,17 @@ def repo_key(path):
     return termguard.repo_key(path)
 
 
-def send_json(h, status, doc, head=False, store=False):
-    body = json.dumps(doc).encode("utf-8")
+def send_json(h, status, doc, head=False, store=False, more=()):
+    """`doc`: or its JSON as bytes. `more`: headers (`boardpages.answer`)."""
+    body = doc if isinstance(doc, bytes) else json.dumps(doc).encode("utf-8")
     h.send_response(status)
     h.send_header("Content-Type", JSON_TYPE)
     h.send_header("Content-Length", str(len(body)))
-    h.send_header("Cache-Control", "no-store" if store else "no-cache")
+    h.send_header("Cache-Control", dict(more).get("Cache-Control", "no-store" if store else "no-cache"))
     h.send_header("X-Content-Type-Options", "nosniff")
+    for k, v in more:
+        if k != "Cache-Control":
+            h.send_header(k, v)
     if status == 405:
         h.send_header("Allow", ENDPOINTS.get(h.path.split("?", 1)[0], "GET"))
     h.end_headers()
@@ -86,7 +91,20 @@ def repos(root):
     listable path or its moved repo's registered one, then the registry's other repos), one entry per distinct real
     path: key = sha256(real path)[:12] (opaque, R1 F3: two repos named alike never share panes), name =
     the basename (display only), plus its `termrepos.page_fields`. Every Terminal request looks its repo up here
-    (`repo_path`), so it must be cheap: `webruns.repo_paths` reads only the task.json files that changed."""
+    (`repo_path`), so it must be cheap: `webruns.repo_paths` reads only the task.json files that changed. Store away: the last list."""
+    return boardpages.kept(("repos", root), lambda: _repos(root))
+
+
+def repos_page(root):
+    """(status, doc, headers) of GET /api/term/repos; store away: the last list, marked old as every page is (`boardpages.answer`)."""
+    def last():
+        got = boardpages.kept_last(("repos", root))
+        return got and ({"repos": got[0]}, got[1])
+    st, doc, more = boardpages.answer(None, lambda: (200, {"repos": boardpages.run(lambda: repos(root), lane=boardpages.PANES)}), last)
+    return st, doc, False, False, more
+
+
+def _repos(root):
     out, extra, mod = {}, [], termrepos_mod()
     if mod is not None:
         try:
@@ -158,7 +176,7 @@ def route(h, method, person, head=False):
     one = lambda k: (q.get(k) or [None])[-1]   # noqa: E731
     if path == "/api/term/repos":
         try:
-            send_json(h, 200, {"repos": repos(h.directory)})
+            send_json(h, *repos_page(h.directory))
         except Exception as e:  # noqa: BLE001 - never a traceback page
             send_json(h, 500, {"error": f"repos failed: {type(e).__name__}"})
         return True
@@ -170,9 +188,7 @@ def route(h, method, person, head=False):
         return websocket(h, one("repo"), one("pane"), login)
     termauth.renew(login)                              # sliding renewal
     if path == "/api/term/panes":                      # + repos_version (the page's live repo list): termpoll
-        rows = repos(h.directory)
-        send_json(h, *(termpoll.markers_answer(rows, person) if one("markers") == "1" and not one("repo") else
-                       termpoll.panes_answer(one("repo"), {r["key"]: r["path"] for r in rows}.get, rows, person)))
+        send_json(h, *termpoll.answer(one("repo"), one("markers") == "1", lambda: repos(h.directory), person))
         return True
     if path in ("/api/term/control", "/api/term/eurekas", "/api/term/machine"):   # webterm_<name> (Stop all, ...)
         return __import__("ccbridge.webterm_" + path[len("/api/term/"):], fromlist=["x"]).route(h, method, person)

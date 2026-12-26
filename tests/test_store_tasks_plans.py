@@ -3,6 +3,7 @@
 files give. Most of it is the files' own tests run once more on the tables (`store_both.StoreOn`); test_adopt_plan, test_orphan_plan,
 test_plan_handoff and test_handoff_mine (adopt, orphans, give) have both settings in their fixture."""
 import json
+import os
 from unittest import mock
 
 import store_both

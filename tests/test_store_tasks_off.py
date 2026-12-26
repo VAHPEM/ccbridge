@@ -165,7 +165,7 @@ def test_store_tasks_off_on_a_poll_costs_the_same_with_more_tasks(asked, tmp_pat
         tasks.new_task(f"more {i}", mode="beacon", repo=str(tmp_path), plan=p.id)
     first, _ = poll(asked, *cmd)
     again, text = poll(asked, *cmd)
-    assert (first, again) == (n + 1, n), "a question per task"      # +1: the new documents, all in one answer
+    assert again == n and first <= n + 2, "a question per task"      # +2: the new documents and (board) the new books, each all in one answer
     assert not any("doc" in q and "ANY" in q for q in asked)
     if cmd == ("board",):
         assert "24 open task(s)" in text

@@ -1,8 +1,8 @@
 # -*- coding: utf-8 -*-
 """The Overview feed's events from what the repos write themselves (docs/overview.md "Contract: feed"): `needs_ve`
 (a `ccbridge log --kind needs-ve` line, a task's `needs_ve` set by `ccbridge task ask-ve`) and `milestone` (a
-`ccbridge log --kind milestone` line). Pure reads of ccbridge's records (`logs/<repo key>/<day>.jsonl`, task.json);
-never a message to a pane.
+`ccbridge log --kind milestone` line). Pure reads of ccbridge's records (`logs/<repo key>/<day>.jsonl`, task.json; with
+config `store` on the rows of `events`: a line `ccbridge log --done` closed is gone, an id is `<kind>:log:<row>`); never a message to a pane.
 
 Ids are derived from the source, so a recompute yields the same ids: a log line's is `<kind>:log:<repo key>:<day>:
 <byte offset>` (day files are append-only), a task's `needs_ve:task:<task>:<since>`. Texts go through the feed's
@@ -14,7 +14,7 @@ import datetime
 import json
 import os
 
-from . import config, logs, tasks, webread
+from . import boardrows, config, logs, tasks
 from .logfile import LINE_MAX, _open
 
 LOG_KINDS = {"needs-ve": "needs_ve", "milestone": "milestone"}     # `ccbridge log --kind` -> feed kind
@@ -90,7 +90,15 @@ def _lines(path, cap):
 
 def log_events(since, now):
     """needs_ve / milestone events of the `ccbridge log` lines written since `since`."""
-    f, out, cap = _feed(), [], _day_max()
+    f, out = _feed(), []
+    if tasks.on():
+        for e in boardrows.said(since, tuple(LOG_KINDS)):
+            if e["open"]:                       # `ccbridge log --done`: gone, as a task's cleared question
+                kind, repo = LOG_KINDS[e["kind"]], f.repo_name(e["path"])
+                out.append(f._event(kind, f"{kind}:log:{e['id']}", e["at"], repo, f.plan_short(e["about"]) if e["about"] else "",
+                                    f"{(repo + ': ') if repo else ''}{f.quote(e['text'], 180)}"))
+        return out
+    cap = _day_max()
     days = _days(since, now)
     for key in _keys():
         for day in days:
@@ -109,7 +117,7 @@ def task_events(since):
     """needs_ve of each task whose task.json holds `needs_ve` (`task ask-ve`; cleared: gone) set since `since`."""
     f, out = _feed(), []
     for t in tasks.all_tasks():
-        d = webread.read_json(str(t.p("task.json")))
+        d = boardrows.task(t.id)
         ve = d.get("needs_ve") if isinstance(d, dict) else None
         if not isinstance(ve, dict) or not isinstance(ve.get("since"), str):
             continue

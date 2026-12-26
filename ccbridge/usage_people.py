@@ -13,7 +13,7 @@
 import contextlib
 import os
 
-from . import config, jobs, jobtokens, repoid, tasks, termalias, webparts, webpeople, websums, webusage
+from . import config, jobs, jobtokens, repoid, tasks, termalias, webparts, websums, webusage
 from .orch_base import OperationFailed
 from .webread import read_json
 
@@ -116,20 +116,6 @@ class _Sums:
         return sorted(out, key=lambda r: (-r[first]["total"], r["person"]))
 
 
-def _in_repo(path):
-    """The top folder of the repository `path` lies in: the nearest one up with a `.git`, or a known one that was deleted; without any,
-    `path`."""
-    t, real = repoid.table(), os.path.realpath(path)
-    at = real
-    while not os.path.exists(os.path.join(at, ".git")):
-        if t.row_of(at) is not None and (at == real or not os.path.isdir(at)):
-            return at
-        if os.path.dirname(at) == at:
-            return path
-        at = os.path.dirname(at)
-    return at
-
-
 class _Runs:
     """`path in _Runs(root, recs)`: does a task or plan of `recs` have the run in `path`? Looks at `recs` only when first asked."""
 
@@ -147,13 +133,15 @@ class _Runs:
 
 
 def _bare_jobs(home, now, oldest, runs):
-    """[(person, cwd, end, usage)] of the ended jobs without a task since `oldest`; not those on a run of `runs` (`_Runs`)."""
-    out = []
-    for pid, end, cwd, run, u in jobs._store().bare(oldest) if tasks.on() else _bare_files(home, oldest):
+    """(ids of other people's private repositories, [(person, cwd, end, usage, the repository's id in the job's row)]) of the ended jobs without a
+    task since `oldest`; not those on a run of `runs` (`_Runs`), nor another person's on another machine whose row names no repository: its
+    folder says nothing here."""
+    out, (private, got) = [], jobs._store().bare(oldest) if tasks.on() else (set(), _bare_files(home, oldest))
+    for pid, end, cwd, run, u, rid, here in got:
         u = jobtokens.clean(u)
-        if u and u["total"] and oldest < end <= now and not (isinstance(run, str) and run and run in runs):
-            out.append((pid or UNKNOWN, cwd if isinstance(cwd, str) else "", end, u))
-    return out
+        if u and u["total"] and oldest < end <= now and not (isinstance(run, str) and run and run in runs) and (here or rid or pid == home):
+            out.append((pid or UNKNOWN, cwd if isinstance(cwd, str) else "", end, u, rid))
+    return private, out
 
 
 def _bare_files(home, oldest):
@@ -173,7 +161,7 @@ def _bare_files(home, oldest):
         end = webparts.ts_of(m.get("ended_ts"))
         if end is not None and end > oldest:
             r = read_json(f"{base}/{jid}/result.json")
-            yield home, end, m.get("cwd"), m.get("beacon_run"), r.get("usage") if r else None
+            yield home, end, m.get("cwd"), m.get("beacon_run"), r.get("usage") if r else None, None, True
 
 
 def people(root, recs, shown, others, home, now, windows=WINDOWS):
@@ -207,16 +195,18 @@ def people(root, recs, shown, others, home, now, windows=WINDOWS):
             sums.by.setdefault(pid, {})[rid] = {w: dict(t) for w, t in had[1].items()}
     if windows is WINDOWS:
         _folded = kept
-    shut = webpeople.shut_repos()                       # their jobs are left out, as their tasks are
     renames, tops = None, {"": ""}                      # folder -> its repository's: many jobs start in one
-    for pid, cwd, end, u in _bare_jobs(home, now, now - max(age for _, age in windows), _Runs(root, recs)):
+    private, bare = _bare_jobs(home, now, now - max(age for _, age in windows), _Runs(root, recs))
+    for pid, cwd, end, u, had in bare:
         renames = termalias.renames() if renames is None else renames
         at = termalias.current(cwd, end, renames) if cwd else ""
         if at not in tops:
-            tops[at] = _in_repo(at)
+            tops[at] = repoid.table().inside(at)
         rid = sums.repo(tops[at])
-        if rid in shut:
-            continue
+        if rid in private:                              # by the folder as it is now
+            if had not in repoid.table().rows:
+                continue
+            rid = sums.repo("")                         # its row knows better, and names none of these: it counts, without that name
         for w, age in windows:
             if end > now - age:
                 websums.add(sums.row(pid, rid)[w], [u[k] for k in websums.KEYS], u["usd"] or 0.0, u["sessions"])

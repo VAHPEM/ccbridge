@@ -121,7 +121,8 @@ class Old:
             d, at = dict(r["doc"]), f"jobs/{r['id']}/"
             stop, child = (d.pop(k, None) for k in ("stop_requested", "child_pid"))
             for k in store_jobs.HIDDEN:
-                d.pop(k, None)
+                if k != "repo_id" or d.get(k) is None:          # which repository it was in: the import finds that no more once the folder is gone
+                    d.pop(k, None)
             state = active.get(r["id"], r["state"]) if r["state"] == "lost" else r["state"]
             if state is not None:
                 d["status"] = state
@@ -303,6 +304,8 @@ def compare(files, read, old):
             same = isinstance(got, str) and got.strip() == raw.decode("utf-8").strip()
         else:
             d = _value(f.kind, p, parse(raw.decode("utf-8")), allowed)
+            if f.kind == "job" and "repo_id" not in d:          # the import found it
+                got = {k: v for k, v in got.items() if k != "repo_id"}
             if f.kind == "repos":
                 got = {k: r for k, r in repoid_rows.own(copy.deepcopy(got["repos"])).items() if not r.get("import")}
             same = d == got

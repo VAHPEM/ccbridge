@@ -1,0 +1,190 @@
+# -*- coding: utf-8 -*-
+"""How the board server makes a page with config `store` on (docs/design/STORE.md row 4, 3.1). Off: every call here is `make()`, nothing else.
+
+- **Lanes.** The server has a thread per request, and a new thread is a new connection that knows no row. So pages are made on one long-lived
+  thread (`run`), which keeps its connection and the rows it read; the Terminal's lists have a second one, because they wait for `ps`.
+  Requests for the same page that came while it was busy share the one build that begins after they came.
+- **An outage** (`answer`): the last page this server gave for the same address, with its time and the store's sentence in the headers `STATE`
+  and `AS_OF`; without one, 503 with the sentence. Never an empty list. A page that
+  the store closed since (403, 404: hidden, made private) has none (`drop`). `web/transport.js` shows both in the red bar. The next request asks again.
+- **Whose page.** Requests say for whom they are (`webpeople.viewing`, per thread): the lane reads for the same person, and what is shared or kept
+  here has that person in its key.
+- `STATE` says "ok" on every page made from the tables: the bar goes with the first one."""
+import json
+import queue
+import threading
+import time
+import urllib.parse
+from collections import OrderedDict
+
+from . import boardrows, tasks, watch_round, webpeople
+
+STATE, AS_OF = "X-Ccbridge-Store", "X-Ccbridge-As-Of"     # "ok" or the sentence, percent-encoded; the kept page's time (epoch seconds)
+KEPT = 32                       # pages remembered (a map or a plan each its own)
+_last, _values, _guard = OrderedDict(), {}, threading.Lock()           # address -> (its body, made at); `kept`
+
+
+class _Call:
+    def __init__(self, make, page):
+        self.make, self.page, self.done = make, page, threading.Event()
+        self.value = self.error = None
+        self.who = webpeople.viewer()                          # the lane is another thread: it reads for the same person
+
+    def go(self):
+        try:
+            with webpeople.viewing(self.who), boardrows.page() if self.page else watch_round.listing():
+                self.value = self.make()
+        except BaseException as e:  # noqa: BLE001 - raised again where it was asked for (SystemExit: a broken config)
+            self.error = e
+        finally:
+            self.make = None
+            self.done.set()
+
+
+class Lane:
+    def __init__(self, name):
+        self.name, self._lock, self._waiting = name, threading.Lock(), {}
+        self._calls, self._thread = queue.SimpleQueue(), None
+
+    def run(self, make, key=None, page=True):
+        if threading.current_thread() is self._thread:         # a page that needs another one
+            if not page:
+                return make()
+            with boardrows.page():
+                return make()
+        key = None if key is None else (webpeople.viewer(), key)
+        with self._lock:
+            call = self._waiting.get(key) if key is not None else None
+            if call is None:
+                call = _Call(make, page)
+                if key is not None:
+                    self._waiting[key] = call
+                if self._thread is None or not self._thread.is_alive():
+                    self._thread = threading.Thread(target=self._loop, name=f"board-{self.name}", daemon=True)
+                    self._thread.start()
+                self._calls.put((key, call))
+        call.done.wait()
+        if call.error is not None:
+            raise call.error.with_traceback(None)
+        return call.value
+
+    def _loop(self):
+        while True:
+            key, call = self._calls.get()
+            if call is None:
+                key.set()
+                return
+            with self._lock:                                   # who comes from now on may have seen a newer change: the next build
+                if self._waiting.get(key) is call:
+                    del self._waiting[key]
+            call.go()
+
+    def stop(self):
+        """End the thread, its store connection first (tests)."""
+        with self._lock:
+            th, self._thread = self._thread, None
+        if th is None or not th.is_alive():
+            return
+
+        def close():
+            if tasks.on():
+                from . import store
+                store.close()
+        end = threading.Event()
+        self._calls.put((None, _Call(close, False)))
+        self._calls.put((end, None))
+        end.wait(10)
+
+
+PAGES, PANES = Lane("pages"), Lane("panes")
+
+
+def run(make, key=None, lane=PAGES, page=True):
+    """`make()`; store on: on the lane's thread, as one page (`boardrows.page`: raises `store.StoreError` when the store did not answer).
+    `page=False`: a list whose rows are live processes, the store only gives their names: it shows without them,
+    after at most a page's limit (`watch_round.listing`)."""
+    return lane.run(make, key, page) if tasks.on() else make()
+
+
+def kept(key, make):
+    """`make()`; while the store is away its last value (none yet: raises)."""
+    if not tasks.on():
+        return make()
+    from . import store
+    key = (webpeople.viewer(), key)
+    try:
+        with boardrows.page():
+            value = make()
+    except store.StoreError:
+        with _guard:
+            if key in _values:
+                return _values[key][0]
+        raise
+    with _guard:
+        _values[key] = (value, time.time())
+    return value
+
+
+def kept_last(key):
+    """(the last value of `kept`, made at) or None."""
+    with _guard:
+        return _values.get((webpeople.viewer(), key))
+
+
+def down(why, at=None):
+    """The headers of an answer without the store."""
+    text = urllib.parse.quote(" ".join(str(why).split()))
+    return ((STATE, text), ("Cache-Control", "no-store")) + (((AS_OF, f"{at:.0f}"),) if at else ())
+
+
+def answer(address, make, off=None):
+    """-> (status, body, headers) of the page at `address`. `make()` -> (status, body), itself through `run` where it asks the store.
+    `off()` -> (the body to give without the store, made at) or None: the caller keeps it; default: the last one of this address."""
+    if not tasks.on():
+        return (*make(), ())
+    from . import store
+    address = address and (webpeople.viewer(), address)
+    try:
+        st, body = make()
+    except store.StoreError as e:
+        with _guard:
+            body, at = _last.get(address, (None, None))
+        if off is not None:
+            body, at = off() or (None, None)
+        if body is None:
+            return 503, json.dumps({"error": str(e), "store": "down"}, ensure_ascii=False).encode("utf-8"), down(e)
+        return 200, body, down(e, at)
+    if st == 200 and off is None:
+        remember(address, body)
+    elif st in (403, 404):
+        drop(address)
+    return st, body, ((STATE, "ok"),)
+
+
+def remember(address, body):
+    with _guard:
+        _last.pop(address, None)
+        _last[address] = (body, time.time())
+        while len(_last) > KEPT:
+            _last.popitem(last=False)
+
+
+def drop(address):
+    """The store answered that this page is closed to the reader, or gone: an outage does not open it again."""
+    with _guard:
+        _last.pop(address, None)
+
+
+def last(address):
+    """(body, made at) or None."""
+    with _guard:
+        return _last.get(address)
+
+
+def forget():
+    """Tests: another home."""
+    with _guard:
+        _last.clear()
+        _values.clear()
+    for lane in (PAGES, PANES):
+        lane.stop()

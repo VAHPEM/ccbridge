@@ -25,8 +25,7 @@ import os
 import re
 import threading
 
-from . import config, eureka_names, eureka_sleep, eureka_store, jobs, jobtokens, localmodel, req_live, req_plan, req_titles, repoid_now, webruns
-from .webread import read_json
+from . import boardrows, config, eureka_names, eureka_sleep, eureka_store, jobs, jobtokens, localmodel, req_live, req_plan, req_titles, repoid_now, tasks, webruns
 
 GOAL_ID = re.compile(r"G-[0-9]{1,9}")
 REQ_ID = re.compile(r"REQ-[0-9]{1,9}")
@@ -57,6 +56,14 @@ def _text(v):
 
 def _cut(text, most=TEXT_MAX):
     return text[:most - 1] + "…" if len(text) > most else text
+
+
+def _result(rid):
+    """`_long` of its result.md, wherever that is kept."""
+    if not tasks.on():
+        return _long(str(config.home() / "eureka" / "reqs" / rid / "result.md"))
+    got = boardrows.req_text(rid, "result.md")
+    return _cut(got[0][:4 * LONG_MAX + 4].decode("utf-8", "replace").strip(), LONG_MAX) or None if got else None
 
 
 def _long(path):
@@ -91,37 +98,21 @@ def _number(v):
         return None
 
 
-def _docs(kind, pattern, name):
-    """[(number, id, dict)] of every readable <eureka>/<kind>/<id>/<name> whose "id" is its folder's name,
+def _docs(kind, pattern):
+    """[(number, id, dict)] of every readable record of <eureka>/<kind>/ whose "id" is its folder's name,
     newest id first."""
-    root = config.home() / "eureka" / kind
-    try:
-        names = os.listdir(root)
-    except OSError:
-        return []
-    out = []
-    for n in names:
-        if not pattern.fullmatch(n):
-            continue
-        d = read_json(str(root / n / name))
-        if d is not None and d.get("id") == n:
-            out.append((int(n.rsplit("-", 1)[1]), n, d))
+    out = [(int(n.rsplit("-", 1)[1]), n, d) for n, d in boardrows.eureka(kind) if pattern.fullmatch(n) and d.get("id") == n]
     out.sort(key=lambda x: (x[0], x[1]), reverse=True)
     return out
 
 
 def _tasks():
     """({req id: [task data]} of the `req` tasks, {req id: [task ids]} still waiting for it), oldest task first."""
-    root = config.tasks_dir()
-    try:
-        names = os.listdir(root)
-    except OSError:
-        return {}, {}
     found = []
-    for n in names:
+    for n in boardrows.task_ids():
         if not webruns.RUN_ID.fullmatch(n):
             continue
-        d = read_json(str(root / n / "task.json"))
+        d = boardrows.task(n)
         if d is not None and (_text(d.get("req")) or _text(d.get("after_req"))):
             found.append((webruns.ts_of(d.get("created_ts")) or 0.0, n, d))
     own, waiting = {}, {}
@@ -204,16 +195,16 @@ def _run_usage(d):
     jl = d.get("jobs")
     for jid in jl if isinstance(jl, list) else []:
         if isinstance(jid, str) and webruns.RUN_ID.fullmatch(jid):
-            res = read_json(str(config.jobs_dir() / jid / "result.json"))
+            res = boardrows.result(jid)
             costs.append(_number((res or {}).get("cost_usd")) or 0.0)
-            metas.append(read_json(str(config.jobs_dir() / jid / "meta.json")))
+            metas.append(boardrows.meta(jid))
     c = jobtokens.tally(rows, metas, costs)
     return c["sessions"], c["usd"]
 
 
-def _usage(tasks):
+def _usage(ts):
     sessions, usd = 0, 0.0
-    for _, d in tasks:
+    for _, d in ts:
         try:
             s, u = _run_usage(d)
         except (OSError, ValueError, TypeError, OverflowError):    # a path or number no ccbridge writes
@@ -329,19 +320,17 @@ def _task_names(ids):
     """[{"id", "title"}] of tasks, each once; a task that is gone keeps its id."""
     out = []
     for tid in dict.fromkeys(t for t in ids if isinstance(t, str) and webruns.RUN_ID.fullmatch(t)):
-        t = read_json(str(config.tasks_dir() / tid / "task.json")) or {}
+        t = boardrows.task(tid) or {}
         out.append({"id": tid, "title": _cut(_text(t.get("title")) or tid)})
     return out[:20]
 
 
-def _seen(path, most=5):
+def _seen(rid, most=5):
     """(the last `most` valid observations, oldest first; whether older ones exist): `req observe` appends, so the file's end is read."""
-    try:
-        with open(path, "rb") as f:
-            start = f.seek(max(0, f.seek(0, os.SEEK_END) - SEEN_TAIL))
-            lines = f.read(SEEN_TAIL).split(b"\n")[1 if start else 0:]      # without a cut first line
-    except OSError:
+    got = boardrows.req_text(rid, "observations.jsonl", SEEN_TAIL)
+    if got is None:
         return [], False
+    lines, start = got[0].split(b"\n")[1 if got[1] else 0:], got[1]         # without a cut first line
     out = []
     for line in reversed(lines):
         try:
@@ -352,7 +341,7 @@ def _seen(path, most=5):
             if len(out) == most:
                 return out[::-1], True
             out.append({"at": _text(o.get("at")), "metric": _cut(o["metric"]), "value": o["value"]})
-    return out[::-1], start > 0
+    return out[::-1], start
 
 
 def _detail(rid, d, waiting):
@@ -362,21 +351,21 @@ def _detail(rid, d, waiting):
     observations made since, oldest first, "seen_older": there are more}. "answered_by" is result.json's own `answered_by` when it names one of WAYS; else no locked rule = reading alone, a
     discovery with a rule = both, an experiment = a test."""
     folder = config.home() / "eureka" / "reqs" / rid
-    rule = _rule(d, read_json(str(folder / "rule.json")))
-    said = (read_json(str(folder / "result.json")) or {}).get("answered_by")
+    rule = _rule(d, boardrows.req_json(rid, "rule.json"))
+    said = (boardrows.req_json(rid, "result.json") or {}).get("answered_by")
     way = said if said in WAYS else "reading" if not _text(d.get("rule_sha256")) else "both" if d.get("kind") == "discovery" else "test"
     asks = [i for i in _dicts(d.get("input"), 200) if i.get("answer") is None]
     try:
         names = sorted(n for n in os.listdir(folder / "evidence") if not n.startswith("."))[:20]
     except OSError:
         names = []
-    seen, older = _seen(folder / "observations.jsonl")
+    seen, older = _seen(rid)
     ack, over = (d.get(k) if isinstance(d.get(k), dict) else {} for k in ("ack", "override"))
     blocks = d.get("blocks") if isinstance(d.get("blocks"), list) else []
     return {"question": _cut(_text(d.get("question")) or "", LONG_MAX), "decision": _cut(_text(d.get("decision")) or "", MID_MAX),
             "default": _cut(_text(d.get("default")) or "", MID_MAX) or None, "rule": rule,
-            "analysis": _analysis(read_json(str(folder / "analysis.json")), rule),
-            "answered_by": way if d.get("state") == "completed" else None, "result": _long(str(folder / "result.md")),
+            "analysis": _analysis(boardrows.req_json(rid, "analysis.json"), rule),
+            "answered_by": way if d.get("state") == "completed" else None, "result": _result(rid),
             "judgment": _long(str(folder / "evidence" / "judgment.md")), "override": _cut(_text(over.get("why")) or "", MID_MAX) or None,
             "ask": _cut(_text(asks[-1].get("question")) or "", MID_MAX) or None if asks and d.get("state") == "input_required" else None,
             "users": _task_names([ack.get("task"), *waiting, *blocks]), "evidence": [_cut(_text(n) or "?") for n in names],
@@ -398,13 +387,13 @@ def _req(rid, d, own, waiting, plans=None, found=None):
     ack = d.get("ack")
     ack = {"task": _text(ack.get("task")), "none": ack.get("none") is True, "at": _text(ack.get("at"))} \
         if isinstance(ack, dict) else None
-    tasks = own.get(rid, [])
+    ts = own.get(rid, [])
     question = _cut(_text(d.get("question")) or "")
     return {"id": rid, "repo": repo, "project": webruns.project_of({"repo": repo}), "kind": kind,
             "question": question, "title": req_titles.req_title(d), "state": state, "verdict": _text(d.get("verdict")),
             "created": _text(d.get("created")), "updated": _text(d.get("updated")),
             "budget": {"sessions": _number(budget.get("sessions")), "usd": _number(budget.get("usd"))},
-            "usage": _usage(tasks), "tasks": [tid for tid, _ in tasks], "waiting_tasks": waiting.get(rid, []),
+            "usage": _usage(ts), "tasks": [tid for tid, _ in ts], "waiting_tasks": waiting.get(rid, []),
             "ack": ack, "needs_ack": state in TERMINAL_STATES and ack is None,
             "owner": _text(d.get("owner")),       # null: the shared Eureka (and every REQ older than the field)
             "plan": _plan(d, plans),              # "P21" (`req_plan`: the plan, else the goal id), or null
@@ -437,14 +426,15 @@ def _each(entries, build):
 def eureka_doc(root):
     """The eureka.json dict, goals, REQs and ideas newest first. `root` (beacon_runs) is not needed: a task names its own
     run dir; it is taken so this reads like `webruns.runs_doc`."""
-    reqs = _docs("reqs", REQ_ID, "req.json")
+    reqs = _docs("reqs", REQ_ID)
     own, waiting = _tasks() if reqs else ({}, {})
+    boardrows.ready([j for ts in own.values() for _, d in ts for j in d.get("jobs") or () if isinstance(j, str)])
     plans = req_plan.Plans([dict(d, id=rid) for _, rid, d in reqs if isinstance(d, dict)])
     try:
         found = req_live.scan([dict(d, id=rid) for _, rid, d in reqs if isinstance(d, dict)])
     except Exception:  # noqa: BLE001 - could not look: every sleeping REQ is "unsure", never plain asleep
         found = {rid: {"running": [], "queued": [], "unsure": True} for _, rid, d in reqs if isinstance(d, dict)}
     return {"generated": jobs.now_iso(),
-            "goals": _each(_docs("goals", GOAL_ID, "goal.json"), _goal),
+            "goals": _each(_docs("goals", GOAL_ID), _goal),
             "reqs": _each(reqs, lambda rid, d: _req(rid, d, own, waiting, plans, found)),
-            "ideas": _each(_docs("ideas", IDEA_ID, "idea.json"), _idea)}
+            "ideas": _each(_docs("ideas", IDEA_ID), _idea)}

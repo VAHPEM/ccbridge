@@ -276,7 +276,7 @@
     .then(() => (global ? ran("/web/" + name + ".js", window[global]) : null));
   own("finder").catch(() => null);                 // Ctrl K on every page: it listens by itself (without it: Home's search)
   const boot = () => createApp({
-    document, window, fetch: window.ccbTransport.request,
+    document, window, fetch: window.ccbTransport.request, store: window.ccbTransport.store,
     setTimeout: window.setTimeout.bind(window), clearTimeout: window.clearTimeout.bind(window),
     loadTerm: () => loadAsset("/web/term.js").then(() => window.ccbTerm).then((mod) => ran("/web/term.js", mod),
       (e) => { assets.delete("/web/term.js"); throw e; }),        // a part failed: term.js itself loads them again

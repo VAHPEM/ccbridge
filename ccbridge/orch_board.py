@@ -3,7 +3,7 @@
 import os
 import time
 
-from . import (apiday, config, digest, eureka_sleep, eureka_store, ext, helper_quiet, jobs, jobtokens, ledgerio, logs, orch_decisions, orch_quiet,
+from . import (apiday, boardrows, config, digest, eureka_sleep, eureka_store, ext, helper_quiet, jobs, jobtokens, ledgerio, logs, orch_decisions, orch_quiet,
                orch_reqclose, orch_reqtasks, names, orch_headsup, pause, pause_step, repoid_now, resources, review_need, small_path, stopall, stream, tasks, tmpspace, watch_round)
 from .orch_base import OrchestratorError, ledger_state
 from .orch_tasks import start_task
@@ -162,7 +162,7 @@ def signals(v):
 
 def board(cfg, include_done=3):
     """`ccbridge board`: the board text and whether anything needs the orchestrator."""
-    with watch_round.one():         # one `ps` and one read of each file for this board
+    with watch_round.one(), boardrows.page(True):         # one `ps`, one read of each file and a fixed number of questions for this board
         text, items = board_items(cfg, include_done, factory=False)
     return text, bool(items)
 
@@ -301,7 +301,9 @@ def _board_items(cfg, include_done, factory):
     lines += rows if show_rows else []
     lines += [f"  {named(t.id):<34} {sts[t.id]:<18} {os.path.basename(t.data.get('repo') or '')} · "
               f"finished {t.data.get('finished', '')}" + (small_path.mark(t.data) and f" · model {t.data.get('model')}{small_path.mark(t.data)}") for t in orch_quiet.done_rows(fin, include_done)]
-    for j in [j for j in act if show_rows and not j.meta.get("task")]:
+    bare = [j for j in act if show_rows and not j.meta.get("task")]
+    away = boardrows.away_jobs() if bare else ()
+    for j in [j for j in bare if j.id not in away]:
         lines.append(f"  (job {j.id} · {j.meta.get('kind')} · {j.status()} · no task)")
     lines.append("")
     lines += (["NEEDS YOU (the orchestrator):"] + todo) if todo else ["Nothing needs the orchestrator right now."]

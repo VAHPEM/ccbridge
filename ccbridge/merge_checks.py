@@ -10,7 +10,7 @@ import shlex
 import shutil
 import time
 
-from . import config, handoff_wrap, jobs, ledgerio, merge_own, merge_rule, mergeq, mergeq_clones, mergeq_patch, mergetry, orch_problems, review_need
+from . import config, handoff_wrap, jobs, ledgerio, merge_own, merge_rule, mergeq, mergeq_clones, mergeq_patch, mergetry, orch_problems, review_need, suite_scope
 from .orch_base import ledger_state, refuse_inside_worker
 
 FAILED = "its checks could not run again"      # no answer: `next_merge` tries it again
@@ -86,6 +86,7 @@ def _scratch(t):
 
 
 def _drop(repo, top):
+    suite_scope.end_left(top / "wt")        # of a check that was killed: its record goes with the folder
     mergeq_patch.drop_worktree(repo, top / "wt")
     shutil.rmtree(str(top), ignore_errors=True)
 

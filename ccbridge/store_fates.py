@@ -74,7 +74,7 @@ table    queue        mergeq/ID/state\.json
 table    queue_log    mergeq/ID/events\.log
 table    suite        mergeq/ID/suite\.json
 dropped  -            mergeq/ID/state\.json\.lock
-file     -            mergeq/ID/((runner|outside)\.(lock|pid|log)|runs/.+|(outside/)?wt/.+)
+file     -            mergeq/ID/((runner|outside)\.(lock|pid|log)|runs/.+|(outside/)?(wt/.+|suite-scope\.json))
 
 table    brake        (pause|stopall)\.json
 table    kv           pause-models\.json|stopall-notrec\.json|stray_ack\.json|ab/[^/]+\.json

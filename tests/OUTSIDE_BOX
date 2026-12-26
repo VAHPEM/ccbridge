@@ -22,3 +22,4 @@ tests/test_store_backup_lost.py ccbridge/store_backup.py ccbridge/store_drill.py
 tests/test_store_backup_older.py ccbridge/store_backup.py ccbridge/store_drill.py ccbridge/store_older.py ccbridge/cli_store.py ccbridge/autostart_timers.py deploy/postgres/* tests/store_docker.py tests/store_cluster.py
 tests/test_store_backup_passed.py ccbridge/store_backup.py ccbridge/store_drill.py ccbridge/store_older.py ccbridge/cli_store.py ccbridge/autostart_timers.py deploy/postgres/* tests/store_docker.py tests/store_cluster.py
 tests/test_store_backup_xlog.py ccbridge/store_backup.py ccbridge/store_drill.py ccbridge/store_older.py ccbridge/cli_store.py ccbridge/autostart_timers.py deploy/postgres/* tests/store_docker.py tests/store_cluster.py
+tests/test_suite_weight_unit.py ccbridge/mergeq*.py ccbridge/box*.py ccbridge/suite_scope.py tests/private_systemd.py tests/box_world.py

@@ -59,6 +59,7 @@ A new `ccbridge/*.py` gets a row here and there, one in `macos/` here and in `do
 | `next_merge.py` `next_shadow.py` `merge_marks.py` | into the queue by rule; `merge shadow`; `--hold-merge`, `allow_passing` |
 | `joinmerge.py` `gitsafe.py` | `task join-main`: main into a worktree, conflicts staged; git on a worker's tree runs nothing of it |
 | `mergeq_outside.py` | after a boxed suite's merge: the tests the box hides (`tests/OUTSIDE_BOX`), outside it |
+| `suite_scope.py` | config `suite_weight`: the queue's test runs in a scope of their own in `ccb.slice` |
 | `mergeq_guards.py` `mergetry.py` | the list of guard tests; does a task merge now? (`tests/premerge.py`) |
 | `ab_experiment.py` `cli_ab.py` `handoff_wrap.py` | `docs/ab-experiment.md`; handoff |
 | `config.py` `siblings.py` `billing.py` `apiday.py` `apikey.py` | defaults, `~/.ccbridge/config.json`, `CCBRIDGE_*` env |

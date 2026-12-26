@@ -82,7 +82,7 @@ DEFAULTS = {       # a `~/<repo>` of siblings.REPOS: the folder beside the main 
     "log_max_per_min": 60, "log_max_day_bytes": 5_000_000, "log_keep_days": 14, "log_lint": True, "helpers_read": True,   # `ccbridge read` (cli_read.py)
     "merge_queue": {},  # the merge queue (`merge enqueue`, docs/ARCHITECTURE.md "Merge queue"), per repo: off unless true
     "merge_outside": {}, "merge_suite": {"ccbridge": "tests/run_suite.sh --"},   # merge_outside: mergeq_outside; repo name -> suite command (`--`: rerun_argv keeps the script)
-    "merge_timeout": 3600, "stopall_grace_min": 5,  # s per suite run (group killed after); safe Stop all's limit, min
+    "merge_timeout": 3600, "suite_weight": 0, "stopall_grace_min": 5,  # s per suite run (group killed after); suite_scope: CPU weight of the queue's test runs, 1..10000 (0 = off); safe Stop all's limit, min
     "pause_apps": [], "pause_app_quiet_min": 10, "pause_unload_models": True,   # pause.py: [{"name", "path"}]: no new work while one is open + min; pause_ollama.py
     "merge_shortlist": list(mergeq_guards.GUARDS), "merge_batch": 3, "mergeq_restore_wait_max_min": 20,   # tests run before a batch's whole suite (those the tree has); tasks per suite run; mergeq_yield: min a batch waits for panes
     "auto_round": {},                   # REQ-16's automatic round (`orch_auto`, every tick / watch), per repo: off unless true
@@ -326,9 +326,9 @@ def validate(cfg):
     if isinstance(rl, bool) or not isinstance(rl, int) or rl < 1 or not isinstance(rp, dict) or not all(
             isinstance(v, list) and all(isinstance(g, str) and g for g in v) for v in rp.values()):
         raise SystemExit("ccbridge: review_min_lines must be a whole number >= 1, review_risk_paths an object: repo name -> a list of path globs")
-    from . import apiday, box, commit_author, ext, helper_quiet, jobunit, localmodel, orch_headsup, overview_watch, resources, small_path, store, termscroll, traceon, webmachine        # late: they import config
+    from . import apiday, box, commit_author, ext, helper_quiet, jobunit, localmodel, orch_headsup, overview_watch, resources, small_path, store, suite_scope, termscroll, traceon, webmachine        # late: they import config
     ext.validate_plugins(cfg)
-    for m in (resources, orch_headsup, overview_watch, traceon, store, box, commit_author, helper_quiet, jobunit, localmodel, small_path, termscroll, webmachine, apiday):
+    for m in (resources, orch_headsup, overview_watch, traceon, store, box, commit_author, helper_quiet, jobunit, localmodel, small_path, suite_scope, termscroll, webmachine, apiday):
         m.check_config(cfg)
     for key in ("worktree_links", "commit_trailers", "finish_exclude", "merge_shortlist", "test_env", "trusted_filters"):
         if not isinstance(cfg[key], list) or not all(isinstance(x, str) for x in cfg[key]):

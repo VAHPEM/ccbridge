@@ -17,7 +17,7 @@ import sys
 import time
 import traceback
 
-from . import commit_author, config, merge_gate, mergeq, mergeq_outside, mergeq_store, mergeq_yield, orchestrator, pause, stopall, store_freeze, tasks, worktree
+from . import commit_author, config, merge_gate, mergeq, mergeq_outside, mergeq_store, mergeq_yield, orchestrator, pause, stopall, store_freeze, suite_scope, tasks, worktree
 from . import mergeq_clones as clones, mergeq_patch as mp
 from .mergeq import requeue_front
 from .mergeq_take import _arbiter, take  # noqa: F401 - the tests' names for them
@@ -360,6 +360,7 @@ def _main(name):
 
 def _work(name, start=None):
     mergeq.claim_runner(name)
+    suite_scope.end_left(mergeq.qdir(name) / "wt")      # a killed runner's suite, before its worktree is cleared
     run = None
     while not pause.no_merge():             # Stop all, a pause, an open app of `pause_apps`: no batch starts
         if mergeq.own_code(getattr(run, "ff", None)) or mergeq.code_changed(start):

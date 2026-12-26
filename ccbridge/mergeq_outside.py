@@ -23,7 +23,7 @@ import subprocess
 import sys
 import time
 
-from . import box, config, jobs, jobstop, mergeq, mergeq_store, pause, proctree, repoid, stopall, store_freeze
+from . import box, config, jobs, jobstop, mergeq, mergeq_store, pause, proctree, repoid, stopall, store_freeze, suite_scope
 from . import mergeq_patch as mp
 
 LIST = "tests/OUTSIDE_BOX"
@@ -160,6 +160,7 @@ def main(name):
         if fd is None:
             return 0                            # another one does the work
         try:
+            suite_scope.end_left(mergeq.qdir(name) / "outside" / "wt")      # of a process that was killed
             mergeq_store.sign(fd, True)         # for Stop all, which freezes and kills this process with all it started
             while (want := _want(_read(name))) and not pause.no_merge():
                 if not _one(name, want):
@@ -299,9 +300,9 @@ def _tests(argv, wt, out, files, end):
 
 def _run(argv, wt, out, what, end):
     """One run in the plain environment of the queue's runner, without a box. -> [] when it passed, else what failed"""
-    at = os.path.getsize(out)
+    at, scope = os.path.getsize(out), suite_scope.of(config.load(), wt)
     with open(out, "ab") as fh:
-        p = subprocess.Popen(argv + list(what), cwd=str(wt), stdin=subprocess.DEVNULL, stdout=fh, stderr=subprocess.STDOUT, start_new_session=True)
+        p = (scope.popen if scope else subprocess.Popen)(argv + list(what), cwd=str(wt), stdin=subprocess.DEVNULL, stdout=fh, stderr=subprocess.STDOUT, start_new_session=True)
         try:
             while True:
                 try:
@@ -313,7 +314,11 @@ def _run(argv, wt, out, what, end):
                     if stopall.cutting():
                         raise stopall.Halt() from None
         finally:
-            _end(p)
+            try:
+                _end(p)
+            finally:
+                if scope:
+                    scope.end()
     if rc == 0:
         return []
     with open(out, "rb") as fh:
@@ -388,10 +393,17 @@ def add_items(out, name, st, now, hours):
 
 # --- Stop all (`stopall_merge`) ------------------------------------------------------------------------------------------------
 def live(name, st):
-    """[item of Stop all] while the process runs (its lock is held); the tasks behind it say whose it is."""
-    w = _want(st)
-    if not w or mergeq.runner_free(name, LOCK):
+    """[item of Stop all] while the process runs (its lock is held), or was killed and its tests go on in their scope; the tasks behind it say
+    whose it is."""
+    w, left = _want(st), suite_scope.still(mergeq.qdir(name) / "outside" / "wt")
+    if not (w or left):                     # most queues: the lock is not asked for, asking makes its file
         return []
+    try:
+        if not left and mergeq.runner_free(name, LOCK):
+            return []
+    except OSError:                         # not known: listed, `stopall_merge.end` says why; the other batches are found all the same
+        pass
+    w = w or {"repo": st.get("repo"), "tasks": ((st.get("outside") or {}).get("last") or {}).get("tasks") or []}
     return [{"repo": w["repo"], "batch": BATCH, "name": name, "tasks": w["tasks"]}]
 
 

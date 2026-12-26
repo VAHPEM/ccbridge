@@ -139,6 +139,8 @@ None here yet; layout from `eureka_store.py`.
 | `eureka_guard.lock` | eureka_guard | - | held over a wiring change | 0 | for ever | file: held across subprocesses |
 | `eureka_billing.json` | billing | billing, board | each API session, RMW | - | rewritten | table `kv` (`billing.eureka`) |
 | `eureka_billing.json.lock` | billing | - | each RMW | - | for ever | dropped: transaction |
+| `api_share.json` | apiday | apiday | each new task that may bill the API, and one whose creation fails, under `api_share.lock` | - | rewritten; counts of the day only | file: a lost one only begins the day's count anew |
+| `ccbridge-anthropic-api.cred` | apikey | billing, Claude Code's `apiKeyHelper` | `ccbridge apikey set` | - | until `apikey remove` | file: encrypted by systemd-creds, never in a database |
 | `scratch/eureka/<name>/notes.md` | (the pane) | the pane | - | - | for ever | file: a pane's own notes |
 | `scratch/eureka/reqbg/<req>/<run>/out.log` | reqbg_proc | `req bg`, board | append | - | for ever | file: raw output of a child |
 | `scratch/eureka/reqbg/<req>/<run>/err.log` | reqbg_proc | as above | append | - | for ever | file: as above |

@@ -9,7 +9,8 @@ Config `hold_health` maps a hold to its check, run with a `TIMEOUT` s limit and 
 - `{"tcp": "<host>:<port>"}`: a TCP connect = up.
 Defaults when a hold has no entry: `VM_HOLDS` -> `["utmctl", "status", <vm>]` with the VM
 from config `hold_health_vm` (a name, or a {hold: name} map; no name = no check); `ollama` -> GET `OLLAMA_URL`.
-`unchecked(cfg)`: the holds `resources.WELL_KNOWN` names that have no check (`mac-desktop` needs none), for `doctor`.
+`unchecked(cfg)`: the holds `resources.WELL_KNOWN` names that have no check (`mac-desktop` and
+`desktop`, this machine's own screen, need none), for `doctor`.
 
 Known risk: `utmctl` drives UTM through Apple events. Run from the board's LaunchAgent (or a pane under another
 responsible process) it may fail with OSStatus -1743 (macOS Automation permission, charged to the responsible
@@ -27,7 +28,7 @@ TIMEOUT = 10.0
 UTMCTL = "utmctl"
 VM_HOLDS = ("utm", "kali", "windows-desktop", "ubuntu-desktop")
 OLLAMA_URL = "http://127.0.0.1:11434/api/tags"
-NO_CHECK_NEEDED = (resources.MAC,)
+NO_CHECK_NEEDED = (resources.MAC, "desktop")     # this machine's own screen: there when ccbridge runs
 
 
 def _vm(hold, cfg):
@@ -112,5 +113,5 @@ def check(hold, cfg):
 
 
 def unchecked(cfg):
-    """Holds ccbridge knows (`resources.WELL_KNOWN`) without a check, sorted; `mac-desktop` needs none."""
+    """Holds ccbridge knows (`resources.WELL_KNOWN`) without a check, sorted; `mac-desktop` and `desktop` need none."""
     return sorted(h for h in resources.WELL_KNOWN if h not in NO_CHECK_NEEDED and spec_for(h, cfg) is None)

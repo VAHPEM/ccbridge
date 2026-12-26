@@ -24,7 +24,7 @@ Desktop Commander and calls this CLI.
 never calls the Anthropic API, and the runner strips `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`,
 `BEACON_API_KEY` and `BEACON_API_KEY_FILE` from the worker's environment. Claude Code itself runs on
 the subscription login, unless the orchestrator bills a worker job or an Eureka pane to the API (config
-`api_billing`, `--billing api`: the key from the macOS Keychain, `ccbridge-anthropic-api`, into that child's env only;
+`api_billing`, `--billing api`: the key from the macOS Keychain, `ccbridge-anthropic-api`, on Linux from `ccbridge apikey set`, which that child's Claude Code reads itself, never through an env;
 never orchestrator panes or untrusted work; `ccbridge/billing.py`). What beacon's lighthouse / decider / classifier would have done reaches the
 orchestrator instead: questions to answer, candidates to verify, and stalls where it adds the next lead.
 
@@ -194,7 +194,7 @@ ccbridge board                    # every task and job, and what needs the orche
   `desktop=True`), `utm` (the lab VMs' power control, `labhand.utm`), `kali` (a long job that occupies Kali),
   `ubuntu-desktop` (the Ubuntu machine with its GNOME desktop, labhand host `ubuntu`),
   `mac-desktop` (the Mac's own desktop: mouse, keyboard, screen; labhand-mac tools, implied by
-  `--allow-mac`, below); any other name works the same. The lab's machines may be UTM machines on a Mac or libvirt domains on a Linux
+  `--allow-mac`, below), `desktop` (the user's real screen on this machine; nothing takes it yet); any other name works the same. The lab's machines may be UTM machines on a Mac or libvirt domains on a Linux
   host (`virsh`, labhand's `docs/LIBVIRT.md`); the names of the holds are the same for both, `utm` too.
   Free lab mode needs the holds of all three machines, because they share one network: `--hold kali,windows-desktop` gets
   `ubuntu-desktop` added and says so. While such a task runs, no other task gets a lab machine or `utm`, and
@@ -220,6 +220,13 @@ ccbridge board                    # every task and job, and what needs the orche
   **Scheduling only:** ccbridge cannot stop a worker from calling a lab tool its task did not declare;
   the spec names the resources the task holds, and `--hold` must match it.
 - **This Mac's own desktop (`--allow-mac`, Mac only; refused on Linux):** `docs/macos/README.md`.
+- **A hidden desktop of this machine (`--allow-desktop`, Linux only):** the worker of such a task or `beacon` job gets the MCP
+  server `labhand-desktop` of the labhand you registered (`python -m labhand.desktop` of its virtual environment): a GNOME
+  session of its own that your screen does not show, to open and use our own or the distribution's programs. Orchestrator panes
+  always have it, beside your own servers; no other pane or worker does. It needs no hold and no setting. It is no sandbox: a program in it runs as you.
+  Refused, before anything is made, with `--untrusted`, `--mast`, `--allow-labhand`, a lab hold, `--req`, `--allow-mac`, with
+  `worker_mcp_trim=false` or claude.ai connectors, and when labhand is not registered or has no hidden desktop;
+  `ccbridge doctor`, row `labhand-desktop`, says which. Tested on x86-64; ARM64 is untested.
 - **`tick --wait N`** returns when something needs the orchestrator, when nothing runs, or after N
   seconds (exit 3). What already needed the orchestrator before the tick began (a task waiting for
   `task finish`, an undecided proposed problem, an open question or candidate, a job that had ended) is
@@ -256,7 +263,7 @@ ccbridge task new --small --repo ~/myrepo --title "Fix the greeting" \
 - **One check instead of a dossier.** ccbridge writes the short spec and a checklist with one problem itself and starts the
   task in a worktree of its own, with the short path's own rules instead of the builder's. The verify is run first and must
   fail on the code as it is. The normal path's options are refused with it (exit 2, nothing created): `--spec`,
-  `--checklist`, `--allow-labhand`, `--untrusted`, `--mast`, `--chrome`, `--req`, `--allow-mac`, `--allow-passing`,
+  `--checklist`, `--allow-labhand`, `--untrusted`, `--mast`, `--chrome`, `--req`, `--allow-mac`, `--allow-desktop`, `--allow-passing`,
   `--review-focus`, `--review-focus-file`, `--worktree no`. No A/B arm applies.
 - **The local model first.** Without `--model`: `local` when it is set up and its server answers now, else `sonnet`. A local
   run that ends without a candidate that passes the check (blocked, out of turns or minutes, server gone) goes on once, by
@@ -1041,14 +1048,14 @@ once it is unused for a minute. A model loaded during a pause or after the app w
 `ccbridge run --cwd DIR --brief FILE` starts `claude -p` with stream-json output, permission mode
 `auto`, `--permission-prompts none` and a report contract (`## CCBRIDGE REPORT`: STATUS, SUMMARY,
 CHANGES, VERIFICATION, DECISIONS, OPEN, NEXT). `resume JOB` continues the same session. `beacon
---cwd … --checklist …` is a bare beacon job without a dossier (`--allow-labhand` / `--allow-mac` as for
+--cwd … --checklist …` is a bare beacon job without a dossier (`--allow-labhand` / `--allow-mac` / `--allow-desktop` as for
 a task; with `--allow-mac` the job holds `mac-desktop` and is refused while it is taken).
 
 ## All commands
 
 | command | does |
 |---|---|
-| `task new --repo DIR --spec F --checklist F [--worktree auto\|yes\|no] [--hold R[,R...]] [--link P] [--set K=V] [--allow-labhand] [--allow-mac] [--wait S]` | create + start (or queue) a task; `--allow-mac`: the labhand-mac server (this Mac's mouse, keyboard, screen) + the hold `mac-desktop` |
+| `task new --repo DIR --spec F --checklist F [--worktree auto\|yes\|no] [--hold R[,R...]] [--link P] [--set K=V] [--allow-labhand] [--allow-mac] [--allow-desktop] [--wait S]` | create + start (or queue) a task; `--allow-mac`: the labhand-mac server (this Mac's mouse, keyboard, screen) + the hold `mac-desktop` |
 | `task new --small --repo DIR --title T --do TEXT --verify CMD [--plan P] [--model M]` | a very small change: the dossier is made for you, the local model first, then `sonnet` once (section "The short path") |
 | `task new ... --allow-passing P<n>[,P<n>]` | the verify lint: every checklist `verify:` runs once on the base before anything is created; one that already passes refuses the task (exit 2, nothing created) unless named here. Every `task continue` is logged in decisions.md as `continue` with its trigger (`trigger=answer #1; mode=manual; job_end_s=..; trigger_s=..; pane=..`) |
 | `task new ... --review-focus TEXT` / `--review-focus-file F` | what the reviewers of a review that starts by itself hunt for (config `next_step`) |
@@ -1311,6 +1318,9 @@ run|status|reset|ack`, config `token_audit*`. Without the plugin core keeps work
 | `pane_fullscreen` | `true` | orchestrator and Eureka panes start in Claude Code's fullscreen renderer: the input box stays at the bottom while you scroll (panes started afterwards; a `CLAUDE_CODE_NO_FLICKER` or `CLAUDE_CODE_SCROLL_SPEED` of your own wins); `false`: Claude Code chooses |
 | `pane_scroll_speed` | `6` | lines per notch of the mouse wheel in those panes: a number above 0, at most 20, fractions too. It counts for panes started afterwards. To change the speed now and for ever in one step, type `/scroll-speed` in a pane: Claude Code saves it, and a saved speed wins over this key |
 | `lean_starts` | `true` | sessions leave out what their role never uses, panes and Eureka too (see "Lean starts"); `false`: the start as before |
+| `api_billing` | `false` | `true`: worker jobs may bill the Anthropic API instead of the subscription; which ones and how much, the three keys below say. `--billing api` on one task works without it |
+| `api_share` | `100` | the API's part of the new tasks in percent, 0 to 100 (50: every second one); below 100 single jobs and Eureka panes stay on the subscription unless they have their own choice |
+| `api_day_usd_max` / `api_job_usd_max` | `50` / `10` | USD of worker jobs on the API per local day (0: never the API) / per job. A job starts on the API only if its whole ceiling still fits; one that reaches it is ended and its task goes on with the subscription. What can still go over: `docs/ARCHITECTURE.md`, "API billing: share and limit". An Eureka pane on the API is not counted |
 | `worker_chrome` | `false` | `true`: every worker job starts with `--chrome` (never lab / `--mast` work, nor a `task new --no-chrome` task); off: opt in with `task new --chrome` |
 | `auto_round` / `auto_round_grace` | `{}` / `120` | REQ-16's automatic round per repo name (`{"ccbridge": true}`; off by default): every `tick` / `watch` round applies a settled review (`review apply`) and continues a task whose only next step is `continue` once its last decision is `auto_round_grace` s old; never verifies, accepts or rejects. One `auto: ...` watch line per action (docs/ARCHITECTURE.md "Automatic round") |
 | `small_max_lines` / `small_max_files` | `40` / `3` | `task new --small`: above either (`*.md` counted) the change needs the normal path's review |
@@ -1578,6 +1588,19 @@ Paste one block at a time and wait until it has ended.
   out what it can read. NVIDIA and AMD cards work. An empty `~/.ssh` is made if you have none, so that it can be hidden.
   Without bubblewrap, or where the system refuses it user namespaces, a run does not start and the refusal says why;
   `ccbridge doctor` tries a tiny run and shows the result.
+- **The API key** (jobs that bill the Anthropic API). Store it in a terminal of your own; it is asked for without being shown:
+
+  ```bash
+  ccbridge apikey set       # or from a password manager through a pipe
+  ccbridge apikey status    # stored and readable? never shows any part of it
+  ccbridge config api_billing=true api_share=50
+  ccbridge apikey remove
+  ```
+
+  It lies encrypted in the ccbridge home (`systemd-creds --user`, systemd 256 or newer) and opens only for your user on
+  this machine. With an older systemd nothing is stored and jobs stay on the subscription. Workers are refused the
+  commands and the file by name, which is best effort: a program that runs as you could still decrypt it; only a
+  `--mast` job has a real boundary. While the box is on (`box` or `store`), jobs do not bill the API: the box hides the key.
 - **A folder whose name is not UTF-8** (an old disk, an unpacked archive) gets no task or plan: rename it first.
 
 **The run board as a desktop app (Linux).** Once, in a terminal of the desktop, from the main checkout:
@@ -1613,7 +1636,7 @@ Details, keys and what was tested: `docs/desktop-app.md`.
 
 - the notification at the end of each job (config `notify`);
 - windows that open for a job and close themselves: use the board or `ccbridge tail JOB`;
-- keeping the machine awake, `--allow-mac`, and API billing with the key from the Mac's Keychain.
+- keeping the machine awake, and `--allow-mac`.
 
 ## Third-party code
 

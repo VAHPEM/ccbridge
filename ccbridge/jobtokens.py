@@ -27,7 +27,7 @@ import os
 import sys
 import time
 
-from . import jobfind, jobs, jobscan, localmodel, tasks, webusage
+from . import jobfind, jobs, jobscan, localmodel, store_usage, tasks, webusage
 
 FIELDS = ("input", "output", "cache_read", "cache_write")
 BEFORE_KEY = "token_sessions_before"
@@ -90,7 +90,7 @@ def files(job, m, nxt=None):
 
 
 def _prior(job, m):
-    """{session: (usd, modelUsage counters or None, {model: USD})} of the largest running total each session reached before this job: the
+    """{session: (usd, modelUsage counters or None, {model: USD}, {model: counters})} of the largest running total each session reached before this job: the
     run's session files from before its start (beacon), the parent job's stream (a `resume` job). Claude Code restores
     `total_cost_usd` and `modelUsage` on `--resume` (measured: 50 of 50 resumed files), so its results include them."""
     if m.get("kind") == "beacon":
@@ -105,7 +105,7 @@ def _prior(job, m):
         if r is not None and r.sid and r.result:
             k = "sid:" + r.sid
             if k not in out or r.result[0] > out[k][0]:
-                out[k] = (r.result[0], r.result[1], r.costs)
+                out[k] = (r.result[0], r.result[1], r.costs, r.models)
     return out
 
 
@@ -120,7 +120,7 @@ def measure(job, m=None):
             by.setdefault("sid:" + r.sid if r.sid else "file:" + path, []).append(r)
     lo = _num(m.get("started_ts"))
     hi = _num(m.get("ended_ts")) or (_num(nxt.get("started_ts")) if nxt else None) or time.time()
-    out, by_sid, own, unpriced, seen_usd, memo = empty(), {}, {}, set(), False, {}
+    out, by_sid, own, unpriced, seen_usd, memo, models = empty(), {}, {}, set(), False, {}, {}
 
     def prior(s):                               # read only for a session without transcripts
         if "p" not in memo:
@@ -128,7 +128,7 @@ def measure(job, m=None):
         return memo["p"].get(s)
 
     for sid, recs in by.items():
-        c, usd, mine, ctx = _session(sid, recs, m.get("cwd"), lo, hi, unpriced, prior)
+        c, usd, mine, ctx = _session(sid, recs, m.get("cwd"), lo, hi, unpriced, prior, models)
         if not (sum(c) or usd):
             continue
         for k, v in zip(("input", "cache_write", "cache_read", "output"), c):
@@ -146,6 +146,8 @@ def measure(job, m=None):
         out["usd_note"] = "no price for " + ", ".join(sorted(unpriced)) + ": those tokens are not in usd"
     elif not seen_usd:
         out["usd_note"] = "no session reported a cost and no message names a priced model"
+    if tasks.on():
+        out["models"] = store_usage.split(models, localmodel.is_local(m))       # for the events of its end
     return localmodel.usage(m, out)
 
 
@@ -215,7 +217,7 @@ def stored(job):
                else " (its sessions were not recorded at its start)")}
 
 
-def _session(sid, recs, cwd, lo, hi, unpriced, prior=None):
+def _session(sid, recs, cwd, lo, hi, unpriced, prior=None, models=None):
     """(counters (in, cw, cr, out) of this job, the session's usd (running total) or None, this job's own usd or None,
     last main-thread context) of one session's files of this job. With Claude Code's transcripts: every message of
     the job's stream files plus the transcript's (subagents' too) from the job's time, each id once, counted and
@@ -237,7 +239,8 @@ def _session(sid, recs, cwd, lo, hi, unpriced, prior=None):
     if tmsgs:
         ids = set(stream) | {k for k, v in tmsgs.items()
                              if lo is not None and v[6] is not None and lo <= v[6] <= hi}   # no margin: a resume may follow at once
-        c, mine = _sum([tmsgs.get(k) or stream[k] for k in ids], unpriced)
+        all_ = [tmsgs.get(k) or stream[k] for k in ids]
+        c, mine = _sum(all_, unpriced)
         usd = max(mine or 0.0, max(res)) if res else mine
     else:
         c, extra, base = (0, 0, 0, 0), None, prior(sid) if prior and res else None
@@ -258,6 +261,8 @@ def _session(sid, recs, cwd, lo, hi, unpriced, prior=None):
         if res:
             usd = max(res) + (extra or 0.0)
             mine = max(0.0, max(res) - (base[0] if base else 0.0)) + (extra or 0.0)
+    if models is not None:
+        models[sid] = store_usage.of_session(recs, all_) if tmsgs else store_usage.of_session(recs, None, cum, base, mine)
     main = [(v[0], k) for k, v in recs[-1].msgs.items() if v[5]]
     last = None
     if main:

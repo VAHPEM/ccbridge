@@ -90,6 +90,11 @@ def places(folder):
         return []
 
 
+def away_jobs():
+    """The jobs that run, or belong to no task, and are on none of this person's lists (`store_holds.away`): they count, no page says their ids."""
+    return _rows().away_jobs() if tasks.on() else frozenset()
+
+
 def meta(jid, folder=None):
     return _rows().meta(jid) if tasks.on() else read_json(f"{folder or config.jobs_dir()}/{jid}/meta.json")
 

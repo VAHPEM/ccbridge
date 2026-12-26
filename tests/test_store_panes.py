@@ -209,7 +209,8 @@ def test_store_panes_waiting_work_is_what_ended(setting, on, repo, pane, monkeyp
     assert {i: [e.split()[1] for e in events] for i, events in got.items()} == {i: [j] for i, j in jid.items()}
 
 
-def test_store_panes_waiting_work_without_hidden_ones_in_few_questions(asked, repo, pane):
+def test_store_panes_waiting_work_without_hidden_ones_in_few_questions(asked, on, repo, pane):
+    on.admin("UPDATE people SET slots = 100")          # else a start that finds no free slot ends those without a runner as `lost`
     a, b = make(repo, "a", job="done"), make(repo, "b", job="done")
     for i in range(10):
         make(repo, f"more {i}", job="running")

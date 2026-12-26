@@ -30,7 +30,7 @@ class World:
         self.q = {"queue": [], "running": None, "runner": None}
         self.real_start = orch_tasks.start_task
 
-    def task(self, title="impl", job="running"):
+    def task(self, title="impl", job="running", **meta):
         self.n += 1
         wd = self.env["tmp"] / f"wd{self.n}"
         wd.mkdir()
@@ -38,7 +38,7 @@ class World:
         t.update(status="active")
         if job is None:
             return t, None
-        j = jobs.new_job(title, "beacon", cwd=str(wd), task=t.id)
+        j = jobs.new_job(title, "beacon", cwd=str(wd), task=t.id, **meta)
         j.update(status=job)
         t.add_job(j)
         return t, j

@@ -9,7 +9,7 @@
 import json
 import threading
 
-from . import jobs as jobs_, store_eureka, store_jobs, store_merge, store_people, store_spool, store_tasks, watch_round
+from . import jobs as jobs_, store_eureka, store_holds, store_jobs, store_merge, store_people, store_spool, store_tasks, watch_round
 
 _books_read = {}            # (server, database, task) -> ((its last note's id, how many, when), the book)
 _looks = threading.local()
@@ -237,17 +237,22 @@ def gone(job):
 
 
 def job_ids():
-    """The jobs on this person's lists, by id: none of a task that is hidden or in somebody else's private repository, also while it runs."""
+    """The jobs on this person's lists, by id: none of a task that is hidden or in somebody else's private repository, also while it
+    runs, nor one of no task in such a repository."""
     with watch_round.one():                             # both looks need a round: without one a hidden task would not be known
         ready()
-        hidden = {i for i, (_, away) in store_tasks._seen()[1].items() if away}
-        return [i for i in store_jobs._seen() if not isinstance(t := (meta(i) or {}).get("task"), str) or t not in hidden]
+        hidden, away = {i for i, (_, x) in store_tasks._seen()[1].items() if x}, store_holds.away()
+        return [i for i in store_jobs._seen() if i not in away and (not isinstance(t := (meta(i) or {}).get("task"), str) or t not in hidden)]
 
 
 def live_ids():
     """The jobs without an end, everybody's: each takes a place of the machine."""
     store_jobs._seen()
     return [r["id"] for r in (watch_round.kept() or {"jobs": (0, store_jobs._list())})["jobs"][1] if not r["over"]]
+
+
+def away_jobs():
+    return store_holds.away()
 
 
 # --- the merge queue, Eureka ---------------------------------------------------------------------------------------------

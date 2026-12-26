@@ -200,7 +200,8 @@ ccbridge board                    # every task and job, and what needs the orche
   `ubuntu-desktop` added and says so. While such a task runs, no other task gets a lab machine or `utm`, and
   no task or `ccbridge beacon` job with `--allow-labhand` that names no lab hold starts; one that already runs is waited for
   ("waiting for lab tools"). A task with one or
-  two of them (any but that pair) gets strict mode, with the reason in `task show`. The holds are stored in `task.json` and shown by `task show` and `board`.
+  two of them (any but that pair) gets strict mode, with the reason in `task show`. With config `store` on, a
+  resource set up in config `resources` can be shared: `--hold card=8000` takes that much of it, without a number the job takes the whole. The holds are stored in `task.json` and shown by `task show` and `board`.
   A resource is held by a **live job** of a task that holds it (its runner alive, or a job still
   starting), never by a lock file: a job that ended however it ended (done, failed, stopped, lost, a
   killed runner, a reboot) holds nothing, and a job that ended needing the orchestrator holds nothing
@@ -223,7 +224,8 @@ ccbridge board                    # every task and job, and what needs the orche
 - **A hidden desktop of this machine (`--allow-desktop`, Linux only):** the worker of such a task or `beacon` job gets the MCP
   server `labhand-desktop` of the labhand you registered (`python -m labhand.desktop` of its virtual environment): a GNOME
   session of its own that your screen does not show, to open and use our own or the distribution's programs. Orchestrator panes
-  always have it, beside your own servers; no other pane or worker does. It needs no hold and no setting. It is no sandbox: a program in it runs as you.
+  always have it, beside your own servers; no other pane or worker does. In a pane it also has the system tools (`sys_*`:
+  notifications, audio, services, processes, journal, GNOME settings; no sudo) when the installed labhand has them; a worker never has them. It needs no hold and no setting. It is no sandbox: a program in it runs as you.
   Refused, before anything is made, with `--untrusted`, `--mast`, `--allow-labhand`, a lab hold, `--req`, `--allow-mac`, with
   `worker_mcp_trim=false` or claude.ai connectors, and when labhand is not registered or has no hidden desktop;
   `ccbridge doctor`, row `labhand-desktop`, says which. Tested on x86-64; ARM64 is untested.
@@ -998,7 +1000,7 @@ next action (one line, as text, clipped on the row) and an **orphan** badge with
 
 ## After a restart
 
-A job that was running when the Mac restarted (or shut down) is **lost**: it started before this boot and never
+A job that was running when the computer restarted (or shut down) is **lost**: it started before this boot and never
 recorded its end. A job whose runner macOS signalled at shutdown counts too: it recorded `stopped` with why
 `interrupted`, no `ccbridge stop` / Stop all asked for it (no `stop.requested`, not in Stop all's list), and it ended
 at most `recover_interrupt_window_s` (600 s) before the boot. The recover pass resumes each such job by itself,
@@ -1029,7 +1031,7 @@ at most `recover_interrupt_window_s` (600 s) before the boot. The recover pass r
 ## Pause, and while a game is open
 
 `ccbridge pause on` stops every running job, the merge queue's batch and background runs at once and keeps new work from
-starting, also after a Mac restart; panes, the board and VMs stay. Tasks asked for meanwhile are queued; `run`, `resume`
+starting, also after a computer restart; panes, the board and VMs stay. Tasks asked for meanwhile are queued; `run`, `resume`
 and `req bg start` are refused. `ccbridge pause off` starts again exactly what was stopped, then the queue.
 `ccbridge pause status` says paused, held or free.
 
@@ -1295,6 +1297,7 @@ run|status|reset|ack`, config `token_audit*`. Without the plugin core keeps work
 | `beacon_runs` | `~/beacon-runs` | |
 | `max_parallel` | `3` | |
 | `support_model_url` / `support_model_name` / `support_model_context` | `""` / `""` / `131072` | `--model local`: the model server's loopback address, the model name it serves, its context in tokens; address or name empty: `local` is refused |
+| `resources` / `support_model_keeps` | `{}` / `{}` | store on: what jobs can share, `{"card0": {"capacity": 16000, "unit": "MiB", "group": "card"}}` (`--hold card=8000`: any of the group), and what the local model always keeps of one, `{"card0": 9000}`; a change counts once nobody holds the resource; any other name has capacity 1 |
 | `local_max_turns` / `local_max_minutes` | `40` / `30` | a `--model local` run: turns per session / minutes per job |
 | `arbiter` / `arbiter_aging_min` | `priority` / `30` | queued work's order: level, then FIFO (`priority_rr`: round-robin across owners inside a level; `fifo`: first come first served); minutes per level of aging (0: none) |
 | `worktrees_dir` / `worktree_links` | `~/.ccbridge/worktrees` / `.env .ssh_keys .venv venv node_modules` | |

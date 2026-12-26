@@ -197,6 +197,10 @@ def run_some(db, tasks, root):
              ON CONFLICT (id) DO NOTHING)
       UPDATE tasks t SET beacon_run = %(root)s || '/' || t.id, version = version + 1, doc = t.doc || jsonb_build_object('beacon_run', %(root)s || '/' || t.id,
              'jobs', jsonb_build_array(t.id || '-old', t.id || '-run')) FROM open_ones WHERE t.id = open_ones.id""", {"n": tasks, "host": store.host(), "root": root})
+    db.admin("INSERT INTO resources (name, capacity) VALUES ('card', 1) ON CONFLICT DO NOTHING")
+    db.admin("INSERT INTO holds (resource, job_id, amount) SELECT 'card', 'j00007', 1 WHERE NOT EXISTS (SELECT 1 FROM holds)")
+    db.admin("UPDATE tasks SET state = 'queued', version = version + 1, doc = doc || '{\"status\": \"queued\", \"holds\": [\"card\"]}' WHERE id IN (SELECT id FROM tasks "
+             "WHERE state = 'active' AND kind <> 'plan' ORDER BY id DESC LIMIT 2)")          # two more wait for what a running job holds
     db.admin("UPDATE tasks SET hidden_at = now(), hidden_why = 'forgotten', version = version + 1 WHERE id IN (SELECT id FROM tasks WHERE state = 'done' AND kind = 'task' "
              "AND hidden_at IS NULL ORDER BY id LIMIT %s)", (tasks,))
     db.admin("UPDATE tasks SET version = version + 1, doc = doc || jsonb_build_object('links', (doc -> 'links') || (SELECT jsonb_object_agg('P' || n, "
@@ -204,7 +208,7 @@ def run_some(db, tasks, root):
 
 
 def test_store_pages_cost_of_questions_is_fixed_with_running_tasks(world, capsys):
-    """Neither a running task, a lost job, nor a link to a task that is gone or hidden costs a question of its own; `public/` the same way."""
+    """Neither a running task, a lost job, a task that waits for a held resource, nor a link to a task that is gone or hidden costs a question of its own; `public/` the same way."""
     db, root = world
     graph(root)
     fill(db, 150, 300)

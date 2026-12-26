@@ -3,12 +3,12 @@
 import argparse
 import time
 
-from . import boardrows, config, jobs, orch_quiet, orchestrator, resources, watch_round
+from . import boardrows, config, jobs, orch_quiet, orchestrator, resources, store_public, watch_round
 from .cli_base import EXIT_RUNNING
 
 
 def cmd_resources(args):
-    print(resources.report())
+    print(store_public.held() or resources.report())
     return 0
 
 
@@ -143,7 +143,7 @@ def _tick_baseline(cfg):
 
 
 def add_recover_parser(sub):
-    p = sub.add_parser("recover", help="after a Mac restart: resume the jobs it lost, once (README \"After a restart\")")
+    p = sub.add_parser("recover", help="after a computer restart: resume the jobs it lost, once (README \"After a restart\")")
     p.add_argument("--dry-run", action="store_true", help="print what it would do; change nothing")
     p.add_argument("--source", choices=("cli", "boot", "tick", "watch"), default="cli", help=argparse.SUPPRESS)
     g = p.add_mutually_exclusive_group()

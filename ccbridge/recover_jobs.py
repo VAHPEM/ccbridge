@@ -10,7 +10,7 @@ import time
 from . import bootinfo, config, jobs, tasks
 
 TRIGGER = "auto: lost-after-restart"
-SESSION_PROMPT = "The Mac restarted; go on where you stopped."
+SESSION_PROMPT = "The computer restarted; go on where you stopped."
 INTERRUPT_WINDOW_S = 600.0     # an `interrupted` end counts when it lies in [boot - this, boot] (config key below)
 SKIP_STATES = ("queued", "running", "review", "plan", "failed_to_start", "waiting_req", "held", "lost")
 HELD = "a file of its runner waits in the spool and could not be taken in: look at it, then continue the task by hand"
@@ -26,7 +26,7 @@ def iso(ts):
 
 
 def note_text(bt, job_id):
-    return (f"The Mac restarted at {iso(bt)} while your job {job_id} ran; this is a fresh session. The worktree "
+    return (f"The computer restarted at {iso(bt)} while your job {job_id} ran; this is a fresh session. The worktree "
             "keeps your uncommitted edits: read `git status` / `git diff` first and do not redo finished steps.")
 
 

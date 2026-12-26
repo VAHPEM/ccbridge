@@ -107,11 +107,11 @@ def queued_reasons(ts, cfg=None, now=None, bare=()):
                     key=lambda t: (_num(t["d"].get("queued_ts") or t["d"].get("created_ts")), t["id"]))
     queued, info = _arbiter_view(ts, queued, cfg, now)
     qobjs = [_T(t["id"], t["d"]) for t in queued]
-    out = {}
+    out, away = {}, boardrows.away_jobs() if any(resources.claims(t["d"]) for t in queued) else ()
     for t in queued:
         if holds := resources.claims(t["d"]):
-            out[t["id"]] = resources.explain(t["id"], resources.blockers(t["id"], holds, held, qobjs), info, cfg,
-                                             now) or None
+            why = [(r, resources.AWAY, resources.AWAY) if j in away else (r, tid, j) for r, tid, j in resources.blockers(t["id"], holds, held, qobjs)]
+            out[t["id"]] = resources.explain(t["id"], why, info, cfg, now) or None
     return out
 
 

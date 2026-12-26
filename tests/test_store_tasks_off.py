@@ -7,6 +7,7 @@ import json
 import os
 import subprocess
 import sys
+import time
 
 import pytest
 
@@ -151,8 +152,10 @@ def poll(asked, *cmd):
 @pytest.mark.parametrize("cmd", [("board",), ("tick", "--wait", "0", "--no-window")])
 def test_store_tasks_off_on_a_poll_costs_the_same_with_more_tasks(asked, tmp_path, monkeypatch, cmd):
     monkeypatch.setattr("ccbridge.cli_board.orchestrator.refuse_inside_worker", lambda: None)
-    monkeypatch.setattr(store_tasks, "LOOK", 60)            # a slow machine: counted, not timed
-    monkeypatch.setattr("ccbridge.repoid.FRESH", 1e9)       # so is the list of repositories, read again each 5 s
+    # counted, not timed: what is asked again after some seconds (the list of repositories, the pause) is no question per task, and on a slow
+    # machine it came between two polls. So no time passes here.
+    for clock in ("time", "monotonic"):
+        monkeypatch.setattr(time, clock, lambda now=getattr(time, clock)(): now)
     p = tasks.new_task("the plan", mode="plan")
     for i in range(3):
         tasks.new_task(f"task {i}", mode="beacon", repo=str(tmp_path), plan=p.id)

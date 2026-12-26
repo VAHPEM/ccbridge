@@ -45,7 +45,7 @@ def task_view(cfg, t, held=None, queued=None, st=None, info=None):
             queued, info = resources.queued_view(cfg=cfg)
         info, ids = info or {}, [q.id for q in queued]
         levels = {k: w["level"] for k, w in info.items()}
-        bl = resources.blockers(t.id, resources.claims(d), held, queued)
+        bl = resources.blockers(t.id, resources.claims(d), held, queued, d.get("hold_amounts") or {})
         waiting = resources.explain(t.id, bl, info, cfg, time.time()) if bl else ""   # not the orchestrator's move
         prev = ids[ids.index(t.id) - 1] if t.id in ids[1:] else None       # the arbiter's order (resources.py)
         arb = "" if bl else "; ".join(x for x in (f"behind {prev} ({levels[prev]})" if prev in levels else "",
@@ -301,7 +301,9 @@ def _board_items(cfg, include_done, factory):
     lines += rows if show_rows else []
     lines += [f"  {named(t.id):<34} {sts[t.id]:<18} {os.path.basename(t.data.get('repo') or '')} · "
               f"finished {t.data.get('finished', '')}" + (small_path.mark(t.data) and f" · model {t.data.get('model')}{small_path.mark(t.data)}") for t in orch_quiet.done_rows(fin, include_done)]
-    for j in [j for j in act if show_rows and not j.meta.get("task")]:
+    bare = [j for j in act if show_rows and not j.meta.get("task")]
+    away = boardrows.away_jobs() if bare else ()
+    for j in [j for j in bare if j.id not in away]:
         lines.append(f"  (job {j.id} · {j.meta.get('kind')} · {j.status()} · no task)")
     lines.append("")
     lines += (["NEEDS YOU (the orchestrator):"] + todo) if todo else ["Nothing needs the orchestrator right now."]

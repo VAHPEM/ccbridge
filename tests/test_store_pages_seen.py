@@ -13,7 +13,7 @@ import store_cluster
 from test_store_pages_cost import Asked
 from test_store_pages_same import differ, everything, fill, into_tables, world  # noqa: F401  (world: a fixture)
 
-from ccbridge import boardrows, jobs, orch_ident, overview_feed, store, store_live, store_public, webapi, webwriter
+from ccbridge import boardrows, jobs, orch_ident, overview_feed, resources, store, store_live, store_public, tasks, webapi, webwriter
 
 SECRET = "GEHEIM"
 
@@ -137,6 +137,33 @@ def test_store_pages_seen_the_files_and_the_live_message(two):
     files = list((w.home / "public").glob("*.json"))
     assert len(files) > 5
     assert not [p.name for p in files if SECRET in p.read_text() or "t-ana" in p.name + p.read_text() or "t-gone-" in p.name + p.read_text()]
+
+
+@pytest.mark.parametrize("more, run", [(private, "t-ana-run"), (hidden, "t-gone-run"), (private, None)])
+def test_store_pages_seen_who_holds_what_one_waits_for(two, more, run):
+    """A hold of theirs keeps one's own task waiting, and that is said, on no page and in no file with an id. `run` None: a job of no task."""
+    w, person = two, "ana" if more is private else "ve"
+    w.shared = w.db.admin("SELECT key FROM repos WHERE path = %s", (w.repo,))[0][0]
+    more(w)
+    t = tasks.new_task("mine", mode="beacon", repo=w.repo)
+    t.update(status="queued", holds=["rig"], queued_ts=w.now - 5)
+    w.db.admin("INSERT INTO resources (name, capacity) VALUES ('rig', 1) ON CONFLICT DO NOTHING")
+    doc = {"id": "j-secret", "task": run, "kind": "beacon", "host": "other", "holds": ["rig"], "created_ts": w.now - 9, "started_ts": w.now - 9,
+           "repo_id": None if run else "k-ana"}
+    w.db.admin("INSERT INTO jobs (id, task_id, kind, state, wants, host, doc, person, created, claimed) VALUES ('j-secret', %s, 'beacon', 'running', "
+               "ARRAY['rig'], 'other', %s, %s, now(), now())", (run, json.dumps(doc), person))
+    w.db.admin("INSERT INTO holds (resource, job_id, amount) VALUES ('rig', 'j-secret', 1)")
+    store.close()
+    with boardrows.page():
+        store_public.write()
+    pages = everything(w.runs)
+    said = [resources.report(), json.dumps(pages), *(p.read_text() for p in (w.home / "public").glob("*.json"))]
+    assert not [(x, s[max(0, s.index(x) - 200):][:300]) for s in said for x in ("j-secret", "t-ana", "t-gone-", SECRET) if x in s]
+    assert f"held by {resources.AWAY}" in said[0] and f"waiting for rig (held by {resources.AWAY})" in said[0]
+    assert f"waiting for rig (held by {resources.AWAY})" in json.dumps(pages["board 0"])
+    if run:
+        w.db.admin("UPDATE tasks SET repo = %s, person = 've', hidden_at = NULL, hidden_why = NULL WHERE id = %s", (w.shared, run))
+        assert f"held by {run} · job j-secret" in resources.report()
 
 
 # --- jobs without a task: whose repository each ran in -------------------------------------------------------------------

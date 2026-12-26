@@ -96,7 +96,7 @@ def test_recover_pass_lost_before_boot_resumed_once_and_logged(env):
     ln = entries(t)
     assert ln == [f"trigger=auto: lost-after-restart; mode=auto; boot={recover_jobs.iso(env['boot'])}; job={j.id}; "
                   "pane=-"]
-    assert "Mac restarted" in t.data["pending_note"] and j.id in t.data["pending_note"]
+    assert "computer restarted" in t.data["pending_note"] and j.id in t.data["pending_note"]
     assert any(f"{t.id} (lost job {j.id}): resumed" in x for x in out)
     r = bootinfo.read()["recover"]
     assert r["boot_ts"] == env["boot"] and r["summary_done"] is True
@@ -146,7 +146,7 @@ def test_recover_pass_max_parallel_full_queued_note_kept(env):
     env["cfg"]["max_parallel"] = 0
     run(env)
     d = t.data
-    assert env["starts"] == [] and d["status"] == "queued" and "Mac restarted" in d["pending_note"]
+    assert env["starts"] == [] and d["status"] == "queued" and "computer restarted" in d["pending_note"]
     assert (d["recover"]["result"], d["recover"]["started"]) == ("queued", "queued")
     assert len(entries(t)) == 1 and f"job={j.id}" in entries(t)[0]
     run(env)

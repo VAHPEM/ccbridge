@@ -277,6 +277,7 @@ def load_schema(server, db="factory"):
     k.execute(block("sql"))
     k.execute(block("sql v2"))
     k.execute(block("sql v3"))
+    k.execute(block("sql v4"))
     c.commit()
     c.close()
 

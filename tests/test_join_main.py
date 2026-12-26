@@ -10,7 +10,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from join_base import BOTH, MINE, THEIRS, JoinBase, git  # noqa: E402
 
 from ccbridge import (commit_author, contract, gitsafe, joinmerge, jobs, mergeq, next_back, orch_ident, orch_owner,  # noqa: E402
-                      orch_tasks, orchestrator, stopall, tasks, worktree)
+                      orch_tasks, orchestrator, stopall, store, tasks, worktree)
 from ccbridge.orch_base import OrchestratorError  # noqa: E402
 
 
@@ -62,12 +62,12 @@ class Join(JoinBase):
         merge = next(x for x in git("log", "--format=%H %P", "main", cwd=self.repo).splitlines() if len(x.split()) == 3)
         self.assertEqual(self.who(self.repo, merge.split()[0]), "Ana Example <ana@example.com>|Tester")
 
-    def test_a_record_that_cannot_be_read_changes_nothing(self):
+    def test_a_store_that_is_away_changes_nothing(self):
         t = self.anas({"a.txt": "a\n"})
         wd = t.data["workdir"]
         self.main_moves({"b.txt": "b\n"})
         before = (worktree.head(wd), git("status", "--porcelain", cwd=wd))
-        with mock.patch.object(commit_author, "_all", side_effect=OrchestratorError("the store is away")):
+        with mock.patch.object(commit_author, "_all", side_effect=store.Down("the store is away")):
             self.refused(lambda: self.join(t), "the store is away")
         self.assertEqual((worktree.head(wd), git("status", "--porcelain", cwd=wd)), before)
 

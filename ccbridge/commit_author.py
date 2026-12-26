@@ -46,10 +46,17 @@ def _all():
 
 
 def of(t):
-    """The author of `t`'s commits, or None: nobody can be named, or nothing is on record."""
-    from . import orch_person           # late: `config.validate` imports this module
-    pid = orch_person.known(t)
-    return _all().get(pid) if pid else None
+    """The author of `t`'s commits, or None: nobody can be named, or nothing usable is on record. A record that is missing or cannot be
+    read never stops a commit. Only a store that is away (or a row held) is raised: that passes, and who asks waits or changed nothing yet."""
+    from . import orch_person, store           # late: `config.validate` imports this module
+    try:
+        pid = orch_person.known(t)
+        a = _all().get(pid) if pid else None
+        return a if a and not why_bad(a["name"], a["email"]) else None
+    except (store.Down, store.Held):
+        raise
+    except (Exception, SystemExit):                 # SystemExit: a config.json that does not load
+        return None
 
 
 def identity(cfg, t):
@@ -59,9 +66,10 @@ def identity(cfg, t):
 
 
 def batch(cfg, entries):
-    """`orch_base.identity` for a batch of the merge queue (`mergeq_patch.build`), with `authors` {task id: author}."""
-    from . import tasks
-    return dict(committer(cfg), authors={e["task"]: a for e in entries if (a := of(tasks.resolve(e["task"])))})
+    """`orch_base.identity` for a batch of the merge queue (`mergeq_patch.build`), with `authors` {task id: author}. The tasks by their
+    whole id: `tasks.resolve` would take another task for one whose record is gone."""
+    from . import config, tasks
+    return dict(committer(cfg), authors={e["task"]: a for e in entries if (a := of(tasks.Task(config.tasks_dir() / e["task"])))})
 
 
 # --- ccbridge person ------------------------------------------------------------------------------------------------------

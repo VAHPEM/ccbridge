@@ -86,6 +86,32 @@ class TestCommits(MQBase):
         self.assertIsNone(commit_author.of(self.owned("b", "app:x")))
         self.assertIsNone(commit_author.of(self.owned("c", "legacy-unknown")))
 
+    def default_for(self, t):
+        """Every entry point gives the identity of before."""
+        self.assertIsNone(commit_author.of(t))
+        self.assertEqual(commit_author.identity(self.cfg, t), orch_base.identity(self.cfg))
+        self.assertEqual(commit_author.batch(self.cfg, [{"task": t.id}]), dict(orch_base.identity(self.cfg), authors={}))
+
+    def test_author_of_a_task_without_a_record_is_the_default(self):
+        self.as_person("ana")
+        self.default_for(tasks.Task(config.tasks_dir() / "t1"))       # no task at all
+        t = self.owned("a", "ana:app:x")
+        self.default_for(tasks.Task(config.tasks_dir() / t.id[:-1]))  # its id begins like another's: not that one's author
+        self.assertEqual(commit_author.batch(self.cfg, [{"task": "t1"}, {"task": t.id}])["authors"], {t.id: ANA})
+
+    def test_author_that_cannot_be_read_is_the_default(self):
+        self.as_person("ana")
+        t = self.owned("a", "ana:app:x")
+        self.assertEqual(commit_author.of(t), ANA)
+        for bad in ({}, {"ana": None}, {"ana": {"name": "Ana"}}, {"ana": dict(ANA, email="")}, {"ana": dict(ANA, name="<>")}, None):
+            with self.subTest(people=bad), mock.patch.object(commit_author, "_all", lambda: bad):
+                self.default_for(t)
+        for e in (ValueError("x"), OSError("x"), LookupError("x"), SystemExit("ccbridge: config.json is damaged")):
+            with self.subTest(error=e), mock.patch.object(commit_author, "_all", side_effect=e):
+                self.default_for(t)
+            with self.subTest(record=e), mock.patch.object(tasks.Task, "data", mock.PropertyMock(side_effect=e)):
+                self.default_for(t)
+
     def test_author_is_in_no_command_line_and_no_error(self):
         hook = self.repo / ".git" / "hooks" / "pre-commit"
         hook.parent.mkdir(exist_ok=True)
@@ -120,7 +146,12 @@ class PeopleOn(QueueOn):
         works_for(self.db, pid)
 
 
-class TestCommitsOn(PeopleOn, TestCommits): pass
+class TestCommitsOn(PeopleOn, TestCommits):
+    def test_author_waits_for_a_store_that_is_away(self):
+        t = self.owned("a", "ana:app:x")
+        for e in (store_people.store.Down("away"), store_people.store.Held("held")):
+            with self.subTest(e), mock.patch.object(store_people, "authors", side_effect=e), self.assertRaises(type(e)):
+                commit_author.of(t)
 
 
 class TestCommitsAway(PeopleOn, Away):

@@ -410,7 +410,7 @@ class TestFrozenLinks(FrozenBase):
 class TestReadme(unittest.TestCase):
     def test_labhand_readme_registration_and_libvirt(self):
         text = (ROOT / "README.md").read_text(encoding="utf-8")
-        install = text[text.index("5. beacon's copy"):text.index("Check, start the board")]
+        install = text[text.index("5. beacon's copy"):text.index("7. Check, then install and open the app")]
         self.assertIn('claude mcp add --scope user labhand -e LABHAND_ENV="$HOME/labhand/.env" -- '
                       '"$HOME/venvs/lab/bin/labhand-mcp"', install)
         self.assertIn("ccbridge refresh-frozen", install.split("claude mcp add")[1])

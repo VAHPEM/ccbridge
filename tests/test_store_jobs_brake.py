@@ -3,6 +3,7 @@
 their ends wait in the spool, and Restart all or Continue brings each back once. Real runners with the fakes of claude and beacon."""
 import json
 import os
+import signal
 import subprocess
 import sys
 import time
@@ -286,7 +287,12 @@ def test_store_jobs_brake_a_start_under_way_starts_no_child(on, tmp_path, monkey
     from ccbridge import store_jobs
     j.p("runner.pid").write_text(f"{os.getpid()}\n")
     store_jobs.name_runner(j)
-    assert runner.main(str(j.dir)) == 0
+    old = {s: signal.getsignal(s) for s in (signal.SIGHUP, signal.SIGTERM, signal.SIGINT)}
+    try:
+        assert runner.main(str(j.dir)) == 0
+    finally:                                                 # left ignored, SIGHUP would be so in every program a later test starts
+        for s, h in old.items():
+            signal.signal(s, h)
     store_jobs._own.clear()
     assert j.status() == "stopped" and j.result["stopped_before_start"]
 

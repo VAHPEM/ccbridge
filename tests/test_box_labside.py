@@ -13,6 +13,7 @@ import time
 
 import pytest
 
+import box_hides
 from box_world import KEY, ask, cfg, no_bwrap, real_box, run, world  # noqa: F401  (world: a fixture)
 from ccbridge import box, jobs, labside
 from ccbridge.runner import main as runner_main
@@ -311,7 +312,7 @@ def test_no_tool_of_the_real_labhand_takes_a_vm_definition():
     p = subprocess.run([os.path.join(os.path.dirname(found[0]), "python"), "-I", "-c", LIST], capture_output=True, text=True,
                        timeout=60) if found else None
     if not p or p.returncode:
-        pytest.skip("no labhand here that lists its tools")
+        pytest.skip(box_hides.why("no labhand here that lists its tools"))
     tools = dict(json.loads(p.stdout))
     vm = {n: a for n, a in tools.items() if n.startswith("vm_")}
     assert vm and set().union(*vm.values()) <= {"host", "name", "action", "how", "disposable", "timeout"}, vm

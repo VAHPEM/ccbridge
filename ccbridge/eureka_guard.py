@@ -101,7 +101,7 @@ def decide_worktree(top, mode, can_wt, held=()) -> tuple:
             use_wt, why = True, f"job {jobs.active_job_in(top).id} runs in the checkout"
         else:
             from . import worktree
-            if worktree.status_lines(top):
+            if worktree.checkout_status(top):
                 use_wt, why = True, "the checkout has uncommitted or untracked changes"
     if held:        # pol-rev5 F1: sandboxed Bash may write its cwd, so never --mast in such a checkout
         if mode == "no" or not can_wt:

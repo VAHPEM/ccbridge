@@ -159,7 +159,8 @@ class TestCommands(On):
                     self.assertIn("a copy the board server wrote", head)
                     self.assertEqual(rest, want + "\n")
                 self.assertIn("no merge queue has been used yet", self.said("merge", "status", "--repo", "other"))
-        self.assertNotIn("a copy", self.said("merge", "status"))
+        with mock.patch.object(store_public, "in_box", return_value=False):       # the suite itself may run in a box
+            self.assertNotIn("a copy", self.said("merge", "status"))
 
 
 class TestStop(On):

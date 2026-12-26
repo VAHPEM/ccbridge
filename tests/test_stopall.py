@@ -11,6 +11,7 @@ from pathlib import Path
 
 import pytest
 
+import store_both
 from ccbridge import (bootinfo, cli, config, jobs, ledgerio, mergeq, mergeq_run, orch_base, orch_board, orch_ident,
                       orch_owner, orch_tasks, orchestrator, proctree, recover, stopall, stopall_parts as sp, tasks,
                       termrecord, termrestart, termrestore, termsess)
@@ -97,7 +98,7 @@ def test_stop_all_locks_first_stops_everything_records(env, monkeypatch):
     assert res["stopped"] == {"jobs": [{"job": "j1", "task": "t1"}], "panes": [{"repo": "/r", "pane": 1}],
                               "merge": [{"repo": "/r", "batch": "b1"}], "vms": ["kali"], "bg": []}
     assert res["errors"] == ["vms: kali-2: forced stop failed"]   # recorded, the rest stopped all the same
-    d = json.loads((Path(os.environ["CCBRIDGE_HOME"]) / "stopall.json").read_text())
+    d = store_both.doc(stopall.path())
     assert d["state"] == "stopped" and d["by"] == "cli"
     assert d["stopped"]["panes"] == [{"repo": "/r", "pane": 1, "key": "k", "mid": False, "armed": False}]
     assert stopall.stopped() and stopall.line().startswith("ccbridge is stopped since ")
@@ -571,9 +572,9 @@ def test_restart_all_failed_start_stays_listed(env, monkeypatch):
 
 def test_restart_all_dry_run_acts_on_nothing(env, monkeypatch, capsys):
     p = _stop(env, monkeypatch)
-    before = stopall.path().read_bytes()
+    before = store_both.doc(stopall.path())
     res = stopall.restart_all("cli", dry_run=True)
-    assert res["started"]["vms"] == ["kali"] and p.starts == [] and stopall.path().read_bytes() == before
+    assert res["started"]["vms"] == ["kali"] and p.starts == [] and store_both.doc(stopall.path()) == before
     assert cli.main(["restart-all", "--dry-run"]) == 0 and p.starts == [] and stopall.stopped()
     assert "would start vm: kali" in capsys.readouterr().out
 

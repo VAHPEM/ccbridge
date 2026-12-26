@@ -15,7 +15,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
 
-from ccbridge import cli, config, health, pause, pause_ollama as po, pause_step
+import store_both
+from ccbridge import cli, config, health, pause, pause_ollama as po, pause_step, tasks
 from ports import closed_port
 from test_pause import make
 from test_pause_apps import EXE, GAME, OTHER
@@ -301,18 +302,20 @@ def test_slow_unload_requests_end_after_a_while_and_the_rest_is_named(m, monkeyp
     {"models": {BIG: {"since": 1, "n": 0, "asked": 3}}}, {"models": {BIG: {"since": 1, "n": 0, "asked": {"size": "9"}}}},
     {"models": {"a\nb": {"since": 1, "n": 0, "asked": {"size": 9}}}}])
 def test_damaged_state_counts_as_a_missing_one(m, bad):
+    if tasks.on() and "nan" in str(bad):
+        pytest.skip("no row can say that")
     m.at(0, m.game)
     key = po._read()["holds"]
     f = config.home() / po.NAME
     m.o.load(BIG)
-    f.write_text(json.dumps(bad))                                         # in a hold: nothing it says is believed
+    store_both.put_doc(f, bad)                                         # in a hold: nothing it says is believed
     assert len(m.at(60)) == 1 and m.o.asked == [BIG]
     assert po._read()["holds"] == key
     m.o.load(BIG)
     bad = dict(bad, holds=key) if isinstance(bad, dict) else bad          # its hold is known: the idle rule
     if isinstance(bad, dict) and isinstance(bad.get("models"), dict) and isinstance(bad["models"].get(BIG), dict):
         bad["models"][BIG]["exp"] = m.o.row(BIG)["expires_at"]
-    f.write_text(json.dumps(bad))
+    store_both.put_doc(f, bad)
     for _ in range(3):
         m.at(70)
     assert m.o.asked == [BIG, BIG] and m.o.models == {} and len(m.said()) == 2

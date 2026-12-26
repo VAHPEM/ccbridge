@@ -5,7 +5,7 @@ randomisation, applies it (the task's `model` / `sets`) and records it in task.j
 `ab_all` (every assignment) and `features` (read by agent-usage-coach: a fixed contract).
 
 The block state of an experiment is `<CCBRIDGE_HOME>/ab/<name>.json`; every draw is a read-modify-write under
-`<name>.lock` (an innermost lock, `jobs.locked`), so panes creating tasks at once draw from one block, and a draw in one
+`<name>.lock` (an innermost lock, `jobs.locked`; config `store` on: the document `ab.<name>`, its row's lock), so panes creating tasks at once draw from one block, and a draw in one
 experiment never touches another's state."""
 import os
 import random
@@ -61,12 +61,10 @@ def in_repos(ab, repo):
 def draw(ab):
     """The next arm of the experiment. A block holds every arm equally often, in random order; a new one starts when
     it is used up, or when the arms or the block size changed since it was made."""
-    d = config.home() / "ab"
-    d.mkdir(parents=True, exist_ok=True, mode=0o700)
-    path, arms = d / f"{ab['name']}.json", sorted(ab["arms"])
+    arms, got = sorted(ab["arms"]), []
     plan = {"experiment": ab["name"], "arms": arms, "block_size": ab["block_size"]}
-    with jobs.locked(d / f"{ab['name']}.lock"):
-        st = jobs.read_json(path, {})
+
+    def take(st):
         st = st if isinstance(st, dict) else {}
         left = st.get("remaining")
         if any(st.get(k) != v for k, v in plan.items()) or not isinstance(left, list) or any(a not in arms for a in left):
@@ -74,9 +72,18 @@ def draw(ab):
         if not left:
             left = arms * (ab["block_size"] // len(arms))
             random.SystemRandom().shuffle(left)
-        arm = left.pop(0)
-        jobs.write_json(path, dict(plan, remaining=left))
-    return arm
+        got.append(left.pop(0))
+        return dict(plan, remaining=left)
+    if tasks.on():                              # with the task it is for: saved together or not at all
+        from . import store_kv
+        store_kv.change(f"ab.{ab['name']}", take)
+        return got[-1]
+    d = config.home() / "ab"
+    d.mkdir(parents=True, exist_ok=True, mode=0o700)
+    path = d / f"{ab['name']}.json"
+    with jobs.locked(d / f"{ab['name']}.lock"):
+        jobs.write_json(path, take(jobs.read_json(path, {})))
+    return got[-1]
 
 
 def assign(exps, model, sets):

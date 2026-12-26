@@ -27,7 +27,7 @@ A new `ccbridge/*.py` gets a row here and there (`tests/test_claude_md.py`).
 | `tasks.py` `ledgerio.py` | task dossier; channel into beacon's ledger |
 | `boardserver.py` `boardproof.py` `proctree.py` `procenv.py` | `ensure_server`; whose board has the port; tree kill, env |
 | `bootinfo.py` `health.py` `recover.py` `recover_jobs.py` | boot, memory, holds, lost jobs |
-| `stopall.py` `stopall_parts.py` `stopall_vms.py` `stopall_bg.py` `stopall_safe.py` `cli_stopall.py` `launchlog.py` `pause.py` `pause_back.py` `pause_step.py` `pause_ollama.py` `cli_pause.py` | stop, pause |
+| `stopall.py` `stopall_items.py` `stopall_parts.py` `stopall_vms.py` `stopall_bg.py` `stopall_safe.py` `cli_stopall.py` `launchlog.py` `pause.py` `pause_back.py` `pause_step.py` `pause_ollama.py` `cli_pause.py` | stop, pause |
 | `worktree.py` `graphserver.py` | git: commit, merge, backups; board server |
 | `ptyhost.py` `ptymodes.py` `termws.py` `termframe.py` | PTY host, DEC modes, WebSocket, last frame |
 | `termsess.py` `termctx.py` `termrestart.py` `termasleep.py` `termctxrestart.py` `ctxsched.py` `termscan.py` `termhook.py` `termask.py` `termhandoff.py` `termwait.py` `termnotify.py` `ntfy.py` `keepawake.py` `termidle.py` `termpoll.py` | panes, poll |
@@ -45,7 +45,7 @@ A new `ccbridge/*.py` gets a row here and there (`tests/test_claude_md.py`).
 | `eureka_store.py` `eureka_rule.py` `eureka_role.py` `eureka_analyze.py` `eureka_owner.py` `eureka_names.py` `req_titles.py` `req_plan.py` `req_live.py` | role gate, owner, names; REQ plan, sleeping worker |
 | `orch_goals.py` `orch_reqs.py` `orch_reqchain.py` `orch_ideas.py` `orch_reqtasks.py` `orch_reqitems.py` `orch_reqclose.py` `orch_reqbg.py` `reqbg_proc.py` `reqbg_bwrap.py` `reqbg_stopall.py` | goals, REQs, ideas, `req bg` |
 | `cli_goals.py` `cli_reqs.py` `cli_ideas.py` `cli_reqbg.py` `cli_parser_eureka.py` | CLI |
-| `eureka_pane.py` `eureka_guard.py` `eureka_launch.py` `webterm_eureka.py` `webterm_eurekas.py` `eureka_ids.py` `eureka_sched.py` `eureka_release.py` `eureka_sleep.py` | API |
+| `eureka_pane.py` `eureka_guard.py` `eureka_launch.py` `webterm_eureka.py` `webterm_eurekas.py` `eureka_ids.py` `eureka_sched.py` `eureka_docs.py` `eureka_release.py` `eureka_sleep.py` | API |
 | `overview_ids.py` `overview_pane.py` | Overview pane |
 | `contract.py` `rulepack.py` `cli_rules.py` | worker text; rules per role (`orchestrator_rules/src/`) |
 | `termlaunch.py` `termnotes.py` | `pane_command`: 0 shell, 1-6 claude, 7 Eureka; Ve's repo notes in its prompt |
@@ -72,7 +72,7 @@ A new `ccbridge/*.py` gets a row here and there (`tests/test_claude_md.py`).
 | `cli_read.py` `helper_stop.py` `helper_read.py` `helper_judge.py` | `ccbridge read`: run; signals; the short, its patterns, the file; what is refused |
 | `overview_feed.py` `overview_logs.py` `overview_watch.py` `cli_overview.py` `cli_parser_overview.py` | Overview |
 | `repoid.py` `repoid_rows.py` `repoid_now.py` `repoaddr.py` `store_repos.py` `mergeq_clones.py` | a repository's fixed id, its clones: rows, rules, whose a document is now, `origin`; in the store; one queue |
-| `store.py` `store_schema.py` `store_migrate.py` `store_people.py` `store_tasks.py` `store_plans.py` `store_names.py` `store_eureka.py` `store_routes.py` `store_public.py` `store_kv.py` `store_messages.py` `store_spool.py` `store_intake.py` `cli_store.py` | PostgreSQL, off |
+| `store.py` `store_schema.py` `store_migrate.py` `store_people.py` `store_tasks.py` `store_plans.py` `store_names.py` `store_eureka.py` `store_routes.py` `store_public.py` `store_kv.py` `store_brake.py` `store_messages.py` `store_spool.py` `store_intake.py` `cli_store.py` | PostgreSQL, off |
 | `boardfacts.py` `plan_notice.py` | Home's facts; notices |
 | `box.py` `box_check.py` `box_job.py` `box_login.py` `box_seal.py` `labside.py` `lab_relay.py` | the box: workers, verifies, suites; lab beside it; off |
 | `ccbridge/web/` | board; pages `home.js` `plans.js` `term.js` `eureka.js` `map.js` `machine.js`; Ctrl K `finder.js` |

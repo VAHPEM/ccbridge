@@ -5,6 +5,7 @@
     doc = read("orch.status")                       # the document, an object of the caller's own; None: there is none
     doc = change("orch.status", fn)                 # fn(document or None) -> the new one, under the row's lock; None: the row goes
     delete("orch.status")
+    docs = under("eureka.pane_wait.")              # {key: document} of the rows whose key begins so
     key = mine("pause")                             # `<person>/pause`: what one person has of his own (also a reader's name)
     key = of("ana:app:x", "inbox/ana:app:x")        # the same for a pane or chat: of the person in its name, whoever asks
 
@@ -56,6 +57,12 @@ def read(key, default=None):
     got = store_tasks.rows(_DOC, {"k": key})
     doc = json.loads(got[0]["doc"]) if got else None
     return default if doc is None else doc
+
+
+def under(beginning):
+    """{key: document} of every row whose key begins so: one question."""
+    got = store_tasks.rows("SELECT key, doc::text AS doc FROM kv WHERE starts_with(key, %(b)s)", {"b": beginning})
+    return {r["key"]: json.loads(r["doc"]) for r in got if r["doc"] != "null"}
 
 
 def change(key, fn):

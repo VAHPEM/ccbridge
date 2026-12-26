@@ -11,7 +11,8 @@ import os
 import threading
 import time
 
-from . import config
+from . import config, stopall_items
+from .store import StoreError
 
 RUNNER_WAIT_S = 20.0
 NOTE = "Restart all: resumed after Stop all"
@@ -138,7 +139,7 @@ def lost_jobs():
         return []
     cands, _done = recover_jobs.collect(bt)
     return [{"job": c["job"].id, "task": c["key"] if c["kind"] == "task" else None, "_c": c, "bt": bt}
-            for c in cands]
+            for c in cands if stopall_items.mine("jobs", {"task": c["key"] if c["kind"] == "task" else None})]
 
 
 # --- panes --------------------------------------------------------------------------------------------------------
@@ -202,7 +203,10 @@ def stop_pane(x, own=None):
     d = termsess.pane_path(x["key"], x["pane"])
     act = termrestart._json(d / "activity.json")
     mid = bool(act) and bool(termrestart._turn(act))
-    armed = termrestart.note_watch(d, x["pane"])
+    try:
+        armed = termrestart.note_watch(d, x["pane"])
+    except StoreError:                          # what the pane owns cannot be asked: its stop goes on, its watch is armed again
+        armed = True
     if own is not None and str(d) == own:
         return dict(x, mid=mid, armed=armed, own=True)
     termsess.stop(x["key"], x["pane"])
@@ -307,7 +311,8 @@ def live_merge():
         r = mergeq.read(name).get("running")
         if r and not r.get("ff"):                  # fast-forwarded: main moved already, its recovery finishes it
             es = r.get("entries") or [{}]
-            out.append({"repo": es[0].get("repo"), "batch": r.get("id"), "name": name})
+            if stopall_items.mine("merge", {"tasks": [e.get("task") for e in es if e.get("task")]}):
+                out.append({"repo": es[0].get("repo"), "batch": r.get("id"), "name": name})
     return out
 
 
@@ -367,7 +372,7 @@ def find(cfg, only=None):
         if only and kind != only:
             continue
         try:
-            found[kind] = fn()
+            found[kind] = [x for x in fn() if kind not in ("jobs", "bg") or stopall_items.mine(kind, x)]
         except Automation as e:
             errors.append(str(e))
         except Exception as e:  # noqa: BLE001 - one kind failing to look never keeps the others running

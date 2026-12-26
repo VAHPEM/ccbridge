@@ -237,7 +237,7 @@ def _spawn(t, key, fd):
     """`python -m ccbridge.next_merge <task> <key> <fd>`, detached as the merge runner is (`mergeq.spawn`), with the slot's fd."""
     from . import ledgerio, termlaunch, traceon
     drop = set(termlaunch.SESSION_MARKERS + termlaunch.API_KEYS + ledgerio.PANE_VARS + mergeq.GUARDED)
-    env = {k: v for k, v in traceon.clean(os.environ).items() if k not in drop}
+    env = dict({k: v for k, v in traceon.clean(os.environ).items() if k not in drop}, CCBRIDGE_HOME=str(config.home()))    # `reqbg_stopall._home`
     env["PYTHONPATH"] = os.pathsep.join(x for x in (str(config.repo_root()), env.get("PYTHONPATH")) if x)
     with open(t.p("merge-checks.log"), "wb") as log:
         subprocess.Popen([sys.executable, "-I", "-S", "-c", _DETACH, str(fd), sys.executable, "-m", "ccbridge.next_merge", t.id, key,

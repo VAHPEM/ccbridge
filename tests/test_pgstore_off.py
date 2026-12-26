@@ -63,7 +63,7 @@ def test_pgstore_off_no_other_module_uses_the_store():
     d = os.path.join(store_cluster.ROOT, "ccbridge")
     ours, found = {"store", "store_migrate", "store_schema", "store_people", "cli_store", "store_spool", "store_intake",
                    "store_tasks", "store_plans", "store_names", "store_routes", "store_repos", "store_eureka",
-                   "store_kv", "store_messages"}, set()
+                   "store_kv", "store_messages", "store_brake"}, set()
     for f in os.listdir(d):
         if f.endswith(".py"):
             with open(os.path.join(d, f), encoding="utf-8") as fh:
@@ -77,4 +77,5 @@ def test_pgstore_off_no_other_module_uses_the_store():
                      "termdelete.py", "termback.py", "store_routes.py", "orch_tasks.py", "localmodel.py", "box.py", "termwait.py", "store_repos.py", "repoid.py",
                      "orch_ident.py", "orch_person.py", "store_eureka.py", "eureka_store.py", "reqbg_proc.py",
                      "store_kv.py", "store_messages.py", "orch_comm.py", "watch_cursor.py", "cli_watch.py", "overview_watch.py", "plan_notice.py", "cli_rules.py",
-                     "orch_headsup.py"}
+                     "orch_headsup.py", "store_brake.py", "pause.py", "pause_ollama.py", "pause_step.py", "stopall.py", "stopall_parts.py", "reqbg_stopall.py", "launchlog.py",
+                     "jobstray.py", "ab_experiment.py", "eureka_docs.py"}

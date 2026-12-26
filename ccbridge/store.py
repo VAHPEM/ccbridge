@@ -31,7 +31,7 @@ VERSIONED = {"tasks": "id", "jobs": "id", "goals": "id", "reqs": "id", "ideas": 
 UPDATED = ("tasks", "goals", "reqs", "ideas", "kv")         # ... with a column `updated`
 JOB_MAY = ("state", "doc", "result", "ended", "now_text", "now_at")      # what a runner changes in its own row
 SOON = ("starting up", "shutting down", "recovery mode", "not yet accepting", "too many clients", "remaining connection slots")
-_local = threading.local()
+_local, _away = threading.local(), {}                       # {socket folder: until when this process waits for it no more, only tries}
 
 
 class StoreError(orch_base.OperationFailed):
@@ -150,7 +150,7 @@ def down_text(at, why=None):
 def open_connection(role, db=None, wait=WAIT):
     """A new connection of `role`; waits up to `wait` seconds for a server that is away or starting."""
     at, pg, secret = place(), client(), password(role)
-    end = time.monotonic() + wait
+    end = time.monotonic() + (0 if wait == WAIT and time.monotonic() < _away.get(at["run"], 0) else wait)
     while True:
         try:
             with socket.socket(socket.AF_UNIX) as s:            # is anybody there? libpq's own text differs by version
@@ -166,6 +166,7 @@ def open_connection(role, db=None, wait=WAIT):
         except OSError as e:
             why = None if isinstance(e, (FileNotFoundError, ConnectionError)) else f"{at['run']}: {e.strerror or e}"
         if time.monotonic() >= end:
+            _away[at["run"]] = time.monotonic() + (0 if why else WAIT)
             raise Down(down_text(at, why))
         time.sleep(0.05)
 
@@ -225,9 +226,8 @@ def _connection(role, wait=WAIT):
 
 def close():
     """Close this thread's connections."""
-    mine = _mine()
-    while mine:
-        mine.popitem()[1].close()
+    while _mine():
+        _mine().popitem()[1].close()
 
 
 # --- transactions ------------------------------------------------------------------------------------------------------

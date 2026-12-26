@@ -14,10 +14,11 @@ from unittest import mock
 import pytest
 
 from term_helpers import ServerBase
+import store_both
 from test_eureka_pane import REAL_PANE_COMMAND, FakeMixin, iso
 from test_eureka_sched import env, live, pids, req  # noqa: F401 - `env` is a fixture
 
-from ccbridge import (cli, config, eureka_ids, eureka_pane, eureka_release, eureka_role, eureka_sched,
+from ccbridge import (cli, config, eureka_docs, eureka_ids, eureka_pane, eureka_release, eureka_role, eureka_sched,
                       eureka_store as store, jobs, orch_reqs, orch_reqtasks, proctree, termrestart, termscan, termsess,
                       webterm)
 from ccbridge.orch_base import OrchestratorError
@@ -298,8 +299,8 @@ def test_no_alarm_during_the_hand_over(e, monkeypatch):
     eureka_sched.round(e.cfg)
     alive[0] = False
     assert e.closed == [PID] and signals() == set()                 # closed, the fresh one not open yet
-    doc = {k: v - 301 for k, v in eureka_release._closed().items()}
-    jobs.write_json(config.home() / "eureka" / "sched_closed.json", doc)
+    doc = {k: v - 301 for k, v in eureka_docs.closes().items()}
+    store_both.put_doc(config.home() / "eureka" / "sched_closed.json", doc)
     assert signals() == {"req:nopane"}                              # 5 min without a pane: the alarm of today
     e.d.mkdir(parents=True)
     alive[0] = True
@@ -323,7 +324,7 @@ def test_no_nopane_while_a_later_attempt_closes(e, monkeypatch, answered):
         return {s for i in orch_reqtasks.eureka_items(e.cfg) if i["id"] == "REQ-2" for s in i["signals"]}
 
     def age():
-        jobs.write_json(path, {k: v - 301 for k, v in eureka_release._closed().items()})
+        store_both.put_doc(path, {k: v - 301 for k, v in eureka_docs.closes().items()})
 
     def post(*a, **kw):
         alive[0] = False                                            # the host has ended, no answer yet
@@ -369,7 +370,7 @@ def test_alarms_return_when_the_close_keeps_failing(e, monkeypatch, ended):
     assert lines() == {}
     store.update_req("REQ-1", lambda d: d["history"][-1].update(at=iso(time.time() - limit - 20)))
     if ended:
-        jobs.write_json(path, {k: v - 301 for k, v in eureka_release._closed().items()})
+        store_both.put_doc(path, {k: v - 301 for k, v in eureka_docs.closes().items()})
     eureka_sched.round(e.cfg)                                       # tried again: no new 5 minutes
     if ended:
         assert set(lines()) == {"req:nopane"}

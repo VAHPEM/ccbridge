@@ -18,6 +18,7 @@ seen as a member is killed; any other stopped pid (gone, reused, or of unknown s
 and never killed. A root that is already reaped (`returncode` set) is never signalled, nor walked from: its pid may
 belong to someone else now; tagged processes are still killed. Standard library only."""
 import errno
+import json
 import os
 import re
 import secrets
@@ -101,7 +102,8 @@ def _ps(cmd, until=None):
         f = ln.split(None, 8)                    # pid ppid pgid + lstart's 5 words + command (and environment)
         if len(f) >= 8 and all(x.isdigit() for x in f[:3]):
             rows[int(f[0])] = (int(f[1]), int(f[2]), fix(f[3:8]), f[8] if len(f) > 8 else "")
-    return rows
+    from . import procenv
+    return procenv.named(rows, 3)
 
 
 def ancestry(pid=None, table=None):
@@ -119,14 +121,14 @@ def ancestry(pid=None, table=None):
 
 def owner(home):
     """owner.json of a pane dir made in the user's own `home`: {"chain": `ancestry()`, "board": [pid, start] of the
-    chain's process that `home`/graph-server.pid names while it runs `-m ccbridge.graphserver`, else None}; the
+    chain's process that `home`/run/board.json names while it runs `-m ccbridge.graphserver`, else None}; the
     board is settled now, from one ps, so a board restart before the L1 guard looks does not unsettle it."""
     t, board = _ps(PS_NOENV), None
     chain = ancestry(table=t) if t else None
     try:
-        with open(os.path.join(home, "graph-server.pid"), encoding="utf-8") as fh:
-            bp = int(fh.read().split()[0])
-    except (OSError, ValueError, IndexError, UnicodeDecodeError):
+        with open(os.path.join(home, "run", "board.json"), encoding="utf-8") as fh:
+            bp = int(json.load(fh)["pid"])
+    except (OSError, ValueError, KeyError, TypeError):
         bp = None
     for pid, start in chain or ():
         if pid == bp and pid > 1 and " -m ccbridge.graphserver " in f" {t[pid][3]} ":
@@ -324,6 +326,16 @@ def _thread_id(pid):
     except (OSError, ValueError):
         pass
     return False
+
+
+def pid_space():
+    """"@<number>" of this process's pid namespace where it is not the machine's own (a suite or box with --unshare-pid): there a
+    pid of another one names nothing, or somebody else. "" in the machine's own, and where there are none."""
+    try:
+        ns = os.readlink("/proc/self/ns/pid")
+    except OSError:
+        return ""
+    return "" if ns == "pid:[4026531836]" else "@" + ns[5:-1]       # Linux's PROC_PID_INIT_INO
 
 
 def probe(pid):

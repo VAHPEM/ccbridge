@@ -36,9 +36,36 @@ or splitting a run into parallel tasks. One section per trap. Add one only when 
 - **Trap: a "load flake" that was a real fault (25 Dec).** A listener closed while its own thread waits in `accept()`: the
   thread goes by the descriptor's number, so it takes the connections of the next socket that gets it. **Rule:** `shutdown`,
   join the thread, then `close` (`tests/tools/model_bakeoff/relay.py`; the moment forced: `tests/test_load_robust_relay.py`).
+- **Trap: another program's mount goes while bwrap starts (25 Dec).** bwrap takes over every mount under `/` one by one; Docker
+  makes and drops a `/tmp/containerd-mount<n>` per container, and bwrap ends: `Unable to apply mount flags ... Invalid
+  argument`. Not only a test: `req bg start` was refused and a box did not stand (10 of 1,257 starts beside 355 containers).
+  **Now:** both sandboxes say when they stand; a start that ended before that is made again (`reqbg_bwrap.STARTS`), one that
+  has begun never (`tests/test_load_robust_mount.py`). The log keeps the failed start's words, then a line that it was made again.
+- **Trap: a last step of one's own in front of the program (its review).** Python in place of bwrap's exec: SIGPIPE at a sign nobody
+  read any more, no `/bin/sh` for a script without `#!`, `LC_CTYPE` rewritten; and a program that ended between the look at
+  the pipe and the look at the process counted as "never began". **Rule:** compare with what C's `execvp` did; once a
+  process has ended, read its pipe once more.
+- **Trap: a stop by the clock (`signal.alarm(4)`), a mark that counts for 1 s, a 10 s socket limit in a stand-in.** All are guesses
+  at how fast the machine is (batch b202). **Rule:** stop at the moment meant (`stop_when` in
+  `tests/test_model_bakeoff_runner.py`), hold the clock still when age is what is tested, and show the child's error output.
+- **Trap: a sign that is given before what the test then uses.** The worker's file is there, the runner's `child.pid` not yet; a
+  state file rewritten by `write_text` is empty for a moment; a detached child still has its starter as parent. **Rule:** wait
+  for the very thing you use, rewrite with `write_json`, let a detached script begin once its starter is gone.
+- **Trap: a test kills two processes of which one ends with the other** (a pane's host and its child, a runner and its child):
+  under load the second is gone before its kill, `ProcessLookupError` (batch b206). **Rule:** first kill the one that must die
+  uncleanly, and let only the other be gone already.
+- **Trap: a bound for a hang that the work itself reaches.** 57 to 80 cases one after the other, each with several `ps`, took 11 to
+  40 s per pane at a load of 60, a whole test 115 s and more at 100; the bound is 120 s. **Rule:** cases that do not depend on
+  each other run side by side (`cases` in `tests/test_load_robust_gate.py`), the bound stays.
 - **Trap: a gate that read a failed `ps` as "no pane above".** Under load `ps` may fail or be late. **Rule:** in a gate unknown
   is not "none": refuse and say so (`orch_base.perhaps_above`, `tests/test_load_robust_gate.py`). A long-lived process
   never keeps the unsure answer: `watch` asks again each round.
+- **Trap: "no deadline yet" read as "deadline over" (25 Dec).** A TERM that came while `ccbridge read` looked at the process
+  table, and that look failed, met `until or 0`: KILL at once. **Rule:** whoever knows how far a signal got passes it on when
+  the look fails (`helper_stop.Stop.step`); a test sends the signal inside the look, not after a time.
+- **Trap: a recorded end that waits for the process to go (25 Dec).** A pane host writes its end, closes its socket, then goes;
+  a viewer reset in between asked `termsess.status`, heard "running" and got no exit frame. **Rule:** who only tells the end
+  reads the record (`termsess.status(recorded=True)`); who starts or deletes something waits until the process is gone (`status`).
 
 ## A faked environment can hide that the real path never works
 - **Trap:** testing an identity or permission rule with a hand-made environment.
@@ -46,6 +73,16 @@ or splitting a run into parallel tasks. One section per trap. Add one only when 
   run inside a ccbridge job read the job's tag as "not a pane".
 - **Rule:** test such rules under a real PTY host too (`tests/test_term_pane_exemption.py`). A script that simulates a
   pane from inside a job removes `CCBRIDGE_KILL_TAG` first.
+
+## One recording of a program does not say how the running ones behave (26 Dec 2026)
+- **Trap:** Claude Code, started once for a recording, came up in its fullscreen renderer. We took that for every pane and
+  looked for the moving input box in the page.
+- **Showed up:** a read-only probe of the running panes: 2 of 14 were in the classic renderer, where the input box scrolls
+  away. The first idea had been right.
+- **Rule:** when a program chooses its own mode, look at the instances that show the fault, and set the mode instead of
+  relying on the choice.
+- **Trap:** a fullscreen program draws nothing on a SIGWINCH at an unchanged size, nor when the size changes and is back at
+  once. A redraw needs a size that differs for about 0.1 s (`termframe.Redraw` waits 0.25 s).
 
 ## Secrets leak through channels nobody thinks of
 - **Trap:** a secret in an env variable, argv, URL query, log or printed output.
@@ -78,14 +115,7 @@ or splitting a run into parallel tasks. One section per trap. Add one only when 
 - **Rule:** names too: APFS ignores case, so compare repo / file names case-insensitively or by `(st_dev, st_ino)`,
   per-name files (notes, overrides) included.
 
-## `~/.Trash` cannot be listed
-- **Trap:** checking a delete by looking in `~/.Trash`.
-- **Showed up:** macOS privacy controls fail the listing with "Operation not permitted" for tools without Full Disk
-  Access.
-- **Rule:** check the returned `trashed_to` or `~/.ccbridge/term/delete.log` (workers are denied that directory: the
-  orchestrator or Ve reads it).
-- Also true for `repo forget`: read the printed / returned `trashed_to` folder's `manifest.json` (`moved`, `failed`,
-  `skipped`) by its direct path; listing `~/.Trash` fails.
+## `~/.Trash` cannot be listed (macOS): `docs/macos/LESSONS.md`
 
 ## The board server is one process with many requests
 - **Trap:** using the pid to say who owns an operation.
@@ -179,6 +209,11 @@ or splitting a run into parallel tasks. One section per trap. Add one only when 
   the suite. So a command typed in a terminal window opened during the run still fails a test. What
   the user made is one line at the end; what the suite made, or nobody can tell, fails one test, once
   (`term_guard.Watch`, `tests/test_suite_guard_owner.py`).
+- **Showed up:** 25 Dec: a chat of the desktop app opened a pane during two runs, both red. Its maker is a child of Desktop
+  Commander, a node server older than the suite, which the guard did not know: it runs what others ask.
+- **Rule:** ask the kernel who can ask it. It counts only while the other end of its stdin is held by the Claude app above it
+  and by no other process, and it listens nowhere (`term_guard.asked_by_claude_only`, `tests/test_term_guard_app.py`). Still
+  blamed: an app or server started during the run, a suite run below that server, macOS (no `/proc`).
 - **Showed up:** a real Eureka pane (pane 7) that another orchestrator's REQ started during a targeted verify tripped
   the L1 guard (19 teardown errors "new entries in the real ~/.ccbridge/term"). Re-run when it settles.
 
@@ -276,6 +311,8 @@ or splitting a run into parallel tasks. One section per trap. Add one only when 
 - **Rule:** a wait for a process another one starts must cover everything the caller reads next (here
   `graph-server.pid` and the start mark naming the pid the board answers with in `X-Ccbridge-Pid`:
   `boardserver._wait_current`, `-k start_record`), not just the first sign of life.
+- **Again** with the private socket: its record names the pid, so the wait returned before the files were written. The
+  files now get 2 s more (`FILES_WAIT`), then the proven board is taken without them (`-k start_files`).
 
 ## A stale launchd run: the caller's code is older than the checkout
 
@@ -288,17 +325,7 @@ or splitting a run into parallel tasks. One section per trap. Add one only when 
 - **Rule:** "this checkout's code" is what a fresh process computes (`graphserver.current_code()`), never a
   long-lived caller's in-memory functions; `-k stale_launchd_run` (`tests/test_board_launchd.py`) pins it.
 
-## macOS privacy (TCC) charges the responsible process, not the program that asks
-- **Trap:** reading a denied Apple Event as a missing grant for Terminal or Claude, or detaching a process to give it
-  its own permissions.
-- **Showed up:** labhand `vm_status` failed with `OSStatus error -1743` in board panes although Ve had allowed
-  Terminal and Claude. tccd's log named the responsible process: Desktop Commander's `/usr/local/bin/node` (hardened
-  runtime, no apple-events entitlement), "Policy disallows prompt", so no entry ever appears in System Settings.
-  Every descendant inherits it, a detached one (ppid 1) too.
-- **Rule:** what needs its own attribution is started by launchd: the board through its LaunchAgent (`boardserver`;
-  `doctor` row "board started by launchd"), utmctl as a transient launchd job (labhand `docs/UTM.md`). Diagnose right
-  after the failure (zsh's builtin `log` shadows `/usr/bin/log`):
-  `/usr/bin/log show --last 30s --style compact --predicate 'process == "tccd"'`.
+## macOS privacy (TCC) charges the responsible process: `docs/macos/LESSONS.md`
 
 ## A worker's uncommitted tree after main moved
 - **Trap:** finishing a worktree whose files other tasks changed on main meanwhile.
@@ -338,6 +365,13 @@ or splitting a run into parallel tasks. One section per trap. Add one only when 
 - **Trap:** `plan` ids. **Showed up:** `ccbridge plan evidence` prints `evidence #N`; `plan propose --evidence` takes
   that N, not an E-id; beacon refused `plan start` on a problem node (start its solution node). `plan --help`
   lists the arguments only.
+
+## A pane whose watch ends in the middle of a turn falls asleep
+- **Trap:** a rule text alone keeps the watch armed. The notice of its end comes once; in the middle of a turn that Ve
+  began it is easily answered over.
+- **Showed up:** 25 Dec 2026: a pane answered Ve and ended its turn with no watch; seven tasks waited up to 78 minutes.
+- **Rule:** the Stop hook refuses such an end once, and a pane that slept in spite of it is restarted once per episode
+  (`termasleep`; tests `turn_end_unwatched`, `asleep_restart`).
 
 ## A re-armed `ccbridge watch` repeats what was already handled
 - **Trap:** treating each line of a new watch as news.
@@ -544,12 +578,7 @@ or splitting a run into parallel tasks. One section per trap. Add one only when 
   are targeted. The orchestrator runs the whole suite once, serially, on current main (or the merged result) before
   `task finish`, and notes `git rev-parse HEAD` at its start and end.
 
-## The board's LaunchAgent class decides the speed of the server and its panes
-- **Trap:** `ProcessType` `Background` in the LaunchAgent: macOS throttles the server (CPU, I/O, priority 4) and the
-  panes it starts inherit that. `Standard` removes the CPU throttle but stretches short timers about 4x.
-- **Showed up:** 3-4 Dec, the same build took 303 ms throttled against 59 ms (about 5x).
-- **Rule:** keep `Interactive`. A running server keeps its old class after `ccbridge autostart install`: stop it, then
-  `launchctl kickstart gui/<uid>/<label>` (seen 4 Dec 02:09: PRI 4 -> 31).
+## The board's LaunchAgent class decides its speed (macOS): `docs/macos/LESSONS.md`
 
 ## Incremental builds: key on what was read, keep time and liveness out
 - **Trap:** trusting a directory's mtime (it changes when entries are added or removed, not when a file inside is
@@ -1013,47 +1042,7 @@ Plan t1209-224737; merge queue batches b47-b62 (`~/.ccbridge/mergeq/ccbridge/eve
 
 ## Terminal windows (2026-12-10)
 
-Task t1210-101819-ccbridge-terminal-window; code `ccbridge/winstart.py` (opens), `ccbridge/windows.py` (closes), tests
-`tests/test_winstart.py`. Ve chose: keep the `.terminal` launch with exactly one extra Terminal profile, "ccbridge".
-
-### A `.command` file is started by typing, so a stray key broke it
-- **Trap:** Terminal starts a `.command` by TYPING `<path> ; exit;` into a fresh login shell. A key pressed while the new
-  window takes focus is glued in front (`k/Users/...`): zsh finds no such file, `exit` returns 127, and a profile that
-  closes only on a clean exit leaves the window at "[Process completed]". **Showed up:** Ve's history had 5 such starts
-  (4, 9 and 10 Dec).
-- **Rule:** ccbridge never starts a window by typed text. Tests `-k stray_keystroke`.
-
-### Every opened `.terminal` file becomes a persistent profile
-- **Trap:** Terminal imports an opened settings file as a PERSISTENT profile named after the FILE (not the plist `name`
-  key). The same name with different bytes is imported again as "<name> 1", "<name> 2", ... **Showed up:** measured
-  live: per-job files added "ccbridge 1". Later (20:35-20:50): Terminal compares an opened file only with the profile
-  that has the file's EXACT name, so a leftover test profile "ccbridge" (other CommandString) made EVERY real window
-  import another identical copy ("ccbridge 2", "3", "4").
-- **Rule:** every window opens the one shared `<ccbridge home>/ccbridge.terminal` with fixed bytes. Its CommandString
-  runs the fixed launcher `<home>/ccbridge-window.sh`, which takes the window's script from the request spool
-  `<home>/window-requests` (claimed by rename, validated, then `exec /bin/sh <script>`). Tests `-k shared_launcher`,
-  `-k ccbridge_profile`.
-- Any change to the settings bytes in a later version, a stale or user-edited "ccbridge" profile adds one profile per
-  window on the user's Mac: change the bytes only when needed. The fix is the user deleting the listed profiles in
-  Terminal > Settings > Profiles; ccbridge never edits Terminal's preferences (a `ccbridge doctor` warning about stale
-  profiles is a separate task of the same plan). Trying a launch from a temporary `CCBRIDGE_HOME` also adds a profile:
-  live-test with the real home.
-
-### The window's process string is the login form, and a test mocked another
-- **Trap:** a `RunCommandAsShell` window's tty shows `login -pf <user> /bin/sh <path>`, and the script as `-sh <path>`
-  (login argv0); without `shellExitAction` 0 the window stays open after a clean exit. **Showed up:** unit tests that
-  mocked the process string missed the real `-sh` form.
-- **Rule:** take such strings from a live measurement, not from a guess. Tests `-k login_shell_form`.
-
-### Live Terminal checks are the orchestrator's, gated by command
-- **Trap:** a live check opens real Terminal windows and changes Terminal's profile list, while a whole suite snapshots
-  real state, so the two must not overlap (Ve's rule). Nothing is typed by the check. **Showed up:** an orchestrator ran one during a suite on 10 Dec (that batch still merged).
-- **Rule:** workers never open windows. The orchestrator gates a live check by command, not by eye: no running batch in
-  `ccbridge merge status` and no whole-suite pytest.
-
-### `open -g` keeps Terminal in the background
-- Measured live: the frontmost app keeps the keyboard, so no key reaches the new window (`winstart.py` opens with
-  `open -g -a Terminal`).
+How Terminal.app starts, keeps and names windows (macOS): `docs/macos/LESSONS.md`.
 
 ### After `merge_failed` the branch cannot fast-forward to main
 - **Trap:** the task branch holds the queue's finish commit, so `git merge --ff-only main` cannot work (the branch and
@@ -1498,16 +1487,17 @@ Task t1210-101819-ccbridge-terminal-window; code `ccbridge/winstart.py` (opens),
 - **Trap:** the API key in a child's environment.
 - **Showed up:** `ANTHROPIC_API_KEY` in the env together with `CLAUDE_CODE_SUBPROCESS_ENV_SCRUB=1` made Claude Code print
   "Permission mode forced to default": a `-p` job could use no tool (an interactive pane would prompt).
-- **Rule:** the key reaches Claude Code only as `apiKeyHelper` (the Keychain read command, `billing.key_helper`) in the
+- **Rule:** the key reaches Claude Code only as `apiKeyHelper` (the read command, `billing.key_helper`) in the
   `--settings` the child already gets; no env var is set (`billing.SCRUB_VAR` notes it). Tests
   `test_api_billing_bare_job_uses_helper`, `test_api_billing_eureka_pane_uses_helper`.
 - **Trap:** the key somewhere it can leak.
-- **Rule:** it lives only in the macOS Keychain (service `ccbridge-anthropic-api`); never in a file, argv, log, env or
-  board field. beacon's lighthouse reads `ANTHROPIC_API_KEY`, so a beacon job's supervisor must never hold it
+- **Rule:** it lives only in the macOS Keychain (service `ccbridge-anthropic-api`), on Linux only encrypted by
+  `systemd-creds --user` in one 0600 file (`apikey.py`; no systemd-creds of 256 or newer: no key); never in a plain file,
+  argv, log, env, error text or board field. beacon's lighthouse reads `ANTHROPIC_API_KEY`, so a beacon job's supervisor must never hold it
   (beacon's own API roles stay off).
 - **Trap:** untrusted work billed to the API.
 - **Rule:** untrusted / Mast / lab / `--chrome` work never bills the API (`billing.check`, `Refused`). The worker Bash
-  deny of the Keychain read (`worker_sandbox`) goes by command text: best effort, Mast is the only OS boundary.
+  deny of the key's read commands (`worker_sandbox`) goes by command text: best effort, Mast is the only OS boundary.
 - **Trap:** an internal `argparse.Namespace` built without a new CLI field.
 - **Showed up:** `recover_jobs.py` and `stopall_parts.py` build the `Namespace` for `cmd_resume`; without `billing`
   the resume crashed. Only the whole suite caught it.
@@ -1557,7 +1547,7 @@ Task t1210-101819-ccbridge-terminal-window; code `ccbridge/winstart.py` (opens),
 - **Showed up:** a test through `termnotify.start_loop` with real collaborators, or a real spawn, left processes behind
   (review finding F3 on T3).
 - **Rule:** inject fakes: `start_loop(every=0.01, notifier=, idle=, awake=, closed=)` as in `tests/test_termidle.py`;
-  `keepawake.Round(popen=, is_busy=, want=, clock=, pid=)` with a fake popen and clock as in `tests/test_keepawake.py`;
+  `keepawake.Round(popen=, is_busy=, want=, clock=, pid=)` with a fake popen and clock as in `tests/macos/test_keepawake.py`;
   `ntfy._open` patched in `tests/test_ntfy.py`.
 - **Trap:** Tailscale Serve and the `Host` header.
 - **Showed up:** `Host` (config `remote_host`) is the only signal telling a remote request from a loopback one
@@ -1573,11 +1563,6 @@ Task t1210-101819-ccbridge-terminal-window; code `ccbridge/winstart.py` (opens),
 - **Showed up:** Claude in Chrome's `resize_window` did not shrink a window (innerWidth stayed 1680), and the board
   cannot be put in an iframe (frame blocked).
 - **Rule:** from the page, `window.open(url, name, "popup,width=390,height=844")` gives a phone-width viewport for JS checks.
-- **Trap:** mistaking other `caffeinate` processes for ours.
-- **Showed up:** `caffeinate -t 300` processes in `ps` made it look like several keep-awake children.
-- **Rule:** keep-awake is ONE `/usr/bin/caffeinate -i -w <board pid>` child of the board while work runs (verify with
-  `pmset -g assertions`; `ccbridge/keepawake.py`, test `test_dead_child_replaced_never_two`). The `-t 300` ones belong to
-  Claude Code itself.
 - **Trap:** the WebSocket `101` status line.
 - **Showed up:** `http.server`'s `BaseHTTPRequestHandler` writes its `protocol_version` ("HTTP/1.0") into the status
   line. Chrome on loopback accepted "HTTP/1.0 101"; iPhone Safari through Tailscale Serve (which relays the status line)
@@ -1871,7 +1856,7 @@ Task t1210-101819-ccbridge-terminal-window; code `ccbridge/winstart.py` (opens),
 - **Trap:** a fake first on PATH does not hide the real program from a test that leaves the fake out. **Now:** `system_path`
   (`tests/test_run_linux_script.py`), a PATH without docker.
 - **Trap:** a test that runs `watch --plan` (it starts the board) on the default port finds Ve's own board on the Mac; where
-  none runs it leaves one there. **Now:** a free `CCBRIDGE_GRAPH_PORT`, and the pid in `graph-server.pid` is ended.
+  none runs it leaves one there. **Now:** `tests/board_http.py`'s `allow_board` (the last entry of this file).
 
 ## Containers, a loaded model and a game (P73, P75, Dec 2026)
 - **Trap: a test container without a network.** Every board a test starts runs `recover`, which waits up to 10 minutes for
@@ -1905,6 +1890,9 @@ Task t1210-101819-ccbridge-terminal-window; code `ccbridge/winstart.py` (opens),
 - **Trap:** a changed rule or worker text, or a deleted name, with only the touched test files run.
 - **Showed up:** the queue's whole suite caught seven such tests.
 - **Rule:** run every test that names the sentence, file or function (`rg -l` in `tests/`).
+- **Showed up again (26 Dec 2026):** a new mark on every task (`allow_passing`) broke a test that compares the exact
+  `extra` of `task new` (`test_api_billing_choice_task_new_stores_the_choice`): the named tests were green, the queue's whole
+  suite was red. So after a change to a CLI module, run every test file that names it, not only those of its area.
 - **Trap:** a verify by the orchestrator that guesses: `ccbridge rules step X` without `--node` asks for the caller's own
   role (`cli_rules._own_node`), so a correct tree failed it.
 - **Rule:** use only words, files and options that the spec names, and run it once in thought on the author's tree.
@@ -1975,6 +1963,41 @@ Task t1210-101819-ccbridge-terminal-window; code `ccbridge/winstart.py` (opens),
 - **Trap:** mouse events made by a script do not end a composition as a real click does: text seemed lost in WebKitGTK only
   because of that. The lab moves a real pointer (mutter's `NotifyPointerMotionRelative`).
 
+## A page load that starts may never arrive (26 Dec 2026)
+- **Trap:** the app's window ended the panes' streams at WebKit's `STARTED`. A load that is given up (an outside link clicked, or
+  `window.stop()`, while the board is slow) sends `STARTED` and `FINISHED` but no `COMMITTED`: the old page stays.
+- **Showed up:** its panes were dead and still said "open", so nothing connected again and typed text was lost without a word.
+- **Rule:** what belongs to a page ends at `COMMITTED` or at a crash; test each reload also with a slow answer and given up.
+
+## A fake answered what WebKit does not (26 Dec 2026)
+- **Trap:** the window put the reason of a failed load into a response header and read it back in the policy handler. WebKitGTK
+  2.52 returns `None` from `get_http_headers()` for its own schemes, so the failure page never named the reason. The tests were green: their
+  fake had headers.
+- **Rule:** a fake of WebKit gives back only what the real one was seen to give; look once in the real window (a private
+  Broadway display is enough) before a value goes through WebKit and back.
+- **Trap:** a path that is not UTF-8 is a text with lone surrogates in Python. `quote()` and GTK's `set_text` raise on it, and an
+  error raised while an error is reported leaves the user without either.
+
+## "No connection", checked before the click that makes one (26 Dec 2026)
+- **What happened:** the app's window was recorded as holding no TCP connection. The same record held one, in a later check: WebKit
+  connects to the host of a link as it is clicked, also when the policy handler then sends the link to the browser.
+- **Rule:** take a "never" check after every step that could break it, print the rows of each check, and read them before you write
+  the sentence. Sampling misses short ones: a preloaded library that logs `connect`, `sendto` and `getaddrinfo` does not.
+- **Trap:** a headless GNOME session used for an hour of test windows had changed its input method (`ibus-engine-simple`), so
+  Vietnamese typing failed there with the old code too. Compare with the old code in the same session, then with a new session.
+  The failure looks the same (raw Telex keys, no composition, in any window) when the session's `ibus` engine is `xkb:us::eng`,
+  when the engine or `ibus-daemon` has died; GNOME does not put it back. Write down `ibus engine` before and after each phrase;
+  `ibus engine Unikey` mends the session. Not found: what had switched it there. Holding the engine
+  or `ibus-daemon` still for 6 to 30 s at the session's start does not,
+  nor does age: a second session was right in 56 of 56 phrases up to 68 minutes, old and new window in turn.
+
+## Main moves on while its merge is still staged (26 Dec 2026)
+- **Trap:** a worker's worktree holds a staged merge of main that nobody has committed, and main gets a commit the work needs.
+  `git merge main` refuses ("You have not concluded your merge"), and a worker may neither commit nor abort.
+- **Rule:** write the working state as a tree through an index of its own (`GIT_INDEX_FILE`), merge the trees with
+  `git merge-tree --write-tree --merge-base=<the main merged before> TREE main`, put the result into the worktree and the index, and
+  let the worktree's `MERGE_HEAD` name the new main. Keep the old index and a patch until `git diff --cached main` shows your work alone.
+
 ## A real finding recorded as not reproduced (25 Dec 2026)
 - **Trap:** `review apply` ran a reviewer's demo with ccbridge's own checkout on `PYTHONPATH`
   (`bin/ccbridge` puts it there), while the demo sets `PYTHONPATH` only when none is set: it found
@@ -1986,9 +2009,101 @@ Task t1210-101819-ccbridge-terminal-window; code `ccbridge/winstart.py` (opens),
   `test_review_demo_env_without_ccbridges_checkout`.
 - **Rule:** a finding that was not reproduced is run once by hand before it is dropped.
 
+## A clean-up that must outlive its job cannot run in the job's unit (26 Dec 2026)
+- **Trap:** a hard kill of a job's systemd unit takes every process in it along, also the one that was to remove the job's containers.
+- **Now:** the server of the broker of `ccbridge test` gets a scope of its own.
+- **Rule:** what cleans up after a job runs outside the job's unit; test it by killing the whole unit.
+
+## A test id with a space cannot be run again alone (26 Dec 2026)
+- **Trap:** a reader of pytest's `FAILED` lines that stops at the first space cuts an id like `x[unit stopped]`, and the re-run finds no test (the merge queue's did, 26 Dec 2026).
+- **Rule:** parameter values with spaces get `ids=` without any.
+
+## A broker's socket in the box, and its server's data (2026-12-25)
+- **What happened:** the socket was a mount of its own in the box, so nobody could remove it. The folder around it was no mount: a job renamed
+  the folder and could have put its own socket at the old path. **Now:** the folder is the mount, read-only, and its parent is one, too.
+  **Rule:** for "cannot be replaced" try to rename every folder of the path, not only the file.
+- **Trap:** `os.memfd_create` is missing in a Python built against an old glibc (uv's 3.9), also on a new Linux. A child's stdin carries data as well.
+- **Trap:** a name used only in a `finally` (`_unlink`, defined in another module) failed there without a word, as the server's stderr is
+  /dev/null; only the tests that count what is left saw it.
+- **What happened:** the broker's server ignored SIGTERM while it cleaned up; a run it was just starting inherited that through exec, could not
+  be ended, and its container outlived the job. **Now:** a handler that does nothing, which exec resets to the default.
+  **Rule:** `SIG_IGN` is inherited by every program started after it, by any thread: use an empty handler where a child may still start.
+
 ## A lock file that is unlinked guards nothing for who opened it before (25 Dec 2026)
 - **Trap:** a runner opened `<job>.lock`, then locked it. In between another runner's sweep found the lock free, removed
   the folder and unlinked the file: the first one held a lock on a file without a name, and later sweeps could not see it.
 - **Showed up:** `bwrap: Can't find source path .../ccbridge-box/<job>`, now and then, when test files ran side by side.
 - **Rule:** after the lock compare the open file with the one at the path (`box_login._locked`), in the starter and in the
   sweeper; touch what the lock guards only after that. Simplest: never unlink a lock file.
+
+## A stand-in package without `__init__.py` loses to PYTHONPATH (26 Dec 2026)
+- **Trap:** a test ran `python -m ccbridge` in a folder with a fake `ccbridge/__main__.py` only. That is a namespace
+  package: a real `ccbridge` anywhere later on the path wins over it, though the folder comes first.
+- **Showed up:** green by hand; in the merge queue, which sets PYTHONPATH, the real `watch --once` started, never printed
+  the awaited line, and the read without a limit held the queue for 900 s.
+- **Rule:** a stand-in package has an `__init__.py` and an environment without `PYTHON*`; a wait for a child's output has a
+  bound that ends the child. Run such a test once with PYTHONPATH naming a checkout.
+
+## Merge by rule: from hand-out to merge in under an hour (26 Dec 2026)
+- **Trap:** a faked ledger state had a shape the real one never has. `merge_rule` took `integrity` for a fault text; the real
+  one is a list, `[True, "ok (n events)"]`, so every task was refused while the tests were green.
+- **Now:** `test_merge_rule_reads_the_ledgers_real_integrity_answer` takes the answer from the fake beacon's ledger code.
+  **Rule:** before a gate is switched on, ask it about real tasks, read only.
+- **Trap:** `HOME=$tmp PATH=$HOME/venvs/... cmd` on one line: bash has replaced `HOME` when it expands `PATH`, so the venv is
+  gone ("No module named pytest"). **Rule:** put the path into a variable first.
+- **Trap:** a test helper that took "the latest" task (`tasks.resolve()` without an id). Ids begin with the second, so two
+  of one second sort by their title.
+- **Showed up:** green alone, red in a queue batch: another task's work did not merge.
+- **Now:** `only_new_task(before)`, defined in `tests/test_tasks.py` and used by `tests/test_problem_cmds.py`.
+  **Rule:** compare the ids before and after.
+- **Trap:** a task was enqueued before its review. A batch that has begun cannot be dequeued (`orch_merge.dequeue`), and
+  `merge enqueue` by hand only warns about a missing review.
+- **Showed up:** only the fix round that had begun kept the work off main: the queue refuses a running task.
+- **Rule:** before every `merge enqueue`, look in `tick` for `review needed` or `fix round needs review`.
+- **Trap:** a step was recorded as done by an effect that somebody else can cause too: the way back to the worker took any
+  newer job for its own start.
+- **Now:** it asks for its own mark, `pid` or its problem in the ledger (`next_back._go`, `_found`;
+  `test_queue_sends_back_by_hand_continue_before_the_problem`). **Rule:** after a crash or a wait, know your own act by
+  your own mark, never by "something has changed".
+- **Trap:** a merge without a conflict can still be wrong. Main gave the queue's folder its own function (`mergeq.folder_of`;
+  `name_of` is the config's name) and added `orch_person.mine`; a module that only the branch had still did it the old way.
+- **Now:** `test_queue_sends_back_in_a_second_clone`, `test_queue_sends_back_never_another_persons_task`. **Rule:** after
+  merging main, look in the files that only your branch has for callers of what main changed.
+
+## A refusal before the body was read, over a Unix socket (26 Dec 2026)
+- **Trap:** a server that answers 401 or 413 without reading the body closes at once. Over TCP the client's write mostly still
+  succeeds; over a Unix socket it breaks (`BrokenPipeError`), though the answer already waits to be read.
+- **Showed up:** one test of 1,700, once in several runs, after the tests' HTTP client moved from the port to the socket.
+- **Rule:** a client of the socket ignores a broken write and reads the answer (`boardsock.request`,
+  `board_http.BoardConnection.send`); no answer there is the error. Test it with a body larger than the socket's buffer.
+
+## Tests that started a board without asking (26 Dec 2026)
+- **Trap:** `req new`, `plan new`, `graph`, a task's start and the watch make sure that this home's board runs. In a test home
+  with the default port, the user's own board answered there ("other code: left alone"), so no test ever started one.
+- **Showed up:** when each home got its own socket, the merge queue's suite ended with "a process left running" for 11
+  tests that had passed. On the old code with the default port free, one board is left as well.
+- **Now:** the suite's shim (`tests/childshim/usercustomize.py`) refuses the start in the test process and in every child;
+  a test that wants a board calls `board_http.allow_board`, which also ends it.
+  **Rule:** a suite that is green only while the user's own program runs is not hermetic: run it once without that program.
+
+## A selection in xterm.js that vanished by itself (26 Dec 2026)
+- **Trap:** xterm.js counts a mouse report as the user's input, and input ends the selection. With mode 1003 on, the first
+  hover after a drag cleared the highlight. It also clears it, and ends a drag under way, at every DECSET of a mouse mode,
+  even one that is already on; a program may send those at any time.
+- **Trap:** the selection is a place, not a text: after the program printed there, the copy was the new text.
+- **Trap:** the first repair played the press again after every `CSI ? h/l`, also for a hidden cursor. xterm starts an
+  interval timer at each press, so every frame during a drag left one running, and after a scroll the press hit other text.
+- **Now:** `web/term_select.js` keeps the text of the release, puts the highlight back after a hover, and keeps xterm from
+  ending a drag at a mouse mode, so nothing is played again.
+- **Rule:** a test of a selection moves the mouse, prints over it and sets the modes again before it copies, and prints
+  whole frames (cursor, synchronized output, a scroll) while the button is down. In
+  `Input.dispatchMouseEvent` a `mouseMoved` with `button="left"` is a drag; a hover needs `button="none"`.
+
+## A test that passed only while its process was dying (26 Dec 2026)
+- **Trap:** a detached process of a test had no way to the store's client. It gave up a moment after its start, and the test was
+  green when it looked before that. It read like a race of `ps`, and so did "gone", "0 rows" and "started twice".
+- **Showed up:** 11 of 64 runs red under load, with four different errors; the reason stood in the process's own `err.log`.
+- **Now:** `store_both.runs_find_the_client`. **Rule:** when a process is "gone", read its own log first; a test waits for the first
+  output of what it started before it takes something away from it.
+- **Trap:** a time limit on a real stop (4 s) to prove "the server is not waited for". **Rule:** count the waits in the process itself
+  (`sitecustomize.WAITS_ENV`); a clock measures the machine's load.

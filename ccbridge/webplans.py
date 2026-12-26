@@ -24,7 +24,7 @@ import stat
 import threading
 import time
 
-from . import config, mergeq, webparts, webplans_git, webread, webruns
+from . import config, mergeq, orch_ident, webparts, webplans_git, webread, webruns
 from .webparts import parse_ts, ts_of
 
 STATES = ("working", "review", "merging", "merge", "done", "needs_you", "hold", "waiting", "dropped")
@@ -153,8 +153,7 @@ class Facts:
                     self.children.setdefault(plan["id"], []).append(run)
         self.finishing = {n["run"] for n in self.doc["needs"] if n["kind"] == "finish"}
         self.batch, self.queue = set(), {}
-        for name in mergeq.names():
-            st = mergeq.read(name)
+        for _name, st in mergeq.states():
             run = st.get("running") if isinstance(st.get("running"), dict) else {}
             self.batch.update(t for t in run.get("tasks") or [e.get("task") for e in run.get("entries") or ()
                                                               if isinstance(e, dict)] if isinstance(t, str))
@@ -411,7 +410,7 @@ class Facts:
         plan = self.of_task.get(of) or self.runs.get(of)
         return {"id": run["id"], "plan": {"id": plan["id"], "task": self.tid.get(plan["id"])} if plan else None, "row": row, "from": came, "jobs": self.jobs(run), "talk": talk, "changes": webplans_git.changes(tid, d),
                 "review_of": self.of_task[d["review_of"]]["id"] if d.get("review_of") in self.of_task else None,
-                "owner": _s(d.get("owner"))[:80], "events": events[:LIST_MAX], "decisions": decisions[:LIST_MAX]}
+                "owner": orch_ident.shown(_s(d.get("owner")))[:80], "events": events[:LIST_MAX], "decisions": decisions[:LIST_MAX]}
 
 
 def _full(root, rid):

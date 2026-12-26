@@ -10,7 +10,7 @@ import time
 
 import pytest
 
-from ccbridge import cli, config, jobs, orch_aware, orch_base, orch_comm, orch_ident, proctree, resources, tasks
+from ccbridge import cli, config, jobs, mergeq, orch_aware, orch_base, orch_comm, orch_ident, proctree, resources, tasks
 
 
 @pytest.fixture
@@ -29,6 +29,10 @@ def run(capsys, *argv):
     code = cli.main([str(a) for a in argv])
     out, err = capsys.readouterr()
     return code, out, err
+
+
+def put_statuses(doc):
+    jobs.write_json(config.orch_dir() / "status.json", doc)
 
 
 def args_touch(monkeypatch, argv):
@@ -105,11 +109,9 @@ def test_list_blocks(home, capsys, monkeypatch):
     monkeypatch.setattr(jobs, "active_jobs", lambda: [Job("j-run", run_t.id), Job("j-beta", other.id)])
     monkeypatch.setattr(resources, "holders", lambda: {"ollama": [(Job("j-beta", other.id), other.id)],
                                                        "lab-vm": [(Job("j-run", run_t.id), run_t.id)]})
-    qd = config.home() / "mergeq" / "shop"
-    qd.mkdir(parents=True)
-    jobs.write_json(qd / "state.json", {"repo": str(repo), "queue": [{"task": m_t.id}], "running": None})
+    mergeq.update("shop", lambda st: st.update(repo=str(repo), queue=[{"task": m_t.id}]))
     config.orch_dir().mkdir(parents=True, exist_ok=True)
-    jobs.write_json(config.orch_dir() / "status.json", {
+    put_statuses({
         "app:alpha": {"text": "G-12 wave, needs ollama about 40 min", "ts": "2026-12-10T09:00:00+07:00",
                       "last_seen": now - 120, "repo": None},
         "app:gone": {"text": "old", "ts": "x", "last_seen": now - 25 * 3600, "repo": None},
@@ -144,9 +146,7 @@ def test_list_blocks(home, capsys, monkeypatch):
 def test_list_running_merge_batch(home, monkeypatch):
     orch_ident.set_as("app:alpha")
     t = tasks.new_task("t", repo=str(home))
-    qd = config.home() / "mergeq" / "shop"
-    qd.mkdir(parents=True)
-    jobs.write_json(qd / "state.json", {"queue": [], "running": {"id": "b1", "entries": [{"task": t.id}]}})
+    mergeq.update("shop", lambda st: st.update(running={"id": "b1", "entries": [{"task": t.id}]}))
     (e,) = orch_aware.gather()
     assert e["merge"] == [{"task": t.id, "state": "merging in shop"}]
 
@@ -154,7 +154,7 @@ def test_list_running_merge_batch(home, monkeypatch):
 def test_summary_line(home, monkeypatch):
     now = time.time()
     config.orch_dir().mkdir(parents=True)
-    jobs.write_json(config.orch_dir() / "status.json", {
+    put_statuses({
         "app:alpha": {"last_seen": now - 60}, "app:old": {"last_seen": now - 7200}, "x/p1": {"last_seen": now}})
     monkeypatch.setattr(orch_ident, "live_panes", lambda: {"shop/p2": "/x/shop"})
     orch_comm.post(["app:alpha"], "hello")

@@ -17,7 +17,7 @@ meanwhile, and a pane opened by an older ccbridge has worked REQ after REQ.
   or unsent input, background commands but its watch; "could not look" is busy), its host is gone, or `IDLE_CLOSE` has
   passed since the release (the later of it and the host's start).
 - `refuse(...)`: a released pane starts no other REQ (`eureka_role._own_req`).
-- `note_close` / `closed_at`: <home>/eureka/sched_closed.json {"<repo>#<owner>": when}, written by the scheduler's round
+- `note_close` / `closed_at`: <home>/eureka/sched_closed.json (`eureka_docs`) {"<repo>#<owner>": when}, written by the scheduler's round
   (under its lock) right before it tries to close a released pane, and again once closed: `req:nopane` counts its
   5 minutes from there. Once the pane's host is gone, closes that keep failing do not renew it, so the alarm comes.
 - `handing_over`: `req:untaken` is quiet, at most until `IDLE_CLOSE` + its grace after the release (the latest close).
@@ -33,7 +33,7 @@ import os
 import re
 import time
 
-from . import config, eureka_ids, jobs, termsess
+from . import eureka_docs, eureka_ids, jobs, termsess
 
 FILE = "opened.json"
 KEEP = 86400.0                       # s a close stays in sched_closed.json
@@ -98,7 +98,7 @@ def released(rp, pid, docs=None):
         return None
     out, docs = None, eureka_pane.reqs() if docs is None else docs
     for r in docs:
-        if not eureka_pane._same(r.get("repo"), rp) or not eureka_pane.mine(r, pid):
+        if not eureka_pane.of_repo(r, rp) or not eureka_pane.mine(r, pid):
             continue
         slept = eureka_sleep.raw(r)
         if r.get("state") in WORKED and slept is None:
@@ -195,28 +195,21 @@ def farewell(closing=CLOSING):
 
 
 # --- the hand-over, for the watch items-------------------------------------------------------------------------
-def _closed():
-    doc = jobs.read_json(config.home() / "eureka" / "sched_closed.json", {})
-    return {k: v for k, v in doc.items() if _num(v) is not None} if isinstance(doc, dict) else {}
-
-
 def note_close(rp, owner, since=None, now=None):
     """The round closes a released pane of `owner` now. `since` (its release; before the attempt): with no live
     host a note made after it stands (an earlier attempt failed); a live host raises no `req:nopane`, so renewing hides
     nothing and covers the time until the board answers."""
     from . import orch_reqtasks
     now = time.time() if now is None else now
-    doc, key = _closed(), f"{os.path.realpath(rp)}#{owner or ''}"
-    if since is not None and doc.get(key, since - 1) >= since and not orch_reqtasks.pane_alive(rp, owner):
-        return
-    doc = {k: v for k, v in doc.items() if now - v < KEEP}
-    doc[key] = now
-    jobs.write_json(config.home() / "eureka" / "sched_closed.json", doc)
+
+    def stands(at):
+        return since is not None and at is not None and at >= since and not orch_reqtasks.pane_alive(rp, owner)
+    eureka_docs.note_close(rp, owner, now, KEEP, stands)
 
 
-def closed_at(rp, owner):
-    """When the round last closed (or tried to close) a released pane of `owner`, or None."""
-    return _closed().get(f"{os.path.realpath(rp)}#{owner or ''}")
+def closed_at(rp, owner, doc=None):
+    """When the round last closed (or tried to close) a released pane of `owner`, or None. `doc`: `eureka_docs.closes()`, for many."""
+    return eureka_docs.closed_at(rp, owner, doc)
 
 
 def handing_over(rp, owner, grace, now=None):

@@ -16,8 +16,7 @@ set the pane state aside (pane dirs and `sessions.json` entries under every spel
 `termrename.spellings_of`, rename's rule, kept in the record for `finish_stale`; per-name override / notes (Eureka's
 too) / reports unless another known repo shares the file, `termrename.namesake_of`; to `~/.ccbridge/term/deleted/<stamp>-<name>-XXXX/`
 with a manifest: F5), move the folder to the Trash (Finder via `osascript`, so "Put Back" works; only when Finder automation is refused,
-`~/.Trash/<name>[ <time>[-N]]`, never overwriting; a Finder timeout moves nothing: F10), drop the registry rows and the record. A failed
-move puts the pane state back; a delete whose process died is finished or undone by `finish_stale` on the next listing / create / delete.
+`~/.Trash/<name>[ <time>[-N]]`, never overwriting; a Finder timeout moves nothing: F10), drop the rows and the record. A failed move puts the pane state back; a delete whose process died is finished or undone by `finish_stale` on the next listing / create / delete.
 Every outcome goes to `~/.ccbridge/term/delete.log`. -> {"name", "path", "trashed_to", "history_trashed_to", "history_error"}: after the
 folder, the repo's task history moves too (`termforget`; its failure never undoes the folder move). Store on: their rows are hidden first
 (`termforget.hide`) and shown again when the folder did not move (by the next listing, when the store went away meanwhile); a delete that
@@ -30,7 +29,7 @@ import tempfile
 import time
 from pathlib import Path
 
-from . import resources, store_people, tasks, termguard as guard, termrecord, termrepos as tr
+from . import repoid, resources, store_people, tasks, termguard as guard, termrecord, termrepos as tr
 
 FINDER_TIMEOUT = 60
 DIRTY_TIMEOUT = 5
@@ -222,7 +221,7 @@ def _set_aside(real, name, others, aliases=None):
              for a in aliases for key in tr.pane_keys(a) for pane in eureka_ids.pids_of(key)
              if termsess.pane_path(key, pane).is_dir()]
     owner = termrename.namesake_of(others, real)             # identities, not strings: APFS ignores case (Foo = foo)
-    for i, f in enumerate(termrename.per_name_paths(name)):    # override, reports, Claude + Eureka pane notes
+    for i, f in enumerate(termrename.per_name_paths(repoid.label(real))):    # override, reports, Claude + Eureka pane notes
         if f.exists() and owner(f) is None:
             moves.append((f, keep / f"{i}-{f.name}"))
     termlaunch._write_json(keep / "manifest.json", {"path": real, "moves": [[str(a), str(b)] for a, b in moves]})
@@ -247,18 +246,18 @@ def _set_aside(real, name, others, aliases=None):
     return keep
 
 
-def _restore(keep):
+def _restore(keep, places=None):
     """Undo `_set_aside` (the move did not happen): moves back what is still in `keep` and not taken at its old place,
-    sessions.json entries back unless the key has a newer one. Idempotent."""
+    sessions.json entries back unless the key has a newer one. Idempotent. `places`: {old place: the place it has now}."""
     from . import termlaunch
-    keep = Path(keep)
+    keep, places = Path(keep), places or {}
     try:
         doc = json.loads((keep / "manifest.json").read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return
     for src, dst in reversed(doc.get("moves") or []):
-        if os.path.lexists(dst) and not os.path.lexists(src):
-            os.rename(dst, src)
+        if os.path.lexists(dst) and not os.path.lexists(places.get(src, src)):
+            os.rename(dst, places.get(src, src))
     try:
         gone = json.loads((keep / "sessions.json").read_text(encoding="utf-8"))
     except (OSError, ValueError):
@@ -273,6 +272,7 @@ def _restore(keep):
 
 def _drop_rows(real, aliases=()):
     gone = {real, *aliases}
+    repoid.drop(real)
     tr._write_registry([r for r in tr._read_registry() if _real(r["path"]) != real
                         and r["path"] not in gone and os.path.abspath(r["path"]) not in gone])
 
@@ -430,7 +430,7 @@ def preview(path):
 
 
 def web_delete(h, doc, rp):
-    """POST /api/term/repos/delete {"repo": key, "confirm"?} (webterm checked cookie, Origin and token; `rp`: the
+    """POST /api/term/repos/delete {"repo": key, "confirm"?} (webterm checked the login; `rp`: the
     listed repo's path or None -> 404). No "confirm": 200 `preview`. "confirm": 200 {"name", "path", "trashed_to"};
     a refusal 409, anything else 500, both {"error"}."""
     from .webterm import send_json

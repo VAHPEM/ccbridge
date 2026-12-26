@@ -71,6 +71,8 @@ class _Owners:
             return False
         try:
             o = orch_owner.effective_owner(tasks.resolve(item["id"]))
+            if orch_ident.person_of(o) != orch_ident.person_of(self.me):
+                return True
             if str(o).endswith("/eureka"):  # review F1: a --req task's item that reached NEEDS YOU is the reader's
                 return False                # (orch_board already gated it by its REQ), never "another orchestrator"
             return bool(o) and o != self.me and orch_ident.valid(o) and self._alive(o)
@@ -78,7 +80,7 @@ class _Owners:
             return False
 
     def _alive(self, o):
-        if o.startswith("app:"):
+        if orch_ident.is_app(o):
             if self._seen is None:
                 self._seen = orch_comm.statuses()
             last = orch_owner.last_seen(o, None, self._seen)

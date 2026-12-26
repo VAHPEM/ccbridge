@@ -251,8 +251,6 @@ class Reading(Fakes, ServerBase):
         for k in ("content-security-policy", "x-content-type-options", "cache-control", "referrer-policy"):
             self.assertEqual(h.get(k), h2.get(k), k)
         self.assertEqual(h["content-type"], "application/json; charset=utf-8")
-        self.assertEqual(self.req(API, host="evil.example")[0], 403)
-        self.assertEqual(self.req(API, host="evil.example")[0], self.req("/api/machine.json", host="evil.example")[0])
         with mock.patch.object(machine_live, "body", side_effect=RuntimeError("secret /home/x")):
             st, _, b = self.req(API)
         self.assertEqual((st, b"secret" in b), (500, False))

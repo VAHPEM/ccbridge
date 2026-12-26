@@ -48,6 +48,7 @@ def _goal(gsub):
     p = gsub.add_parser("show")
     p.add_argument("goal")
     p.add_argument("--json", action="store_true")
+    p.add_argument("--file", metavar="NAME", help="print one of its texts (brief.md, clarifications.md)")
     p.set_defaults(fn=cmd_goal_show)
     p = gsub.add_parser("list")
     p.add_argument("--repo")
@@ -149,6 +150,7 @@ def _req(rsub):
     p = rsub.add_parser("show")
     p.add_argument("req")
     p.add_argument("--json", action="store_true")
+    p.add_argument("--file", metavar="NAME", help="print one of its texts (rule.json, analysis.json, result.md, handoffs/1.md, observations.jsonl ...)")
     p.set_defaults(fn=cmd_req_show)
     _bg(rsub.add_parser("bg", help="background runs of a REQ: Eureka starts, the Factory pauses / resumes / stops")
         .add_subparsers(dest="bg_cmd", required=True))
@@ -220,7 +222,7 @@ def add_eureka_parsers(sub):
     esub = ep.add_subparsers(dest="eureka_cmd", required=True)
     p = esub.add_parser("open", help="open the repo's Eureka pane in its Terminal tab (idempotent)")
     p.add_argument("--repo", required=True)
-    billing.add_arg(p, "this Eureka pane from its next start (config: back to config api_billing)",
+    billing.add_arg(p, "this Eureka pane from its next start (config: back to config api_billing, which bills panes only while api_share is 100; below, a pane needs its own choice)",
                     choices=billing.CHOICES + ("config",))
     _owner(p)
     p.set_defaults(fn=cmd_eureka_open)

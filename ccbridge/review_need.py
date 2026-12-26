@@ -2,7 +2,7 @@
 """Does a task's change need an independent review (Ve's policy, 2026-12-09)? It does when the change (the task's
 working tree vs its base commit, untracked files included, beacon / other tools' wiring and `finish_exclude` left
 out) has >= `review_min_lines` added + deleted lines (`git diff --numstat`, `*.md` files not counted) OR touches a
-path matching its repo's `review_risk_paths` globs (`mergeq.name_of` names the repo; `**/` = any folders, `*` / `?`
+path matching its repo's `review_risk_paths` globs (`repoid.setting`; `**/` = any folders, `*` / `?`
 never cross `/`). Docs-only changes, plans, review tasks (`review_of`), `--req` and token-audit tasks never need one.
 
 A task of the short path (`task new --small`) has limits of its own until its first review or skip (`small_path.over`:
@@ -30,7 +30,7 @@ import subprocess
 import tempfile
 import time
 
-from . import jobs, mergeq, review_delta, small_path, tasks
+from . import jobs, repoid, review_delta, small_path, tasks
 
 WIRING = (".claude", ".mcp.json", "CLAUDE.md.beacon-bak", "AGENTS.md", ".codex", ".agents")
 GIT_TIMEOUT = 120
@@ -72,7 +72,7 @@ def glob_re(pat):
 
 
 def risk_globs(cfg, repo):
-    return list((cfg.get("review_risk_paths") or {}).get(mergeq.name_of(repo or ""), ()) or ())
+    return list(repoid.setting(cfg.get("review_risk_paths"), repo, strict=False) or ())
 
 
 def min_lines(cfg):
@@ -132,7 +132,7 @@ def tree_of(wd, exclude=(), wiring=WIRING):
     try:
         idx = os.path.join(tmp, "index")
         if os.path.isfile(index_path(wd)):
-            shutil.copyfile(index_path(wd), idx)
+            shutil.copy2(index_path(wd), idx)       # with its time: git looks again into a file as new as the index
         if _git(["ls-files", "-z"], wd, idx):               # what git knows: changed, deleted
             _git(["add", "-u", "--", ".", *_skip(exclude, wiring)], wd, idx)
         new = _git(["ls-files", "-o", "--exclude-standard", "-z", "--", ".", *_skip(exclude, wiring)], wd, idx)

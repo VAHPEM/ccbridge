@@ -3,7 +3,7 @@
 import argparse
 import os
 
-from . import ab_experiment, billing, cli_names, cli_next, config, digest, jobs, jobtokens, localmodel, next_step, orchestrator, resources, small_path, store_public, tasks, untrusted
+from . import ab_experiment, billing, cli_names, cli_next, config, digest, jobs, jobtokens, localmodel, next_merge, next_step, orch_vlint, orchestrator, resources, review_steps, small_path, store_public, tasks, untrusted
 from .cli_base import UsageError, check_mode, read_text_arg, title_of
 from .cli_board import cmd_tick
 from .runner import chrome_fields
@@ -16,7 +16,7 @@ MODEL_HINT = ("model: default (opus). Mechanical work (docs, integration, small 
 # --- tasks --------------------------------------------------------------------------------------
 def _holds_arg(values):
     try:
-        return resources.parse(values)
+        return resources.asked(values)[0]     # as the task will hold them: for the checks before it exists
     except resources.ResourceError as e:
         raise UsageError(str(e))
 
@@ -62,6 +62,8 @@ def cmd_task_new(args):
         mast_lines = mast_lines + [f"small: model {args.model} ({more['small']['model_why']})"]
     else:
         spec, checklist = read_text_arg(args.spec, "spec"), read_text_arg(args.checklist, "checklist")
+    # read by the merge by rule: a task without the list always waits for its orchestrator
+    extra["allow_passing"] = sorted(orch_vlint.allowed(getattr(args, "allow_passing", None), orch_vlint.parse(checklist)))
     title = args.title or title_of(spec, "task")
     # REQ-16 C3: a verify that already passes on the base refuses the task before anything exists
     mast_lines = mast_lines + orchestrator.verify_lint(
@@ -71,12 +73,12 @@ def cmd_task_new(args):
         cfg, args.repo, title, spec, checklist, worktree_mode=args.worktree, links=args.link or [],
         model=args.model or "", mode=check_mode(args.permission_mode) if args.permission_mode else None,
         sets=args.set or [], allow_labhand=args.allow_labhand, allow_mac=allow_mac, window=not args.no_window,
-        holds=holds, mast_policy=mast_policy, mast_auto=mast_rec, plan=plan, chrome=args.chrome,
+        holds=args.hold, mast_policy=mast_policy, mast_auto=mast_rec, plan=plan, chrome=args.chrome,
         no_ab=bool(getattr(args, "no_ab", False)), extra=extra or None, **rq)
     print("\n".join(mast_lines + lines))
     print(f"  dossier {t.dir}")
     print(cli_names.line(t))
-    print(f"  run board: {orchestrator.board_url(cfg, t.id)}" + (f" (plan {plan})" if plan else ""))
+    print(f"  run board: {orchestrator.board_open(cfg, t.id)}" + (f" (plan {plan})" if plan else ""))
     if not args.model and not rq.get("req"):     # Ve's rule: model by task kind; the default stays as it is
         print(MODEL_HINT)
     if args.wait:
@@ -156,7 +158,7 @@ def show_parts(cfg, t):
     say(f"run {d.get('beacon_run')} · mode {d.get('permission_mode')} · model {d.get('model') or 'default'}"
           f" · wired {bool(d.get('wired'))}"
           + (" (was wired before)" if d.get("pre_wired") else ""))
-    say(f"run board: {orchestrator.board_url(cfg, t.id)}")
+    say(f"run board: {orchestrator.board_open(cfg, t.id)}")
     if d.get("plan"):
         say(f"plan {d['plan']}")
     if small_path.show(d):
@@ -169,6 +171,8 @@ def show_parts(cfg, t):
             links.items(), key=lambda kv: (len(kv[0]), kv[0]))) if links else "none") + " (`ccbridge plan link`)")
     if low := next_step.low_left(d):
         say(low)
+    for ln in review_steps.show(cfg, t) + next_merge.show(cfg, t):
+        say(ln)
     ve = d.get("needs_ve") if isinstance(d.get("needs_ve"), dict) else None
     if ve:
         say(f"NEEDS VE: {ve.get('question')} (since {ve.get('since')}; `ccbridge task ask-ve {t.id} --clear`)")
@@ -188,7 +192,7 @@ def show_parts(cfg, t):
         say("browser " + (f"off: {off}" if off else "on (--chrome)"))
         say("billing " + billing.label(billing.with_chrome(cfg, d)) + " (next job; `task continue --billing`)")
     if t.status() == "queued":
-        why = resources.reason(resources.blockers(t.id, holds)) if holds else ""
+        why = resources.reason(resources.blockers(t.id, resources.claims(d)))
         say("queued: " + (why or "waiting for a free slot (`ccbridge tick` starts it)"))
     if t.status() == tasks.HELD:
         say(f"held: not started; read its spec, then `ccbridge task continue {t.id}`")

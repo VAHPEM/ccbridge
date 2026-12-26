@@ -23,7 +23,7 @@ a question is open is that dialog's own notification: it stays the same question
 keeps only "asked" (Esc on a dialog); a key that answers a permission / input dialog, or a sent line (input.json),
 clears it on the reader's side (`termwait`). An automatic restart carries "asked" over (started.json `asked_at`).
 A question in plain text may not end a turn (`blocks`): the Stop hook prints `{"decision": "block", "reason": REASON}`,
-its only output ever, Claude asks again with AskUserQuestion, the pane stays busy. Never twice in a row
+(its only output; `termasleep`: also open work with no watch), Claude asks again with AskUserQuestion, the pane stays busy. Never twice in a row
 (`stop_hook_active`), after AskUserQuestion in the turn, for StopFailure, nor in the Overview pane (started.json "pane"
 "ov": never asks, no "asked"). A Eureka pane (role.json) has no such tool: EUREKA_REASON sends it to `req ask`, its next
 Stop is judged by its text alone. `blocked`: when this hook refused a Stop of the current turn, until the next prompt or
@@ -92,7 +92,7 @@ TRAILER = re.compile(r"\W*(?:(?:báo cáo|report|chi tiết|details?|kết quả
 WAIT_SCAN = 40000                      # characters of a message's end searched for a wait list (`termask`: 8000)
 _memo = [None, None]                   # ((text, rules), its `_wait_tail`): one message, looked at up to four times
 AGENTS_MAX, ERR_MAX = 64, 160
-_termask = None                        # the module termask.py, once loaded
+_loaded = {}                           # modules beside this one (termask, termasleep), once loaded
 DIGITS = tuple(b"%d" % i for i in range(1, 10))        # a permission dialog's shortcuts
 # input that is no typing: what the terminal sends by itself. Focus in / out, mouse reports, and xterm's answers to
 # queries in the output, sent again at every replay: device attributes (c), status / cursor position (n, R), DECRPM
@@ -168,19 +168,17 @@ def _text(entry):
                        and isinstance(b.get("text"), str))
 
 
-def _rules():
-    """The module `termask`, loaded by its path (`-I`) only when a turn ends, or None when it cannot be loaded."""
-    global _termask
-    if _termask is None:
-        path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "termask.py")
+def _rules(name="termask"):
+    """The module `name`, loaded by its path (`-I`) only when a turn ends, or None when it cannot be loaded."""
+    if name not in _loaded:
         try:
-            spec = importlib.util.spec_from_file_location("ccbridge_termask", path)
+            spec = importlib.util.spec_from_file_location("ccbridge_" + name, os.path.abspath(f"{__file__}/../{name}.py"))
             mod = importlib.util.module_from_spec(spec)
             spec.loader.exec_module(mod)
         except Exception:  # noqa: BLE001 - a checkout half updated must not fail a turn's end
             return None
-        _termask = mod
-    return _termask
+        _loaded[name] = mod
+    return _loaded[name]
 
 
 def plain_question(text):
@@ -434,13 +432,15 @@ def main(argv):
     if argv[1] == "start" and payload.get("source") not in (None, "startup", "resume", "clear"):
         return 0                       # compact (inside a running turn) / fork: the turn's state stays as it was
     blocked = argv[1] == "stop" and blocks(argv[2], payload)
-    try:
-        update(argv[2], argv[1], payload, bool(blocked))
+    unwatched = argv[1] == "stop" and getattr(_rules("termasleep"), "unwatched", lambda *a: "")(argv[2], payload)
+    try:                               # refused for the watch alone: busy again; a question in it stays open (`blocked`)
+        held = bool(blocked or unwatched and asked(payload))
+        update(argv[2], "askdone" if unwatched and not held else argv[1], payload, held)
     except Exception:  # noqa: BLE001 - the hook never fails a turn
         pass
-    if blocked:
+    if blocked or unwatched:
         try:
-            os.write(1, json.dumps({"decision": "block", "reason": blocked}).encode() + b"\n")
+            os.write(1, json.dumps({"decision": "block", "reason": "\n\n".join(r for r in (blocked, unwatched) if r)}).encode() + b"\n")
         except OSError:
             pass
     return 0

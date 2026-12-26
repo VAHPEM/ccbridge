@@ -25,18 +25,12 @@
     const C = env.control && typeof env.control.createControl === "function" && $("ctl")
       ? env.control.createControl({ document: doc, fetch: env.fetch, host: $("ctl"), now: env.now }) : null;
     A.controlTick = C ? C.tick : null;
-    // ---- the header's Devices panel (devices.js): loopback pages only, read on the same poll
-    const D = env.devices && typeof env.devices.createDevices === "function" && $("dev")
-      ? env.devices.createDevices({ document: doc, fetch: env.fetch, host: $("dev"), now: env.now,
-        hostname: win.location && win.location.hostname, setTimeout: env.setTimeout, clearTimeout: env.clearTimeout }) : null;
-    A.devicesTick = D ? D.tick : null;
 
     // ---- the pages. Each has its own files and draws into a host of its own, which the patcher never looks inside.
     // `load()` gives its module; `open(mod)` a view {host, show(route), close()} (`show` mounts the first time, `close`
     // unmounts). `keep`: the view and its host stay for the next visit (Home, Terminal). `state`: "" not loaded, "loading",
     // "ready", "failed" (`error`: why). Whatever throws while a page loads or is put on the screen ends in one place, `fail`
     const feed = { runs: () => S.norm, eureka: () => S.eureka, poll: pollSoon, head: () => $("phead") };
-    let termSecret = null;               // taken from the URL fragment before term.js is loaded (handed over once)
     function needs(mod, fn) { if (!mod || typeof mod[fn] !== "function") throw new Error("its script did not run"); return mod; }
     /** A page of `window.<Name>Page = {mount(el, feed), unmount()}`, which polls by itself (`feed`: the shell's own copy of
      *  runs.json and eureka.json, so a page need not read them again; it hears of new ones by `changed()`. "/" asks its
@@ -81,9 +75,7 @@
           const T = mod.createTerm(Object.assign({}, env.termEnv || {}, { document: doc, window: win, fetch: env.fetch,
             setTimeout: env.setTimeout, clearTimeout: env.clearTimeout, onChange: () => { S.dirty = true; render(); },
             go: (key) => navigate({ view: "terminal", term: key }, true),
-            plans: { count: openPlanCount, open: (repo, extra) => openPlans(repo, extra) },
-            loginSecret: termSecret }));
-          termSecret = null;
+            plans: { count: openPlanCount, open: (repo, extra) => openPlans(repo, extra) } }));
           return { host: T.host, cls: "tpage", it: T,
             show(r) {
               T.show(r.term, r.termPane);
@@ -104,7 +96,6 @@
     const pageOf = (view) => PG[view === "repo" || view === "plan" || view === "run" ? "plans" : view] || null;
     /** Home / the Terminal as made by their `open`, null before and after a failure. */
     const made = (name) => (PG[name].view ? PG[name].view.it : null);
-    function giveSecret(s) { const T = made("terminal"); if (T && T.login) T.login(s); else termSecret = s; }
 
     /** Take a page off the screen: its timers, listeners and requests end. It may be half built, so it may throw. */
     function close(p) {
@@ -249,7 +240,7 @@
       tick();
     }
     function stop() { S.stopped = true; if (S.timer !== null) env.clearTimeout(S.timer); S.timer = null; pagesOff(null); }
-    Object.assign(A, { giveSecret, render });
+    Object.assign(A, { render });
     return { start, stop, tick, render, navigate, applyRoute, onKey, onDocClick, shownNow: A.shownNow, state: S };
   }
 
@@ -285,7 +276,7 @@
     .then(() => (global ? ran("/web/" + name + ".js", window[global]) : null));
   own("finder").catch(() => null);                 // Ctrl K on every page: it listens by itself (without it: Home's search)
   const boot = () => createApp({
-    document, window, fetch: window.fetch.bind(window),
+    document, window, fetch: window.ccbTransport.request,
     setTimeout: window.setTimeout.bind(window), clearTimeout: window.clearTimeout.bind(window),
     loadTerm: () => loadAsset("/web/term.js").then(() => window.ccbTerm).then((mod) => ran("/web/term.js", mod),
       (e) => { assets.delete("/web/term.js"); throw e; }),        // a part failed: term.js itself loads them again
@@ -294,8 +285,8 @@
     loadPlans: () => own("plans", "PlansPage"), loadEurekaPage: () => own("eureka", "EurekaPage"),
     loadMap: () => own("map", "MapPage"), loadMachine: () => own("machine", "MachinePage"),
     copy: (t) => (window.navigator.clipboard ? window.navigator.clipboard.writeText(t) : Promise.reject(new Error("no clipboard"))),
-    home: window.ccbHome, live: window.ccbLive, control: window.ccbControl, devices: window.ccbDevices,
-    termEnv: { loadAsset, live: window.ccbLive, WebSocket: window.WebSocket, ResizeObserver: window.ResizeObserver,
+    home: window.ccbHome, live: window.ccbLive, control: window.ccbControl,
+    termEnv: { loadAsset, live: window.ccbLive, openPane: window.ccbTransport.openPane, ResizeObserver: window.ResizeObserver,
       getComputedStyle: (e) => window.getComputedStyle(e),
     },
   }).start();

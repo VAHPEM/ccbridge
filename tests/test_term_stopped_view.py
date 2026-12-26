@@ -32,7 +32,7 @@ class StoppedView(unittest.TestCase):
           for (let i = 0; i < 4; i++) await t.timers.fire();      // polls and timers: never reopened
           return {urls, after: t.WS.all.map((w) => w.url.slice(-6)), shown: [termOf(t, 2).text(), termOf(t, 3).text()],
                   states: [2, 3].map((n) => txt(card(t, n).byClass("tst")[0])), posts: posts(t),
-                  sent: [v2.sent.length, v3.sent.length], bin: v2.binaryType};
+                  sent: [v2.sent.length, v3.sent.length]};
         """)
         self.assertEqual(sorted(out["urls"]), ["pane=1", "pane=2", "pane=3"])   # one socket per pane, 2 and 3 read-only
         self.assertEqual(sorted(out["after"]), ["pane=1", "pane=2", "pane=3"])  # no reconnect loop
@@ -40,7 +40,6 @@ class StoppedView(unittest.TestCase):
         self.assertEqual(out["states"], ["stopped", "exited (0)"])             # the end frame changes nothing
         self.assertEqual(out["posts"], [])                                     # nothing started
         self.assertEqual(out["sent"], [0, 0])                                  # not even a resize
-        self.assertEqual(out["bin"], "arraybuffer")
 
     def test_stopped_view_no_input_reaches_stopped_pane(self):
         out = run_node(PRE + """
@@ -146,7 +145,7 @@ class StoppedView(unittest.TestCase):
           await t.openAll();
           for (let i = 0; i < 3; i++) await t.timers.fire();
           const first = sock(t, 2).length;
-          await t.go("#/terminal/ccbridge");
+          await t.go("#/plans"); await t.go("#/terminal/ccbridge");
           await t.go("#/terminal/mast");
           for (let i = 0; i < 3; i++) await t.timers.fire();
           return {first, again: sock(t, 2).length, open2: sock(t, 2).filter((w) => w.readyState !== 3).length};

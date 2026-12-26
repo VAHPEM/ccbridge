@@ -6,6 +6,7 @@ import base64
 import hashlib
 import io
 import json
+import os
 import socket
 import struct
 import threading
@@ -15,7 +16,7 @@ from unittest import mock
 
 from term_helpers import ServerBase, WSClient
 
-from ccbridge import termsess, termws
+from ccbridge import ptyhost, termsess, termws
 
 MiB = 1024 * 1024
 
@@ -27,9 +28,10 @@ class WSBase(ServerBase):
         self.assertEqual((st, doc), (200, {"pane": 0, "state": "running"}))
 
     def open(self, pane=0):
-        c = self.ws(f"/api/term/ws?repo={self.key}&pane={pane}&token={self.token}")
+        c = self.ws(f"/api/term/ws?repo={self.key}&pane={pane}")
         self.addCleanup(c.close_sock)
         self.assertEqual(c.status, 101, c.head)
+        self.assertTrue(c.head.startswith("HTTP/1.1 101 "), c.head)          # RFC 6455: a strict client refuses HTTP/1.0 here
         return c
 
 
@@ -45,13 +47,12 @@ class TestHandshake(WSBase):
         self.assertEqual(termws.accept_key("dGhlIHNhbXBsZSBub25jZQ=="), "s3pPLMBiTxaQ9kYGzzhZRbK+xOo=")
 
     def test_bad_version_426_bad_key_400(self):
-        q = f"/api/term/ws?repo={self.key}&pane=0&token={self.token}"
+        q = f"/api/term/ws?repo={self.key}&pane=0"
         for hdrs, want in (({"Sec-WebSocket-Version": "8"}, 426), ({"Sec-WebSocket-Key": "short"}, 400)):
-            st, h, body = self.req(q, headers=dict({"Origin": self.origin, "Cookie": self.cookie, "Upgrade": "websocket",
-                                                    "Connection": "Upgrade", "Sec-WebSocket-Version": "13",
+            st, h, body = self.req(q, headers=dict({**self.auth(), "Upgrade": "websocket", "Connection": "Upgrade", "Sec-WebSocket-Version": "13",
                                                     "Sec-WebSocket-Key": "dGhlIHNhbXBsZSBub25jZQ=="}, **hdrs))
             self.assertEqual(st, want, body)
-        st, _, _ = self.req(q, headers={"Origin": self.origin, "Cookie": self.cookie})   # a plain GET: no upgrade
+        st, _, _ = self.req(q, headers=self.auth())   # a plain GET: no upgrade
         self.assertEqual(st, 400)
 
 
@@ -150,6 +151,36 @@ class TestFrames(WSBase):
         self.assertEqual((ex or {}).get("type"), "exit")
         self.assertIsInstance(ex["code"], int)
         self.assertEqual(c.close_code(), 1000)
+
+    def test_exit_text_frame_while_the_ended_host_still_goes(self):
+        """A host records its end, closes its socket and only then goes (`ptyhost.finish`). A viewer that was in its listen
+        queue, and one that comes now, learn the end and its code although the host process is still there."""
+        d = termsess.pane_dir(self.key, 0)
+        path = str(self.tmp / "q.sock")
+        lsock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        self.addCleanup(lsock.close)
+        lsock.bind(path)
+        lsock.listen(1)
+        waiting = threading.Event()
+
+        def queued(key, pane):
+            conn = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+            conn.connect(path)
+            waiting.set()
+            return conn
+        with mock.patch.object(termsess, "attach", queued):
+            c = self.open()
+            self.assertTrue(waiting.wait(10))
+        st = termsess.read_state(d)
+        self.addCleanup(ptyhost.write_json, str(d / "state.json"), st)     # the cleanup of the hosts reads it
+        ptyhost.write_json(str(d / "state.json"), dict(st, state="stopped", exit_code=-9, ended=time.time()))
+        os.unlink(termsess.sock_path(d))
+        lsock.close()
+        self.assertEqual(c.read_until(lambda o: False)[1], {"type": "exit", "code": -9})
+        with mock.patch.object(termsess, "attach", lambda key, pane: None):
+            c2 = self.open()
+            self.assertEqual(c2.read_until(lambda o: False)[1], {"type": "exit", "code": -9})
+        self.assertEqual(termsess.status(self.key, 0)["state"], "running")      # the host was there all the time
 
 
 class TestProtocolErrors(WSBase):

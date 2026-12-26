@@ -11,7 +11,8 @@ import os
 import threading
 import time
 
-from . import config
+from . import config, stopall_items
+from .store import StoreError
 
 RUNNER_WAIT_S = 20.0
 NOTE = "Restart all: resumed after Stop all"
@@ -78,29 +79,35 @@ def label(kind, x):
 
 # --- jobs ---------------------------------------------------------------------------------------------------------
 def live_jobs():
-    from . import jobs
-    return [{"job": j.id, "task": j.meta.get("task")} for j in jobs.active_jobs()]
+    from . import jobbrake
+    return jobbrake.listed()
 
 
 def stop_job(x):
     """Like `ccbridge stop`: the job's tree, its state `stopped`; the worktree and the Claude session stay."""
-    from . import jobs, jobtokens, pause
+    from . import jobbrake, jobs, jobtokens, orch_base, pause
     j = jobs.Job(config.jobs_dir() / x["job"])
-    if j.status() not in jobs.ACTIVE:
-        return None
-    jobs.stop(j)
+    try:
+        if j.status() not in jobs.ACTIVE:
+            return None
+        jobs.stop(j)
+    except orch_base.OperationFailed as e:      # the store's server is away, maybe since a moment
+        return jobbrake.instead(j, x, e)
     jobtokens.mark_cut(j, pause.cut_by())       # a REQ's budget does not count the session it cut
     return x
 
 
 def start_job(x, cfg, by, when):
-    from . import jobs, jobtokens, orch_trigger, orchestrator, recover_jobs, tasks
+    from . import jobbrake, jobs, jobtokens, orch_trigger, orchestrator, recover_jobs, tasks
     jobtokens.mark_cut(jobs.Job(config.jobs_dir() / x["job"]), by="Restart all", bt=x.get("bt"))   # unless noted already
     if x.get("_c") is not None:                 # a job a restart lost: recover's own claim and continue
         c = x["_c"]
         res = recover_jobs.health_wait(c, cfg) or (recover_jobs.resume_task(c, cfg, x["bt"]) if c["kind"] == "task"
                                                     else recover_jobs.resume_bare(c, cfg, x["bt"]))
         return ("started" if res.startswith(("resumed", "queued")) else "skipped"), f"recover: {res}"
+    x, why = jobbrake.item(x)
+    if why:
+        return "skipped", why
     if x.get("task"):
         t = tasks.resolve(x["task"])
         lj = t.last_job
@@ -126,7 +133,7 @@ def _resume_bare(j, prompt=BARE_PROMPT):
                             max_budget_usd=None, no_contract=False, no_window=True, wait=None, billing=None)
     with contextlib.redirect_stdout(io.StringIO()):
         cli_jobs.cmd_resume(ns)
-    new = [n for n in jobs.all_jobs() if n.meta.get("parent") == j.id]
+    new = jobs.where("parent", j.id)
     return ("started", f"job {new[-1].id}") if new else ("failed", "no job started")
 
 
@@ -138,7 +145,7 @@ def lost_jobs():
         return []
     cands, _done = recover_jobs.collect(bt)
     return [{"job": c["job"].id, "task": c["key"] if c["kind"] == "task" else None, "_c": c, "bt": bt}
-            for c in cands]
+            for c in cands if stopall_items.mine("jobs", {"task": c["key"] if c["kind"] == "task" else None})]
 
 
 # --- panes --------------------------------------------------------------------------------------------------------
@@ -202,7 +209,10 @@ def stop_pane(x, own=None):
     d = termsess.pane_path(x["key"], x["pane"])
     act = termrestart._json(d / "activity.json")
     mid = bool(act) and bool(termrestart._turn(act))
-    armed = termrestart.note_watch(d, x["pane"])
+    try:
+        armed = termrestart.note_watch(d, x["pane"])
+    except StoreError:                          # what the pane owns cannot be asked: its stop goes on, its watch is armed again
+        armed = True
     if own is not None and str(d) == own:
         return dict(x, mid=mid, armed=armed, own=True)
     termsess.stop(x["key"], x["pane"])
@@ -301,17 +311,16 @@ def _boot_whys():
 
 # --- the merge queue ----------------------------------------------------------------------------------------------
 def live_merge():
-    from . import mergeq
-    out = []
-    for name in mergeq.names():
-        r = mergeq.read(name).get("running")
-        if r and not r.get("ff"):                  # fast-forwarded: main moved already, its recovery finishes it
-            es = r.get("entries") or [{}]
-            out.append({"repo": es[0].get("repo"), "batch": r.get("id"), "name": name})
-    return out
+    from . import stopall_merge
+    return stopall_merge.live(stopall_merge.stored)
 
 
 def stop_merge(x):
+    from . import stopall_merge
+    return stopall_merge.stop(x, _stop_merge)
+
+
+def _stop_merge(x):
     """Kill the running batch's suite tree; its runner sees the lock (`stopall.halting`), puts the batch back at the
     queue's front and exits. No runner: put back here. Main is never touched."""
     from . import mergeq, mergeq_run
@@ -319,7 +328,7 @@ def stop_merge(x):
     name = x["name"]
     st = mergeq.read(name)
     r = st.get("running")
-    if not r or r.get("id") != x["batch"] or r.get("ff"):
+    if not r or r.get("id") != x["batch"] or r.get("ff") or r.get("about"):
         return None
     if mergeq.runner_alive(st):
         end = _now() + RUNNER_WAIT_S
@@ -338,7 +347,7 @@ def stop_merge(x):
 def merge_plan(d):
     from . import mergeq
     repos = {m.get("name"): m.get("repo") for m in d["stopped"]["merge"]}
-    names = list(repos) + [n for n in mergeq.names() if mergeq.needs_runner(mergeq.read(n))]
+    names = list(repos) + [n for n, st in mergeq.states(everyones=True) if mergeq.needs_runner(st)]
     sts = {n: mergeq.read(n) for n in dict.fromkeys(x for x in names if x)}
     return [{"name": n, "repo": repos.get(n) or st.get("repo"), "batch": None, "queued": len(st.get("queue") or [])}
             for n, st in sts.items()]
@@ -367,7 +376,8 @@ def find(cfg, only=None):
         if only and kind != only:
             continue
         try:
-            found[kind] = fn()
+            found[kind] = [x for x in fn() if kind not in ("jobs", "bg") or stopall_items.mine(kind, x)]
+            errors += {x.pop("brake") for x in found[kind] if isinstance(x, dict) and "brake" in x}      # found without the store: said once
         except Automation as e:
             errors.append(str(e))
         except Exception as e:  # noqa: BLE001 - one kind failing to look never keeps the others running

@@ -81,7 +81,7 @@
       duration_s: count(r.duration_s), tokens: normTokens(r.tokens), live: normLive(r.live), trace: traceHref(r.trace),
       req: reqId(r.req), after_req: reqId(r.after_req),
       // a plan's owner, next action (one line, as text) and whether it is orphaned (`webruns.plan_fields`)
-      owner: kind === "plan" ? str(r.owner).slice(0, 80) : "",
+      owner: kind === "plan" ? (str(r.owner_shown) || str(r.owner)).slice(0, 80) : "",
       next: kind === "plan" ? str(r.next).replace(/\s+/g, " ").trim().slice(0, 300) : "",
       orphan: kind === "plan" && r.orphan === true,
       // short names (`names`, P49 · T4): ref "P3.T2" (routes accept it), label "P3 · T2: <title>", the same with its
@@ -249,7 +249,7 @@
     const others = repoList("others", u.other_repos);          // known repos without runs
     const slots = remember(old, next, "slots", "", isObj(doc.slots) ? doc.slots : {}, (sl) => ({ running: count(sl.running), max: count(sl.max) }));
     const totals = remember(old, next, "totals", "", [u.total_7d, u.total_1h, u.api], (t) => ({ total_7d: normTokens(t[0]), total_1h: normTokens(t[1]),
-      api: isObj(t[2]) ? { on: t[2].on === true, today_jobs: count(t[2].today_jobs), today_usd: num(t[2].today_usd) || 0 } : null }));
+      api: isObj(t[2]) ? { on: t[2].on === true, today_jobs: count(t[2].today_jobs), today_usd: num(t[2].today_usd) || 0, share: num(t[2].share) || 0, limit: num(t[2].limit) || 0 } : null }));
     return { runs, repos, needs, handling, slots, generated: num(doc.generated), termWaiting: count(doc.terminal_waiting),
       termQuiet: count(doc.terminal_quiet), usage: Object.assign({ others }, totals), memory: next };
   }

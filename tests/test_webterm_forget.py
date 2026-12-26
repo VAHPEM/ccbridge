@@ -62,14 +62,7 @@ class TestWebtermForget(ServerBase):
 
     def test_forget_endpoint_auth_like_delete(self):
         body = {"path": self.gone, "confirm": "gone-repo"}
-        for kw in ({"X-CCB-Token": "wrong"}, {"Origin": "http://evil.example"}, {"Cookie": "ccb_term=forged"}):
-            with self.subTest(kw=kw):
-                st, _ = self.post(URL, body, **kw)
-                self.assertIn(st, (401, 403))
-        st, _, _ = self.req(URL, "POST", body=body, headers={"Origin": self.origin, "X-CCB-Token": self.token})
-        self.assertEqual(st, 401)                                     # no cookie
-        st, _, _ = self.req(URL, "POST", body=body, headers={"Origin": self.origin, "Cookie": self.cookie})
-        self.assertIn(st, (401, 403))                                 # no token
+        self.locked_out(URL, "POST", body)
         st, _, _ = self.req(URL, "GET", headers=self.auth())
         self.assertEqual(st, 405)
         self.assertTrue((self.home / "tasks" / "t-gone").is_dir())

@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """Stop all / Restart all end to end (plan stopall-1211 T4 item 1, 3): `/api/term/control` (T3, `webterm_control`)
-through the real board handler (tests/term_helpers.py's ServerBase: login cookie, `X-CCB-Token`, own Origin) on the
+through the real board handler (tests/term_helpers.py's ServerBase: the header `X-CCB-Login`) on the
 real `stopall` (T1) and `orch_handoff` (T2). Keyword `control_integration`. Hermetic: scratch CCBRIDGE_HOME; only the
 process layer is faked, where T1's tests fake it (`stopall_parts.live_*`, a fake utmctl, the memory guard, sleeps) and
 below the real `termsess.start` (its Stop all check runs): the launcher's argv and the pane host's spawn and socket;
@@ -108,7 +108,9 @@ class ControlIntegration(ServerBase):
 
     # --- tests ------------------------------------------------------------------------------------------------------
     def test_control_integration_get_is_real_status_plus_orphans(self):
+        import datetime
         p = self.orphan()
+        before = time.time()
         st, doc = self.get()
         self.assertEqual(st, 200)
         real = stopall.status()
@@ -116,16 +118,31 @@ class ControlIntegration(ServerBase):
             self.assertEqual(doc[k], real[k], k)
         self.assertEqual(doc["state"], "running")
         self.assertEqual([o["plan"] for o in doc["orphans"]], [p.id])
-        self.assertEqual(doc["orphans"], orch_handoff.orphans())
+        expected = orch_handoff.orphans()
+        after = time.time()
+        # The two looks take different moments: `last_seen` (and the age in `why`) of an owner whose
+        # `last_seen` is stamped at the look moves with the clock. Compare everything else exactly,
+        # and the clock-only parts only to within the time between the two looks.
+        def clockless(entries):
+            out = []
+            for o in entries:
+                o = dict(o)
+                o.pop("last_seen")
+                o["why"] = o.pop("why").rsplit(" ", 1)[0]  # drop the age, keep the rest of `why`
+                out.append(o)
+            return out
+        self.assertEqual(clockless(doc["orphans"]), clockless(expected))
+        for got, want in zip(doc["orphans"], expected):
+            if got["last_seen"] is None or want["last_seen"] is None:
+                self.assertEqual(got["last_seen"], want["last_seen"])
+            else:
+                gap = abs(datetime.datetime.fromisoformat(got["last_seen"]).timestamp()
+                          - datetime.datetime.fromisoformat(want["last_seen"]).timestamp())
+                self.assertLessEqual(gap, (after - before) + 1, (got, want))  # +1: iso seconds
 
-    def test_control_integration_needs_login_token_origin(self):
-        for headers in ({"X-CCB-Token": self.token, "Origin": self.origin},                 # no cookie
-                        {"Cookie": self.cookie, "Origin": "http://evil.example"}):
-            self.assertNotEqual(self.req(URL, "GET", headers=headers)[0], 200, headers)
-        for headers in ({"Cookie": self.cookie, "Origin": self.origin},                     # POST without token
-                        {"Cookie": self.cookie, "X-CCB-Token": self.token, "Origin": "http://evil.example"}):
-            st, _, _ = self.req(URL, "POST", headers=headers, body={"action": "stop"})
-            self.assertIn(st, (400, 401, 403), headers)
+    def test_control_integration_needs_the_login(self):
+        self.locked_out(URL)
+        self.locked_out(URL, "POST", {"action": "stop"})
         self.assertFalse(stopall.stopped())
         self.assertEqual(self.stopped_jobs, [])
 

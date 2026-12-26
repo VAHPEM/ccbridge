@@ -19,7 +19,7 @@ acked or canceled. With `--task` / `--plan` their other items print as without i
 
 A watch ends with its starter (`watch_round.Starter`): its parent died, so nobody reads it: one line, exit 0.
 A round that raises prints one `watch: error: ...` line and the watch goes on (R2 C02); `ERROR_MAX` failing rounds in
-a row end it with exit 1. `--rounds N` stops after N rounds (tests, one-shot checks). Line format:
+a row end it with exit 1. A store that is down (config `store` "on") is said once, ends nothing, `--once` neither. `--rounds N` stops after N rounds (tests, one-shot checks). Line format:
 `<task id>: <event>: <what to do>` (at most `LINE_MAX` characters, one line). The merge queue's results are items
 too (`merge_done` / `merge_failed` / `merge_conflict`); a watched task in a queue ends only after its line. So is
 a live pane idle after a turn an API error cut (`termidle.stuck`, kind "pane": `--task / --plan` by repo, as REQ items).
@@ -34,12 +34,12 @@ only while a REQ of that repo is `working` / `input_required` and the pane has r
 `--req` tasks while Eureka handles them: the REQ is open and not `req:nopane` (`tick` does the same:
 `board_items(factory=True)`). The Eureka pane gets `req_new`,
 `req_reply`, `req_budget_exhausted` and only its repo's `--req` task items; its rounds start only those tasks."""
-import os
 import sys
 import time
 
 from . import cli_rules, config, eureka_role, eureka_sleep, eureka_store as store, jobtokens, orchestrator, pause, \
-    stopall, tasks, termsess, watch_cursor as wc, watch_round
+    repoid, repoid_now, stopall, tasks, termsess, watch_cursor as wc, watch_round
+from .store import Down
 
 LINE_MAX = 240
 ERROR_MAX = 10                           # failing rounds in a row before watch gives up (exit 1)
@@ -118,12 +118,12 @@ def _eureka_filter(all_t, task_ids, plan_ids, plan_of):
         d = all_t[tid].data
         for key in ("repo", "workdir"):
             if d.get(key):
-                repos.add(os.path.realpath(d[key]))
+                repos.add(repoid_now.of(dict(d, repo=d[key])))
         reqs.update(r for r in (d.get("after_req"), d.get("req")) if r)
 
     def concerns(item):
         return (item["id"] in reqs or item.get("from_task") in mine or bool(mine & set(item.get("blocks") or ()))
-                or (bool(item.get("repo")) and os.path.realpath(item["repo"]) in repos))
+                or (bool(item.get("repo")) and repoid.main(item["repo"]) in repos))
     return concerns
 
 
@@ -131,13 +131,13 @@ def _watched_reqs(req_ids):
     """The `--req` REQs now -> (every one is acked or canceled, the real paths of the open ones' repos)."""
     reqs = [store.read_req(rid) for rid in sorted(req_ids)]
     return (all(r.get("ack") or r.get("state") == "canceled" for r in reqs),
-            {os.path.realpath(r.get("repo") or "") for r in reqs if r.get("state") in store.OPEN})
+            {repoid_now.of(r) for r in reqs if r.get("state") in store.OPEN})
 
 
 def _eureka_pane_in(item, repos):
     """Is `item` the stuck Eureka pane of one of `repos`?"""
     return (item.get("kind") == "pane" and item["id"].rsplit(":", 1)[-1] == str(termsess.EUREKA_PANE)
-            and os.path.realpath(item.get("repo") or "") in repos)
+            and repoid.main(item.get("repo") or "") in repos)
 
 
 def watch(cfg, task_ids=(), plan_ids=(), *, req_ids=(), interval=10.0, rounds=None, window=True, out=None,
@@ -163,7 +163,7 @@ def watch(cfg, task_ids=(), plan_ids=(), *, req_ids=(), interval=10.0, rounds=No
             return 0
         del printed[:]
         with watch_round.one():         # one `ps` and one read of each file for the whole round
-            done = _guarded(cfg, task_ids, plan_ids, state, window, out)
+            done = _guarded(cfg, task_ids, plan_ids, state, window, out, say)
         if state["errors"] >= ERROR_MAX:
             out(f"watch: {ERROR_MAX} failing rounds in a row, giving up")
             return 1
@@ -174,10 +174,25 @@ def watch(cfg, task_ids=(), plan_ids=(), *, req_ids=(), interval=10.0, rounds=No
         sleep(interval)
 
 
-def _guarded(cfg, task_ids, plan_ids, state, window, out):
-    """`_messages`, then `_round`, an error of either printed as one line. -> `_round`'s result (False: it raised)."""
+def _guarded(cfg, task_ids, plan_ids, state, window, out, say):
+    """`_messages`, then `_round`, an error of either printed as one line. -> `_round`'s result (False: it raised). A store that is down is
+    said once (`say`: not an event, so `once` goes on) until a round came through again; what is printed or known stays."""
+    try:
+        done = _looked(cfg, task_ids, plan_ids, state, window, out)
+        state["down"] = False
+        return done
+    except Down as e:
+        if not state.get("down"):
+            state["down"] = True
+            say(_cut(f"watch: {e}"))
+        return False
+
+
+def _looked(cfg, task_ids, plan_ids, state, window, out):
     try:
         _messages(state, out)
+    except Down:
+        raise
     except Exception as e:  # noqa: BLE001 - the message store must not stop the task events; once per error
         line = _cut(f"watch: error: {type(e).__name__}: {e}")
         if state.get("msg_error") != line:
@@ -186,6 +201,8 @@ def _guarded(cfg, task_ids, plan_ids, state, window, out):
     try:
         done = _round(cfg, task_ids, plan_ids, state, window, out)
         state["errors"] = 0
+    except Down:
+        raise
     except Exception as e:  # noqa: BLE001 - a transient read error must not silence the Monitor
         state["errors"] += 1
         out(_cut(f"watch: error: {type(e).__name__}: {e}"))
@@ -203,17 +220,18 @@ def _messages(state, out):
         return
     if state.get("msg_reader") is None:
         state["msg_reader"] = orchestrator.orch_reader(me)
-    msgs, state["msg_mark"] = orchestrator.orch_follow(me, state["msg_mark"], state["msg_reader"])
+    msgs, mark = orchestrator.orch_follow(me, state["msg_mark"], state["msg_reader"])
     entries = [(f"m\t{m['id']}", "msg", _cut(orchestrator.orch_msg_line(m))) for m in msgs]
     entries += [(f"r\t{p['root']}\t{p['reminders']}", "msg", _cut(orchestrator.orch_reply_line(p)))   # again per
                 for p in orchestrator.orch_pending(me)]                                             # reminder
-    for line in state["cursor"].claim(entries) if entries else ():
-        out(line)
+    if entries:
+        state["cursor"].tell(entries, out)
+    state["msg_mark"] = mark            # only now: a store that went away on the way costs no message
 
 
 def _round(cfg, task_ids, plan_ids, state, window, out):
     """One watch round. -> True when everything watched (tasks, `--req` REQs) is over."""
-    finished, req_ids, entries, steps = state["finished"], state["reqs"], [], []
+    finished, req_ids, entries, steps = set(state["finished"]), state["reqs"], [], []
     reqs_over, req_repos = _watched_reqs(req_ids)       # before the items: a REQ's end comes after its line
     who = state.get("role") or ("factory", None)
     if who[0] == eureka_role.UNSURE:        # a failed `ps` at the start must not silence the watch for its life
@@ -288,8 +306,8 @@ def _round(cfg, task_ids, plan_ids, state, window, out):
         over.append("every watched REQ is acked or canceled" if reqs_over else None)
     over = over if None not in over else []
     # who asks is not known: neither is what is gone from its board, so the cursor drops nothing
-    for line in state["cursor"].claim(entries, None if role == eureka_role.UNSURE else present):
-        out(line)
+    state["cursor"].tell(entries, out, None if role == eureka_role.UNSURE else present)
+    state["finished"] = finished        # only now: a round that broke off before says their lines again
     rules = cli_rules.deliver(steps, state.setdefault("said", set())) if steps else ""
     if rules:
         out(rules)

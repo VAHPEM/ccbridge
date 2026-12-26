@@ -19,7 +19,7 @@ A plan's run also carries `owner` (task.json `owner`, else derived), `next` (its
 import os
 import time
 
-from . import (billing, config, helper_quiet, pause, proctree, resources, tasks, termguard, termwait, traceon, webcache,
+from . import (billing, config, helper_quiet, pause, proctree, repoid, resources, tasks, termguard, termwait, traceon, webcache,
                webparts, webread, webusage)
 from .webparts import (ACTIVE, FINAL, RUN_ID, _day, _num, board_route, iso, kind_of, labels, parse_ts,  # noqa: F401
                        project_of, repo_now, route_of, run_name, task_status, ts_of)                # - re-exported
@@ -48,13 +48,13 @@ def _alive(pid):
     return True
 
 
-def job_state(jid, jobs=None):
+def job_state(jid, jobs=None, m=None):
     """-> (meta or None, cheap status): the recorded status; a live one whose runner pid is gone reads `lost`
-    (a starting job without a runner yet stays `starting` while younger than `STARTING_GRACE` s or its starter lives). `jobs`: the jobs folder, when the caller has it."""
+    (a starting job without a runner yet stays `starting` while younger than `STARTING_GRACE` s or its starter lives). `jobs`: the jobs folder, `m`: its meta, when the caller has them."""
     if not isinstance(jid, str) or not RUN_ID.fullmatch(jid):
         return None, None
     d = f"{jobs or config.jobs_dir()}/{jid}"
-    m = read_json(d + "/meta.json")
+    m = read_json(d + "/meta.json") if m is None else m
     if m is None:
         return None, None
     st = m.get("status") or "unknown"
@@ -94,25 +94,23 @@ def _arbiter_view(ts, queued, cfg, now):
     return [w["task"] for w in order], {w["task"]["id"]: w for w in order}
 
 
-def queued_reasons(ts, cfg=None, now=None):
-    """{queued task id: why it waits for its holds (`resources.explain`, the arbiter's order), else None}."""
+def queued_reasons(ts, cfg=None, now=None, bare=()):
+    """{queued task id: why it waits for its holds (`resources.explain`, the arbiter's order), else None}. `bare`: the live
+    jobs of no task (`slots`)."""
     cfg = config.load() if cfg is None else cfg
     now = time.time() if now is None else now
     held = {}
-    for t in ts:
-        m = t["meta"]
-        if m and t["jst"] in ACTIVE:
-            job = _T(t["jid"], m)
-            for r in (h for h in _list(m.get("holds")) if isinstance(h, str)):
-                held.setdefault(r, []).append((job, _str(m.get("task")) or t["id"]))
+    live = [(t["jid"], t["meta"], t["id"]) for t in ts if t["meta"] and t["jst"] in ACTIVE]
+    for jid, m, tid in live + [(jid, m, None) for jid, m in bare]:
+        for r in resources.reach(resources.claims(m)):
+            held.setdefault(r, []).append((_T(jid, m), _str(m.get("task")) or tid))
     queued = sorted((t for t in ts if t["status"] == "queued"),
                     key=lambda t: (_num(t["d"].get("queued_ts") or t["d"].get("created_ts")), t["id"]))
     queued, info = _arbiter_view(ts, queued, cfg, now)
-    qobjs = [_T(t["id"], {"holds": [h for h in _list(t["d"].get("holds")) if isinstance(h, str)]}) for t in queued]
+    qobjs = [_T(t["id"], t["d"]) for t in queued]
     out = {}
     for t in queued:
-        holds = [h for h in _list(t["d"].get("holds")) if isinstance(h, str)]
-        if holds:
+        if holds := resources.claims(t["d"]):
             out[t["id"]] = resources.explain(t["id"], resources.blockers(t["id"], holds, held, qobjs), info, cfg,
                                              now) or None
     return out
@@ -196,7 +194,7 @@ def listed_repos(projects, registered):
     - each project once: its newest listable path; else a listable registered path of the project's name (the repo
       moved: one row, the registered path, the project's runs); else its newest path ("" without one), `ok` False;
       then its other listable paths;
-    - then each listable registered path whose `termguard.repo_key` no row holds, under its basename.
+    - then each listable registered path whose `termguard.repo_key` no row holds, under its name (`repoid.label`).
     The only difference allowed between the tabs: an `ok` False row (folder gone, no registered match) is on the
     Repositories tab alone, marked missing with its "Remove from list"; the Terminal tab cannot open it. One
     `termguard.listable` (one stat) per distinct path, no subprocess."""
@@ -216,14 +214,14 @@ def listed_repos(projects, registered):
         good = [p for p in paths if ok(p)]
         if not good:
             good = [r["path"] for r in registered if ok(r["path"])
-                    and os.path.basename(os.path.normpath(r["path"])) == proj][:1]
+                    and repoid.label(r["path"]) == proj][:1]
         if not good:
             out.append((proj, paths[0] if paths else "", False, None))
         for n, path in enumerate(good):
             add(proj, path, None if n == 0 else {})
     for r in registered:
         if ok(r["path"]):
-            add(os.path.basename(os.path.normpath(r["path"])) or r["path"], r["path"], r)
+            add(repoid.label(r["path"]), r["path"], r)
     return out
 
 
@@ -326,20 +324,23 @@ def repos_of(runs, helpers, needs, now, registered=()):
 
 
 def slots(jobs, states):
-    """-> ({running, max}, the names in the jobs folder `jobs`); `states`: the job states the build already has."""
+    """-> ({running, max}, the names in the jobs folder `jobs`, [(id, meta)] of the live jobs of no task); `states`: the job
+    states the build already has."""
     try:
         mx = int(config.load()["max_parallel"])
     except (SystemExit, Exception):      # noqa: BLE001 - a broken config.json must not break the board
         mx = 3
-    running = 0
+    running, bare = 0, []
     try:
         names = os.listdir(jobs)
     except OSError:
         names = []
     for jid in names:
-        _, st = states.get(jid) or job_state(jid, jobs)
-        running += st in ACTIVE
-    return {"running": running, "max": mx}, names
+        m, st = states.get(jid) or job_state(jid, jobs)
+        if st in ACTIVE:
+            running += 1
+            bare += [] if m.get("task") else [(jid, m)]
+    return {"running": running, "max": mx}, names, bare
 
 
 def forget_plan_views():
@@ -364,14 +365,15 @@ def plan_views():
 
 def plan_fields(tid, d, views):
     """{owner, next, orphan} of plan `tid` (task.json `d`) for its run."""
-    from . import orch_owner
+    from . import orch_ident, orch_owner
     orphans, derived = views
     own = d.get("owner")
     if not (isinstance(own, str) and own):
         if tid not in derived:
             derived[tid] = orch_owner.derived_owner(tasks.Task(config.tasks_dir() / tid))[0]
         own = derived[tid]
-    return {"owner": own[:TEXT_MAX], "next": orch_owner.next_text(d) or None, "orphan": tid in orphans}
+    seen = orch_ident.shown(own)            # more than one person: whose it is, for the page
+    return {**({"owner_shown": seen[:TEXT_MAX]} if seen != own else {}), "owner": own[:TEXT_MAX], "next": orch_owner.next_text(d) or None, "orphan": tid in orphans}
 
 
 def runs_doc(root, now=None):
@@ -391,7 +393,8 @@ def _runs_doc(root, board, now):
             states[jid] = job_state(jid, jobs)
         meta, jst = states[jid] if jid else (None, None)
         ts.append(dict(r, meta=meta, jst=jst, status=task_status(r["d"], jst)))
-    reasons = queued_reasons(ts)
+    used, names, bare = slots(jobs, states)
+    reasons = queued_reasons(ts, bare=bare)
     rows = []
     for t in webparts.newest(ts, reals)[:RUNS_MAX]:
         t["repo"] = reals[t["run"]["repo"]]
@@ -440,7 +443,6 @@ def _runs_doc(root, board, now):
     helper_quiet.annotate(cfg, root, rows, jobs, now)
     usage["api"] = billing.board(cfg)         # the usage box: API billing on/off, today's API jobs and spend
     from . import termidle                # it imports this module
-    used, names = slots(jobs, states)
     board.counts.end()
     board.steps.end()
     board.forget_gone({f"{jobs}/{n}" for n in names} | {f"{root}/{r['id']}" for r in runs})

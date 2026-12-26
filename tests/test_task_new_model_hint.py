@@ -22,7 +22,7 @@ class ModelHint(unittest.TestCase):
                 ["task", "new", "--repo", ".", "--spec", f"{tmp}/spec", "--checklist", f"{tmp}/ck", *extra])
             out = io.StringIO()
             with mock.patch("ccbridge.orchestrator.create_task", return_value=(mock.Mock(id="t", dir="d"), [])), \
-                    mock.patch("ccbridge.orchestrator.board_url", return_value="u"), \
+                    mock.patch("ccbridge.orchestrator.board_open", return_value="u"), \
                     mock.patch("ccbridge.orchestrator.verify_lint", return_value=[]), \
                     contextlib.redirect_stdout(out):
                 cli_tasks.cmd_task_new(ns)

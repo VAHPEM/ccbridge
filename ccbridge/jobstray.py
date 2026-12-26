@@ -32,7 +32,7 @@ import os
 import subprocess
 import time
 
-from . import proctree
+from . import jobunit, proctree
 
 SYSTEM = ("/System/", "/Library/", "/Applications/", "/usr/", "/sbin/", "/private/var/", "/opt/homebrew/Caskroom/")
 OWN = ("-m ccbridge", "ccbridge.graphserver", "ccbridge _runner")
@@ -108,7 +108,7 @@ def orphans(since, adopter=None, meta=None, unsure=None):
         e = epoch(st)
         if e is not None and since is not None and e >= since and int(f[0]) not in (os.getpid(), 1):
             out.append((int(f[0]), st, f[9]))
-    return out
+    return [(p, *row) for p, row in procenv.named({p: row for p, *row in out}, 1).items()]     # one of ccbridge's own that only starts: `OWN`
 
 
 def _inside(path, dirs):
@@ -117,11 +117,13 @@ def _inside(path, dirs):
 
 
 def _other_job_dirs(mine):
-    """{working dir: meta} of the other running jobs (one job per working tree)."""
+    """{working dir: meta} of the other running jobs (one job per working tree). None: the store does not answer, any folder may be another's."""
+    from . import jobs, orch_base
     try:
-        from . import jobs
         metas = [j.meta for j in jobs.active_jobs()]
         dirs = {os.path.realpath(m["cwd"]): m for m in metas if m.get("cwd")}
+    except orch_base.OperationFailed:
+        return None
     except Exception:     # noqa: BLE001
         return {}
     home = os.path.realpath(os.path.expanduser("~"))
@@ -181,6 +183,8 @@ def held(table, adopter, since, dirs, tag):
     where = cwds(list(found)) if found else {}
     found = {p: st for p, st in found.items() if p in where and _inside(where[p], dirs) and _shed(p, tag)}
     jobs_ = _other_job_dirs(dirs) if found else {}
+    if jobs_ is None:
+        return {p: st for p, st in found.items() if tag in table[p][3]}
     return {p: st for p, st in found.items() if not _theirs(where[p], st, table[p][3], dirs, _seen(jobs_, p, table), tag)}
 
 
@@ -201,7 +205,8 @@ def strays(dirs, since, spare=(), tag=None, spared=None, adopter=None, meta=None
     dirs, unsure = _job_dirs(dirs), {}
     if since is None:
         return {}, []
-    found = [o for o in orphans(since, adopter, meta, unsure) if o[0] not in spare and not any(s in o[2] for s in OWN)]
+    found = [o for o in orphans(since, adopter, meta, unsure) if o[0] not in spare and not any(s in o[2] for s in OWN)
+             and not jobunit.in_unit(o[0])]             # a job's unit says whose it is, and ends it
     if not found:
         return {}, []
     table = proctree.ps_table() or {}
@@ -212,7 +217,9 @@ def strays(dirs, since, spare=(), tag=None, spared=None, adopter=None, meta=None
     kill, listed = {}, []
     for pid, st, cmd in found:
         ours = bool(dirs) and _own_group(pid, table) and pid in where and _inside(where[pid], dirs)
-        others = _seen(running, pid, table)
+        if running is None and not (pid in table and tag in table[pid][3]):
+            ours = False                                    # maybe a neighbour's: said, not killed
+        others = _seen(running or {}, pid, table)
         if ours and _theirs(where[pid], st, table[pid][3], dirs, others, tag):
             continue                                        # another running job's: its own sweep decides
         shed = ours and _shed(pid, tag)
@@ -265,7 +272,9 @@ def environments():
     """-> {pid: (start, env)} of every process: env = the text `ps -E` adds past the plain command line, "" when
     it adds none (a platform binary's environment is hidden, or it is empty); None when ps -E failed.
     Linux (`procenv.rows`): a process whose environment could not be read is left out."""
-    withenv, plain = proctree._ps(proctree.PS_CMD), proctree._ps(proctree.PS_NOENV)
+    from . import procenv
+    withenv = proctree._ps(proctree.PS_CMD)
+    plain = procenv.plain(withenv, lambda _env: proctree._ps(proctree.PS_NOENV))
     if withenv is None or plain is None:
         return None
     out = {}
@@ -318,7 +327,10 @@ def entry_line(e, acked=False):
             + (" · ACKNOWLEDGED" if acked else "") + f" · {e['cmd'][:120]}")
 
 
-ACK_FILE, ACK_LOCK = "stray_ack.json", "stray_ack.lock"
+ACK_FILE, ACK_LOCK, ACK_KEY = "stray_ack.json", "stray_ack.lock", "stray_ack"
+
+
+STAMP = "%Y-%m-%dT%H:%M:%S"
 
 
 def _ack_path(name=ACK_FILE):
@@ -329,7 +341,15 @@ def _ack_path(name=ACK_FILE):
 def acks():
     """-> ({(pid, start): record} of the processes a person marked as theirs (`ccbridge stray ack`), problem text
     or None). A missing file: none; an unreadable / malformed one: none, and the problem says so (every process is
-    warned about again: the safe side)."""
+    warned about again: the safe side). Config `store` on: the document `stray_ack`, the machine's; a store that is away: as an
+    unreadable file."""
+    from . import tasks
+    if tasks.on():
+        from . import store, store_kv
+        try:
+            return _recs(store_kv.read(ACK_KEY, {"acked": []}), f"document {ACK_KEY}")
+        except store.StoreError as e:
+            return {}, f"acknowledged processes not known: {e}"
     p = _ack_path()
     try:
         data = json.loads(p.read_text(encoding="utf-8"))
@@ -337,9 +357,13 @@ def acks():
         return {}, None
     except (OSError, ValueError) as e:
         return {}, f"ack file {p} unreadable ({type(e).__name__}): ignored"
+    return _recs(data, f"file {p}")
+
+
+def _recs(data, name):
     recs = data.get("acked") if isinstance(data, dict) else None
     if not isinstance(recs, list):
-        return {}, f"ack file {p} malformed: ignored"
+        return {}, f"ack {name} malformed: ignored"
     return {(r["pid"], r["start"]): r for r in recs if isinstance(r, dict) and type(r.get("pid")) is int
             and isinstance(r.get("start"), str)}, None
 
@@ -352,7 +376,8 @@ def acknowledge(pids=(), every=False, force=False):
     """Mark listed leftover processes as the person's own, by pid + start time (a reused pid is not covered).
     `every`: every listed one. A process that carries a job's kill tag, or whose attribution cannot be read, is
     refused unless `force`. Acks of processes no longer alive are dropped. -> (acked entries, [(pid, why)])."""
-    from . import jobs
+    from . import jobs, tasks
+    before = acks()[0] if tasks.on() else {}        # ahead of `ps`: what is new in the document later, somebody marked meanwhile
     rows = jobs._ps_rows(["-A"]) or {}
     starts = {p: row[1] for p, row in rows.items()}
     entries = attribute(leftovers(starts=starts))
@@ -371,6 +396,14 @@ def acknowledge(pids=(), every=False, force=False):
             ok.append(e)
     if not ok:
         return [], refused
+    if tasks.on():
+        from . import store_kv
+
+        def change(d):                          # the command line stays out (it may hold a secret); what somebody marked meanwhile stays
+            cur = {k: r for k, r in _recs(d or {"acked": []}, ACK_KEY)[0].items() if starts.get(k[0]) == k[1] or k not in before}
+            return _with(cur, [dict(e, cmd=None) for e in ok])
+        store_kv.change(ACK_KEY, change)
+        return ok, refused
     path = _ack_path()
     path.parent.mkdir(parents=True, exist_ok=True)
     with jobs.locked(_ack_path(ACK_LOCK)):
@@ -378,12 +411,15 @@ def acknowledge(pids=(), every=False, force=False):
         if problem and path.exists():
             os.replace(path, path.with_name(path.name + ".corrupt"))     # kept for a look, a fresh file follows
         cur = {k: r for k, r in cur.items() if starts.get(k[0]) == k[1]}      # dead (or pid reused): dropped
-        stamp = time.strftime("%Y-%m-%dT%H:%M:%S")
-        for e in ok:
-            cur[(e["pid"], e["start"])] = {"pid": e["pid"], "start": e["start"], "cmd": e["cmd"], "jobs": e["jobs"],
-                                           "attr": list(e["attr"]), "at": stamp}
-        jobs.write_json(path, {"acked": sorted(cur.values(), key=lambda r: r["pid"])})
+        jobs.write_json(path, _with(cur, ok))
     return ok, refused
+
+
+def _with(cur, new):
+    for e in new:
+        cur[(e["pid"], e["start"])] = {"pid": e["pid"], "start": e["start"], "cmd": e["cmd"], "jobs": e["jobs"],
+                                       "attr": list(e["attr"]), "at": time.strftime(STAMP)}
+    return {"acked": sorted(cur.values(), key=lambda r: r["pid"])}
 
 
 def summary(entries=None):

@@ -856,7 +856,7 @@
       return [el("div", "pl-ph", el("h2", "", "Queued"), el("span", "pl-mu", String(list.length))),
         ...rows.map((r) => tip(link(runRoute(r), "pl-line", runName(r, true), el("small", "", (r.queued_reason || "waits for a slot") + " · since " + fmtWhen(r.created, now()))), r.id)), more];
     }
-    /** Every token alert as a sentence: a chip's tooltip is nothing on a phone. */
+    /** Every token alert as a sentence: a chip's tooltip is easily missed. */
     function alertsPart(n) {
       const rows = n.repos.concat(n.usage.others || []).flatMap((x) => (x.alerts || []).map((a) => link(routeHash({ view: "repo", project: x.project, tab: "runs" }), "pl-line", el("b", "", x.project),
         el("span", "pl-warn", " " + B.ALERT_CHIP[a.kind] + ": " + a.text))));
@@ -895,7 +895,7 @@
       const asks = new Map();                                             // repository -> its open Eureka questions
       for (const r of (doc_(EUREKA) || { reqs: [] }).reqs) if (!CLOSED_REQ.includes(r.state)) asks.set(r.project, (asks.get(r.project) || 0) + 1);
       const out = [el("div", "pl-ph", el("h2", "", "Repositories"), el("span", "pl-mu", [q ? all.length + " of " + every.length : n.repos.length, use.total_7d ? fmtTokens(use.total_7d.total) + " tokens in 7 days" : "", use.total_1h ? fmtTokens(use.total_1h.total) + " in the last hour" : ""].filter(Boolean).join(" · ")))];
-      if (use.api && (use.api.on || use.api.today_jobs)) out.push(el("p", "pl-mu", "API billing " + (use.api.on ? "on" : "off") + ", today " + count(use.api.today_jobs, "job") + ", $" + use.api.today_usd.toFixed(2)));
+      if (use.api && (use.api.on || use.api.today_jobs)) out.push(el("p", "pl-mu", "API billing " + (use.api.on ? "on" : "off") + ", today " + count(use.api.today_jobs, "job") + ", $" + use.api.today_usd.toFixed(2) + " of $" + use.api.limit + (use.api.on ? ", " + use.api.share + " % of new tasks" : "")));
       const [rows, more] = cut("repos", all, 12);
       rows.forEach((x, i) => {
         const key = "r:" + x.project + ":" + (x.term_key || x.repo || i);
@@ -994,7 +994,7 @@
   window.PlansPage = {
     mount(el, feed) {
       if (!page) {
-        page = create({ document, window, fetch: window.fetch.bind(window), setTimeout: window.setTimeout.bind(window), clearTimeout: window.clearTimeout.bind(window), repoDialog: window.ccbRepoDialog || null,
+        page = create({ document, window, fetch: window.ccbTransport.request, setTimeout: window.setTimeout.bind(window), clearTimeout: window.clearTimeout.bind(window), repoDialog: window.ccbRepoDialog || null,
           copy: (t) => (window.navigator.clipboard ? window.navigator.clipboard.writeText(t) : Promise.reject(new Error("no clipboard"))) });
       }
       page.mount(el, feed);

@@ -5,13 +5,13 @@ randomisation, applies it (the task's `model` / `sets`) and records it in task.j
 `ab_all` (every assignment) and `features` (read by agent-usage-coach: a fixed contract).
 
 The block state of an experiment is `<CCBRIDGE_HOME>/ab/<name>.json`; every draw is a read-modify-write under
-`<name>.lock` (an innermost lock, `jobs.locked`), so panes creating tasks at once draw from one block, and a draw in one
+`<name>.lock` (an innermost lock, `jobs.locked`; config `store` on: the document `ab.<name>`, its row's lock), so panes creating tasks at once draw from one block, and a draw in one
 experiment never touches another's state."""
 import os
 import random
 import time
 
-from . import config, jobkill, jobs, jobtokens, tasks
+from . import config, jobkill, jobs, jobtokens, repoid, tasks
 
 ROTATION_KEY = "max_session_context_tokens"
 # printed by `task new` (when it drew an arm) and `ab status`: the only place orchestrators are told
@@ -42,7 +42,7 @@ def eligible(cfg, model="", sets=(), req=None, after=None, extra=None, no_ab=Fal
     """The enabled experiments, in config order, that a task may join: new implementation work whose orchestrator
     chose neither the model nor anything the experiment's arms set (its `repos` filter: `in_repos`). `model` / `sets`:
     as given by the caller, before any default. `extra`: a token-audit follow-up's fields."""
-    if no_ab or model or req or after or extra:
+    if no_ab or model or req or after or set(extra or ()) - {"allow_passing", "hold_merge"}:    # marks every task may have
         return []
     out = []
     for ab in experiments(cfg):
@@ -55,18 +55,16 @@ def eligible(cfg, model="", sets=(), req=None, after=None, extra=None, no_ab=Fal
 def in_repos(ab, repo):
     """Whether the experiment takes a task of `repo` (a path): `repos` absent or empty = every repo."""
     names = ab.get("repos") or []
-    return not names or os.path.basename(os.path.normpath(str(repo))) in names
+    return not names or repoid.name(repo) in names or repoid.key(str(repo)) in names
 
 
 def draw(ab):
     """The next arm of the experiment. A block holds every arm equally often, in random order; a new one starts when
     it is used up, or when the arms or the block size changed since it was made."""
-    d = config.home() / "ab"
-    d.mkdir(parents=True, exist_ok=True, mode=0o700)
-    path, arms = d / f"{ab['name']}.json", sorted(ab["arms"])
+    arms, got = sorted(ab["arms"]), []
     plan = {"experiment": ab["name"], "arms": arms, "block_size": ab["block_size"]}
-    with jobs.locked(d / f"{ab['name']}.lock"):
-        st = jobs.read_json(path, {})
+
+    def take(st):
         st = st if isinstance(st, dict) else {}
         left = st.get("remaining")
         if any(st.get(k) != v for k, v in plan.items()) or not isinstance(left, list) or any(a not in arms for a in left):
@@ -74,9 +72,18 @@ def draw(ab):
         if not left:
             left = arms * (ab["block_size"] // len(arms))
             random.SystemRandom().shuffle(left)
-        arm = left.pop(0)
-        jobs.write_json(path, dict(plan, remaining=left))
-    return arm
+        got.append(left.pop(0))
+        return dict(plan, remaining=left)
+    if tasks.on():                              # with the task it is for: saved together or not at all
+        from . import store_kv
+        store_kv.change(f"ab.{ab['name']}", take)
+        return got[-1]
+    d = config.home() / "ab"
+    d.mkdir(parents=True, exist_ok=True, mode=0o700)
+    path = d / f"{ab['name']}.json"
+    with jobs.locked(d / f"{ab['name']}.lock"):
+        jobs.write_json(path, take(jobs.read_json(path, {})))
+    return got[-1]
 
 
 def assign(exps, model, sets):

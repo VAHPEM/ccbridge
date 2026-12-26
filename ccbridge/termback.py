@@ -19,7 +19,7 @@ import os
 import stat
 from pathlib import Path
 
-from . import config, proctree, resources, store, store_people, tasks, termdelete, termforget, termguard as guard, termrepos as tr
+from . import config, jobs, proctree, repoid, resources, store, store_people, tasks, termdelete, termforget, termguard as guard, termrepos as tr
 
 HISTORY = "ccbridge history "
 
@@ -102,12 +102,12 @@ def _history(d, doc):
         _refuse("the manifest's list of tasks does not fit its moves")
     if len({b for *_x, b in out}) != len(out):
         _refuse("the manifest names a folder twice")
-    for kind, name, at, _src in out:
+    for kind, name, at, src in out:
         if _folder(os.path.join(d, kind)) is False and os.path.lexists(os.path.join(d, kind)):
             _refuse(f"{os.path.join(d, kind)} is not a plain folder")
         if not os.path.lexists(at):
             continue
-        whose = name if kind != "jobs" else _json(os.path.join(at, "meta.json")).get("task")
+        whose = name if kind != "jobs" else (jobs.Job(src).meta if tasks.on() else _json(os.path.join(at, "meta.json"))).get("task")
         if whose not in listed or not _folder(at):
             _refuse(f"{at} is not a folder of a task of this manifest")
         if kind == "tasks" and not doc.get("store") and not termforget.same_repo(_json(os.path.join(at, "task.json")).get("repo"), doc["repo"]):
@@ -167,7 +167,7 @@ def _panes(doc):
     if not _folder(keep) or not (keep / "manifest.json").exists():
         return None
     from . import termrename
-    rec, places = _json(keep / "manifest.json"), {str(p) for p in termrename.per_name_paths(os.path.basename(doc["repo"]))}
+    rec, places = _json(keep / "manifest.json"), {str(p) for n in repoid.labels_left(doc["repo"]) for p in termrename.per_name_paths(n)}
     moves = rec.get("moves")
     if rec.get("path") != doc["repo"] or not isinstance(moves, list):
         _refuse(f"{keep} is not the pane state of {doc['repo']}")
@@ -178,6 +178,13 @@ def _panes(doc):
                 or not (m[0] in places or (src == tr.term_dir() / dst.name and len(dst.name) == 16)):
             _refuse(f"{keep} holds a move that is none of a delete")
     return keep
+
+
+def _places(names, repo):
+    """{a per-name file under one of `names`: the same file under the name the repository has now}: another one may have taken the name."""
+    from .termrename import per_name_paths
+    now = per_name_paths(repoid.label(repo))
+    return {str(a): str(b) for n in names for a, b in zip(per_name_paths(n), now)}
 
 
 def _move(pairs):
@@ -219,7 +226,7 @@ def restore(manifest):
             if why:
                 _refuse(why)
             history, ids = _history(d, doc)
-            folder, panes = _repo_folder(doc), _panes(doc)
+            folder, panes, called = _repo_folder(doc), _panes(doc), repoid.labels_left(repo)
             if on:
                 _rows(ids, doc)
             todo = [(at, to) for at, to in folder + history if os.path.lexists(at)]
@@ -237,13 +244,17 @@ def restore(manifest):
                     shown = tasks.store_plans().unforget(back)
                 except store.StoreError as e:
                     raise ValueError(f"the folders of {repo} are where they were, its tasks are still hidden: {e}; run the same command again") from e
+            if folder and list(guard.folder_ident(repo) or ()) == doc["folder"]["ident"]:
+                repoid.back(repo)                              # its row is there again, with the id and the name it had
             if panes is not None and (not folder or os.path.isdir(repo)):
                 try:
-                    termdelete._restore(panes)
+                    termdelete._restore(panes, _places(called, repo))
                 except (OSError, ValueError) as e:
                     notes.append(f"its panes' notes stay in {panes}: {e}")
             os.rename(os.path.join(d, "manifest.json"), os.path.join(d, "manifest.restored.json"))
         if doc.get("registered") is True and os.path.isdir(repo):
             tr.register(repo)
+        elif os.path.isdir(repo):
+            repoid.meet(repo)
     tr._log_to("delete.log", f"restored {repo} from {d}")
     return {"name": os.path.basename(repo), "path": repo, "moved": len(todo), "shown": len(shown) if on else len(back), "notes": notes}

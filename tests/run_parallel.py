@@ -46,7 +46,7 @@ ROOT = Path(__file__).resolve().parent.parent
 SERIAL = ()          # unit ids (fnmatch) that cannot run beside other tests; every test of the suite is parallel-safe
 DEFAULT_TIMES = Path(tempfile.gettempdir()) / "ccbridge-run-parallel-times.json"
 COUNTS = ("passed", "failed", "errors", "skipped")
-FAIL_LINE = re.compile(r"^(?:FAILED|ERROR) (\S+)")          # what `mergeq_patch.FAIL_RE` reads
+FAIL_LINE = re.compile(r"^(?:FAILED|ERROR) ([^\s\[]*\[.*?\](?= - |$)|\S+)")  # what `mergeq_patch.FAIL_RE` reads
 STOP = threading.Event()        # set by a signal: no unit starts any more
 
 
@@ -153,12 +153,16 @@ def save_times(path, times, results):
                     split[unit_of(nid)] = split.get(unit_of(nid), 0) + secs
     for uid, secs in split.items():
         times[uid] = round(secs, 2)
-    tmp = Path(f"{path}.{os.getpid()}.tmp")
-    try:
-        tmp.write_text(json.dumps(times, indent=0, sort_keys=True))
+    tmp = None
+    try:        # a name of its own: suites with a private /tmp have pid namespaces too, so two may have the same pid
+        fd, tmp = tempfile.mkstemp(prefix=os.path.basename(path) + ".", suffix=".tmp", dir=os.path.dirname(path) or ".")
+        with os.fdopen(fd, "w") as fh:
+            fh.write(json.dumps(times, indent=0, sort_keys=True))
         os.replace(tmp, path)
-    except OSError:
-        tmp.unlink(missing_ok=True)
+    except OSError:     # a place that cannot be written costs the order of the next run, never this one
+        if tmp:
+            with contextlib.suppress(OSError):
+                os.unlink(tmp)
 
 
 def parse_junit(path):

@@ -1,6 +1,5 @@
 # -*- coding: utf-8 -*-
-"""The Terminal tab's look (web/term.css, term_top.js): the grid per screen size measured in Chrome, the phone's one
-pane and its strip, a repository's marks, a pane's state, context, model, effort and buttons, the machine line. The page
+"""The Terminal tab's look (web/term.css, term_top.js): the grid per screen size measured in Chrome, a repository's marks, a pane's state, context, model, effort and buttons, the machine line. The page
 under node (tests/fixtures/webterm/harness.js)."""
 import json
 import re
@@ -10,7 +9,7 @@ from chrome_page import CHROME, WEB, measure
 from test_web_board import NODE
 from test_web_terminal import run_node
 
-SIZES = [(3840, 2160), (2560, 1440), (1440, 900), (390, 844)]
+SIZES = [(3840, 2160), (2560, 1440), (1440, 900)]
 PAGE = """<!doctype html><body><pre id="out">pending</pre><script>
 const css = %s, sizes = %s, res = {};
 const card = (n) => `<div class="tcard${n ? "" : " tterm"}" data-one="${n === 2 ? 1 : ""}"><div class="tch"><span class="tdot"></span>
@@ -22,11 +21,11 @@ for (const [w, h] of sizes) for (const n of [1, 2, 3, 4, 5, 6, 7]) jobs.push(new
   const nums = [...Array(n - 1).keys()].map((i) => i + 1).concat([0]);
   f.srcdoc = `<!doctype html><html><head>${css.map((c) => `<link rel=stylesheet href="${c}">`).join("")}</head><body style="margin:0">
 <div class="term" style="height:${h}px"><aside class="tside">r</aside><section class="tmain"><div class="ttitle"><h1>repo</h1></div>
-<div class="tstrip"><button class="tpk">1</button><button class="tpk">2</button></div><div class="tgrid n${n}">${nums.map(card).join("")}</div></section></div></body></html>`;
+<div class="tgrid n${n}">${nums.map(card).join("")}</div></section></div></body></html>`;
   f.onload = () => { const d = f.contentDocument, q = (s) => [...d.querySelectorAll(s)];
     const box = (e) => { const r = e.getBoundingClientRect(); return [r.left, r.top, r.right, r.bottom].map(Math.round); };
     res[w + "x" + n] = {cards: q(".tcard").filter((c) => c.offsetWidth).map(box), sw: d.documentElement.scrollWidth,
-      strip: q(".tstrip")[0].offsetHeight > 0, out: q(".tcard").filter((c) => c.offsetWidth && [...c.querySelectorAll(".tch *")].some((e) => e.offsetWidth && e.getBoundingClientRect().right > c.getBoundingClientRect().right + 1)).length,
+      out: q(".tcard").filter((c) => c.offsetWidth && [...c.querySelectorAll(".tch *")].some((e) => e.offsetWidth && e.getBoundingClientRect().right > c.getBoundingClientRect().right + 1)).length,
       font: parseFloat(f.contentWindow.getComputedStyle(q(".tst")[0]).fontSize)};
     ok(); };
   document.body.append(f);
@@ -38,7 +37,7 @@ Promise.all(jobs).then(() => { document.getElementById("out").textContent = JSON
 @unittest.skipIf(CHROME is None, "Chrome not installed")
 class TermLayoutChrome(unittest.TestCase):
     def test_web_term_layout_grid_fills_the_screen_at_each_size(self):
-        css = [(WEB / n).as_uri() for n in ("board.css", "mobile.css", "term.css")]
+        css = [(WEB / n).as_uri() for n in ("board.css", "term.css")]
         got = measure(PAGE % (json.dumps(css), json.dumps(SIZES)))
         for w, h in SIZES:
             for n in range(1, 8):
@@ -46,11 +45,6 @@ class TermLayoutChrome(unittest.TestCase):
                     r = got[f"{w}x{n}"]
                     self.assertLessEqual(r["sw"], w)                             # nothing wider than the screen
                     self.assertEqual(r["out"], 0)                                # no button outside its card
-                    if w == 390:
-                        self.assertTrue(r["strip"])
-                        self.assertLessEqual(len(r["cards"]), 1)
-                        continue
-                    self.assertFalse(r["strip"])
                     cols, rows = len({c[0] for c in r["cards"]}), len({c[1] for c in r["cards"]})
                     want = {1: (1, 1), 2: (2, 1), 3: (2, 2), 4: (2, 2)}.get(n)
                     want = want or ({5: (3, 2), 6: (3, 2), 7: (4, 2)} if w > 1800 else {5: (2, 3), 6: (2, 3), 7: (2, 4)})[n]
@@ -103,17 +97,6 @@ class TermLayoutPage(unittest.TestCase):
         free = ["no pane open", "|".join(["tsl"] * 5 + ["tsl sh"])]
         self.assertEqual(sorted(out), sorted([free, free, ["pane 1 working, pane 2 needs you, pane 3 stopped, terminal open",
                          "tsl s-working|tsl s-need|tsl s-stopped|tsl|tsl|tsl sh s-open"]]))
-
-    def test_web_term_layout_phone_strip_picks_the_one_pane(self):
-        out = run_node("""
-          const t = await H.boot({hash: "#/terminal/mast", panes: {mast: [%s, %s, %s]}});
-          await t.openAll();
-          const one = () => t.cards().filter((c) => c.getAttribute("data-one") === "1").map((c) => c.getAttribute("data-k"));
-          const strip = () => t.page().byClass("tpk"), cur = () => strip().filter((b) => b.getAttribute("aria-current")).length;
-          const first = one(); strip()[2].click(); const shell = one(); strip()[1].click();
-          return {first, shell, second: one(), cur: cur(), tags: strip().map((b) => b.tagName), posts: t.ts.log.filter((l) => l.method === "POST").length};
-        """ % (RUN, RUN, RUN))
-        self.assertEqual(out, {"first": ["pane1"], "shell": ["pane0"], "second": ["pane2"], "cur": 1, "tags": ["BUTTON"] * 3, "posts": 0})
 
     def test_web_term_layout_machine_line_or_nothing(self):
         out = run_node("""

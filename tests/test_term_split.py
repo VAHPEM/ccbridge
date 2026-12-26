@@ -3,18 +3,18 @@
 by the real board server with the right type and CSP; the tab boots from them the way a browser runs them: the page's
 classic scripts in one global scope, then board.js loads the entry and the entry its parts. A part that is missing or
 broken gives board.js's "could not be loaded" note, never a dead tab."""
-import html
 import json
 import os
 import re
 import shutil
-import subprocess
 import tempfile
+import time
 import unittest
 
-from term_helpers import ServerBase
+from chrome_page import CHROME
+from chrome_shell import page as app_page
+from term_helpers import ServerBase, no_machine
 from test_board_split import listed
-from test_term_csp import CHROME
 from test_web_board import NODE, TERM_JS, TERM_PARTS, WEB, code_only, read, term_src
 from test_web_terminal import run_node
 from test_webapi import WebBase
@@ -24,9 +24,9 @@ from ccbridge import webapi
 MAX_LINES = 500
 # what term.js exported before the split: the test hooks keep their names
 HOOKS = """createTerm PANES AUTOSTART MAX_CLAUDE MAX_SHOWN EUREKA_PANE cards layoutClass plusLimit restartCuts NOT_SLASH MODELS
-EFFORTS CTX_AMBER CTX_RED CTX_TIP NOT_INSTALLED LOCKED OPEN_CMD THEME_VARS paneDef validKey termHash shortPath
+EFFORTS CTX_AMBER CTX_RED CTX_TIP NOT_INSTALLED LOCKED THEME_VARS paneDef validKey termHash shortPath
 normalizeRepos orderRepos renameLine normalizeWaiting waitText waitSig normalizeQuiet quietText quietSig normalizeRunning runningText runningSig countText normalizeSlots slotMarks marksText machineFigures filterRepos normalizePanes paneState fmtTokens
-ctxLevel retryDelay clampSize wsUrl parseServerText themeFrom makeAdapter""".split()
+ctxLevel retryDelay clampSize parseServerText themeFrom makeAdapter""".split()
 
 
 class TermSplitFiles(WebBase):
@@ -62,7 +62,7 @@ class TermSplitFiles(WebBase):
         for name in TERM_JS[1:]:
             js = code_only(read(name))
             pure, app = names(r"const \{([^}]*)\} = L;", js), names(r"const \{([^}]*)\} = A;", js)
-            self.assertTrue(pure and app, name)
+            self.assertTrue(app or "L.parts.push" in js, name)      # a part may need nothing of either (term_pace)
             self.assertEqual(pure - logic, set(), name)
             self.assertEqual(app - have, set(), name)
             later |= set(re.findall(r"\bA\.(\w+)", js))
@@ -106,8 +106,9 @@ class TermSplitBoot(unittest.TestCase):
               const W = H.W, doc = W.makeDoc(), win = W.makeWin(route), timers = W.makeTimers();
               const srv = W.makeServer({ "/api/runs.json": { status: 200, body: W.fixture("runs.json") } });
               const ts = H.makeTermServer({ repos: H.REPOS }), WS = H.makeWS(), loaded = [], errs = [];
-              win.location.host = "127.0.0.1:8765"; win.location.protocol = "http:";
-              Object.assign(win, { setTimeout: timers.setTimeout, clearTimeout: timers.clearTimeout, WebSocket: WS,
+              win.location.host = "app"; win.location.protocol = "ccbridge:";
+              Object.assign(win, { setTimeout: timers.setTimeout, clearTimeout: timers.clearTimeout, atob, crypto: globalThis.crypto,
+                ccbShell: H.shellOf(WS, (list) => win.ccbTransport.deliver(list)),
                 ResizeObserver: H.makeRO(), confirm: () => { throw new Error("window.confirm"); },
                 getComputedStyle: () => ({ getPropertyValue: (n) => H.VARS[n] || "" }),
                 fetch: (p, o) => (p.startsWith("/api/term/") ? ts.handle(p, o) : srv.fetch(p, o)) });
@@ -215,22 +216,23 @@ PROBE = """(() => {
 """
 
 
-@unittest.skipUnless(os.access(CHROME, os.X_OK), "Google Chrome not installed")
+@unittest.skipIf(CHROME is None, "Chrome not installed")
 class TermSplitChrome(ServerBase):
+    def setUp(self):
+        no_machine(self)
+        super().setUp()
+
     def test_term_split_boot_in_chrome_under_csp(self):
         shutil.rmtree(self.web)
         shutil.copytree(WEB, self.web)
         page = read("index.html")
         (self.web / "index.html").write_text(page.replace("</head>", '<script src="/web/probe.js" defer></script></head>'))
         (self.web / "probe.js").write_text(PROBE)
-        prof = tempfile.mkdtemp(prefix="ccbridge-split-chrome-")
-        self.addCleanup(shutil.rmtree, prof, True)
-        p = subprocess.run([CHROME, "--headless=new", "--disable-gpu", "--no-first-run", "--no-default-browser-check",
-                            f"--user-data-dir={prof}", "--virtual-time-budget=12000", "--dump-dom",
-                            f"{self.origin}/#/terminal?k={self.secret}"], capture_output=True, text=True, timeout=90)
-        m = re.search(r'<pre id="out">([^<]*)</pre>', p.stdout)
-        self.assertIsNotNone(m, p.stderr[-1500:])
-        self.assertEqual(json.loads(html.unescape(m.group(1))),
+        with app_page(self.login, "/#/terminal") as (_shell, _call, js):
+            end = time.monotonic() + 30
+            while not (said := js("(document.getElementById('out') || {}).textContent")) and time.monotonic() < end:
+                time.sleep(0.05)
+        self.assertEqual(json.loads(said),
                          {"errs": [], "repos": 1, "cards": ["repo · pane 1"],     # names.owner_label: no plan yet (P49 · T5)
                           "menu": ["Claude Code", "Terminal"]})
 

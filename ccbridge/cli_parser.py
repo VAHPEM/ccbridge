@@ -2,7 +2,7 @@
 """The argparse parser of every command; each command's handler lives in its group module."""
 import argparse
 
-from . import __version__, billing, cli_ab, cli_log, cli_merge, cli_names, cli_next, cli_orch, cli_parser_overview, cli_read, cli_remote, cli_rules, cli_store, cli_test, ext, orch_vlint, orchestrator, small_path, untrusted
+from . import __version__, apikey, billing, cli_ab, cli_log, cli_merge, cli_names, cli_next, cli_orch, cli_parser_overview, cli_read, cli_rules, cli_store, cli_test, ext, orch_vlint, orchestrator, small_path, untrusted
 from .cli_admin import cmd_cleanup, cmd_config, cmd_doctor, cmd_window_internal
 from .cli_parser_eureka import add_eureka_parsers, add_task_req_args
 from .cli_app import app_parser
@@ -99,7 +99,8 @@ def build_parser():
     p.add_argument("--allow-mac", action="store_true", help="setup-project --allow-mac: the labhand-mac MCP server (this Mac's "
                    "own mouse, keyboard, screen); implies --hold mac-desktop")
     p.add_argument("--hold", action="append", metavar="R[,R...]",
-                   help="exclusive lab resource(s) its jobs hold (repeatable): windows-desktop, utm, kali, mac-desktop, or any "
+                   help="exclusive lab resource(s) its jobs hold (repeatable): kali, windows-desktop, ubuntu-desktop (free lab mode: "
+                        "all three), utm, mac-desktop, or any "
                         "[a-z0-9][a-z0-9-]* name; the task is queued while another task's live job holds one")
     p.add_argument("--plan", metavar="PLAN", help="the plan this task belongs to (the run board lists it under it)")
     add_task_req_args(p)
@@ -343,7 +344,7 @@ def build_parser():
     s.add_argument("--force", action="store_true", help="also one with a job's kill tag or unreadable attribution (refused without)")
     p.set_defaults(fn=cmd_stray)
 
-    p = sub.add_parser("term", help="the run board Terminal tab: login URL (open), orchestrator prompt, pane argv")
+    p = sub.add_parser("term", help="the run board Terminal tab: end its logins, orchestrator prompt, pane argv")
     tsub = p.add_subparsers(dest="op", required=True)
     t = tsub.add_parser("prompt", help="print the orchestrator instructions generated for a repo's pane (1-3)")
     t.add_argument("repo", metavar="REPO_PATH")
@@ -353,28 +354,22 @@ def build_parser():
     t.add_argument("repo", metavar="REPO_PATH")
     t.add_argument("pane", type=int, choices=(0, 1, 2, 3))
     t.add_argument("--fresh", action="store_true", help="a new conversation instead of resuming the pane's")
-    t = tsub.add_parser("open", help="open (in a plain shell also print) the Terminal tab's login URL (the secret "
-                        "in the fragment; a 30-day cookie per login, renewed while the tab is used). Never prints it in a pane or Claude Code session")
-    t.add_argument("--port", type=int, default=None, help="board port (default: config graph_port)")
-    t.add_argument("--print", action="store_true", help="only print the URL, do not open the browser")
-    t.add_argument("--rotate", action="store_true", help="make a new secret: every login and open terminal ends")
     tsub.add_parser("logout", help="revoke every Terminal tab login and close every open terminal connection")
     g = tsub.add_parser("restore", help="the panes that come back after a Mac restart").add_mutually_exclusive_group(required=True)
     for f in ("--dry-run", "--status", "--hold", "--go"):      # writes nothing / this boot's state / keep stopped / now
         g.add_argument(f, dest="how", action="store_const", const=f[2:])
     p.set_defaults(fn=cmd_term)
 
-    p = sub.add_parser("serve", help="start the run board once (on graph_port, restarted when the main checkout's "
-                       "code changed) and exit; what the login LaunchAgent / systemd user service runs")
+    p = sub.add_parser("serve", help="start the run board once (on this home's private socket, restarted when the main "
+                       "checkout's code changed) and exit (Linux); what the systemd user service runs")
     p.set_defaults(fn=cmd_serve)
 
-    p = sub.add_parser("autostart", help="run `ccbridge serve` at every login: a LaunchAgent "
-                       "(com.vahpem.ccbridge.board); Linux: a systemd user service (ccbridge-board.service)")
+    p = sub.add_parser("autostart", help="run `ccbridge serve` at every login: a systemd user "
+                       "service (ccbridge-board.service); Linux only (a Mac: `uninstall` removes an old LaunchAgent)")
     asub = p.add_subparsers(dest="op", required=True)
-    asub.add_parser("install", help="write ~/Library/LaunchAgents/com.vahpem.ccbridge.board.plist and load it "
-                    "(launchctl bootstrap gui/<uid>); Linux: write ~/.config/systemd/user/ccbridge-board.service, "
-                    "enable it; starts the board now")
-    asub.add_parser("uninstall", help="unload it (launchctl bootout; systemctl --user disable) and remove the file; "
+    asub.add_parser("install", help="write ~/.config/systemd/user/ccbridge-board.service and enable it; starts the board now "
+                    "(Linux only)")
+    asub.add_parser("uninstall", help="disable it (a Mac: unload the old LaunchAgent) and remove the file; "
                     "the board keeps running")
     asub.add_parser("status", help="whether the file exists, is loaded, whether the board answers; Linux: whether "
                     "it starts without a login (lingering)")
@@ -444,6 +439,6 @@ def build_parser():
     p.set_defaults(fn=cmd_watch)
     cli_parser_overview.add_overview_parsers(sub)    # `overview`, `overview watch` (docs/overview.md)
     cli_ab.add_parser(sub), cli_ab.add_advise_parser(sub)     # `ab`; `advise`: the coach's `pretask split`
-    cli_log.add_parser(sub), cli_read.add_parser(sub), cli_remote.add_parser(sub)   # `log`, `read` (workers may run them); `device`, `remote` (G-16)
+    apikey.add_parser(sub), cli_log.add_parser(sub), cli_read.add_parser(sub)   # `log`, `read` (workers may run them)
     cli_merge.add_parser(sub), cli_names.add_parser(sub), cli_store.add_parser(sub), cli_rules.add_parser(sub), cli_test.add_parser(sub)   # `merge enqueue|dequeue|status`; `rename`, `names show|backfill`; `store`; `rules`; `test`
     return cli_orch.add_parser(sub, ap)    # `orch list|status|msg|inbox|thread`, global `--as`; returns ap

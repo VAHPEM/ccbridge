@@ -2,7 +2,7 @@
    middle: the questions (in work, answered and to be used, done, parked ideas); right: the chosen question: its rule, what was
    measured, runs and cost, the answer, which step gave it and who must use it.
    Reads while mounted and visible only: GET /api/eureka.json (webeureka: a REQ's `detail`) every ASK_MS and GET
-   /api/term/eurekas (webterm_eurekas) every PANES_MS; each half works without the other (the panes need the login cookie).
+   /api/term/eurekas (webterm_eurekas) every PANES_MS; each half works without the other (the panes need the login).
    The panes are the Terminal tab's own parts (term_*.js, `L.parts`) run as a second view, with a pid (7 or `e:<owner>`) instead
    of a pane number: Restart is the POST {op: restart}, Stop the POST {op: close, if_idle: true}: the server keeps a pane that
    has an open question. The page opens no pane (ccbridge does, under its limit and memory checks) and never types into one.
@@ -19,8 +19,9 @@
   const STATES = ["running", "exited", "waiting", "stopped"];
   const MARKS = ["working", "queued", "waiting", "asleep"];       // a pane-less row's mark (server: req_live)
   const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
-  // = eureka_ids.OWNER_RE: `<repo-name>/p<1-6>` (any name without "/", "#", control characters) or `app:<name>`
-  const PID_RE = /^e:(?:[^\s\/#\x00-\x1f\x7f][^\/#\x00-\x1f\x7f]{0,199}\/p[1-6]|app:[a-z0-9][a-z0-9-]{0,39})$/;
+  // = eureka_ids.OWNER_RE: `<repo-name>/p<1-6>` (any name without "/", "#", control characters) or `app:<name>`, another
+  // person's with `<person>:` in front
+  const PID_RE = /^e:(?:[^\s\/#\x00-\x1f\x7f][^\/#\x00-\x1f\x7f]{0,199}\/p[1-6]|(?:[a-z][a-z0-9]{0,15}:)?app:[a-z0-9][a-z0-9-]{0,39})$/;
   const VERDICTS = { adopt: ["adopt", "adopted"], adopt_conditional: ["adopt with a condition", "adopted with a condition"],
     reject: ["reject", "rejected"], inconclusive: ["unclear", "unclear"] };
   const WAYS = { reading: "Answered by reading alone, no test.", test: "Answered by a test.", both: "Answered by reading and a test." };
@@ -359,7 +360,7 @@
       if (!A) { box.replaceChildren(el("p", "eu-none", E.failed || "Loading the panes…")); return; }
       if (A.S.locked) {
         dropCards();
-        box.replaceChildren(add(el("div", "eu-card eu-locked"), el("p", null, E.L.LOCKED), A.lockedCmd()));
+        box.replaceChildren(add(el("div", "eu-card eu-locked"), el("p", null, "The terminal is locked. " + E.L.LOCKED)));
         return;
       }
       const rows = paneRows(), keys = new Set(rows.map((r) => r.repo + "|" + r.pid));
@@ -431,7 +432,6 @@
       c.stop.setAttribute("aria-label", "stop " + r.name);
       paintStop(c);
       p.body.className = open ? "tbody" : "tbody hidden";
-      if (p.keys) p.keys.className = open ? "tkeys" : "tkeys hidden";
       if (open) { if (!p.term) mountTerm(c); } else if (p.term) { A.unmount(p); p.body.replaceChildren(); }
     }
     function paintStop(c) { E.A.setDisabled(c.stop, c.p.busy || c.p.checking || !isLive(c.row)); }
@@ -656,8 +656,8 @@
       return Promise.resolve().then(env.loadTerm).then((L) => {
         if (E.A) return;
         const A = { env: Object.assign({}, env.termEnv || {}, { document: doc, window: win, fetch: env.fetch, setTimeout: env.setTimeout, clearTimeout: env.clearTimeout }) };
-        for (const f of L.parts) f(A);             // a second Terminal view: its own state, token and sockets
-        Object.assign(A, { onEurekaRestart: onRestart, eurekaState, onOpenCmd: () => { if (E.on) renderPanes(); } });
+        for (const f of L.parts) f(A);             // a second Terminal view: its own state and streams
+        Object.assign(A, { onEurekaRestart: onRestart, eurekaState, onLocked: () => { if (E.on) renderPanes(); } });
         E.L = L;
         E.A = A;
       }).catch(() => { E.failed = "The panes could not be loaded (/web/term.js)."; });
@@ -708,10 +708,10 @@
     return;
   }
   const loadAsset = window.ccbLoadAsset;         // the shell's loader (board.js): one list, so no file is loaded twice
-  window.EurekaPage = create({ document, window, fetch: (u, o) => window.fetch(u, o), setTimeout: (f, ms) => window.setTimeout(f, ms), clearTimeout: (t) => window.clearTimeout(t),
+  window.EurekaPage = create({ document, window, fetch: window.ccbTransport.request, setTimeout: (f, ms) => window.setTimeout(f, ms), clearTimeout: (t) => window.clearTimeout(t),
     loadTerm: () => loadAsset("/web/term.js").then(() => window.ccbTerm).then(() => {
       if (!window.ccbTermParts || !window.ccbTermParts.LOGIC) throw new Error("term.js is missing");
       return window.ccbTermParts;
     }),
-    termEnv: { loadAsset, WebSocket: window.WebSocket, ResizeObserver: window.ResizeObserver, getComputedStyle: (e) => window.getComputedStyle(e) } });
+    termEnv: { loadAsset, openPane: window.ccbTransport.openPane, ResizeObserver: window.ResizeObserver, getComputedStyle: (e) => window.getComputedStyle(e) } });
 })();

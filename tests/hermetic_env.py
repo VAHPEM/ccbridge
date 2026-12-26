@@ -10,7 +10,7 @@ variables ccbridge and beacon set for their children; a test that copies `os.env
   beacon_home (an entry that holds a `beacon` package is dropped, the rest of PYTHONPATH stays),
 - the API keys `runner.child_env` strips (`runner.API_KEYS`),
 - every `CCBRIDGE_*` variable: ccbridge's own configuration (`config._ENV`, `CCBRIDGE_HOME`, `CCBRIDGE_NO_WINDOW`,
-  `CCBRIDGE_MAX_PARALLEL`, `CCBRIDGE_GRAPH_PORT`, `CCBRIDGE_LEDGER_TIMEOUT`, ...) and the test seams
+  `CCBRIDGE_MAX_PARALLEL`, `CCBRIDGE_LEDGER_TIMEOUT`, ...) and the test seams
   (`CCBRIDGE_TEST_RACE_DIR`, `timing_gate`'s `CCBRIDGE_TEST_*`); each test sets the ones it needs itself,
 - `XPC_SERVICE_NAME` (launchd's job label: equal to the board agent's, `boardserver.under_launchd` would hold).
 `user_home` then gives the suite a HOME of its own, so no test and no child finds what is installed for the real user.

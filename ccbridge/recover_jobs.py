@@ -13,6 +13,7 @@ TRIGGER = "auto: lost-after-restart"
 SESSION_PROMPT = "The Mac restarted; go on where you stopped."
 INTERRUPT_WINDOW_S = 600.0     # an `interrupted` end counts when it lies in [boot - this, boot] (config key below)
 SKIP_STATES = ("queued", "running", "review", "plan", "failed_to_start", "waiting_req", "held", "lost")
+HELD = "a file of its runner waits in the spool and could not be taken in: look at it, then continue the task by hand"
 _now = time.time
 
 
@@ -29,21 +30,38 @@ def note_text(bt, job_id):
             "keeps your uncommitted edits: read `git status` / `git diff` first and do not redo finished steps.")
 
 
+def unread(wait):
+    """Before any job is judged: what runners left in the spool comes in. -> why nothing may be judged now, or None (store off: always)."""
+    if not tasks.on():
+        return None
+    from . import store_jobs
+    return store_jobs.all_in(wait)
+
+
 # --- candidates ----------------------------------------------------------------------------------------------------
 def _started(m):
     return _num(m.get("started_ts")) or _num(m.get("created_ts")) or 0.0
 
 
+def _ours(m):
+    """A job of this machine and this person: another machine's pids say nothing here, another person's jobs go on in that person's runner."""
+    if not tasks.on():
+        return True
+    from . import orch_ident
+    return not jobs._store().elsewhere(m) and m.get("person") in (None, orch_ident.person())
+
+
 def lost_before(j, bt, m=None):
-    """Job `j` died with the restart: meta active, `status()` lost (a recorded end wins), started before boot `bt`."""
+    """Job `j` died with the restart: meta active, `status()` lost (a recorded end wins), started before boot `bt`. Store on: also one that is
+    recorded lost since (another job began in its tree)."""
     m = j.meta if m is None else m
-    return m.get("status") in jobs.ACTIVE and _started(m) < bt and j.status(m) == "lost"
+    return (m.get("status") in jobs.ACTIVE or m.get("status") == "lost") and _started(m) < bt and j.status(m) == "lost"
 
 
 def _why(j):
     """The recorded end's `why`: result.json, else the summary beacon watch printed last in watch.out."""
     try:
-        r = jobs.read_json(j.p("result.json"), {})
+        r = j.result or {}
     except OSError:                         # could not read it: not resumed
         return ""
     why = r.get("why") if isinstance(r, dict) else None
@@ -70,7 +88,7 @@ def interrupted_before(j, bt, m=None, window=INTERRUPT_WINDOW_S):
     end = _num(m.get("ended_ts"))
     if m.get("status") != "stopped" or end is None or not (bt - float(window) <= end <= bt) or _started(m) >= bt:
         return False
-    if j.p("stop.requested").exists() or _why(j) != "interrupted":
+    if j.stop_asked or _why(j) != "interrupted":
         return False
     return not _stopall_stopped(j.id)
 
@@ -78,7 +96,7 @@ def interrupted_before(j, bt, m=None, window=INTERRUPT_WINDOW_S):
 def cut_before(j, bt, m=None, window=INTERRUPT_WINDOW_S):
     """Lost with the restart, or interrupted by the shutdown before it: both resume alike."""
     m = j.meta if m is None else m
-    return lost_before(j, bt, m) or interrupted_before(j, bt, m, window)
+    return _ours(m) and (lost_before(j, bt, m) or interrupted_before(j, bt, m, window))
 
 
 def _skip_why(t, d, st):
@@ -96,12 +114,16 @@ def _skip_why(t, d, st):
 def collect(bt, cfg=None):
     """-> (candidates [{key, task, job, kind, holds, since, ...waiter}], settled entries [{task, lost_job, result}]).
     A task's last job counts when lost or interrupted by the shutdown (`cut_before`)."""
-    from . import resources
+    from . import orch_person, resources
     cfg = config.load() if cfg is None else cfg
     bt = bootinfo.wall(bt)                  # the jobs' times are the wall clock's
     window = _num(cfg.get("recover_interrupt_window_s"))
     window = INTERRUPT_WINDOW_S if window is None else window
     cands, done, cache = [], [], {}
+    held = ()
+    if tasks.on():
+        from . import store_spool
+        held = store_spool.jobs_waiting()   # its runner said something nobody could read: never started again
     for t in tasks.all_tasks():
         d = t.data
         cache[t.id] = d
@@ -111,27 +133,29 @@ def collect(bt, cfg=None):
         if j is None:
             continue
         m = j.meta
-        if not cut_before(j, bt, m, window):
+        if not cut_before(j, bt, m, window) or not orch_person.mine(t):
             continue
         claim = d.get("recover") if isinstance(d.get("recover"), dict) else {}
         if claim.get("job") == j.id:
             done.append({"task": t.id, "lost_job": j.id, "result": claim.get("result") or "claimed"})
             continue
-        why = _skip_why(t, d, t.status())
+        why = HELD if j.id in held else _skip_why(t, d, t.status())
         if why:
             done.append({"task": t.id, "lost_job": j.id, "result": f"skipped: {why}"})
             continue
         cands.append(dict(resources.waiter(d, _started(m), cache, {}), key=t.id, task=t, job=j, kind="task",
                           holds=list(d.get("holds") or m.get("holds") or [])))
-    for j in jobs.all_jobs():
-        m = j.meta
-        if m.get("kind") != "claude" or m.get("task") or m.get("status") not in jobs.ACTIVE or _started(m) >= bt:
+    for j, m in ([(j, j.meta) for j in jobs.where("status", "lost")] if tasks.on() else []) + jobs.recorded_live():
+        if m.get("kind") != "claude" or m.get("task") or _started(m) >= bt:
             continue
-        if not lost_before(j, bt, m):
+        if not _ours(m) or not lost_before(j, bt, m):
             continue
         claim = m.get("recover") if isinstance(m.get("recover"), dict) else {}
         if claim.get("job") == j.id:
             done.append({"task": f"job:{j.id}", "lost_job": j.id, "result": claim.get("result") or "claimed"})
+            continue
+        if j.id in held:
+            done.append({"task": f"job:{j.id}", "lost_job": j.id, "result": f"skipped: {HELD}"})
             continue
         cands.append({"since": _started(m), "prio": "normal", "owner": "?", "owner_last": 0.0, "key": f"job:{j.id}",
                       "task": None, "job": j, "kind": "claude", "holds": list(m.get("holds") or [])})
@@ -205,31 +229,31 @@ def resume_bare(c, cfg, bt):
     import io
     from . import cli_jobs
     j = c["job"]
-    with jobs.locked(j.p("meta.lock")):
-        m = j.meta
+    parent, out = j.meta.get("parent"), {}
+    par = jobs.Job(config.jobs_dir() / parent).meta.get("recover") if parent else None      # settled long ago: read before the lock
+
+    def claim(m):
         if isinstance(m.get("recover"), dict) and m["recover"].get("job") == j.id:
-            return "claimed"
-        par = jobs.Job(config.jobs_dir() / m["parent"]).meta.get("recover") if m.get("parent") else None
+            return False
         n = _cap_n(par if isinstance(par, dict) else {}, j.id)
         capped = n > int(cfg.get("recover_max_in_row", 1))
-        m["recover"] = {"job": j.id, "boot": bt, "ts": _now(), "pid": os.getpid(), "n": n, "started": None,
-                        "capped": capped, "result": "capped" if capped else None}
-        jobs.write_json(j.p("meta.json"), m)
-    if capped:
+        m["recover"] = out["c"] = {"job": j.id, "boot": bt, "ts": _now(), "pid": os.getpid(), "n": n, "started": None,
+                                   "capped": capped, "result": "capped" if capped else None}
+    j.change(claim)
+    if "c" not in out:
+        return "claimed"
+    if out["c"]["capped"]:
         return "capped"
     ns = argparse.Namespace(job=j.id, prompt=SESSION_PROMPT, brief=None, title=None, permission_mode=None, model=None,
                             max_budget_usd=None, no_contract=False, no_window=True, wait=None, billing=None)
     try:
         with contextlib.redirect_stdout(io.StringIO()):
             cli_jobs.cmd_resume(ns)
-        new = [x for x in jobs.all_jobs() if x.meta.get("parent") == j.id]
+        new = jobs.where("parent", j.id)
         res, started = (f"resumed {new[-1].id}", new[-1].id) if new else ("refused: no job started", None)
     except Exception as e:  # noqa: BLE001
         res, started = "refused: " + " ".join(str(e).split())[:300], None
-    with jobs.locked(j.p("meta.lock")):
-        m = j.meta
-        m["recover"].update(result=res, started=started)
-        jobs.write_json(j.p("meta.json"), m)
+    j.change(lambda m: m["recover"].update(result=res, started=started))
     return res
 
 

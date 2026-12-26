@@ -11,6 +11,7 @@ from pathlib import Path
 
 import pytest
 
+import store_both
 from ccbridge import (bootinfo, cli, config, jobs, ledgerio, mergeq, mergeq_run, orch_base, orch_board, orch_ident,
                       orch_owner, orch_tasks, orchestrator, proctree, recover, stopall, stopall_parts as sp, tasks,
                       termrecord, termrestart, termrestore, termsess)
@@ -97,7 +98,7 @@ def test_stop_all_locks_first_stops_everything_records(env, monkeypatch):
     assert res["stopped"] == {"jobs": [{"job": "j1", "task": "t1"}], "panes": [{"repo": "/r", "pane": 1}],
                               "merge": [{"repo": "/r", "batch": "b1"}], "vms": ["kali"], "bg": []}
     assert res["errors"] == ["vms: kali-2: forced stop failed"]   # recorded, the rest stopped all the same
-    d = json.loads((Path(os.environ["CCBRIDGE_HOME"]) / "stopall.json").read_text())
+    d = store_both.doc(stopall.path())
     assert d["state"] == "stopped" and d["by"] == "cli"
     assert d["stopped"]["panes"] == [{"repo": "/r", "pane": 1, "key": "k", "mid": False, "armed": False}]
     assert stopall.stopped() and stopall.line().startswith("ccbridge is stopped since ")
@@ -137,7 +138,7 @@ def test_stop_all_jobs_like_ccbridge_stop(env, monkeypatch):
     t = tasks.new_task("impl", repo=str(env["repo"]), workdir=str(env["repo"]))
     j = jobs.new_job("work", "beacon", cwd=str(env["repo"]), task=t.id)
     j.update(status="running", runner_pid=DEAD)
-    done = jobs.new_job("old", "beacon", cwd=str(env["repo"]))
+    done = jobs.new_job("old", "beacon", cwd=str(env["repo"].parent))      # one job per working tree
     done.update(status="done")
     monkeypatch.setattr(jobs, "active_jobs", lambda: [jobs.Job(config.jobs_dir() / j.id)])
     monkeypatch.setattr(jobs.Job, "status", lambda self: self.meta.get("status"))
@@ -198,7 +199,7 @@ def test_stop_all_merge_batch_back_to_front_main_unchanged(env, monkeypatch):
     name = "q"
     e1, e2, e3 = ({"task": t, "repo": "/r", "base_branch": "main"} for t in ("t1", "t2", "t3"))
     state = {"queue": [e3], "running": {"id": "b1", "entries": [e1, e2], "since_ts": 0}, "runner": None}
-    monkeypatch.setattr(mergeq, "names", lambda: [name])
+    monkeypatch.setattr(mergeq, "states", lambda everyones=False: [(name, state)])
     monkeypatch.setattr(mergeq, "read", lambda n: state)
     monkeypatch.setattr(mergeq, "update", lambda n, fn: fn(state))
     monkeypatch.setattr(mergeq, "told_since", lambda st, ts: set())
@@ -571,9 +572,9 @@ def test_restart_all_failed_start_stays_listed(env, monkeypatch):
 
 def test_restart_all_dry_run_acts_on_nothing(env, monkeypatch, capsys):
     p = _stop(env, monkeypatch)
-    before = stopall.path().read_bytes()
+    before = store_both.doc(stopall.path())
     res = stopall.restart_all("cli", dry_run=True)
-    assert res["started"]["vms"] == ["kali"] and p.starts == [] and stopall.path().read_bytes() == before
+    assert res["started"]["vms"] == ["kali"] and p.starts == [] and store_both.doc(stopall.path()) == before
     assert cli.main(["restart-all", "--dry-run"]) == 0 and p.starts == [] and stopall.stopped()
     assert "would start vm: kali" in capsys.readouterr().out
 

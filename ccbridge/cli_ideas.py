@@ -1,16 +1,15 @@
 # -*- coding: utf-8 -*-
 """`idea park|list|show|promote|drop`: ideas parked for later (Factory only; spec Round 2)."""
 import json
-import os
 
-from . import orchestrator
+from . import orchestrator, repoid_now
 
 
 def _line(d):
     tail = f" -> {d['req']}" if d.get("req") else (f" ({d['why']})" if d.get("why") else "")
     text = d.get("text") or ""
     text = text if len(text) <= 80 else text[:79] + "…"
-    return f"{d['id']} {d['state']}{tail} · {os.path.basename(d.get('repo') or '')} · {' '.join(text.split())}"
+    return f"{d['id']} {d['state']}{tail} · {repoid_now.name(d)} · {' '.join(text.split())}"
 
 
 def cmd_idea_park(args):
@@ -33,7 +32,7 @@ def cmd_idea_show(args):
         print(json.dumps(d, indent=2, ensure_ascii=False))
         return
     print(_line(d))
-    print(f"repo: {d['repo']}")
+    print(f"repo: {repoid_now.of(d)}")
     print(f"created {d['created']} · updated {d['updated']}" + (f" · from task {d['from_task']}"
                                                                  if d.get("from_task") else ""))
     print(d.get("text") or "")

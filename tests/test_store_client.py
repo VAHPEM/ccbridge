@@ -408,7 +408,7 @@ SQLITE = ("ledgerio.py",)           # beacon's ledger of a run, a file of its ow
 def test_store_client_only_store_modules_hold_sql_or_the_client():
     d = os.path.join(store_cluster.ROOT, "ccbridge")
     sql = re.compile(r"\b(SELECT .* FROM|INSERT INTO|UPDATE \w+ SET|DELETE FROM|CREATE (TABLE|ROLE|DATABASE))\b")
-    for f in os.listdir(d):
+    for f in os.listdir(d) + ["macos/" + x for x in os.listdir(os.path.join(d, "macos"))]:
         if f.endswith(".py") and not f.startswith("store"):
             text = open(os.path.join(d, f), encoding="utf-8").read()
             assert not re.search(r"^\s*(import|from) psycopg", text, re.M), f

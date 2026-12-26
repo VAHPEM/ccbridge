@@ -30,7 +30,7 @@ def cmd_review_new(args):
                                        billing=choice)
     print("\n".join(lines))
     print(f"  dossier {t.dir}")
-    print(f"  run board: {orchestrator.board_url(cfg, t.id)}")
+    print(f"  run board: {orchestrator.board_open(cfg, t.id)}")
     return 0
 
 

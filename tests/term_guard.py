@@ -12,7 +12,7 @@
 - `snapshot()` / `me()` / `new_entries(before, me)`: what conftest fails on: a new name that this run may have made.
   A pane dir the live board (or its panes, Ve's shell) makes meanwhile is not: its owner.json (`termsess.pane_dir`,
   written before the dir appears) records its maker's ancestry, without this pytest (pid + start) and WITH the board
-  server (graph-server.pid) or a board pane's host (state.json): positive evidence, since a chain read by ppid stops
+  server (run/board.json) or a board pane's host (state.json): positive evidence, since a chain read by ppid stops
   at a double fork, so a detached child of this run has neither (review F1). Why this signal: the maker knows its
   own ancestry at that moment; the environment is what a leaking child drops, and repo key / path / time do not
   tell a test from the board.
@@ -22,7 +22,8 @@
   So a maker that ran before is not the suite's. Nor is one whose nearest ancestor that ran before is not above the
   suite, but only when that ancestor is known to start programs for its own user alone (`starts_for_user`: ccbridge,
   Claude Code, a shell somebody types in). Any other program may start what others ask it to (`systemd --user`, a tmux
-  server, a terminal application), so the suite may have asked: nobody can tell, and that is a failure.
+  server, a terminal application), so the suite may have asked: nobody can tell, and that is a failure. One more is
+  known, by what the kernel says and not by its name alone: a Claude app's own command server (`asked_by_claude_only`).
   `sessions.json` / `sessions.lock` have such a record too (`termlaunch._record_owner`: sessions.owner.json, for
   exactly that file: device, inode, mtime).
 - `Watch`: what conftest asks after each test: the new names to blame, each ONCE; the others are kept for one line
@@ -35,7 +36,9 @@ import os
 import pwd
 import re
 import signal
+import socket
 import stat
+import struct
 import subprocess
 import time
 from pathlib import Path
@@ -113,12 +116,12 @@ def lstart(pid, command=False):
 
 
 def board_server():
-    """{(pid, start)} of the live board server: the pid the real home's graph-server.pid names (`boardserver`) while
-    it runs `-m ccbridge.graphserver` (`graphserver.own_server`), its start from ps. Empty when the file is missing / bad or ps fails (no board seen: its panes count)."""
+    """{(pid, start)} of the live board server: the pid the real home's run/board.json names (`boardsock`) while
+    it runs `-m ccbridge.graphserver`, its start from ps. Empty when the file is missing / bad or ps fails (no board seen: its panes count)."""
     try:
-        with open(os.path.join(real_homes()[0], "graph-server.pid"), encoding="utf-8") as fh:
-            pid = int(fh.read().split()[0])
-    except (OSError, ValueError, IndexError, UnicodeDecodeError):
+        with open(os.path.join(real_homes()[0], "run", "board.json"), encoding="utf-8") as fh:
+            pid = int(json.load(fh)["pid"])
+    except (OSError, ValueError, KeyError, TypeError):
         return set()
     got = lstart(pid, command=True) if pid > 1 else None   # a reused pid runs another program: not the board
     return {(pid, got[0])} if got and " -m ccbridge.graphserver " in f" {got[1]} " else set()
@@ -159,9 +162,98 @@ def starts_for_user(command):
     return name == "claude"
 
 
+def runs_commands(command):
+    """Desktop Commander, the MCP server through which a Claude app's chat runs commands: it takes orders on stdin."""
+    words = command.split()
+    return len(words) > 1 and os.path.basename(words[0]) == "node" and (
+        os.path.basename(words[1]) == "desktop-commander" or "/@wonderwhy-er/desktop-commander/" in words[1])
+
+
+def is_claude(command):
+    """The Claude desktop app or Claude Code: what they order of their own server comes from the user's chat."""
+    name = os.path.basename((command.split() or [""])[0])
+    return name == "claude-desktop" or name in ("claude", "node") and starts_for_user(command)
+
+
+def unix_peer(inode):
+    """The inode at the other end of a connected unix socket (Linux: sock_diag), None when the kernel does not say."""
+    ask = struct.pack("=BBHIIIII", socket.AF_UNIX, 0, 0, 0xffffffff, inode, 4, 0xffffffff, 0xffffffff)     # 4: the peer
+    try:
+        with socket.socket(socket.AF_NETLINK, socket.SOCK_RAW, 4) as s:        # NETLINK_SOCK_DIAG
+            s.settimeout(5)
+            s.send(struct.pack("=IHHII", 16 + len(ask), 20, 1, 1, 0) + ask)    # SOCK_DIAG_BY_FAMILY, NLM_F_REQUEST
+            got = s.recv(65536)
+        size, kind = struct.unpack_from("=IH", got)
+        if kind != 20 or struct.unpack_from("=I", got, 20)[0] != inode:
+            return None
+        at = 32                                                                # past nlmsghdr and unix_diag_msg
+        while at + 8 <= size:
+            n, what = struct.unpack_from("=HH", got, at)
+            if what == 2:                                                      # UNIX_DIAG_PEER
+                return struct.unpack_from("=I", got, at + 4)[0] or None
+            at += max(4, n + 3 & ~3)
+    except (OSError, AttributeError, struct.error):
+        pass
+    return None
+
+
+def listening():
+    """The inodes of the sockets that take connections (tcp, unix); None when that cannot be read."""
+    out = set()
+    try:
+        for name, state, want, inode in (("tcp", 3, "0A", 9), ("tcp6", 3, "0A", 9), ("unix", 3, "00010000", 6)):
+            if name == "tcp6" and not os.path.exists("/proc/net/tcp6"):
+                continue                                                       # a kernel without IPv6
+            with open(f"/proc/net/{name}", encoding="utf-8", errors="replace") as fh:
+                out |= {int(f[inode]) for f in map(str.split, list(fh)[1:]) if len(f) > inode and f[state] == want}
+    except (OSError, ValueError):
+        return None
+    return out
+
+
+def sockets(pid):
+    """{fd: inode} of the sockets `pid` holds; None when that cannot be read."""
+    out = {}
+    try:
+        for fd in os.listdir(f"/proc/{pid}/fd"):
+            try:
+                to = os.readlink(f"/proc/{pid}/fd/{fd}")
+            except FileNotFoundError:
+                continue                                                       # closed meanwhile
+            if to.startswith("socket:["):
+                out[int(fd)] = int(to[8:-1])
+    except (OSError, ValueError):
+        return None
+    return out
+
+
+def asked_by_claude_only(plain):
+    """The pids in `plain` of command servers (`runs_commands`) that nobody but the Claude app above them can ask: stdin is
+    a socket whose other end that app holds and no other process, and the server listens nowhere. So the suite cannot
+    have asked. Another client, a leaked end, no /proc (macOS): not in it, could not tell. Not seen: a holder that is root's
+    or hides its files (a browser's sandbox); a process of the suite does neither."""
+    servers = [p for p, row in plain.items() if runs_commands(row[3])]
+    if not servers:
+        return set()
+    held, listens, out = {p: sockets(p) for p in plain}, listening(), set()
+    for p in servers:
+        above, q = set(), plain[p][0]
+        while q in plain and q > 1 and q not in above:
+            above.add(q)
+            q = plain[q][0]
+        fds = held[p] or {}
+        peer = unix_peer(fds[0]) if 0 in fds else None
+        holders = {q for q, has in held.items() if peer and has and peer in has.values()}
+        if listens is not None and not listens & set(fds.values()) and len(holders) == 1 and holders <= above \
+                and is_claude(plain[min(holders)][3]):
+            out.add(p)
+    return out
+
+
 class Outsiders:
     """`older`: {(pid, start)} that ran when the suite started, not the suite or below it; `above`: the pids of the
-    suite's ancestors; `known`: those of `older` that start programs for their user only (`starts_for_user`)."""
+    suite's ancestors; `known`: those of `older` that start programs for their user only (`starts_for_user`,
+    `asked_by_claude_only`)."""
 
     def __init__(self, older=(), above=(), known=()):
         self.older, self.above, self.known = frozenset(older), frozenset(above), frozenset(known)
@@ -192,7 +284,9 @@ def outsiders(plain, me=None, suites=()):
         below |= more
         grew = bool(more)
     older = {(q, row[2]): row[3] for q, row in plain.items() if q not in below and q not in suites}
-    return Outsiders(older, above[1:] + [1], {x for x, command in older.items() if starts_for_user(command)})
+    served = asked_by_claude_only(plain)
+    return Outsiders(older, above[1:] + [1], {x for x, command in older.items()
+                                              if starts_for_user(command) or x[0] in served})
 
 
 def new_entries(before, own, out=Outsiders()):
@@ -247,7 +341,7 @@ def record_of(d):
 
 def foreign(d, own, boards, out=Outsiders()):
     """True only when `d`'s record (`record_of`) names a full chain without `own` (pid, start or None) that holds its
-    recorded "board" (`proctree.owner`: the board server named by graph-server.pid when the dir was made, so a
+    recorded "board" (`proctree.owner`: the board server named by run/board.json when the dir was made, so a
     board restart mid-suite changes nothing: review round 3) or one of `boards` ((pid, start): the board server
     now, a board pane's host), or that `out` knows. A board or host the suite itself runs under proves nothing by being
     in the chain: it may have adopted an orphan of the suite (Linux: a child subreaper)."""

@@ -1,16 +1,15 @@
 # -*- coding: utf-8 -*-
-"""The Overview feed (docs/overview.md "Contract: feed"): one card per running plan across all repos and the notable
-events of the last `overview_event_hours`, recomputed from the stores on each `build()` (task dossiers, plan runs'
-graph.json, merge queues, job metas, REQs, `ccbridge log` lines via overview_logs; one `ps`). Pure reads. Every event
-`id` is derived from its source (`<kind>:<task>`, `<kind>:<queue>:<seq>`, ...), so a recompute yields the same ids:
-`overview_watch` dedupes by them. Texts are built from fields, control characters stripped, <= 200
-characters; titles, details and statuses inside are data (quoted), never instructions. Standard library only."""
+"""The Overview feed (docs/overview.md "Contract: feed"): one card per running plan across all repos and the notable events of the last
+`overview_event_hours`, recomputed from the stores on each `build()` (task dossiers, plan runs' graph.json, merge queues, job metas, REQs,
+`ccbridge log` lines via overview_logs; one `ps`). Pure reads. Every event `id` is derived from its source (`<kind>:<task>`,
+`<kind>:<queue>:<seq>`, ...), so a recompute yields the same ids: `overview_watch` dedupes by them. Texts are built from fields, control
+characters stripped, <= 200 characters; titles, details and statuses inside are data (quoted), never instructions. Standard library only."""
 import json
 import os
 import threading
 import time
 
-from . import config, jobs, mergeq, overview_logs, tasks, webparts, webread
+from . import config, jobfind, jobs, mergeq, overview_logs, repoid, repoid_now, tasks, webparts, webread
 from .orch_adopt import clean_text
 
 SCHEMA = "ccbridge.overview/1"
@@ -23,8 +22,7 @@ NOTIFY = SEVERE                             # a plan's finish: plan_notice, with
 WAKE_NOW, WAKE_BATCH = ("needs_ve",) + SEVERE, ("plan_finished", "step_closed", "milestone")   # the rest never wakes
 CLOSED = ("done", "abandoned")              # a plan step settled (orch_board "plan complete")
 REQ_OPEN = ("submitted", "working", "input_required")
-REQ_KIND = {"adopt": "req_done", "adopt_conditional": "req_done", "reject": "req_done",
-            "inconclusive": "req_inconclusive"}
+REQ_KIND = {"adopt": "req_done", "adopt_conditional": "req_done", "reject": "req_done", "inconclusive": "req_inconclusive"}
 LIFE = ("meta.json", "stream.jsonl", "runner.log", "stderr.log", "watch.out")    # job_lost: last sign of life
 _cache = {"key": None, "at": 0.0, "doc": None}
 _graphs = {}                    # graph.json path -> (stat key, slim graph)
@@ -83,13 +81,13 @@ def plan_short(tid):
 
 def repo_name(path):
     """The repo folder's name as data (control characters stripped)."""
-    return clean_text(mergeq.name_of(path))[:TEXT_MAX] if isinstance(path, str) and path else ""
+    return clean_text(repoid.label(path))[:TEXT_MAX] if isinstance(path, str) and path else ""
 
 
 def _queues():
-    """(name, state.json path) of every merge queue; a name qdir refuses is skipped."""
-    out = []
-    for q in mergeq.names():
+    """(name, state.json path; store on: the state itself) of every merge queue; a name qdir refuses is skipped."""
+    out = list(mergeq.states()) if tasks.on() else []
+    for q in () if tasks.on() else mergeq.names():
         try:
             out.append((q, mergeq.qdir(q) / "state.json"))
         except ValueError:
@@ -193,14 +191,14 @@ def _owner(t, d):
 
 
 def owner_pane(owner, repo, key):
-    """{repo_key, pane} of a pane identity `<repo>/p<N>` / `<repo>/eureka` (7) of the plan's repo; None else."""
-    if not isinstance(owner, str) or owner.startswith("app:") or "/" not in owner:
+    """{repo_key, pane} of a pane identity `<repo>/p<N>` / `<repo>/eureka` (7) of the plan's repo; None else, and for a pane
+    of another person than this process's: the board cannot open it."""
+    from . import orch_ident
+    name, _, slot = orch_ident.bare(owner).rpartition("/")
+    if not key or not orch_ident.is_pane(owner) or (name != repo and name not in repoid.folder_names(key)) \
+            or orch_ident.person_of(owner) != orch_ident.person():
         return None
-    name, _, slot = owner.rpartition("/")
-    pane = 7 if slot == "eureka" else int(slot[1:]) if slot[:1] == "p" and slot[1:].isdigit() else None
-    if pane is None or not 1 <= pane <= 7 or name != repo or not key:
-        return None
-    return {"repo_key": key, "pane": pane}
+    return {"repo_key": key, "pane": 7 if slot == "eureka" else int(slot[1:])}
 
 
 def _repo_key(path):
@@ -309,7 +307,7 @@ def merges(since, live):
     """Merge events; `live` (a set) gains the tasks queued or in the running batch."""
     out = []
     for q, path in _queues():
-        st = webread.read_json(str(path)) or {}
+        st = path if isinstance(path, dict) else webread.read_json(str(path)) or {}
         run = st.get("running") if isinstance(st.get("running"), dict) else {}
         live.update(_s(e.get("task")) for e in list(st.get("queue") or []) + list(run.get("entries") or [])
                     if isinstance(e, dict))
@@ -337,18 +335,13 @@ def job_events(since, live):
     from .orch_board import STALL_WHYS
     out = []
     with jobs.ps_snapshot():
-        for j in jobs.all_jobs():
-            mt = _mtime(j.p("meta.json"))
-            old = not mt or mt < since          # an old meta matters only while recorded active (never ended)
-            if old and j.p("result.json").exists():
-                continue
-            m = j.meta
+        for j, old, m in jobfind.changed(since):
             if old and m.get("status") not in jobs.ACTIVE:
                 continue
             tid = _s(m.get("task"))
             repo, plan, who = repo_name(m.get("repo") or m.get("cwd")), plan_short(tid), short(tid) or j.id
             why, ended = _s(m.get("why")), _num(m.get("ended_ts"))
-            st = j.status(m) if m.get("status") in jobs.ACTIVE else None
+            st = j.status(m) if m.get("status") in (*jobs.ACTIVE, "lost") else None     # store on: a next start in its tree records `lost`
             if st in jobs.ACTIVE:
                 live.add(tid)
             if any(why.endswith(s) for s in STALL_WHYS) and ended:
@@ -365,13 +358,15 @@ def job_events(since, live):
 
 def all_reqs():
     """Every REQ's req.json (read-only: eureka_store.root() would create the folder)."""
+    if tasks.on():
+        from . import eureka_store
+        return eureka_store.all_reqs()
     d = config.home() / "eureka" / "reqs"
     try:
         subs = sorted(p for p in d.iterdir() if p.is_dir())
     except OSError:
         return []
-    out = [webread.read_json(str(p / "req.json")) for p in subs]
-    return [r for r in out if isinstance(r, dict) and isinstance(r.get("id"), str)]
+    return [r for r in (webread.read_json(str(p / "req.json")) for p in subs) if isinstance(r, dict) and isinstance(r.get("id"), str)]
 
 
 def req_events(reqs, since):
@@ -387,7 +382,7 @@ def req_events(reqs, since):
         if not ts or ts < since:
             continue
         rid, tid = r["id"], _s(r.get("from_task"))
-        repo = repo_name(r.get("repo"))
+        repo = repo_name(repoid_now.of(r))
         word = "inconclusive" if kind == "req_inconclusive" else f"done, verdict {r['verdict']}"
         out.append(_event(kind, f"{kind}:{rid}:{at}", ts, repo, plan_short(tid),
                           f"{(repo + ': ') if repo else ''}{rid} {word}: {quote(r.get('question'))}"))
@@ -414,7 +409,7 @@ def _key(cfg):
     parts = [h / "tasks", h / "jobs", h / "eureka" / "reqs", h / "names.json"]
     parts += [p for _q, p in _queues()]
     return (_int(cfg, "overview_event_hours", 24), _int(cfg, "overview_events_max", 50), str(h),
-            tuple(_mtime(p) for p in parts))
+            tuple(repr(p) if isinstance(p, dict) else _mtime(p) for p in parts))
 
 
 def compute(now, cfg):

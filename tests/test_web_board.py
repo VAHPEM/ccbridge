@@ -38,14 +38,14 @@ def node_bin():
 
 NODE = node_bin()
 # the board's scripts in load order: index.html lists exactly these
-BOARD_JS = ["board_base.js", "board_data.js", "board_model.js", "board_core.js", "board_parts.js", "board_repo_dialog.js", "control.js", "devices.js",
+BOARD_JS = ["transport.js", "board_base.js", "board_data.js", "board_model.js", "board_core.js", "board_parts.js", "board_repo_dialog.js", "control.js",
             "board_plan.js", "board_dialog.js", "machine_live.js", "home_model.js", "home.js", "board.js"]
 # the Terminal tab's parts in load order: board.js loads term.js on the tab's first visit, which loads these
 # add-ons among BOARD_JS: listed and small like the board's files, but the board boots without them (board.js uses
 # window.ccbControl only when present): control.js is the header's Stop all / Restart all on every tab
-ADDON_JS = ["control.js", "devices.js", "machine_live.js", "home_model.js", "home.js"]
-TERM_PARTS = ["term_base.js", "term_core.js", "term_menu.js", "term_repos.js", "term_top.js", "term_conn.js", "term_keys.js", "term_touch.js",
-              "term_card.js", "term_poll.js"]
+ADDON_JS = ["control.js", "machine_live.js", "home_model.js", "home.js"]
+TERM_PARTS = ["term_base.js", "term_select.js", "term_core.js", "term_menu.js", "term_repos.js", "term_top.js", "term_conn.js", "term_keys.js",
+              "term_pace.js", "term_card.js", "term_poll.js", "term_keep.js"]
 TERM_JS = TERM_PARTS + ["term.js"]
 
 
@@ -167,8 +167,7 @@ class CspStatic(unittest.TestCase):
         for attrs, body in scripts:
             self.assertEqual(body.strip(), "", "inline script body")
         refs = re.findall(r"\s(?:src|href)\s*=\s*\"([^\"]*)\"", html, re.I)
-        self.assertEqual(sorted(refs), sorted(["/web/board.css", "/web/shell.css", "/web/mobile.css",
-                                               "/web/manifest.webmanifest", "/web/apple-touch-icon.png"] + ["/web/" + n for n in BOARD_JS]))
+        self.assertEqual(sorted(refs), sorted(["/web/board.css", "/web/shell.css"] + ["/web/" + n for n in BOARD_JS]))
         self.assertIsNone(re.search(r"(https?:)?//[a-z]", html, re.I))
         self.assertIsNone(re.search(r"javascript:", html, re.I))
         self.assertIsNone(re.search(r"<svg|<img", html, re.I))
@@ -183,11 +182,11 @@ class CspStatic(unittest.TestCase):
     def test_csp_fetch_only_api(self):
         js = code_only(board_src())
         sites = re.findall(r"\bfetch\s*\(([^,)]*)", js)
-        self.assertEqual(sites, ["path", "liveUrl(", "job.url("], "fetchJSON's env.fetch(path, ...), the live numbers and Home's two polls")
+        self.assertEqual(sites, ["path", "path", "path", "liveUrl(", "job.url("], "transport.js's own, fetchJSON's env.fetch(path, ...), the live numbers and Home's two polls")
         self.assertIn('const URL_ = "/api/machine-live.json";', js)
         self.assertEqual(re.findall(r"\burl: \(\) => ([^,]+),", js), ['"/api/home.json"', '"/api/machine.json?range=" + S.range'])
         self.assertIn('if (!isStr(path) || !path.startsWith("/api/")) throw', js)
-        self.assertIn("window.fetch.bind(window)", js)
+        self.assertIn("fetch: window.ccbTransport.request", js)
         for arg in re.findall(r"\bfetchJSON\(([^)]*)\)", js):
             arg = arg.strip()
             if arg == "path" or arg.startswith("path,"):
@@ -1082,7 +1081,8 @@ class Rail(unittest.TestCase):
           Object.assign(win, {document: doc, fetch: srv.fetch, setTimeout: timers.setTimeout, clearTimeout: timers.clearTimeout, navigator: {},
             AbortController, ResizeObserver: RO, WebSocket: class { close() {} }, innerWidth: 1440, innerHeight: 900, devicePixelRatio: 1,
             getComputedStyle: () => ({getPropertyValue: () => ""}), matchMedia: () => ({matches: false, addEventListener() {}, removeEventListener() {}})});
-          const cx = vm.createContext({window: win, document: doc, console, URLSearchParams, URL, AbortController, TextEncoder, TextDecoder});
+          const cx = vm.createContext({window: win, document: doc, console, URLSearchParams, URL, AbortController, TextEncoder, TextDecoder, queueMicrotask,
+            setTimeout: timers.setTimeout, clearTimeout: timers.clearTimeout, navigator: {userAgent: "", platform: "", language: "en"}});
           const run = (url) => { ran.push(url); vm.runInContext(fs.readFileSync(path.join(WEB, url.replace("/web/", "")), "utf8"), cx, {filename: url}); };
           doc.head = {append(e) {
             const url = e.src || e.href; e.parentNode = {removeChild() {}};

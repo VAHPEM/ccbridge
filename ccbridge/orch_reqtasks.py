@@ -11,7 +11,8 @@ import os
 import shutil
 import time
 
-from . import bootinfo, config, eureka_pane, eureka_store as store, jobs, jobtokens, recover_jobs, tasks, worktree
+from . import (bootinfo, config, eureka_pane, eureka_store as store, jobs, jobtokens, recover_jobs, repoid, repoid_now, tasks, watch_round,
+               worktree)
 from .orch_base import OrchestratorError
 from .orch_reqs import link_task  # noqa: F401 - a REQ's record; re-exported for orchestrator.py
 
@@ -113,6 +114,7 @@ def _caps(given, sessions, usd, cut=(0, 0.0)) -> tuple:
     return int(num("budget_sessions", int, sessions)) + cut[0], f"{usd:.2f}".rstrip("0").rstrip(".")
 
 
+@watch_round.anew()         # it decides under the start lock: REQ, tasks and jobs as they are now, never from the round around it
 def start_caps(t, d) -> tuple:
     """Beacon's caps for a `--req` task's run at a job start (under the start lock): the run's own use plus what the
     REQ has left, less what its other running `--req` tasks may still spend (the caps they were handed), at most the
@@ -165,12 +167,12 @@ def on_create(cfg, req=None, after=None, base=None, sets=(), worktree_mode="auto
     for flag, val in (("--req", req), ("--base", base)):
         if val and worktree_mode == "no":
             raise OrchestratorError(f"{flag} needs a worktree: drop --worktree no")
-    real = os.path.realpath(repo) if repo else None
+    real = repoid.main(repo) if repo else None
     if req:
         rid, r = _req(req)
         if r.get("state") not in store.OPEN:
             raise OrchestratorError(f"refused: {rid} is {r.get('state')}: `task new --req` needs an open REQ")
-        if real and os.path.realpath(r.get("repo") or "") != real:
+        if real and repoid_now.of(r) != real:
             raise OrchestratorError(f"refused: {rid} is a REQ of {r.get('repo')}, not of {repo}")
         if _rule_missing(r):
             raise OrchestratorError(f"refused: {rid} is an experiment without a locked rule: `ccbridge req rule "
@@ -228,6 +230,7 @@ def first_start(start, t, cfg, window, rid, queued=False) -> tuple:
             link_task(rid, t.id)
 
 
+@watch_round.anew()         # as `start_caps`
 def start_refusal(d: dict):
     """Why this task may not start now, or None (called under the start lock: no Eureka lock; writes only
     `mark_lost`'s notes)."""
@@ -280,9 +283,10 @@ def release_waiting(cfg, only_req=None) -> list:
     acking). An unknown or deleted REQ never releases: nothing can ack it, and the task must not start without the
     Factory's decision; it stays `waiting_req` and the board's attention (`req_gone`) says to abandon it.
     `only_req`: that REQ's tasks only (the ack's hook). Lines for tick."""
+    from . import orch_person
     lines = []
     for t in tasks.all_tasks():
-        if t.data.get("status") != WAITING:
+        if t.data.get("status") != WAITING or not orch_person.mine(t):
             continue
         rid = t.data.get("after_req")
         if only_req is not None and rid != only_req:
@@ -338,7 +342,7 @@ def req_task_filter(repo, owner=None):
         if rid not in cache:
             try:
                 r = store.read_req(rid)
-                cache[rid] = os.path.realpath(r.get("repo") or "") == real and owner_of(r) == owner
+                cache[rid] = repoid_now.of(r) == real and owner_of(r) == owner
             except LookupError:
                 cache[rid] = False
         return cache[rid]

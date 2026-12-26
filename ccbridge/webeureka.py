@@ -25,7 +25,7 @@ import os
 import re
 import threading
 
-from . import config, eureka_names, eureka_sleep, eureka_store, jobs, jobtokens, localmodel, req_live, req_plan, req_titles, termalias, webruns
+from . import config, eureka_names, eureka_sleep, eureka_store, jobs, jobtokens, localmodel, req_live, req_plan, req_titles, repoid_now, webruns
 from .webread import read_json
 
 GOAL_ID = re.compile(r"G-[0-9]{1,9}")
@@ -423,7 +423,7 @@ def _idea(iid, d):
 
 
 def _each(entries, build):
-    out, renames = [], termalias.renames()
+    out, renames = [], repoid_now.rows()
     for _, key, d in entries:
         try:
             row = build(key, webruns.repo_now(d, renames))

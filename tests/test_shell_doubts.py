@@ -58,18 +58,18 @@ class Doubts(unittest.TestCase):
     def test_shell_doubts_hidden_pane_never_sends_a_size(self):
         out = run_node(PAGES + """
           const mac = await page([120, 40]);
-          mac.x.el.dispatch("focusin"); mac.t.RO.all[1].trigger(); await settle();
+          mac.x.el.dispatch("focusin"); mac.t.RO.all[0].trigger(); await settle();
           const before = host.size.slice();
-          const t = await H.boot({shell: true, hash: "#/terminal/mast"}), x = t.xt()[1], w = t.WS.all[1];
+          const t = await H.boot({shell: true, hash: "#/terminal/mast"}), x = t.xOf(1), w = t.wsOf(1);
           x.el.offsetWidth = 0; x.el.offsetHeight = 0; t.win.innerWidth = 390;       // the phone shows another pane
           const phone = {t, w, x, sent: 0}; pages.push(phone);
           await t.openAll(); await settle();
-          t.RO.all[1].trigger(); await settle();
+          t.RO.all[0].trigger(); await settle();
           w.recv(JSON.stringify({type: "pty_size", cols: 120, rows: 40})); await settle();
-          t.RO.all[1].trigger(); await settle();
+          t.RO.all[0].trigger(); await settle();
           const hidden = w.sent.filter((m) => m.type === "resize").length, during = host.size.slice();
           x.el._size = [48, 30]; x.el.offsetWidth = 390; x.el.offsetHeight = 480;    // picked: now it is shown
-          t.RO.all[1].trigger(); await settle();
+          t.RO.all[0].trigger(); await settle();
           return {before, hidden, during, shown: w.sent.filter((m) => m.type === "resize"), after: host.size};
         """)
         self.assertEqual((out["before"], out["hidden"], out["during"]), ([120, 40], 0, [120, 40]))

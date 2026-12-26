@@ -6,7 +6,7 @@ step: review
 - A change needs an independent review from 100 changed lines on (docs not counted; config `review_min_lines`), or when it touches a risk path of the repository. A subagent inside the worker's own job never counts as this review.
 - The fix round after the first review follows the same rule. From the third round on, review again only if the round before left a high or medium finding, or if the fix touches a risk path. For low findings: fix, run the tests, merge.
 - Start it with `ccbridge review new <task> --focus-file <file> --tests "<tests>"`. For a fix round add `--since-review <review>`; for the joined change of a wave add `--base <commit>`.
-- If no review is needed although ccbridge asks for one, say so: `ccbridge review skip <task> --why "..."`.
+- If no review is needed although ccbridge asks for one, say so: `ccbridge review skip <task> --why "..."`. A skip is no review: no rule merges that task.
 
 ## use-review
 nodes: orchestrator, app
@@ -23,7 +23,9 @@ step: merge
 - Run merge commands from your home folder. Merge when every problem is verified and the needed review is applied. Do not wait for Ve.
 - Let the worker bring current main into its branch right before the merge, with a real `git merge`; copied files do not count.
 - With the merge queue on, run `ccbridge merge enqueue <task>`. It tests the whole suite on main plus the change and moves main only to a tested tree. Wait for `merge_done`; never search `git log` for the task.
+- Who enqueues: you, also with config `next_step` = `review` or `shadow`. Only with `all` a task with a clean review goes in by rule; for every other one the board says why it waits for you. `ccbridge merge hold <task> --why "..."` keeps a task from that rule, `--clear` ends it.
 - With the queue off, run the whole suite once yourself on the merged result, in the background and serially, and note the commit before and after; if main moved, the run does not count. Then run `ccbridge task finish <task>`, one task at a time.
+- Queue off, repository in `test_env`: the whole suite is `ccbridge test --repo <worktree>`. For a task changing `tests/container/` or `inputs`, read the change, then add `--env-from-tree`.
 - Use `task finish --no-queue --why "..."` only when the queue itself is unusable, after the same suite run.
 - Finish a read-only task with `--no-commit`. If the output names a kept `.beacon-bak` file, compare it with the original before you delete it.
 
@@ -63,6 +65,7 @@ When the last task of the run is merged, start one small docs task (`--model son
 ## final-report
 nodes: orchestrator, app
 step: report
+- Whoever ran the plan reports: the pane that took it over, in that pane; an app chat only when it kept the plan.
 - Report only when nothing you know of is open: fix known gaps first. Only Ve's own items may stay.
 - Stop your watch or delete your check-in, and clear your status.
 - Write the report in the chat only, never as a file. Say what now works, the commits, which targets were tested and which were not, the decisions made (`ccbridge plan decisions <plan> --md`), what Ve must decide or do, the cost, and one to three next steps.

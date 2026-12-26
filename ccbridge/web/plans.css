@@ -93,7 +93,7 @@
 .two .pl-row>.pl-crit{grid-column:4/6}.two .pl-row>.pl-repo{grid-area:2/2;font-size:.93rem}.two .pl-row>.pl-num{grid-row:2;text-align:left}.two .pl-num em{display:inline}.two .pl-row>.pl-state{grid-area:1/3}.two .pl-row>.pl-crit{grid-row:1}
 .two .pl-row>.pl-num:nth-child(6){grid-column:3}.two .pl-row>.pl-num:nth-child(7){grid-column:4}.two .pl-row>.pl-num:nth-child(8){grid-column:5}}
 @media (max-width:1200px){.pl-body.two{display:flex;flex-direction:column;align-items:stretch}.pl-body.two>.pl-col{display:contents}.pl-body.two .pl-sel{order:1}.pl-body.two [aria-label="What happened"]{order:2}.pl-body.two [aria-label="Decided for you"]{order:3}.pl-body.two [aria-label="Other plans"]{order:4}.pl-sel{scroll-margin-top:.8rem}}
-/* ---- a phone: a row is a name, then its facts in one line */
+/* ---- a narrow window: a row is a name, then its facts in one line */
 @media (max-width:900px){
 .plans [aria-label="Waves"]{order:1}.plans .pl-trace{display:inline-flex;align-items:center;min-height:40px;margin-left:0;font-size:14px}
 .pl-row.pl-hrow,.pl-prow.pl-hrow{display:none}.pl-stages{grid-template-columns:repeat(2,minmax(0,1fr))}.pl-stage{padding:.67rem .8rem}

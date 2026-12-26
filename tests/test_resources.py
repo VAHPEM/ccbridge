@@ -4,6 +4,7 @@
 test_resource_lock_*: semantics (queued while held, started when the holder's job ends however it ends, never a
 stale lock, max_parallel, unrelated tasks). test_resource_cli_*: the CLI and what it shows. test_resource_race_*:
 two real ccbridge processes start holders of the same resource at once; exactly one starts."""
+import contextlib
 import fcntl
 import json
 import os
@@ -38,7 +39,7 @@ def no_mast(args):
     if "--mast" in args or "--no-mast" in args or any(a.startswith("--mast=") for a in args):
         return ()
     words = {w for a in args for w in a.replace("=", ",").split(",")}
-    return NO_MAST if words & {"--allow-labhand", "kali", "windows-desktop", "utm"} else ()
+    return NO_MAST if words & {"--allow-labhand", "kali", "windows-desktop", "ubuntu-desktop", "utm"} else ()
 
 
 class ResBase(TaskBase):
@@ -172,8 +173,9 @@ class TestResourceLock(ResBase):
             while not j.child_pid and time.time() < deadline:      # the runner writes child.pid once it spawned
                 time.sleep(0.02)
             child, runner = j.child_pid, j.runner_pid
-            os.killpg(child, signal.SIGKILL)       # beacon watch's group
-            os.kill(runner, signal.SIGKILL)
+            os.kill(runner, signal.SIGKILL)        # first: once its child is gone it records an end and is gone itself
+            with contextlib.suppress(ProcessLookupError):
+                os.killpg(child, signal.SIGKILL)   # beacon watch's group
             for pid in (runner, child):
                 try:
                     os.waitpid(pid, 0)
@@ -315,9 +317,9 @@ class TestResourceCli(ResBase):
             self.assertIn("bad resource name", p.stderr)
             self.assertIsNone(t, bad)                                # nothing created
         t, _ = self.task("--hold", "windows-desktop,utm", "--hold", "kali", "--hold", "my-thing2", "--hold", "utm")
-        self.assertEqual(t.data["holds"], ["kali", "my-thing2", "utm", "windows-desktop"])
+        self.assertEqual(t.data["holds"], ["kali", "my-thing2", "ubuntu-desktop", "utm", "windows-desktop"])
         self.wait_job(t)
-        self.assertEqual(t.last_job.meta["holds"], ["kali", "my-thing2", "utm", "windows-desktop"])
+        self.assertEqual(t.last_job.meta["holds"], ["kali", "my-thing2", "ubuntu-desktop", "utm", "windows-desktop"])
 
     def test_resource_cli_task_hold_and_show(self):
         a = self.holder("a")

@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """The next step starts by itself (`next_step`). `test_next_step_review*`: a review starts, a clean one is closed, through the
-CLI and the fake beacon; `TestNoMerge`: no rule queues a merge; `test_next_step_limits*`: what
+CLI and the fake beacon; `TestNoMerge`: no rule queues a merge with `off`, `review` or `shadow` (`all`: test_next_merge.py); `test_next_step_limits*`: what
 wins over a rule and what a rule never does; `test_next_step_seen*`: decisions.md, the event, the board."""
 import contextlib
 import fcntl
@@ -182,10 +182,14 @@ class Settled(MQBase):
         """A task whose job ended; without `files` its change needs a review."""
         t = self.task(name, files or {f"{name}.py": "x = 1\n" * 150})
         t.update(status="active")
-        j = jobs.new_job("x", "beacon", cwd=t.data["workdir"], task=t.id)
-        j.update(status="done", ended_ts=time.time())
-        t.add_job(j)
+        self.job(t, "done")
         return tasks.resolve(t.id)
+
+    def job(self, t, status):
+        """A job of the task that ended so: an end that is recorded stays (config `store` on), so each has its own."""
+        j = jobs.new_job("x", "beacon", cwd=t.data["workdir"], task=t.id)
+        j.update(status=status, ended_ts=time.time())
+        t.add_job(j)
 
     def round(self):
         next_step._SEEN.clear()
@@ -197,14 +201,19 @@ class Settled(MQBase):
 
 class TestNoMerge(Settled):
     def test_next_step_never_merges(self):
-        """Settled with nothing left but the merge: it waits for its orchestrator, also with a mark of an older version."""
+        """`off`, `review`, `shadow`: settled with nothing left but the merge, it waits for its orchestrator, also with a mark of
+        an older version. `shadow` says so (here: why a rule would wait too)."""
         a, b = self.ready("a", {"a.txt": "a\n"}), self.ready("b", {"b.txt": "b\n"})
         b.update(then_merge={"message": "Merge me by yourself", "ts": time.time()})
-        for t in (a, b):
-            self.assertIsNone(next_step.next_of(self.cfg, t, tasks.all_tasks()))
-            self.assertEqual(next_step.say(self.cfg, t, dict(DONE, status="review"), tasks.all_tasks()), "")
-        self.assertEqual((self.round(), self.queued(), self.started), ([], [], []))
-        self.assertEqual([tasks.resolve(t.id).status() for t in (a, b)], ["review", "review"])
+        for value in ("off", "review", "shadow"):
+            self.write_cfg(next_step=value)
+            for t in (a, b):
+                self.assertIsNone(next_step.next_of(self.cfg, t, tasks.all_tasks()))
+                self.assertEqual(next_step.say(self.cfg, t, dict(DONE, status="review"), tasks.all_tasks()), "")
+            lines = self.round()
+            self.assertEqual((len(lines), self.queued(), self.started), (2 if value == "shadow" else 0, [], []))
+            self.assertTrue(all("shadow: by rule it would wait for its orchestrator" in x for x in lines))
+            self.assertEqual([tasks.resolve(t.id).status() for t in (a, b)], ["review", "review"])
 
     def test_next_step_a_queued_task_gets_no_review(self):
         t = self.ready("a")
@@ -212,12 +221,12 @@ class TestNoMerge(Settled):
         self.assertEqual((self.round(), self.started, self.queued()), ([], [], [t.id]))
 
     def test_next_step_off_or_review_only(self):
-        for good in ("off", "review"):
+        for good in ("off", "review", "shadow", "all"):
             config.validate(dict(config.DEFAULTS, next_step=good))
         self.assertEqual(config.DEFAULTS["next_step"], "review")
         with self.assertRaises(SystemExit):
-            config.validate(dict(config.DEFAULTS, next_step="all"))
-        self.assertEqual(next_step.mode({"next_step": "all"}), "off")
+            config.validate(dict(config.DEFAULTS, next_step="merge"))
+        self.assertEqual(next_step.mode({"next_step": "merge"}), "off")
         for argv in (["task", "mark", "T", "--clear"],
                      ["task", "new", "--repo", ".", "--spec", "s", "--checklist", "c", "--then-merge", "m"]):
             with self.assertRaises(SystemExit), contextlib.redirect_stderr(io.StringIO()):
@@ -266,7 +275,12 @@ class TestLimits(Settled):
             self.none()
 
     def test_next_step_limits_held_open_or_stopped_tasks(self):
-        t = self.ready("a")
+        for value in ("shadow", "review"):
+            self.write_cfg(next_step=value)
+            self.started.clear()
+            self.held_open_or_stopped(self.ready(f"a{value}"))
+
+    def held_open_or_stopped(self, t):
         for change in ({"needs_ve": {"question": "x"}}, {"status": tasks.HELD}, {"error": "boom"}, {"req": "REQ-1"}):
             old = {k: t.data.get(k) for k in change}
             t.update(**change)
@@ -277,11 +291,12 @@ class TestLimits(Settled):
             self.state = dict(DONE, **more)
             self.none()
         self.state = dict(DONE)
-        t.last_job.update(status="stopped")
+        self.job(t, "stopped")
         self.none()
-        t.last_job.update(status="done")
+        self.job(t, "done")
         self.round()
         self.assertEqual(self.started, [t.id])         # each of them was what held it
+        t.update(status="abandoned")
 
     def test_next_step_limits_grace_after_a_decision(self):
         t = self.ready("a")
@@ -341,11 +356,15 @@ class TestLimits(Settled):
         ops = []
         with mock.patch.object(orch_base, "ledger_op", side_effect=lambda *a, **k: ops.append(a)), \
                 mock.patch.object(orchestrator, "ledger_op", side_effect=lambda *a, **k: ops.append(a)):
-            self.ready("a")
-            self.ready("b", {"fail_b.txt": "a\n"})
-            for _ in range(3):
-                self.round()
-        self.assertEqual((ops, self.queued(), len(self.started)), ([], [], 1))
+            for value in ("off", "review", "shadow"):
+                self.write_cfg(next_step=value)
+                self.started.clear()
+                a, b = self.ready(f"a{value}"), self.ready(f"b{value}", {"fail_b.txt": "a\n"})
+                for _ in range(3):
+                    self.round()
+                self.assertEqual((ops, self.queued(), len(self.started)), ([], [], int(value != "off")))
+                for t in (a, b):
+                    t.update(status="abandoned")
         for f in ("next_step.py", "cli_next.py"):
             src = (ROOT / "ccbridge" / f).read_text()
             for word in ("review_problem", "ledger_op", "set_verify", '"push"', "skips=", "force=True", "merge_enqueue", "mergeq"):

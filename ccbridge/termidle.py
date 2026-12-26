@@ -40,7 +40,7 @@ import shlex
 import sys
 import time
 
-from . import (config, eureka_ids, eureka_store, jobs, termalias, termnotify, termrestart, termsess, termwait, webread,
+from . import (config, eureka_ids, eureka_store, jobfind, jobs, repoid_now, tasks, termnotify, termrestart, termsess, termwait, webread,
                webruns)
 
 QUIET_FOR = 120.0               # seconds without any activity before a repo counts as quiet
@@ -168,20 +168,21 @@ class Work:
 
     def __init__(self):
         self.ids, self.tasks, self.jobs, self.reqs, self.live = {}, {}, {}, {}, {}
-        renames, root = termalias.renames(), config.tasks_dir()
-        for name in os.listdir(root) if root.is_dir() else ():
-            d = webread.read_json(str(root / name / "task.json"))
+        renames, root = repoid_now.rows(), config.tasks_dir()
+        on = tasks.on()             # no answer raises: whoever makes this look then knows nothing, which is never "quiet"
+        for d in [t.data for t in tasks.all_tasks()] if on else [webread.read_json(str(root / name / "task.json"))
+                                                                for name in (os.listdir(root) if root.is_dir() else ())]:
             if d:
                 self.tasks.setdefault(self._id(webruns.repo_now(d, renames).get("repo")), []).append(d)
         root = config.jobs_dir()
-        for name in os.listdir(root) if root.is_dir() else ():
-            m = webread.read_json(str(root / name / "meta.json"))
+        for name, m in [(j.id, m) for j, m in jobs.recorded_live()] if on else [
+                (name, webread.read_json(str(root / name / "meta.json"))) for name in (os.listdir(root) if root.is_dir() else ())]:
             if m and not m.get("task"):
                 for top in self._above(m.get("cwd")):
                     self.jobs.setdefault(top, []).append((name, m.get("status")))
         self.no_reqs = None                            # why the REQs could not be read: `of` is unknown then
         try:
-            if (config.home() / "eureka").is_dir():
+            if eureka_store.here():
                 for r in eureka_store.all_reqs(dirs_only=True):
                     self.reqs.setdefault(self._id(webruns.repo_now(r, renames).get("repo")), []).append(r)
         except Exception as e:  # noqa: BLE001 - the tasks' and jobs' counts go on
@@ -214,7 +215,7 @@ class Work:
         return self.live[jid]
 
     def _last_runs(self, js):
-        meta, status = webruns.job_state(js[-1]) if js else (None, None)
+        meta, status = jobfind.state(js[-1]) if js else (None, None)
         return meta is not None and self._runs(js[-1], status)
 
     def repos(self):
@@ -381,7 +382,7 @@ class Watcher:
                 if r.armed and now - r.sent >= termnotify.PER_REPO:
                     msg = text(name, state["kind"], n, reqs, asks)
                     r.armed, r.sent = False, now
-                    termnotify.post(self.run, msg, panes[0][1].get("key"))
+                    termnotify.post(self.run, msg, termnotify.pane_route(panes[0][1].get("key"), None))
                     sent.append(msg)
             out.update((rec["key"], state) for _, rec, _ in panes)
         away = {rec["repo"] for _, rec, _, who in live if who is None}

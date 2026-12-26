@@ -9,7 +9,9 @@ minutes passed since the last line, else they wait. Every other kind never wakes
 stays in `ccbridge overview`). A printed line marks every pending event seen and keeps them as the cursor's `last`
 (`ccbridge overview --new` prints them: `covered`). The cursor `~/.ccbridge/overview/watch.json` (single writer: the
 watch, one per Mac by the flock on `watch.lock`) is written atomically before the line is printed; the first start
-(no cursor) takes every current event as seen.
+(no cursor) takes every current event as seen. Config `store` "on": the cursors are rows of `cursors` (`<person>/overview-watch`,
+`<person>/overview-notified`); the watch's moves after its line was printed, so a kill in between tells it once more (`watch.lock` stays a
+file).
 
 Notification: `notify_round` (the board server's `termnotify` loop, so it works without the pane) posts one
 `Overview: <text>` per event of a NOTIFY kind not in `notified.json` (single writer: that thread); its first run takes
@@ -20,7 +22,7 @@ import os
 import sys
 import time
 
-from . import config, jobs, overview_feed, termnotify, watch_round
+from . import config, jobs, overview_feed, store, termnotify, watch_round
 
 LINE_MAX = 240
 ERROR_MAX = 10                  # failing rounds in a row before the watch gives up (exit 1), like `ccbridge watch`
@@ -56,8 +58,17 @@ def odir():
     return d
 
 
-def _read(path):
-    d = jobs.read_json(path, None)
+def _rows():
+    """Store on: the module `store_kv`; off: None."""
+    from . import tasks
+    if tasks.on():
+        from . import store_kv
+        return store_kv
+
+
+def _read(path, name=None):
+    """The cursor in the file `path`, or in the store's row `name`; None: none yet."""
+    d = _rows().cursor(_rows().mine(name))["doc"] if name else jobs.read_json(path, None)
     return d if isinstance(d, dict) and d.get("v") == 1 and isinstance(d.get("ids", d.get("seen")), list) else None
 
 
@@ -93,6 +104,7 @@ def lock():
 GROUPS = (("needs Ve", ("needs_ve",)), ("incident", overview_feed.SEVERE),
           ("stage done", overview_feed.WAKE_BATCH))
 NEW_CMD = "ccbridge overview --new"
+WATCH, NOTIFIED = "overview-watch", "overview-notified"         # store on: the readers' names
 
 
 def ordered(events):
@@ -115,7 +127,7 @@ def line_of(pending):
 
 def covered(path=None):
     """The events the last printed line covered (the cursor's `last`, most urgent first); None: no line yet."""
-    cur = _read(path or (odir() / "watch.json"))
+    cur = _read(path or (odir() / "watch.json"), None if path or not _rows() else WATCH)
     last = cur.get("last") if cur else None
     return [e for e in last if isinstance(e, dict)] if isinstance(last, list) else None
 
@@ -127,18 +139,30 @@ class Watch:
         self.cfg = cfg if cfg is not None else config.load()
         self.build = build or (lambda now: overview_feed.build())
         self.path = path or (odir() / "watch.json")
-        self.cur = _read(self.path)
+        self.row = WATCH if path is None and _rows() else None
+        self.cur, self.owed = _read(self.path, self.row), False     # owed: printed, the row not moved yet
         self.pending = {}               # id -> event of a wake kind: seen in a build, not yet in a line
 
     def save(self):
-        jobs.write_json(self.path, self.cur)
+        if self.row:
+            self.owed = True
+        else:
+            jobs.write_json(self.path, self.cur)
+
+    def printed(self):
+        """Store on: the last line is out, so the cursor moves. One that could not be moved is tried again each round."""
+        if self.owed:
+            _rows().move(_rows().mine(self.row), lambda cur: dict(cur, doc=self.cur))
+            self.owed = False
 
     def round(self, now):
-        """-> the line to print, or None (nothing new to wake for, or completed stages waiting for the batch)."""
+        """-> the line to print (then call `printed`), or None (nothing new to wake for, or completed stages waiting for the batch)."""
+        self.printed()
         events = self.build(now).get("events") or []
         if self.cur is None:            # first start: the backlog counts as seen
             self.cur = {"v": 1, "last_wake": 0, "seen": _keep(_ids(events)), "started": now}
             self.save()
+            self.printed()
             return None
         seen = set(self.cur["seen"])
         wake = overview_feed.WAKE_NOW + overview_feed.WAKE_BATCH
@@ -164,13 +188,14 @@ def watch(cfg, *, interval=30.0, rounds=None, out=None, sleep=time.sleep, clock=
           once=False, starter=None):
     """The loop (lock already held). -> exit code: 0 when the rounds ran out or `starter` (`watch_round.Starter`; None:
     not looked at) is gone, before the next round moves the cursor (`once`: right after the first event line;
-    the cursor already marks it seen), 1 after ERROR_MAX failing rounds."""
+    the cursor already marks it seen), 1 after ERROR_MAX failing rounds. A store that is down is said once and ends nothing."""
     out = out or (lambda line: (print(line), sys.stdout.flush()))
-    w, errors, n = None, 0, 0
+    w, errors, n, down = None, 0, 0, False
     while True:
         n += 1
         if starter is not None and starter.ends(out, "overview watch"):     # before this round moves the cursor
             return 0
+        line = None
         try:
             with watch_round.one():
                 w = w or Watch(cfg, build=build)
@@ -178,20 +203,33 @@ def watch(cfg, *, interval=30.0, rounds=None, out=None, sleep=time.sleep, clock=
             errors = 0
             if line:
                 out(line)
-                if once:
-                    return 0
+                w.printed()
+            down = False
+        except store.Down as e:
+            if not down:
+                out(" ".join(f"watch: {e}".split())[:LINE_MAX])
+            down = True
         except Exception as e:  # noqa: BLE001 - a transient read error must not silence the Monitor
             errors += 1
             out(" ".join(f"watch: error: {type(e).__name__}: {e}".split())[:LINE_MAX])
             if errors >= ERROR_MAX:
                 out(f"watch: {ERROR_MAX} failing rounds in a row, giving up")
                 return 1
+        if once and line:
+            return 0
         if rounds is not None and n >= rounds:
             return 0
         sleep(interval)
 
 
 # --- macOS notification -------------------------------------------------------------------------------------------
+def _mark(path, row, doc):
+    if row:
+        _rows().move(_rows().mine(row), lambda cur: dict(cur, doc=doc))
+    else:
+        jobs.write_json(path, doc)
+
+
 def notify_round(cfg, now, run=None, build=None, path=None):
     """One `termnotify.post` per new event of a NOTIFY kind; the first run marks the current ones notified, and so
     does a round with notifications off (off = not notified, never deferred to when they come back on).
@@ -199,16 +237,17 @@ def notify_round(cfg, now, run=None, build=None, path=None):
     off = (cfg or {}).get("overview_notify", True) is False or (cfg or {}).get("term_notify", True) is False
     events = [e for e in (build or (lambda t: overview_feed.build()))(now).get("events") or ()
               if e.get("kind") in overview_feed.NOTIFY]
+    row = NOTIFIED if path is None and _rows() else None
     path = path or (odir() / "notified.json")
-    st = _read(path)
+    st = _read(path, row)
     if st is None:
-        jobs.write_json(path, {"v": 1, "ids": _keep(_ids(events)), "started": now})
+        _mark(path, row, {"v": 1, "ids": _keep(_ids(events)), "started": now})
         return []
     done = set(st["ids"])
     new = [e for e in sorted(events, key=lambda e: e["ts"]) if e["id"] not in done]
     if not new:
         return []
-    jobs.write_json(path, dict(st, ids=_keep(st["ids"] + _ids(new))))     # first: a crash never repeats a post
+    _mark(path, row, dict(st, ids=_keep(st["ids"] + _ids(new))))     # first: a crash never repeats a post
     if off:
         return []
     sent = []

@@ -64,7 +64,6 @@ padding:.53rem .27rem .53rem .8rem;background:none;box-shadow:none;color:var(--t
 .tkey{display:flex;flex-wrap:wrap;gap:.2rem .8rem;padding:.8rem .67rem 0;font-size:.87rem;color:var(--t-mu)}
 .tkey span{display:inline-flex;align-items:center;gap:.4rem}
 /* ---- the panes: the grid fills what is left of the screen, 2 columns, 3 on a wide one; 3 or 5 (7) panes: the first is tall */
-.term .tstrip{display:none}
 .term .tgrid{grid-column:2/-1;grid-row:2;grid-template-columns:repeat(2,minmax(0,1fr));grid-template-rows:none;grid-auto-rows:minmax(0,1fr);gap:.53rem}
 .term .tgrid.n1,.term .tgrid.max{grid-template-columns:minmax(0,1fr)}
 .term .tgrid.n3>:first-child,.term .tgrid.n5>:first-child,.term .tgrid.n7>:first-child{grid-row:span 2}
@@ -72,6 +71,7 @@ padding:.53rem .27rem .53rem .8rem;background:none;box-shadow:none;color:var(--t
 @media (min-width:1800px){.term .tgrid.n5:not(.max),.term .tgrid.n6:not(.max){grid-template-columns:repeat(3,minmax(0,1fr))}
 .term .tgrid.n7:not(.max){grid-template-columns:repeat(4,minmax(0,1fr))}}
 .term .tcard{container-type:inline-size;border-color:var(--t-line)}
+.term .tbody{contain:strict}/* a terminal's changes lay out that terminal only (docs/desktop-app.md, "Speed") */
 .term .tcard[data-act="needs"]{border-color:var(--t-needc)}
 .term .tch{gap:.35rem .5rem;padding:.35rem .45rem .35rem .8rem;border-bottom-color:var(--t-line);background:var(--t-panel)}
 /* the name takes the line's whole room and no more than it needs, before anything wraps */
@@ -108,7 +108,7 @@ padding:.53rem .27rem .53rem .8rem;background:none;box-shadow:none;color:var(--t
 /* two lines, broken at one place: what it is and does, then what can be set */
 .term .tcard:not(.tterm) .tch .sp{flex:0 0 100%;height:0}.term .tch .trun,.term .tch .tfit{order:-1;margin-left:auto}.term .tch .trun:not(.hidden)~.tfit{margin-left:0}
 .term .tch .tctx.hidden+.tsel,.term .tch .tctx:not(.hidden)+.tsel{margin-left:auto}}
-/* a very narrow card (a phone): a long name in full, over the line's whole width */
+/* a very narrow card : a long name in full, over the line's whole width */
 @container (max-width:28rem){.term .tcard:not(.tterm) .tch .tt{flex:1 1 calc(100% - 4.5rem);max-width:none;white-space:normal;overflow-wrap:anywhere}}
 @container (max-width:22rem){.term .tch .tbar{display:none}}
 /* ---- a smaller window */
@@ -118,22 +118,3 @@ padding:.53rem .27rem .53rem .8rem;background:none;box-shadow:none;color:var(--t
 .term .tside,.term .ttitle,.tmach,.term .tgrid,.tmain>.tempty{grid-column:1;grid-row:auto}.tmach{justify-content:flex-start;flex-wrap:wrap}
 .term .tside{max-height:18rem}
 .term .tgrid,.term .tgrid.n1,.term .tgrid.max{grid-template-columns:minmax(0,1fr);grid-auto-rows:minmax(60vh,auto)}.term .tgrid>.tcard:first-child{grid-row:auto}}
-/* ---- a phone: the repositories fold (mobile.css), one pane at a time, picked in the strip */
-@media (max-width:600px){
-.term{gap:8px;font-size:15px}
-.term .tside{max-height:none;padding:8px}
-.term .tside.tpicked:not(.tlistopen){padding:0 8px}.tside.tpicked:not(.tlistopen) .tkey{display:none}
-.term .tdel,.term .tplans{min-width:40px;min-height:40px}
-.term .trst,.term .twait,.term .tquiet,.term .trunning,.tidle,.tcount,.term .tmn,.tmach,.tkey{font-size:14px}
-.term .tmach{order:-1;flex-wrap:nowrap;overflow-x:auto}.tmf b{font-size:14px}.tmf{gap:.4rem}
-.ttitle h1{display:none}                            /* the folded list's line names it */
-.term .tstrip{display:flex;gap:6px;overflow-x:auto;margin:0 -2px;padding:2px}
-.tpk{flex:1 0 auto;display:grid;grid-template-columns:auto auto;justify-content:start;align-items:center;gap:0 6px;min-height:44px;padding:4px 10px;border:1px solid var(--t-edge);border-radius:7px;background:none;color:var(--t-fg);font-size:14px;text-align:left;cursor:pointer}
-.tpkn{max-width:44vw;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.tpk small{grid-column:1/-1;font-size:14px;color:var(--t-mu)}.tpk[data-act="needs"] small{color:var(--t-needt)}
-.tpk[aria-current]{background:var(--t-on);border-color:var(--t-b1);box-shadow:inset 0 -2px 0 var(--t-b1);color:var(--t-hi)}
-.tstrip:has(>:only-child){display:none}
-.term .tgrid,.term .tgrid.n1,.term .tgrid.max{grid-auto-rows:calc(100svh - 220px - env(safe-area-inset-top) - env(safe-area-inset-bottom))}
-.term .tgrid>.tcard,.term .tgrid.max>.tcard.tmax{display:none}.term .tgrid>.tcard[data-one="1"],.term .tgrid.max>.tcard[data-one="1"]{display:flex}
-.term .ti-max{display:none}                         /* it has the whole screen already */
-.term .tbi,.term .tch .tx{width:40px;min-width:40px;height:40px}.term .tbi::before,.term .tch .tx::before{width:20px;height:20px}
-.term .tsel,.term .tfilter{font-size:16px}.term .tb:not(.tbi),.term .tctx,.term .trun,.term .tch .tst,.tact,.term .tch .twait,.term .tmsg,.term .thint,.term .tcmd,.term .tcopy{font-size:14px}}

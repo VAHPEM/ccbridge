@@ -118,18 +118,20 @@ def cmd_orch_inbox(args):
     orchestrator.refuse_inside_worker()      # message texts are for orchestrators, not workers
     me = orchestrator.orch_identity()
     stats, unread = {}, orchestrator.orch_unread(me)[0] if args.all else None
-    msgs = orchestrator.orch_inbox(me, peek=args.peek, every=args.all, stats=stats)
+
+    def show(msgs):                         # with the store on they are marked read only after this
+        if args.json:
+            print(json.dumps(msgs, indent=2, ensure_ascii=False))
+        elif me != "unknown":
+            print("\n".join(_show(m) for m in msgs) or f"{me}: no {'messages' if args.all else 'unread messages'}")
+        sys.stdout.flush()
+    msgs = orchestrator.orch_inbox(me, peek=args.peek, every=args.all, stats=stats, show=show)
     args.rule_steps = ("messages",) if (unread if args.all else msgs) else ()
     if args.json:
-        print(json.dumps(msgs, indent=2, ensure_ascii=False))
         return 0
     if me == "unknown":
         print(f"no identity, so no inbox: {orchestrator.ORCH_HOW}")
         return 0
-    if not msgs:
-        print(f"{me}: no {'messages' if args.all else 'unread messages'}")
-    for m in msgs:
-        print(_show(m))
     if stats.get("bad"):
         print(f"({stats['bad']} malformed line(s) skipped)")
     for p in orchestrator.orch_pending(me):     # collision threads waiting for my answer

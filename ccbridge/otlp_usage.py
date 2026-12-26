@@ -11,7 +11,7 @@ import threading
 import time
 from urllib.parse import urlencode
 
-from . import jobtokens, otlp, otlp_metrics, webread
+from . import jobs, jobtokens, otlp, otlp_metrics, tasks, webread
 from .websums import compact
 
 EVERY, STALE, TIMEOUT = 10.0, 120.0, 3.0    # s: the board asks at most so often; shows no older answer; waits
@@ -119,7 +119,7 @@ def _stored(t, jobs_dir, skip=None):
     out = _none()
     for jid in t["d"].get("jobs") or ():
         if isinstance(jid, str) and jid != skip:
-            r = webread.read_json(f"{jobs_dir}/{jid}/result.json")
+            r = jobs.Job(f"{jobs_dir}/{jid}").result if tasks.on() else webread.read_json(f"{jobs_dir}/{jid}/result.json")
             b = jobtokens.clean(r.get("usage") if isinstance(r, dict) else None) or {}
             own = b.get("usd_own_by_session")               # `usd` counts a resumed session from its beginning
             _add(out, dict(b, usd=sum(own.values()) if own else b.get("usd")))
@@ -177,17 +177,18 @@ def own_usd(u):
 def compare(url, jobs_dir, now=None):
     """[(job id, metrics' sums or None, transcripts' usage, tokens apart, cost apart or None)] of the ended jobs."""
     now, ended = time.time() if now is None else now, []
-    for d in sorted(jobs_dir.iterdir()) if jobs_dir.is_dir() else ():
-        m = webread.read_json(str(d / "meta.json"))
+    on = tasks.on()
+    for d in jobs.all_jobs() if on else sorted(jobs_dir.iterdir()) if jobs_dir.is_dir() else ():
+        m = d.meta if on else webread.read_json(str(d / "meta.json"))
         if not isinstance(m, dict) or not isinstance(m.get("metrics_instance"), str):
             continue
         end = m.get("ended_ts")
         if not isinstance(end, (int, float)) or now - end >= DAYS * 86400:
             continue
-        r = webread.read_json(str(d / "result.json"))
+        r = d.result if on else webread.read_json(str(d / "result.json"))
         u = jobtokens.clean(r.get("usage")) if isinstance(r, dict) else None
         if u and u["total"]:
-            ended.append((d.name, m["metrics_instance"], u))
+            ended.append((d.id if on else d.name, m["metrics_instance"], u))
     got = query(url, DAYS + 1) if ended else {}
     out = []
     for jid, i, u in ended:

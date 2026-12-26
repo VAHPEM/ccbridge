@@ -22,9 +22,18 @@ WELL_KNOWN = {
     "windows-desktop": "the Windows interactive desktop (labhand win_* GUI tools, Frida with desktop=True)",
     "utm": "UTM power control (labhand.utm: start / stop / revert / snapshot)",
     "kali": "a long job that occupies the Kali VM",
+    "ubuntu-desktop": "the Ubuntu VM with its GNOME desktop (labhand host `ubuntu`)",
     "mac-desktop": "the Mac's own desktop: mouse, keyboard, screen (labhand-mac tools)",
 }
 MAC = "mac-desktop"      # implied by `--allow-mac` (two workers driving one mouse / keyboard would collide)
+
+# The lab machines share one network, so free mode (ccbridge-mast) needs the hold of every one of them.
+LAB_MACHINES = frozenset(("kali", "windows-desktop", "ubuntu-desktop"))
+FREE_PAIR = frozenset(("kali", "windows-desktop"))      # how free mode was asked for when there were two machines
+# Two names no `--hold` can have (NAME_RE), for what holds cannot say: a job with the lab tools and no lab hold may use any
+# machine (LOOSE), a job that may run in free mode allows none of those beside it (WHOLE). Each waits for the other only.
+LOOSE, WHOLE = "lab tools", "whole lab"
+OPPOSITE = {LOOSE: WHOLE, WHOLE: LOOSE}
 
 
 class ResourceError(ValueError):
@@ -43,6 +52,34 @@ def parse(values):
             if name not in out:
                 out.append(name)
     return sorted(out)
+
+
+def asked(values):
+    """The holds a task is given (`parse`) -> (names, lines to print): who names `FREE_PAIR` asks for free mode, so the
+    machines that miss are added. Only when a task is created or its holds are changed, never to a task as it waits."""
+    names = parse(values)
+    more = sorted(LAB_MACHINES - set(names)) if FREE_PAIR <= set(names) else []
+    return sorted(names + more), [f"hold {', '.join(more)} added: {' and '.join(sorted(FREE_PAIR))} ask for free lab mode, "
+                                  "which needs every machine of the lab's network"] if more else []
+
+
+def claims(d):
+    """What a task (task.json) or job (meta.json) `d` counts with: its holds, and `LOOSE` for the lab tools without a hold
+    of the lab. (The board gives it files as they are: a bad `holds` counts as none.)"""
+    holds = [h for h in d["holds"] if isinstance(h, str)] if isinstance(d.get("holds"), (list, tuple)) else []
+    return holds + [LOOSE] if d.get("allow_labhand") and not (LAB_MACHINES | {"utm"}) & set(holds) else holds
+
+
+def reach(holds):
+    """`holds` (`claims`) and what they shut out as well. A task with `FREE_PAIR` may run in free mode: until it ends nobody
+    else uses a machine of that network (it may hold two only, from before the third) nor `utm`, the power of them all."""
+    holds = list(holds or ())
+    return holds + sorted((LAB_MACHINES | {"utm", WHOLE}) - set(holds)) if FREE_PAIR <= set(holds) else holds
+
+
+def sought(holds):
+    """The names that must be free of others before a task with `holds` (`claims`) starts."""
+    return [OPPOSITE.get(r, r) for r in reach(holds)]
 
 
 def lock_path():
@@ -89,13 +126,13 @@ def _race_hook(stage):
 
 
 def holders():
-    """{resource: [(job, task id)]} of every live job that holds something now."""
+    """{resource: [(job, task id)]} of every live job that holds something now (`reach`)."""
     out = {}
-    for j in jobs.all_jobs():
-        m = j.meta
-        if not m.get("holds") or m.get("status") not in jobs.ACTIVE:
-            continue
-        for r in jobs.holds_now(j):
+    for j, m in jobs.recorded_live():       # the store does not answer: raises, nothing counts as free
+        mine = jobs.holds_now(j) if m.get("holds") else []
+        if LOOSE in claims(m) and jobs.lives_here(j, m):
+            mine.append(LOOSE)
+        for r in reach(mine):
             out.setdefault(r, []).append((j, m.get("task")))
     return out
 
@@ -104,19 +141,22 @@ def blockers(task_id, holds, held=None, queued=None):
     """[(resource, task, job or None)] for each of `holds` the task may not take now: held by another task's live
     job (job = that job's id), or reserved by a queued task ahead of it in `arbiter_order` that holds it too (job
     None): neither a newcomer (`task new`, `task continue`) nor a waiter behind overtakes it, and a task waiting for
-    several resources is not starved by later one-resource waiters.
+    several resources is not starved by later one-resource waiters. `holds`: the task's `claims`; both sides count
+    with their `reach`, so a resource named here may be one that the task does not hold itself (`sought`).
     `held` / `queued`: holders() / queued_ordered() computed once by the caller (None: computed here)."""
+    if not holds:
+        return []
     held = holders() if held is None else held
     queued = queued_ordered() if queued is None else queued
     ids = [t.id for t in queued]
     older = queued[:ids.index(task_id)] if task_id in ids else queued   # not queued yet: every queued task is ahead
     out = []
-    for r in holds or ():
+    for r in sought(holds):
         live = [(tid, j.id) for j, tid in held.get(r, []) if tid != task_id]
         if live:
             out.append((r, *live[0]))
             continue
-        first = next((t for t in older if t.id != task_id and r in task_holds(t)), None)
+        first = next((t for t in older if t.id != task_id and OPPOSITE.get(r, r) in sought(task_holds(t))), None)
         if first is not None:
             out.append((r, first.id, None))
     return out
@@ -133,7 +173,7 @@ def reason(blocked, levels=None):
 
 
 def task_holds(t):
-    return list(t.data.get("holds") or [])
+    return claims(t.data)
 
 
 def report():
@@ -147,9 +187,10 @@ def _report():
     cfg = config.load()
     held, now = holders(), time.time()
     queued, info = queued_view(cfg=cfg, now=now)
-    waiting = {}
+    waiting, blocked = {}, {t.id: blockers(t.id, task_holds(t), held, queued) for t in queued}
     for t in queued:
-        for r in task_holds(t):
+        listed = {b[0] for b in blocked[t.id]} | set(held) | set(t.data.get("holds") or ())
+        for r in (r for r in sought(task_holds(t)) if r in listed):
             waiting.setdefault(r, []).append(t)
     names = sorted(set(held) | set(waiting))
     if not names:
@@ -166,7 +207,7 @@ def _report():
             lines.append("  free")
         for t in waiting.get(r, []):
             d = t.data
-            bl = blockers(t.id, task_holds(t), held, queued)
+            bl = blocked[t.id]
             why = explain(t.id, bl, info, cfg, now)
             if not bl:
                 why = "; ".join(x for x in ("resources free: `ccbridge tick` starts it", why) if x)
@@ -289,6 +330,11 @@ def task_priority(d, cache=None):
 def owner_last_starts(datas):
     """{owner: epoch its latest job started} over every job of the tasks in `datas` ({task id: task.json})."""
     own, out = {tid: (d.get("owner") or "?") for tid, d in datas.items()}, {}
+    if tasks.on():
+        from . import store_jobs
+        for tid, at in store_jobs.last_starts(own).items():
+            out[own[tid]] = max(out.get(own[tid], 0.0), at)
+        return out
     for j in jobs.all_jobs():
         m = j.meta
         o = own.get(m.get("task"))

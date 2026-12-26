@@ -184,7 +184,8 @@ def test_no_program_starts_outside(wall):
     b, own = make(wall, "worker")
     mark = own / "started-outside"
     env = dict(os.environ, DBUS_SESSION_BUS_ADDRESS=f"unix:path=/run/user/{os.getuid()}/bus")
-    for c in (["systemd-run", "--user", "--collect", "touch", mark], ["sudo", "-n", "touch", mark], ["at", "now", "-f", "/dev/null"]):
+    # systemd-run by path: PATH has the suite's refusing shim first, which would prove nothing about the box
+    for c in (["/usr/bin/systemd-run", "--user", "--collect", "touch", mark], ["sudo", "-n", "touch", mark], ["at", "now", "-f", "/dev/null"]):
         assert run(b, ["/bin/sh", "-c", 'command -v "$0" >/dev/null || exit 9; exec "$0" "$@"', *c], env=env)[0] != 0, c
     assert not mark.exists()
 
@@ -220,6 +221,28 @@ def test_a_real_link_to_the_main_checkout_works(wall):
     (wall.wt / ".venv").symlink_to(wall.repo / ".venv")
     b, _ = make(wall, "suite")
     assert ask(b, READS, [str(wall.wt / ".venv" / "x")]) == [[str(wall.wt / ".venv" / "x"), "lib"]]
+
+
+def test_a_tool_of_uv_is_installed_for_the_box_alone(wall):
+    """`uvx` writes its tool below uv's folder of programs: that works, and is thrown away with the box."""
+    if not box._overlay():
+        pytest.skip("this bwrap has no --tmp-overlay (0.11)")
+    there = wall.file(wall.user / ".local" / "share" / "uv" / "python" / "x", "kept")
+    new = there.parents[1] / "tools" / "t"
+    b, _ = make(wall, "checked")
+    assert ask(b, "os.makedirs(A[0]); open(A[0] + '/f', 'w').write('x'); print(json.dumps([open(A[1]).read(), os.listdir(A[0])]))",
+               str(new), str(there)) == ["kept", ["f"]]
+    assert not new.exists() and there.read_text() == "kept"
+
+
+@pytest.mark.parametrize("kind", KINDS)
+def test_the_clusters_admin_login_is_not_there(wall, kind, monkeypatch):
+    """k3s keeps it in /etc/rancher, readable for a group: as good as root. A stand-in for that folder, as this machine may have none."""
+    d = wall.file(wall.tmp / "rancher" / "k3s" / "k3s.yaml", KEY).parents[1]
+    assert "/etc/rancher" in box.EMPTY and box.secret("/etc/rancher/k3s/k3s.yaml")
+    monkeypatch.setattr(box, "EMPTY", tuple(str(d) if x == "/etc/rancher" else x for x in box.EMPTY))
+    b, _ = make(wall, kind)
+    assert ask(b, READS, [str(d), str(d / "k3s"), str(d / "k3s" / "k3s.yaml")]) in ([[str(d), []]], [])
 
 
 def test_config_cannot_name_a_secret(wall):

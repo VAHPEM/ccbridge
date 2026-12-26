@@ -127,7 +127,7 @@ def test_store_public_field_by_field(on):
     t = new(on, "t-own", pending_note=SECRET, ledger_token=SECRET, review_need={"x": SECRET})
     store_public.write()
     got = everything(on)
-    assert set(got) == {"tasks.json", "task-t-own.json"}
+    assert set(got) == {"tasks.json", "merge.json", "task-t-own.json"}
     assert set(got["tasks.json"]) == {"format", "written", "tasks"}
     assert got["tasks.json"]["tasks"] == [{"id": t.id, "final": False, "line": cli_tasks.list_line(t)}]
     doc = got["task-t-own.json"]
@@ -147,7 +147,7 @@ def test_store_public_hidden_tasks_and_private_repositories_of_others_are_not_in
     on.db.admin("UPDATE tasks SET person = 'p2' WHERE id = 't-theirs'")
     on.db.admin("UPDATE repos SET person = 'p2' WHERE key = (SELECT repo FROM tasks WHERE id = 't-theirs')")
     store_public.write(changed=[])                      # their files go, whatever changed
-    assert set(everything(on)) == {"tasks.json", "task-t-seen.json"}
+    assert set(everything(on)) == {"tasks.json", "merge.json", "task-t-seen.json"}
     assert not {"t-gone", "t-theirs"} & {r["id"] for r in everything(on)["tasks.json"]["tasks"]} and "t-theirs" not in json.dumps(everything(on))
 
 
@@ -217,7 +217,7 @@ def test_store_public_box_finds_the_trees(both):
     w = both
     impl, rev = new(w, "t-impl", workdir=str(w.other)), new(w, "t-rev", review_of="t-impl")
     assert box.task("t-impl")["workdir"] == str(w.other) and box.task("t-none") == box.task("../x") == box.task(None) == {}
-    assert box.task_paths(rev.id) == ([str(rev.dir), str(impl.dir / "reviews"), str(w.other)], [str(w.other)])
+    assert box.task_paths(rev.id) == ([str(rev.dir), str(impl.dir / "reviews"), str(impl.dir / "spec.md"), str(w.other)], [str(w.other)])
     assert box.task_at(str(w.other)) == "t-impl" and box.task_at(str(w.wt)) == "t-rev" and box.task_at(str(w.repo)) == ""
     assert box.run_tree(impl.data["beacon_run"]) == str(w.other) and box.run_tree(str(w.H / "runs" / "none")) == ""
 

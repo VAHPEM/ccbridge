@@ -24,7 +24,7 @@ from .orch_finish import (  # noqa: F401
     work_end, checkout_refusal, finish_checks, restart_board, finish_prepare, finish_close, merge_message
 )
 from .orch_plans import (  # noqa: F401
-    PLAN_SETS, create_plan, _pairs, adopt_config, run_config, SLOT, board_url, plan_of, link_plan
+    PLAN_SETS, create_plan, _pairs, adopt_config, run_config, SLOT, board_open, plan_of, link_plan
 )
 from .orch_plans import PRIORITIES, plan_priority, PLAN_TITLE_MAX, rename_dossier  # noqa: F401
 from .orch_board import (  # noqa: F401
@@ -35,6 +35,8 @@ from .orch_problems import (  # noqa: F401
     questions_text, problems_text, review_problem, MIN_REASON, MIN_TITLE, BEACON_API_URL, check_env, _check_where,
     check_verify_fails, _norm, _finish_hint, _state, add_problem, set_verify
 )
+from .merge_marks import hold as merge_hold  # noqa: F401,E402
+from .next_shadow import report as merge_shadow  # noqa: F401,E402
 from .orch_merge import dequeue as merge_dequeue, enqueue as merge_enqueue, merge_items, merge_pending, merge_refusal, merge_status, merge_tick  # noqa: F401,E402,E501
 from .orch_goals import (  # noqa: F401,E402
     BRIEF_SECTIONS, COVERAGE, COVERAGE_LEVELS, brief_problems, goal_new, goal_note, goal_brief, goal_lock, goal_show,
@@ -81,6 +83,7 @@ from .orch_owner import (  # noqa: F401,E402
     adopt as plan_adopt, plan_next, show_lines as plan_show_lines, orphans as orphan_plans, refuse_not_owner,
     effective_owner, derived_owner
 )
+from .orch_person import give as plan_give  # noqa: F401,E402
 from .orch_reqbg import start as req_bg_start, control as req_bg_control, listing as req_bg_list  # noqa: F401,E402
 from .orch_handoff import orphans as handoff_orphans, handoff as plan_handoff  # noqa: F401,E402
 from .recover import run as recover, board_items as recover_items  # noqa: F401,E402

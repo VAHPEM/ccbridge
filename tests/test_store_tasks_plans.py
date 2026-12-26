@@ -119,7 +119,7 @@ def test_store_tasks_plans_a_handoff_stands_when_only_its_log_line_fails(on, tmp
     for name, fn in dict(_caller=lambda: "r/p1", finish=lambda *a: None, _plans=lambda refs, who: ([p], repo), _waits=lambda p: False,
                          first_message=lambda *a: "m", _host=lambda *a: None).items():
         monkeypatch.setattr(orch_give, name, fn)
-    for name, fn in dict(stopped_why=lambda: "", terminal_repos=lambda: {repo: "k"}, free_slots=lambda *a: [2], start_pane=lambda *a: "running",
+    for name, fn in dict(stopped_why=lambda: "", terminal_repos=lambda: {repo: "k"}, new_pane=lambda rows, givers: rows[1], start_pane=lambda *a: "running",
                          started_ours=lambda *a: True, _log=lambda *a: None).items():
         monkeypatch.setattr(orch_give.orch_handoff, name, fn)
     monkeypatch.setattr(orch_comm, "_dir", lambda: tmp_path)

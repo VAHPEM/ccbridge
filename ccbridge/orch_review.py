@@ -11,7 +11,7 @@ import re
 import shlex
 import shutil
 
-from . import box, config, jobs, ledgerio, localmodel, review_check, review_need, review_snap, tasks
+from . import box, config, jobs, ledgerio, localmodel, orch_owner, review_check, review_need, review_snap, review_steps, tasks, testenv_broker
 from .orch_base import OperationFailed, OrchestratorError, refuse_inside_worker
 from .orch_finish import droppings_in, finish_task
 from .orch_problems import _norm, _state, add_problem, set_verify
@@ -30,6 +30,9 @@ CHECKLIST = """# Independent review
   note: "no findings" is a valid outcome; then this passes with no F files
 - [ ] P3: review/findings.json keeps the findings contract (a list, [] when none; id / severity / title / where / demo / tests per finding; each F<n>.md and executable F<n>_demo.sh exists)
   verify: cd "${{BEACON_CANDIDATE:-$PWD}}" && python3 {checker} review
+"""
+STEPS_LINE = """- [ ] P4: review/steps.json gives a verdict on each step without a check command that the spec lists ({ids})
+  verify: cd "${{BEACON_CANDIDATE:-$PWD}}" && python3 {checker} review {ids}
 """
 
 
@@ -70,7 +73,7 @@ def _scope(impl, base="", since=None):
     return ["ONLY this change:", *_diff_lines(d)]
 
 
-def review_spec(impl, focus="", tests=(), base="", since=None, spec=None):
+def review_spec(impl, focus="", tests=(), base="", since=None, spec=None, steps=""):
     """The review task's spec: the facts of this one review (its rules: the `reviewer` pack)."""
     d, wd = impl.data, impl.data["workdir"]
     tl = " ".join(tests) if tests else "(none named: find them with `grep -rl` of the changed files' names in tests/)"
@@ -87,7 +90,7 @@ def review_spec(impl, focus="", tests=(), base="", since=None, spec=None):
         "if a test needs git).", "",
         "## Focus", (focus or "").strip() or "Correctness bugs against the implementer's spec: edge cases, refusals "
         "that change something, lost work, races, invariants of the project's CLAUDE.md, tests that pass without "
-        "the change, 3.9 compatibility.", "",
+        "the change, 3.9 compatibility.", "", *([steps] if steps else []),
         f"## Related tests\n{tl}", ""])
 
 
@@ -105,8 +108,10 @@ def stable_checker():
     return str(dest)
 
 
-def review_checklist():
-    return CHECKLIST.format(checker=shlex.quote(stable_checker()))
+def review_checklist(steps=()):
+    """`steps`: the ids of the steps this review judges too."""
+    checker = shlex.quote(stable_checker())
+    return CHECKLIST.format(checker=checker) + (STEPS_LINE.format(checker=checker, ids=" ".join(steps)) if steps else "")
 
 
 def review_new(cfg, impl, focus="", tests=(), model="", window=True, base="", since_review=None, billing=None):
@@ -126,8 +131,9 @@ def review_new(cfg, impl, focus="", tests=(), model="", window=True, base="", si
     rid = _free_id(impl, title)
     if since:
         since["path"] = impl.p("reviews") / rid / "pre" / f"since-{since['rev']}.patch"
+    text, ids, rec, said = review_steps.ask(cfg, impl)
     spec = review_spec(impl, focus, tests, base, since and dict(since, patch=since["path"]),
-                       spec=impl.p("reviews") / rid / "pre" / "spec.md" if box.on(cfg) or tasks.on() else None)     # no path to it: the box, the store
+                       spec=impl.p("reviews") / rid / "pre" / "spec.md" if box.on(cfg) or tasks.on() else None, steps=text)     # no path to it: the box, the store
     try:        # REQ-20: the implementer's pre-review state, before the review job starts
         review_snap.take(impl, rid, spec, droppings_in(cfg, d["workdir"]))
         if since:
@@ -137,12 +143,14 @@ def review_new(cfg, impl, focus="", tests=(), model="", window=True, base="", si
     except OSError as e:
         review_snap.drop(impl, rid)
         raise OrchestratorError(f"refused: the pre-review snapshot failed ({e}); nothing was created")
+    owner = orch_owner.effective_owner(impl)      # the review belongs to the reviewed task's owner, not the caller
     try:
-        t, lines = create_task(cfg, d.get("repo") or d["workdir"], title, spec, review_checklist(), worktree_mode="yes",
+        t, lines = create_task(cfg, d.get("repo") or d["workdir"], title, spec, review_checklist(ids), worktree_mode="yes",
                                model=model or "", window=window, plan=d.get("plan"), no_ab=True, task_id=rid,
-                               extra={"review_of": impl.id, **({"review_base": base} if base else {}),
+                               extra={"review_of": impl.id, **({"owner": owner} if owner else {}),
+                                      **({"review_base": base} if base else {}),
                                       **({"review_since": since["rev"]} if since else {}),
-                                      **({"billing": billing} if billing else {})})
+                                      **({"billing": billing} if billing else {}), **({review_steps.ASKED: rec} if rec else {})})
     except BaseException:
         if not (config.tasks_dir() / rid).exists():     # no review task: no snapshot either
             review_snap.drop(impl, rid)
@@ -150,7 +158,7 @@ def review_new(cfg, impl, focus="", tests=(), model="", window=True, base="", si
     what = f" of the change since {base[:12]}" if base else f" of the fix round since {since['rev']}" if since else ""
     impl.log_decision("review new", t.id, f"independent review {t.id}{what} started" + (
         f" (focus: {focus.strip()[:200]})" if focus else ""), "review loop")
-    return t, lines + [f"review of {impl.id}: when it ends, `ccbridge review apply {impl.id} --review {t.id}`"]
+    return t, lines + said + [f"review of {impl.id}: when it ends, `ccbridge review apply {impl.id} --review {t.id}`"]
 
 
 def review_skip(cfg, impl, why):
@@ -184,11 +192,12 @@ def _copied(dest):
 
 def _copy(src, dest):
     """review/ without the reviewer's copy of the tree (`review/tree/`) and a `pre/` into the dossier, once, next to
-    the pre-review snapshot (`review_snap`); `findings.json` last, as the marker."""
+    the pre-review snapshot (`review_snap`); `findings.json` last, as the marker. No sockets, FIFOs or devices."""
     if _copied(dest):
         return False
     shutil.copytree(src, dest, symlinks=True, dirs_exist_ok=True, ignore=lambda d, names: [
-        n for n in names if os.path.samefile(d, src) and n in ("tree", "pre", "findings.json")])
+        n for n in names if os.path.samefile(d, src) and n in ("tree", "pre", "findings.json")]
+        + review_snap.special(d, names))
     tmp = os.path.join(dest, "findings.json.tmp")
     shutil.copy2(os.path.join(src, "findings.json"), tmp)
     os.replace(tmp, os.path.join(dest, "findings.json"))
@@ -217,11 +226,12 @@ REPO_PYTHON = ("py=python3; for v in .venv venv; do "
                "if $v/bin/python -m pytest --version >/dev/null 2>&1; then py=$v/bin/python; break; fi; done")
 
 
-def verify_cmd(demo, tests):
+def verify_cmd(demo, tests, testenv=False):
+    """`testenv`: the task is told of `ccbridge test` (`testenv_broker.told`): its tests run in the repository's container."""
     cmd = f"( {on_copy(demo, CANDIDATE)} ) | grep -q '^FIXED'"
     if tests:
-        cmd += (f" && cd {CANDIDATE} && {{ {REPO_PYTHON}; $py -m pytest -q -p no:cacheprovider "
-                + " ".join(map(shlex.quote, tests)) + "; }")
+        run, end = ("ccbridge test -- python", "") if testenv else (f"{{ {REPO_PYTHON}; $py", "; }")
+        cmd += f" && cd {CANDIDATE} && {run} -m pytest -q -p no:cacheprovider " + " ".join(map(shlex.quote, tests)) + end
     return cmd
 
 
@@ -292,6 +302,7 @@ def review_apply(cfg, impl, rev, skips=None, window=True):
 
 def _apply(cfg, impl, rev, src, dest, found, skips, window):
     out = [f"review folder copied to {dest}" if _copy(src, dest) else f"review folder already in {dest}"]
+    out += review_steps.read(impl, rev, found)
     done = dict(((impl.data.get("reviews") or {}).get(rev.id) or {}).get("findings") or {})
     tree, new, added, failed = impl.data["workdir"], [], [], []
     if not found:
@@ -313,7 +324,7 @@ def _apply(cfg, impl, rev, src, dest, found, skips, window):
                 rat = (f"Independent review {rev.id}, finding {fid} ({f['severity']}) at {f['where']}: "
                        f"{_short(open(os.path.join(dest, fid + '.md'), encoding='utf-8').read())} Full text: "
                        f"{dest}/{fid}.md; demo `{demo} <tree>` prints DEFECT on the current code.")
-                pid, note, live = _add(cfg, impl, head, rat, verify_cmd(demo, f["tests"]), why)
+                pid, note, live = _add(cfg, impl, head, rat, verify_cmd(demo, f["tests"], testenv_broker.told(cfg, impl.data)), why)
                 if not pid or note.startswith("NOT finished"):      # not recorded: a retry finishes it
                     failed.append(fid)
                     out.append(f"{fid}: NOT added: {note}" if not pid else f"{fid}: {pid} {head}: {note}")
@@ -333,6 +344,8 @@ def _apply(cfg, impl, rev, src, dest, found, skips, window):
         out.append(f"## Round {n} appended to {impl.where('spec.md')}")
     elif found and not failed:
         out.append(f"{rev.id}: every finding was already applied; no new round")
+    if not (added or failed):
+        out += review_steps.settle(cfg, impl, rev)
     return _after(cfg, impl, rev, out, added, failed, n if new else None, window)
 
 

@@ -1,19 +1,18 @@
 # -*- coding: utf-8 -*-
 """The PTY host of one Terminal-tab pane (`python -m ccbridge.ptyhost PANE_DIR`, started by `termsess.start`).
 
-Detached: `start_new_session`, no inherited pipes, forks once more, the first process exits at once (re-parented
-to launchd, never a zombie of the board server). Reads PANE_DIR/spec.json (argv, cwd, env: the child's COMPLETE env,
-cols, rows, sock), deletes it, spawns the child in a new PTY (own session, its controlling terminal, size set before
-exec, kill tag `proctree.TAG_VAR` in its env), holds the master, serves clients on the Unix socket `sock` (0600).
+Detached: `start_new_session`, no inherited pipes, forks once more, the first process exits at once (never a zombie of
+the board server). Reads PANE_DIR/spec.json (argv, cwd, env: the child's COMPLETE env, cols, rows, sock), deletes it,
+spawns the child in a new PTY (own session, its controlling terminal, size set before exec, kill tag `proctree.TAG_VAR`
+in its env), holds the master, serves clients on the Unix socket `sock` (0600).
 
 Wire format both ways: 1 byte type + 4 bytes big-endian length + payload (`send_msg` / `MsgReader`).
 - host -> client: b"o" output bytes (on connect first the replay ring, the last `RING` bytes, then live output);
-  b"s" JSON {"type": "pty_size", "cols", "rows"}: on connect before each part of the ring the size it was drawn at
-  (G-16 K), the last the size in force; to every client after each b"r" (G-16 J: every viewer draws at it);
-  b"x" JSON {"code": int|null, "state": ...} at the end.
+  b"s" JSON {"type": "pty_size", "cols", "rows"}: on connect before each part of the ring its size (G-16 K), the last
+  the size in force; to every client after each b"r" (G-16 J); b"x" JSON {"code": int|null, "state": ...} at the end.
 - client -> host: b"i" bytes written to the PTY as is (typing: `input.json`, `termhook.typed`; ccbridge itself never
   writes into a pane, review F04); b"r" JSON {"cols", "rows"} (TIOCSWINSZ + SIGWINCH to the foreground group, kept
-  in `sizes`); b"k" stop: kill the child's whole tree (`proctree.kill_tree`, identity-checked).
+  in `sizes`; `termframe.Redraw`); b"k" stop: kill the child's whole tree (`proctree.kill_tree`, identity-checked).
 
 state.json (atomic, 0600): {"state": "running"|"exited"|"stopped", "exit_code", "host_pid", "child_pid", "tag",
 "started", "ended", at the end "sizes": the PTY size over the ring, `termframe.Sizes`}. "exited" = the child ended by
@@ -34,7 +33,7 @@ import sys
 import termios
 import time
 
-from . import billing, proctree, ptymodes, termframe, termhook, traceon
+from . import billing, procenv, proctree, ptymodes, termframe, termhook, traceon
 
 RING = 256 * 1024                 # replay buffer: the last 256 KiB of output
 MSG_MAX = 2 * 1024 * 1024         # one wire message, either way
@@ -100,7 +99,7 @@ def proc_info(pid, until=None):
     except (OSError, subprocess.SubprocessError, ValueError):
         return None
     f = r.stdout.strip().split(None, 5) if r.returncode == 0 else []
-    return (fix(f[:5]), f[5] if len(f) > 5 else "") if len(f) >= 5 else None
+    return procenv.one(int(pid), fix(f[:5]), f[5] if len(f) > 5 else "") if len(f) >= 5 else None
 
 
 def spawn(argv, cwd, env, cols, rows, go):
@@ -141,7 +140,7 @@ class Host:
         self.dir, self.spec = pane_dir, spec
         self.ring = bytearray()
         self.clients = {}                  # socket -> {"rd": MsgReader, "out": bytearray}
-        self.pending_in = bytearray()
+        self.pending_in, self.redraw = bytearray(), termframe.Redraw()
         self.code = self.relay = None      # relay: this session's telemetry (traceon), once started
         self.paused = 0.0                  # accept() failed (EMFILE): listener off until then
         self.typed = [0.0, False, b""]     # input.json last written: [time, draft, last byte] (termhook.typed)
@@ -243,6 +242,7 @@ class Host:
         for kind, data in termframe.replay_parts(self.modes.prefix(len(self.ring)), bytes(self.ring),   # G-16 K
                                                  self.sizes.window(self.modes.total, len(self.ring)), CHUNK):
             self.queue(c, frame(kind, data))                          # each part after the size it was drawn at
+        self.redraw.joined(self.modes, len(self.ring))
 
     def client_read(self, c):
         try:
@@ -290,8 +290,8 @@ class Host:
         if self.master is None:
             return
         try:
-            d = json.loads(payload)
-            fcntl.ioctl(self.master, termios.TIOCSWINSZ, winsize(d["cols"], d["rows"]))
+            d = json.loads(payload)     # checked whole first: `redraw` keeps the payload, and never a refused one
+            fcntl.ioctl(self.master, termios.TIOCSWINSZ, winsize(d["cols"], d["rows"]) and winsize(d["cols"], self.redraw.rows(payload, d["rows"])))
         except (ValueError, KeyError, TypeError, OverflowError, OSError):
             return
         self.sizes.resize(self.modes.total, len(self.ring), d["cols"], d["rows"])
@@ -403,6 +403,8 @@ class Host:
             if self.paused and time.time() >= self.paused:
                 self.paused = 0.0
                 self.sel.register(self.lsock, selectors.EVENT_READ, "listen")
+            if (again := self.redraw.due()):
+                self.resize(again)
             for key, ev in self.sel.select(timeout=0.2):
                 what = key.data
                 if what == "listen":
@@ -418,8 +420,7 @@ class Host:
                     if ev & selectors.EVENT_READ and key.fileobj in self.clients:
                         self.client_read(key.fileobj)
             if self.reap() is not None:
-                if self.master is not None:
-                    self.read_master()                   # what the child wrote before it ended
+                self.read_master()                       # what the child wrote before it ended (no master: nothing)
                 self.finish("exited")
 
 

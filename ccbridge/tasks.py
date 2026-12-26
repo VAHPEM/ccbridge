@@ -23,7 +23,7 @@ import tempfile
 import time
 from pathlib import Path
 
-from . import config, jobs, localmodel, watch_round
+from . import config, jobs, localmodel, repoid, watch_round
 from .orch_trailers import tilde
 
 FINAL = ("done", "abandoned")
@@ -53,7 +53,7 @@ def _on():
         sig = (str(p),)
     if _switch["sig"] != sig:
         try:
-            now = config.load()["store"]
+            now = config.load().get("store")
         except SystemExit:              # a key of a newer ccbridge, a typo: no reason to end a process that only reads a task
             from . import store
             now = store.said(p)
@@ -159,12 +159,10 @@ class Task:
 
     @property
     def jobs(self):
-        out = []
-        for jid in self.data.get("jobs") or []:
-            d = config.jobs_dir() / jid
-            if (d / "meta.json").exists():
-                out.append(jobs.Job(d))
-        return out
+        ids, root = self.data.get("jobs") or [], config.jobs_dir()
+        if on():
+            return [jobs.Job(root / i) for i in jobs._store().known(ids)]
+        return [jobs.Job(root / i) for i in ids if (root / i / "meta.json").exists()]
 
     @property
     def last_job(self):
@@ -262,10 +260,10 @@ class Task:
     def log_decision(self, op, target, text, why, attr=True):
         """One entry; its first body line the caller's pane (`orch_trigger.attribution`: `pane=<repo>:<n>; pane_id=..`
         or `pane=-`) unless `attr` is false (the text carries it: a continue's line)."""
-        from .orch_trigger import attribution
+        from .orch_trigger import attribution, body
         head = ((on() and _store().head()) or attribution()) + "\n" if attr else ""
-        self.append("decisions.md", f"\n## {jobs.now_iso()} · {op} {target}\n{head}"
-                                    f"{text.strip()}\n" + (f"Why: {why.strip()}\n" if why else ""))
+        self.append("decisions.md", f"\n## {jobs.now_iso()} · {body(f'{op} {target}', True)}\n{head}"
+                                    + body(f"{text.strip()}\n" + (f"Why: {why.strip()}\n" if why else "")))
 
     def finding(self, rev, f, res):
         """Store on: finding `f` of review `rev` and what became of it, for lists. Files: only `reviews/<rev>/findings.json`."""
@@ -323,16 +321,16 @@ def utf8_only(text, what="the folder"):
 def new_task(title, task_id=None, draft=False, **data):
     """`task_id`: exactly this id (FileExistsError when it is taken), else a fresh one. Every dossier (task, plan,
     review) records `owner`: the creating orchestrator's identity (`orch_ident`; a string, never a privilege).
-    A title or folder that is not UTF-8 is refused before anything is written (`utf8_only`). `draft`: the caller has more to write and
-    ends it with `Task.save` (store on: nobody else sees the task before)."""
+    A title or folder not in UTF-8 is refused before anything is written. `draft`: the caller ends it with `Task.save`."""
     utf8_only(title, "the title")
-    utf8_only(data.get("repo"))
+    if utf8_only(data.get("repo")) and not on():
+        repoid.meet(data["repo"])
     if "owner" not in data:
         from . import orch_ident
         try:
-            data["owner"] = orch_ident.identity()
+            data["owner"] = orch_ident.owner_now()
         except Exception:  # noqa: BLE001 - `ps` failed: the dossier still gets made
-            data["owner"] = orch_ident.UNKNOWN
+            data["owner"] = orch_ident.nobody()
     base = task_id or new_id_base(title)
     if on():
         t = _store().new_task(Task, title, base, bool(task_id), dict(data, status="new", jobs=[], created=jobs.now_iso(), created_ts=time.time()),

@@ -210,15 +210,7 @@ class EurekaTab(ServerBase):
     # ------------------------------------------------------------------ auth and read-only
     def test_get_auth_refusals(self):
         path = f"/api/term/eurekas?repo={self.key}"
-        st, _, _ = self.req(path, headers={"X-CCB-Token": self.token, "Origin": self.origin})
-        self.assertEqual(st, 401)                                            # no cookie
-        self.assertEqual(self.get(f"?repo={self.key}", Origin="http://evil.example")[0], 403)
-        self.assertEqual(self.get(f"?repo={self.key}", **{"Sec-Fetch-Site": "cross-site"})[0], 403)
-        st, _, _ = self.req(path, headers={"Origin": self.origin, "Cookie": self.cookie})
-        self.assertEqual(st, 403)                                            # no token
-        self.assertEqual(self.get(f"?repo={self.key}", **{"X-CCB-Token": "0" * 64})[0], 403)
-        for host in ("evil.example", f"rebind.example:{self.port}"):
-            self.assertEqual(self.req(path, host=host, headers=self.auth())[0], 403, host)
+        self.locked_out(path)
         self.assertEqual(self.req(path, "POST", headers=self.auth(), body={})[0], 405)
         self.assertEqual(self.get(f"?repo={self.key}")[0], 200)
 

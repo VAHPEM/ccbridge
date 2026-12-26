@@ -1,23 +1,17 @@
 # -*- coding: utf-8 -*-
-"""The run board's server start (`ensure_server`, re-exported by `ledgerio`): serve beacon_runs on
-127.0.0.1:graph_port with `ccbridge.graphserver`, replacing a stale one by the rules in `ensure_server`.
+"""The run board's server start (`ensure_server`, re-exported by `ledgerio`): `ccbridge.graphserver` over beacon_runs, on
+this home's private socket (`boardsock`), replacing a stale one by the rules in `ensure_server`. Linux only.
 
-Started by launchd when it can be: macOS attributes Apple Events (and every TCC request) to a process's
-*responsible process*, inherited through detaching. A board spawned from a caller's tree (a Desktop Commander
-`node`, a Terminal pane, ...) passes that caller's attribution to every pane host it starts, so a pane may never get
-Automation (UTM `vm_status` -1743, Finder). A board the LaunchAgent `com.vahpem.ccbridge.board` starts
-(`cli_autostart`: `bin/ccbridge serve`) is its own responsible process. So when the agent is installed for this
-checkout and this ccbridge home and loaded, the start step is `launchctl kickstart -k gui/<uid>/LABEL` (after the
-stale server is stopped as before), then a wait, outside the graph-server lock (the agent's `serve` takes it), until
-the board answers with this checkout's fingerprint and the pid file and start mark name it. The agent's own run
-(`XPC_SERVICE_NAME` == LABEL, which launchd sets; removed from the server's environment so panes never inherit it) spawns directly, and takes over a board
-that launchd did not start. Not installed / not loaded / kickstart failing / no answer in time: the direct spawn,
-and the result says why. Every start writes `graph-server.start.json` ({pid, launchd, why}); `launchd_row` is
-`ccbridge doctor`'s row for it.
+Started by the systemd user service (`autostart_linux`) when it can be, so that the server and its panes live in the
+service's control group and not in the caller's terminal or app. When the service is installed for this checkout and this
+ccbridge home and loaded, the start step is `systemctl --user restart --no-block` (after the stale server is stopped),
+then a wait, outside the graph-server lock (the service's `serve` takes it), until the board's record says this
+checkout's fingerprint. The service's own run ($CCBRIDGE_BOARD_UNIT, removed from the server's environment so that panes
+never inherit it) starts the server directly, and takes over a board that the service did not start. Not installed, not
+loaded, the restart failing or no answer in time: the direct start, and the result says why.
 
-On Linux the same steps go through the systemd user service (`autostart_linux`): `systemctl --user restart --no-block`
-for the kickstart, $CCBRIDGE_BOARD_UNIT for XPC_SERVICE_NAME, so the server lives in the service's control group and
-not in the caller's terminal or app; `launchd` true in the start record then means "by the service"."""
+Whose board runs, its pid, its code, who started it and why: its record, proven by the kernel (`boardsock.state`). The
+server gets `by` and `why` for it in two variables."""
 import json
 import os
 import signal
@@ -25,67 +19,26 @@ import subprocess
 import sys
 import time
 
-from . import autostart_linux, config, graphserver, jobs
+from . import autostart_linux, boardsock, config, graphserver, jobs, proctree
+
+SPAWN_WAIT = 15.0                # s for a started server to answer
+OTHER_CODE = "the board runs other code; only the main ccbridge checkout replaces it, not {}: left alone"
 
 
-def server_url(cfg):
-    return f"http://127.0.0.1:{int(cfg['graph_port'])}"
-
-
-def _headers(url):
-    import urllib.error
-    import urllib.request
-    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))     # a proxy cannot reach this loopback
+def running():
+    """The record of this home's running board ({pid, code, by, why, ts}), or None: none runs, or nothing that is proven
+    to be it."""
     try:
-        with opener.open(url, timeout=2) as r:
-            return r.headers
-    except urllib.error.HTTPError as e:
-        return e.headers
-    except Exception:  # noqa: BLE001
+        return boardsock.state()
+    except boardsock.NotOwn:
         return None
 
 
-def _probe(url):
-    """-> (None when nothing answers at `url`, True for ccbridge's graph server (its mark header), False for another
-    program or an older ccbridge's plain `http.server` (no Host check); the `X-Ccbridge-Code` header or None)."""
-    h = _headers(url)
-    if h is None:
-        return None, None
-    return h.get(graphserver.MARK) == "1", h.get(graphserver.CODE)
-
-
-def _serving_pid(url):
-    """The pid ccbridge's graph server at `url` names in `X-Ccbridge-Pid`, else None."""
-    h = _headers(url)
-    try:
-        return int(h.get(graphserver.PID)) if h is not None and h.get(graphserver.MARK) == "1" else None
-    except (TypeError, ValueError):
-        return None
-
-
-def _answers(url):
-    return _probe(url)[0]
-
-
-def _old_server(pidfile, port):
-    """The pid in graph-server.pid when it is an older ccbridge's `-m http.server PORT` (to replace), else None."""
-    pid, cmd = graphserver.pid_command(pidfile)
-    return pid if pid and "-m http.server" in cmd and f" {port} " in f" {cmd} " else None
-
-
-def _own_server(pidfile, port):
-    return graphserver.own_server(pidfile, port)
-
-
-# --- launchd ------------------------------------------------------------------------------------------------
-def start_file():
-    return config.home() / "graph-server.start.json"
-
-
+# --- the service --------------------------------------------------------------------------------------------------
 def kick_file():
-    """The kick in flight ({ts, target}): written under graph-server.lock right after `kickstart`, so a second caller
-    waits for that start instead of kicking again (`-k` would kill the first `serve`); the agent's run removes it."""
-    return config.home() / "graph-server.kick.json"
+    """The restart in flight ({ts, target}): written under graph-server.lock right after it was asked for, so a second
+    caller waits for that start instead of asking again; the service's run removes it."""
+    return boardsock.run_dir() / "kick.json"
 
 
 def _kick_in_flight():
@@ -93,275 +46,202 @@ def _kick_in_flight():
         ts = float(json.loads(kick_file().read_text()).get("ts"))
     except (OSError, ValueError, TypeError, AttributeError):
         return False
-    return 0 <= time.time() - ts < launchd_wait()
+    return 0 <= time.time() - ts < service_wait()
 
 
-def read_start():
+def service_wait():
     try:
-        d = json.loads(start_file().read_text())
-        return d if isinstance(d, dict) else {}
-    except (OSError, ValueError):
-        return {}
-
-
-def manager():
-    return "systemd" if autostart_linux.uses_systemd() else "launchd"
-
-
-def under_launchd():
-    """True in the LaunchAgent's own run (launchd sets XPC_SERVICE_NAME to the job's label), or the Linux service's."""
-    if autostart_linux.uses_systemd():
-        return autostart_linux.under_service()
-    from .cli_autostart import LABEL
-    return os.environ.get("XPC_SERVICE_NAME") == LABEL
-
-
-def launchd_wait():
-    try:
-        return max(0.5, float(os.environ.get("CCBRIDGE_LAUNCHD_WAIT") or 20))
+        return max(0.5, float(os.environ.get("CCBRIDGE_SERVICE_WAIT") or 20))
     except ValueError:
         return 20.0
 
 
-def agent_board(pl, home):
-    """-> ((graph_port, real beacon_runs) the agent's run would serve: DEFAULTS, its home's config.json, the
-    plist's environment, never the caller's), or (None, why)."""
+def agent_board(unit, home):
+    """-> (the real beacon_runs that the service's run would serve: DEFAULTS, its home's config.json, the unit's
+    environment, never the caller's; ""), or (None, why)."""
     try:
         with open(os.path.join(home, "config.json"), encoding="utf-8") as fh:
             user = json.load(fh)
     except FileNotFoundError:
         user = {}
     except (OSError, ValueError) as e:
-        return None, f"the agent's config.json is unreadable: {e}"
+        return None, f"the service's config.json is unreadable: {e}"
     cfg = dict(config.DEFAULTS, **(user if isinstance(user, dict) else {}))
-    env = pl.get("EnvironmentVariables") or {}
-    for var, key in dict(config._ENV, CCBRIDGE_GRAPH_PORT="graph_port").items():
+    env = unit.get("EnvironmentVariables") or {}
+    for var, key in config._ENV.items():
         if env.get(var):
             cfg[key] = env[var]
-    try:
-        return (int(cfg["graph_port"]), os.path.realpath(config.expand(str(cfg["beacon_runs"])))), ""
-    except (TypeError, ValueError):
-        return None, f"the agent's graph_port is not a number ({cfg['graph_port']})"
-
-
-def _installed():
-    """-> (the installed agent: its plist, or the Linux unit in the same keys; its name; its target; is it loaded: a
-    function), or (None, why not, None, None)."""
-    from . import cli_autostart as ca
-    if autostart_linux.uses_systemd():
-        name = f"systemd service {autostart_linux.UNIT}"
-        read, target, loaded = autostart_linux.read_unit, autostart_linux.UNIT, autostart_linux.loaded
-    elif sys.platform != "darwin" and not os.environ.get("CCBRIDGE_LAUNCHCTL"):
-        return None, "no launchd on this system", None, None
-    else:
-        name, target, loaded = f"LaunchAgent {ca.LABEL}", f"gui/{os.getuid()}/{ca.LABEL}", ca.loaded
-
-        def read():
-            import plistlib
-            with open(ca.plist_path(), "rb") as fh:
-                return plistlib.load(fh)
-    try:
-        return read(), name, target, loaded
-    except FileNotFoundError:
-        return None, f"{name} not installed (`ccbridge autostart install`)", None, None
-    except Exception as e:  # noqa: BLE001 - unreadable: the direct spawn, say why
-        return None, f"{name}: its file is unreadable: {e}", None, None
+    return os.path.realpath(config.expand(str(cfg["beacon_runs"]))), ""
 
 
 def agent_target(cfg):
-    """-> (`gui/<uid>/LABEL` when the LaunchAgent can start this board, None; why not). It can when launchd exists,
-    the plist runs this checkout's `bin/ccbridge serve`, serves this ccbridge home with this graph_port and
-    beacon_runs (what its run loads, no caller env: review R2 F2), and is loaded."""
+    """-> (the unit when the service can start this board, else None; why not). It can when its file runs this
+    checkout's `bin/ccbridge serve`, serves this ccbridge home with this beacon_runs (what its run loads, no caller env:
+    review R2 F2), and is loaded."""
     from . import cli_autostart as ca
-    pl, name, target, loaded = _installed()
-    if pl is None:
-        return None, name
-    argv = pl.get("ProgramArguments") or [""]
+    name = f"systemd service {autostart_linux.UNIT}"
+    try:
+        unit = autostart_linux.read_unit()
+    except FileNotFoundError:
+        return None, f"{name} not installed (`ccbridge autostart install`)"
+    except Exception as e:  # noqa: BLE001 - unreadable: the direct start, say why
+        return None, f"{name}: its file is unreadable: {e}"
+    argv = unit.get("ProgramArguments") or [""]
     if os.path.realpath(str(argv[0])) != os.path.realpath(ca.program()):
         return None, f"{name} runs another checkout ({argv[0]})"
-    home = (pl.get("EnvironmentVariables") or {}).get("CCBRIDGE_HOME") or os.path.join(
+    home = (unit.get("EnvironmentVariables") or {}).get("CCBRIDGE_HOME") or os.path.join(
         os.path.expanduser("~"), ".ccbridge")
     if os.path.realpath(home) != os.path.realpath(config.home()):
         return None, f"{name} serves another ccbridge home ({home})"
-    board, why = agent_board(pl, home)
-    if board is None:
+    runs, why = agent_board(unit, home)
+    if runs is None:
         return None, why
-    mine = (int(cfg["graph_port"]), os.path.realpath(config.expand(str(cfg["beacon_runs"]))))
-    if board != mine:
-        return None, (f"{name} would serve port {board[0]} / runs {board[1]}, this start wants port "
-                      f"{mine[0]} / runs {mine[1]} (set by the environment?)")
-    if not loaded():
+    mine = os.path.realpath(config.expand(str(cfg["beacon_runs"])))
+    if runs != mine:
+        return None, f"{name} would serve the runs {runs}, this start wants {mine} (set by the environment?)"
+    if not autostart_linux.loaded():
         return None, f"{name} not loaded (`ccbridge autostart install`)"
-    return target, ""
+    return autostart_linux.UNIT, ""
 
 
-def _kickstart(target):
-    from . import cli_autostart as ca
-    if autostart_linux.uses_systemd():
-        return autostart_linux.systemctl("restart", "--no-block", target)
-    return ca._launchctl("kickstart", "-k", target)
-
-
-def _recorded(pid):
-    """True when graph-server.pid and graph-server.start.json both name `pid`."""
-    try:
-        named = int((config.home() / "graph-server.pid").read_text().split()[0])
-    except (OSError, ValueError, IndexError):
-        return False
-    return named == pid and read_start().get("pid") == pid
-
-
-def _wait_current(url, seconds, want):
-    """Wait for the board launchd starts: it answers with this checkout's fingerprint `want` AND the start record
-    names it (`_spawn` writes the record after the answer; without this, `doctor` right after a start read the old
-    one)."""
+def _wait_current(seconds, want):
+    """Wait for the board that the service starts: its record says this checkout's fingerprint `want`."""
     end = time.monotonic() + seconds
     while True:
-        ours, code = _probe(url + "/")
-        if ours and code == want and _recorded(_serving_pid(url + "/")):
+        rec = running()
+        if rec and rec.get("code") == want:
             return True
         if time.monotonic() >= end:
             return False
-        time.sleep(0.2)
+        time.sleep(0.1)
 
 
-def launchd_row(cfg):
-    """`ccbridge doctor`'s row: -> (level, detail) on whether the running board was started by launchd."""
-    url, port = server_url(cfg), int(cfg["graph_port"])
-    if not _answers(url + "/"):
-        return "INFO", f"no ccbridge board answers on {url}"
-    pid, st = _own_server(config.home() / "graph-server.pid", port), read_start()
-    if pid and st.get("pid") == pid and st.get("launchd"):
-        return "OK", f"yes (pid {pid})"
+def service_row(cfg):
+    """`ccbridge doctor`'s row: -> (level, detail) on whether the running board belongs to the service."""
+    st, fix = autostart_linux.state(), autostart_linux.RESTART
+    said, rec = f"service {autostart_linux.state_text(st)}", running()
     target, why = agent_target(cfg)
-    fix = (f"launchctl kickstart -k {target}" if target else "ccbridge autostart install")
-    how = st.get("why") if pid and st.get("pid") == pid else "started before the start mark existed"
-    return "WARN", (f"no (pid {pid or '?'}: {how or 'direct spawn'}): its panes cannot get macOS Automation "
-                    f"(e.g. UTM vm_status -1743, Finder); fix: `{fix}` (the agent's run takes the board over"
-                    + (f"; {why}" if why else "") + ")")
+    if not target or st.get("UnitFileState") != "enabled":
+        return "WARN", f"{why or 'the service does not start by itself'}; {said}; fix: `ccbridge autostart install`"
+    if not rec:
+        return "WARN", f"no ccbridge board answers at {boardsock.path()}; {said}; fix: `{fix}`"
+    if rec.get("by") == "systemd":
+        return "OK", f"yes (pid {rec['pid']}, socket {boardsock.path()}); {said}"
+    return "WARN", (f"no (pid {rec['pid']}: {rec.get('why') or 'direct start'}): it belongs to the program that called "
+                    f"ccbridge and may end with it; {said}; fix: `{fix}` (it takes the board over)")
 
 
-# --- start ----------------------------------------------------------------------------------------------------
+# --- start --------------------------------------------------------------------------------------------------------
 def ensure_server(cfg):
-    """Serve beacon_runs on 127.0.0.1:graph_port (`ccbridge.graphserver`: 403 to a foreign Host header; started
-    detached once). Replaced: ccbridge's own server (graph-server.pid names it and its mark header answers) running
-    code other than this checkout's (`X-Ccbridge-Code` != `graphserver.current_code()`, none from a server older than
-    the header) when this is the main ccbridge checkout (`graphserver.main_checkout`: never a task worktree or a
-    copy), and an older ccbridge's plain http.server; another program on the port is left alone. Under
-    `graph-server.lock`, so two callers never both start or stop one; the wait for launchd's start is outside it.
-    -> (base url, what happened)."""
+    """The board of this home runs (started detached once). Replaced: one running code other than this checkout's (its
+    record's `code` != `graphserver.current_code()`) when this is the main ccbridge checkout
+    (`graphserver.main_checkout`: never a task worktree or a copy). Under `graph-server.lock`, so two callers never both
+    start or stop one; the wait for the service's start is outside it. -> what happened, one line; "not started" is in
+    it when no board runs."""
+    if not proctree._linux():
+        return f"not started: {boardsock.LINUX_ONLY}"
     config.home().mkdir(parents=True, exist_ok=True, mode=0o700)
     lock = config.home() / "graph-server.lock"
     want = graphserver.current_code()     # never this process's own `fingerprint()`: its code may predate the checkout
     with jobs.locked(lock):
-        url, what, kicked = _ensure_server(cfg, want=want)
+        what, kicked = _ensure_server(cfg, want)
     if not kicked:
-        return url, what
-    wait = launchd_wait()
-    if _wait_current(url, wait, want):
-        return url, what + f"started by {manager()}"
+        return what
+    wait = service_wait()
+    if _wait_current(wait, want):
+        return what + "started by systemd"
     with jobs.locked(lock):
-        url, more, _ = _ensure_server(cfg, why=f"{manager()}'s run did not answer with this code within {wait:g}s",
-                                      want=want)
-    return url, what + more
+        more, _ = _ensure_server(cfg, want, why=f"systemd's run did not answer with this code within {wait:g}s")
+    return what + more
 
 
-def _stop_stale(pid, url):
-    """SIGTERM ccbridge's graph server `pid`, wait until the port lets go. -> None, or why nothing is started."""
+def _stop(pid):
+    """SIGTERM this home's board `pid`, wait until it let go: the kernel frees its lock when the process has ended.
+    -> None, or why nothing is started."""
     try:
-        os.kill(pid, signal.SIGTERM)
-    except OSError as e:          # gone meanwhile, or not ours to signal
+        with boardsock.connect(timeout=2) as s:      # held open: the pid is the live board's, not a reused one
+            if boardsock.peer(s)[0] != pid:
+                return f"pid {pid} was replaced meanwhile"
+            os.kill(pid, signal.SIGTERM)
+    except boardsock.Stopped:
+        pass                      # it ended by itself
+    except (OSError, boardsock.NotOwn) as e:          # gone meanwhile, or not ours to signal
         return f"pid {pid} could not be stopped: {e}"
     for _ in range(30):
-        if _answers(url + "/") is None:
+        if _lock_free():
             return None
         time.sleep(0.1)
-    return None if _answers(url + "/") is None else f"pid {pid} did not stop"
+    return None if _lock_free() else f"pid {pid} did not stop"
 
 
-def _ensure_server(cfg, why=None, want=None):
-    """-> (url, what, kicked: launchd was asked to start it, the caller waits). `why` set: no kickstart (the
-    retry after launchd's run did not answer), the direct spawn says it. `want`: this checkout's fingerprint
-    (`graphserver.current_code()`, computed when None)."""
-    root = config.expand(cfg["beacon_runs"])
+def _lock_free():
+    try:
+        return boardsock.let_go()
+    except OSError:
+        return False
+
+
+def _ensure_server(cfg, want, why=None):
+    """-> (what, kicked: the service was asked to start it, the caller waits). `why` set: the service is not asked (the
+    retry after its run did not answer), the direct start says it. `want`: this checkout's fingerprint."""
+    root, own = config.expand(cfg["beacon_runs"]), autostart_linux.under_service()
     os.makedirs(root, exist_ok=True)
-    if under_launchd():
-        kick_file().unlink(missing_ok=True)       # the kick this run answers is no longer in flight
-    url, port = server_url(cfg), int(cfg["graph_port"])
-    pidfile = config.home() / "graph-server.pid"
-    ours, code = _probe(url + "/")
+    if own:
+        kick_file().unlink(missing_ok=True)       # the restart that this run answers is no longer in flight
+    try:
+        here = boardsock.state()
+    except boardsock.NotOwn as e:                 # something holds the socket: a second server could not start
+        return f"not started: {e}", False
     replaced = ""
-    if ours and code == (want or graphserver.current_code()):
-        old = _own_server(pidfile, port) if under_launchd() else None
-        st = read_start()
-        if not old or (st.get("pid") == old and st.get("launchd")) or not graphserver.main_checkout(cfg):
-            return url, "already running", False
-        why_stop = _stop_stale(old, url)      # the agent's run takes over a board launchd did not start
+    if here and here.get("code") == want:
+        if not own or here.get("by") == "systemd" or not graphserver.main_checkout(cfg):
+            return "already running", False
+        why_stop = _stop(here["pid"])             # the service's run takes over a board that it did not start
         if why_stop:
-            return url, f"port {port}: the board {manager()} did not start: {why_stop}: left alone", False
-        replaced = f"took over the board {manager()} did not start (pid {old}); "
-    elif ours:
+            return f"the board systemd did not start: {why_stop}: left alone", False
+        replaced = f"took over the board systemd did not start (pid {here['pid']}); "
+    elif here:
         if not graphserver.main_checkout(cfg):
-            return url, (f"port {port}: ccbridge's graph server runs other code; only the main ccbridge checkout "
-                         f"replaces it, not {config.repo_root()}: left alone"), False
-        old = _own_server(pidfile, port)
-        if old is None:
-            return url, (f"port {port}: a ccbridge graph server runs other code, but graph-server.pid does not name "
-                         "it: left alone (stop it, then run `ccbridge graph` again)"), False
-        why_stop = _stop_stale(old, url)
+            return OTHER_CODE.format(config.repo_root()), False
+        why_stop = _stop(here["pid"])
         if why_stop:
-            return url, f"port {port}: the graph server running other code: {why_stop}: not started", False
-        replaced = f"replaced the graph server running other code (pid {old}); "
-    elif ours is False:
-        old = _old_server(pidfile, port)
-        if old is None:
-            return url, f"port {port} is taken by another program (not ccbridge's graph server): not started", False
-        why_stop = _stop_stale(old, url)
-        if why_stop:
-            return url, f"port {port} is taken ({why_stop}): not started", False
-        replaced = f"replaced the old server without a Host check (pid {old}); "
-    launchd = under_launchd()
-    if not launchd and why is None:
-        if _kick_in_flight():                    # another caller's kick: wait for it, never `-k` it (R2 F1)
-            return url, replaced + f"waited for the {manager()} start in flight; ", True
+            return f"the board running other code: {why_stop}: not started", False
+        replaced = f"replaced the board running other code (pid {here['pid']}); "
+    if not own and why is None:
+        if _kick_in_flight():                    # another caller's: wait for that start, never ask twice (R2 F1)
+            return replaced + "waited for the systemd start in flight; ", True
         target, why = agent_target(cfg)
         if target:
-            rc, out = _kickstart(target)
+            rc, out = autostart_linux.systemctl("restart", "--no-block", target)
             if rc == 0:
                 jobs.write_json(kick_file(), {"ts": time.time(), "target": target})
-                return url, replaced, True
-            how = "systemctl --user restart" if autostart_linux.uses_systemd() else "launchctl kickstart"
-            why = f"{how} {target} failed ({rc}): {out}"
-    return url, replaced + _spawn(url, port, root, pidfile, launchd, why), False
+                return replaced, True
+            why = f"systemctl --user restart {target} failed ({rc}): {out}"
+    return replaced + _spawn(root, own, why), False
 
 
-def _spawn(url, port, root, pidfile, launchd, why):
+def _spawn(root, own, why):
     log = graphserver.open_log(config.home() / "graph-server.log")      # 0600 (review R1 F2)
     env = dict(os.environ, PYTHONPATH=str(config.repo_root()))
-    env.pop("XPC_SERVICE_NAME", None)        # panes must never look like the agent's own run
-    if autostart_linux.under_service():
+    env[boardsock.BY_VAR] = "systemd" if own else "direct"
+    env[boardsock.WHY_VAR] = "" if own else why or "direct start"
+    if own:                                    # panes must never look like the service's own run
         for k in autostart_linux.SERVICE_VARS:
             env.pop(k, None)
-    p = subprocess.Popen([sys.executable, "-m", "ccbridge.graphserver", str(port), root],
+    p = subprocess.Popen([sys.executable, "-m", "ccbridge.graphserver", root],
                          stdin=subprocess.DEVNULL, stdout=log, stderr=log, env=env,
                          start_new_session=True, close_fds=True, cwd=str(config.repo_root()))
     log.close()
-    how = f" (by {manager()})" if launchd else (f" (directly: {why})" if why else "")
+    how = " (by systemd)" if own else (f" (directly: {why})" if why else "")
     end = time.monotonic() + SPAWN_WAIT
-    while _serving_pid(url + "/") != p.pid:    # named only once the child itself answers (review R2 F1)
+    while (running() or {}).get("pid") != p.pid:       # named only once the child itself answers (review R2 F1)
         if p.poll() is not None:
             return f"not started{how}: the server exited ({p.returncode}; see graph-server.log)"
         if time.monotonic() >= end:
             _stop_child(p)
             return f"not started{how}: no answer within {SPAWN_WAIT:g}s (stopped it; see graph-server.log)"
         time.sleep(0.1)
-    pidfile.write_text(f"{p.pid}\n")
-    jobs.write_json(start_file(), {"pid": p.pid, "launchd": launchd, "why": "" if launchd else why or "direct spawn",
-                                   "ts": time.time()})
     return "started" + how
-
-
-SPAWN_WAIT = 15.0
 
 
 def _stop_child(p):

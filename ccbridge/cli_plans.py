@@ -112,6 +112,11 @@ def cmd_plan_adopt(args):
     return 0
 
 
+def cmd_plan_give(args):
+    print("\n".join(orchestrator.plan_give(args.plan, args.person, args.why)))
+    return 0
+
+
 def cmd_plan_next(args):
     print("\n".join(orchestrator.plan_next(args.plan, args.text)))
     return 0
@@ -184,6 +189,11 @@ def add_plan_parsers(psub):
     p.add_argument("plan")
     p.add_argument("--why", required=True, help="logged in the plan's decisions.md (at least 8 characters)")
     p.set_defaults(fn=cmd_plan_adopt)
+    p = psub.add_parser("give", help="give your open plan, with its open tasks and reviews, to another person")
+    p.add_argument("plan")
+    p.add_argument("person", help="a person's id (any orchestrator of theirs then adopts it) or a name of theirs, like ana:app:x")
+    p.add_argument("--why", help="told to the new owner, logged in decisions.md")
+    p.set_defaults(fn=cmd_plan_give)
     p = psub.add_parser("next", help="set the plan's next action (one line, at most 300 characters): what to do next")
     p.add_argument("plan")
     p.add_argument("text")
@@ -191,7 +201,7 @@ def add_plan_parsers(psub):
     p = psub.add_parser("orphans", help="every orphan plan, all repos; `suggested`: its owner is a pane "
                         "orchestrator whose pane is gone (read-only)")
     p.set_defaults(fn=cmd_plan_orphans)
-    p = psub.add_parser("handoff", help="start a NEW Claude Code pane (first free slot 1-5 of the plan's repo) that "
+    p = psub.add_parser("handoff", help="start a NEW Claude Code pane (in a free slot 1-5 of the plan's repo) that "
                         "adopts an orphan plan and runs it to its end; --mine: your own plans, now")
     p.add_argument("plan", nargs="+")
     p.add_argument("--mine", action="store_true", help="hand over plans you own (Ve in a plain shell: anybody's), all of "

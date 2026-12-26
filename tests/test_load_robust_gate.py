@@ -2,8 +2,7 @@
 """The role gate on a busy machine: whether an Eureka (or Overview) pane's host is above the caller is asked of `ps`,
 and a `ps` can fail or be too late. The caller of these tests is a real process under a real PTY host; one look after
 the other is made to fail (the n-th only, or every one). Unknown must mean no: a command that pane may not run stays
-refused, never let through as the Factory's, and the board's login address stays
-unprinted. A caller under no such pane is still let through (or shown the address) when that is known."""
+refused, never let through as the Factory's. A caller under no such pane is still let through when that is known."""
 import argparse
 import json
 import os
@@ -14,140 +13,122 @@ from unittest import mock
 
 from term_helpers import ROOT, TermBase, wait_until
 
-from ccbridge import (cli_term, cli_watch, config, eureka_role, orch_base, orchestrator, overview_ids, proctree, ptyhost,
+from ccbridge import (cli_watch, config, eureka_role, orch_base, orchestrator, overview_ids, proctree, ptyhost,
                       termsess, watch_cursor, webterm)
 
 CAP = 120      # seconds; bounds a hang only, the wait ends on the probe's answer
 
-PROBE = r"""
-import argparse, json, os, sys
+PARTS = 8      # processes of one probe that ask at the same time
+
+# The start of the probe. `cases(todo)` answers {case: a function} in PARTS processes, forked from the probe and so under
+# the same real pane host: one after the other they took over a minute on a busy machine, each case has several `ps`.
+# A part that fails says why on the pane, and there is no answer at all.
+START = r"""
+import argparse, contextlib, io, json, os, sys, traceback
 from pathlib import Path
 from unittest import mock
 sys.path.insert(0, sys.argv[1])
-from ccbridge import cli_term, eureka_role, jobs, orch_base, proctree, ptyhost
-state = Path(sys.argv[3]) / "state.json"
+from ccbridge import eureka_role, jobs, orch_base, proctree, ptyhost
+out, state, PARTS = Path(sys.argv[2]), Path(sys.argv[3]) / "state.json", int(sys.argv[4])
 for name in ("CLAUDECODE", proctree.TAG_VAR):
     os.environ.pop(name, None)
 got = {}
+LOOKS = ((ptyhost, "proc_info"), (proctree, "ps_table"), (jobs, "_ps_rows"))
 
 def failing(real, only=None):
     n = [0]
     def look(*a, **k):
         n[0] += 1
         return None if only in (None, n[0]) else real(*a, **k)
-    look.count = n
     return look
 
-def gate(label):
-    for env in ({}, {"CLAUDECODE": "1"}):
-        with mock.patch.dict(os.environ, env):
-            for what in ("eureka", "board"):
-                args = argparse.Namespace(command=what, eureka_cmd="open" if what == "eureka" else None)
-                try:
-                    eureka_role.gate(args)
-                    res = "passed"
-                except orch_base.OrchestratorError:
-                    res = "refused"
-                got[f"{label}{' in Claude Code' if env else ''}: {what}"] = res
+def cases(todo):
+    names, kids = list(todo), []
+    sys.stdout.flush()
+    for i in range(PARTS):
+        part = out.with_suffix(f".part{i}")
+        pid = os.fork()
+        if not pid:
+            code = 1
+            try:
+                part.write_text(json.dumps({c: todo[c]() for c in names[i::PARTS]}))
+                code = 0
+            except BaseException:
+                traceback.print_exc()
+                sys.stderr.flush()
+            finally:
+                os._exit(code)
+        kids.append((pid, part))
+    ended = [os.waitpid(pid, 0)[1] for pid, part in kids]
+    if any(ended):
+        sys.exit(f"a part of the probe failed: {ended}")
+    for pid, part in kids:
+        got.update(json.loads(part.read_text()))
+    assert set(names) <= set(got)
 
-gate("every look works")
-LOOKS = ((ptyhost, "proc_info"), (proctree, "ps_table"), (jobs, "_ps_rows"))
-for mod, name in LOOKS:
-    for n in (None, 1, 2, 3, 4):
-        real = getattr(mod, name)
-        for env in ({}, {"CLAUDECODE": "1"}):
-            for what in ("eureka", "board"):
-                args = argparse.Namespace(command=what, eureka_cmd="open" if what == "eureka" else None)
-                with mock.patch.dict(os.environ, env), mock.patch.object(mod, name, failing(real, n)):
-                    try:
-                        eureka_role.gate(args)
-                        res = "passed"
-                    except orch_base.OrchestratorError:
-                        res = "refused"
-                got[f"{name} {n or 'always'} fails{' in Claude Code' if env else ''}: {what}"] = res
-with mock.patch.object(ptyhost, "proc_info", failing(None)), mock.patch.object(proctree, "ps_table", failing(None)), \
-        mock.patch.object(jobs, "_ps_rows", failing(None)):
-    gate("no ps works")
-table = proctree.ps_table()
-with mock.patch.object(proctree, "ps_table", lambda until=None: {p: r for p, r in table.items() if p != os.getpid()}):
-    gate("the caller is not listed")
-doc = state.read_text()
-jobs.write_json(state, dict(json.loads(doc), host_start=None))
-gate("the host's start was not recorded")
-state.write_text(doc)
-gate("every look works again")
-out = Path(sys.argv[2])
-out.with_suffix(".tmp").write_text(json.dumps(got))
-os.replace(out.with_suffix(".tmp"), out)
+def each_look(ask):
+    # {case: a function}: every look works, one fails, none works, the caller is not in the table
+    table = proctree.ps_table()
+    unlisted = (proctree, "ps_table", lambda until=None: {p: r for p, r in table.items() if p != os.getpid()})
+    todo = ask("every look works")
+    for mod, name in LOOKS:
+        for n in (None, 1, 2, 3, 4):
+            todo.update(ask(f"{name} {n or 'always'} fails", (mod, name, n)))
+    todo.update(ask("no ps works", *[(mod, name, None) for mod, name in LOOKS]))
+    todo.update(ask("the caller is not listed", unlisted))
+    return todo
+
+def patched(st, patches):
+    for mod, name, how in patches:
+        st.enter_context(mock.patch.object(mod, name, how if callable(how) else failing(getattr(mod, name), how)))
+
+def without_a_start(ask):
+    # alone: it changes the state file that every case reads
+    doc = json.loads(state.read_text())
+    jobs.write_json(state, dict(doc, host_start=None))
+    cases(ask("the host's start was not recorded"))
+    jobs.write_json(state, doc)        # whole or not at all: `under` reads it all the time
+
+def say():
+    out.with_suffix(".tmp").write_text(json.dumps(got))
+    os.replace(out.with_suffix(".tmp"), out)
 """
 
-
-LOGIN = r"""
-import argparse, contextlib, io, json, os, sys
-from pathlib import Path
-from unittest import mock
-sys.path.insert(0, sys.argv[1])
-from ccbridge import boardproof, cli_remote, cli_term, jobs, orch_base, proctree, ptyhost, termauth
-state = Path(sys.argv[3]) / "state.json"
-for name in ("CLAUDECODE", proctree.TAG_VAR):
-    os.environ.pop(name, None)
-got, secret = {}, termauth.ensure_secret()
-
-def failing(real, only=None):
-    n = [0]
-    def look(*a, **k):
-        n[0] += 1
-        return None if only in (None, n[0]) else real(*a, **k)
-    return look
-
-def ask(label, *patches):
-    for what, fn, args in (
-            ("open", cli_term.term_open, argparse.Namespace(port=9127, print=False, rotate=False)),
-            ("open --print", cli_term.term_open, argparse.Namespace(port=9127, print=True, rotate=False)),
-            ("remote setup", cli_remote.remote_setup, argparse.Namespace(port=9127, dry_run=False))):
-        said = io.StringIO()
+PROBE = START + r"""
+def gate(label, *patches):
+    def one(env, what):
+        args = argparse.Namespace(command=what, eureka_cmd="open" if what == "eureka" else None)
         with contextlib.ExitStack() as st:
-            for mod, name, only in patches:
-                st.enter_context(mock.patch.object(mod, name, failing(getattr(mod, name), only)))
-            st.enter_context(mock.patch.object(cli_term, "open_in_browser", lambda url, hidden=False: None))
-            st.enter_context(mock.patch.object(boardproof, "host", lambda *a, **k: "127.0.0.1"))     # no board runs here
-            st.enter_context(mock.patch.object(cli_remote, "find_tailscale", lambda: "tailscale"))
-            st.enter_context(mock.patch.object(cli_remote, "dns_name", lambda cli: ("mac.example.ts.net", None)))
-            st.enter_context(mock.patch.object(cli_remote, "run_serve", lambda *a, **k: (0, "", "", "", False)))
-            st.enter_context(contextlib.redirect_stdout(said))
+            st.enter_context(mock.patch.dict(os.environ, env))
+            patched(st, patches)
             try:
-                fn(args)
-            except orch_base.OrchestratorError as e:
-                print(e)
-        got[f"{label}: {what}"] = "shown" if secret in said.getvalue() else "hidden"
+                eureka_role.gate(args)
+                return "passed"
+            except orch_base.OrchestratorError:
+                return "refused"
+    return {f"{label}{' in Claude Code' if env else ''}: {what}": lambda env=env, what=what: one(env, what)
+            for env in ENVS for what in ("eureka", "board")}
 
-LOOKS = ((ptyhost, "proc_info"), (proctree, "ps_table"), (jobs, "_ps_rows"))
-ask("every look works")
-for mod, name in LOOKS:
-    for n in (None, 1, 2, 3, 4):
-        ask(f"{name} {n or 'always'} fails", (mod, name, n))
-ask("no ps works", *[(mod, name, None) for mod, name in LOOKS])
-table = proctree.ps_table()
-with mock.patch.object(proctree, "ps_table", lambda until=None: {p: r for p, r in table.items() if p != os.getpid()}):
-    ask("the caller is not listed")
-doc = state.read_text()
-jobs.write_json(state, dict(json.loads(doc), host_start=None))
-ask("the host's start was not recorded")
-state.write_text(doc)
-out = Path(sys.argv[2])
-out.with_suffix(".tmp").write_text(json.dumps(got))
-os.replace(out.with_suffix(".tmp"), out)
+ENVS = [{"CLAUDECODE": "1"} if x == "in Claude Code" else {} for x in sys.argv[6:]]
+if sys.argv[5] == "looks":
+    cases(each_look(gate))
+else:
+    without_a_start(gate)
+    cases(gate("every look works again"))
+say()
 """
 
 
 class PaneBase(TermBase):
-    def under(self, key, repo, pane, probe=PROBE):
-        """What `probe` found in a process under the real PTY host of that pane: {case: answer}."""
+    def under(self, key, repo, pane, probe, *what):
+        """What `probe` found in a process under the real PTY host of that pane: {case: answer}. `what`: "looks" (one look
+        or all of them fail) or "start" (the host's start was not recorded), then the environments."""
         out = self.tmp / "said.json"
         d = termsess.pane_dir(key, pane)
 
         def cmd(repo_path, pane, *, fresh=False):
-            return {"argv": [sys.executable, "-c", probe, str(ROOT), str(out), str(d)], "cwd": str(self.repo),
+            return {"argv": [sys.executable, "-c", probe, str(ROOT), str(out), str(d), str(PARTS), *what],
+                    "cwd": str(self.repo),
                     "env": dict(os.environ, PYTHONDONTWRITEBYTECODE="1")}
         termsess.start(key, repo, pane, command=cmd)
         self.addCleanup(termsess.stop, key, pane)
@@ -170,17 +151,36 @@ class PaneBase(TermBase):
 
 
 class LoadRobustGate(PaneBase):
-    def check(self, said):
+    # each pane, environment and kind of case is a test of its own: none takes long on a busy machine
+    def check(self, said, cases):
         self.assertEqual({c for c, r in said.items() if c.endswith(": eureka") and r != "refused"}, set())
         self.assertEqual({c for c, r in said.items() if c.endswith(": board") and r != "passed"}, set())   # a read
-        self.assertGreater(len(said), 60)
+        self.assertEqual(len(said), cases)
+
+    def eureka(self, *what):
+        real = os.path.realpath(self.repo)
+        return self.under(webterm.repo_key(real), real, 7, PROBE, *what)
+
+    def overview(self, *what):
+        return self.under(overview_ids.key(), str(overview_ids.home(create=True)), overview_ids.PID, PROBE, *what)
 
     def test_load_robust_eureka_gate_refuses_an_eureka_whichever_look_fails(self):
-        real = os.path.realpath(self.repo)
-        self.check(self.under(webterm.repo_key(real), real, 7))
+        self.check(self.eureka("looks", "plain"), 36)
+
+    def test_load_robust_eureka_gate_refuses_an_eureka_in_claude_code_whichever_look_fails(self):
+        self.check(self.eureka("looks", "in Claude Code"), 36)
+
+    def test_load_robust_eureka_gate_refuses_an_eureka_whose_hosts_start_is_not_recorded(self):
+        self.check(self.eureka("start", "plain", "in Claude Code"), 8)
 
     def test_load_robust_eureka_gate_refuses_the_overview_pane_whichever_look_fails(self):
-        self.check(self.under(overview_ids.key(), str(overview_ids.home(create=True)), overview_ids.PID))
+        self.check(self.overview("looks", "plain"), 36)
+
+    def test_load_robust_eureka_gate_refuses_the_overview_pane_in_claude_code_whichever_look_fails(self):
+        self.check(self.overview("looks", "in Claude Code"), 36)
+
+    def test_load_robust_eureka_gate_refuses_the_overview_pane_whose_hosts_start_is_not_recorded(self):
+        self.check(self.overview("start", "plain", "in Claude Code"), 8)
 
     def gate(self):
         env = {k: v for k, v in os.environ.items() if k not in ("CLAUDECODE", proctree.TAG_VAR)}
@@ -245,36 +245,6 @@ class LoadRobustGate(PaneBase):
         with mock.patch.object(watch_cursor, "GONE_S", 0):
             self.assertEqual(len(self.watch(0, watch_cursor.File("factory", "s:1"))[0][1]), 1)
             self.assertEqual(self.watch(2, watch_cursor.File("factory", "s:1")), [(False, []), (False, []), (True, [])])
-
-
-class LoadRobustLogin(PaneBase):
-    """The board's login address (it carries the secret) is not printed under a pane, nor when nobody can tell."""
-
-    def test_load_robust_login_is_hidden_under_a_pane_whichever_look_fails(self):
-        real = os.path.realpath(self.repo)
-        for pane in (0, 1):                                                    # a plain shell's pane, a Claude pane
-            with self.subTest(pane=pane):
-                (self.tmp / "said.json").unlink(missing_ok=True)
-                said = self.under(webterm.repo_key(real), real, pane, LOGIN)
-                self.assertEqual({c for c, r in said.items() if r != "hidden"}, set())
-                self.assertEqual(len(said), 57)
-
-    def in_session(self):
-        env = {k: v for k, v in os.environ.items() if k not in ("CLAUDECODE", proctree.TAG_VAR)}
-        with mock.patch.dict(os.environ, env, clear=True):
-            return cli_term.in_session()
-
-    def test_load_robust_login_is_shown_to_a_known_outsider(self):
-        self.assertFalse(self.in_session())                                    # no pane at all
-        p = self.other_pane(pane=0)
-        self.assertFalse(self.in_session())
-        with mock.patch.object(ptyhost, "proc_info", return_value=None):       # who is above is known all the same
-            self.assertFalse(self.in_session())
-        with mock.patch.object(proctree, "ps_table", return_value=None):
-            self.assertTrue(self.in_session())
-            p.kill()
-            p.wait()
-            self.assertFalse(self.in_session())                                # its host is gone: nobody is under it
 
 
 if __name__ == "__main__":

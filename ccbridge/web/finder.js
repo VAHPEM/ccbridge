@@ -191,7 +191,7 @@
   }
 
   if (node) { module.exports = { create, indexOf, search, tokens }; return; }
-  const finder = create({ document, fetch: window.fetch.bind(window), setTimeout: window.setTimeout.bind(window) });
+  const finder = create({ document, fetch: window.ccbTransport.request, setTimeout: window.setTimeout.bind(window) });
   document.addEventListener("keydown", finder.onKey, true);           // before every other handler
   window.Finder = { open: finder.open, close: finder.close };
 })();

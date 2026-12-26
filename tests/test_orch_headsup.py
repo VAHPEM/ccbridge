@@ -50,6 +50,10 @@ def msgs():
     return [json.loads(x) for x in p.read_text(encoding="utf-8").splitlines()]
 
 
+def state():
+    return json.loads((config.orch_dir() / "headsup.json").read_text())
+
+
 def queued(title, owner, holds=(), ago=60, **more):
     t = tasks.new_task(title, owner=owner, holds=list(holds), **more)
     t.update(status="queued", queued_ts=time.time() - ago, waiting_for=list(holds) or None)
@@ -77,6 +81,27 @@ def test_hold_wait_tells_waiter_once_with_holder_status_place_and_aging(home, mo
         assert part in t, (part, t)
     assert orch_headsup.step(cfg()) == 0 and len(msgs()) == 1          # never twice
     assert len(msgs()) == 1                                             # the holder: not higher, nothing
+
+
+def test_hold_wait_free_task_behind_utm_tells_both(home, monkeypatch):
+    """The lab's three machines and `utm` shut each other out: the task that waits names no `utm` itself."""
+    machines = ["kali", "ubuntu-desktop", "windows-desktop"]
+    for held, wanted, more, name in ((["utm"], machines, {}, "utm"), (machines, ["utm"], {}, "utm"),
+                                     ([], machines, {"allow_labhand": True}, "lab tools")):
+        holder = tasks.new_task("beta work", owner=B)
+        j = Job("j-hold", holder.id)
+        j.meta.update(more, holds=held)
+        monkeypatch.setattr(jobs, "recorded_live", lambda j=j: [(j, j.meta)])
+        monkeypatch.setattr(jobs, "holds_now", lambda job: list(job.meta["holds"]))
+        monkeypatch.setattr(jobs, "lives_here", lambda job, m: True)
+        before = len(msgs())
+        w = queued("alpha work", A, wanted)
+        assert orch_headsup.step(cfg()) == 1
+        (m,) = msgs()[before:]
+        assert m["to"] == [A, B] and w.id in m["text"] and holder.id in m["text"]
+        assert f"waits for the hold {name}, " in m["text"] and f"1 of 1 in line for {name}" in m["text"]
+        assert orch_headsup.step(cfg()) == 0
+        w.update(status="done", queued_ts=None)
 
 
 def test_hold_holder_told_when_waiter_first_and_higher(home, monkeypatch):
@@ -130,20 +155,20 @@ def test_hold_dedupe_survives_restart_and_is_pruned_when_wait_ends(home, monkeyp
     holding(monkeypatch, "ollama", holder)
     w = queued("alpha work", A, ["ollama"])
     orch_headsup.step(cfg())
-    st = json.loads((config.orch_dir() / "headsup.json").read_text())
+    st = state()
     assert any(w.id in k for k in st["threads"])
     orch_headsup.step(cfg())                                       # a fresh read of the state: a restart
     assert len(msgs()) == 1
     w.update(status="active", waiting_for=None)                    # the wait ended: the thread stays (both open)
     orch_headsup.step(cfg())
-    assert any(w.id in k for k in json.loads((config.orch_dir() / "headsup.json").read_text())["threads"])
+    assert any(w.id in k for k in state()["threads"])
     holding(monkeypatch, "ollama", holder, jid="j-new")            # a new holder job, same hold: nothing new
     w.update(status="queued")
     orch_headsup.step(cfg())
     assert len(msgs()) == 1
     holder.update(status="done")                                   # a task closed: the thread is dropped
     orch_headsup.step(cfg())
-    assert json.loads((config.orch_dir() / "headsup.json").read_text())["threads"] == {}
+    assert state()["threads"] == {}
 
 
 # --- 2. job slots ----------------------------------------------------------------------------------------------
@@ -347,10 +372,10 @@ def test_overlap_checkout_mode_diffs_against_head_and_closed_tasks_drop(repo, qu
     orch_headsup.step(cfg(), now=now)
     (m,) = msgs()
     assert co.id in m["text"] and "f4.py" in m["text"]
-    assert list(json.loads((config.orch_dir() / "headsup.json").read_text())["threads"])
+    assert list(state()["threads"])
     wt.update(status="done")
     orch_headsup.step(cfg(), now=now + 400)
-    assert json.loads((config.orch_dir() / "headsup.json").read_text())["threads"] == {}
+    assert state()["threads"] == {}
 
 
 # --- 4. hook, dedupe, off switch -------------------------------------------------------------------------------

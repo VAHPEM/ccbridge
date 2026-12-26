@@ -176,5 +176,36 @@ def _store_on(client):
     box.on = lambda cfg=None: False
 
 
+WAITS_ENV = "CCBRIDGE_TEST_WAITS"       # "FILE:JOBS": see `_note_waits`
+
+
+def _note_waits(path, jobs):
+    """A line in `path` for each time this process began to look for the store's server after a brake had asked a job in the folder `jobs`
+    to stop, and waited for it (`store.open_connection` slept) instead of taking its absence as the answer."""
+    import glob
+    from ccbridge import jobbrake, store
+    real, slept = store.open_connection, []
+
+    class Clock:
+        def __getattr__(self, name):
+            return getattr(time, name)
+
+        def sleep(self, s):
+            slept.append(s)
+            time.sleep(s)
+
+    def open_connection(*a, **k):
+        asked, before = glob.glob(os.path.join(jobs, "*", jobbrake.ASKED)), len(slept)
+        try:
+            return real(*a, **k)
+        finally:
+            if asked and len(slept) > before:
+                with open(path, "a") as fh:
+                    fh.write(f"{os.getpid()}\n")
+    store.time, store.open_connection = Clock(), open_connection
+
+
 if os.environ.get(STORE_ENV):
     _store_on(os.environ[STORE_ENV])
+if os.environ.get(WAITS_ENV):
+    _note_waits(*os.environ[WAITS_ENV].split(":", 1))

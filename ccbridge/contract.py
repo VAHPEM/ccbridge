@@ -147,6 +147,11 @@ PAUSE_WAIT_RULE = ("A script of yours that loads the CPU or GPU for more than ab
                    "between two items (files, batches) and saves its progress after each, so that a game on this machine stops "
                    "it without losing anything.")
 
+# A task session whose repository is in config `test_env` (`testenv_broker.told`); at most 45 words.
+TEST_ENV_RULE = ("Run this repository's tests with `ccbridge test -- <command>` (example: `ccbridge test -- python -m pytest -q "
+                 "tests/test_x.py`): in a networkless container, the tree as it is now; a changed `tests/container/` or "
+                 "`inputs` counts only after merge: say so in the ledger.")
+
 
 def spec_text(spec, limit=16000):
     """The task's specification as `beacon_prompt` puts it in."""
@@ -155,13 +160,15 @@ def spec_text(spec, limit=16000):
         spec[:limit] + f"\n… (cut at {limit} characters; the rest is in the task's spec.md)"
 
 
-def beacon_prompt(task_id, spec, limit=16000, note="", handoff="", logfilter=False, advice="", mast="", holds=(), node="builder"):
-    """`node`'s rules (`worker_rules`) + spec appended to a task session; then `mast` (the --repo-test rules,
+def beacon_prompt(task_id, spec, limit=16000, note="", handoff="", logfilter=False, advice="", mast="", holds=(), node="builder", testenv=False):
+    """`node`'s rules (`worker_rules`) + spec appended to a task session; then `TEST_ENV_RULE` (`testenv`), `mast` (the --repo-test rules,
     `orch_mast.repo_test_paragraph`), the log filter section (`logfilter`: A/B feature applied to this job), `advice` (the coach's `pretask advise`, A/B feature advice), `handoff` (the coach's `handoff
     status`, A/B feature handoff) and `note` (from `task continue --note`) go last; empty ones add nothing."""
     out = PACKED.format(pack=worker_rules(node), task_id=task_id, spec=spec_text(spec, limit))
     if holds:
         out = out.rstrip("\n") + "\n\n" + PAUSE_WAIT_RULE.format(path=_BIN) + "\n"
+    if testenv:
+        out = out.rstrip("\n") + f"\n\n{TEST_ENV_RULE}\n"
     if (mast or "").strip():
         rule = log_rule()
         out = out.replace(rule, rule + MAST_LOG_LINE, 1).rstrip("\n") + "\n\n" + mast.strip() + "\n"

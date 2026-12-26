@@ -36,8 +36,9 @@ class PlanBase(TaskBase):
     def new_plan(self, *more):
         ck = self.tmp / "plan.md"
         ck.write_text("# Plan\n- [ ] P1 run both suites\n")
+        before = {t.id for t in tasks.all_tasks()}
         self.cc("plan", "new", "--checklist", str(ck), "--workdir", str(self.repo), *more)
-        t = tasks.resolve()
+        t = self.only_new_task(before)
         nid = self.cc("plan", "add", t.id, "P1", "run the suites").stdout.split()[-1]
         self.cc("plan", "evidence", t.id, nid, "suites ran", "--content", "all passed")
         return t

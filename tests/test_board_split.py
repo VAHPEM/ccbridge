@@ -18,7 +18,7 @@ MAX_LINES = 500
 # what board.js exported to node before the split: the test hooks keep their names
 HOOKS = """createApp validRunId validProblemId validProject iconClass runIcon nodeWord parseWave stripTitle runApi safeHref
 nextDelay normalizeRuns normalizeGraph planOf tasksOfPlan problemsOf childrenOf waveColumns planLayout chunk COL_MAX
-unlinkedTasks repoRuns sideCounts matchText runMatches tabTitle parseRoute takeSecret routeHash runRoute fmtDur fmtWhen
+unlinkedTasks repoRuns sideCounts matchText runMatches tabTitle parseRoute routeHash runRoute fmtDur fmtWhen
 fmtAgo fmtCtx sparkLevels progressText shortHome nodeLog nodeDecisions timelineItems isRunning needSentence
 handlingSentence handlingChip isCliHint pageOf liveDur PAGE_ROWS normalizeEureka eurekaFor
 budgetText statusWord fmtTokens normTokens termProject repoPlans DONE_PLANS ALERT_CHIP
@@ -39,7 +39,7 @@ class BoardSplitFiles(WebBase):
 
     def test_board_split_files_small_and_all_listed(self):
         on_disk = sorted(n for n in os.listdir(WEB) if re.fullmatch(r"board.*\.js", n))
-        self.assertEqual(sorted(n for n in BOARD_JS if n not in ADDON_JS), on_disk)
+        self.assertEqual(sorted(n for n in BOARD_JS if n not in ADDON_JS), on_disk + ["transport.js"])
         for name in ADDON_JS:                         # an add-on: on disk, listed, small, but no board_* file
             self.assertIn(name, BOARD_JS)
             self.assertTrue(os.path.isfile(os.path.join(WEB, name)), name)

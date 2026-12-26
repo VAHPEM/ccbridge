@@ -24,6 +24,7 @@ until the last one is gone) and `--new-session` (it would leave the process grou
 terminal to protect). Standard library only."""
 import glob
 import os
+import select
 import stat
 import struct
 import subprocess
@@ -174,16 +175,98 @@ def argv(run, home=None, cwd=None, seccomp=None, create=False):
     return out + ["--chdir", os.path.realpath(cwd or os.getcwd()), "--"] + list(run)
 
 
-def popen(run, home=None, cwd=None, create=True, **kw):
-    """`subprocess.Popen` of `run` in the sandbox. RuntimeError / OSError when it cannot start: never unconfined."""
-    code = bpf()
-    fd = os.memfd_create("ccbridge-seccomp")
+# bwrap takes over every mount under `/`, one after the other, and ends with exit 1 when one of them goes meanwhile ("Unable to
+# apply mount flags ... Invalid argument"): Docker makes and drops a /tmp/containerd-mount<n> for each container. Nothing of
+# the run has begun then, so it is started again, this many starts in all (`box.popen` too)
+STARTS = 5
+START_S = 20.0                       # it stands in about 0.05 s; later than this the caller waits for the run itself
+AGAIN = "ccbridge: the sandbox did not stand, nothing had begun: started again\n"
+# the last step inside: says on the fd argv[1] that the sandbox stands, waits for the caller's word on argv[2] (none when he was
+# interrupted: then nothing runs), and becomes the run, which gets neither fd. argv[3]: "=" and the caller's LC_CTYPE, "" without
+# one: Python itself sets it in a C locale. A program without a `#!` line goes to /bin/sh, as with C's execvp (bwrap's own)
+_BEGIN = """
+import errno, os, signal, sys
+say, go, lc, cmd = int(sys.argv[1]), int(sys.argv[2]), sys.argv[3], sys.argv[4:]
+os.environ.pop("LC_CTYPE", None)
+if lc: os.environ["LC_CTYPE"] = lc[1:]
+try: os.write(say, b"1")
+except OSError: pass
+if os.read(go, 1) != b"1": sys.exit(1)
+os.close(say)
+os.close(go)
+for s in (signal.SIGPIPE, signal.SIGXFSZ): signal.signal(s, signal.SIG_DFL)
+why = None
+for p in [cmd[0]] if "/" in cmd[0] else [os.path.join(d, cmd[0]) for d in os.get_exec_path()]:
     try:
+        try: os.execv(p, cmd)
+        except OSError as e:
+            if e.errno != errno.ENOEXEC: raise
+            os.execv("/bin/sh", ["/bin/sh", p, *cmd[1:]])
+    except (FileNotFoundError, NotADirectoryError) as e: why = why or e
+    except OSError as e: why = e if why is None or isinstance(why, (FileNotFoundError, NotADirectoryError)) else why
+sys.exit(f"{cmd[0]}: {why}")
+"""
+
+
+def popen(run, home=None, cwd=None, create=True, **kw):
+    """`subprocess.Popen` of `run` in the sandbox, once that stands (`STARTS`). RuntimeError / OSError when it cannot start:
+    never unconfined. A sandbox that fails each time: its last process, ended, with bwrap's own words."""
+    for left in reversed(range(STARTS)):
+        p, stands = _start(run, home, cwd, create, kw)
+        if stands or not left or p.wait() != 1:              # 1: bwrap's own failure; a stop's signal gives another code
+            return p
+        for fh in (p.stdin, p.stdout, p.stderr):
+            if fh:
+                fh.close()
+        say_again(kw)
+
+
+def say_again(kw):
+    """`AGAIN` after the failed bwrap's own words, where the caller (`Popen`'s arguments `kw`) keeps them: a file or his own output."""
+    to, own = kw.get("stderr"), 2
+    if to == subprocess.STDOUT:
+        to, own = kw.get("stdout"), 1
+    if to in (subprocess.PIPE, subprocess.DEVNULL):
+        return
+    try:
+        os.write(own if to is None else to if isinstance(to, int) else to.fileno(), AGAIN.encode())
+    except (OSError, ValueError):                            # a full disk, a closed file: the start itself goes on
+        pass
+
+
+def _start(run, home, cwd, create, kw):
+    """One start. -> (the process, False when it ended before the run began)"""
+    code, env = bpf(), kw.get("env")
+    lc = (os.environ if env is None else env).get("LC_CTYPE")
+    fds = [os.memfd_create("ccbridge-seccomp")]
+    p = None
+    try:
+        fds += os.pipe()
+        fds += os.pipe()
+        fd, stood, say, go, word = fds
         os.write(fd, code)
         os.lseek(fd, 0, os.SEEK_SET)
-        return subprocess.Popen(argv(run, home, cwd, fd, create), cwd=cwd, pass_fds=(fd,), **kw)
+        begin = [sys.executable, "-I", "-S", "-c", _BEGIN, str(say), str(go), "" if lc is None else "=" + lc]
+        p = subprocess.Popen(argv(begin + list(run), home, cwd, fd, create), cwd=cwd, pass_fds=(fd, say, go), **kw)
+        fds.remove(say)
+        os.close(say)
+        stands = not select.select([stood], [], [], START_S)[0] or os.read(stood, 1) != b""
+        os.write(word, b"1")                                 # `go` is open here too: never a broken pipe
+        return p, stands
+    except BaseException:
+        if p is not None:                                    # interrupted while it waited: nobody would know the process
+            fds.remove(word)
+            os.close(word)                                   # no word: the last step inside ends, and the sandbox with it
+            try:
+                p.wait(5)                                    # not killed at once: a bwrap without its parent can wait for ever
+            except subprocess.TimeoutExpired:
+                from . import proctree
+                proctree.kill_tree(p)
+                p.wait()
+        raise
     finally:
-        os.close(fd)
+        for x in fds:
+            os.close(x)
 
 
 # the limits, looked at from inside: prints each one that does not hold (nothing is written, nothing connected)

@@ -7,10 +7,10 @@ import json
 import os
 import re
 
-from . import billing, config, leanstart, mergeq
+from . import apikey, config, leanstart, repoid
 
-CCB_NAMES = ("config.json", "tasks", "jobs", "races", "cleanup", "resources.lock", "graph-server.pid",
-             "graph-server.log", "briefs", "reviews", "evidence", "term", "mast-stage")
+CCB_NAMES = ("config.json", "tasks", "jobs", "races", "cleanup", "resources.lock",
+             "graph-server.log", "briefs", "reviews", "evidence", "term", "mast-stage", "run", os.path.basename(apikey.path()))
 
 
 def _x(p):
@@ -124,8 +124,7 @@ WRITE_OPS = (">", "tee ", "cp ", "mv ", "rm ", "dd ", "ln ", "install ", "trunca
 def bash_max_chars(repo, cfg=None):
     """Config `worker_bash_max_output` (repo name -> chars) for `repo` -> the `bashOutputMaxChars` cap; 0 = off
     (repo not listed, or a value not an int in 4000..128000)."""
-    n = ((config.load() if cfg is None else cfg).get("worker_bash_max_output") or {}).get(mergeq.name_of(repo)) \
-        if repo else 0
+    n = repoid.setting((config.load() if cfg is None else cfg).get("worker_bash_max_output"), repo, 0, strict=False)
     return n if type(n) is int and 4000 <= n <= 128000 else 0
 
 
@@ -137,12 +136,13 @@ def worker_settings(mcp_opt_in=False, bash_hook=None, own_path=None, repo=None, 
     (`write_worker_settings`) that the hook reads for these deny rules, the file `own_path` denied too (Read is
     allowed: the hook and the worker may read it). `repo`: the job's repo (`meta["repo"]`): its config cap
     (`bash_max_chars`), above 0, is `bashOutputMaxChars` in the JSON. `api_helper`: `apiKeyHelper` (`billing`; Claude
-    Code runs it, not the Bash tool, whose Keychain reads are denied: best effort, Mast is the only OS boundary). `meta`: the job's
+    Code runs it, not the Bash tool, whose reads of the stored key are denied: best effort, Mast is the only OS boundary). `meta`: the job's
     meta, for what its role leaves out (`leanstart.job_settings`; None: a plain worker's)."""
     deny = term_secret_rules() + term_bash_rules() + worker_mcp_rules(opt_in=mcp_opt_in) + \
         [f"{t}({r})" for r in _rule_paths(str(config.home() / "launchlog.jsonl")) for t in ("Edit", "Write")] + \
         ["Bash(*launchlog.jsonl*)"] + relay_rules() + \
-        [f"Bash(*{p}*)" for p in (billing.SERVICE, "find-generic-password", "dump-keychain")]   # best effort, as above
+        [f"Bash(*{p}*)" for p in (*apikey.deny_bash(), "find-generic-password", "dump-keychain")] + \
+        [f"{t}({r})" for p in apikey.paths() for r in _rule_paths(p) for t in ("Read", "Edit")]   # the API key: best effort
     if own_path:
         home = _home_form(own_path)
         deny += [f"{tool}({r})" for r in _rule_paths(own_path) for tool in ("Edit", "Write")] + \

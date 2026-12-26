@@ -6,7 +6,7 @@ import os
 import re
 import time
 
-from . import config, jobs, orch_comm, orch_ident, tasks
+from . import config, jobs, orch_comm, orch_ident, repoid, tasks
 from .orch_base import OperationFailed, OrchestratorError, refuse_inside_worker
 
 NEXT_MAX = 300
@@ -17,7 +17,7 @@ MOVING = "moving.json"          # a handoff's move while it is under way (`move`
 _CTRL = re.compile("[\x00-\x1f\x7f-\x9f\u061c\u200b-\u200f\u2028-\u202e\u2060-\u2069\ufeff\ud800-\udfff]")
 _TOP = ("answer", "verify", "accept", "reject", "pick", "reopen", "lead")
 _TASK = ("continue", "finish", "abandon", "hold", "note", "ask-ve")
-_PLAN_FREE = ("new", "show", "decisions", "adopt", "next", "orphans", "handoff")  # read-only / own checks
+_PLAN_FREE = ("new", "show", "decisions", "adopt", "next", "orphans", "handoff", "give")  # read-only / own checks
 
 
 def _own():
@@ -59,7 +59,10 @@ def plan_members(p):
 # --- the guard ----------------------------------------------------------------------------------------------------
 def refuse_not_owner(t, me=None):
     """After an adopt (`adopted` on the governing plan): a write op by anyone but the plan's owner is refused, one
-    line. Ve's shell (`unknown`) is never refused. Before any adopt: no enforcement."""
+    line. One's own shell (`unknown`) is never refused. Before any adopt: no enforcement. Another person's plan or task:
+    always refused, in a shell too (`orch_person.refuse`)."""
+    from . import orch_person
+    orch_person.refuse(t, None if me in (None, orch_ident.UNKNOWN) else orch_ident.person_of(me))
     p = _own().plan_task(t) or t
     pd = p.data
     a = pd.get("adopted")
@@ -87,7 +90,10 @@ def _target(args):
 
 
 def guard(args):
-    """`cli.main`, before the handler: refuse the old owner's write op on an adopted plan or its tasks."""
+    """`cli.main`, before the handler: refuse the old owner's write op on an adopted plan or its tasks, and anybody's on
+    another person's."""
+    from . import orch_person
+    orch_person.guard(args)
     ref = _target(args)
     if not isinstance(ref, str) or not ref:
         return
@@ -226,13 +232,13 @@ def _belongs(me, my_repo, repo):
     """Does `me` orchestrate `repo` (a realpath)? A pane: its repo. An app: `orch status --repo` declared it, or it
     owns an open dossier there. -> how, or None."""
     if my_repo:
-        return "its pane's repo" if os.path.realpath(my_repo) == repo else None
+        return "its pane's repo" if repoid.same(my_repo, repo) else None
     rec = orch_comm.statuses().get(me) or {}
-    if isinstance(rec.get("repo"), str) and rec["repo"] and os.path.realpath(rec["repo"]) == repo:
+    if isinstance(rec.get("repo"), str) and rec["repo"] and repoid.same(rec["repo"], repo):
         return "declared by `orch status --repo`"
     for t in tasks.all_tasks():
         d = t.data
-        if d.get("owner") == me and os.path.realpath(d.get("repo") or "") == repo and t.status() not in tasks.FINAL:
+        if d.get("owner") == me and repoid.same(d.get("repo"), repo) and t.status() not in tasks.FINAL:
             return f"owns the open dossier {t.id}"
     return None
 
@@ -250,7 +256,8 @@ def adopt(plan_ref, why, now=None):
         raise OrchestratorError(f"refused: an adopt needs an orchestrator identity; {orch_ident.HOW}")
     p = plan_of(plan_ref)
     before = p.data.get("adopted")
-    from . import orch_give
+    from . import orch_give, orch_person
+    orch_person.refuse(p)                   # another person's is no orphan of ours, whatever its owner does
     own, cfg = _own(), config.load()
     d0 = orch_comm._dir()
     with jobs.locked(d0 / "adopt.lock"):
@@ -288,7 +295,7 @@ def adopt(plan_ref, why, now=None):
     text = f"your plan {p.id} was adopted by {me} at {ts}: {why}"
     from . import logs
     for fn in ((lambda: orch_comm.post(old, text)) if orch_ident.valid(old) else None,
-               lambda: orch_comm.post(f"repo:{os.path.basename(repo) or 'root'}", text),
+               lambda: orch_comm.post(f"repo:{repoid.name(repo)}", text),
                lambda: logs.write(f"plan {p.id} adopted by {me} from {old}: {why}"[:400], repo=repo or None,
                                   source="orchestrator")):
         try:

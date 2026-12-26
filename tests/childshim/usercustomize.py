@@ -8,7 +8,10 @@ paths from that file (never from the environment) and patches `ccbridge.ext` / `
 
 The patch: `ext.plugin_dir(name)` answers the checkout for a plugin whose config gives no path of its own (the
 default would follow the test's temporary HOME); a configured path stays as it is. `siblings.main_checkout()` answers
-None, so no test finds the real repositories beside this checkout (`~/<name>` in its own HOME instead). The child also
+None, so no test finds the real repositories beside this checkout (`~/<name>` in its own HOME instead).
+`boardserver._spawn` starts no run board unless `CCBRIDGE_TEST_BOARD` is set: `req new`, `plan new`, a task's start and
+`watch` start this home's board when none runs, and a test that does not look at it would leave it behind. A test that
+wants one asks with `board_http.allow_board`, which also ends it. The child also
 keeps the user site it would have had without PYTHONUSERBASE (pytest may live there)."""
 import importlib.abc
 import json
@@ -18,6 +21,8 @@ import sys
 import threading
 
 MARK = "_plugin_checkouts"
+BOARD = "CCBRIDGE_TEST_BOARD"        # set: this test wants real boards (`board_http.allow_board`)
+NO_BOARD = "not started: a test that wants a board asks for it (tests/board_http.py: allow_board)"
 _BUSY = threading.local()
 
 
@@ -47,15 +52,30 @@ def patch_siblings(mod):
         mod.main_checkout.real = real
 
 
+def patch_board(mod):
+    """`_spawn` is asked last, after the running board and the service: every way to start one passes it."""
+    real = mod._spawn
+    if hasattr(real, "real"):
+        return
+
+    def _spawn(*a, **kw):
+        return real(*a, **kw) if os.environ.get(BOARD) else NO_BOARD
+
+    _spawn.real = real
+    mod._spawn = _spawn
+
+
 class Finder(importlib.abc.MetaPathFinder):
-    """Patches `ccbridge.ext` / `ccbridge.siblings` right after it is executed, whichever path it is imported from."""
+    """Patches `ccbridge.ext` / `siblings` / `boardserver` right after it is executed, whichever path it is imported from."""
 
     def __init__(self, paths):
-        self.paths = dict(paths)
+        paths = dict(paths)
+        self.patches = {"ccbridge.ext": lambda mod: patch(mod, paths), "ccbridge.siblings": patch_siblings,
+                        "ccbridge.boardserver": patch_board}
         setattr(self, MARK, True)
 
     def find_spec(self, fullname, path, target=None):
-        if fullname not in ("ccbridge.ext", "ccbridge.siblings") or getattr(_BUSY, "on", False):     # re-entered by another such finder
+        if fullname not in self.patches or getattr(_BUSY, "on", False):     # re-entered by another such finder
             return None
         _BUSY.on = True
         try:
@@ -69,14 +89,11 @@ class Finder(importlib.abc.MetaPathFinder):
                 continue
             spec = f.find_spec(fullname, path, target)
             if spec is not None and spec.loader is not None:
-                orig, paths = spec.loader.exec_module, self.paths
+                orig, then = spec.loader.exec_module, self.patches[fullname]
 
                 def exec_module(module, _orig=orig):
                     _orig(module)
-                    if fullname == "ccbridge.siblings":
-                        patch_siblings(module)
-                    else:
-                        patch(module, paths)
+                    then(module)
                 spec.loader.exec_module = exec_module
                 return spec
         return None
@@ -88,6 +105,8 @@ def install(paths):
         patch(ext, paths)
     if "ccbridge.siblings" in sys.modules:
         patch_siblings(sys.modules["ccbridge.siblings"])
+    if "ccbridge.boardserver" in sys.modules:
+        patch_board(sys.modules["ccbridge.boardserver"])
     sys.meta_path[:] = [f for f in sys.meta_path if not getattr(f, MARK, False)]     # one finder: the newest paths
     sys.meta_path.insert(0, Finder(paths))
 

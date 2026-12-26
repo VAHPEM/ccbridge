@@ -11,6 +11,7 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+from board_http import BoardConnection, allow_board  # noqa: E402
 from test_ccbridge import ROOT, Base  # noqa: E402
 
 from ccbridge import tasks, termlaunch  # noqa: E402
@@ -41,10 +42,26 @@ class TaskBase(Base):
         self.ck = self.tmp / "ck.md"
         self.ck.write_text("# Make work.txt\n- [ ] P1 write work.txt\n")
 
+    def only_new_task(self, before):
+        """The task (or plan) that is not in `before`. Not "the latest": ids of one second sort by their title."""
+        new = [t for t in tasks.all_tasks() if t.id not in before]
+        self.assertEqual(len(new), 1, [t.id for t in new])
+        return new[0]
+
+    def graph(self, tid):
+        """The run's graph as the board serves it."""
+        c = BoardConnection(timeout=5)
+        try:
+            c.request("GET", f"/api/run/{tid}.json")
+            return json.loads(c.getresponse().read())
+        finally:
+            c.close()
+
     def new_task(self, repo=None, extra_env=None, *more):
+        before = {t.id for t in tasks.all_tasks()}
         out = self.cc("task", "new", "--repo", str(repo or self.repo), "--spec", str(self.spec),
                       "--checklist", str(self.ck), *more, extra_env=extra_env).stdout
-        return tasks.resolve(), out
+        return self.only_new_task(before), out
 
     SETTLING = ("ask", "pending", "propose")     # fake-beacon scenarios whose session ends by itself after its write
     HOLDS = ("FAKE_BEACON_WAIT_FILE", "FAKE_BEACON_PROPOSE_FILE", "FAKE_BEACON_AFTER_SAVE_HOLD", "FAKE_BEACON_SLEEP")
@@ -355,20 +372,19 @@ class TestParallel(TaskBase):
 
 class TestPlans(TaskBase):
     def test_plan_tracks_the_orchestrators_own_work_and_serves_the_graph(self):
-        import urllib.request
+        allow_board(self.addCleanup, self.home, self.env)
         ck = self.tmp / "plan.md"
         ck.write_text("# My plan\n- [ ] P1 check the VMs\n- [ ] P2 write the report\n")
         out = self.cc("plan", "new", "--checklist", str(ck), "--workdir", str(self.repo)).stdout
         t = tasks.resolve()
         self.assertEqual(t.status(), "plan")
-        url = t.data["graph_url"]            # the run board's link to the plan
-        base = f"http://127.0.0.1:{self.env['CCBRIDGE_GRAPH_PORT']}"
+        url = t.data["graph_url"]            # the command that shows the plan
         self.assertIn(f"run board: {url}", out)
-        self.assertEqual(url, f"{base}/#/r/{self.repo.name}/plan/{t.id}")
+        self.assertEqual(url, f"ccbridge app open {t.id}")
         end = time.time() + 60               # the graph server `plan new` started may still be coming up (loaded Mac)
         while True:
             try:
-                graph = json.loads(urllib.request.urlopen(f"{base}/api/run/{t.id}.json", timeout=5).read())
+                graph = self.graph(t.id)
                 break
             except OSError:
                 if time.time() > end:
@@ -388,7 +404,7 @@ class TestPlans(TaskBase):
         self.assertIn("1 candidate(s) to verify", self.cc("board").stdout)
         self.cc("verify", t.id, "P2", "--accept", "--why", "read the report")
         self.assertIn("plan complete", self.cc("board").stdout)
-        graph = json.loads(urllib.request.urlopen(f"{base}/api/run/{t.id}.json", timeout=5).read())
+        graph = self.graph(t.id)
         self.assertIn({"id": "P2", "kind": "problem", "status": "done", "title": "P2 write the report"},
                       graph["nodes"])                      # the graph was rewritten after each write
         led = self.ledger(t)

@@ -7,7 +7,7 @@ import sys
 import time
 from pathlib import Path
 
-from . import config, jobs, stream, winstart
+from . import config, jobs, stream
 
 _COLORS = (("⚙", "36"), ("  ↳ ERROR", "31"), ("  │   ↳ ERROR", "31"), ("  ↳", "2"), ("  │   ↳", "2"),
            ("Claude:", "1"), ("  │ Claude:", "1"), ("■", "32"), ("▶", "35"), ("⛔", "31"), ("⟳", "33"),
@@ -166,8 +166,9 @@ WAIT_FOR_ENTER = "printf '\\n(this window only watches the job; press Enter to c
 
 def window_script(job, autoclose=True):
     """The window's view.command. With `autoclose`, once the view ends (the job ended) the script
-    asks `_window close` to close this window (see windows.py); if the job is still running (the
+    asks `_window close` to close this window (see macos/windows.py); if the job is still running (the
     view was interrupted) or autoclose is off, it waits for Enter instead."""
+    from .macos import winstart
     py = shlex.quote(sys.executable)
     env = f"export PYTHONPATH={shlex.quote(str(config.repo_root()))}\n"
     if os.environ.get("CCBRIDGE_HOME"):
@@ -184,11 +185,12 @@ def window_script(job, autoclose=True):
 
 def open_window(job, autoclose=True):
     """Open a background Terminal window that follows the job: view.command, started through the
-    shared ccbridge.terminal settings and launcher (winstart.py: nothing typed, no focus taken, no
+    shared ccbridge.terminal settings and launcher (macos/winstart.py: nothing typed, no focus taken, no
     Automation permission). Closing the window does not touch the job; with `autoclose` the window closes
     itself when the job ends."""
     if sys.platform != "darwin":
         return False, "not macOS"
+    from .macos import winstart
     script = job.p("view.command")
     # Written to a new file then renamed: a window already running the old script (sh reads
     # its script as it goes) keeps reading the old file.

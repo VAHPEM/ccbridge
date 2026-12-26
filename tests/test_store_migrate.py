@@ -105,7 +105,7 @@ def test_store_migrate_refuses_a_worker(store_db, monkeypatch):
 def test_store_migrate_numbers_and_the_owner_text():
     assert [n for n, _ in store_schema.MIGRATIONS] == list(range(1, store_schema.LATEST + 1))
     d = os.path.join(store_cluster.ROOT, "ccbridge")
-    having = [f for f in os.listdir(d) if f.endswith(".py")
+    having = [f for f in os.listdir(d) + ["macos/" + x for x in os.listdir(os.path.join(d, "macos"))] if f.endswith(".py")
               and re.search(r'"[^"\n]*\bSET (LOCAL )?ROLE\b', open(os.path.join(d, f), encoding="utf-8").read())]
     assert having == ["store_migrate.py"]
 

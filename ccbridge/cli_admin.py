@@ -6,7 +6,7 @@ import shutil
 import subprocess
 import sys
 
-from . import __version__, billing, config, jobs, logs, orchestrator, proctree, tasks, untrusted, windows, winprofile, winstart
+from . import __version__, billing, config, jobs, logs, orchestrator, proctree, tasks, untrusted
 from .orchestrator import OrchestratorError
 from .cli_base import UsageError, _executable, find_claude
 
@@ -14,6 +14,7 @@ from .cli_base import UsageError, _executable, find_claude
 def cmd_cleanup(args):
     if not args.dry_run:
         orchestrator.refuse_inside_worker()     # closing windows acts for Ve
+    from .macos import windows      # at the command's start: Linux loads it for `cleanup` only
     rep = windows.cleanup(dry_run=args.dry_run)
     for line in windows.report_lines(rep, args.dry_run):
         print(line)
@@ -32,7 +33,8 @@ def cmd_cleanup(args):
 
 
 def cmd_window_internal(args):
-    """Hidden `_window`: steps run inside Terminal windows (see windows.py)."""
+    """Hidden `_window`: steps run inside Terminal windows (see macos/windows.py)."""
+    from .macos import windows
     if args.op == "close":
         return windows.close_job_window(jobs.resolve(args.job), args.tty)
     if args.op == "wait":
@@ -185,7 +187,7 @@ LINUX_PROGRAMS = (      # program (None: `proctree.PS`), the Debian / Kali packa
     ("git", "git", "FAIL", "tasks, worktrees and merges need it"),
     (None, "procps", "FAIL", "ccbridge finds its jobs and panes with it"),
     ("rsync", "rsync", "WARN", "`ccbridge refresh-frozen` needs it"),
-    ("xdg-open", "xdg-utils", "WARN", "`ccbridge term open` opens the browser with it"))
+    ("xdg-open", "xdg-utils", "WARN", "links in the app open in the browser with it"))
 LINUX_VENV = ("python3 -m venv ~/venvs/beacon && ~/venvs/beacon/bin/pip install 'mcp>=1.7,<3'; then "
               "~/beacon-frozen/py runs that Python (README, Linux)")      # beacon's pyproject: the range it supports
 LINUX_CLAUDE = "curl -fsSL https://claude.ai/install.sh | bash"
@@ -283,6 +285,7 @@ def cmd_doctor(args):
     except OSError as e:
         row("FAIL", "jobs dir", str(e))
     if sys.platform == "darwin":
+        from .macos import winprofile, winstart
         level, detail = winstart.doctor_row(shutil.which)
         row(level, "Terminal windows", detail)
         level, detail = winprofile.profile_drift()
@@ -294,16 +297,15 @@ def cmd_doctor(args):
     row("INFO", "frozen copy", frozen_row(cfg))
     from . import labcheck
     row(*labcheck.doctor_row(cfg))
-    from . import autostart_linux, boardserver
+    from . import autostart_linux
     try:
         if linux:
             for r in autostart_linux.doctor_rows(cfg):
                 row(*r)
-        else:
-            level, detail = boardserver.launchd_row(cfg)
-            row(level, "board started by launchd", detail)
     except Exception as e:  # noqa: BLE001 - a doctor row never breaks doctor
-        row("WARN", f"board started by {boardserver.manager()}", f"could not tell: {e}")
+        row("WARN", "board started by systemd", f"could not tell: {e}")
+    from . import jobunit
+    jobunit.doctor_rows(cfg, row)
     if not linux:
         _mac_row(row)
     from .ext import doctor_rows        # Mast plugin FAIL when absent / broken, token audit INFO

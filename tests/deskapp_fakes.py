@@ -8,11 +8,11 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
 
-sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+sys.path[:0] = [os.path.dirname(os.path.dirname(os.path.abspath(__file__))), os.path.dirname(os.path.abspath(__file__))]
 
-from ccbridge import deskapp, deskapp_win, proctree  # noqa: E402
+from ccbridge import boardsock, deskapp, deskapp_win, proctree  # noqa: E402
 
-PORT = 18765
+ENSURE = deskapp.ensure_board            # with its real arguments also when a test opens two windows
 FULL, MAX, CTRL, SHIFT, F11, F5, BACK = 16, 4, 4, 1, 0xffc8, 0xffc2, 0xff08
 
 
@@ -26,7 +26,7 @@ class Case(unittest.TestCase):
         self.home = self.tmp / "home"
         self.home.mkdir()
         env = {k: v for k, v in os.environ.items() if not k.startswith("XDG_")}
-        env.update(HOME=str(self.home), CCBRIDGE_HOME=str(self.tmp / "cc"), CCBRIDGE_GRAPH_PORT=str(PORT))
+        env.update(HOME=str(self.home), CCBRIDGE_HOME=str(self.tmp / "cc"))
         self.patch(mock.patch.dict(os.environ, env, clear=True))
         self.patch(mock.patch.object(proctree, "_linux", lambda: True))
 
@@ -53,18 +53,20 @@ def fake_gi():
     Gdk.WindowState = SimpleNamespace(FULLSCREEN=FULL, MAXIMIZED=MAX)
     Gdk.keyval_to_unicode.side_effect = lambda k: k if k < 256 else 0
     WebKit2.PolicyDecisionType = SimpleNamespace(NAVIGATION_ACTION=0, NEW_WINDOW_ACTION=1, RESPONSE=2)
-    GLib.idle_add.side_effect = lambda fn, *a: fn(*a)
+    WebKit2.LoadEvent = SimpleNamespace(STARTED=0, REDIRECTED=1, COMMITTED=2, FINISHED=3)
+    WebKit2.WebView.return_value.get_uri.return_value = None        # nothing is loaded yet
+    GLib.idle_add.side_effect = lambda fn, *a, **kw: fn(*a)
     GLib.Variant.side_effect = lambda sig, v: v
     return SimpleNamespace(Gtk=Gtk, Gdk=Gdk, WebKit2=WebKit2, Soup=Soup, GLib=GLib, Gio=mock.MagicMock())
 
 
 def window(case, board=None, login="c" * 64):
     """An App on the fake gi, its board start run at once. -> it; `board`: why the board does not answer."""
-    case.ensure = case.patch(mock.patch.object(deskapp, "ensure_board", return_value=board))
+    case.ensure = case.patch(mock.patch.object(deskapp, "ensure_board", mock.create_autospec(ENSURE, return_value=board)))
     if login:
         case.mint = case.patch(mock.patch.object(deskapp, "mint", return_value=login))
         case.forget = case.patch(mock.patch.object(deskapp, "forget"))
-    return deskapp_win.App(fake_gi(), PORT, background=lambda work: work())
+    return deskapp_win.App(fake_gi(), background=lambda work: work())
 
 
 def key(keyval, state=0):

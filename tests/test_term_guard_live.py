@@ -16,12 +16,13 @@ from pathlib import Path
 from unittest import mock
 
 import term_guard
+from board_http import board_pid
 from term_helpers import ROOT
 
 from ccbridge import proctree, termsess
 
 # argv: fake home, key, pane, how[, pane dir of the host]. "board": a double fork (re-parented to launchd: the live
-# board server is no descendant of the suite) that names itself in graph-server.pid (its argv carries
+# board server is no descendant of the suite) that names itself in run/board.json (its argv carries
 # " -m ccbridge.graphserver " as the real one's does), makes the dir, then lives until "stop-board" appears;
 # "host": a double fork that records itself as the host of an existing pane dir (state.json, as ptyhost does) and
 # whose child (a pane's shell) makes the dir; "orphan": a double fork with neither (a detached child of this run,
@@ -44,8 +45,9 @@ done = os.path.join(home, "term", "done-%s-%d" % (key, pane))
 if how != "stay":
     detach()
 if how == "board":
-    with open(os.path.join(home, "graph-server.pid"), "w") as fh:
-        fh.write("%d\n" % os.getpid())
+    os.makedirs(os.path.join(home, "run"), exist_ok=True)
+    with open(os.path.join(home, "run", "board.json"), "w") as fh:
+        json.dump({"pid": os.getpid()}, fh)
     make()
     open(done, "w").close()
     end = time.time() + 60
@@ -107,8 +109,8 @@ class LiveBoardGuard(unittest.TestCase):
     def stop_board(self):
         (self.home / "stop-board").write_text("")
         try:
-            os.kill(int((self.home / "graph-server.pid").read_text().split()[0]), signal.SIGKILL)
-        except (OSError, ValueError):
+            os.kill(board_pid(self.home), signal.SIGKILL)
+        except (OSError, TypeError):
             pass
 
     def owner(self, d):
@@ -161,13 +163,13 @@ class LiveBoardGuard(unittest.TestCase):
     def test_live_board_pane_kept_after_the_board_restarts(self):
         before = self.snap()                              # round 3: board A makes a pane, board B replaces A
         d = self.make("board", 5, "board")
-        a = int((self.home / "graph-server.pid").read_text().split()[0])
+        a = board_pid(self.home)
         self.assertEqual(self.new(before), [])
         b = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)", "-m", "ccbridge.graphserver", "0"],
                              stdin=subprocess.DEVNULL, start_new_session=True)
         self.addCleanup(b.wait)
         self.addCleanup(b.kill)
-        (self.home / "graph-server.pid").write_text(f"{b.pid}\n")
+        (self.home / "run" / "board.json").write_text(json.dumps({"pid": b.pid}))
         os.kill(a, signal.SIGKILL)
         end = time.time() + 10
         while term_guard.lstart(a) is not None and time.time() < end:
@@ -179,7 +181,7 @@ class LiveBoardGuard(unittest.TestCase):
         with open(d / "owner.json", encoding="utf-8") as fh:
             rec = json.load(fh)
         self.assertIn(rec["board"], rec["chain"])
-        self.assertEqual(rec["board"][0], int((self.home / "graph-server.pid").read_text().split()[0]))
+        self.assertEqual(rec["board"][0], board_pid(self.home))
 
     # -- P2: what this run leaks is still caught ---------------------------------------------------------------
 
@@ -208,7 +210,7 @@ class LiveBoardGuard(unittest.TestCase):
         self.assertEqual(self.new(before), [d.name])
 
     def test_leak_board_pid_reused_by_another_program_is_no_board(self):
-        before = self.snap()                              # graph-server.pid names the maker, a live other program
+        before = self.snap()                              # run/board.json names the maker, a live other program
         d = self.make("leak", 4, "board", graphserver=False)
         self.assertEqual(term_guard.board_server(), set())
         with open(d / "owner.json", encoding="utf-8") as fh:

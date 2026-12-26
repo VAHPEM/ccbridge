@@ -47,7 +47,7 @@ class World:
         for d in (self.runs / tid, self.wts / tid, config.jobs_dir() / f"j-{tid}"):
             d.mkdir(parents=True)
             (d / "f.txt").write_text(tid)
-        (config.jobs_dir() / f"j-{tid}" / "meta.json").write_text(json.dumps({"task": tid, "status": "done"}))
+        store_both.job_record(f"j-{tid}", {"task": tid, "status": "done"})
         return t
 
     def repo(self):
@@ -460,7 +460,7 @@ def test_store_forget_no_transaction_is_open_while_a_folder_moves(on):
 
     def move(a, b):
         seen.append((store_tasks._now.tx, on.db.admin("SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND xact_start "
-                                                      "IS NOT NULL AND pid <> pg_backend_pid()")))
+                                                      "IS NOT NULL AND pid <> pg_backend_pid() AND backend_type = 'client backend'")))
         real(a, b)
     with mock.patch.object(termdelete, "_rename_excl", move):
         termback.restore(manifest(forget(on)))

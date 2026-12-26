@@ -6,11 +6,12 @@ notification loop (`termnotify`) and from `tick` / `watch` (no daemon). A step, 
 - free again: what is listed and due starts (`pause_back.bring_back`), then, while `owed`, what the hold kept waiting: the jobs
   a restart lost, the merge runners, the queued tasks in the arbiter's order (spaced and memory-checked, at most
   `max_parallel`). `owed` ends when nothing is left to start. Standard library only."""
+import contextlib
 import os
 import subprocess
 import sys
 
-from . import config, pause, pause_ollama
+from . import config, pause, pause_ollama, tasks
 
 LOCK, HOLD_BY = "pause-step.lock", pause.HOLD_BY
 GAP_S, OWED_GAP_S = 15.0, 60.0          # s between two steps one process starts: a hold to act on / work owed
@@ -20,8 +21,16 @@ _spawned = {"t": None}
 
 def _live(cfg):
     """The app hold's work: a running merge batch or a running REQ background run."""
-    from . import reqbg_stopall, stopall
-    return bool(stopall._parts().find(cfg, only="merge")[0].get("merge")) or bool(reqbg_stopall.runs())
+    from . import stopall
+    return bool(stopall._parts().find(cfg, only="merge")[0].get("merge")) or bool(_runs())
+
+
+def _runs():
+    """The items of this person's live REQ runs: the hold of one person's app never pauses another's."""
+    from . import reqbg_stopall, stopall_items, watch_round
+    with watch_round.one() if tasks.on() else contextlib.nullcontext():         # one question for all REQs
+        got = [{"kind": "reqbg", "req": rid, "run": name, "name": f"reqbg:{rid}:{name}"} for rid, name, _rec in reqbg_stopall.runs()]
+        return [x for x in got if stopall_items.mine("bg", x)]
 
 
 def nudge(cfg=None, spawn=None):
@@ -29,6 +38,8 @@ def nudge(cfg=None, spawn=None):
     from . import stopall
     try:
         cfg = config.load() if cfg is None else cfg
+        if tasks.on():
+            _take_in()
         app, d = pause.app_hold(cfg), pause.read()
         pause_ollama.nudge(cfg, app, d)         # a process of its own: a hanging Ollama never delays a step
         if app:
@@ -46,6 +57,16 @@ def nudge(cfg=None, spawn=None):
     except (Exception, SystemExit) as e:  # noqa: BLE001 - the loop / the round goes on
         print(f"pause: {type(e).__name__}: {e}", file=sys.stderr)
         return False
+
+
+def _take_in():
+    """What Stop all or `pause on` did while the store was away goes into its document with the first round that reaches it."""
+    from . import stopall, store_brake
+    from .store import StoreError
+    for spec, update in ((pause.SPEC, pause.update), (stopall.SPEC, stopall._update)):
+        if store_brake.waiting(spec):
+            with contextlib.suppress(StoreError):       # still away: it goes on waiting
+                update(lambda d: None)
 
 
 class Round:
@@ -98,15 +119,14 @@ def _hold(cfg):
     if found["merge"]:
         got, errors = p.stop_everything(cfg, found=found)
         out += [f"{p.label('merge', x)}: back to the queue's front" for x in got.get("merge") or []] + errors
-    for rid, name, _rec in reqbg_stopall.runs():
-        x = {"kind": "reqbg", "req": rid, "run": name, "name": f"reqbg:{rid}:{name}"}
+    for x in _runs():
         e = {"item": x, "name": reqbg_stopall.label(x), "n": 0}
 
         def note(d, e=e):                       # listed before it is paused: the Mac may die in between
             d["stopped"]["runs"] = [o for o in d["stopped"]["runs"] if pause._key(o) != pause._key(e)] + [e]
         pause.update(note)
         try:
-            res = orch_reqbg.control(rid, "pause", name, by=HOLD_BY, actor="ccbridge",
+            res = orch_reqbg.control(x["req"], "pause", x["run"], by=HOLD_BY, actor="ccbridge",
                                      why="it goes on by itself after the app is closed")[0][1]
         except Exception as ex:  # noqa: BLE001 - it runs on; the next step tries again
             res = f"{type(ex).__name__}: {ex}"
@@ -134,16 +154,19 @@ def resume_run(x):
 
 # --- after it -----------------------------------------------------------------------------------------------------------
 def _drain(cfg):
-    from . import jobs, orch_board, orch_merge, orch_reqtasks, orch_tasks, recover, resources, stopall
+    from . import apiday, digest, jobs, orch_board, orch_merge, orch_person, orch_reqtasks, orch_tasks, recover, resources, stopall
     from .orch_base import OrchestratorError
     out, last, failed = [], None, set()
     lost = recover.run(cfg, "step")
     waits = [ln for ln in lost if any(f": waiting: {w}" in ln for w in PASSING)]
     out += lost + orch_merge.merge_tick() + orch_reqtasks.release_waiting(cfg)
-    if orch_board.usage_waits(cfg):             # a job started now would hit the same wall, as in `tick`
-        return out + ["queued tasks wait for the usage limit's reset"]
+    out += apiday.look()
+    walls = apiday.Walls(cfg, orch_board.usage_waits(cfg))      # a job on the same account would hit the same wall, as in `tick`
     for t in resources.queued_ordered(cfg=cfg):
-        if t.status() != "queued":
+        if t.status() != "queued" or not orch_person.mine(t):
+            continue
+        if wall := walls.of(t):
+            out.append(f"still queued {t.id}: {digest.usage_text(wall)}")
             continue
         if len(jobs.active_jobs()) >= cfg["max_parallel"]:
             break

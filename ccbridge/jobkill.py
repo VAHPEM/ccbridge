@@ -44,7 +44,7 @@ import os
 import threading
 import time
 
-from . import bootinfo, jobstray, proctree
+from . import bootinfo, jobstray, jobunit, proctree
 
 WATCH_EVERY = 3.0
 LOOKS = 20                       # a sweep's looks, at most
@@ -169,8 +169,8 @@ class Watch:
         if not self.tag or not table or not proctree._linux():
             return
         if self._job is None:
-            from . import jobs
-            mine = (j for j in reversed(jobs.all_jobs()) if j.meta.get("kill_tag") == self.tag)
+            from . import jobs, tasks
+            mine = (j for j in reversed(jobs.where("kill_tag", self.tag) if tasks.on() else jobs.all_jobs()) if j.meta.get("kill_tag") == self.tag)
             self._job = next((j for j in mine if j.meta.get("runner_pid") == os.getpid()), False)
         meta = self._job.meta if self._job else {}
         if not meta.get("adopter"):
@@ -267,7 +267,7 @@ def sweep(job, seen=None, roots=(), why="job ended"):
 
             def look(t):
                 shown.append(True)                      # a `ps` that worked: it names every owed one still there
-                out = find(t, tag, {**seen, **owed}, roots, spare)
+                out = find(t, tag, {**seen, **owed}, roots, spare) | jobunit.left_behind(job.meta, t)
                 named.update({p: proctree._start(t[p]) for p in out if p in t})
                 return out
             got = [k for k in proctree.kill_found(look) if k[:2] not in dead]

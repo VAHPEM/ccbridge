@@ -678,8 +678,10 @@ def listening():
 def sandbox(server):
     """A worker's box of ccbridge/box.py, with the network on: `ccbridge log` works in it; then everything it can reach."""
     sys.path[:0] = [] if ROOT in sys.path else [ROOT]
-    from ccbridge import box, config
-    if not shutil.which(box.BWRAP) or subprocess.run([box.BWRAP, "--ro-bind", "/", "/", "true"], capture_output=True).returncode:
+    from ccbridge import box, config, reqbg_bwrap
+    # more than one look: a mount of another program's that goes meanwhile ends bwrap too (`reqbg_bwrap.STARTS`)
+    if not shutil.which(box.BWRAP) or all(subprocess.run([box.BWRAP, "--ro-bind", "/", "/", "true"], capture_output=True).returncode
+                                          for _ in range(reqbg_bwrap.STARTS)):
         return {"skipped": "no bwrap that starts on this machine"}
     H = os.path.join(server.d, "home")
     logs, store, public, wt = (os.path.join(H, x) for x in ("logs", "store", "public", "worktrees/t"))

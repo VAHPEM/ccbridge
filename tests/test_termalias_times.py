@@ -177,8 +177,7 @@ class TestRenameBoardTimes(AliasBase):
         self.assertEqual({n: c for n, (_k, c) in index().items()}, {"y": 1})
         self.assertEqual(list(index(1)), ["y"])
         self.assertEqual(page(logs.repo_key(y)), ["one"])
-        with self.assertRaises(logread.BadRequest):
-            logread.query("claude", logs.repo_key(self.x))
+        self.assertEqual(logs.repo_key(self.x), logs.repo_key(y))       # the id stays: a link from before the rename works
         log("two", y)
         self.assertEqual(self.new(), self.x)
         log("three", self.x)

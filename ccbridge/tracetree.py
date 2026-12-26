@@ -15,7 +15,7 @@ import os
 import re
 import time
 
-from . import config, jobs, jobscan, jobtokens
+from . import config, jobs, jobscan, jobtokens, tasks
 
 CHAIN_MAX = 32              # reviews of reviews, resumes of resumes
 META, OBS = "langfuse.trace.metadata.", "langfuse.observation.metadata."
@@ -60,7 +60,7 @@ def _repo(path):
 
 # --- the place of a job ----------------------------------------------------------------------------------------------
 def _task(tid):
-    d = jobs.read_json(config.tasks_dir() / tid / "task.json", {}) if tid and os.path.basename(tid) == tid else {}
+    d = tasks.Task(config.tasks_dir() / tid).data if tid and os.path.basename(tid) == tid else {}
     return d if isinstance(d, dict) else {}
 
 
@@ -82,7 +82,7 @@ def _first_job(job, meta):
         if os.path.basename(par) != par or par in ("", ".", "..") or par in seen:
             break
         seen.add(par)
-        jid, n, meta = par, n + 1, jobs.read_json(job.dir.parent / par / "meta.json", {}) or {}
+        jid, n, meta = par, n + 1, jobs.Job(job.dir.parent / par).meta
     return jid, n
 
 
@@ -194,13 +194,17 @@ def annotate(cfg, runs, read):
     task id, its task.json)]; `read(path)`: the board's cached reader. A job without the key `traced` never started or
     ran without traces: it says nothing about the jobs before it, so all are looked at, the newest first."""
     base, tasks_dir, jobs_dir = cfg["traces_page_url"].rstrip("/"), str(config.tasks_dir()), str(config.jobs_dir())
+    on = tasks.on()
 
     def task(tid):
-        d = read(os.path.join(tasks_dir, tid, "task.json")) if os.path.basename(tid) == tid else None
+        if os.path.basename(tid) != tid:
+            return {}
+        d = _task(tid) if on else read(os.path.join(tasks_dir, tid, "task.json"))
         return d if isinstance(d, dict) else {}
     for run, tid, data in runs:
         for jid in reversed([j for j in data.get("jobs") or [] if isinstance(j, str)]):
-            traced = (read(os.path.join(jobs_dir, jid, "meta.json")) or {}).get("traced")
+            m = jobs.Job(os.path.join(jobs_dir, jid)).meta if on else read(os.path.join(jobs_dir, jid, "meta.json"))
+            traced = (m or {}).get("traced")
             if traced in ("yes", "text"):
                 run["trace"] = f"{base}/traces/{trace_id('task:' + root_task(tid, data, task)[0])}"
                 break

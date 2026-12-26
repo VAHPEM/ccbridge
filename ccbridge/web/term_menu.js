@@ -147,7 +147,6 @@
       if (n === null || S.open === null || !S.ready) return;   // before the list: a known pane would be mounted twice
       const p = A.buildPane(paneDef(n), S.open, S.gen);
       if (S.max !== null) S.max = null;          // the new pane is seen at once
-      S.solo = n;
       A.addPane(p);
       ensureAdapter().then((ad) => {
         if (!alive(p)) return;

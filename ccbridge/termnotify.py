@@ -11,7 +11,8 @@ argv item after `--` (no shell, no AppleScript source built from it: `on run arg
 `termidle`'s round (a repo gone quiet), which posts through `post`. Standard library only.
 
 On Linux the same text goes to `notify-send` (`linux_argv`) when it exists and a session bus is reachable (`bus`), else
-nowhere: the board may run before anyone has logged in."""
+nowhere: the board may run before anyone has logged in. A click on it opens the app at the page that `post` was given
+(`Click`: a thread waits for it, at most `CLICKS` at a time, `CLICK_S` s each)."""
 import os
 import re
 import shutil
@@ -21,12 +22,13 @@ import sys
 import threading
 import time
 
-from . import config, eureka_ids, ntfy, proctree, stopall, termrecord, termsess, termwait
+from . import config, deskapp, eureka_ids, ntfy, proctree, stopall, termrecord, termsess, termwait
 
 EVERY = 5.0                     # seconds between rounds
 PER_REPO = 60.0                 # at most one notification per repo per this many seconds
 GRACE = 20.0                    # a pane's host gone this long counts as closed (a restart brings it back sooner)
 FORGET = 900.0                  # an episode gone this long is forgotten (a restarting pane's comes back: termsess)
+CLICK_S, CLICKS = 600.0, 8      # s that a notice's click is waited for; so many at a time, the next have no click
 OSASCRIPT = "/usr/bin/osascript"
 SCRIPT = ("on run argv", 'display notification (item 1 of argv) with title "ccbridge"', "end run")
 LABEL = {"permission": "permission", "question": "question", "elicitation": "question", "asked": "question"}
@@ -45,16 +47,22 @@ def text(name, pane, kind):
     return f"{clean(name)}: {who} is waiting for you ({LABEL.get(kind, 'question')})"
 
 
-def argv(msg):
-    out = [OSASCRIPT]
+class Argv(list):
+    route = None                         # the app's page for the click (Linux)
+
+
+def argv(msg, route=None):
+    out = Argv([OSASCRIPT])
+    out.route = route
     for line in SCRIPT:
         out += ["-e", line]
-    return out + ["--", msg]             # the end of osascript's options: the text is never one
+    out += ["--", msg]
+    return out                           # the end of osascript's options: the text is never one
 
 
 def osascript(av):
     if proctree._linux():
-        return notify_send(av[-1])
+        return notify_send(av[-1], getattr(av, "route", None))
     subprocess.run(av, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=10,
                    check=False)
 
@@ -79,20 +87,68 @@ def bus():
     return None
 
 
-def linux_argv(prog, msg):
+def linux_argv(prog, msg, extra=()):
     """The text is one argument after `--`. notify-send undoes backslash escapes in it and a desktop reads markup
     (`<b>`, `&amp;`): both escaped, so a folder's name is shown as it is."""
     body = msg.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\\", "\\\\")
-    return [prog, "--app-name=ccbridge", "--", "ccbridge", body]
+    return [prog, "--app-name=ccbridge", *extra, "--", "ccbridge", body]
 
 
-def notify_send(msg):
+def notify_send(msg, route=None):
     prog = shutil.which("notify-send")
     addr = bus() if prog else None
-    if addr:                             # C.UTF-8: under a plain C locale it refuses a name that is not ASCII
-        subprocess.run(linux_argv(prog, msg), stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                       stderr=subprocess.DEVNULL, timeout=10, check=False,
-                       env=dict(os.environ, DBUS_SESSION_BUS_ADDRESS=addr, LC_ALL="C.UTF-8"))
+    if not addr:
+        return
+    env = dict(os.environ, DBUS_SESSION_BUS_ADDRESS=addr, LC_ALL="C.UTF-8")     # under a plain C locale it refuses a name that is not ASCII
+    if route and _clicks.acquire(blocking=False):
+        threading.Thread(target=_wait_click, args=(prog, msg, route, env), name="notice-click", daemon=True).start()
+    else:
+        _plain(prog, msg, env)
+
+
+_clicks = threading.BoundedSemaphore(CLICKS)
+
+
+def _plain(prog, msg, env):
+    subprocess.run(linux_argv(prog, msg), stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                   stderr=subprocess.DEVNULL, timeout=10, check=False, env=env)
+
+
+def _wait_click(prog, msg, route, env):
+    """The notice with its click: notify-send ends when the notice was clicked or closed. An older one that does not know the
+    options shows nothing and fails at once: then the plain notice."""
+    p = None
+    try:
+        rc, clicked, token = _click(prog, msg, env)
+        if clicked:
+            p = deskapp.start_window(route, token)[0]
+        elif rc:
+            _plain(prog, msg, env)
+    except Exception as e:  # noqa: BLE001 - a notice never raises
+        print(f"termnotify: {type(e).__name__}: {e}", file=sys.stderr)
+    finally:
+        _clicks.release()
+    if p:
+        p.wait()                         # reaped at its end: a new window may live for days
+
+
+def _click(prog, msg, env):
+    """-> (notify-send's exit code or None: nobody clicked in time, clicked, the desktop's token or None)."""
+    r, w = os.pipe()
+    with open(r, "rb") as token:
+        try:
+            p = subprocess.Popen(linux_argv(prog, msg, ("--action=default=Open", f"--activation-token-fd={w}")), pass_fds=(w,),
+                                 stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, env=env)
+        finally:
+            os.close(w)
+        try:
+            out = p.communicate(timeout=CLICK_S)[0]
+        except subprocess.TimeoutExpired:
+            p.kill()
+            p.communicate()
+            return None, False, None
+        said = token.read(4096).decode("ascii", "replace").strip()
+    return p.returncode, out.strip() == b"default", said if re.fullmatch(r"[!-~]{1,1000}", said) else None
 
 
 def linux_row():
@@ -105,14 +161,19 @@ def linux_row():
     return "OK", name, f"{prog} (a waiting pane, a quiet repo)"
 
 
-def post(runner, msg, repo_key=None):
-    """Post `msg` with `runner` (`osascript`, a test's fake); a failure is logged, never raised. Also to ntfy
+def post(runner, msg, route="#/"):
+    """Post `msg` with `runner` (`osascript`, a test's fake), its click opening the app's page `route`; a failure is logged, never raised. Also to ntfy
     (`ntfy.notify`, off without config `ntfy_topic`)."""
-    ntfy.notify(msg, repo_key)
+    ntfy.notify(msg)
     try:
-        runner(argv(msg))
+        runner(argv(msg, route))
     except (OSError, subprocess.SubprocessError) as e:
         print(f"termnotify: {type(e).__name__}: {e}", file=sys.stderr)
+
+
+def pane_route(key, pane):
+    """The Terminal page of repository `key` (`webterm.repo_key`), at its pane; a Eureka's owner has no page of its own there."""
+    return f"#/terminal/{key}" + (f"/{pane}" if type(pane) is int else "")
 
 
 def enabled(*keys):
@@ -149,7 +210,7 @@ class Notifier:
             if ep in self.seen or now - self.last.get(key, float("-inf")) < PER_REPO:
                 continue
             msg = text(w.get("name") or key, w["pane"], w["kind"])
-            post(self.run, msg, key)
+            post(self.run, msg, pane_route(key, w["pane"]))
             self.seen[ep] = now
             self.last[key] = now
             sent.append(msg)
@@ -183,7 +244,7 @@ class Closed:
                 self.gone.pop(r, None)
             elif r in self.live and now - self.gone.setdefault(r, now) >= GRACE:
                 msg = f"{clean(os.path.basename(str(e.get('repo')).rstrip('/')) or e['key'])}: pane {e['pane']} closed"
-                post(self.run, msg, e["key"])
+                post(self.run, msg, pane_route(e["key"], e["pane"]))
                 self.live.discard(r)
                 self.gone.pop(r, None)
                 sent.append(msg)
@@ -193,9 +254,12 @@ class Closed:
 def start_loop(every=EVERY, notifier=None, idle=None, overview=None, awake=None, closed=None, plans=None):
     """The board server's notification thread (daemon): the questions' round, the quiet repos' (`termidle`), then the
     Overview feed's (`overview_watch.notify_round`), the plans' (`plan_notice`); never raises. -> an Event: set it to end the loop."""
-    from . import keepawake, overview_watch, pause_step, plan_notice, termidle    # they import this module
+    from . import overview_watch, pause_step, plan_notice, termidle    # they import this module
+    if not awake and sys.platform == "darwin":
+        from .macos import keepawake
+        awake = keepawake.Round()
     done, rounds = threading.Event(), (notifier or Notifier(), idle or termidle.Watcher(), overview or overview_watch.Round(),
-                    awake or keepawake.Round(), closed or Closed(), pause_step.Round(),
+                    *([awake] if awake else []), closed or Closed(), pause_step.Round(),
                     plans or plan_notice.Round())
 
     def loop():

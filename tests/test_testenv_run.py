@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
 """`ccbridge test`: whose setup counts, what the image is built from, the exact container, the exit codes, who may ask. A
 fake docker (testenv_world.py); the real one: test_testenv_live.py."""
+import argparse
 import contextlib
 import io
 import json
@@ -34,7 +35,8 @@ def test_env_run_exact_docker_arguments(w):
     name, stage = got[got.index("--name") + 1], got[got.index("--mount") + 1].split("source=")[1].split(",")[0]
     owner = [x for x in got if x.startswith("ccbridge.test.owner=")][0].split("=")[1]
     assert name.startswith("ccb-test-product-") and stage.startswith(str(w.home / "testenv" / "run-"))
-    pid, _, start = owner.partition(":")
+    assert owner.endswith(testenv.proctree.pid_space())
+    pid, _, start = owner.partition("@")[0].partition(":")
     assert name.split("-")[3] == pid and start.isdigit()
     uid, gid = os.getuid() or 65534, os.getgid() or 65534
     fs = f"rw,exec,nosuid,nodev,size=2g,uid={uid},gid={gid}"
@@ -392,12 +394,12 @@ def command(*argv):
     return code, out.getvalue()
 
 
-def test_env_run_a_job_gets_no_broker_yet_and_never_docker():
+def test_env_run_a_job_without_a_broker_never_gets_docker():
     with mock.patch.object(cli_test.logs, "identity", lambda: ("t1/j1", "j1")), \
             mock.patch.object(testenv, "run", side_effect=AssertionError), \
             mock.patch.object(orchestrator, "refuse_inside_worker", side_effect=AssertionError):
         code, out = command()
-    assert code == 125 and out.startswith("ccbridge test: no broker yet") and len(out.splitlines()) == 1
+    assert code == 125 and out.startswith("ccbridge test: no broker: ") and len(out.splitlines()) == 1
 
 
 def test_env_run_a_worker_without_a_job_is_refused_before_anything_else():
@@ -452,3 +454,15 @@ def test_env_run_doctor(w, monkeypatch):
     git(w.repo, "commit", "-qm", "none")
     w.flag("down")
     assert [r[0] for r in look(test_env=["product"], box="on")] == ["WARN", "WARN"]
+
+
+def test_help_says_what_is_copied_whose_image_and_the_exit_codes():
+    ap = argparse.ArgumentParser(prog="ccbridge")
+    p = cli_test.add_parser(ap.add_subparsers())
+    text = p.format_help()
+    for want in ("tracked files as they are now", "uncommitted edits included", "untracked source files", '"new" in env.json', "main's image",
+                 "--env-from-tree", "orchestrator only", "2 (usage, no setup)", "124 (timeout)", "125 (Docker, refused, no broker)",
+                 "128 + the signal",
+                 "What follows -- is a whole command", '(["env"])'):
+        assert want in text, want
+    assert len(cli_test.HELP.splitlines()) <= 8

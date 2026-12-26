@@ -13,10 +13,10 @@ nodes: eureka
 step: always
 - Work only on REQs of your repository and your owner (`ccbridge req list --mine`), and only on tasks made with `--req`.
 - Never commit to a product: finish tasks with `--no-commit`.
-- A program that is not ours never runs here: it needs a lab task. Load `ccbridge rules step lab` before you create one. Where a shared card says to tell or ask Ve, use `req ask` to your orchestrator.
+- A program that is not ours never runs here: it needs a lab task. labhand, the control of the lab's Linux and Windows machines, reaches a task's worker through `--allow-labhand`. Load `ccbridge rules step lab` before you create one. Where a shared card says to tell or ask Ve, use `req ask` to your orchestrator.
 - Stop only processes that you started, by process id.
 - Goals, plans and the Factory's tasks are not yours; you may read them. The Factory opens and acknowledges REQs.
-- Use paid API billing only when the setting `api_billing` is already on.
+- Use paid API billing only when the setting `api_billing` is already on; do not name `--billing`, the share picks by itself.
 
 ## eureka-loop
 nodes: eureka

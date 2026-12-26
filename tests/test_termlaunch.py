@@ -18,7 +18,7 @@ from mac_only import mac_branch
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
-from ccbridge import config, eureka_ids, leanstart, orch_base, proctree, rulepack, runner, termlaunch  # noqa: E402
+from ccbridge import config, eureka_ids, jobs, leanstart, ledgerio, orch_base, proctree, rulepack, runner, termlaunch  # noqa: E402
 
 FAKE_CLAUDE = str(ROOT / "tests" / "fake_claude.py")
 
@@ -62,7 +62,7 @@ class TestPrompt(TermBase):
         self.assertIn(f"`{self.repo}`", p)
         self.assertIn("pane **2** of up to 5", p)
         self.assertIn("panes (1, 3, 4, 5) may run", p)
-        self.assertIn("http://127.0.0.1:8765/#/r/myrepo", p)
+        self.assertIn("`ccbridge app open myrepo`", p)
         self.assertIn("ask Ve once", p)                                  # unknown repo: no standard check known
         self.assertNotIn("Desktop Commander (", p)
 
@@ -86,7 +86,7 @@ class TestPrompt(TermBase):
             self.assertEqual(termlaunch.repo_name(given), webruns.project_of({"repo": given}))
         odd = Path(self.tmp.name) / "a b#c"
         odd.mkdir()
-        self.assertIn("/#/r/a%20b%23c", termlaunch.build_prompt(str(odd), 1))
+        self.assertIn("`ccbridge app open 'a b#c'`", termlaunch.build_prompt(str(odd), 1))
 
     def test_prompt_override_appended(self):
         self.assertNotIn("Repo notes from Ve", termlaunch.build_prompt(str(self.repo), 1))
@@ -209,6 +209,135 @@ class TestArgv(TermBase):
         self.argv(1)
         self.assertTrue((self.home / "reports" / "myrepo").is_dir())
         self.assertTrue((self.home / "scratch" / "orchestrator").is_dir())
+
+
+class TestFullscreen(TermBase):
+    """The Claude panes' screen (`termlaunch.SCREEN`): the input box stays in place while the conversation scrolls."""
+    VARS = {"CLAUDE_CODE_NO_FLICKER": "1", "CLAUDE_CODE_SCROLL_SPEED": "6"}
+
+    def setUp(self):
+        super().setUp()
+        for k in (*self.VARS, termlaunch.SCREEN_VAR):
+            os.environ.pop(k, None)                      # restored by the base's patch
+
+    def screen(self, pane, base=None):
+        with mock.patch.dict(os.environ, base or {}):
+            env = termlaunch.pane_command(str(self.repo), pane)["env"]
+        return {k: env[k] for k in self.VARS if k in env}
+
+    def test_fullscreen_orchestrator_and_eureka_panes_never_the_shell(self):
+        for pane in (1, 6, 7, "e:myrepo/p3"):
+            self.assertEqual(self.screen(pane), self.VARS, pane)
+        self.assertEqual(self.screen(0), {})
+        d = termlaunch.describe(str(self.repo), 1)
+        self.assertLessEqual(set(self.VARS), set(d["added"]))
+        again = termlaunch.pane_command(str(self.repo), 1, restart={"mode": "resume"})["env"]
+        self.assertEqual(again["CLAUDE_CODE_NO_FLICKER"], "1")              # how a running pane gets it: a restart
+
+    def test_fullscreen_every_way_a_claude_pane_starts(self):
+        repo = str(self.repo)
+        for pane in (1, 7, "e:myrepo/p3"):                          # resumed below: each has a stored conversation
+            self.store_conversation(self.opt(termlaunch.pane_command(repo, pane)["argv"], "--session-id"))
+        resume, summary = {"mode": "resume", "message": "go on"}, {"mode": "summary", "handoff": "so far"}
+        ways = [("resumed", 1, {}, "--resume"), ("resumed, model and effort", 1, {"model": "opus", "effort": "high"}, "--resume"),
+                ("restarted", 1, {"restart": resume}, "--resume"), ("restarted, model", 1, {"restart": resume, "model": "opus"}, "--resume"),
+                ("eureka restarted", 7, {"restart": resume}, "--resume"), ("owner's eureka", "e:myrepo/p3", {"restart": resume}, "--resume"),
+                ("new session", 2, {}, "--session-id"), ("new, model and effort", 3, {"model": "opus", "effort": "high"}, "--session-id"),
+                ("new conversation", 1, {"fresh": True}, "--session-id"), ("after a summary", 1, {"restart": summary}, "--session-id"),
+                ("eureka new", 7, {"fresh": True}, "--session-id")]
+        for what, pane, kw, flag in ways:
+            cmd = termlaunch.pane_command(repo, pane, **kw)
+            self.assertIn(flag, cmd["argv"], what)
+            self.assertEqual({k: cmd["env"].get(k) for k in self.VARS}, self.VARS, what)
+        with self.assertRaisesRegex(ValueError, "Overview pane is gone"):       # ccbridge's own folder: no way starts it
+            termlaunch.pane_command(repo, "ov")
+
+    def test_fullscreen_config_key_turns_it_off(self):
+        self.home.mkdir(parents=True, exist_ok=True)
+        (self.home / "config.json").write_text(json.dumps({"pane_fullscreen": False}))
+        for pane in (0, 1, 7):
+            self.assertEqual(self.screen(pane), {}, pane)
+        self.assertEqual(self.screen(1, {"CLAUDE_CODE_NO_FLICKER": "1"}), {"CLAUDE_CODE_NO_FLICKER": "1"})     # the user's own
+        with self.assertRaises(SystemExit):
+            config.save({"pane_fullscreen": "off"})
+
+    def test_fullscreen_a_value_of_the_user_wins(self):
+        for pane in (1, 7):
+            self.assertEqual(self.screen(pane, {"CLAUDE_CODE_NO_FLICKER": "0"}), dict(self.VARS, CLAUDE_CODE_NO_FLICKER="0"))
+            self.assertEqual(self.screen(pane, {"CLAUDE_CODE_SCROLL_SPEED": "7"}), dict(self.VARS, CLAUDE_CODE_SCROLL_SPEED="7"))
+        self.assertEqual(self.screen(0, {"CLAUDE_CODE_NO_FLICKER": "0"}), {"CLAUDE_CODE_NO_FLICKER": "0"})
+
+    def test_fullscreen_a_board_started_from_a_pane_does_not_take_it_for_the_users(self):
+        with mock.patch.dict(os.environ, {"CLAUDE_CODE_SCROLL_SPEED": "7"}):
+            pane = termlaunch.pane_command(str(self.repo), 1)["env"]        # the board's environment from here on
+        self.assertEqual(self.screen(0, pane), {"CLAUDE_CODE_SCROLL_SPEED": "7"})
+        self.assertEqual(self.screen(2, pane), dict(self.VARS, CLAUDE_CODE_SCROLL_SPEED="7"))
+        (self.home / "config.json").write_text(json.dumps({"pane_fullscreen": False}))
+        self.assertEqual(self.screen(2, pane), {"CLAUDE_CODE_SCROLL_SPEED": "7"})
+
+    def speed(self, value):
+        self.home.mkdir(parents=True, exist_ok=True)
+        (self.home / "config.json").write_text(json.dumps({"pane_scroll_speed": value}))
+
+    def save_in_claude(self, text):
+        """What `/scroll-speed` leaves in the user's settings (its format: docs/ARCHITECTURE.md)."""
+        self.claude_dir.mkdir(parents=True, exist_ok=True)
+        (self.claude_dir / "settings.json").write_text(text)
+
+    def test_fullscreen_scroll_speed_is_the_configured_one(self):
+        for value, want in ((1, "1"), (0.25, "0.25"), (2.5, "2.5"), (6.0, "6"), (20, "20")):
+            self.speed(value)
+            for pane in (1, 7, "e:myrepo/p3"):
+                self.assertEqual(self.screen(pane), dict(self.VARS, CLAUDE_CODE_SCROLL_SPEED=want), (value, pane))
+            self.assertEqual(self.screen(0), {}, value)
+        self.assertEqual(self.screen(1, {"CLAUDE_CODE_SCROLL_SPEED": "7"}), dict(self.VARS, CLAUDE_CODE_SCROLL_SPEED="7"))
+        (self.home / "config.json").write_text(json.dumps({"pane_scroll_speed": 9, "pane_fullscreen": False}))
+        self.assertEqual(self.screen(1), {})
+
+    def test_fullscreen_scroll_speed_refuses_a_bad_value(self):
+        self.assertEqual(config.load()["pane_scroll_speed"], 6)
+        config.save({"pane_scroll_speed": 8})
+        for bad in (0, -1, 20.5, 10 ** 400, True, None, "fast", "6", [6], {}, float("nan"), float("inf")):
+            with self.subTest(bad), self.assertRaisesRegex(SystemExit, "pane_scroll_speed must be a number"):
+                config.save({"pane_scroll_speed": bad})
+        self.assertEqual(config.load()["pane_scroll_speed"], 8)             # a refused value changed nothing
+
+    def test_fullscreen_scroll_speed_saved_in_claude_code_is_left_alone(self):
+        self.save_in_claude(json.dumps({"env": {"CLAUDE_CODE_SCROLL_SPEED": "9"}}))
+        for pane in (1, 7, "e:myrepo/p3"):
+            self.assertEqual(self.screen(pane), {"CLAUDE_CODE_NO_FLICKER": "1"}, pane)
+        env = termlaunch.pane_command(str(self.repo), 1)["env"]
+        self.assertEqual(env[termlaunch.SCREEN_VAR], "CLAUDE_CODE_NO_FLICKER=1")
+        # a value in the board's own environment is passed on, as before
+        self.assertEqual(self.screen(1, {"CLAUDE_CODE_SCROLL_SPEED": "7"}), dict(self.VARS, CLAUDE_CODE_SCROLL_SPEED="7"))
+        for nothing in ("{}", '{"env": {}}', '{"env": {"CLAUDE_CODE_SCROLL_SPEED": null}}', '{"env": 3}', "[]", "{broken", ""):
+            self.save_in_claude(nothing)
+            self.assertEqual(self.screen(1), self.VARS, nothing)
+
+    def test_fullscreen_a_changed_speed_is_not_the_users_in_a_board_started_from_a_pane(self):
+        self.speed(9)
+        pane = termlaunch.pane_command(str(self.repo), 1)["env"]
+        self.assertEqual(pane["CLAUDE_CODE_SCROLL_SPEED"], "9")
+        self.assertEqual(self.screen(0, pane), {})
+        self.speed(4)
+        self.assertEqual(self.screen(2, pane), dict(self.VARS, CLAUDE_CODE_SCROLL_SPEED="4"))
+
+    def test_fullscreen_variables_reach_no_worker_runner_or_verify(self):
+        """A job started from a Claude pane: what ccbridge set for the pane's screen stays behind, the user's own goes on."""
+        job = mock.Mock(dir=self.home, p=lambda name: self.home / name, runner_pid=1)
+        self.home.mkdir(parents=True, exist_ok=True)
+        for own in ({}, {"CLAUDE_CODE_SCROLL_SPEED": "7"}, {"CLAUDE_CODE_NO_FLICKER": "0"}):
+            with mock.patch.dict(os.environ, own):
+                pane = termlaunch.pane_command(str(self.repo), 1)["env"]
+            self.assertIn(termlaunch.SCREEN_VAR, pane)
+            with mock.patch.dict(os.environ, pane, clear=True), mock.patch("ccbridge.jobunit.start", return_value=False), \
+                    mock.patch.object(jobs.subprocess, "Popen", return_value=mock.Mock(returncode=0)) as popen:
+                jobs.spawn_runner(job)
+                envs = {"worker": runner.child_env(), "runner": popen.call_args.kwargs["env"], "verify": ledgerio.helper_env("/bh")}
+            for who, env in envs.items():
+                left = {k: env[k] for k in (*self.VARS, termlaunch.SCREEN_VAR) if k in env}
+                with self.subTest(who, own=own):
+                    self.assertEqual(left, own)
 
 
 class TestChromeFlag(TermBase):

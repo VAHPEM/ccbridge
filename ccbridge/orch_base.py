@@ -1,7 +1,9 @@
 # -*- coding: utf-8 -*-
 """Shared by the orchestrator modules: OrchestratorError, refuse_inside_worker, paths and identity,
 the beacon init / setup / graph steps, running a job's steps, ledger state / ops of a task or plan."""
+import contextlib
 import os
+import shlex
 import subprocess
 import time
 
@@ -248,8 +250,28 @@ def run_steps(job, steps, env, cwd):
 
 
 def fail_job(job, error, **extra):
-    jobs.write_json(job.p("result.json"), dict({"status": "failed", "error": error}, **extra))
-    job.update(status="failed", ended=jobs.now_iso(), ended_ts=time.time())
+    """End a job whose start failed. Store on and no answer: the caller goes on with its own error; a job without a runner is given up by a file
+    (`jobfind.give_up`), and its row says so once the server is back."""
+    res = dict({"status": "failed", "error": error}, **extra)
+    try:
+        job.end("failed", res)
+    except OperationFailed:                 # the store's; with files there is none
+        from . import jobfind
+        if job.runner_pid or not jobfind.give_up(job, res):
+            raise
+
+
+def fail_start(job, e):
+    """The start of `job` broke with `e`: without a runner it must not stay "starting", it would hold its slot, tree and resources for as long
+    as this process lives (a watch: for hours). Never raises the store's error in place of `e`."""
+    if job.runner_pid:
+        return
+    try:
+        if job.meta.get("status") in jobs.ACTIVE:
+            fail_job(job, f"start interrupted: {type(e).__name__}: {e}")
+    except OperationFailed:                 # the status could not be asked: an end that is recorded stays
+        with contextlib.suppress(OperationFailed):
+            fail_job(job, f"start interrupted: {type(e).__name__}: {e}")
 
 
 # beacon makes no model calls in a ccbridge run: the orchestrator is its lighthouse, decider and classifier.
@@ -270,18 +292,17 @@ def init_steps(bpy, run, checklist, workdir, title, mode, sets, defaults=()):
     return cmd
 
 
-def board_url(cfg, task):
-    """The run board's link to a task or plan (a `tasks.Task` or its id): `http://127.0.0.1:<graph_port>/` +
-    `webruns.board_route` (`#/r/<project>/plan/<id>`, `#/r/<project>/run/<id>`, named as runs.json names them)."""
-    from . import tasks, webruns
-    t = tasks.resolve(task) if isinstance(task, str) else task
-    return f"{ledgerio.server_url(cfg)}/{webruns.board_route(t.data, t.id, cfg['beacon_runs'])}"
+def board_open(cfg, task):
+    """The command that shows a task or plan (a `tasks.Task` or its id) in the app: `ccbridge app open ID`. A system
+    without the app: the one that prints it."""
+    tid = task if isinstance(task, str) else task.id
+    return shlex.join(["ccbridge", "app", "open", tid] if proctree._linux() else ["ccbridge", "task", "show", tid])
 
 
 def write_graph(cfg, t):
     """Rewrite task `t`'s run graph now (`beacon graph --run RUN --no-open`, valid with old and new beacon; its
-    hooks keep graph.json current during a session) and make sure the local server runs. -> the run board's link
-    to it (`board_url`), None when it has no run or beacon cannot read it."""
+    hooks keep graph.json current during a session) and make sure the board runs. -> the command that
+    shows it (`board_open`), None when it has no run or beacon cannot read it."""
     bhome, bpy = beacon_paths(cfg)
     run = t.data.get("beacon_run") or ""
     if not run or not os.path.isdir(run):
@@ -294,7 +315,7 @@ def write_graph(cfg, t):
     if p.returncode != 0:
         return None
     ledgerio.ensure_server(cfg)
-    return board_url(cfg, t)
+    return board_open(cfg, t)
 
 
 def refuse_mac_access(allow_mac):

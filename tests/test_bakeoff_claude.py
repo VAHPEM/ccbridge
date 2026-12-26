@@ -51,7 +51,8 @@ seen["remove"] = tried(login.unlink)
 seen["direct"] = tried(lambda: socket.create_connection(("1.1.1.1", 443), 2))
 def connect(target):
     host, port = os.environ["HTTPS_PROXY"].split("//")[1].split(":")
-    s = socket.create_connection((host, int(port)), 10)
+    # only against a hang: the answer comes from a thread of the test's own process, which may get no turn for 10 s under load
+    s = socket.create_connection((host, int(port)), 100)
     s.sendall(f"CONNECT {target} HTTP/1.1\r\n\r\n".encode())
     return s.recv(200).split(b"\r\n")[0].decode()
 seen["github"] = connect("github.com:443")
@@ -362,7 +363,8 @@ class Runs(unittest.TestCase):
 
     def test_bakeoff_claude_cost_of_a_resumed_session_is_not_counted_twice(self):
         row = self.go("TWICE")[1][0]
-        self.assertEqual((row["sessions"], row["cost_usd"], row["cost_whole"]), (2, 0.5, True))
+        self.assertEqual((row["sessions"], row["cost_usd"], row["cost_whole"]), (2, 0.5, True),
+                         (self.room() / "stderr.log").read_text()[-2000:])
         self.assertEqual(row["tokens"], {"input": 4, "cache_read": 200, "cache_write": 20, "output": 100})
 
     def test_bakeoff_claude_run_cut_off_by_time_keeps_its_tokens(self):
@@ -428,7 +430,8 @@ class Runs(unittest.TestCase):
             raise SystemExit("ended")
         self.addCleanup(signal.signal, signal.SIGALRM, signal.signal(signal.SIGALRM, stop))
         self.addCleanup(sandbox.STOP.clear)
-        signal.alarm(4)
+        said = self.room() / "session1.jsonl"                       # its last line before it sleeps: it had the login and showed it
+        runner_tests.stop_when(self, lambda: said.exists() and '"m3"' in said.read_text())
         with self.assertRaises(SystemExit):
             self.go("LEAKS SLEEP")
         self.assertEqual((len(there), copies(), self.rows()), (1, [], []))

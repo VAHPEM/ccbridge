@@ -2,20 +2,14 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="referrer" content="no-referrer">
-<meta name="apple-mobile-web-app-capable" content="yes">
-<meta name="mobile-web-app-capable" content="yes">
-<meta name="apple-mobile-web-app-title" content="ccbridge">
 <meta name="color-scheme" content="dark">
 <meta name="theme-color" content="#0d1117">
-<meta name="apple-mobile-web-app-status-bar-style" content="black">
 <title>ccbridge</title>
-<link rel="manifest" href="/web/manifest.webmanifest">
-<link rel="apple-touch-icon" href="/web/apple-touch-icon.png">
 <link rel="stylesheet" href="/web/board.css">
 <link rel="stylesheet" href="/web/shell.css">
-<link rel="stylesheet" href="/web/mobile.css">
+<script src="/web/transport.js" defer></script>
 <script src="/web/board_base.js" defer></script>
 <script src="/web/board_data.js" defer></script>
 <script src="/web/board_model.js" defer></script>
@@ -23,7 +17,6 @@
 <script src="/web/board_parts.js" defer></script>
 <script src="/web/board_repo_dialog.js" defer></script>
 <script src="/web/control.js" defer></script>
-<script src="/web/devices.js" defer></script>
 <script src="/web/board_plan.js" defer></script>
 <script src="/web/board_dialog.js" defer></script>
 <script src="/web/machine_live.js" defer></script>
@@ -42,7 +35,6 @@
     <div id="found" class="found hidden" role="listbox" aria-label="Found"></div>
   </div>
   <div id="tools" class="tools"></div>
-  <div id="dev" class="dev"></div>
   <div id="ctl" class="ctl" role="group" aria-label="stop or restart everything"></div>
 </header>
 <div id="banner" class="banner hidden" role="status"></div>

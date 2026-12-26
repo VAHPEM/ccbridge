@@ -4,31 +4,32 @@
 Billing is "subscription" (Claude Code's login) or "api" (Claude Code's `apiKeyHelper` setting). The default for
 new worker jobs and Eureka panes is config `api_billing` (`ccbridge config api_billing=true|false`, the one switch); a
 task (`task new` / `task continue` / `review new --billing`) or a single job (`run --billing`) names its own. The key
-lives only in the macOS login Keychain (generic password, service SERVICE). When a job's runner (`runner.run_claude`
+lives only in the macOS login Keychain (generic password, service SERVICE), on Linux in a file that systemd-creds
+encrypted (`apikey`). When a job's runner (`runner.run_claude`
 / `run_beacon`: `helper_meta`) or an Eureka pane's PTY host (`ptyhost`: `pane_argv`) starts the child, it only checks
-that the Keychain holds a key; that child's Claude Code gets the read command (`key_helper`) as `apiKeyHelper` in the
+that a key can be read; that child's Claude Code gets the read command (`key_helper`) as `apiKeyHelper` in the
 `--settings` it already receives and runs it itself. The key is in no env (P59 T2: ANTHROPIC_API_KEY plus
 CLAUDE_CODE_SUBPROCESS_ENV_SCRUB made Claude Code force permission mode default: a `-p` job could use no tool), file
 (meta, task.json, spec.json, settings, logs), argv, output or the board; an inherited ANTHROPIC_API_KEY is still
 stripped (`termlaunch.API_KEYS`). Never the API for lab / Mast / untrusted work or a worker with Chrome, never
 orchestrator panes 0-6 or the Overview pane, never beacon's own API roles (budgets 0; its supervisor never holds it).
-A worker's Bash reading the Keychain item itself is denied by command text (`worker_sandbox`), best effort: the only OS
+A worker's Bash reading the stored key itself is denied by command text (`worker_sandbox`), best effort: the only OS
 boundary is Mast's sandbox."""
-import datetime
 import json
 import os
 import subprocess
 
-API, SUB = "api", "subscription"
-CHOICES = (API, SUB)
+from . import apiday, apikey, proctree
+from .apiday import API, CHOICES, SUB
 LOCAL = "local"         # a `--model local` job (`localmodel`): a label only, never a choice
-SERVICE = "ccbridge-anthropic-api"
+SERVICE = apikey.NAME
 SECURITY = "/usr/bin/security"
 TEST_SECURITY = "CCBRIDGE_TEST_SECURITY"      # test seam: a fake `security` (tests never read the real Keychain)
 KEY_VAR = "ANTHROPIC_API_KEY"                   # never set by ccbridge: only stripped (`termlaunch.API_KEYS`)
 SCRUB_VAR = "CLAUDE_CODE_SUBPROCESS_ENV_SCRUB"  # never set either: it forces permission mode default (P59 T2)
 MISSING = "api requested, key missing: subscription"
-NO_INLINE = "api requested, --settings not inline JSON: subscription"
+NO_CREDS = f"api requested, no systemd-creds of systemd {apikey.SINCE} or newer: subscription"
+NO_INLINE ="api requested, --settings not inline JSON: subscription"
 PANE_READ_TIMEOUT = 2   # F2: the PTY host reads before it binds its socket; the starter waits 10 s (termsess)
 STORE_CMD = f'security add-generic-password -U -a "$USER" -s {SERVICE} -w'
 
@@ -38,13 +39,15 @@ class Refused(ValueError):
 
 
 def add_arg(p, what, choices=CHOICES):
-    p.add_argument("--billing", choices=choices, help=f"bill {what} to the API key (Keychain) or the subscription "
-                   "(default: config api_billing; untrusted / Mast / --chrome work: subscription only)")
+    p.add_argument("--billing", choices=choices, help=f"bill {what} to the API key (`ccbridge apikey`) or the subscription "
+                   "(default: config api_billing; of new tasks its share api_share, within api_day_usd_max; untrusted / Mast / --chrome work: subscription only)")
 
 
 def read_key(timeout=10):
-    """The API key from the Keychain, else None (no item, a locked Keychain, no `security`, a timeout). Never logged,
-    never raised with: the caller falls back to the subscription."""
+    """The API key from the Keychain (Linux: `apikey.read`), else None (no item, a locked Keychain, no `security`, a
+    timeout). Never logged, never raised with: the caller falls back to the subscription."""
+    if not keychain():
+        return apikey.read(timeout)
     try:
         r = subprocess.run([os.environ.get(TEST_SECURITY) or SECURITY, "find-generic-password", "-s", SERVICE, "-w"],
                            stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=timeout)
@@ -55,25 +58,29 @@ def read_key(timeout=10):
 
 
 def key_helper():
-    """Claude Code's `apiKeyHelper` for an API-billed job or Eureka pane: the Keychain read command (never the key).
-    Claude Code runs it itself, so no env (beacon's supervisor, hooks, MCP servers, the worker's Bash) holds it."""
+    """Claude Code's `apiKeyHelper` for an API-billed job or Eureka pane: the Keychain read command, on Linux the decrypt
+    command (never the key). Claude Code runs it itself, so no env (beacon's supervisor, hooks, MCP servers, the
+    worker's Bash) holds it."""
     import shlex
+    if not keychain():
+        return apikey.helper()
     return f"{shlex.quote(os.environ.get(TEST_SECURITY) or SECURITY)} find-generic-password -s {SERVICE} -w"
 
 
 def helper_meta(job, meta):
-    """`runner.run_claude` / `run_beacon`: meta with `api_key_helper` when the job bills the API and the Keychain holds
-    a key (the read only checks; the key is dropped), else the fallback recorded and the meta on the subscription."""
+    """`runner.run_claude` / `run_beacon`: meta with `api_key_helper` when the job bills the API and a key can be
+    read (the read only checks; the key is dropped), else the fallback recorded and the meta on the subscription."""
     if meta.get("billing") != API:
         return meta
     if not read_key():
-        job.update(billing=SUB, billing_why=MISSING)
-        return dict(meta, billing=SUB, billing_why=MISSING)
+        why = NO_CREDS if not keychain() and apikey.trouble() else MISSING
+        job.update(billing=SUB, billing_why=why)
+        return dict(meta, billing=SUB, billing_why=why)
     return dict(meta, api_key_helper=key_helper())
 
 
 def key_present():
-    """`doctor`: whether the Keychain holds a key (never the key)."""
+    """`doctor`, `apikey status`: whether a key can be read (never the key)."""
     return read_key() is not None
 
 
@@ -99,22 +106,60 @@ def untrusted(d):
     return bool(d.get("mast") or d.get("allow_labhand") or LAB_HOLDS & set(d.get("holds") or ()))
 
 
+def keychain():
+    """The Keychain keeps the key: macOS, or a test with a fake `security`."""
+    return not proctree._linux() or TEST_SECURITY in os.environ
+
+
+def barred(cfg, src, chrome=None):
+    """Why work with the data `src` (task.json's or a job's own names) never bills the API, or "". `chrome`: the job's
+    `runner.chrome_fields`, None: what the config and `want_chrome` will make of it."""
+    from . import box
+    if src.get("model") == LOCAL:
+        return "this machine's model: cost 0"
+    if (chrome or {}).get("chrome_lab") or untrusted(src):
+        return "untrusted: subscription"
+    want = src.get("want_chrome")
+    if chrome.get("chrome") if chrome is not None else want is True or (want is None and cfg.get("worker_chrome") is True):
+        return "chrome: subscription"
+    if not keychain() and box.on(cfg):
+        return "the box hides the key: subscription"
+    if src.get("review_of"):                          # a review reads its implementer's output
+        from . import tasks
+        try:
+            of = tasks.resolve(src["review_of"]).data
+        except Exception:  # noqa: BLE001 - could not look, so no API
+            return "the reviewed task could not be read: subscription"
+        if untrusted(of):
+            return "review of untrusted work: subscription"
+    return ""
+
+
 def fields(cfg, src, chrome):
-    """The billing meta fields of a new job: `billing` api | subscription | local, `billing_why` (where the choice came from,
-    or why API was not used). `src`: task.json data or a single job's fields (`billing`: its own choice);
-    `chrome`: the job's `runner.chrome_fields`."""
+    """The billing meta fields of a new job: `billing` api | subscription | local, `billing_why` (where the choice came
+    from, or why API was not used) and, for the API, its place in the day's limit (`apiday.reserve`: the caller holds
+    the start lock). `src`: task.json data or a single job's fields (`billing`: its own choice, `billing_why` SHARE:
+    the share's); `chrome`: the job's `runner.chrome_fields`."""
     if src.get("model") == LOCAL:
         return {"billing": LOCAL, "billing_why": "this machine's model: cost 0"}
     own = src.get("billing") if src.get("billing") in CHOICES else None
-    want = own or (API if cfg.get("api_billing") is True else SUB)
-    why = ("task" if "workdir" in src else "job") if own else "config"      # task.json has a workdir, a job none
+    want = own or (API if apiday.by_default(cfg) else SUB)
+    given = src.get("billing_why") if own and src.get("billing_why") in (apiday.SHARE, apiday.CEILING) else None
+    why = given or ("task" if "workdir" in src else "job") if own else "config"      # task.json has a workdir, a job none
     if want == SUB:
         return {"billing": SUB, "billing_why": why}
-    if chrome.get("chrome_lab") or src.get("mast") or src.get("allow_labhand"):
-        return {"billing": SUB, "billing_why": "untrusted: subscription"}
-    if chrome.get("chrome"):
-        return {"billing": SUB, "billing_why": "chrome: subscription"}
-    return {"billing": API, "billing_why": why}
+    if given and cfg.get("api_billing") is not True:        # the switch ends what it began; a named choice stays
+        return {"billing": SUB, "billing_why": apiday.OFF}
+    if no := barred(cfg, src, chrome):
+        return {"billing": SUB, "billing_why": no}
+    room = apiday.reserve(cfg)
+    return dict({"billing": API, "billing_why": why}, **room) if room else {"billing": SUB, "billing_why": apiday.FULL}
+
+
+def for_job(cfg, src):
+    """`with_chrome` for a job that starts now (the caller holds the start lock): first ends the API jobs whose runner died."""
+    apiday.end_orphans()
+    return with_chrome(cfg, src)
 
 
 def with_chrome(cfg, src):
@@ -149,9 +194,9 @@ def task_check(t, choice):
 def task_set(t, choice, why=""):
     """`task continue --billing`: the task's next jobs bill `choice` (`task_check` first). -> a line."""
     task_check(t, choice)
-    if t.data.get("billing") == choice:
+    if t.data.get("billing") == choice and not t.data.get("billing_why"):
         return f"billing stays {choice}"
-    t.update(billing=choice)
+    t.update(billing=choice, billing_why=None)          # named now: no longer the share's
     t.log_decision("task billing", t.id, f"billing={choice}", why or "task continue --billing")
     return f"billing: {choice} for the next jobs"
 
@@ -168,18 +213,29 @@ def _pane_key(repo, pane):
 
 
 def eureka_billing(repo, pane, cfg):
-    """An Eureka pane's billing at its (re)start: its own `eureka open --billing`, else config `api_billing`."""
-    try:
-        with open(_store(), encoding="utf-8") as f:
-            own = json.load(f).get(_pane_key(repo, pane))
-    except (OSError, ValueError, AttributeError):
-        own = None
-    return own if own in CHOICES else API if cfg.get("api_billing") is True else SUB
+    """An Eureka pane's billing at its (re)start: its own `eureka open --billing`, else config `api_billing` when
+    `api_share` is 100. Never the API with a day limit of 0; no other limit counts a pane's cost (`apiday`)."""
+    from . import eureka_docs, tasks
+    if tasks.on():
+        own = eureka_docs.billing(repo, pane, unknown=SUB)      # no answer of the store: never the API unasked
+    else:
+        try:
+            with open(_store(), encoding="utf-8") as f:
+                own = json.load(f).get(_pane_key(repo, pane))
+        except (OSError, ValueError, AttributeError):
+            own = None
+    want = own if own in CHOICES else API if apiday.by_default(cfg) else SUB
+    return want if apiday.setting(cfg, "api_day_usd_max") > 0 else SUB
 
 
 def eureka_set(repo, pane, choice):
     """`eureka open --billing api|subscription|config` (config: forget the pane's own choice). Read-modify-write
-    under the file's flock, written atomically. -> the pane's choice before (None: none), to undo a refused open."""
+    under the file's flock, written atomically. -> the pane's choice before (None: none), to undo a refused open.
+    Config `store` on: the document `billing.eureka` under its row's lock (`eureka_docs`)."""
+    from . import eureka_docs, tasks
+    if tasks.on():
+        old = eureka_docs.set_billing(repo, pane, choice if choice in CHOICES else None)
+        return old if old in CHOICES else None
     import fcntl
     path = _store()
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -232,7 +288,7 @@ def with_helper(argv):
 
 def pane_argv(spec):
     """The PTY host, at its child's start: (argv, state fields). Only an Eureka pane's spec may ask for the API
-    (`termlaunch.describe`); with a key in the Keychain its Claude Code gets `apiKeyHelper` via `--settings` (the read
+    (`termlaunch.describe`); with a readable key its Claude Code gets `apiKeyHelper` via `--settings` (the read
     command: no key in env or argv). Panes 0-6 and the Overview pane keep their argv whatever their spec says."""
     argv = [str(a) for a in spec["argv"]]
     if spec.get("role") != "eureka" or spec.get("billing") not in CHOICES:
@@ -246,49 +302,35 @@ def pane_argv(spec):
 
 
 # --- spend ---------------------------------------------------------------------------------------
-def spend(days=1, now=None):
-    """API jobs per day: [(YYYY-MM-DD, jobs, usd)] for the last `days` days, today first. A job counts on the day it
-    was created (its id's date), its cost from its result (Claude Code's `total_cost_usd`, beacon's sum of them)."""
-    from . import jobs
-    today = (now or datetime.datetime.now()).date()
-    want = [(today - datetime.timedelta(days=i)).strftime("%Y%m%d") for i in range(days)]
-    out = {d: [0, 0.0] for d in want}
-    root = jobs.config.jobs_dir()
-    names = os.listdir(root) if root.is_dir() else []
-    for name in names:
-        day = name[:8]
-        if day not in out:
-            continue
-        j = jobs.Job(root / name)
-        if j.meta.get("billing") != API:
-            continue
-        out[day][0] += 1
-        cost = (j.result or {}).get("cost_usd")
-        if isinstance(cost, (int, float)) and not isinstance(cost, bool):
-            out[day][1] += float(cost)
-    return [(f"{d[:4]}-{d[4:6]}-{d[6:]}", out[d][0], round(out[d][1], 4)) for d in want]
+spend = apiday.spend
 
 
 def summary(cfg, days=7):
-    """{"on", "today_jobs", "today_usd", "week_usd", "days"}: the board's usage box and `board` (never the key)."""
+    """{"on", "today_jobs", "today_usd", "week_usd", "days", "share", "limit"}: `board` and the run board (no key)."""
     rows = spend(days)
     return {"on": cfg.get("api_billing") is True, "today_jobs": rows[0][1], "today_usd": rows[0][2],
-            "week_usd": round(sum(r[2] for r in rows), 4), "days": [list(r) for r in rows]}
+            "week_usd": round(sum(r[2] for r in rows), 4), "days": [list(r) for r in rows],
+            "share": apiday.setting(cfg, "api_share"), "limit": apiday.setting(cfg, "api_day_usd_max")}
 
 
 def line(cfg):
     s = summary(cfg)
-    return (f"API billing {'on' if s['on'] else 'off'} (`ccbridge config api_billing=true|false`) · today "
-            f"{s['today_jobs']} API job(s) ${s['today_usd']:.2f} · 7 days ${s['week_usd']:.2f}")
+    return (f"API billing {'on' if s['on'] else 'off'} (`ccbridge config api_billing=true|false`) · share {s['share']} % "
+            f"of new tasks · today {s['today_jobs']} API job(s) ${s['today_usd']:.2f} of ${s['limit']:g} · 7 days "
+            f"${s['week_usd']:.2f}")
 
 
 def doctor_row(cfg):
-    """("OK" | "WARN", "API billing", detail): on/off, whether the Keychain holds a key (never the key), today's jobs."""
-    from . import proctree
-    s, has = summary(cfg, 1), key_present()
-    if proctree._linux() and not has:
-        return ("WARN" if s["on"] else "INFO"), "API billing", ("Mac only (the key is read from the Keychain)"
-                                                                + (": jobs use the subscription" if s["on"] else ""))
+    """("OK" | "WARN" | "INFO", "API billing", detail): on/off, whether a key can be read (never the key), today's jobs."""
+    s = summary(cfg, 1)
+    if not keychain():
+        from . import box
+        has, line = apikey.state()
+        if has and box.on(cfg):
+            has, line = False, "a key is stored, but the box hides it from every worker job: jobs use the subscription"
+        return "OK" if has else "WARN" if s["on"] else "INFO", "API billing", (
+            f"{'on' if s['on'] else 'off'} (config api_billing) · {line} · today {s['today_jobs']} API job(s), ${s['today_usd']:.2f}")
+    has = key_present()
     detail = (f"{'on' if s['on'] else 'off'} (config api_billing) · key in Keychain ({SERVICE}): "
               f"{'yes' if has else 'no'} · today {s['today_jobs']} API job(s), ${s['today_usd']:.2f}")
     if not has:
@@ -297,9 +339,11 @@ def doctor_row(cfg):
 
 
 def board(cfg):
-    """runs.json `usage.api`: {"on", "today_jobs", "today_usd"} (a failed read: zeros, never an error, never a key)."""
+    """runs.json `usage.api`: on or off, share, today's jobs and USD, the day's limit (a failed read: zeros, never an
+    error, never a key)."""
     try:
         s = summary(cfg, 1)
     except Exception:  # noqa: BLE001 - the board never fails for its spend line
-        s = {"on": cfg.get("api_billing") is True, "today_jobs": 0, "today_usd": 0.0}
-    return {"on": s["on"], "today_jobs": s["today_jobs"], "today_usd": s["today_usd"]}
+        s = {"on": cfg.get("api_billing") is True, "today_jobs": 0, "today_usd": 0.0,
+             "share": apiday.setting(cfg, "api_share"), "limit": apiday.setting(cfg, "api_day_usd_max")}
+    return {k: s[k] for k in ("on", "today_jobs", "today_usd", "share", "limit")}

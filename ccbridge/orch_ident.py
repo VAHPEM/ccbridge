@@ -12,15 +12,27 @@ NEVER a privilege (nothing may grant priority or permissions from it).
 
 While a pane host lives, the ancestry check runs for every caller (one `ps` snapshot, docs/LESSONS.md "A security
 gate cannot depend on the caller's environment"): a pane cannot pass for an app chat by dropping CLAUDECODE. The
-result is kept per process (`whoami`). `cheap()` never runs `ps`: it only serves `last_seen` touches."""
+result is kept per process (`whoami`). `cheap()` never runs `ps`: it only serves `last_seen` touches.
+
+**Whose it is** (docs/design/STORE.md 5, stage "names"). This module alone parses and writes names. `app:<name>`, `<repo>/p<N>`,
+`<repo>/eureka`, `overview`, `unknown` are the first person's, as ever; every other person's have `<person>:` in front
+(`ana:app:x`, `ana:ccbridge/p1`). `split` / `join` take a name apart and put it together; a name has one written form
+(`canon`), so stored strings compare with `==`. `person()` is whose process this is; what may run for somebody else takes
+the person as an argument with that as the default."""
+import json
 import os
 import re
+import time
 
-from . import orch_base, proctree
+from . import orch_base, procenv, proctree
 from .orch_base import OrchestratorError
 
-APP_RE = re.compile(r"^app:[a-z0-9][a-z0-9-]{0,39}$")
-PANE_RE = re.compile(r"^[^\s/][^/]{0,199}/(p[1-6]|eureka)$")
+APP_RE = re.compile(r"^app:[a-z0-9][a-z0-9-]{0,39}\Z")
+PANE_RE = re.compile(r"^[^\s/][^/]{0,199}/(p[1-6]|eureka)$")      # of any person; `is_pane` for a name with a person
+FIRST = "ve"                       # the first person: their names carry no person
+PERSON_RE = re.compile(r"[a-z][a-z0-9]{0,15}")
+SEVERAL_S = 30.0                   # seconds the answer "is there more than one person" is kept
+NO_PERSON = ("app", "repo")        # `app:x` is a chat, `repo:x` a message's target: never a person in front of a name
 ENV = "CCBRIDGE_ORCH"
 UNKNOWN = "unknown"
 SYSTEM = "ccbridge"
@@ -28,34 +40,192 @@ OVERVIEW = "overview"              # the Overview pane (one per Mac): by its pan
 HOW = (f"set who you are: `ccbridge --as app:<name> ...` or env {ENV}=app:<name> (lowercase letters, digits, '-'); "
        "a run board pane (1-7) is known by its pane")
 _WORKER_VARS = ("BEACON_RUN", "BEACON_WATCHDOG", "CLAUDECODE", proctree.TAG_VAR)
-_state = {"as": None, "memo": None}
+_state = {"as": None, "memo": None, "person": None, "several": None}
+
+
+# --- a name and its person ------------------------------------------------------------------------------------------
+def valid_person(pid) -> bool:
+    """May `pid` be a person's id (`people.id`)?"""
+    return isinstance(pid, str) and bool(PERSON_RE.fullmatch(pid)) and pid not in NO_PERSON
+
+
+def split(ident):
+    """A name -> (its person, the name without one). A name that carries none is the first person's."""
+    ident = ident if isinstance(ident, str) else ""
+    pid, sep, bare = ident.partition(":")
+    return (pid, bare) if sep and bare and valid_person(pid) else (FIRST, ident)
+
+
+def join(pid, bare):
+    """The one written form of `pid`'s name `bare`. The first person's has nothing in front, but for a repository whose folder
+    is itself called like `ana:x`: without `ve:` it would read as ana's."""
+    return bare if pid == FIRST and split(bare) == (FIRST, bare) else f"{pid}:{bare}"
+
+
+def canon(ident):
+    """A name somebody typed in its written form (`ve:app:x` -> `app:x`); anything that is no string: as is."""
+    return join(*split(ident)) if isinstance(ident, str) else ident
+
+
+def person_of(ident):
+    """Whose the name `ident` is (`unknown`, `legacy-unknown`, none: the first person's, whose were all before)."""
+    return split(ident)[0]
+
+
+def bare(ident):
+    return split(ident)[1]
+
+
+def is_app(ident) -> bool:
+    """An app chat's name, of any person (its form is not checked: `valid`)."""
+    return bare(ident).startswith("app:")
+
+
+def is_pane(ident) -> bool:
+    """A pane's name (1-7), of any person."""
+    return not is_app(ident) and bool(PANE_RE.match(bare(ident)))
+
+
+def is_overview(ident) -> bool:
+    return bare(ident) == OVERVIEW
+
+
+def is_unknown(ident) -> bool:
+    """No orchestrator's name: none, or what a plain shell's dossier has as its owner (`nobody`)."""
+    return not ident or bare(ident) == UNKNOWN
+
+
+def several() -> bool:
+    """Does more than one person work here? With the store: `people`; without it: who has acted (`orch/status.json`)."""
+    from . import orch_comm, tasks
+    now = time.monotonic()
+    if _state["several"] is None or now - _state["several"][0] > SEVERAL_S or _state["several"][1] != str(orch_comm.root()):
+        if tasks.on():
+            from . import store_people
+            yes = store_people.several()
+        else:
+            yes = len({person_of(k) for k in orch_comm.statuses() if not is_unknown(k)} | {person()}) > 1
+        _state["several"] = (now, str(orch_comm.root()), yes)
+    return _state["several"][2]
+
+
+def shown(ident, label=None):
+    """`label` (default: the bare name) as a page shows it: its person in front only when there is more than one, or when it is
+    not this process's. A look that fails shows the person."""
+    pid = person_of(ident)
+    label = bare(ident) if label is None else label
+    if not ident or not label:
+        return label
+    try:
+        alone = pid == person() and not several()
+    except Exception:  # noqa: BLE001 - a view
+        alone = pid == FIRST
+    return label if alone else f"{pid}: {label}"
+
+
+def pane_name(repo, n, pid=None):
+    """The name of pane `n` (1-7) of the repository named `repo`, of `pid` (default: whose process this is)."""
+    return join(person() if pid is None else pid, f"{repo}/{'eureka' if int(n) == 7 else f'p{n}'}")
+
+
+def nobody(pid=None):
+    """What a dossier made in a plain shell has as its owner: `unknown`, with its person in front. Never a caller's name:
+    `whoami` says `unknown` for a plain shell, and `person()` whose shell it is."""
+    return join(person() if pid is None else pid, UNKNOWN)
+
+
+def owner_now():
+    """What a new dossier gets as its owner: the caller's name, in a plain shell `nobody`."""
+    me = identity()
+    return nobody() if me == UNKNOWN else me
+
+
+def person():
+    """The id of the person this process works for, asked again only when config.json changed. With the store the row in
+    `people`; without it the config key `person` ("": the first one). A store that is away, a key nobody can read or a bad one
+    raises: it is never taken for the first person."""
+    from . import config, tasks
+    at = config.path()
+    try:
+        st = os.stat(at)
+        sig = (str(at), st.st_mtime_ns, st.st_size, st.st_ino)
+    except OSError:
+        sig = (str(at),)
+    kept = _state["person"]
+    if kept is None or kept[0] != sig:
+        if tasks.on():
+            from . import store_people
+            pid = store_people.whose()
+        else:
+            pid = _configured(at) or FIRST
+        _state["person"] = kept = (sig, pid)
+    return kept[1]
+
+
+def _configured(at):
+    """config.json's `person`. A file that cannot be loaded for another reason (a key of a newer ccbridge) still says whose it is."""
+    from . import config
+    try:
+        return config.load()["person"]
+    except SystemExit as e:
+        try:
+            pid = json.loads(at.read_text(encoding="utf-8")).get("person", "")
+        except (OSError, ValueError, AttributeError):
+            pid = None
+        if pid != "" and not valid_person(pid):
+            raise OrchestratorError(str(e)) from None
+        return pid
+
+
+def check_config(cfg):
+    """`config.validate`, its last step: a `person` that can be no id is refused. -> cfg."""
+    if cfg["person"] != "" and not valid_person(cfg["person"]):
+        raise SystemExit(f"ccbridge: person must be a person's id (a-z, then a-z or 0-9, at most 16; not {' or '.join(NO_PERSON)}) "
+                         "or \"\" for the first person")
+    return cfg
 
 
 def valid_app(name) -> bool:
-    return isinstance(name, str) and bool(APP_RE.match(name))
+    return isinstance(name, str) and canon(name) == name and bool(APP_RE.match(bare(name)))
 
 
 def valid(ident) -> bool:
-    """An orchestrator identity a message may be addressed to (not `unknown`, not `ccbridge`)."""
-    return valid_app(ident) or ident == OVERVIEW or (isinstance(ident, str) and bool(PANE_RE.match(ident)))
+    """An orchestrator identity a message may be addressed to (not `unknown`, not `ccbridge`), in its written form."""
+    return isinstance(ident, str) and canon(ident) == ident and (valid_app(ident) or is_overview(ident) or is_pane(ident))
+
+
+def _own_app(name):
+    """The app name `name` claims for this process (`app:x`, or with the person in front) in its written form, None when it is
+    no such name or carries another person."""
+    pid, rest = split(name)
+    if not APP_RE.match(rest) or (rest != name and pid != person()):
+        return None
+    return join(person(), rest)
+
+
+def _anothers(name):
+    """Does `name` say another person than this process's? Without a person in it nobody is asked (a store that is away)."""
+    return bare(name) != name and person_of(name) != person()
 
 
 def set_as(name):
     """`--as NAME` (cli.main, before the handler). OrchestratorError (exit 2) on a bad name."""
-    if name is not None and not valid_app(name):
+    if name is not None and not APP_RE.match(bare(name)):
         raise OrchestratorError(f"refused: --as {name!r} is not app:<name> ({HOW})")
+    if name is not None and _anothers(name):
+        raise OrchestratorError(f"refused: --as {name!r} is another person's name; this process is {person()}'s")
     _state["as"], _state["memo"] = name, None
 
 
 def forget():
-    """Drop the per-process result and `--as` (tests)."""
-    _state["as"], _state["memo"] = None, None
+    """Drop the per-process result, the person and `--as` (tests)."""
+    _state["as"], _state["memo"], _state["person"], _state["several"] = None, None, None, None
 
 
 def _claimed():
     """The app name claimed by `--as` or the environment, or None (a bad env value claims nothing)."""
     name = _state["as"] or os.environ.get(ENV) or None
-    return name if valid_app(name) else None
+    return _own_app(name) if name else None
 
 
 def _workerish():
@@ -74,6 +244,7 @@ def worker_above(host_tag=None):
     other users' processes (the residual): `orch_base.job_linked` (a runner above, or its session / group) needs none
     (P10)."""
     withenv, plain = proctree._ps(proctree.PS_CMD), proctree._ps(proctree.PS_NOENV)
+    own = procenv.plain(withenv, lambda _env: plain)    # its command lines tell arguments from environment; `plain` is one more look
     if not withenv or plain is None or orch_base.job_linked(plain) or orch_base.reqbg_linked(plain):   # P10, req bg
         return True
     pid, seen = os.getppid(), set()
@@ -83,7 +254,8 @@ def worker_above(host_tag=None):
         base = plain.get(pid)
         if pid in getattr(withenv, "unread", ()) or (base and base[2] != start):
             return True
-        env = text[len(base[3]):] if base and text.startswith(base[3]) else text
+        line = own.get(pid)
+        env = text[len(line[3]):] if line and text.startswith(line[3]) else text
         for var, val in _ANCESTOR_RE.findall(env):
             if var != proctree.TAG_VAR or any(t and t != host_tag for t in val.split(",")):
                 return True
@@ -91,13 +263,13 @@ def worker_above(host_tag=None):
     return False
 
 
-def pane_of_dir(d):
-    """A pane dir -> (identity, repo realpath) when its name is pane 1-7 of a repo it records (role.json, state.json,
+def pane_of_dir(d, pid=None):
+    """A pane dir (of `pid`, default: whose process this is) -> (identity, repo realpath) when its name is pane 1-7 of a repo it records (role.json, state.json,
     spec.json, started.json `repo`) or the Overview pane's (`overview`, its home), else None. The dir name decides (sha of repo key + pane), as `eureka_role`."""
     from . import jobs, overview_ids, termsess, webterm
-    ep = getattr(termsess, "EUREKA_PANE", 7)
+    ep, pid = getattr(termsess, "EUREKA_PANE", 7), person() if pid is None else pid
     if overview_ids.is_overview_dir(d):                 # the Overview pane: its name is the hash of its fixed key
-        return OVERVIEW, os.path.realpath(overview_ids.home())
+        return join(pid, OVERVIEW), os.path.realpath(overview_ids.home())
     seen = []
     for name in ("role.json", "state.json", "spec.json", "started.json"):
         doc = jobs.read_json(d / name, {})
@@ -111,17 +283,17 @@ def pane_of_dir(d):
                 if termsess.pane_path(key, p).name == d.name:
                     real = os.path.realpath(repo)
                     base = os.path.basename(real) or real
-                    return f"{base}/{'eureka' if p == ep else f'p{p}'}", real
+                    return pane_name(base, p, pid), real
         except Exception:  # noqa: BLE001 - a term_dir refusal or a bad repo: this repo tells nothing
             continue
     return None
 
 
-def live_panes():
+def live_panes(pid=None):
     """{identity: repo realpath} of every live pane host's pane 1-7 (a glob of pane states, no `ps`)."""
     out = {}
     for d, _tag, _start in orch_base._known_pane_hosts().values():
-        hit = pane_of_dir(d)
+        hit = pane_of_dir(d, pid)
         if hit:
             out[hit[0]] = hit[1]
     return out
@@ -192,7 +364,7 @@ def require_sender():
     """`require()` for a plain `orch msg` (no `--from-ve`): the Overview pane (by ancestry, `pane_of_dir`) is refused
     (exit 2): it only relays Ve's words. Every other identity: as `require()`."""
     me = require()
-    if me == OVERVIEW:
+    if is_overview(me):
         raise OrchestratorError("refused: the Overview pane only relays Ve's own words: send them with "
                                 "`ccbridge orch msg <to> --from-ve \"<Ve's exact words>\"`")
     return me

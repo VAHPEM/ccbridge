@@ -121,10 +121,10 @@ class TestPageModes(unittest.TestCase):
       await t.openAll();
       const sock = () => t.WS.live().find((w) => w.url.endsWith("repo=ccbridge&pane=0"));
       sock().bin(%s);
-      await t.go("#/terminal/mast"); await t.openAll();
+      await t.go("#/plans");                                 // leaving the tab ends its terminals: a replay on return
       await t.go("#/terminal/ccbridge"); await t.openAll();
       sock().bin(%s);
-      return t.liveX()[0].text();
+      return t.xOf(0).text();
     """
 
     def switch(self, before, replay):

@@ -36,14 +36,13 @@ DEFAULTS = {       # a `~/<repo>` of siblings.REPOS: the folder beside the main 
     # other tools' untracked files (Codex, ...): never staged by a finish; root-relative, "dir/" = dir with no tracked file
     "finish_exclude": [".codex/", "AGENTS.md", ".agents/"],
     "frozen_source": "~/labhand",       # repo whose beacon/ and labhand/ `ccbridge refresh-frozen` copies
-    "graph_port": 8765,                 # localhost port serving the run board (Ve opens its link himself)
-    "term_chrome": True,                # Terminal tab Claude panes start with `--chrome` (Claude in Chrome)
+    "term_chrome": True, "pane_fullscreen": True, "pane_scroll_speed": 6,   # Claude panes start with `--chrome` (Claude in Chrome); in the fullscreen renderer (termlaunch.SCREEN); lines per wheel notch there (termscroll)
     "pane_auto_restart": True,          # a Claude pane whose rules changed restarts by itself once idle (termrestart)
     "term_notify": True,                # a macOS notification when a Claude pane waits for Ve's answer (termnotify)
     "term_notify_idle": True,           # ... and when a repo has gone quiet (termidle); term_notify false: neither
     "pane_resume_max_tokens": 150_000,  # ... resuming its conversation below this context, else a handoff summary
     "pane_ctx_restart": {},             # REQ-22: repo / <repo>:<pane> -> tokens: idle summary restart (termctxrestart)
-    "lean_starts": True, "worker_chrome": False, "api_billing": False,   # lean_starts: leave out what a role never uses (`leanstart.py`); workers' Chrome (never lab) / API billing (`billing.py`)
+    "lean_starts": True, "worker_chrome": False, "api_billing": False, "api_share": 100, "api_day_usd_max": 50, "api_job_usd_max": 10,   # lean_starts: leave out what a role never uses (`leanstart.py`); workers' Chrome (never lab) / API billing (`billing.py`), its share in %, USD per day and per job (`apiday.py`)
     "worker_mcp_trim": True,            # workers load only the MCP servers their task needs, schemas deferred (runner)
     "worker_bash_max_output": {},        # repo name -> 4000..128000 chars: bashOutputMaxChars in that repo's workers
     "worker_claudeai_connectors": False,  # ... and claude.ai connectors (Gmail, Drive, ...) only when this is true
@@ -88,7 +87,7 @@ DEFAULTS = {       # a `~/<repo>` of siblings.REPOS: the folder beside the main 
     "merge_shortlist": list(mergeq_guards.GUARDS), "merge_batch": 3, "mergeq_restore_wait_max_min": 20,   # tests run before a batch's whole suite (those the tree has); tasks per suite run; mergeq_yield: min a batch waits for panes
     "auto_round": {},                   # REQ-16's automatic round (`orch_auto`, every tick / watch), per repo: off unless true
     "heads_up": True, "heads_up_slot_wait_min": 20, "heads_up_overlap_min": 5, "helpers_quiet_min": 20,     # orch_headsup: who collides; helper_quiet: a running job without a record this long is marked (0 = off)
-    "heads_up_reply_min": 15, "heads_up_reply_repeat_min": 60, "auto_round_grace": 120, "next_step": "review",  # reminders; auto round; next_step.py: off | review
+    "heads_up_reply_min": 15, "heads_up_reply_repeat_min": 60, "auto_round_grace": 120, "next_step": "review",  # reminders; auto round; next_step.py: off | review | shadow | all
     "overview_batch_min": 15, "overview_event_hours": 24, "overview_events_max": 50, "overview_notify": True,  # docs/overview.md
     "overview_model": "sonnet", "overview_relay_max_age_min": 240,      # the Overview pane's model; a relay's max age
     # independent review (`review_need`): a task needs one at >= this many changed lines (*.md not counted) or when
@@ -97,7 +96,7 @@ DEFAULTS = {       # a `~/<repo>` of siblings.REPOS: the folder beside the main 
     "review_risk_paths": {"ccbridge": [f"ccbridge/{g}" for g in (
         "orch_finish.py", "orch_trailers.py", "worktree.py", "mergeq*.py", "orch_merge.py", "resources.py", "tasks.py",
         "ledgerio.py", "orch_base.py", "**/mast*.py", "**/orch_mast.py", "worker_sandbox.py", "termauth.py", "pty*.py",
-        "term*.py", "webterm*.py", "jobkill.py", "proctree.py", "untrusted.py", "ext.py")]
+        "term*.py", "webterm*.py", "jobkill.py", "jobunit.py", "proctree.py", "untrusted.py", "ext.py")]
         + ["**/ccbridge_mast/**"], "ccbridge-mast": ["ccbridge_mast/**"],     # ccbridge-mast: the Mast plugin repo
         "mast": ["mast/gateway/*", "mast/policy.py", "mast/envelope.py", "mast/taint/*"],
         "labhand": ["labhand/remote.py", "labhand/jobs.py", "labhand/safety.py", "labhand/output.py", "beacon/gate.py", "beacon/hooks.py", "beacon/ledger.py"]},
@@ -106,7 +105,7 @@ DEFAULTS = {       # a `~/<repo>` of siblings.REPOS: the folder beside the main 
     "recover_interrupt_window_s": 600, "hold_health": {}, "hold_health_vm": {}, "boot_panes_max": 2, "boot_min_gap_min": 30, "boot_crash_resume_max": 1,
     "boot_swap_free_min_mb": 2048, "boot_mem_free_min_pct": 15, "boot_start_spacing_s": 120, "boot_hold_min": 3, "boot_wake_plan_h": 24,
     "plugins": {"mast": "~/ccbridge-mast", "tokaudit": "~/ccbridge-tokaudit"},   # dirs of ccbridge_<name>/ (ext.py); never env
-    "store": "off", "box": "off", "box_tools": [], "test_env": [], "ntfy_topic": "", "ntfy_server": "https://ntfy.sh", "keep_awake": True, "prometheus_url": "http://127.0.0.1:9090", "support_model_url": "", "remote_host": "", "metrics_otlp_url": "", "traces_otlp_url": "", "traces_page_url": "",   # webmachine; store.py: on = PostgreSQL, off = files; the last three: `otlp` ("" = off, loopback only), the board's link; G-16 C ntfy ("" = off), Mac kept awake; remote_host: the Mac's Tailscale Serve name `<name>.ts.net` ("" = off): webremote, remote setup
+    "person": "", "store": "off", "box": "off", "job_units": "off", "box_tools": [], "test_env": [], "ntfy_topic": "", "ntfy_server": "https://ntfy.sh", "keep_awake": True, "prometheus_url": "http://127.0.0.1:9090", "support_model_url": "", "metrics_otlp_url": "", "traces_otlp_url": "", "traces_page_url": "",   # webmachine; store.py: on = PostgreSQL, off = files; the last three: `otlp` ("" = off, loopback only), the board's link; G-16 C ntfy ("" = off), Mac kept awake
 }
 
 USAGE_KEYS = tuple(k for k in DEFAULTS if k.startswith("usage_"))
@@ -115,6 +114,7 @@ CTX_MIN = 50_000    # pane_ctx_restart's floor: above a fresh conversation with 
 CTX_DAY_START_HOUR = 6    # a pane-day starts at 06:00 local; pane_ctx_restart schedules are keyed by its date (ctxsched)
 COACH_MIN = (3, 12)     # agent-usage-coach's interpreter floor (`coach`)
 
+GONE = ("graph_port", "remote_host")      # settings of earlier versions: a file that has them loads, they do nothing
 _ENV = {
     "CCBRIDGE_CLAUDE": "claude", "CCBRIDGE_PERMISSION_MODE": "permission_mode", "CCBRIDGE_MODEL": "model", "CCBRIDGE_WORKER_MODEL": "worker_model",
     "CCBRIDGE_BEACON_HOME": "beacon_home", "CCBRIDGE_BEACON_PYTHON": "beacon_python", "CCBRIDGE_MAST_TIMEOUT": "mast_timeout",
@@ -171,6 +171,7 @@ def _file():
         raise SystemExit(f"ccbridge: cannot read {p}: {e}")
     if not isinstance(user, dict):
         raise SystemExit(f"ccbridge: {p} must hold a JSON object")
+    user = {k: v for k, v in user.items() if k not in GONE}
     unknown = sorted(set(user) - set(DEFAULTS))
     if unknown:
         raise SystemExit(f"ccbridge: unknown key(s) in {p}: {', '.join(unknown)}")
@@ -263,13 +264,12 @@ def validate(cfg):
         raise SystemExit(f"ccbridge: permission_mode must be one of {', '.join(PERMISSION_MODES)}")
     try:
         cfg["max_parallel"] = max(1, int(cfg["max_parallel"]))
-        cfg["graph_port"] = int(cfg["graph_port"])
         cfg["mast_timeout"] = max(1.0, float(cfg["mast_timeout"]))
         cfg["handoff_verify_margin"] = max(0.0, float(cfg["handoff_verify_margin"]))
         for key in USAGE_KEYS:
             cfg[key] = float(cfg[key])
     except (TypeError, ValueError):
-        raise SystemExit("ccbridge: max_parallel, graph_port, mast_timeout, handoff_verify_margin, usage_* must be numbers")
+        raise SystemExit("ccbridge: max_parallel, mast_timeout, handoff_verify_margin, usage_* must be numbers")
     try:
         sessions, usd = cfg["eureka_budget_sessions"], float(cfg["eureka_budget_usd"])
         if isinstance(sessions, bool) or float(sessions) != int(sessions) or int(sessions) < 1 or not usd > 0 \
@@ -290,7 +290,7 @@ def validate(cfg):
     if bad is not None:
         raise SystemExit(f"ccbridge: pane_ctx_restart{' key ' + repr(bad) if bad else ''} must be an object: repo or "
                          f"<repo>:<pane> -> tokens >= {CTX_MIN} | false | a non-empty {{\"YYYY-MM-DD\": tokens | false}}")
-    for key in ("term_chrome", "worker_chrome", "pane_auto_restart", "term_notify", "term_notify_idle", "review_late_rounds",
+    for key in ("term_chrome", "pane_fullscreen", "worker_chrome", "pane_auto_restart", "term_notify", "term_notify_idle", "review_late_rounds",
                 "worker_mcp_trim", "worker_claudeai_connectors", "log_lint", "helpers_read", "api_billing", "keep_awake", "lab_free_mode", "lean_starts"):
         if not isinstance(cfg[key], bool):
             raise SystemExit(f"ccbridge: {key} must be true or false")
@@ -318,7 +318,7 @@ def validate(cfg):
             raise SystemExit(f"ccbridge: {key} must be an object: repo name -> true / false (or a command)")
     if not isinstance(bm := cfg["worker_bash_max_output"], dict) or any(type(v) is not int or not 4000 <= v <= 128000 for v in bm.values()):
         raise SystemExit("ccbridge: worker_bash_max_output must be an object: repo name -> 4000..128000")
-    if cfg["next_step"] not in ("off", "review"): raise SystemExit("ccbridge: next_step must be off or review")
+    if cfg["next_step"] not in ("off", "review", "shadow", "all"): raise SystemExit("ccbridge: next_step must be off, review, shadow or all")
     if isinstance(g := cfg["auto_round_grace"], bool) or not isinstance(g, (int, float)) or g < 0: raise SystemExit("ccbridge: auto_round_grace must be a number of seconds >= 0")
     if isinstance(cfg["merge_batch"], bool) or not isinstance(cfg["merge_batch"], int) or cfg["merge_batch"] < 1:
         raise SystemExit("ccbridge: merge_batch must be a whole number >= 1")
@@ -326,14 +326,15 @@ def validate(cfg):
     if isinstance(rl, bool) or not isinstance(rl, int) or rl < 1 or not isinstance(rp, dict) or not all(
             isinstance(v, list) and all(isinstance(g, str) and g for g in v) for v in rp.values()):
         raise SystemExit("ccbridge: review_min_lines must be a whole number >= 1, review_risk_paths an object: repo name -> a list of path globs")
-    from . import box, ext, helper_quiet, localmodel, orch_headsup, overview_watch, resources, small_path, store, traceon, webmachine        # late: they import config
+    from . import apiday, box, ext, helper_quiet, jobunit, localmodel, orch_headsup, overview_watch, resources, small_path, store, termscroll, traceon, webmachine        # late: they import config
     ext.validate_plugins(cfg)
-    for m in (resources, orch_headsup, overview_watch, traceon, store, box, helper_quiet, localmodel, small_path, webmachine):
+    for m in (resources, orch_headsup, overview_watch, traceon, store, box, helper_quiet, jobunit, localmodel, small_path, termscroll, webmachine, apiday):
         m.check_config(cfg)
     for key in ("worktree_links", "commit_trailers", "finish_exclude", "merge_shortlist", "test_env"):
         if not isinstance(cfg[key], list) or not all(isinstance(x, str) for x in cfg[key]):
             raise SystemExit(f"ccbridge: {key} must be a list of strings")
-    return cfg
+    from . import orch_ident
+    return orch_ident.check_config(cfg)
 
 
 def check_model(name):
@@ -423,7 +424,7 @@ def load() -> dict:
     cfg = siblings.apply(_merge(dict(DEFAULTS), _file()), DEFAULTS)
     cfg.update({key: os.environ[var] for var, key in _ENV.items() if os.environ.get(var)})
     for var, key, val in (("CCBRIDGE_NO_WINDOW", "window", False), ("CCBRIDGE_NO_NOTIFY", "notify", False),
-                          ("CCBRIDGE_MAX_PARALLEL", "max_parallel", None), ("CCBRIDGE_GRAPH_PORT", "graph_port", None)):
+                          ("CCBRIDGE_MAX_PARALLEL", "max_parallel", None)):
         if os.environ.get(var):
             cfg[key] = os.environ[var] if val is None else val
     GOOD[str(path())] = validate(cfg)["store"]

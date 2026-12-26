@@ -294,8 +294,8 @@ class TestTermreposRename(Base):
             d = termrepos.pane_dir_path(key, 0)
             self.assertEqual((d / "replay.bin").read_bytes(), b"hello")
             self.assertEqual(json.loads((d / "state.json").read_text())["repo"], new)
-        for key in termrepos.pane_keys(self.old):
-            self.assertFalse(termrepos.pane_dir_path(key, 0).exists())
+        self.assertEqual(termrepos.pane_keys(self.old)[0], termrepos.pane_keys(new)[0])     # the repo's id stays
+        self.assertFalse(termrepos.pane_dir_path(self.old, 0).exists())
         self.assertEqual((ov / "my-product.md").read_text(), "override")
 
     def test_termrepos_rename_merges_into_existing_conversation_folder(self):
@@ -355,7 +355,7 @@ class TestTermreposRename(Base):
         """P4 (live case 2 Dec): the panes a rename stopped start again in the new path, their conversation resumed
         and their earlier output shown first; a pane that was not running stays stopped."""
         key, new = key_of(self.old), str(self.work / "p")
-        nkey = key_of(new)
+        nkey = key                                         # the repo's id stays
         sid, _ = termlaunch.session_for(self.old, 1)
         calls = []
 
@@ -370,9 +370,9 @@ class TestTermreposRename(Base):
             self.assertTrue(wait_until(lambda: b"OUT-2" in self._screen(key, 1)))
             try:
                 out = termrepos.rename(self.old, "p", detach=False)
+                self.assertEqual(key_of(new), key)
                 self.assertEqual(sorted((p, r) for _, p, r in out["restarted"]), [(0, "running"), (1, "running")])
                 for pane in (0, 1):
-                    self.assertNotEqual(termsess.status(key, pane)["state"], "running")
                     self.assertEqual(termsess.status(nkey, pane)["state"], "running")
                 self.assertEqual(termsess.status(nkey, 2)["state"], "stopped")
                 self.assertEqual(calls[2:], [(new, 0, False), (new, 1, False)])    # not fresh: resumed

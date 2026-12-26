@@ -21,7 +21,6 @@ import pytest
 from ccbridge import (cli_board, cli_watch, config, jobs, orch_base, orch_board, orch_owner, orch_tasks, overview_feed,
                       overview_watch, proctree, ptyhost, tasks, termsess, watch_round, webterm)
 from ccbridge import eureka_store as store
-from ports import own_port
 from term_helpers import stop_all_hosts
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -31,12 +30,10 @@ OPENS_MAX = 4        # opens of one file: the watch's start, its round, and a re
 
 
 @pytest.fixture
-def home(tmp_path, monkeypatch, request):
+def home(tmp_path, monkeypatch):
     h = tmp_path / "h"
     h.mkdir()
     monkeypatch.setenv("CCBRIDGE_HOME", str(h))
-    # `watch --plan` starts the board: on the default port it would be the user's own board, or one that stays there
-    monkeypatch.setenv("CCBRIDGE_GRAPH_PORT", str(own_port(request.addfinalizer)))
     fake = tmp_path / "fake-agent"                   # a watch opens the Eureka pane of an open REQ
     fake.write_text("#!/bin/sh\nexec sleep 600\n")
     fake.chmod(0o755)
@@ -47,10 +44,6 @@ def home(tmp_path, monkeypatch, request):
         p.kill()
         p.wait()
         p.stdin.close()
-    with contextlib.suppress(FileNotFoundError, ProcessLookupError):
-        board = int((h / "graph-server.pid").read_text())
-        os.kill(board, signal.SIGTERM)
-        until(lambda: not alive(board))              # it opens panes too: none after the next line
     stop_all_hosts(h)
 
 
@@ -461,11 +454,17 @@ def until(what, seconds=60):
 
 def starter(home, script):
     """`sh -c script` as launchd's child in a session of its own (this suite may run under a job, whose children the
-    worker guard refuses). -> its pid."""
+    worker guard refuses). -> its pid. The script begins once the process that started it is gone: until then that one is
+    its parent, and a watch in it would rightly end with it."""
+    go = home.tmp / f"go-{time.monotonic_ns()}"
+    script = f'until [ -e "{go}" ]; do sleep 0.02; done\n{script}'
     code = ("import subprocess, sys; p = subprocess.Popen(['/bin/sh', '-c', sys.argv[1]], start_new_session=True, "
             "stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL); print(p.pid); p.returncode = 0")
     env = dict(os.environ, PYTHONPATH=ROOT, PY=sys.executable, RUN=RUN, OUT=str(home.tmp))
-    return int(subprocess.run([sys.executable, "-c", code, script], env=env, capture_output=True, text=True, check=True).stdout)
+    try:
+        return int(subprocess.run([sys.executable, "-c", code, script], env=env, capture_output=True, text=True, check=True).stdout)
+    finally:
+        go.touch()
 
 
 def test_orphaned_watches_end_by_themselves(home):

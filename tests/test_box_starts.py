@@ -14,7 +14,7 @@ import pytest
 
 import test_ccbridge
 from box_world import cfg, no_bwrap, real_box, run, world  # noqa: F401  (world: a fixture)
-from ccbridge import box, box_check, jobs, leanstart, ledgerio, mergeq_patch, orch_review, reqbg_proc
+from ccbridge import box, box_check, jobs, leanstart, ledgerio, mergeq_patch, orch_review, reqbg_bwrap, reqbg_proc
 from ccbridge.runner import main as runner_main
 
 pytestmark = real_box
@@ -110,6 +110,16 @@ git -C {world.other} status --porcelain && echo git >> got.txt; cat {impl}/task.
     assert (world.other / "a.py").read_text() == "x = 1\n"
 
 
+def test_a_review_made_before_the_switch_finds_the_spec_it_names(world):  # noqa: F811
+    """Made with the box off, its text names the implementer's own spec.md; its job starts, or goes on, with the box on."""
+    impl = world.task("t-impl", workdir=str(world.other))
+    world.file(impl / "spec.md", "the implementer's spec\n")
+    world.task("t-rev", review_of="t-impl")
+    job = started(world, f"cat {impl}/spec.md > got.txt; echo x 2>/dev/null >> {impl}/spec.md; {mark(world)} >> got.txt" + OK, task="t-rev")
+    assert job.status() == "done", job.p("stderr.log").read_text()
+    assert (world.wt / "got.txt").read_text() == "the implementer's spec\ninside\n" and (impl / "spec.md").read_text() == "the implementer's spec\n"
+
+
 def test_review_text_names_the_spec_the_box_shows(world):  # noqa: F811
     class Impl:
         id, data = "t-impl", {"workdir": str(world.wt), "base_commit": "HEAD"}
@@ -191,7 +201,8 @@ def test_beacons_helper_for_a_propose(world, monkeypatch):  # noqa: F811
 def test_merge_suite(world, monkeypatch, tmp_path):  # noqa: F811
     out = tmp_path / "suite.log"
     ok, _ = mergeq_patch.run_suite("sh -c " + shlex.quote(mark(world) + "; touch new.txt; echo '1 passed'"), str(world.wt), out, 60)
-    assert ok and out.read_text().startswith("inside\n") and (world.wt / "new.txt").exists()
+    # all of the log, but for a start before it that ended with a mount of another program (it says so)
+    assert ok and out.read_text().rpartition(reqbg_bwrap.AGAIN)[2] == "inside\n1 passed\n" and (world.wt / "new.txt").exists()
     no_bwrap(monkeypatch)
     ok, _ = mergeq_patch.run_suite("touch ran.txt", str(world.wt), out, 60)
     assert not ok and "suite did not start" in out.read_text() and not (world.wt / "ran.txt").exists()

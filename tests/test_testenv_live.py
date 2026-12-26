@@ -1,8 +1,10 @@
 # -*- coding: utf-8 -*-
 """`ccbridge test` against the real Docker, on `python:3.13-alpine`: what the container itself sees. Skipped where Docker or
 that image is missing; nothing is pulled. Only containers and images with this feature's label are touched, and removed."""
+import contextlib
 import json
 import os
+import secrets
 import signal
 import subprocess
 import sys
@@ -11,6 +13,7 @@ from pathlib import Path
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import disk_dir  # noqa: E402
 from testenv_world import ENV, World, end, wait_for, write  # noqa: E402
 
 BASE = "python:3.13-alpine"
@@ -64,13 +67,27 @@ def ready():
         return False
 
 
-@pytest.fixture
-def w(tmp_path):
+@contextlib.contextmanager
+def live_world():
     if not ready():
         pytest.skip(f"no Docker, or {BASE} is not on this machine")
-    name = f"livetest{os.getpid()}"
+    name = f"livetest{secrets.token_hex(4)}"         # not the pid: two suites with a private /tmp may have the same
+    with disk_dir.folder() as d:                    # the containers mount the snapshots in it
+        world = make_world(d, name)
+        try:
+            yield world
+        finally:
+            ids = docker("ps", "-aq", "--filter", f"label=ccbridge.test.repo={name}")
+            if ids:
+                docker("rm", "-f", *ids)
+            tags = docker("image", "ls", "--filter", f"label=ccbridge.test.image={name}", "--format", "{{.Repository}}:{{.Tag}}")
+            if tags:
+                docker("image", "rm", *tags)
+
+
+def make_world(folder, name):
     # its own user, entry point and volume: none of them counts
-    world = World(tmp_path, name, dict(ENV, command=["python"], default=["probe.py"], inputs=["third_party"], timeout=60),
+    world = World(folder, name, dict(ENV, command=["python"], default=["probe.py"], inputs=["third_party"], timeout=60),
                   f"FROM {BASE}\nCOPY third_party /opt/third_party\nUSER root\nENTRYPOINT [\"/bin/false\"]\n", fake=False)
     world.name = name
     write(world.repo / "probe.py", PROBE)
@@ -78,13 +95,32 @@ def w(tmp_path):
                                   "print('up', flush=True)\ntime.sleep(300)\n")
     world.commit()
     write(world.repo / ".env", "K=sk-secret\n")
-    yield world
-    ids = docker("ps", "-aq", "--filter", f"label=ccbridge.test.repo={name}")
-    if ids:
-        docker("rm", "-f", *ids)
-    tags = docker("image", "ls", "--filter", f"label=ccbridge.test.image={name}", "--format", "{{.Repository}}:{{.Tag}}")
-    if tags:
-        docker("image", "rm", *tags)
+    return world
+
+
+@pytest.fixture
+def w():
+    with live_world() as world:
+        yield world
+
+
+def test_env_live_world_is_off_tmp(monkeypatch):
+    """Runs without Docker. What a container mounts, the snapshot, is made in the world's home."""
+    from ccbridge import testenv
+    monkeypatch.setattr(sys.modules[__name__], "ready", lambda: True)
+    monkeypatch.setattr(sys.modules[__name__], "docker", lambda *a: [])
+    tmp, seen = os.path.realpath("/tmp") + "/", []
+    for fails in (False, True):
+        with contextlib.suppress(KeyError), live_world() as world:
+            monkeypatch.setenv("CCBRIDGE_HOME", str(world.home))
+            stage = testenv.own_folder("run")[1]
+            for p in (str(world.tmp), str(world.repo), stage):
+                assert os.path.isdir(p) and not (os.path.realpath(p) + "/").startswith(tmp), p
+                assert os.path.realpath(p).startswith(os.path.realpath("/var/tmp") + "/ccb-disk-test-"), p
+            seen.append(str(world.tmp))
+            if fails:
+                raise KeyError
+    assert len(set(seen)) == 2 and not any(os.path.lexists(d) for d in seen)
 
 
 def running(w):
@@ -185,3 +221,52 @@ def test_env_live_the_containers_own_clock(w, monkeypatch):
         p.stdin.close()
         p.stdout.close()
         end(p)
+
+
+@pytest.fixture
+def job(w, monkeypatch):
+    """This process is the runner; what it starts is the job."""
+    from ccbridge import testenv_broker, testenv_setup
+    for k, v in w.env().items():
+        monkeypatch.setenv(k, v)
+    setup = testenv_setup.Setup(str(w.repo), testenv_setup.main_commit(str(w.repo)), "on main")
+    b = testenv_broker.Broker().start(str(w.repo), str(w.repo), setup, testenv_broker.new_sock(), os.getpid())
+    env = dict(os.environ, CCBRIDGE_TEST_SOCK=b.sock)
+
+    def ask(*args):
+        return subprocess.Popen([sys.executable, "-m", "ccbridge", "test", "--", *args], env=env, cwd=str(w.repo), stdin=subprocess.DEVNULL,
+                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, universal_newlines=True)
+    ask.broker = b
+    yield ask
+    b.stop()
+
+
+def test_broker_live_output_and_exit_code(w, job):
+    p, sock = job("probe.py", "a b", "$HOME"), job.broker.sock
+    try:
+        out = p.communicate(timeout=100)[0]
+    finally:
+        end(p)
+    print(out)                                      # evidence: pytest -s
+    assert p.returncode == 7, out
+    got = json.loads([x for x in out.splitlines() if x.startswith("{")][0])
+    assert got["args"] == ["a b", "$HOME"] and got["net"] == ["lo"] and got["docker"] == [] and ".env" not in got["files"]
+    job.broker.stop()
+    assert running(w) == [] and w.snapshots() == [] and not os.path.exists(os.path.dirname(sock))
+
+
+@pytest.mark.parametrize("who", ["client", "job"])
+def test_broker_live_gone_with_the_client_or_the_job(w, job, who):
+    p = job("slow.py")
+    try:
+        wait_for(lambda: running(w), 60)
+        if who == "client":
+            p.kill()
+        else:
+            job.broker.stop()
+            assert p.wait(30) == 125
+        wait_for(lambda: not running(w), 20)
+        print(f"after the end of the {who}: containers of this run: {running(w)}")
+    finally:
+        end(p)
+        p.stdout.close()

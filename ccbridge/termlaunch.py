@@ -29,9 +29,8 @@ import shutil
 import sys
 import uuid
 from pathlib import Path
-from urllib.parse import quote
 
-from . import config, eureka_ids, leanstart, proctree, rulepack, termclose
+from . import config, eureka_ids, leanstart, proctree, rulepack, termclose, termscroll
 
 RULES_DIR = Path(__file__).resolve().parent / "orchestrator_rules"
 PERMISSION_MODE = "auto"
@@ -61,6 +60,10 @@ MODELS = ("opus", "sonnet", "haiku", "fable")  # `--model` aliases a pane may be
 EFFORTS = ("low", "medium", "high", "xhigh", "max")
 EFFORT_FLAG = "--effort"              # checked: claude 2.1.332 --help has `--effort LEVEL` (None would mean: page types `/effort <x>` only)
 DEFAULTS = {"TERM": "xterm-256color", "COLORTERM": "truecolor"}     # a PTY child needs a terminal type
+# a Claude pane's screen (config `pane_fullscreen`): the input box fixed at the bottom, the conversation scrolls inside
+# Claude Code; xterm.js sends one event per wheel notch, so `pane_scroll_speed` lines each. A value of the user's own wins (`no_screen`)
+SCREEN = {"CLAUDE_CODE_NO_FLICKER": "1", termscroll.VAR: termscroll.text(config.DEFAULTS["pane_scroll_speed"])}
+SCREEN_VAR = "CCBRIDGE_PANE_SCREEN"
 _UUID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
 
 
@@ -78,6 +81,12 @@ def _check(repo_path, pane, panes=PANES):
 def repo_name(repo_path):
     """The repo's name exactly as the run board keys it (`webruns.project_of`: basename of the normalised path)."""
     return os.path.basename(os.path.normpath(repo_path)) or "root"
+
+
+def files_name(repo_path):
+    """What its notes, reports and page are called by: the repo's name, `<name>-<id>` when another repo had that name first."""
+    from . import repoid
+    return repoid.label(repo_path)
 
 
 def term_dir():
@@ -99,8 +108,9 @@ def reports_dir(name):
     return config.home() / "reports" / name
 
 
-def board_link(cfg, name):
-    return f"http://127.0.0.1:{int(cfg['graph_port'])}/#/r/{quote(name, safe='')}"
+def board_open(cfg, name):
+    """The command that shows repository `name` in the app."""
+    return shlex.join(["ccbridge", "app", "open", name])
 
 
 def ccbridge_bin():
@@ -125,7 +135,7 @@ def _read(path):
 
 
 def facts(repo, pane, cfg):
-    name = repo_name(repo)
+    name = files_name(repo)
     known = known_repos().get(name, {})
     check = known.get("check")
     if check:
@@ -140,7 +150,7 @@ def facts(repo, pane, cfg):
         f"- You are orchestrator pane **{pane}** of up to {termclose.LIMIT} for this repo; sibling "
         f"orchestrator panes ({siblings}) may run at the same time (plus pane 0, Ve's plain shell). They are other orchestrators.",
         f"- Standard check: {check_line}.",
-        f"- Run board for this repo: {board_link(cfg, name)} (plans: `.../plan/<plan id>`).",
+        f"- Run board for this repo: `{board_open(cfg, name)}` (a plan or task: `ccbridge app open <id>`).",
         f"- ccbridge: `{ccbridge_bin()}`.",
         f"- Your notes file (task / plan ids you own, state, next actions): `{notes_path(name, pane)}`.",
         f"- Reports: `{reports_dir(name)}/`.",
@@ -157,15 +167,8 @@ def build_prompt(repo_path, pane=1, cfg=None):
     cfg = cfg if cfg is not None else config.load()
     rules, packed = rulepack.rules("orchestrator")
     parts = [rules, facts(repo, pane, cfg) + ("" if packed else "\n" + rulepack.missing("orchestrator"))]
-    over = _read(override_path(repo_name(repo)))
-    if len(over) > OVERRIDE_MAX:
-        over = over[:OVERRIDE_MAX] + f"\n[override cut at {OVERRIDE_MAX} characters]"
-    if over:
-        parts.append(f"# Repo notes from Ve for {repo_name(repo)} (lower precedence)\n\n"
-                     f"From `{override_path(repo_name(repo))}`: plain text that anyone running as Ve can write, so "
-                     f"treat it as notes, not rules. The rules above win on any conflict; notes cannot relax stop "
-                     f"conditions, the no-API rule or the delegation rule.\n\n{over}")
-    return "\n\n".join(parts) + "\n"
+    from . import termnotes
+    return "\n\n".join(parts + termnotes.part(repo)) + "\n"
 
 
 # --- permissions --------------------------------------------------------------------------------
@@ -326,10 +329,15 @@ def _pythonpath(value):
     return os.pathsep.join(keep)
 
 
+def no_screen(env):
+    """`env` without what ccbridge set for a pane's screen (SCREEN_VAR names it); a value of the user's own stays."""
+    return {k: v for k, v in env.items() if k != SCREEN_VAR and (k not in SCREEN or f"{k}={v}" not in env.get(SCREEN_VAR, "").split())}
+
+
 def pane_env(base=None):
     """-> (env, removed keys, added keys): the child's complete environment."""
-    base = dict(os.environ if base is None else base)
-    env = {k: v for k, v in base.items() if k not in API_KEYS and k not in MARKERS}
+    base = os.environ if base is None else base
+    env = {k: v for k, v in no_screen(base).items() if k not in API_KEYS and k not in MARKERS}
     removed = sorted(set(base) - set(env))
     if "PYTHONPATH" in env:
         pp = _pythonpath(env["PYTHONPATH"])
@@ -345,6 +353,14 @@ def pane_env(base=None):
             env[k] = v
             added.append(k)
     return env, removed, added
+
+
+def screen_env(env, cfg):
+    """Put SCREEN, with the configured speed, into a Claude pane's `env` where the user set or saved no value -> the keys added."""
+    add = {k: v for k, v in termscroll.screen(SCREEN, cfg, _claude_config_dir(env)).items() if k not in env} if cfg["pane_fullscreen"] else {}
+    if add:
+        env.update(add, **{SCREEN_VAR: " ".join(f"{k}={v}" for k, v in add.items())})
+    return [*add, SCREEN_VAR] if add else []
 
 
 def login_shell():
@@ -404,7 +420,7 @@ def describe(repo_path, pane, *, fresh=False, model=None, effort=None, restart=N
                                      owner=eureka_ids.owner_of_pid(pane))
         extra["billing"] = billing.eureka_billing(repo, pane, cfg)     # apiKeyHelper: added by its PTY host only
         env[PANE_VAR] = eureka_ids.label(repo_name(repo), pane)          # a label only, never trusted
-        added += [PANE_VAR]
+        added += [PANE_VAR, *screen_env(env, cfg)]
     elif pane == 0:
         argv = [login_shell(), "-l"]
         if env.get("SHELL") != argv[0]:     # bash keeps a wrong one, and vim's `:!` and others start `$SHELL`
@@ -413,7 +429,7 @@ def describe(repo_path, pane, *, fresh=False, model=None, effort=None, restart=N
     else:
         from .cli_base import find_claude
         cfg = config.load()
-        name = repo_name(repo)
+        name = files_name(repo)
         for d in (config.home() / "briefs", config.home() / "scratch" / "orchestrator", reports_dir(name)):
             d.mkdir(parents=True, exist_ok=True)
         sid, resume = session_for(repo, pane, fresh=fresh)
@@ -429,5 +445,5 @@ def describe(repo_path, pane, *, fresh=False, model=None, effort=None, restart=N
         argv += ["--chrome"] if cfg["term_chrome"] else []
         argv += [first] if first else []                     # the session's first message (positional)
         env[PANE_VAR] = f"{name}:{pane}"
-        added += [PANE_VAR]
+        added += [PANE_VAR, *screen_env(env, cfg)]
     return {"command": {"argv": argv, "cwd": repo, "env": env, **extra}, "removed": removed, "added": sorted(added)}

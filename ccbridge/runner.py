@@ -12,11 +12,11 @@ import subprocess
 import sys
 import time
 
-from . import (billing, box, config, jobkill, jobs, jobtokens, jobversion, leanstart, localmodel, proctree, stream, traceon,
-               worker_sandbox)
+from . import (apiday, billing, box, config, jobkill, jobs, jobtokens, jobunit, jobversion, leanstart, localmodel, proctree,
+               stream, tasks, testenv_broker, traceon, worker_sandbox)
 from .contract import CONTRACT, job_contract
 from .ledgerio import PANE_VARS
-from .termlaunch import API_KEYS, SESSION_MARKERS
+from .termlaunch import API_KEYS, SESSION_MARKERS, no_screen
 
 
 # beacon watch endings that mean the supervisor or the setup is broken, not that the work ran out
@@ -26,7 +26,7 @@ BEACON_FAILURES = ("integrity", "gate_integrity", "hooks_disabled", "no_gate", "
 # --- the worker's browser (Claude in Chrome) -----------------------------------------------------
 # A worker with Chrome acts in Ve's real, signed-in browser: never for lab / Mast work, where text from a hostile
 # sample could steer it. Decided once per job at its start (`chrome_fields`, kept in meta.json), argv follows meta.
-LAB_HOLDS = frozenset(("windows-desktop", "utm", "kali"))       # the lab VMs' resource names (`--hold`)
+LAB_HOLDS = frozenset(("windows-desktop", "utm", "kali", "ubuntu-desktop"))     # the lab VMs' resource names (`--hold`)
 
 
 def _lab_reason(src):
@@ -44,7 +44,7 @@ def chrome_fields(cfg, src):
     """The meta fields of a new job: `chrome` (it gets --chrome), `chrome_off` (why not, else ""), `chrome_lab`
     (off for lab work; sticky: a later job of the same beacon run reads what that one wrote into the ledger)."""
     lab, run, want = _lab_reason(src), src.get("beacon_run"), src.get("want_chrome")
-    if not lab and run and any(_lab_reason(j.meta) for j in jobs.all_jobs() if j.meta.get("beacon_run") == run):
+    if not lab and run and any(_lab_reason(j.meta) for j in jobs.where("beacon_run", run)):
         lab = "an earlier job of this run did lab work"
     if lab:
         why = lab
@@ -165,7 +165,7 @@ def child_env():
     used, no model calls are billed), minus the markers of a Claude Code session we run in (an orchestrator pane:
     `beacon watch` refuses to start with CLAUDECODE set, and a worker must not get the pane's messaging socket) and
     minus ccbridge's own checkout on PYTHONPATH (put there by bin/ccbridge and spawn_runner)."""
-    env = traceon.clean(os.environ)     # telemetry: only what traceon.start sets
+    env = no_screen(traceon.clean(os.environ))     # telemetry: only what traceon.start sets
     for key in API_KEYS + SESSION_MARKERS + PANE_VARS:      # nothing of a pane's reaches a worker
         env.pop(key, None)
     root = os.path.realpath(str(config.repo_root()))
@@ -237,7 +237,7 @@ def _tail(path, n=3000):
 
 
 def stop_requested(job):
-    return job.p("stop.requested").exists()
+    return job.stop_asked
 
 
 TTL_VAR = "CLAUDE_CODE_PROMPT_CACHE_TTL"
@@ -246,10 +246,9 @@ TTL_VAR = "CLAUDE_CODE_PROMPT_CACHE_TTL"
 def is_review_task(task_id):
     """REQ-51: a review task = its task.json has `review_of`, or its title starts with "review" / "independent review"."""
     try:
-        with open(config.tasks_dir() / str(task_id) / "task.json", encoding="utf-8") as f:
-            d = json.load(f)
+        d = tasks.Task(config.tasks_dir() / str(task_id)).data
         title = str(d.get("title") or "").strip().lower()
-    except (OSError, ValueError, AttributeError):
+    except Exception:  # noqa: BLE001 - no such task, or the store does not answer
         return False
     return bool(d.get("review_of")) or title.startswith(("review", "independent review"))
 
@@ -263,8 +262,8 @@ def review_ttl_env(meta, env, cfg=None):
 
 
 def spawn_child(job, cmd, cwd, err, state, extra_env=None):
-    """Start the child in its own session and record child.pid. A stop that arrived meanwhile wins: `jobs.stop`
-    writes stop.requested and then reads child.pid, this writes child.pid and then reads stop.requested, so one
+    """Start the child in its own session and record its pid. A stop that arrived meanwhile wins: `jobs.stop`
+    writes its request and then reads that pid, this writes the pid and then reads the request, so one
     of the two sees the other; when it is this side, the child (seconds old, nothing to save) is killed at once."""
     env = proctree.tagged_env(child_env(), state["tag"]) if state.get("tag") else child_env()
     env.update(extra_env or {})     # mcp_env
@@ -274,17 +273,18 @@ def spawn_child(job, cmd, cwd, err, state, extra_env=None):
         env, cmd = localmodel.child_env(state["cfg"], env), localmodel.with_settings(state["cfg"], cmd)
     # a local job sends no metrics: its tokens are not the plan's, its price is made up; Langfuse gets no price from a span
     env, state["relay"] = traceon.start(env, job, metered=not local)
+    state["broker"] = testenv_broker.for_job(job, state, env)       # `ccbridge test`: also takes a stale address out of `env`
     kw = {"cwd": cwd, "env": env, "stdin": subprocess.DEVNULL, "stdout": subprocess.PIPE, "stderr": err, "text": True,
           "encoding": "utf-8", "errors": "replace", "start_new_session": True}
     if box.on(state.get("cfg")):
         from . import box_job
         child = box_job.start(job, cmd, state, **kw)        # the box, or no start at all
     else:
-        child = subprocess.Popen(cmd, **kw)
+        child = subprocess.Popen(apiday.bound(job, cmd, env), **kw)     # billing api: it ends with this runner
     state["child"], pid = child, box.pid(child)
     state["watch"] = jobkill.Watch(pid, state.get("tag")).start()   # G1: the job's processes, seen
-    job.p("child.pid").write_text(f"{pid}\n")
-    state["guard"] = localmodel.Guard(state["cfg"], child).start() if local else None
+    job.child_pid = pid
+    state["guard"] = localmodel.Guard(state["cfg"], child).start() if local else apiday.guard(job, state.get("cfg"), child)
     state["noting"] = jobversion.Noting(job)    # version and model now: this runner may not live to the end
     state["noting"].start()
     if stop_requested(job) or state.get("stop"):
@@ -381,10 +381,9 @@ def run_beacon(job, meta, cfg, state):
 
 def _end_sweep(job, state, status):
     """G1: no process of the job outlives it (`jobkill`); a bare --mast job's wiring stripped (pol-rev3 F9)."""
-    watch = state.get("watch")
-    seen = watch.stop() if watch else {}
-    if state.get("beside"):
-        state["beside"].stop()      # the lab side, the login's copy
+    seen = state["watch"].stop() if state.get("watch") else {}
+    for part in filter(None, (state.get("broker"), state.get("beside"))):       # tests in a container; the lab side, the login
+        part.stop()
     jobkill.sweep(job, seen, why=f"job {status}")
     if job.meta.get("mast_wiring") and not job.meta.get("task"):
         from . import untrusted
@@ -394,9 +393,7 @@ def _end_sweep(job, state, status):
 @jobkill.alone
 def main(job_dir):
     job = jobs.Job(job_dir)
-    meta = job.meta
-    cfg = config.load()
-    state = {"child": None, "cfg": cfg, "tag": meta.get("kill_tag") or proctree.new_tag()}
+    state = {"child": None}
 
     def forward(signum, _frame):
         # The runner itself was signalled: pass it on so the child ends its turn / writes its report.
@@ -411,8 +408,12 @@ def main(job_dir):
     signal.signal(signal.SIGHUP, signal.SIG_IGN)
     signal.signal(signal.SIGTERM, forward)
     signal.signal(signal.SIGINT, forward)
+    if not job.own():           # store on: its row does not name this process, or the job is over
+        return 1
+    meta, cfg = job.meta, config.load()
+    state.update(cfg=cfg, tag=meta.get("kill_tag") or proctree.new_tag())
     job.update(status="running", runner_pid=os.getpid(), started=jobs.now_iso(), started_ts=time.time(),
-               kill_tag=state["tag"], **jobkill.adopter(), **jobkill.began())
+               kill_tag=state["tag"], **jobkill.adopter(), **jobkill.began(), **jobunit.fields(job.id))
     try:
         meta = localmodel.prepare(cfg, meta)    # `--model local`: refused here, before any child
         if stop_requested(job) or state.get("stop"):     # stopped before its child started: never start it
@@ -423,7 +424,7 @@ def main(job_dir):
         else:
             status, result = run_claude(job, meta, cfg, state)
         guard = state.get("guard")
-        status, result = localmodel.finish(meta, guard.stop() if guard else "", status, result)
+        status, result = apiday.finish(job, *localmodel.finish(meta, guard.stop() if guard else "", status, result), guard)
     except localmodel.Refused as e:
         status, result = "failed", {"status": "failed", "error": str(e), "why": str(e), "cost_usd": 0.0}
     except Exception as e:  # noqa: BLE001 - always record an end, whatever went wrong
@@ -435,13 +436,11 @@ def main(job_dir):
         result["usage_note"] = f"usage not measured: {type(e).__name__}: {e}"[:300]
     if state.get("noting"):
         state["noting"].stop()
-    ran = jobversion.ran(job)
-    jobs.write_json(job.p("result.json"), result)
-    job.update(status=status, ended=jobs.now_iso(), ended_ts=time.time(),
-               exit_code=result.get("exit_code"), session_id=result.get("session_id") or meta.get("session_id"), **ran)
+    ran = dict(jobversion.ran(job), **apiday.closing(job, result))
+    job.end(status, result, exit_code=result.get("exit_code"), session_id=result.get("session_id") or meta.get("session_id"), **ran)
+    apiday.go_on(job, result)       # at its API ceiling: the task goes on with the subscription
     cost = result.get("cost_usd")
-    notify(cfg, f"ccbridge: {status}", f"{meta.get('title', job.id)}"
-           + (f" (${cost:.2f})" if isinstance(cost, (int, float)) else ""))
+    notify(cfg, f"ccbridge: {status}", f"{meta.get('title', job.id)}" + (f" (${cost:.2f})" if isinstance(cost, (int, float)) else ""))
     traceon.end_job(state.get("relay"), job, status)       # last: nothing waits for Prometheus or Langfuse
     return 0
 

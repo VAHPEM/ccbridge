@@ -5,14 +5,13 @@ fast-forward, or `ff.head` no longer on the branch / not holding the tested tree
 simulated by copying `state.json` at the crash point and writing it back after the in-process runner returned (a
 killed runner runs no `finally`), with a dead runner recorded."""
 import json
-import shutil
 import sys
 import unittest
 from pathlib import Path
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from test_merge_queue import MQBase, git  # noqa: E402
+from test_merge_queue import MQBase, git, log_text  # noqa: E402
 
 from ccbridge import config, mergeq, mergeq_run, tasks  # noqa: E402
 
@@ -25,26 +24,21 @@ class TestMergeqFfGap(MQBase):
     def head(self, ref="main"):
         return git("rev-parse", ref, cwd=self.repo).strip()
 
-    def state_file(self):
-        return mergeq.qdir("proj") / "state.json"
-
     def crash_at(self, where, after=None, obj=mergeq_run):
         """Run the queue, killing the runner when `<obj>.<where>` is called (after `after` calls of it pass
         through): the state as it was then is left on disk, with a dead runner. -> that state."""
-        real, snap, calls = getattr(obj, where), self.tmp / "snap.json", []
+        real, snap, calls = getattr(obj, where), [], []
 
         def fn(*a, **kw):
             calls.append(1)
             if after is not None and len(calls) <= after:
                 return real(*a, **kw)
-            shutil.copyfile(self.state_file(), snap)
+            snap.append(self.queue_now())
             raise Crash()
         with mock.patch.object(obj, where, side_effect=fn):
             with self.assertRaises(Crash):
                 self.run_queue()
-        st = json.loads(snap.read_text())
-        st["runner"] = {"pid": 999999, "start": "Thu Jan  1 00:00:00 1970"}
-        self.state_file().write_text(json.dumps(st))
+        st = self.left_dead(snap[-1])
         return st
 
     def restart(self):
@@ -56,7 +50,7 @@ class TestMergeqFfGap(MQBase):
         return lines
 
     def events(self):
-        return (mergeq.qdir("proj") / "events.log").read_text()
+        return log_text()
 
     def log_tab(self):
         root = config.home() / "logs"
@@ -153,20 +147,18 @@ class TestMergeqFfGap(MQBase):
         merge commit on main."""
         a, b = self.two()
         before = self.head()
-        real, snap, hit = mergeq.update, self.tmp / "snap.json", []
+        real, snap, hit = mergeq.update, [], []
 
         def upd(*a_, **kw):
             if self.head() != before and not hit:        # main moved: this is the `running.ff` write
                 hit.append(1)
-                shutil.copyfile(self.state_file(), snap)
+                snap.append(self.queue_now())
                 raise Crash()
             return real(*a_, **kw)
         with mock.patch.object(mergeq, "update", side_effect=upd):
             with self.assertRaises(Crash):
                 self.run_queue()
-        st = json.loads(snap.read_text())
-        st["runner"] = {"pid": 999999, "start": "Thu Jan  1 00:00:00 1970"}
-        self.state_file().write_text(json.dumps(st))
+        st = self.left_dead(snap[-1])
         self.assertNotIn("ff", st["running"])
         moved = self.head()
         self.assertNotEqual(moved, before)                                # the ff happened

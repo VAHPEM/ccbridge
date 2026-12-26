@@ -113,10 +113,10 @@ class Spool:
         """Write one record to the disk; -> its file's name. When this returns the record is safe.
         change: {column of `store.JOB_MAY`: value}; `doc` = the keys to set in it, `ended` = a time with its zone, as text.
         events: dicts with keys of `EVENT_MAY`; without any, one event `state` says what happened."""
-        return self._write(*self._record(change, events))
+        return self.write(self.record(change, events))
 
-    def _record(self, change, events):
-        """(n, the text to sign) of a new record."""
+    def record(self, change=None, events=()):
+        """(n, the text to sign) of a new record: for `write`, or for `store` as often as it takes."""
         change, events = clean(dict(change or {})), [clean(dict(e)) for e in events]
         for e in events:
             e["text"] = str(e.get("text") or "")[:500]
@@ -130,7 +130,8 @@ class Spool:
         self._last = body["n"] = max(time.time_ns(), last + 1)
         return body["n"], json.dumps(body)
 
-    def _write(self, n, text):
+    def write(self, rec):
+        n, text = rec
         data = json.dumps({"job": self.job, "n": n, "sig": _sign(self.key, text), "body": text}).encode("ascii")
         if len(data) > MAX:
             raise ValueError(f"a record of {len(data)} bytes is over the spool's limit of {MAX}")
@@ -142,10 +143,14 @@ class Spool:
         """`put`, then the row, then the file goes. True: it is in the store; False: it waits in the spool for an intake.
         Records of this job that already wait go in first. `writer`: the runner's `store.job_writer`.
         When the file cannot be written (disk full, folder read-only) the row is still tried: True, or that OSError when the row
-        fails too. Then the record is nowhere, except when the server went away in the middle of saving it."""
-        n, text = self._record(change, events)
+        fails too. Then the record is nowhere, except when the server went away in the middle of saving it: `store` the same one again."""
+        return self.store(self.record(change, events), writer)
+
+    def store(self, rec, writer=None):
+        """`save` of a `record`. Again after an OSError adds nothing when the row has it: its `n` is in the event's `ref`."""
+        n, text = rec
         try:
-            mine = self._write(n, text)
+            mine = self.write(rec)
         except OSError as e:
             self._direct(n, json.loads(text), writer, e)
             return True
@@ -293,6 +298,8 @@ def apply(tx, row, rec, ref):
     for i, e in enumerate(say):
         text = e["text"][:500 - len(note)] + note if not i else e["text"]
         given = {k: v for k, v in e.items() if v is not None}
+        if e["kind"] == "state":
+            given["person"] = row["person"]         # who did it; without one an event is its task owner's, and a bare job has no task
         tx.event(**{**ids, **given, "text": text, "at": _time(rec["at"]), "ref": ref if not i else f"{ref}:{i}"})
     if lost and end and row["task_id"]:
         other = tx.one("SELECT id FROM jobs WHERE task_id = %(task)s AND id <> %(id)s AND created > %(at)s ORDER BY created LIMIT 1",
@@ -317,7 +324,7 @@ def _take_one(name, job, n, key, change):
     except (ValueError, TypeError) as e:
         raise Bad(f"it asks for what a record may not do ({e})")
     except store.StoreError as e:
-        if (getattr(e.__cause__, "pgcode", None) or "")[:2] in NEVER:
+        if getattr(e, "pgcode", "")[:2] in NEVER:
             raise Bad(str(e))
         raise
     with contextlib.suppress(FileNotFoundError):

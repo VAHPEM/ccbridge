@@ -9,7 +9,7 @@ idea.json: {"id", "repo", "from_task": id|null, "text", "state": "parked"|"promo
 import os
 import time
 
-from . import eureka_store as store, jobs, tasks
+from . import eureka_store as store, jobs, repoid, repoid_now, tasks
 from .orch_base import OrchestratorError
 from .orch_goals import _repo
 from .orch_problems import MIN_REASON
@@ -41,7 +41,7 @@ def idea_promote(idea_id, req_id) -> dict:
     def change(d):
         _parked(iid, d, "promoted")
         r = store.read_req(rid)
-        if os.path.realpath(r.get("repo") or "") != d.get("repo"):
+        if repoid_now.of(r) != repoid_now.of(d):
             raise OrchestratorError(f"refused: {rid} is a REQ of {r.get('repo')}, {iid} an idea of {d.get('repo')}")
         d.update(state="promoted", req=rid, updated=jobs.now_iso())
     return store.update_idea(iid, change)
@@ -66,6 +66,6 @@ def idea_show(idea_id) -> dict:
 
 def idea_list(repo=None, open_only=False) -> list:
     """Every idea, oldest first; `repo`: that repo's; `open_only`: parked ones."""
-    want = os.path.realpath(os.path.expanduser(repo)) if repo else None
-    return [i for i in store.all_ideas() if (want is None or i.get("repo") == want)
+    want = repoid.main(os.path.expanduser(repo)) if repo else None
+    return [i for i in store.all_ideas() if (want is None or repoid_now.of(i) == want)
             and (not open_only or i.get("state") == "parked")]

@@ -3,11 +3,16 @@
 environment it gets, the remembered window state, what may load in it, the board's start and the login. The window
 itself is `deskapp_win`, the launcher and icons `deskapp_install`, the command `cli_app`.
 
-The login: `mint` makes a login record like the one a browser gets from `ccbridge term open` (`termauth.new_login`)
-inside the window's own process, and the window puts its cookie into WebKit's memory. The secret itself goes to no
-other process, URL, command line, log or new file; the cookie is on no disk either, and `termauth.revoke` drops its
-record when the window closes. It is minted only once the port is held by this account's board
-(`boardproof`): the board's mark header alone proves nothing, any program can send it."""
+The window reaches the board over its Unix socket only (`boardsock`): its requests are `deskapp_scheme`, its panes
+`deskapp_panes`. Both carry `headers`: who asks is said by the window, never by the page.
+
+`start_window` opens the window, or shows a page (a route) in the open one: for `ccbridge app`, `ccbridge app open` and the
+click on a notice of the board.
+
+The login: `mint` makes a login record (`termauth.new_login`) inside the window's own process, which keeps it in its memory.
+The page never sees it, and it goes to no other process, URL, command line, log or new file; `termauth.revoke` drops its record when the window closes.
+It is made only once `boardsock` has proved that this account's board holds the socket."""
+import hashlib
 import json
 import os
 import re
@@ -15,18 +20,23 @@ import subprocess
 import sys
 from urllib.parse import urlsplit
 
-from . import boardproof, boardserver, cli_term, config, jobs, orchestrator, termauth
+from . import boardsock, config, graphserver, jobs, orchestrator, termauth, termlaunch
 
-APP_ID = "com.vahpem.ccbridge"           # the D-Bus name (one window per user), the .desktop file's and icon's name
+APP_ID = "com.vahpem.ccbridge"           # the .desktop file's, the icon's and the program's name; the D-Bus name: `bus_name`
 SYSTEM_PYTHON = "/usr/bin/python3"       # the distribution's gi lives there, another python on PATH may lack it
 NEEDS = ("python3-gi and gir1.2-webkit2-4.1 are missing for {}: `sudo apt install python3-gi gir1.2-gtk-3.0 "
          "gir1.2-webkit2-4.1`")
 CHECK = "import gi; gi.require_version('Gtk', '3.0'); gi.require_version('WebKit2', '4.1'); gi.require_version('Soup', '3.0')"
-KEEP = ("CCBRIDGE_HOME", "CCBRIDGE_PYTHON", "CCBRIDGE_GRAPH_PORT", *config._ENV)    # the user's own settings
+KEEP = ("CCBRIDGE_HOME", "CCBRIDGE_PYTHON", *config._ENV)    # the user's own settings
 STARTUP = ("DESKTOP_STARTUP_ID", "XDG_ACTIVATION_TOKEN", "GIO_LAUNCHED_DESKTOP_FILE", "GIO_LAUNCHED_DESKTOP_FILE_PID")
 # WebKitGTK options of the window's process only, never system-wide (measured: docs/desktop-app.md)
 RENDERER = {"WEBKIT_DISABLE_DMABUF_RENDERER": "1"}
 SERVE_S = 120.0                          # s `ccbridge serve` may take (it waits for the service manager's start)
+WAIT_S = 10.0                            # s for the board to answer once `serve` has ended
+SETTLE_S = 2.0                           # s for a board that listens already to write the record that proves it
+BOARD = "ccbridge://board"             # the window's own scheme (`deskapp_scheme`)
+ROUTE = re.compile(r"#/[A-Za-z0-9%._~/:?=&-]{0,500}")       # the pages that others may ask the window for
+WIRING = ("CCBRIDGE_", "BEACON_", "CLAUDE", "ANTHROPIC_", "AI_AGENT")    # `clean_env` drops names that begin so
 OUTSIDE = ("http", "https", "mailto")    # what a link may open in the default browser
 DEFAULT_STATE = {"fullscreen": True, "maximized": False, "width": 1400, "height": 900}
 
@@ -43,11 +53,29 @@ def python():
     return None
 
 
+def bus_name():
+    """The window's name on the session bus, one per home: `APP_ID` for the user's own, else with a hash of the home's real
+    path, so a route or a click never reaches the window of another home."""
+    home = os.path.realpath(config.home())
+    if home == os.path.realpath(os.path.expanduser("~/.ccbridge")):
+        return APP_ID
+    return f"{APP_ID}.h{hashlib.sha256(os.fsencode(home)).hexdigest()[:12]}"
+
+
+def clean_env(env=None):
+    """The environment for a program of the user's own that outlives this command (the window, a browser). Without the
+    kill tags (closing the pane, Stop all or a pause would end it) and whatever ccbridge, beacon or Claude Code put there;
+    everything else stays (DISPLAY, WAYLAND_DISPLAY, XAUTHORITY, DBUS_SESSION_BUS_ADDRESS, XDG_*, ...)."""
+    out = {k: v for k, v in (os.environ if env is None else env).items() if not k.startswith(WIRING)}
+    paths = termlaunch._pythonpath(out.pop("PYTHONPATH", ""))         # `bin/ccbridge` put its own folder there
+    return dict(out, PYTHONPATH=paths) if paths else out
+
+
 def window_env(env=None):
-    """The window's environment: the user's own (`cli_term.browser_env`: no kill tag, nothing of a worker's), so it
+    """The window's environment: the user's own (`clean_env`: no kill tag, nothing of a worker's), so it
     outlives the pane or shell that opened it, plus the ccbridge settings the caller had."""
     env = dict(os.environ if env is None else env)
-    return dict(cli_term.browser_env(env), **{k: env[k] for k in KEEP if env.get(k)})
+    return dict(clean_env(env), **{k: env[k] for k in KEEP if env.get(k)})
 
 
 def child_env(env=None):
@@ -56,6 +84,42 @@ def child_env(env=None):
     out = {k: v for k, v in window_env(env).items() if k not in STARTUP and k not in RENDERER}
     local, paths = os.path.expanduser("~/.local/bin"), out.get("PATH", os.defpath).split(os.pathsep)
     return dict(out, PATH=os.pathsep.join(paths if local in paths else paths + [local]))
+
+
+def desktop_env(env=None):
+    """`window_env` for a caller outside the desktop (a pane of a board that the service started, that board itself): the
+    display and the session bus as the user's systemd knows them."""
+    from . import termnotify
+    env = window_env(env)
+    if not (env.get("WAYLAND_DISPLAY") or env.get("DISPLAY")):
+        try:
+            said = subprocess.run(["systemctl", "--user", "show-environment"], stdin=subprocess.DEVNULL, timeout=10, text=True,
+                                  stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, errors="replace").stdout
+        except (OSError, subprocess.SubprocessError):
+            said = ""
+        env.update(re.findall(r"^(WAYLAND_DISPLAY|DISPLAY|XAUTHORITY)=([\w./:@-]+)$", said, re.M))
+    if not env.get("DBUS_SESSION_BUS_ADDRESS"):
+        env.update({k: v for k, v in (("DBUS_SESSION_BUS_ADDRESS", termnotify.bus()),) if v})
+    env.setdefault("XDG_RUNTIME_DIR", f"/run/user/{os.getuid()}")
+    return env
+
+
+def start_window(route=None, token=None):
+    """Start the window's process, or with a window open already have that one come to the front, at the page `route`.
+    `token`: the desktop's leave to do so (a click). -> (the process, its log's path); RuntimeError: no python shows one."""
+    exe = python()
+    if exe is None:
+        raise RuntimeError(NEEDS.format(SYSTEM_PYTHON))
+    root, env = str(config.repo_root()), desktop_env()
+    env["PYTHONPATH"] = os.pathsep.join(x for x in (root, env.get("PYTHONPATH")) if x)
+    if token:
+        env.update(XDG_ACTIVATION_TOKEN=token, DESKTOP_STARTUP_ID=token)
+    path = app_dir() / "app.log"
+    path.unlink(missing_ok=True)         # one start's output; an open window keeps writing to its own, unlinked file
+    with graphserver.open_log(path) as log:
+        p = subprocess.Popen([exe, "-m", "ccbridge.deskapp_win"] + (["--route", route] if route else []), env=env, cwd=root,
+                             stdin=subprocess.DEVNULL, stdout=log, stderr=log, start_new_session=True)
+    return p, path
 
 
 # --- files: <home>/app (0700) ------------------------------------------------------------------------------------
@@ -87,23 +151,27 @@ def save_state(state):
 
 
 # --- what may load -----------------------------------------------------------------------------------------------
-def board_url(port):
-    return f"http://127.0.0.1:{int(port)}/#/terminal"
+def board_url(route=None):
+    return BOARD + "/" + (route or "#/terminal")
 
 
-def own(uri, port):
-    """True for a page of the board itself: exactly http://127.0.0.1:<port>, no user part."""
+def is_route(text):
+    return isinstance(text, str) and ROUTE.fullmatch(text) is not None
+
+
+def own(uri):
+    """True for a page of the board itself: exactly ccbridge://board, no user part and no port."""
     try:
         u = urlsplit(uri or "")
-        return u.scheme == "http" and u.netloc == f"127.0.0.1:{int(port)}"
+        return f"{u.scheme}://{u.netloc}" == BOARD
     except ValueError:
         return False
 
 
-def decide(uri, port, clicked=True, new_window=False):
+def decide(uri, clicked=True, new_window=False):
     """What to do with a navigation: "load" (the board, in place), "browser" (a link Ve clicked), else "drop". A page
     asking for a new window never gets one."""
-    if own(uri, port):
+    if own(uri):
         return "drop" if new_window and not clicked else "load"
     try:
         scheme = urlsplit(uri or "").scheme.lower()
@@ -113,11 +181,6 @@ def decide(uri, port, clicked=True, new_window=False):
 
 
 # --- the board ---------------------------------------------------------------------------------------------------
-def answers(port):
-    """True: a program with the board's mark header answers on `port`; False: one without; None: nothing."""
-    return boardserver._answers(f"http://127.0.0.1:{int(port)}/")
-
-
 def serve():
     """`ccbridge serve` of this checkout, as its own process -> (exit code, its output)."""
     try:
@@ -129,33 +192,41 @@ def serve():
     return p.returncode, p.stdout.strip()
 
 
-def ensure_board(port):
-    """-> None once this user's own board answers on `port` (started when nothing did), else the reason it does not.
-    Run before every login, so at each Reload too."""
-    got = answers(port)
-    out = ""
-    if got is None:
-        rc, out = serve()
-        got = answers(port)
-        if not got and rc == 0:
-            out = f"`ccbridge serve` ended without an error, but nothing answers on port {port}.\n{out}"
-    if got is not None:
+def ensure_board():
+    """-> None once this user's own board answers on its socket (started when none did, or one from before the socket),
+    else the reason it does not. Run before every login, so at each Reload too."""
+    try:
         try:
-            boardproof.host(port)
+            if boardsock.state():
+                return None
+        except boardsock.NotOwn:         # another program, or a board that has just started: its record comes in a moment
+            try:
+                boardsock.wait(SETTLE_S)
+                return None
+            except boardsock.Stopped:    # it ended meanwhile
+                pass
+        rc, out = serve()
+        try:
+            boardsock.wait(WAIT_S)
             return None
-        except boardproof.NotOwn as e:
-            return str(e)
+        except boardsock.Stopped as e:
+            if rc == 0:
+                out = f"`ccbridge serve` ended without an error, but no board answers: {e}\n{out}"
+    except boardsock.NotOwn as e:
+        return str(e)
     return re.sub(r"[^\n]{400,}", lambda m: m.group()[:400] + "…", out)[-2000:] or "`ccbridge serve` failed."
 
 
 # --- the login ---------------------------------------------------------------------------------------------------
-def mint(port, old=None):
-    """-> the value of a valid login cookie for `port`: `old` while it still counts, else a new login's. Guarded like
-    `ccbridge term open`: a worker must not get one."""
+def mint(old=None):
+    """-> a valid login: `old` while it still counts, else a new one. A worker must not get one."""
     orchestrator.refuse_inside_worker()
-    if old and termauth.still_valid(old, port):
-        return old
-    return termauth.new_login(port, termauth.ensure_secret())
+    return old if old and termauth.still_valid(old) else termauth.new_login()
+
+
+def headers(login):
+    """What each of the window's requests carries in the page's place."""
+    return {boardsock.LOGIN: login} if login else {}
 
 
 def forget(value):

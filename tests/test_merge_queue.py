@@ -16,8 +16,8 @@ from unittest import mock
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
-from ccbridge import (cli_watch, config, jobs, mergeq, mergeq_patch, mergeq_run, mergetry, orch_finish,  # noqa: E402
-                      orch_merge, orchestrator, tasks)
+from ccbridge import (cli_watch, config, jobs, mergeq, mergeq_patch, mergeq_run, mergeq_store, mergetry, orch_finish,  # noqa: E402
+                      orch_merge, orchestrator, repoid, tasks)
 from ccbridge.orch_base import OrchestratorError  # noqa: E402
 DETACH = [sys.executable, "-S", os.path.join(os.path.dirname(os.path.abspath(__file__)), "detach.py")]  # P12
 
@@ -62,6 +62,14 @@ sys.exit(1 if fails else 0)
 def git(*args, cwd):
     return subprocess.run(["git", "-c", "user.name=Setup", "-c", "user.email=setup@example.invalid", *args],
                           cwd=str(cwd), capture_output=True, text=True, check=True).stdout
+
+
+DEAD = {"pid": 999999, "start": "Thu Jan  1 00:00:00 1970"}
+
+
+def log_text(name="proj"):
+    """The whole log of a queue, wherever it is kept."""
+    return "\n".join(mergeq_store.log_tail(name, 10 ** 6))
 
 
 class MQBase(unittest.TestCase):
@@ -120,6 +128,16 @@ class MQBase(unittest.TestCase):
 
     def run_queue(self):
         return mergeq_run.main("proj")
+
+    def queue_now(self):
+        """The queue's state as it is on disk, for `left_dead` (`store_both.QueueOn`: its rows)."""
+        return (mergeq.qdir("proj") / "state.json").read_text()
+
+    def left_dead(self, was):
+        """The state is `was` again and its runner is dead: what a killed runner leaves behind. -> the state"""
+        st = dict(json.loads(was), runner=dict(DEAD))
+        (mergeq.qdir("proj") / "state.json").write_text(json.dumps(st))
+        return st
 
     def runs(self):
         if not self.log.exists():
@@ -239,7 +257,7 @@ class TestMQFailures(MQBase):
         self.assertEqual(self.results()[a.id]["state"], "done")
         self.assertEqual([bool(r["ids"]) for r in self.runs()], [False, True, False])   # batch, alone, batch again
         self.assertEqual(mergeq.read("proj")["flakes"], 1)
-        self.assertIn("flake", (mergeq.qdir("proj") / "events.log").read_text())
+        self.assertIn("flake", log_text())
 
     def test_mq_order_dependent_fails_together_is_failed_not_a_flake(self):
         a = self.task("a", {"odep_v.txt": "tests/test_leak.py\n", "tests/test_leak.py": "x\n",
@@ -257,7 +275,7 @@ class TestMQFailures(MQBase):
         self.assertEqual(runs[1]["ids"], ["tests/test_x.py::test_v"])
         self.assertEqual(runs[2]["ids"], ["tests/test_leak.py", "tests/test_x.py::test_v", "tests/test_zz.py"])
         self.assertEqual(mergeq.read("proj")["flakes"], 0)
-        ev = (mergeq.qdir("proj") / "events.log").read_text()
+        ev = log_text()
         self.assertIn("order-dependent", ev)
         self.assertIn("tests/test_x.py::test_v", ev)
         self.assertNotIn("flake:", ev)
@@ -273,7 +291,7 @@ class TestMQFailures(MQBase):
                          [[], ["tests/test_x.py::test_flaky"], ["tests/test_new.py", "tests/test_x.py::test_flaky"],
                           []])                                                # batch, alone, together, batch again
         self.assertEqual(mergeq.read("proj")["flakes"], 1)
-        self.assertNotIn("order-dependent", (mergeq.qdir("proj") / "events.log").read_text())
+        self.assertNotIn("order-dependent", log_text())
 
     def test_mq_order_dependent_only_when_the_failing_ids_fail_together(self):
         os.environ["FAKE_FLAKY_COUNTER"] = str(self.tmp / "flaky.count")      # review F1: another test failing in
@@ -286,7 +304,7 @@ class TestMQFailures(MQBase):
         self.assertEqual(runs[2]["fails"], ["tests/test_new.py::test_needs_full_suite"])   # together: not test_flaky
         self.assertEqual(runs[3]["ids"], [])                                               # flake: the batch re-run
         self.assertEqual(mergeq.read("proj")["flakes"], 1)
-        self.assertNotIn("order-dependent", (mergeq.qdir("proj") / "events.log").read_text())
+        self.assertNotIn("order-dependent", log_text())
 
     def test_mq_order_dependent_note_survives_the_detail_cap_with_long_ids(self):
         names = [f"v{i}_" + "p" * 170 for i in range(8)]                       # review F2: 8 ids of ~200 chars
@@ -308,7 +326,7 @@ class TestMQFailures(MQBase):
             self.run_queue()
         self.assertEqual(self.results()[a.id]["state"], "done")
         self.assertEqual(mergeq.read("proj")["flakes"], 1)
-        self.assertIn("no order-dependence check", (mergeq.qdir("proj") / "events.log").read_text())
+        self.assertIn("no order-dependence check", log_text())
 
     def test_mq_order_dependent_without_changed_test_files_is_todays_flake(self):
         a = self.task("a", {"odep_v.txt": "tests/test_leak.py\n", "tests/notes.txt": "n\n"})
@@ -339,7 +357,7 @@ class TestMQFailures(MQBase):
         mergeq.update("proj", lambda st: st["results"][-1].update(failing=list(ids), detail="y" * 50000))  # pre-cap
         mergeq.update("proj", lambda st: mergeq.add_result(st, "t-big", "failed", "suite failed: " + ", ".join(ids),
                                                            failing=list(ids), out=out))
-        self.assertLess((mergeq.qdir("proj") / "state.json").stat().st_size, 20000)   # 2 x 3000 ids uncapped: >500 KB
+        self.assertLess(len(json.dumps(mergeq.read("proj"))), 20000)   # 2 x 3000 ids uncapped: >500 KB
         res = self.results()
         for t in ("t-old", "t-big"):
             self.assertEqual(len(res[t]["failing"]), mergeq.FAILING_KEEP)
@@ -395,7 +413,7 @@ class TestMQFailures(MQBase):
         self.assertNotIn("b1-1.out", left)
         self.assertIn("b10-1.out", left)
         self.assertIn("b21-1.out", left)                                     # the batch's own output
-        self.assertIn("runs/ pruned", (mergeq.qdir("proj") / "events.log").read_text())
+        self.assertIn("runs/ pruned", log_text())
 
     def test_mq_bisect_finds_the_culprit_and_innocents_merge_after_their_exact_run(self):
         a, b, c = (self.task("a", {"a.txt": "a\n"}), self.task("b", {"fail_b.txt": "b\n"}),
@@ -432,7 +450,7 @@ class TestMQAccuracy(MQBase):
         self.assertEqual([r["files"] for r in runs], [["README.md", "a.txt"], ["README.md", "a.txt", "other.txt"]])
         self.assertEqual(self.results()[a.id]["state"], "done")
         self.assertEqual(runs[-1]["tree"], self.main_tree())
-        self.assertIn("moved", (mergeq.qdir("proj") / "events.log").read_text())
+        self.assertIn("moved", log_text())
 
     def test_mq_patch_changed_after_the_test_means_a_re_test(self):
         a = self.task("a", {"a.txt": "a\n"})
@@ -443,7 +461,7 @@ class TestMQAccuracy(MQBase):
         self.assertEqual(len(runs), 2)
         self.assertIn("late.txt", runs[-1]["files"])
         self.assertEqual(runs[-1]["tree"], self.main_tree())
-        self.assertIn("changed after the test", (mergeq.qdir("proj") / "events.log").read_text())
+        self.assertIn("changed after the test", log_text())
 
     def test_mq_finish_refused_on_a_queue_repo_without_no_queue(self):
         a = self.task("a", {"a.txt": "a\n"})
@@ -470,7 +488,7 @@ class TestMQAccuracy(MQBase):
 
     def test_mq_finish_refusal_cli_no_queue_needs_why(self):
         a = self.task("a", {"a.txt": "a\n"})
-        env = dict(os.environ, PYTHONPATH=str(ROOT))
+        env = dict(os.environ, PYTHONPATH=os.pathsep.join([os.environ.get("PYTHONPATH") or str(ROOT), str(ROOT)]))
         p = subprocess.run([*DETACH, sys.executable, "-m", "ccbridge", "task", "finish", a.id, "--no-queue"], env=env,
                            capture_output=True, text=True, cwd=str(self.tmp))
         self.assertEqual(p.returncode, 2, p.stderr)
@@ -478,7 +496,7 @@ class TestMQAccuracy(MQBase):
 
     def test_mq_worker_cannot_enqueue(self):
         a = self.task("a", {"a.txt": "a\n"})
-        env = dict(os.environ, PYTHONPATH=str(ROOT), CLAUDECODE="1")
+        env = dict(os.environ, PYTHONPATH=os.pathsep.join([os.environ.get("PYTHONPATH") or str(ROOT), str(ROOT)]), CLAUDECODE="1")
         p = subprocess.run([*DETACH, sys.executable, "-m", "ccbridge", "merge", "enqueue", a.id], env=env,
                            capture_output=True, text=True, cwd=str(self.tmp))
         self.assertEqual(p.returncode, 2, p.stderr)
@@ -494,7 +512,7 @@ class TestMQReviewFixes(MQBase):
         os.environ["FAKE_SUITE_HOOK"] = f"echo late > {b.data['workdir']}/late.txt"
         self.enqueue(a, b)
         self.run_queue()
-        log = (mergeq.qdir("proj") / "events.log").read_text()
+        log = log_text()
         self.assertLess(log.index("changed after the test"), log.index(f"{a.id} finished"))   # main+a never alone
         self.assertEqual(self.runs()[-1]["tree"], self.main_tree())
         self.assertEqual(len(self.runs()), 2)
@@ -519,9 +537,16 @@ class TestMQReviewFixes(MQBase):
         git("add", "-A", cwd=other)
         git("commit", "-q", "-m", "init", cwd=other)
         a, b = self.task("a", {"a.txt": "a\n"}), self.task("b", {"b.txt": "b\n"}, repo=other)
+        with self.assertRaisesRegex(OrchestratorError, f"2 repositories are named 'proj': {other}, {self.repo}"):
+            self.enqueue(a)                                 # the settings say `proj`: which one is not known
+        ids, suite = [repoid.key(str(r)) for r in (self.repo, other)], f"{sys.executable} {self.suite}"
+        self.write_cfg(merge_queue=dict.fromkeys(ids, True), merge_suite=dict.fromkeys(ids, suite))
         self.enqueue(a, b)
-        self.run_queue()
-        self.assertEqual([self.results()[t.id]["state"] for t in (a, b)], ["done", "done"])
+        queues = [mergeq.folder_of(str(r)) for r in (self.repo, other)]
+        self.assertEqual((queues, self.spawned), (["proj", f"proj-{ids[1]}"], queues))
+        for q in queues:
+            mergeq_run.main(q)
+        self.assertEqual([{r["task"]: r["state"] for r in mergeq.read(q)["results"]} for q in queues], [{a.id: "done"}, {b.id: "done"}])
         self.assertEqual(len(self.runs()), 2)
         self.assertEqual(sorted(git("ls-tree", "--name-only", "main", cwd=other).split()), ["OTHER.md", "b.txt"])
 
@@ -590,7 +615,7 @@ class TestMQRound2(MQBase):
                 mock.patch.object(mergeq_run, "RETESTS", 1):
             self.run_queue()
         self.assertEqual(self.head(), before)                               # never moved
-        self.assertIn("is not the tested tree", (mergeq.qdir("proj") / "events.log").read_text())
+        self.assertIn("is not the tested tree", log_text())
         t = tasks.resolve(a.id)
         self.assertEqual(t.status(), "review")
         self.assertTrue(os.path.isdir(t.data["workdir"]))
@@ -728,7 +753,7 @@ class TestMQRunnerAndEvents(MQBase):
         self.assertEqual([res[t.id]["state"] for t in (a, b)], ["done", "done"],
                          (mergeq.qdir("proj") / "runner.log").read_text()[-2000:])
         self.assertEqual(self.main_files(), ["README.md", "a.txt", "b.txt"])
-        self.assertIn("re-run from the start", (mergeq.qdir("proj") / "events.log").read_text())
+        self.assertIn("re-run from the start", log_text())
 
     def test_mq_status_shows_queue_running_batch_and_results(self):
         a, b = self.task("a", {"fail_a.txt": "a\n"}), self.task("b", {"b.txt": "b\n"})

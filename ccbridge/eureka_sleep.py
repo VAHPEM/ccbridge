@@ -20,12 +20,11 @@ that asked is put to sleep so (a later one did work that this handoff lacks: it 
 
 The handoff's text is for Eureka only: no list, line or prompt holds it, only its path. What woke it is named by an
 item key of fixed characters (`_safe`), without a task's error text, never by a worker's words. Standard library only."""
-import os
 import re
 import time
 from datetime import datetime
 
-from . import eureka_store as store, jobs
+from . import eureka_store as store, jobs, repoid_now
 from .orch_base import OrchestratorError
 
 WORKED = ("working", "input_required")
@@ -118,7 +117,7 @@ def next_req(rp, pid, docs=None, now=None):
     it was created, a woken one since it woke)."""
     from . import eureka_pane, eureka_sched
     rs = [r for r in (eureka_pane.reqs() if docs is None else docs)
-          if eureka_pane._same(r.get("repo"), rp) and eureka_pane.mine(r, pid) and wants(r, now)]
+          if eureka_pane.of_repo(r, rp) and eureka_pane.mine(r, pid) and wants(r, now)]
     return min(rs, default=None, key=lambda r: (r.get("state") not in WORKED or waits(r), eureka_sched._when(r),
                                                 eureka_sched._num(r["id"])))
 
@@ -129,7 +128,7 @@ def present(cfg, r, since=None):
     of background runs after it count however old they are (the Mac slept meanwhile)."""
     from . import orch_board, orch_reqbg, orch_reqitems, resources, tasks
     rid, out, sure = r["id"], {}, True
-    for item in orch_reqitems.eureka_items(cfg, "eureka", r["repo"]):
+    for item in orch_reqitems.eureka_items(cfg, "eureka", repoid_now.of(r)):
         if item["id"] == rid:
             out.update(item["lines"])
     out.update(orch_reqbg.lines(rid, now=since))
@@ -287,7 +286,7 @@ def _ask_due(r, now):
     h, at = last.get("handoff"), _num(last.get("ts"))
     if at is None or not isinstance(h, str) or not _HANDOFF.fullmatch(h) or now - at < eureka_pane.IDLE_CLOSE:
         return None
-    since = eureka_release.opened(eureka_release._dir(r["repo"], eureka_ids.of_owner(r.get("owner"))))
+    since = eureka_release.opened(eureka_release._dir(repoid_now.of(r), eureka_ids.of_owner(r.get("owner"))))
     return last if since is None or since <= at else None
 
 
@@ -295,7 +294,7 @@ def _in_turn(r):
     """The Eureka that asked still runs a turn (or a subagent): the REQ does not only wait, so its pane is not released yet
     (a released one is closed after `IDLE_CLOSE` even then). A background loop is no turn."""
     from . import eureka_ids, eureka_release, termrestart, termsess
-    d = eureka_release._dir(r["repo"], eureka_ids.of_owner(r.get("owner")))
+    d = eureka_release._dir(repoid_now.of(r), eureka_ids.of_owner(r.get("owner")))
     act = jobs.read_json(d / "activity.json", {})
     return isinstance(act, dict) and bool(act) and bool(termrestart._turn(act)) and termsess.host_alive(
         termsess.read_state(d), d) is not False
@@ -307,7 +306,7 @@ def settle(cfg, docs, real=None, now=None, lines=None):
     now, out = time.time() if now is None else now, []
     lines = [] if lines is None else lines
     for r in docs:
-        if r.get("state") in WORKED and (real is None or os.path.realpath(r["repo"]) == real):
+        if r.get("state") in WORKED and (real is None or repoid_now.of(r) == real):
             try:
                 r = _settle_one(cfg, r, now, lines)
             except Exception as e:  # noqa: BLE001 - the others still settle
@@ -394,7 +393,7 @@ def first_message(repo, owner):
     if not isinstance(s.get("handoff"), str) or not _HANDOFF.fullmatch(s["handoff"]):
         return ""
     return (f"This pane continues {r['id']}, which slept and woke: {_safe(s['woke'].get('what'))}. Read its handoff "
-            f"{store.req_dir(r['id']) / s['handoff']} (Read tool), then `ccbridge req show {r['id']}`, and go on from there: "
+            f"{store.where(r['id'], s['handoff'])}{'' if store.on() else ' (Read tool)'}, then `ccbridge req show {r['id']}`, and go on from there: "
             "it is taken already (no `req take`). Work only this REQ until it ends or sleeps again."
             + (" Its question has no answer yet: before you wait for it, save a new handoff with `ccbridge req sleep`."
                if r["state"] == "input_required" else ""))

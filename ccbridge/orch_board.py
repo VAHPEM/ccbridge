@@ -3,8 +3,8 @@
 import os
 import time
 
-from . import (config, digest, eureka_sleep, eureka_store, ext, helper_quiet, jobs, jobtokens, ledgerio, logs, orch_decisions, orch_quiet,
-               orch_reqclose, orch_reqtasks, names, orch_headsup, pause, pause_step, resources, review_need, small_path, stopall, stream, tasks, watch_round)
+from . import (apiday, config, digest, eureka_sleep, eureka_store, ext, helper_quiet, jobs, jobtokens, ledgerio, logs, orch_decisions, orch_quiet,
+               orch_reqclose, orch_reqtasks, names, orch_headsup, pause, pause_step, repoid_now, resources, review_need, small_path, stopall, stream, tasks, watch_round)
 from .orch_base import OrchestratorError, ledger_state
 from .orch_tasks import start_task
 
@@ -45,7 +45,7 @@ def task_view(cfg, t, held=None, queued=None, st=None, info=None):
             queued, info = resources.queued_view(cfg=cfg)
         info, ids = info or {}, [q.id for q in queued]
         levels = {k: w["level"] for k, w in info.items()}
-        bl = resources.blockers(t.id, holds, held, queued) if holds else []
+        bl = resources.blockers(t.id, resources.claims(d), held, queued)
         waiting = resources.explain(t.id, bl, info, cfg, time.time()) if bl else ""   # not the orchestrator's move
         prev = ids[ids.index(t.id) - 1] if t.id in ids[1:] else None       # the arbiter's order (resources.py)
         arb = "" if bl else "; ".join(x for x in (f"behind {prev} ({levels[prev]})" if prev in levels else "",
@@ -196,7 +196,7 @@ def _req_mark(rid, state):
 
 def _req_states():
     """{REQ id: state}; no goal / REQ ever: nothing is read or created."""
-    if not (config.home() / "eureka").is_dir():
+    if not eureka_store.here():
         return {}
     return {r["id"]: r.get("state") for r in eureka_store.all_reqs()}
 
@@ -209,7 +209,7 @@ def _eurekas(states):
     if out:
         live = _live_eurekas()
         out -= {r["id"] for r in eureka_store.all_reqs() if r["id"] in out and not eureka_sleep.waits(r)
-                and ("eureka", os.path.realpath(r.get("repo") or ""), r.get("owner") or None) not in live}
+                and ("eureka", repoid_now.of(r), r.get("owner") or None) not in live}
     return out
 
 
@@ -242,7 +242,7 @@ def board_items(cfg, include_done=3, factory=None):
 
 
 def _board_items(cfg, include_done, factory):
-    from . import next_step
+    from . import next_merge, next_step, orch_person
     quiet, show_rows = orch_quiet.current()
     ts = tasks.all_tasks()
     sts = {t.id: t.status() for t in ts}
@@ -271,14 +271,16 @@ def _board_items(cfg, include_done, factory):
         rn = review_need.of_view(cfg, t, v, ts, rcache)
         if rn:      # REVIEW-STEP: one non-blocking line (signal per tree state); `review skip` silences it
             a, sig = (f"{a}; {rn['part']}" if a else rn["part"]), sorted(set(sig) | {rn["sig"]})
-        a = a and a + next_step.say(cfg, t, v, ts)      # what a rule does next with it, and when
+        a = a and orch_person.mine(t) and a + next_step.say(cfg, t, v, ts)      # what a rule does next with it, or why none does
+        wait = next_merge.signals(cfg, t) if a else {}
+        sig = sorted(set(sig) | set(wait))
         if a and factory and v["req"]:
             eurekas = _eurekas(states) if eurekas is None else eurekas
             if v["req"] in eurekas:
                 a = None
         if a:
             items.append({"id": v["id"], "status": v["status"], "attention": a, "waits_for_finish": waits_for_finish(v),
-                          "signals": sig, "decisions": dict(dw), "lines": {rn["sig"]: rn["line"]} if rn else {},
+                          "signals": sig, "decisions": dict(dw), "lines": dict({rn["sig"]: rn["line"]} if rn else {}, **wait),
                           "pending": [{"id": p["id"], "pending_ts": p.get("pending_ts")} for p in v["pending"]]})
             todo.append((f"  {named(v['id'])}: {a}", items[-1]))
     from .orch_merge import merge_items     # merge queue results (24 h); next: held follow-ups (their repo's orchestrator; auto_off / Ask-Ve: per repo)
@@ -287,6 +289,8 @@ def _board_items(cfg, include_done, factory):
     from .recover import board_items as recovered      # `recover:capped|refused|waits|held:...` after a restart
     for i in (followups + (token_audit_items(cfg) if factory else []) + merge_items() + _stuck_panes() + orphans(cfg)
               + recovered(ts) + next_step.items(live)):
+        if not orch_person.item_is_mine(i):
+            continue
         todo.append((f"  {i['attention']}", i))
         items.append(i)
     todo = orch_quiet.needs_you(todo, cfg) if quiet else [ln for ln, _ in todo]
@@ -339,7 +343,7 @@ def usage_waits(cfg):
         if run and j and j.meta.get("kind") == "beacon" and t.status() == "running":
             lim = digest.usage_limit(run)
             if lim:
-                out.append({"id": t.id, "usage": lim})
+                out.append({"id": t.id, "usage": lim, "billing": j.meta.get("billing")})
     return out
 
 
@@ -368,6 +372,7 @@ def tick_items(cfg, window=True, only=None):
 def _tick_items(cfg, window, only=None, factory=True):
     started, extra, held = logs.intake(cfg), [], pause.line(cfg)       # store=on: the spool, the workers' lines
     pause_step.nudge(cfg)
+    started += apiday.look()            # API jobs whose runner died, or that reached their ceiling: before any rule looks at their tasks
     if factory:
         from .recover import tick_run
         started += tick_run(cfg)            # after a Mac restart: lost jobs resume once (one boot.json read if settled)
@@ -380,14 +385,14 @@ def _tick_items(cfg, window, only=None, factory=True):
         from .orch_auto import rounds
         more, extra = rounds(cfg, window)       # `task new --small`'s second try; REQ-16's auto_round (off by default)
         started += more
-    # a live job waiting for the usage limit: a job started now would hit the same wall, so start none
-    limited = usage_waits(cfg)
-    wall = digest.usage_text(max((w["usage"] for w in limited), key=lambda u: u["until"])) if limited else None
+    from . import orch_person
+    # a live job waiting for the usage limit: a job started now on the same account would hit the same wall
+    walls = apiday.Walls(cfg, usage_waits(cfg))
     for t in [] if held else resources.queued_ordered(cfg=cfg):     # arbiter's order; a start re-checks under the lock
-        if t.status() != "queued" or (only is not None and not only(t)):
+        if t.status() != "queued" or (only is not None and not only(t)) or not orch_person.mine(t):
             continue
-        if wall:
-            started.append(f"still queued {t.id}: {wall}{named(t.id, True)}")
+        if wall := walls.of(t):
+            started.append(f"still queued {t.id}: {digest.usage_text(wall)}{named(t.id, True)}")
             continue
         if len(jobs.active_jobs()) >= cfg["max_parallel"]:
             break

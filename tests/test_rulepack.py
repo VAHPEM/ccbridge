@@ -309,6 +309,9 @@ class Cards(Base):
         p.start()
         self.addCleanup(p.stop)
 
+    def convs(self):
+        return json.loads((self.tmp / "h" / "rulecards.json").read_text())["conv"]
+
     def run_cmd(self, *argv, code=0, set_=None, task=None):
         """cli.main with the handler replaced (it returns `code`, or raises it) -> stdout."""
         def fn(args):
@@ -466,8 +469,7 @@ class Cards(Base):
         at += 2                                         # six hours after the card, not after the last command
         self.assertEqual((claim("app:x", ["merge"], now=at), claim("s:p", ["merge"], now=at)), (["merge"], []))
         claim("s:new", ["merge"], now=at + cli_rules.KEEP_S + 1)
-        doc = json.loads((self.tmp / "h" / "rulecards.json").read_text())
-        self.assertEqual(list(doc["conv"]), ["s:new"])
+        self.assertEqual(list(self.convs()), ["s:new"])
 
     def test_rulepack_card_state_is_safe_with_many_writers(self):
         won, gate = [], threading.Barrier(8)
@@ -482,7 +484,7 @@ class Cards(Base):
         for t in ts:
             t.join()
         self.assertEqual(won, ["merge"])
-        self.assertEqual(len(json.loads((self.tmp / "h" / "rulecards.json").read_text())["conv"]), 9)
+        self.assertEqual(len(self.convs()), 9)
 
 
 class Caller(Base):

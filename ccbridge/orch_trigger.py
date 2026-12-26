@@ -27,7 +27,16 @@ NO_TRIGGER = "manual (no logged trigger)"
 IN_FLIGHT = 900     # s: an automatic claim older than this (or of a dead pid) no longer holds a manual continue off
 CLAIM = "auto_continue"     # task.json: {"job", "pid", "ts", "result"|"manual"}: this job end was continued once
 _HEAD = re.compile(r"^## (\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d[+-]\d{4}) · (.+?)\s*$", re.M)
+UNSURE = "(not known)"      # after the op: the ledger call broke off, it may or may not have been made
+_BREAK = r"\r\n|[\n\r\v\f\x1c-\x1e\x85\u2028\u2029]"        # all that some reader of the book takes for a line's end
+_LIKE_HEAD = re.compile(rf"(\A|{_BREAK})(?=##)")
 _auto = threading.local()
+
+
+def body(text, heading=False):
+    """`text` as it goes into decisions.md: it may hold a worker's words, so no line of it can pass for an entry's heading (it is
+    indented by one blank). `heading`: `op target`, one line."""
+    return re.sub(_BREAK, " ", text) if heading else _LIKE_HEAD.sub(r"\1 ", text)
 
 
 @contextlib.contextmanager
@@ -151,13 +160,15 @@ def label():
 
 def attribution():
     """The decision entry's attribution, one line of `key=value`: `pane=<repo name>:<n>; pane_id=<pane dir name>`
+    (another person's: `pane=<person>:<repo name>:<n>`)
     when a Terminal pane runs this process (its PTY host an ancestor, as `refuse_inside_worker` finds it), `pane=-`
     otherwise (the board, a job's runner, a shell outside the Terminal tab)."""
     got = _caller()
     if not got:
         return "pane=-"
     name, num, pid = got
-    return f"pane={name}:{'?' if num is None else num}; pane_id={pid}"
+    from . import orch_ident
+    return f"pane={orch_ident.join(orch_ident.person(), name)}:{'?' if num is None else num}; pane_id={pid}"
 
 
 def capture(t, auto=False, trigger=None):
@@ -245,7 +256,7 @@ class Logger:
 
 def repo_on(cfg, t):
     """config `auto_round` is true for the task's repo name (off by default)."""
-    from .mergeq import name_of
+    from . import repoid
     repo = t.data.get("repo") or ""
-    return bool(repo) and (cfg.get("auto_round") or {}).get(name_of(repo)) is True
+    return bool(repo) and repoid.setting(cfg.get("auto_round"), repo, strict=False) is True
 

@@ -10,7 +10,7 @@ import subprocess
 
 import pytest
 
-from ccbridge import cli, config, contract, logs, orch_board, store, store_intake
+from ccbridge import cli, config, contract, logs, orch_board, store, store_door_client, store_intake
 
 TASK = "INSERT INTO tasks (id, kind, title, state, doc, created, updated) VALUES ('a', 'task', 't', 'open', '{}', now(), now())"
 JOB = "INSERT INTO jobs (id, task_id, kind, state, host, doc, created) VALUES (%(id)s, 'a', 'claude', 'running', 'h', '{}', now())"
@@ -294,9 +294,11 @@ def test_store_log_quiet_a_line_belongs_to_the_person_who_runs_it(w, who, repo, 
     with w.transaction() as tx:
         tx.run("UPDATE people SET account = 'x-ve'")
         tx.run("INSERT INTO people (id, name, account, slots) VALUES ('bo', 'Bo', %(a)s, 2)", {"a": pwd.getpwuid(os.getuid()).pw_name})
+    store_door_client.drop()                    # each command is a process, with a line of its own to the door
     assert cli.main(["log", "--kind", "needs-ve", "the second person"]) == 0
     with w.transaction() as tx:
         tx.run("UPDATE people SET account = 'x-bo' WHERE id = 'bo'")
+    store_door_client.drop()
     assert cli.main(["log", "--kind", "needs-ve", "nobody"]) != 0       # refused, never guessed
     assert "is no active person" in capsys.readouterr().err
     assert [(r["text"], r["person"]) for r in rows("SELECT text, person FROM events WHERE kind = 'needs-ve' ORDER BY id")] == [

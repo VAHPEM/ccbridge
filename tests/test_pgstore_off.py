@@ -81,5 +81,8 @@ def test_pgstore_off_no_other_module_uses_the_store():
                      "jobstray.py", "ab_experiment.py", "eureka_docs.py",
                      "store_jobs.py", "store_jobrun.py", "store_jobstart.py", "store_holds.py", "jobtokens.py", "jobs.py", "jobfind.py", "resources.py", "recover_jobs.py", "traceon.py",
                      "store_board.py", "store_live.py", "store_public.py", "boardrows.py", "boardpages.py", "mapfacts.py", "graphserver.py", "webpeople.py",
+                     # the door (config `door`), and what a caller of it asks
+                     "store_door.py", "store_door_client.py", "store_door_rights.py", "store_door_switch.py", "store_door_wire.py",
+                     "store_jobrows.py", "store_jobwriter.py", "store_taskrows.py", "store_pagerows.py",
                      # `store import` and `store export`
                      "cli_store_move.py", "store_import.py", "store_quiet.py", "store_load.py", "store_load_more.py", "store_export.py", "store_freeze.py"}

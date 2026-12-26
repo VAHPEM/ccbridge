@@ -10,7 +10,7 @@ import pytest
 
 import store_both
 import store_cluster
-from ccbridge import cli, logs, names, orch_base, overview_logs, store, store_plans, store_tasks, tasks
+from ccbridge import cli, logs, names, orch_base, overview_logs, store, store_door_client, store_plans, store_tasks, tasks
 
 
 @pytest.fixture(params=store_both.BOTH)
@@ -62,6 +62,7 @@ def second(w, me="ve"):
     w.db.admin("INSERT INTO people (id, name, account, slots) VALUES ('bo', 'Bo', 'x-bo', 2) ON CONFLICT DO NOTHING")
     w.db.admin("UPDATE people SET account = 'x-' || id")
     w.db.admin("UPDATE people SET account = %s WHERE id = %s", (pwd.getpwuid(os.getuid()).pw_name, me))
+    store_door_client.drop()                    # a process of another person's has a line of its own to the door
 
 
 def test_log_names_task_or_plan_or_neither(w, capsys):

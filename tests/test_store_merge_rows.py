@@ -85,6 +85,25 @@ class TestAtOnce(Rows):
         self.assertEqual([r["seq"] for r in st["results"]], list(range(1, 16)))
         self.assertEqual(st["seq"], 15)
 
+    def test_a_queue_first_written_between_two_looks_stays_one_queue(self):
+        t = self.task("a", {})
+        real, looks = store_merge.key_of, []
+
+        def add():
+            mergeq.update("proj", lambda st: mergeq.add_result(st, t.id, "failed", "x"))
+
+        def late(name):
+            got = real(name)
+            looks.append(got)
+            if len(looks) == 1:                 # nobody has it yet: now the other writer is first
+                side_by_side(add)
+            return got
+        with mock.patch.object(store_merge, "key_of", late):
+            add()
+        self.assertIsNone(looks[0])
+        self.assertEqual(self.rows("SELECT count(*) FROM kv WHERE starts_with(key, %s)", store_merge.HEAD), [(1,)])
+        self.assertEqual([r["seq"] for r in mergeq.read("proj")["results"]], [1, 2])
+
     def test_dequeue_is_judged_under_the_lock(self):
         t = self.task("a", {"a.txt": "a\n"})
         self.enqueue(t)

@@ -113,17 +113,17 @@ def test_store_freeze_refuses_every_write_and_leaves_no_trace(home):
 def test_store_freeze_the_store_s_own_writes_too(home):
     with store_both.setting("on", home):
         t = tasks.new_task("one")
-        store_kv.change("a", lambda d: 1)
+        store_kv.change("ab.x", lambda d: 1)
         freeze(home)
-        for write in (lambda: store_kv.change("a", lambda d: 2), lambda: t.update(status="done"), lambda: tasks.new_task("two"),
+        for write in (lambda: store_kv.change("ab.x", lambda d: 2), lambda: t.update(status="done"), lambda: tasks.new_task("two"),
                       lambda: orch_comm.append("ve:r/p1", "all", "hello")):
             with pytest.raises(store.StoreError) as e:
                 write()
             assert one_sentence(e.value)
-        assert store_kv.read("a") == 1                  # reading goes on
+        assert store_kv.read("ab.x") == 1                  # reading goes on
         thaw(home)
-        store_kv.change("a", lambda d: 2)
-        assert store_kv.read("a") == 2
+        store_kv.change("ab.x", lambda d: 2)
+        assert store_kv.read("ab.x") == 2
 
 
 def test_store_freeze_what_goes_on(home, tmp_path):

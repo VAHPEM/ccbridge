@@ -117,7 +117,7 @@ def test_headsup_reply_watch_marks_a_reminder(pair, monkeypatch):
     assert cli_watch.watch({}, interval=0, rounds=3, out=got.append, sleep=sleep) == 0
     need = [x for x in got if x.startswith("reply needed:")]
     assert len(need) == 2 and "(reminded 1 time)" in need[1]
-    assert any(x.startswith("msg ccbridge -> you: Reminder 1:") for x in got)
+    assert any(x.startswith("msg ") and "ccbridge -> you: Reminder 1:" in x for x in got)
 
 
 def test_headsup_reply_stops_when_a_task_closes(pair):

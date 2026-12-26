@@ -17,11 +17,10 @@ import os
 import threading
 import time
 
-from . import holdroom, jobs, orch_base, store, store_holds, store_people, store_spool, store_tasks, store_usage, watch_round
+from . import holdroom, jobs, orch_base, store, store_door_client, store_door_rights, store_holds, store_jobrows, store_spool, store_tasks, store_usage, watch_round
 
 HIDDEN = ("child_pid", "stop_requested", "repo_id")  # keys of `doc` that are not in the meta
 OVER = ("status", "ended", "ended_ts", "exit_code")  # what an end sets: not taken from a second one
-DOC = "j.id, j.version, j.ended IS NOT NULL AS over, (j.doc || jsonb_build_object('status', j.state))::text AS doc, j.result::text AS result"
 LOCKED = "SELECT id, task_id, kind, state, cwd, doc, result, ended, version FROM jobs WHERE id = %(id)s FOR UPDATE"    # never the key
 LOOK, MANY = 0.25, 500
 _docs = {}                                          # (server, database, job) -> (version, over, the meta's text, the result's text)
@@ -30,19 +29,18 @@ _own = {}                                           # job id -> `store_jobrun.Ow
 
 
 # --- reading -----------------------------------------------------------------------------------------------------------
-def _rows(sql, args=None):
+def _rows(ask, *args):
+    """`ask(*args)`, a question of `store_jobrows`."""
     for own in list(_own.values()):
         own.refuse()
-    got = store_tasks.rows(sql, args)
+    got = ask(*args)
     if getattr(_looks, "n", None) != store_tasks._now.looks:        # a new connection: a restored database counts versions anew
         _looks.n = store_tasks._now.looks
         _docs.clear()
     return got
 
 
-def _base():
-    at = store.place()
-    return at["run"], at["db"]
+_base = store_tasks._base
 
 
 def _keep(got):
@@ -55,19 +53,11 @@ def _keep(got):
 
 
 def _ask(ids):
-    return _keep(_rows(f"SELECT {DOC} FROM jobs j WHERE j.id = ANY(%(ids)s)", {"ids": list(ids)})) if ids else {}
-
-
-def _shown():
-    """The jobs on the lists of %(person)s, and each that runs, whoever's: it takes its slot and its holds."""
-    return f"(j.ended IS NULL OR t.id IS NULL OR t.hidden_at IS NULL AND {store_people.sees_sql('t.repo')})"
+    return _keep(_rows(store_jobrows.documents, list(ids))) if ids else {}
 
 
 def _list():
-    """[{id, version, over, near}] of all jobs, by id; `near`: a round will ask for it."""
-    return _rows("SELECT j.id, j.version, j.ended IS NOT NULL AS over, (j.ended IS NULL OR t.id IS NOT NULL AND t.ended IS NULL OR "
-                 "j.ended > now() - interval '2 days') AS near FROM jobs j LEFT JOIN tasks t ON t.id = j.task_id "
-                 f"WHERE {_shown()} ORDER BY j.id COLLATE \"C\"", {"person": store_people.viewer()})
+    return _rows(store_jobrows.listed)
 
 
 def _seen():
@@ -150,7 +140,7 @@ def known(ids):
     if page and all(i in have or page.far(i) for i in ids):
         return [i for i in ids if i in have or page.far(i)[0]]
     if have is None or not all(i in have for i in ids):
-        have = {r["id"] for r in _rows("SELECT id FROM jobs WHERE id = ANY(%(ids)s)", {"ids": ids})}
+        have = {r["id"] for r in _rows(store_jobrows.known, ids)}
     return [i for i in ids if i in have]
 
 
@@ -167,8 +157,7 @@ def every(make):
 
 def live(make):
     """[(job, its meta)] of the rows without an end, whoever's they are, asked now (in a page once). Raises when there is no answer."""
-    got = store_holds.once("jobs.live", lambda: _keep(_rows(
-        f"SELECT {DOC} FROM jobs j WHERE j.ended IS NULL AND j.state <> 'queued' ORDER BY j.id COLLATE \"C\"")))
+    got = store_holds.once("jobs.live", lambda: _keep(_rows(store_jobrows.live)))
     return [(make(i), {k: v for k, v in json.loads(x[2]).items() if k not in HIDDEN}) for i, x in got.items()]
 
 
@@ -181,35 +170,32 @@ def metas(key, value):
     """[(id, meta)] of the jobs whose meta says `key`: `value`, by id; one question, in a page one for all (`store_board.kin`)."""
     if (page := _page()) and (kin := page.kin(key, value)) is not None:
         return kin
-    got = _keep(_rows(f"SELECT {DOC} FROM jobs j WHERE {'j.state' if key == 'status' else 'j.doc->>%(k)s'} = %(v)s ORDER BY j.id COLLATE \"C\"", {"k": key, "v": value}))
+    got = _keep(_rows(store_jobrows.by_meta, key, value))
     return [(i, {k: v for k, v in json.loads(x[2]).items() if k not in HIDDEN}) for i, x in got.items()]
 
 
 def since(make, at, billing=None):
     """[(job, its meta)] of the jobs without an end, and of those that ended at `at` (seconds) or later (`billing`: only those whose meta
     says it); one question."""
-    got = _keep(_rows(f"SELECT {DOC} FROM jobs j WHERE (j.ended IS NULL OR j.ended >= to_timestamp(%(at)s)) "
-                     "AND (%(b)s::text IS NULL OR j.doc->>'billing' = %(b)s) ORDER BY j.id COLLATE \"C\"", {"at": at, "b": billing}))
+    got = _keep(_rows(store_jobrows.since, at, billing))
     return [(make(i), {k: v for k, v in json.loads(x[2]).items() if k not in HIDDEN}) for i, x in got.items()]
 
 
 def bare(at):
     """(ids of other people's private repositories, [(person, when it ended, folder, beacon run, stored usage, `repo_id`, on this machine)]) of the
     jobs without a task that ended at `at` (seconds) or later; one question. None whose `repo_id` is one of those; the caller judges by the folder too."""
-    got = [(r["ids"], json.loads(r["row"])) for r in _rows(store_people.bare_sql(), {"at": at, "person": store_people.viewer(), "host": store.host()})]
+    got = [(r["ids"], json.loads(r["row"])) for r in _rows(store_jobrows.bare, at)]
     return {i for ids, row in got if ids for i in row}, [tuple(row) for ids, row in got if not ids]
 
 
 def last_starts(ids):
     """{task: when its latest job was started, in seconds} of the tasks `ids`; one question."""
-    return store_holds.once(("jobs.last", frozenset(ids)), lambda: {r["task_id"]: r["at"] for r in _rows(
-        "SELECT task_id, extract(epoch FROM max(claimed))::float8 AS at FROM jobs WHERE task_id = ANY(%(ids)s) AND claimed IS NOT NULL GROUP BY 1",
-        {"ids": list(ids)})})
+    return store_holds.once(("jobs.last", frozenset(ids)), lambda: {r["task_id"]: r["at"] for r in _rows(store_jobrows.last_starts, list(ids))})
 
 
 def touched(job):
     """When the job's record last said something new, in seconds; None without a row."""
-    got = _rows("SELECT extract(epoch FROM greatest(created, claimed, now_at, ended))::float8 AS at FROM jobs WHERE id = %(id)s", {"id": job.id})
+    got = _rows(store_jobrows.touched, job.id)
     return got[0]["at"] if got else None
 
 
@@ -278,8 +264,7 @@ def _take_in():
 def all_in(wait):
     """The whole spool is in the rows, and the server answers. -> None, or why not (`recover` then judges no job)."""
     try:
-        with store.reader(wait) as r:
-            r.one("SELECT 1 AS up")
+        store_jobrows.up(wait)
         later = store_spool.take()["later"]
     except store.StoreError as e:
         return str(e)
@@ -323,6 +308,8 @@ def _write(tx, row, fields, res=None):
         d, state = {k: v for k, v in d.items() if k not in OVER}, row["state"]
         res = res if row["result"] is None else None
     doc = {k: v for k, v in dict(row["doc"], **d).items() if k != "status"}
+    if doc.get("task") != row["doc"].get("task") and store_door_rights.acting():
+        raise store.StoreError("refused: a job stays with its task; nothing was changed")
     if doc != row["doc"]:
         new["doc"] = doc
     if res is not None:
@@ -393,3 +380,6 @@ def name_runner(job):
         if row["ended"] is None:
             tx.run("UPDATE jobs SET runner_pid = %(pid)s, runner_start = %(start)s, version = version + 1 WHERE id = %(id)s",
                    {"pid": pid, "start": start, "id": job.id})
+
+
+store_door_client.wrap(globals())

@@ -106,8 +106,8 @@ def test_store_migrate_numbers_and_the_owner_text():
     assert [n for n, _ in store_schema.MIGRATIONS] == list(range(1, store_schema.LATEST + 1))
     d = os.path.join(store_cluster.ROOT, "ccbridge")
     having = [f for f in os.listdir(d) + ["macos/" + x for x in os.listdir(os.path.join(d, "macos"))] if f.endswith(".py")
-              and re.search(r'"[^"\n]*\bSET (LOCAL )?ROLE\b', open(os.path.join(d, f), encoding="utf-8").read())]
-    assert having == ["store_migrate.py"]
+              and re.search(r'"[^"\n]*(\bSET (LOCAL )?ROLE\b|set_config\(\'role\')', open(os.path.join(d, f), encoding="utf-8").read())]
+    assert sorted(having) == ["store_door_rights.py", "store_migrate.py"]     # the second: `factory_door` alone
 
 
 def test_store_migrate_schema_is_the_documents():
@@ -123,6 +123,7 @@ def test_store_migrate_schema_is_the_documents():
     assert text("sql v2") == " ".join(store_schema.V2.split())
     assert text("sql v3") == " ".join(store_schema.V3.split())
     assert text("sql v4") == " ".join(store_schema.V4.split())
+    assert text("sql v5") == " ".join(store_schema.V5.split())
     assert text("sql claim") == " ".join(store_people.CLAIM.split()) and text("sql give") == " ".join(store_people.GIVE.split())
     assert text("sql roles") == " ".join(store_schema.ROLES.split())
     assert text("sql product") == " ".join(store_schema.PRODUCT.split())

@@ -11,7 +11,7 @@ import store_both
 import test_arbiter_slots_holds
 import test_resources
 from box_world import real_box, world                                          # noqa: F401 - world: a fixture
-from ccbridge import cli_pause, config, jobs, orch_aware, orch_base, orch_board, orch_headsup, resources, store_jobs, store_public, tasks, watch_round
+from ccbridge import cli_pause, config, jobs, orch_aware, orch_base, orch_board, orch_headsup, resources, store_public, store_tasks, tasks, watch_round
 from test_store_holds_claim import CARDS, setup, start
 from test_store_holds_start import clean, task                                  # noqa: F401 - `clean` is a fixture
 from test_store_public import boxed, new, said
@@ -125,8 +125,8 @@ def test_store_holds_read_the_box_says_what_the_command_says_outside(public_on, 
 # --- what it costs -----------------------------------------------------------------------------------------------------------
 def test_store_holds_read_a_board_asks_the_same_with_more_holders(on, tmp_path, monkeypatch):    # noqa: F811
     """One look for who holds what, whatever the number of jobs and of waiting tasks."""
-    asked, real = [], store_jobs._rows
-    monkeypatch.setattr(store_jobs, "_rows", lambda *a, **k: asked.append(a[0]) or real(*a, **k))
+    asked, real = [], store_tasks.rows
+    monkeypatch.setattr(store_tasks, "rows", lambda *a, **k: asked.append(a[0]) or real(*a, **k))
     counts = []
     for n in (2, 8):
         for i in range(n):

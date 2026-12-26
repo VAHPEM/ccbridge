@@ -9,6 +9,7 @@ import copy
 import secrets
 
 from . import store, store_people, store_tasks, watch_round
+from . import store_door_client
 from .store_spool import clean
 
 
@@ -183,3 +184,6 @@ def forgotten(ids=None):
         return {r["id"]: r["repo"] for r in store_tasks.rows("SELECT id, doc ->> 'repo' AS repo FROM tasks WHERE hidden_why = 'forgotten' ORDER BY id")}
     return {r["id"]: (r["repo"], r["why"]) for r in store_tasks.rows(
         "SELECT id, doc ->> 'repo' AS repo, hidden_why AS why FROM tasks WHERE id = ANY(%(ids)s)", {"ids": list(ids)})}
+
+
+store_door_client.wrap(globals())

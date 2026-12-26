@@ -8,6 +8,7 @@ import threading
 
 import pytest
 
+import door_case
 import store_both
 import test_headsup_reply
 import test_headsup_v2
@@ -92,7 +93,8 @@ def test_store_messages_row_event_and_person(db):
     ev = db.admin("SELECT kind, from_role, actor, trust, ref, reply_to, person, text FROM events WHERE ref LIKE 'msg:%' ORDER BY id")
     assert ev[0] == ("system", "orchestrator", "app:alpha", "orchestrator", "msg:" + a["id"], None, me,
                      "message to app:beta, repo:shop: ollama is free at 15:00")
-    assert ev[1][1] == "ccbridge" and ev[1][3:7] == ("ccbridge", "msg:" + b["id"], "msg:" + a["id"], me) and len(ev[1][7]) <= 500
+    own = "orchestrator" if door_case.wanted() else "ccbridge"              # at the door a notice weighs no more than its person's words
+    assert ev[1][1] == own and ev[1][3:7] == (own, "msg:" + b["id"], "msg:" + a["id"], me) and len(ev[1][7]) <= 500
     assert orch_comm.find(a["id"]) == a and orch_comm.find("m-no") is None
 
 

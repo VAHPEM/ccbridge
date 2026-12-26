@@ -5,19 +5,20 @@
 `SET ROLE factory_owner`: this module alone holds that text. Only `ccbridge store migrate` runs it (and `store start` on a database
 that is still empty), never a normal command on the fly. `make_product()` runs as `dbadmin`, who is no superuser."""
 import base64
+import contextlib
 import hashlib
 import hmac
 import re
 import secrets
 
-from . import __version__, orch_base, store, store_schema
+from . import __version__, orch_base, store, store_schema, store_schema_door
 
 LOCK = 0x63636264               # the advisory lock of migrations
 RESTORE_POINT = "SELECT pg_create_restore_point('before_migration_v%d')"      # as the superuser, before a migration
 IMPORT_POINT = "SELECT pg_create_restore_point('before_store_import')"
 NAME_RE = re.compile(r"[a-z][a-z0-9_]{0,40}")
 RESERVED = ("postgres", "template0", "template1", "factory_owner", "all", "none", "public", "replication", "sameuser", "samerole",
-            "samegroup", "user") + store_schema.LOGINS
+            "samegroup", "user", store_schema_door.ROLE) + store_schema.LOGINS
 
 
 def verifier(password, salt=None, rounds=4096):
@@ -53,12 +54,39 @@ def migrate(before=None):
         todo = [m for m in store_schema.MIGRATIONS if m[0] > had]
         if todo and had and before:
             before(had)
+        if any(n == 5 for n, _ in todo):
+            _door_role(c)
         for n, sql in todo:
             if _apply(c, n, sql):
                 done.append(n)
         return had, done
     finally:
         c.close()
+
+
+def _door_role(c):
+    """The role of migration 5, which `factory_owner` cannot make: the server's, so one that another database of it made is there already."""
+    def there():
+        k = c.cursor()
+        k.execute("SELECT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = %s) AND pg_has_role('factory', %s, 'SET')", (store_schema_door.ROLE,) * 2)
+        yes = k.fetchone()[0]
+        c.rollback()
+        return yes
+    try:
+        if there():
+            return
+    except store.client().Error:                                # `pg_has_role` knows no such role
+        c.rollback()
+    d = store.open_connection("dbadmin", "postgres")
+    try:
+        d.autocommit = True
+        for sql in store_schema_door.MAKE:
+            with contextlib.suppress(store.client().errors.DuplicateObject):
+                d.cursor().execute(sql)
+    except store.client().Error as e:
+        raise store.StoreError(f"the role {store_schema_door.ROLE} could not be made, the store is unchanged: {str(e).strip().splitlines()[0]}") from e
+    finally:
+        d.close()
 
 
 def _apply(c, n, sql):

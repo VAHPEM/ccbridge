@@ -197,7 +197,7 @@ def test_store_public_store_off_again_the_box_reads_the_files(on, capsys):
     new(on, "t-before")
     store_public.write()
     p = on.H / "config.json"
-    p.write_text(json.dumps(dict(json.loads(p.read_text()), store="off")))
+    p.write_text(json.dumps(dict(json.loads(p.read_text()), store="off", door="off")))
     assert not tasks.on()
     code, out, err = boxed(on, "task", "list", tid="t-none")
     assert (code, out) == (0, "no tasks\nclient: False\n"), err

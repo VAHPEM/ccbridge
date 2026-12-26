@@ -5,6 +5,7 @@
   either side until the same command finishes it or `--abort` takes it away.
 - **The lock** `H/store/freeze.lock`: each write holds it shared (`write`) and looks for the marker under it; the import writes the marker first and then
   takes the lock alone (`hold`), which waits for every write under way, and keeps it for its life: a free lock beside a marker is a dead import.
+  While it still waits the lock is not its own yet, so it holds `H/store/freeze.alive` from before its marker to its end (`waits`).
 - **A write that meets the marker** is refused with one sentence; the write of a job's or the merge queue's runner (`patient`) waits, without the lock,
   until the marker is gone: its work must not be lost. Such a process also waits before it chooses between files and store (`settled`, asked by `tasks.on`).
 - **The import may have switched the store on** between somebody's choice and the write: a write of a file whose rows the store has now is refused
@@ -25,9 +26,9 @@ import os
 import threading
 import time
 
-from . import config
+from . import config, store_door_switch
 
-MARKER, LOCK = "freeze", "freeze.lock"
+MARKER, LOCK, LIFE = "freeze", "freeze.lock", "freeze.alive"
 WAIT = 30.0                     # seconds the import waits for the writes under way
 POLL = 0.05
 FREE = ("term", "store", "run", "app", "public", "boot.json", "boot.lock", "clean_stop.json", "graph-server.start.json", "graph-server.kick.json",
@@ -58,7 +59,7 @@ def runner(main):
         finally:
             _patient.clear()
             _patient.update(was)
-    return run
+    return store_door_switch.as_core(run)               # such a process is one of the core's: it does not use the door
 
 
 def _dir():
@@ -216,6 +217,21 @@ def look():
             time.sleep(0.2)
 
 
+def waits():
+    """The marker's import is alive: it holds its second lock. For the store's door, whose caller has the first one."""
+    try:
+        fd = os.open(_dir() / LIFE, os.O_RDWR | os.O_CLOEXEC)
+    except OSError:
+        return False
+    try:
+        fcntl.flock(fd, fcntl.LOCK_SH | fcntl.LOCK_NB)
+        return False
+    except OSError:
+        return True
+    finally:
+        os.close(fd)
+
+
 # --- the import's side --------------------------------------------------------------------------------------------------
 def _alone(fd, wait):
     end = time.monotonic() + wait
@@ -262,10 +278,13 @@ def hold(why, start_lock=contextlib.nullcontext, wait=None):
     from . import jobs, store
     _dir().mkdir(mode=0o700, exist_ok=True)
     fd = os.open(_dir() / LOCK, os.O_RDWR | os.O_CREAT | os.O_CLOEXEC, 0o600)
+    life = os.open(_dir() / LIFE, os.O_RDWR | os.O_CREAT | os.O_CLOEXEC, 0o600)
     _mine.depth += 1                                            # its own writes pass
     try:
         with start_lock():                                      # no job is between its check and its meta
             old = marker()
+            if not _alone(life, 1.0):
+                raise store.StoreError(f"another `{(old or {}).get('why') or 'ccbridge store import'}` is at work (pid {(old or {}).get('pid')}): nothing was changed")
             if old is not None and not _alone(fd, 1.0):
                 raise store.StoreError(f"another `{old.get('why') or 'ccbridge store import'}` is at work (pid {old.get('pid')}): nothing was changed")
             h = Hold(fd, dict(old or {}, who=os.environ.get("USER") or str(os.getuid()), why=why, pid=os.getpid(),
@@ -279,6 +298,7 @@ def hold(why, start_lock=contextlib.nullcontext, wait=None):
         yield h
     finally:
         _mine.depth -= 1
+        os.close(life)
         os.close(fd)
 
 

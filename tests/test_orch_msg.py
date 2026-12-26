@@ -67,7 +67,7 @@ def test_msg_store_format_append_only(home):
 def test_msg_post_system(home):
     m = orch_comm.post(["app:beta"], "task t1 finished: the merge queue holds main", urgent=True)
     assert lines()[-1] == m
-    assert m["from"] == "ccbridge" and m["kind"] == "system" and m["urgent"] is True and m["re"] is None
+    assert orch_ident.is_system(m["from"]) and m["kind"] == "system" and m["urgent"] is True and m["re"] is None
     r = orch_comm.post("all", "answer", re=m["id"], kind="system")
     assert r["re"] == m["id"] and r["to"] == ["all"]
     as_("app:beta")

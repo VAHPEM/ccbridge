@@ -7,15 +7,10 @@
   the amounts, all of it goes back: `NotNow`. The process comes after the commit (`jobs.spawn_runner`).
 - **A hold goes in the transaction that ends its job**: `release`, called where `ended` is written (`store_jobs`, `store_jobstart`, `store_spool`).
   The table's trigger `job_over` does the same for an end that other code writes: a runner that began before schema version 4."""
-from . import config, holdroom, resources, store, store_people, store_tasks, watch_round
+from . import config, holdroom, resources, store, store_jobrows, store_people, store_tasks, watch_round
 
-TABLE = "SELECT name, capacity, unit, grp FROM resources ORDER BY name"
 SET = ("INSERT INTO resources (name, capacity, unit, grp) VALUES (%(name)s, %(capacity)s, %(unit)s, %(group)s) ON CONFLICT (name) DO UPDATE SET "
        "capacity = excluded.capacity, unit = excluded.unit, grp = excluded.grp")
-# its task is hidden, or its repository is another person's private one
-AWAY = "(t.hidden_at IS NOT NULL OR NOT " + store_people.sees_sql("coalesce(t.repo, j.doc->>'repo_id')") + ")"
-HELD = ("SELECT h.resource, h.job_id, h.amount, coalesce(j.task_id, j.doc->>'task') AS task_id, j.host, " + AWAY + " AS away "
-        "FROM holds h JOIN jobs j ON j.id = h.job_id LEFT JOIN tasks t ON t.id = j.task_id WHERE j.ended IS NULL ORDER BY h.resource, h.at, h.job_id")
 
 
 def release(tx, job_id):
@@ -36,33 +31,30 @@ def once(name, ask):
 def rows():
     """[{resource, job_id, amount, task_id, host, away}] of all that is held, asked now; `away`: by work that is on none of this person's lists
     (hidden, another person's private repository): it counts, nobody is told its ids. No answer raises: never "nothing is held"."""
-    return once("holds.rows", lambda: _mine(HELD))
+    return once("holds.rows", lambda: _rows(store_jobrows.held))
 
 
 def away():
     """The ids of the jobs that are `away` (`rows`), whatever they hold: those that run, and those of no task. In one question."""
-    return once("holds.away", lambda: frozenset(r["id"] for r in _mine(
-        f"SELECT j.id FROM jobs j LEFT JOIN tasks t ON t.id = j.task_id WHERE (j.ended IS NULL OR t.id IS NULL) AND {AWAY}")))
+    return once("holds.away", lambda: frozenset(r["id"] for r in _rows(store_jobrows.away)))
 
 
-def _mine(sql):
+def _rows(ask, *args):
     from . import store_jobs
-    return store_jobs._rows(sql, {"person": store_people.viewer()})
+    return store_jobs._rows(ask, *args)
 
 
 def tables(held):
     """`holdroom.table` as it is set up, and as it counts now; `held`: the names with a hold."""
-    from . import store_jobs
     want = holdroom.table(config.load())
-    return want, holdroom.settled(want, once("holds.table", lambda: store_jobs._rows(TABLE)) if held else (), held)
+    return want, holdroom.settled(want, once("holds.table", lambda: _rows(store_jobrows.resources)) if held else (), held)
 
 
 def of(job_id):
     """{resource: amount} of one job."""
-    from . import store_jobs
     if watch_round.paged() and store_tasks._now.tx is None:
         return {r["resource"]: r["amount"] for r in rows() if r["job_id"] == job_id}
-    return {r["resource"]: r["amount"] for r in store_jobs._rows("SELECT resource, amount FROM holds WHERE job_id = %(id)s ORDER BY 1", {"id": job_id})}
+    return {r["resource"]: r["amount"] for r in _rows(store_jobrows.holds_of, job_id)}
 
 
 def claim(tx, job_id, person, needs, keep):
@@ -72,7 +64,7 @@ def claim(tx, job_id, person, needs, keep):
     want = holdroom.table(config.load())
     if why := holdroom.refusal(needs, want):
         raise store.StoreError(f"{why}: no job was started")
-    was = tx.all(TABLE + " FOR UPDATE")                                              # nor does a hold come from anywhere else (`holds_fit`)
+    was = tx.all(store_jobrows.RESOURCES + " FOR UPDATE")                            # nor does a hold come from anywhere else (`holds_fit`)
     live = [(r["resource"], r["amount"]) for r in tx.all("SELECT resource, amount FROM holds")]
     have = holdroom.settled(want, was, {n for n, _ in live})
     for r in was:

@@ -23,7 +23,7 @@ import os
 import threading
 import time
 
-from . import config, jobs, orch_base, orch_ident, store, store_people, watch_round
+from . import config, jobs, orch_base, orch_ident, store, store_door_client, store_door_switch, store_door_rights, store_people, watch_round
 from .store_spool import clean
 
 BOOKS = {"decisions.md": "decisions", "progress.md": "progress"}        # append only: table `notes`
@@ -47,7 +47,10 @@ _docs = {}                  # (server, database, task id) -> (version, the docum
 
 # --- transactions ------------------------------------------------------------------------------------------------------
 def _writer():
-    """The writer for this process; a worker is refused. The look at the processes (`ps`) is made once per process and environment."""
+    """The writer for this process; a worker is refused. The look at the processes (`ps`) is made once per process and environment.
+    In the core, for a caller of the door, that one was looked at (`store_door_worker`), not the core itself."""
+    if orch_ident.acts_for():
+        return store.Writer("ccbridge")
     me = (os.getpid(), *(os.environ.get(k) for k in (*orch_ident._WORKER_VARS, orch_base.REQBG_VAR)))
     if _passed.get("as") != me:
         orch_base.refuse_inside_worker()
@@ -74,9 +77,9 @@ def transaction(ts=()):
             finally:
                 _now.tx, _now.who = None, was
                 (watch_round.kept() or {}).pop("tasks", None)
-            sent.append(tx.one("SELECT pg_current_xact_id()::text AS x")["x"])
+            sent.append(tx.xid())
     except store.Down as e:
-        if not sent:                    # it broke before COMMIT was sent: the server undoes all of it
+        if not sent or sent[0] is None:         # before COMMIT was sent: the server undoes all of it; None: the door has settled it
             raise
         done = None
         while done is None:
@@ -168,6 +171,7 @@ def lock(ts):
         if r["repo"] is not None and not store_people.sees(_now.tx, _now.who, r["repo"]):
             raise store.StoreError(f"{r['id']} is in a private repository of somebody else: nothing was changed")
         r["doc"] = json.loads(r["doc"])
+    store_door_rights.rows(got, _now.tx)
     return {r["id"]: r for r in got}
 
 
@@ -175,6 +179,7 @@ def locked_row(t):
     row = lock([t]).get(t.id)
     if row is None:
         raise store.StoreError(f"no task or plan {t.id} in the store: nothing was changed")
+    store_door_rights.rows([row], _now.tx, change=True)
     return row
 
 
@@ -200,6 +205,14 @@ def _cols(d):
             "owner": text("owner"), "priority": LEVELS.get(text("priority")), "beacon_run": text("beacon_run")}
 
 
+def _base():
+    """Which database `_docs` is about; a caller of the door does not know where it is (`store_door_client._heard` drops what is old)."""
+    if store_door_switch.away():
+        return "door", ""
+    at = store.place()
+    return at["run"], at["db"]
+
+
 def _seen():
     """Of all rows, one look for a round (`watch_round`): the start of their keys in `_docs`, {id: (version, hidden)}. ((), None) outside a
     round and inside a transaction."""
@@ -208,9 +221,8 @@ def _seen():
         return (), None
     if "tasks" not in kept or not watch_round.holds(kept["tasks"][0], LOOK):
         kept.pop("tasks", None)
-        at, now = store.place(), time.monotonic()
-        got = rows(f"SELECT id, version, NOT ({SHOWN}) AS hidden FROM tasks ORDER BY id COLLATE \"C\"", {"person": store_people.viewer()})
-        kept["tasks"] = (now, (at["run"], at["db"]), {r["id"]: (r["version"], r["hidden"]) for r in got})
+        now, base = time.monotonic(), _base()
+        kept["tasks"] = (now, base, {r["id"]: (r["version"], r["hidden"]) for r in store_taskrows.versions()})
     return kept["tasks"][1:]
 
 
@@ -225,11 +237,9 @@ def data(t):
             return json.loads(have[1])
     elif seen is not None and watch_round.paged():      # a page's look holds until it is built: no question for each link to a task that is gone
         return {}
-    at = store.place()
-    key = (at["run"], at["db"], t.id)
+    key = (*_base(), t.id)
     have = _docs.get(key) if _now.tx is None else None
-    got = rows("SELECT version, CASE WHEN version = %(v)s THEN NULL ELSE (doc - 'review_need')::text END AS doc FROM tasks WHERE id = %(id)s",
-               {"id": t.id, "v": have[0] if have else 0})
+    got = store_taskrows.document(t.id, have[0] if have else 0)
     if not got:
         return {}
     if got[0]["doc"] is None:
@@ -274,6 +284,7 @@ def _put(tx, row, d):
     old = row["doc"]
     d = clean(dict(d, updated=jobs.now_iso()))
     was, new = _cols(old), _cols(d)
+    store_door_rights.owner(tx, row, old.get("owner"), d.get("owner"))
     # only columns that change are named: a trigger fires on the name (`private_repo` on `ended`, `repo`)
     sets = {k: v for k, v in new.items() if v != was[k]}
     now = datetime.datetime.now(datetime.timezone.utc)
@@ -306,30 +317,10 @@ def _repo(tx, path):
 # --- a new task --------------------------------------------------------------------------------------------------------
 class _Rows:
     """`rows` in the shape `store_people` asks (a `Tx`)."""
-    all = staticmethod(rows)
+    all, stands_for_tx = staticmethod(rows), True
 
-
-def new_task(make, title, base, exact, doc, heads):
-    """The draft of a task or plan (`make`: `tasks.Task`); its folder claims the id, as with files. FileExistsError when `exact` is taken.
-    The store is asked first: down, or this account nobody's in it, and there is not even a folder."""
-    _writer()
-    store_people.me(_Rows())
-    root = config.tasks_dir()
-    root.mkdir(parents=True, exist_ok=True, mode=0o700)
-    for i in range(1 if exact else 100):
-        tid = base if i == 0 else f"{base}-{i}"
-        try:
-            if exists(tid):
-                raise FileExistsError(f"task {tid} exists")
-            (root / tid).mkdir(mode=0o700)
-        except FileExistsError:
-            if exact:
-                raise
-            continue
-        t = make(root / tid)
-        t.draft = {"doc": dict(doc, id=tid, title=title), "texts": {}, "marks": {}, "notes": [(n, f"{h} ({tid})\n") for n, h in heads]}
-        return t
-    raise RuntimeError("could not allocate a task directory")
+    def one(self, sql, args=None):
+        return next(iter(self.all(sql, args)), None)
 
 
 def save(t, asked=""):
@@ -438,11 +429,17 @@ def ids():
     if seen is not None:
         shown = [i for i, (_, hidden) in seen.items() if not hidden]
         old = [i for i in (seen if watch_round.paged() else shown) if _docs.get((*base, i), (None,))[0] != seen[i][0]]
-        for r in rows("SELECT id, version, (doc - 'review_need')::text AS doc FROM tasks WHERE id = ANY(%(ids)s)", {"ids": old}) if old else ():
+        for r in store_taskrows.documents(old) if old else ():
             _docs[(*base, r["id"])] = (r["version"], r["doc"])
         return shown
-    return [r["id"] for r in rows(f"SELECT id FROM tasks WHERE {SHOWN} ORDER BY id COLLATE \"C\"", {"person": store_people.viewer()})]
+    return store_taskrows.shown_ids()
 
 
 def exists(tid):
     return bool(rows("SELECT 1 AS x FROM tasks WHERE id = %(id)s", {"id": tid}))
+
+
+from . import store_taskrows  # noqa: E402 - it reads through this module
+
+new_task = store_taskrows.new_task
+store_door_client.wrap(globals())

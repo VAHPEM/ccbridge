@@ -19,9 +19,11 @@ result is kept per process (`whoami`). `cheap()` never runs `ps`: it only serves
 (`ana:app:x`, `ana:ccbridge/p1`). `split` / `join` take a name apart and put it together; a name has one written form
 (`canon`), so stored strings compare with `==`. `person()` is whose process this is; what may run for somebody else takes
 the person as an argument with that as the default."""
+import contextlib
 import json
 import os
 import re
+import threading
 import time
 
 from . import orch_base, procenv, proctree
@@ -32,14 +34,15 @@ PANE_RE = re.compile(r"^[^\s/][^/]{0,199}/(p[1-6]|eureka)$")      # of any perso
 FIRST = "ve"                       # the first person: their names carry no person
 PERSON_RE = re.compile(r"[a-z][a-z0-9]{0,15}")
 SEVERAL_S = 30.0                   # seconds the answer "is there more than one person" is kept
-NO_PERSON = ("app", "repo")        # `app:x` is a chat, `repo:x` a message's target: never a person in front of a name
+NO_PERSON = ("app", "repo", "ccbridge")        # `app:x` is a chat, `repo:x` a message's target, `ccbridge` the system itself: never a person in front of a name
 ENV = "CCBRIDGE_ORCH"
 UNKNOWN = "unknown"
-SYSTEM = "ccbridge"
+SYSTEM = "ccbridge"                # signs its notices; `bo:ccbridge`: what a command of bo's says through the store's door (`notice`)
 OVERVIEW = "overview"              # the Overview pane (one per Mac): by its pane dir only (`pane_of_dir`), never env
 HOW = (f"set who you are: `ccbridge --as app:<name> ...` or env {ENV}=app:<name> (lowercase letters, digits, '-'); "
        "a run board pane (1-7) is known by its pane")
 _WORKER_VARS = ("BEACON_RUN", "BEACON_WATCHDOG", "CLAUDECODE", proctree.TAG_VAR)
+_door = threading.local()           # .who: the caller of the store's door this thread works for (`acting`)
 _state = {"as": None, "memo": None, "person": None, "several": None}
 
 
@@ -59,12 +62,23 @@ def split(ident):
 def join(pid, bare):
     """The one written form of `pid`'s name `bare`. The first person's has nothing in front, but for a repository whose folder
     is itself called like `ana:x`: without `ve:` it would read as ana's."""
-    return bare if pid == FIRST and split(bare) == (FIRST, bare) else f"{pid}:{bare}"
+    return bare if pid == FIRST and bare != SYSTEM and split(bare) == (FIRST, bare) else f"{pid}:{bare}"
 
 
 def canon(ident):
     """A name somebody typed in its written form (`ve:app:x` -> `app:x`); anything that is no string: as is."""
-    return join(*split(ident)) if isinstance(ident, str) else ident
+    return join(*split(ident)) if isinstance(ident, str) and ident != SYSTEM else ident
+
+
+def is_system(ident) -> bool:
+    """ccbridge itself signed it, for whomever: `ccbridge`, or `bo:ccbridge`, which weighs no more than a message of bo's."""
+    return bare(ident) == SYSTEM
+
+
+def notice():
+    """What signs a notice of this process's: the store's door takes `ccbridge` from nobody, so there it says on whose behalf."""
+    from . import store_door_switch
+    return join(person(), SYSTEM) if store_door_switch.away() else SYSTEM
 
 
 def person_of(ident):
@@ -143,10 +157,28 @@ def owner_now():
     return nobody() if me == UNKNOWN else me
 
 
+@contextlib.contextmanager
+def acting(uid, pid, name):
+    """This thread works for a caller of the store's door (`store_door`): `whoami`, `person` and `store_people.me` answer for that one.
+    `uid` None: for the core itself."""
+    was, _door.who = getattr(_door, "who", None), None if uid is None else (uid, pid, name)
+    try:
+        yield
+    finally:
+        _door.who = was
+
+
+def acts_for():
+    """(uid, person, name) of the door's caller this thread works for, or None: for this process itself."""
+    return getattr(_door, "who", None)
+
+
 def person():
     """The id of the person this process works for, asked again only when config.json changed. With the store the row in
     `people`; without it the config key `person` ("": the first one). A store that is away, a key nobody can read or a bad one
     raises: it is never taken for the first person."""
+    if acts_for():
+        return acts_for()[1]
     from . import config, tasks
     at = config.path()
     try:
@@ -317,6 +349,8 @@ def _pane_caller():
 
 def whoami():
     """-> (identity, repo realpath or None, source "pane" | "as" | "env" | "unknown"). Kept per process."""
+    if acts_for():
+        return acts_for()[2], None, "door"
     if _state["memo"] is not None:
         return _state["memo"]
     hit = _pane_caller()

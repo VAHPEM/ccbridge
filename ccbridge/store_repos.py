@@ -9,6 +9,7 @@ import json
 import os
 
 from . import repoaddr, repoid, repoid_rows
+from . import store_door_client
 
 _count = [0]                      # this process' own changes: `repoid.table` reads the rows again
 KEPT = ("clones", "was", "left", "origin", "queue", "second", "names", "handed", "gone")
@@ -103,3 +104,6 @@ def find(tx, path):
     now = _read(tx)
     rid = repoid.Table(now).find(path)[0]
     return rid if rid in now else None
+
+
+store_door_client.wrap(globals())

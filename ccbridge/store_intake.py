@@ -17,7 +17,7 @@ import os
 import secrets
 import unicodedata
 
-from . import logs, store, store_people, store_repos, store_spool
+from . import logs, store, store_door_client, store_people, store_repos, store_spool
 
 MAX_NOW = 1024
 ENTRIES = 100                   # files and folders removed from an ended job's inbox per round
@@ -236,3 +236,6 @@ def done(ident, by):
         if row["closed_at"] is None:
             tx.run("UPDATE events SET closed_at = now(), closed_by = %(by)s WHERE id = %(id)s", {"id": ident, "by": by})
         return row["text"], row["closed_at"] is None
+
+
+store_door_client.wrap(globals())

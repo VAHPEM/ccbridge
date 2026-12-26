@@ -320,6 +320,9 @@ class Database:
     """A test's own database, a copy of the migrated template, and the home that leads to it."""
 
     def __init__(self, home, empty=False, up=None):
+        if os.environ.get("STORE_TESTS_DOOR") == "1":
+            import door_case
+            door_case.has_database()
         self.up, self.home = up or server(), str(home)
         self.name = "t_" + hashlib.sha256(self.home.encode()).hexdigest()[:20]
         self.admin(f"CREATE DATABASE {self.name} OWNER factory_owner" + ("" if empty else " TEMPLATE factory"), db="postgres")

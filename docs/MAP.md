@@ -21,7 +21,7 @@ A new `ccbridge/*.py` gets a row here and there, one in `macos/` here and in `do
 | `orch_person.py` `commit_author.py` `cli_people.py` | whose a plan or task is; `plan give`; the author of its commits, `person`; `usage` |
 | `names.py` `names_store.py` `cli_names.py` | short names (P3 · T2), `rename` |
 | `orch_board.py` `orch_quiet.py` | board, signals, tick, quiet |
-| `orch_problems.py` `orch_review.py` `cli_review.py` `review_check.py` `review_snap.py` `review_need.py` `review_delta.py` `review_steps.py` | ledger review, `problem`; `review`; steps the reviewer judges |
+| `orch_problems.py` `orch_review.py` `orch_round.py` `cli_review.py` `review_check.py` `review_snap.py` `review_need.py` `review_delta.py` `review_steps.py` | ledger review, `problem`; `review`; steps the reviewer judges |
 | `orch_auto.py` `orch_trigger.py` `orch_vlint.py` `next_step.py` `cli_next.py` | auto round, `continue` log, verify lint; next step by rule |
 | `resources.py` `arbiter.py` `holdroom.py` | `--hold`, THE start lock `lock()`; `arbiter_order`; amounts and room (store on) |
 | `tasks.py` `ledgerio.py` | task dossier; channel into beacon's ledger |

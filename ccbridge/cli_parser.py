@@ -12,7 +12,7 @@ from .cli_frozen import cmd_refresh_frozen
 from .cli_stray import cmd_stray
 from .cli_term import cmd_term
 from .cli_repo import add_more_parsers, add_repo_parsers, cmd_repo
-from .cli_review import add_review_parsers
+from .cli_review import add_review_parsers, add_round
 from .cli_watch import cmd_watch
 from .cli_jobs import (cmd_beacon, cmd_digest, cmd_list, cmd_result, cmd_resume, cmd_run, cmd_status, cmd_stop,
                        cmd_tail, cmd_view, cmd_wait, cmd_window)
@@ -145,6 +145,7 @@ def build_parser():
     p.add_argument("--why", required=True)
     p.set_defaults(fn=cmd_task_abandon)
     cli_merge.add_join(tsub)
+    add_round(tsub)
     p = tsub.add_parser("hold", help="change the exclusive resources a task holds (from its next job on)")
     p.add_argument("task")
     p.add_argument("resources", nargs="*", metavar="R")

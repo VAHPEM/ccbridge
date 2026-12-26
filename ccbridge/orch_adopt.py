@@ -16,7 +16,7 @@ MOVING = "moving.json"          # a handoff's move while it is under way (`move`
 # line / paragraph separators (a space); lone surrogates (would break the UTF-8 write)
 _CTRL = re.compile("[\x00-\x1f\x7f-\x9f\u061c\u200b-\u200f\u2028-\u202e\u2060-\u2069\ufeff\ud800-\udfff]")
 _TOP = ("answer", "verify", "accept", "reject", "pick", "reopen", "lead")
-_TASK = ("continue", "finish", "abandon", "hold", "note", "ask-ve")
+_TASK = ("continue", "finish", "abandon", "hold", "note", "round", "ask-ve")
 _PLAN_FREE = ("new", "show", "decisions", "adopt", "next", "orphans", "handoff", "give")  # read-only / own checks
 
 

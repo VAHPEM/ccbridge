@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""CLI: `review new` / `apply` / `skip`, the independent review loop (`orch_review`, `review_need`)."""
+"""CLI: `review new` / `apply` / `skip`, the independent review loop (`orch_review`, `review_need`); `task round` (`orch_round`)."""
 from . import billing, config, orchestrator, tasks
 from .cli_base import UsageError, read_text_arg
 
@@ -51,6 +51,21 @@ def cmd_review_skip(args):
     orchestrator.refuse_inside_worker()
     print("\n".join(orchestrator.review_skip(config.load(), tasks.resolve(args.task), args.why)))
     return 0
+
+
+def cmd_task_round(args):
+    orchestrator.refuse_inside_worker()
+    t = tasks.resolve(args.task)
+    print("\n".join(orchestrator.task_round(t, read_text_arg(args.file, "note"), args.title)))
+    return 0
+
+
+def add_round(tsub):
+    p = tsub.add_parser("round", help="append a text as `## Round <n>` to the task's spec (its worker and its reviewer read it)")
+    p.add_argument("task")
+    p.add_argument("--file", required=True, metavar="F", help="the note, without a heading ('-' = stdin)")
+    p.add_argument("--title", help="words behind the number in the heading")
+    p.set_defaults(fn=cmd_task_round)
 
 
 def add_review_parsers(sub):

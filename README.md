@@ -1107,6 +1107,7 @@ a task; with `--allow-mac` the job holds `mac-desktop` and is refused while it i
 | `plan handoff --mine PLAN ... [--note-file F] [--dry-run]` / `--mine --back PLAN ...` | hand your own plans of one repo to one new pane / Ve gives them back to the owner before |
 | `task list [--all]` / `task show [TASK]` | tasks / one task's dossier, jobs, questions, what it needs |
 | `task continue TASK [--note] [--model M]` / `task finish TASK [--message\|--message-file] [--trailer] [--no-commit [--in COMMIT]] [--force]` / `task abandon TASK --why` / `task note TASK TEXT` | |
+| `task round TASK --file F [--title T]` | append F (`-`: stdin) as `## Round <n>` to the task's spec, which its worker and its reviewer read; ccbridge counts the number |
 | `task join-main TASK [--note TEXT] [--no-window]` | main moved: the work committed on the task's branch, main merged into its worktree, its worker started only on a conflict |
 | `questions [TASK]` / `answer TASK QID TEXT --why` / `verify TASK P --accept\|--reject R --why` / `pick` / `reopen` / `lead TASK PARENT TITLE` | the orchestrator in the ledger |
 | `problems [TASK]` / `ccbridge accept TASK P --why R` / `ccbridge reject TASK P --why R` | review the problems workers proposed (`reject`: R ≥ 8 characters) |
@@ -1642,6 +1643,15 @@ Paste one block at a time and wait until it has ended.
   its ceiling. When the relay cannot start, the job uses the subscription and says why (`billing_why`). It rests on two settings of Claude Code
   that are not documented for users: if after an update every job on the API fails at once, set `ccbridge config
   api_billing=false` (`docs/ARCHITECTURE.md`, "The relay of an API job").
+
+  **What pays, and when it is used up.** The monthly credit of a Claude plan pays for the headless jobs (`claude -p` with a key of the
+  Console organization linked to the plan), not for interactive Claude Code, so not for an Eureka pane. When it is used up the API
+  stops, unless the organization has bought credit or has auto-reload on: **then that money is spent**, up to `api_day_usd_max` a day.
+  When the API stops, the job's task goes on with the subscription by itself and new tasks use the subscription too; after 24 hours one job
+  tries the API again. A spend limit that is reached (yours in the Claude Console, or your usage tier's for the month) does the same and is
+  named as such; raise it there and run the command below to go on at once. After a refused key (expired, not valid, without a workspace) the API rests until `ccbridge apikey set` stores a new
+  one. `ccbridge config api_billing=true` ends either rest at once. `ccbridge apikey status`, the board and `ccbridge doctor` say what
+  happened. On macOS there is no such rest: a job the API refuses ends in an error.
 - **A folder whose name is not UTF-8** (an old disk, an unpacked archive) gets no task or plan: rename it first.
 
 **The run board as a desktop app (Linux).** Once, in a terminal of the desktop, from the main checkout:

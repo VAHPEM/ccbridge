@@ -6,7 +6,7 @@ import shutil
 import subprocess
 import sys
 
-from . import __version__, billing, commit_author, config, jobs, logs, orchestrator, proctree, tasks, untrusted
+from . import __version__, api_rest, billing, commit_author, config, jobs, logs, orchestrator, proctree, tasks, untrusted
 from .orchestrator import OrchestratorError
 from .cli_base import UsageError, _executable, find_claude
 
@@ -85,6 +85,8 @@ def cmd_config(args):
                 updates[k] = v
         config.save(updates)
         print(f"updated {config.path()}: {', '.join(updates)}")
+        if updates.get("api_billing") is True and api_rest.over():
+            print("the API's rest is over: the next jobs try it again")
     cfg = config.load()
     print(f"# {config.path()}" + ("" if config.path().exists() else " (not created: defaults; `ccbridge config --init`)"))
     print(json.dumps(commit_author.masked(cfg), indent=2, ensure_ascii=False))

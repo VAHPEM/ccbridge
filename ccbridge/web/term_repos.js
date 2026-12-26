@@ -6,7 +6,7 @@
   const L = typeof module !== "undefined" && module.exports ? require("./term_base.js") : window.ccbTermParts;
   const RD = typeof module !== "undefined" && module.exports ? require("./board_repo_dialog.js") : window.ccbRepoDialog;
   const { REPOS_RETRY_MS, orderRepos, normalizeRepos, GONE_TRIES, validKey, isStr, str, filterRepos, termHash,
-    shortPath, renameSeenKey, renameLine, waitText, quietText, runningText, planLabels, marksText } = L;
+    shortPath, renameSeenKey, renameLine, waitText, quietText, runningText, planLabels } = L;
 
   L.parts.push(function (A) {
     const { env } = A;
@@ -194,7 +194,7 @@
     /** The board's runs changed: re-draw the rows when a plans badge moved (board.js calls it on every render). */
     function plansChanged() { if (S.shown && env.plans && plansSig() !== S.plansSig) renderList(); }
 
-    function marksSig() { return S.repos ? S.repos.map((r) => marksText(A.marksOf(r.key), A.namesOf(r.key))).join("|") : ""; }
+    function marksSig() { return S.repos ? JSON.stringify(S.repos.map((r) => [A.marksOf(r.key), A.namesOf(r.key)])) : ""; }
     /** A pane's state changed (here or in the poll): the rows again when a mark moved. */
     function marksChanged() { if (S.shown && S.repos && marksSig() !== S.marksSig) renderList(); }
 

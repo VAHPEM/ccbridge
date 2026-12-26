@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""CLI: `review new` / `apply` / `skip`, the independent review loop (`orch_review`, `review_need`)."""
+"""CLI: `review new` / `apply` / `skip`, the independent review loop (`orch_review`, `review_need`); `task round` (`orch_round`)."""
 from . import billing, config, orchestrator, tasks
 from .cli_base import UsageError, read_text_arg
 
@@ -22,6 +22,7 @@ def cmd_review_new(args):
                       holds=d.get("holds") or (), cfg=cfg, what="review new --billing api")
     except billing.Refused as e:
         raise UsageError(f"{e}; nothing was created")
+    billing.tell(getattr(args, "billing", None))
     choice = getattr(args, "billing", None)
     if choice is None and billing.untrusted(d):     # round 4 F1: config api_billing never reaches such a review
         choice = billing.SUB
@@ -53,7 +54,23 @@ def cmd_review_skip(args):
     return 0
 
 
-def add_review_parsers(sub):
+def cmd_task_round(args):
+    orchestrator.refuse_inside_worker()
+    t = tasks.resolve(args.task)
+    print("\n".join(orchestrator.task_round(t, read_text_arg(args.file, "note"), args.title)))
+    return 0
+
+
+def add_round(tsub):
+    p = tsub.add_parser("round", help="append a text as `## Round <n>` to the task's spec (its worker and its reviewer read it)")
+    p.add_argument("task")
+    p.add_argument("--file", required=True, metavar="F", help="the note, without a heading ('-' = stdin)")
+    p.add_argument("--title", help="words behind the number in the heading")
+    p.set_defaults(fn=cmd_task_round)
+
+
+def add_review_parsers(sub, tsub):
+    add_round(tsub)
     pr = sub.add_parser("review", help="the independent review loop: start a review of a task, apply its findings")
     rsub = pr.add_subparsers(dest="review_cmd", required=True)
     p = rsub.add_parser("new", help="create and start the review task of IMPL (fresh context, own worktree, the "

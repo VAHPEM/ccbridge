@@ -226,7 +226,7 @@ class DayLimit(ChoiceBase):
         job = self.task_job(self.task(billing="api"))
         self.assertIsNone(apiday.reserve(config.load()))
         with mock.patch.object(billing, "read_key", return_value=None):
-            billing.helper_meta(job, job.meta)
+            billing.helper_meta(job, job.meta, {})
         self.assertIsNotNone(apiday.reserve(config.load()))
 
     def test_api_day_limit_cost_leaves_out_earlier_jobs_and_prices_an_unknown_model(self):

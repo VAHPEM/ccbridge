@@ -13,6 +13,7 @@ from test_pause_wait import *  # noqa: F401,F403
 from test_pause import quiet_parts, says
 from test_pause_models import BIG
 from test_stopall import env  # noqa: F401
+from ccbridge import jobbrake, jobs, store_jobs, store_spool  # noqa: E402
 from ccbridge import cli, config, orch_ident, pause, pause_ollama as po, pause_step, reqbg_stopall, stopall, stopall_parts as sp, store  # noqa: E402 - after the stars: `store` is the server
 from ccbridge.orch_base import OrchestratorError
 
@@ -27,9 +28,37 @@ def on(env, tmp_path):  # noqa: F811
 
 # --- the server away ----------------------------------------------------------------------------------------------------
 @pytest.fixture
-def home(on, tmp_path, monkeypatch):
+def home(on, w, tmp_path, monkeypatch):
     monkeypatch.setattr(store, "_away", {})
+    fake_jobs(on, w.stops, monkeypatch)
     return tmp_path / "ccb"
+
+
+def fake_jobs(db, stops, mp):
+    """`World`'s jobs have no process. What a stop leaves of a real one: a dead runner; without the server (`jobbrake`) the request as a file and
+    the signed end in the spool."""
+    keys, new, stop, status = {}, jobs.new_job, jobs.stop, jobs.Job.status
+
+    def new_job(*a, **k):
+        j = new(*a, **k)
+        keys[j.id] = bytes(db.admin("SELECT spool_key FROM jobs WHERE id = %s", (j.id,))[0][0])
+        return j
+
+    def stopped(j):
+        j.p("runner.pid").write_text("4194001\n")
+        stop(j)
+
+    def brake(j):
+        j.p("runner.pid").write_text("4194001\n")
+        j.p(jobbrake.ASKED).write_text("now\n")
+        spool = store_spool.Spool(j.id, keys[j.id])
+        spool.write(spool.record({"state": "stopped", "ended": store_spool._now().isoformat()}, []))
+        stops.append(j.id)
+        return ["stopped"]
+    mp.setattr(jobs.Job, "status", lambda self, m=None: status(self, None if store_jobs.settle(self) else m))
+    mp.setattr(jobs, "new_job", new_job)
+    mp.setattr(jobs, "stop", stopped)
+    mp.setattr(jobbrake, "stop", brake)
 
 
 def waits(home, name="pause"):

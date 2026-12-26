@@ -138,7 +138,7 @@ def test_stop_all_jobs_like_ccbridge_stop(env, monkeypatch):
     t = tasks.new_task("impl", repo=str(env["repo"]), workdir=str(env["repo"]))
     j = jobs.new_job("work", "beacon", cwd=str(env["repo"]), task=t.id)
     j.update(status="running", runner_pid=DEAD)
-    done = jobs.new_job("old", "beacon", cwd=str(env["repo"]))
+    done = jobs.new_job("old", "beacon", cwd=str(env["repo"].parent))      # one job per working tree
     done.update(status="done")
     monkeypatch.setattr(jobs, "active_jobs", lambda: [jobs.Job(config.jobs_dir() / j.id)])
     monkeypatch.setattr(jobs.Job, "status", lambda self: self.meta.get("status"))

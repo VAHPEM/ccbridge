@@ -37,6 +37,12 @@ def grace_s(cfg):
         return 300.0
 
 
+def away(errors):
+    """The store did not say which jobs run, or took no stop request: that is never "no job runs", so Stop all goes on (`stopping`, nothing
+    starts) and the driver looks again."""
+    return any(": Down: " in e for e in errors)
+
+
 def driving(block=True):
     """The drive lock (context manager yielding True when held)."""
     return stopall._flock(DRIVE, block)
@@ -77,12 +83,16 @@ def pending_tools(path):
 
 
 def job_busy(x):
-    from . import jobs, jobtokens
+    from . import jobs, jobtokens, orch_base
     j = jobs.Job(config.jobs_dir() / x["job"])
-    if j.status() not in jobs.ACTIVE:
-        return ""
     try:
-        fs = [f for f in jobtokens.files(j, j.meta) if os.path.isfile(f)]
+        if j.status() not in jobs.ACTIVE:
+            return ""
+        m = j.meta
+    except orch_base.OperationFailed:           # the store is away: only a bare job's session is a file of its folder
+        m = {}
+    try:
+        fs = [f for f in jobtokens.files(j, m) if os.path.isfile(f)]
     except Exception:  # noqa: BLE001 - no session known: busy (it may be in a step)
         fs = []
     if not fs:

@@ -41,7 +41,7 @@ import shutil
 import subprocess
 import time
 
-from . import config
+from . import config, jobs
 
 START = "ccbridge window: "
 TYPED = " ; exit;"
@@ -257,7 +257,7 @@ def _of_history(text, prefix, suffix, header, shape=None):
     if n in exact and header.format(n) in text:
         return n
     w = glued.get(n)
-    if shape and w and shape.match(n) and os.path.isfile(prefix + n + "/meta.json") and any(
+    if shape and w and shape.match(n) and jobs.Job(prefix + n).known and any(
             SHELL_ERR.match(ln) and w in ln and FAILED.search(ln) and not ln.endswith(TYPED) for ln in lines):
         return n
     return None

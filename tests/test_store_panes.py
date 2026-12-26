@@ -216,4 +216,4 @@ def test_store_panes_waiting_work_without_hidden_ones_in_few_questions(asked, re
     tasks.store_plans().hide(b, "forgotten")
     del asked[:]
     assert termwait.waiting_work([pane]) == {pane: [a.id]}
-    assert len(asked) <= 3, asked
+    assert len(asked) <= 5, asked            # the merge queues: one; the jobs: one look and their rows, for all of them

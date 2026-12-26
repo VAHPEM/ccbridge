@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
 """Shared by the orchestrator modules: OrchestratorError, refuse_inside_worker, paths and identity,
 the beacon init / setup / graph steps, running a job's steps, ledger state / ops of a task or plan."""
+import contextlib
 import os
 import subprocess
 import time
@@ -248,8 +249,28 @@ def run_steps(job, steps, env, cwd):
 
 
 def fail_job(job, error, **extra):
-    jobs.write_json(job.p("result.json"), dict({"status": "failed", "error": error}, **extra))
-    job.update(status="failed", ended=jobs.now_iso(), ended_ts=time.time())
+    """End a job whose start failed. Store on and no answer: the caller goes on with its own error; a job without a runner is given up by a file
+    (`jobfind.give_up`), and its row says so once the server is back."""
+    res = dict({"status": "failed", "error": error}, **extra)
+    try:
+        job.end("failed", res)
+    except OperationFailed:                 # the store's; with files there is none
+        from . import jobfind
+        if job.runner_pid or not jobfind.give_up(job, res):
+            raise
+
+
+def fail_start(job, e):
+    """The start of `job` broke with `e`: without a runner it must not stay "starting", it would hold its slot, tree and resources for as long
+    as this process lives (a watch: for hours). Never raises the store's error in place of `e`."""
+    if job.runner_pid:
+        return
+    try:
+        if job.meta.get("status") in jobs.ACTIVE:
+            fail_job(job, f"start interrupted: {type(e).__name__}: {e}")
+    except OperationFailed:                 # the status could not be asked: an end that is recorded stays
+        with contextlib.suppress(OperationFailed):
+            fail_job(job, f"start interrupted: {type(e).__name__}: {e}")
 
 
 # beacon makes no model calls in a ccbridge run: the orchestrator is its lighthouse, decider and classifier.

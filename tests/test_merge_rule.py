@@ -71,9 +71,10 @@ class RuleBase(MQBase):
 
     def job(self, t, status="done", why=None):
         j = jobs.new_job("x", "beacon", cwd=t.data["workdir"], task=t.id)
-        j.update(status=status, ended_ts=time.time())
         if why:
-            j.p("result.json").write_text(json.dumps({"why": why}))
+            j.end(status, {"why": why})
+        else:
+            j.update(status=status, ended_ts=time.time())
         t.add_job(j)
         return j
 

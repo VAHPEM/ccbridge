@@ -8,7 +8,7 @@ import os
 import subprocess
 import time
 
-from . import (ext, graphserver, jobs, ledgerio, mergeq, orch_incommit, orch_reqtasks, review_need, stream, tasks, untrusted,
+from . import (ext, graphserver, jobs, ledgerio, mergeq, joinmerge, orch_incommit, orch_reqtasks, review_need, stream, tasks, untrusted,
                worktree)
 from .runner import beacon_env, notify
 from .orch_base import (
@@ -152,7 +152,7 @@ def finish_checks(t, cfg, commit=True, force=False, queued=False, no_queue_why=N
         return f"task {t.id} is running; stop it or wait", None, None
     if st in tasks.FINAL:
         return f"task {t.id} is already {st}", None, None
-    why = orch_reqtasks.finish_refusal(t, commit) or mast_refusal(t) or orch_incommit.refusal(t, commit, into)
+    why = orch_reqtasks.finish_refusal(t, commit) or mast_refusal(t) or orch_incommit.refusal(t, commit, into) or joinmerge.refusal(t, commit)
     if why:
         return why, None, None
     d = t.data
@@ -390,7 +390,7 @@ def _commit(t, path, msg, ident, out, done, cfg):
     if drop:
         out.append(f"not committed (finish_exclude, other tools' untracked files): {', '.join(drop)}")
     try:
-        return worktree.commit_all(path, msg, ident, exclude=commit_exclude(path, t.data, drop))
+        return worktree.commit_all(path, msg, ident, exclude=commit_exclude(path, t.data, drop), main=t.data.get("base_branch") or "")
     except (worktree.GitError, subprocess.TimeoutExpired) as e:
         why = f"commit failed: {stream.one_line(str(e), 500)}"
         t.update(finish_error=why)

@@ -13,14 +13,22 @@ import subprocess
 import time
 from pathlib import Path
 
-from . import box, config, mergeq_guards, mergeq_store, testenv_broker, worktree
+from . import box, config, gitsafe, mergeq_guards, mergeq_store, testenv_broker, worktree
 
 SUITE_REC = "suite.json"
 FAIL_RE = re.compile(r"^(?:FAILED|ERROR) ([^\s\[]*\[.*?\](?= - |$)|\S+)", re.M)
 
 
+def _run(args, cwd, pre=(), **kw):
+    """git, guarded (`gitsafe`): the merged tree holds what the tasks' workers wrote."""
+    try:
+        return gitsafe.run(args, cwd, pre, **kw)
+    except gitsafe.Unsafe as e:
+        raise worktree.GitError(f"refused: {e}") from e
+
+
 def _git(args, cwd, env=None, data=None):
-    p = subprocess.run(["git", *args], cwd=str(cwd), env=env, input=data, capture_output=True, timeout=300)
+    p = _run(args, cwd, env=env, input=data)
     if p.returncode != 0:
         raise worktree.GitError(f"git {' '.join(args[:3])}: {(p.stderr or p.stdout).decode(errors='replace')[-600:]}")
     return p.stdout
@@ -31,10 +39,10 @@ def rev(repo, ref):
 
 
 def drop_worktree(repo, wt):
-    subprocess.run(["git", "worktree", "remove", "--force", str(wt)], cwd=str(repo), capture_output=True, timeout=300)
+    _run(["worktree", "remove", "--force", str(wt)], repo)
     if os.path.exists(wt):
         shutil.rmtree(wt, ignore_errors=True)
-    subprocess.run(["git", "worktree", "prune"], cwd=str(repo), capture_output=True, timeout=300)
+    _run(["worktree", "prune"], repo)
 
 
 def build(repo, wt, base, merges, ident=None):
@@ -45,16 +53,14 @@ def build(repo, wt, base, merges, ident=None):
     _git(["worktree", "add", "--detach", str(wt), base], repo)
     merged, conflicts = [], {}
     for tid, commit, message in merges:
-        if subprocess.run(["git", "merge", "--ff-only", "-q", commit], cwd=str(wt), capture_output=True,
-                          timeout=300).returncode == 0:
+        if _run(["merge", "--ff-only", "-q", commit], wt).returncode == 0:
             merged.append(tid)
             continue
-        p = subprocess.run(["git", *worktree._identity_args(ident), "merge", "--no-ff", "-q", "-m", message, commit],
-                           cwd=str(wt), capture_output=True, timeout=300)
+        p = _run(["merge", "--no-ff", "-q", "-m", message, commit], wt, worktree._identity_args(ident))
         if p.returncode == 0:
             merged.append(tid)
         else:
-            subprocess.run(["git", "merge", "--abort"], cwd=str(wt), capture_output=True, timeout=300)
+            _run(["merge", "--abort"], wt)
             conflicts[tid] = " ".join((p.stdout + p.stderr).decode(errors="replace").split())[-300:] or "merge failed"
     return merged, conflicts, rev(wt, "HEAD")
 

@@ -4,14 +4,23 @@ import os
 import subprocess
 from pathlib import Path
 
+from . import gitsafe
+
 
 class GitError(Exception):
     pass
 
 
-def git(args, cwd, check=True, identity=None):
-    p = subprocess.run(["git", *_identity_args(identity), *args], cwd=str(cwd), capture_output=True, text=True,
-                       timeout=300)
+def _run(args, cwd, identity=None, **kw):
+    """git with the box's guard (`gitsafe`): a tree that a worker wrote runs nothing here."""
+    try:
+        return gitsafe.run(args, cwd, _identity_args(identity), text=True, **kw)
+    except gitsafe.Unsafe as e:
+        raise GitError(f"refused: {e}") from e
+
+
+def git(args, cwd, check=True, identity=None, **kw):
+    p = _run(args, cwd, identity, **kw)
     if check and p.returncode != 0:
         raise GitError(f"git {' '.join(args)}: {(p.stderr or p.stdout).strip()[-800:]}")
     return p
@@ -31,8 +40,25 @@ def has_commits(path):
 
 
 def status_lines(path, untracked=True):
-    args = ["status", "--porcelain"] + ([] if untracked else ["--untracked-files=no"])
-    return [ln for ln in git(args, path).stdout.splitlines() if ln.strip()]
+    return _lines(git(_status_args(untracked), path))
+
+
+def _status_args(untracked):
+    return ["status", "--porcelain"] + ([] if untracked else ["--untracked-files=no"])
+
+
+def _lines(p):
+    return [ln for ln in p.stdout.splitlines() if ln.strip()]
+
+
+def checkout_status(path, untracked=True):
+    """`status_lines` of the main checkout, by a git with all of the person's own filters, else its files look changed: only
+    the person and ccbridge's own merges (`filters=True`: the same filters) write there, never a worker of a task with a worktree. Hooks and
+    fsmonitor are off."""
+    p = subprocess.run(["git", *(gitsafe.OFF if gitsafe.on() else ()), *_status_args(untracked)], cwd=str(path), capture_output=True, text=True, timeout=300)
+    if p.returncode != 0:
+        raise GitError(f"git status: {(p.stderr or p.stdout).strip()[-800:]}")
+    return _lines(p)
 
 
 def untracked_backups(path):
@@ -159,16 +185,37 @@ def unlink_links(wt_path, linked):
             os.unlink(p)
 
 
-def commit_all(path, message, identity=None, exclude=()):
+def merge_heads(path):
+    """The commits a merge in progress in `path` brings in; [] without one."""
+    p = os.path.join(path, git(["rev-parse", "--git-path", "MERGE_HEAD"], path).stdout.rstrip("\n"))
+    if not os.path.isfile(p):
+        return []
+    with open(p, encoding="ascii") as fh:
+        return fh.read().split()
+
+
+def commit_all(path, message, identity=None, exclude=(), main=""):
     """Stage everything (respecting .gitignore) but `exclude` (paths relative to `path`, left unstaged) and
-    commit. -> sha, or None when nothing changed."""
+    commit. A merge in progress is committed also when it changes no file: its second parent is the point. `main`: whose
+    `.gitattributes` say which files go through a filter (`gitsafe.changed_raw`). -> sha, or None when nothing changed."""
+    guarded = gitsafe.on()
+    if guarded:
+        try:
+            gitsafe.check(path)
+        except gitsafe.Unsafe as e:
+            raise GitError(f"refused: {e}") from e
     git(["add", "-A"], path)
     for x in exclude or ():
         git(["reset", "-q", "--", x], path, check=False)
-    if git(["diff", "--cached", "--quiet"], path, check=False).returncode == 0:
+    raw = gitsafe.changed_raw(path, main or "HEAD", ["HEAD", *merge_heads(path)]) if guarded and has_commits(path) else {}
+    if raw:                                     # unstaged: else a later `add` with the filter on takes the raw entry for right
+        git(["--literal-pathspecs", "reset", "-q", "--", *raw], path, check=False)
+        raise GitError(f"refused: {', '.join(f'{n} (filter {f})' for n, f in list(raw.items())[:5])}: changed, or not to be told from a "
+                       "changed file, and this git filter does not run on a worker's files, so the commit would hold them raw. Way out: add "
+                       "the filter to `trusted_filters` (`ccbridge config`) if its program does not come from the repository")
+    if git(["diff", "--cached", "--quiet"], path, check=False).returncode == 0 and not merge_heads(path):
         return None
-    p = subprocess.run(["git", *_identity_args(identity), "commit", "-q", "-F", "-"], cwd=str(path), input=message,
-                       capture_output=True, text=True, timeout=300)
+    p = _run(["commit", "-q", "-F", "-"], path, identity, input=message)
     if p.returncode != 0:
         raise GitError(f"git commit: {(p.stderr or p.stdout).strip()[-800:]}")
     return head(path)
@@ -188,7 +235,7 @@ def can_merge(repo, base_branch):
     cur = current_branch(repo)
     if cur != base_branch:
         return False, f"the checkout is on {cur or 'a detached HEAD'}, not {base_branch}"
-    dirty = status_lines(repo, untracked=False)
+    dirty = checkout_status(repo, untracked=False)
     if dirty:
         return False, f"the checkout has {len(dirty)} uncommitted change(s): " + "; ".join(dirty[:5])
     return True, ""
@@ -200,12 +247,11 @@ def merge_into(repo, branch, base_branch, message, identity=None):
     ok, why = can_merge(repo, base_branch)
     if not ok:
         return False, why
-    if git(["merge", "--ff-only", "-q", branch], repo, check=False).returncode == 0:
+    if git(["merge", "--ff-only", "-q", branch], repo, check=False, filters=True).returncode == 0:
         return True, f"fast-forwarded {base_branch} to {branch}"
-    p = subprocess.run(["git", *_identity_args(identity), "merge", "--no-ff", "-q", "-m", message, branch],
-                       cwd=str(repo), capture_output=True, text=True, timeout=300)
+    p = git(["merge", "--no-ff", "-q", "-m", message, branch], repo, check=False, identity=identity, filters=True)
     if p.returncode != 0:
-        git(["merge", "--abort"], repo, check=False)
+        git(["merge", "--abort"], repo, check=False, filters=True)
         return False, "merge conflict, aborted: " + (p.stdout + p.stderr).strip()[-800:]
     return True, f"merged {branch} into {base_branch} (merge commit)"
 

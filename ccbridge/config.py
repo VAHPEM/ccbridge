@@ -34,7 +34,7 @@ DEFAULTS = {       # a `~/<repo>` of siblings.REPOS: the folder beside the main 
     "git_name": "", "git_email": "",    # commit identity for task commits ("" = git's own config)
     "commit_trailers": ["Co-Authored-By: Claude <noreply@anthropic.com>"],
     # other tools' untracked files (Codex, ...): never staged by a finish; root-relative, "dir/" = dir with no tracked file
-    "finish_exclude": [".codex/", "AGENTS.md", ".agents/"],
+    "finish_exclude": [".codex/", "AGENTS.md", ".agents/"], "trusted_filters": ["lfs"],     # gitsafe.py: git filters that may run on a worker's tree
     "frozen_source": "~/labhand",       # repo whose beacon/ and labhand/ `ccbridge refresh-frozen` copies
     "graph_port": 8765,                 # localhost port serving the run board (Ve opens its link himself)
     "term_chrome": True, "pane_fullscreen": True,   # Claude panes start with `--chrome` (Claude in Chrome); in the fullscreen renderer (termlaunch.SCREEN)
@@ -330,7 +330,7 @@ def validate(cfg):
     ext.validate_plugins(cfg)
     for m in (resources, orch_headsup, overview_watch, traceon, store, box, helper_quiet, jobunit, localmodel, small_path, webmachine):
         m.check_config(cfg)
-    for key in ("worktree_links", "commit_trailers", "finish_exclude", "merge_shortlist", "test_env"):
+    for key in ("worktree_links", "commit_trailers", "finish_exclude", "merge_shortlist", "test_env", "trusted_filters"):
         if not isinstance(cfg[key], list) or not all(isinstance(x, str) for x in cfg[key]):
             raise SystemExit(f"ccbridge: {key} must be a list of strings")
     from . import orch_ident

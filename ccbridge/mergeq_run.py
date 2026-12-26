@@ -116,8 +116,8 @@ def run_batch(run, entries):
         ok, tested, ids, conflicts = run.test(base, entries, check_flake=True)
         while conflicts:
             for e in [e for e in entries if e["task"] in conflicts]:
-                _result(run.name, e, "conflict", f"does not merge on {run.branch} {base[:10]}: merge {run.branch} in "
-                        f"its worktree, then `ccbridge merge enqueue {e['task']}` again ({conflicts[e['task']]})")
+                _result(run.name, e, "conflict", f"does not merge on {run.branch} {base[:10]}: `ccbridge task join-main "
+                        f"{e['task']}`, then `ccbridge merge enqueue {e['task']}` again ({conflicts[e['task']]})")
             entries = [e for e in entries if e["task"] not in conflicts]
             if not entries:
                 return
@@ -248,7 +248,7 @@ def _merge(run, base, entries, tested):
         run.note(f"not merged ({run.branch} unchanged), re-test: {', '.join(late)} changed after the test")
         return entries
     cur = worktree.current_branch(run.repo)         # right before: a fast-forward moves the checked-out branch
-    p = worktree.git(["merge", "--ff-only", "-q", tested["head"]], run.repo, check=False) if cur == run.branch else None
+    p = worktree.git(["merge", "--ff-only", "-q", tested["head"]], run.repo, check=False, filters=True) if cur == run.branch else None
     if p is None or p.returncode != 0:
         mergeq_store.about_to(run.name)
         if mp.rev(run.repo, run.branch) != base:

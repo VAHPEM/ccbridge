@@ -141,6 +141,7 @@ def build_parser():
     p.add_argument("task")
     p.add_argument("--why", required=True)
     p.set_defaults(fn=cmd_task_abandon)
+    cli_merge.add_join(tsub)
     p = tsub.add_parser("hold", help="change the exclusive resources a task holds (from its next job on)")
     p.add_argument("task")
     p.add_argument("resources", nargs="*", metavar="R")

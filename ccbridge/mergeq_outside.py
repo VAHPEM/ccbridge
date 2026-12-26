@@ -23,7 +23,7 @@ import subprocess
 import sys
 import time
 
-from . import box, config, jobs, mergeq, mergeq_store, pause, proctree, repoid, stopall
+from . import box, config, jobs, jobstop, mergeq, mergeq_store, pause, proctree, repoid, stopall
 from . import mergeq_patch as mp
 
 LIST = "tests/OUTSIDE_BOX"
@@ -325,7 +325,7 @@ def _end(p):
     what left its group (looked for before: a parent that has ended names no children)."""
     if p.poll() is not None:
         return
-    below = {pid: jobs.proc_start(pid) for pid in jobs.descendants(p.pid)}
+    below = {pid: jobs.proc_start(pid) for pid in jobstop.descendants(p.pid)}
     try:
         os.killpg(p.pid, signal.SIGTERM)
         p.wait(timeout=GRACE_S)

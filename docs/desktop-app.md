@@ -16,6 +16,11 @@ and logged in to the Terminal tab. No browser takes part. On a Mac the command s
 - **Scrolling a Claude pane:** the wheel scrolls the conversation, the input box stays at the bottom and takes what you
   type. To select text for Ctrl+Shift+C or a middle click, hold Shift while you drag; without Shift the drag is Claude
   Code's own selection. A pane started before 26 Dec 2026 may still lose the box: restart it (it keeps the conversation).
+  - **Faster or slower:** type `/scroll-speed` in a Claude pane. It changes that pane at once and saves the speed for
+    ever, for all your Claude Code sessions (its scale ends at 10). A saved speed wins over ccbridge's.
+  - Without a saved speed a pane scrolls 6 lines per notch. `ccbridge config pane_scroll_speed=10` changes that: a
+    number above 0, at most 20. It counts for panes started afterwards; a running pane keeps its speed until you stop
+    and start it.
 - **A held Backspace** goes to the page only as fast as the page takes it, so deleting stops with the key. On a busy page
   it deletes more slowly. A WebKitGTK before 2.40 cannot tell how fast that is: every repeat goes to the page there, and
   deleting can go on after the release (tested only with a stand-in for such a version).

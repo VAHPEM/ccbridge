@@ -3,6 +3,8 @@
 (`traces_otlp_url`), each "" = off. Both off, `otlp` and `tracetree` are not even imported and `start` leaves the environment
 as it is; what a job or the merge runner inherited is gone before that (`clean`). Used by the two that start sessions,
 `runner` and `ptyhost`, and by the board (`webruns`)."""
+import contextlib
+
 from . import config
 
 # what turns telemetry on, redirects it, puts text on spans or hangs them elsewhere, besides every OTEL_*
@@ -68,6 +70,18 @@ def end_pane(relay, state, write):
 def annotate(cfg, rows, states, active, jobs):
     """The board's runs: `live` (what a job at work has used so far) while metrics are on, `trace` (the link) with an address
     of the project's pages. `rows`: [(run, graph, task)] of `webruns`."""
+    if not cfg["metrics_otlp_url"] and not cfg["traces_page_url"]:
+        return
+    from . import tasks
+    if tasks.on():                      # the jobs are rows: one look at them for all runs; no answer: the runs are shown without
+        from . import store, watch_round
+        with contextlib.suppress(store.StoreError), watch_round.one():
+            _annotate(cfg, rows, states, active, jobs)
+    else:
+        _annotate(cfg, rows, states, active, jobs)
+
+
+def _annotate(cfg, rows, states, active, jobs):
     if cfg["metrics_otlp_url"]:
         from . import otlp_usage
         otlp_usage.annotate(cfg["metrics_otlp_url"], rows, states, active, jobs)

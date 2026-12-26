@@ -3,6 +3,7 @@
 changes nothing), when the checkout is no longer on the branch the task started on, and never commits a change
 it cannot attribute to the task: a path changed after the task's last job ended (the worker had stopped) is
 named and the finish refused. Backups and `finish_exclude` droppings are left out of the commit, not refused."""
+import json
 import os
 import sys
 import time
@@ -13,7 +14,7 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from test_tasks import TaskBase, git  # noqa: E402
 
-from ccbridge import orch_finish, tasks  # noqa: E402
+from ccbridge import jobs, orch_finish, tasks  # noqa: E402
 
 
 class CheckoutBase(TaskBase):
@@ -101,13 +102,17 @@ class TestCheckoutFinish(CheckoutBase):
         self.assertNotIn("committed", out.replace("nothing committed", ""))
 
     def test_checkout_finish_work_end_fallback(self):
-        job = mock.Mock(meta={"ended_ts": 123.5})
-        self.assertEqual(orch_finish.work_end(mock.Mock(last_job=job)), 123.5)
-        meta = self.tmp / "meta.json"
-        meta.write_text("{}")
-        os.utime(meta, (1000, 1000))
-        job = mock.Mock(meta={}, p=lambda name: meta)       # a runner that died without recording its end
-        self.assertEqual(orch_finish.work_end(mock.Mock(last_job=job)), 1000)
+        d = self.tmp / "20260101-000000-j"
+        d.mkdir()
+
+        def end(m):
+            (d / "meta.json").write_text(json.dumps(m))
+            os.utime(d / "meta.json", (1000, 1000))
+            return orch_finish.work_end(mock.Mock(last_job=jobs.Job(d)))
+        self.assertEqual(end({"ended_ts": 123.5}), 123.5)
+        self.assertEqual(end({}), 1000)                     # a runner that died without recording its end
+        (d / "meta.json").unlink()
+        self.assertIsNone(orch_finish.work_end(mock.Mock(last_job=jobs.Job(d))))
         self.assertIsNone(orch_finish.work_end(mock.Mock(last_job=None)))
 
 

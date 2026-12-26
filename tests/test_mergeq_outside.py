@@ -17,7 +17,7 @@ import box_hides
 from store_both import QueueOn
 from test_merge_queue import MQBase, git
 
-from ccbridge import config, jobs, mergeq, mergeq_outside, orch_board, orch_merge, orch_quiet, stopall, stopall_merge, stopall_parts, tasks
+from ccbridge import config, jobs, jobstop, mergeq, mergeq_outside, orch_board, orch_merge, orch_quiet, stopall, stopall_merge, stopall_parts, tasks
 
 ROOT = Path(__file__).resolve().parents[1]
 LIST = "# a comment\ntests/test_a.py code_a*.txt\n\ntests/test_b.py code_b.txt   # more\n../evil.py\n-x.py\n"
@@ -351,7 +351,7 @@ class TestStopAll(Outside):
             time.sleep(0.1)
         r = stopall_merge.runner("proj", mergeq_outside.LOCK)
         self.addCleanup(stopall_merge._send, r["pid"], signal.SIGKILL)
-        below = jobs.descendants(r["pid"])
+        below = jobstop.descendants(r["pid"])
         for p in below:
             self.addCleanup(stopall_merge._send, p, signal.SIGKILL)
         self.assertTrue(below)

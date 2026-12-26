@@ -1,0 +1,7 @@
+ccbridge/windows.py ccbridge/macos/windows.py
+ccbridge/winstart.py ccbridge/macos/winstart.py
+ccbridge/winprofile.py ccbridge/macos/winprofile.py
+tests/test_windows.py tests/macos/test_windows.py
+tests/test_winstart.py tests/macos/test_winstart.py
+ccbridge/keepawake.py ccbridge/macos/keepawake.py
+tests/test_keepawake.py tests/macos/test_keepawake.py

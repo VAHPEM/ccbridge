@@ -119,7 +119,7 @@ def _suite_ended(wt):
 def kill_suite(wt):
     """Stop all: kill the suite group `suite_record(wt)` names, identity-checked (same start time, a group leader),
     and the groups its own descendants lead (setsid helpers); nothing else of the runner (board server, ledger helpers, finish steps) is touched. -> killed."""
-    from . import jobs
+    from . import jobs, jobstop
     db, name = _stored(wt)
     try:
         rec = db.suite_of(name) if db else json.loads(suite_record(wt).read_text())
@@ -134,7 +134,7 @@ def kill_suite(wt):
     except (ProcessLookupError, PermissionError):
         return False
     leaders = []                            # the suite's own descendants leading their own group (setsid helpers):
-    for c in jobs.descendants(pid):         # collected first, as a killed parent hands its children to launchd
+    for c in jobstop.descendants(pid):         # collected first, as a killed parent hands its children to launchd
         try:
             if os.getpgid(c) == c:
                 leaders.append(c)

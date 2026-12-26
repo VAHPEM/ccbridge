@@ -13,7 +13,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import test_web_plans_page as plans_page  # noqa: E402
-from store_both import BOTH, setting  # noqa: E402
+from store_both import BOTH, job_record, setting  # noqa: E402
 from test_board_quiet import home  # noqa: E402, F401 - a scratch home whose caller is no worker
 
 from ccbridge import cli, config, helper_quiet, jobs, orch_board, orch_owner, tasks, webread, webruns  # noqa: E402
@@ -239,8 +239,8 @@ def board(request, home, monkeypatch):  # noqa: F811
         write(run / "graph.json", {"nodes": [{"id": "P1", "kind": "problem", "status": "in_progress", "title": "Write it"}]})
         t = tasks.new_task("Quiet one", repo=repo, workdir=repo, beacon_run=str(run), owner="app:me")
         t.update(status="active", jobs=["j1"])
-        write(config.jobs_dir() / "j1" / "meta.json", {"id": "j1", "kind": "beacon", "task": t.id, "status": "running", "title": "Quiet one",
-                                                       "cwd": repo, "created_ts": now - 3630, "started_ts": now - 3630})
+        job_record("j1", {"id": "j1", "kind": "beacon", "task": t.id, "status": "running", "title": "Quiet one", "cwd": repo,
+                          "created_ts": now - 3630, "started_ts": now - 3630})
         yield t, run
 
 
@@ -266,15 +266,14 @@ def test_helper_quiet_shown_once_on_the_row_of_board_and_tick(board, capsys, arg
 
 
 def test_an_ended_job_has_none(board):
-    p = config.jobs_dir() / "j1" / "meta.json"
-    write(p, dict(json.loads(p.read_text()), status="failed"))
+    job_record("j1", dict(jobs.Job(config.jobs_dir() / "j1").meta, status="failed"))
     assert orch_board.task_view(config.load(), board[0])["quiet"] is None
 
 
 def test_helper_quiet_shown_by_the_board_and_the_page_only():
     """No notice, no watch line, no automatic step: whoever imports it shows it (`webread` keeps the graph's last record)."""
     src = Path(helper_quiet.__file__).parent
-    users = {p.name for p in src.glob("*.py") if "helper_quiet" in p.read_text(encoding="utf-8")}
+    users = {p.relative_to(src).as_posix() for p in [*src.glob("*.py"), *src.glob("macos/*.py")] if "helper_quiet" in p.read_text(encoding="utf-8")}
     assert users == {"config.py", "orch_board.py", "webread.py", "webruns.py", "webplans.py"}
 
 

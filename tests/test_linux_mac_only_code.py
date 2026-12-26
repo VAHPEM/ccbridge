@@ -20,9 +20,10 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from ccbridge import (billing, boardserver, bootinfo, cli, cli_autostart, cli_jobs, cli_remote,  # noqa: E402
-                      jobstray, keepawake, orch_base, orch_tasks, proctree, reqbg_bwrap, reqbg_proc, runner, stopall_bg, stopall_vms,
+                      jobstray, orch_base, orch_tasks, proctree, reqbg_bwrap, reqbg_proc, runner, stopall_bg, stopall_vms,
                       termdelete, termforget, termguard, termlaunch, termnotify, termproject, termrepos,
-                      view, windows)
+                      view)
+from ccbridge.macos import keepawake, windows  # noqa: E402
 
 MAC_PROGRAMS = {"osascript", "open", "launchctl", "sandbox-exec", "utmctl", "sysctl", "caffeinate", "defaults",
                 "security", "lsof"}

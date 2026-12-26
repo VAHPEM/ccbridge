@@ -52,7 +52,7 @@ class TestPorts(unittest.TestCase):
     def test_fastsuite_ports_no_test_file_gives_a_found_port_away(self):
         """A `with socket...` block that binds port 0 and reads the number: the port is free again at its end."""
         found = re.compile(r"with socket\.socket\([^\n]*\n(?:[^\n]*\n){0,2}?[^\n]*\.bind\(\([^\n]*, 0\)\)|def free_port")
-        hits = [f.name for f in sorted(TESTS.glob("*.py")) if f.name != Path(__file__).name
+        hits = [f.relative_to(TESTS).as_posix() for f in sorted(TESTS.glob("*.py")) + sorted((TESTS / "macos").glob("*.py")) if f.name != Path(__file__).name
                 and found.search(f.read_text(encoding="utf-8"))]
         self.assertEqual(hits, [])
 

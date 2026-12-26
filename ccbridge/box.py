@@ -360,7 +360,7 @@ def run_tree(run):
         if d.get("beacon_run") and os.path.realpath(d["beacon_run"]) == want:
             return d.get("workdir") or ""
     from . import jobs
-    return next((j.meta.get("cwd") or "" for j in jobs.all_jobs() if j.meta.get("beacon_run")
+    return next((j.meta.get("cwd") or "" for j in (jobs.where("beacon_run", str(run)) or jobs.all_jobs()) if j.meta.get("beacon_run")
                  and os.path.realpath(j.meta["beacon_run"]) == want), "")
 
 

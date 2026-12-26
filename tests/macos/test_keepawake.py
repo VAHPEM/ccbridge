@@ -3,7 +3,7 @@ from unittest import mock
 
 from mac_only import mac_branch
 
-from ccbridge import keepawake
+from ccbridge.macos import keepawake
 
 
 class P:

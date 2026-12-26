@@ -13,7 +13,7 @@ import sys
 import time
 
 from . import (billing, box, config, jobkill, jobs, jobtokens, jobunit, jobversion, leanstart, localmodel, proctree, stream,
-               testenv_broker, traceon, worker_sandbox)
+               tasks, testenv_broker, traceon, worker_sandbox)
 from .contract import CONTRACT, job_contract
 from .ledgerio import PANE_VARS
 from .termlaunch import API_KEYS, SESSION_MARKERS, no_screen
@@ -44,7 +44,7 @@ def chrome_fields(cfg, src):
     """The meta fields of a new job: `chrome` (it gets --chrome), `chrome_off` (why not, else ""), `chrome_lab`
     (off for lab work; sticky: a later job of the same beacon run reads what that one wrote into the ledger)."""
     lab, run, want = _lab_reason(src), src.get("beacon_run"), src.get("want_chrome")
-    if not lab and run and any(_lab_reason(j.meta) for j in jobs.all_jobs() if j.meta.get("beacon_run") == run):
+    if not lab and run and any(_lab_reason(j.meta) for j in jobs.where("beacon_run", run)):
         lab = "an earlier job of this run did lab work"
     if lab:
         why = lab
@@ -237,7 +237,7 @@ def _tail(path, n=3000):
 
 
 def stop_requested(job):
-    return job.p("stop.requested").exists()
+    return job.stop_asked
 
 
 TTL_VAR = "CLAUDE_CODE_PROMPT_CACHE_TTL"
@@ -246,10 +246,9 @@ TTL_VAR = "CLAUDE_CODE_PROMPT_CACHE_TTL"
 def is_review_task(task_id):
     """REQ-51: a review task = its task.json has `review_of`, or its title starts with "review" / "independent review"."""
     try:
-        with open(config.tasks_dir() / str(task_id) / "task.json", encoding="utf-8") as f:
-            d = json.load(f)
+        d = tasks.Task(config.tasks_dir() / str(task_id)).data
         title = str(d.get("title") or "").strip().lower()
-    except (OSError, ValueError, AttributeError):
+    except Exception:  # noqa: BLE001 - no such task, or the store does not answer
         return False
     return bool(d.get("review_of")) or title.startswith(("review", "independent review"))
 
@@ -263,8 +262,8 @@ def review_ttl_env(meta, env, cfg=None):
 
 
 def spawn_child(job, cmd, cwd, err, state, extra_env=None):
-    """Start the child in its own session and record child.pid. A stop that arrived meanwhile wins: `jobs.stop`
-    writes stop.requested and then reads child.pid, this writes child.pid and then reads stop.requested, so one
+    """Start the child in its own session and record its pid. A stop that arrived meanwhile wins: `jobs.stop`
+    writes its request and then reads that pid, this writes the pid and then reads the request, so one
     of the two sees the other; when it is this side, the child (seconds old, nothing to save) is killed at once."""
     env = proctree.tagged_env(child_env(), state["tag"]) if state.get("tag") else child_env()
     env.update(extra_env or {})     # mcp_env
@@ -284,7 +283,7 @@ def spawn_child(job, cmd, cwd, err, state, extra_env=None):
         child = subprocess.Popen(cmd, **kw)
     state["child"], pid = child, box.pid(child)
     state["watch"] = jobkill.Watch(pid, state.get("tag")).start()   # G1: the job's processes, seen
-    job.p("child.pid").write_text(f"{pid}\n")
+    job.child_pid = pid
     state["guard"] = localmodel.Guard(state["cfg"], child).start() if local else None
     state["noting"] = jobversion.Noting(job)    # version and model now: this runner may not live to the end
     state["noting"].start()
@@ -394,9 +393,7 @@ def _end_sweep(job, state, status):
 @jobkill.alone
 def main(job_dir):
     job = jobs.Job(job_dir)
-    meta = job.meta
-    cfg = config.load()
-    state = {"child": None, "cfg": cfg, "tag": meta.get("kill_tag") or proctree.new_tag()}
+    state = {"child": None}
 
     def forward(signum, _frame):
         # The runner itself was signalled: pass it on so the child ends its turn / writes its report.
@@ -411,6 +408,10 @@ def main(job_dir):
     signal.signal(signal.SIGHUP, signal.SIG_IGN)
     signal.signal(signal.SIGTERM, forward)
     signal.signal(signal.SIGINT, forward)
+    if not job.own():           # store on: its row does not name this process, or the job is over
+        return 1
+    meta, cfg = job.meta, config.load()
+    state.update(cfg=cfg, tag=meta.get("kill_tag") or proctree.new_tag())
     job.update(status="running", runner_pid=os.getpid(), started=jobs.now_iso(), started_ts=time.time(),
                kill_tag=state["tag"], **jobkill.adopter(), **jobkill.began(), **jobunit.fields(job.id))
     try:
@@ -436,9 +437,7 @@ def main(job_dir):
     if state.get("noting"):
         state["noting"].stop()
     ran = jobversion.ran(job)
-    jobs.write_json(job.p("result.json"), result)
-    job.update(status=status, ended=jobs.now_iso(), ended_ts=time.time(),
-               exit_code=result.get("exit_code"), session_id=result.get("session_id") or meta.get("session_id"), **ran)
+    job.end(status, result, exit_code=result.get("exit_code"), session_id=result.get("session_id") or meta.get("session_id"), **ran)
     cost = result.get("cost_usd")
     notify(cfg, f"ccbridge: {status}", f"{meta.get('title', job.id)}"
            + (f" (${cost:.2f})" if isinstance(cost, (int, float)) else ""))

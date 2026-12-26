@@ -13,4 +13,4 @@ dependencies = []
 ccbridge = "ccbridge.cli:main"
 
 [tool.setuptools]
-packages = ["ccbridge"]
+packages = ["ccbridge", "ccbridge.macos"]

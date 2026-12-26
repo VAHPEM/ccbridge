@@ -255,7 +255,7 @@ def test_a_stop_leaves_no_process(world, sd, how):
         assert done[0] == f"SIGINT -> {w['pid']}"               # asked politely first
     else:
         assert stopall_parts.stop_job({"job": job.id})
-    assert job.p("stop.requested").exists() and job.status() == "stopped"
+    assert job.stop_asked and job.status() == "stopped"
     assert not [p for p in (left, w["pid"], w["kid"], job.runner_pid) if alive(p)] and sd.jobs() == []
 
 

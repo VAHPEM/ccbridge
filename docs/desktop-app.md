@@ -14,8 +14,14 @@ and logged in to the Terminal tab. No browser takes part. On a Mac the command s
   script. Ctrl+Shift+C copies, Ctrl+Shift+V pastes, a middle click pastes the selected text. All other keys go to the
   page; Ctrl+R too, it is the shell's history search.
 - **Scrolling a Claude pane:** the wheel scrolls the conversation, the input box stays at the bottom and takes what you
-  type. To select text for Ctrl+Shift+C or a middle click, hold Shift while you drag; without Shift the drag is Claude
-  Code's own selection. A pane started before 26 Dec 2026 may still lose the box: restart it (it keeps the conversation).
+  type. A pane started before 26 Dec 2026 may still lose the box: restart it (it keeps the conversation).
+- **Copy and paste in a pane, by hand:** drag over the text, press Ctrl+Insert or Ctrl+Shift+C; paste with Shift+Insert or
+  Ctrl+Shift+V. Nothing is copied by itself: letting go of the button only leaves the text highlighted, and with nothing
+  highlighted the copy key does nothing. You get the text as it was when you let go, also when the pane has printed over
+  it since. A click, a key, a paste or, in a Claude pane, the wheel ends the highlight. A double click selects a word, a
+  triple click a line. A drag selects only what is on the screen: it does not scroll, so copy a longer text in pieces.
+  (As everywhere on Linux, highlighted text can also be pasted with the middle click; that is not the clipboard.)
+  Shift+drag still works. A page that is already open gets this with F5; no pane needs a restart.
 - **A held Backspace** goes to the page only as fast as the page takes it, so deleting stops with the key. On a busy page
   it deletes more slowly. A WebKitGTK before 2.40 cannot tell how fast that is: every repeat goes to the page there, and
   deleting can go on after the release (tested only with a stand-in for such a version).

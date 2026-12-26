@@ -2142,3 +2142,16 @@ Task t1210-101819-ccbridge-terminal-window; code `ccbridge/winstart.py` (opens),
 - **Showed up:** one test of 1,700, once in several runs, after the tests' HTTP client moved from the port to the socket.
 - **Rule:** a client of the socket ignores a broken write and reads the answer (`boardsock.request`,
   `board_http.BoardConnection.send`); no answer there is the error. Test it with a body larger than the socket's buffer.
+
+## A selection in xterm.js that vanished by itself (26 Dec 2026)
+- **Trap:** xterm.js counts a mouse report as the user's input, and input ends the selection. With mode 1003 on, the first
+  hover after a drag cleared the highlight. It also clears it, and ends a drag under way, at every DECSET of a mouse mode,
+  even one that is already on; a program may send those at any time.
+- **Trap:** the selection is a place, not a text: after the program printed there, the copy was the new text.
+- **Trap:** the first repair played the press again after every `CSI ? h/l`, also for a hidden cursor. xterm starts an
+  interval timer at each press, so every frame during a drag left one running, and after a scroll the press hit other text.
+- **Now:** `web/term_select.js` keeps the text of the release, puts the highlight back after a hover, and keeps xterm from
+  ending a drag at a mouse mode, so nothing is played again.
+- **Rule:** a test of a selection moves the mouse, prints over it and sets the modes again before it copies, and prints
+  whole frames (cursor, synchronized output, a scroll) while the button is down. In
+  `Input.dispatchMouseEvent` a `mouseMoved` with `button="left"` is a drag; a hover needs `button="none"`.

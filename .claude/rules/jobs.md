@@ -46,4 +46,5 @@ paths:
 - **beacon_home never reaches the worker env** (`runner.BEACON_BOOT`, no PYTHONPATH).
 - **Never `--bare`**; permission mode `auto`.
 - **Model API only by choice** (`api_billing`, `--billing api`): the stored key (Keychain; Linux: `apikey.py`) goes to that
-  job / Eureka only; not to panes 0-6, untrusted work or beacon's roles.
+  job / Eureka only; not to panes 0-6, untrusted work or beacon's roles. On Linux a job's worker never gets it: the
+  relay beside its runner holds it (`api_relay.py`), the child has a token of this job only.

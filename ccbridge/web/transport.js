@@ -1,6 +1,7 @@
 /* ccbridge run board: how a page reaches the board (docs/design/APP-ONLY.md, section 5). Loaded first; gives
    `window.ccbTransport`: `request` (as fetch, paths of the board only), `openPane` (one stream per pane) and `deliver`, which the
-   app's window calls. No other file names the shell or fetch.
+   app's window calls; `store()`: null, or {why, at} while the board answers without its store. No other file names the
+   shell or fetch.
    The shell put `window.ccbShell` in before this script: a pane's stream is messages out (`ccbShell.post`) and calls of
    `deliver` in. */
 (function () {
@@ -11,14 +12,29 @@
   /** env: fetch, shell ({post(string)}), random() (the id's part of this page load), atob, console. */
   function create(env) {
     const streams = new Map();                          // id -> receive(kind, data): the open ones
-    let load = "", count = 0;
+    let load = "", count = 0, away = null;
 
     function complain(e) {
       try { env.console.error("ccbTransport:", e); } catch (x) { /* no console */ }
     }
     function request(path, opts) {
       if (typeof path !== "string" || !PATH_RE.test(path)) return Promise.reject(new TypeError("a path of the board only"));
-      return env.fetch(path, opts);
+      return env.fetch(path, opts).then((r) => { heard(path, r); return r; }, (e) => { away = null; throw e; });
+    }
+    /** The board says on each page it makes from its store whether that answered (boardpages.py); other answers say nothing.
+        502 and 504 for a page are the window's own words: no board answered (deskapp_scheme.py), so nothing is known of its store. */
+    function heard(path, r) {
+      const headers = r.headers;
+      const said = headers && typeof headers.get === "function" ? headers.get("X-Ccbridge-Store") : null;
+      if (!said) {
+        if ((r.status === 502 || r.status === 504) && !path.startsWith("/api/term/")) away = null;
+        return;
+      }
+      if (said === "ok") { away = null; return; }
+      let why = "the store is down";
+      try { why = decodeURIComponent(said); } catch (e) { complain(e); }
+      const at = Number(headers.get("X-Ccbridge-As-Of"));
+      away = { why, at: at > 0 ? at : null };
     }
 
     /** The stream's page side. `way`: send(text), close(), hold(), go().
@@ -114,7 +130,7 @@
       }
     }
 
-    return { request, openPane, deliver };
+    return { request, openPane, deliver, store: () => away };
   }
 
   if (typeof module !== "undefined" && module.exports) { module.exports = { create }; return; }

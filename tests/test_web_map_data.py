@@ -11,7 +11,7 @@ from unittest import mock
 
 from test_web_board import NODE, ROOT, WEB, read, run_node
 
-from ccbridge import mapfacts
+from ccbridge import mapfacts, tasks
 
 MAP_JS = os.path.join(WEB, "map.js")
 NAME = re.compile(r"\{([^{}]*)\}")
@@ -123,8 +123,9 @@ SETTINGS = (({}, False, False), ({"store": "on"}, True, False), ({"traces_otlp_u
 
 
 def served(cfg):
-    """-> (the bytes of GET /api/map.json in a home whose config.json is `cfg`)."""
-    with tempfile.TemporaryDirectory() as d, mock.patch.dict(os.environ, {"CCBRIDGE_HOME": d}):
+    """-> (the bytes of GET /api/map.json in a home whose config.json is `cfg`). It has no server: the counts come from its files, whatever `cfg` says
+    (from the tables: test_store_pages_same_rows)."""
+    with tempfile.TemporaryDirectory() as d, mock.patch.dict(os.environ, {"CCBRIDGE_HOME": d}), mock.patch.object(tasks, "on", return_value=False):
         with open(os.path.join(d, "config.json"), "w", encoding="utf-8") as fh:
             json.dump(cfg, fh)
         status, out = mapfacts.body("range=today", root=d)

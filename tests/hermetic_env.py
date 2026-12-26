@@ -8,7 +8,7 @@ variables ccbridge and beacon set for their children; a test that copies `os.env
 - the rest of a verify's environment (`orch_problems.check_env`, `ledgerio.run_check` / `helper_env`, beacon's MCP
   config env block): `BEACON_CANDIDATE`, `BEACON_API_URL`, `BEACON_API_KEY`, `BEACON_API_KEY_FILE`, and PYTHONPATH =
   beacon_home (an entry that holds a `beacon` package is dropped, the rest of PYTHONPATH stays),
-- the API keys `runner.child_env` strips (`runner.API_KEYS`),
+- the API keys `runner.child_env` strips (`runner.API_KEYS`), and an API job's way to its relay (`api_relay.Relay.env`),
 - every `CCBRIDGE_*` variable: ccbridge's own configuration (`config._ENV`, `CCBRIDGE_HOME`, `CCBRIDGE_NO_WINDOW`,
   `CCBRIDGE_MAX_PARALLEL`, `CCBRIDGE_LEDGER_TIMEOUT`, ...) and the test seams
   (`CCBRIDGE_TEST_RACE_DIR`, `timing_gate`'s `CCBRIDGE_TEST_*`); each test sets the ones it needs itself,
@@ -21,7 +21,8 @@ import shutil
 PREFIXES = ("CCBRIDGE_",)
 NAMES = ("BEACON_RUN", "BEACON_WATCHDOG", "CLAUDECODE",
          "BEACON_CANDIDATE", "BEACON_API_URL", "BEACON_API_KEY", "BEACON_API_KEY_FILE",
-         "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "XPC_SERVICE_NAME")
+         "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_UNIX_SOCKET", "ANTHROPIC_BASE_URL",
+         "_CLAUDE_CODE_ASSUME_FIRST_PARTY_BASE_URL", "XPC_SERVICE_NAME")
 CLAUDE_DIR = "claude-config"     # conftest: the suite's CLAUDE_CONFIG_DIR, in the run's temporary folder
 # the desktop's own folders: with one set, ccbridge and xdg-user-dir look there instead of under HOME
 USER_DIRS = ("XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME", "XDG_CACHE_HOME", "XDG_DESKTOP_DIR")

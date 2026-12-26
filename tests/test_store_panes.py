@@ -111,7 +111,7 @@ def test_store_panes_a_poll_asks_the_same_few_questions_for_any_number_of_plans(
     make(repo, "work", plan=ps[1].id)
     poll()                                              # the index is made
     name, few = poll()
-    assert name == "P2: plan 1 +1"
+    assert name == "1 · plan 1 +1"
     ps += [make(repo, f"plan {i}", mode="plan", status="active") for i in range(2, 12)]
     for p in ps:
         make(repo, "of it", plan=p.id, req="REQ-7")
@@ -209,11 +209,18 @@ def test_store_panes_waiting_work_is_what_ended(setting, on, repo, pane, monkeyp
     assert {i: [e.split()[1] for e in events] for i, events in got.items()} == {i: [j] for i, j in jid.items()}
 
 
-def test_store_panes_waiting_work_without_hidden_ones_in_few_questions(asked, repo, pane):
+def test_store_panes_waiting_work_without_hidden_ones_in_few_questions(asked, on, repo, pane):
+    on.admin("UPDATE people SET slots = 100")          # else a start that finds no free slot ends those without a runner as `lost`
     a, b = make(repo, "a", job="done"), make(repo, "b", job="done")
     for i in range(10):
         make(repo, f"more {i}", job="running")
     tasks.store_plans().hide(b, "forgotten")
-    del asked[:]
-    assert termwait.waiting_work([pane]) == {pane: [a.id]}
-    assert len(asked) <= 5, asked            # the merge queues: one; the jobs: one look and their rows, for all of them
+
+    def cost():
+        del asked[:]
+        assert termwait.waiting_work([pane]) == {pane: [a.id]}
+        return len(asked)
+    few = cost()                             # the board's own list, with all it asks; the first one also gives the tasks their numbers
+    for i in range(30):
+        make(repo, f"and {i}", job="running")
+    assert cost() <= few <= 13, asked        # the 13th: today's API spend on the page (`billing.board` -> `store_jobs.since`)

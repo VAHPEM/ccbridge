@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
-"""Which box gets the system bus (`labside.BUS`, `labside.BOOTED`): only the paths handed to bwrap are looked at, no box is started, so
-this also runs where none can stand. The real boxes: `test_box_labside.py`."""
+"""Which box gets the system bus (`labside.BUS`, `labside.BOOTED`) and the gate's folders (`labside.gate_folders`): only the paths
+handed to bwrap are looked at, no box is started, so this also runs where none can stand. The real boxes: `test_box_labside.py`."""
 import os
 
 import pytest
@@ -60,14 +60,40 @@ def test_a_machine_without_them_still_gets_a_lab_box(job):
     assert not [x for x in lab_argv(job) if str(job.tmp / "sys") in x]
 
 
+def others(w):
+    """{name: box} of every box that is not the lab's."""
+    c = cfg()
+    held = dict(w.meta, allow_labhand=False, mast=None, holds=sorted(box.HOLDS))
+    return {"worker of a lab job": box.worker(w.job, w.meta, c, None, labside.Lab(w.job, w.meta, c)),
+            "worker with holds": box.worker(w.job, held, c), "verify": box.checked(c, str(w.wt)),
+            "beacon's helper": box.helper(c, str(w.wt), str(w.run)), "suite": box.suite(c, str(w.wt)),
+            "REQ run": box.reqbg(c, str(w.wt), str(w.run))}
+
+
 def test_no_other_box_gets_them(job):
-    w, c = job, cfg()
-    held = dict(w.meta, allow_labhand=False, holds=sorted(box.HOLDS))
-    boxes = {"worker of a lab job": box.worker(w.job, w.meta, c, None, labside.Lab(w.job, w.meta, c)),
-             "worker with holds": box.worker(w.job, held, c), "verify": box.checked(c, str(w.wt)),
-             "beacon's helper": box.helper(c, str(w.wt), str(w.run)), "suite": box.suite(c, str(w.wt)),
-             "REQ run": box.reqbg(c, str(w.wt), str(w.run))}
-    for name, b in boxes.items():
+    w = job
+    for name, b in others(w).items():
         a = argv(b, w)
         assert str(w.wt) in a, name
         assert not [x for x in a if str(w.tmp / "sys") in x or x in REAL], name
+
+
+def test_gate_folders_are_bound_in_the_lab_box_alone(job):
+    w = job
+    mine = [w.H / "mast-stage" / "aaa", w.H / "lab-quarantine" / "bbb"]
+    for d in mine:
+        d.mkdir(parents=True)
+        (d.parent / "neighbour").mkdir()
+    copy = w.file(w.run / "mast" / "policy.toml", f'[gate]\nstage = "{mine[0]}"\nquarantine = "{mine[1]}"\n')
+    w.meta["mast"] = {"bin": "m", "policy": "p"}
+
+    def of(a):
+        return {x for x in a if any(box.under(x, str(d.parent)) for d in mine)}
+    a = lab_argv(w)
+    assert {("--bind", str(d), str(d)) for d in mine} <= set(binds(a)) and of(a) == {str(d) for d in mine}
+    for name, b in others(w).items():
+        assert not of(argv(b, w)), name
+    assert all(box.secret(d) for d in mine)         # so no setting and no `--add-dir` opens them to a worker
+    for text in ("", '[audit]\npath = "x"\n', None):           # strict mode; no copy at all: the box as before
+        copy.unlink() if text is None else copy.write_text(text)
+        assert not of(lab_argv(w))

@@ -11,7 +11,7 @@ from unittest import mock
 
 from test_web_board import NODE, WEB, code_only, read, run_node
 
-from ccbridge import mapfacts
+from ccbridge import mapfacts, tasks
 
 MAP_JS = os.path.join(WEB, "map.js")
 PAGE = """
@@ -242,7 +242,8 @@ return [host.byClass("map-line").length, host.byClass("map-node").length, li.tex
 return ["postgresql", "langfuse"].map((i) => { node(i).click(); return [node(i).className.match(/is-(\\w+)/)[1], node(i).textContent, side()]; });"""
         for cfg, states in (({}, ["idle", "idle"]), ({"store": "on"}, ["used", "idle"]),
                             ({"traces_otlp_url": "http://127.0.0.1:47318"}, ["idle", "used"])):
-            with tempfile.TemporaryDirectory() as d, mock.patch.dict(os.environ, {"CCBRIDGE_HOME": d}):
+            with tempfile.TemporaryDirectory() as d, mock.patch.dict(os.environ, {"CCBRIDGE_HOME": d}), \
+                    mock.patch.object(tasks, "on", return_value=False):         # no server here: counted from the files
                 with open(os.path.join(d, "config.json"), "w", encoding="utf-8") as fh:
                     json.dump(cfg, fh)
                 real = mapfacts.map_counts(0, 1, d)

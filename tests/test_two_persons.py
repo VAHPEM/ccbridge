@@ -273,8 +273,7 @@ class Private(TwoPeople):
                         st, doc = self.ask(who, f"/api/{kind}/{name}.json")
                         self.assertEqual((st, "secret" in json.dumps(doc)), (403, False), name)
                     for mine in (f"run-{who}", "run-all"):
-                        # the pages of a plan and a task read files, which a task in the store has none of: 404 until its step 4
-                        self.assertEqual(self.ask(who, f"/api/{kind}/{mine}.json")[0], 200 if kind == "run" else 404, mine)
+                        self.assertEqual(self.ask(who, f"/api/{kind}/{mine}.json")[0], 404 if kind == "task" else 200, mine)      # they are plans
                     self.assertEqual(self.ask(who, f"/api/{kind}/nothing.json")[0], 404)
 
     def test_private_pages_while_the_store_is_away(self):
@@ -290,18 +289,18 @@ class Private(TwoPeople):
                 self.assertEqual((ask("ve", "ve")[0], ask("ana", "all")[0]), (200, 200))
             for who, name in (("ana", "ve"), ("ve", "ana"), ("ve", "all")):       # refused before, or never asked for
                 st, doc = ask(who, name)
-                self.assertEqual((st, "secret" in json.dumps(doc)), (500, False), (who, name))
+                self.assertEqual((st, "secret" in json.dumps(doc), doc["store"]), (503, False, "down"), (who, name))
                 self.assertIn("stays closed: StoreError: the store is down", doc["error"])
             for k in webpeople._open:
                 webpeople._open[k] -= webpeople.OPEN_KEEP + 1
-            self.assertEqual(ask("ve", "ve")[0], 500)                             # left alone too long
+            self.assertEqual(ask("ve", "ve")[0], 503)                             # left alone too long
         self.assertEqual((ask("ve", "ve")[0], ask("ve", "all")[0]), (200, 200))
         with store.Writer("ve").transaction() as tx:
             tx.run("UPDATE tasks SET person = 'ana' WHERE id = 't-all'")              # else the store refuses: open work of somebody else
             tx.run("UPDATE repos SET person = 'ana' WHERE key = (SELECT repo FROM tasks WHERE id = 't-all')")
         self.assertEqual(ask("ve", "all")[0], 403)
         with down:
-            self.assertEqual((ask("ve", "ve")[0], ask("ve", "all")[0]), (200, 500))   # the last answer about it was no
+            self.assertEqual((ask("ve", "ve")[0], ask("ve", "all")[0]), (200, 503))   # the last answer about it was no
 
 
 if __name__ == "__main__":

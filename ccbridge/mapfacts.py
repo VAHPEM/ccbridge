@@ -36,7 +36,7 @@ import time
 import urllib.parse
 from pathlib import Path
 
-from . import config, jobtokens, webcache
+from . import boardrows, config, jobtokens, mergeq, tasks, webcache
 from .mapread import dicts, entries, family, kept, num, obj, session, stamp, string, text
 
 DAY = 86400.0
@@ -97,12 +97,11 @@ class _Facts:
         self.since, self.until, self.plan = float(since), float(until), plan
         self.root = Path(config.expand(str(root or config.load().get("beacon_runs"))))
         self.tasks = {}
-        for tid in entries(config.tasks_dir()):
-            d = kept(config.tasks_dir() / tid / "task.json", obj)
-            if d is not None:
+        for tid in boardrows.task_ids():
+            if (d := boardrows.task(tid)) is not None:
                 self.tasks[tid] = d
         self.ours = {t for t, d in self.tasks.items() if not plan or d.get("plan") == plan}
-        self.runs = [r for r in map(self._run, entries(config.jobs_dir())) if r]
+        self.runs = [r for r in map(self._run, boardrows.job_ids()) if r]
         self.mine = [r for r in self.runs if r["task"] in self.ours or not plan]
         self.decided = self.tested = False       # the orchestrator gave an answer or a verdict; a merge run began
         self.merges, self.batches, self.red = self._queue()
@@ -117,13 +116,13 @@ class _Facts:
     # --- jobs
     def _run(self, jid):
         d = config.jobs_dir() / jid
-        m = kept(d / "meta.json", obj)
+        m = boardrows.meta(jid)
         if m is None or num(m.get("started_ts")) is None:
             return None
         r = {"id": jid, "task": string(m.get("task")) or None, "start": num(m["started_ts"]), "end": num(m.get("ended_ts")),
              "alive": m.get("status") in ("starting", "running"), "tokens": None, "usd": None, "models": {}}
         r["role"], local = self.role(r["task"]), m.get("model") == "local"
-        res = kept(d / "result.json", obj) or {}
+        res = boardrows.result(jid) or {}
         u = jobtokens.clean(res.get("usage"))
         r["seen"] = [s for s in map(session, self._files(r, m, d)) if s]
         if u:
@@ -227,7 +226,7 @@ class _Facts:
             if not asks:
                 continue
             said = {}
-            for at, n in ANSWER.findall(kept(config.tasks_dir() / tid / "decisions.md", text, "")):
+            for at, n in ANSWER.findall(self._book(tid)):
                 if stamp(at) is not None:
                     said.setdefault(int(n), stamp(at))
             self.decided = self.decided or any(self.within(at) for at in said.values())
@@ -244,13 +243,30 @@ class _Facts:
             n, partial = n + (got or 0), partial or got is None
         return n, partial
 
+    @staticmethod
+    def _book(tid):
+        if not tasks.on():
+            return kept(config.tasks_dir() / tid / "decisions.md", text, "")
+        got = boardrows.log(tid)
+        return got[1]() if got else ""
+
+    @staticmethod
+    def _logs():
+        """[(queue, its log, its state)]."""
+        if tasks.on():
+            from . import store_board
+            logs = store_board.queue_events()
+            return [(n, logs.get(n, ""), st) for n, st in mergeq.states()]
+        base = config.home() / "mergeq"
+        return [(n, kept(base / n / "events.log", text, ""), kept(base / n / "state.json", obj) or {}) for n in entries(base)]
+
     def _queue(self):
         """-> ({task: (merged at, the start of the run that tested it or None: merged without the queue)},
         [(end, seconds)] of the runs that merged, red results or None: the queue forgot some)."""
         merges, batches, red = {}, [], 0
-        for name in entries(config.home() / "mergeq"):
-            q, start = config.home() / "mergeq" / name, {}
-            for line in kept(q / "events.log", text, "").splitlines():
+        for name, log, state in self._logs():
+            start = {}
+            for line in log.splitlines():
                 hit = BATCH.match(line)
                 at = stamp(hit.group(1)) if hit else None
                 if at is None:
@@ -267,7 +283,7 @@ class _Facts:
                     merges[tid] = (at, start.get(bid, at))
                     if tid in self.ours and (at, bid) not in [b[:2] for b in batches]:
                         batches.append((at, bid, at - start[bid] if bid in start else None))
-            last = dicts((kept(q / "state.json", obj) or {}).get("results"))
+            last = dicts(state.get("results"))
             if red is not None:
                 red += sum(1 for r in last if r.get("state") in ("failed", "conflict") and r.get("task") in self.ours
                            and self.within(num(r.get("ts"))))
@@ -292,10 +308,9 @@ class _Facts:
 
     def reqs(self):
         """-> (questions given to Eureka, [seconds to each answer])."""
-        n, waits, base = 0, [], config.home() / "eureka" / "reqs"
-        for name in entries(base):
-            d = kept(base / name / "req.json", obj)
-            if d is None or (self.plan and d.get("plan") != self.plan):
+        n, waits = 0, []
+        for _name, d in boardrows.eureka("reqs"):
+            if self.plan and d.get("plan") != self.plan:
                 continue
             made = stamp(d.get("created"))
             n += self.within(made)
@@ -306,16 +321,12 @@ class _Facts:
 
     def notices(self):
         """Lines of kind needs-ve in the logs of the range's days; a log ccbridge already pruned: None."""
-        n, base = 0, config.home() / "logs"
-        keep = num(config.load().get("log_keep_days"))
+        base, keep = config.home() / "logs", num(config.load().get("log_keep_days"))
         if keep and self.since < time.time() - keep * DAY:
             return None
-        for repo in entries(base):
-            for name in entries(base / repo):
-                if name.endswith(".jsonl"):
-                    for at, by in kept(base / repo / name, _needs, ()):
-                        n += self.within(at) and (not self.plan or by.split("/")[0] in self.ours)
-        return n
+        files = [] if tasks.on() else [base / r / n for r in entries(base) for n in entries(base / r) if n.endswith(".jsonl")]
+        said = [(e["at"], e["actor"]) for e in boardrows.said(self.since)] if tasks.on() else [x for p in files for x in kept(p, _needs, ())]
+        return sum(1 for at, by in said if self.within(at) and (not self.plan or by.split("/")[0] in self.ours))
 
     # --- the document
     def doc(self):
@@ -395,7 +406,7 @@ def _needs(raw):
 
 
 def map_counts(since, until, root=None, plan=None):
-    with _lock:                                  # one reader at a time: they share the caches
+    with _lock, boardrows.page(True):            # one reader at a time: they share the caches
         return _Facts(since, until, root, plan).doc()
 
 
@@ -403,8 +414,8 @@ def map_counts(since, until, root=None, plan=None):
 def plans():
     """[{"id", "title"}], newest first: what "one plan" offers."""
     out = []
-    for tid in reversed(entries(config.tasks_dir())):
-        d = kept(config.tasks_dir() / tid / "task.json", obj)
+    for tid in reversed(boardrows.task_ids()):
+        d = boardrows.task(tid)
         if d and d.get("mode") == "plan":
             out.append({"id": tid, "title": string(d.get("title")) or tid, "since": num(d.get("created_ts")) or 0.0})
     return out

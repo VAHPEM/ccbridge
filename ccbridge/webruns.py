@@ -5,8 +5,7 @@
 Each file is parsed once per (mtime_ns, size, inode) (`webread`: capped, graph.json cached slim); no subprocess and no
 `ps` per request: a job recorded as live counts as running while its runner pid exists (`proctree.probe`). A file being
 rewritten (partial / malformed JSON) reads as missing: that run's fields go null or it is skipped, never a 500. Times
-come from task.json (created_ts / created, updated, finished), never from file mtimes, except the end of a job that died without
-recording one (`_last_activity`). `webapi` serves the result.
+come from task.json, never from file mtimes, except the end of a job that died without recording one (`_last_activity`).
 
 Incremental (`webcache`): a build stats every file, but derives a task's own part (`webparts`) again only when its
 task.json, the renames or the time zone changed; usage likewise (`webusage`). A part holds nothing that depends on the
@@ -19,7 +18,7 @@ A plan's run also carries `owner` (task.json `owner`, else derived), `next` (its
 import os
 import time
 
-from . import (billing, boardpeople, config, helper_quiet, pause, proctree, repoid, resources, tasks, termguard, traceon, usage_people,
+from . import (billing, boardpeople, boardrows, config, helper_quiet, pause, proctree, repoid, resources, tasks, termguard, traceon, usage_people,
                webcache, webparts, webpeople, webread, webusage)
 from .webparts import (ACTIVE, FINAL, RUN_ID, _day, _num, board_route, iso, kind_of, labels, parse_ts,  # noqa: F401
                        project_of, repo_now, route_of, run_name, task_status, ts_of)                # - re-exported
@@ -47,13 +46,14 @@ def _alive(pid):
     return True
 
 
-def job_state(jid, jobs=None, m=None):
+def job_state(jid, jobs=None, m=None, read=None):
     """-> (meta or None, cheap status): the recorded status; a live one whose runner pid is gone reads `lost`
-    (a starting job without a runner yet stays `starting` while younger than `STARTING_GRACE` s or its starter lives). `jobs`: the jobs folder, `m`: its meta, when the caller has them."""
+    (a starting job without a runner yet stays `starting` while younger than `STARTING_GRACE` s or its starter lives). `jobs`: the jobs folder, `m`: its meta, when the caller has them;
+    `read`: a loop's `boardrows.meta_reader`."""
     if not isinstance(jid, str) or not RUN_ID.fullmatch(jid):
         return None, None
     d = f"{jobs or config.jobs_dir()}/{jid}"
-    m = read_json(d + "/meta.json") if m is None else m
+    m = m if m is not None else read(jid) if read else boardrows.meta(jid, jobs)
     if m is None:
         return None, None
     st = m.get("status") or "unknown"
@@ -95,7 +95,7 @@ def _arbiter_view(ts, queued, cfg, now):
 
 def queued_reasons(ts, cfg=None, now=None, bare=()):
     """{queued task id: why it waits for its holds (`resources.explain`, the arbiter's order), else None}. `bare`: the live
-    jobs of no task (`slots`)."""
+    jobs of no task here (`slots`)."""
     cfg = config.load() if cfg is None else cfg
     now = time.time() if now is None else now
     held = {}
@@ -107,11 +107,13 @@ def queued_reasons(ts, cfg=None, now=None, bare=()):
                     key=lambda t: (_num(t["d"].get("queued_ts") or t["d"].get("created_ts")), t["id"]))
     queued, info = _arbiter_view(ts, queued, cfg, now)
     qobjs = [_T(t["id"], t["d"]) for t in queued]
-    out = {}
+    out, away = {}, boardrows.away_jobs() if any(resources.claims(t["d"]) for t in queued) else ()
+    # a job that ended since this page's look is no longer in `away`: its task, which is on no list, still says it
+    away = {*away, *(jid for jid, m in bare if m.get("task") and boardrows.task(m["task"]) is None)}
     for t in queued:
         if holds := resources.claims(t["d"]):
-            out[t["id"]] = resources.explain(t["id"], resources.blockers(t["id"], holds, held, qobjs), info, cfg,
-                                             now) or None
+            why = [(r, resources.AWAY, resources.AWAY) if j in away else (r, tid, j) for r, tid, j in resources.blockers(t["id"], holds, held, qobjs)]
+            out[t["id"]] = resources.explain(t["id"], why, info, cfg, now) or None
     return out
 
 
@@ -265,7 +267,7 @@ def needs_of(run, g, t, held=None):
     elif st in ("needs_orchestrator", "failed_to_start") and not pause.stops(t["jid"], t["jst"], held):
         why = ""
         if t["jid"]:
-            res = read_json(str(config.jobs_dir() / t["jid"] / "result.json")) or {}
+            res = boardrows.result(t["jid"]) or {}
             why = _str(res.get("why")) or _str((t["meta"] or {}).get("why"))
         why = why or t["jst"] or ""
         text = f"failed to start: {_str(t['d'].get('error'))}" if st == "failed_to_start" else \
@@ -322,26 +324,27 @@ def repos_of(runs, helpers, needs, now, registered=()):
     return [u for _, u in out]
 
 
-def slots(jobs, states):
-    """-> ({running, max}, the names in the jobs folder `jobs`, [(id, meta)] of the live jobs of no task); `states`: the job
-    states the build already has."""
+def slots(jobs, states, cfg, read=None):
+    """-> ({running, max}, the names in the jobs folder `jobs`, [(id, meta)] of the live jobs of no task, store on: also of a task without
+    its job in `states`, as a hidden or private one); `states`: the job states the build already has, `read`: as `job_state`."""
     try:
-        mx = int(config.load()["max_parallel"])
-    except (SystemExit, Exception):      # noqa: BLE001 - a broken config.json must not break the board
+        mx = int(cfg["max_parallel"])
+    except (KeyError, TypeError, ValueError):
         mx = 3
     running, bare = 0, []
     try:
-        names = os.listdir(jobs)
+        names = boardrows.places(jobs)
     except OSError:
         names = []
     for jid in names:
-        m, st = states.get(jid) or job_state(jid, jobs)
+        m, st = states.get(jid) or job_state(jid, jobs, read=read)
         if st in ACTIVE:
             running += 1
-            bare += [] if m.get("task") else [(jid, m)]
+            bare += [] if m.get("task") and (jid in states or not tasks.on()) else [(jid, m)]
     return {"running": running, "max": mx}, names, bare
 
 
+@boardrows.whole
 def runs_doc(root, now=None, person=None):
     """The runs.json dict (Contract B v2) for `person` (default: whose home this is) without "generated" (`webapi.runs_body` adds it)."""
     root, person = os.path.normpath(config.expand(root)), boardpeople.own() if person is None else person
@@ -352,15 +355,15 @@ def runs_doc(root, now=None, person=None):
 
 def _runs_doc(root, board, now, person):
     reals, jobs, states = webparts.Reals(), str(config.jobs_dir()), {}
-    ts = []
-    for r in webparts.records(root, reals):
-        jid = r["jid"]
+    ts, recs = [], webparts.records(root, reals)
+    read = boardrows.meta_reader([r["jid"] for r in recs if r["jid"]], jobs)
+    for r, jid in ((r, r["jid"]) for r in recs):
         if jid and jid not in states:
-            states[jid] = job_state(jid, jobs)
+            states[jid] = job_state(jid, jobs, read=read)
         meta, jst = states[jid] if jid else (None, None)
         ts.append(dict(r, meta=meta, jst=jst, status=task_status(r["d"], jst)))
-    used, names, bare = slots(jobs, states)
-    reasons = queued_reasons(ts, bare=bare)
+    used, names, bare = slots(jobs, states, cfg := config.load(), read)          # once a build
+    reasons = queued_reasons(ts, cfg, bare=bare)
     rows = []
     for t in webparts.newest(ts, reals)[:RUNS_MAX]:
         t["repo"] = reals[t["run"]["repo"]]
@@ -405,7 +408,7 @@ def _runs_doc(root, board, now, person):
         live = {rid for p in fs.values() for _t, rid, o in p if o} if len(fs) > 1 else ()
         x["plan_order"] = sorted(order, key=lambda i: i not in live) if live else order
     usage = usage_people.annotate(webusage.annotate(root, runs, repos, now, reals), root, ts, [t for _run, _g, t in rows], now, boardpeople.own())
-    traceon.annotate(cfg := config.load(), rows, states, ACTIVE, jobs)      # `live` while a job runs, `trace`
+    traceon.annotate(cfg, rows, states, ACTIVE, jobs)      # `live` while a job runs, `trace`
     helper_quiet.annotate(cfg, root, rows, jobs, now)
     usage["api"] = billing.board(cfg)         # the usage box: API billing on/off, today's API jobs and spend
     board.counts.end()

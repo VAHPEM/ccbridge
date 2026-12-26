@@ -18,7 +18,7 @@ import os
 import threading
 import time
 
-from . import config
+from . import config, watch_round
 from .repoaddr import top
 from .repoid_rows import Table, drop_in, fixed, join_in, leave_in, meet_in, move_in, name_in, new_row, own, path_hash, well_formed
 
@@ -63,13 +63,14 @@ def _read():
 
 
 def table():
-    """The rows now. Broken, or a store that is down: those this process read last; without any it raises, never an empty list."""
+    """The rows now. Broken, or a store that is down: those this process read last; without any it raises, never an empty list. A page of the
+    board asks the store by itself, once: it costs the same number of questions whatever the clock says."""
     stored = _stored()
     where = ("store" if stored else "file", str(config.home()))
     try:
         if stored:
             from . import store_repos
-            stamp = (store_repos.changes(), int(time.monotonic() / FRESH))
+            stamp = (store_repos.changes(), watch_round.kept().setdefault("repoid", object()) if watch_round.paged() else int(time.monotonic() / FRESH))
         else:
             st = os.stat(_path())
             stamp = (st.st_mtime_ns, st.st_size, st.st_ino)

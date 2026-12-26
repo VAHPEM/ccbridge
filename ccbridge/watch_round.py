@@ -34,6 +34,7 @@ class _Round:
         self.rows, self.asked = {}, set()     # pid -> (looked at, (start, command)); (pid, start, tail) asked afresh
         self.table = None
         self.kept = {}               # `kept()`
+        self.page = False            # `page()`
 
 
 class Snap(threading.local):
@@ -57,7 +58,9 @@ class Snap(threading.local):
 
 
 class _Now(threading.local):
-    round = None
+    round = trouble = None           # trouble: in a page, the errors `noted` got
+    waits = brief = False            # brief: in a `listing`
+    waited = 0.0                     # seconds this page or list waited for the store's answers (`store_limit`)
 
 
 _now = _Now()
@@ -86,6 +89,79 @@ def on():
 def kept():
     """What other modules keep for this round (a dict of theirs, by name); None outside one."""
     return _now.round.kept if _now.round is not None else None
+
+
+@contextlib.contextmanager
+def page(wait=False):
+    """A round for one page of the board: a look at the store holds until it is built, however long that takes, a server that is away is not
+    waited for (`wait`: is, as by any command), and the first store error met inside, also one that an `except Exception` on the way took for "nothing there", is raised at
+    the end: an outage is never an empty list. Nested: the outer one, which it leaves with that error too."""
+    if _now.trouble is not None:
+        yield
+        if _now.trouble:                 # a page inside another is kept by itself: never one with rows missing
+            raise _now.trouble[0]
+        return
+    _now.trouble, _now.waits = [], wait
+    if not _now.brief:
+        _now.waited = 0.0
+    try:
+        try:
+            with one():
+                was, _now.round.page = _now.round.page, True
+                try:
+                    yield
+                finally:
+                    _now.round.page = was
+        except Exception:
+            if _now.trouble:
+                raise _now.trouble[0] from None
+            raise
+        if _now.trouble:
+            raise _now.trouble[0]
+    finally:
+        _now.trouble = None
+
+
+@contextlib.contextmanager
+def listing():
+    """A round for a list of live processes, whose names alone come from the store: it waits for the store no longer than a page (`hurried`, one
+    sum for all its questions, also those of a page inside it), but an error of the store does not end it: the list shows without them."""
+    was = _now.brief
+    if not hurried():
+        _now.waited = 0.0
+    _now.brief = True
+    try:
+        with one():
+            yield
+    finally:
+        _now.brief = was
+
+
+def hurried():
+    """In a page that waits for no server, or a `listing`."""
+    return _now.brief or _now.trouble is not None and not _now.waits
+
+
+def waited(more=0.0):
+    """The seconds the page or list under way has waited for answers of the store; `more` is added."""
+    _now.waited += more
+    return _now.waited
+
+
+def noted(err):
+    """`err`, for the end of the page under way."""
+    if _now.trouble is not None:
+        _now.trouble.append(err)
+    return err
+
+
+def paged():
+    return _now.round is not None and _now.round.page
+
+
+def holds(at, most):
+    """Does a look made at `at` (monotonic) still answer: for `most` seconds, in a page until its end."""
+    return paged() or time.monotonic() - at <= most
 
 
 @contextlib.contextmanager

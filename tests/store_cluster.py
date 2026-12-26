@@ -226,12 +226,13 @@ def sweep():
                 os.close(fd)
 
 
-def server(own=None, real_rules=False):
-    """The run's server, started when there is none: {"run", "passwords", "dir", "keeper"}; its database `factory` is migrated and is
-    the template of the tests' databases. `real_rules`: with deploy/postgres/pg_hba.conf as it is (a second server for one test, which ends it by
-    writing the file `stop` into its folder)."""
-    own = own or owner()
-    d = f"{BASE}/ccb-pg-{os.getuid()}-{own[0]}-{own[1]}" if not real_rules else tempfile.mkdtemp(prefix="ccb-pgr-", dir=BASE)
+def server(own=None, real_rules=False, private=False):
+    """The run's server, started when there is none: {"run", "passwords", "dir", "keeper", "server", "private"}; its database `factory` is migrated
+    and is the template of the tests' databases. `private`: a second server for one test (`private_server`), `real_rules`: such a one with
+    deploy/postgres/pg_hba.conf as it is. It ends by the file `stop` in its folder, or with this process."""
+    private = private or real_rules
+    own = own or ((os.getpid(), _stat(os.getpid())[1]) if private else owner())
+    d = f"{BASE}/ccb-pg-{os.getuid()}-{own[0]}-{own[1]}" if not private else tempfile.mkdtemp(prefix="ccb-pgr-", dir=BASE)
     if not os.path.isdir(d):
         sweep()
         sweep_containers()
@@ -243,11 +244,34 @@ def server(own=None, real_rules=False):
     ready = os.path.join(d, "ready.json")
     with flock(os.path.join(d, "start.lock")):
         if not os.path.exists(ready):
-            _start(d, own, real_rules)
-            _template(d)
+            try:
+                _start(d, own, real_rules)
+                _template(d)
+            except BaseException:
+                if private:                             # nobody else could end it
+                    with contextlib.suppress(OSError):  # its keeper took the folder away
+                        open(os.path.join(d, "stop"), "w").close()
+                raise
             os.rename(os.path.join(d, "up.json"), ready)
     with open(ready, encoding="utf-8") as fh:
-        return json.load(fh)
+        return dict(json.load(fh), private=private)
+
+
+@contextlib.contextmanager
+def private_server():
+    """A server of this test's own, for a test that does something to a whole server (stops its processes, changes its settings or roles): the
+    run's one is everybody's. Gone when the block ends, however it ends. `Database(home, up=...)` makes a database in it."""
+    up = server(private=True)
+    try:
+        yield up
+    finally:
+        with contextlib.suppress(FileNotFoundError):
+            open(os.path.join(up["dir"], "stop"), "w").close()
+        end = time.monotonic() + 30
+        while os.path.exists(up["dir"]) or _stat(up["server"]):
+            if time.monotonic() > end:
+                raise RuntimeError(f"the test's own PostgreSQL does not end: {up['dir']}")
+            time.sleep(0.02)
 
 
 def _start(d, own, real_rules):
@@ -295,8 +319,8 @@ def _template(d):
 class Database:
     """A test's own database, a copy of the migrated template, and the home that leads to it."""
 
-    def __init__(self, home, empty=False):
-        self.up, self.home = server(), str(home)
+    def __init__(self, home, empty=False, up=None):
+        self.up, self.home = up or server(), str(home)
         self.name = "t_" + hashlib.sha256(self.home.encode()).hexdigest()[:20]
         self.admin(f"CREATE DATABASE {self.name} OWNER factory_owner" + ("" if empty else " TEMPLATE factory"), db="postgres")
         make_home(self.home, self.up, self.name)
@@ -374,6 +398,7 @@ def keep(d, own, root, rules):
     finally:
         if pg.poll() is None:
             pg.send_signal(signal.SIGQUIT)              # nothing in it has to survive
+            pg.send_signal(signal.SIGCONT)              # a test that stopped it (SIGSTOP) may have died before it let it go on
             pg.wait()
         shutil.rmtree(d, ignore_errors=True)
 

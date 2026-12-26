@@ -24,9 +24,10 @@ import stat
 import threading
 import time
 
-from . import config, mergeq, orch_ident, webparts, webpeople, webplans_git, webread, webruns
+from . import boardrows, config, mergeq, orch_ident, webparts, webpeople, webplans_git, webread, webruns
 from .webparts import parse_ts, ts_of
 
+PATH = re.compile(r"/api/(?:plans|(?:plan|task)/[A-Za-z0-9][A-Za-z0-9._-]{0,127})\.json")
 STATES = ("working", "review", "merging", "merge", "done", "needs_you", "hold", "waiting", "dropped")
 ENTRY = re.compile(r"^## (\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d[+-]\d{4}) · (.+)$")
 # "P2: REQ-4 (its reason) (was build)": both brackets may be missing; what it was before is no reason
@@ -75,15 +76,14 @@ def _doc(root, person):
 
 def log_of(tid):
     """A dossier's decisions.md as [{at, op, target, body}], oldest first; parsed again only when the file changed."""
-    p = str(config.tasks_dir() / tid / "decisions.md")
+    p, got = str(config.tasks_dir() / tid / "decisions.md"), boardrows.log(tid)
+    if got is None:
+        return []
+    key, hit = got[0], _logs.get(p)
+    if hit and hit[0] == key:
+        return hit[1]
     try:
-        st = os.stat(p)
-        key = (st.st_mtime_ns, st.st_size, st.st_ino)
-        hit = _logs.get(p)
-        if hit and hit[0] == key:
-            return hit[1]
-        with open(p, encoding="utf-8", errors="replace") as fh:
-            lines = fh.read(4 * 1024 * 1024).splitlines()
+        lines = got[1]().splitlines()
     except OSError:
         return []
     out, blank = [], True
@@ -140,6 +140,7 @@ class Facts:
             run = self.runs.get(r["run"]["id"]) if r["run"] else None
             if run is not None:
                 self.data[run["id"]], self.of_task[r["id"]], self.tid[run["id"]] = r["d"], run, r["id"]
+        boardrows.ready([j for d in self.data.values() for j in d.get("jobs") or () if isinstance(j, str)])
         self.reviews = {}                                    # task id -> its review runs, oldest first
         for run in reversed(self.doc["runs"]):
             of = _s(self.data.get(run["id"], {}).get("review_of"))
@@ -194,7 +195,7 @@ class Facts:
         out, folder = [], str(config.jobs_dir())
         ids = [j for j in self.data.get(run["id"], {}).get("jobs") or () if isinstance(j, str) and webruns.RUN_ID.fullmatch(j)]
         for j in ids:
-            m = webread.read_json(f"{folder}/{j}/meta.json")
+            m = boardrows.meta(j)
             start = (ts_of(m.get("started_ts")) or ts_of(m.get("created_ts"))) if isinstance(m, dict) else None
             if start is None:
                 continue
@@ -435,7 +436,7 @@ def body(root, path, person=None):
 
 def answer(root, path, person=None):
     """(status, body bytes) for `path`, None when it is not one of this module's."""
-    if path != "/api/plans.json" and not re.fullmatch(r"/api/(?:plan|task)/[A-Za-z0-9][A-Za-z0-9._-]{0,127}\.json", path):
+    if not PATH.fullmatch(path):
         return None
     try:
         st, doc = body(root, path, person)

@@ -3,7 +3,7 @@
 import argparse
 import time
 
-from . import config, jobs, orch_quiet, orchestrator, resources, store_public, watch_round
+from . import boardrows, config, jobs, orch_quiet, orchestrator, resources, store_public, watch_round
 from .cli_base import EXIT_RUNNING
 
 
@@ -30,7 +30,7 @@ def add_board_parsers(sub):
 
 
 def cmd_board(args):
-    with watch_round.one():             # one `ps` and one read of each file, whatever the number of panes and tasks
+    with watch_round.one(), boardrows.page(True):             # one `ps`, one read of each file and as many questions, whatever the number of panes and tasks
         return _board(args)
 
 

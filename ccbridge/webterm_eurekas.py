@@ -23,7 +23,7 @@ import json
 import os
 from urllib.parse import parse_qs, urlsplit
 
-from . import config, eureka_ids, eureka_names, eureka_sleep, repoid_now, req_live, req_plan, req_titles, tasks, termsess
+from . import boardpages, config, eureka_ids, eureka_names, eureka_sleep, repoid_now, req_live, req_plan, req_titles, tasks, termsess
 
 try:
     from . import eureka_sched                     # G-13 wave 2 (the scheduler); absent: no wait reason yet
@@ -236,7 +236,9 @@ def route(h, method, person):
     except (Exception, SystemExit):  # noqa: BLE001 - a broken config: the defaults
         cfg = dict(config.DEFAULTS)
     try:
-        webterm.send_json(h, *answer(cfg, key, webterm.repos(h.directory), person), store=True)
+        st, doc, more = boardpages.answer(("eurekas", str(h.directory), person, key), lambda: boardpages.run(
+            lambda: answer(cfg, key, webterm.repos(h.directory), person), lane=boardpages.PANES))
+        webterm.send_json(h, st, doc, store=True, more=more)
     except Exception as e:  # noqa: BLE001 - never a traceback page
         webterm.send_json(h, 500, {"error": f"eurekas failed: {type(e).__name__}"}, store=True)
     return True

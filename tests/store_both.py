@@ -26,10 +26,10 @@ EUREKA_GONE = ("goal.json", "req.json", "idea.json", "bg.json", "brief.md", "cla
 JOB_GONE = ("meta.json", "meta.lock", "result.json", "stop.requested", "child.pid")
 
 
-def turn_on(home):
-    """Config `store` on in `home`, with a database. -> `store_cluster.Database`"""
+def turn_on(home, up=None):
+    """Config `store` on in `home`, with a database (`up`: in this server, not the run's). -> `store_cluster.Database`"""
     os.makedirs(home, mode=0o700, exist_ok=True)
-    db = store_cluster.Database(home)
+    db = store_cluster.Database(home, up=up)
     p = os.path.join(home, "config.json")
     cfg = {}
     if os.path.exists(p):

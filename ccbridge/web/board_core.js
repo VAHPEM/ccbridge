@@ -262,14 +262,22 @@
     }
     /** A board view polls sooner while a run runs (its job writes every few s; the Terminal page shows no job rows:
         2.5 s) until `LIVE_QUIET` runs polls in a row found nothing new (a "running" no job writes to: back to
-        2.5 s until runs.json changes again); a failure's backoff is never shortened. */
+        2.5 s until runs.json changes again); a failure's backoff is never shortened. While the board says that its store
+        is away: each second, as the server itself tries. */
     function pace() {
+      if (env.store && env.store()) return nextDelay(0, true);
       const v = S.route.view;
       return nextDelay(S.errors, v !== "terminal" && S.quiet < LIVE_QUIET && S.runs.some(isRunning));
     }
     function pollSoon() { if (S.busy) S.again = true; else schedule(0); }
     function banner() {
-      const b = $("banner");
+      const b = $("banner"), away = env.store ? env.store() : null;
+      if (away) {                                        // the board answers, its store does not: what the page shows is old
+        setClass(b, "banner");
+        setText(b, away.why + (away.at ? " This page is old: it shows what was known at " + new Date(away.at * 1000).toLocaleTimeString() + "."
+          : " Nothing is known yet."));
+        return;
+      }
       if (!S.errors) { setClass(b, "banner hidden"); setText(b, ""); return; }
       setClass(b, "banner");
       setText(b, "server unreachable, retrying in " + Math.round(nextDelay(S.errors) / 1000) + " s");

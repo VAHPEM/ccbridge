@@ -336,8 +336,8 @@ def _apply(cfg, impl, rev, src, dest, found, skips, window):
         new.append((f, res))
         out.append(line)
     if new:
-        n = _round_no(impl.read("spec.md"))
         with tasks.together([impl]):
+            n = _round_no(impl.read("spec.md"))         # in here: `task round` numbers at any moment (files: under review.lock too)
             impl.append("spec.md", _round_text(n, rev, dest, tree, new))
             _record(impl, rev, None, None, round_no=n)
             impl.log_decision("review apply", rev.id, f"Round {n}: " + "; ".join(f"{f['id']} {res}" for f, res in new), f"independent review {rev.id}")

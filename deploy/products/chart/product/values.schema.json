@@ -23,6 +23,13 @@
         "folder": {"type": "string", "pattern": "^/"}, "user": {"type": "integer", "minimum": 1},
         "group": {"type": "integer", "minimum": 1}, "schedule": {"type": "string"},
         "keep": {"type": "integer", "minimum": 1}}}}},
+    "files": {"type": "object", "additionalProperties": false,
+      "properties": {
+        "path": {"type": "string", "pattern": "^$|^(/\\.?[A-Za-z0-9_-][A-Za-z0-9._-]*)+$",
+          "not": {"pattern": "^/(bin|boot|dev|etc|handover|lib[^/]*|proc|run|sbin|sys|usr|var/(run|lock|lib/(apt|dpkg|rpm|pam|systemd)))(/|$)|^/(home|mnt|media|opt|root|srv|tmp|var|var/(backups|cache|lib|local|log|mail|opt|spool|tmp))$"}},
+        "storage": {"type": "string", "minLength": 1},
+        "dump": {"type": "array", "items": {"type": "string"}}},
+      "if": {"properties": {"path": {"const": ""}}}, "then": {"properties": {"dump": {"maxItems": 0}}}},
     "models": {"type": "boolean"},
     "traces": {"type": "object", "additionalProperties": false,
       "properties": {"service": {"type": "string"}, "namespace": {"type": "string"}, "port": {"type": "integer"}}},

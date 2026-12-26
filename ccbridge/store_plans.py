@@ -8,8 +8,14 @@ A `needs-ve` row names its task and plan and no person: it belongs to whoever ow
 import copy
 import secrets
 
-from . import store, store_people, store_tasks
+from . import store, store_people, store_tasks, watch_round
 from .store_spool import clean
+
+
+def _board():
+    """While a page is made, one question answers for all its tasks (`watch_round.page`)."""
+    from . import store_board
+    return store_board
 
 
 # --- a plan's decision markers -----------------------------------------------------------------------------------------
@@ -17,6 +23,8 @@ def marks(t):
     """{step: entry}: the last one of each step."""
     if t.draft is not None:
         return copy.deepcopy(t.draft["marks"])
+    if watch_round.paged():
+        return copy.deepcopy(_board().marks(t.id))
     got = store_tasks.rows("SELECT DISTINCT ON (step) step, doc FROM decisions WHERE task_id = %(id)s ORDER BY step, rev DESC", {"id": t.id})
     return {r["step"]: r["doc"] for r in got}
 
@@ -50,6 +58,8 @@ def mark(t, entries):
 # --- reviews -----------------------------------------------------------------------------------------------------------
 def need(t):
     """review_need's record of the task ({} without one)."""
+    if watch_round.paged():
+        return copy.deepcopy(_board().need(t.id))
     got = store_tasks.rows("SELECT doc -> 'review_need' AS need FROM tasks WHERE id = %(id)s", {"id": t.id})
     return (got[0]["need"] if got else None) or {}
 
@@ -116,6 +126,8 @@ def stamp(t):
 
 def logged_at(t):
     """When the decisions book got its last entry (epoch), 0.0 without one."""
+    if watch_round.paged():
+        return _board().logged_at(t.id)
     got = store_tasks.rows("SELECT extract(epoch FROM max(at))::float8 AS at FROM notes WHERE owner = %(id)s AND book = 'decisions'", {"id": t.id})
     return got[0]["at"] or 0.0
 

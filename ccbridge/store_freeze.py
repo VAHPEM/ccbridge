@@ -11,6 +11,8 @@
   (`_moved`), whoever makes it. `whole`: a function that takes the lock before it chooses, so its choice holds until it is done.
 - **What acts outside this home first** (a merge, a removed worktree, beacon's ledger) is `whole` too: else it is refused after it acted.
 - **What goes on** (`free`): `term/`, `store/` itself, what the board server and a boot say about themselves, a file outside this home. Those files stay files.
+  `public/` too (`store_public`, each round of `store_live`): copies made from rows, never read back. The board's kept pages are in its memory only.
+- **The spool** (`store_live`, each second): its rows go in by a transaction, so they are refused like any other; the files wait in `spool/` for the end.
 
 A write inside another one of the same thread passes: the outer one holds the lock, and the import waits for it. Standard library only; costs one
 `open`, `flock` and `stat` for each write. `tests/test_store_freeze_guard.py` finds a write in the code that is not behind this."""

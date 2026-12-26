@@ -7,6 +7,7 @@ import re
 
 import pytest
 
+import store_cluster
 import store_home
 from ccbridge import jobs, orch_ident, store, store_fates, store_freeze, store_import, store_load
 from store_home import T, TOKEN, put
@@ -79,6 +80,52 @@ def test_store_import_the_export_can_be_taken_in_again(home, db, tmp_path, monke
     said = go(dry=True)
     assert "tasks/: 4 folders, 4 rows" in said and "jobs/: 4 folders, 3 rows (1 without a document)" in said
     assert files(out) == was and not any("left out: environment" in x for x in said)
+
+
+def test_store_import_a_job_keeps_its_repositorys_id_both_ways(home, db, tmp_path, monkeypatch):
+    """`doc.repo_id` of a job without a task: found by the import from its folder, written by the export, and kept by the next import when the folder is gone."""
+    a = db.repos["a"]
+    os.makedirs(os.path.join(a, "sub"))
+    side = tmp_path / "side"                                # a linked worktree
+    side.mkdir()
+    os.makedirs(os.path.join(a, ".git", "worktrees", "side"))
+    put(a, ".git/worktrees/side/commondir", "../..\n")
+    put(a, ".git/worktrees/side/gitdir", f"{side}/.git\n")
+    put(side, ".git", f"gitdir: {a}/.git/worktrees/side\n")
+    store_home.job(home, "k1", cwd=os.path.join(a, "sub"))
+    store_home.job(home, "k2", cwd=str(side))
+    store_home.job(home, "k3", cwd=a, task=T)
+    was = files(home)
+    go()
+    key, = [k for k, in db.admin("SELECT key FROM repos WHERE path = %s", (a,))]
+    want = [("j1", None), ("j2", None), ("j3", None), ("k1", key), ("k2", key), ("k3", None)]
+    assert db.admin("SELECT id, doc->>'repo_id' FROM jobs ORDER BY id") == want
+    assert "repo_id" not in jobs.Job(home / "jobs" / "k1").meta
+    out = tmp_path / "out"
+    store_import.export(str(out), say=lambda s: None)
+    now = files(out)
+    for i, rid in want[3:]:
+        p = f"jobs/{i}/meta.json"
+        assert json.loads(now[p]) == dict(json.loads(was[p]), **({"repo_id": rid} if rid else {}))
+    store.close()
+    (side / ".git").unlink()
+    side.rmdir()
+    monkeypatch.setenv("CCBRIDGE_HOME", str(out))
+    put(out, "config.json", {})
+    orch_ident.forget()
+    again = store_cluster.Database(out)
+    try:
+        go()
+        assert again.admin("SELECT id, doc->>'repo_id' FROM jobs ORDER BY id") == want
+    finally:
+        store.close()
+        again.drop()
+
+
+@pytest.mark.parametrize("key, value", (("repo_id", 5), ("child_pid", 5)))
+def test_store_import_a_job_with_a_key_of_the_rows_stops(home, db, key, value):
+    store_home.job(home, "k1", **{key: value})
+    stops("jobs/k1/meta.json")
 
 
 def test_store_import_what_it_leaves_out_is_counted_and_nothing_else(home, db):

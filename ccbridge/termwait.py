@@ -20,7 +20,7 @@ import re
 import sys
 import time
 
-from . import config, eureka_ids, proctree, ptyhost, termsess, watch_round
+from . import config, eureka_ids, proctree, ptyhost, termsess
 
 ANSWERS = {"question": (), "permission": ("sent", "esc", "digit"), "elicitation": ("sent", "esc"), "asked": ("sent",)}
 EUREKA_OWN = ("question", "asked")      # a Eureka pane's kinds that are its orchestrator's (`req ask`), never Ve's
@@ -165,7 +165,7 @@ def waiting_events(dirs):
     ended or waits for its orchestrator, as the board lists them (runs.json `needs`; not what waits for Ve, a plan, a held
     follow-up, or a task in a merge queue). Panes of two repos with one folder name have one identity: each gets its
     tasks. May raise."""
-    from . import boardfacts, orch_aware, orch_ident, tasks
+    from . import boardrows, orch_ident
     who = {}
     for d in dirs:
         hit = orch_ident.pane_of_dir(d)
@@ -173,9 +173,13 @@ def waiting_events(dirs):
             who.setdefault(hit[0], []).append(d)
     if not who:
         return {}
-    if tasks.on():
-        with watch_round.one():         # one look at the jobs for all of them
-            return _waiting_stored(who)
+    with boardrows.page(True):
+        return _waiting(who)
+
+
+def _waiting(who):
+    """{identity: [pane dirs]} -> what `waiting_events` gives."""
+    from . import boardfacts, orch_aware, tasks
     facts, root, out = boardfacts.Facts(), boardfacts.board_root(), {}
     needs = {}
     for n in facts.doc["needs"]:
@@ -187,29 +191,6 @@ def waiting_events(dirs):
             continue
         for d in who.get(orch_aware.owner_of(tasks.Task(config.tasks_dir() / tid)), ()):
             out.setdefault(d, {})[tid] = got
-    return {d: dict(sorted(work.items())) for d, work in out.items()}
-
-
-def _waiting_stored(who):
-    """`waiting_events` with the store on, {identity: [pane dirs]}: the same rule over the open tasks' rows. The board's own list
-    reads files until its step of the store (docs/design/STORE.md 5, step 4)."""
-    from . import boardfacts, jobfind, mergeq, orch_aware, pause, repoid_now, store_names, webparts, webread, webruns
-    held, queued, renames, root, out = None, set(), repoid_now.rows(), boardfacts.board_root(), {}
-    for _name, st in mergeq.states():
-        batch, queue = boardfacts.queues(st)
-        queued |= {*batch, *queue}
-    for tid, d in store_names.open_docs().items():
-        dirs = who.get(orch_aware.owner_of(webruns._T(tid, d))) if tid not in queued else None
-        rec = webparts._record(d, tid, root, renames) if dirs else None
-        if rec is None or rec["run"] is None:
-            continue
-        meta, jst = jobfind.state(rec["jid"]) if rec["jid"] else (None, None)
-        run = dict(rec["run"], status=webparts.task_status(rec["d"], jst))
-        held = held or pause.board_view()
-        needs = webruns.needs_of(run, webread.read_graph(f"{root}/{run['id']}/graph.json"), dict(rec, meta=meta, jst=jst), held)
-        got = _events(needs, rec["jid"], run["status"], _handed_in(root, run["id"], needs))
-        for dir_ in dirs if got else ():
-            out.setdefault(dir_, {})[tid] = got
     return {d: dict(sorted(work.items())) for d, work in out.items()}
 
 

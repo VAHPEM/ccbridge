@@ -314,6 +314,106 @@ def test_mast_is_started_only_as_the_plugin_recorded_it(lab):
         bye(p)
 
 
+def gated(lab, table):
+    """(meta, the server's entry) of a Mast job whose policy copy has these `[gate]` keys."""
+    r = lab.user / "runs" / "r"
+    lab.file(r / "mast" / "policy.toml", 'mode = "envelope"\n\n[gate]\n' + "".join(f"{k} = {json.dumps(str(v))}\n" for k, v in table.items()))
+    entry = {"command": str(lab.prog), "args": ["serve", "--config", str(r / "mast" / "policy.toml")], "env": {}}
+    lab.task("t-1", mast_wiring={"serve": entry})
+    return dict(lab.meta, beacon_run=str(r), mast={"bin": str(lab.prog), "policy": "p"}, task="t-1"), entry
+
+
+def gate_dirs(lab, stage="aaa", quarantine="bbb"):
+    """This task's two folders, a neighbour in each parent."""
+    out = {"stage": lab.H / "mast-stage" / stage, "quarantine": lab.H / "lab-quarantine" / quarantine}
+    for d in out.values():
+        d.mkdir(parents=True, mode=0o700)
+        lab.file(d.parent / "neighbour" / "f", "foreign")
+    return out
+
+
+# as labhand's `download_file` puts a file in place
+LINK = """import os, sys
+d = sys.argv[1]
+fd = os.open(d + "/.x.part", os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+os.write(fd, b"pulled")
+os.close(fd)
+os.link(d + "/.x.part", d + "/x")
+os.unlink(d + "/.x.part")"""
+
+
+def test_gate_folders_are_written_in_the_lab_box_and_not_in_the_workers(lab):
+    d = gate_dirs(lab)
+    stage, pulled = d["stage"], d["quarantine"]
+    with Side(lab, gated(lab, d)[0]) as s:
+        p = s.client()
+        assert s.say(p, do="write", paths=[str(stage / "up-1")]) == [str(stage / "up-1")]
+        got = s.say(p, do="run", argv=[box.PYTHON, "-I", "-c", LINK, str(pulled)])
+        assert got[0] == 0, got
+        assert (stage / "up-1").read_text() == "lab" and os.listdir(pulled) == ["x"] and (pulled / "x").read_text() == "pulled"
+        for mine in (stage, pulled):
+            assert s.say(p, do="run", argv=["ls", "-A", str(mine.parent)])[1].split() == [mine.name]
+        bye(p)
+        seen = ask(s.box, """out = []
+for d in A:
+    out += os.listdir(d) if os.path.isdir(d) else []
+    try:
+        os.makedirs(d, exist_ok=True)
+        open(d + "/swapped", "w").write("worker")
+    except OSError:
+        pass
+print(json.dumps(out))""", str(stage), str(pulled), str(stage.parent / "neighbour"), str(pulled.parent / "neighbour"))
+        assert seen == []
+    assert os.listdir(stage) == ["up-1"] and os.listdir(pulled) == ["x"] and not list(lab.H.glob("*/neighbour/swapped"))
+
+
+def test_gate_folders_of_a_repo_test(lab):
+    """`<task>/stage` alone, no quarantine; the gate makes its private git dir beside it, in the box's own memory."""
+    stage = gate_dirs(lab, "t-1/stage")["stage"]
+    lab.file(stage.parent / "host-only", "x")
+    with Side(lab, gated(lab, {"stage": stage})[0]) as s:
+        p = s.client()
+        made = stage.parent / "repo-test.git"
+        assert s.say(p, do="run", argv=["mkdir", str(made)])[0] == 0
+        assert s.say(p, do="write", paths=[str(stage / "a.tar"), str(made / "config")]) == [str(stage / "a.tar"), str(made / "config")]
+        assert s.say(p, do="see", paths=[str(stage.parent / "host-only"), str(lab.H / "lab-quarantine")]) == []
+        bye(p)
+    assert (stage / "a.tar").read_text() == "lab" and not made.exists()
+
+
+def test_gate_folders_elsewhere_are_refused(lab):
+    d = gate_dirs(lab)
+    stage, top = d["stage"], d["stage"].parent
+    (top / "link").symlink_to(top / "neighbour")
+    (top / "out").symlink_to(lab.user / ".ssh")
+    (stage / "in").mkdir()
+    (top / "via").symlink_to(stage)
+    for p in (lab.user / ".ssh", lab.wt, lab.H, top, f"{top}/", d["quarantine"], top / "link", top / "out", top / "via" / "in",
+              f"{stage}/../neighbour", f"{top}/../store", f"{top}-2", "mast-stage/aaa", top / "missing", top / "neighbour" / "f"):
+        meta, entry = gated(lab, dict(d, stage=p))
+        with pytest.raises(box.BoxError) as e:
+            labside.lab_box(lab.job, meta, cfg(), entry)
+        assert f"stage folder {str(p)!r}" in str(e.value), p
+    meta, entry = gated(lab, dict(d, quarantine=stage))
+    with pytest.raises(box.BoxError, match="quarantine folder"):
+        labside.lab_box(lab.job, meta, cfg(), entry)
+    copy = lab.user / "runs" / "r" / "mast" / "policy.toml"
+    for text in ("[gate]\nstage = 7\n", '[gate]\nstage = "\\u0000"\n', "[gate\n"):
+        copy.write_text(text)
+        with pytest.raises(box.BoxError, match="gate's .*folder"):
+            labside.lab_box(lab.job, meta, cfg(), entry)
+
+
+def test_gate_folders_below_a_linked_parent_are_refused(lab):
+    real = lab.user / "elsewhere"
+    (real / "aaa").mkdir(parents=True)
+    (lab.H / "mast-stage").symlink_to(real)
+    for p in (lab.H / "mast-stage" / "aaa", real / "aaa"):
+        meta, entry = gated(lab, {"stage": p})
+        with pytest.raises(box.BoxError, match="stage folder"):
+            labside.lab_box(lab.job, meta, cfg(), entry)
+
+
 def test_a_link_in_place_of_the_mast_folder_is_refused(lab):
     r = lab.user / "runs" / "r"
     r.mkdir(parents=True)

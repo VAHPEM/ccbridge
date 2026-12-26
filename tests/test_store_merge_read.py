@@ -88,7 +88,7 @@ class TestQuestions(On):
             with mock.patch.object(store_tasks, "rows", side_effect=lambda sql, args=None: asked.append(sql) or real(sql, args)), \
                     mock.patch.object(store_tasks, "LOOK", 60), watch_round.one():
                 orch_merge.merge_status(), orch_merge.merge_items(), orch_merge.merge_pending(), orch_merge.merge_tick()
-                orch_aware._merge_entries(), termwait._waiting_stored({}), stopall_parts.live_merge()
+                orch_aware._merge_entries(), termwait._waiting({}), stopall_parts.live_merge()
             counts.append(sum("merge_queue" in s for s in asked))
         self.assertEqual(counts, [1, 1])
         for f in (orch_merge.merge_status, orch_merge.merge_items, orch_merge.merge_pending, orch_merge.merge_tick, orch_aware._merge_entries,

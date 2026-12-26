@@ -120,6 +120,22 @@ class Table:
                 rid = was
         return rid
 
+    def inside(self, path):
+        """The top folder of the repository `path` lies in: the nearest one up with a `.git`, or a known one that was deleted; without any,
+        `path`."""
+        at = real = os.path.realpath(path)
+        while not os.path.exists(os.path.join(at, ".git")):
+            if self.row_of(at) is not None and (at == real or not os.path.isdir(at)):
+                return at
+            if os.path.dirname(at) == at:
+                return path
+            at = os.path.dirname(at)
+        return at
+
+    def find_in(self, path):
+        """The id of the repository `path` lies in."""
+        return self.find(self.inside(path))[0]
+
     def same_origin(self, real):
         """The ids of the repositories with this folder's `origin`."""
         mine = origin(real)

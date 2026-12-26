@@ -22,7 +22,7 @@ import sys
 import threading
 import time
 
-from . import config, orch_base, store_freeze
+from . import config, orch_base, store_freeze, store_limit, watch_round
 from .store_schema import LATEST
 
 CLIENT = "2.9.13"               # psycopg2-binary, as requirements-store.txt pins it
@@ -153,7 +153,7 @@ def down_text(at, why=None):
 
 def open_connection(role, db=None, wait=WAIT):
     """A new connection of `role`; waits up to `wait` seconds for a server that is away or starting."""
-    end = time.monotonic() + (0 if wait == WAIT and time.monotonic() < _away.get(place()["run"], 0) else wait)
+    end = time.monotonic() + (0 if watch_round.hurried() or wait == WAIT and time.monotonic() < _away.get(place()["run"], 0) else wait)
     while True:
         at, pg, secret = place(), client(), password(role)
         try:
@@ -161,17 +161,17 @@ def open_connection(role, db=None, wait=WAIT):
                 s.settimeout(5)
                 s.connect(os.path.join(at["run"], ".s.PGSQL.5432"))
             return pg.connect(host=at["run"], port=5432, user=role, password=secret, dbname=db or at["db"], connect_timeout=5,
-                              sslmode="disable", gssencmode="disable", application_name=f"ccbridge {role}")
+                              sslmode="disable", gssencmode="disable", options=store_limit.options(pg), application_name=f"ccbridge {role}")
         except pg.OperationalError as e:
             text = " ".join(str(e).split())
             if "FATAL" in text and not any(x in text for x in SOON):
-                raise StoreError(f"the store refused the login of {role}: {text.partition('FATAL:')[2].strip()}")
+                raise watch_round.noted(StoreError(f"the store refused the login of {role}: {text.partition('FATAL:')[2].strip()}"))
             why = "it is starting or stopping" if "FATAL" in text else None
         except OSError as e:
             why = None if isinstance(e, (FileNotFoundError, ConnectionError)) else f"{at['run']}: {e.strerror or e}"
         if time.monotonic() >= end and not _local.patience():      # the merge runner's waits on (`store_merge`)
             _away[at["run"]] = time.monotonic() + (0 if why else WAIT)
-            raise Down(down_text(at, why))
+            raise watch_round.noted(Down(down_text(at, why)))
         time.sleep(0.05)
 
 
@@ -277,7 +277,7 @@ def _error(e, at):
     elif code == "55P03":
         err = Held("another writer held that row or table too long: nothing was changed, try again")
     elif code[:4] == "57P0" or code[:2] == "08" or not code and isinstance(e, (client().OperationalError, client().InterfaceError)):
-        err = Down(down_text(at, "the connection broke"))
+        err = Down(down_text(at, getattr(e, "why", "the connection broke")))
     err.rule, err.pgcode = e.diag.constraint_name or "", code
     return err
 
@@ -303,7 +303,7 @@ def _transaction(role, actor=None, wait=WAIT):
             if committing:
                 err = Down(f"{err} (it broke while saving: look whether the change is there before you repeat it)")
             err.begun = True
-        raise err from None
+        raise watch_round.noted(err) from None
     finally:
         busy.discard(role)
 

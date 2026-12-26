@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """What asking for jobs costs (docs/design/STORE.md 5, step 6a). Config `store` on: a round of the board, of `tick`, of the watch and of the quiet
 repos asks the same number of questions with 5,000 old jobs as with none. Off, the default: jobs are the files they were, nothing of the store
-is asked and its client is not imported. And nobody but `jobs.py` reads a job's record from its files, but for the pages of step 4."""
+is asked and its client is not imported. And nobody but `jobs.py` reads a job's record from its files, but for `boardrows.py`, which the board's pages ask."""
 import json
 import os
 import re
@@ -162,8 +162,7 @@ def test_store_jobs_read_off_is_the_files_and_no_client(tmp_path):
     assert (m["status"], m["a"], m["holds"], m["exit_code"]) == ("done", 1, ["card"], 0) and {x.name for x in (home / "store").glob("*")} <= {"freeze.lock"} and not (home / "spool").exists()
 
 
-PAGES = {"boardfacts", "mapfacts", "webeureka", "webplans", "webruns"}      # step 4 moves them
-BOTH = {"jobs", "termback", "termforget", "termidle", "termpoll", "otlp_usage", "tracetree", "jobfind", "tasks", "usage_people"}      # they ask `tasks.on()` first
+BOTH = {"jobs", "boardrows", "termback", "termforget", "termidle", "termpoll", "otlp_usage", "tracetree", "jobfind", "tasks", "usage_people"}      # they ask `tasks.on()` first
 
 
 def test_store_jobs_read_nobody_else_reads_a_jobs_record_from_its_files():
@@ -176,7 +175,7 @@ def test_store_jobs_read_nobody_else_reads_a_jobs_record_from_its_files():
                     re.search(r"(\.p\(|jobs_dir|jid|folder|jobs/).*result\.json[\"']", ln):
                 found.setdefault(p.relative_to(src).with_suffix("").as_posix(), []).append(ln.strip())
     names = {"helper_quiet", "overview_feed", "jobbrake", "store_export"}   # files whose times they look at; the brake's request without a server; the old layout `store export` writes
-    assert set(found) - PAGES - BOTH - names == set(), found
+    assert set(found) - BOTH - names == set(), found
     for stem in BOTH & set(found) - {"jobs"}:
         assert "tasks.on()" in (src / f"{stem}.py").read_text(encoding="utf-8") or stem == "tasks"
 

@@ -28,17 +28,53 @@ can become administrator of the machine, as with the group `docker`: that is you
 
 ## A product
 
-    docker build -t localhost:5000/hello:1 hello && docker push localhost:5000/hello:1
+    docker build -t localhost:5000/hello:1 hello
+    ./products.sh push hello:1                    # scans it first; the only way into the registry
     ./products.sh up hello hello/values.yaml      # http://hello.localhost:8480
     ./products.sh status                          # all; with a name: one in detail
     ./products.sh logs hello
     ./products.sh secret hello keys < keys.env    # KEY=VALUE lines; named under `secrets:` in the values file
     ./products.sh dump hello
-    ./products.sh remove hello                    # a last dump, then everything but the dumps is deleted
+    ./products.sh remove hello                    # a last dump and copy, then everything but these is deleted
 
 `chart/product/values.yaml` lists everything a values file may say. A product gets `PORT`, `DATABASE_URL`,
 `OTEL_EXPORTER_OTLP_ENDPOINT` and, with `models: true`, `MODELS_URL`. Give a new build a new tag, or the old one stays.
 A secret can only be made when the product exists: `up` says that it is missing, make it, and the pod starts.
+
+**An image is scanned before it goes into the registry.** `push` looks for known holes with Grype. A serious one (high or
+critical) for which a fixed version exists stops it, and the message names the package, the version you have, the one you
+need, and the next step. Everything else is counted in one line. Never push a product with docker itself: nothing would look at
+the image. What goes up is what was scanned, also when the tag moves meanwhile; the registry keeps a second tag
+`scanned-...` for it.
+
+- **Even a base image of today has holes with a fix**, so a Dockerfile starts with `RUN apk upgrade --no-cache` (Debian:
+  `RUN apt-get update && apt-get -y upgrade`), and `docker build --pull --no-cache` runs it anew.
+- **Once a week, and when a big hole is in the news**: `./products.sh holes`. Holes become known after the push; this looks at
+  the images that run now, and names those that need a new build. It does not scan images from elsewhere (the database's) and
+  says so. `./products.sh holes hello:1` shows every serious hole of one local image and pushes nothing.
+- **An exception**, when a hole cannot be repaired now: a line in the product's own `holes.txt`, with the last day it holds.
+  After that day the push stops again. `push` finds the file in the folder beside this script that has the product's name;
+  one from elsewhere, or for a name with a `/` in it, is named: `./products.sh push guard:3 ../guard/holes.txt`. An
+  advisory about several holes needs a line for itself or for each of them. There is no switch that turns the scan off.
+
+      # HOLE         LAST DAY   REASON
+      CVE-2026-12345 2027-01-31 we never open files of strangers
+
+- **Not scanned is never clean.** Without a scan that can be trusted nothing is pushed, and the exit code says why:
+
+| Code | What happened | What to do |
+|---|---|---|
+| 10 | serious holes with a fix | what the message says |
+| 11 | a line in the exceptions is wrong, or the file is missing | repair the line it names |
+| 20, 21 | Grype cannot be fetched; its checksum is wrong | look at the network; never go around a wrong checksum |
+| 22, 23 | no list of known holes; the list is older than 5 days | look at the network, the disk and the clock |
+| 24, 25 | Grype failed; its report cannot be read | run it again; the message has Grype's own words |
+| 26 | Grype recognised nothing in the image, or has no list for its system or release | build on a usual base image; keep its `/etc/os-release` |
+| 30, 31 | docker has no such image; the tag moved during the scan | build it; run it again |
+| 32 | the registry did not take it, or took something else | `./products.sh status`; build for one platform |
+
+Grype and its list lie in `~/.local/share/products` (4 GB, up to 9 while it is renewed). Only the list is downloaded; nothing about
+your images goes out, and Grype does not look for new versions of itself.
 
 **Dumps**: every night at 02:10 UTC into `/backup/postgres/products/NAME`, 14 are kept; the one made at take-away is
 never cleaned up. When that last dump fails, nothing is deleted, and the message says how to go on without one. To bring
@@ -46,15 +82,65 @@ a dump back into a running product:
 
     kubectl -n hello exec -i db-0 -- pg_restore -U product -d product --clean --if-exists --no-owner < FILE.dump
 
-The backup leaves out all of `/var/lib/rancher/k3s`. After a lost disk: `admin.sh`, push the images, `up`, restore the
-dumps, and enter the secrets again (they are in no backup).
+The backup leaves out all of `/var/lib/rancher/k3s`. After a lost disk: `admin.sh`, `products.sh push` for the images,
+`up`, restore the dumps and files, and enter the secrets again (they are in no backup).
+
+**Files**: a product that keeps its state in files gets a lasting folder with `files.path` (work-ai-guard: `/data`). Only
+one pod runs then, so an update stops the product for some seconds. `files.dump` is a command of the product's own image
+that writes one copy to standard output. It runs every night, and at take-away, into the same folder and with the same rules
+as the dumps; the copies end in `.files`. When it fails or writes nothing, there is no new copy. **Without `files.dump` the
+files are in no backup**; `up` and `status` say so. Never copy a live database file with `cp` or `tar`: SQLite has a
+backup function for that. A command for one SQLite file and small secret files beside it, to be put into the image as
+`/app/save_files.py`:
+
+```python
+import os, sqlite3, sys, tarfile, tempfile
+folder, database, *others = sys.argv[1:]
+with tempfile.TemporaryDirectory() as scratch:
+    copy = os.path.join(scratch, database)
+    source = sqlite3.connect("file:%s?mode=rw" % os.path.join(folder, database), uri=True, timeout=60)
+    target = sqlite3.connect(copy)
+    source.backup(target)
+    target.close()
+    with tarfile.open(fileobj=sys.stdout.buffer, mode="w|") as out:
+        out.add(copy, database)
+        for name in others:
+            out.add(os.path.join(folder, name), name)
+```
+
+```yaml
+files:
+  path: /data
+  dump: [python3, /app/save_files.py, /data, guard.db, session.key]
+```
+
+**How the command reaches the data**: a nightly pod of the product's image, with the product's user, mounts the same
+folder beside the running product. `ReadWriteOnce` allows that, because it ties a folder to a machine and not to a pod, and
+SQLite's locks hold between two containers of one machine. The command writes to a scratch folder of that pod; a second
+container, with the user who owns the dumps, stores the result when the command ended well. So the product never sees the
+dumps. The other way, `kubectl exec` from a nightly job, needs a pod that may run commands in other pods through the
+Kubernetes API: no product gets such a right. On a second machine this would not hold (see below).
+
+To bring a copy back, stop the product, put the files in place and start it. `user` in `files-pod.yaml` must be the one of
+the product (10001 when its values file names none); what an old database left beside it must go, or SQLite mixes the two:
+
+    tar -tf FILE.files                                             # readable, and what you expect?
+    kubectl -n guard scale deployment/app --replicas=0
+    kubectl -n guard wait --for=delete pod -l role=app --timeout=120s
+    kubectl -n guard apply -f files-pod.yaml && kubectl -n guard wait --for=condition=Ready pod/files
+    kubectl -n guard exec -i files -- sh -c 'cd /files && rm -f guard.db-* && tar -x' < FILE.files
+    kubectl -n guard delete pod files
+    kubectl -n guard scale deployment/app --replicas=1
+
+After a lost disk `up` comes first; it makes the empty folder.
 
 **Switching the database off** in the values file is refused while its data is there; the message says how to delete the
-data first. `remove` refuses in the same way when it finds data that it cannot dump.
+data first. `remove` refuses in the same way when it finds data that it cannot dump. Both hold for `files` too.
 
-**Disk**: a product that writes more than `resources.disk` (2 GB; its files outside the database, and its log) is stopped and
-started anew. The size of a database volume is only asked for, not enforced: k3s keeps it in a plain folder. `status NAME`
-shows the real size. The dumps have no limit either. If that is not enough, give `/var/lib/rancher` a file system of its own.
+**Disk**: a product that writes more than `resources.disk` (2 GB; its files outside the database and `files.path`, and
+its log) is stopped and started anew. The size of a database volume or of `files` is only asked for, not enforced: k3s keeps
+it in a plain folder. `status NAME` shows the real size. The dumps have no limit either. If that is not enough, give
+`/var/lib/rancher` a file system of its own.
 
 **Through Tailscale**: the machine has one name there, so a port tells the products apart. Put
 `address: {tailnet: "machine.example.ts.net:8451"}` into the values file; `status NAME` shows the one command to run.
@@ -82,6 +168,7 @@ the product runs in that gap.
 |---|---|
 | registry (one pod, 32 MB) | an image built here runs here without administrator rights |
 | three forwarders (systemd, idle without use) | loopback is closed to pods, and cluster addresses to the user's tools |
+| Grype (one program in your own folder) | looks for known holes in an image before the registry gets it |
 | helm (one program in your own folder) | renders the chart, notes what is installed, makes the last dump before a delete |
 
 There is no database operator: one small PostgreSQL per product and a nightly job do the same here.
@@ -106,3 +193,6 @@ graphics cards' containers or the real network card. So check once:
 5. A lab guest still reaches nothing outside its network.
 6. `tailscale status` is as before, the pages served through it still open, and a product opens at its Tailscale address.
 7. Reboot once; repeat 1 and 6.
+8. With the first product that keeps files (its folder, copy and way back were tried without a cluster only): `dump NAME`
+   while it is in use, `tar -tf` on the result, and the way back once, before there is anything to lose. When it had run
+   without `files` before, see that `up` goes through: it changes how the product is replaced.

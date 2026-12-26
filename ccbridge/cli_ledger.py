@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """CLI: the orchestrator's ledger commands (`questions`, `answer`, `verify`, `problems`, `accept`,
 `reject`, `problem add|set-verify`, `pick`, `reopen`, `lead`)."""
-from . import config, orch_problems, orchestrator, tasks, untrusted   # orch_problems: reject_note (not re-exported)
+from . import config, orch_problems, orchestrator, store_freeze, tasks, untrusted   # orch_problems: reject_note (not re-exported)
 from .cli_base import UsageError
 from .orch_base import OperationFailed, OrchestratorError
 
@@ -48,6 +48,7 @@ def cmd_questions(args):
     return _print_marked(args, read)
 
 
+@store_freeze.whole
 def cmd_answer(args):
     cfg = config.load()
     t = tasks.resolve(args.task)
@@ -63,6 +64,7 @@ def cmd_answer(args):
     return 0
 
 
+@store_freeze.whole
 def cmd_verify(args):
     cfg = config.load()
     t = tasks.resolve(args.task)
@@ -153,6 +155,7 @@ def cmd_problem_set_verify(args):
     return 0
 
 
+@store_freeze.whole
 def cmd_pick(args):
     cfg = config.load()
     t = tasks.resolve(args.task)
@@ -162,6 +165,7 @@ def cmd_pick(args):
     return 0
 
 
+@store_freeze.whole
 def cmd_reopen(args):
     cfg = config.load()
     t = tasks.resolve(args.task)
@@ -175,6 +179,7 @@ def cmd_reopen(args):
     return 0
 
 
+@store_freeze.whole
 def cmd_lead(args):
     cfg = config.load()
     t = tasks.resolve(args.task)

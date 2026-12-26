@@ -4,14 +4,14 @@
 Standard library only, nothing of ccbridge: `termhook` loads this file by its path (`-I`); `askq` imports it. Under
 `<home>/askq/`: `Q<n>.json` one question (written whole: temporary file, fsync, rename) | `counter.json` {"last"} the last
 number given | `pane-<pane dir's name>.json` {"count": dialog questions since `made`, "made", "phase": the last one known,
-"new_at": when `ask new` last stored one} | `why-<...>.json` {"at", "why"}: why a dialog opened though the queue is on |
-`phase.json` (`askq_phase`): the plans and goals the hook tells the phase from. All but the last two are changed under the
-flock `queue.lock`.
+"new_at": when `ask new` last stored one} | `phase.json` (`askq_phase`): the plans and goals the hook tells the phase from.
+All but the last are changed under the flock `queue.lock`, and everything behind the freeze of `ccbridge store import`: a
+hook that meets it lets the dialog open. `<pane dir>/askq-why.json` {"at", "why"}: why one opened though the queue is on.
 
 **The refusal** (`refuse`, PreToolUse AskUserQuestion): one limit, `LIMIT_S`, covers phase, lock and write; Claude Code
 gives the hook 10 s and opens the dialog when it takes longer. Every question of the card is on disk before the refusal is
 printed. Whatever fails before that removes them again, and the dialog opens as if there were no queue. A hook killed
-between the two leaves both: PostToolUse of the same call (`opened`) then withdraws the entries.
+between the two leaves both: PostToolUse (`opened`) then withdraws the entries, as for any waiting question a dialog asked again.
 **The phase** (`phase`): "goal" (an own drafting goal brief: dialog, no cap), "upfront" (dialog up to the `CAP`th
 question) or "running" (queue)."""
 import contextlib
@@ -28,6 +28,7 @@ OPEN, ANSWERED, TAKEN, WITHDRAWN = "open", "answered", "taken", "withdrawn"
 QID = re.compile(r"Q[1-9]\d{0,8}")
 RECOMMENDED = "(recommended)"
 TEXT_MAX, LABEL_MAX, OPTIONS_MAX = 8000, 2000, 4
+WHY = "askq-why.json"                  # in the pane's own folder: that one goes on while `store import` freezes the rest
 MARK = "This question did not open: ccbridge put it into Ve's queue"       # `used_dialog` knows a refused call by it
 DENY = (MARK + " as %s. Do not ask it again. For each id run `ccbridge ask note <id> --parks \"<what waits for the answer>\" "
         "[--task T]` now. Go on with everything that does not need this answer; park only what does. Never assume an "
@@ -92,21 +93,39 @@ def write(path, doc):
         raise
 
 
+def _flock(fd, how, until):
+    while until is not None:
+        try:
+            return fcntl.flock(fd, how | fcntl.LOCK_NB)
+        except BlockingIOError:
+            in_time(until)
+            time.sleep(0.02)
+    return fcntl.flock(fd, how)
+
+
+@contextlib.contextmanager
+def unfrozen(home, until):
+    """The hook's `store_freeze.write`: its lock, shared; `Late` while `ccbridge store import` has frozen the state."""
+    d = os.path.join(str(home), "store")
+    os.makedirs(d, mode=0o700, exist_ok=True)
+    fd = os.open(os.path.join(d, "freeze.lock"), os.O_RDWR | os.O_CREAT | os.O_CLOEXEC, 0o600)
+    try:
+        if not os.path.lexists(os.path.join(d, "freeze")):       # there: an import holds the lock, do not wait for it
+            _flock(fd, fcntl.LOCK_SH, until)
+        if os.path.lexists(os.path.join(d, "freeze")):
+            raise Late("`ccbridge store import` has frozen ccbridge's state")
+        yield
+    finally:
+        os.close(fd)
+
+
 @contextlib.contextmanager
 def locked(home, until=None, name="queue.lock"):
-    """The flock on the queue. `until` (time.monotonic): give up then with `Late`; None: wait."""
+    """The queue's flock, inside `unfrozen` or `store_freeze.write`. `until` (time.monotonic): then `Late`; None: wait."""
     os.makedirs(root(home), mode=0o700, exist_ok=True)
     fd = os.open(os.path.join(root(home), name), os.O_RDWR | os.O_CREAT | os.O_CLOEXEC, 0o600)
     try:
-        while until is not None:
-            try:
-                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                break
-            except BlockingIOError:
-                in_time(until)
-                time.sleep(0.02)
-        else:
-            fcntl.flock(fd, fcntl.LOCK_EX)
+        _flock(fd, fcntl.LOCK_EX, until)
         yield
     finally:
         os.close(fd)
@@ -213,8 +232,8 @@ def now_iso():
 
 
 # --- the pane and its phase -----------------------------------------------------------------------------------------
-def pane_file(home, d, kind="pane"):
-    return os.path.join(root(home), f"{kind}-{os.path.basename(os.path.abspath(str(d)))}.json")
+def pane_file(home, d):
+    return os.path.join(root(home), f"pane-{os.path.basename(os.path.abspath(str(d)))}.json")
 
 
 def _pane(home, d):
@@ -309,64 +328,95 @@ def queues(at, n=1):
 
 
 # --- termhook's side: none of these raises --------------------------------------------------------------------------
-def _why(home, d, text):
+def _why(d, text):
     with contextlib.suppress(Exception):
-        os.makedirs(root(home), mode=0o700, exist_ok=True)
-        write(pane_file(home, d, "why"), {"at": now_iso(), "why": _line(text, 400)})
+        write(os.path.join(str(d), WHY), {"at": now_iso(), "why": _line(text, 400)})
 
 
 def refuse(d, payload, out=1):
     """PreToolUse AskUserQuestion of the pane in dir `d`: store the card and print the refusal to the descriptor `out`.
     True: refused. False: the dialog opens, and nothing of this card is in the queue."""
-    until, home, made = time.monotonic() + LIMIT_S, home_of(d), []
+    until, home = time.monotonic() + LIMIT_S, home_of(d)
     try:
         if not is_on(home):
             return False
         card = (payload.get("tool_input") or {}).get("questions")
         if not isinstance(card, list) or not card:
             raise ValueError("the dialog's input has no questions")
-        with locked(home, until):
+        with unfrozen(home, until), locked(home, until):
             at = look(home, d, until)
             if at is None:
                 return False
             if at["phase"] is None or not queues(at, len(card)):
                 write(pane_file(home, d), dict(at["doc"], count=at["count"] + len(card)))
                 if at["why"]:
-                    _why(home, d, at["why"])
+                    _why(d, at["why"])
                 return False
             got, made = store(home, [clean(q) for q in card], until, repo=at["repo"], pane=at["pane"], plan=at["plan"],
                               asked_by=at["me"], call=str(payload.get("tool_use_id") or ""))
-            write(pane_file(home, d), at["doc"])
-            names = list(dict.fromkeys(e["id"] for e in got))
-            known = [e["id"] for e in got if e["state"] == ANSWERED]
-            more = "".join(f" {q} has an answer already: run `ccbridge ask take {q}`." for q in dict.fromkeys(known))
-            line = json.dumps({"hookSpecificOutput": {
-                "hookEventName": "PreToolUse", "permissionDecision": "deny",
-                "permissionDecisionReason": DENY % (", ".join(names), more)}}).encode() + b"\n"
-            in_time(until)
-            if os.write(out, line) != len(line):
-                raise OSError("the refusal was not printed whole")
+            try:
+                write(pane_file(home, d), at["doc"])
+                names = list(dict.fromkeys(e["id"] for e in got))
+                known = [e["id"] for e in got if e["state"] == ANSWERED]
+                more = "".join(f" {q} has an answer already: run `ccbridge ask take {q}`." for q in dict.fromkeys(known))
+                line = json.dumps({"hookSpecificOutput": {
+                    "hookEventName": "PreToolUse", "permissionDecision": "deny",
+                    "permissionDecisionReason": DENY % (", ".join(names), more)}}).encode() + b"\n"
+                in_time(until)
+                if os.write(out, line) != len(line):
+                    raise OSError("the refusal was not printed whole")
+            except BaseException:                      # still under the lock: nobody else has seen them
+                remove(home, made)
+                raise
         return True
     except Exception as e:  # noqa: BLE001 - a lost question is worse than a dialog that opens
-        remove(home, made)
-        _why(home, d, f"{type(e).__name__}: {e}")
+        _why(d, f"{type(e).__name__}: {e}")
         return False
 
 
+def _asked_here(home, d, payload, until):
+    """The questions of the card in `payload` as `_same` compares them; without one that no entry can hold."""
+    doc = payload.get("tool_input")
+    card, out = doc.get("questions") if isinstance(doc, dict) else None, []
+    at = look(home, d, until) if isinstance(card, list) and card else None
+    for q in card if at else ():
+        with contextlib.suppress(ValueError):
+            out.append(dict(clean(q), plan=at["plan"], repo=at["repo"], asked_by=at["me"]))
+    return out
+
+
+def _answered(payload, text):
+    """Did Ve answer the question `text` in the dialog that ended with `payload`? Its result has an answer to it, or Ve's free
+    text for the whole card. No: left open, or the dialog closed itself (`afkTimeoutMs`). A call without a result counts."""
+    got = payload.get("tool_response")
+    if got is None:
+        return True
+    if not isinstance(got, dict) or got.get("afkTimeoutMs") is not None:
+        return False
+    if isinstance(got.get("response"), str) and got["response"].strip():
+        return True
+    answers = got.get("answers")
+    return isinstance(answers, dict) and any(
+        str(k).split() == str(text).split() and (v.strip() if isinstance(v, str) else v) for k, v in answers.items())
+
+
 def opened(d, payload):
-    """PostToolUse AskUserQuestion: its dialog was open after all (the hook was killed before its refusal counted): Ve has
-    seen the card there, so its open entries are withdrawn."""
+    """PostToolUse AskUserQuestion: this card's dialog has ended. Of the questions Ve answered in it (`_answered`), withdrawn are
+    the open entries of the same call (the hook was killed before its refusal counted) and those stored earlier (`_same`)."""
     home, call = home_of(d), payload.get("tool_use_id")
     try:
-        if not isinstance(call, str) or not call or not os.path.isdir(root(home)):
+        if not os.path.isdir(root(home)):
             return
         until = time.monotonic() + LIMIT_S
-        with locked(home, until):
+        with unfrozen(home, until), locked(home, until):
+            card = _asked_here(home, d, payload, until)
             for e in entries(home, until):
-                if e.get("call") == call and e.get("state") == OPEN:
-                    write(path_of(home, e["id"]), dict(e, state=WITHDRAWN, why="its dialog opened after all"))
+                own = isinstance(call, str) and call and e.get("call") == call
+                if e.get("state") == OPEN and (own or any(_same(e, q) for q in card)) and _answered(payload, e.get("text")):
+                    write(path_of(home, e["id"]), dict(e, state=WITHDRAWN, why="its dialog opened after all" if own else
+                                                       "Ve answered the same question in a dialog"))
     except Exception as e:  # noqa: BLE001 - the hook never fails a turn
-        _why(home, d, f"{type(e).__name__}: {e}")
+        _why(d, f"{type(e).__name__}: {e}")
 
 
 def stop_reason(d, last_line):
@@ -387,43 +437,11 @@ def stored_since(d, ts):
         return False
 
 
-SENTENCE = re.compile(r"(?<=[.!?？])\s+")
-ITEM = re.compile(r"^\s*(?:[-*+•]|\(?\w{1,2}[.)])\s")
-NUMBERED = re.compile(r"(?<!\w)\(?\d{1,2}[.)]\s")
-NAMES = re.compile(r"\bQ[1-9]\d{0,8}\b")
-
-
-def without_queued(d, text, head):
-    """`text` without the sentences that name a question waiting in the queue, and without a list's title (`head`: the
-    pattern) of which nothing else is left. The rest is judged as ever, so a new question beside a queued one is seen."""
+def waiting(d, names):
+    """{id: its entry} of those among `names` that stand in the queue of pane dir `d`'s home without a taken answer."""
     try:
-        named = set(NAMES.findall(text))
-        if not named:
-            return text
-        home, live = home_of(d), set()
-        for q in named:
-            if (read(path_of(home, q)) or {}).get("state") in (OPEN, ANSWERED):
-                live.add(q)
-        if not live:
-            return text
-
-        def queued(s):
-            hits = [q for q in NAMES.findall(s) if q in live]
-            return bool(hits) and len(NUMBERED.findall(ITEM.sub("", s, count=1))) <= len(hits)
-        lines, gone = text.split("\n"), set()
-        for i, line in enumerate(lines):
-            left = [s for s in SENTENCE.split(line) if not queued(s)]
-            if len(left) != len(SENTENCE.split(line)):
-                lines[i] = " ".join(left)
-                if not NUMBERED.sub("", ITEM.sub("", lines[i])).strip(" -*_"):
-                    lines[i] = ""
-                    gone.add(i)
-        for i, line in enumerate(lines):
-            if i in gone or not line.strip() or not head.match(line.lower().strip().lstrip("#* ")):
-                continue
-            below = [k for k in range(i + 1, len(lines)) if k in gone or lines[k].strip()]
-            if below and below[0] in gone and not next((ITEM.match(lines[k]) for k in below if k not in gone), None):
-                lines[i] = ""
-        return "\n".join(lines)
-    except Exception:  # noqa: BLE001 - judged whole
-        return text
+        home = home_of(d)
+        found = {q: read(path_of(home, q)) or {} for q in names}
+        return {q: e for q, e in found.items() if e.get("state") in (OPEN, ANSWERED)}
+    except Exception:  # noqa: BLE001 - the message is judged whole
+        return {}

@@ -39,7 +39,8 @@ def run(tmp_path, by, job):
 
 def test_store_spool_off_commands_load_and_write_nothing_of_it(tmp_path):
     h, _ = run(tmp_path, "shell", "")
-    assert not [x for x in ("spool", "store", "logs/inbox") if (h / x).exists()]
+    assert not [x for x in ("spool", "logs/inbox") if (h / x).exists()]
+    assert {x.name for x in (h / "store").glob("*")} <= {"freeze.lock"}       # each write takes it (`store_freeze`)
 
 
 def test_store_spool_off_a_line_is_the_line_of_today_also_a_workers(tmp_path):

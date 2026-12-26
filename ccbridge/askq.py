@@ -14,7 +14,7 @@ import os
 import re
 import time
 
-from . import askq_file, config, orch_give, orch_ident, orch_owner, orch_person, tasks
+from . import askq_file, config, orch_give, orch_ident, orch_owner, orch_person, store_freeze, tasks
 from .askq_file import ANSWERED, OPEN, TAKEN, WITHDRAWN, now_iso
 from .orch_base import OrchestratorError, refuse_inside_worker
 
@@ -77,7 +77,7 @@ def untaken(owner):
 def _change(qid, expected, change):
     """`change(entry)` -> new fields, under the lock, when its state is one of `expected`. -> the entry as written."""
     home = _home()
-    with askq_file.locked(home):
+    with store_freeze.write(askq_file.root(home)), askq_file.locked(home):
         e = get(qid)
         if e["state"] not in expected:
             raise OrchestratorError(f"refused: {e['id']} is {e['state']}" + (f" (since {e['answered_at']})" if e.get("answered_at")
@@ -122,11 +122,10 @@ def _my_task(ref, me):
     return t.id, orch_owner.plan_id_of(t.data) or ""
 
 
-def _newest_plan(me):
-    """The open plan of `me` with the newest hand-out, "" without one."""
+def _newest_plan(me, repo):
+    """The open plan of `me` with the newest hand-out, as the hook picks it: a pane's only in its `repo`. "" without one."""
     from . import askq_phase
-    mine = {p: x for p, x in askq_phase._plans().items() if x["owner"] == me}
-    return max(mine, key=lambda p: (mine[p]["handed"] or 0, mine[p]["made"] or 0, p), default="")
+    return askq_file.phase({"plans": askq_phase._plans(), "goals": {}}, me, repo or "")[1]
 
 
 def _pane_dir():
@@ -146,7 +145,8 @@ def add(text, options=(), *, header="", multi=False, parks="", task=None, plan=N
         if pid and pid != given:
             raise OrchestratorError(f"refused: task {tid} belongs to plan {pid}, not to {given}")
         pid = given
-    pid, repo, d = pid or _newest_plan(me), orch_ident.whoami()[1], _pane_dir()
+    repo, d = orch_ident.whoami()[1], _pane_dir()
+    pid = pid or _newest_plan(me, repo)
     if not repo:
         repo = (_plan({"plan": pid}).data.get("repo") if pid else "") or ""
     try:
@@ -155,7 +155,7 @@ def add(text, options=(), *, header="", multi=False, parks="", task=None, plan=N
         raise OrchestratorError(f"refused: {e}") from None
     pane = int(me[-1]) if orch_ident.is_pane(me) else None
     home = _home()
-    with askq_file.locked(home):
+    with store_freeze.write(askq_file.root(home)), askq_file.locked(home):
         got, made = askq_file.store(home, [q], repo=repo, pane=pane, plan=pid, task=tid, asked_by=me, parks=_parks(parks))
         if d:                                         # the Stop hook: this pane did what it was told
             at = askq_file.pane_file(home, d)
@@ -224,7 +224,7 @@ def _each(fits, fields):
     home, out = _home(), []
     if not os.path.isdir(askq_file.root(home)):
         return out
-    with askq_file.locked(home):
+    with store_freeze.write(askq_file.root(home)), askq_file.locked(home):
         for e in askq_file.entries(home):
             if fits(e):
                 out.append(dict(e, **fields))
@@ -255,10 +255,13 @@ def _person():
 
 
 def _nobodys_session():
-    """Refuse under a pane's host, a job, a REQ background run or a Claude Code session, whoever calls."""
+    """Refuse under a pane's host, a job, a REQ background run or a Claude Code session, and an app chat that says its name."""
     refuse_inside_worker()
     if orch_ident._pane_caller() or orch_ident.worker_above():
         raise OrchestratorError("refused: this process runs under a pane or a worker job; only Ve answers a question")
+    me = orch_ident.identity()
+    if me != orch_ident.UNKNOWN:
+        raise OrchestratorError(f"refused: only Ve answers a question; this process acts for {me}")
 
 
 def _choice(e, choice):

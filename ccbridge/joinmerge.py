@@ -20,7 +20,7 @@ import os
 import re
 import subprocess
 
-from . import box, commit_author, gitsafe, jobs, mergeq, mergeq_clones, orch_person, resources, review_need, review_steps, stopall, tasks, watch_round, worktree
+from . import box, commit_author, gitsafe, jobs, mergeq, mergeq_clones, orch_person, resources, review_need, review_steps, stopall, store_freeze, tasks, watch_round, worktree
 from .orch_base import WORKER_OPEN, OperationFailed, OrchestratorError, ledger_state, refuse_inside_worker
 
 _content = gitsafe.content
@@ -136,8 +136,9 @@ def refusal(t, commit=True):
     return None
 
 
+@store_freeze.whole
 def stage(t):
-    """Stage what the worker resolved, after `refusal` had no reason. -> output lines."""
+    """Stage what the worker resolved, after `refusal` had no reason. `whole`: a freeze refuses it before git acts. -> output lines."""
     wd = _worktree(t)
     if not wd or not os.path.lexists(os.path.join(wd, ".git")):
         return []
@@ -298,13 +299,16 @@ def _merge(t, cfg):
     return out + [f"merged {name} {main[:10]} without a conflict; the merge is staged: {ready}"], None, main
 
 
-def _locked(t, cfg):
-    """`_merge` under the start lock. -> its three results and what it wrote raw (`_raw`)."""
+def _locked(t, cfg, done=lambda out, files, main: None):
+    """`_merge` under the start lock, and `done` with its results: an import takes that lock before it freezes, so none begins between the merge and
+    what the task says of it (`store_freeze.whole` here would wait for an import that waits for it). -> the three results and what it wrote raw (`_raw`)."""
     try:
         with resources.lock(), watch_round.anew(), gitsafe.always():
             out, files, main = _merge(t, cfg)
             raw = _raw(t.data["workdir"], main)
-            return out + ([raw] if raw else []), files, main, raw
+            out += [raw] if raw else []
+            done(out, files, main)
+            return out, files, main, raw
     except (worktree.GitError, review_need.GitError, gitsafe.Unsafe, subprocess.SubprocessError) as e:
         raise OperationFailed(f"main was not brought into {t.id}: {e}\nNothing is lost; run `ccbridge task join-main {t.id}` again "
                               "when that is repaired") from e
@@ -343,9 +347,11 @@ def bring(t, cfg, note="", window=True):
     orch_person.refuse(t)
     orch_merge.owners_only(t, "brings main into it")
     stopall.refuse()
-    out, files, main, raw = _locked(t, cfg)
-    t.note("join-main:\n" + "\n".join(out))
-    t.log_decision("task join-main", t.id, f"main={main[:12]}; conflict in {_names(files) if files else 'nothing'}", "")
+
+    def done(out, files, main):
+        t.note("join-main:\n" + "\n".join(out))
+        t.log_decision("task join-main", t.id, f"main={main[:12]}; conflict in {_names(files) if files else 'nothing'}", "")
+    out, files, main, raw = _locked(t, cfg, done)
     return out + (_start(t, cfg, files, main, raw, note, window) if files else [])
 
 

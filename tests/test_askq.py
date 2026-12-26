@@ -15,8 +15,8 @@ from pathlib import Path
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-from ccbridge import (askq, askq_file, askq_phase, cli, config, orch_adopt, orch_base, orch_goals, orch_ident,  # noqa: E402
-                      orch_tasks, rulepack, tasks, termhook)
+from ccbridge import (askq, askq_file, askq_phase, askq_text, cli, config, orch_adopt, orch_base, orch_goals, orch_ident,  # noqa: E402
+                      orch_tasks, rulepack, store, tasks, termhook)
 
 HOOK = str(Path(termhook.__file__))
 ME, OTHER, APP = "repoA/p1", "repoA/p2", "app:x"
@@ -78,7 +78,7 @@ class World:
         return json.loads(((d or self.d) / "activity.json").read_text())
 
     def why(self):
-        at = Path(askq_file.pane_file(self.home, self.d, "why"))
+        at = self.d / askq_file.WHY
         return json.loads(at.read_text())["why"] if at.exists() else ""
 
     def asked(self, text="Which port?", **kw):
@@ -214,6 +214,21 @@ def test_askq_card_of_three_makes_three_entries(w):
     assert "Q1, Q2, Q3" in why and [e["text"] for e in askq.every()] == ["a?", "b?", "c?"]
 
 
+def test_askq_new_belongs_to_the_plan_of_its_repository(w):
+    mine, _t = w.plan()
+    there = w.tmp / "x" / "repoA"                                    # its folder has the same name, so its pane has too
+    (there / ".git").mkdir(parents=True)
+    other = tasks.new_task("other", mode="plan", repo=str(there), workdir=str(there), owner=ME)
+    other.update(status="active")
+    t = tasks.new_task("other task", repo=str(there), plan=other.id, owner=ME)
+    t.update(status="queued", queued_ts=time.time() + 60)            # the newer hand-out
+    w.asked()
+    assert askq.get("Q1")["plan"] == mine.id
+    w.be(APP)
+    p, _t = w.plan(owner=APP, title="the chat's")                    # an app chat has no repository of its own
+    assert askq.add("Which name?", OPTS)[0]["plan"] == p.id
+
+
 def test_askq_same_open_question_once(w):
     w.plan()
     assert denied(w.card()) and "Q1" in denied(w.card(question(" Which  port?")))
@@ -315,6 +330,47 @@ def test_askq_killed_hook_question_is_withdrawn_after_its_dialog(w):
     assert askq.get("Q1")["state"] == "open"
     w.hook("askdone", {"tool_use_id": "callX"})
     assert askq.get("Q1")["state"] == "withdrawn"
+    # the same question again, which the hook cannot store: Ve answers it in the dialog, so the first one is settled too
+    assert denied(w.card(call="A"))
+    w.be(ME)
+    other, answered = w.asked("Which name?"), w.asked("Which host?")
+    w.confirmed()
+    askq.answer(answered, ["1"])
+    card = {"tool_use_id": "B", "tool_input": {"questions": [question(), question("Which host?"), question(options=[{}]), 3]}}
+    w.hook("askdone", dict(card, tool_input={"questions": [question(options=[])]}))       # other options: another question
+    w.hook("askdone", card, d=w.pane(2))                                                   # another pane's
+    assert askq.get("Q2")["state"] == "open"
+    with open(Path(askq_file.root(w.home)) / "queue.lock", "a") as fh:
+        fcntl.flock(fh, fcntl.LOCK_EX)
+        assert w.card(call="B") is None
+    w.hook("askdone", card)
+    assert (askq.get("Q2")["state"], askq.get("Q2")["why"]) == ("withdrawn", "Ve answered the same question in a dialog")
+    assert (askq.get(other)["state"], askq.get(answered)["state"]) == ("open", "answered")
+
+
+def test_askq_unanswered_dialog_keeps_the_waiting_question(w):
+    w.plan()
+
+    def after(call, response, *card, earlier=True):
+        """The state of "Which port?", stored by an earlier call (or by this one), once this dialog ended with `response`."""
+        assert denied(w.card(call=call + "-earlier" if earlier else call))
+        qid = askq.every()[-1]["id"]
+        w.hook("askdone", {"tool_use_id": call, "tool_input": {"questions": list(card) or [question()]}, "tool_response": response})
+        state = askq.get(qid)["state"]
+        if state == "open":                                          # the next case stores its own
+            w.be(ME)
+            askq.withdraw(qid, "next case")
+        return state
+
+    port, host = {"Which port?": "Port 1"}, {"Which host?": "Port 1"}
+    for i, earlier in enumerate((True, False)):
+        assert after(f"a{i}", {"answers": port}, earlier=earlier) == "withdrawn"
+        assert after(f"b{i}", {"answers": {}, "response": "take the first"}, earlier=earlier) == "withdrawn"
+        assert after(f"c{i}", {"answers": {}}, earlier=earlier) == "open"
+        assert after(f"d{i}", {"answers": port, "afkTimeoutMs": 60000}, earlier=earlier) == "open"      # it answered itself
+        assert after(f"e{i}", {"answers": host}, question(), question("Which host?"), earlier=earlier) == "open"
+        assert after(f"f{i}", {"answers": {"Which port?": " "}}, earlier=earlier) == "open"
+        assert after(f"g{i}", "closed", earlier=earlier) == "open"
 
 
 def test_askq_unreadable_state_keeps_the_last_phase(w):
@@ -347,6 +403,81 @@ def test_askq_number_without_the_database(w):
     assert "Q2" in denied(w.card(question("b?")))
     os.unlink(askq_file.path_of(w.home, "Q2"))
     assert "Q3" in denied(w.card(question("c?")))                    # a number is never given twice
+
+
+# `ccbridge store import` freezes the state (`store_freeze`)
+def queue_files(w):
+    return {p.name: p.read_bytes() for p in Path(askq_file.root(w.home)).iterdir()}
+
+
+@pytest.fixture
+def frozen(w):
+    """One waiting question, one with an answer, then the freeze. -> what the queue's folder held."""
+    p, _t = w.plan()
+    w.asked("a?")
+    w.asked("b?")
+    w.confirmed()
+    askq.answer("Q2", ["Port 2"])
+    w.be(ME)
+    w.p = p
+    (w.home / "store").mkdir(exist_ok=True)
+    (w.home / "store" / "freeze").write_text(json.dumps({"why": "ccbridge store import"}))
+    return queue_files(w)
+
+
+def test_askq_hook_in_a_freeze_opens_the_dialog(w, frozen):
+    at = time.monotonic()
+    with open(w.home / "store" / "freeze.lock", "a") as fh:          # as the import holds it
+        fcntl.flock(fh, fcntl.LOCK_EX)
+        assert w.card(question("c?")) is None
+    assert time.monotonic() - at < askq_file.LIMIT_S                 # it does not wait for the import's end
+    assert "frozen" in w.why() and w.activity()["ask"] == "question" and queue_files(w) == frozen
+    (w.home / "store" / "freeze").unlink()
+    assert "Q3" in denied(w.card(question("c?")))
+
+
+def test_askq_dialog_opened_in_a_freeze_changes_no_entry(w):
+    w.plan()
+    assert denied(w.card(call="callX"))
+    was = queue_files(w)
+    (w.home / "store" / "freeze").write_text("{}")
+    w.hook("askdone", {"tool_use_id": "callX"})
+    assert queue_files(w) == was
+
+
+@pytest.mark.parametrize("act", [
+    lambda w: askq.add("c?", OPTS), lambda w: askq.note("Q1", parks="x"), lambda w: askq.withdraw("Q1", "why"), lambda w: askq.take("Q2"),
+    lambda w: askq.plan_closed(w.p), lambda w: askq.record_answer("Q1", ["Port 2"], "", "ve", "app")],
+    ids=["new", "note", "withdraw", "take", "plan closed", "answer"])
+def test_askq_command_in_a_freeze_is_refused(w, frozen, act):
+    w.be(orch_ident.UNKNOWN if act.__code__.co_names[1] == "record_answer" else ME)
+    with pytest.raises(store.StoreError, match="nothing was written.*has frozen"):
+        act(w)
+    assert queue_files(w) == frozen
+
+
+def test_askq_phase_file_stays_in_a_freeze(w, frozen):
+    askq_phase.refresh(made=ME)
+    assert queue_files(w) == frozen
+
+
+def test_askq_import_waits_for_a_hook_that_writes(w, monkeypatch):
+    w.plan()
+    real, free = askq_file.write, []
+
+    def look(path, doc):
+        with open(w.home / "store" / "freeze.lock", "a") as fh:
+            try:
+                fcntl.flock(fh, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                free.append(path)
+            except BlockingIOError:
+                pass
+        real(path, doc)
+    monkeypatch.setattr(askq_file, "write", look)
+    assert refuse_here(w)[0] and not free
+    askq.note("Q1", parks="x")
+    askq_phase.refresh()
+    assert not free
 
 
 def test_askq_hooks_at_once_get_their_own_numbers(w):
@@ -418,17 +549,78 @@ def test_askq_block_without_ask_new_stays_marked(w):
     assert w.activity()["ask"] == "asked"                            # what it stored earlier excuses nothing
 
 
-@pytest.mark.parametrize("text, silent", [
+NAMED = [
     ("Waiting for Ve: Q1", True), ("Waiting for Ve:\n- Q1 the port\n- Q2: which name?", True), ("Chờ Ve:\n\n1. Q1\n2. Q2", True),
-    ("Waiting for Ve: Q1, Q2.", True),
+    ("Waiting for Ve: Q1, Q2.", True), ("Waiting for Ve: Q1, Q2?", True), ("Waiting for Ve:\n- Q2: which name, foo or bar?", False),
+    ("Waiting for Ve:\n- **Q2** (the name) - Port 1, or Port 2?", True), ("Which name, Q2?", True),
+    ("Q1 is queued, the rest goes on.", True), ("Q1 is queued, I need your decision.", True),
+    ("Q1 is queued, should I also push it?", False), ("Q1 is queued - may I delete the old backups now?", False),
+    ("Q1 and Q2 are queued; should I also push it?", False), ("Should I also push it, now that Q1 is queued?", False),
+    ("Should I push it while Q1 is queued?", False), ("May I delete the old backups while Q1 waits?", False),
+    ("Q1 is queued and should I also push it?", False), ("Q1 is queued (should I also push it?)", False),
+    ("Q1 is queued: should I push it?", False), ("Em có nên push luôn trong lúc Q1 đang chờ không?", False),
+    ("Waiting for Ve:\n- Q1, and approve the merge", False), ("Waiting for Ve:\n- Q1 and also Q2", True),
+    ("Waiting for Ve:\n- Q1 and approve the merge\n- Q2", False), ("Q1 is queued, and the rest goes on.", True),
     ("Q1 is queued. Should I also push it?", False), ("Waiting for Ve:\n- Q1 the port\n- approve the merge", False),
-    ("Waiting for Ve: (1) Q1 the port, (2) approve the merge", False), ("Waiting for Ve:\n- Q9 nobody knows\n- Q8", False)])
-def test_askq_only_queued_ids_are_no_question(w, text, silent):
+    ("Waiting for Ve: (1) Q1 the port, (2) approve the merge", False), ("Waiting for Ve:\n- Q9 nobody knows\n- Q8", False),
+    ("Waiting for Ve:\n- approve the merge, and Q1", False), ("Waiting for Ve:\n- approve the merge and Q1", False),
+    ("Waiting for Ve:\n- approve it and also **Q1**", False), ("Waiting for Ve:\n- approve the merge & your answer to Q1", False),
+    ("Chờ Ve:\n- duyệt merge và Q1", False), ("Waiting for Ve:\n- Q1 & approve the merge", False),
+    ("Waiting for Ve:\n- Q1 (and approve the merge)", False), ("Waiting for Ve:\n- Q1 (the port) and approve the merge", False),
+    ("Waiting for Ve:\n- Q1 (Which port?)", True), ("Waiting for Ve:\n- Q1 (the port, and the host)", True),
+    ("Waiting for Ve:\n- **Q1** (the port, and the host)\n- Q2 (Which name?)", True),
+    ("Waiting for Ve:\n- your answers to Q1 and Q2", True), ("Waiting for Ve:\n- also your answer to Q1", True),
+    ("Waiting for Ve:\n- Q1 the port and Q2 the name", True), ("Waiting for Ve:\n- your answer and decision on Q1", True),
+    # any word that is not known keeps the sentence: in brackets, in front of an id, without an "and"
+    ("Q1 (still open, shall I merge meanwhile?)", False), ("Q1 (still open - may I push to main meanwhile?)", False),
+    ("Q1 (còn việc gộp thì sao, bạn đồng ý không?)", False), ("Q1 (the port) - may I push?", False),
+    ("Q1 (queued): shall I merge now?", False), ("Waiting for Ve:\n- approve the merge and give your answer to Q1", False),
+    ("Waiting for Ve:\n- approve the merge and then answer Q1", False), ("Chờ Ve:\n- duyệt gộp và cho biết Q1", False),
+    ("Waiting for Ve:\n- approve the merge, Q1", False), ("Waiting for Ve:\n- Q1, approve the merge", False),
+    ("Waiting for Ve:\n- Q1: the port, and approve the merge", False), ("Waiting for Ve:\n- Q1 (the port; approve the merge)", False),
+    ("Waiting for Ve:\n- Q1, open the port", False), ("Waiting for Ve:\n- Q1 and port 2", False),
+    ("Waiting for Ve:\n- Q1 (the merge)", False), ("Q1 (the port, the merge?)", False), ("Waiting for Ve:\n- Q1 and Q9", False),
+    ("Waiting for Ve:\n- your decision and Q1", False),
+    ("Waiting for Ve:\n- the port (Q1) and the name (Q2)", True), ("Waiting for Ve:\n- please answer Q1 and Q2", True),
+    ("Q1 is queued and waiting for your answer; I go on with the rest.", True), ("Q1 (Which port?) is still open.", True),
+    ("Q1 và Q2 vẫn chờ bạn trả lời.", True), ("Chờ Ve:\n- câu trả lời cho Q1", True),
+    # below a waiting id: the item goes on, or a block follows; a paragraph of its own after the list is no part of it
+    ("Waiting for Ve:\n- Q1 the port\n  and approve the deploy", False), ("Chờ Ve:\n- Q1\n  và duyệt việc gộp", False),
+    ("Waiting for Ve:\n- Q1 the port\nand approve the deploy", False), ("Waiting for Ve:\n- Q1\n\n  approve the deploy", False),
+    ("Waiting for Ve:\n- Q1\n  and Q2\n  and approve the deploy", False), ("Waiting for Ve:\n- Q1\n  and Q2", True),
+    ("Waiting for Ve:\n- Q1\n- Q2\n  and approve the deploy", False),
+    ("Waiting for Ve:\n- Q1\n```\nsudo systemctl restart app\n```", False),
+    ("Waiting for Ve:\n- Q1\n\n```\nsudo systemctl restart app\n```", False),
+    ("Waiting for Ve:\n- Q1\n\n| what | who |\n|---|---|\n| approve the deploy | Ve |", False),
+    ("Waiting for Ve:\n- Q1\n\n> approve the deploy", False), ("Waiting for Ve:\n**1.** Q1\n**2.** approve the deploy", False),
+    ("Waiting for Ve:\n– Q1\n– approve the deploy", False), ("Waiting for Ve:\n**1.** Q1\n**2.** Q2", True),
+    ("Waiting for Ve:\n- Q1\n\nThe tests pass.", True), ("Waiting for Ve:\n- Q1\n\n---\nThe tests pass.", True),
+    ("Waiting for Ve:\n- Q1\n- Q2\n## The tests pass", True)]
+THROUGH_THE_HOOK = ("Waiting for Ve:\n- Q1 the port\n- Q2: which name?",
+                    "Q1 is queued, the rest goes on.", "Q1 is queued, should I also push it?",
+                    "Q1 (still open, shall I merge meanwhile?)", "Waiting for Ve:\n- approve the merge and then answer Q1",
+                    "Waiting for Ve:\n- Q1 the port\n  and approve the deploy", "Waiting for Ve:\n- Q1\n\nThe tests pass.")
+
+
+def test_askq_only_queued_ids_are_no_question(w):
+    """Every message is judged by the hook's own `asked` on the real queue; one of each kind goes through the hook itself."""
     w.plan()
     w.asked()
     w.asked("Which name?")
-    assert (w.stop(text) is None) is silent
-    assert ("blocked" in w.activity()) is not silent and w.activity()["ask"] is None
+    wrong = [text for text, silent in NAMED if bool(termhook.asked({"last_assistant_message": text}, str(w.d))) is silent]
+    assert not wrong
+    for text in THROUGH_THE_HOOK:
+        silent = dict(NAMED)[text]
+        w.hook("prompt")
+        assert (w.stop(text) is None) is silent, text
+        assert ("blocked" in w.activity()) is not silent and w.activity()["ask"] is None, text
+
+
+def test_askq_long_message_is_judged_in_time():
+    started = time.process_time()
+    for text in ("Q1 " + "is " * 20000 + "x", "still " * 20000 + "Q1", "Q1 và " + "vẫn " * 20000):
+        askq_text.without_queued(text, termhook.WAIT_HEAD, lambda names: {"Q1": {"text": "Which port?"}})
+    assert time.process_time() - started < 5
 
 
 def test_askq_plain_text_question_is_sent_to_queue(w):
@@ -496,6 +688,7 @@ def test_askq_answer_refused_in_eureka(q):
 def test_askq_answer_refused_in_app_chat(q, monkeypatch):
     q.be(APP)
     assert run("ask", "answer", "Q1", "--choice", "1")[0] == 2 and "app:x" in refused(askq.answer, "Q1", ["1"])
+    assert "acts for app:x" in refused(askq.record_answer, "Q1", ["1"], "", "ve", "app") and still_open()
     # without its name it looks like Ve's shell: then the terminal is asked, and it has none
     code = ("from ccbridge import askq, orch_base, orch_ident\n"
             "orch_ident.whoami = lambda: (orch_ident.UNKNOWN, None, 'unknown')\n"

@@ -3,7 +3,7 @@
 
 Run as a plain script (`python3 -I termhook.py EVENT PANE_DIR`, from `termlaunch.hooks()`; `termsess.start` fills in the
 dir. No env var carries it: a Bash child or worker job never learns it, review F02). Of ccbridge it loads only
-`termask.py`, `termasleep.py` and `askq_file.py`, by their path. It writes `PANE_DIR/activity.json` under the flock `activity.lock`:
+`termask.py`, `termasleep.py`, `askq_file.py` and `askq_text.py`, by path. It writes `PANE_DIR/activity.json` under the flock `activity.lock`:
 {"state": "busy"|"idle"|"waiting", "event", "at", "agents": [subagent ids running], "turn": the last prompt's
 time, "first": the session's first prompt's time, "wait_at": when a `wait` came that nothing ended yet (`termidle`)}.
 EVENT: `start` (SessionStart startup / resume / clear: idle, no agent; a `compact` one is ignored: an auto-compact
@@ -227,7 +227,8 @@ def asked(payload, d=None):
     """Did the turn that just ended ask Ve something in its last text, or end with a list of things waiting for Ve? `d`: the
     pane dir; what only names questions in the queue is neither."""
     text = _final(payload)
-    text = _queue("without_queued", d, text, WAIT_HEAD, default=text) if d and text else text
+    mod = _rules("askq_text") if d and text else None
+    text = mod.without_queued(text, WAIT_HEAD, lambda names: _queue("waiting", d, names)) if mod else text
     return plain_question(text) or wait_list(text, end=True)
 
 

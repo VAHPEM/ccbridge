@@ -11,7 +11,7 @@ import subprocess
 import sys
 import time
 
-from . import config, jobs, mergeq_store, repoid
+from . import config, jobs, mergeq_store, repoid, store_freeze
 
 RESULTS_KEEP = 40                       # results kept per repo (`merge status`, events)
 FAILING_KEEP = 50                       # failing test ids kept per result (`failing_total`: all of them)
@@ -96,6 +96,7 @@ def states(everyones=False):
     return db.states(everyones) if db else ((n, read(n)) for n in names())
 
 
+@store_freeze.whole
 def update(name, fn):
     """fn(state) under the state's flock, then written atomically. -> fn's return value."""
     d = qdir(name)
@@ -109,13 +110,14 @@ def update(name, fn):
     return out
 
 
+@store_freeze.whole
 def log_event(name, text):
     """One line in the queue's events.log (flakes, re-tests, recoveries), and in the factory's log."""
     d = qdir(name)
     if db := mergeq_store.db():
         return db.steady(lambda: db.log(name, text))
     d.mkdir(parents=True, exist_ok=True, mode=0o700)
-    with open(d / "events.log", "a", encoding="utf-8") as fh:
+    with store_freeze.write(d / "events.log"), open(d / "events.log", "a", encoding="utf-8") as fh:
         fh.write(f"{jobs.now_iso()} {text}\n")
 
 

@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """CLI: `store setup | start | status | migrate | product NAME`: the PostgreSQL server that can hold ccbridge's state (docs/design/STORE.md
-6), `share` (2.2), and `doctor_rows`; the parsers of `store backup | check | dump` (`store_backup`), `drill` (`store_drill`) and `timers`
-(`autostart_timers`). Nothing reads or writes the store while config `store` is "off" (the default).
+6), `share` (2.2), and `doctor_rows`; the parsers of `store import | export` (`cli_store_move`), `backup | check | dump` (`store_backup`),
+`drill` (`store_drill`) and `timers` (`autostart_timers`). Nothing reads or writes the store while config `store` is "off" (the default).
 
 `setup` can be run again at any time: it installs the client for this Python, writes the server's files into the stack folder (from
 deploy/postgres/), the passwords into `H/store/<role>.pass` (0600), and makes the database cluster once, in a container of its own
@@ -19,7 +19,7 @@ import sys
 import tempfile
 import time
 
-from . import config, jobs, orch_base, store, store_migrate, store_people, store_schema
+from . import cli_store_move, config, jobs, orch_base, store, store_freeze, store_migrate, store_people, store_schema
 
 STACK = "/srv/stacks/postgres"
 FILES = ("compose.yaml", "postgresql.conf", "pg_hba.conf")
@@ -215,8 +215,7 @@ def make_cluster(stack, passwords):
               "POSTGRES_HOST_AUTH_METHOD=trust", "-e", "POSTGRES_INITDB_ARGS=" + INITDB, "-v", new + ":/var/lib/postgresql", image(),
               "postgres", "-c", "listen_addresses="], "starting the setup container", 600)
         _wait_ready(name)
-        _run(["docker", "exec", "-i", name, "psql", "-X", "-q", "-v", "ON_ERROR_STOP=1", "-U", "postgres"], "making the roles",
-             input=store_migrate.roles_sql(passwords))
+        _run(["docker", "exec", "-i", name, "psql", "-X", "-q", "-v", "ON_ERROR_STOP=1", "-U", "postgres"], "making the roles", input=store_migrate.roles_sql(passwords))
         _run(["docker", "stop", "-t", "60", name], "stopping the setup container")
     finally:
         subprocess.run(["docker", "rm", "-f", name], capture_output=True, timeout=60)
@@ -376,7 +375,7 @@ def cmd_store(args):
         fn = getattr(store_drill if args.store_cmd == "drill" else store_backup, f"cmd_{args.store_cmd}")
         return store_backup.by_timer(fn, args) if getattr(args, "timer", False) else fn(args)
     return {"setup": cmd_setup, "start": cmd_start, "status": cmd_status, "migrate": cmd_migrate,
-            "product": cmd_product}[args.store_cmd](args)
+            "product": cmd_product, "import": cli_store_move.cmd_import, "export": cli_store_move.cmd_export}[args.store_cmd](args)
 
 
 def cmd_share(args):
@@ -390,6 +389,7 @@ def cmd_share(args):
 def doctor_rows(cfg, row):
     """`doctor`: while the store is off one INFO row, without a look at the server or the client; the backup's rows once one was begun."""
     from . import store_backup
+    store_freeze.doctor_row(row)
     if not store.enabled(cfg):
         there = (store.folder() / "server.json").exists()
         row("INFO", "store", "off: ccbridge keeps its state in files" + (" (a server is set up: ccbridge store status)" if there else ""))
@@ -415,6 +415,7 @@ def add_parser(sub):
     ssub.add_parser("status", help="server, schema version, memory, files; exit 1 when something is wrong")
     ssub.add_parser("migrate", help="bring the tables to this ccbridge's version, after a dump")
     ssub.add_parser("product", help="a database and a role of its own for a product").add_argument("name", metavar="NAME")
+    cli_store_move.add_parsers(ssub)
     s = ssub.add_parser("backup", help="take a base backup; starts Barman, and gives it a new place in the server's log when that is lost")
     s.add_argument("--full", action="store_true", help="a full one (else: on Sunday, the first, or when the last is a week old)")
     s.add_argument("--to", metavar="DIR", help="Barman's own folder on the backup disk (remembered)")

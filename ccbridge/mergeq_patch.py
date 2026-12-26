@@ -13,7 +13,7 @@ import subprocess
 import time
 from pathlib import Path
 
-from . import box, config, gitsafe, mergeq_guards, mergeq_store, testenv_broker, worktree
+from . import box, config, gitsafe, mergeq_guards, mergeq_store, store_freeze, testenv_broker, worktree
 
 SUITE_REC = "suite.json"
 FAIL_RE = re.compile(r"^(?:FAILED|ERROR) ([^\s\[]*\[.*?\](?= - |$)|\S+)", re.M)
@@ -112,7 +112,8 @@ def _suite_ended(wt):
     if db:
         return db.steady(lambda: db.suite(name))
     try:
-        suite_record(wt).unlink()
+        with store_freeze.write(suite_record(wt)):
+            suite_record(wt).unlink()
     except OSError:
         pass
 

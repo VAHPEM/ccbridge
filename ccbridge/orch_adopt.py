@@ -6,7 +6,7 @@ import os
 import re
 import time
 
-from . import config, jobs, orch_comm, orch_ident, repoid, tasks
+from . import config, jobs, orch_comm, orch_ident, repoid, store_freeze, tasks
 from .orch_base import OperationFailed, OrchestratorError, refuse_inside_worker
 from . import askq_phase
 
@@ -121,7 +121,8 @@ def after(args):
 # --- adopt --------------------------------------------------------------------------------------------------------
 def _unlink(path):
     try:
-        os.unlink(path)
+        with store_freeze.write(path):
+            os.unlink(path)
     except OSError:
         pass                            # `finish` finds nothing left to do
 

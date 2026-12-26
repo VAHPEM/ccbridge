@@ -28,7 +28,7 @@ import subprocess
 import time
 from pathlib import Path
 
-from . import config, jobs, proctree, repoid
+from . import config, jobs, proctree, repoid, store_freeze
 
 LEVELS = ("info", "warn", "error")
 KINDS = ("merge", "decision", "problem", "milestone", "needs-ve", "progress")   # progress: taken for old prompts, never kept
@@ -243,12 +243,13 @@ def _spend(state, by, mine):
 
 
 def _append(path, line):
-    fd = os.open(str(path), os.O_WRONLY | os.O_APPEND | os.O_CREAT | os.O_NOFOLLOW, 0o600)
-    try:
-        os.fchmod(fd, 0o600)
-        os.write(fd, line)
-    finally:
-        os.close(fd)
+    with store_freeze.write(path):
+        fd = os.open(str(path), os.O_WRONLY | os.O_APPEND | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+        try:
+            os.fchmod(fd, 0o600)
+            os.write(fd, line)
+        finally:
+            os.close(fd)
 
 
 def _size(path):

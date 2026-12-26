@@ -5,11 +5,9 @@ at once without their context mixing.
 ~/.ccbridge/tasks/<id>/
     task.json      repo, workdir (the checkout or a worktree), branch, beacon run, jobs, status
     task.lock      the flock every read-modify-write of task.json holds (`Task.update`)
-    spec.md        Ve's request, his answers to the upfront questions, scope, done criteria (the
-                   orchestrator writes it before the start; the worker gets it in its system prompt)
+    spec.md        Ve's request, the answers to the upfront questions, scope, done criteria (in the worker's system prompt)
     checklist.md   the beacon checklist the run was created from
-    decisions.md   append-only: every question / verification the orchestrator settled, and why
-    progress.md    append-only: the orchestrator's notes at each check-in
+    decisions.md   append-only: every question / verification the orchestrator settled, and why; progress.md: its notes
 
 Config `store` "on": all of these are rows of PostgreSQL (`store_tasks`), behind the same methods; the folder keeps what stays a file.
 """
@@ -23,7 +21,7 @@ import tempfile
 import time
 from pathlib import Path
 
-from . import config, jobs, localmodel, repoid, watch_round
+from . import config, jobs, localmodel, repoid, store_freeze, watch_round
 from .orch_trailers import tilde
 
 FINAL = ("done", "abandoned")
@@ -36,15 +34,16 @@ _switch = {"sig": None, "on": False}
 def on():
     """Config `store` is "on". Asked at every read: once in a round (`watch_round`), else config.json is read again only when it changed.
     One that cannot be loaded but says "on" is "on"; else it leaves the answer this process has: never "off" after "on", those writes would go to files."""
+    store_freeze.settled()              # a runner waits for the end of an import first
     kept = watch_round.kept()
     if kept is None:
-        return _on()
+        return on_now()
     if "store" not in kept:
-        kept["store"] = _on()
+        kept["store"] = on_now()
     return kept["store"]
 
 
-def _on():
+def on_now():
     p = config.path()
     try:
         st = os.stat(p)
@@ -105,6 +104,7 @@ class Task:
         with watch_round.fresh():
             return self.data
 
+    @store_freeze.whole
     def update(self, _change=None, **fields):
         """Read, change, write task.json under its flock (`task.lock`), so two ccbridge processes never drop each
         other's fields. `_change(data)`: a change computed from the current data inside the lock."""
@@ -206,7 +206,7 @@ class Task:
         if self._stored(name):
             _store().write(self, name, text)
         else:
-            self.p(name).write_text(text, encoding="utf-8")
+            store_freeze.put_text(self.p(name), text)
 
     @contextlib.contextmanager
     def as_file(self, name):
@@ -250,11 +250,12 @@ class Task:
         except OSError:
             return 0.0
 
+    @store_freeze.whole
     def append(self, name, text):
         if self._stored(name):
             _store().append(self, name, text)
             return
-        with open(self.p(name), "a", encoding="utf-8") as fh:
+        with store_freeze.write(self.p(name)), open(self.p(name), "a", encoding="utf-8") as fh:
             fh.write(text.rstrip("\n") + "\n")
 
     def log_decision(self, op, target, text, why, attr=True):
@@ -339,6 +340,7 @@ def new_task(title, task_id=None, draft=False, **data):
             with t.drafting():
                 t.save()
         return t
+    store_freeze.look()                 # before the folder
     root = config.tasks_dir()
     root.mkdir(parents=True, exist_ok=True, mode=0o700)
     for i in range(1 if task_id else 100):
@@ -353,7 +355,7 @@ def new_task(title, task_id=None, draft=False, **data):
         jobs.write_json(t.p("task.json"), dict(data, id=t.id, title=title, status="new", jobs=[],
                                                created=jobs.now_iso(), created_ts=time.time()))
         for name in ("decisions.md", "progress.md"):
-            t.p(name).write_text(f"# {name[:-3]} — {title} ({t.id})\n", encoding="utf-8")
+            store_freeze.put_text(t.p(name), f"# {name[:-3]} — {title} ({t.id})\n")
         return t
     raise RuntimeError("could not allocate a task directory")
 

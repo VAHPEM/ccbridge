@@ -19,7 +19,7 @@ import json
 import os
 import time
 
-from . import config, eureka_docs, jobs, repoid_now, tasks
+from . import config, eureka_docs, jobs, repoid_now, store_freeze, tasks
 
 
 @contextlib.contextmanager
@@ -205,7 +205,8 @@ def clear_waiting(real, pid=7) -> None:
     if tasks.on():
         return eureka_docs.clear(os.path.realpath(real), pid)
     try:
-        os.unlink(_marker(real, pid))
+        with store_freeze.write(_marker(real, pid)):
+            os.unlink(_marker(real, pid))
     except OSError:
         pass
 

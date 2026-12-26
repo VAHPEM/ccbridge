@@ -10,7 +10,7 @@ import contextlib
 import os
 import time
 
-from . import askq_file, config
+from . import askq_file, config, store_freeze
 
 QUEUED = ("queued", "waiting_req")      # handed out, no job yet
 
@@ -62,7 +62,7 @@ def refresh(made=None):
             return
         from . import orch_ident
         home = config.refuse_forbidden_home("the question queue")
-        with askq_file.locked(home, name="phase.lock"):
+        with store_freeze.write(askq_file.root(home)), askq_file.locked(home, name="phase.lock"):
             path = os.path.join(askq_file.root(home), "phase.json")
             try:
                 was = askq_file.read(path) or {}
@@ -75,8 +75,9 @@ def refresh(made=None):
                 doc = dict(was, made=new, stale=f"{type(e).__name__}: {e}"[:300])
             askq_file.write(path, doc)
     except (Exception, SystemExit):  # noqa: BLE001 - never the command's failure
-        with contextlib.suppress(Exception):            # an old file must not pass for a new one
-            os.unlink(os.path.join(askq_file.root(config.home()), "phase.json"))
+        path = os.path.join(askq_file.root(config.home()), "phase.json")
+        with contextlib.suppress(Exception), store_freeze.write(path):  # an old file must not pass for a new one; frozen: it is not old
+            os.unlink(path)
 
 
 def handed(got):

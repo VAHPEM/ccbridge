@@ -14,6 +14,7 @@ import pytest
 
 from ccbridge import (cli, cli_watch, config, eureka_role, eureka_store as store, jobs, orch_ident, orch_reqbg,
                       orchestrator, procenv, proctree, reqbg_proc, reqbg_stopall, stopall, stopall_bg)
+import eureka_put
 from mac_only import mac_only
 from run_sandbox import run_sandbox
 from test_stopall import env  # noqa: F401  (the fixture)
@@ -292,7 +293,7 @@ def test_pause_logged_in_history_log_tab_and_one_watch_line_each(bgenv, monkeypa
     h = [x for x in store.read_req(rid)["history"] if x.get("bg") == "pause"]
     assert len(h) == 1 and h[0]["by"] == OWNER and h[0]["why"] == "Ve needs the Mac now" and \
         h[0]["ve_words"] == "dừng lại đi"
-    logged = "".join(p.read_text() for p in (config.home() / "logs").rglob("*.jsonl"))
+    logged = "\n".join(eureka_put.logged(config.home()))
     assert "background run pipe was paused by app:wag" in logged
     code, out, err = run_cli("req", "show", rid)
     assert code == 0, err

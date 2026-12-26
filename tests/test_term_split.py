@@ -26,7 +26,7 @@ MAX_LINES = 500
 HOOKS = """createTerm PANES AUTOSTART MAX_CLAUDE MAX_SHOWN EUREKA_PANE cards layoutClass plusLimit restartCuts NOT_SLASH MODELS
 EFFORTS CTX_AMBER CTX_RED CTX_TIP NOT_INSTALLED LOCKED OPEN_CMD THEME_VARS paneDef validKey termHash shortPath
 normalizeRepos orderRepos renameLine normalizeWaiting waitText waitSig normalizeQuiet quietText quietSig normalizeRunning runningText runningSig countText normalizeSlots slotMarks marksText machineFigures filterRepos normalizePanes paneState fmtTokens
-ctxLevel retryDelay clampSize wsUrl parseServerText themeFrom makeAdapter""".split()
+ctxLevel retryDelay clampSize parseServerText themeFrom makeAdapter""".split()
 
 
 class TermSplitFiles(WebBase):
@@ -62,7 +62,7 @@ class TermSplitFiles(WebBase):
         for name in TERM_JS[1:]:
             js = code_only(read(name))
             pure, app = names(r"const \{([^}]*)\} = L;", js), names(r"const \{([^}]*)\} = A;", js)
-            self.assertTrue(pure and app, name)
+            self.assertTrue(app or "L.parts.push" in js, name)      # a part may need nothing of either (term_pace)
             self.assertEqual(pure - logic, set(), name)
             self.assertEqual(app - have, set(), name)
             later |= set(re.findall(r"\bA\.(\w+)", js))

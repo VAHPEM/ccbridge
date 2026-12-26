@@ -289,10 +289,10 @@ class TestRenameNamesake(Base):
         self.assertTrue(fired)
         self.assertTrue(os.path.isdir(self._r["path"]))
 
-    def _panes(self):
+    def _panes(self, key=0):
         self._r = termrepos.create(str(self.work))
         old, new = self._r["path"], str(self.work / "p")
-        key, nkey = termrepos.pane_keys(old)[0], termrepos.pane_keys(new)[0]
+        key, nkey = termrepos.pane_keys(old)[key], termrepos.pane_keys(new)[key]
         dirs = {}
         for pane in (1, 2):
             d = termrepos.pane_dir_path(key, pane)
@@ -309,7 +309,7 @@ class TestRenameNamesake(Base):
                 self.assertEqual(json.loads((d / f).read_text())["repo"], self._r["path"])
 
     def test_termrename_pane_dir_move_failing_midway_undoes_the_earlier_ones(self):
-        dirs = self._panes()
+        dirs = self._panes(key=1)                          # under the path; those under the repo's id stay where they are
         second = list(dirs)[1]
         self._fail_midway(termrename.os, "rename", lambda a, b: str(a) == str(second))
         self._assert_panes_back(dirs)

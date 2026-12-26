@@ -39,7 +39,7 @@ def _whose(owner):
 
 
 def facts(repo, cfg, packed=True, owner=None):
-    name = termlaunch.repo_name(repo)
+    name = termlaunch.files_name(repo)
     lines = [
         "# Facts for this session (generated at launch)",
         f"- Repository: **{name}** at `{repo}` (your working directory).",
@@ -112,7 +112,7 @@ def command(repo, cfg=None, resume=False, first=None, owner=None):
     Claude Code stored none), else a fresh one; a fresh one's initial prompt ends with `first` (handoff, message)."""
     from .cli_base import find_claude
     cfg = cfg if cfg is not None else config.load()
-    notes_dir(termlaunch.repo_name(repo)).mkdir(parents=True, exist_ok=True)
+    notes_dir(termlaunch.files_name(repo)).mkdir(parents=True, exist_ok=True)
     sid, stored = termlaunch.session_for(repo, eureka_ids.of_owner(owner), fresh=not resume)   # its own conversation
     head = [find_claude(cfg), "--permission-mode", termlaunch.PERMISSION_MODE,
             # NO_TOOLS: it asks its orchestrator (`req ask`), never Ve; plus what an orchestrator never uses

@@ -11,7 +11,7 @@ import re
 import shlex
 import shutil
 
-from . import box, config, jobs, ledgerio, localmodel, review_check, review_need, review_snap, review_steps, tasks
+from . import box, config, jobs, ledgerio, localmodel, orch_owner, review_check, review_need, review_snap, review_steps, tasks, testenv_broker
 from .orch_base import OperationFailed, OrchestratorError, refuse_inside_worker
 from .orch_finish import droppings_in, finish_task
 from .orch_problems import _norm, _state, add_problem, set_verify
@@ -143,10 +143,12 @@ def review_new(cfg, impl, focus="", tests=(), model="", window=True, base="", si
     except OSError as e:
         review_snap.drop(impl, rid)
         raise OrchestratorError(f"refused: the pre-review snapshot failed ({e}); nothing was created")
+    owner = orch_owner.effective_owner(impl)      # the review belongs to the reviewed task's owner, not the caller
     try:
         t, lines = create_task(cfg, d.get("repo") or d["workdir"], title, spec, review_checklist(ids), worktree_mode="yes",
                                model=model or "", window=window, plan=d.get("plan"), no_ab=True, task_id=rid,
-                               extra={"review_of": impl.id, **({"review_base": base} if base else {}),
+                               extra={"review_of": impl.id, **({"owner": owner} if owner else {}),
+                                      **({"review_base": base} if base else {}),
                                       **({"review_since": since["rev"]} if since else {}),
                                       **({"billing": billing} if billing else {}), **({review_steps.ASKED: rec} if rec else {})})
     except BaseException:
@@ -190,11 +192,12 @@ def _copied(dest):
 
 def _copy(src, dest):
     """review/ without the reviewer's copy of the tree (`review/tree/`) and a `pre/` into the dossier, once, next to
-    the pre-review snapshot (`review_snap`); `findings.json` last, as the marker."""
+    the pre-review snapshot (`review_snap`); `findings.json` last, as the marker. No sockets, FIFOs or devices."""
     if _copied(dest):
         return False
     shutil.copytree(src, dest, symlinks=True, dirs_exist_ok=True, ignore=lambda d, names: [
-        n for n in names if os.path.samefile(d, src) and n in ("tree", "pre", "findings.json")])
+        n for n in names if os.path.samefile(d, src) and n in ("tree", "pre", "findings.json")]
+        + review_snap.special(d, names))
     tmp = os.path.join(dest, "findings.json.tmp")
     shutil.copy2(os.path.join(src, "findings.json"), tmp)
     os.replace(tmp, os.path.join(dest, "findings.json"))
@@ -223,11 +226,12 @@ REPO_PYTHON = ("py=python3; for v in .venv venv; do "
                "if $v/bin/python -m pytest --version >/dev/null 2>&1; then py=$v/bin/python; break; fi; done")
 
 
-def verify_cmd(demo, tests):
+def verify_cmd(demo, tests, testenv=False):
+    """`testenv`: the task is told of `ccbridge test` (`testenv_broker.told`): its tests run in the repository's container."""
     cmd = f"( {on_copy(demo, CANDIDATE)} ) | grep -q '^FIXED'"
     if tests:
-        cmd += (f" && cd {CANDIDATE} && {{ {REPO_PYTHON}; $py -m pytest -q -p no:cacheprovider "
-                + " ".join(map(shlex.quote, tests)) + "; }")
+        run, end = ("ccbridge test -- python", "") if testenv else (f"{{ {REPO_PYTHON}; $py", "; }")
+        cmd += f" && cd {CANDIDATE} && {run} -m pytest -q -p no:cacheprovider " + " ".join(map(shlex.quote, tests)) + end
     return cmd
 
 
@@ -320,7 +324,7 @@ def _apply(cfg, impl, rev, src, dest, found, skips, window):
                 rat = (f"Independent review {rev.id}, finding {fid} ({f['severity']}) at {f['where']}: "
                        f"{_short(open(os.path.join(dest, fid + '.md'), encoding='utf-8').read())} Full text: "
                        f"{dest}/{fid}.md; demo `{demo} <tree>` prints DEFECT on the current code.")
-                pid, note, live = _add(cfg, impl, head, rat, verify_cmd(demo, f["tests"]), why)
+                pid, note, live = _add(cfg, impl, head, rat, verify_cmd(demo, f["tests"], testenv_broker.told(cfg, impl.data)), why)
                 if not pid or note.startswith("NOT finished"):      # not recorded: a retry finishes it
                     failed.append(fid)
                     out.append(f"{fid}: NOT added: {note}" if not pid else f"{fid}: {pid} {head}: {note}")

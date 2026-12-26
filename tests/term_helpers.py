@@ -21,16 +21,17 @@ from unittest import mock
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
-from ccbridge import graphserver, ptyhost, termauth, termsess  # noqa: E402
+from ccbridge import boardsock, graphserver, proctree, ptyhost, termauth, termsess  # noqa: E402
+from board_http import BoardConnection, on_thread  # noqa: E402
 from ports import own_port  # noqa: E402
 
 PATH = "/usr/bin:/bin:/usr/sbin:/sbin"
 
 
 def key_of(path):
-    """The Terminal's repo key of `path` (`webterm.repos`: sha256 of the real path, 12 hex)."""
-    import hashlib
-    return hashlib.sha256(os.path.realpath(str(path)).encode()).hexdigest()[:12]
+    """The Terminal's repo key of `path` (`webterm.repos`): its repository's id, which a rename keeps."""
+    from ccbridge import repoid
+    return repoid.key(str(path))
 
 
 def sh(script):
@@ -125,7 +126,9 @@ class TermBase(unittest.TestCase):
 
 
 class ServerBase(TermBase):
-    """TermBase + a board server on a thread whose repo list holds `self.repo` as key "repo"."""
+    """TermBase + a board server on a thread whose repo list holds `self.repo` as key "repo". On Linux it also serves its
+    private socket, and `req` / `ws` go there; `OVER_PORT = True`: over the port."""
+    OVER_PORT = False
 
     def setUp(self):
         super().setUp()
@@ -140,6 +143,9 @@ class ServerBase(TermBase):
         th = threading.Thread(target=self.srv.serve_forever, args=(0.05,), daemon=True)
         th.start()
         self.addCleanup(lambda: (self.srv.shutdown(), self.srv.server_close()))
+        self.local = None
+        if proctree._linux():
+            self.local = on_thread(self.srv.RequestHandlerClass, self.addCleanup)
         self.origin = f"http://127.0.0.1:{self.port}"
         self.secret = termauth.ensure_secret()     # the browser of these tests is logged in (R1 F1)
         self.cookie = f"{termauth.cookie_name(self.port)}={termauth.new_login(self.port, self.secret)}"
@@ -156,7 +162,8 @@ class ServerBase(TermBase):
         return self.srv.RequestHandlerClass.term_token
 
     def req(self, path, method="GET", host=None, headers=None, body=None):
-        c = http.client.HTTPConnection("127.0.0.1", self.port, timeout=30)
+        c = http.client.HTTPConnection("127.0.0.1", self.port, timeout=30) if self.by_port() else \
+            BoardConnection(timeout=30)
         try:
             c.putrequest(method, path, skip_host=True, skip_accept_encoding=True)
             c.putheader("Host", host or f"127.0.0.1:{self.port}")
@@ -172,6 +179,10 @@ class ServerBase(TermBase):
         finally:
             c.close()
 
+    def by_port(self):
+        """Also when a test put another server in place of `self.srv`: the socket still has the first one's."""
+        return self.OVER_PORT or self.local is None or self.local.RequestHandlerClass is not self.srv.RequestHandlerClass
+
     def auth(self, **extra):
         return dict({"X-CCB-Token": self.token, "Origin": self.origin, "Cookie": self.cookie}, **extra)
 
@@ -183,14 +194,14 @@ class ServerBase(TermBase):
         headers = dict({"Cookie": self.cookie} if cookie is True else {"Cookie": cookie} if cookie else {},
                        **(headers or {}))
         return WSClient(self.port, query, origin=self.origin if origin is True else origin, headers=headers,
-                        host=host)
+                        host=host, sock=None if self.by_port() else boardsock.connect(timeout=10))
 
 
 class WSClient:
     """A raw RFC 6455 client: masked frames, reads server frames (unmasked)."""
 
-    def __init__(self, port, path, origin=None, headers=None, host=None):
-        self.s = socket.create_connection(("127.0.0.1", port), timeout=10)
+    def __init__(self, port, path, origin=None, headers=None, host=None, sock=None):
+        self.s = sock or socket.create_connection(("127.0.0.1", port), timeout=10)
         key = base64.b64encode(os.urandom(16)).decode()
         lines = [f"GET {path} HTTP/1.1", f"Host: {host or f'127.0.0.1:{port}'}", "Upgrade: websocket",
                  "Connection: Upgrade", f"Sec-WebSocket-Key: {key}", "Sec-WebSocket-Version: 13"]

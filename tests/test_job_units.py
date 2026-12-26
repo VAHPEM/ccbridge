@@ -4,6 +4,7 @@
 control group still ties to the job."""
 import json
 import os
+import resource
 import signal
 import subprocess
 import sys
@@ -195,14 +196,16 @@ def test_the_runner_is_the_same_program_either_way(world, sd):
         env = sorted(x for x in p.joinpath("environ").read_bytes().split(b"\0") if x)
         status = dict(ln.split(":\t", 1) for ln in p.joinpath("status").read_text().splitlines() if ":\t" in ln)
         return {"argv": p.joinpath("cmdline").read_bytes().replace(job.id.encode(), b"ID"), "env": env, "umask": status["Umask"],
+                "open files": next(x.split()[3] for x in p.joinpath("limits").read_text().splitlines() if x.startswith("Max open files")),
                 "cwd": os.readlink(p / "cwd").replace(job.id, "ID"), "leads": os.getsid(job.runner_pid) == job.runner_pid,
                 # SIGINT, SIGQUIT left out: a shell's `&` starts a test with them ignored
                 "ignored": int(status["SigIgn"], 16) & ~0b110, "blocked": status["SigBlk"], "in": os.readlink(p / "fd/0"),
                 "out": os.readlink(p / "fd/1").replace(job.id, "ID"), "err": os.readlink(p / "fd/2").replace(job.id, "ID"),
                 "files": {x.name for x in job.dir.iterdir()}}
     os.environ["CCB_TEST_ODD"] = "a $HOME %h \udcff\nb"
-    before = os.umask(0o027)
+    before, files = os.umask(0o027), resource.getrlimit(resource.RLIMIT_NOFILE)
     try:
+        resource.setrlimit(resource.RLIMIT_NOFILE, (2222, files[1]))        # systemd gives a unit 1024
         got = []
         for v in ("off", "on"):
             world.set(job_units=v)
@@ -212,8 +215,9 @@ def test_the_runner_is_the_same_program_either_way(world, sd):
             jobs.stop(job, 0, 0)
     finally:
         os.umask(before)
+        resource.setrlimit(resource.RLIMIT_NOFILE, files)
         os.environ.pop("CCB_TEST_ODD")
-    assert got[0] == got[1]
+    assert got[0] == got[1] and got[0]["open files"] == "2222"
 
 
 @units
@@ -319,14 +323,24 @@ def test_the_kernels_memory_kill_of_a_child_leaves_the_job(world, sd):
     unit, group = job.meta["unit"], Path(jobunit.CGROUP + job.meta["unit_cgroup"][0])
     if not (group / "memory.max").exists():
         pytest.skip("the memory controller is not delegated to a user's units here")
-    assert sd.ctl("set-property", "--runtime", unit, "MemoryMax=200M", "MemorySwapMax=0").returncode == 0
     eater = ("import os, sys; open(sys.argv[1] + '/cgroup.procs', 'w').write(str(os.getpid())); "
              "open('/proc/self/oom_score_adj', 'w').write('1000'); x = bytearray(400 << 20)")
-    p = subprocess.run([sys.executable, "-c", eater, str(group)], capture_output=True, text=True, timeout=60)
+    # The job shares the limit: one of its processes asking for memory before the eater's is free would be killed too.
+    runner, its = job.runner_pid, [int(x) for x in (group / "cgroup.procs").read_text().split()]
+    assert {runner, w["pid"], w["kid"]} <= set(its)
+    try:
+        for pid in its:
+            os.kill(pid, signal.SIGSTOP)
+        assert sd.ctl("set-property", "--runtime", unit, "MemoryMax=200M", "MemorySwapMax=0").returncode == 0
+        p = subprocess.run([sys.executable, "-c", eater, str(group)], capture_output=True, text=True, timeout=60)
+    finally:
+        for pid in its:
+            os.kill(pid, signal.SIGCONT)
     assert p.returncode == -signal.SIGKILL, p
-    assert "oom_kill 1" in (group / "memory.events").read_text().splitlines()
+    assert int(dict(x.split() for x in (group / "memory.events").read_text().splitlines())["oom_kill"]) >= 1
     time.sleep(1)
-    assert job.status() == "running" and alive(w["pid"]) and alive(job.runner_pid) and sd.jobs() == [unit]
+    assert job.status() == "running" and job.runner_pid == runner and sd.jobs() == [unit]
+    assert all(map(alive, (runner, w["pid"], w["kid"])))
     world.go()
     assert until(lambda: job.status() == "done"), world.log(job)
 

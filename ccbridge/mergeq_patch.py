@@ -15,7 +15,7 @@ from pathlib import Path
 from . import box, config, mergeq_guards, testenv_broker, worktree
 
 SUITE_REC = "suite.json"
-FAIL_RE = re.compile(r"^(?:FAILED|ERROR) (\S+)", re.M)
+FAIL_RE = re.compile(r"^(?:FAILED|ERROR) ([^\s\[]*\[.*?\](?= - |$)|\S+)", re.M)
 
 
 def _git(args, cwd, env=None, data=None):
@@ -254,7 +254,7 @@ def _failing_on(run, base, entries, ids):
         return None, None
     run.n += 1
     run.show(base, merged, "-culprit")
-    cmd, limit = mergeq.suite_command(run.cfg, run.repo), float(run.cfg.get("merge_timeout") or 3600)
+    cmd, limit = mergeq.suite_to_run(run.cfg, run.repo), float(run.cfg.get("merge_timeout") or 3600)
     left = getattr(run, "left", lambda: limit)          # `merge_checks`: one limit for all its runs
     ids = [i for i in ids if os.path.exists(os.path.join(str(run.wt), i.split("::")[0]))]
     while ids:

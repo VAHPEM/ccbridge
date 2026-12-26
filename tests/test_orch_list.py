@@ -31,6 +31,10 @@ def run(capsys, *argv):
     return code, out, err
 
 
+def put_statuses(doc):
+    jobs.write_json(config.orch_dir() / "status.json", doc)
+
+
 def args_touch(monkeypatch, argv):
     """Run cli.main on `argv` with a no-op handler: did it stamp last_seen?"""
     from ccbridge import cli_parser
@@ -109,7 +113,7 @@ def test_list_blocks(home, capsys, monkeypatch):
     qd.mkdir(parents=True)
     jobs.write_json(qd / "state.json", {"repo": str(repo), "queue": [{"task": m_t.id}], "running": None})
     config.orch_dir().mkdir(parents=True, exist_ok=True)
-    jobs.write_json(config.orch_dir() / "status.json", {
+    put_statuses({
         "app:alpha": {"text": "G-12 wave, needs ollama about 40 min", "ts": "2026-12-10T09:00:00+07:00",
                       "last_seen": now - 120, "repo": None},
         "app:gone": {"text": "old", "ts": "x", "last_seen": now - 25 * 3600, "repo": None},
@@ -154,7 +158,7 @@ def test_list_running_merge_batch(home, monkeypatch):
 def test_summary_line(home, monkeypatch):
     now = time.time()
     config.orch_dir().mkdir(parents=True)
-    jobs.write_json(config.orch_dir() / "status.json", {
+    put_statuses({
         "app:alpha": {"last_seen": now - 60}, "app:old": {"last_seen": now - 7200}, "x/p1": {"last_seen": now}})
     monkeypatch.setattr(orch_ident, "live_panes", lambda: {"shop/p2": "/x/shop"})
     orch_comm.post(["app:alpha"], "hello")

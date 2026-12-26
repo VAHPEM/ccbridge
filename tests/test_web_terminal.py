@@ -43,7 +43,7 @@ class TermStatic(unittest.TestCase):
         forbidden = [r"\binnerHTML\b", r"\bouterHTML\b", r"\binsertAdjacentHTML\b", r"\bdocument\s*\.\s*write",
                      r"\beval\s*\(", r"\bnew\s+Function\b", r"set(Timeout|Interval)\s*\(\s*[\"'`]", r"\bsetInterval\b",
                      r"\.style\s*[.=\[]", r"\bimport\s*\(", r"\bwindow\.open\b", r"\blocation\s*\.\s*(hash|href|assign|replace)\b",
-                     r"\bon[a-z]+\s*=\s*", r"\bhttps?://", r"\bconsole\.", r"\blocalStorage\b", r"\bsessionStorage\b",
+                     r"\bon(?!(?:open|text|data|close) = )[a-z]+\s*=\s*", r"\bhttps?://", r"\bconsole\.", r"\blocalStorage\b", r"\bsessionStorage\b",
                      r"\bdocument\.cookie\b", r"\bpushState\b", r"\breplaceState\b"]
         for pat in forbidden:
             self.assertIsNone(re.search(pat, js), "forbidden in term.js: " + pat)
@@ -374,8 +374,8 @@ class Panes(unittest.TestCase):
         out = run_node("""
           const t = await H.boot({shell: true, hash: "#/terminal/mast"});
           await t.openAll();
-          const x1 = t.xt()[1];
-          x1.out.push("old screen");
+          const x1 = t.xOf(1);
+          t.wsOf(1).bin("old screen");
           t.btn(t.cards()[1], "New conversation").click(); await t.settle();
           const asked = txt(t.dialog().findAll((e) => e.tagName === "P")[0]);
           await t.answerDialog(false);                           // Cancel: nothing happens
@@ -558,11 +558,11 @@ class SplitLayout(unittest.TestCase):
           const c = () => t.split().map((x) => x.c);
           t.btn(c()[2], "Maximize").click();
           const big = [t.layout(), t.split().map((x) => x.cls), txt(t.btn(c()[2], "Restore")), t.btn(c()[2], "Restore").getAttribute("aria-label"),
-                       t.xt()[2].focused];
+                       t.xOf(2).focused];
           t.btn(c()[2], "Restore").click();
           const back = t.layout();
           t.btn(c()[0], "Maximize").click();
-          const term = [t.layout(), t.split()[0].cls, t.xt()[0].focused];
+          const term = [t.layout(), t.split()[0].cls, t.xOf(0).focused];
           t.btn(c()[0], "Restore").click();
           t.btn(c()[2], "Maximize").click();
           t.split()[2].close.click(); await t.settle();
@@ -814,15 +814,15 @@ class Protocol(unittest.TestCase):
         out = run_node("""
           const t = await H.boot({shell: true, hash: "#/terminal/mast"});
           await t.openAll();
-          const w = t.WS.all[1], x = t.xt()[1];
+          const w = t.wsOf(1), x = t.xOf(1), ro = t.RO.all[0];      // pane 1's come first
           w.bin("replay\\r\\n"); w.bin("héllo");
           x.type("ls\\r");
           x.el._size = [120, 40];
           const fits0 = x.fits;
-          for (let i = 0; i < 20; i++) t.RO.all[1].trigger();                    // a resize storm
+          for (let i = 0; i < 20; i++) ro.trigger();                    // a resize storm
           await t.timers.fire();
           const stormFits = x.fits - fits0;
-          t.RO.all[1].trigger(); await t.timers.fire();                           // same size: nothing sent
+          ro.trigger(); await t.timers.fire();                           // same size: nothing sent
           w.recv('{"type": "exit", "code": 0}');
           const c = t.cards()[1];
           return {stormFits, text: x.text(), sent: w.sent, state: [c.byClass("tdot")[0].className, txt(c.byClass("tst")[0])],
@@ -841,12 +841,13 @@ class Protocol(unittest.TestCase):
           await t.openAll();
           const old = t.WS.all.slice(), oldX = t.xt().slice(), oldRO = t.RO.all.slice();
           oldX[0].el._size = [100, 30]; oldRO[0].trigger();      // a fit pending when the repo changes
+          await t.go("#/plans");                                 // the Terminal route is left: nothing is kept (test_term_keep.py)
           await t.go("#/terminal/labhand");
           await t.timers.fire();
-          old[1].fire("message", {data: new Uint8Array([65]).buffer});   // a late frame on a closed socket
+          t.WS.all[0].fire("message", {data: new Uint8Array([65]).buffer});   // a late frame on a closed socket
           return {closed: old.every((w) => w.readyState === 3 && w.closedByClient), disposed: oldX.every((x) => x.disposed),
                   ro: oldRO.every((o) => o.off), newWs: t.WS.all.slice(2).map((w) => w.url.match(/repo=([^&]+)&pane=(\\d)/).slice(1).join(":")),
-                  oldSent: old[0].sent.length, live: t.liveX().length, late: oldX[1].text(),
+                  oldSent: old[0].sent.length, live: t.liveX().length, late: oldX[0].text(),
                   stops: t.ts.log.filter((l) => l.path === "/api/term/stop").length};
         """)
         self.assertTrue(out["closed"])
@@ -920,10 +921,10 @@ class Reconnect(unittest.TestCase):
         out = run_node("""
           const t = await H.boot({shell: true, hash: "#/terminal/mast"});
           await t.openAll();
-          const x = t.xt()[1];
-          t.WS.all[1].bin("before");
+          const x = t.xOf(1);
+          t.wsOf(1).bin("before");
           t.ts.down = true;
-          t.WS.all[1].drop();                                     // board server restart
+          t.wsOf(1).drop();                                     // board server restart
           const msg = txt(t.cards()[1].byClass("tmsg")[0]);
           const d = [];
           for (let i = 0; i < 4; i++) { d.push(Math.max(...t.timers.delays().filter((v) => v !== 2500 && v !== 15000))); await t.timers.fire(); }

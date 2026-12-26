@@ -11,16 +11,16 @@ from .contract import beacon_prompt, task_node
 from .runner import beacon_command, beacon_env, display_command
 from .orch_base import (
     OperationFailed, OrchestratorError, WORKER_OPEN, beacon_paths, fail_job, init_steps, inside, ledger_state,
-    refuse_inside_worker, refuse_mac_access, run_steps, setup_step, write_graph
-)
+    refuse_inside_worker, refuse_mac_access, run_steps, setup_step, write_graph)
 from .orch_finish import backups_in, is_wired
 from .untrusted import auto_log, kept_on_failure
-from . import eureka_pane, labcheck, localmodel, names_store, orch_problems, orch_reqtasks, orch_trigger, store_routes, watch_round, worktree
+from . import eureka_pane, labcheck, localmodel, names_store, orch_person, orch_problems, orch_reqtasks, orch_trigger, store_routes, testenv_broker, watch_round, worktree
 
 
 # --- Mast: only through the plugin (`ext`, `untrusted`), FAIL CLOSED -------------------------------------------
 def _mast(t):
-    """A start / continue is refused: --mast, the plugin absent or broken; direct lab access, no labhand server."""
+    """A start / continue is refused: --mast, the plugin absent or broken; direct lab access, no labhand server; another person's task."""
+    orch_person.refuse(t)
     if t.data.get("mast"):
         return _mast_hook(f"task {t.id} runs with Mast", None)
     if why := labcheck.refusal(t.data.get("allow_labhand"), None, t.data.get("workdir")):
@@ -230,7 +230,7 @@ def start_task(t, cfg, window=True):
         adv = ab_experiment.pretask_advice(cfg, t, job, wd)     # A/B feature advice: the coach's `pretask advise`
         rt = _mast_hook(f"task {t.id} runs with --repo-test", "repo_test_paragraph", t) \
             if untrusted.gate_options(t) else ""                  # --repo-test: its rules, once
-        append = beacon_prompt(t.id, t.read("spec.md"), note=note, handoff=hand, advice=adv, mast=rt, holds=d.get("holds"), node=task_node(d))
+        append = beacon_prompt(t.id, t.read("spec.md"), note=note, handoff=hand, advice=adv, mast=rt, holds=d.get("holds"), node=task_node(d), testenv=testenv_broker.told(cfg, d))
         job.p("append_prompt.txt").write_text(append, encoding="utf-8")
         steps, first = [], not os.path.exists(os.path.join(run, "ledger.db"))
         wires = not d.get("pre_wired") and not d.get("wired")
@@ -256,7 +256,7 @@ def start_task(t, cfg, window=True):
                        "skipped) and its .mcp.json has no labhand-mac server")
         out += orch_problems.features_start(cfg, t, job, first)     # A/B features logfilter / handoff
         if "logfilter" in (d.get("features") or []) and job.meta.get("settings_hook"):     # the hook is in place
-            append = beacon_prompt(t.id, t.read("spec.md"), note=note, handoff=hand, logfilter=True, advice=adv, mast=rt, holds=d.get("holds"), node=task_node(d))
+            append = beacon_prompt(t.id, t.read("spec.md"), note=note, handoff=hand, logfilter=True, advice=adv, mast=rt, holds=d.get("holds"), node=task_node(d), testenv=testenv_broker.told(cfg, d))
             job.p("append_prompt.txt").write_text(append, encoding="utf-8")
         if d.get("mast"):
             out += _wire_mast(t, job, wd, run)

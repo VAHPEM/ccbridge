@@ -160,6 +160,11 @@ def unforget(ts):
         return [t.id for t in ts if show(t)]
 
 
+def elsewhere(ids):
+    """{id: state} of those of `ids` that no list hides: for a caller whose own list lacks them, so they are of another person's private repository."""
+    return {r["id"]: r["state"] for r in store_tasks.rows("SELECT id, state FROM tasks WHERE id = ANY(%(ids)s) AND hidden_at IS NULL", {"ids": sorted(ids)})}
+
+
 def forgotten(ids=None):
     """{id: the path of its repository} of the forgotten ones; of `ids`: {id: (path, hidden_why or None)}, one without a row is left out."""
     if ids is None:

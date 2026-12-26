@@ -2,9 +2,8 @@
 """`req new|take|ask|sleep|reply|rule|result|fail|reject|cancel|ack|observe|list|show` and `eureka open|close|analyze`
 (docs/design/EUREKA.md). Who may run which is `eureka_role.gate`'s (run by `cli.main` before these handlers)."""
 import json
-import os
 
-from . import billing, config, eureka_release, eureka_sleep, orch_ident, orch_reqs, orchestrator, req_plan, req_titles
+from . import billing, config, eureka_release, eureka_sleep, eureka_store, orch_ident, orch_reqs, orchestrator, repoid_now, req_plan, req_titles
 from .cli_base import UsageError, read_text_arg
 
 
@@ -63,7 +62,7 @@ def cmd_req_reply(args):
     d = orchestrator.req_reply(args.req, args.answer)
     _print_req(d)
     if eureka_sleep.waits(d):        # it slept: the answer woke it, its fresh Eureka opens now
-        print(orch_reqs._open_pane(config.load(), d["repo"], owner=d.get("owner")))
+        print(orch_reqs._open_pane(config.load(), repoid_now.of(d), owner=d.get("owner")))
 
 
 def cmd_req_rule(args):
@@ -136,7 +135,7 @@ def cmd_req_list(args):
     plans = req_plan.Plans()
     for r in rs:
         q = " ".join(str(r.get("question") or "").split())
-        print(f"{r['id']} {r.get('state')} {r.get('kind')} {os.path.basename(r.get('repo') or '')} "
+        print(f"{r['id']} {r.get('state')} {r.get('kind')} {repoid_now.name(r)} "
               f"\"{q[:80]}\" · {plans.label(r)}" + (f" verdict {r['verdict']}" if r.get("verdict") else "")
               + (f" owner {r['owner']}" if r.get("owner") else "")
               + (f" ({eureka_sleep.text(r)})" if eureka_sleep.waits(r) else "")
@@ -146,6 +145,10 @@ def cmd_req_list(args):
 
 
 def cmd_req_show(args):
+    if getattr(args, "file", None):
+        ident = eureka_store.resolve_req(args.req)
+        print(eureka_store.shown_text(ident, args.file), end="")
+        return
     d = orchestrator.req_show(args.req)
     d["title"] = req_titles.req_title(d)
     d["usage"] = orchestrator.usage(d["id"])
@@ -191,7 +194,7 @@ def cmd_req_show(args):
 
 def _owner(args):
     """`--owner X` -> X (an orchestrator identity, else exit 2); `--shared` or neither -> None (the shared Eureka)."""
-    owner = None if getattr(args, "shared", False) else getattr(args, "owner", None)
+    owner = None if getattr(args, "shared", False) else orch_ident.canon(getattr(args, "owner", None))
     if owner is not None and not orch_ident.valid(owner):
         raise UsageError(f"--owner {owner!r} is no orchestrator identity (app:NAME, NAME or <repo>/p<N>)")
     return owner

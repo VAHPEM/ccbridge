@@ -24,7 +24,7 @@ import json
 import os
 from urllib.parse import parse_qs, urlsplit
 
-from . import config, eureka_ids, eureka_names, eureka_sleep, req_live, req_plan, req_titles, termsess
+from . import config, eureka_ids, eureka_names, eureka_sleep, repoid_now, req_live, req_plan, req_titles, tasks, termsess
 
 try:
     from . import eureka_sched                     # G-13 wave 2 (the scheduler); absent: no wait reason yet
@@ -82,27 +82,31 @@ def label(owner):
     """None -> "shared"; `<repo-name>/p2` -> "pane 2"; `app:ve-chat` -> "app: ve-chat"."""
     if owner is None:
         return "shared"
-    if owner.startswith("app:"):
-        return "app: " + owner[4:]
-    return "pane " + owner.rsplit("/p", 1)[1]
+    from . import orch_ident
+    if orch_ident.is_app(owner):
+        return orch_ident.shown(owner, "app: " + orch_ident.bare(owner)[4:])
+    return orch_ident.shown(owner, "pane " + owner.rsplit("/p", 1)[1])
 
 
 def open_reqs():
     """{real repo path: {owner|None: [open REQ docs, oldest first]}}; read-only (a missing tree is no REQ)."""
-    base = config.home() / "eureka" / "reqs"
-    try:
-        names = os.listdir(base)
-    except OSError:
-        return {}
+    if tasks.on():
+        docs = eureka_names.all_reqs()
+    else:
+        base = config.home() / "eureka" / "reqs"
+        try:
+            names = os.listdir(base)
+        except OSError:
+            return {}
+        docs = (_json(base / name / "req.json") for name in names)
     out = {}
-    for name in names:
-        d = _json(base / name / "req.json")
+    for d in docs:
         rid, repo, owner = d.get("id"), d.get("repo"), d.get("owner") or None
         if d.get("state") not in OPEN or not isinstance(rid, str) or not isinstance(repo, str) or not repo:
             continue
         if owner is not None and not eureka_ids.valid_owner(owner):
             continue                               # no pane id could serve it
-        out.setdefault(os.path.realpath(repo), {}).setdefault(owner, []).append(d)
+        out.setdefault(repoid_now.of(d), {}).setdefault(owner, []).append(d)
     for owners in out.values():
         for rs in owners.values():
             rs.sort(key=lambda r: (_time(r.get("created_ts")) or 0, _num(r.get("id"))))

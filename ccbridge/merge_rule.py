@@ -21,7 +21,8 @@ MAX_ROUNDS = 3
 # Every file that decides or tests a merge, in any repository; added to `review_risk_paths` whatever the config says.
 MERGE_RISK = tuple(f"ccbridge/{x}" for x in (
     "next_*.py", "cli_next.py", "review_*.py", "orch_auto.py", "orch_review.py", "orch_merge.py", "orch_finish.py", "merge*.py",
-    "config.py", "worktree.py", "harness.py", "orchestrator_rules/**")) + (
+    "config.py", "worktree.py", "repoid*.py", "repoaddr.py", "harness.py", "cli_merge.py", "ledgerio.py", "orch_problems.py",
+    "orch_trigger.py", "cli_tasks.py", "cli_ledger.py", "orchestrator_rules/**")) + (
     "**/.claude/**", "**/CLAUDE.md", "tests/run_suite.sh", "tests/premerge.py", "tests/run_parallel.py", "tests/conftest.py")
 _DECIDED = re.compile(rf"(verify|reject|reopen)( {re.escape(orch_trigger.UNSURE)})? (P\d+)\b")     # a heading of decisions.md
 _SETTLED = re.compile(r"(P\d+)$|skipped: \S")       # what became of a finding: a problem, or the orchestrator's skip
@@ -123,7 +124,8 @@ def _ledger(s):
         yield "a question of its worker is open"
     if s["pending"] or s["proposed"]:
         yield "a candidate or a proposed problem waits for a decision"
-    if s.get("integrity"):
+    integrity = s.get("integrity")
+    if not (isinstance(integrity, (list, tuple)) and integrity and integrity[0] is True):
         yield "its ledger does not pass its own integrity check"
     left = [f"{p['id']} is {p['status']}" for p in probs if p["status"] != "done"]
     if left:
@@ -215,6 +217,9 @@ def _reviews(t, d, reviews, last):
         yield "a review of it is not closed yet"
     if last is None:
         yield "no independent review of it is closed"
+    from . import next_back
+    if next_back.unreviewed(t, last):
+        yield "it went back to its worker after its last review: the new work has none"
     trees = {review_need.pre_tree(t, r.id) or r.id for r in reviews if r.status() == "done"}
     if len(trees) > MAX_ROUNDS:
         yield f"it took {len(trees)} review rounds, more than {MAX_ROUNDS}"

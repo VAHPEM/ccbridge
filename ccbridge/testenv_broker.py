@@ -15,7 +15,7 @@ import socket
 import subprocess
 import sys
 
-from . import autostart_linux, box, config, jobkill, jobunit, testenv
+from . import autostart_linux, box, config, jobkill, jobunit, repoid, testenv
 from .testenv_setup import Setup, SetupError, locate, main_commit, say
 from .testenv_wire import VAR, at, hand, unlink
 
@@ -37,7 +37,7 @@ class Broker:
     def start(self, tree, repo, setup, sock, allowed_root_pid, note="", problem=None):
         """`setup`: main's (`testenv_setup.Setup`), or None with `problem`, (why, exit code), the answer to every request. `sock`: a path in
         a folder of its own, made for it. Only processes at or below `allowed_root_pid` are served."""
-        job = {"tree": tree, "repo": repo, "name": os.path.basename(repo), "setup": setup, "sock": sock, "note": note, "problem": problem,
+        job = {"tree": tree, "repo": repo, "name": repoid.name(repo), "setup": setup, "sock": sock, "note": note, "problem": problem,
                "root": (allowed_root_pid, testenv.started(allowed_root_pid)), "limits": dict(LIMITS)}
         self.sock = sock
         env = {k: v for k, v in os.environ.items() if k != VAR}
@@ -127,6 +127,17 @@ def subject(d, task):
     return tree or "", f"this tests the tree under review, {tree}" if of else "", any(_lab(x) for x in (d, task, impl))
 
 
+def told(cfg, d):
+    """Is a session of the task with data `d` told of `ccbridge test`? Where its job gets a broker: see `for_job`."""
+    if not _wanted(cfg):
+        return False
+    try:
+        tree, _, lab = subject({**d, "cwd": d.get("workdir")}, d)
+        return bool(tree) and not lab and repoid.listed(cfg["test_env"], locate(tree)[1])
+    except Exception:       # noqa: BLE001 - a sentence never keeps a task from its start
+        return False
+
+
 def _open(cfg, tree, note, root):
     """-> a started Broker; None where the tree's repository is not in config test_env. SetupError: that repository is in it, but the
     tree is refused."""
@@ -135,10 +146,10 @@ def _open(cfg, tree, note, root):
     except SetupError:
         # which repository it is, git does not say: its task's, else one with the folder's own name
         repo = _task_of(None, tree).get("repo") or tree
-        if os.path.exists(os.path.join(tree, ".git")) and os.path.basename(os.path.realpath(repo)) in cfg["test_env"]:
+        if os.path.exists(os.path.join(tree, ".git")) and repoid.listed(cfg["test_env"], repo):
             raise
         return None
-    if os.path.basename(repo) not in cfg["test_env"]:
+    if not repoid.listed(cfg["test_env"], repo):
         return None
     setup = problem = None
     try:
@@ -203,7 +214,7 @@ def beside(cfg, tree, run=None, during=None):
             try:
                 wanted, note, lab = subject({"cwd": tree}, _task_of(run, tree))
                 broker = _open(cfg, wanted, note, os.getpid()) if wanted and not lab else None
-            except (SetupError, OSError, subprocess.SubprocessError) as e:
+            except (SetupError, OSError, ValueError, subprocess.SubprocessError) as e:
                 say(f"no broker for this check: {type(e).__name__}: {e}")
         if broker and broker.ready(2) is None:
             say(f"the image for the tests of {tree} is being built; the check starts after it")

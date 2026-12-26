@@ -72,6 +72,7 @@ padding:.53rem .27rem .53rem .8rem;background:none;box-shadow:none;color:var(--t
 @media (min-width:1800px){.term .tgrid.n5:not(.max),.term .tgrid.n6:not(.max){grid-template-columns:repeat(3,minmax(0,1fr))}
 .term .tgrid.n7:not(.max){grid-template-columns:repeat(4,minmax(0,1fr))}}
 .term .tcard{container-type:inline-size;border-color:var(--t-line)}
+.term .tbody{contain:strict}/* a terminal's changes lay out that terminal only (docs/desktop-app.md, "Speed") */
 .term .tcard[data-act="needs"]{border-color:var(--t-needc)}
 .term .tch{gap:.35rem .5rem;padding:.35rem .45rem .35rem .8rem;border-bottom-color:var(--t-line);background:var(--t-panel)}
 /* the name takes the line's whole room and no more than it needs, before anything wraps */

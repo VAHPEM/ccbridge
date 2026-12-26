@@ -349,8 +349,9 @@ class TestCheckRound2(ProblemBase):
         run = self.tmp / "runs" / "adopted"
         _fake_ledger().create(str(run), ["the first problem"], {"problem_approval": "auto"},
                               workdir=str(workdir) if workdir else None)
+        before = {t.id for t in tasks.all_tasks()}
         self.cc("plan", "new", "--title", "adopted plan", "--run", str(run))      # cwd = self.tmp, no --workdir
-        return tasks.resolve(), run
+        return self.only_new_task(before), run
 
     def test_orch_check_dir_adopted_plan_runs_in_the_runs_workdir(self):
         beacon_wd = self.tmp / "beacon-workdir"           # where the run was initialised (beacon init --workdir)

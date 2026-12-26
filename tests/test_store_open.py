@@ -152,8 +152,14 @@ def test_store_open_an_undone_rename_puts_everything_back(store_db, capsys, monk
                      store_db.admin("SELECT id, repo, updated, person, ended FROM tasks ORDER BY id"))
     before = state()
     with monkeypatch.context() as m:
-        lost = lose_answer(m, store.Down("it broke while saving"), lambda: state() != before)
+        lost = lose_answer(m, store.Down("it broke while saving"), lambda: state()[1] != before[1])
         code, out, err = run(capsys, "repo", "rename", "demo", "demo2")
     assert lost and code == 2 and "rolled back" in err and "partially" not in err and os.path.isdir(old)
-    assert state() == before
-    assert store_db.admin("SELECT min(version) FROM tasks WHERE id LIKE 'demo-%%'") == [(3,)]      # who read it in between is told
+    now, key = state(), logs.repo_key(old)
+    if known in ("new", "neither"):                                 # the rename wrote down whose folder it is: shared, and where it was
+        row = next(r for r in now[0] if r[0] == key)
+        assert row[1:4] == (old, "demo", None) and [c["path"] for c in row[4]["clones"]] == [old]
+        now = ([r for r in now[0] if r[0] != key], now[1])
+    assert now == before
+    assert store_db.admin("SELECT id, version FROM tasks WHERE id LIKE 'demo-%%' ORDER BY id") == [      # who read one in between that changed is told;
+        ("demo-key", 1), ("demo-over", 3), ("demo-path", 3)]                                           # the id stays, so one that has it did not

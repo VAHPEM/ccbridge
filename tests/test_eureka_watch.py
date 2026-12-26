@@ -15,6 +15,7 @@ from pathlib import Path
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+from eureka_put import put_req  # noqa: E402
 from test_eureka_tasks import EurekaBase  # noqa: E402
 from test_tasks import git  # noqa: E402
 
@@ -130,8 +131,7 @@ class FactoryEvents(WatchBase):
         store.update_req(rid, lambda d: None)
         doc = store.read_req(rid)
         doc["updated"] = old
-        from ccbridge import jobs
-        jobs.write_json(store.req_dir(rid) / "req.json", doc)
+        put_req(doc)
         lines = watch_lines()
         nopane = [ln for ln in lines if "req_nopane" in ln]
         self.assertEqual(len(nopane), 1, lines)
@@ -148,7 +148,7 @@ class UntakenBusy(WatchBase):
         rid = self.experiment(rule=False, **kw)
         doc = store.read_req(rid)
         doc["created"] = time.strftime("%Y-%m-%dT%H:%M:%S%z", time.localtime(time.time() - 3600))   # now_iso format
-        jobs.write_json(store.req_dir(rid) / "req.json", doc)
+        put_req(doc)
         return rid
 
     def pane(self, turn=60):
@@ -215,11 +215,7 @@ class UntakenBusy(WatchBase):
 
 def open_req(repo, rid="REQ-90"):
     """A minimal open REQ of `repo` (read by eureka_pane.open_reqs): a waiting pane is kept only while one exists."""
-    import json
-    d = config.home() / "eureka" / "reqs" / rid
-    d.mkdir(parents=True, exist_ok=True)
-    (d / "req.json").write_text(json.dumps({"id": rid, "repo": str(repo), "state": "submitted",
-                                            "created": jobs.now_iso(), "updated": jobs.now_iso()}))
+    put_req({"id": rid, "repo": str(repo), "state": "submitted", "created": jobs.now_iso(), "updated": jobs.now_iso()})
 
 
 class EurekaPaneWaitsForWiring(WatchBase):
@@ -294,7 +290,7 @@ class ReqTaskTick(WatchBase):
         rid, t = self.reviewed_req_task()
         doc = store.read_req(rid)
         doc["created"] = doc["updated"] = time.strftime("%Y-%m-%dT%H:%M:%S%z", time.localtime(time.time() - 400))
-        jobs.write_json(store.req_dir(rid) / "req.json", doc)
+        put_req(doc)
         with mock.patch.object(orch_reqtasks, "pane_alive", return_value=False):
             board, needs, ids = self.tick()
         self.assertIn(f"req_nopane", needs)
@@ -597,8 +593,7 @@ class Untaken(WatchBase):
         old = time.strftime("%Y-%m-%dT%H:%M:%S%z", time.localtime(time.time() - seconds))   # jobs.now_iso format
         doc = store.read_req(rid)
         doc["created"] = doc["updated"] = old
-        from ccbridge import jobs
-        jobs.write_json(store.req_dir(rid) / "req.json", doc)
+        put_req(doc)
 
     def test_req_untaken_once_to_factory_only_while_pane_runs(self):
         rid = self.experiment(rule=False)

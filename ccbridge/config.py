@@ -37,7 +37,7 @@ DEFAULTS = {       # a `~/<repo>` of siblings.REPOS: the folder beside the main 
     "finish_exclude": [".codex/", "AGENTS.md", ".agents/"],
     "frozen_source": "~/labhand",       # repo whose beacon/ and labhand/ `ccbridge refresh-frozen` copies
     "graph_port": 8765,                 # localhost port serving the run board (Ve opens its link himself)
-    "term_chrome": True,                # Terminal tab Claude panes start with `--chrome` (Claude in Chrome)
+    "term_chrome": True, "pane_fullscreen": True,   # Claude panes start with `--chrome` (Claude in Chrome); in the fullscreen renderer (termlaunch.SCREEN)
     "pane_auto_restart": True,          # a Claude pane whose rules changed restarts by itself once idle (termrestart)
     "term_notify": True,                # a macOS notification when a Claude pane waits for Ve's answer (termnotify)
     "term_notify_idle": True,           # ... and when a repo has gone quiet (termidle); term_notify false: neither
@@ -88,7 +88,7 @@ DEFAULTS = {       # a `~/<repo>` of siblings.REPOS: the folder beside the main 
     "merge_shortlist": list(mergeq_guards.GUARDS), "merge_batch": 3, "mergeq_restore_wait_max_min": 20,   # tests run before a batch's whole suite (those the tree has); tasks per suite run; mergeq_yield: min a batch waits for panes
     "auto_round": {},                   # REQ-16's automatic round (`orch_auto`, every tick / watch), per repo: off unless true
     "heads_up": True, "heads_up_slot_wait_min": 20, "heads_up_overlap_min": 5, "helpers_quiet_min": 20,     # orch_headsup: who collides; helper_quiet: a running job without a record this long is marked (0 = off)
-    "heads_up_reply_min": 15, "heads_up_reply_repeat_min": 60, "auto_round_grace": 120, "next_step": "review",  # reminders; auto round; next_step.py: off | review
+    "heads_up_reply_min": 15, "heads_up_reply_repeat_min": 60, "auto_round_grace": 120, "next_step": "review",  # reminders; auto round; next_step.py: off | review | shadow | all
     "overview_batch_min": 15, "overview_event_hours": 24, "overview_events_max": 50, "overview_notify": True,  # docs/overview.md
     "overview_model": "sonnet", "overview_relay_max_age_min": 240,      # the Overview pane's model; a relay's max age
     # independent review (`review_need`): a task needs one at >= this many changed lines (*.md not counted) or when
@@ -106,7 +106,7 @@ DEFAULTS = {       # a `~/<repo>` of siblings.REPOS: the folder beside the main 
     "recover_interrupt_window_s": 600, "hold_health": {}, "hold_health_vm": {}, "boot_panes_max": 2, "boot_min_gap_min": 30, "boot_crash_resume_max": 1,
     "boot_swap_free_min_mb": 2048, "boot_mem_free_min_pct": 15, "boot_start_spacing_s": 120, "boot_hold_min": 3, "boot_wake_plan_h": 24,
     "plugins": {"mast": "~/ccbridge-mast", "tokaudit": "~/ccbridge-tokaudit"},   # dirs of ccbridge_<name>/ (ext.py); never env
-    "store": "off", "box": "off", "job_units": "off", "box_tools": [], "test_env": [], "ntfy_topic": "", "ntfy_server": "https://ntfy.sh", "keep_awake": True, "prometheus_url": "http://127.0.0.1:9090", "support_model_url": "", "remote_host": "", "metrics_otlp_url": "", "traces_otlp_url": "", "traces_page_url": "",   # webmachine; store.py: on = PostgreSQL, off = files; the last three: `otlp` ("" = off, loopback only), the board's link; G-16 C ntfy ("" = off), Mac kept awake; remote_host: the Mac's Tailscale Serve name `<name>.ts.net` ("" = off): webremote, remote setup
+    "person": "", "store": "off", "box": "off", "job_units": "off", "box_tools": [], "test_env": [], "ntfy_topic": "", "ntfy_server": "https://ntfy.sh", "keep_awake": True, "prometheus_url": "http://127.0.0.1:9090", "support_model_url": "", "remote_host": "", "metrics_otlp_url": "", "traces_otlp_url": "", "traces_page_url": "",   # webmachine; store.py: on = PostgreSQL, off = files; the last three: `otlp` ("" = off, loopback only), the board's link; G-16 C ntfy ("" = off), Mac kept awake; remote_host: the Mac's Tailscale Serve name `<name>.ts.net` ("" = off): webremote, remote setup
 }
 
 USAGE_KEYS = tuple(k for k in DEFAULTS if k.startswith("usage_"))
@@ -290,7 +290,7 @@ def validate(cfg):
     if bad is not None:
         raise SystemExit(f"ccbridge: pane_ctx_restart{' key ' + repr(bad) if bad else ''} must be an object: repo or "
                          f"<repo>:<pane> -> tokens >= {CTX_MIN} | false | a non-empty {{\"YYYY-MM-DD\": tokens | false}}")
-    for key in ("term_chrome", "worker_chrome", "pane_auto_restart", "term_notify", "term_notify_idle", "review_late_rounds",
+    for key in ("term_chrome", "pane_fullscreen", "worker_chrome", "pane_auto_restart", "term_notify", "term_notify_idle", "review_late_rounds",
                 "worker_mcp_trim", "worker_claudeai_connectors", "log_lint", "helpers_read", "api_billing", "keep_awake", "lab_free_mode", "lean_starts"):
         if not isinstance(cfg[key], bool):
             raise SystemExit(f"ccbridge: {key} must be true or false")
@@ -318,7 +318,7 @@ def validate(cfg):
             raise SystemExit(f"ccbridge: {key} must be an object: repo name -> true / false (or a command)")
     if not isinstance(bm := cfg["worker_bash_max_output"], dict) or any(type(v) is not int or not 4000 <= v <= 128000 for v in bm.values()):
         raise SystemExit("ccbridge: worker_bash_max_output must be an object: repo name -> 4000..128000")
-    if cfg["next_step"] not in ("off", "review"): raise SystemExit("ccbridge: next_step must be off or review")
+    if cfg["next_step"] not in ("off", "review", "shadow", "all"): raise SystemExit("ccbridge: next_step must be off, review, shadow or all")
     if isinstance(g := cfg["auto_round_grace"], bool) or not isinstance(g, (int, float)) or g < 0: raise SystemExit("ccbridge: auto_round_grace must be a number of seconds >= 0")
     if isinstance(cfg["merge_batch"], bool) or not isinstance(cfg["merge_batch"], int) or cfg["merge_batch"] < 1:
         raise SystemExit("ccbridge: merge_batch must be a whole number >= 1")
@@ -333,7 +333,8 @@ def validate(cfg):
     for key in ("worktree_links", "commit_trailers", "finish_exclude", "merge_shortlist", "test_env"):
         if not isinstance(cfg[key], list) or not all(isinstance(x, str) for x in cfg[key]):
             raise SystemExit(f"ccbridge: {key} must be a list of strings")
-    return cfg
+    from . import orch_ident
+    return orch_ident.check_config(cfg)
 
 
 def check_model(name):

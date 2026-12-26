@@ -11,7 +11,7 @@ import subprocess
 import sys
 import tarfile
 
-from . import testenv_files as files
+from . import repoid, testenv_files as files
 
 FOLDER = "tests/container"
 ENV_JSON, DOCKERFILE = FOLDER + "/env.json", FOLDER + "/Dockerfile"
@@ -255,7 +255,7 @@ def doctor_rows(cfg, row):
     row("WARN" if why else "OK", "test containers", why or "docker answers")
     known = termrepos.known_paths()
     for name in names:
-        repos = [p for p in sorted(known) if os.path.basename(p) == name and os.path.isdir(p)]
+        repos = [p for p in sorted(known) if name in (repoid.name(p), repoid.key(p)) and os.path.isdir(p) and not repoid.further(p)]
         if not repos:
             row("WARN", f"test containers, {name}", "no known repository of that name")
         for repo in repos:

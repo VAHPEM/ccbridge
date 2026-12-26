@@ -54,7 +54,7 @@ def locking(merge):
 
 def last_call(run, entries):
     """Right before main moves: the entries still to merge. A rule's entry on which a command by hand waits by now is out,
-    and every one of them when a Pause, Stop all or a usage limit began after its own look."""
+    and every one of them when a Pause, Stop all or a usage limit began, or `next_step` was set back, after its own look."""
     stay, held = [], None
     for e in entries:
         if not still_ruled(run.name, e):
@@ -72,7 +72,9 @@ def last_call(run, entries):
 def _held():
     """Why no rule acts at all now, "" when it may; what cannot be read is a reason."""
     try:
-        said = next_step.blocked(config.load())
+        cfg = config.load()
+        said = next_step.blocked(cfg) or ("" if cfg.get("next_step") == "all" else
+                                          f"config next_step is {cfg.get('next_step')} now, not all: no rule merges")
     except (Exception, SystemExit) as ex:  # noqa: BLE001 - not known: not by rule
         said = f"whether rules may act now cannot be read ({merge_rule._line(ex)})"
     return f"it may not merge by rule: {said}" if said else ""

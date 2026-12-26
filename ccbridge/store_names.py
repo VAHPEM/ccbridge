@@ -12,7 +12,7 @@ import json
 import threading
 import time
 
-from . import logs, store, store_people, store_tasks, tasks, watch_round
+from . import store, store_people, store_tasks, tasks, watch_round
 
 COUNT = "names"                     # its row in `counters`
 WORK = ("status", "created", "updated", "jobs", "plan", "review_of")        # what `works` gives of a document
@@ -199,6 +199,5 @@ def finish_rename(old, new, asked=None):
     with store.reader() as r:
         who = store_people.me(r)
     with store.Writer(store_people._actor(who, asked)).transaction() as tx:
-        row = store_people._repo(tx, old)
-        if row or tx.one("SELECT 1 AS x FROM tasks WHERE repo IN (%(key)s, %(path)s) LIMIT 1", {"key": logs.repo_key(old), "path": old}):
+        if store_people._repo(tx, old) or tx.one("SELECT 1 AS x FROM tasks WHERE repo = %(path)s LIMIT 1", {"path": old}):
             store_people.move_repo(tx, old, new, who)

@@ -8,6 +8,7 @@ address there: `owner_eureka`; by ancestry, never env) gets a `File` cursor:
 flock `<same>.lock` (read, decide, write atomically, then print): two watches of one caller never print a key twice
 and lose no update. `KEEP_MAX` newest keys are kept. A file that cannot be locked, read or written (full disk) never
 costs an event: that round is answered from memory, and a later watch may say a line again.
+Store on: a `Row`, the same keys in the table `cursors` (`<person>/watch/<sha of identity>`), which moves only after the lines are printed.
 
 Keys (`cli_watch`): `s` + board item id + signal (class "sig"; the signal names its occurrence: question id, candidate
 / problem id, job id of a state, merge result seq); `m` + message id and `r` + thread + reminders ("msg"); `d` + task
@@ -23,10 +24,11 @@ keys first: after a restart into a new conversation everything that still needs 
 pane's watch stays silent about old lines after it; an owner's Eureka's conversation names its host too: each restart
 prints its standing lines once more, as one printed just before may never have been read (the role gate refuses it
 `tick`)."""
+import contextlib
 import hashlib
 import time
 
-from . import config, jobs
+from . import config, jobs, store
 
 KEEP_MAX = 2000
 GONE_S = 30.0               # a "sig" key absent from the board this long is dropped (one failed read does not)
@@ -55,18 +57,31 @@ class Memory:
                     out.append(line)
         return out
 
+    def tell(self, entries, out, present=None):
+        """`claim`, each line given to `out`. A store that went away while the lines were built: nothing was printed, so nothing is kept as told."""
+        had = set(self.keys)
+        try:
+            lines = self.claim(entries, present)
+        except store.StoreError:
+            self.keys = had
+            raise
+        for line in lines:
+            out(line)
+
 
 class File(Memory):
     def __init__(self, ident, conv, home=None):
         super().__init__()
         d = (home or config.home()) / "watch"
         d.mkdir(parents=True, exist_ok=True, mode=0o700)
-        name = hashlib.sha256(ident.encode("utf-8", "surrogateescape")).hexdigest()[:24]
+        name = _name(ident)
         self.path, self.lock, self.conv = d / f"{name}.json", d / f"{name}.lock", conv
         self.unsaved = set()                # printed by this process while the file could not be written
 
     def _load(self):
-        doc = jobs.read_json(self.path, None)
+        return self._keys_of(jobs.read_json(self.path, None))
+
+    def _keys_of(self, doc):
         keys = doc.get("keys") if isinstance(doc, dict) and doc.get("v") == 1 else None
         keys = {k: v for k, v in (keys or {}).items() if isinstance(k, str) and isinstance(v, dict)}
         self.stale = not isinstance(doc, dict) or doc.get("conv") != self.conv
@@ -89,45 +104,145 @@ class File(Memory):
 
     def _claim(self, entries, present, now):
         """The lines (not built yet) of the keys new to the file and to this process; the file updated."""
-        new = []
         with jobs.locked(self.lock):
-            keys = self._load()
-            self.keys = set(keys) | self.unsaved        # what `Memory.claim` goes by if the write fails
-            before = {k: dict(v) for k, v in keys.items()}
-            for key, c, line in entries:
-                if key in keys:
-                    continue
-                keys[key] = {"at": now, "c": c, "gone": None}
-                if key not in self.unsaved:
-                    new.append(line)
-            if present is not None:
-                for key, v in list(keys.items()):
-                    if not key.startswith("s\t"):
-                        continue
-                    if key in present:
-                        v["gone"] = None
-                    elif v.get("gone") is None:
-                        v["gone"] = now
-                    elif now - _num(v["gone"]) >= GONE_S:
-                        del keys[key]
-            if len(keys) > KEEP_MAX:
-                keys = dict(sorted(keys.items(), key=lambda kv: _num(kv[1].get("at")))[-KEEP_MAX:])
-            if keys != before or self.stale:
+            had = self._load()
+            self.keys = set(had) | self.unsaved        # what `Memory.claim` goes by if the write fails
+            keys, new = self._next(had, entries, present, now)
+            if keys != had or self.stale:
                 jobs.write_json(self.path, {"v": 1, "conv": self.conv, "keys": keys})
         self.keys, self.unsaved = set(keys), set()
-        return new
+        return [line for _key, line in new]
+
+    def _next(self, had, entries, present, now):
+        """-> (the keys after this round, [(key, line)] of those new to `had` and to this process)."""
+        keys, new = {k: dict(v) for k, v in had.items()}, []
+        for key, c, line in entries:
+            if key in keys:
+                continue
+            keys[key] = {"at": now, "c": c, "gone": None}
+            if key not in self.unsaved:
+                new.append((key, line))
+        if present is not None:
+            for key, v in list(keys.items()):
+                if not key.startswith("s\t"):
+                    continue
+                if key in present:
+                    v["gone"] = None
+                elif v.get("gone") is None:
+                    v["gone"] = now
+                elif now - _num(v["gone"]) >= GONE_S:
+                    del keys[key]
+        if len(keys) > KEEP_MAX:
+            keys = dict(sorted(keys.items(), key=lambda kv: _num(kv[1].get("at")))[-KEEP_MAX:])
+        return keys, new
+
+
+class Row(File):
+    """Store on: the same rule on this caller's row in `cursors`. Print first, then move: a watch killed in between leaves its lines to the
+    next one. The flock (still a file) is held from the look to the move, so two watches of one caller print no line twice; the
+    transaction is only the move. A quiet round asks one question. Only what this process printed is added to the row (`unsaved`: key -> its
+    record, until a move came through): what `forget` takes out meanwhile stays out."""
+
+    def __init__(self, ident, conv, home=None):
+        super().__init__(ident, conv, home)
+        self.unsaved, self.reader = {}, _reader(ident)
+
+    def _place(self):
+        from . import store_kv
+        return self._keys_of(store_kv.cursor(self.reader)["doc"])
+
+    def claim(self, entries, present=None, now=None):
+        got = []
+        self.tell(entries, got.append, present, now)
+        return got
+
+    def tell(self, entries, out, present=None, now=None):
+        entries, now, had = list(entries), time.time() if now is None else now, None
+        try:
+            had = self._place()
+            keys, new = self._next(had, entries, present, now)
+            self.keys = set(had) | set(self.unsaved)
+            if keys == had and not self.stale and self.unsaved.keys() <= had.keys():
+                self.unsaved = {}
+                return
+            lock = jobs.locked(self.lock) if new else contextlib.nullcontext()
+        except Exception:  # noqa: BLE001 - no cursor beats no event
+            return self._from_memory(entries, out, now)
+        cls = {key: c for key, c, _line in entries}
+        lines = {key: line() if callable(line) else line for key, line in new}     # built before the flock: it may lock names
+        with contextlib.ExitStack() as held:
+            try:
+                held.enter_context(lock)
+                had = self._place() if new else had             # what another watch of this caller printed meanwhile
+            except Exception:  # noqa: BLE001
+                had = None
+            for key, line in lines.items():
+                if had is None or key not in had:
+                    if line:
+                        out(line)
+                    self._told(key, cls[key], now)
+            with contextlib.suppress(Exception):    # this process remembers what it printed; the next round moves the place
+                self._move(present, now)
+
+    def _told(self, key, c, now):
+        self.keys.add(key)
+        self.unsaved[key] = {"at": now, "c": c, "gone": None}
+
+    def _move(self, present, now):
+        from . import store_kv
+        kept = []
+
+        def on(cur):
+            had = self._keys_of(cur["doc"])
+            kept[:] = [self._next(dict(had, **{k: v for k, v in self.unsaved.items() if k not in had}), (), present, now)[0]]
+            return dict(cur, doc={"v": 1, "conv": self.conv, "keys": kept[0]})
+        store_kv.move(self.reader, on)
+        self.keys, self.unsaved = set(kept[0]), {}
+
+    def _from_memory(self, entries, out, now):
+        new = [(key, c, line() if callable(line) else line) for key, c, line in entries if key not in self.keys]     # all, before one is printed
+        for key, c, line in new:
+            if key not in self.keys:
+                if line:
+                    out(line)
+                self._told(key, c, now)
 
 
 def forget(ident, ids):
     """A plan was handed to `ident`: what an earlier watch of that caller printed about the board items `ids` is new to
     it again."""
+    def without(doc):
+        if isinstance(doc, dict) and isinstance(doc.get("keys"), dict):
+            return dict(doc, keys={k: v for k, v in doc["keys"].items() if k[:2] not in ("s\t", "d\t") or k.split("\t")[1] not in ids})
+    if _on():
+        from . import store_kv
+
+        def on(cur):
+            doc = without(cur["doc"])
+            return doc and dict(cur, doc=doc)
+        store_kv.move(_reader(ident), on)
+        return
     f = File(ident, None)
     with jobs.locked(f.lock):
         doc = jobs.read_json(f.path, None)
-        if isinstance(doc, dict) and isinstance(doc.get("keys"), dict):
-            keys = {k: v for k, v in doc["keys"].items() if k[:2] not in ("s\t", "d\t") or k.split("\t")[1] not in ids}
-            if keys != doc["keys"]:
-                jobs.write_json(f.path, dict(doc, keys=keys))
+        new = without(doc)
+        if new and new != doc:
+            jobs.write_json(f.path, new)
+
+
+def _on():
+    from . import tasks
+    return tasks.on()
+
+
+def _name(ident):
+    return hashlib.sha256(ident.encode("utf-8", "surrogateescape")).hexdigest()[:24]
+
+
+def _reader(ident):
+    """Store on: the key of `ident`'s row, under the person in its name."""
+    from . import store_kv
+    return store_kv.of(ident, f"watch/{_name(ident)}")
 
 
 def _num(v):
@@ -160,7 +275,7 @@ def owner_eureka(d, tag):
     role, repo, owner = eureka_role._pane_role_owner(d)
     if role != "eureka" or not repo or owner is None or orch_ident.worker_above(tag):
         return None
-    return f"{repo}#{eureka_ids.of_owner(owner)}"
+    return orch_ident.join(orch_ident.person(), f"{repo}#{eureka_ids.of_owner(owner)}")
 
 
 def _above():
@@ -211,9 +326,11 @@ def conversation():
 
 def printed_at(ident):
     """When a watch of the pane `ident` last printed something new (its cursor file was written), 0: never."""
-    name = hashlib.sha256(ident.encode("utf-8", "surrogateescape")).hexdigest()[:24]
+    if _on():
+        from . import store_kv
+        return store_kv.cursor(_reader(ident))["at"]
     try:
-        return (config.home() / "watch" / f"{name}.json").stat().st_mtime
+        return (config.home() / "watch" / f"{_name(ident)}.json").stat().st_mtime
     except OSError:
         return 0
 
@@ -222,6 +339,6 @@ def for_caller():
     """The cursor of this caller: `File` for a pane, else `Memory` (app chats, unknown: today's behaviour)."""
     try:
         hit = conversation()
-        return File(*hit) if hit else Memory()
+        return (Row if _on() else File)(*hit) if hit else Memory()
     except Exception:  # noqa: BLE001 - no cursor beats no watch
         return Memory()

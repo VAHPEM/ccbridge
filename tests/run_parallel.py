@@ -46,7 +46,7 @@ ROOT = Path(__file__).resolve().parent.parent
 SERIAL = ()          # unit ids (fnmatch) that cannot run beside other tests; every test of the suite is parallel-safe
 DEFAULT_TIMES = Path(tempfile.gettempdir()) / "ccbridge-run-parallel-times.json"
 COUNTS = ("passed", "failed", "errors", "skipped")
-FAIL_LINE = re.compile(r"^(?:FAILED|ERROR) (\S+)")          # what `mergeq_patch.FAIL_RE` reads
+FAIL_LINE = re.compile(r"^(?:FAILED|ERROR) ([^\s\[]*\[.*?\](?= - |$)|\S+)")  # what `mergeq_patch.FAIL_RE` reads
 STOP = threading.Event()        # set by a signal: no unit starts any more
 
 

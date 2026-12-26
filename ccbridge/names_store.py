@@ -19,7 +19,7 @@ import os
 import re
 import time
 
-from . import config, jobs, termalias, watch_round
+from . import config, jobs, repoid, repoid_now, termalias, watch_round
 
 ID_TS = re.compile(r"^t(\d\d)(\d\d)-(\d\d)(\d\d)(\d\d)")
 FINAL = ("done", "abandoned")
@@ -101,13 +101,13 @@ class Repos:
 
     def __init__(self):
         try:
-            self.rows = termalias.renames()
+            self.rows = repoid_now.merged(termalias.renames())
         except Exception:  # noqa: BLE001 - a broken rename record: names as recorded
             self.rows = []
         self.memo, self.real = {}, {}
 
     def key(self, p, created=None):
-        """A repo's identity: its root path now (after renames). Counters and refs are kept per key, so two repos
+        """A repo's identity: the root path now (after renames) of its first clone. Counters and refs are kept per key, so two repos
         whose folders share a name never share numbers; the name is display only."""
         if not p:
             return ""
@@ -123,11 +123,11 @@ class Repos:
                     self.real[cur] = true_case(os.path.realpath(cur))  # /var vs /private/var, Work vs work: one key
                 except (OSError, ValueError):
                     self.real[cur] = os.path.normpath(cur)
-            self.memo[k] = self.real[cur]
+            self.memo[k] = repoid.main(self.real[cur])      # all clones of a repository count as its first one
         return self.memo[k]
 
     def name(self, p, created=None):
-        return os.path.basename(self.key(p, created)) if p else ""
+        return repoid.name(self.key(p, created)) if p else ""
 
 
 def _getpath(p):

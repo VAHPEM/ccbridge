@@ -282,7 +282,7 @@ def spawn_runner(job):
     it, so the runner gets a tag of its own (no killer knows it; `refuse_inside_worker` still refuses) for the host's."""
     from . import jobunit, ledgerio, ptyhost, termlaunch   # here: the board server must start without them
     drop = termlaunch.SESSION_MARKERS + termlaunch.API_KEYS + ledgerio.PANE_VARS   # a worker can ps -E its parent
-    env = {k: v for k, v in os.environ.items() if k not in drop}
+    env = {k: v for k, v in termlaunch.no_screen(os.environ).items() if k not in drop}
     tags, host = env.get(proctree.TAG_VAR, "").split(","), os.environ.get(ptyhost.HOST_TAG_VAR)
     if host and host in tags:
         env[proctree.TAG_VAR] = ",".join([t for t in tags if t != host] + [proctree.new_tag()])

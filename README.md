@@ -51,6 +51,8 @@ ccbridge task continue TASK --note "keep the old flag as an alias"   # relaunch;
 ccbridge task finish TASK         # teardown beacon, commit, merge a worktree, close
 ccbridge merge enqueue TASK       # a repo with the merge queue on: full suite per batch, then the finish
 ccbridge merge dequeue TASK       # its owner takes it out again, while its batch has not begun (--why ...)
+ccbridge merge hold TASK --why W  # no rule merges it until --clear (config next_step = all)
+ccbridge merge shadow             # next_step = shadow: did the rule and the orchestrators agree?
 ccbridge merge status             # queues, the running batch, last results (merge_done / _failed / _conflict)
 ccbridge task finish TASK --no-queue --why "hotfix"   # a direct merge although the repo's queue is on
 ccbridge board                    # every task and job, and what needs the orchestrator
@@ -557,6 +559,13 @@ not answer within 60 s nothing is moved and the page says "Finder did not answer
 Trash, then retry". A delete killed half-way (server restart) is finished, or undone, on the next listing or
 `repo new`. The log is `~/.ccbridge/term/delete.log`.
 
+**Several clones of one repository.** ccbridge knows a repository by a fixed id, not by its folder: a rename keeps it, and a second
+clone with the same `origin` is the same repository, with one merge queue and one set of short names. `ccbridge repo clones` shows the ids
+and folders; `ccbridge repo join <clone> <repo>` adds a clone by hand, `ccbridge repo leave <clone>` takes it out again. Once the first clone
+was deleted or moved by hand, no clone can be taken out of that repository any more; a `git clone --origin source` of its folder at a new path works instead. A setting names a
+repository by its folder's name; if two repositories have that name, give the id instead. When the first clone is
+deleted the repository keeps its name, so the settings still count for the other clones.
+
 **+ New (new repository).** The **+ New** button next to the "Repositories" title makes a new repository in your
 home folder, named `new-repository` (`new-repository-2`, ... when that name is taken), with `git init` and an empty
 first commit, and opens it at once (Claude Code 1 starts). Repositories made this way are listed first,
@@ -935,6 +944,11 @@ change, a finding about the other's repo). Workers never send; Ve does not send.
   (reads only). An identity is an address, never a privilege. New tasks, plans and reviews record it as `owner`.
   A job's descendants are `unknown` (a runner above, or its session), even with a scrubbed environment; a fully
   detached daemon (double fork + setsid + `env -i`) is not seen.
+- **Several people**: another person's names have that person's id in front (`ana:ccbridge/p1`, `ana:app:x`); names without one are the
+  first person's. So two people have a pane 1 of one repository, each with an own inbox, status, plans and tasks. `all` and
+  `repo:<name>` reach everybody's orchestrators. Another person's plans and tasks can be read, and changed by nobody else, a plain shell
+  included; one moves only by `ccbridge plan give PLAN PERSON`: any orchestrator of that person then adopts it, and until
+  one did, `plan give PLAN <your id>` takes it back. The board shows the person only when there is more than one.
 - `ccbridge orch list [--json]`: every orchestrator seen in 24 h or owning an open task: alive, plans, tasks, jobs,
   holds held / waited for, queued tasks, merge-queue entries, status line. `ccbridge orch status "<text>"` (200
   chars) / `--clear`: what you do and need; `--repo <path>`: an app chat's repo (plan adopt, orphan lines).
@@ -974,13 +988,13 @@ even a brand-new one, may adopt it. Never another repo's.
   belong to its repo: a pane of it, or an app chat that declared it (`ccbridge orch status --repo <path>`) or owns an
   open task there. The plan and its open tasks / reviews move to you; `decisions.md` and a message to the
   old owner and to `repo:<name>`. Two adopters at once: one wins. Afterwards the old owner's writes on the plan and its
-  tasks are refused with one line (`refused: plan <id> adopted by <X> at <T> ...`); Ve's own shell never is.
+  tasks are refused with one line (`refused: plan <id> adopted by <X> at <T> ...`); the owner's person in a plain shell never is.
 - `ccbridge plan next PLAN "<text>"`: the plan's next action (one line, at most 300 characters, control characters
   stripped; the last 5 kept), shown by `plan show`, the orphan line and `plan adopt`. Keep it current: it is what a
   new owner reads first.
 
 **Hand over your own plans now**: `ccbridge plan handoff --mine PLAN [PLAN ...] [--note-file F] [--dry-run]`, by the
-plans' owner or Ve in a plain shell; anybody else is refused. All plans must be of one repository; they go to ONE new
+plans' owner or that person in a plain shell; anybody else is refused. All plans must be of one repository; they go to ONE new
 pane.
 
 - The pane is new, never one in use: a slot (1-5) where no pane exists; only if there is none, a stopped pane that waits
@@ -1074,6 +1088,7 @@ a task; with `--allow-mac` the job holds `mac-desktop` and is refused while it i
 | `task new --small --repo DIR --title T --do TEXT --verify CMD [--plan P] [--model M]` | a very small change: the dossier is made for you, the local model first, then `sonnet` once (section "The short path") |
 | `task new ... --allow-passing P<n>[,P<n>]` | the verify lint: every checklist `verify:` runs once on the base before anything is created; one that already passes refuses the task (exit 2, nothing created) unless named here. Every `task continue` is logged in decisions.md as `continue` with its trigger (`trigger=answer #1; mode=manual; job_end_s=..; trigger_s=..; pane=..`) |
 | `task new ... --review-focus TEXT` / `--review-focus-file F` | what the reviewers of a review that starts by itself hunt for (config `next_step`) |
+| `task new ... --hold-merge REASON` / `merge hold TASK --why W`, `--clear` | no rule merges the task: it must not reach main, or waits for another one; `merge enqueue` by hand still works |
 | `task hold TASK R [R ...]` / `task hold TASK --clear` / `ccbridge resources` | change the exclusive resources a task holds (next job on) / who holds and who waits for each |
 | `task ask-ve TASK "QUESTION"` / `task ask-ve TASK --clear` | flag a decision only Ve can make (the run board's "Needs you", `task show`'s `NEEDS VE:`) / remove it once Ve decided |
 | `plan new --checklist F [--workdir D] [--run R] [--set K=V]` / `plan start\|add\|evidence\|close\|propose PLAN …` / `graph [TASK]` | the orchestrator's own plan; graph URL and run board link |
@@ -1081,6 +1096,7 @@ a task; with `--allow-mac` the job holds `mac-desktop` and is refused while it i
 | `plan decide PLAN P<n> (--req REQ-<n> \| --no-req "<reason>" \| --build) --why W` / `plan decisions PLAN [--md]` | a plan step's decision marker / every step's marker, REQ state and warnings |
 | `plan priority PLAN high\|normal\|low --ve-words W` | the plan's priority (Ve's words required): its tasks' order for slots, holds, merges |
 | `plan show PLAN` / `plan next PLAN "<text>"` / `plan adopt PLAN --why W` | a plan's owner, orphan state and next action / set the next action (300 chars) / take over an orphan plan of your repo |
+| `plan give PLAN PERSON [--why W]` | give your open plan, with its open tasks and reviews, to another person (a person's id, or a name like `ana:app:x`) |
 | `plan handoff --mine PLAN ... [--note-file F] [--dry-run]` / `--mine --back PLAN ...` | hand your own plans of one repo to one new pane / Ve gives them back to the owner before |
 | `task list [--all]` / `task show [TASK]` | tasks / one task's dossier, jobs, questions, what it needs |
 | `task continue TASK [--note] [--model M]` / `task finish TASK [--message\|--message-file] [--trailer] [--no-commit [--in COMMIT]] [--force]` / `task abandon TASK --why` / `task note TASK TEXT` | |
@@ -1122,14 +1138,14 @@ named in config `test_env`. The setup is two files of the repository, always tak
 `tests/container/Dockerfile`, and `tests/container/env.json`:
 
 ```json
-{"command": ["python", "-m", "pytest", "-q", "-p", "no:cacheprovider"], "default": ["tests"],
+{"command": ["env"], "default": ["python", "-m", "pytest", "-q", "-p", "no:cacheprovider", "tests"],
  "inputs": ["pyproject.toml", "third_party"], "new": [".json"], "memory": "4g", "cpus": 4, "timeout": 1800}
 ```
 
 | key | meaning |
 |---|---|
-| `command` | the test command; the only key that must be there |
-| `default` | its arguments when none follow `--` |
+| `command` | what the words after `--` are appended to; the only key that must be there. Keep `["env"]`: a worker and `review apply` give a whole command there |
+| `default` | what is appended when nothing follows `--` |
 | `inputs` | files and folders the image's build sees besides the Dockerfile; relative, without `..` |
 | `new` | more endings of files not yet in git that go in (source files always do); never a secret's |
 | `memory` / `cpus` / `timeout` | limits; the defaults are `4g`, `4`, `1800` seconds |
@@ -1160,8 +1176,9 @@ and the exit code back.
 - Of a long output come the first 1 MB and the last 4 MB, with a line between them that says how much was cut.
 - When the job ends or is stopped or paused, its container is gone. The same when the client is killed.
 - Not for jobs with `--mast`, `--allow-labhand` or `--untrusted`.
+- A task's worker and reviewer that may use it are told so, in one sentence; the text of every other session is as without it.
 
-**A verify command** may be `ccbridge test -- tests/test_x.py`: it works in the verify lint, `problem add --verify`, `propose`, a worker's own
+**A verify command** may be `ccbridge test -- python -m pytest -q tests/test_x.py`: it works in the verify lint, `problem add --verify`, `propose`, a worker's own
 `propose_done` and the merge suite. A missing image is built before a check that ccbridge starts, so the build does not count. Name a subset of tests that fits
 `verify_timeout` (100 s), or give the task a longer one. A task that changes `inputs` or `tests/container/` is checked with main's setup until
 it is merged: read the change, then run `ccbridge test --repo DIR --env-from-tree` yourself.
@@ -1310,6 +1327,7 @@ run|status|reset|ack`, config `token_audit*`. Without the plugin core keeps work
 | `frozen_source` | `labhand` beside the main ccbridge checkout, else `~/labhand` (the text `~/labhand` counts as this default; so do `mast_policy`, `coach_root` and `plugins`) | the repo `refresh-frozen` copies `beacon/` and `labhand/` from |
 | `lab_free_mode` | `true` | a worker acts freely in the lab machines its task holds while the lab is sealed (ccbridge-mast); `false`: strict |
 | `traces_otlp_url` / `traces_page_url` | `""` / `""` | where traces go (loopback only; `""`: off) / the Langfuse project's pages for the board's links (see "Traces in Langfuse") |
+| `person` | `""` | whose ccbridge this is (without the store): a person's id, `""` the first person (see "Orchestrators talk"); with the store the table `people` says it |
 | `graph_port` | `8765` | the local server of the run board |
 | `prometheus_url` | `http://127.0.0.1:9090` | where the board's Machine page reads its charts (node, dcgm and smartctl exporters); only `http(s)://host[:port]`; `""`: no charts, the page shows what the machine itself says |
 | `support_model_url` | `""` | a vLLM server the Machine page shows under Services; "Put to sleep" / "Wake up" appear only when it was started with `--enable-sleep-mode` and `VLLM_SERVER_DEV_MODE=1` (keep such a server on loopback: its development endpoints have no login) |
@@ -1319,11 +1337,12 @@ run|status|reset|ack`, config `token_audit*`. Without the plugin core keeps work
 | `eureka_budget_sessions` / `eureka_budget_usd` | `6` / `20.0` | default budget of a REQ (see "Eureka") |
 | `term_notify` / `term_notify_idle` | `true` / `true` | macOS (Linux: `notify-send`) notifications when a Claude pane waits for you / when a repo has gone quiet; `term_notify` `false` turns both off |
 | `term_chrome` | `true` | the Terminal tab's Claude Code panes start with `--chrome` (Claude in Chrome); `true` or `false` only |
+| `pane_fullscreen` | `true` | orchestrator and Eureka panes start in Claude Code's fullscreen renderer: the input box stays at the bottom while you scroll (panes started afterwards; a `CLAUDE_CODE_NO_FLICKER` or `CLAUDE_CODE_SCROLL_SPEED` of your own wins); `false`: Claude Code chooses |
 | `lean_starts` | `true` | sessions leave out what their role never uses, panes and Eureka too (see "Lean starts"); `false`: the start as before |
 | `worker_chrome` | `false` | `true`: every worker job starts with `--chrome` (never lab / `--mast` work, nor a `task new --no-chrome` task); off: opt in with `task new --chrome` |
 | `auto_round` / `auto_round_grace` | `{}` / `120` | REQ-16's automatic round per repo name (`{"ccbridge": true}`; off by default): every `tick` / `watch` round applies a settled review (`review apply`) and continues a task whose only next step is `continue` once its last decision is `auto_round_grace` s old; never verifies, accepts or rejects. One `auto: ...` watch line per action (docs/ARCHITECTURE.md "Automatic round") |
 | `small_max_lines` / `small_max_files` | `40` / `3` | `task new --small`: above either (`*.md` counted) the change needs the normal path's review |
-| `next_step` | `"review"` | the next step starts by itself when there is only one right one, in every `tick` / `watch` round: `off`; `review`: a settled task that needs a review gets it (the focus given at creation, a fix round `--since-review`; never one of `task new --small`), a review with nothing that counts is closed (in a late round only low findings: listed in decisions.md, `N low findings left` on the task). Then the task waits for its orchestrator. Never accepts, rejects, answers, merges or pushes; Pause, Stop all, limits, held tasks and a command by hand win. The board says what comes next and when; each step is a `by rule: ...` line in decisions.md and in `watch` / `tick` / `board` (docs/ARCHITECTURE.md "The next step by rule") |
+| `next_step` | `"review"` | the next step starts by itself when there is only one right one, in every `tick` / `watch` round: `off`; `review`: a settled task that needs a review gets it (the focus given at creation, a fix round `--since-review`; never one of `task new --small`), a review with nothing that counts is closed (in a late round only low findings: listed in decisions.md, `N low findings left` on the task). Then the task waits for its orchestrator. `shadow`: as `review`, and it records which tasks `all` would merge (`ccbridge merge shadow`: agree, differ, open). `all`: a task with a clean review and no reason to wait gets its checks run again and goes into the merge queue by itself. What does not merge there through its own fault (a conflict with main, tests red with it and not on main) goes back to its worker, once for each of the two; then its orchestrator decides. Never answers or pushes, and only `all` settles a step by its review or queues; Pause, Stop all, limits, held tasks and a command by hand win. The board says what comes next and when; each step is a `by rule: ...` line in decisions.md and in `watch` / `tick` / `board` (docs/ARCHITECTURE.md "The next step by rule") |
 | `review_min_lines` / `review_risk_paths` / `review_late_rounds` | `100` / ccbridge, mast, labhand globs / `true` | a task needs an independent review at >= this many changed lines (added + deleted, `*.md` not counted, untracked files in) or when it touches a glob of its repo (repo name -> globs, `**/` any folders; a repo set here replaces only its own defaults; others: lines only). `review_late_rounds` (`true`; `false`: every round alike): from the third round on, the line count asks for a review only when the last one left a high or medium finding (unknown counts as medium), a risk path always does. Never blocking: one `review needed` line in `tick` / `watch` / `board`, a warning at `task finish` / `merge enqueue` (docs/ARCHITECTURE.md "Review loop") |
 | `pane_ctx_restart` | `{}` | REQ-22: repo name or `<repo>:<pane>` -> context tokens (>= 50000, or false, or a schedule `{"YYYY-MM-DD": tokens \| false}` by pane-day: 06:00-to-06:00 local, a date not listed = off): an idle Claude pane (1-6) at or above it restarts with a handoff summary; off by default; a handoff that fails never repeats in that conversation ("Restart at a context size" above) |
 

@@ -13,16 +13,18 @@ from unittest import mock
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import deskapp_fakes as f  # noqa: E402
-from ccbridge import boardproof, boardserver, cli_app, deskapp, deskapp_win, orch_base, proctree  # noqa: E402
+import test_deskapp_scheme as scheme  # noqa: E402
+from ccbridge import cli_app, deskapp, deskapp_win, orch_base, proctree  # noqa: E402
 from ccbridge.cli_base import UsageError  # noqa: E402
 
-BOARD = f"http://127.0.0.1:{f.PORT}"
+BOARD = "ccbridge://board"
 
 
 class Window(f.Case):
     def opened(self, **kw):
         a = f.window(self, **kw)
         a.on_activate(None)
+        a.web.get_uri.return_value = BOARD + "/#/log"
         return a
 
     def state(self, a, flags):
@@ -31,14 +33,14 @@ class Window(f.Case):
     def test_desktop_app_window_first_start_is_full_screen_and_loads_the_board(self):
         a = self.opened()
         a.win.fullscreen.assert_called_once_with()
+        a.win.set_size_request.assert_called_once_with(700, 500)
         a.bar.set_visible.assert_called_with(True)          # the mouse's way back to the desktop
-        a.web.get_uri.return_value = None
-        a.on_cookie(mock.Mock(), None)
         a.web.load_uri.assert_called_once_with(BOARD + "/#/terminal")
         a.stack.set_visible_child_name.assert_called_with("web")
-        a.web.get_uri.return_value = BOARD + "/#/log"       # Reload: the tab Ve was on stays
-        a.on_cookie(mock.Mock(), None)
+        a.web.reload.assert_not_called()
+        a.reload()                                          # the tab Ve was on stays
         a.web.reload.assert_called_once_with()
+        a.web.load_uri.assert_called_once()
 
     def test_desktop_app_window_is_dark_before_the_page_has_loaded(self):
         a = self.opened()
@@ -107,14 +109,10 @@ class Window(f.Case):
     def test_desktop_app_window_f5_reloads_once_per_press(self):
         a = self.opened()
         a.stack.get_visible_child_name.return_value = "web"
-        a.web.get_uri.return_value = BOARD + "/#/log"
-        a.on_cookie(mock.Mock(), None)
-        a.web.reload.reset_mock()
         self.ensure.reset_mock()
         for _ in range(3):                                  # held: one reload, and none of it reaches the pane
             self.assertTrue(a.on_key(None, f.key(f.F5)))
         self.assertEqual(self.ensure.call_count, 1)         # the Reload button's way: the board and the login first
-        a.on_cookie(mock.Mock(), None)
         a.web.reload.assert_called_once_with()
         self.assertFalse(a.on_key_up(None, f.key(f.F5)))
         self.assertTrue(a.on_key(None, f.key(f.F5)))
@@ -261,7 +259,7 @@ class Window(f.Case):
         launch.reset_mock()
         self.assertTrue(self.navigate(a, "https://example.org/x", clicked=False)[0])
         launch.assert_not_called()
-        a.web.load_uri.assert_not_called()
+        a.web.load_uri.reset_mock()
         handled, d = self.navigate(a, BOARD + "/#/log")
         self.assertFalse(handled)
         d.ignore.assert_not_called()
@@ -269,33 +267,129 @@ class Window(f.Case):
         a.web.load_uri.assert_called_once_with(BOARD + "/#/log")
 
     def test_desktop_app_window_origin_is_exact(self):
+        """Only the window's own scheme and host are the board: its old address on the port is a link like any other."""
         for uri in (BOARD, BOARD + "/", BOARD + "/?a#/terminal"):
-            self.assertEqual(deskapp.decide(uri, f.PORT, clicked=False), "load", uri)
-        for uri in (f"http://127.0.0.1:{f.PORT}0/", "http://127.0.0.1/", f"https://127.0.0.1:{f.PORT}/",
-                    f"http://localhost:{f.PORT}/", f"http://a@127.0.0.1:{f.PORT}/",
-                    f"http://127.0.0.1:{f.PORT}@evil.example/", f"http://127.0.0.1:{f.PORT}.evil.example/"):
-            self.assertEqual(deskapp.decide(uri, f.PORT), "browser", uri)
-            self.assertEqual(deskapp.decide(uri, f.PORT, clicked=False), "drop", uri)
-        for uri in ("file:///etc/passwd", "javascript:alert(1)", "data:text/html,x", "about:blank", "", None, "http://["):
-            self.assertEqual(deskapp.decide(uri, f.PORT), "drop", uri)
+            self.assertTrue(deskapp.own(uri), uri)
+            self.assertEqual(deskapp.decide(uri, clicked=False), "load", uri)
+        for uri in (f"http://127.0.0.1:{f.PORT}/", f"http://127.0.0.1:{f.PORT}/#/terminal", "http://127.0.0.1/", f"http://localhost:{f.PORT}/",
+                    "https://board/", "http://board/"):
+            self.assertFalse(deskapp.own(uri), uri)
+            self.assertEqual(deskapp.decide(uri), "browser", uri)
+            self.assertEqual(deskapp.decide(uri, clicked=False), "drop", uri)
+        for uri in ("ccbridge://other/", "ccbridge://a@board/", "ccbridge://board:1/", "ccbridge://board.evil.example/", "ccbridge://board@evil/",
+                    "ccbridge:board/", "ccbridge:///board", "file:///etc/passwd", "javascript:alert(1)", "data:text/html,x", "about:blank", "",
+                    None, "http://["):
+            self.assertFalse(deskapp.own(uri), uri)
+            self.assertEqual(deskapp.decide(uri), "drop", uri)
+            self.assertEqual(deskapp.decide(uri, new_window=True), "drop", uri)
+
+    def test_desktop_app_window_old_address_never_loads(self):
+        a = self.opened()
+        a.web.load_uri.reset_mock()
+        for clicked in (True, False):
+            handled, d = self.navigate(a, f"http://127.0.0.1:{f.PORT}/", clicked=clicked)
+            self.assertTrue(handled)
+            d.ignore.assert_called_once_with()
+        a.web.load_uri.assert_not_called()
+        a.web.get_uri.return_value = f"http://127.0.0.1:{f.PORT}/#/log"         # not the board: not reloaded, the board is loaded
+        a.reload()
+        a.web.load_uri.assert_called_once_with(BOARD + "/#/terminal")
+
+    # ---- the page and the board
+    def answer(self, a, status, main=True, why=""):
+        d = mock.MagicMock()
+        d.is_main_frame_main_resource.return_value = main
+        d.get_response.return_value.get_status_code.return_value = status
+        d.get_response.return_value.get_http_headers.return_value = None        # as WebKit does for the window's own scheme
+        d.get_response.return_value.get_uri.return_value = BOARD + "/"
+        a.scheme.waiting[0] = scheme.Request("/#/terminal")
+        with mock.patch.object(a.scheme, "finish"):
+            a.scheme.answer(0, status, [], b"", why)
+        return a.on_policy(a.web, d, 2), d
+
+    def test_desktop_app_window_a_page_without_an_answer_is_the_failure_page(self):
+        a = self.opened()
+        a.stack.set_visible_child_name.reset_mock()
+        for status, main in ((200, True), (404, True), (502, False)):
+            self.assertFalse(self.answer(a, status, main)[0])
+        a.stack.set_visible_child_name.assert_not_called()
+        for status, why in ((502, "The board is not running."), (504, "No answer in 60 s."), (500, "")):
+            handled, d = self.answer(a, status, why=why)
+            self.assertTrue(handled)
+            d.ignore.assert_called_once_with()
+            a.detail.set_text.assert_called_with(why or "The board answered with an error.")
+            a.again.set_visible.assert_called_with(True)
+        self.answer(a, 502, why="no socket at /caf\udce9")                      # GTK takes no lone surrogate
+        a.detail.set_text.assert_called_with("no socket at /caf?")
+
+    def test_desktop_app_window_a_new_page_ends_the_panes_of_the_old_one(self):
+        a = self.opened()
+        with mock.patch.object(a.panes, "reset") as reset:
+            for event, calls in ((0, 0), (1, 0), (2, 1), (3, 1)):              # started, redirected, committed, finished
+                a.on_load_changed(a.web, event)
+                self.assertEqual(reset.call_count, calls)
+            a.on_crash(a.web, "crashed")
+            self.assertEqual(reset.call_count, 2)
+
+    def test_desktop_app_window_a_load_that_does_not_commit_leaves_no_dead_pane(self):
+        a = self.opened()
+        page, board = scheme.Page(), scheme.Board()
+        a.panes = scheme.dp.Panes(board.connect, lambda: {}, page.run, page.call)
+        self.addCleanup(lambda: a.panes.reset())
+        one = scheme.ident(1)
+
+        def say(op, **more):
+            a.panes.message(json.dumps(dict({"op": op, "id": one}, **more)))
+        say("open", repo="r", pane=1)
+        p = board.read(1)
+        self.assertTrue(scheme.until(lambda: page.got(one, "o")))
+        error = mock.Mock()
+        error.matches.return_value = True                                       # cancelled
+        a.on_load_changed(a.web, 0)
+        self.assertTrue(a.on_load_failed(a.web, 0, BOARD + "/", error))         # the page shown stays
+        a.on_load_changed(a.web, 3)
+        say("send", data="typed after")
+        self.assertTrue(scheme.until(lambda: p.got))
+        self.assertEqual([text for _, text in p.got], ["typed after"])
+        p.ws.send_text("echo")
+        self.assertTrue(scheme.until(lambda: page.got(one, "t")))
+        self.assertFalse(page.got(one, "c") or p.ended.is_set())
+        a.on_load_changed(a.web, 0)                                             # a load that commits ends it
+        a.on_load_changed(a.web, 2)
+        self.assertTrue(p.ended.wait(scheme.LONG))
+
+    def test_desktop_app_window_scheme_and_shell_are_there_before_the_page(self):
+        a = self.opened()
+        a.ctx.register_uri_scheme.assert_called_once_with("ccbridge", a.scheme.on_request)
+        safe = a.ctx.get_security_manager.return_value
+        safe.register_uri_scheme_as_secure.assert_called_once_with("ccbridge")
+        safe.register_uri_scheme_as_cors_enabled.assert_called_once_with("ccbridge")
+        for no in ("local", "no_access", "display_isolated", "empty_document"):
+            getattr(safe, "register_uri_scheme_as_" + no).assert_not_called()
+        W = a.g.WebKit2
+        self.assertIs(W.WebView.call_args[1]["user_content_manager"], W.UserContentManager.return_value)
+        self.assertEqual(W.UserScript.new.call_args[0][3], ["ccbridge://board/*"])
+        a.ctx.get_cookie_manager.assert_not_called()
 
 
 class Board(f.Case):
     def test_desktop_app_window_board_started_only_when_nothing_answers(self):
-        def run(answers, serve=(0, ""), proof=None):
-            with mock.patch.object(boardproof, "host", side_effect=proof, return_value="127.0.0.1"), \
-                    mock.patch.object(boardserver, "_answers", side_effect=answers), \
+        sock = f.boardsock
+
+        def run(state, serve=(0, ""), wait=None):
+            with mock.patch.object(sock, "state", side_effect=[state]), mock.patch.object(sock, "wait", side_effect=wait) as w, \
                     mock.patch.object(deskapp, "serve", return_value=serve) as s:
-                return deskapp.ensure_board(f.PORT), s.call_count
-        no = boardproof.NotOwn("held by another account")
-        self.assertEqual(run([True]), (None, 0))
-        self.assertEqual(run([None, True]), (None, 1))
-        self.assertEqual(run([None, None], (1, "not started: see graph-server.log")),
-                         ("not started: see graph-server.log", 1))
-        self.assertIn("nothing answers", run([None, None])[0])
-        self.assertEqual(run([True], proof=no), ("held by another account", 0))     # the mark header alone is no proof
-        self.assertEqual(run([False], proof=no), ("held by another account", 0))
-        self.assertEqual(run([None, True], proof=no), ("held by another account", 1))
+                return deskapp.ensure_board(), s.call_count, w.call_count
+        no, down = sock.NotOwn("held by another account"), sock.Stopped("The board is not running.")
+        self.assertEqual(run({"pid": 1}), (None, 0, 0))
+        self.assertEqual(run(None), (None, 1, 1))
+        self.assertEqual(run(None, (1, "not started: see graph-server.log"), down), ("not started: see graph-server.log", 1, 1))
+        self.assertEqual(run(None, (1, "late"))[0], None)                       # `serve` gave up, the board came all the same
+        self.assertIn("no board answers", run(None, wait=down)[0])
+        self.assertEqual(run(no, wait=no), ("held by another account", 0, 1))
+        self.assertEqual(run(no), (None, 0, 1))                                  # its record came a moment after it listened
+        self.assertEqual(run(no, wait=[down, {"pid": 1}]), (None, 1, 2))         # it ended meanwhile: started again
+        self.assertEqual(run(None, wait=no), ("held by another account", 1, 1))
 
     def test_desktop_app_window_serve_is_this_checkouts_with_the_users_environment(self):
         os.environ.update(CCBRIDGE_KILL_TAG="t", WEBKIT_DISABLE_DMABUF_RENDERER="1", DESKTOP_STARTUP_ID="x")

@@ -34,8 +34,9 @@
 - **Output**: the old host's replay ring is given to the new host (`termsess.start(prelude=)`) followed by one
   separator line naming the reason, so the pane's screen shows the earlier output again.
 - **Context trigger** (config `pane_ctx_restart`, off by default): `termctxrestart` (fresh panes too, mode summary).
+- **Asleep over its own work** (`termasleep.slept`: no watch, its task waits): a fresh pane too, once per episode.
 - **Log**: one JSON line per restart in `~/.ccbridge/term/restarts.jsonl` {"at", "repo", "pane", "reason", "old",
-  "new", "mode", "context_tokens", "trigger": rules | context, "session" (context)}; the board's pane entry
+  "new", "mode", "context_tokens", "trigger": rules | context | asleep, "session" (context), "slept"}; the board's pane entry
   (`marker`) shows the last one. Standard library only."""
 import hashlib
 import json
@@ -47,8 +48,8 @@ import threading
 import time
 from pathlib import Path
 
-from . import (config, eureka_ids, ptyhost, ptymodes, rulepack, termctxrestart, termhandoff, termlaunch, termrecord,
-               termscan, termsess, termwait)
+from . import (config, eureka_ids, ptyhost, ptymodes, rulepack, termasleep, termctxrestart, termhandoff, termlaunch,
+               termrecord, termscan, termsess, termwait)
 from .termscan import only_watch, scan as _scan  # noqa: F401 - what runs under a pane
 
 QUIET = 180.0                 # seconds without typing before a restart
@@ -66,7 +67,7 @@ def sources(repo, pane):
     node = {"claude": "orchestrator", "eureka": "eureka"}.get(termsess.kind(pane))
     out = [("pack", rulepack.rules(node)[0].encode())] if node else []
     if termsess.kind(pane) == "claude":
-        out.append(("override", termlaunch.override_path(termlaunch.repo_name(repo))))
+        out.append(("override", termlaunch.override_path(termlaunch.files_name(repo))))
     return out
 
 
@@ -233,7 +234,7 @@ def restart(d, rec, mode, reason, tokens, handoff=None, now=None, cause="rules u
         return why
     _drop_ask(d, _json(Path(d) / "restart.json"))
     asked = _asked(d)
-    note = rearm(pane, cause, asked, d) if note_watch(d, pane) else None
+    note = rearm(pane, cause, asked, d) if note_watch(d, pane) or (extra or {}).get("slept") else None
     termsess.stop(key, pane)
     how = "new conversation" + (" with a handoff summary" if mode == "summary" else "")
     sep = _sep(reason, "same conversation" if mode == "resume" else how)
@@ -246,6 +247,7 @@ def restart(d, rec, mode, reason, tokens, handoff=None, now=None, cause="rules u
         new = _json(Path(d) / "started.json").get("rules")
         entry = {"at": time.time(), "repo": repo, "pane": pane, "reason": reason, "old": rec.get("rules"),
                  "new": new, "mode": mode, "context_tokens": tokens, **(extra or {})}
+        termasleep.note(key, pane, (extra or {}).get("slept"))
         log(entry)
     return entry
 
@@ -258,7 +260,7 @@ def _asked(d):
 
 def _blocked(rec, key, pane, repo, cfg, ctx=False):
     """Why the pane in `rec` is not to be restarted at all now (before idleness), else "". `ctx`: a context
-    threshold applies (`termctxrestart`): a fresh pane goes on to the idle and context checks."""
+    threshold applies (`termctxrestart`) or it sleeps: a fresh pane goes on to the idle and context checks."""
     if termsess.status(key, pane)["state"] != "running":
         return "not running"
     is_stale, auto = stale(rec)
@@ -349,7 +351,8 @@ def check_pane(d, cfg, now=None):
         rec["rules"] = "unknown"                   # no fingerprint (any process of the pane can write it): stale
     ask = _json(Path(d) / "restart.json")
     limit = termctxrestart.threshold(cfg, repo, pane)
-    why = _blocked(rec, key, pane, repo, cfg, limit is not None)
+    slept = termasleep.slept(d, key, pane, cfg, now)
+    why = _blocked(rec, key, pane, repo, cfg, limit is not None or bool(slept))
     ok = not why
     if ok:
         ok, why = idle(d, now)
@@ -360,15 +363,15 @@ def check_pane(d, cfg, now=None):
     from . import termctx
     tokens = termctx.usage(repo, pane).get("context_tokens")
     sid = termctx.session_id(repo, pane) if limit else None
-    rules, hit = limit is None or stale(rec)[0], termctxrestart.due(limit, tokens, key, pane, sid)
-    if not rules and not hit:                      # fresh, below the threshold (or this conversation fell back)
+    rules, hit = limit is None and not slept or stale(rec)[0], termctxrestart.due(limit, tokens, key, pane, sid)
+    if not rules and not hit and not slept:        # fresh, below the threshold (or this conversation fell back)
         if ask or str(d) in termhandoff._procs:
             _drop_ask(d, ask)
         return "fresh"
     reason = "; ".join(x for x in (rules and f"rules updated ({rec['rules']} -> {fingerprint(repo, pane)})",
-                                   hit and f"context >= {limit}") if x)
-    kw = {"cause": "rules updated" if rules else "its context reached its restart threshold",
-          "extra": {"trigger": "context" if hit else "rules", **({"session": sid} if hit else {})}}
+                                   hit and f"context >= {limit}", slept and "asleep over its own work") if x)
+    cause, trigger, because = termasleep.words(rules, hit)
+    kw = {"cause": cause, "extra": {"trigger": trigger, **({"session": sid} if hit else {}), **({"slept": slept} if slept else {})}}
 
     def fallback(why):                             # --resume keeps the big context: never again in this conversation
         got = restart(d, rec, "resume", f"{reason}; no handoff ({why})", tokens, now=now, **kw)
@@ -395,7 +398,7 @@ def check_pane(d, cfg, now=None):
     text = termhandoff.read(d, ask) if state == "done" else ""
     if not text:
         return fallback(state)
-    msg = handoff_message(termhandoff.path(d), text, "its rules changed" if rules else "its context grew too large")
+    msg = handoff_message(termhandoff.path(d), text, because)
     got = restart(d, rec, "summary", reason, tokens, msg, now=now, **kw)
     if hit and isinstance(got, dict):              # its new conversation is checked once (termctxrestart, F1)
         termctxrestart.started(key, pane, sid)
@@ -406,6 +409,7 @@ def check_all(cfg=None):
     """One round over every pane dir with a started.json (the board server's loop). -> {(key, pane): outcome}."""
     cfg = cfg if cfg is not None else config.load()
     out = {}
+    termasleep.sample(cfg)
     with _round, termscan.one_table():
         for sub in sorted(termsess.term_dir().iterdir()):
             rec = _json(sub / "started.json") if sub.is_dir() else {}

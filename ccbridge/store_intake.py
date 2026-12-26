@@ -17,7 +17,7 @@ import os
 import secrets
 import unicodedata
 
-from . import logs, store, store_people, store_spool
+from . import logs, store, store_people, store_repos, store_spool
 
 MAX_NOW = 1024
 ENTRIES = 100                   # files and folders removed from an ended job's inbox per round
@@ -189,7 +189,7 @@ def line(text, kind, level, repo, by, own=None, wait=store.WAIT, about=None):
     """A line of the trusted side is an event; -> its id. `own`: the part of ccbridge that speaks (then `kind` may be None: `system`).
     `about`: the id of the plan or task it names. A needs-ve line about one belongs to whoever owns that (`store_plans.check_done`)."""
     w = store.writer(by)
-    ref, key = "log:" + secrets.token_hex(16), logs.repo_key(repo)
+    ref = "log:" + secrets.token_hex(16)
     role = ("merge_queue" if own == "mergeq" else "ccbridge") if own else "eureka" if by == "pane 7" else "orchestrator"
     look = "SELECT id FROM events WHERE ref = %(ref)s"
     for tries in (2, 1, 0):
@@ -198,8 +198,7 @@ def line(text, kind, level, repo, by, own=None, wait=store.WAIT, about=None):
                 row = tx.one(look, {"ref": ref}) if tries < 2 else None
                 if row:                         # the first try was saved, only its answer was lost
                     return row["id"]
-                tx.run("INSERT INTO repos (key, path, name) VALUES (%(key)s, %(path)s, %(name)s) ON CONFLICT DO NOTHING",
-                       {"key": key, "path": repo, "name": os.path.basename(repo) or repo})
+                key = store_repos.meet_in(tx, repo)
                 person = store_people.me(tx)
                 names = _about(tx, about, person) if about else {}
                 tx.event(kind or "system", role, text, to_role="ve" if kind == "needs-ve" else None,

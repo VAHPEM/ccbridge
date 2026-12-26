@@ -98,7 +98,7 @@ def released(rp, pid, docs=None):
         return None
     out, docs = None, eureka_pane.reqs() if docs is None else docs
     for r in docs:
-        if not eureka_pane._same(r.get("repo"), rp) or not eureka_pane.mine(r, pid):
+        if not eureka_pane.of_repo(r, rp) or not eureka_pane.mine(r, pid):
             continue
         slept = eureka_sleep.raw(r)
         if r.get("state") in WORKED and slept is None:

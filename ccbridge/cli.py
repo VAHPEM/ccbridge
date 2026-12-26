@@ -11,7 +11,7 @@ import subprocess
 import sys
 
 from . import __version__, config, digest, eureka_role, jobs, orchestrator, resources, tasks, view, windows  # noqa: F401
-from . import cli_next, cli_rules, orch_ident, orch_owner, watch_round
+from . import cli_next, cli_rules, orch_ident, orch_owner, repoid, watch_round
 from .orchestrator import OperationFailed, OrchestratorError
 from .worktree import GitError
 from .runner import beacon_command, beacon_env, claude_command, display_command  # noqa: F401
@@ -80,7 +80,7 @@ from .cli_ideas import (  # noqa: F401
     cmd_idea_park, cmd_idea_list, cmd_idea_show, cmd_idea_promote, cmd_idea_drop
 )
 from .cli_ab import cmd_ab, cmd_advise  # noqa: F401
-from .cli_merge import cmd_merge_dequeue, cmd_merge_enqueue, cmd_merge_status  # noqa: F401
+from .cli_merge import cmd_merge_dequeue, cmd_merge_enqueue, cmd_merge_hold, cmd_merge_shadow, cmd_merge_status  # noqa: F401
 from .cli_review import cmd_review_new, cmd_review_apply  # noqa: F401
 from .cli_store import cmd_share, cmd_store  # noqa: F401
 from .cli_log import (  # noqa: F401
@@ -125,7 +125,7 @@ def main(argv=None):
     except OperationFailed as e:        # before OrchestratorError, its base class
         print(f"ccbridge: {e}", file=sys.stderr)
         return 1
-    except (UsageError, OrchestratorError) as e:
+    except (UsageError, OrchestratorError, repoid.Ambiguous, repoid.RepositoryListUnreadable) as e:
         print(f"ccbridge: {e}", file=sys.stderr)
         return 2
     except LookupError as e:    # tasks / jobs .resolve: an unknown or ambiguous id, nothing attempted

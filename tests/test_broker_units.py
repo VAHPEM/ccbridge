@@ -47,11 +47,15 @@ def servers(w):  # noqa: F811
     return out
 
 
-def start(w, script, box="off"):  # noqa: F811
-    write(w.home / "config.json", json.dumps({"test_env": [w.name], "job_units": "on", "box": box}))
-    job = w.job(f"OUT={w.home}/jobs/{CREATED}/out.txt\n" + script)
+def switch(w, box, units="on"):  # noqa: F811
+    write(w.home / "config.json", json.dumps({"test_env": [w.name], "job_units": units, "box": box}))
+
+
+def start(w, script, box="off", units="on", created=CREATED):  # noqa: F811
+    switch(w, box, units)
+    job = w.job(f"OUT={w.home}/jobs/{created}/out.txt\n" + script)
     jobs.spawn_runner(job)
-    assert job.meta.get("unit"), job.p("runner.log").read_text()
+    assert bool(job.meta.get("unit")) == (units == "on"), job.p("runner.log").read_text()
     return job
 
 
@@ -71,7 +75,8 @@ def test_broker_units_a_job_is_served(w, sd, box):  # noqa: F811
 
 @BOX
 @pytest.mark.parametrize("late", [False, True])
-@pytest.mark.parametrize("how", ["stop", "unit stopped", "unit killed", "runner killed"])
+@pytest.mark.parametrize("how", ["stop", "unit stopped", "unit killed", "runner killed"],
+                         ids=["stop", "unit_stopped", "unit_killed", "runner_killed"])
 def test_broker_units_nothing_stays(w, sd, how, late, box):  # noqa: F811
     w.flag("hang")
     if late:
@@ -90,7 +95,7 @@ def test_broker_units_nothing_stays(w, sd, how, late, box):  # noqa: F811
     wait_for(lambda: gone(w, sd))
 
 
-@pytest.mark.parametrize("fails", ["exit 1", "exec sleep 60"])
+@pytest.mark.parametrize("fails", ["exit 1", "exec sleep 60"], ids=["fails", "hangs"])
 def test_broker_units_without_a_scope_the_job_is_served_all_the_same(w, sd, fails):  # noqa: F811
     """systemd-run makes the job's unit, then no scope: it fails, or hangs. The broker runs in the job's unit, and the log says so."""
     write(w.tmp / "systemd-run", f'#!/bin/sh\ncase "$*" in *--scope*) {fails};; esac\nexec /usr/bin/systemd-run "$@"\n', 0o755)

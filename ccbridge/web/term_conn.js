@@ -1,14 +1,14 @@
-/* ccbridge Terminal tab, a pane's connection: its WebSocket (attach, reconnect), size and fit, start and stop.
+/* ccbridge Terminal tab, a pane's connection: its stream (attach, reconnect), size and fit, start and stop.
    A part of the view: `L.parts` in order, each called once with the view's object `A` (env + what the parts before it
    added). What a later part adds is called as `A.name()`. */
 (function () {
   "use strict";
   const L = typeof module !== "undefined" && module.exports ? require("./term_base.js") : window.ccbTermParts;
-  const { clampSize, FIT_MS, retryDelay, paneState, normalizePanes, wsUrl, isStr, parseServerText } = L;
+  const { clampSize, FIT_MS, retryDelay, paneState, normalizePanes, isStr, parseServerText } = L;
 
   L.parts.push(function (A) {
     const { env } = A;
-    const { alive, api, WS, getToken, win, S } = A;
+    const { alive, api, openPane, getToken, win, S } = A;
 
     function setMsg(p, text) {
       if (p.msg.textContent !== text) p.msg.textContent = text;
@@ -20,17 +20,17 @@
       p.ws = null;
       p.opened = false;
       p.last = null;
-      if (ws) { try { ws.close(); } catch (e) { /* already closed */ } }
+      if (ws) ws.close();
     }
     function clearTimers(p) {
       if (p.timer !== null) { env.clearTimeout(p.timer); p.timer = null; }
       if (p.fitTimer !== null) { env.clearTimeout(p.fitTimer); p.fitTimer = null; }
+      noFollowFit(p);
     }
     function send(p, obj) {
       if (obj.type === "input" && p.follow && !p.wheeling) sendSize(p, true);   // typing here (no swipe, term_touch.js): this screen's size first (G-16 J)
       const ws = p.ws;
-      if (ws && p.opened && ws.readyState === 1) { ws.send(JSON.stringify(obj)); return true; }
-      return false;
+      return !!ws && p.opened && ws.send(JSON.stringify(obj));
     }
     /** This screen's size to the PTY: on connect (force), when the card resizes, and while following (G-16 J) on
      *  focus, input or "Fit here" (force). A following card sends on its own only when the window's width changed
@@ -92,14 +92,10 @@
       if (st.state !== "running" && !(await doStart(p, false))) { if (alive(p)) scheduleReconnect(p); return; }
       if (alive(p)) { if (st.state === "running") p.started = st.started; p.state = "running"; A.paint(p); attach(p); }
     }
-    function bytes(d) {
-      return d instanceof ArrayBuffer ? new Uint8Array(d)
-        : ArrayBuffer.isView(d) ? new Uint8Array(d.buffer, d.byteOffset, d.byteLength) : null;
-    }
     function closeView(p) {
       const ws = p.view;
       p.view = null;
-      if (ws) { try { ws.close(); } catch (e) { /* already closed */ } }
+      if (ws) ws.close();
     }
     /** G-16 J: the running PTY's size in force ({"type": "pty_size"}: on connect, then after every viewer's resize),
      *  applied once xterm parsed what came before (drawn at the old size). This screen's own size (`p.last`): the
@@ -109,21 +105,30 @@
       p.term.write(new Uint8Array(0), () => {
         if (!mine() || !p.term) return;
         const own = p.last;
-        if (own && own.cols === m.cols && own.rows === m.rows) { unfollow(p, true); return; }
+        if (own && own.cols === m.cols && own.rows === m.rows) {
+          if (p.follow) p.term.resize(m.cols, m.rows);            // also in a card without a size (hidden, kept): no fit there
+          unfollow(p, true);
+          return;
+        }
         p.follow = { cols: m.cols, rows: m.rows };
         if (p.body) p.body.setAttribute("data-fixed", "1");
         if (p.bFit && p.hd && !p.bFit.parentNode) {               // "Fit here": before Maximize / the close button
           p.bFit.setAttribute("aria-label", "fit " + p.tt.textContent + " to this screen");
           p.hd.insertBefore(p.bFit, p.bMax || p.bClose || null);
         }
-        fitFollow(p);
+        // The grid at once (the bytes after this need it), the font once the sizes stop coming: a replay goes through every
+        // size its buffer was drawn at, and one font size more costs a page of terminals about 65 ms (docs/desktop-app.md)
+        p.term.resize(m.cols, m.rows);
+        noFollowFit(p);
+        p.followTimer = env.setTimeout(() => { p.followTimer = null; if (!p.dead) fitFollow(p); }, FIT_MS);
       });
     }
+    function noFollowFit(p) { if (p.followTimer) { env.clearTimeout(p.followTimer); p.followTimer = null; } }
     /** The followed grid shown whole: the largest font that fits the card now (its size may have changed since
      *  this screen last sent one), else 8 px and the card scrolls. */
     function fitFollow(p) {
       const m = p.follow;
-      if (!m || !p.term) return;
+      if (!m || !p.term || (p.body && p.body.offsetWidth === 0)) return;     // not shown: nothing to measure against
       if (p.term.fitGrid) { p.term.fitGrid(m.cols, m.rows); return; }
       const own = p.last;
       if (p.term.zoom) p.term.zoom(own ? Math.min(1, own.cols / m.cols, own.rows / m.rows) : 1);
@@ -131,6 +136,7 @@
     }
     function unfollow(p, refit) {
       if (!p.follow) return;
+      noFollowFit(p);
       p.follow = null;
       if (p.body && !p.fixed) p.body.setAttribute("data-fixed", "");
       if (p.bFit && p.bFit.parentNode) p.bFit.parentNode.removeChild(p.bFit);
@@ -174,36 +180,30 @@
      *  takes that size (the card scrolls; no fit reflows it until a start) once xterm parsed what came before, so
      *  cursor-addressed frames land where the pane drew them. Its exit frame changes nothing: the list says. */
     function view(p) {
-      if (!alive(p) || !p.term || p.ws || p.view || p.busy || p.state === "running" || !WS) return;
-      let ws;
-      try { ws = new WS(wsUrl(win.location, p.key, p.def.pane)); } catch (e) { return; }
-      ws.binaryType = "arraybuffer";
+      if (!alive(p) || !p.term || p.ws || p.view || p.busy || p.state === "running" || !openPane) return;
+      const ws = openPane({ repo: p.key, pane: p.def.pane });
       p.view = ws;
       const mine = () => p.shown === ws && !p.ws && p.state !== "running" && !!p.term;
       const out = sizedWriter(p, mine);
-      ws.addEventListener("open", () => { if (p.view === ws) { unfix(p); p.term.reset(); p.shown = ws; } });
-      ws.addEventListener("message", (ev) => {
-        if (p.view !== ws || !mine()) return;
-        const d = ev.data;
-        if (isStr(d)) { const m = parseServerText(d); if (m && m.type === "size") out.size(m); return; }
-        const b = bytes(d);
-        if (b) out.write(b);
-      });
-      ws.addEventListener("close", () => { if (p.view === ws) p.view = null; });
+      ws.onopen = () => { if (p.view === ws) { unfix(p); p.term.reset(); p.shown = ws; } };
+      ws.ontext = (text) => {
+        const m = p.view === ws && mine() ? parseServerText(text) : null;
+        if (m && m.type === "size") out.size(m);
+      };
+      ws.ondata = (b) => { if (p.view === ws && mine()) out.write(b); };
+      ws.onclose = () => { if (p.view === ws) p.view = null; };
     }
     function attach(p) {
-      if (!alive(p) || !p.term || p.ws || p.state !== "running" || !WS) return;
+      if (!alive(p) || !p.term || p.ws || p.state !== "running" || !openPane) return;
       closeView(p);
       if (p.timer !== null) { env.clearTimeout(p.timer); p.timer = null; }
       const seq = ++p.seq;
-      getToken().then(() => {                       // the socket itself carries no token: cookie + Origin
+      return getToken().then(() => {                // the stream itself carries no token: the login lets it in
         if (!alive(p) || p.ws || p.state !== "running" || seq !== p.seq) return;
-        let ws;
-        try { ws = new WS(wsUrl(win.location, p.key, p.def.pane)); } catch (e) { scheduleReconnect(p); return; }
-        ws.binaryType = "arraybuffer";
+        const ws = openPane({ repo: p.key, pane: p.def.pane });
         p.ws = ws;
         p.opened = false;
-        ws.addEventListener("open", () => {
+        ws.onopen = () => {
           if (p.ws !== ws) return;
           p.opened = true;
           p.retries = 0;
@@ -211,31 +211,28 @@
           // still on (ptymodes: mouse tracking, so the wheel reaches Claude). The page adds no mode of its own: it
           // cannot know what the program turned off while the repo was not open.
           unfix(p);
-          p.term.reset();
+          if (p.wroteAt !== null) p.term.reset();             // a new terminal is empty
           p.shown = ws;
           setMsg(p, "");
           sendSize(p, true);
-        });
+        };
         // A size frame: the host was gone when this socket reached the server (webterm.bridge's stopped branch), so
         // the rest is the stopped replay: written at its recorded size like view(), and no resize is sent on it.
         // Queued steps outlive the socket (its exit and close come before xterm parsed the bytes): owned by p.shown, which
         // the next socket's open (this one's, view()'s) takes over.
         const out = sizedWriter(p, () => p.shown === ws && (!p.ws || p.ws === ws) && !!p.term);
-        ws.addEventListener("message", (ev) => {
+        ws.ontext = (text) => {
+          const m = p.ws === ws ? parseServerText(text) : null;
+          if (m && m.type === "exit") { p.state = "exited"; p.exitCode = m.code; A.paint(p); }
+          else if (m && m.type === "size") out.size(m);
+          else if (m && m.type === "pty_size") follow(p, m, () => p.ws === ws && p.shown === ws);
+        };
+        ws.ondata = (b) => {                        // no Promise: xterm.write keeps its own queue
           if (p.ws !== ws) return;
-          const d = ev.data;
-          if (isStr(d)) {
-            const m = parseServerText(d);
-            if (m && m.type === "exit") { p.state = "exited"; p.exitCode = m.code; A.paint(p); }
-            else if (m && m.type === "size") out.size(m);
-            else if (m && m.type === "pty_size") follow(p, m, () => p.ws === ws && p.shown === ws);
-            return;
-          }
-          const b = bytes(d);
-          if (b && p.held) p.held.answered(Date.now());
-          if (b) out.write(b);
-        });
-        ws.addEventListener("close", () => {
+          if (p.held) p.held.answered(Date.now());
+          out.write(b);
+        };
+        ws.onclose = () => {
           if (p.ws !== ws) return;                  // closed on purpose (stop, close, repo switch, leaving the tab)
           const opened = p.opened;
           p.ws = null;
@@ -243,7 +240,7 @@
           p.last = null;
           if (!opened) S.token = null;              // refused handshake (401: cookie gone; 403): ask the server again
           if (alive(p) && p.state === "running") scheduleReconnect(p);
-        });
+        };
       }, () => { if (alive(p)) scheduleReconnect(p); });
     }
     async function doStart(p, fresh) {
@@ -331,6 +328,6 @@
     // the Eureka page (eureka.js) replaces this with its own row read
     const eurekaState = async () => ({ state: "stopped", exit_code: null });
     const takeSize = (p) => sendSize(p, true);      // "Fit here", focus in a following card (term_card.js)
-    Object.assign(A, { eurekaState, scheduleFit, takeSize, doStart, restartEureka, reattach, doStop, setMsg, attach, view, closeWs, send, clearTimers });
+    Object.assign(A, { eurekaState, scheduleFit, takeSize, reconnect, doStart, restartEureka, reattach, doStop, setMsg, attach, view, closeWs, send, clearTimers });
   });
 })();

@@ -11,7 +11,7 @@ import os
 import random
 import time
 
-from . import config, jobkill, jobs, jobtokens, tasks
+from . import config, jobkill, jobs, jobtokens, repoid, tasks
 
 ROTATION_KEY = "max_session_context_tokens"
 # printed by `task new` (when it drew an arm) and `ab status`: the only place orchestrators are told
@@ -42,7 +42,7 @@ def eligible(cfg, model="", sets=(), req=None, after=None, extra=None, no_ab=Fal
     """The enabled experiments, in config order, that a task may join: new implementation work whose orchestrator
     chose neither the model nor anything the experiment's arms set (its `repos` filter: `in_repos`). `model` / `sets`:
     as given by the caller, before any default. `extra`: a token-audit follow-up's fields."""
-    if no_ab or model or req or after or extra:
+    if no_ab or model or req or after or set(extra or ()) - {"allow_passing", "hold_merge"}:    # marks every task may have
         return []
     out = []
     for ab in experiments(cfg):
@@ -55,7 +55,7 @@ def eligible(cfg, model="", sets=(), req=None, after=None, extra=None, no_ab=Fal
 def in_repos(ab, repo):
     """Whether the experiment takes a task of `repo` (a path): `repos` absent or empty = every repo."""
     names = ab.get("repos") or []
-    return not names or os.path.basename(os.path.normpath(str(repo))) in names
+    return not names or repoid.name(repo) in names or repoid.key(str(repo)) in names
 
 
 def draw(ab):

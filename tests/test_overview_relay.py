@@ -192,7 +192,7 @@ class TestOverviewRelayPlain:
 
     def test_age_from_config(self, home):
         write(home, entry(WORDS, age=30 * 60))
-        home.mp.setattr(config, "load", lambda: {"overview_relay_max_age_min": 10})
+        home.mp.setattr(config, "load", lambda: dict(config.DEFAULTS, overview_relay_max_age_min=10))
         assert_plain(*relay(), "older than 10 minutes")
 
     def test_no_transcript(self, home):

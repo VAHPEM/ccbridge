@@ -17,15 +17,20 @@ and the result says why. Every start writes `graph-server.start.json` ({pid, lau
 
 On Linux the same steps go through the systemd user service (`autostart_linux`): `systemctl --user restart --no-block`
 for the kickstart, $CCBRIDGE_BOARD_UNIT for XPC_SERVICE_NAME, so the server lives in the service's control group and
-not in the caller's terminal or app; `launchd` true in the start record then means "by the service"."""
+not in the caller's terminal or app; `launchd` true in the start record then means "by the service".
+
+A board with a private socket (`boardsock`) is asked there first (`_proven`): its own record names its pid, its code and
+who started it. The port, graph-server.pid and the start file are asked only for a board without one (from before the
+socket, on macOS, or its record not written yet). The server gets `by` and `why` for that record in two variables."""
 import json
 import os
+import re
 import signal
 import subprocess
 import sys
 import time
 
-from . import autostart_linux, config, graphserver, jobs
+from . import autostart_linux, boardsock, config, graphserver, jobs
 
 
 def server_url(cfg):
@@ -46,6 +51,12 @@ def _headers(url):
 
 
 def _probe(url):
+    """This home's board: (True, its code) from its private socket, else what answers on the port (`_ask_port`)."""
+    st = _proven()
+    return (True, st.get("code")) if st else _ask_port(url)
+
+
+def _ask_port(url):
     """-> (None when nothing answers at `url`, True for ccbridge's graph server (its mark header), False for another
     program or an older ccbridge's plain `http.server` (no Host check); the `X-Ccbridge-Code` header or None)."""
     h = _headers(url)
@@ -63,8 +74,30 @@ def _serving_pid(url):
         return None
 
 
+def _proven():
+    """The record of the board that answers on the private socket, or None: then the port is asked, as before it."""
+    try:
+        return boardsock.state()
+    except boardsock.NotOwn:
+        return None
+
+
+def _names(url, pid):
+    """True when the socket or the port says that the board running now is `pid`. Either is enough: the child may have
+    the code of the step after this one, which has no port."""
+    st = _proven()
+    return bool(st and st["pid"] == pid) or _serving_pid(url + "/") == pid
+
+
+def _other_port(pid, port):
+    """The port that `pid`'s command line names when it is not `port` (one board per home: that one must go), or None."""
+    m = re.search(r" -m ccbridge\.graphserver ([0-9]+) ", f" {graphserver.command_of(pid)} ")
+    return int(m.group(1)) if m and int(m.group(1)) != port else None
+
+
 def _answers(url):
-    return _probe(url)[0]
+    """The port alone: `_stop_stale` waits until it is free."""
+    return _ask_port(url)[0]
 
 
 def _old_server(pidfile, port):
@@ -202,6 +235,11 @@ def _kickstart(target):
     return ca._launchctl("kickstart", "-k", target)
 
 
+def _as_start(rec):
+    """The socket's record in the start file's keys."""
+    return {"pid": rec["pid"], "launchd": rec.get("by") == "systemd", "why": rec.get("why")}
+
+
 def _recorded(pid):
     """True when graph-server.pid and graph-server.start.json both name `pid`."""
     try:
@@ -212,25 +250,33 @@ def _recorded(pid):
 
 
 def _wait_current(url, seconds, want):
-    """Wait for the board launchd starts: it answers with this checkout's fingerprint `want` AND the start record
-    names it (`_spawn` writes the record after the answer; without this, `doctor` right after a start read the old
-    one)."""
-    end = time.monotonic() + seconds
+    """Wait for the board launchd starts: it answers with this checkout's fingerprint `want` AND the start files name it
+    (`_spawn` writes them after the answer; without this, `doctor` right after a start read the old ones). A board
+    proven on the socket is taken without them after `FILES_WAIT`: that of a later step writes none."""
+    end, seen = time.monotonic() + seconds, None
     while True:
-        ours, code = _probe(url + "/")
-        if ours and code == want and _recorded(_serving_pid(url + "/")):
-            return True
-        if time.monotonic() >= end:
-            return False
-        time.sleep(0.2)
+        st, now = _proven(), time.monotonic()
+        if st and st.get("code") == want:
+            seen = now if seen is None else seen
+            if _recorded(st["pid"]) or now >= seen + FILES_WAIT:
+                return True
+        else:
+            ours, code = _probe(url + "/")
+            if ours and code == want and _recorded(_serving_pid(url + "/")):
+                return True
+            if time.monotonic() >= end:
+                return False
+        time.sleep(0.1)
 
 
 def launchd_row(cfg):
     """`ccbridge doctor`'s row: -> (level, detail) on whether the running board was started by launchd."""
     url, port = server_url(cfg), int(cfg["graph_port"])
-    if not _answers(url + "/"):
+    here = _proven()
+    if not here and not _answers(url + "/"):
         return "INFO", f"no ccbridge board answers on {url}"
-    pid, st = _own_server(config.home() / "graph-server.pid", port), read_start()
+    pid, st = (here["pid"], _as_start(here)) if here else \
+        (_own_server(config.home() / "graph-server.pid", port), read_start())
     if pid and st.get("pid") == pid and st.get("launchd"):
         return "OK", f"yes (pid {pid})"
     target, why = agent_target(cfg)
@@ -266,17 +312,34 @@ def ensure_server(cfg):
     return url, what + more
 
 
-def _stop_stale(pid, url):
-    """SIGTERM ccbridge's graph server `pid`, wait until the port lets go. -> None, or why nothing is started."""
+def _stop_stale(pid, url, proven=False):
+    """SIGTERM ccbridge's graph server `pid`, wait until it let go: the port, or with `proven` (the board on the socket)
+    the lock, which the kernel frees when the process has ended. -> None, or why nothing is started."""
+    let_go = _lock_free if proven else (lambda: _answers(url + "/") is None)
     try:
-        os.kill(pid, signal.SIGTERM)
-    except OSError as e:          # gone meanwhile, or not ours to signal
+        if proven:
+            with boardsock.connect(timeout=2) as s:      # held open: the pid is the live board's, not a reused one
+                if boardsock.peer(s)[0] != pid:
+                    return f"pid {pid} was replaced meanwhile"
+                os.kill(pid, signal.SIGTERM)
+        else:
+            os.kill(pid, signal.SIGTERM)
+    except boardsock.Stopped:
+        pass                      # it ended by itself
+    except (OSError, boardsock.NotOwn) as e:          # gone meanwhile, or not ours to signal
         return f"pid {pid} could not be stopped: {e}"
     for _ in range(30):
-        if _answers(url + "/") is None:
+        if let_go():
             return None
         time.sleep(0.1)
-    return None if _answers(url + "/") is None else f"pid {pid} did not stop"
+    return None if let_go() else f"pid {pid} did not stop"
+
+
+def _lock_free():
+    try:
+        return boardsock.let_go()
+    except OSError:
+        return False
 
 
 def _ensure_server(cfg, why=None, want=None):
@@ -289,14 +352,27 @@ def _ensure_server(cfg, why=None, want=None):
         kick_file().unlink(missing_ok=True)       # the kick this run answers is no longer in flight
     url, port = server_url(cfg), int(cfg["graph_port"])
     pidfile = config.home() / "graph-server.pid"
+    here, replaced = _proven(), ""
     ours, code = _probe(url + "/")
-    replaced = ""
+    named = here["pid"] if here else _own_server(pidfile, port)
+    elsewhere = _other_port(named, port) if here else None
+    if elsewhere:
+        if not graphserver.main_checkout(cfg):
+            return url, (f"port {port}: this home's board runs on port {elsewhere}; only the main ccbridge checkout "
+                         f"moves it, not {config.repo_root()}: left alone"), False
+        why_stop = graphserver.not_free(port)            # asked before anything is stopped: a refusal changes nothing
+        if why_stop:
+            return url, f"port {port} is taken ({why_stop}): not started; the board stays on port {elsewhere}", False
+        why_stop = _stop_stale(named, url, True)
+        if why_stop:
+            return url, f"port {port}: this home's board on port {elsewhere}: {why_stop}: not started", False
+        ours, replaced = None, f"replaced this home's board on port {elsewhere} (pid {named}); "
     if ours and code == (want or graphserver.current_code()):
-        old = _own_server(pidfile, port) if under_launchd() else None
-        st = read_start()
+        old = named if under_launchd() else None
+        st = _as_start(here) if here else read_start()
         if not old or (st.get("pid") == old and st.get("launchd")) or not graphserver.main_checkout(cfg):
             return url, "already running", False
-        why_stop = _stop_stale(old, url)      # the agent's run takes over a board launchd did not start
+        why_stop = _stop_stale(old, url, bool(here))      # the agent's run takes over a board launchd did not start
         if why_stop:
             return url, f"port {port}: the board {manager()} did not start: {why_stop}: left alone", False
         replaced = f"took over the board {manager()} did not start (pid {old}); "
@@ -304,11 +380,11 @@ def _ensure_server(cfg, why=None, want=None):
         if not graphserver.main_checkout(cfg):
             return url, (f"port {port}: ccbridge's graph server runs other code; only the main ccbridge checkout "
                          f"replaces it, not {config.repo_root()}: left alone"), False
-        old = _own_server(pidfile, port)
+        old = named
         if old is None:
             return url, (f"port {port}: a ccbridge graph server runs other code, but graph-server.pid does not name "
                          "it: left alone (stop it, then run `ccbridge graph` again)"), False
-        why_stop = _stop_stale(old, url)
+        why_stop = _stop_stale(old, url, bool(here))
         if why_stop:
             return url, f"port {port}: the graph server running other code: {why_stop}: not started", False
         replaced = f"replaced the graph server running other code (pid {old}); "
@@ -338,6 +414,8 @@ def _ensure_server(cfg, why=None, want=None):
 def _spawn(url, port, root, pidfile, launchd, why):
     log = graphserver.open_log(config.home() / "graph-server.log")      # 0600 (review R1 F2)
     env = dict(os.environ, PYTHONPATH=str(config.repo_root()))
+    env[boardsock.BY_VAR] = "systemd" if launchd else "direct"
+    env[boardsock.WHY_VAR] = "" if launchd else why or "direct spawn"
     env.pop("XPC_SERVICE_NAME", None)        # panes must never look like the agent's own run
     if autostart_linux.under_service():
         for k in autostart_linux.SERVICE_VARS:
@@ -348,7 +426,7 @@ def _spawn(url, port, root, pidfile, launchd, why):
     log.close()
     how = f" (by {manager()})" if launchd else (f" (directly: {why})" if why else "")
     end = time.monotonic() + SPAWN_WAIT
-    while _serving_pid(url + "/") != p.pid:    # named only once the child itself answers (review R2 F1)
+    while not _names(url, p.pid):              # named only once the child itself answers (review R2 F1)
         if p.poll() is not None:
             return f"not started{how}: the server exited ({p.returncode}; see graph-server.log)"
         if time.monotonic() >= end:
@@ -361,7 +439,7 @@ def _spawn(url, port, root, pidfile, launchd, why):
     return "started" + how
 
 
-SPAWN_WAIT = 15.0
+SPAWN_WAIT, FILES_WAIT = 15.0, 2.0
 
 
 def _stop_child(p):

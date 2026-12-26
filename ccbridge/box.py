@@ -22,15 +22,15 @@ PYTHON = "/usr/bin/python3"             # the seal's: a system one, visible in e
 SEAL = os.path.join(os.path.dirname(os.path.abspath(__file__)), "box_seal.py")
 SEAL_IN = "/run/ccbridge-box/seal.py"
 START_S = 60.0                          # a box stands in about 0.05 s; a very busy machine
-EMPTY = ("/run", "/tmp", "/var/tmp", "/srv", "/backup", "/mnt", "/media")
+EMPTY = ("/run", "/tmp", "/var/tmp", "/srv", "/backup", "/mnt", "/media", "/etc/rancher")       # the last: k3s' admin login
 UNSET = ("DBUS_SESSION_BUS_ADDRESS", "DBUS_SYSTEM_BUS_ADDRESS", "XDG_RUNTIME_DIR", "DISPLAY", "WAYLAND_DISPLAY", "XAUTHORITY",
          "SSH_AUTH_SOCK", "SSH_AGENT_PID", "GPG_AGENT_INFO", "DOCKER_HOST", "LIBVIRT_DEFAULT_URI", "TMUX", "TMUX_TMPDIR", "TMPDIR")
 HOLDS = {"docker": "/run/docker.sock", "libvirt": "/run/libvirt/libvirt-sock"}      # a hold's one socket (as good as root)
 HOME_TOOLS = ("venvs", ".local/bin", ".local/lib", ".local/share/claude", ".local/share/uv", ".local/share/ccbridge", ".cache/ccbridge", ".gitconfig")
-CACHES = (".cache/uv", ".cache/pip")    # readable; what is written to them in the box is thrown away with it
+CACHES = (".cache/uv", ".cache/pip", ".local/share/uv")     # readable; what is written there (uvx: a tool) is thrown away with the box
 # never bound, whoever names them (a config, a link a worker left): below the home, below H
 SECRET_HOME = (".ssh", ".gnupg", ".config", ".docker", ".kube", ".labhand", ".mast", ".local/share/keyrings", ".claude", ".claude.json")
-SECRET_H = ("store", "spool", "term", "orch", "overview", "config.json", "lab", "app", "logs", "jobs")
+SECRET_H = ("store", "spool", "term", "orch", "overview", "config.json", "lab", "app", "logs", "jobs", "run")
 SECRET_LINKS = (".env", ".ssh_keys")    # of config `worktree_links`: keys, not in the box
 
 
@@ -82,7 +82,7 @@ def secret(p):
     hidden = [os.path.join(u, x) for u in users() for x in SECRET_HOME] + [os.path.join(h, x) for h in homes() for x in SECRET_H]
     hidden = [os.path.realpath(x) for x in hidden]
     return any(under(p, x) or under(x, p) for x in hidden) or any(under(x, p) for x in list(EMPTY) + users() + homes()) \
-        or any(under(p, x) for x in ("/run", "/srv", "/backup"))
+        or any(under(p, x) for x in ("/run", "/srv", "/backup", "/etc/rancher"))
 
 
 def git_parts(tree):
@@ -335,7 +335,7 @@ def task_paths(tid):
     out, trees, of = [str(config.tasks_dir() / tid)], [], d.get("review_of")
     impl = task(of)
     if impl:
-        out.append(str(config.tasks_dir() / of / "reviews"))
+        out += [str(config.tasks_dir() / of / x) for x in ("reviews", "spec.md")]     # spec.md: named by a review made with the box off
         wd = impl.get("workdir")
         if wd and not secret(wd):
             out.append(wd)

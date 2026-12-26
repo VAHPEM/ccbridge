@@ -113,13 +113,20 @@ def graph_counts(g):
 
 
 def slim_graph(g):
-    """The part of a graph.json dict runs.json uses, same shape: problem nodes (id, kind, status, title) and open
-    questions (id, node, question), texts cut to TEXT_MAX; `nodes` / `questions` keep "not a list" as None.
+    """The part of a graph.json dict runs.json uses, same shape: problem nodes (id, kind, status, title; `handed_in`: when
+    its last candidate came, None when no event says) and open questions (id, node, question), texts cut to TEXT_MAX;
+    `nodes` / `questions` keep "not a list" as None.
     `last`: `helper_quiet.last_record`."""
     nodes = g.get("nodes")
     qs = g.get("questions")
+    came = {}
+    for e in _list(g.get("events")):
+        if isinstance(e, dict) and e.get("op") == "propose_done" and helper_quiet._ts(e.get("ts")):
+            node = _str(e.get("node"))
+            came[node] = max(came.get(node, 0.0), helper_quiet._ts(e["ts"]))
     return {"nodes": [{"id": _short(n.get("id")), "kind": "problem", "status": _short(n.get("status")),
-                       "title": _short(n.get("title"))} for n in problems(g)] if isinstance(nodes, list) else None,
+                       "title": _short(n.get("title")), "handed_in": came.get(_str(n.get("id")))}
+                      for n in problems(g)] if isinstance(nodes, list) else None,
             "questions": [{"id": q.get("id") if isinstance(q.get("id"), (int, str)) else None,
                            "node": _short(q.get("node")), "question": _short(q.get("question"))}
                           for q in qs if isinstance(q, dict)] if isinstance(qs, list) else None,

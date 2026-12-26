@@ -472,7 +472,7 @@
     module.exports = { create, POLL_MS, niceMax, bytes, duration, linePath, nearest, gpuParts, tables, every };
     return;
   }
-  window.MachinePage = create({ document, live: window.ccbLive, fetch: (u, o) => window.fetch(u, o), AbortController: window.AbortController,
+  window.MachinePage = create({ document, live: window.ccbLive, fetch: window.ccbTransport.request, AbortController: window.AbortController,
     setTimeout: (f, ms) => window.setTimeout(f, ms), clearTimeout: (t) => window.clearTimeout(t),
-    clipboard: () => window.navigator.clipboard, makeApi: () => window.ccbRepoDialog.makeApi((u, o) => window.fetch(u, o)) });
+    clipboard: () => window.navigator.clipboard, makeApi: () => window.ccbRepoDialog.makeApi(window.ccbTransport.request) });
 })();

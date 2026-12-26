@@ -18,7 +18,7 @@ import time
 import traceback
 
 from . import config, jobs, merge_gate, mergeq, mergeq_yield, orchestrator, pause, resources, stopall, tasks, worktree
-from . import mergeq_patch as mp
+from . import mergeq_clones as clones, mergeq_patch as mp
 from .mergeq import requeue_front
 from .orch_base import identity
 
@@ -50,7 +50,7 @@ class Run:
         if conflicts:
             return None, None, [], conflicts
         tested = {"head": head, "tree": mp.tree_of(self.wt)}        # before the suite can touch the index
-        cmd, limit = mergeq.suite_command(self.cfg, self.repo), float(self.cfg.get("merge_timeout") or 3600)
+        cmd, limit = mergeq.suite_to_run(self.cfg, self.repo), float(self.cfg.get("merge_timeout") or 3600)
         ok, ids = mp.short_then_suite(self, cmd, limit, base, merged, head)
         tested["out"] = str(self.out)
         if check_flake:
@@ -121,7 +121,7 @@ def take(name, n):
                 continue
             if t.status() not in tasks.FINAL:
                 datas[t.id] = d = t.data
-                live.append(dict(e, base_branch=d.get("base_branch"), repo=d.get("repo")))
+                live.append(dict(e, base_branch=d.get("base_branch"), repo=clones.first(d.get("repo"))))
         live = _arbiter(live, datas, front, cfg)
         batch = []
         for e in live:
@@ -193,7 +193,7 @@ def _prepare(run, entries):
             t = tasks.resolve(e["task"])
             lines, res = orchestrator.finish_prepare(t, run.cfg, commit=True, message=e.get("message"),
                                                      trailers=e.get("trailers"), queued=True)
-            head = mp.rev(run.repo, t.data["branch"])
+            head = clones.head(run.repo, t.data)
             if res["commit"]:
                 t.update(queue_commit=res["commit"])
                 t.note(f"merge queue: prepared (batch {run.id}): " + " | ".join(lines))
@@ -266,7 +266,7 @@ def _merge(run, base, entries, tested):
             _result(run.name, e, "refused", f"finish refused ({run.branch} unchanged; the task stays finishable): "
                     f"{why}")
             refused.append(e)
-        elif mp.rev(run.repo, t.data["branch"]) != e["head"] or _changed(t) != e["status"]:
+        elif clones.head(run.repo, t.data) != e["head"] or _changed(t) != e["status"]:
             changed.append(e["task"])
     if refused or changed:
         run.note(f"not merged ({run.branch} unchanged), re-test: " + "; ".join(
@@ -305,7 +305,7 @@ def _merge(run, base, entries, tested):
 
 def _close(cfg, name, bid, entries, ff, n, after=""):
     """Each entry finished after main was fast-forwarded to `ff["head"]` (a task already done: only told)."""
-    err = None
+    err = clones.follow(name, bid, ff)      # None
     for e in entries:
         line = (f"merged into {ff['branch']} (batch {bid}, {n} task(s), {ff['branch']} fast-forwarded to "
                 f"the tested {ff['head'][:10]}{after}, suite {ff['out']})")

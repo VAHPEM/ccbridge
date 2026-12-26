@@ -19,8 +19,9 @@
   const STATES = ["running", "exited", "waiting", "stopped"];
   const MARKS = ["working", "queued", "waiting", "asleep"];       // a pane-less row's mark (server: req_live)
   const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
-  // = eureka_ids.OWNER_RE: `<repo-name>/p<1-6>` (any name without "/", "#", control characters) or `app:<name>`
-  const PID_RE = /^e:(?:[^\s\/#\x00-\x1f\x7f][^\/#\x00-\x1f\x7f]{0,199}\/p[1-6]|app:[a-z0-9][a-z0-9-]{0,39})$/;
+  // = eureka_ids.OWNER_RE: `<repo-name>/p<1-6>` (any name without "/", "#", control characters) or `app:<name>`, another
+  // person's with `<person>:` in front
+  const PID_RE = /^e:(?:[^\s\/#\x00-\x1f\x7f][^\/#\x00-\x1f\x7f]{0,199}\/p[1-6]|(?:[a-z][a-z0-9]{0,15}:)?app:[a-z0-9][a-z0-9-]{0,39})$/;
   const VERDICTS = { adopt: ["adopt", "adopted"], adopt_conditional: ["adopt with a condition", "adopted with a condition"],
     reject: ["reject", "rejected"], inconclusive: ["unclear", "unclear"] };
   const WAYS = { reading: "Answered by reading alone, no test.", test: "Answered by a test.", both: "Answered by reading and a test." };
@@ -708,10 +709,10 @@
     return;
   }
   const loadAsset = window.ccbLoadAsset;         // the shell's loader (board.js): one list, so no file is loaded twice
-  window.EurekaPage = create({ document, window, fetch: (u, o) => window.fetch(u, o), setTimeout: (f, ms) => window.setTimeout(f, ms), clearTimeout: (t) => window.clearTimeout(t),
+  window.EurekaPage = create({ document, window, fetch: window.ccbTransport.request, setTimeout: (f, ms) => window.setTimeout(f, ms), clearTimeout: (t) => window.clearTimeout(t),
     loadTerm: () => loadAsset("/web/term.js").then(() => window.ccbTerm).then(() => {
       if (!window.ccbTermParts || !window.ccbTermParts.LOGIC) throw new Error("term.js is missing");
       return window.ccbTermParts;
     }),
-    termEnv: { loadAsset, WebSocket: window.WebSocket, ResizeObserver: window.ResizeObserver, getComputedStyle: (e) => window.getComputedStyle(e) } });
+    termEnv: { loadAsset, openPane: window.ccbTransport.openPane, ResizeObserver: window.ResizeObserver, getComputedStyle: (e) => window.getComputedStyle(e) } });
 })();

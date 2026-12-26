@@ -1,5 +1,5 @@
 /* ccbridge Terminal tab, pure logic: constants and limits, `cards()` (which panes have a card), the server's answers
-   normalised, token formats, the WebSocket url and frames, the xterm.js adapter (window.Terminal + window.FitAddon).
+   normalised, token formats, the server's text frames, the xterm.js adapter (window.Terminal + window.FitAddon).
    First of the Terminal files (term.js, loaded by board.js on the tab's first visit, loads the term_*.js in order): it
    makes the shared object `L` (window.ccbTermParts; under node this module's exports). */
 (function () {
@@ -333,11 +333,6 @@
     const v = Math.floor(Number(n));
     return Number.isFinite(v) && v > 0 ? Math.min(1000, Math.max(2, v)) : null;
   }
-  /** pane: a pane number, or an Eureka pid `e:<owner>` (the Eureka tab). */
-  function wsUrl(loc, key, pane) {
-    const proto = loc && loc.protocol === "https:" ? "wss:" : "ws:";
-    return proto + "//" + str(loc && loc.host) + "/api/term/ws?repo=" + encodeURIComponent(key) + "&pane=" + encodeURIComponent(String(pane));
-  }
   /** A server text frame -> {type: "exit", code} or null (anything else is ignored). */
   function parseServerText(data) {
     let j = null;
@@ -466,15 +461,14 @@
             const n = k >= 1 ? base : Math.max(MIN_FONT, Math.floor(base * k));
             if (t.options.fontSize !== n) t.options.fontSize = n;
           },
-          /** A following viewer (G-16 J): the grid at cols x rows in the largest font (its own size .. MIN_FONT)
-           *  at which the card shows every row and column, measured (the fit addon's proposal), never estimated. */
+          /** A following viewer (G-16 J): the grid at cols x rows in the largest font (its own size .. MIN_FONT) at which
+           *  the card shows all of it, measured (the fit addon's proposal); each size tried costs a layout, so few are. */
           fitGrid(cols, rows) {
             t.resize(cols, rows);
-            for (let n = base; ; n--) {
-              if (t.options.fontSize !== n) t.options.fontSize = n;
-              let d = null;
-              try { d = fit.proposeDimensions(); } catch (e) { /* not laid out yet */ }
+            for (let n = base, d; ;) { if (t.options.fontSize !== n) t.options.fontSize = n;
+              try { d = fit.proposeDimensions(); } catch (e) { d = null; }       // not laid out yet
               if (!d || n <= MIN_FONT || (d.cols >= cols && d.rows >= rows)) return n;
+              n = Math.max(MIN_FONT, Math.min(n - 1, Math.floor(n * Math.min(d.cols / cols, d.rows / rows)) + 1));
             }
           },
           /** Where a swipe's wheel events go (term_touch.js): xterm's screen element and a row's height in px. */
@@ -482,7 +476,8 @@
             const s = t.element && t.element.querySelector(".xterm-screen");
             return s && t.rows > 0 ? { el: s, row: s.getBoundingClientRect().height / t.rows } : null;
           },
-          reset() { t.reset(); },
+          dims() { try { return fit.proposeDimensions(); } catch (e) { return null; } }, reset() { t.reset(); },
+          bottom() { t.scrollToBottom(); },
           focus() { t.focus(); },
           setTheme(th) { t.options.theme = th; },
           dispose() { offIme(); t.dispose(); },
@@ -493,7 +488,7 @@
 
   const LOGIC = { PANES, AUTOSTART, MAX_CLAUDE, MAX_SHOWN, EUREKA_PANE, cards, layoutClass, plusLimit, restartCuts, countText, normalizeSlots, slotMarks, marksText, machineFigures, NOT_SLASH, MODELS, EFFORTS, CTX_AMBER, CTX_RED, CTX_TIP, NOT_INSTALLED, LOCKED, OPEN_CMD,
     THEME_VARS, paneDef, validKey, termHash, shortPath, normalizeRepos, orderRepos, renameLine, normalizeWaiting, waitText, waitSig, normalizeQuiet, quietText, quietSig, normalizeRunning, runningText, runningSig, filterRepos, normalizePanes, paneState, fmtTokens,
-    ctxLevel, retryDelay, clampSize, wsUrl, parseServerText, themeFrom, makeAdapter };
+    ctxLevel, retryDelay, clampSize, parseServerText, themeFrom, makeAdapter };
 
   Object.assign(L, LOGIC, { LOGIC, closable, planLabels, isStr, SECRET_RE, TOKEN_RE, VENDOR_CSS, VENDOR_JS, str, PLUS_KINDS, PLUS_FULL,
     REPOS_RETRY_MS, GONE_TRIES, renameSeenKey, FIT_MS, stateWord, WAIT_KINDS, POLL_MS, LIMIT, normalizeNames, nameTip });

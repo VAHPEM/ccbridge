@@ -14,23 +14,20 @@ Built on the orphan handoff (`orch_handoff`: slot, start, first message by argv,
    (`orch_adopt.finish`).
 3. `back` (`--back`, Ve's plain shell): the plans go to the owner before, at once, by the same move.
 `adopt.lock` is held from the checks to the offer, so a pane that is quick to adopt waits for it.
-
-With `store=on` (docs/design/STORE.md, step 1b) the ownership move is one statement, `give`, in one transaction: it joins in
-`orch_adopt.move`, whose callers stay as they are. Nothing of it is built here."""
+With `store=on` the move is one transaction (`orch_adopt.move`)."""
 import contextlib
 import os
 import re
 import time
 
-from . import jobs, orch_adopt, orch_comm, orch_handoff, orch_ident, orch_owner, tasks
+from . import jobs, orch_adopt, orch_comm, orch_handoff, orch_ident, orch_owner, orch_person, tasks
 from .orch_base import OperationFailed, OrchestratorError, refuse_inside_worker
 
 NOTE_MAX = 4000
 TASKS_SHOWN = 40                # open tasks named per plan in the first message (`plan show` lists all)
 VE = "Ve"
 BACK = "given back by Ve"
-PROMPT = ("if it runs but does not adopt, it may wait on Claude Code's folder trust prompt: ask Ve to answer it in the board's "
-          "Terminal tab")
+PROMPT = "if it runs but does not adopt, it may wait on Claude Code's folder trust prompt: ask Ve to answer it in the board's Terminal tab"
 
 
 # --- checks -------------------------------------------------------------------------------------------------------
@@ -46,12 +43,19 @@ def clean_note(text):
 
 
 def _caller():
-    """-> the caller's identity, or `VE` for a plain shell. A worker, or a Claude Code nobody knows: refused."""
+    """-> the caller's identity, or for a plain shell the person's: `VE`, another one's id (`_shell`). A worker, or a Claude Code nobody knows: refused."""
     refuse_inside_worker()
     me, _repo, src = orch_ident.whoami()
     if src == "worker" or (me == orch_ident.UNKNOWN and orch_ident._workerish()):
         raise OrchestratorError(f"refused: only the plan's owner or Ve hands a plan over; {orch_ident.HOW}")
-    return VE if me == orch_ident.UNKNOWN else me
+    if me != orch_ident.UNKNOWN:
+        return me
+    return VE if orch_ident.person() == orch_ident.FIRST else orch_ident.person()
+
+
+def _shell(who):
+    """Is `_caller()`'s answer a person in a plain shell?"""
+    return who == VE or orch_ident.valid_person(who)
 
 
 def _owner(p):
@@ -63,7 +67,7 @@ def _title(p, n=80):
 
 
 def _plans(refs, who):
-    """The open plans `refs` (each once), all of one repo and all the caller's (Ve: anybody's). -> (plans, repo)."""
+    """The open plans `refs` (each once), all of one repo and all the caller's (a plain shell: that person's). -> (plans, repo)."""
     plans = {p.id: p for p in map(orch_adopt.plan_of, refs)}
     repos = set()
     for p in plans.values():
@@ -73,7 +77,8 @@ def _plans(refs, who):
         if not repo:
             raise OrchestratorError(f"refused: plan {p.id} names no repo")
         repos.add(os.path.realpath(repo))
-        if who not in (VE, _owner(p)):
+        orch_person.refuse(p)
+        if not _shell(who) and who != _owner(p):
             from . import config
             how = orch_owner.orphaned(p, time.time(), orch_owner.boot_ts(), config.load())[1]
             raise OrchestratorError(f"refused: {p.id} is owned by {_owner(p)} ({how})")
@@ -165,8 +170,7 @@ def mine(refs, *, note=None, dry_run=False):
         for p in plans:
             h = _offer_of(p)
             if _waits(p) and same_host(h) and orch_handoff.pane_running(h["key"], repo, h["pane"]):
-                raise OrchestratorError(f"refused: plan {p.id} was offered to {h['to']} at {h.get('ts')}, and that pane "
-                                        "still runs: it has not adopted it yet")
+                raise OrchestratorError(f"refused: plan {p.id} was offered to {h['to']} at {h.get('ts')}, and that pane still runs: it has not adopted it yet")
         stop = orch_handoff.stopped_why()
         if stop:
             raise OrchestratorError(stop)
@@ -183,7 +187,7 @@ def mine(refs, *, note=None, dry_run=False):
         if row is None:
             raise OperationFailed(orch_handoff.all_taken(rows, repo))
         pane, about = row["pane"], orch_handoff.slot_lines(row)
-        to, n = f"{name}/p{pane}", f"{len(plans)} plan{'s' if len(plans) > 1 else ''}"
+        to, n = row["who"], f"{len(plans)} plan{'s' if len(plans) > 1 else ''}"
         known = orch_handoff.trust(repo)                    # before the start: the pane itself may write that file
         asks = orch_handoff.trust_lines(known, to)
         if dry_run:
@@ -194,17 +198,14 @@ def mine(refs, *, note=None, dry_run=False):
         except Exception as e:  # noqa: BLE001 - TermError, OSError: it did not come up
             got = f"{type(e).__name__}: {e}"
         if got != "running":
-            raise OperationFailed(f"pane {to} did not start: {got}"[:300] + "; nothing was changed, the plans stay where "
-                                  "they are")
+            raise OperationFailed(f"pane {to} did not start: {got}"[:300] + "; nothing was changed, the plans stay where they are")
         if not orch_handoff.started_ours(key, pane, msg):
-            raise OperationFailed(f"not handed over: pane {to} was started by someone else meanwhile; nothing was changed, "
-                                  "run it again")
+            raise OperationFailed(f"not handed over: pane {to} was started by someone else meanwhile; nothing was changed, run it again")
         _offer(plans, {"repo": repo, "key": key, "pane": pane, "by": who, "ts": jobs.now_iso(), "to": to,
                        "host": _host(key, pane), "note": note, "plans": [[p.id, _owner(p)] for p in plans]})
     for p in plans:
         with contextlib.suppress(OSError, OperationFailed):     # the plan holds the record; the store may be down
-            p.log_decision("handoff", p.id, f"offered to {to} by {who}: it owns the plan once it has adopted it", "",
-                           attr=False)
+            p.log_decision("handoff", p.id, f"offered to {to} by {who}: it owns the plan once it has adopted it", "", attr=False)
     orch_handoff._log(f"{who} hands {n} of {name} to a new orchestrator in pane {pane}.", repo)
     asks += orch_handoff.log_trust(known, name, pane, repo)
     if known is None:
@@ -355,13 +356,12 @@ def _threads(old, new, ids, undo):
     """headsup.json: `new` stands for `old` in the collision threads of the tasks `ids`: it owes the answers `old` owed,
     and what `old` had answered (also since the last scan) is answered."""
     from . import orch_aware, orch_headsup
-    path = orch_comm.root() / orch_headsup.STATE
 
     def swap(a, b, only):
         done = []
         with jobs.locked(orch_comm.root() / "headsup.lock"):
-            st = jobs.read_json(path, {})
-            threads = st.get("threads") if isinstance(st, dict) else None
+            st = orch_headsup.raw()
+            threads = st.get("threads")
             threads = {k: t for k, t in (threads if isinstance(threads, dict) else {}).items() if isinstance(t, dict)}
             if threads and isinstance(st.get("scan"), dict):
                 msgs, st["scan"] = orch_aware._Answers().since(st["scan"])
@@ -372,9 +372,9 @@ def _threads(old, new, ids, undo):
                         t[f] = [b if x == a else x for x in t.get(f) or ()]
                     done.append(k)
             if done:
-                jobs.write_json(path, st)
+                orch_headsup.save(st)
         return done
-    if path.exists():
+    if orch_headsup.raw():
         done = swap(old, new, lambda _k, t: set(t.get("tasks") or ()) & ids)
         if done:
             undo.append(lambda: swap(new, old, lambda k, _t: k in done))
@@ -383,12 +383,13 @@ def _threads(old, new, ids, undo):
 # --- 3. back ------------------------------------------------------------------------------------------------------
 def back(refs, *, dry_run=False):
     """`--back`: Ve gives plans back to the owner each had before, at once. -> lines."""
-    if _caller() != VE:
+    who = _caller()
+    if not _shell(who):
         raise OrchestratorError("refused: only Ve, in a plain shell, gives a plan back")
     with jobs.locked(orch_comm._dir() / "adopt.lock"):
         ended, why = ([], "") if dry_run else finish()
         ended = ended if why == BACK else []            # a give-back that was killed: not given on again
-        plans, _repo = _plans(refs, VE)
+        plans, _repo = _plans(refs, who)
         rows, hosts = [], None
         for p in plans:
             if any(p.id == s[0].id for s in ended):
@@ -396,7 +397,10 @@ def back(refs, *, dry_run=False):
             now, prev = _owner(p), p.data.get("owner_prev")
             if not orch_ident.valid(prev) or prev == now:
                 raise OrchestratorError(f"refused: plan {p.id} has no owner before {now} to go back to")
-            if orch_ident.PANE_RE.match(prev):
+            if orch_ident.person_of(prev) != orch_ident.person():
+                raise OrchestratorError(f"refused: {prev}, the owner of plan {p.id} before, is another person's: `ccbridge plan "
+                                        f"give {p.id} {orch_ident.person_of(prev)}`")
+            if orch_ident.is_pane(prev):
                 hosts = orch_owner.pane_hosts() if hosts is None else hosts
                 if not hosts.get(prev):
                     raise OrchestratorError(f"refused: {prev}, the owner of plan {p.id} before, does not run")

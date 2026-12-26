@@ -21,7 +21,7 @@ import os
 import threading
 from datetime import datetime
 
-from . import config, names, names_store, tasks
+from . import config, names, names_store, repoid_now, tasks
 from .req_titles import req_label
 
 _lock = threading.Lock()
@@ -219,7 +219,7 @@ class Plans:
                 return self._repos.key(r["repo"], r.get("created_ts")) == i["rk"]
         except Exception:  # noqa: BLE001 - the names below
             pass
-        return os.path.basename(os.path.realpath(r["repo"])) == i.get("repo")
+        return repoid_now.name(r) == i.get("repo")
 
     def name(self, r):
         """"P21" / "ccbridge P21" (a plan of another repo) / the goal id / None."""

@@ -130,7 +130,7 @@
       const a = doc.activeElement;
       if (!a) return;
       for (const p of Array.from(withKeys)) {             // every card with a key bar: Terminal, Overview and Eureka ones
-        if (!A.alive(p)) { withKeys.delete(p); continue; }   // disposed or an older render
+        if (!A.alive(p)) { if (!p.kept) withKeys.delete(p); continue; }   // disposed or an older render
         if (p.keys && contains(p.card, a)) { try { p.keys.scrollIntoView({ block: "end" }); } catch (e) { /* detached */ } }
       }
     }

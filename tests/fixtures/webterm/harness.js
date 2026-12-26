@@ -150,6 +150,11 @@ function makeWS() {
   return FakeWS;
 }
 
+/** The page's `openPane` (transport.js itself, as in a browser without the app's shell) over the fake WebSocket `WS`. */
+function openPaneOf(WS, win) {
+  return require("../../../ccbridge/web/transport.js").create({ WebSocket: WS, location: win.location, console }).openPane;
+}
+
 /** The vendored xterm.js itself, headless (never opened: no DOM), for tests that need its real screen. */
 function realXterm() {
   const g = global, had = "window" in g;
@@ -175,6 +180,7 @@ function makeXterm(win, real) {
     onData(fn) { this.data.push(fn); return { dispose: () => { this.data = this.data.filter((f) => f !== fn); } }; }
     reset() { this.resets++; this.out = []; if (this.real) this.real.reset(); }
     focus() { this.focused = true; }
+    scrollToBottom() { this.bottoms = (this.bottoms || 0) + 1; if (this.real) this.real.scrollToBottom(); }
     dispose() { this.disposed = true; }
     type(s) { for (const fn of this.data) fn(s); }
     text() { return this.out.join(""); }
@@ -238,7 +244,7 @@ async function boot(opts) {
   const app = W.board.createApp({ document: doc, window: win, fetch, setTimeout: timers.setTimeout,
     clearTimeout: timers.clearTimeout, now: () => Date.UTC(2026, 10, 27, 12, 0, 0), logs: opts.logs,
     loadTerm: async () => { if (opts.noTerm) throw new Error("404 /web/term.js"); return term; },
-    termEnv: { WebSocket: WS, ResizeObserver: RO, loadAsset, clipboard: { writeText: (t) => { copied.push(t); } },
+    termEnv: { openPane: openPaneOf(WS, win), ResizeObserver: RO, loadAsset, clipboard: { writeText: (t) => { copied.push(t); } },
       confirm: (t) => { confirms.push(t); return opts.confirm === undefined ? true : opts.confirm; },
       getComputedStyle: () => ({ getPropertyValue: (n) => VARS[n] || "" }) } });
   app.start();
@@ -252,6 +258,10 @@ async function boot(opts) {
   const btn = (card, label) => card.findAll((e) => e.tagName === "BUTTON" && e.textContent === label)[0];
   const xt = () => made || [];
   const liveX = () => xt().filter((x) => !x.disposed);
+  /** A pane's newest terminal, socket and size observer (they are made pane 1 first, the shell last). */
+  const inPane = (e, n) => { for (; e; e = e.parentNode) if (e.getAttribute && e.getAttribute("data-k") === "pane" + n) return true; return false; };
+  const xOf = (n) => xt().filter((x) => inPane(x.el, n)).pop();
+  const wsOf = (n) => WS.all.filter((w) => w.url.endsWith("&pane=" + n)).pop();
   /** Open every socket not yet opened. */
   const openAll = async () => { for (const w of WS.all) if (w.readyState === 0) w.open(); await W.settle(); };
   /** The split view: one entry per shown card [{c (card), k (data-k), title, cls, close (x button or undefined)}]. */
@@ -279,8 +289,8 @@ async function boot(opts) {
   /** A Terminal repo row's plans button. */
   const plansBtn = (key) => page().findAll((e) => e.getAttribute("data-k") === "tplans:" + key)[0] || null;
   const key = async (k, extra) => { const ev = doc.dispatch("keydown", Object.assign({ key: k, target: doc.activeElement || doc.body }, extra || {})); await W.settle(); return ev; };
-  return { dlg, plansBtn, key, app, doc, win, srv, ts, timers, WS, RO, assets, confirms, copied, $, go, page, cards, btn, xt, liveX, openAll, split, layout, plus, menuItems, add, dialog, answerDialog,
+  return { dlg, plansBtn, key, app, doc, win, srv, ts, timers, WS, RO, assets, confirms, copied, $, go, page, cards, btn, xt, xOf, wsOf, liveX, openAll, split, layout, plus, menuItems, add, dialog, answerDialog,
     settle: W.settle, TOKEN, TOKEN2, SECRET };
 }
 
-module.exports = { W, makeTermServer, makeWS, makeXterm, makeRO, boot, term, board: W.board, makeDoc: W.makeDoc, settle: W.settle, VARS, REPOS, TOKEN, TOKEN2, SECRET };
+module.exports = { W, makeTermServer, makeWS, openPaneOf, makeXterm, makeRO, boot, term, board: W.board, makeDoc: W.makeDoc, settle: W.settle, VARS, REPOS, TOKEN, TOKEN2, SECRET };

@@ -59,10 +59,11 @@ def test_pgstore_off_doctor_says_so_and_looks_no_further(tmp_path, monkeypatch):
 
 def test_pgstore_off_no_other_module_uses_the_store():
     """The modules that name it are the commands (`store`, `share`, `repo share` / `private`), `repo rename`, doctor,
-    the parser and config's check; the log, and tasks and plans with what lies beside them (only with store=on)."""
+    the parser and config's check; whose process and whose plan it is (only with store=on); the log, and tasks and plans with what lies beside them (only with store=on)."""
     d = os.path.join(store_cluster.ROOT, "ccbridge")
     ours, found = {"store", "store_migrate", "store_schema", "store_people", "cli_store", "store_spool", "store_intake",
-                   "store_tasks", "store_plans", "store_names", "store_routes"}, set()
+                   "store_tasks", "store_plans", "store_names", "store_routes", "store_repos", "store_eureka",
+                   "store_kv", "store_messages"}, set()
     for f in os.listdir(d):
         if f.endswith(".py"):
             with open(os.path.join(d, f), encoding="utf-8") as fh:
@@ -73,4 +74,7 @@ def test_pgstore_off_no_other_module_uses_the_store():
     assert found == {"store.py", "store_migrate.py", "store_people.py", "cli_store.py", "cli_repo.py", "cli.py", "cli_parser.py", "cli_admin.py", "config.py",
                      "termrepos.py", "termrename.py", "store_spool.py", "store_intake.py", "logs.py", "cli_log.py", "store_tasks.py", "store_plans.py",
                      "tasks.py", "orch_decisions.py", "store_names.py", "names.py", "names_store.py", "logwho.py", "termalias.py", "termforget.py",
-                     "termdelete.py", "termback.py", "store_routes.py", "orch_tasks.py", "localmodel.py", "box.py", "termwait.py"}
+                     "termdelete.py", "termback.py", "store_routes.py", "orch_tasks.py", "localmodel.py", "box.py", "termwait.py", "store_repos.py", "repoid.py",
+                     "orch_ident.py", "orch_person.py", "store_eureka.py", "eureka_store.py", "reqbg_proc.py",
+                     "store_kv.py", "store_messages.py", "orch_comm.py", "watch_cursor.py", "cli_watch.py", "overview_watch.py", "plan_notice.py", "cli_rules.py",
+                     "orch_headsup.py"}

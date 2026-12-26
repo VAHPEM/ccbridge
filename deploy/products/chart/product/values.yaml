@@ -13,7 +13,8 @@ address:
 resources:                     # limits; a quarter of the memory is reserved
   memory: 512Mi
   memoryReserved: 128Mi
-  disk: 2Gi                    # files outside the database, with what it logs; above it the product is started anew
+  disk: 2Gi                    # files outside database and `files.path`, with the log; above it the product is started anew.
+                               # Also the limit of a copy of the files on its way: allow twice their size
   cpu: "1"
 
 database:
@@ -29,6 +30,14 @@ database:
     schedule: "10 2 * * *"
     keep: 14                   # nightly dumps kept; the one made at take-away is never deleted
 
+files:                         # a lasting folder, for a product that keeps its state in files
+  path: ""                     # e.g. /data; empty: none. Only one pod runs then, so an update is a short stop
+  storage: 1Gi                 # asked for, NOT enforced, and fixed once the folder is made
+  dump: []                     # a command of the image that writes ONE consistent copy to standard output and fails when it
+                               # cannot; for SQLite its backup function, never cp. Runs every night beside the product, with
+                               # `env` but without `secrets`, database and network; the image needs `sh`.
+                               # Folder, schedule and number kept: database.dump. Empty: THE FILES ARE IN NO BACKUP
+
 models: false                  # true: may reach the local model server; its address is in MODELS_URL
 traces:                        # OpenTelemetry over HTTP
   service: traces
@@ -41,6 +50,6 @@ egress: []                     # what else it may reach:
 quota:                         # the whole namespace
   memory: 3Gi
   cpu: "5"
-  storage: 10Gi                # what the volumes ask for, see database.storage
+  storage: 10Gi                # what the volumes ask for, see database.storage and files.storage
   disk: 8Gi                    # the disk limits of all containers together
   pods: "10"

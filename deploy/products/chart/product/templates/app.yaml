@@ -7,6 +7,9 @@ metadata:
 spec:
   replicas: 1
   revisionHistoryLimit: 2
+  {{- if .Values.files.path }}
+  strategy: {type: Recreate, rollingUpdate: null}      # never two pods on one file; null clears what an earlier update left
+  {{- end }}
   selector:
     matchLabels: {role: app}
   template:
@@ -69,6 +72,13 @@ spec:
             limits: {cpu: {{ .Values.resources.cpu | quote }}, memory: {{ .Values.resources.memory }}, ephemeral-storage: {{ .Values.resources.disk }}}
           securityContext:
             {{- include "product.container" . | nindent 12 }}
+          {{- if .Values.files.path }}
+          volumeMounts:
+            - {name: files, mountPath: {{ .Values.files.path | quote }}}
+      volumes:
+        - name: files
+          persistentVolumeClaim: {claimName: files}
+          {{- end }}
 ---
 apiVersion: v1
 kind: Service

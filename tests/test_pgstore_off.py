@@ -64,7 +64,7 @@ def test_pgstore_off_no_other_module_uses_the_store():
     ours, found = {"store", "store_migrate", "store_schema", "store_people", "cli_store", "store_spool", "store_intake",
                    "store_tasks", "store_plans", "store_names", "store_routes", "store_repos", "store_eureka",
                    "store_kv", "store_messages", "store_merge", "store_brake", "store_jobs", "store_jobrun"}, set()
-    for f in os.listdir(d):
+    for f in os.listdir(d) + ["macos/" + x for x in os.listdir(os.path.join(d, "macos"))]:
         if f.endswith(".py"):
             with open(os.path.join(d, f), encoding="utf-8") as fh:
                 tree = ast.parse(fh.read())

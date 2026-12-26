@@ -41,7 +41,7 @@ import shutil
 import subprocess
 import time
 
-from . import config, jobs
+from .. import config, jobs
 
 START = "ccbridge window: "
 TYPED = " ; exit;"

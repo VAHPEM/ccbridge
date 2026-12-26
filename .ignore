@@ -1,0 +1,2 @@
+# ripgrep skips what only a Mac runs; `rg PATTERN ccbridge/macos` (naming a folder) still searches it
+macos/

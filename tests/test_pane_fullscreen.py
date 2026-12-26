@@ -19,6 +19,7 @@ from test_pane_size_sync import Viewer
 from ccbridge import deskapp_win, machine_local, termlaunch, termsess, webmachine
 
 FAKE = str(WEB.parent.parent / "tests" / "fake_fullscreen.py")
+STEP = int(termlaunch.SCREEN["CLAUDE_CODE_SCROLL_SPEED"])       # lines per notch: the default speed
 SCREEN = """(() => { const r = document.querySelectorAll(".xterm-rows"); if (!r.length) return [];
   return [...r[r.length - 1].children].map((d) => d.textContent.replace(/\\s+$/, "")); })()"""
 
@@ -125,16 +126,16 @@ class PaneFullscreen(ServerBase):
         with self.page():
             s = self.settled()
             self.whole(s)
-            self.wheel(-4)                                             # one event per notch, three lines each
-            s = self.settled(lambda s: s[-1].startswith("STATUS 12 "))
-            self.whole(s, 12)
+            self.wheel(-4)                                             # one event per notch, STEP lines each
+            s = self.settled(lambda s: s[-1].startswith(f"STATUS {4 * STEP} "))
+            self.whole(s, 4 * STEP)
             self.click(len(s) - 2)
             self.call("Input.insertText", text="abc ")
-            self.whole(self.settled(lambda s: "abc" in s[-2]), 12, "abc")      # typed into it, the view did not move
+            self.whole(self.settled(lambda s: "abc" in s[-2]), 4 * STEP, "abc")      # typed into it, the view did not move
             for t in ("t", "tiê", "tiếng"):                            # an input method's word, still open, then done
                 self.call("Input.imeSetComposition", text=t, selectionStart=len(t), selectionEnd=len(t))
             self.call("Input.insertText", text="tiếng ")
-            self.whole(self.settled(lambda s: "tiếng" in s[-2]), 12, "abc tiếng")
+            self.whole(self.settled(lambda s: "tiếng" in s[-2]), 4 * STEP, "abc tiếng")
             self.press("Backspace", 8, 0, "deleteBackward")
             self.wheel(4)
             self.whole(self.settled(lambda s: s[-1].startswith("STATUS 0 ")), 0, "abc tiếng")
@@ -176,16 +177,16 @@ class PaneFullscreen(ServerBase):
         with self.page():                                              # a reload, a board restart: the same size
             self.whole(self.settled(), 0, "!")
             self.wheel(-1)
-            self.whole(self.settled(lambda s: s[-1].startswith("STATUS 3 ")), 3, "!")
+            self.whole(self.settled(lambda s: s[-1].startswith(f"STATUS {STEP} ")), STEP, "!")
 
     def test_pane_fullscreen_stopped_pane_shows_its_last_screen(self):
         self.assertEqual(self.post("/api/term/start", {"repo": self.key, "pane": 2})[0], 200)   # the page starts pane 1 itself
         with self.page():                                              # `SCREEN`, `at`: the last card, pane 2
             self.wheel(-2)
-            self.settled(lambda s: s[-1].startswith("STATUS 6 "))
+            self.settled(lambda s: s[-1].startswith(f"STATUS {2 * STEP} "))
         self.assertEqual(self.post("/api/term/stop", {"repo": self.key, "pane": 2})[0], 200)
         with self.page():
-            self.whole(self.settled(), 6)
+            self.whole(self.settled(), 2 * STEP)
 
     def test_pane_fullscreen_second_viewer_of_another_size(self):
         with self.page():

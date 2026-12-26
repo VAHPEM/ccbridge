@@ -14,6 +14,7 @@ by SIGTERM like any other; Restart all does not start it: the next round does, w
 import contextlib
 import os
 import re
+import time
 
 from . import config, procenv, stopall_bg, watch_round
 from .store import StoreError
@@ -36,7 +37,7 @@ def runs():
 def find(cfg=None):
     """`stopall_bg.find` without the runs' own trees, plus one item per live run whose process is there. A run whose
     look fails is listed (stopping it looks again, and says "could not look")."""
-    from . import next_merge, reqbg_proc
+    from . import next_merge, orch_reqbg, reqbg_proc
     try:
         live = runs()
     except StoreError:                          # the store is away: found by their command lines, stopped like any process
@@ -44,8 +45,7 @@ def find(cfg=None):
     t = reqbg_proc.table() if live else None
     mine, items = set(), []
     for rid, name, rec in live:
-        seen = reqbg_proc.look(rec, t) if t is not None else None
-        if seen == "gone":
+        if t is not None and orch_reqbg.state_of(rec, t) == "gone":           # a start on its way (no pid yet) is not: its stop waits for it
             continue
         if t is not None:
             mine.update((p, s) for p, s in stopall_bg._tree(t, rec["pid"]))
@@ -76,26 +76,62 @@ def _home(env):
     return os.path.realpath(os.path.join(env["HOME"], ".ccbridge")) if env.get("HOME") else None
 
 
-def _by_ps(items, table=None):
+SETTLE_S, STEP_S = 1.0, 0.02        # a look at processes that are only just starting or ending is taken again for so long, so often
+
+
+def _by_ps(items):
     """`items` plus the wrappers of this home's REQ runs and checks of tasks as `ps` shows them, by the home in their own environment. One of
     this user that does not say its home is an item with "unread": `stop` leaves it and says so. A run's record goes on saying "running"
-    without a process; `start` puts that right."""
-    t = stopall_bg.osl.ps(False) if table is None else table
-    if t is None:
-        raise RuntimeError("ps failed: could not look")
-    out, inside, here = [], set(), os.path.realpath(str(config.home()))
+    without a process; `start` puts that right.
+
+    A process that is only just starting or ending cannot be read for a moment (`_ours`: "unsure"). Then the whole look is taken again, for at
+    most SETTLE_S in all, however many they are; none, the usual case: one `ps`, no wait."""
+    end = time.monotonic() + SETTLE_S
+    while True:
+        t = stopall_bg.osl.ps(False)
+        if t is None:
+            raise RuntimeError("ps failed: could not look")
+        found, unsure = _ours(t)
+        if not unsure or time.monotonic() >= end:
+            break
+        time.sleep(STEP_S)
+    found += unsure
+    inside = {(p, s) for x in found for p, s in x["tree"]}
+    return [x for x in items if not (x.get("kind") == "proc" and any((p, s) in inside for p, s in x.get("tree") or []))] + found
+
+
+def _ours(t):
+    """(items, unsure items) of the table `t`. Not listed: a process that ended since (`procenv.over`), and one below another of the same name:
+    a child that the wrapper has forked shows the wrapper's command line and environment until its own exec. It is in that one's tree."""
+    from . import next_merge
+    found, unsure, here = {}, {}, os.path.realpath(str(config.home()))
     for pid, row in t.items():
-        if pid == os.getpid() or not OWN.search(row[3]) or procenv._uid(pid) not in (None, os.getuid()):
+        half = row[3][:1] == "(" and procenv.between(pid)                       # no command line yet: anybody's
+        if pid == os.getpid() or not (half or OWN.search(row[3])) or procenv._uid(pid) not in (None, os.getuid()):
             continue
-        argv, env = stopall_bg.osl.procargs(pid) or (row[3].split(), {})
-        m, home = _wrapper(argv), _home(env)
-        if not m or home not in (None, here):
+        got = None if half else stopall_bg.osl.procargs(pid)
+        argv, env = got or (row[3].split(), {})
+        starter = argv[4:5] in ([stopall_bg._DETACH], [next_merge._DETACH])     # the wrapper is its child in a moment
+        m, home = _wrapper(argv[6:] if starter else argv), _home(env)
+        if not (m or half) or home not in (None, here) or not env and procenv.over(pid):
             continue
         x = {"pid": pid, "start": row[2], "pgid": row[1], "tree": stopall_bg._tree(t, pid), **({} if home else {"unread": True})}
-        inside.update((p, s) for p, s in x["tree"])
-        out.append(dict(x, kind="reqbg", req=m[1], run=m[2], name=f"reqbg:{m[1]}:{m[2]}") if m[0] == "reqbg_proc" else
-                   dict(x, kind="rulecheck", task=m[1], name=f"rulecheck:{m[1]}:{pid}"))
-    return [x for x in items if not (x.get("kind") == "proc" and any((p, s) in inside for p, s in x.get("tree") or []))] + out
+        x.update(dict(kind="proc", name=f"starting:{pid}") if half else
+                 dict(kind="reqbg", req=m[1], run=m[2], name=f"reqbg:{m[1]}:{m[2]}") if m[0] == "reqbg_proc" else
+                 dict(kind="rulecheck", task=m[1], name=f"rulecheck:{m[1]}:{pid}"))
+        if starter or half:
+            x["unread"] = x["starting"] = True
+        (unsure if starter or not env else found)[pid] = x
+    both = {**found, **unsure}
+
+    def below(pid):
+        name, seen = both[pid]["name"].split(":")[:3 if both[pid]["kind"] == "reqbg" else 2], {pid}
+        while (pid := t[pid][0]) in t and pid not in seen:
+            seen.add(pid)
+            if pid in both and both[pid]["name"].split(":")[:len(name)] == name:
+                return True
+        return False
+    return [x for p, x in found.items() if not below(p)], [x for p, x in unsure.items() if not below(p)]
 
 
 def stop(x, soft=False):
@@ -115,6 +151,8 @@ def stop(x, soft=False):
 
 
 def _known(x):
+    if x.get("starting"):
+        raise RuntimeError(f"pid {x['pid']} was left running: it is only just being started, what it is could not be looked at; try again")
     if x.get("unread"):
         raise RuntimeError(f"pid {x['pid']} was left running: its environment does not say of which ccbridge home it is")
     return True
@@ -137,7 +175,7 @@ def start(x, cfg, by, when):
     from .orch_base import OrchestratorError
     try:
         rec = store.read_bg(x["req"]).get(x["run"]) or {}
-        if store.on() and rec.get("state") in orch_reqbg.LIVE and reqbg_proc.look(rec) == "gone":
+        if store.on() and rec.get("state") in orch_reqbg.LIVE and orch_reqbg.state_of(rec, reqbg_proc.table()) == "gone":
             _stop_run(x)                        # stopped while the store was away: its record gets that stop now
             rec = store.read_bg(x["req"]).get(x["run"]) or {}
         if rec.get("state") != "stopped" or rec.get("stopped_by") != orch_reqbg.STOPALL:

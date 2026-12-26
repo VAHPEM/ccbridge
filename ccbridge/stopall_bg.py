@@ -310,7 +310,8 @@ def find_procs(table, plain):
 def find(cfg=None):
     """-> [items] of detached background work running now. Raises when the process list cannot be read (Stop all
     reports "could not look", never "nothing runs")."""
-    table, plain = osl.ps(True), osl.ps(False)
+    table = osl.ps(True)
+    plain = procenv.plain(table, osl.ps)
     if table is None or plain is None:
         raise RuntimeError("ps failed: could not look")
     return find_launchd(table, roots()) + find_procs(table, plain)

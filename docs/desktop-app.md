@@ -15,6 +15,11 @@ and logged in to the Terminal tab. No browser takes part. On a Mac the command s
   page; Ctrl+R too, it is the shell's history search.
 - **Scrolling a Claude pane:** the wheel scrolls the conversation, the input box stays at the bottom and takes what you
   type. A pane started before 26 Dec 2026 may still lose the box: restart it (it keeps the conversation).
+  - **Faster or slower:** type `/scroll-speed` in a Claude pane. It changes that pane at once and saves the speed for
+    ever, for all your Claude Code sessions (its scale ends at 10). A saved speed wins over ccbridge's.
+  - Without a saved speed a pane scrolls 6 lines per notch. `ccbridge config pane_scroll_speed=10` changes that: a
+    number above 0, at most 20. It counts for panes started afterwards; a running pane keeps its speed until you stop
+    and start it.
 - **Copy and paste in a pane, by hand:** drag over the text, press Ctrl+Insert or Ctrl+Shift+C; paste with Shift+Insert or
   Ctrl+Shift+V. Nothing is copied by itself: letting go of the button only leaves the text highlighted, and with nothing
   highlighted the copy key does nothing. You get the text as it was when you let go, also when the pane has printed over

@@ -14,7 +14,7 @@ from .orch_base import (
     refuse_inside_worker, refuse_mac_access, run_steps, setup_step, write_graph)
 from .orch_finish import backups_in, is_wired
 from .untrusted import auto_log, kept_on_failure
-from . import desk, eureka_pane, labcheck, localmodel, names_store, orch_person, orch_problems, orch_reqtasks, orch_trigger, store_routes, testenv_broker, watch_round, worktree
+from . import desk, eureka_pane, labcheck, localmodel, names_store, orch_labback, orch_person, orch_problems, orch_reqtasks, orch_trigger, store_routes, testenv_broker, watch_round, worktree
 
 
 # --- Mast: only through the plugin (`ext`, `untrusted`), FAIL CLOSED -------------------------------------------
@@ -235,7 +235,7 @@ def start_task(t, cfg, window=True):
         append = beacon_prompt(t.id, t.read("spec.md"), note=note, handoff=hand, advice=adv, mast=rt, holds=resources.told(job.meta), node=task_node(d), testenv=testenv_broker.told(cfg, d), boxed=box.on(cfg))
         job.p("append_prompt.txt").write_text(append, encoding="utf-8")
         steps, first = [], not os.path.exists(os.path.join(run, "ledger.db"))
-        wires = not d.get("pre_wired") and not d.get("wired")
+        wires = not orch_labback.unwire(cfg, t)
         if wires:
             # with Mast in front, setup does not pre-approve the direct labhand tools (the Mast wiring denies them)
             steps.append(setup_step(bpy, wd, d.get("allow_labhand") and not d.get("mast"), d.get("allow_mac")))
@@ -256,6 +256,7 @@ def start_task(t, cfg, window=True):
         elif d.get("allow_mac") and d.get("pre_wired") and not _has_mac_server(wd):
             out.append("WARNING: --allow-mac not applied: the project was wired before this task (setup-project "
                        "skipped) and its .mcp.json has no labhand-mac server")
+        orch_labback.refuse_leak(t, job, wd)
         out += orch_problems.features_start(cfg, t, job, first)     # A/B features logfilter / handoff
         if "logfilter" in (d.get("features") or []) and job.meta.get("settings_hook"):     # the hook is in place
             append = beacon_prompt(t.id, t.read("spec.md"), note=note, handoff=hand, logfilter=True, advice=adv, mast=rt, holds=resources.told(job.meta), node=task_node(d), testenv=testenv_broker.told(cfg, d), boxed=box.on(cfg))
@@ -402,10 +403,8 @@ def _wire_mast(t, job, wd, run):
 def set_holds(t, holds=(), clear=False, why="", no_mast=False):
     """`ccbridge task hold TASK R [R ...]` / `--clear`: the resources the task's NEXT job holds. -> lines."""
     refuse_inside_worker()
-    if clear and holds:
-        raise OrchestratorError("give resources or --clear, not both")
-    if not clear and not holds:
-        raise OrchestratorError("name at least one resource, or --clear")
+    if bool(clear) == bool(holds):
+        raise OrchestratorError("give resources or --clear, not both" if clear else "name at least one resource, or --clear")
     try:
         new, added = ([], []) if clear else resources.asked(holds)
     except resources.ResourceError as e:

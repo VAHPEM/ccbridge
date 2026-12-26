@@ -190,6 +190,8 @@ def show_parts(cfg, t):
                        + (f"; audit and taint {d['mast_dir']}/audit" if d.get("mast_dir") else "") + ")"]
     if access:
         say("access " + "; ".join(access))
+    if d.get("had_labhand"):
+        say("lab access given back: no lab for its next jobs, never the API")
     if untrusted.auto_show(d.get("mast_auto"), d):
         say(untrusted.auto_show(d.get("mast_auto"), d))
     if d.get("mode") != "plan":
@@ -265,8 +267,8 @@ def cmd_task_abandon(args):
 
 def cmd_task_hold(args):
     t = tasks.resolve(args.task)
-    print("\n".join(orchestrator.set_holds(t, args.resources, clear=args.clear, why=args.why or "",
-                                                no_mast=args.no_mast)))
+    change = orchestrator.give_back_lab if args.no_lab else orchestrator.set_holds
+    print("\n".join(change(t, args.resources, clear=args.clear, why=args.why or "", no_mast=args.no_mast)))
     return 0
 
 

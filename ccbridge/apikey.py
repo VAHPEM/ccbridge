@@ -24,12 +24,21 @@ NAME = "ccbridge-anthropic-api"
 CREDS = "/usr/bin/systemd-creds"
 TEST_CREDS = "CCBRIDGE_TEST_CREDS"      # test seam: a fake `systemd-creds` (tests never use the real one)
 SINCE = 256                             # the first systemd with `systemd-creds --user`
-LOOKS = re.compile(r"sk-ant-api\d{1,4}-[A-Za-z0-9_-]{16,400}")  # no login token, no admin key: neither is for a job
+LOOKS = re.compile(r"sk-ant-(?:api|usr|svc)\d{0,4}-[A-Za-z0-9_-]{16,400}")  # no login token, no admin key: neither is for a job
 SET = "`ccbridge apikey set` in your own terminal"
 
 
 def path():
     return os.path.abspath(str(config.home() / f"{NAME}.cred"))
+
+
+def stamp():
+    """Which file holds the key now: another value after each `store`, whatever the clock does. None: there is none."""
+    try:
+        st = os.stat(path())
+    except OSError:
+        return None
+    return st.st_ino, st.st_mtime_ns
 
 
 def paths():
@@ -106,7 +115,7 @@ def wrong(value):
         return "the value is empty"
     if any(c.isspace() for c in value):
         return "the value has spaces or line breaks"
-    return "" if LOOKS.fullmatch(value) else "the value does not look like an Anthropic API key (sk-ant-api...)"
+    return "" if LOOKS.fullmatch(value) else "the value does not look like an Anthropic API key (sk-ant-api..., sk-ant-usr... or sk-ant-svc...)"
 
 
 def store(value):

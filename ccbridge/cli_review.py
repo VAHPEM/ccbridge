@@ -18,7 +18,7 @@ def cmd_review_new(args):
     since = tasks.resolve(args.since_review) if args.since_review else None
     d = impl.data   # API never for a review of untrusted work, nor when config gives its workers Chrome: nothing exists
     try:
-        billing.check(getattr(args, "billing", None), mast=bool(d.get("mast")), labhand=bool(d.get("allow_labhand")),
+        billing.check(getattr(args, "billing", None), mast=bool(d.get("mast")), labhand=billing.lab(d),
                       holds=d.get("holds") or (), cfg=cfg, what="review new --billing api")
     except billing.Refused as e:
         raise UsageError(f"{e}; nothing was created")

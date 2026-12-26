@@ -279,6 +279,20 @@ def test_api_refused_a_key_stored_while_the_clock_was_ahead(home):
     assert api_rest.begin("credit", began - 5) is None and api_rest.read() is None
 
 
+@pytest.mark.parametrize("step", [-2 * DAY, -300, 0, 300, 2 * DAY])
+def test_api_refused_a_new_key_and_a_clock_that_steps_back(home, step, monkeypatch):
+    """What counts is the key's file, not its time: the old key's refusal leaves the new key alone, the new key's own one rests."""
+    def refused(relay):
+        relay.refused = ("key", True)
+        with mock.patch.object(time, "time", return_value=time.time() + step):
+            return api_rest.heard(SimpleNamespace(meta={}), relay)
+    old = api_relay.Relay(SimpleNamespace(id="j", meta={}))     # not started: only what it notes of the key
+    monkeypatch.setattr(apikey, "_ask", lambda: KEY)
+    assert cmd("apikey", "set") == 0
+    assert refused(old) == "key" and api_rest.read() is None and bill()["billing"] == "api"
+    assert refused(api_relay.Relay(SimpleNamespace(id="j", meta={}))) == "key" and api_rest.read()["kind"] == "key"
+
+
 def test_api_refused_a_new_key_waits_for_a_refusal_being_written(home, monkeypatch):
     os.utime(apikey.path(), (time.time() - 60,) * 2)
     real, inside, go = jobs.write_json, threading.Event(), threading.Event()

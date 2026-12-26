@@ -15,7 +15,7 @@ from pathlib import Path
 import pytest
 
 from ccbridge import (bootinfo, cli, cli_admin, config, health, jobs, ledgerio, mergeq, orch_base, orch_board,
-                      orch_ident, orch_owner, orch_reqtasks, orch_tasks, orchestrator, proctree, recover, recover_jobs, tasks,
+                      orch_ident, orch_labback, orch_owner, orch_reqtasks, orch_tasks, orchestrator, proctree, recover, recover_jobs, tasks,
                       termrestore)
 from ccbridge.cli_watch import event_line
 
@@ -192,6 +192,17 @@ def test_recover_pass_hold_health_fails_waits_then_resumes(env, monkeypatch):
     run(env, "tick")
     assert len(env["starts"]) == 1 and t.data["recover"]["n"] == 1
     assert not [i for i in recover.board_items() if i["id"].startswith("recover:waits:")]
+
+
+def test_recover_pass_lab_given_back_does_not_wait_for_the_lab(env, monkeypatch):
+    t = task(env, holds=["kali"], allow_labhand=True)
+    lost(env, t, holds=["kali"], allow_labhand=True)
+    monkeypatch.setattr(health, "check", lambda hold, cfg: (False, f"{hold} is down"))
+    run(env)
+    assert env["starts"] == []                        # with the lab it waits
+    orch_labback.give_back_lab(t, clear=True, why="the lab part is over")
+    run(env, "tick")
+    assert len(env["starts"]) == 1
 
 
 def test_recover_pass_req_task_open_resumed_budget_refused(env, monkeypatch):

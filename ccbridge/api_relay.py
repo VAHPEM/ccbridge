@@ -33,7 +33,7 @@ import sys
 import threading
 import time
 
-from . import config, testenv
+from . import apikey, config, testenv
 
 BASE = "http://localhost"               # Claude Code's base address: with the socket no name is looked up, no port is opened
 TEST_API = "CCBRIDGE_TEST_API"          # test seam, "<port> <CA file>" of a fake API on 127.0.0.1; only with a fake key reader
@@ -58,11 +58,12 @@ def sweep():
 
 class Relay:
     """One job's relay. `usd`: what the answers cost so far, by its own count. `good`: the API answered a request with 200. `refused`: (kind,
-    sure), the account was refused; not `sure`: only this request may have been, and a later 200 takes it back. `began`: before the key was read."""
+    sure), the account was refused; not `sure`: only this request may have been, and a later 200 takes it back. `began`, `key`: the time and
+    the key's file (`apikey.stamp`) before the key was read."""
 
     def __init__(self, job):
         self.job, self.p, self.folder, self.usd, self._reader = job, None, None, 0.0, None
-        self.good, self.refused, self.began = False, None, time.time()
+        self.good, self.refused, self.began, self.key = False, None, time.time(), apikey.stamp()
         self._told = threading.Event()
 
     def start(self, ceiling):

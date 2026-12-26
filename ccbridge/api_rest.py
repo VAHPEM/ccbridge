@@ -61,22 +61,25 @@ def _tried(r):
     return any(m.get("api_try") == r["at"] and job.status(m) in jobs.ACTIVE for _, job, m in apiday.recent())
 
 
-def _newer_key(began):
-    """A key was stored after `began`: what a relay from before says is about the old one. A time in the future (stored while the
-    clock was ahead) proves nothing: else the API would not rest until the clock is there."""
+def _newer_key(began, key):
+    """A key was stored since a relay read its own: what it says is about the old one. `key`: the file it read (`apikey.stamp`), so that no
+    step of the clock matters. None, it saw no file: by the time `began`; a file's time in the future then proves nothing."""
+    if key is not None:
+        return apikey.stamp() not in (None, key)
     try:
         return began < os.stat(apikey.path()).st_mtime <= time.time() + 1
     except OSError:
         return False
 
 
-def begin(kind, began):
-    """The API refused a job whose relay read the key at `began`. -> the new record; None: nothing new, a rest of this kind lasts already."""
+def begin(kind, began, key=None):
+    """The API refused a job whose relay read the key at `began`, from the file `key`. -> the new record; None: nothing
+    new, a rest of this kind lasts already, or that key is no longer the stored one."""
     config.home().mkdir(parents=True, exist_ok=True)
     with jobs.locked(config.home() / "api_rest.lock"):
         was, now = read(), time.time()
         same = was and (was["kind"] == kind or not {was["kind"], kind} & set(DAILY))       # a credit is no spend limit: each says its own
-        if _newer_key(began) or (same and not _due(was)):
+        if _newer_key(began, key) or (same and not _due(was)):
             return None
         r = {"kind": kind, "since": was["since"] if same else now, "at": now, "next": now + AGAIN_S if kind in DAILY else 0}
         jobs.write_json(_path(), r)
@@ -108,7 +111,7 @@ def heard(job, relay, ended=False):
         if relay.good and tried:
             over(tried)
         kind, sure = relay.refused or ("", False)
-        if kind and sure and (r := begin(kind, relay.began)) and kind not in DAILY:
+        if kind and sure and (r := begin(kind, relay.began, relay.key)) and kind not in DAILY:
             _tell(r)
     except Exception as e:  # noqa: BLE001 - the job ends the same way; the next one that is refused writes it down
         print(f"the API's rest not kept: {type(e).__name__}: {e}")      # runner.log

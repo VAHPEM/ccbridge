@@ -1,0 +1,21 @@
+# The same page through Tailscale. headlamp.sh puts the name in; the real one is not kept in this repository.
+# The machine has one name in the tailnet, so the port tells the pages apart. Tailscale passes it on in this header.
+# Its other headers, which say who is asking, are not used: only a token signs a person in.
+# The browser sends Headlamp's cookies along when a page on another port of this name asks, and Headlamp does not look at who
+# asks on /clusters. A browser names the asking page in Origin (always for a WebSocket), so another page's request is refused.
+apiVersion: traefik.io/v1alpha1
+kind: IngressRoute
+metadata:
+  name: tailnet
+  namespace: headlamp
+  labels: {app: headlamp}
+spec:
+  entryPoints: [web]
+  routes:
+    - kind: Rule
+      match: Header(`X-Forwarded-Host`, `@TAILNET@`) && (!HeaderRegexp(`Origin`, `.`) || Header(`Origin`, `https://@TAILNET@`))
+      middlewares: [{name: only-here}]
+      services: [{name: headlamp, port: 80}]
+    - kind: Rule
+      match: Header(`X-Forwarded-Host`, `@TAILNET@`) && (!HeaderRegexp(`Origin`, `.`) || Header(`Origin`, `https://@TAILNET@`)) && PathPrefix(`/clusters`)
+      services: [{name: headlamp, port: 80}]

@@ -1,0 +1,24 @@
+{
+  "apiVersion": "rbac.authorization.k8s.io/v1",
+  "kind": "ClusterRole",
+  "metadata": {
+    "name": "headlamp-reader",
+    "labels": {"app": "headlamp"},
+    "annotations": {"products/why": "What a person may see in Headlamp. Every kind is named; tests/test_products_headlamp.py holds the same list, so a new kind needs a change in both. Secrets and ConfigMaps are left out on purpose, see README.md of deploy/products."}
+  },
+  "rules": [
+    {
+      "apiGroups": [""],
+      "resources": ["namespaces", "nodes", "pods", "services", "events", "persistentvolumeclaims", "persistentvolumes", "resourcequotas"],
+      "verbs": ["get", "list", "watch"]
+    },
+    {"apiGroups": [""], "resources": ["pods/log"], "verbs": ["get"]},
+    {"apiGroups": ["events.k8s.io"], "resources": ["events"], "verbs": ["get", "list", "watch"]},
+    {"apiGroups": ["apps"], "resources": ["deployments", "replicasets", "statefulsets", "daemonsets"], "verbs": ["get", "list", "watch"]},
+    {"apiGroups": ["batch"], "resources": ["jobs", "cronjobs"], "verbs": ["get", "list", "watch"]},
+    {"apiGroups": ["networking.k8s.io"], "resources": ["ingresses", "networkpolicies"], "verbs": ["get", "list", "watch"]},
+    {"apiGroups": ["discovery.k8s.io"], "resources": ["endpointslices"], "verbs": ["get", "list", "watch"]},
+    {"apiGroups": ["storage.k8s.io"], "resources": ["storageclasses"], "verbs": ["get", "list", "watch"]},
+    {"apiGroups": ["metrics.k8s.io"], "resources": ["pods", "nodes"], "verbs": ["get", "list"]}
+  ]
+}

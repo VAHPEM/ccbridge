@@ -216,7 +216,10 @@ ccbridge board                    # every task and job, and what needs the orche
   behind TASK (high)". `tick` starts waiting tasks as soon as they may start, in that order, within
   `max_parallel`; waiting alone does not end `tick --wait`,
   the start does. `ccbridge task hold TASK R [R ...]` / `--clear` changes a task's holds from its next
-  job on (a running job keeps what it holds). `ccbridge resources` lists each resource held or waited
+  job on (a running job keeps what it holds). With `--clear --no-lab --why W` a task made with
+  `--allow-labhand --no-mast` also gives back its lab access: its next jobs get no lab tools and do not wait
+  for the lab. Refused while a job of it runs, with Mast and for untrusted work; it stays barred from the
+  API, and lab access again needs a new task. `ccbridge resources` lists each resource held or waited
   for: the holder (task, job, since when) and the queued tasks waiting for it. Plans hold nothing.
   **Scheduling only:** ccbridge cannot stop a worker from calling a lab tool its task did not declare;
   the spec names the resources the task holds, and `--hold` must match it.
@@ -1062,7 +1065,7 @@ a task; with `--allow-mac` the job holds `mac-desktop` and is refused while it i
 | `task new ... --allow-passing P<n>[,P<n>]` | the verify lint: every checklist `verify:` runs once on the base before anything is created; one that already passes refuses the task (exit 2, nothing created) unless named here. Every `task continue` is logged in decisions.md as `continue` with its trigger (`trigger=answer #1; mode=manual; job_end_s=..; trigger_s=..; pane=..`) |
 | `task new ... --review-focus TEXT` / `--review-focus-file F` | what the reviewers of a review that starts by itself hunt for (config `next_step`) |
 | `task new ... --hold-merge REASON` / `merge hold TASK --why W`, `--clear` | no rule merges the task: it must not reach main, or waits for another one; `merge enqueue` by hand still works |
-| `task hold TASK R [R ...]` / `task hold TASK --clear` / `ccbridge resources` | change the exclusive resources a task holds (next job on) / who holds and who waits for each |
+| `task hold TASK R [R ...]` / `task hold TASK --clear [--no-lab --why W]` / `ccbridge resources` | change the exclusive resources a task holds (next job on); `--no-lab`: give back its lab access too / who holds and who waits for each |
 | `task ask-ve TASK "QUESTION"` / `task ask-ve TASK --clear` | flag a decision only Ve can make (the run board's "Needs you", `task show`'s `NEEDS VE:`) / remove it once Ve decided |
 | `plan new --checklist F [--workdir D] [--run R] [--set K=V]` / `plan start\|add\|evidence\|close\|propose PLAN …` / `graph [TASK]` | the orchestrator's own plan; its graph and the command that shows it in the app |
 | `task new ... --plan PLAN` / `plan link PLAN P<n> TASK` / `plan link PLAN P<n> --clear` | a task as a plan's step (the run board lists it under the plan) |

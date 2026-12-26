@@ -10,9 +10,11 @@ import subprocess
 import sys
 import threading
 import time
+from pathlib import Path
 
 import pytest
 
+import tmp_owner
 from api_relay_world import KEY, MODEL, USAGE, USD, FakeApi, Unix, an_api_job, ask, end, files_with_key, machine, start, token, until, word
 from box_world import World, real_box
 from ccbridge import api_relay, api_relay_bill, api_relay_server, apiday, apikey, billing, box, config, jobs, proctree, runner
@@ -29,8 +31,17 @@ def api(tmp_path):
 
 
 @pytest.fixture
-def job(tmp_path, api, monkeypatch):
-    home = tmp_path / "h"
+def short():
+    """A folder of this test's own with a short path: the relay's socket is in the ccbridge home, its path has at most 107 bytes, and
+    `tmp_path` is long in the merge suite. Gone after the test; a killed run's goes with a later run's sweep (`tmp_owner`)."""
+    d = tmp_owner.folder("ccbt", dir="/tmp")
+    yield Path(d)
+    tmp_owner.remove(d)
+
+
+@pytest.fixture
+def job(short, tmp_path, api, monkeypatch):
+    home = short / "h"
     home.mkdir()
     machine(tmp_path, home, api, monkeypatch)
     return an_api_job()
@@ -587,9 +598,9 @@ print(json.dumps({"type": "result", "subtype": "success", "is_error": False, "se
 '''
 
 
-def ran(tmp_path, api, monkeypatch, conf=None, key=True, **meta):
+def ran(short, tmp_path, api, monkeypatch, conf=None, key=True, **meta):
     """A job of that program by the real runner -> (job, what it saw, the world)."""
-    w = World(tmp_path, monkeypatch, **dict({"box": "on"}, **(conf or {})))
+    w = World(short, monkeypatch, **dict({"box": "on"}, **(conf or {})))
     machine(tmp_path, w.H, api, monkeypatch, key)
     text = CLAUDE % {"py": box.PYTHON, "yek": KEY[::-1], "home": str(w.H), "cred": apikey.path()}
     monkeypatch.setattr("test_box_starts.OK", "")
@@ -602,9 +613,9 @@ def ran(tmp_path, api, monkeypatch, conf=None, key=True, **meta):
 
 
 @real_box
-def test_api_relay_boxed_job_bills_api(tmp_path, api, monkeypatch):
+def test_api_relay_boxed_job_bills_api(short, tmp_path, api, monkeypatch):
     assert billing.barred(dict(config.load(), box="on"), {}) == ""
-    job, saw, w = ran(tmp_path, api, monkeypatch)
+    job, saw, w = ran(short, tmp_path, api, monkeypatch)
     assert "config.json" not in saw["home"]                 # it was in its box
     assert saw["answer"] == [200, "ok"] and dict(api.seen[0][2])["x-api-key"] == KEY
     assert (job.status(), job.meta["billing"], job.meta["billing_why"]) == ("done", "api", "job")
@@ -613,8 +624,8 @@ def test_api_relay_boxed_job_bills_api(tmp_path, api, monkeypatch):
 
 
 @real_box
-def test_api_relay_key_nowhere_in_the_box(tmp_path, api, monkeypatch):
-    job, saw, w = ran(tmp_path, api, monkeypatch)
+def test_api_relay_key_nowhere_in_the_box(short, tmp_path, api, monkeypatch):
+    job, saw, w = ran(short, tmp_path, api, monkeypatch)
     assert saw["answer"] == [200, "ok"]                     # the key was in use
     assert (saw["hits"], saw["key_in"], saw["argv"], saw["cred"]) == ([], [], False, False) and saw["seen"] > 20
     assert saw["relay"] and all(set(got.values()) == {"PermissionError"} for got in saw["relay"]), saw["relay"]
@@ -623,12 +634,12 @@ def test_api_relay_key_nowhere_in_the_box(tmp_path, api, monkeypatch):
     assert files_with_key(w.H, w.wt) == []
 
 
-def test_api_relay_without_a_box_the_same_way(tmp_path, api, monkeypatch):
+def test_api_relay_without_a_box_the_same_way(short, tmp_path, api, monkeypatch):
     """Then no worker's settings hold the decrypt command, and the program is bound to its runner (`apiday.bound`)."""
     bound = []
     real = apiday.bound
     monkeypatch.setattr(apiday, "bound", lambda job, cmd, env: bound.append(real(job, cmd, env)) or bound[-1])
-    job, saw, w = ran(tmp_path, api, monkeypatch, {"box": "off"})
+    job, saw, w = ran(short, tmp_path, api, monkeypatch, {"box": "off"})
     assert "config.json" in saw["home"] and saw["answer"] == [200, "ok"]
     assert saw["helper"].startswith("cat ") and saw["hits"] == [] and saw["key_in"] == []
     assert job.meta["billing"] == "api" and files_with_key(w.H, w.wt) == []
@@ -657,8 +668,8 @@ def test_api_relay_the_runner_binds_an_api_job(tmp_path, monkeypatch):
 
 
 @real_box
-def test_api_relay_cannot_start_falls_back_in_a_box(tmp_path, api, monkeypatch):
-    job, saw, _w = ran(tmp_path, api, monkeypatch, key=False)
+def test_api_relay_cannot_start_falls_back_in_a_box(short, tmp_path, api, monkeypatch):
+    job, saw, _w = ran(short, tmp_path, api, monkeypatch, key=False)
     assert (job.status(), job.meta["billing"], job.meta["billing_why"]) == ("done", "subscription", billing.MISSING)
     assert "answer" not in saw and saw["env"] == ["CCBRIDGE_TEST_API"] and saw["helper"] is None and api.seen == []
 

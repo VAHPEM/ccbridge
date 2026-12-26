@@ -4,11 +4,9 @@ list below, each with its reason, and a started board listens on its private soc
 import json
 import os
 import re
-import shutil
 import signal
 import subprocess
 import sys
-import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -16,6 +14,7 @@ from unittest import mock
 ROOT = Path(__file__).resolve().parent.parent
 sys.path[:0] = [str(ROOT), str(ROOT / "tests")]
 
+import tmp_owner  # noqa: E402
 from term_helpers import wait_until  # noqa: E402
 
 from ccbridge import boardsock, proctree  # noqa: E402
@@ -80,8 +79,8 @@ class NoTcp(unittest.TestCase):
 @unittest.skipUnless(proctree._linux(), "the board is Linux only")
 class StartedBoard(unittest.TestCase):
     def setUp(self):
-        self.tmp = Path(tempfile.mkdtemp(prefix="ccbridge-no-tcp-"))
-        self.addCleanup(shutil.rmtree, self.tmp, True)
+        self.tmp = Path(tmp_owner.folder("ccbridge-no-tcp-"))
+        self.addCleanup(tmp_owner.remove, self.tmp)
         self.home, self.runs = self.tmp / "h", self.tmp / "runs"
         for d in (self.home, self.runs):
             d.mkdir()

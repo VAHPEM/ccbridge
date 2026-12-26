@@ -1186,7 +1186,7 @@ How Terminal.app starts, keeps and names windows (macOS): `docs/macos/LESSONS.md
   trimmed at a trailing leave; a replay whose last leave is followed by printed text (a shell prompt, the restart
   separator) is left as is.
 - **A pane test socket path must fit macOS's 103 bytes.** Long pytest tmp paths broke `tests/test_pane_restore.py`;
-  it makes a short home (`tempfile.mkdtemp(prefix="ccbpr-", dir="/tmp")`).
+  it makes a short home (`tmp_owner.folder("ccbpr-", dir="/tmp")`).
 - **A filtered watch is still the pane's own watch.** After the 11 Dec 2026 restart pane 3 sat idle 40 min with its
   plan's job cut: its Monitor ran the skill's form `cd ~; ccbridge watch ... | grep --line-buffered -vE "..."; echo
   "watch ended"`, which `termscan.only_watch` called background work, so `intended.json` said `watch: false` and the
@@ -2117,3 +2117,14 @@ Gone since 26 Dec 2026: the board on a phone, and with it every way to the board
   old one. **Rule:** correct or delete the sentence that is no longer true, do not only add the new one.
 - **Trap:** a task that touches many files keeps losing its place in the merge queue: each time main has moved, and it merges and
   tests again. **Rule:** it asks the orchestrator for a slot, and the others wait for that one merge.
+
+## A shared /tmp runs out of inodes, not of bytes (26 Dec 2026)
+- **Trap:** clean-up in an exit handler only. SIGTERM and SIGKILL skip it, and a stopped job is an everyday thing here.
+- **Showed up:** /tmp (a tmpfs) had no inode left, and a merge suite failed with 148 "No space left on device"; folders of
+  killed test runs, of pytest and hand-named scratch folders held them. pytest frees a killed run's folder only after 3 days.
+- **Rule:** a temporary folder records its owner (pid, start time, pid namespace), and the next run removes a dead owner's
+  (`tests/tmp_owner.py`: `folder`, `remove`). From another pid namespace every owner looks dead: that means "unknown", keep.
+- **Rule:** remove a folder only after the processes that write into it have ended: a stopped server can write into a folder
+  that `rmtree` is just emptying. A command that outlived its killed test even made the swept folder again, without its record,
+  so it stayed for good: the sweep ends what carries the dead run's marker, and a folder still in use is emptied and keeps its record.
+- **Trap:** `tempfile.gettempdir()` to ask how full /tmp is: it writes a trial file, and on a full /tmp it answers /var/tmp.

@@ -5,13 +5,13 @@ import contextlib
 import io
 import os
 import sys
-import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
+import tmp_owner  # noqa: E402
 from ccbridge import boardserver, cli_admin, ext, orchestrator, proctree, reqbg_bwrap  # noqa: E402
 
 MAC_ROWS = ("Terminal windows", "keep awake", "labhand-mac", "API billing")
@@ -34,7 +34,7 @@ class Base(unittest.TestCase):
     platform = "linux"
 
     def setUp(self):
-        tmp = tempfile.TemporaryDirectory(prefix="ccb-linuxdoc-")
+        tmp = tmp_owner.TemporaryDirectory(prefix="ccb-linuxdoc-")
         self.addCleanup(tmp.cleanup)
         self.tmp = Path(os.path.realpath(tmp.name))
         self.bhome = self.tmp / "bhome"

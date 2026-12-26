@@ -140,7 +140,7 @@ RULES = {
     # workers
     "worker-common": (("builder", "reviewer"), "always", [
         "do not commit and do not push", "within minutes", "default you stated", "decides the scope", "untested",
-        "absolute path of your working directory", "line range", "checkpoint", "never with `pkill -f`",
+        "absolute path of your working directory", "one folder from `mktemp -d`", "line range", "checkpoint", "never with `pkill -f`",
         "get around a refusal"]),
     "worker-build": (BUILDER, "always", ["never the whole suite", "a test that fails without it", r"`\.env`"]),
     "worker-subagents": (BUILDER, "always", ["at most one subagent may write", "only you call beacon's tools",
@@ -153,7 +153,7 @@ RULES = {
     "small-never": (SMALL, "always", ["commit, push", "outside your working directory", r"\.env", "whole test suite",
                                       "after something was refused", "settings files"]),
     # reviewers
-    "reviewer-stance": (REVIEWER, "always", ["read-only for you", r"without its `\.git`", "fresh view",
+    "reviewer-stance": (REVIEWER, "always", ["read-only for you", r"leave out `\.git`, Claude Code's settings and MCP files", "fresh view",
                                              "never the whole suite"]),
     "code-review": (REVIEWER, "always", ["with a demo you ran", "as unsure", "in a fix round"]),
     "findings-contract": (REVIEWER, "always", [r"review/summary\.md", r"review/findings\.json", r"_demo\.sh", "`defect`",

@@ -8,12 +8,12 @@ import json
 import os
 import shutil
 import subprocess
-import tempfile
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 
+import tmp_owner
 from ccbridge import (boardsock, cli, config, eureka_pane, graphserver, logs, proctree, ptyhost, runner, termctx, termdelete,
                       termforget, termhandoff, termnotify, termrecord, termrename, termrepos, termrestart, termrestore,
                       termsess)
@@ -65,8 +65,8 @@ class FakeBoot:
 
 @pytest.fixture
 def env(tmp_path, monkeypatch, request):
-    home = Path(tempfile.mkdtemp(prefix="ccbpr-", dir="/tmp"))   # short: a pane socket path fits macOS's 103 bytes
-    request.addfinalizer(lambda: shutil.rmtree(home, ignore_errors=True))
+    home = Path(tmp_owner.folder("ccbpr-", dir="/tmp"))   # short: a pane socket path fits macOS's 103 bytes
+    request.addfinalizer(lambda: tmp_owner.remove(home))
     monkeypatch.setenv("CCBRIDGE_HOME", str(home))
     for v in ("BEACON_RUN", "BEACON_WATCHDOG", "CLAUDECODE", proctree.TAG_VAR):
         monkeypatch.delenv(v, raising=False)

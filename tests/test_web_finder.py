@@ -6,7 +6,6 @@ import os
 import re
 import subprocess
 import sys
-import tempfile
 import unittest
 from pathlib import Path
 
@@ -14,6 +13,8 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 
 from test_web_board import NODE, code_only  # noqa: E402
+
+import tmp_owner  # noqa: E402
 
 DOM = str(HERE / "fixtures" / "webplans" / "dom.js")
 WEB = HERE.parent / "ccbridge" / "web"
@@ -25,7 +26,7 @@ def run_js(body, timeout=60):
           f"P = require({json.dumps(str(WEB / 'plans.js'))});\n(async () => {{\n{body}\n}})().then("
           "(v) => process.stdout.write(JSON.stringify(v === undefined ? null : v)),"
           "(e) => { process.stderr.write(String(e && e.stack || e)); process.exit(1); });\n")
-    with tempfile.TemporaryDirectory() as d:
+    with tmp_owner.TemporaryDirectory() as d:
         path = os.path.join(d, "t.js")
         Path(path).write_text(js, encoding="utf-8")
         p = subprocess.run([NODE, path], capture_output=True, text=True, timeout=timeout, cwd=d, env=dict(os.environ, TZ="UTC"))

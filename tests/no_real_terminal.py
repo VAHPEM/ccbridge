@@ -16,6 +16,8 @@ import tempfile
 
 import pytest
 
+import tmp_owner
+
 BIN = os.path.join(os.path.dirname(os.path.abspath(__file__)), "no_terminal_bin")
 LOG_ENV = "CCBRIDGE_TEST_TERMINAL_LOG"
 
@@ -41,7 +43,7 @@ shield()
 @pytest.fixture(autouse=True)
 def _no_real_terminal(monkeypatch):
     shield()                                   # a test that replaced os.environ's PATH earlier: back in front
-    fd, log = tempfile.mkstemp(prefix="ccbridge-terminal-", suffix=".log")
+    fd, log = tempfile.mkstemp(prefix="terminal-", suffix=".log", dir=tmp_owner.run_folder())      # a killed run's goes too
     os.close(fd)
     monkeypatch.setenv(LOG_ENV, log)
     # a runner a test spawns in this process (jobs.spawn_runner) reads os.environ, not Base's env: no notification

@@ -4,7 +4,7 @@ import os
 import time
 
 from . import (config, digest, eureka_sleep, eureka_store, ext, helper_quiet, jobs, jobtokens, ledgerio, logs, orch_decisions, orch_quiet,
-               orch_reqclose, orch_reqtasks, names, orch_headsup, pause, pause_step, repoid_now, resources, review_need, small_path, stopall, stream, tasks, watch_round)
+               orch_reqclose, orch_reqtasks, names, orch_headsup, pause, pause_step, repoid_now, resources, review_need, small_path, stopall, stream, tasks, tmpspace, watch_round)
 from .orch_base import OrchestratorError, ledger_state
 from .orch_tasks import start_task
 
@@ -293,7 +293,7 @@ def _board_items(cfg, include_done, factory):
             continue
         todo.append((f"  {i['attention']}", i))
         items.append(i)
-    todo = orch_quiet.needs_you(todo, cfg) if quiet else [ln for ln, _ in todo]
+    todo = (orch_quiet.needs_you(todo, cfg) if quiet else [ln for ln, _ in todo]) + tmpspace.board_lines()
     if limited:
         lines.append(usage_warning(limited))
     from .jobstray import summary

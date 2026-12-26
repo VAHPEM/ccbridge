@@ -26,6 +26,7 @@ A new `ccbridge/*.py` gets a row here and there, one in `macos/` here and in `do
 | `resources.py` | `--hold`, THE start lock `lock()`, `arbiter_order` |
 | `tasks.py` `ledgerio.py` | task dossier; channel into beacon's ledger |
 | `boardserver.py` `boardsock.py` `proctree.py` `procenv.py` | `ensure_server`; private socket; tree kill, env |
+| `tmpspace.py` | the temp folder is nearly full: a line in `board` / `tick`, a row in `doctor` |
 | `bootinfo.py` `health.py` `recover.py` `recover_jobs.py` | boot, memory, holds, lost jobs |
 | `stopall.py` `stopall_items.py` `stopall_parts.py` `stopall_merge.py` `stopall_vms.py` `stopall_bg.py` `stopall_safe.py` `cli_stopall.py` `launchlog.py` `pause.py` `pause_back.py` `pause_step.py` `pause_ollama.py` `cli_pause.py` | stop, pause |
 | `worktree.py` `graphserver.py` | git: commit, merge, backups; board server |

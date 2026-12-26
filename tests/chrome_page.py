@@ -9,9 +9,10 @@ import re
 import select
 import shutil
 import subprocess
-import tempfile
 import time
 from pathlib import Path
+
+import tmp_owner
 
 WEB = Path(__file__).resolve().parent.parent / "ccbridge" / "web"
 MAC = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
@@ -20,11 +21,11 @@ CHROME = MAC if os.access(MAC, os.X_OK) else shutil.which("google-chrome") or sh
 
 @contextlib.contextmanager
 def _folder():
-    d = tempfile.mkdtemp(prefix="ccbridge-chrome-")
+    d = tmp_owner.folder("ccbridge-chrome-")
     try:
         yield d
     finally:
-        shutil.rmtree(d, True)                            # Chrome may still write its profile
+        tmp_owner.remove(d)                               # Chrome may still write its profile
 
 
 def measure(html, timeout=60):

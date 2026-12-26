@@ -34,7 +34,7 @@ can become administrator of the machine, as with the group `docker`: that is you
     ./products.sh logs hello
     ./products.sh secret hello keys < keys.env    # KEY=VALUE lines; named under `secrets:` in the values file
     ./products.sh dump hello
-    ./products.sh remove hello                    # a last dump, then everything but the dumps is deleted
+    ./products.sh remove hello                    # a last dump and copy, then everything but these is deleted
 
 `chart/product/values.yaml` lists everything a values file may say. A product gets `PORT`, `DATABASE_URL`,
 `OTEL_EXPORTER_OTLP_ENDPOINT` and, with `models: true`, `MODELS_URL`. Give a new build a new tag, or the old one stays.
@@ -47,14 +47,64 @@ a dump back into a running product:
     kubectl -n hello exec -i db-0 -- pg_restore -U product -d product --clean --if-exists --no-owner < FILE.dump
 
 The backup leaves out all of `/var/lib/rancher/k3s`. After a lost disk: `admin.sh`, push the images, `up`, restore the
-dumps, and enter the secrets again (they are in no backup).
+dumps and files, and enter the secrets again (they are in no backup).
+
+**Files**: a product that keeps its state in files gets a lasting folder with `files.path` (work-ai-guard: `/data`). Only
+one pod runs then, so an update stops the product for some seconds. `files.dump` is a command of the product's own image
+that writes one copy to standard output. It runs every night, and at take-away, into the same folder and with the same rules
+as the dumps; the copies end in `.files`. When it fails or writes nothing, there is no new copy. **Without `files.dump` the
+files are in no backup**; `up` and `status` say so. Never copy a live database file with `cp` or `tar`: SQLite has a
+backup function for that. A command for one SQLite file and small secret files beside it, to be put into the image as
+`/app/save_files.py`:
+
+```python
+import os, sqlite3, sys, tarfile, tempfile
+folder, database, *others = sys.argv[1:]
+with tempfile.TemporaryDirectory() as scratch:
+    copy = os.path.join(scratch, database)
+    source = sqlite3.connect("file:%s?mode=rw" % os.path.join(folder, database), uri=True, timeout=60)
+    target = sqlite3.connect(copy)
+    source.backup(target)
+    target.close()
+    with tarfile.open(fileobj=sys.stdout.buffer, mode="w|") as out:
+        out.add(copy, database)
+        for name in others:
+            out.add(os.path.join(folder, name), name)
+```
+
+```yaml
+files:
+  path: /data
+  dump: [python3, /app/save_files.py, /data, guard.db, session.key]
+```
+
+**How the command reaches the data**: a nightly pod of the product's image, with the product's user, mounts the same
+folder beside the running product. `ReadWriteOnce` allows that, because it ties a folder to a machine and not to a pod, and
+SQLite's locks hold between two containers of one machine. The command writes to a scratch folder of that pod; a second
+container, with the user who owns the dumps, stores the result when the command ended well. So the product never sees the
+dumps. The other way, `kubectl exec` from a nightly job, needs a pod that may run commands in other pods through the
+Kubernetes API: no product gets such a right. On a second machine this would not hold (see below).
+
+To bring a copy back, stop the product, put the files in place and start it. `user` in `files-pod.yaml` must be the one of
+the product (10001 when its values file names none); what an old database left beside it must go, or SQLite mixes the two:
+
+    tar -tf FILE.files                                             # readable, and what you expect?
+    kubectl -n guard scale deployment/app --replicas=0
+    kubectl -n guard wait --for=delete pod -l role=app --timeout=120s
+    kubectl -n guard apply -f files-pod.yaml && kubectl -n guard wait --for=condition=Ready pod/files
+    kubectl -n guard exec -i files -- sh -c 'cd /files && rm -f guard.db-* && tar -x' < FILE.files
+    kubectl -n guard delete pod files
+    kubectl -n guard scale deployment/app --replicas=1
+
+After a lost disk `up` comes first; it makes the empty folder.
 
 **Switching the database off** in the values file is refused while its data is there; the message says how to delete the
-data first. `remove` refuses in the same way when it finds data that it cannot dump.
+data first. `remove` refuses in the same way when it finds data that it cannot dump. Both hold for `files` too.
 
-**Disk**: a product that writes more than `resources.disk` (2 GB; its files outside the database, and its log) is stopped and
-started anew. The size of a database volume is only asked for, not enforced: k3s keeps it in a plain folder. `status NAME`
-shows the real size. The dumps have no limit either. If that is not enough, give `/var/lib/rancher` a file system of its own.
+**Disk**: a product that writes more than `resources.disk` (2 GB; its files outside the database and `files.path`, and
+its log) is stopped and started anew. The size of a database volume or of `files` is only asked for, not enforced: k3s keeps
+it in a plain folder. `status NAME` shows the real size. The dumps have no limit either. If that is not enough, give
+`/var/lib/rancher` a file system of its own.
 
 **Through Tailscale**: the machine has one name there, so a port tells the products apart. Put
 `address: {tailnet: "machine.example.ts.net:8451"}` into the values file; `status NAME` shows the one command to run.
@@ -106,3 +156,6 @@ graphics cards' containers or the real network card. So check once:
 5. A lab guest still reaches nothing outside its network.
 6. `tailscale status` is as before, the pages served through it still open, and a product opens at its Tailscale address.
 7. Reboot once; repeat 1 and 6.
+8. With the first product that keeps files (its folder, copy and way back were tried without a cluster only): `dump NAME`
+   while it is in use, `tar -tf` on the result, and the way back once, before there is anything to lose. When it had run
+   without `files` before, see that `up` goes through: it changes how the product is replaced.

@@ -207,7 +207,7 @@ class TestStoreRoutesCommands(store_both.StoreOn, test_small_path.SmallBase):
         with mock.patch.object(orch_tasks.jobs, "spawn_runner", spawn), self.assertRaises(OSError):
             orch_tasks.create_task(config.load(), str(self.repo), "x", "spec", CHECKLIST, worktree_mode="yes", window=False)
         self.assertEqual(seen, [("opus", None)])
-        self.assertEqual(self.routes("chosen_by, reason, used, ended"), [("rule", "the config's default", None, None)])
+        self.assertEqual(self.routes("chosen_by, reason, used, ended"), [("rule", "rule: the config's default", None, None)])
 
     def test_short_path_falls_back_and_is_finished(self):
         t = self.ended()
@@ -215,7 +215,7 @@ class TestStoreRoutesCommands(store_both.StoreOn, test_small_path.SmallBase):
         self.cc("tick", "--no-window")
         self.settle(t)
         self.assertEqual(self.routes("chosen, chosen_by, reason, used, passed, ended IS NOT NULL"), [
-            ("local", "rule", "the short path: the local model server answers", "local", False, True),
+            ("local", "rule", "the local model server answers", "local", False, True),
             ("sonnet", "rule", "the short path: the local attempt failed", "sonnet", None, False)])
         self.cc("task", "abandon", t.id, "--why", "the test is over")
         self.assertEqual(self.routes("passed, ended IS NOT NULL")[1], (None, True))

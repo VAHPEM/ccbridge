@@ -244,7 +244,7 @@ def resume_bare(c, cfg, bt):
         return "claimed"
     if out["c"]["capped"]:
         return "capped"
-    ns = argparse.Namespace(job=j.id, prompt=SESSION_PROMPT, brief=None, title=None, permission_mode=None, model=None,
+    ns = argparse.Namespace(job=j.id, prompt=SESSION_PROMPT, brief=None, title=None, permission_mode=None, model=None, model_why=None,
                             max_budget_usd=None, no_contract=False, no_window=True, wait=None, billing=None)
     try:
         with contextlib.redirect_stdout(io.StringIO()):

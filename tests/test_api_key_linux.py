@@ -17,6 +17,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+from model_args import named  # noqa: E402
 from test_api_billing import KEY, files_with_key
 from ccbridge import apikey, billing, cli, config, jobs, orchestrator, proctree, worker_sandbox
 from test_ccbridge import Base as RunBase
@@ -71,7 +72,7 @@ class KeyBase(unittest.TestCase):
         out = io.StringIO()
         with mock.patch.object(sys, "stdin", io.StringIO(stdin)), contextlib.redirect_stdout(out), \
                 contextlib.redirect_stderr(out):
-            code = cli.main(list(argv))
+            code = cli.main(named(argv))
         return code, out.getvalue()
 
     def calls(self):

@@ -65,6 +65,7 @@ A new `ccbridge/*.py` gets a row here and there, one in `macos/` here and in `do
 | `api_relay.py` `api_relay_server.py` `api_relay_bill.py` | an API job's way to the Anthropic API on Linux: start and stop in the runner; the server that holds the key; what a request costs |
 | `ccbridge-mast` / `ccbridge-tokaudit` | plugin repos beside it; API v1 via `ext.py` |
 | `localmodel.py` | `--model local`: loopback only |
+| `model_table.py` | which model gets which work: `--model` / `--model-why`, refusals, a review's model, the fallback |
 | `small_path.py` | `task new --small` |
 | `untrusted.py` | who needs Mast; fail-closed gates |
 | `worker_sandbox.py` `leanstart.py` `labcheck.py` `desk.py` | worker settings; deny; what a role leaves out; labhand; the hidden desktop (`--allow-desktop`) |

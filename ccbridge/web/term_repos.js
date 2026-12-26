@@ -23,6 +23,7 @@
       if (S.reposTimer !== null) { env.clearTimeout(S.reposTimer); S.reposTimer = null; }
       try {
         const res = await env.fetch("/api/term/repos", { cache: "no-store", credentials: "same-origin", redirect: "error" });
+        if (res.status === 503) throw Object.assign(new Error(str(JSON.parse(await res.text()).error)), { down: true });
         if (res.status !== 200) throw new Error("HTTP " + res.status);
         const before = S.repos ? S.repos.length : null;
         S.repos = orderRepos(normalizeRepos(JSON.parse(await res.text())), S.made);
@@ -36,7 +37,7 @@
         if (moved && S.shown) { if (env.go) env.go(moved.key); else A.show(moved.key); }   // the open repo was renamed
         else if (gone && S.gone < GONE_TRIES) { S.gone++; retryRepos(); }
       } catch (e) {
-        S.reposErr = "Repositories could not be loaded (" + String(e && e.message || e).slice(0, 120) + "); retrying.";
+        S.reposErr = e && e.down === true && e.message ? e.message.slice(0, 200) : "Repositories could not be loaded (" + String(e && e.message || e).slice(0, 120) + "); retrying.";
         retryRepos();
       } finally {
         S.reposBusy = false;

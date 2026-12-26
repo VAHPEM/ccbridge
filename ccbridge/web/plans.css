@@ -18,6 +18,7 @@
 .plans .pl-trace{margin-left:auto;font-size:.93rem;white-space:nowrap}
 .pl-warn{padding:.4rem 0;color:var(--t-run)}.pl-none{padding:.6rem 0;color:var(--p-mu2)}
 .pl-find-in,.pl-select{padding:.5rem .8rem;border:1px solid var(--p-edge);border-radius:7px;background:var(--p-panel);color:var(--p-fg);font:.93rem var(--p-sans)}.pl-find-in{width:22rem;max-width:100%}
+.pl-whose{display:inline-flex;gap:.33rem}.plans .pl-whose .on{border-color:var(--c-1);color:var(--p-hi)}
 .pl-select{max-width:16rem;padding:.33rem .5rem}
 .pl-panel:empty{display:none}
 /* ---- the waves: a column each */

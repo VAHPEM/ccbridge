@@ -397,7 +397,7 @@ def _due():
 
 
 def start_once(cfg=None):
-    """`graphserver.serve`: the restore pass in a daemon thread; None when off. The record's samples start either way."""
+    """`term_server`: the restore pass in a daemon thread; None when off. The record's samples start either way."""
     termrecord.start_sampling()
     cfg = config.load() if cfg is None else cfg
     if not cfg.get("restore_panes", True):

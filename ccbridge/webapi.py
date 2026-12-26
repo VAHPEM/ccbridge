@@ -29,7 +29,8 @@ import time
 import urllib.parse
 from pathlib import Path
 
-from . import config, eureka_store, orch_decisions, tasks, webcache, webdelta, webeureka, webmachine, webparts, webplans, webread, webruns, webwriter
+from . import (boardpeople, config, eureka_store, orch_decisions, tasks, webcache, webdelta, webeureka, webmachine, webparts,
+               webpeople, webplans, webread, webruns, webwriter)
 from .webruns import RUN_ID, read_json, runs_doc  # noqa: F401 - re-exported for callers and tests
 
 WEB_NAME = re.compile(r"[a-z0-9_-]+\.(html|js|css|svg|png)")
@@ -47,9 +48,10 @@ CSP = ("default-src 'none'; script-src 'self'; style-src 'self'; style-src-elem 
        "frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
 DEFAULT_WEB = Path(__file__).resolve().parent / "web"
 
+ONE = re.compile(r"/api/(?:plan|task|run)/([A-Za-z0-9][A-Za-z0-9._-]{0,127})\.json")
 _lock = threading.Lock()
-_last = {}                               # endpoint -> (its JSON text without "generated", webcache.Encoded)
-_runs = {}                               # runs root -> webcache.Flight
+_last = {}                               # (endpoint, person or None: the same for all) -> (its JSON text without "generated", webcache.Encoded)
+_runs = {}                               # (runs root, person) -> webcache.Flight
 
 
 def _stable_body(name, doc, generated):
@@ -68,38 +70,42 @@ def _stable_body(name, doc, generated):
     return body
 
 
-def build_runs(root):
-    """runs.json built now, encoded. Requests that came while a build ran share the next one (`webcache.Flight`)."""
+def build_runs(root, person):
+    """runs.json for `person` built now, encoded. Requests that came while a build ran share the next one (`webcache.Flight`)."""
     with _lock:
-        flight = _runs.setdefault(str(root), webcache.Flight())
-    return flight.get(lambda: _stable_body("runs", webruns.runs_doc(root), time.time))
+        flight = _runs.setdefault((str(root), person), webcache.Flight())
+
+    def build():                              # on the writer's thread too
+        with webpeople.viewing(person):
+            return _stable_body(("runs", person), webruns.runs_doc(root, person=person), time.time)
+    return flight.get(build)
 
 
-def runs_body(root):
-    """runs.json, encoded: the runs writer's last build while it is warm, else built now (`webwriter`)."""
+def runs_body(root, person):
+    """runs.json for `person`, encoded: the runs writer's last build while it is warm, else built now (`webwriter`)."""
     if not webwriter.ENABLED:
-        return build_runs(root)
-    return webwriter.writer(root, lambda: build_runs(root), lambda body: webdelta.prepare(root, body)).body()
+        return build_runs(root, person)
+    return webwriter.writer(root, person, lambda: build_runs(root, person), lambda body: webdelta.prepare(root, person, body)).body()
 
 
-def delta_body(root, query):
+def delta_body(root, person, query):
     """runs-delta.json for a request's query string, encoded."""
-    return webdelta.body(root, runs_body(root), urllib.parse.parse_qs(query).get("since", [""])[0])
+    return webdelta.body(root, person, runs_body(root, person), urllib.parse.parse_qs(query).get("since", [""])[0])
 
 
-def eureka_body(root):
-    """eureka.json, encoded."""
+def eureka_body(root, person=None):
+    """eureka.json, encoded: the same for every person."""
     doc = webeureka.eureka_doc(root)
     now = doc["generated"]
-    return _stable_body("eureka", doc, lambda: now)
+    return _stable_body(("eureka", None), doc, lambda: now)
 
 
-def home_body(root):
-    """home.json (`boardfacts.home`), encoded; the same bytes (ETag) while its content holds."""
+def home_body(root, person):
+    """home.json (`boardfacts.home`) for `person`, encoded; the same bytes (ETag) while its content holds."""
     from . import boardfacts              # late: it reads the runs.json document this module builds
-    doc = boardfacts.home(root)
+    doc = boardfacts.home(root, person=person)
     now = doc["generated"]
-    return _stable_body("home", doc, lambda: now)
+    return _stable_body(("home", person), doc, lambda: now)
 
 
 def contained(root, *parts):
@@ -328,6 +334,12 @@ def _send(h, status, body, ctype, headers, head):
 
 
 def route(h, person, head=False):
+    """`_route`, with the store's answers for `person`."""
+    with webpeople.viewing(person):
+        return _route(h, person, head)
+
+
+def _route(h, person, head):
     """Answer `person` on `h` (a graphserver.Handler) when its path is the API, `/` or `/web/...`.
     -> True when answered, False for every other path (served as static beacon_runs)."""
     path = h.path.split("?", 1)[0].split("#", 1)[0]
@@ -335,14 +347,24 @@ def route(h, person, head=False):
     if path in ("/api/runs.json", "/api/runs-delta.json", "/api/eureka.json", "/api/home.json"):
         try:
             if path == "/api/runs-delta.json":
-                body, st = delta_body(root, h.path.partition("?")[2].partition("#")[0]), 200
+                body, st = delta_body(root, person, h.path.partition("?")[2].partition("#")[0]), 200
             else:
-                body, st = {"/api/runs.json": runs_body, "/api/eureka.json": eureka_body}.get(path, home_body)(root), 200
+                body, st = {"/api/runs.json": runs_body, "/api/eureka.json": eureka_body}.get(path, home_body)(root, person), 200
         except Exception as e:  # noqa: BLE001 - never a traceback page: the board shows the error
             body, st = json.dumps({"error": f"{path[5:]} failed: {type(e).__name__}"}).encode(), 500
         _send(h, st, body, JSON_TYPE, (), head)
         return True
-    ans = webplans.answer(root, path)
+    one = ONE.fullmatch(path)
+    if one:                                        # one task's, plan's or run's page: another person's private one says so
+        try:
+            shut = webpeople.refused(person, one.group(1))
+        except Exception as e:  # noqa: BLE001 - the store is away: nothing is shown that might be private
+            _send(h, 500, json.dumps({"error": f"{path[5:]} failed: {type(e).__name__}"}).encode(), JSON_TYPE, (), head)
+            return True
+        if shut:
+            _send(h, 403, b'{"error": "in a private repository of somebody else"}', JSON_TYPE, (), head)
+            return True
+    ans = webplans.answer(root, path, person)
     if ans is not None:
         _send(h, ans[0], ans[1], JSON_TYPE, (), head)
         return True
@@ -357,6 +379,7 @@ def route(h, person, head=False):
     if path == "/api/machine.json":                # the Machine page's numbers (webmachine)
         try:
             st, body = webmachine.body(h.path.partition("?")[2].partition("#")[0])
+            body = body if st != 200 or boardpeople.admin(person) else webmachine.only_seen(body)
         except (Exception, SystemExit) as e:  # noqa: BLE001 - a broken config too: the page shows the error
             st, body = 500, json.dumps({"error": f"machine.json failed: {type(e).__name__}"}).encode()
         _send(h, st, body, JSON_TYPE, (), head)

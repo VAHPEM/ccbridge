@@ -129,9 +129,9 @@ def _log(msg):
 _writers, _guard = {}, threading.Lock()
 
 
-def writer(root, build, prepare=None):
-    """The one Writer of a runs root and this ccbridge home (tests change the home)."""
-    key = (str(root), str(config.home()))
+def writer(root, person, build, prepare=None):
+    """The one Writer of a runs root for one person and this ccbridge home (tests change the home)."""
+    key = (str(root), person, str(config.home()))
     with _guard:
         w = _writers.get(key)
         if w is None:

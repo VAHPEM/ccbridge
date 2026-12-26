@@ -46,7 +46,7 @@ class Tab:
     def poll(self, root, current):
         if self.held is not None and current.tag == self.held:
             return                                           # 304
-        body = webdelta.body(root, current, self.held or "")
+        body = webdelta.body(root, "ve", current, self.held or "")
         ans = json.loads(body.raw)
         if self.held is not None:                            # a changed poll (not the first load)
             if "doc" in ans:
@@ -74,7 +74,7 @@ class LockstepTest(unittest.TestCase):
             for tab in tabs:                                 # tabs at other phases: builds come between them
                 for _ in range(6 // n_tabs or 1):
                     snap = board.build()
-                    webdelta.prepare(root, snap)
+                    webdelta.prepare(root, "ve", snap)
                 tab.poll(root, snap)
         full = len(snap.raw)
         for i, tab in enumerate(tabs):
@@ -98,8 +98,8 @@ class LockstepTest(unittest.TestCase):
             board.job += 1
             for tab in tabs:
                 snap = board.build()
-                webdelta.prepare(root, snap)
-                most = max(most, len(webdelta.versions(root)._made))
+                webdelta.prepare(root, "ve", snap)
+                most = max(most, len(webdelta.versions(root, "ve")._made))
                 tab.poll(root, snap)
         self.assertLessEqual(most, 1 + len(tabs))            # the whole document + one delta per tab
         self.assertEqual(sum(t.full for t in tabs), 0)
@@ -120,7 +120,7 @@ class ThreadTest(unittest.TestCase):
 
     def run_tabs(self, n_tabs):
         root, board = f"/thread-{n_tabs}", Board()
-        w = webwriter.Writer(board.build, lambda body: webdelta.prepare(root, body))
+        w = webwriter.Writer(board.build, lambda body: webdelta.prepare(root, "ve", body))
         self.addCleanup(w.stop)
         tabs, errors = [Tab() for _ in range(n_tabs)], []
         stop = threading.Event()

@@ -107,6 +107,13 @@ def sees_sql(column):
     return f"NOT EXISTS (SELECT 1 FROM repos seen WHERE {column} IN (seen.key, seen.path) AND seen.person <> %(person)s)"
 
 
+def shut(tx, person, rid):
+    """Is `rid`, the id of a task or plan or the folder's name of one's run, in a private repository of somebody else than `person`?"""
+    got = tx.all(f"SELECT {sees_sql('tasks.repo')} AS yes FROM tasks "
+                 "WHERE id = %(id)s OR right(beacon_run, length(%(id)s) + 1) = '/' || %(id)s", {"id": rid, "person": person})
+    return not all(r["yes"] for r in got)
+
+
 def owners_sql(*columns):
     """The same question for a look that many share: whose private repository one of `columns` names, as the text of a JSON list. A list
     shows a row when nobody but the person who looks is in it."""

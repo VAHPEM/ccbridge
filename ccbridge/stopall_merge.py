@@ -16,7 +16,7 @@ import time
 from . import config, jobs, mergeq, proctree, stopall_items, store
 
 WAIT_S = 20.0               # for a step of the runner's own
-BOARD = " -m ccbridge.graphserver "
+BOARD = tuple(f" -m {m} " for m in proctree.SERVERS.values())       # the board and the terminal server
 
 
 def runner(name):
@@ -108,7 +108,7 @@ def _kill_below(pid):
         return last[0]
 
     def find(table):
-        table = {p: row for p, row in table.items() if BOARD not in f" {row[3]} "}
+        table = {p: row for p, row in table.items() if not any(b in f" {row[3]} " for b in BOARD)}
         old = {p for p, start in seen.items() if p in table and table[p][2] == start}    # also one whose parent has ended since
         found = old | _tree(table, {pid, *old})
         groups = {p for p in found if table[p][1] == p}

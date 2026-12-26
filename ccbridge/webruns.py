@@ -15,14 +15,15 @@ never handed out: each build copies them, so the document of one build is its ca
 
 A plan's run also carries `owner` (task.json `owner`, else derived), `next` (its next action, one line, as data) and
 `orphan` (`orch_owner.orphans` lists it): orphans and derived owners are found at most once per `PLAN_TTL` s per home
-(`plan_views`: it reads every task.json and may run one `ps` for the pane hosts), never per poll or per plan."""
+(`webpeople.plan_views`: it reads every task.json and may run one `ps` for the pane hosts), never per poll or per plan."""
 import os
 import time
 
-from . import (billing, config, helper_quiet, pause, proctree, repoid, resources, tasks, termguard, termwait, traceon, webcache,
-               webparts, webread, webusage)
+from . import (billing, boardpeople, config, helper_quiet, pause, proctree, repoid, resources, tasks, termguard, traceon, webcache,
+               webparts, webpeople, webread, webusage)
 from .webparts import (ACTIVE, FINAL, RUN_ID, _day, _num, board_route, iso, kind_of, labels, parse_ts,  # noqa: F401
                        project_of, repo_now, route_of, run_name, task_status, ts_of)                # - re-exported
+from .webpeople import forget_plan_views, plan_fields, plan_views  # noqa: F401 - re-exported
 from .webread import _list, _str, graph_counts, problems, read_graph, read_json  # noqa: F401 - re-exported
 
 SETTLED = ("done", "abandoned", "inconclusive")      # inconclusive: settled, not done (beacon)
@@ -30,8 +31,6 @@ RUNS_MAX = 5000
 ACTIVITY_DAYS = 14
 STARTING_GRACE = 20               # s: as `jobs.Job.status`
 TEXT_MAX = 200
-PLAN_TTL = 15.0                   # s: orphans / derived owners found again at most this often (silences are minutes)
-_plan_views = {}                  # home -> (monotonic time, {orphan plan task ids}, {plan task id: derived owner})
 
 
 def _alive(pid):
@@ -343,48 +342,16 @@ def slots(jobs, states):
     return {"running": running, "max": mx}, names, bare
 
 
-def forget_plan_views():
-    _plan_views.clear()
-
-
-def plan_views():
-    """({orphan plan task ids}, {plan task id: derived owner}: filled by `plan_fields`) of this home, found again
-    after `PLAN_TTL` s. Never fails the board: no orphans when the check fails."""
-    key, at = str(config.home()), time.monotonic()
-    hit = _plan_views.get(key)
-    if hit and 0 <= at - hit[0] < PLAN_TTL:
-        return hit[1], hit[2]
-    from . import orch_owner
-    try:
-        orphans = {o["plan"] for o in orch_owner.orphans(config.load())}
-    except Exception:  # noqa: BLE001 - the orphan check is a view: the board shows the rest
-        orphans = set()
-    _plan_views[key] = (at, orphans, {})
-    return orphans, _plan_views[key][2]
-
-
-def plan_fields(tid, d, views):
-    """{owner, next, orphan} of plan `tid` (task.json `d`) for its run."""
-    from . import orch_ident, orch_owner
-    orphans, derived = views
-    own = d.get("owner")
-    if not (isinstance(own, str) and own):
-        if tid not in derived:
-            derived[tid] = orch_owner.derived_owner(tasks.Task(config.tasks_dir() / tid))[0]
-        own = derived[tid]
-    seen = orch_ident.shown(own)            # more than one person: whose it is, for the page
-    return {**({"owner_shown": seen[:TEXT_MAX]} if seen != own else {}), "owner": own[:TEXT_MAX], "next": orch_owner.next_text(d) or None, "orphan": tid in orphans}
-
-
-def runs_doc(root, now=None):
-    """The runs.json dict (Contract B v2) without "generated" (`webapi.runs_body` adds it)."""
-    root = os.path.normpath(config.expand(root))
+def runs_doc(root, now=None, person=None):
+    """The runs.json dict (Contract B v2) for `person` (default: whose process this is) without "generated" (`webapi.runs_body` adds it)."""
+    from . import orch_ident
+    root, person = os.path.normpath(config.expand(root)), orch_ident.person() if person is None else person
     board = webparts.board_of(root)
     with board.building:
-        return _runs_doc(root, board, time.time() if now is None else now)
+        return _runs_doc(root, board, time.time() if now is None else now, person)
 
 
-def _runs_doc(root, board, now):
+def _runs_doc(root, board, now, person):
     reals, jobs, states = webparts.Reals(), str(config.jobs_dir()), {}
     ts = []
     for r in webparts.records(root, reals):
@@ -407,12 +374,12 @@ def _runs_doc(root, board, now):
             for tid in run["links"].values():
                 member.setdefault(tid, run["id"])
     runs, helpers, needs, held = [], {}, [], pause.board_view()
-    views = plan_views() if any(run["kind"] == "plan" for run, _, _ in rows) else None
+    views = plan_views(person) if any(run["kind"] == "plan" for run, _, _ in rows) else None
     board.names.start()
     for run, g, t in rows:
         h = t["h"]
         if run["kind"] == "plan":
-            run.update(plan_fields(t["id"], t["d"], views))
+            run.update(plan_fields(t["id"], t["d"], views, person))
         run.update(board.counts.get(run["id"], (g,), lambda: graph_counts(g)))
         run.update(board.names.run(t["id"], run["id"], run["title"]), steps=dict(board.steps.get(
             run["id"], (g, run["kind"], "\n".join(run["links"])), lambda: webparts.step_names(run["kind"], g, run["links"]))))
@@ -442,9 +409,9 @@ def _runs_doc(root, board, now):
     traceon.annotate(cfg := config.load(), rows, states, ACTIVE, jobs)      # `live` while a job runs, `trace`
     helper_quiet.annotate(cfg, root, rows, jobs, now)
     usage["api"] = billing.board(cfg)         # the usage box: API billing on/off, today's API jobs and spend
-    from . import termidle                # it imports this module
     board.counts.end()
     board.steps.end()
     board.forget_gone({f"{jobs}/{n}" for n in names} | {f"{root}/{r['id']}" for r in runs})
-    return {"schema": "ccbridge.runs/2", "slots": used, "repos": repos, "runs": runs, "needs": needs,
-            "usage": usage, "terminal_waiting": termwait.repo_count(), "terminal_quiet": termidle.quiet_count()}
+    return webpeople.mark({"schema": "ccbridge.runs/2", "slots": used, "repos": repos, "runs": runs, "needs": needs,
+                           "usage": usage, "terminal_waiting": len(boardpeople.waiting(person)), "terminal_quiet": boardpeople.quiet(person)},
+                          person, {k: t["d"].get("owner") for run, _, t in rows for k in (t["id"], run["id"])})

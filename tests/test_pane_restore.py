@@ -617,14 +617,19 @@ def test_pane_restore_wired_serve_starts_once(env, monkeypatch):
     started = []
 
     monkeypatch.setattr(graphserver, "_open_socket", lambda handler: (SimpleNamespace(serve_forever=lambda: None), None))
-    monkeypatch.setattr(boardsock, "take_start", lambda: None)
+    monkeypatch.setattr(boardsock, "take_start", lambda: {"by": "direct", "why": ""})
     monkeypatch.setattr(termrestart, "start_loop", lambda *a, **k: None)
     monkeypatch.setattr(termnotify, "start_loop", lambda *a, **k: None)
     monkeypatch.setattr(termrestore, "start_once", lambda *a, **k: started.append(1))
-    from ccbridge import recover
+    from ccbridge import pause_step, recover, term_server, term_start
     monkeypatch.setattr(recover, "spawn_boot", lambda *a, **k: started.append("recover"))    # never a real process
+    monkeypatch.setattr(term_start, "watch", lambda *a, **k: started.append("term"))
+    monkeypatch.setattr(pause_step, "start_loop", lambda *a, **k: None)
     graphserver.serve(str(env.tmp))
-    assert started == [1, "recover"]
+    assert started == ["term", "recover"]                     # the board: no pane loop of its own
+    del started[:]
+    term_server._loops()
+    assert started == [1]
 
 
 def test_pane_restore_wired_switch(env, monkeypatch):

@@ -397,6 +397,14 @@ def _read(name):
     return hit
 
 
+def only_seen(raw):
+    """`body`'s answer for a person who may not put the model server to sleep: without the button (the board refuses it too)."""
+    doc = json.loads(raw)
+    for row in doc["now"]["services"]:
+        row.pop("sleep", None)
+    return json.dumps(doc).encode()
+
+
 def body(query_string):
     """(status, JSON bytes) of a request's query string."""
     name = parse_qs(query_string, keep_blank_values=True).get("range", [DEFAULT_RANGE])[-1]

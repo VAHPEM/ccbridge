@@ -119,20 +119,24 @@ def ancestry(pid=None, table=None):
     return None
 
 
+SERVERS = {"term": "ccbridge.term_server", "board": "ccbridge.graphserver"}      # `boardsock` name -> what runs; a pane's maker
+
+
 def owner(home):
     """owner.json of a pane dir made in the user's own `home`: {"chain": `ancestry()`, "board": [pid, start] of the
-    chain's process that `home`/run/board.json names while it runs `-m ccbridge.graphserver`, else None}; the
+    chain's process that `home`/run/term.json or board.json names while it runs `term_server` / `graphserver`, else None}; the
     board is settled now, from one ps, so a board restart before the L1 guard looks does not unsettle it."""
     t, board = _ps(PS_NOENV), None
     chain = ancestry(table=t) if t else None
-    try:
-        with open(os.path.join(home, "run", "board.json"), encoding="utf-8") as fh:
-            bp = int(json.load(fh)["pid"])
-    except (OSError, ValueError, KeyError, TypeError):
-        bp = None
-    for pid, start in chain or ():
-        if pid == bp and pid > 1 and " -m ccbridge.graphserver " in f" {t[pid][3]} ":
-            board = [pid, start]
+    for name, module in SERVERS.items():
+        try:
+            with open(os.path.join(home, "run", name + ".json"), encoding="utf-8") as fh:
+                bp = int(json.load(fh)["pid"])
+        except (OSError, ValueError, KeyError, TypeError):
+            continue
+        for pid, start in chain or ():
+            if pid == bp and pid > 1 and f" -m {module} " in f" {t[pid][3]} ":
+                board = [pid, start]
     return {"chain": chain, "board": board}
 
 

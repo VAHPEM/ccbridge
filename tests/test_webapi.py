@@ -72,7 +72,7 @@ class WebBase(unittest.TestCase):
         """Every runs.json build from here on reads one time: `duration_s` moves in whole minutes, so two reads either
         side of one would differ."""
         held, real = time.time(), webruns.runs_doc
-        p = mock.patch.object(webruns, "runs_doc", lambda root, now=None: real(root, held if now is None else now))
+        p = mock.patch.object(webruns, "runs_doc", lambda root, now=None, **kw: real(root, held if now is None else now, **kw))
         p.start()
         self.addCleanup(p.stop)
 

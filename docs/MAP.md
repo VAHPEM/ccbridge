@@ -64,6 +64,7 @@ A new `ccbridge/*.py` gets a row here and there, one in `macos/` here and in `do
 | `config.py` `siblings.py` `billing.py` `apiday.py` `apikey.py` | defaults, `~/.ccbridge/config.json`, `CCBRIDGE_*` env |
 | `api_relay.py` `api_relay_server.py` `api_relay_bill.py` | an API job's way to the Anthropic API on Linux: start and stop in the runner; the server that holds the key; what a request costs |
 | `ccbridge-mast` / `ccbridge-tokaudit` | plugin repos beside it; API v1 via `ext.py` |
+| `api_rest.py` | the API refused the account or its key: who may try again and when; `Walls` |
 | `localmodel.py` | `--model local`: loopback only |
 | `small_path.py` | `task new --small` |
 | `untrusted.py` | who needs Mast; fail-closed gates |

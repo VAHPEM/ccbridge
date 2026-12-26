@@ -1,8 +1,8 @@
 # -*- coding: utf-8 -*-
 """The server of an API job's relay (`python -m ccbridge.api_relay_server`): what it does, and why, is in `api_relay.py`.
 
-stdin: one JSON line (the folder, the ceiling), then "shut" when the guard reached the ceiling first; its end is this process's.
-stdout: "ok" or "no <why>", then "usd <so far>" at each change."""
+stdin: one JSON line (the folder, the ceiling), then "shut" when the guard reached the ceiling first, "tell" to be answered with "told"; its end is this process's.
+stdout: "ok" or "no <why>", then "usd <so far>" at each change, "good" and "refused <kind> account|job" (`Meter.said`)."""
 import ctypes
 import hashlib
 import hmac
@@ -24,7 +24,7 @@ import time
 
 from . import apikey
 from .api_relay import END_S, NO_KEY, TEST_API
-from .api_relay_bill import Asked, Bill
+from .api_relay_bill import ERROR_MAX, Asked, Bill, refusal
 
 HOST = "api.anthropic.com"
 PATHS = re.compile(r"/v1/messages(/count_tokens)?(\?[A-Za-z0-9_=&.-]*)?")
@@ -48,6 +48,7 @@ class Meter:
         self.ceiling, self.out, self.room = ceiling, out, threading.Condition()
         self.of, self.usd, self.shut = {}, 0.0, False
         self.held = {}                  # request under way -> the most it can cost
+        self.word, self.ever = "", False    # what the API said last of the account; it answered a request with 200
         self.line, self.number = {}, itertools.count()      # who waits, oldest first: number -> (kept until or None: it waits now, body)
 
     def enter(self, key, most, gone, same=None):
@@ -107,6 +108,16 @@ class Meter:
                 self.of[key] = usd
                 self.usd = sum(self.of.values())
                 tell(self.out, f"usd {self.usd!r}")
+
+    def said(self, kind=""):
+        """The API answered with 200, or refused the account (`kind`). Once it answered, a missing right is this job's alone: the worker is at
+        work then and may have asked for what no key of its kind may have."""
+        with self.room:
+            self.ever = self.ever or not kind
+            word = f"refused {kind} {'job' if kind == 'right' and self.ever else 'account'}" if kind else "good"
+            if word != self.word:
+                self.word = word
+                tell(self.out, word)
 
     def full(self):
         return self.shut or self.usd >= self.ceiling
@@ -247,8 +258,11 @@ class Handler(http.server.BaseHTTPRequestHandler):
             kind = (resp.getheader("content-type") or "").lower()
             bill = Bill("event-stream" in kind, asked)
             whole, self.plain = False, not bill.streams
+            if resp.status == 200 and not free:         # counting is free: it works without credit, too
+                self.server.meter.said()
             try:
-                whole = self._answer(resp, None if free or resp.status != 200 else lambda data: self._count(key, bill, data))
+                whole = self._answer(resp, None if free or resp.status != 200 else lambda data: self._count(key, bill, data),
+                                     self._judge(resp.status, body) if resp.status >= 400 else None)
             finally:
                 if not free and resp.status == 200:
                     self.server.meter.put(key, bill.close(whole))
@@ -259,6 +273,19 @@ class Handler(http.server.BaseHTTPRequestHandler):
         finally:
             over.set()
             conn.close()
+
+    def _judge(self, status, body):
+        """-> a function that takes an error's pieces and tells the runner when it refuses the account, before the client has its end."""
+        got = bytearray()
+
+        def take(data):
+            if len(got) + len(data) > ERROR_MAX:
+                got[:] = b" " * ERROR_MAX           # too long for one of those: nothing more is kept
+                return
+            got.extend(data)
+            if got.rstrip().endswith(b"}") and (kind := refusal(status, bytes(got), body, self.headers.items())):
+                self.server.meter.said(kind)
+        return take
 
     def _count(self, key, bill, data):
         bill.feed(data)
@@ -280,8 +307,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 pass
             return
 
-    def _answer(self, resp, count):
-        """Pass the answer on, each piece as it comes. -> True: it was whole. A plain one is read to its end also without a client."""
+    def _answer(self, resp, count, judge=None):
+        """Pass the answer on, each piece as it comes, an error's also to `judge`. -> True: it was whole. A plain one is read to its end also without a client."""
         size = resp.getheader("content-length")
         left = int(size) if size and size.isdigit() and not resp.chunked else None
         self.passed = True
@@ -297,6 +324,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 break
             if count:
                 count(data)             # before the client has it: at its next request the ceiling already knows
+            if judge:
+                judge(data)
             if not lost:
                 raw = data if left is not None else b"%x\r\n%s\r\n" % (len(data), data)
                 lost = self._give(lambda raw=raw: self.wfile.write(raw), count)
@@ -370,6 +399,8 @@ def main():
     for line in sys.stdin:
         if line == "shut\n":
             srv.meter.shut = True
+        elif line == "tell\n":
+            tell(out, "told")           # after all that was said before (`Relay.settle`)
     shutil.rmtree(folder, ignore_errors=True)
     os._exit(0)                         # with every request under way
 

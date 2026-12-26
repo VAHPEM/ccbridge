@@ -141,6 +141,8 @@ None here yet; layout from `eureka_store.py`.
 | `eureka_billing.json` | billing | billing, board | each API session, RMW | - | rewritten | table `kv` (`billing.eureka`) |
 | `eureka_billing.json.lock` | billing | - | each RMW | - | for ever | dropped: transaction |
 | `api_share.json` | apiday | apiday | each new task that may bill the API, and one whose creation fails, under `api_share.lock` | - | rewritten; counts of the day only | file: a lost one only begins the day's count anew |
+| `api_rest.json` | api_rest (the job's runner, `apikey set`, `config api_billing=true`) | apiday, billing, board, doctor | the API refuses the account or its key, and the end of that, under `api_rest.lock` | - | until the API answers again or a new key is stored | file: it goes with the key, which is this home's; a runner writes it while the server is away; a lost one costs one more refused job |
+| `api_rest.lock` | api_rest | - | each change of the rest | - | for ever | file: guards a file |
 | `api_share.lock` | apiday | - | each change of the counts | - | for ever | file: guards a file |
 | `ccbridge-anthropic-api.cred` | apikey | a job's relay (`api_relay_server`); an Eureka pane's `apiKeyHelper` | `ccbridge apikey set` | - | until `apikey remove` | file: encrypted by systemd-creds, never in a database; not in a box |
 | `api-<pid>-<start>-<random>/s`, `api-<pid>-<start>-<random>/token` | api_relay_server (api_relay makes the folder) | the job's Claude Code, in its box or without one | per job that bills the API on Linux | - | the job; after a killed runner and relay until the next such start | file: a socket and this job's token, 0600; no key |

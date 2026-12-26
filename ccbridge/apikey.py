@@ -154,7 +154,7 @@ def _ask():
 
 
 def cmd_apikey(args):
-    from . import billing
+    from . import api_rest, billing
     from .orchestrator import OrchestratorError, refuse_inside_worker
     refuse_inside_worker()
     mac = billing.keychain()
@@ -164,7 +164,7 @@ def cmd_apikey(args):
             line = "a key is in the Keychain" if ok else f"no key in the Keychain: {billing.STORE_CMD}"
         else:
             ok, line = state()
-        print(f"API key: {line}")
+        print("\n".join(filter(None, (f"API key: {line}", api_rest.line()))))
         return 0 if ok else 1
     if mac:
         do = billing.STORE_CMD if args.op == "set" else f"security delete-generic-password -s {NAME}"
@@ -174,6 +174,7 @@ def cmd_apikey(args):
             raise OrchestratorError(f"nothing was stored: {why}")
         store_freeze.look()                 # an import under way refuses it: also before
         store(_ask())
+        api_rest.over()                     # what the API said was about the key before
         print("API key: stored, encrypted for this user on this machine (jobs use it with `ccbridge config api_billing=true`)")
         return 0
     try:

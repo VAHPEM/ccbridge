@@ -50,7 +50,7 @@ def test_a_name_without_a_row(path):
 @pytest.mark.parametrize("path, want", [
     ("tasks/t1/task.json.tmp123", ("dropped", "-")), ("jobs/j/meta.json.tmp9", ("dropped", "-")), ("jobs/j/pic.tmp9", ("file", "other")),
     ("jobs/j/sub/meta.json", ("file", "other")), ("tasks/t/out/task.json", ("file", "other")),
-    ("tasks/t/task.json.tmp3", ("dropped", "-")), ("store/freeze.tmp12", ("own", "-")), ("api_share.lock", ("file", "-")),
+    ("tasks/t/task.json.tmp3", ("dropped", "-")), ("store/freeze.tmp12", ("own", "-")), ("api_share.lock", ("file", "-")), ("api_rest.json", ("file", "-")),
     ("ccbridge-anthropic-api.cred.77.tmp", ("dropped", "-")), ("eureka_billing.json.77.tmp", ("dropped", "-")), ("jobs/j/pic.7.tmp", ("file", "other")),
     ("machine-id." + "a" * 32, ("dropped", "-"))])
 def test_atomic_writes_and_exact_names(path, want):

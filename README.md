@@ -1609,6 +1609,15 @@ Paste one block at a time and wait until it has ended.
   its ceiling. When the relay cannot start, the job uses the subscription and says why (`billing_why`). It rests on two settings of Claude Code
   that are not documented for users: if after an update every job on the API fails at once, set `ccbridge config
   api_billing=false` (`docs/ARCHITECTURE.md`, "The relay of an API job").
+
+  **What pays, and when it is used up.** The monthly credit of a Claude plan pays for the headless jobs (`claude -p` with a key of the
+  Console organization linked to the plan), not for interactive Claude Code, so not for an Eureka pane. When it is used up the API
+  stops, unless the organization has bought credit or has auto-reload on: **then that money is spent**, up to `api_day_usd_max` a day.
+  When the API stops, the job's task goes on with the subscription by itself and new tasks use the subscription too; after 24 hours one job
+  tries the API again. A spend limit that is reached (yours in the Claude Console, or your usage tier's for the month) does the same and is
+  named as such; raise it there and run the command below to go on at once. After a refused key (expired, not valid, without a workspace) the API rests until `ccbridge apikey set` stores a new
+  one. `ccbridge config api_billing=true` ends either rest at once. `ccbridge apikey status`, the board and `ccbridge doctor` say what
+  happened. On macOS there is no such rest: a job the API refuses ends in an error.
 - **A folder whose name is not UTF-8** (an old disk, an unpacked archive) gets no task or plan: rename it first.
 
 **The run board as a desktop app (Linux).** Once, in a terminal of the desktop, from the main checkout:

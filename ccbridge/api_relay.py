@@ -15,6 +15,9 @@ Each answer's usage is priced on its way (`api_relay_bill.Bill`, `jobscan.price`
 measure (`apiday.Guard`). At the job's ceiling the relay answers every new request with 402, which Claude Code does not try again. Requests under way hold the most
 they can still cost (`api_relay_server.Meter`): a new one waits until there is room for it beside them, after WAIT_S it gets a 429, which is tried again.
 
+An answer that refuses the account or the key, not one request, is told to the runner as well, by a fixed word for its kind and never by a text
+(`api_relay_bill.refusal`, `api_rest`); the client gets it as it is.
+
 Taken from elsewhere: the way of living and dying from `testenv_broker`; the key in a proxy outside the sandbox from Anthropic's "Securely
 deploying AI agents", a unix socket as the only way to it from the project deer; from LiteLLM's pass-through, which had to repair it, that
 an answer that broke off must be priced, too. ANTHROPIC_UNIX_SOCKET and _CLAUDE_CODE_ASSUME_FIRST_PARTY_BASE_URL are not in Claude Code's documentation (probed with
@@ -28,6 +31,7 @@ import shutil
 import subprocess
 import sys
 import threading
+import time
 
 from . import config, testenv
 
@@ -53,10 +57,13 @@ def sweep():
 
 
 class Relay:
-    """One job's relay. `usd`: what the answers cost so far, by its own count."""
+    """One job's relay. `usd`: what the answers cost so far, by its own count. `good`: the API answered a request with 200. `refused`: (kind,
+    sure), the account was refused; not `sure`: only this request may have been, and a later 200 takes it back. `began`: before the key was read."""
 
     def __init__(self, job):
         self.job, self.p, self.folder, self.usd, self._reader = job, None, None, 0.0, None
+        self.good, self.refused, self.began = False, None, time.time()
+        self._told = threading.Event()
 
     def start(self, ceiling):
         """-> self, once the socket stands. Trouble: it does not, and nothing of it is left."""
@@ -107,6 +114,16 @@ class Relay:
         for line in self.p.stdout:
             if line.startswith("usd "):
                 self.usd = float(line[4:])
+            elif line == "told\n":
+                self._told.set()
+            elif line == "good\n":
+                self.good = True
+                self.refused = self.refused if self.refused and self.refused[1] else None
+            elif line.startswith("refused "):
+                _, kind, whom = line.split()
+                if not (self.refused and self.refused[1]):      # the first that is sure stays
+                    self.refused = kind, whom == "account"
+        self._told.set()                # it ended: there is no more to come
 
     def alive(self):
         return self.p is not None and self.p.poll() is None
@@ -117,6 +134,16 @@ class Relay:
             self._say("shut")
         except (OSError, ValueError):
             pass                        # it ended: nothing passes either
+
+    def settle(self):
+        """Until all that the server said before now is read: it says a thing before the client has the answer."""
+        if self.p:
+            self._told.clear()
+            try:
+                self._say("tell")
+            except (OSError, ValueError):
+                return self._reader.join(END_S)
+            self._told.wait(END_S)
 
     def stop(self):
         """The end of the relay and of its token; its last count goes into the job's meta (`apiday._known`)."""

@@ -13,6 +13,7 @@ import pytest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.append(os.path.join(HERE, "tools"))
+import box_hides  # noqa: E402
 import store_bench  # noqa: E402
 import store_cluster  # noqa: E402
 
@@ -212,7 +213,7 @@ def test_bench_leftover_container_ends_when_its_owner_is_killed(docker, tmp_path
     until(lambda: docker.have() == {})
 
 
-@pytest.mark.skipif(not store_bench.docker_ok(), reason="needs Docker with the store's image")
+@pytest.mark.skipif(not store_bench.docker_ok(), reason=box_hides.why("needs Docker with the store's image"))
 def test_bench_leftover_real_container_ends_when_its_owner_is_killed(tmp_path):
     def names(name):
         r = subprocess.run(["docker", "ps", "-a", "--filter", f"name=^/{name}$", "--format", "{{.Names}}"], capture_output=True,

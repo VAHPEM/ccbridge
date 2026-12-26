@@ -46,6 +46,8 @@ ROOT = Path(__file__).resolve().parent.parent
 SERIAL = ()          # unit ids (fnmatch) that cannot run beside other tests; every test of the suite is parallel-safe
 DEFAULT_TIMES = Path(tempfile.gettempdir()) / "ccbridge-run-parallel-times.json"
 COUNTS = ("passed", "failed", "errors", "skipped")
+HIDDEN = "[hidden by the box]"   # `box_hides.MARK` in the reason of a skip
+HIDDEN_LINE = re.compile(r"^skipped because of the box: (\d+)$")     # `box_hides.summary`, in a box
 FAIL_LINE = re.compile(r"^(?:FAILED|ERROR) ([^\s\[]*\[.*?\](?= - |$)|\S+)")  # what `mergeq_patch.FAIL_RE` reads
 STOP = threading.Event()        # set by a signal: no unit starts any more
 
@@ -95,14 +97,16 @@ def sweep(mark, rounds=50):
 
 
 def collect(paths, extra, workdir, python=sys.executable):
-    """The node ids pytest collects from `paths` (with the user's extra args, e.g. `-k`)."""
+    """(the node ids pytest collects from `paths` with the user's extra args, e.g. `-k`; how many files skip as a whole because of the box,
+    which no unit runs; None: not in a box)."""
     p = subprocess.run([python, "-m", "pytest", "--collect-only", "-q", "-p", "no:cacheprovider", *extra, *paths],
                        cwd=ROOT, capture_output=True, text=True, errors="replace",
                        env=dict(os.environ, TMPDIR=workdir))
     ids = [ln.strip() for ln in p.stdout.splitlines() if "::" in ln and not ln.startswith(" ")]
     if p.returncode not in (0, 5):
         raise RuntimeError(f"collection failed (pytest exit {p.returncode}):\n{p.stdout[-3000:]}{p.stderr[-2000:]}")
-    return ids
+    hidden = [int(m.group(1)) for m in map(HIDDEN_LINE.match, p.stdout.splitlines()) if m]
+    return ids, sum(hidden) if hidden else None
 
 
 def unit_of(node_id):
@@ -177,6 +181,7 @@ def parse_junit(path):
                 failures.append((nid, c.tag, (c.get("message") or "") + "\n" + (c.text or "")))
         elif any(c.tag == "skipped" for c in case):
             counts["skipped"] += 1
+            counts["hidden"] = counts.get("hidden", 0) + any(HIDDEN in (c.get("message") or "") for c in case if c.tag == "skipped")
         else:
             counts["passed"] += 1
     return counts, failures, test_times
@@ -325,8 +330,8 @@ def absolute_ids(lines):
     return [re.sub(r"^(FAILED|ERROR) (?=[^\s/]\S*\.py)", lambda m: f"{m.group(1)} {ROOT}/", ln) for ln in lines]
 
 
-def summarize(results, wall, serial_ids, slowest=10, out=sys.stdout, absolute=False):
-    """Print the aggregated counts, failures, crashed units, wall time and slowest units; return the exit code."""
+def summarize(results, wall, serial_ids, slowest=10, out=sys.stdout, absolute=False, hidden=None):
+    """Print the aggregated counts, failures, crashed units, wall time and slowest units; return the exit code. `hidden`: `collect`'s."""
     total = dict.fromkeys(COUNTS, 0)
     for r in results:
         for k in COUNTS:
@@ -350,6 +355,9 @@ def summarize(results, wall, serial_ids, slowest=10, out=sys.stdout, absolute=Fa
         lines = absolute_ids(lines)
     if lines:
         print("\n" + "\n".join(lines), file=out)
+    n = (hidden or 0) + sum(r["counts"].get("hidden", 0) for r in results)
+    if n or hidden is not None:                 # in a box 0 is said too; read by `ccbridge/mergeq_outside.py`
+        print(f"\nskipped because of the box: {n}", file=out)
     parts = [f"{total[k]} {k}" for k in COUNTS if total[k] or k == "passed"]
     if crashed:
         parts.append(f"{len(crashed)} crashed unit(s)")
@@ -403,7 +411,7 @@ def run(a, paths, extra, workdir):
     """Collect, run every unit in `workdir`, print the summary. -> exit code."""
     t0 = time.monotonic()
     try:
-        ids = collect(paths, extra, workdir, a.python)
+        ids, hidden = collect(paths, extra, workdir, a.python)
     except RuntimeError as e:
         lines = str(e).splitlines()
         print("\n".join(absolute_ids(lines) if a.absolute else lines), file=sys.stderr)
@@ -427,7 +435,7 @@ def run(a, paths, extra, workdir):
     results += run_all(serial, 1, extra, workdir, a.python, a.unit_timeout, done, a.files, a.pool, a.jobs)
     wall = time.monotonic() - t0
     save_times(a.times, times, results)
-    return summarize(results, wall, [u[0] for u in serial], absolute=a.absolute)
+    return summarize(results, wall, [u[0] for u in serial], absolute=a.absolute, hidden=hidden)
 
 
 if __name__ == "__main__":

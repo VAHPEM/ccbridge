@@ -82,7 +82,7 @@ DEFAULTS = {       # a `~/<repo>` of siblings.REPOS: the folder beside the main 
     # the factory's log (`ccbridge log`, logs.py): lines / writer / min, bytes / day file and writer-day, days kept; lint (logs.lint)
     "log_max_per_min": 60, "log_max_day_bytes": 5_000_000, "log_keep_days": 14, "log_lint": True, "helpers_read": True,   # `ccbridge read` (cli_read.py)
     "merge_queue": {},  # the merge queue (`merge enqueue`, docs/ARCHITECTURE.md "Merge queue"), per repo: off unless true
-    "merge_suite": {"ccbridge": "tests/run_suite.sh --"},   # repo name -> suite command (`--`: rerun_argv keeps the script)
+    "merge_outside": {}, "merge_suite": {"ccbridge": "tests/run_suite.sh --"},   # merge_outside: mergeq_outside; repo name -> suite command (`--`: rerun_argv keeps the script)
     "merge_timeout": 3600, "stopall_grace_min": 5,  # s per suite run (group killed after); safe Stop all's limit, min
     "pause_apps": [], "pause_app_quiet_min": 10, "pause_unload_models": True,   # pause.py: [{"name", "path"}]: no new work while one is open + min; pause_ollama.py
     "merge_shortlist": list(mergeq_guards.GUARDS), "merge_batch": 3, "mergeq_restore_wait_max_min": 20,   # tests run before a batch's whole suite (those the tree has); tasks per suite run; mergeq_yield: min a batch waits for panes
@@ -313,7 +313,7 @@ def validate(cfg):
     bd = cfg["beacon_defaults"]
     if not isinstance(bd, dict) or not all(isinstance(k, str) and k and "=" not in k for k in bd):
         raise SystemExit("ccbridge: beacon_defaults must be an object of beacon config keys")
-    for key in ("merge_queue", "merge_suite", "auto_round"):
+    for key in ("merge_queue", "merge_suite", "merge_outside", "auto_round"):
         if not isinstance(cfg[key], dict) or not all(isinstance(v, (bool, str)) for v in cfg[key].values()):
             raise SystemExit(f"ccbridge: {key} must be an object: repo name -> true / false (or a command)")
     if not isinstance(bm := cfg["worker_bash_max_output"], dict) or any(type(v) is not int or not 4000 <= v <= 128000 for v in bm.values()):

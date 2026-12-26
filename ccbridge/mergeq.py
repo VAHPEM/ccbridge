@@ -237,11 +237,11 @@ def requeue_front(name, entries):
 
 
 # --- the runner: one per repo -------------------------------------------------------------------------------------
-def runner_free(name):
-    """True when no runner holds `runner.lock` (a live runner holds it for its whole life)."""
+def runner_free(name, lock="runner.lock"):
+    """True when no runner holds `lock` (a live runner holds it for its whole life; `mergeq_outside` has one of its own)."""
     d = qdir(name)
     d.mkdir(parents=True, exist_ok=True, mode=0o700)
-    fd = os.open(str(d / "runner.lock"), os.O_RDWR | os.O_CREAT, 0o600)
+    fd = os.open(str(d / lock), os.O_RDWR | os.O_CREAT, 0o600)
     try:
         fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
         return True
@@ -251,10 +251,10 @@ def runner_free(name):
         os.close(fd)
 
 
-def hold_runner_lock(name):
+def hold_runner_lock(name, lock="runner.lock"):
     """The runner's own lock: -> its fd (kept open for the runner's life), or None when another runner holds it."""
     qdir(name).mkdir(parents=True, exist_ok=True, mode=0o700)
-    fd = os.open(str(qdir(name) / "runner.lock"), os.O_RDWR | os.O_CREAT, 0o600)
+    fd = os.open(str(qdir(name) / lock), os.O_RDWR | os.O_CREAT, 0o600)
     end = time.time() + 3          # `runner_free` holds it for an instant: a starting runner tries a little longer
     while True:
         try:
@@ -348,8 +348,8 @@ _DETACH = ("import subprocess, sys; p = subprocess.Popen(sys.argv[2:], start_new
            "open(sys.argv[1], 'w').write(f'{p.pid}\\n'); p.returncode = 0")
 
 
-def spawn(name):
-    """Start the runner for repo `name`: a plain detached process (`python -m ccbridge.mergeq_run <name>`; new session,
+def spawn(name, module="mergeq_run", kind="runner"):
+    """Start the runner for repo `name`: a plain detached process (`python -m ccbridge.<module> <name>`; new session,
     double fork, no inherited pipes), never a Claude job. Its environment carries no session marker, kill tag or telemetry variable,
     so no pane's stop reaches it and `task finish`'s worker guard sees the orchestrator's own process."""
     from . import ledgerio, termlaunch, traceon     # here: the board server imports this module without them
@@ -357,10 +357,10 @@ def spawn(name):
     env = {k: v for k, v in traceon.clean(os.environ).items() if k not in drop}
     env["PYTHONPATH"] = os.pathsep.join(x for x in (str(config.repo_root()), env.get("PYTHONPATH")) if x)
     d = qdir(name)
-    pidf = d / "runner.pid"
-    with open(d / "runner.log", "ab") as log:
+    pidf = d / f"{kind}.pid"
+    with open(d / f"{kind}.log", "ab") as log:
         p = subprocess.Popen([sys.executable, "-I", "-S", "-c", _DETACH, str(pidf), sys.executable, "-m",
-                              "ccbridge.mergeq_run", name], cwd=str(d), stdin=subprocess.DEVNULL, stdout=log,
+                              f"ccbridge.{module}", name], cwd=str(d), stdin=subprocess.DEVNULL, stdout=log,
                              stderr=log, env=env, start_new_session=True)
         p.wait(timeout=60)
     return jobs.read_pid(pidf)
@@ -389,10 +389,11 @@ def ensure_runner(name):
 
 
 def ensure_all():
+    from . import mergeq_outside
     out = []
     for n, st in states():
         try:
-            out += ensure_runner(n) if needs_runner(st) else []
+            out += (ensure_runner(n) if needs_runner(st) else []) + mergeq_outside.ensure(n, st)
         except OSError as e:
             out.append(f"merge queue {n}: runner not started: {e}")
     return out
@@ -412,6 +413,7 @@ def items(now=None):
     """One board item per task: its newest result (by `seq`) when recent (EVENT_HOURS); an older result of the task
     is superseded. id = the task (so `watch --task` delivers it to its owner), signal `merge:<state>:<seq>` (once
     per result: a watch running while results land prints each), its line in `lines`."""
+    from . import mergeq_outside
     now = now or time.time()
     out = []
     for n, st in states():
@@ -425,4 +427,5 @@ def items(now=None):
             sig, line = f"merge:{r['state']}:{n}:{r['seq']}", event_line(r)
             out.append({"id": r["task"], "status": "merge", "attention": line, "waits_for_finish": False,
                         "signals": [sig], "lines": {sig: line}, "kind": "merge"})
+        mergeq_outside.add_items(out, n, st, now, EVENT_HOURS)
     return out

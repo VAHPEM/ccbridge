@@ -348,10 +348,11 @@ def merge_plan(d):
 
 
 def start_merge(x, cfg, by, when):
-    from . import mergeq
-    if not mergeq.needs_runner(mergeq.read(x["name"])):
+    from . import mergeq, mergeq_outside
+    outside = mergeq_outside.ensure(x["name"])
+    if not outside and not mergeq.needs_runner(mergeq.read(x["name"])):
         return "skipped", "its queue is empty"
-    lines = mergeq.ensure_runner(x["name"])
+    lines = mergeq.ensure_runner(x["name"]) + outside
     return ("started", "; ".join(lines)) if lines else ("skipped", "a runner runs already")
 
 

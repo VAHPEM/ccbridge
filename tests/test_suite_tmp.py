@@ -92,7 +92,9 @@ class Suite:
 
     def start(self, *args, prefix=(), **env):
         return subprocess.Popen([*prefix, "tests/run_suite.sh", *args], cwd=str(self.tree), env=dict(self.env, **env), text=True,
-                                stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True)
+                                stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True,
+                                # pytest started with `&` by a script: INT is ignored, in all it starts too, and bash cannot trap it
+                                preexec_fn=lambda: signal.signal(signal.SIGINT, signal.SIG_DFL))
 
     def run(self, *args, **env):
         p = self.start(*args, **env)
@@ -187,7 +189,7 @@ def test_suite_tmp_green_and_red_leaves_nothing(suite, jobs):
 @can
 def test_suite_tmp_killed_in_the_shared_one_does_leave_them(suite):
     """The control: these tests would see an entry that stays."""
-    p = long_one(suite, CCBRIDGE_SUITE_TMP="shared")
+    p = long_one(suite, CCBRIDGE_SUITE_TMP="shared", TMPDIR=str(suite.base))        # its pool folder stays, too: not in /tmp
     os.killpg(p.pid, signal.SIGKILL)
     p.communicate(timeout=60)
     assert suite.left() == [suite.word, suite.word + "-2"]

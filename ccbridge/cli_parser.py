@@ -102,8 +102,8 @@ def build_parser():
     desk.add_arg(p)
     p.add_argument("--hold", action="append", metavar="R[,R...]",
                    help="exclusive lab resource(s) its jobs hold (repeatable): kali, windows-desktop, ubuntu-desktop (free lab mode: "
-                        "all three), utm, mac-desktop, desktop, or any "
-                        "[a-z0-9][a-z0-9-]* name; the task is queued while another task's live job holds one")
+                        "all three), utm, mac-desktop, desktop, or any [a-z0-9][a-z0-9-]* name (store on: R=AMOUNT for a part of a shared one); "
+                        "the task is queued while another task's live job holds one")
     p.add_argument("--plan", metavar="PLAN", help="the plan this task belongs to (the run board lists it under it)")
     add_task_req_args(p)
     orch_vlint.add_args(p)

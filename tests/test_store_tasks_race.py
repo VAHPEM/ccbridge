@@ -16,7 +16,7 @@ import test_plan_link
 from test_store_people import lose_answer
 from test_store_tasks_core import events, on, table, whole  # noqa: F401  (`on` is a fixture)
 
-from ccbridge import (config, orch_base, orch_plans, orch_tasks, orchestrator, req_plan, store, store_plans, store_tasks, tasks, watch_round,
+from ccbridge import (config, orch_base, orch_plans, orch_tasks, orchestrator, req_plan, store, store_plans, store_tasks, tasks, termasleep, watch_round,
                       worktree)
 
 CHILD = "from ccbridge import orch_base, tasks, config, store_tasks\norch_base.refuse_inside_worker = lambda: None\nt = tasks.Task(config.tasks_dir() / %r)\n"
@@ -242,7 +242,8 @@ class Fails(store_both.StoreOn, test_plan_link.PlanLinkBase):
         wt = self.tmp / "wt"
         branches = subprocess.run(["git", "branch", "--list"], cwd=self.repo, capture_output=True, text=True).stdout
         home = sorted(str(f.relative_to(self.home)) for f in self.home.rglob("*") if "store" not in f.parts and f.suffix != ".lock"
-                      and f.name not in ("term", "plan-notices.json"))           # the board server's own, it runs beside the test
+                      and f.name not in ("term", "plan-notices.json")            # the board server's own, it runs beside the test
+                      and not str(f.relative_to(self.home)).startswith("term/open_work.json"))    # and its sample of each 15 s (`termasleep.sample`)
         runs = os.path.expanduser(config.load()["beacon_runs"])
         return (home, sorted(os.listdir(runs)) if os.path.isdir(runs) else [], sorted(os.listdir(wt)) if wt.is_dir() else [], branches, whole(self.db))
 
@@ -286,6 +287,15 @@ class TestStoreTasksRaceDown(Fails):
             self.assertNotIn("Traceback", r.stderr, c)
         for now, was in zip(self.left(), before):
             self.assertEqual(now, was)
+
+    def test_the_board_servers_sample_is_nothing_that_a_command_left(self):
+        (self.home / "term").mkdir(exist_ok=True)
+        before = self.left()
+        termasleep.sample(config.load())
+        self.assertTrue((self.home / "term" / "open_work.json").exists())
+        self.assertEqual(self.left(), before)
+        (self.home / "term" / "another.json").write_text("{}")
+        self.assertNotEqual(self.left(), before)
 
     def fails_while_saving(self, make):
         self.assertTrue(os.path.isdir(self.repo))

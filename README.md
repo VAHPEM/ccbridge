@@ -200,7 +200,8 @@ ccbridge board                    # every task and job, and what needs the orche
   `ubuntu-desktop` added and says so. While such a task runs, no other task gets a lab machine or `utm`, and
   no task or `ccbridge beacon` job with `--allow-labhand` that names no lab hold starts; one that already runs is waited for
   ("waiting for lab tools"). A task with one or
-  two of them (any but that pair) gets strict mode, with the reason in `task show`. The holds are stored in `task.json` and shown by `task show` and `board`.
+  two of them (any but that pair) gets strict mode, with the reason in `task show`. With config `store` on, a
+  resource set up in config `resources` can be shared: `--hold card=8000` takes that much of it, without a number the job takes the whole. The holds are stored in `task.json` and shown by `task show` and `board`.
   A resource is held by a **live job** of a task that holds it (its runner alive, or a job still
   starting), never by a lock file: a job that ended however it ended (done, failed, stopped, lost, a
   killed runner, a reboot) holds nothing, and a job that ended needing the orchestrator holds nothing
@@ -1296,6 +1297,7 @@ run|status|reset|ack`, config `token_audit*`. Without the plugin core keeps work
 | `beacon_runs` | `~/beacon-runs` | |
 | `max_parallel` | `3` | |
 | `support_model_url` / `support_model_name` / `support_model_context` | `""` / `""` / `131072` | `--model local`: the model server's loopback address, the model name it serves, its context in tokens; address or name empty: `local` is refused |
+| `resources` / `support_model_keeps` | `{}` / `{}` | store on: what jobs can share, `{"card0": {"capacity": 16000, "unit": "MiB", "group": "card"}}` (`--hold card=8000`: any of the group), and what the local model always keeps of one, `{"card0": 9000}`; a change counts once nobody holds the resource; any other name has capacity 1 |
 | `local_max_turns` / `local_max_minutes` | `40` / `30` | a `--model local` run: turns per session / minutes per job |
 | `arbiter` / `arbiter_aging_min` | `priority` / `30` | queued work's order: level, then FIFO (`priority_rr`: round-robin across owners inside a level; `fifo`: first come first served); minutes per level of aging (0: none) |
 | `worktrees_dir` / `worktree_links` | `~/.ccbridge/worktrees` / `.env .ssh_keys .venv venv node_modules` | |

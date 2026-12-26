@@ -57,7 +57,7 @@ try:
     go(J, ("q1", "queued", "/x", ["vm"]))
     go(J, ("q2", "queued", "/y", ["vm"]))
     claim = b.block("sql claim")
-    ve = {"person": "ve"}
+    ve = {"person": "ve", "keep": "{}"}
     got = [go(claim, dict(ve, id=i)) for i in ("q1", "q2", "q1")]
     out["the claim takes a job once, and a held resource waits"] = got == [[("q1",)], [], []] or repr(got)
     go("DELETE FROM holds WHERE job_id = 'q1'")
@@ -204,7 +204,7 @@ try:
     out["a decision is not rewritten"] = refused("UPDATE decisions SET kind = 'x'", "42501")
 
     # two people (version 2)
-    bo = {"person": "bo"}
+    bo = {"person": "bo", "keep": "{}"}
     out["a person left keeps no slots"] = refused("INSERT INTO people (id, name, state, slots) VALUES ('al', 'Al', 'left', 1)", "23514")
     go("UPDATE jobs SET ended = now(), state = 'done' WHERE ended IS NULL")
     go("INSERT INTO people (id, name, account, slots) VALUES ('bo', 'Bo', 'bo', 2)")

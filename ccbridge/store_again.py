@@ -35,8 +35,11 @@ CLOSE = {"ask:": ("task_id", "needs-ve"), "req-ask:": ("req_id", "question")}
 
 def away(r):
     """Did `store off` give the state back to the files, and no import take it since?"""
-    got = r.one("SELECT (SELECT max(id) FROM events WHERE starts_with(ref, 'store-off:') AND kind = 'system') AS off, "
-                "(SELECT max(id) FROM events WHERE ref = 'import:home' OR starts_with(ref, 'again:home:')) AS taken")
+    run = store_back.last()[0]                                  # an event alone may be of a run that was refused behind it
+    if not run:
+        return False
+    got = r.one("SELECT (SELECT max(id) FROM events WHERE ref = %(r)s AND kind = 'system') AS off, "
+                "(SELECT max(id) FROM events WHERE ref = 'import:home' OR starts_with(ref, 'again:home:')) AS taken", {"r": "store-off:" + run})
     return got["off"] is not None and got["off"] > (got["taken"] or 0)
 
 
@@ -387,6 +390,7 @@ def prove(tx, p):
     apart = p.take | p.stays
     if not live.same_reads or READS not in p.changed:           # its marks are inodes: `store off` wrote others than the import kept
         apart = apart | {READS}
+    apart = apart | {x for x in live.files if x.startswith("logs/") and x.endswith("/repo.json") and x not in p.disk}       # made again beside the store's own lines
     files = {x: f for x, f in p.disk.items() if x not in apart}
     bad = [x for x in store_export.compare(files, p.read, live)[1] if x.replace(" (nobody had it)", "") not in apart]
     if bad:

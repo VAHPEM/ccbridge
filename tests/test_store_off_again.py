@@ -10,6 +10,7 @@ from pathlib import Path
 
 import pytest
 
+import board_http
 import detach
 from ccbridge import config, logs, mergeq, orch_comm, store, store_freeze, store_import, tasks
 from store_home import AT, P, R, T, put
@@ -282,7 +283,7 @@ def test_the_commands_work_on_the_files_and_nothing_is_doubled_or_lost(home, on,
     fake.chmod(0o755)
     project.mkdir()
     mine = on.env()
-    env = {k: mine[k] for k in ("PATH", "HOME", "LANG", "TMPDIR", "CCBRIDGE_HOME", "PYTHONPATH") if k in mine}      # nothing of the session the suite runs in
+    env = {k: mine[k] for k in ("PATH", "HOME", "LANG", "TMPDIR", "CCBRIDGE_HOME", "PYTHONPATH", "PYTHONUSERBASE") if k in mine}      # nothing of the session the suite runs in; the last: tests/childshim, no board
     env.update(CCBRIDGE_CLAUDE=str(fake), CCBRIDGE_NO_WINDOW="1", CCBRIDGE_NO_NOTIFY="1", CCBRIDGE_BEACON_HOME=str(HERE / "fake_beacon"),
                CCBRIDGE_BEACON_PYTHON=sys.executable, CCBRIDGE_BEACON_RUNS=str(tmp_path / "runs"), FAKE_BEACON_LOG=str(tmp_path / "beacon.jsonl"),
                FAKE_CLAUDE_ARGS=str(tmp_path / "args.jsonl"))
@@ -320,6 +321,9 @@ def test_the_commands_work_on_the_files_and_nothing_is_doubled_or_lost(home, on,
     assert (home / "orch/messages.jsonl").read_text().count("sent while it was off") == 1
     assert "0 file(s) changed" in "\n".join(again())
     settled(home, on)
+    left = board_http._servers(home)
+    board_http.stop_board(home)
+    assert not left, "a server of this test goes on"
 
 
 # --- crashes ---------------------------------------------------------------------------------------------------------------

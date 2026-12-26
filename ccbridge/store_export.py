@@ -38,6 +38,7 @@ class Old:
         """`rows` {table: [row]} in their order, `paths` {path: kind} that were taken in, `private` {name: document} of the brake's 0600 files."""
         pre = KEEP + f"{source}/" * foreign
         self.foreign, self.rows, self.source, self.private, self.files, self.left = foreign, rows, source, private or {}, {}, 0
+        self.short = []                         # the brake's documents of which a private part is nowhere
         self.kv = {r["key"]: r["doc"] for r in rows["kv"]}
         self.kept = {k[len(pre):]: d for k, d in self.kv.items() if k.startswith(pre) and (foreign or not k.startswith(KEEP + "/"))}
         self.cursors = {r["reader"]: r["doc"] for r in rows["cursors"]}
@@ -121,7 +122,8 @@ class Old:
             d, at = dict(r["doc"]), f"jobs/{r['id']}/"
             stop, child = (d.pop(k, None) for k in ("stop_requested", "child_pid"))
             for k in store_jobs.HIDDEN:
-                d.pop(k, None)
+                if k != "repo_id" or d.get(k) is None:          # which repository it was in: the import finds that no more once the folder is gone
+                    d.pop(k, None)
             state = active.get(r["id"], r["state"]) if r["state"] == "lost" else r["state"]
             if state is not None:
                 d["status"] = state
@@ -182,7 +184,9 @@ class Old:
             row = self.kv.get(f"{WHO}/{s[0]}")
             if row is not None:
                 from . import store_brake
-                self.files[p] = store_brake._whole(s, row, [(self.private.get(row.get("private")) or {}).get("doc")])[0]
+                f = self.private.get(row.get("private")) or {}
+                self.files[p], ok = store_brake._whole(s, row, (f.get("old"), f.get("doc")))        # "old": of a change nobody confirmed (`store_brake.view`)
+                self.short += [] if ok else [p]
         if self.rows["names"]:
             self.files["names.json"] = {"v": 1, "items": {r["item_id"]: {k: v for k, v in r["doc"].items() if k != "origin"} for r in self.rows["names"]}}
 
@@ -303,6 +307,8 @@ def compare(files, read, old):
             same = isinstance(got, str) and got.strip() == raw.decode("utf-8").strip()
         else:
             d = _value(f.kind, p, parse(raw.decode("utf-8")), allowed)
+            if f.kind == "job" and "repo_id" not in d:          # the import found it
+                got = {k: v for k, v in got.items() if k != "repo_id"}
             if f.kind == "repos":
                 got = {k: r for k, r in repoid_rows.own(copy.deepcopy(got["repos"])).items() if not r.get("import")}
             same = d == got

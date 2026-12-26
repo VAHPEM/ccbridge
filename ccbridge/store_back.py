@@ -51,6 +51,12 @@ def halves():
     return out
 
 
+def last():
+    """(run, folder of what it replaced) of the `store off` that switched the store off, ("", "") when none did: a switch to `on` empties it."""
+    run, _, name = str(config.load().get("store_off") or "").partition(" ")
+    return run, name
+
+
 def read(r):
     """The `Live` of an open transaction."""
     all_, had = rows(r), imports(r)
@@ -85,7 +91,11 @@ class Live(store_export.Old):
         self._eureka_docs()
         self._reads()
         for p, x in had.items():
-            if x["target"] == GONE and p.startswith(("jobs/", "logs/")):
+            if x["target"] == GONE and p.startswith(("jobs/", "logs/")) and not p.endswith("/repo.json"):
+                self.files.pop(p, None)
+        days = {p.rpartition("/")[0] for p in self.files if p.startswith("logs/") and p.endswith(".jsonl")}
+        for p, x in had.items():                                # it went with the last day file, and comes back with a new one
+            if x["target"] == GONE and p.startswith("logs/") and p.endswith("/repo.json") and p.rpartition("/")[0] not in days:
                 self.files.pop(p, None)
         for p in [p for p in self.files if p.startswith("tasks/") and p.split("/")[1] in hidden]:
             del self.files[p]

@@ -543,6 +543,34 @@ class App(unittest.TestCase):
         self.assertTrue(out["kept"])                            # the last good data stays on screen
         self.assertEqual(out["after"], ["banner hidden", [1000]])      # the fixture has running runs: 1 s
 
+    def test_store_pages_live_red_bar_while_the_store_is_away(self):
+        """The board answers with the last page it knows: the bar says why and from when, the page stays, the next good answer takes it away."""
+        out = app("""
+          const st = stubPlans(), make = B.createApp;
+          let away = null;
+          B.createApp = (env) => make(Object.assign({}, env, {store: () => away}));
+          const t = await H.boot({loadPlans: st.load}), shown = txt(t.$("page")), bar = () => [t.$("banner").className, txt(t.$("banner"))];
+          const before = bar();
+          away = {why: "the store is down (no socket).", at: 1700000000};
+          await t.timers.fire();
+          const old = bar(), kept = txt(t.$("page")) === shown && shown.length > 100, pace = t.timers.delays();
+          away = {why: "the store is down.", at: null};
+          t.srv.down = true;                                    // a page never seen: 503 with the sentence, no backoff
+          await t.timers.fire();
+          const none = bar(), alone = t.timers.delays();
+          away = null;
+          t.srv.down = false;
+          await t.timers.fire();
+          B.createApp = make;
+          return {before, old, kept, none, after: bar(), pace: [pace, alone]};
+        """)
+        self.assertEqual((out["before"][0], out["after"]), ("banner hidden", ["banner hidden", ""]))
+        self.assertEqual(out["old"][0], "banner")
+        self.assertRegex(out["old"][1], r"^the store is down \(no socket\)\. This page is old: it shows what was known at .*\d.*\.$")
+        self.assertEqual(out["none"], ["banner", "the store is down. Nothing is known yet."])
+        self.assertTrue(out["kept"])
+        self.assertEqual(out["pace"], [[1000], [1000]])         # it asks on every second
+
     def test_v3_wrong_shape_runs_keeps_banner(self):
         out = app("""
           const st = stubPlans(), t = await H.boot({loadPlans: st.load});

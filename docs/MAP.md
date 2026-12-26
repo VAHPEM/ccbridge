@@ -37,7 +37,7 @@ A new `ccbridge/*.py` gets a row here and there, one in `macos/` here and in `do
 | `term_server.py` `term_start.py` `boardforward.py` | terminal server: itself, its start and watch, the board's way to it |
 | `boardpeople.py` `webpeople.py` | who the people are and where their terminals; what of the pages is per person |
 | `termauth.py` | logins |
-| `webapi.py` `webruns.py` `webcache.py` `webparts.py` `websums.py` `webread.py` `webusage.py` `usage_people.py` `webeureka.py` `webdelta.py` `webwriter.py` `webplans.py` `webplans_git.py` `mapfacts.py` `mapread.py` `webmachine.py` `machine_local.py` `machine_live.py` `webterm_machine.py` | board read API, CSP, runs.json parts |
+| `webapi.py` `webruns.py` `webcache.py` `webparts.py` `websums.py` `webread.py` `webusage.py` `usage_people.py` `webeureka.py` `webdelta.py` `webwriter.py` `webplans.py` `webplans_git.py` `mapfacts.py` `mapread.py` `boardrows.py` `boardpages.py` `webmachine.py` `machine_local.py` `machine_live.py` `webterm_machine.py` | board read API, CSP, runs.json parts |
 | `jobs.py` `jobtokens.py` `jobscan.py` `jobversion.py` | job dir, meta, spawn, `ps_snapshot`, stop/usage |
 | `traceon.py` `otlp.py` `otlp_metrics.py` `otlp_usage.py` `otlp_traces.py` `otlp_spans.py` `tracetree.py` | metrics, traces out; off |
 | `runner.py` | detached: `claude -p` / `beacon watch` child, `result.json` |
@@ -79,7 +79,7 @@ A new `ccbridge/*.py` gets a row here and there, one in `macos/` here and in `do
 | `cli_read.py` `helper_stop.py` `helper_read.py` `helper_judge.py` | `ccbridge read`: run; signals; the short, its patterns, the file; what is refused |
 | `overview_feed.py` `overview_logs.py` `overview_watch.py` `cli_overview.py` `cli_parser_overview.py` | Overview |
 | `repoid.py` `repoid_rows.py` `repoid_now.py` `repoaddr.py` `store_repos.py` `mergeq_clones.py` | a repository's fixed id, its clones: rows, rules, whose a document is now, `origin`; in the store; one queue |
-| `store.py` `store_schema.py` `store_migrate.py` `store_people.py` `store_tasks.py` `store_plans.py` `store_names.py` `store_eureka.py` `store_routes.py` `store_jobs.py` `store_jobstart.py` `store_jobrun.py` `store_holds.py` `store_usage.py` `store_public.py` `store_kv.py` `store_merge.py` `store_brake.py` `store_messages.py` `store_spool.py` `store_intake.py` `cli_store.py` | PostgreSQL, off |
+| `store.py` `store_schema.py` `store_migrate.py` `store_people.py` `store_tasks.py` `store_plans.py` `store_names.py` `store_eureka.py` `store_routes.py` `store_jobs.py` `store_jobstart.py` `store_jobrun.py` `store_holds.py` `store_usage.py` `store_public.py` `store_board.py` `store_live.py` `store_limit.py` `store_kv.py` `store_merge.py` `store_brake.py` `store_messages.py` `store_spool.py` `store_intake.py` `cli_store.py` | PostgreSQL, off |
 | `store_import.py` `store_freeze.py` `store_quiet.py` `store_fates.py` `store_files.py` `store_load.py` `store_load_more.py` `store_foreign.py` `store_export.py` `cli_store_move.py` | `store import`, `store export`; the freeze every write asks |
 | `store_backup.py` `store_older.py` `store_drill.py` `autostart_timers.py` | the store's backup: Barman, dump, doctor's rows; a server older than its backup; restore drill; timers |
 | `store_off.py` `store_back.py` `store_again.py` `store_rows.py` | `store off`, the way back; the old layout of a store in use; what the import after it takes in; rows in and out of the tables, for both |

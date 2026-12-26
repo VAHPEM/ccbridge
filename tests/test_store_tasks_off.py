@@ -165,24 +165,28 @@ def test_store_tasks_off_on_a_poll_costs_the_same_with_more_tasks(asked, tmp_pat
         tasks.new_task(f"more {i}", mode="beacon", repo=str(tmp_path), plan=p.id)
     first, _ = poll(asked, *cmd)
     again, text = poll(asked, *cmd)
-    assert (first, again) == (n + 1, n), "a question per task"      # +1: the new documents, all in one answer
+    assert again == n and first <= n + 2, "a question per task"      # +2: the new documents and (board) the new books, each all in one answer
     assert not any("doc" in q and "ANY" in q for q in asked)
     if cmd == ("board",):
         assert "24 open task(s)" in text
 
 
-def test_store_tasks_off_on_the_clock_costs_a_poll_the_list_of_repositories(asked, tmp_path, monkeypatch):
-    """Why the test above stops the clock: at each step of `repoid.FRESH` the repositories are read again, one question more in whichever poll it falls."""
-    now = time.monotonic()
+@pytest.mark.parametrize("cmd, more", [(("board",), []), (("tick", "--wait", "0", "--no-window"), ["SELECT key, path, doc FROM repos ORDER BY key"])])
+def test_store_tasks_off_on_the_clock_costs_a_poll_the_list_of_repositories(asked, tmp_path, monkeypatch, cmd, more):
+    """Why the test above stops the clock: at each step of `repoid.FRESH` the repositories are read again, one question more in whichever `tick` it
+    falls. A page of the board reads them once by itself, whatever the clock says."""
+    monkeypatch.setattr("ccbridge.cli_board.orchestrator.refuse_inside_worker", lambda: None)
+    now, wall = time.monotonic(), time.time()
     monkeypatch.setattr(time, "monotonic", lambda: now)
+    monkeypatch.setattr(time, "time", lambda: wall)
     tasks.new_task("one", mode="beacon", repo=str(tmp_path))
-    poll(asked, "board")
-    n, _ = poll(asked, "board")
+    poll(asked, *cmd)
+    n, _ = poll(asked, *cmd)
     before = list(asked)
     now = (now // repoid.FRESH + 1) * repoid.FRESH
-    assert poll(asked, "board")[0] == n + 1
-    assert [q for q in asked if q not in before] == ["SELECT key, path, doc FROM repos ORDER BY key"]
-    assert poll(asked, "board")[0] == n
+    assert poll(asked, *cmd)[0] == n + len(more)
+    assert [q for q in asked if q not in before] == more
+    assert poll(asked, *cmd)[0] == n
 
 
 def test_store_tasks_off_on_a_round_sees_what_changes(on, asked, monkeypatch):  # noqa: F811

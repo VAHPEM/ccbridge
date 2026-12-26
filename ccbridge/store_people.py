@@ -72,6 +72,18 @@ def me(tx):
     raise store.StoreError(f"the Linux account {login} is no active person of this store: nothing was changed")
 
 
+def viewer():
+    """For whom this thread reads: whom a request is for (`webpeople.viewing`), the person of the transaction under way, else this process's
+    (asked once in a round)."""
+    from . import store_tasks, watch_round
+    kept = watch_round.kept()
+    if store_tasks._now.who or kept is None:
+        return store_tasks._now.who or me(store_tasks._Rows())
+    if "me" not in kept:
+        kept["me"] = me(store_tasks._Rows())
+    return kept["me"]
+
+
 def whose():
     """`me`, asked by itself: `orch_ident.person`, once per process."""
     with store.reader() as r:
@@ -173,6 +185,14 @@ def sees_sql(column):
     return f"NOT EXISTS (SELECT 1 FROM repos seen WHERE {column} IN (seen.key, seen.path) AND seen.person <> %(person)s)"
 
 
+def bare_sql():
+    """`store_jobs.bare` in one question: a row `ids` with the ids of other people's private repositories, then the jobs whose `repo_id` is none of them."""
+    return ("SELECT true AS ids, coalesce(jsonb_agg(key), '[]')::text AS row FROM repos WHERE person <> %(person)s UNION ALL "
+            "SELECT false, jsonb_build_array(j.person, extract(epoch FROM j.ended)::float8, j.doc->'cwd', j.doc->'beacon_run', j.result->'usage', "
+            "j.doc->'repo_id', j.host = %(host)s)::text FROM jobs j WHERE j.ended >= to_timestamp(%(at)s) AND coalesce(j.doc->>'task', '') = '' "
+            "AND " + sees_sql("j.doc->>'repo_id'"))
+
+
 def shut(tx, person, rid):
     """Is `rid`, the id of a task or plan or the folder's name of one's run, in a private repository of somebody else than `person`?"""
     got = tx.all(f"SELECT {sees_sql('tasks.repo')} AS yes FROM tasks "
@@ -190,11 +210,6 @@ def owners_sql(*columns):
 def sees(tx, person, repo):
     """Whether `repo` (key or path) is on this person's lists: shared, his own, or not known to be anybody's."""
     return tx.one(f"SELECT {sees_sql('%(repo)s')} AS yes", {"repo": repo, "person": person})["yes"]
-
-
-def shut_repos(tx, person):
-    """The keys of the private repositories of everybody else than `person`."""
-    return {r["key"] for r in tx.all("SELECT key FROM repos WHERE person <> %(person)s", {"person": person})}
 
 
 def _task(tx, task_id):

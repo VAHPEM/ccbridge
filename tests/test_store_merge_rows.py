@@ -85,6 +85,31 @@ class TestAtOnce(Rows):
         self.assertEqual([r["seq"] for r in st["results"]], list(range(1, 16)))
         self.assertEqual(st["seq"], 15)
 
+    def test_the_first_two_writers_make_one_row(self):
+        a, b = self.task("a", {}), self.task("b", {})
+        real, asked = store_tasks.rows, []
+
+        def result(t):
+            mergeq.update("proj", lambda st: mergeq.add_result(st, t.id, "failed", "x"))
+
+        def rows(sql, args=None):
+            got = real(sql, args)
+            if args == {"n": "proj"} and not asked:         # `_id`'s first question is answered: now the other writer commits
+                asked.append(got)
+                side_by_side(lambda: result(b))
+            return got
+        with mock.patch.object(store_tasks, "rows", rows):
+            result(a)
+        self.assertEqual(asked, [[]])
+        self.assertEqual(self.rows("SELECT key FROM kv WHERE key LIKE 'mergeq/%%'"), [(store_merge.HEAD + repoid.key(self.repo),)])
+        self.assertEqual([(r["seq"], r["task"]) for r in mergeq.read("proj")["results"]], [(1, b.id), (2, a.id)])
+
+    def test_the_row_of_another_queues_name_is_not_taken(self):
+        self.task("a", {})
+        self.db.admin("INSERT INTO kv (key, doc, version, updated) VALUES (%s, '{\"name\": \"other\"}', 1, now())",
+                      (store_merge.HEAD + repoid.key(self.repo),))
+        self.assertEqual(store_merge._id("proj"), "proj")
+
     def test_dequeue_is_judged_under_the_lock(self):
         t = self.task("a", {"a.txt": "a\n"})
         self.enqueue(t)

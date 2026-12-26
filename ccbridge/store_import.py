@@ -340,16 +340,29 @@ def _take_note(tx, source, files, l):
     note(tx, [{"path": p, "rev": 1, "sha256": f.sha, "bytes": f.bytes, "rows": l.n[p], "target": f.kind} for p, f in files.items()], source)
 
 
+def halves(root, kept=()):
+    """The brake's private halves, from the files in `root`. Of one in `kept` the row stayed as it was, so its half is the one `store off` put aside."""
+    from . import store_back, store_brake
+    for p in ("pause.json", "stopall.json"):
+        s = store_load_more.spec(p)
+        to, name = store_brake._path(s, "private", store_load.WHO), store_back.last()[1]
+        if to.exists():
+            continue
+        old = store_brake._load(to.parent / name / to.name) if p in kept and name else None
+        if old is None and os.path.exists(os.path.join(root, p)):
+            with open(os.path.join(root, p), encoding="utf-8") as fh:
+                old = {"doc": s[1](json.load(fh))}
+        if old is not None:
+            store_brake._save(to, old)
+
+
 def _switch(root, source):
     """After the COMMIT; may run again. The brake's private halves (argv, environments) go into their 0600 files, never over one that is there."""
     if source == HOME:
-        from . import store_brake
-        for p in ("pause.json", "stopall.json"):
-            s = store_load_more.spec(p)
-            to = store_brake._path(s, "private", store_load.WHO)
-            if os.path.exists(os.path.join(root, p)) and not to.exists():
-                with open(os.path.join(root, p), encoding="utf-8") as fh:
-                    store_brake._save(to, {"doc": s[1](json.load(fh))})
+        from . import store_back
+        with store.reader() as r:
+            kept = {p for p, x in store_back.imports(r).items() if x["target"] == store_back.KEPT}
+        halves(root, kept)
         if not store.enabled():
             config.save({"store": "on"}, defaults=False)
 

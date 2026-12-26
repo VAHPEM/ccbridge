@@ -206,7 +206,7 @@ def of_days(days):
         return []
     if tasks.on():              # started on a day: it ended then or later, or runs
         first = datetime.datetime.strptime(min(days), "%Y%m%d").timestamp()
-        found = jobs._store().since(lambda i: jobs.Job(root / i), first)
+        found = jobs._store().since(lambda i: jobs.Job(root / i), first, API)
     else:
         names = sorted(n for n in os.listdir(root) if n[:8] in days) if root.is_dir() else []
         found = ((j, j.meta) for j in (jobs.Job(root / n) for n in names))

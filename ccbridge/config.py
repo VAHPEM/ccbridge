@@ -105,7 +105,7 @@ DEFAULTS = {       # a `~/<repo>` of siblings.REPOS: the folder beside the main 
     "recover_interrupt_window_s": 600, "hold_health": {}, "hold_health_vm": {}, "boot_panes_max": 2, "boot_min_gap_min": 30, "boot_crash_resume_max": 1,
     "boot_swap_free_min_mb": 2048, "boot_mem_free_min_pct": 15, "boot_start_spacing_s": 120, "boot_hold_min": 3, "boot_wake_plan_h": 24,
     "plugins": {"mast": "~/ccbridge-mast", "tokaudit": "~/ccbridge-tokaudit"},   # dirs of ccbridge_<name>/ (ext.py); never env
-    "person": "", "store": "off", "box": "off", "job_units": "off", "box_tools": [], "test_env": [], "ntfy_topic": "", "ntfy_server": "https://ntfy.sh", "keep_awake": True, "prometheus_url": "http://127.0.0.1:9090", "support_model_url": "", "metrics_otlp_url": "", "traces_otlp_url": "", "traces_page_url": "",   # webmachine; store.py: on = PostgreSQL, off = files; the last three: `otlp` ("" = off, loopback only), the board's link; G-16 C ntfy ("" = off), Mac kept awake
+    "person": "", "store": "off", "store_off": "", "box": "off", "job_units": "off", "box_tools": [], "test_env": [], "ntfy_topic": "", "ntfy_server": "https://ntfy.sh", "keep_awake": True, "prometheus_url": "http://127.0.0.1:9090", "support_model_url": "", "metrics_otlp_url": "", "traces_otlp_url": "", "traces_page_url": "",   # webmachine; store.py: on = PostgreSQL, off = files; store_off: written by `ccbridge store off` alone (store_back.last); the last three: `otlp` ("" = off, loopback only), the board's link; G-16 C ntfy ("" = off), Mac kept awake
 }
 
 USAGE_KEYS = tuple(k for k in DEFAULTS if k.startswith("usage_"))
@@ -443,8 +443,8 @@ def save(updates, defaults=True):
         user = _file()
         if callable(updates):
             updates = updates(_merge(dict(DEFAULTS), user))
-        cur = _merge(_merge(dict(DEFAULTS), user), updates)
-        validate(cur)
-        cur = cur if defaults else _merge(user, updates)
+        updates = dict({"store_off": ""} if updates.get("store", user.get("store", "off")) != user.get("store", "off") and "store_off" in user else {}, **updates)    # until it is on again
+        validate(_merge(_merge(dict(DEFAULTS), user), updates))
+        cur = _merge(_merge(dict(DEFAULTS), user) if defaults else user, updates)
         jobs.write_json(p, cur)         # its temp file is this process's own
     return cur

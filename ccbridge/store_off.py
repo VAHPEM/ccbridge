@@ -25,7 +25,9 @@ from .store_load import Stop
 
 WHY = store_freeze.OFF
 HOME = store_import.HOME
+NO_LINKS = (errno.EPERM, errno.EOPNOTSUPP, errno.ENOTSUP, errno.ENOSYS, errno.EMLINK)
 NEW = re.compile(r"replaced-\d{4}-\d\d-\d\d(-\d+)?\.new")
+BRAKE = ("pause.json", "stopall.json")
 ROUNDS = 5                      # how often something may arrive in the spool behind the look
 
 
@@ -59,16 +61,19 @@ def run(keep=(), say=print):
             raise store.Down(f"{e}; nothing was changed. If its data is lost, restore the backup first (docs/design/STORE.md 8), then `{WHY}`: what waits in the "
                              "spool must still get in") from None
     with store_freeze.hold(WHY, resources.lock) as h:
+        aside = []
         h.marker.setdefault("run", uuid.uuid4().hex)            # of this way back and those that finish it: `since` has only seconds
         try:
             if store.enabled() or _late():
-                name = _back(h, keep, say)
+                name = _back(h, keep, say, aside)
             else:
-                name = store_back.today(_home(), "replaced")
+                name = store_back.last()[1] or store_back.today(_home(), "replaced")
                 say("all but the last step was done before")
         except BaseException as e:
             if isinstance(e, Exception) and store.enabled():
                 h.lift()                                        # the store is the truth as before, whatever lies in the files
+                if aside:
+                    say(f"--keep has moved {', '.join(aside)} out of the spool before this: put it back there if the store is to take it in after all")
             raise
         _halves(name)
         _at("done")
@@ -79,15 +84,17 @@ def run(keep=(), say=print):
 
 def _halves(name):
     """The brake's private halves are in `pause.json` and `stopall.json` again. Left here, the next import would keep them for its own."""
-    for p in ("pause.json", "stopall.json"):
-        f = store_brake._path(store_load_more.spec(p), "private", store_load.WHO)
-        if os.path.lexists(f):
-            _aside(name, f.name)
+    there = [f.name for f in (store_brake._path(store_load_more.spec(p), "private", store_load.WHO) for p in BRAKE) if os.path.lexists(f)]
+    if any(os.path.lexists(os.path.join(_home(), name, f)) for f in there):
+        name = store_back.today(_home(), "replaced")            # a run that died had put them aside, the next one made them again: the first ones stay
+    for f in there:
+        _aside(name, f)
 
 
-def _back(h, keep, say):
-    """-> the name of the folder for what is replaced"""
+def _back(h, keep, say, aside):
+    """-> the name of the folder for what is replaced; `aside`: gets what `--keep` moved"""
     if not store.enabled():                                     # something arrived behind the switch of one that died
+        store_import.halves(_home())                            # it may have moved them away already
         config.save({"store": "on"}, defaults=False)
     _step(h, "quiet")
     busy = store_quiet.running()
@@ -97,9 +104,13 @@ def _back(h, keep, say):
     for _ in range(ROUNDS):
         name = store_back.today(_home(), "replaced")
         _step(h, "spool")
-        _spool(name, keep, say)
+        kept = _spool(keep)
         _step(h, "export")
-        files, authors = _export(name)
+        files, authors = _export(name, keep)
+        for base, why in kept:                                  # only now: up to here a refusal has changed nothing
+            _keep(name, base, why)
+            aside.append(f"{name}/spool/{store_files.show(base)}")
+            say(f"{store_files.show(base)} was not taken in: it lies in {name}/spool/")
         _step(h, "swap")
         moved = _swap(name, files)
         if moved:
@@ -109,7 +120,7 @@ def _back(h, keep, say):
             continue
         _said(h, len(files))
         _at("said")
-        config.save(dict({"store": "off"}, **authors), defaults=False)
+        config.save(dict({"store": "off", "store_off": f"{h.marker['run']} {name}"}, **authors), defaults=False)
         _at("off")
         if not _late():
             say(f"{len(files)} files are the state again")
@@ -122,19 +133,27 @@ def _back(h, keep, say):
 def _late():
     """Is there something in the spool, or a change of the brake, that no row has yet?"""
     files, odd = store_spool._listed()
-    return bool(files) or any(not x.startswith(".") for x in odd) or any(store_brake.waiting(store_load_more.spec(p)) for p in ("pause.json", "stopall.json"))
+    return bool(files) or any(not x.startswith(".") for x in odd) or any(store_brake.waiting(store_load_more.spec(p)) for p in BRAKE)
 
 
-def _spool(name, keep, say):
-    out = store_spool.take(store.writer("ccbridge"))
+def _brake(x):
+    """The brake's document that `--keep x` names, or None."""
+    p = os.path.relpath(os.path.realpath(os.path.expanduser(x)), _home()) if os.path.dirname(x) else x
+    return p if p in BRAKE else None
+
+
+def _spool(keep):
+    """Takes in what waits; moves nothing. -> [(name, why)] of the files `--keep` names"""
+    out, kept = store_spool.take(store.writer("ccbridge")), []
     refused = dict(out["refused"])
     for x in dict.fromkeys(keep):
+        if _brake(x):                                           # `_export` asks for it
+            continue
         base = os.path.basename(x)
         if x != base and os.path.realpath(os.path.dirname(os.path.abspath(os.path.expanduser(x)))) != os.path.realpath(store_spool.folder()):
             raise Stop(f"--keep {store_files.show(x)}: not a file of the spool; nothing was changed")
         if base in refused:
-            _keep(name, base, refused.pop(base))
-            say(f"{store_files.show(base)} was not taken in: it lies in {name}/spool/")
+            kept.append((base, refused.pop(base)))
         elif not os.path.lexists(store_spool.folder() / base) and not _kept(base):
             raise Stop(f"--keep {store_files.show(x)}: there is no such file in the spool, and it was not taken in now; nothing was changed")
     if refused:
@@ -144,11 +163,12 @@ def _spool(name, keep, say):
     if out["later"]:
         raise Stop(f"the spool is not in yet: {out['later']}; the store stays on, do it again")
     store_intake.take_now(store.writer("ccbridge"))
-    for p, lock in (("pause.json", "pause.lock"), ("stopall.json", "stopall.lock")):
+    for p in BRAKE:
         s = store_load_more.spec(p)
         if store_brake.waiting(s):                              # a Stop all without the store: its document waits in a file
-            with jobs.locked(config.home() / lock):
+            with jobs.locked(config.home() / p.replace(".json", ".lock")):
                 store_brake.update(s, lambda d: None)
+    return kept
 
 
 def _kept(base):
@@ -156,12 +176,15 @@ def _kept(base):
     return any(os.path.lexists(os.path.join(_home(), d, "spool", base)) for d in os.listdir(_home()) if d.startswith("replaced-"))
 
 
-def _keep(name, base, why):
-    w, ref = store.writer("ccbridge"), "store-off:keep:" + hashlib.sha256(base.encode("utf-8", "backslashreplace")).hexdigest()[:32]
-    with w.transaction() as tx:
+def _decided(what, text):
+    ref = "store-off:keep:" + hashlib.sha256(what.encode("utf-8", "backslashreplace")).hexdigest()[:32]
+    with store.writer("ccbridge").transaction() as tx:
         if tx.one("SELECT 1 FROM events WHERE ref = %(r)s", {"r": ref}) is None:
-            tx.event("decision", "orchestrator", f"store off --keep: {store_files.show(base)[:200]} of the spool was not taken in ({why[:150]}): it lies in {name}/spool/"[:500],
-                     trust="orchestrator", level="warn", ref=ref)
+            tx.event("decision", "orchestrator", f"store off --keep: {text}"[:500], trust="orchestrator", level="warn", ref=ref)
+
+
+def _keep(name, base, why):
+    _decided(f"{base} {name}", f"{store_files.show(base)[:200]} of the spool was not taken in ({why[:150]}): it lies in {name}/spool/")
     _aside(name, "spool/" + base)
 
 
@@ -170,7 +193,7 @@ def _full(e):
     return isinstance(e, OSError) and e.errno in (errno.ENOSPC, errno.EDQUOT)
 
 
-def _export(name):
+def _export(name, keep=()):
     """The old layout in `<name>.new/`, proved; its hashes into `imports`. -> ({path: File}, what config takes over)"""
     home = _home()
     for d in os.listdir(home):
@@ -185,10 +208,16 @@ def _export(name):
             live = store_back.read(r)
             old = config.load()["people"]
             people = store_people.old_authors(r, old)
+        short = [p for p in live.short if p not in map(_brake, keep)]
+        if short:
+            raise Stop(f"{' and '.join(short)}: the command of some stopped background work is nowhere (its private file is missing), so that work could not be started "
+                       f"again from the files; nothing was changed. `{WHY} --keep {short[0]}` goes on without it")
         store_back.write(live, dest, home)
         os.sync()
         _at("written")
         files, rows = _prove(live, dest)
+        for p in live.short:
+            _decided(f"{p} {name}", f"{p} is written without the command of some stopped background work, which is nowhere")
         _note(live.had, files, rows)
     except BaseException as e:
         shutil.rmtree(dest, ignore_errors=True)
@@ -246,6 +275,22 @@ def _folder(path):
             os.mkdir(path, 0o700)
 
 
+def _place(new, at, p, folder):
+    """`new` to `at`, never over a file that came there meanwhile."""
+    try:
+        os.link(new, at)
+    except OSError as e:
+        if os.path.lexists(at):
+            shutil.rmtree(folder)
+            raise Stop(f"{store_files.show(p)} was written while the files were put in place (a pane with old code that does not know the freeze?): it was left as it is; "
+                       "the store stays on, do it again") from None
+        if e.errno not in NO_LINKS:
+            raise
+        os.rename(new, at)                                      # a file system without hard links
+    else:
+        os.unlink(new)
+
+
 def _swap(name, files):
     """-> how many originals moved"""
     home, moved = _home(), 0
@@ -262,7 +307,7 @@ def _swap(name, files):
             _at("moved away")
         if p in files:
             _folder(os.path.dirname(at))
-            os.rename(os.path.join(new, p), at)
+            _place(os.path.join(new, p), at, p, new)
         _at("swapped")
     os.sync()
     shutil.rmtree(new)

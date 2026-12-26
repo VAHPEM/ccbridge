@@ -301,8 +301,14 @@ def _finish(l):
     for key, r in l.repos.rows.items():
         first = next(iter(r.get("clones") or ()), {}).get("path")
         l.add("repos", key=key, path=first or key, name=(r.get("names") or {}).get(here) or (first and os.path.basename(first)) or first or key, doc=r)
-    began = {}
+    began, table, ids = {}, l.repos.table(), {}
     for j in l.rows["jobs"]:
+        d = j["doc"]
+        if j["cwd"] and not d.get("task") and "repo_id" not in d:       # as `store_jobstart.create` writes it; only a repository that has its row
+            if j["cwd"] not in ids:
+                ids[j["cwd"]] = table.find_in(j["cwd"])
+            if ids[j["cwd"]] in l.repos.rows:
+                j["doc"] = dict(d, repo_id=ids[j["cwd"]])
         if j["task_id"] and j["claimed"]:
             began[j["task_id"]] = min(j["claimed"], began.get(j["task_id"]) or j["claimed"])
     for t in l.rows["tasks"]:
@@ -384,8 +390,11 @@ def _names(holds):
 def job(l, p):
     from . import jobs, store_jobs
     d, jid, at = l.json(p), p.split("/")[1], l.at(p)
-    if set(d) & set(store_jobs.HIDDEN):
-        raise Bad(f"it has a key {' or '.join(store_jobs.HIDDEN)}")
+    own = [k for k in store_jobs.HIDDEN if k != "repo_id"]      # that one `store export` writes: a folder that is gone does not say it again
+    if set(d) & set(own):
+        raise Bad(f"it has a key {' or '.join(own)}")
+    if not isinstance(d.get("repo_id", ""), str):
+        raise Bad(ODD_FORM)
     l.no_env(d)
     state = d.pop("status", None)
     if state in jobs.ACTIVE or not isinstance(state, str):      # nothing runs (`store_quiet`): its runner died

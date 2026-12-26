@@ -5,7 +5,7 @@ its process comes later (`store_jobs.name_runner`). Dead jobs that are in its wa
 import contextlib
 import os
 
-from . import config, holdroom, jobfind, jobs, jobtokens, resources, store, store_holds, store_spool, store_tasks, store_usage
+from . import config, holdroom, jobfind, jobs, jobtokens, repoid, resources, store, store_holds, store_spool, store_tasks, store_usage
 from .store_jobs import LOCKED, _cwd, _event, _forget_look, _rows, _title
 
 # the live rows of this machine that hold the tree or a wanted resource, or all of them once no slot is left
@@ -29,6 +29,7 @@ def create(job, m):
     StoreError: a live job is in that tree, or it wants what there never is."""
     doc = store_spool.clean({k: v for k, v in m.items() if k != "status"})
     doc["host"], cwd = store.host(), _cwd(doc)
+    doc["repo_id"] = repoid.table().find_in(cwd) if cwd and not doc.get("task") else None       # for `store_jobs.bare`: also for who cannot open the folder
     if doc.get("resume"):
         doc["resumed"] = jobfind.chain(job, doc)      # its end needs them, and may have no server to ask
     needs, have = resources.needs(resources.claims(doc), doc.get("hold_amounts")), holdroom.table(config.load())

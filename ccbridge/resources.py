@@ -37,6 +37,7 @@ FREE_PAIR = frozenset(("kali", "windows-desktop"))      # how free mode was aske
 # machine (LOOSE), a job that may run in free mode allows none of those beside it (WHOLE). Each waits for the other only.
 LOOSE, WHOLE = holdroom.SHARED, "whole lab"
 OPPOSITE = {LOOSE: WHOLE, WHOLE: LOOSE}
+AWAY = "work that is not on your lists"      # who holds it, when it is hidden or in another person's private repository (store on)
 
 
 class ResourceError(ValueError):
@@ -170,7 +171,7 @@ def _race_hook(stage):
 
 class Held(dict):
     """`holders` with the store on: also what is set up and how much each one holds."""
-    want, have, rows = {}, {}, ()
+    want, have, rows, away = {}, {}, (), frozenset()       # away: the jobs whose ids nobody is told (`store_holds.rows`)
 
 
 def holders():
@@ -184,6 +185,7 @@ def holders():
         for r in rows:
             name = WHOLE if r["resource"] == LOOSE and r["amount"] > 1 else r["resource"]      # `needs`
             out.setdefault(name, []).append((live[r["job_id"]], r["task_id"]))
+        out.away = frozenset(r["job_id"] for r in rows if r["away"])
         out.rows, (out.want, out.have) = rows, store_holds.tables({r["resource"] for r in rows})
         return out
     out = {}
@@ -233,7 +235,8 @@ def _short(task_id, holds, held, queued, given):
                 continue        # taken by its own kind: the machines say who has them
         first = ahead[0] if ahead else None
         live = [(tid, j.id) for m in ms for j, tid in held.get(m, []) if tid != task_id or tid is None]
-        out.append((said, *live[0]) if live and (first is None or bare.fits(name, n) is None) else (said, first, None))
+        by = (AWAY, AWAY) if live and live[0][1] in held.away else live[0] if live else None
+        out.append((said, *by) if by and (first is None or bare.fits(name, n) is None) else (said, first, None))
     return out
 
 
@@ -272,7 +275,7 @@ def reason(blocked, levels=None):
             return f"waiting for {r}: there is less of it than the job wants"
         return f"waiting for {r}: behind {tid} ({levels[tid]})" if levels and tid in levels \
             else f"waiting for {r}: {tid} queued earlier"
-    return "; ".join(f"waiting for {r} (held by {tid or 'no task'}, job {jid})" if jid
+    return "; ".join(f"waiting for {r} (held by {tid})" if jid is AWAY else f"waiting for {r} (held by {tid or 'no task'}, job {jid})" if jid
                      else ahead(r, tid) for r, tid, jid in blocked)
 
 
@@ -321,8 +324,8 @@ def _report():
             known += f"  any of {', '.join(ms)}"
         lines.append(f"{r}{known}")
         for j, tid in held.get(r, []):
-            m = j.meta
-            lines.append(f"  held by {tid or '(no task)'} · job {j.id}" + (f" · {used[j.id]} {h['unit']}" if r in have else "") + f" · {j.status()} · since "
+            m, away = j.meta, j.id in getattr(held, "away", ())
+            lines.append("  held by " + (AWAY if away else f"{tid or '(no task)'} · job {j.id}") + (f" · {used[j.id]} {h['unit']}" if r in have else "") + f" · {j.status()} · since "
                          f"{m.get('started') or m.get('created') or '?'}")
         if r not in held and ms == [r]:
             lines.append("  free")

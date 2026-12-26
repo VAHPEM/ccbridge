@@ -95,7 +95,7 @@ class _Look:
 def _all():
     """{name: its row} of every queue."""
     kept = None if store_tasks._now.tx is not None else watch_round.kept()
-    if kept and "merge" in kept and time.monotonic() - kept["merge"][0] <= store_tasks.LOOK:
+    if kept and "merge" in kept and watch_round.holds(kept["merge"][0], store_tasks.LOOK):
         return kept["merge"][1]
     now = time.monotonic()
     got = {json.loads(r["doc"])["name"]: r for r in store_tasks.rows(_LOOK)}
@@ -113,9 +113,9 @@ def read(name):
 
 
 def _shown(row):
-    """The queue is on the lists of the person this process works for: of no private repository of somebody else."""
+    """The queue is on the lists of the person who reads (default: whose process this is): of no private repository of somebody else."""
     whose = set(json.loads(row["whose"]))
-    return not whose or whose == {orch_ident.person()}
+    return not whose or whose == {store_tasks._now.who or orch_ident.person()}
 
 
 def shown(name):
@@ -133,9 +133,11 @@ def _id(name):
     if got:
         return got[0]["key"][len(HEAD):]
     ids = [rid for rid, r in repoid.table().rows.items() if r.get("queue") == name] or [repoid.key(p) for p in repoid.named(name)]
-    if len(ids) == 1 and not store_tasks.rows("SELECT 1 AS x FROM kv WHERE key = %(k)s", {"k": HEAD + ids[0]}):
-        return ids[0]
-    return name                             # no repository of ours has it (or two do): the folder's name alone
+    if len(ids) == 1:
+        got = store_tasks.rows("SELECT doc ->> 'name' AS name FROM kv WHERE key = %(k)s", {"k": HEAD + ids[0]})
+        if not got or got[0]["name"] in (None, name):       # ours too when another writer made it since the first question
+            return ids[0]
+    return name                             # no repository of ours has it, or two do, or its row is another queue's: the folder's name alone
 
 
 # --- changing ----------------------------------------------------------------------------------------------------------

@@ -59,13 +59,14 @@ def test_pgstore_off_doctor_says_so_and_looks_no_further(tmp_path, monkeypatch):
 
 def test_pgstore_off_no_other_module_uses_the_store():
     """The modules that name it are the commands (`store`, `share`, `repo share` / `private`), `repo rename`, doctor,
-    the parser and config's check; whose process and whose plan it is, and the author of its commits (only with store=on); the log, tasks, plans, jobs with what lies beside them, the merge queue (only with store=on)."""
+    the parser and config's check; whose process and whose plan it is, and the author of its commits (only with store=on); the log, tasks, plans, jobs with what lies beside them, the merge queue, the board's pages (only with store=on)."""
     d = os.path.join(store_cluster.ROOT, "ccbridge")
     # both lists sorted, one name on a line: two branches that add a name do not meet
     ours = {
         "cli_store",
         "store",
         "store_backup",
+        "store_board",
         "store_brake",
         "store_drill",
         "store_eureka",
@@ -75,6 +76,8 @@ def test_pgstore_off_no_other_module_uses_the_store():
         "store_jobs",
         "store_jobstart",
         "store_kv",
+        "store_limit",
+        "store_live",
         "store_merge",
         "store_messages",
         "store_migrate",
@@ -99,6 +102,8 @@ def test_pgstore_off_no_other_module_uses_the_store():
                     found.add(f)
     assert found == {
         "ab_experiment.py",
+        "boardpages.py",
+        "boardrows.py",
         "box.py",
         "cli.py",
         "cli_admin.py",
@@ -113,6 +118,7 @@ def test_pgstore_off_no_other_module_uses_the_store():
         "config.py",
         "eureka_docs.py",
         "eureka_store.py",
+        "graphserver.py",
         "jobfind.py",
         "jobs.py",
         "jobstray.py",
@@ -121,6 +127,7 @@ def test_pgstore_off_no_other_module_uses_the_store():
         "localmodel.py",
         "logs.py",
         "logwho.py",
+        "mapfacts.py",
         "mergeq_store.py",
         "names.py",
         "names_store.py",
@@ -147,6 +154,7 @@ def test_pgstore_off_no_other_module_uses_the_store():
         "store_again.py",
         "store_back.py",
         "store_backup.py",
+        "store_board.py",
         "store_brake.py",
         "store_drill.py",
         "store_eureka.py",
@@ -159,6 +167,7 @@ def test_pgstore_off_no_other_module_uses_the_store():
         "store_jobs.py",
         "store_jobstart.py",
         "store_kv.py",
+        "store_live.py",
         "store_load.py",
         "store_load_more.py",
         "store_merge.py",
@@ -169,6 +178,7 @@ def test_pgstore_off_no_other_module_uses_the_store():
         "store_older.py",
         "store_people.py",
         "store_plans.py",
+        "store_public.py",
         "store_quiet.py",
         "store_repos.py",
         "store_routes.py",
@@ -181,7 +191,6 @@ def test_pgstore_off_no_other_module_uses_the_store():
         "termforget.py",
         "termrename.py",
         "termrepos.py",
-        "termwait.py",
         "traceon.py",
         "watch_cursor.py",
         "webpeople.py",

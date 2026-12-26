@@ -3,13 +3,15 @@
 neither the store nor its client is. Written by the trusted side with config `store` on (`write`; the board server calls it, step 4).
 
 - `tasks.json`: {"format", "written", "tasks": [{"id", "final", "line"}]}, a line as `task list` prints it.
-- `task-<id>.json`: {"format", "written", "id", "head", "spec", "decisions", "progress", "end"}: what `task show` prints, in its parts.
+- `task-<id>.json`: {"format", "written", "id", "head", "spec", "decisions", "progress", "end"}: what `task show` prints, in its parts; "rev" (`rev`):
+  which state of the rows it was made from, so the next board server finds the files that are behind.
 - `merge.json` (step 6b): {"format", "written", "queues": [{"name", "repo", "text"}]}: what `merge status` prints, without its log.
 - `resources.json` (step 6c): {"format", "written", "text"}: what `resources` prints.
 
 All are made by the commands' own functions (`cli_tasks.list_line`, `show_parts`, `orch_merge.status_of`, `resources.report`), so nothing is in them that the command would not say:
 no field of the document beside those, no message between orchestrators. Only the tasks on the lists of the person who writes: none that is
 hidden, none of another person's private repository; the file of one that left the lists goes."""
+import hashlib
 import os
 import time
 
@@ -37,12 +39,29 @@ def _at(name):
 
 
 # --- the trusted side ----------------------------------------------------------------------------------------------------
-def write(changed=None):
-    """Write the list, and the files of the tasks whose ids are in `changed`; None: of every open task and of an ended one that has none.
+def rev(revision):
+    """`store_board.revisions`' value of a task as its file has it."""
+    return hashlib.sha256(repr(revision).encode("utf-8")).hexdigest()[:16]
+
+
+def behind(revs):
+    """The ids of `revs` whose file is missing, unreadable, or made from another state of the rows."""
+    out = set()
+    for i, v in revs.items():
+        doc = jobs.read_json(_at(f"task-{i}.json"))
+        if not isinstance(doc, dict) or doc.get("rev") != rev(v):
+            out.add(i)
+    return out
+
+
+def write(changed=None, also=(), revs=None):
+    """Write the list, and the files of the tasks whose ids are in `changed`; None: of every open task, of an ended one that has none, and of
+    those in `also`. `revs`: `store_board.revisions()`, read before.
     Files of tasks that are on no list any more go first. Only with the store on; a worker is refused."""
     from . import cli_tasks, mergeq, orch_base, orch_merge, resources, tasks, watch_round
     if not tasks.on():
         return
+    from . import store_board
     orch_base.refuse_inside_worker()
     cfg, top = config.load(), config.home() / "public"
     top.mkdir(parents=True, exist_ok=True, mode=0o700)
@@ -58,11 +77,14 @@ def write(changed=None):
         queues = [(n, dict(st, **{k: [e for e in st[k] if e["task"] in on_lists] for k in ("queue", "results")})) for n, st in mergeq.states()]
         _put("merge.json", queues=[{"name": n, "repo": st.get("repo"), "text": orch_merge.status_of(n, st)} for n, st in queues])
         _put("resources.json", text=resources.report())
-        for t, r in zip(ts, rows):
-            if t.id in changed if changed is not None else not r["final"] or not _at(f"task-{t.id}.json").exists():
-                _put(f"task-{t.id}.json", id=t.id, **cli_tasks.show_parts(cfg, t),
-                     spec="\n".join(t.read("spec.md").splitlines()[:MOST])[:LONGEST],
-                     **{k: "\n".join(t.read(k + ".md").splitlines()[-MOST:])[-LONGEST:] for k in TEXTS[1:]})
+        due = [t for t, r in zip(ts, rows) if (t.id in changed if changed is not None else
+                                               not r["final"] or t.id in also or not _at(f"task-{t.id}.json").exists())]
+        texts = store_board.texts([t.id for t in due])
+        for t in due:
+            text = dict(texts.get(t.id) or {}, decisions=t.read("decisions.md"))
+            _put(f"task-{t.id}.json", id=t.id, **cli_tasks.show_parts(cfg, t), **({"rev": rev(revs[t.id])} if t.id in (revs or ()) else {}),
+                 spec="\n".join(text.get("spec", "").splitlines()[:MOST])[:LONGEST],
+                 **{k: "\n".join(text.get(k, "").splitlines()[-MOST:])[-LONGEST:] for k in TEXTS[1:]})
 
 
 def _put(name, **doc):

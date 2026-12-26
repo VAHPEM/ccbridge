@@ -1259,7 +1259,7 @@ How Terminal.app starts, keeps and names windows (macOS): `docs/macos/LESSONS.md
 - **A spec-overriding answer goes into spec.md too.** An independent reviewer sees only the spec and the diff, not the
   orchestrator's answer to a worker question. 11 Dec, W5-T8: the review flagged the `mergeq_restore_wait_max_min`
   DEFAULTS entry the orchestrator had asked for, an automatic round reverted it, and without it `config._load_user`
-  refuses the key (every command exits). **Rule:** add a Round note to spec.md whenever an answer overrides the spec.
+  refuses the key (every command exits). **Rule:** add a Round note (`ccbridge task round`) whenever an answer overrides the spec.
 
 ## Short names, Log tab Orchestrators, heads-ups (plan P49, 11 Dec 2026)
 - **Heads-up false positives seen live.** A worktree holding a staged `git merge main` was reported as changing main's
@@ -1458,7 +1458,7 @@ How Terminal.app starts, keeps and names windows (macOS): `docs/macos/LESSONS.md
 - **`auto_round` applies finished reviews by itself** (`orch_auto._review`): the orchestrator does not also run
   `review apply` (exception: a review that ended `needs_orchestrator`, see above).
 - **A review finding may need a file outside the write set.** The reviewer sees only spec + diff: answer the worker
-  and add a `## Round N` note to spec.md naming the extra file.
+  and add a Round note (`ccbridge task round`) naming the extra file.
 
 ## Orchestrators log readable (P60, 13 Dec 2026)
 - **Trap:** names in a log change over time.
@@ -1585,7 +1585,7 @@ Gone since 26 Dec 2026: the board on a phone, and with it every way to the board
 - **Trap:** a design change mid-task that a running job never sees.
 - **Showed up:** a job gets `spec.md` in its prompt when it starts (`orch_tasks.py`, `beacon_prompt(..., t.read("spec.md"))`);
   editing the file later changes nothing for the running job.
-- **Rule:** append a `## Round N` to the task's spec and restart the job (stop, then `task continue --note`).
+- **Rule:** add a Round note (`ccbridge task round`) and restart the job (stop, then `task continue --note`).
 
 
 ## REQ background runs (P63, Dec 2026)

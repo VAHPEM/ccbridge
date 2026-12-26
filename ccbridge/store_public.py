@@ -19,8 +19,9 @@ from . import box, config, jobs
 
 FORMAT = 1
 TEXTS = ("spec", "decisions", "progress")
-MOST = 400                      # lines kept of each text: the spec's first, the others' last
+MOST = 400                      # last lines kept of the decisions and the progress; the spec has no such limit: its Round notes stand at the end
 LONGEST = 100_000               # characters of one text
+CUT = 2                         # how `write` cuts the texts; one more at a change: the next board server then writes every file again (`rev`)
 NOTHING = " (in the box: the board server has written no public/tasks.json yet)"
 
 
@@ -40,8 +41,8 @@ def _at(name):
 
 # --- the trusted side ----------------------------------------------------------------------------------------------------
 def rev(revision):
-    """`store_board.revisions`' value of a task as its file has it."""
-    return hashlib.sha256(repr(revision).encode("utf-8")).hexdigest()[:16]
+    """`store_board.revisions`' value of a task as its file has it, with the way its texts were cut (`CUT`)."""
+    return hashlib.sha256(repr((CUT, revision)).encode("utf-8")).hexdigest()[:16]
 
 
 def behind(revs):
@@ -83,8 +84,15 @@ def write(changed=None, also=(), revs=None):
         for t in due:
             text = dict(texts.get(t.id) or {}, decisions=t.read("decisions.md"))
             _put(f"task-{t.id}.json", id=t.id, **cli_tasks.show_parts(cfg, t), **({"rev": rev(revs[t.id])} if t.id in (revs or ()) else {}),
-                 spec="\n".join(text.get("spec", "").splitlines()[:MOST])[:LONGEST],
+                 spec=_spec(text.get("spec", "")),
                  **{k: "\n".join(text.get(k, "").splitlines()[-MOST:])[-LONGEST:] for k in TEXTS[1:]})
+
+
+def _spec(text):
+    """The spec as the file keeps it: whole, or its first `LONGEST` characters and a last line that says so."""
+    if len(text) <= LONGEST:
+        return text
+    return text[:LONGEST] + f"\n… (cut at {LONGEST} characters: the rest is not in the box; ask the orchestrator for it)"
 
 
 def _put(name, **doc):

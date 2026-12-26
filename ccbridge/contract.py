@@ -161,7 +161,7 @@ def spec_text(spec, limit=16000):
     """The task's specification as `beacon_prompt` puts it in."""
     spec = (spec or "").strip() or "(no specification file; follow the checklist)"
     return spec if len(spec) <= limit else \
-        spec[:limit] + f"\n… (cut at {limit} characters; the rest is in the task's spec.md)"
+        spec[:limit] + f"\n… (cut at {limit} characters; the rest: `ccbridge task show <this task> --spec-lines 9999`)"
 
 
 def beacon_prompt(task_id, spec, limit=16000, note="", handoff="", logfilter=False, advice="", mast="", holds=(), node="builder", testenv=False, boxed=False):

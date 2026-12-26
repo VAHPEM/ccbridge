@@ -23,7 +23,7 @@ step: supervise
 nodes: orchestrator, app
 step: questions
 - Answer from the spec, Ve's answers, the evidence and the repository. On a judgment call decide, and say why: `ccbridge answer <task> <question> "<answer>" --why "<reason>"`.
-- If the answer changes the spec, also add it to the task's `spec.md` as a `## Round <n>` note, because a reviewer sees only the spec and the diff.
+- If the answer changes the spec, also add it to the spec as a `## Round <n>` note with `ccbridge task round <task> --file <file>`, because a reviewer sees only the spec and the diff.
 - An answer given while a job ends may go unread. Check that the next job saw it.
 - Pass a question to Ve only at a stop condition, and flag it with `ccbridge task ask-ve <task> "<question>"`. The rest of the work goes on.
 
@@ -47,7 +47,7 @@ step: verify
 ## new-finding
 nodes: orchestrator, app
 step: verify
-Turn each defect you find into a new problem, also when `task continue` says nothing is left for the worker; never reuse a finished one. First add a `## Round <n>` note to the task's `spec.md`. Then run `ccbridge problem add <task> "<title>" --rationale "..." --verify "<command>" --why "..."` and `ccbridge task continue <task> --note "..."`.
+Turn each defect you find into a new problem, also when `task continue` says nothing is left for the worker; never reuse a finished one. First add a `## Round <n>` note to its spec with `ccbridge task round <task> --file <file>`. Then run `ccbridge problem add <task> "<title>" --rationale "..." --verify "<command>" --why "..."` and `ccbridge task continue <task> --note "..."`.
 
 ## other-orchestrators
 nodes: orchestrator, app

@@ -66,6 +66,7 @@ from .orch_decisions import (  # noqa: F401,E402
     DECISION_WORDS, decision_words, split_checklist, checklist_markers, decide as plan_decide,
     table as decisions_table, rows as decisions_rows, plan_warnings, new_step_lines, req_cancel_lines
 )
+from .orch_round import task_round  # noqa: F401,E402
 from .orch_review import review_new, review_apply, review_skip, review_spec, review_checklist  # noqa: F401,E402
 from .orch_vlint import lint as verify_lint  # noqa: F401,E402
 from .orch_auto import auto_round, continue_ready  # noqa: F401,E402

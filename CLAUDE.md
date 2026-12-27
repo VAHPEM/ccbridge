@@ -8,7 +8,7 @@ Rules for one area are in `.claude/rules/<area>.md`; Claude Code loads each when
 
 ## Map
 
-Which file does what: `rg -n NAME docs/MAP.md`. Files are in `ccbridge/` unless a path is given.
+Which file does what: `rg -n NAME docs/MAP.md`; per module: `docs/map/`. Files are in `ccbridge/` unless a path is given.
 
 | file | area |
 |---|---|
@@ -49,7 +49,7 @@ A worker past about 150,000 tokens (Haiku: 90,000) records its evidence and ends
   flock.
 - **Detached processes**: `start_new_session`, no inherited pipes.
 - **At most 450 lines** per `ccbridge/*.py`, also in `ccbridge/macos/`.
-- A new module gets a row in `docs/MAP.md` and in `docs/ARCHITECTURE.md`.
+- A new module gets a row in `docs/MAP.md` and a heading in its area's file in `docs/map/`.
 
 ## Test
 

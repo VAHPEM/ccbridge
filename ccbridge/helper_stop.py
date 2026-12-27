@@ -163,14 +163,14 @@ class Stop:
             self.last[s] = now
             if self.until is None:                          # another signal is passed on, but wins no more time
                 self.until = now + GRACE_S
-            found, broke = {p.pid} if p.poll() is None else set(), None
+            found, broke, table = {p.pid} if p.poll() is None else set(), None, None
             try:
                 table = self.snapshot()
                 found = self._find(table) if table else found
             except Exception as e:  # noqa: BLE001 - nobody can look: CMD itself still gets the signal, and only then it is told
                 broke = e
             if s != signal.SIGINT or not _terminal_sent_it():
-                for pid in found:
+                for pid in _parents_first(found, table or {}):
                     proctree.signal_pid(pid, s)
             if broke:
                 raise broke
@@ -213,6 +213,16 @@ class Stop:
                 return
             time.sleep(0.05)
         self.kill(p)
+
+
+def _parents_first(found, table):
+    """In the order of a signal: a shell whose child ends before it goes on, and may end with 0 for a command that was stopped."""
+    def depth(pid):
+        n = 0
+        while pid in found and pid in table and n < len(table):
+            pid, n = table[pid][0], n + 1
+        return n
+    return sorted(found, key=depth)
 
 
 def _terminal_sent_it():

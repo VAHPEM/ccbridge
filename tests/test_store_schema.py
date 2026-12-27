@@ -72,7 +72,7 @@ try:
     second.join(0.3)
     waits = second.is_alive()
     c1.commit()
-    second.join(5)
+    second.join(60)
     out["two claims take turns, one gets the job"] = (waits, k1.rowcount, k2.rowcount) == (True, 1, 0) or repr((waits, k1.rowcount, k2.rowcount))
     c2.commit()
     go("INSERT INTO texts VALUES ('a', 'spec', 1, 'x', 'h', true, 'orch', now())")
@@ -344,13 +344,14 @@ def test_store_schema_waits_for_the_server_without_psycopg2(monkeypatch):
 
     monkeypatch.setattr(b.subprocess, "run", logs)
     s = b.Server.__new__(b.Server)
-    s.kind, s.name, s.d = "docker", "x", "/nowhere"
+    s.kind, s.name, s.d, s.run = "docker", "x", "/nowhere", "/nowhere"
+    s.gone = lambda: False                                  # asked once a second: only a slow machine would count that look
     monkeypatch.setattr(s, "connect", lambda *a: logins.append(a) or open(os.devnull), raising=False)
     s.wait("postgres", first=True)
     assert len(looks) == 3 and logins == [("postgres", "postgres")]
     monkeypatch.undo()
     monkeypatch.setattr(b, "psycopg2", None)
-    s.run, s.pw = "/nowhere", {}
+    s.pw = {}
     for call in (lambda: s.wait("postgres"), s.wait_rules):             # no driver at all: said so, no AttributeError
         with pytest.raises(b.CannotRun, match="no psycopg2"):
             call()

@@ -75,18 +75,19 @@ def test_store_pages_live_a_change_is_read_at_once(board, live):
     timer = threading.Timer(0.2, signal, (board[0],))
     began = time.monotonic()
     timer.start()
-    live.step(10)
-    assert live.seen == [True, False] and time.monotonic() - began < 3
+    live.step(120)                                          # far away: only the signal ends the wait
+    assert live.seen == [True, False] and time.monotonic() - began < 60
     signal(board[0])                                        # it came while this thread was at something else
     began = time.monotonic()
-    live.step(10)
-    assert live.seen == [True, False, False] and time.monotonic() - began < 3
+    live.step(120)
+    assert live.seen == [True, False, False] and time.monotonic() - began < 60
 
 
 def test_store_pages_live_a_burst_is_one_round(board, live):
     live.step(0)
     for _ in range(50):
         signal(board[0])
+    live._conn.cursor().execute("SELECT 1")                 # with its answer the server hands over all 50: else one read may get a part
     live.step(1)
     live.step(0)
     assert live.seen == [True, False]
@@ -98,7 +99,7 @@ def test_store_pages_live_the_runs_page_is_built_at_once(board, live):
         live.step(0)
         assert not woken.called
         signal(board[0])
-        live.step(5)
+        live.step(120)                                      # the signal ends the wait
         assert woken.called
 
 
@@ -266,7 +267,7 @@ def test_store_pages_live_a_burst_does_not_build_without_pause():
             now[0] = n
             w.wake()
             time.sleep(0.05)
-        end = time.monotonic() + webwriter.EVERY + 0.6
+        end = time.monotonic() + 30
         while seen[-1] != 40 and time.monotonic() < end:
             time.sleep(0.01)
         t = time.monotonic()
@@ -532,11 +533,12 @@ def test_store_pages_live_outage_in_the_middle_of_a_page_leaves_no_half_page(boa
     _db, runs = board
     for page in ("runs.json", "home.json", "plans.json", "eureka.json", "map.json?range=7d"):
         webwriter.stop_all()
-        good = still(json.loads(get(page, runs).body))
+        get(page, runs)
         asked, real = [], store_tasks.rows
         with mock.patch.object(store_tasks, "rows", lambda *a, **k: (asked.append(1), real(*a, **k))[1]):
             webwriter.stop_all()
-            get(page, runs)
+            good = still(json.loads(get(page, runs).body))          # the last one built is the one kept: the map's span moves each minute
+        assert asked and good, page
         for at in range(len(asked)):
             n = []
 

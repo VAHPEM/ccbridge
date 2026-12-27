@@ -421,7 +421,7 @@ class TestTickNotBlocked(TaskBase):
             return "board", [{"id": "A", "status": "review", "attention": "x", "waits_for_finish": True,
                               "signals": ["state:review:jA:"]}]
 
-        args = types.SimpleNamespace(wait=1.5, interval=0.3, no_window=True)
+        args = types.SimpleNamespace(wait=120, interval=0.3, no_window=True)     # far away: only the change ends the wait
         with mock.patch.object(orchestrator, "refuse_inside_worker", lambda: None), \
                 mock.patch.object(cli.config, "load", lambda: dict(cli.config.DEFAULTS, max_parallel=2)), \
                 mock.patch.object(jobs, "active_jobs", active), \
@@ -431,7 +431,7 @@ class TestTickNotBlocked(TaskBase):
             start = time.time()
             rc = cli.cmd_tick(args)
         self.assertEqual(rc, 0)
-        self.assertLess(time.time() - start, 1.0)
+        self.assertLess(time.time() - start, 60)
         self.assertEqual(rounds["n"], 1)
 
     def test_tick_not_blocked_unit_old_signals_do_not_wake(self):

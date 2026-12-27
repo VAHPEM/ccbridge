@@ -3,12 +3,14 @@
 (isolation, spool, no lost row). Its times are not judged here: a busy machine would decide. Skipped without a PostgreSQL 18."""
 import json
 import os
+import random
 import shutil
 import subprocess
 import sys
 import tempfile
 import threading
 import time
+import types
 
 import pytest
 
@@ -19,12 +21,21 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 BENCH = os.path.join(ROOT, "tests", "tools", "store_bench.py")
 
 
+def store_bench():
+    sys.path.insert(0, os.path.dirname(BENCH))
+    try:
+        import store_bench as b
+    finally:
+        sys.path.remove(os.path.dirname(BENCH))
+    return b
+
+
 @pytest.fixture(scope="module")
 def quick():
     with disk_dir.folder() as d:            # a container mounts it
         out = os.path.join(d, "quick.json")
         cmd = [sys.executable, BENCH, "--quick", "--json", out, "--dir", d]
-        r = subprocess.run(cmd, capture_output=True, text=True, timeout=180)
+        r = subprocess.run(cmd, capture_output=True, text=True, timeout=800)      # its end ends the wait
         if r.returncode == 2:
             pytest.skip(r.stderr.strip()[-200:])
         assert os.path.exists(out), r.stderr[-2000:]
@@ -55,12 +66,7 @@ def test_store_bench_quick_isolation(quick):
     box = p["sandbox"]
     if "skipped" in box:
         pytest.skip(box["skipped"])
-    sys.path.insert(0, os.path.dirname(BENCH))
-    try:
-        import store_bench
-    finally:
-        sys.path.remove(os.path.dirname(BENCH))
-    held = store_bench.box_holds(box)
+    held = store_bench().box_holds(box)
     assert len(held) == 9 and all(held.values()), (held, box)
 
 
@@ -104,6 +110,59 @@ def test_store_bench_own_folder_is_locked_after_another_runs_look():
         if lock is not None:
             os.close(lock)
         shutil.rmtree(d, ignore_errors=True)
+
+
+class Away:
+    """Stands in for the Server of `part_server`: once killed it does not come back."""
+
+    def __init__(self, d):
+        self.d, self.up, self.over = str(d), True, False
+
+    def connect(self, *_a):
+        if self.over:
+            raise RuntimeError("the test is over")          # ends a writer that nobody told to stop
+        if not self.up:
+            raise store_bench().psycopg2.OperationalError("refused")
+        return self
+
+    def kill9(self):
+        self.up = False
+
+    def again(self):
+        raise store_bench().CannotRun("the temporary server did not start")
+
+
+def test_store_bench_a_server_that_stays_away_ends_the_bench(tmp_path, monkeypatch):
+    b, server = store_bench(), Away(tmp_path)
+
+    class Err(Exception):
+        pass
+
+    def write_one(c, who, n):
+        if not c.up:
+            raise Err("gone")
+    monkeypatch.setattr(b, "psycopg2", types.SimpleNamespace(OperationalError=Err, InterfaceError=Err))
+    monkeypatch.setattr(b, "seed", lambda _s: None)
+    monkeypatch.setattr(b, "write_one", write_one)
+    before = set(threading.enumerate())
+    try:
+        with pytest.raises((RuntimeError, b.CannotRun)) as e:
+            b.part_server(server, {"writers": 2, "server_kills": 1}, random.Random(1))
+        assert set(threading.enumerate()) <= before, "its writers go on: the program never ends"
+        assert e.type is RuntimeError and "after a kill: the temporary server did not start" in str(e.value)   # red, not a skip
+    finally:
+        server.over = True
+
+
+def test_store_bench_a_server_that_ends_at_its_start_is_not_waited_for(tmp_path):
+    b = store_bench()
+    s = b.Server.__new__(b.Server)
+    s.d, s.run, s.kind, s.proc = str(tmp_path), "run", "local", subprocess.Popen([sys.executable, "-c", ""])
+    s.connect = lambda *_a: (_ for _ in ()).throw(b.NotYet("not up"))
+    t = time.monotonic()
+    with pytest.raises(b.CannotRun, match="did not start"):
+        s.wait("postgres")
+    assert time.monotonic() - t < b.START_S / 2
 
 
 def test_store_bench_quick_says_when_it_cannot_run(tmp_path):

@@ -374,10 +374,10 @@ def pane_start(repo, pane, d, fresh, restart, prelude, asked=None):
         label = talk(sid)
     if {talk(sid), label} == {ident(name or MAIN)}:
         return name, fresh, restart, prelude
-    from . import termrestart
+    from . import termrecord, termrestart
     note = (restart or {}).get("message") or termrestart.rearm(pane, "its repository uses another Claude account now", asked, d)
     return name, True, {"mode": "summary", "handoff": "", "message": note}, \
-        prelude and prelude.replace(b"same conversation", b"new conversation: another Claude account")
+        termrecord.renamed(prelude, b"new conversation: another Claude account")
 
 
 def pane_started(cmd, name):

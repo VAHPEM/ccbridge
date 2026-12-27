@@ -18,7 +18,7 @@
 (function () {
   "use strict";
   const node = typeof module !== "undefined" && module.exports;
-  const PARTS = ["select", "core", "menu", "repos", "top", "conn", "keys", "pace", "card", "poll", "keep"];                // the view's parts in order, after "base"
+  const PARTS = ["select", "core", "menu", "accounts", "repos", "top", "conn", "keys", "pace", "card", "poll", "keep"];                // the view's parts in order, after "base"
   let L = null;                                                        // term_base.js's shared object, once all registered
 
   /** env: document, window, fetch, setTimeout, clearTimeout, openPane, ResizeObserver, loadAsset(url) -> Promise,
@@ -154,7 +154,7 @@
       if (!first && key === S.key) { focusWanted(); return; }
       S.key = key;
       renderList();
-      if (first) { A.watchMachine(true); A.readMachine(); loadRepos(); ensureAdapter(); }
+      if (first) { A.watchMachine(true); A.readMachine(); loadRepos(); A.loadAccounts(true); ensureAdapter(); }
       sync();
     }
     /** Leaving the Terminal route: every socket is closed (the panes keep running on the server). */

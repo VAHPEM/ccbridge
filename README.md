@@ -735,7 +735,8 @@ threshold restart and pane attribution".
 
 **The Restart button, and why `/restart` does not help.** Beside either yellow "rules updated" line there is a
 **Restart** button: it stops the pane and starts it again with the same conversation (what Stop, then Start does), and
-the yellow line goes away. It always asks first, at once, with what the page knows: a turn, subagents or a background
+the yellow line goes away. When its repository uses another Claude account since then, a new conversation begins, and the
+question says so. It always asks first, at once, with what the page knows: a turn, subagents or a background
 command that runs, a question that waits for your answer, something you typed and did not send. The pane's state is
 read again behind the question and its text follows; after your answer it is read once more, and a new reason is asked
 about again. A pane whose `ccbridge watch` was armed gets the same first message as after an automatic restart (also
@@ -1426,6 +1427,13 @@ loaded through `ccbridge/ext.py`, config `plugins.mast`); the full text: `~/ccbr
 
 A repository can use another Claude account than the one you signed in with first. That first one is called `main`. Without a second account
 nothing changes. Linux only.
+
+In the app: the **Terminal** tab shows the account's name beside each repository's name. Click it, choose another account, and the app asks once, with what will
+happen: idle panes go over within minutes and busy ones after their turn, each with a new conversation; a job that works ends on the old account; a job that only
+waits at the limit is stopped and its task goes on with the new account. At a usage limit **Needs you** has a button for each other account that is not known to
+be at its limit too, with a tick box per repository. The **Machine** page lists the accounts: email, state, when the limit resets, the repositories, and what is still
+missing with the command to copy. Only the app's own window can change an account; when a pane, a job or a chat opened that window, close it and open it from
+its icon. Adding and removing an account and the default are commands:
 
 ```
 ccbridge account add work                     # makes the folder and prints your steps: sign in, set up, trust each repository

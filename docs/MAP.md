@@ -38,7 +38,7 @@ A new `ccbridge/*.py` gets a row here and a heading there, one in `macos/` a row
 | `accountlimit.py` | the usage limit of each Claude account: what it holds back, the jobs `account use` frees, the "Needs you" items |
 | `termsess.py` `termctx.py` `termrestart.py` `termasleep.py` `termlimit.py` `termagents.py` `termnext.py` `termctxrestart.py` `ctxsched.py` `termscan.py` `termhook.py` `termask.py` `termhandoff.py` `termwait.py` `termnotify.py` `ntfy.py` `termidle.py` `termpoll.py` | panes, poll |
 | `termrecord.py` `termrestore.py` `termclose.py` | restore; close |
-| `webterm.py` `webterm_control.py` | `/api/term/*`, control |
+| `webterm.py` `webterm_control.py` `webterm_accounts.py` | `/api/term/*`, control, the Claude account of each repository |
 | `term_server.py` `term_start.py` `boardforward.py` | terminal server: itself, its start and watch, the board's way to it |
 | `boardpeople.py` `webpeople.py` | who the people are and where their terminals; what of the pages is per person |
 | `termauth.py` | logins |

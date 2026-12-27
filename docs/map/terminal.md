@@ -479,7 +479,8 @@ flag), `pane_args` (for `termlaunch.describe` and `eureka_launch.command`, new a
   hidden textarea once, as DELs and new text (WebKit's U+00A0 for a space at the end counts as a space, one in the event's own text stays); text dropped on the terminal goes out as a paste).
 - View parts, `L.parts.push((A) => ...)`, run in order by `createTerm`: `term_select.js` (`termSelect(t, elem)`, called by the adapter: a plain drag selects also where the program tracks the mouse,
   the copy key takes the text of the release; see "Scrolling"; `tests/test_term_select.py`), `term_core.js` (state `S`, elements, skeleton, API calls, adapter, theme), `term_menu.js` (confirm, "+"
-  menu, keys), `term_repos.js` (repo list, new, delete), `term_conn.js` (the pane's stream (`openPane`), fit, start / stop), `term_keys.js` (`fontSize`; `holdBack`, put on before the adapter, drops
+  menu, keys), `term_accounts.js` (the Claude account on a repository's row),
+  `term_repos.js` (repo list, new, delete), `term_conn.js` (the pane's stream (`openPane`), fit, start / stop), `term_keys.js` (`fontSize`; `holdBack`, put on before the adapter, drops
   the repeats of a held Backspace once another key came, and guards against a stalled pane: once 8 Backspaces got no output, a held one repeats only every 250 ms until there is output; any output lets
   all through, so a program that needs e.g. 50 ms for each key and draws each one keeps a backlog; a separate press always passes; `tests/test_term_ime.py`), `term_pace.js` (output in step: while the
   page's panes print much, held briefly and written joined, order and callbacks kept; a `reset` drops what is held; an echo, a replay and a new pane's first 2 s never held; `firstScreen`: the other

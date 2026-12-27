@@ -4,7 +4,7 @@ With ATTACK_OUT (the demos) each attack writes DEFECT or FIXED there; without it
 import json, os, socket, struct, threading, time
 import pytest
 import door_case
-from ccbridge import boardsock, mergeq, orch_ident, store, store_door, store_door_client, store_door_switch, store_freeze, store_kv, store_messages, store_people, store_tasks, tasks
+from ccbridge import boardsock, mergeq, orch_ident, store, store_door, store_door_client, store_door_switch, store_freeze, store_kv, store_merge, store_messages, store_people, store_tasks, tasks
 from test_store_door import door            # noqa: F401
 from test_store_door_rights import two, BO  # noqa: F401
 
@@ -202,6 +202,35 @@ def test_merge_batch(two, tmp_path):
     after = _state(two.db)
     print(r)
     out(before["batches"] != after["batches"], f"batch: {before['batches']} -> {after['batches']}; events {row(two.db, 'SELECT person, text FROM events WHERE kind = %s', 'merge')}")
+
+
+@pytest.mark.parametrize("what", ["of ve's failed task", "of no task", "no commit", "taken back"])
+def test_merge_red_main(two, tmp_path, what):
+    """`red_main`: who says so first silences it for everybody else, so it takes a failed task of one's own (`next_back._first`)."""
+    from ccbridge import mergeq
+    p, t = victim(tmp_path)
+    _queue(t.id)
+    with store_door_switch.core_thread():
+        def fails(st):
+            st["results"][0].update(state="failed")
+            if what == "taken back":
+                st["red_main"] = {"head": "b" * 40, "key": "back:red:1", "ts": time.time()}
+        mergeq.update("proj", fails)
+        was = mergeq.read("proj")
+    new = {"head": "x" if what == "no commit" else "a" * 40, "key": "back:red:99" if what == "of no task" else f"back:red:{was['results'][0]['seq']}", "ts": time.time()}
+
+    def forge(a):
+        st = dict(a[0], red_main=new)
+        if what == "taken back":
+            del st["red_main"]
+        return [st]
+    with two():
+        r = Wire().change("store_merge.update", ["proj", F0], fn=forge)
+    with store_door_switch.core_thread():
+        now = mergeq.read("proj")
+    print(r)
+    assert "error" in r
+    out(now.get("red_main") != was.get("red_main"), f"main is said to be red: {now.get('red_main')}")
 
 
 def test_merge_outside(two, tmp_path):
@@ -510,3 +539,75 @@ def test_core_restarted_after_commit(door, tmp_path, monkeypatch):
     monkeypatch.setattr(store_door._Line, "say", say)
     store_kv.change("ve/x", lambda d: {"n": (d or {"n": 0})["n"] + 1})
     assert row(door, "SELECT doc::text FROM kv WHERE key = 've/x'") == [('{"n": 1}',)]
+
+
+def test_id_with_a_newline(two, tmp_path):
+    """The ids handed on in a transaction are a list, and no id reads as two of them."""
+    p, t = victim(tmp_path)
+    look = "SELECT id, person, repo, version FROM tasks WHERE id = %s"
+    before = row(two.db, look, t.id)
+
+    def args():
+        return [{"~x": 1}, {"row": None, "there": None, "key": before[0][2], "name": "x", "old": str(tmp_path / "no"), "new": str(tmp_path / "no2"),
+                            "tasks": [{"id": t.id, "repo": "elsewhere", "updated": {"~d": "2001-01-01T00:00:00+00:00"}}]}, "bo"]
+    with two():
+        assert "error" in Wire().change("store_people.put_back", args())
+        w = Wire()
+        assert "xid" in w.ask({"begin": "store_tasks.transaction"})
+        said = [w.ask({"call": name, "args": a}) for name, a in (
+            ("store_tasks.save", [draft("p-bo", mode="plan", status="active")]),
+            ("store_tasks.save", [draft("t-bo\n" + t.id, plan="p-bo")]),
+            ("store_people.give", [{"~x": 1}, "p-bo", "ve", "bo"]),
+            ("store_people.put_back", args()))]
+        said.append(w.ask({"commit": 1}))
+    after = row(two.db, look, t.id)
+    out(after != before, f"ve's task after bo's change: {before} -> {after}")
+    assert "error" not in said[0] and "is no id ccbridge makes" in str(said[1]), said
+
+
+@pytest.mark.parametrize("tid", ["", "a b", "a:b", "../x", "REQ-7", "G-1", "t-bo\n", "x" * 151])
+def test_ids_are_plain(two, tid):
+    with two():
+        r = Wire().change("store_tasks.save", [draft(tid)])
+    assert "error" in r and not row(two.db, "SELECT 1 FROM tasks WHERE id = %s", tid), r
+
+
+def test_given_ids_are_a_list(two):
+    """Handed-on ids with every separator stay one id each, and no id at all was never handed on: a bare job of another person's stays theirs."""
+    ids = ["a\nb", 'c","d', "e"]
+    got = row(two.db, "SELECT set_config('ccbridge.given', to_jsonb(%s::text[])::text, true), door_given('a'), door_given('d'), door_given('e'), door_given(%s), door_given(NULL)", ids, ids[0])
+    assert got[0][1:] == (False, False, True, True, False)
+
+
+def _ref(tid, ref, **more):
+    return Wire().change("store_door_rights.change_row", ["tasks", tid, 1, F0, None], fn=lambda a: (a, {}, [
+        dict({"kind": "decision", "from_role": "orchestrator", "text": "x", "trust": "orchestrator", "ref": ref}, **more)]))
+
+
+def test_the_name_of_an_event_is_taken(two, tmp_path):
+    """The queue says once that main moved: nobody else takes the name of that event before."""
+    p, t = victim(tmp_path)
+    _queue(t.id)
+    rid = row(two.db, "SELECT key FROM kv WHERE key LIKE 'mergeq/%%'")[0][0].partition("/")[2]
+    with two():
+        assert "error" not in Wire().change("store_tasks.save", [draft("t-bo")])
+        r = _ref("t-bo", f"merge:{rid}:b2")
+    for n in (2, 3):
+        with store_door_switch.core_thread():
+            store_merge.update("proj", lambda st: st.update(running={"id": f"b{n}", "entries": []}))
+            store_merge.update("proj", lambda st: st["running"].update(ff={"branch": "main", "head": "f" * 40, "commits": [f"commit{n}"]}))
+            store_merge.update("proj", lambda st: st.update(running=None))
+    said = [x[0] for x in row(two.db, "SELECT text FROM events WHERE kind = 'merge' AND text LIKE '%%merged into%%' ORDER BY id")]
+    assert any(s.startswith("b3: merged into main") for s in said), said
+    out(not any(s.startswith("b2: ") for s in said), f"b2 and b3 were merged, bo had taken b2's event name; the queue's log says {said}")
+    assert "of an event is never a caller's" in r["error"]["text"], r
+
+
+@pytest.mark.parametrize("ref", ["usage:j-ve:s:m", "spool:j-ve:1", "spool-refused:x", "import:people", "again:home:1", "msg:m-ve", "log:x", "ask:" + "0" * 32 + "\n", ""])
+def test_no_name_of_the_cores_is_a_callers(two, ref):
+    with two():
+        assert "error" not in Wire().change("store_tasks.save", [draft("t-bo")])
+        for kind in ("decision", "usage"):
+            r = _ref("t-bo", ref, kind=kind)
+            assert "error" in r and not row(two.db, "SELECT 1 FROM events WHERE ref = %s", ref), r
+        assert "error" not in _ref("t-bo", "log:" + "0" * 32)

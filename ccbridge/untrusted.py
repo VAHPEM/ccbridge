@@ -273,6 +273,8 @@ def hold_check(t, new, no_mast=False, why=""):
     d = t.data
     added = sorted((LAB_HOLDS & set(new)) - set(d.get("holds") or ()))
     rec = d.get("mast_auto") or None
+    if added and d.get("had_labhand") and not d.get("allow_labhand"):
+        raise MastRefused(f"task {t.id} gave its lab access back: lab work again needs a new task")
     if no_mast and len((why or "").strip()) < MIN_WHY:
         raise MastRefused(f'--no-mast needs --why "<reason>" (at least {MIN_WHY} characters): the opt-out is '
                           "recorded")

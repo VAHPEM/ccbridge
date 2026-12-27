@@ -138,9 +138,10 @@ def key_of(name):
     return got[0]["key"] if got else None
 
 
-def taken(rid):
-    """A queue has this id."""
-    return bool(store_tasks.rows("SELECT 1 AS x FROM kv WHERE key = %(k)s", {"k": HEAD + rid}))
+def taken(rid, name):
+    """The row of this id is the queue of another name than `name`."""
+    got = store_tasks.rows("SELECT doc ->> 'name' AS name FROM kv WHERE key = %(k)s", {"k": HEAD + rid})
+    return bool(got) and got[0]["name"] not in (None, name)
 
 
 def _id(name):
@@ -149,12 +150,9 @@ def _id(name):
     if got:
         return got[len(HEAD):]
     ids = [rid for rid, r in repoid.table().rows.items() if r.get("queue") == name] or [repoid.key(p) for p in repoid.named(name)]
-    if len(ids) == 1 and not taken(ids[0]):
+    if len(ids) == 1 and not taken(ids[0], name):       # ours too when another writer made its row since the first question
         return ids[0]
-    got = key_of(name) if len(ids) == 1 else None       # taken since the first look: by the first writer of this very queue?
-    if got:
-        return got[len(HEAD):]
-    return name                             # no repository of ours has it (or two do): the folder's name alone
+    return name                             # no repository of ours has it, or two do, or its row is another queue's: the folder's name alone
 
 
 # --- changing ----------------------------------------------------------------------------------------------------------

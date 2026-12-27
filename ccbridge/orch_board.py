@@ -3,7 +3,7 @@
 import os
 import time
 
-from . import (apiday, boardrows, config, digest, eureka_sleep, eureka_store, ext, helper_quiet, jobs, jobtokens, ledgerio, logs, orch_decisions, orch_quiet,
+from . import (api_rest, apiday, boardrows, config, digest, eureka_sleep, eureka_store, ext, helper_quiet, jobs, jobtokens, ledgerio, logs, orch_decisions, orch_quiet,
                orch_reqclose, orch_reqtasks, names, orch_headsup, pause, pause_step, repoid_now, resources, review_need, small_path, stopall, stream, tasks, tmpspace, watch_round)
 from .orch_base import OrchestratorError, ledger_state
 from .orch_tasks import start_task
@@ -337,10 +337,10 @@ def usage_warning(views):
             + f"; resets {last['usage']['when']}): new jobs would hit the same limit, start none before then")
 
 
-def usage_waits(cfg):
+def usage_waits(cfg, every=None):
     """[{"id", "usage"}] of every task whose live job waits for the usage limit now (`ccbridge doctor`)."""
     out = []
-    for t in tasks.all_tasks():
+    for t in tasks.all_tasks() if every is None else every:
         j, run = t.last_job, t.data.get("beacon_run")
         if run and j and j.meta.get("kind") == "beacon" and t.status() == "running":
             lim = digest.usage_limit(run)
@@ -389,7 +389,7 @@ def _tick_items(cfg, window, only=None, factory=True):
         started += more
     from . import orch_person
     # a live job waiting for the usage limit: a job started now on the same account would hit the same wall
-    walls = apiday.Walls(cfg, usage_waits(cfg))
+    walls = api_rest.Walls(cfg, usage_waits(cfg))
     for t in [] if held else resources.queued_ordered(cfg=cfg):     # arbiter's order; a start re-checks under the lock
         if t.status() != "queued" or (only is not None and not only(t)) or not orch_person.mine(t):
             continue

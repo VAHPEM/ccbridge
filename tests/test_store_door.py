@@ -4,7 +4,7 @@ the kernel names, each as one transaction, and only those on the list."""
 import pytest
 
 import door_case
-from ccbridge import box, orch_base, orch_ident, store, store_door_client, store_door_switch, store_door_wire, store_kv, store_plans, store_repos, store_tasks, tasks
+from ccbridge import box, orch_base, orch_ident, repoid, store, store_door_client, store_door_switch, store_door_wire, store_kv, store_plans, store_repos, store_tasks, tasks
 
 
 def who():
@@ -93,3 +93,42 @@ def test_store_door_no_id_leads_out_of_the_folders(door):
     for bad in ("../x", "", ".", "a/b", 3):
         with pytest.raises(store_door_wire.Bad):
             store_door_wire.unpack({"~task": bad})
+
+
+def test_store_door_the_list_of_repositories_is_asked_again_only_when_it_changed(door, tmp_path, monkeypatch):
+    """The core says so with its answer: a change of anything else costs the caller's next look no question (a tick makes several)."""
+    monkeypatch.setattr(repoid, "FRESH", float("inf"))
+    asked, real = [], store_repos.rows
+    monkeypatch.setattr(store_repos, "rows", lambda: (store_door_switch.away() and asked.append(1)) or real())          # not the core's own looks
+    core, count = [0], store_repos._count                   # the caller's own count, apart from the core's in this same process
+    monkeypatch.setattr(store_repos, "_count", core)
+    monkeypatch.setattr(store_repos, "changes", lambda: count[0])
+    monkeypatch.setattr(store_door_client, "_moved", lambda moved=store_door_client._moved: _apart(moved, core, count))
+    t = tasks.new_task("One", repo=str(tmp_path))
+    t.save()                                                # it meets its repository
+    before = count[0]
+    repoid.table()
+    del asked[:]
+    store_kv.change("ve/x", lambda d: {"n": 1})
+    with tasks.together([t]):
+        t.update(a=1)
+    repoid.table()
+    assert not asked and count[0] == before > 0
+    a, b = tmp_path / "a", tmp_path / "b"
+    a.mkdir(), b.mkdir()
+    store_repos.meet(str(a))
+    assert str(a) in str(repoid.table().rows) and len(asked) == 1
+    with tasks.together([t]):
+        store_repos.meet(str(b))
+        t.update(a=2)
+    assert str(b) in str(repoid.table().rows) and len(asked) == 2
+
+
+def _apart(moved, core, count):
+    """`_moved` counts for the caller."""
+    was = core[0]
+    here = store_door_client._here.repos
+    moved()
+    if here:
+        core[0] = was
+        count[0] += 1

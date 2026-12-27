@@ -18,7 +18,10 @@ CREATE FUNCTION door_no(what text, whose text) RETURNS void LANGUAGE plpgsql AS 
 CREATE FUNCTION door_never(what text) RETURNS void LANGUAGE plpgsql AS $$
   BEGIN RAISE insufficient_privilege USING MESSAGE = what; END $$;
 CREATE FUNCTION door_given(item text) RETURNS boolean LANGUAGE sql STABLE AS $$     -- handed on in this very transaction
-  SELECT item = ANY (string_to_array(coalesce(current_setting('ccbridge.given', true), ''), E'\n')) $$;
+  SELECT coalesce(coalesce(nullif(current_setting('ccbridge.given', true), ''), '[]')::jsonb ? item, false) $$;
+CREATE FUNCTION door_id(item text, form text) RETURNS void LANGUAGE plpgsql AS $$   -- a caller makes ids: plain ones, that hold no separator of anything
+  BEGIN
+    IF (item ~ form AND length(item) <= 150) IS NOT TRUE THEN PERFORM door_never(format('%s is no id ccbridge makes', to_json(left(item, 80)))); END IF; END $$;
 CREATE FUNCTION door_whose(name text) RETURNS text LANGUAGE sql IMMUTABLE AS $$     -- `orch_ident.person_of`
   SELECT CASE WHEN name ~ '^[a-z][a-z0-9]{0,15}:.' AND split_part(name, ':', 1) NOT IN ('app', 'repo', 'ccbridge') THEN split_part(name, ':', 1) ELSE 've' END $$;
 CREATE FUNCTION door_task(item text) RETURNS void LANGUAGE plpgsql AS $$
@@ -55,6 +58,7 @@ CREATE FUNCTION door_tasks() RETURNS trigger LANGUAGE plpgsql AS $$
   DECLARE me text := door_me(); new_ boolean := TG_OP = 'INSERT'; BEGIN
     IF new_ THEN
       IF NEW.person <> me THEN PERFORM door_no(NEW.id, NEW.person); END IF;
+      PERFORM door_id(NEW.id, '^(?!(G|REQ|I)-[0-9]+$)[A-Za-z0-9][A-Za-z0-9._-]*$');         -- nor one of a goal, REQ or idea: texts and notes know both by id
     ELSE
       IF OLD.person <> me AND NOT door_given(OLD.id) AND NOT (NEW.person = me AND EXISTS (       -- a plan one gave away and nobody took yet comes back
           SELECT 1 FROM tasks t LEFT JOIN tasks o ON o.id = t.review_of JOIN tasks p ON p.id IN (t.id, t.plan_id, o.plan_id) AND p.kind = 'plan'
@@ -66,7 +70,7 @@ CREATE FUNCTION door_tasks() RETURNS trigger LANGUAGE plpgsql AS $$
         IF (OLD.id, OLD.doc, OLD.state, OLD.plan_id, OLD.review_of, OLD.repo, OLD.owner) IS DISTINCT FROM
            (NEW.id, NEW.doc, NEW.state, NEW.plan_id, NEW.review_of, NEW.repo, NEW.owner) THEN
           PERFORM door_never(OLD.id || ' changes hands as it is, nothing else of it changes with that'); END IF;
-        PERFORM set_config('ccbridge.given', concat_ws(E'\n', nullif(current_setting('ccbridge.given', true), ''), OLD.id), true);
+        PERFORM set_config('ccbridge.given', (coalesce(nullif(current_setting('ccbridge.given', true), ''), '[]')::jsonb || to_jsonb(OLD.id))::text, true);
         RETURN NEW; END IF; END IF;
     IF new_ OR (NEW.plan_id, NEW.doc -> 'plan') IS DISTINCT FROM (OLD.plan_id, OLD.doc -> 'plan') THEN
       PERFORM door_task(NEW.plan_id), door_task(NEW.doc ->> 'plan'); END IF;
@@ -83,6 +87,7 @@ CREATE FUNCTION door_jobs() RETURNS trigger LANGUAGE plpgsql AS $$
   DECLARE me text := door_me(); BEGIN
     IF TG_OP = 'INSERT' THEN
       IF NEW.person <> me THEN PERFORM door_no(NEW.id, NEW.person); END IF;
+      PERFORM door_id(NEW.id, '^[A-Za-z0-9][A-Za-z0-9._-]*$');
     ELSIF NEW.person <> OLD.person THEN                                     -- a queued one goes along with its task (`give`)
       IF NOT door_given(OLD.task_id) OR OLD.state <> 'queued' OR OLD.doc <> NEW.doc THEN PERFORM door_no(OLD.id, OLD.person); END IF;
       RETURN NEW;
@@ -125,6 +130,7 @@ CREATE FUNCTION door_wishes() RETURNS trigger LANGUAGE plpgsql AS $$        -- g
   DECLARE me text := door_me(); r jsonb := to_jsonb(NEW); BEGIN
     IF TG_OP = 'UPDATE' AND OLD.person <> me THEN PERFORM door_no(OLD.id, OLD.person); END IF;
     IF NEW.person <> me THEN PERFORM door_no(NEW.id, NEW.person); END IF;
+    IF TG_OP = 'INSERT' THEN PERFORM door_id(NEW.id, '^(G|REQ|I)-[1-9][0-9]*$'); END IF;
     PERFORM door_doc(NEW.doc, NEW.person), door_owner(r ->> 'owner'), door_wish(r ->> 'goal_id'), door_wish(NEW.doc ->> 'goal');
     RETURN NEW; END $$;
 CREATE TRIGGER door BEFORE INSERT OR UPDATE ON goals FOR EACH ROW WHEN (current_user = 'factory_door') EXECUTE FUNCTION door_wishes();
@@ -136,7 +142,7 @@ CREATE FUNCTION door_messages() RETURNS trigger LANGUAGE plpgsql AS $$
     IF NEW.sender = 'ccbridge' OR NEW.kind = 'system' AND NEW.sender <> door_me() || ':ccbridge' THEN PERFORM door_never('a message of ccbridge itself is never a caller''s'); END IF;
     IF NEW.person <> door_me() THEN PERFORM door_no('that message', NEW.person); END IF;
     IF NEW.doc ->> 'from' IS DISTINCT FROM NEW.sender OR NEW.doc ->> 'kind' IS DISTINCT FROM NEW.kind THEN PERFORM door_never('a message''s document names its sender and kind'); END IF;
-    PERFORM door_owner(NEW.sender);
+    PERFORM door_owner(NEW.sender), door_id(NEW.id, '^[A-Za-z0-9][A-Za-z0-9._-]*$');
     RETURN NEW; END $$;
 CREATE TRIGGER door BEFORE INSERT ON messages FOR EACH ROW WHEN (current_user = 'factory_door') EXECUTE FUNCTION door_messages();
 
@@ -149,6 +155,10 @@ CREATE FUNCTION door_events() RETURNS trigger LANGUAGE plpgsql AS $$
       IF NEW.trust = 'ccbridge' THEN PERFORM door_never('only ccbridge itself writes an event with its own trust'); END IF;
       IF NEW.at <> now() AND NEW.kind <> 'usage' OR NEW.at > now() THEN PERFORM door_never('an event is written when it happens'); END IF;
       IF num_nonnulls(NEW.closed_at, NEW.closed_by) > 0 THEN PERFORM door_never('a new event is open'); END IF;
+      IF NOT (NEW.ref IS NULL OR NEW.ref ~ '^(ask|req-ask|log|mergeq-line):[0-9a-f]{32}$'      -- a name says a thing once: a caller takes none that is the core's or another's
+          OR NEW.kind = 'usage' AND coalesce(starts_with(NEW.ref, 'usage:' || NEW.job_id || ':'), false)
+          OR EXISTS (SELECT 1 FROM messages WHERE 'msg:' || id = NEW.ref AND person = me)) THEN
+        PERFORM door_never(format('the name %s of an event is never a caller''s', to_json(left(NEW.ref, 80)))); END IF;
       IF EXISTS (SELECT 1 FROM repos WHERE key = NEW.repo AND person <> me) THEN PERFORM door_never('that is a private repository of somebody else'); END IF;
       PERFORM door_actor(NEW.actor);
     ELSIF OLD.closed_at IS NOT NULL OR OLD.kind NOT IN ('needs-ve', 'question', 'proposal') THEN PERFORM door_never('that event is not open');

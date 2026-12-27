@@ -9,7 +9,8 @@ def cmd_plan_new(args):
     cfg = config.load()
     text = read_text_arg(args.checklist, "checklist") if args.checklist else None
     title = args.title or title_of(text or "", "plan")
-    t, lines = orchestrator.create_plan(cfg, title, text, workdir=args.workdir, run=args.run, sets=args.set or [])
+    t, lines = orchestrator.create_plan(cfg, title, text, workdir=args.workdir, run=args.run, sets=args.set or [],
+                                       goal=getattr(args, "goal", None))
     print("\n".join(lines))
     print(f"  dossier {t.dir}")
     print(cli_names.line(t))
@@ -117,6 +118,24 @@ def cmd_plan_give(args):
     return 0
 
 
+def cmd_plan_take(args):
+    from . import orch_take
+    print("\n".join(orch_take.take(config.load(), dry_run=args.dry_run)))
+    return 0
+
+
+def cmd_plan_refuse(args):
+    from . import orch_take
+    print("\n".join(orch_take.refuse(config.load(), args.ref, args.why, clear=args.clear)))
+    return 0
+
+
+def cmd_plan_keep(args):
+    from . import orch_take
+    print("\n".join(orch_take.keep(args.plan, args.why, clear=args.clear)))
+    return 0
+
+
 def cmd_plan_next(args):
     print("\n".join(orchestrator.plan_next(args.plan, args.text)))
     return 0
@@ -194,6 +213,22 @@ def add_plan_parsers(psub):
     p.add_argument("person", help="a person's id (any orchestrator of theirs then adopts it) or a name of theirs, like ana:app:x")
     p.add_argument("--why", help="told to the new owner, logged in decisions.md")
     p.set_defaults(fn=cmd_plan_give)
+    p = psub.add_parser("take", help="a free pane (1-6) goes on with the next plan or locked goal of its repository "
+                        "(README \"A free pane takes the next plan\")")
+    p.add_argument("--dry-run", action="store_true", help="list the candidates in order and what was left out, each with "
+                   "its reason; change nothing")
+    p.set_defaults(fn=cmd_plan_take)
+    p = psub.add_parser("refuse", help="this pane gives a plan or goal back and is not offered it again, other panes only "
+                        "once it changed: for one that only waits for Ve")
+    p.add_argument("ref", metavar="PLAN|GOAL")
+    p.add_argument("--why", help="kept in the Log, where Ve sees it (at least 8 characters)")
+    p.add_argument("--clear", action="store_true", help="its owner or Ve: free panes are offered it again")
+    p.set_defaults(fn=cmd_plan_refuse)
+    p = psub.add_parser("keep", help="your plan stays with you: no free pane takes it though nothing runs in it")
+    p.add_argument("plan")
+    p.add_argument("--why", help="why it stays (at least 8 characters)")
+    p.add_argument("--clear", action="store_true", help="a free pane may take it again")
+    p.set_defaults(fn=cmd_plan_keep)
     p = psub.add_parser("next", help="set the plan's next action (one line, at most 300 characters): what to do next")
     p.add_argument("plan")
     p.add_argument("text")

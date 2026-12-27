@@ -23,7 +23,7 @@ import sys
 import threading
 import time
 
-from . import boardsock, orch_ident, store, store_door_client, store_door_switch, store_door_list, store_door_rights, store_door_wire, store_door_worker, store_freeze, store_people, store_tasks
+from . import boardsock, orch_ident, store, store_door_client, store_door_switch, store_door_list, store_door_rights, store_door_wire, store_door_worker, store_freeze, store_people, store_repos, store_tasks
 from .store_door_wire import Bad, Cut, pack, receive, send, unpack
 
 NAME = "door"
@@ -179,7 +179,7 @@ class _Line:
         self.spoiled = None                     # what refused a change of the block that is open
 
     def say(self, message):
-        send(self.sock, message)
+        send(self.sock, dict(message, repos=1) if store_repos.moved() else message)
 
     def hear(self):
         """The next message of a block; Cut when the caller takes too long."""

@@ -30,6 +30,7 @@ class _Here(threading.local):
     pid = sock = person = None
     depth = 0                   # blocks open on the line
     lost = False                # the line of the open block is gone
+    repos = False               # the core has changed the list of repositories for this thread: `_moved`
     wrote = None                # a function of a call's caller is running: how many changes it made itself
 
 
@@ -153,6 +154,7 @@ def _ask(message):
 
 def _heard(m):
     """The core's database is another one now, or was started anew: what this thread kept of it is old (`store_tasks._look`)."""
+    _here.repos = _here.repos or bool(m.get("repos"))
     if m.get("epoch"):
         from . import store_tasks
         now = store_tasks._now
@@ -209,12 +211,19 @@ def _forget(args=()):
     for a in args:
         if hasattr(a, "at"):
             a.at = None
-    from . import store_names, store_repos, watch_round
+    from . import store_names, watch_round
     kept = watch_round.kept() or {}
     for k in ("tasks", "jobs", "names", "merge", "eureka"):
         kept.pop(k, None)
     (store_names._look.kept or {}).clear()
-    store_repos._count[0] += 1
+
+
+def _moved():
+    """A change is over: were repositories among it, the list this process keeps is old. Only then: each look at it is a question more."""
+    if _here.repos:
+        _here.repos = False
+        from . import store_repos
+        store_repos._count[0] += 1
 
 
 def _commit(xid):
@@ -289,6 +298,7 @@ def call(name, kind, args, kw):
             _commit(m["xid"])
         finally:
             _forget(args)
+            _moved()
         return v
 
 
@@ -299,6 +309,8 @@ def _round(name):
         return _value(_ask({"call": name}))
     except store.Down as e:
         return {"taken": 0, "now": 0, "refused": [], "later": str(e)}
+    finally:
+        _moved()
 
 
 def _value(m):
@@ -347,7 +359,10 @@ def block(what, kind, args=(), kw=None, name=None):
             _here.depth -= 1
         return
     _here.depth -= 1
-    _commit(m["xid"])
+    try:
+        _commit(m["xid"])
+    finally:
+        _moved()
 
 
 def person():

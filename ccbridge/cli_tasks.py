@@ -3,7 +3,7 @@
 import argparse
 import os
 
-from . import ab_experiment, billing, cli_names, cli_next, config, desk, digest, jobs, jobtokens, localmodel, next_merge, next_step, orch_vlint, orchestrator, resources, review_steps, small_path, store_public, tasks, untrusted
+from . import ab_experiment, billing, cli_names, cli_next, config, desk, digest, jobs, jobtokens, localmodel, next_merge, next_step, orch_take, orch_vlint, orchestrator, resources, review_steps, small_path, store_public, tasks, untrusted
 from .cli_base import UsageError, check_mode, read_text_arg, title_of
 from .cli_board import cmd_tick
 from .runner import chrome_fields
@@ -55,6 +55,7 @@ def cmd_task_new(args):
     except untrusted.MastRefused as e:     # ext.MastUnavailable too: the plugin absent or broken
         raise UsageError(str(e))
     _billing_check(bill, args, holds, mast_policy is not None)     # ... nor for work Mast was chosen for
+    billing.tell(bill)
     extra = dict({"billing": bill} if bill else {}, **cli_next.fields(args), **({"allow_desktop": True} if desk.given(vars(args)) else {}))
     if args.small:
         if mast_policy is not None:      # a lab hold
@@ -189,6 +190,8 @@ def show_parts(cfg, t):
                        + (f"; audit and taint {d['mast_dir']}/audit" if d.get("mast_dir") else "") + ")"]
     if access:
         say("access " + "; ".join(access))
+    if d.get("had_labhand"):
+        say("lab access given back: no lab for its next jobs, never the API")
     if untrusted.auto_show(d.get("mast_auto"), d):
         say(untrusted.auto_show(d.get("mast_auto"), d))
     if d.get("mode") != "plan":
@@ -251,21 +254,21 @@ def cmd_task_finish(args):
                                          force=args.force, no_queue_why=getattr(args, "why", None),
                                          into=getattr(args, "into", None)):
         print(line)
-    print(f"task {t.id} done")
+    print("\n".join([f"task {t.id} done"] + orch_take.ended(t, cfg)))
     return 0
 
 
 def cmd_task_abandon(args):
     cfg = config.load()
     t = tasks.resolve(args.task)
-    print("\n".join(orchestrator.abandon_task(t, cfg, args.why)))
+    print("\n".join(orchestrator.abandon_task(t, cfg, args.why) + orch_take.ended(t, cfg)))
     return 0
 
 
 def cmd_task_hold(args):
     t = tasks.resolve(args.task)
-    print("\n".join(orchestrator.set_holds(t, args.resources, clear=args.clear, why=args.why or "",
-                                                no_mast=args.no_mast)))
+    change = orchestrator.give_back_lab if args.no_lab else orchestrator.set_holds
+    print("\n".join(change(t, args.resources, clear=args.clear, why=args.why or "", no_mast=args.no_mast)))
     return 0
 
 

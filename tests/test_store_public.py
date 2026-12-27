@@ -147,6 +147,43 @@ def test_store_public_field_by_field(on):
     assert SECRET not in json.dumps(got)
 
 
+def shown_in_box(capsys, tid):
+    """What the command in a cut spec's hint (`contract.spec_text`) prints of the spec, from the file."""
+    capsys.readouterr()
+    with mock.patch.object(store_public, "in_box", return_value=True):
+        assert cli.main(["task", "show", tid, "--spec-lines", "9999"]) == 0
+    return capsys.readouterr().out.split("\nSPEC (head):\n")[1].split("\nDECISIONS (tail):\n")[0]
+
+
+def test_store_public_a_long_spec_is_whole_with_its_last_round_note(on, capsys):
+    t = new(on, "t-own")
+    t.write("spec.md", "\n".join(f"requirement {i} " + "x" * 50 for i in range(900)))
+    t.append("spec.md", "\n## Round 2\nTHE-NOTE")
+    store_public.write()
+    assert shown_in_box(capsys, t.id).splitlines() == t.read("spec.md").splitlines()
+
+
+def test_store_public_files_cut_the_old_way_are_behind(on, monkeypatch):
+    from ccbridge import store_board
+    new(on, "t-own")
+    revs = store_board.revisions()
+    monkeypatch.setattr(store_public, "CUT", store_public.CUT - 1)
+    store_public.write(revs=revs)
+    assert store_public.behind(revs) == set()
+    monkeypatch.undo()
+    assert store_public.behind(revs) == {"t-own"}
+
+
+def test_store_public_a_spec_over_the_character_limit_says_that_it_is_cut(on, capsys):
+    t = new(on, "t-own")
+    for size, cut in ((store_public.LONGEST, False), (store_public.LONGEST + 1, True)):
+        t.write("spec.md", "x" * size)
+        store_public.write()
+        got = shown_in_box(capsys, t.id).splitlines()
+        assert got[0] == "x" * store_public.LONGEST
+        assert [x.startswith(f"… (cut at {store_public.LONGEST} characters") for x in got[1:]] == [True] * cut
+
+
 def test_store_public_hidden_tasks_and_private_repositories_of_others_are_not_in_it(on):
     seen, gone, theirs = (new(on, x, repo=str(on.user / r)) for x, r in (("t-seen", "a"), ("t-gone", "b"), ("t-theirs", "c")))
     store_public.write()

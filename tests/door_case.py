@@ -26,6 +26,8 @@ NOT_THROUGH_THE_DOOR = {            # tests that `STORE_TESTS_DOOR=1` leaves out
     "test_store_log_quiet_a_saved_line_is_not_reported_as_failed": _BREAKS,
     "test_store_tasks_core_done_closes_only_ones_own_plans_line": _OTHERS,
     "test_store_tasks_core_a_plans_task_belongs_to_the_plans_owner": _OTHERS,
+    "test_store_tasks_core_anothers_private_repository_is_closed": _OTHERS,
+    "test_with_the_store_on_a_job_without_a_task_is_its_rows_persons": _OTHERS,
     "test_store_messages_two_people_with_a_pane_of_the_same_number": _OTHERS,
     "test_store_messages_two_people_and_what_each_watch_printed": _OTHERS,
     "test_private_pages_answer_403_and_no_list_names_them": _OTHERS,
@@ -47,6 +49,7 @@ NOT_THROUGH_THE_DOOR = {            # tests that `STORE_TESTS_DOOR=1` leaves out
 
 _PAGES = "a page's build: the board is the core and goes to the server itself"
 _IMPORT = "`store import` and what it reads: the administrator's, with the password"
+_OFF = "`store off` and the way back: the administrator's, with the password; that it closes the door: `test_store_door_off`"
 _BACKUP = "the backup and its trial: the administrator's, with the password"
 CORE_FILES = {                      # files whose code under test is the core's own work, so they stay on the direct way with `STORE_TESTS_DOOR=1`
     "test_store_backup": _BACKUP, "test_store_import_crash": _IMPORT, "test_store_import_load": _IMPORT, "test_store_import_people": _IMPORT,
@@ -56,6 +59,7 @@ CORE_FILES = {                      # files whose code under test is the core's 
     "test_pgstore_cli": "`ccbridge store ...`: the administrator's, with the password",
     "test_store_client": "the connections, transactions and roles of the core itself",
     "test_store_holds_migrate": "`store migrate`: the administrator's, with the password",
+    **{f"test_store_off_{n}": _OFF for n in ("again", "crash", "flow", "refuse", "review", "review2")},
     "test_store_spool": "a runner's spool and how the core takes it in: part 2 of step 10",
     "test_store_migrate": "`store migrate`: the administrator's, with the password",
     "test_store_pages_cost": _PAGES, "test_store_pages_live": _PAGES, "test_store_pages_same": _PAGES, "test_store_pages_same_rows": _PAGES,

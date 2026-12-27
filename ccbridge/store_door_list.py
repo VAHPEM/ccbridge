@@ -70,7 +70,7 @@ EXCEPT = {          # reason -> names; `module.*`: all of it
         "store_jobs.begin store_jobs.settle store_jobs.all_in store_jobstart.create store_jobstart.begin_row store_messages.mark_read "
         "store_intake.tick_lines store_intake.take_now store.Writer.change store.Writer.transaction",
     "administration, `ccbridge store ...`: the core's account, with the password":
-        "store_import.* store_migrate.* store_load_more.* store_people.set_slots store_people.take_authors",
+        "store_import.* store_off.* store_again.* store_rows.* store_migrate.* store_load_more.* store_people.set_slots store_people.take_authors",
     "a job's runner, which goes to the server itself until part 2 of step 10":
         "store_jobrun.begin store_jobwriter.* store_spool.Spool.save store_spool.Spool.store",
     "the merge queue's own process, one of the core's": "store_merge.claim store_merge.release store_merge.suite store_merge.suite_runs",

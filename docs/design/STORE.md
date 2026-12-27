@@ -17,7 +17,7 @@ ever held across a subprocess, a network call or a sleep.**
 | path under H | writer | readers | how often | size | kept | fate |
 |---|---|---|---|---|---|---|
 | `tasks/<id>/task.json` | tasks, orch_plans | nearly all: board, tick, finish, names | every state change, RMW | 1.5k / 2.3k | for ever | table `tasks` |
-| `tasks/<id>/spec.md` | orch_tasks, tasks, orch_review (rounds) | worker prompt, review, webapi | once, +1 per review round | 4.2k / 8.1k | for ever | table `texts` |
+| `tasks/<id>/spec.md` | orch_tasks, tasks, orch_review, orch_round (rounds) | worker prompt, review, webapi | once, +1 per round | 4.2k / 8.1k | for ever | table `texts` |
 | `tasks/<id>/checklist.md` | orch_tasks, orch_plans | beacon init, webapi, req_plan | once; a plan: at each edit | 1.0k / 2.0k | for ever | table `texts` |
 | `tasks/<id>/decisions.md` | tasks | show, orch_trigger, orch_adopt, orch_owner | each orchestrator act, append | 740 / 26k | for ever | table `notes` |
 | `tasks/<id>/progress.md` | tasks | show, handoff | each note, append | 2.7k / 4.1k | for ever | table `notes` |
@@ -26,7 +26,7 @@ ever held across a subprocess, a network call or a sleep.**
 | `tasks/<id>/task.lock` | tasks, orch_plans | - | each RMW | 0 | for ever | dropped: transaction |
 | `tasks/<id>/decisions.lock` | orch_decisions | - | each RMW | 0 | for ever | dropped: transaction |
 | `orch/adopt.lock` | orch_adopt, orch_give | - | each adopt, each handoff by an owner | 0 | for ever | file: held while a pane starts; the move itself is one transaction |
-| `tasks/<id>/review.lock` | orch_review | - | held over a review apply (git, copies) | 0 | for ever | file: held across subprocesses |
+| `tasks/<id>/review.lock` | orch_review, orch_round | - | held over a review apply (git, copies) | 0 | for ever | file: held across subprocesses |
 | `tasks/<id>/step.want`, `step.lock` | next_step | next_step | each command by hand on the task, each step by rule | 0 | for ever | file: flocks held across subprocesses (a review's start, a verify), the kernel drops them with their process |
 | `tasks/<id>/merge-checks.log` | next_merge | people, after a check run that ended without a word | each check run before a merge by rule, overwritten | 1k | for ever | file: a detached process's output |
 | `mergecheck-<n>.lock` | next_merge | next_merge (which task's checks run) | each check run before a merge by rule | 0 | for ever | file: a flock held for the process's life, the kernel drops it with it |
@@ -141,8 +141,11 @@ None here yet; layout from `eureka_store.py`.
 | `eureka_billing.json` | billing | billing, board | each API session, RMW | - | rewritten | table `kv` (`billing.eureka`) |
 | `eureka_billing.json.lock` | billing | - | each RMW | - | for ever | dropped: transaction |
 | `api_share.json` | apiday | apiday | each new task that may bill the API, and one whose creation fails, under `api_share.lock` | - | rewritten; counts of the day only | file: a lost one only begins the day's count anew |
+| `api_rest.json` | api_rest (the job's runner, `apikey set`, `config api_billing=true`) | apiday, billing, board, doctor | the API refuses the account or its key, and the end of that, under `api_rest.lock` | - | until the API answers again or a new key is stored | file: it goes with the key, which is this home's; a runner writes it while the server is away; a lost one costs one more refused job |
+| `api_rest.lock` | api_rest | - | each change of the rest | - | for ever | file: guards a file |
 | `api_share.lock` | apiday | - | each change of the counts | - | for ever | file: guards a file |
-| `ccbridge-anthropic-api.cred` | apikey | billing, Claude Code's `apiKeyHelper` | `ccbridge apikey set` | - | until `apikey remove` | file: encrypted by systemd-creds, never in a database |
+| `ccbridge-anthropic-api.cred` | apikey | a job's relay (`api_relay_server`); an Eureka pane's `apiKeyHelper` | `ccbridge apikey set` | - | until `apikey remove` | file: encrypted by systemd-creds, never in a database; not in a box |
+| `api-<pid>-<start>-<random>/s`, `api-<pid>-<start>-<random>/token` | api_relay_server (api_relay makes the folder) | the job's Claude Code, in its box or without one | per job that bills the API on Linux | - | the job; after a killed runner and relay until the next such start | file: a socket and this job's token, 0600; no key |
 | `scratch/eureka/<name>/notes.md` | (the pane) | the pane | - | - | for ever | file: a pane's own notes |
 | `scratch/eureka/reqbg/<req>/<run>/out.log` | reqbg_proc | `req bg`, board | append | - | for ever | file: raw output of a child |
 | `scratch/eureka/reqbg/<req>/<run>/err.log` | reqbg_proc | as above | append | - | for ever | file: as above |
@@ -159,6 +162,7 @@ None here yet; layout from `eureka_store.py`.
 | `mergeq/<repo>/runner.pid` | mergeq | mergeq, stop | per runner | 7 | rewritten | file: written by the detach stub |
 | `mergeq/<repo>/runner.log` | mergeq | a person | append | 0 | for ever | file: must work when the store does not |
 | `mergeq/<repo>/suite.json` | mergeq_patch | mergeq_run, stop | per suite run | 59 | rewritten | table `merge_batches` (`suite_pid`, `suite_start`) |
+| `mergeq/<repo>/suite-scope.json`, `mergeq/<repo>/outside/suite-scope.json` | suite_scope | suite_scope: the next run, stop | per test run with `suite_weight` | 180 | removed at its end | file: a control group of this machine |
 | `mergeq/<repo>/runs/<batch>-<n>.out`, `<batch>-<n>-alone.out`, `<batch>-<n>-together.out`, `<batch>-<n>-short.out`, `<batch>-<n>-culprit.out` | mergeq_run, mergeq_patch | merge status, a person | each suite run | 4.2k | newest 5 batches | file: raw output of a child |
 | `mergeq/<repo>/outside.lock` | mergeq_outside, mergeq | stopall_merge | the life of a run outside the box | 60 | for ever | file: a process's life |
 | `mergeq/<repo>/outside.pid`, `mergeq/<repo>/outside.log` | mergeq | a person | per run | 7 | rewritten; for ever | file: as `runner.*` |
@@ -207,7 +211,7 @@ None here yet; layout from `eureka_store.py`.
 | `store/backup.json` | store_backup, store_older, store_drill | `store check`, `doctor` | per `store backup`, per drill | 200 | rewritten | file: where the backup is, a gap not told yet, folders that are ahead of the server with the ids of their copies, how the last drill ended; read while the server is down |
 | `store/backup.lock` | store_backup | backup, dump, drill | per run | 0 | for ever | file: a lock |
 | `store/freeze`, `store/freeze.lock`, `store/freeze.alive` | store_freeze | every write path | per import / `store off` | - | the marker: until its end; the locks: for ever | file: stops every write, also while the server is down |
-| `before-store-<date>/*`, `replaced-<date>/*` | store_import, store_files (the copy); `replaced-`: step 8b | a person; the way back | per import; per `store off` | - | until Ve deletes them | file: the originals |
+| `before-store-<date>/*`, `replaced-<date>/*` | store_import, store_files (the copy); store_off (`replaced-`; `replaced-<date>.new/` until the swap is done) | a person; the way back | per import; per `store off` | - | until Ve deletes them | file: the originals |
 | `public/tasks.json`, `public/task-<id>.json`, `public/merge.json`, `public/resources.json` | store_public (step 4: called by the board server) | `task list`, `task show`, `merge status`, `resources` in the box | after a change | - | rewritten | file: for who cannot reach the store (section 3) |
 | `orders/<id>.json` | - | - | - | - | - | dropped: never built, nobody sends orders to another's runner (3.2) |
 | `ab/<name>.json` | ab_experiment | ab_experiment | each draw, RMW | - | for ever | table `kv` (`ab.<name>`) |
@@ -262,6 +266,7 @@ A rename, delete, restart or handoff also writes an `events` row.
 | `term/<pane>/input.json` | ptyhost | termidle, termrestart | each keystroke burst | - | pane | file |
 | `term/<pane>/spec.json`, `term/<pane>/owner.json`, `term/<pane>/started.json`, `term/<pane>/prefs.json`, `term/<pane>/role.json` | termsess, termrename, termhook | board, roles | per start | - | pane | file |
 | `term/<pane>/activity.json`, `term/<pane>/activity.lock` | termhook | termwait, board | each hook event | - | pane | file |
+| `term/<pane>/next_plan.json`, `term/<pane>/next_plan.lock` | termnext | termhook (`termnext`), watch | per ended plan | - | pane | file |
 | `term/<pane>/restart.json`, `term/<pane>/rearm.json` | termrestart, termrecord | the next session | per restart | - | pane | file |
 | `term/<pane>/opened.json` | eureka_release | eureka_release | per opening | - | pane | file |
 | `term/<pane>/host.log`, `term/<pane>/handoff.log` | termsess, termhandoff | a person | append | - | pane | file |
@@ -933,6 +938,7 @@ abstract socket outside (X11, multipathd), no signal to a process outside. A ker
 | the repository's `.git` and a worktree's `.git` file | read-only: `hooks/`, `config` and `commondir` run or steer code in the orchestrator's git later. `git status`, `diff`, `log` work; `add`, `commit`, `merge`, `stash` do not: ccbridge runs them outside the box, on the orchestrator's command. The finish commit is the merge queue's or `task finish`'s; `task join-main` (`joinmerge.py`) commits the work on the task's branch and merges main into the worktree, the worker edits the files in conflict, `merge enqueue` stages them. That git reads a tree a worker wrote: `gitsafe.py` keeps every program of the tree from running |
 | start files (`~/.bashrc`, `~/.profile`), caches (`uv`, `pip`) | the box has an empty home of its own: what is written there is gone at its end. The caches and `~/.local/share/uv` (`uvx` installs its tool there) are read through a throw-away layer (`--tmp-overlay`, bwrap 0.11; an older one: read-only) |
 | `~/.claude` | read-only (settings, hooks, plugins, skills run in panes later), but writable: `projects/<its folder>/`; everything else Claude Code writes there is the box's own and gone with it; `~/.claude.json` as a copy without other projects and MCP servers. **The login** (step 2, instead of a writable `.credentials.json`: Claude Code renews it by a rename, so a bound file goes stale, and a renewal in the box would use up the refresh token every pane shares): a copy with the access token alone, in memory, which the runner replaces when the real file changes; renewing stays outside |
+| the Anthropic API key (`H/ccbridge-anthropic-api.cred`) and the systemd service that decrypts it (its socket is in `/run`) | not there. A job that bills the API sees the folder of its own relay, read-only: a socket and a token of this job. The relay, outside, holds the key (`api_relay.py`; `docs/ARCHITECTURE.md`, "The relay of an API job") |
 | other processes | `/proc/<pid>/root`, `/proc/<pid>/mem`: refused by the kernel (the box is a user namespace of its own); no signal |
 | the network | on: a worker needs it. Ports on `127.0.0.1` are in reach, so each needs a login of its own; `doctor` lists those listening |
 
@@ -1067,13 +1073,18 @@ are, and a command needs no database client. The door is not in the box.
   id (`pg_xact_status`), also a core that was started anew: **nothing is ever sent twice**, and no table of calls is needed. When no core answers within 5 s, the command says that it does not know and that one has to look first.
 - **A function given to `change` stays at the caller.** The core runs the call up to where it needs the function, rolls back and says what it would hand over. The caller works that out while no row is locked and sends the call with what it saw and what came
   out: fields and events. The row says something else by then: it starts over with the new one, 50 times at most. An event is checked as strictly as its row; `actor` and `person` are the core's.
+- **What a caller keeps** of the store is dropped after its own change, the list of repositories only when the core says with its answer that one changed: a tick asks as many questions through the door as directly.
+- **`ccbridge store off` closes the door too** (config `door` goes to `off` in the same write as `store`, for the door is refused without a store) and says so; after the next `store import` it is switched on again by hand.
 - **A block** (`tasks.together`, `store.reader`) is one transaction held on one line: 10 s at most between two calls, 60 s in all, then it is undone. That is the one place where a caller holds a lock in the core.
 - **Rights: the database decides, for every row, by the row before and after** (schema version 5, `store_schema_door.py`, below). The door's transaction takes the role `factory_door` (`SET LOCAL ROLE`, `store_door_rights.enter`) and names its person
   in a setting. The role may write only the columns granted to it, and each table it may write has a trigger `door` that looks at OLD and NEW for that person: `person`, `owner` and `person` inside the document, the plan, the task under review, the
   REQ, the job, the sender, the actor. So it covers what a listed function works out itself, what a caller's function sends back, and **a function added next year**: whatever code wrote the statement, a table or column without a grant and a document of
   `kv` without a rule are refused. The checks of the arguments (`store_door_list`) stay for the better words; nothing rests on them. A foreign name is refused, never corrected.
-  - What a row cannot say is a rule in the function, whose statement then runs as the core's (`store_door_rights.core`): the merge queue (one's own entries only, new ones at the end; never head, results, batches), counters (one step), the copy of unread
+  - What a row cannot say is a rule in the function, whose statement then runs as the core's (`store_door_rights.core`): the merge queue (one's own entries only, new ones at the end; never head, results, batches; `red_main`, the word that main is red by itself, once per commit of main and only for a task of one's own that failed there), counters (one step), the copy of unread
     mail that goes along with a plan (`handed_on`: word for word, so the sender stays the sender).
+  - **Ids and names that a caller makes.** The id of a new task, job or message is plain (letters, digits, `.`, `_`, `-`, at most 150), and a task's is not one of a goal, REQ or idea, so no id can read as two of
+    them; what a transaction handed on is kept as a JSON list. An event's `ref` says a thing once, so a caller's event has none or one that callers write: `ask:`, `req-ask:`, `log:` and `mergeq-line:` with 32 random hex digits, `msg:` of a
+    message of their own, `usage:` of a job of their own. Every other name (`merge:`, `spool:`, `import:`, one added next year) is the core's.
   - A refused call spoils its block: nothing of it can be saved.
   - **ccbridge's own voice.** `ccbridge`, `merge_queue` and the other names of the system are never a caller's. What a command says for ccbridge (heads-ups, reminders, "the plan went to B") is signed `<person>:ccbridge` with trust `orchestrator`: it
     weighs what that person's own message weighs. For oneself it is shown as `[system]` as before; from another person it is not. `ccbridge` can be no person's id. A caller's line in a queue's log carries its author.
@@ -1135,7 +1146,10 @@ CREATE FUNCTION door_no(what text, whose text) RETURNS void LANGUAGE plpgsql AS 
 CREATE FUNCTION door_never(what text) RETURNS void LANGUAGE plpgsql AS $$
   BEGIN RAISE insufficient_privilege USING MESSAGE = what; END $$;
 CREATE FUNCTION door_given(item text) RETURNS boolean LANGUAGE sql STABLE AS $$     -- handed on in this very transaction
-  SELECT item = ANY (string_to_array(coalesce(current_setting('ccbridge.given', true), ''), E'\n')) $$;
+  SELECT coalesce(coalesce(nullif(current_setting('ccbridge.given', true), ''), '[]')::jsonb ? item, false) $$;
+CREATE FUNCTION door_id(item text, form text) RETURNS void LANGUAGE plpgsql AS $$   -- a caller makes ids: plain ones, that hold no separator of anything
+  BEGIN
+    IF (item ~ form AND length(item) <= 150) IS NOT TRUE THEN PERFORM door_never(format('%s is no id ccbridge makes', to_json(left(item, 80)))); END IF; END $$;
 CREATE FUNCTION door_whose(name text) RETURNS text LANGUAGE sql IMMUTABLE AS $$     -- `orch_ident.person_of`
   SELECT CASE WHEN name ~ '^[a-z][a-z0-9]{0,15}:.' AND split_part(name, ':', 1) NOT IN ('app', 'repo', 'ccbridge') THEN split_part(name, ':', 1) ELSE 've' END $$;
 CREATE FUNCTION door_task(item text) RETURNS void LANGUAGE plpgsql AS $$
@@ -1172,6 +1186,7 @@ CREATE FUNCTION door_tasks() RETURNS trigger LANGUAGE plpgsql AS $$
   DECLARE me text := door_me(); new_ boolean := TG_OP = 'INSERT'; BEGIN
     IF new_ THEN
       IF NEW.person <> me THEN PERFORM door_no(NEW.id, NEW.person); END IF;
+      PERFORM door_id(NEW.id, '^(?!(G|REQ|I)-[0-9]+$)[A-Za-z0-9][A-Za-z0-9._-]*$');         -- nor one of a goal, REQ or idea: texts and notes know both by id
     ELSE
       IF OLD.person <> me AND NOT door_given(OLD.id) AND NOT (NEW.person = me AND EXISTS (       -- a plan one gave away and nobody took yet comes back
           SELECT 1 FROM tasks t LEFT JOIN tasks o ON o.id = t.review_of JOIN tasks p ON p.id IN (t.id, t.plan_id, o.plan_id) AND p.kind = 'plan'
@@ -1183,7 +1198,7 @@ CREATE FUNCTION door_tasks() RETURNS trigger LANGUAGE plpgsql AS $$
         IF (OLD.id, OLD.doc, OLD.state, OLD.plan_id, OLD.review_of, OLD.repo, OLD.owner) IS DISTINCT FROM
            (NEW.id, NEW.doc, NEW.state, NEW.plan_id, NEW.review_of, NEW.repo, NEW.owner) THEN
           PERFORM door_never(OLD.id || ' changes hands as it is, nothing else of it changes with that'); END IF;
-        PERFORM set_config('ccbridge.given', concat_ws(E'\n', nullif(current_setting('ccbridge.given', true), ''), OLD.id), true);
+        PERFORM set_config('ccbridge.given', (coalesce(nullif(current_setting('ccbridge.given', true), ''), '[]')::jsonb || to_jsonb(OLD.id))::text, true);
         RETURN NEW; END IF; END IF;
     IF new_ OR (NEW.plan_id, NEW.doc -> 'plan') IS DISTINCT FROM (OLD.plan_id, OLD.doc -> 'plan') THEN
       PERFORM door_task(NEW.plan_id), door_task(NEW.doc ->> 'plan'); END IF;
@@ -1200,6 +1215,7 @@ CREATE FUNCTION door_jobs() RETURNS trigger LANGUAGE plpgsql AS $$
   DECLARE me text := door_me(); BEGIN
     IF TG_OP = 'INSERT' THEN
       IF NEW.person <> me THEN PERFORM door_no(NEW.id, NEW.person); END IF;
+      PERFORM door_id(NEW.id, '^[A-Za-z0-9][A-Za-z0-9._-]*$');
     ELSIF NEW.person <> OLD.person THEN                                     -- a queued one goes along with its task (`give`)
       IF NOT door_given(OLD.task_id) OR OLD.state <> 'queued' OR OLD.doc <> NEW.doc THEN PERFORM door_no(OLD.id, OLD.person); END IF;
       RETURN NEW;
@@ -1242,6 +1258,7 @@ CREATE FUNCTION door_wishes() RETURNS trigger LANGUAGE plpgsql AS $$        -- g
   DECLARE me text := door_me(); r jsonb := to_jsonb(NEW); BEGIN
     IF TG_OP = 'UPDATE' AND OLD.person <> me THEN PERFORM door_no(OLD.id, OLD.person); END IF;
     IF NEW.person <> me THEN PERFORM door_no(NEW.id, NEW.person); END IF;
+    IF TG_OP = 'INSERT' THEN PERFORM door_id(NEW.id, '^(G|REQ|I)-[1-9][0-9]*$'); END IF;
     PERFORM door_doc(NEW.doc, NEW.person), door_owner(r ->> 'owner'), door_wish(r ->> 'goal_id'), door_wish(NEW.doc ->> 'goal');
     RETURN NEW; END $$;
 CREATE TRIGGER door BEFORE INSERT OR UPDATE ON goals FOR EACH ROW WHEN (current_user = 'factory_door') EXECUTE FUNCTION door_wishes();
@@ -1253,7 +1270,7 @@ CREATE FUNCTION door_messages() RETURNS trigger LANGUAGE plpgsql AS $$
     IF NEW.sender = 'ccbridge' OR NEW.kind = 'system' AND NEW.sender <> door_me() || ':ccbridge' THEN PERFORM door_never('a message of ccbridge itself is never a caller''s'); END IF;
     IF NEW.person <> door_me() THEN PERFORM door_no('that message', NEW.person); END IF;
     IF NEW.doc ->> 'from' IS DISTINCT FROM NEW.sender OR NEW.doc ->> 'kind' IS DISTINCT FROM NEW.kind THEN PERFORM door_never('a message''s document names its sender and kind'); END IF;
-    PERFORM door_owner(NEW.sender);
+    PERFORM door_owner(NEW.sender), door_id(NEW.id, '^[A-Za-z0-9][A-Za-z0-9._-]*$');
     RETURN NEW; END $$;
 CREATE TRIGGER door BEFORE INSERT ON messages FOR EACH ROW WHEN (current_user = 'factory_door') EXECUTE FUNCTION door_messages();
 
@@ -1266,6 +1283,10 @@ CREATE FUNCTION door_events() RETURNS trigger LANGUAGE plpgsql AS $$
       IF NEW.trust = 'ccbridge' THEN PERFORM door_never('only ccbridge itself writes an event with its own trust'); END IF;
       IF NEW.at <> now() AND NEW.kind <> 'usage' OR NEW.at > now() THEN PERFORM door_never('an event is written when it happens'); END IF;
       IF num_nonnulls(NEW.closed_at, NEW.closed_by) > 0 THEN PERFORM door_never('a new event is open'); END IF;
+      IF NOT (NEW.ref IS NULL OR NEW.ref ~ '^(ask|req-ask|log|mergeq-line):[0-9a-f]{32}$'      -- a name says a thing once: a caller takes none that is the core's or another's
+          OR NEW.kind = 'usage' AND coalesce(starts_with(NEW.ref, 'usage:' || NEW.job_id || ':'), false)
+          OR EXISTS (SELECT 1 FROM messages WHERE 'msg:' || id = NEW.ref AND person = me)) THEN
+        PERFORM door_never(format('the name %s of an event is never a caller''s', to_json(left(NEW.ref, 80)))); END IF;
       IF EXISTS (SELECT 1 FROM repos WHERE key = NEW.repo AND person <> me) THEN PERFORM door_never('that is a private repository of somebody else'); END IF;
       PERFORM door_actor(NEW.actor);
     ELSIF OLD.closed_at IS NOT NULL OR OLD.kind NOT IN ('needs-ve', 'question', 'proposal') THEN PERFORM door_never('that event is not open');
@@ -1438,7 +1459,8 @@ What the round trip may differ in, and nothing else (`store_export.compare`, eac
 
 **Repeatable:** the same source again changes nothing (`imports` has path and sha256; `events.ref`, `notes.ref` and the keys are the
 same). **A file that changed since:** while the store is the truth it is reported and never taken in (somebody wrote to a dead file). After an off period the
-files were the truth, so it is taken in (comes with `store off`, step 8b; until then the import stops, names the files and changes nothing):
+files were the truth, so it is taken in (`store_again`, built in 8b), but only after `store off`: with `store: off` set by hand the files may be older than the rows, and the
+import stops, names them and changes nothing:
 
 | changed while `store=off` | taken in as |
 |---|---|
@@ -1447,6 +1469,16 @@ files were the truth, so it is taken in (comes with `store off`, step 8b; until 
 | a book or a log that only grew | the new lines |
 | a new file; a task folder that is gone | as at the first import; `hidden_why = 'forgotten'` |
 | anything else (a line changed inside a book, a locked text) | stops and names the file; `--take PATH` or `--keep PATH` decides, and the choice is a `decision` event |
+
+**What the two choices do** (Ve's orchestrator, 26 Dec; the first draft let `--take` put the file in place of the rows). A row of a book, a log or a message is history and is
+never changed or removed, so no new schema version was needed:
+
+- `--take` of a book or a log adds the lines (of a book: the entries, whole) the store does not have, in the file's order. Each names the file in its `ref`; the same import again adds
+  none twice. The next `store off` gives the old and the new lines, each once. For any other file `--take` is refused: its change comes in without a word.
+- `--take` of a locked text, or of a message with another text under its old id, is refused; the sentence names `--keep` and says that the file as it is stays readable in the dated copy.
+- `--keep` leaves the store's rows. The file's version is in the dated copy of that import; the `decision` event names both hashes. `imports` notes the file as `kept`.
+- A job folder or a day file that `cleanup` removed meanwhile: the rows stay, `imports` notes the path as `gone`, and the next `store off` does not write it again.
+- Proof, inside the one transaction: the old layout the store gives then is the files again, but for those a person chose.
 
 **The Mac:** its ids hold date and time, so tasks and jobs hardly
 collide; if one does with other content, the Mac's gets the suffix `-mac`, listed in the report. P-, G- and REQ-numbers do collide: the
@@ -1460,12 +1492,17 @@ other machine was in the middle of (reading marks, waits, its queue, counters) i
 |---|---|
 | 1. freeze | as step 1 above; `store.change` looks for the marker too: from here only `store off` itself writes to the tables |
 | 2. quiet | as step 2 above: a job, a merge batch or a watch runs: the marker goes, refused, nothing changed |
-| 3. spool | takes in all of `H/spool/` and the inboxes, by the rules of 3.1. A spool file that cannot be read, or has a wrong signature, stops it: the marker goes, the file is named. `store off --keep PATH` goes on without that file: it moves to `H/replaced-<date>/`, and a `decision` event says so |
+| 3. spool | takes in all of `H/spool/` and the inboxes, by the rules of 3.1. A spool file that cannot be read, or has a wrong signature, stops it: the marker goes, the file is named. `store off --keep PATH` goes on without that file: it moves to `H/replaced-<date>/`, and a `decision` event says so; both only once the export of step 4 is proved, so a refusal before that has moved nothing |
 | 4. export | the old layout to a new folder, proved by reading it back; each file's sha256 goes into `imports` as the next `rev`: what "changed" means at the next import |
-| 5. swap | the originals with fate `table` move to `H/replaced-<date>/` (never deleted), the exported files take their place; the dated copy stays untouched |
-| 6. switch | looks once more that the spool is empty, a `system` event "store off", `config store=off`, then the marker goes |
+| 5. swap | a file whose content is the export's stays where it is; the other originals with fate `table` move to `H/replaced-<date>/` (never deleted), the exported files take their place, never over one that came there meanwhile (that stops it by name); the dated copy stays untouched |
+| 6. switch | looks once more that the spool is empty, a `system` event "store off", `config store=off` and with it `store_off` (the run and its `replaced-` folder), then the marker goes |
 
 A crash leaves the marker; the same command begins again at step 2 (a second export replaces the first; a file already swapped is known by its hash).
+The brake's private halves (`pause-private-*`, `stopall-private-*`) go to `replaced-<date>/` as well: their content is in `pause.json` and `stopall.json` again. A second `store off` on
+one day takes `replaced-<date>-2`. A command (argv, folder, environment) that the row's private file does not have stops step 4; `--keep stopall.json` or `--keep pause.json` goes on without it.
+Something in the spool behind a kill at the last step: the halves are made again from the two files before the store goes on. `store import --keep` of one of the two files takes the half
+`store off` put aside, since the row stays as it was.
+`config store_off` says whether the files are the truth since a `store off`: its event alone may be of a run that was refused behind it. A write through ccbridge that changes `store` empties it; `config store=off` once more does not. An `import` or its `--abort` does not touch an unfinished `store off`, nor the other way round.
 The server must be up: with a dead one, first restore the backup (8), then `store off`, so that the spool still gets in.
 
 After step 9: restore a backup or the dated copy, and check out the commit before. After step 11: 5.1.
@@ -1482,11 +1519,11 @@ today's file code beside its own. A step's number is its name; the order is the 
 | 2 | the box for workers, review tasks, REQ background runs, merge suites, verify commands and review demos; off until `store=on`, `box=on` tries it earlier; the lab side and its relay; the tree under review; in the Mast plugin's repo: `server_entry` names the relay, its list gets the box's paths | new `box.py`, `labside.py`; `orch_review.py`, `worker_sandbox.py`, `runner.py`, `reqbg_proc.py`, `mergeq_patch.py`, `ledgerio.py`, `tests/tools/store_bench.py` | - | B |
 | 3 | spool, inbox, intake of `now`; `ccbridge log` without progress lines, `--done` | new `store_spool.py`, `store_intake.py`; `logs.py`, `cli_log.py` | 1 | C |
 | 4 | the views, last: `boardfacts.py` (`plans()`, `needs_you()`, `just_finished()`, `map_counts(since, until)`) from the tables when `store=on`, from the files when off, same shapes; the board server's intake each second, `LISTEN`, red bar and `public/*.json`; "done"; what is left of the Log tab goes (`logread.py`, once the Mast plugin's repo reads nothing through it) | new `boardrows.py`, `boardpages.py`, `store_board.py`, `store_live.py`; `boardfacts.py`, `mapfacts.py`, `webplans.py`, `graphserver.py`, `webapi.py`, `webparts.py`, `webruns.py`, `webeureka.py`, `webterm.py`, `webwriter.py`, `orch_board.py`, `termwait.py`, `watch_round.py`, `logread.py`, `overview_logs.py`, `overview_feed.py` | 3, 5, 6, 7a, 7b | C |
-| 5 | (from here on each step fills `person`) tasks, texts, notes, decisions, findings, names, repos behind the functions that exist (`Task.data`, `update`, `read`, `append`), with their events; `routes`; forget, restore, undone start; in the box `task list` / `show` print `public/*.json` | new `store_tasks.py`, `store_plans.py`, `store_names.py`, `store_routes.py`, `store_public.py`, `termback.py`, `repoid.py`, `repoid_rows.py`, `store_repos.py`; `tasks.py`, `box.py`, `localmodel.py`, `cli_parser.py`, `cli_tasks.py`, `cli_ledger.py`, `cli_plans.py`, `cli_repo.py`, `orch_tasks.py`, `orch_plans.py`, `orch_decisions.py`, `orch_adopt.py`, `orch_give.py`, `orch_owner.py`, `orch_review.py`, `orch_trigger.py`, `merge_rule.py`, `next_step.py`, `orch_reqtasks.py`, `review_need.py`, `review_snap.py`, `req_plan.py`, `names.py`, `names_store.py`, `logwho.py`, `termalias.py`, `termforget.py`, `termdelete.py` | 1b, 2 | A |
+| 5 | (from here on each step fills `person`) tasks, texts, notes, decisions, findings, names, repos behind the functions that exist (`Task.data`, `update`, `read`, `append`), with their events; `routes`; forget, restore, undone start; in the box `task list` / `show` print `public/*.json` | new `store_tasks.py`, `store_plans.py`, `store_names.py`, `store_routes.py`, `store_public.py`, `termback.py`, `repoid.py`, `repoid_rows.py`, `store_repos.py`; `tasks.py`, `box.py`, `localmodel.py`, `cli_parser.py`, `cli_tasks.py`, `cli_ledger.py`, `cli_plans.py`, `cli_repo.py`, `orch_tasks.py`, `orch_plans.py`, `orch_decisions.py`, `orch_adopt.py`, `orch_give.py`, `orch_owner.py`, `orch_review.py`, `orch_round.py`, `orch_trigger.py`, `merge_rule.py`, `next_step.py`, `orch_reqtasks.py`, `review_need.py`, `review_snap.py`, `req_plan.py`, `names.py`, `names_store.py`, `logwho.py`, `termalias.py`, `termforget.py`, `termdelete.py` | 1b, 2 | A |
 | 6 | jobs (`Job.meta`, `update`, `result`), holds with amount and capacity and their claim (`sql step 6`, schema version 4), merge queue, with their events and usage; no new recovery (2.2): today's `recover` takes the spool in first; in the box `merge status` and `resources` print `public/*.json` | new `store_jobs.py`, `store_jobrun.py`, `jobfind.py`, `jobstop.py`, and for the merge queue (6b, built) `store_merge.py`, `mergeq_store.py`, `mergeq_take.py`, `stopall_merge.py`; `mergeq_run.py`, `store_public.py`, `store.py`, `overview_feed.py`, `store_people.py`, `store_schema.py`, `jobs.py`, `jobunit.py`, `jobtokens.py`, `runner.py`, `resources.py`, `recover.py`, `recover_jobs.py`, `orch_base.py`, `orch_finish.py`, `orch_merge.py`, `mergeq.py`, `mergeq_patch.py`, `cli_merge.py`, `cli_board.py`, `termidle.py`, `termpoll.py`, `macos/windows.py`, `macos/winstart.py`, `jobversion.py`, `otlp_metrics.py`, `otlp_usage.py`, `tracetree.py`, `helper_quiet.py` (reads a running job's kind, start and folder from its meta), `usage_people.py` (person, end, folder, run and stored usage of jobs without a task, none of another person's private repository, told by the repository's id, never by a path's text: `store_jobs.create` keeps it in the job's `doc` as `repo_id`, which the meta does not show; `store_jobs.bare`) | 2, 3, 5 | B |
 | 7a | goals, REQs, ideas, background runs, with their events | new `store_eureka.py`; `eureka_store.py`, `eureka_names.py`, `eureka_pane.py`, `orch_goals.py`, `orch_reqs.py`, `req_live.py`, `webterm_eurekas.py` | 1b, 5 | A |
-| 7b | first half: messages, cursors, `orch.status`, `orch.headsup`; second half: the other single documents (`kv`), Eureka's too | new `store_kv.py`, `store_messages.py`, `orch_files.py`; first half: `orch_comm.py`, `orch_headsup.py`, `orch_aware.py`, `plan_notice.py`, `overview_watch.py`, `overview_relay.py`, `watch_cursor.py`, `cli_rules.py`, `cli_orch.py`, `cli_watch.py`; second half: `store_brake.py`, `stopall_items.py`, `eureka_docs.py`, `pause*.py`, `stopall.py`, `stopall_parts.py`, `reqbg_stopall.py`, `launchlog.py`, `jobstray.py`, `ab_experiment.py`, `eureka_sched.py`, `eureka_release.py`, `eureka_guard.py`, `billing.py` | 1b | C |
-| 8 | Barman on `/backup`, its timer, the first restore drill; the freeze in every write path; import, export, proofs; tests, both directions: a running job or batch refuses and leaves no marker, one that ends meanwhile keeps its end, a waiting spool file is in the export, a bad one stops; import on the Linux workstation, then the Mac; `store=on` | new `store_import.py`, `store_files.py`, `store_fates.py`, `store_quiet.py`, `store_load.py`, `store_load_more.py`, `store_foreign.py`, `store_export.py`, `store_freeze.py`, `cli_store_move.py` (8a, built), and for the backup (8c, built) `store_backup.py`, `store_drill.py`, `autostart_timers.py`, `deploy/postgres/barman/*`; `cli_store.py`, and the guard's one line where a file is written | 2-7b | A |
+| 7b | first half: messages, cursors, `orch.status`, `orch.headsup`; second half: the other single documents (`kv`), Eureka's too | new `store_kv.py`, `store_messages.py`, `orch_files.py`; first half: `orch_comm.py`, `orch_nextplan.py`, `orch_take.py`, `orch_headsup.py`, `orch_aware.py`, `plan_notice.py`, `overview_watch.py`, `overview_relay.py`, `watch_cursor.py`, `cli_rules.py`, `cli_orch.py`, `cli_watch.py`; second half: `store_brake.py`, `stopall_items.py`, `eureka_docs.py`, `pause*.py`, `stopall.py`, `stopall_parts.py`, `reqbg_stopall.py`, `launchlog.py`, `jobstray.py`, `ab_experiment.py`, `eureka_sched.py`, `eureka_release.py`, `eureka_guard.py`, `billing.py` | 1b | C |
+| 8 | Barman on `/backup`, its timer, the first restore drill; the freeze in every write path; import, export, proofs; tests, both directions: a running job or batch refuses and leaves no marker, one that ends meanwhile keeps its end, a waiting spool file is in the export, a bad one stops; import on the Linux workstation, then the Mac; `store=on` | new `store_import.py`, `store_files.py`, `store_fates.py`, `store_quiet.py`, `store_load.py`, `store_load_more.py`, `store_foreign.py`, `store_export.py`, `store_freeze.py`, `cli_store_move.py` (8a, built), `store_off.py`, `store_back.py`, `store_again.py`, `store_rows.py` (8b, built), and for the backup (8c, built) `store_backup.py`, `store_drill.py`, `autostart_timers.py`, `deploy/postgres/barman/*`; `cli_store.py`, and the guard's one line where a file is written | 2-7b | A |
 | 9 | two weeks later: the file code and `store=off` go; request lines out of `graph-server.log` | the modules above | 8 | A |
 | 10 | **the split**, still in **one** account: terminal server and board are two servers and the person is an argument in every request and cache key (both **built** 26 Dec: `term_server.py`, `term_start.py`, `boardforward.py`, `boardpeople.py`, `webpeople.py`; the board starts the terminal server, no unit of its own; "Mine / All" and 403 on the pages); commands, panes and rounds through the door, behind config `door` (**built** 26 Dec: `store_door*.py`, "The door, as built" in 3.2); open: core and runner two services of Ve's; `plan give` between two runners (the command and the right to change only what is one's own: stage **names**); sign-in per person, approvals (`sql step 10`, the next free schema version); the check for workers in three parts; what 3.2 lists per person; tested with two accounts in a container | `store_door*.py` (built), new `person_runner.py`, `term_server.py`, `deploy/factory/*`; `orch_base.py`, `orch_board.py`, `cli_ledger.py`, `cli_tasks.py`, `cli_merge.py`, `store.py`, `store_people.py`, `store_schema.py`, `runner.py`, `recover.py`, `pause*.py`, `stopall.py`, `graphserver.py`, `webruns.py`, `webterm.py`, `termauth.py`, `termws.py`, `cli_plans.py` | 4, 8 | B |
 | 11 | **the core's own account** (5.1): core to `factory` with its programs in `/srv/factory/app/`, `factory update`, shared repositories and their deploy keys, `ccb-helper`, Ve's everyday account out of the administrator groups, schema version 6; an hour with two accounts in a throw-away machine; **then the second person** | new `store_move.py`, `ccb_helper.py`; `box.py`, `cli_store.py`, `cli_parser.py`, `cli_admin.py`, `config.py`, `store_schema.py`, `worktree.py`, `mergeq.py`, `mergeq_patch.py`, `orch_finish.py`, `ntfy.py` | 10 | A |
@@ -1547,7 +1584,7 @@ What 5b does otherwise, or decided where nothing was written above:
 - **A poll of the panes** asks the names' stamp and the plans' states once (`names.looking`), and the tasks of all plans of a pane in one question
   (`store_names.works`): the count does not grow with the plans. The names index asks for no document; which plan a task belongs to is its row's `plan_id`.
 - **"No watch armed"** (`termwait.waiting_work`) reads the board's own list in both settings (step 4). What a pane owns (`termrecord.open_work`) is one look at all documents.
-- **`public/`**: the parts `task show` prints, each text at most 400 lines and 100,000 characters. The board server writes them (step 4); before its first round the
+- **`public/`**: the parts `task show` prints, each text at most 100,000 characters (a longer spec ends with a line that says so), of the decisions and the progress the last 400 lines. The board server writes them (step 4); before its first round the
   box says that no file is there. With the store off the box shows no `public/`: files from before would be old.
 
 **Step 6 in three parts.** 6a (built): jobs. 6b (built): the merge queue. 6c (built, end of 2.2): holds with amounts, capacities, the claim, schema version 4; until then holds were the names in
@@ -1906,7 +1943,7 @@ Not a script of our own: catalogue, retention and checks would be ours to write 
 |---|---|
 | copy | WAL without a break (slot `barman`); base backup daily at 02:30, incremental, a full one on Sunday; kept: 14 days to any moment (`RECOVERY WINDOW OF 14 DAYS`) |
 | how old | measured: a committed row was confirmed on the backup disk after 5 s; `pg_receivewal` confirms at least every 10 s |
-| Barman stops | WAL waits in the slot, at most 20 GB (`max_slot_wal_keep_size`), then the slot is lost; `doctor` says so, `ccbridge store backup` makes a new slot and a full copy (a `milestone` event names the gap, also when the first copy after it fails). If Barman cannot follow while its slot is there (full disk, rights), the run fails with the cause and what waits is kept. Only when the server says that it can never give the piece Barman's copy ends with (removed, or not in its history: back to an earlier `--to`, a disk that came back late, a restored server) does the same command begin anew in the same way: new slot, full copy, the gap named. A server that is older than its backup (old files put back, a restore undone) needs another folder, and the error says so: `--to`. That folder stays refused, also after its disk was away, Barman is stopped if it is the one in use, and it is seen also when the server's log has passed the folder's meanwhile: copies made there then could not be restored. Emptied by hand it is a new folder, but not when its disk was away as it was refused and was not seen since. When the list of Barman's copies cannot be read, the run fails before it changes anything: whether there is a gap to tell is not known then. The limit must be well above what a base backup writes: `pg_receivewal` confirms each 10 s only, and a limit of two segments (tests) cost a slot that was being followed |
+| Barman stops | WAL waits in the slot, at most 20 GB (`max_slot_wal_keep_size`), then the slot is lost; `doctor` says so, `ccbridge store backup` makes a new slot and a full copy (a `milestone` event names the gap, also when the first copy after it fails). If Barman cannot follow while its slot is there (full disk, rights), the run fails with the cause and what waits is kept. Only when the server says that it can never give the piece Barman's copy ends with (removed, or not in its history: back to an earlier `--to`, a disk that came back late, a restored server) does the same command begin anew in the same way: new slot, full copy, the gap named. A server that is older than its backup (old files put back, a restore undone) needs another folder, and the error says so: `--to`. That folder stays refused, also after its disk was away, Barman is stopped if it is the one in use, and it is seen also when the server's log has passed the folder's meanwhile: copies made there then could not be restored. Emptied by hand it is a new folder, but not when its disk was away as it was refused and was not seen since. One refused before it had a copy gets a file `store/refused-older-server` beside its content, so that it is known when its disk comes back. When the list of Barman's copies cannot be read (also: an info file that is empty or cut short), the run fails before it changes anything: whether there is a gap to tell is not known then. The limit must be well above what a base backup writes: `pg_receivewal` confirms each 10 s only, and a limit of two segments (tests) cost a slot that was being followed |
 | nightly restic (03:17) | never the live `data/` (8.1). At 03:00 (a user timer: the account is in the group `docker` until step 11) `pg_dump -Fc` per database and the roles go to `/srv/stacks/postgres/dump/` (temp name, then rename); restic takes that. One snapshot per database, a second format, readable by newer versions |
 | its folder | never one that holds, is or lies in the stack or ccbridge's store folder; one whose earlier copies are gone is an error (disk not mounted), never a new begin: `--to` another one |
 | not covered | `/backup` is another disk in the same machine: fire or theft takes both. A restic copy elsewhere is Ve's decision |

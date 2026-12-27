@@ -46,6 +46,17 @@ def test_store_door_rights_the_kernel_names_the_person(two, tmp_path):
     assert set(two.db.admin("SELECT task_id, person FROM events WHERE task_id IS NOT NULL")) == {(t.id, "ve"), (u.id, "bo")}
 
 
+def test_store_door_rights_anothers_private_repository_takes_no_work(two, tmp_path):
+    t = tasks.new_task("task", repo=str(tmp_path), status="active")
+    two.db.admin("UPDATE repos SET person = 've'")
+    before = rows(two.db)
+    with two():
+        for change in (lambda: t.update(x=1), lambda: t.append("progress.md", "x"), lambda: tasks.new_task("mine", repo=str(tmp_path))):
+            with pytest.raises(store.StoreError, match="nothing was changed"):
+                change()
+    assert rows(two.db) == before
+
+
 def test_store_door_rights_an_account_without_a_row_is_refused(two):
     before = rows(two.db)
     with door_case.calls_as(BO + 1), pytest.raises(store.StoreError):

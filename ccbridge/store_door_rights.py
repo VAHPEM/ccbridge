@@ -9,6 +9,8 @@ role `factory_door` and its person, and `store_schema_door` judges every row bef
 A refusal is a StoreError, so all of the change is undone. Nothing is corrected."""
 import contextlib
 import os
+import re
+import time
 
 from . import mergeq, orch_ident, repoid, store, store_people, store_schema_door
 
@@ -100,15 +102,18 @@ def voice(tx, row):
 # --- the merge queue ----------------------------------------------------------------------------------------------------
 def queue(tx, name, rid, was, st):
     """The state of a merge queue before (`was`) and after a caller's function. A caller puts entries of their own at the end, takes them out, makes a
-    rule's one by hand, and puts a batch back that holds nobody else's; names the repository while there is none. All else is the queue's own process's."""
+    rule's one by hand, and puts a batch back that holds nobody else's; names the repository while there is none; says of a red main that it is one
+    (`_red_main`). All else is the queue's own process's."""
     person = acting()
     if person is None:
         return
-    if not isinstance(st, dict) or set(st) != set(was) or not isinstance(st["queue"], list) or not all(isinstance(e, dict) and isinstance(e.get("task"), str) for e in st["queue"]):
+    if not isinstance(st, dict) or set(st) - {"red_main"} != set(was) - {"red_main"} or not isinstance(st["queue"], list) or not all(isinstance(e, dict) and isinstance(e.get("task"), str) for e in st["queue"]):
         _never("that is no state of a merge queue")
     for k in was:
-        if k not in ("queue", "running", "repo") and st[k] != was[k]:
+        if k not in ("queue", "running", "repo", "red_main") and st[k] != was[k]:
             _never(f"`{k}` of the merge queue {name} is written by the queue's own process alone")
+    if st.get("red_main") != was.get("red_main"):
+        _red_main(tx, name, person, was, st.get("red_main"))
     if st["repo"] != was["repo"]:
         _queue_repo(tx, name, rid, person, was["repo"], st["repo"])
     batch = list((was["running"] or {}).get("entries") or ())
@@ -135,6 +140,23 @@ def queue(tx, name, rid, was, st):
 
 
 ENTRY = ("task", "trailers", "message", "enqueued", "enqueued_ts", "rule")
+
+
+def _red_main(tx, name, person, was, new):
+    """`next_back._first`: a tick says once per commit of main that main is red by itself, for a task of its person that failed in this queue."""
+    from . import next_back
+    said, ts = was.get("red_main") or {}, new.get("ts") if isinstance(new, dict) else None
+    if not isinstance(new, dict) or set(new) != {"head", "key", "ts"} or not isinstance(new["head"], str) \
+            or not re.fullmatch(r"[0-9a-f]{40}([0-9a-f]{24})?", new["head"]) \
+            or isinstance(ts, bool) or not isinstance(ts, (int, float)) or not abs(ts - time.time()) < 3600:
+        _never(f"that is no word of a red main in the merge queue {name}")
+    if said.get("head") == new["head"] and said.get("key") != new["key"]:
+        _never(f"the merge queue {name} knows already that this main is red")
+    failed = [r["task"] for r in was.get("results") or () if r.get("state") == "failed" and new["key"] == f"{next_back.PREFIX}red:{r.get('seq')}"]
+    if not failed:
+        _never(f"no task that failed in the merge queue {name} says that main is red")
+    if _whose(tx, failed[0]) != person:
+        _no(f"{failed[0]} in the merge queue", _whose(tx, failed[0]), person)
 
 
 def _batch(name, was, now, own, person, tx):

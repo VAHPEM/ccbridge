@@ -55,13 +55,14 @@ CALLS = {
         "bg_runs": READ, "transaction": BLOCK, "reqs_lock": BLOCK, "next_id": change(), "create": change(), "update": change(), "put_text": change(),
         "note": change(), "update_runs": change()},
     "store_intake": {"take": ROUND, "line": change(label=("by",)), "close": change(label=("by",))},
-    "store_spool": {"take": ROUND},
+    "store_spool": {"take": ROUND, "left_over": READ},
+    "store_starts": {"turn": change()},
     "store_door_rights": {"change_row": change()},
 }
 
 RUNNER = {"store_door_runner": {n: Call("runner") for n in ("begin", "fields", "record")}}          # on a job's runner's line alone (`store_door_runner.may`)
 
-DIRECT = ("store", "share", "doctor", "recover")          # commands that are the core's or the administrator's: the direct way (`cli.main`)
+DIRECT = ("store", "share", "doctor")          # commands that are the core's or the administrator's: the direct way (`cli.main`)
 
 EXCEPT = {          # reason -> names; `module.*`: all of it
     "takes the transaction of a listed function, in the core":
@@ -72,7 +73,7 @@ EXCEPT = {          # reason -> names; `module.*`: all of it
         "store_jobs.begin store_jobs.settle store_jobs.all_in store_jobstart.create store_jobstart.begin_row store_messages.mark_read "
         "store_intake.tick_lines store_intake.take_now store_intake.done store.Writer.change store.Writer.transaction",
     "administration, `ccbridge store ...`: the core's account, with the password":
-        "store_import.* store_off.* store_again.* store_rows.* store_migrate.* store_load_more.* store_people.set_slots store_people.take_authors",
+        "store_paused.put store_import.* store_off.* store_again.* store_rows.* store_migrate.* store_load_more.* store_people.set_slots store_people.take_authors",
     "a job's runner, at the caller: with the door on they send what they write to `store_door_runner`":
         "store_jobwriter.* store_spool.Spool.save store_spool.Spool.store",
     "the merge queue's own process, one of the core's": "store_merge.claim store_merge.release store_merge.suite store_merge.suite_runs",

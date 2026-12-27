@@ -48,7 +48,8 @@ ENDPOINTS = {"/api/term/ws": "GET", "/api/term/prefs": "POST", "/api/term/panes"
              "/api/term/repos/delete": "POST", "/api/term/repos/forget": "POST", "/api/term/control": "GET, POST",
              "/api/term/repos": "GET", "/api/term/stop": "POST", "/api/term/eureka": "POST", "/api/term/eurekas": "GET",
              "/api/term/machine": "POST"}
-FACTORY = ("/api/term/control", "/api/term/machine")     # they act on the factory: the board answers them itself (`boardforward`)
+CONTROL = "/api/term/control"
+FACTORY = (CONTROL, "/api/term/machine")     # they act on the factory: the board answers them itself (`boardforward`)
 
 
 def ws_io_timeout():

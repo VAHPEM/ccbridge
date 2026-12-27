@@ -31,7 +31,7 @@ import subprocess
 import sys
 import time
 
-from . import bootinfo, config, jobs, jobtokens, pause, stopall, tasks
+from . import bootinfo, config, jobs, jobtokens, pause, recover_jobs, startturn, stopall, tasks
 from .recover_jobs import collect, iso as _iso, resume_bare, resume_task, health_wait as _health, unread
 
 TICK_GAP_S = 60.0          # tick / watch: at most one pass per process this often
@@ -202,6 +202,7 @@ def _pass(cfg, bt, source):
         if _counts(res):
             resumed += 1
             bootinfo.update(lambda x: x.setdefault("recover", {}).update(last_start=_now()))
+    recover_jobs.let_go(done)
     out += [f"recover: {e['task']}: {e['result']}" for e in results.values() if e["result"].startswith("waiting")]
     return out + _record(cfg, bt, results)
 
@@ -240,6 +241,8 @@ def _gate(cfg, bt, source, resumed):
                 why, wait = (f"memory: {mwhy}" if ok is False else f"memory unknown: {mwhy}"), MEM_RETRY_S
                 if t - t0 >= MEM_GIVE_UP_S:
                     return why
+        if why is None and (left := startturn.turn(gap)):       # another person's start: after it the memory is looked at anew
+            why, wait = "spacing between two starts", left
         if why is None:
             return None
         if source != "boot" or why.startswith("held"):

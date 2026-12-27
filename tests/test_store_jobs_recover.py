@@ -175,7 +175,9 @@ def test_store_jobs_recover_another_persons_and_machines_job_stays(env):
     a, b = task(env, "a"), task(env, "b")
     ja = lost(env, a)
     jb = lost(env, b)
-    env["db"].admin("UPDATE jobs SET doc = doc || '{\"person\": \"ana\"}' WHERE id = %s", (ja.id,))
+    store_both.works_for(env["db"], "ve")
+    env["db"].admin("UPDATE jobs SET state = 'queued' WHERE id = %s", (ja.id,))       # a job that runs stays its person's
+    env["db"].admin("UPDATE jobs SET person = 'ana', state = 'running', doc = doc || '{\"person\": \"ana\"}' WHERE id = %s", (ja.id,))
     env["db"].admin("UPDATE jobs SET doc = doc || '{\"host\": \"elsewhere\"}', host = 'elsewhere' WHERE id = %s", (jb.id,))
     store_jobs._docs.clear()
     run(env)

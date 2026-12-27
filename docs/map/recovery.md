@@ -126,6 +126,13 @@ Stop, pause, restart recovery, processes and the machine.
 - POST `{"action":"stop","mode":"safe"|"now"}`.
 - Tests `test_stopall_safe_*`, `test_stopall_bg_*`, `test_control_dialog_safe_*`
 
+## `ccbridge/brake_people.py` / `ccbridge/startturn.py`
+
+- `brake_people`: whose work a pause, a game or Stop all touches when more than one person works here (`own_job`, `other_home`), what a reader's page shows (`view`),
+  and the merge queue that all share (`ready`, `batch`, `cuts`). One person or store off: nobody asks it further.
+- `startturn.turn(gap)`: seconds a spaced start waits for somebody else's; decided in the store (`store_starts`), waited for here.
+- Tests `tests/test_store_person_brake.py`, `tests/test_store_person_starts.py`
+
 ## `ccbridge/launchlog.py`
 
 - Stop all's launch log (plan stopall-1211 T3, REQ-46 `tag_launchlog`): a Bash hook in every pane (`termlaunch.hooks()`) and worker (`worker_sandbox`, beside logfilter's) notes each

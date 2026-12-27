@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
 """The board's side of `/api/term/*` (docs/design/APP-ONLY.md, "The terminal server"): Stop all, Pause and the machine
-(`webterm.FACTORY`) are answered here, for the administrator alone (403), and Ve's answer to a question (`webask`), because only here
+(`webterm.FACTORY`) are answered here, for the administrator alone (403; another person's Stop all and Pause go to
+their own terminal server, whose home is theirs: it stops their work and nobody else's), and Ve's answer to a question (`webask`), because only here
 the process that sends it is at the other end of the socket; everything else goes to the terminal server of the
 **caller's** person (`boardpeople.terminal`, never an address or a name from the request) and its answer comes back byte for byte,
 also a WebSocket.
@@ -31,9 +32,10 @@ def route(h, method, person, head=False):
     if path in webterm.FACTORY:
         if boardpeople.admin(person):
             return webterm.route(h, method, person, head)
-        h.close_connection = True
-        webterm.send_json(h, 403, {"error": ADMIN}, head, store=True)
-        return True
+        if path != webterm.CONTROL or not boardpeople.controls(person):
+            h.close_connection = True
+            webterm.send_json(h, 403, {"error": ADMIN}, head, store=True)
+            return True
     h.close_connection = True
     if path == term_server.WAITING:
         webterm.send_json(h, 404, {"error": "unknown endpoint"}, head)
@@ -98,10 +100,10 @@ def _splice(h, up, person, ws, head):
         except (BrokenPipeError, ConnectionResetError):
             pass                                       # refused before it read all: its answer may be there
         if ws:
-            threading.Thread(target=_up, args=(h, up), daemon=True).start()
+            threading.Thread(target=_up, args=(h, up, person), daemon=True).start()
         while True:
             got = up.recv(CHUNK)
-            if not got:
+            if not got or ws and boardpeople.paused(person):
                 break
             begun = True
             h.wfile.write(got)
@@ -116,11 +118,11 @@ def _splice(h, up, person, ws, head):
         termws._shutdown(h.connection)                 # wakes `_up`
 
 
-def _up(h, up):
+def _up(h, up, person):
     try:
         while True:
             got = h.rfile.read1(CHUNK)
-            if not got:
+            if not got or boardpeople.paused(person):
                 break
             up.sendall(got)
     except (OSError, ValueError):                      # ValueError: the handler closed its file

@@ -28,7 +28,7 @@ import subprocess
 import sys
 import time
 
-from . import config, procenv, proctree, store_freeze
+from . import brake_people, config, procenv, proctree, store_freeze
 
 OWN_LABEL, SKIP_LABELS = "com.vahpem.ccbridge.", ("com.apple.", "application.")
 # ccbridge's own: `python -m ccbridge[.x]`, or the `ccbridge` command as the program or the script its interpreter
@@ -298,9 +298,9 @@ def find_procs(table, plain):
     out = []
     for top in filter(None, tops):
         ppid, pgid, start, _ = table[top]
-        got = osl.procargs(top)
-        argv, env = got if got else (None, {})
-        fs = osl.files(top)
+        (argv, env), fs = osl.procargs(top) or (None, {}), osl.files(top)
+        if brake_people.other_home(env):
+            continue
         out.append({"kind": "proc", "pid": top, "start": start, "pgid": pgid, "argv": argv,
                     "cwd": fs.get("cwd"), "env": clean_env(env), "out": fs.get("1"), "err": fs.get("2"),
                     "tree": _tree(table, top)})

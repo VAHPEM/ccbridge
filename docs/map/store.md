@@ -262,6 +262,12 @@ The PostgreSQL store.
 - the core looks each one up in `/proc`, and asks for the list before it refuses a caller below an agent's session.
 - Tests `tests/test_store_door_runner_*.py`, `tests/test_store_door_panes.py`
 
+## `ccbridge/store_paused.py` / `store_starts.py`
+
+- `store_paused`: "pause this person" (`put`, the administrator alone, never through the door), who is paused (`now`, kept in `H/run/paused.json`), the door's `check`;
+- `store_starts.turn`: whose turn a spaced start is, one short transaction under an advisory lock (`kv` `starts.<host>`).
+- Tests `tests/test_store_person_paused.py`, `tests/test_store_person_starts.py`
+
 ## `ccbridge/store_version.py`
 
 - a store older than this code (`docs/design/STORE.md` 2.3, "The order for a new version"): `store.check_version` takes `store.OLDEST` to `store.LATEST`;

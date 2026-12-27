@@ -23,7 +23,7 @@ import subprocess
 import sys
 import time
 
-from . import box, config, jobs, jobstop, mergeq, mergeq_store, pause, proctree, repoid, stopall, store_door_switch, store_freeze, suite_scope
+from . import box, brake_people, config, jobs, jobstop, mergeq, mergeq_store, pause, proctree, repoid, stopall, store_door_switch, store_freeze, suite_scope
 from . import mergeq_patch as mp
 
 LIST = "tests/OUTSIDE_BOX"
@@ -147,7 +147,7 @@ def _want(st):
 
 def ensure(name, st=None):
     """A process for what waits, when none runs. -> output lines"""
-    if not _want(st or mergeq.read(name)) or not mergeq.runner_free(name, LOCK) or pause.no_merge():
+    if not _want(st or mergeq.read(name)) or not mergeq.runner_free(name, LOCK) or pause.no_merge() or brake_people.elsewhere():
         return []
     return [f"merge queue {name}: tests outside the box started (process {mergeq.spawn(name, 'mergeq_outside', 'outside')})"]
 

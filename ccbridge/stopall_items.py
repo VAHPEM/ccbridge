@@ -4,6 +4,8 @@ lists joined, counted, a time as text; and whose an item is (`mine`). Standard l
 import datetime
 import json
 
+from . import brake_people
+
 KINDS = ("jobs", "panes", "merge", "vms", "bg")       # bg: detached background work (`stopall_bg`)
 
 
@@ -66,10 +68,14 @@ def mine(kind, x):
         ids = x.get("tasks") or [] if kind == "merge" else [x["task"]] if x.get("task") else []
         return all(orch_person.mine(tasks.Task(config.tasks_dir() / str(i))) for i in ids)
     except Exception:  # noqa: BLE001 - its task is gone, or the store is away
-        return True
+        return kind != "bg" or not brake_people.other_process(x)
 
 
 def apart(*docs):
     """What a brake adds to its answer when the store was away for one of these looks at its document, else ""."""
-    return ("the store was away: it could not be told whose work it is, so everybody's work of this home was stopped; what was stopped is kept "
-            "and can be started again") if any(d.get("down") for d in docs) else ""
+    from . import store_door_switch
+    if not any(d.get("down") for d in docs):
+        return ""
+    whose = ("what runs was found by its processes, those of this home only" if store_door_switch.away() else
+             "it could not be told whose work it is, so everybody's work of this home was stopped")
+    return f"the store was away: {whose}; what was stopped is kept and can be started again"

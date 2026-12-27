@@ -4,7 +4,8 @@ jobs all the same. For these two alone (`stopall_parts.live_jobs`, `stop_job`): 
 
 - **Who runs** is read from what stays a file, `jobs/<id>/runner.pid` of this ccbridge home: a process that lives now, whose command line is that very
   job's runner and whose start is the one the runner wrote into its `runner.lock` (`note_start`). A pid that was given to another process fits
-  neither. Whose the job is cannot be asked, so it is everybody's. One read for each folder and one `ps` for all: old folders cost nothing more.
+  neither. Whose the job is cannot be asked and need not be: a
+  home and its processes are one person's, another person's runs are in another home. One read for each folder and one `ps` for all: old folders cost nothing more.
 - **A folder without a runner yet** counts while it is `YOUNG`: a start may be under way. The request waits there, and its runner starts no child.
 - **The stop**: the request as the file `stop.requested` (`Job.stop_asked` reads it too), then the signals of `jobstop.stop`. The child's pid is in the row,
   so it is found as the runner's child, and SIGINT goes to the runner, which passes it on. The runner records the end, `stopped`, in the spool.
@@ -14,11 +15,13 @@ import os
 import signal
 import time
 
-from . import config, jobkill, jobs, jobstop, jobunit, orch_base, proctree, store_freeze
+from . import brake_people, config, jobkill, jobs, jobstop, jobunit, orch_base, proctree, store_door_switch, store_freeze
 
 ASKED, LOCK = "stop.requested", "runner.lock"
 YOUNG, START_WAIT, RUNNER_WAIT = 600.0, 5.0, 20.0       # seconds: a start under way; for its runner to come; for a runner to record its end
 NOTE = "the store does not answer: the running jobs were found by their process files, everybody's"
+NOTE_DOOR = "the store does not answer: the running jobs were found by the process files of this home"
+NOTES = (NOTE, NOTE_DOOR)
 
 
 def note_start(job):
@@ -145,12 +148,13 @@ def listed():
     """`stopall_parts.live_jobs`: the store's answer, or without one what the files say, each item marked `brake`."""
     from . import orch_base, tasks
     try:
-        return [{"job": j.id, "task": j.meta.get("task")} for j in jobs.active_jobs()]
+        return [{"job": j.id, "task": j.meta.get("task")} for j in jobs.active_jobs() if brake_people.own_job(j.meta)]
     except orch_base.OperationFailed as e:
         if not tasks.on():
             raise
         try:
-            return [{"job": j.id, "task": None, "brake": NOTE} for j in live()]
+            note = NOTE_DOOR if store_door_switch.away() else NOTE
+            return [{"job": j.id, "task": None, "brake": note} for j in live()]
         except (OSError, RuntimeError) as why:          # nobody could look: the store's error stands, and Stop all looks again
             raise type(e)(f"{e}; {why}") from None
 

@@ -147,8 +147,20 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if not head:
             self.wfile.write(body)
 
+    def shut_out(self, head=False):
+        """The administrator paused who calls: one plain sentence, whatever was asked for. -> answered."""
+        from . import boardpeople
+        if self.socket_name != "board" or not boardpeople.paused(self.person):
+            return False
+        from . import store_paused, webterm
+        self.close_connection = True
+        webterm.send_json(self, 403, {"error": store_paused.text(self.person), "paused": True}, head, store=True)
+        return True
+
     def answer(self, head):
         from . import boardforward, webapi
+        if self.shut_out(head):
+            return None
         if boardforward.route(self, "HEAD" if head else "GET", self.person, head=head):
             return None
         if not webapi.route(self, self.person, head=head):
@@ -163,7 +175,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
 
     def do_POST(self):
         from . import boardforward
-        if boardforward.route(self, "POST", self.person):
+        if self.shut_out() or boardforward.route(self, "POST", self.person):
             return None
         return self.not_allowed()
 

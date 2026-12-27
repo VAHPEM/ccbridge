@@ -329,6 +329,7 @@ the Map page: `map_counts(since, until, root, plan)` (shape: module docstring; N
   `orphans()` does not list (checked first, nothing runs);
 - POST refused inside a worker (`refuse_inside_worker`, 403);
 - `stopall` / `orch_handoff` imported per request (absent: 503).
+- `control_people.js`: the administrator's "pause this person" in those dialogs; without the file the rest works.
 - Page: `control.js` (window.ccbControl, index.html's `#ctl` right of the tabs on every tab): Stop all / Restart all (N waiting, list in the title), "Stopped since HH:MM" / stopping / restarting
   disable them;
 - read on board_core's tick at most every 5 s (no own timer, nothing while hidden);

@@ -28,7 +28,8 @@ WITH want AS (SELECT j.id, w.name, sum(coalesce(w.amount, 1)) AS amount FROM job
  free AS (SELECT * FROM jobs j WHERE state = 'queued'
      AND NOT EXISTS (SELECT 1 FROM want w LEFT JOIN pick p USING (id, name) WHERE w.id = j.id AND p.id IS NULL)
      AND NOT EXISTS (SELECT 1 FROM tasks t JOIN repos r ON t.repo IN (r.key, r.path) WHERE t.id = j.task_id AND r.person <> j.person)
-     AND NOT EXISTS (SELECT 1 FROM tasks t WHERE t.id = j.task_id AND t.hidden_at IS NOT NULL)),
+     AND NOT EXISTS (SELECT 1 FROM tasks t WHERE t.id = j.task_id AND t.hidden_at IS NOT NULL)
+     AND NOT EXISTS (SELECT 1 FROM people p WHERE p.id = j.person AND p.doc -> 'paused' IS NOT NULL)),
  share AS (
   SELECT p.id, p.slots, (SELECT count(*) FROM jobs j WHERE j.person = p.id AND j.state <> 'queued' AND j.ended IS NULL) AS used,
          (SELECT count(*) FROM free f WHERE f.person = p.id AND p.seen > now() - interval '1 minute') AS waiting FROM people p),
@@ -53,18 +54,21 @@ UPDATE jobs SET person = %(to)s, version = version + 1 FROM mine WHERE jobs.task
 
 # --- who ---------------------------------------------------------------------------------------------------------------
 def people(tx):
-    """The rows of `people` [{"id", "name", "account", "state", "slots", "seen"}], the first one first."""
-    return tx.all("SELECT id, name, account, state, slots, seen FROM people ORDER BY id <> 've', id")
+    """The rows of `people` [{"id", "name", "account", "state", "slots", "seen"}], the first one first. `state`: active, paused (`store_paused`) or left."""
+    return tx.all("SELECT id, name, account, CASE WHEN state = 'active' AND doc -> 'paused' IS NOT NULL THEN 'paused' ELSE state END AS state, slots, seen "
+                  "FROM people ORDER BY id <> 've', id")
 
 
 def me(tx):
     """The id of the person this process works for (in the core: the door's caller): the only one there is, or the one whose Linux account runs it."""
-    return caller(tx, (orch_ident.acts_for() or (os.getuid(),))[0])
+    from . import store_door_runner
+    return caller(tx, (orch_ident.acts_for() or (os.getuid(),))[0], store_door_runner._line.who is not None)
 
 
-def caller(tx, uid):
-    """The id of the person whose Linux account `uid` is; the only one there is may have no account on record, then it is this process's."""
-    active = [p for p in people(tx) if p["state"] == "active"]
+def caller(tx, uid, runner=False):
+    """The id of the person whose Linux account `uid` is; the only one there is may have no account on record, then it is this process's. `store.Paused`
+    for one who is paused; the `runner` of a job of theirs goes on."""
+    active = [p for p in people(tx) if p["state"] != "left"]
     if len(active) == 1 and active[0]["account"] is None and uid == os.getuid():
         return active[0]["id"]
     try:
@@ -73,6 +77,9 @@ def caller(tx, uid):
         login = str(uid)
     for p in active:
         if p["account"] == login:
+            if p["state"] == "paused" and not runner:
+                from . import store_paused
+                raise store.Paused(store_paused.text(p["id"]))
             return p["id"]
     raise store.StoreError(f"the Linux account {login} is no active person of this store: nothing was changed")
 
@@ -96,9 +103,9 @@ def whose():
 
 
 def several():
-    """Is there more than one active person?"""
+    """Is there more than one person? One who is paused counts: their jobs may still run."""
     with store.reader() as r:
-        return sum(p["state"] == "active" for p in people(r)) > 1
+        return sum(p["state"] != "left" for p in people(r)) > 1
 
 
 def person(tx, pid):

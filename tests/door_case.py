@@ -20,7 +20,10 @@ _OTHERS = "it turns this process into another person's and changes what is not t
 _SQL = "it runs SQL in the transaction of a caller: refused at the door, `test_store_door`"
 _SAME = "it replaces a function of the store and counts or breaks it; here the core runs in the same process, so its calls are met too"
 _FIRST = "it wants the caller's function to run once, under the row's lock; at the door it runs without one and again when the row changed, `test_store_door`"
+_ELSE = "its doctor row asks nothing of the store: nothing would go through the door"
 NOT_THROUGH_THE_DOOR = {            # tests that `STORE_TESTS_DOOR=1` leaves out, each with what covers it there
+    "test_store_jobs_recover_recover_doctor_one_line_per_unchecked_hold": _ELSE,
+    "test_store_person_service_a_stop_and_a_restart_leave_the_terminals": "it opens a door of its own, with the core's look for workers: it goes through the door in every setting",
     "test_store_open_an_undone_rename_puts_everything_back": _BREAKS,
     "test_store_people_a_rename_whose_commit_answer_is_lost": _BREAKS,
     "test_store_log_quiet_a_saved_line_is_not_reported_as_failed": _BREAKS,
@@ -57,7 +60,6 @@ _BACKUP = "the backup and its trial: the administrator's, with the password"
 CORE_FILES = {                      # files whose code under test is the core's own work, so they stay on the direct way with `STORE_TESTS_DOOR=1`
     "test_store_backup": _BACKUP, "test_store_import_command": _IMPORT, "test_store_import_crash": _IMPORT, "test_store_import_load": _IMPORT, "test_store_import_people": _IMPORT,
     "test_store_import_rules": _IMPORT, "test_store_import_trip": _IMPORT, "test_store_import_unlisted": _IMPORT,
-    "test_store_jobs_recover": "`ccbridge recover` after a restart: a process of the core's",
     "test_store_jobs_units": "a job's runner in its unit: its process goes both ways: `test_store_door_runner_*`",
     "test_pgstore_cli": "`ccbridge store ...`: the administrator's, with the password",
     "test_store_client": "the connections, transactions and roles of the core itself",

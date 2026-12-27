@@ -109,7 +109,7 @@ def test_pause_on_without_the_server_stops_and_is_taken_in_once(w, home, monkeyp
     monkeypatch.setattr(reqbg_stopall, "stop", lambda x, soft=False: live.clear() or x)
     with store_both.down(home):
         res = pause.pause("cli")
-        assert w.stops == [j.id] and res["counts"]["jobs"] == res["counts"]["bg"] == 1 and "whose work" in res["note"]
+        assert w.stops == [j.id] and res["counts"]["jobs"] == res["counts"]["bg"] == 1 and store_both.whose() in res["note"]
         d = pause.read()
         assert d["paused"] and d["down"] and [e["item"]["job"] for e in d["stopped"]["jobs"]] == [j.id]
         [p] = waits(home)

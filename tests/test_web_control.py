@@ -441,6 +441,27 @@ class ControlPage(unittest.TestCase):
         self.assertIn("Could not read what it would stop: stop / restart all: OSError", out["body"])
         self.assertTrue(out["ok"] and out["close"])
 
+    def test_control_dialog_pause_this_person(self):
+        """The administrator's rows: pausing asks once more, letting in again does not; without others there are none."""
+        out = page("""
+          const none = await start("#/plans");
+          none.btn("Stop all").click(); await H.settle();
+          const t = await start("#/plans", Object.assign(clone(ST), { people: [{ id: "bo", name: "Bo", paused: false }] }));
+          t.btn("Stop all").click(); await H.settle();
+          const rows = () => t.dlg().byClass("ctlpeople");
+          t.dbtn("Pause Bo").click(); await H.settle();
+          const asked = t.S.posts.length;
+          t.S.fail = { status: 200, body: { said: "x", people: [{ id: "bo", name: "Bo", paused: true }] } };
+          t.dbtn("Really pause Bo?").click(); await H.settle();
+          const paused = txt(rows()[0]), n = rows().length;
+          t.S.fail = { status: 500, body: { error: "the store is away" } };
+          t.dbtn("Let Bo in again").click(); await H.settle();
+          return { none: none.dlg().byClass("ctlpeople").length, asked, paused, n, err: txt(rows()[0]) };
+        """)
+        self.assertEqual((out["none"], out["asked"], out["n"]), (0, 0, 1))
+        self.assertIn("Bo is paused", out["paused"])
+        self.assertIn("the store is away", out["err"])
+
     def test_control_dialog_warnings_shown(self):
         # a VM look macOS refused (Automation, -1743) is a warning, not an error: the dialog and the result still say it
         out = page("""

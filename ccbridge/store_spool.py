@@ -208,6 +208,11 @@ def jobs_waiting():
     return {job for job, _, _ in _listed()[0]}
 
 
+def left_over():
+    """`jobs_waiting` of the core's own folder, for a person whose home is another one (`recover_jobs.collect`)."""
+    return sorted(jobs_waiting())
+
+
 def plain(path, most, dir_fd=None):
     """(bytes, stat) of a plain file of ours with one name and at most `most` bytes, else Bad: no link (it could lead to a password), no
     pipe (it would hold the reader up)."""

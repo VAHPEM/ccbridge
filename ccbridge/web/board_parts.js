@@ -126,7 +126,7 @@
       morphKids($("nav"), nav);
     }
     function renderTop() {
-      if (S.me && !S.me.admin) setClass($("ctl"), "ctl hidden");       // Stop all, Pause: the administrator's (control.js is not asked then)
+      if (S.me && !S.me.admin && !S.me.controls) setClass($("ctl"), "ctl hidden");       // Stop all, Pause: not without a terminal server of one's own
       const r = S.route;
       const run = r.id ? S.byId.get(r.id) : null;
       const project = run ? run.project : r.project;

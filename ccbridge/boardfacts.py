@@ -31,7 +31,7 @@ import statistics
 import threading
 import time
 
-from . import accountlimit, boardrows, config, mergeq, names, pause, webask, webparts, webpeople, webread, webruns
+from . import accountlimit, boardrows, brake_people, config, mergeq, names, webask, webparts, webpeople, webread, webruns
 from .webparts import ts_of
 
 DAY = 86400.0
@@ -124,7 +124,7 @@ class Facts:
             if _s(d.get("review_of")):
                 self.reviews.setdefault(d["review_of"], []).append(self.runs[rid])
         boardrows.ready([j for d in self.data.values() for j in d.get("jobs") or () if isinstance(j, str)])
-        self.held = pause.board_view()[0]
+        self.held = brake_people.view(self.person)[0]
         self.batch, self.queue = {}, {}                           # task id -> since / place in its queue
         self._queues()
         self._median, self._who = {}, {}

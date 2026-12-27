@@ -21,7 +21,7 @@ import subprocess
 import sys
 import time
 
-from . import config, tasks
+from . import brake_people, config, tasks
 
 NAME, LOCK, ON = "pause.json", "pause.lock", "pause-on.lock"
 KINDS = ("jobs", "bg", "merge")                 # in `pause_back`'s order
@@ -114,7 +114,7 @@ def _quiet_s(cfg):
 def _ps():
     """The executable's path of every process, or None: could not look."""
     try:
-        r = subprocess.run(PS, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=10)
+        r = subprocess.run(brake_people.ps(PS), stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=10)
     except (OSError, subprocess.SubprocessError):
         return None
     rows = [ln.split(None, 1) for ln in r.stdout.decode("utf-8", "replace").splitlines()]
@@ -247,9 +247,9 @@ def cut_by():
 
 
 def no_merge():
-    """The merge runner's question: stopped by Stop all, paused or held: no batch starts."""
+    """The merge runner's question: stopped by Stop all, paused or held (with more people: all of them): no batch starts."""
     from . import stopall
-    return stopall.stopped() or line() is not None
+    return brake_people.all_held() if brake_people.several() else stopall.stopped() or line() is not None
 
 
 def status():
@@ -400,8 +400,8 @@ def _pause(p, cfg, by, words):
         update(after, late=True)
         for k in counts:
             counts[k] += sum(1 for kind, _ in ok if kind == k)
-    apart = stopall_items.apart(d, read()) or (jobbrake.NOTE if jobbrake.NOTE in errors else "")
-    errors = [e for e in errors if e != jobbrake.NOTE]
+    apart = stopall_items.apart(d, read()) or next((e for e in errors if e in jobbrake.NOTES), "")
+    errors = [e for e in errors if e not in jobbrake.NOTES]
     if not was[0] or any(counts.values()):
         _log(cfg, f"Pause by {by}: {counts['jobs']} jobs, {counts['merge']} merge batches, {counts['bg']} background runs "
              "stopped; nothing new starts until Continue" + (f"; {len(errors)} error(s)" if errors else ""),

@@ -25,7 +25,11 @@ from timing_gate import sitecustomize
 from ccbridge import (bootinfo, config, jobbrake, jobs, jobunit, orch_base, orchestrator, pause, pause_step, resources, stopall, stopall_items,
                       stopall_parts, stopall_safe, store, store_spool, tasks)
 
-AWAY = stopall_items.apart({"down": "x"})            # said once, for the list and for its jobs
+
+
+def away():
+    """Said once, for the list and for its jobs; at the door in other words."""
+    return stopall_items.apart({"down": "x"})
 NOTHING = {"panes": [], "merge": [], "vms": [], "bg": []}
 
 
@@ -110,7 +114,7 @@ class TestStoreJobsBrakeBare(Here, store_both.StoreOn, test_ccbridge.Base):
         child = j.child_pid
         with store_both.down(self.home, self.db):
             res = stopall.stop_all("ve", mode="now")
-            self.assertEqual((started(res), res["errors"], res["warnings"]), ([j.id], [], [AWAY]))
+            self.assertEqual((started(res), res["errors"], res["warnings"]), ([j.id], [], [away()]))
             self.ended(j, child)
             d = stopall.read()
             self.assertEqual((d["state"], [x["job"] for x in d["stopped"]["jobs"]]), ("stopped", [j.id]))
@@ -158,7 +162,7 @@ class TestStoreJobsBrakeBare(Here, store_both.StoreOn, test_ccbridge.Base):
         child = j.child_pid
         with store_both.down(self.home, self.db):
             res = pause.pause("ve")
-            self.assertEqual((res["counts"]["jobs"], res["errors"], res["note"]), (1, [], AWAY))
+            self.assertEqual((res["counts"]["jobs"], res["errors"], res["note"]), (1, [], away()))
             self.ended(j, child)
             self.assertEqual([x["job"] for x in pause.status()["stopped"]["jobs"]], [j.id])
             self.assertRaises(store.StoreError, pause.resume, "ve")     # not known yet: it waits, and nothing is lost

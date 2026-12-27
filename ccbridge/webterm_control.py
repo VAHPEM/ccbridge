@@ -13,7 +13,9 @@ there yet: 503). A failing call: 500 {"error"}, never a traceback.
 Pause / Continue (`ccbridge.pause`, imported inside the handler, optional): GET adds `"pause": pause.status()` (the key
 is left out when the module is missing or fails: Stop all / Restart all go on), `?preview=pause` adds `"preview":
 pause.pause(BY, dry_run=True)`; POST {"action": "pause"} -> `pause.pause(BY)`, {"action": "continue"} ->
-`pause.resume(BY)` (no other field; same guards; no module: 503). Standard library only."""
+`pause.resume(BY)` (no other field; same guards; no module: 503).
+"Pause this person" (`store_paused`), on the administrator's board alone: GET adds `"people"` [{"id", "name", "paused"}] of the others while
+there are any; POST {"action": "person-pause" | "person-continue", "person": id} -> {"said", "people"}. Standard library only."""
 import importlib
 
 BY = "board"
@@ -21,7 +23,8 @@ ACTIONS = ("stop", "restart", "pause", "continue")
 PREVIEWS = ("stop", "restart", "pause")
 PAUSE_ACTIONS = ("pause", "continue")
 ADOPT_MAX = 100
-FIELDS = ("action", "adopt", "mode")
+PERSON_ACTIONS = ("person-pause", "person-continue")
+FIELDS = ("action", "adopt", "mode", "person")
 MODES = ("safe", "now")
 
 
@@ -50,11 +53,14 @@ def route(h, method, person):
             send(h, 400, {"error": "unknown field: " + extra[0][:60]})
             return True
         act, adopt = doc.get("action"), doc.get("adopt", [])
-        if not isinstance(act, str) or act not in ACTIONS:
+        if not isinstance(act, str) or act not in ACTIONS + PERSON_ACTIONS:
             send(h, 400, {"error": "action: stop | restart | pause | continue"})
             return True
         if act in PAUSE_ACTIONS and set(doc) != {"action"}:
             send(h, 400, {"error": "pause / continue take no other field"})
+            return True
+        if (act in PERSON_ACTIONS) != ("person" in doc) or "person" in doc and (len(doc) != 2 or not isinstance(doc["person"], str)):
+            send(h, 400, {"error": "person: the id of one person (person-pause / person-continue only)"})
             return True
         if act == "stop" and "adopt" in doc or not isinstance(adopt, list) or len(adopt) > ADOPT_MAX or \
                 not all(isinstance(p, str) and p for p in adopt):
@@ -75,6 +81,8 @@ def route(h, method, person):
         if preview is not None and preview not in PREVIEWS:
             send(h, 400, {"error": "preview: stop | restart | pause"})
             return True
+    if doc is not None and doc["action"] in PERSON_ACTIONS:
+        return _person_post(h, doc, person)
     if doc is not None and doc["action"] in PAUSE_ACTIONS:
         return _pause_post(h, doc["action"])
     try:
@@ -94,6 +102,7 @@ def route(h, method, person):
             elif preview == "restart":
                 out["preview"] = stopall.restart_all(BY, dry_run=True)
             _pause_get(out, preview == "pause")
+            _people_get(out, person)
         elif doc["action"] == "stop":
             out = dict(stopall.stop_all(BY, **({"mode": doc["mode"]} if "mode" in doc else {})))   # default: safe
         else:
@@ -126,6 +135,40 @@ def _pause_get(out, preview):
             out["preview"] = mod.pause(BY, dry_run=True)
         except Exception as e:  # noqa: BLE001 - a failed look must not read as "nothing runs"
             out["preview"] = {"errors": [f"could not look: {type(e).__name__}"]}
+
+
+def _others(person):
+    """Those whom `person` may pause: everybody else, for the administrator on the board; else []."""
+    from . import boardpeople, orch_ident, store, store_people, tasks
+    if not tasks.on() or person != orch_ident.FIRST or not boardpeople.several(person):
+        return []
+    with store.reader() as r:
+        return [{"id": p["id"], "name": p["name"], "paused": p["state"] == "paused"} for p in store_people.people(r) if p["state"] != "left" and p["id"] != person]
+
+
+def _people_get(out, person):
+    try:
+        others = _others(person)
+    except Exception:  # noqa: BLE001 - a view: Stop all and Pause go on without it
+        return
+    if others:
+        out["people"] = others
+
+
+def _person_post(h, doc, person):
+    from . import boardpeople, store_paused, webterm
+    from .orch_base import OrchestratorError
+    if not boardpeople.admin(person):
+        webterm.send_json(h, 403, {"error": "only the administrator may do this"}, store=True)
+        return True
+    try:
+        said = store_paused.put(doc["person"], doc["action"] == "person-pause")
+        webterm.send_json(h, 200, {"said": said, "people": _others(person)}, store=True)
+    except OrchestratorError as e:
+        webterm.send_json(h, 400, {"error": str(e)[:300]}, store=True)
+    except Exception as e:  # noqa: BLE001 - never a traceback page
+        webterm.send_json(h, 500, {"error": f"{doc['action']}: {type(e).__name__}"}, store=True)
+    return True
 
 
 def _pause_post(h, action):

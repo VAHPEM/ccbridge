@@ -24,7 +24,7 @@ import os
 import threading
 import time
 
-from . import bootinfo as _boot, config, siblings, termrecord
+from . import bootinfo as _boot, config, siblings, startturn, termrecord
 
 HOLD_MIN, SPACING_S, WAIT_S, POLL_S, GIVE_UP_S = 3, 120, 60.0, 15.0, 30 * 60.0   # config `boot_hold_min`, ...
 HANDOFF_POLL_S, DUE_S = 5.0, 120.0
@@ -287,6 +287,8 @@ def _gate(cfg, bi, bt, d, t, last, waits):
         if ok is not True:
             return _waiting(waits, "memory", f"memory: {why}" if ok is False else f"memory unknown: {why}", t)
     waits.pop("memory", None)
+    if left := startturn.turn(spacing):
+        return "spacing between two starts", left, None
     return None, 0, None
 
 

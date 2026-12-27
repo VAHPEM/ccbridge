@@ -13,7 +13,7 @@ import signal
 import subprocess
 import time
 
-from . import config, jobs, mergeq, mergeq_outside, proctree, stopall_items, store, suite_scope
+from . import brake_people, config, jobs, mergeq, mergeq_outside, proctree, stopall_items, store, suite_scope
 
 WAIT_S = 20.0               # for a step of the runner's own
 BOARD = tuple(f" -m {m} " for m in proctree.SERVERS.values())       # the board and the terminal server
@@ -64,7 +64,10 @@ def live(look):
         if p.name not in ("runner.lock", mergeq_outside.LOCK):
             continue
         try:
-            if runner(p.parent.name, p.name) is None and not suite_scope.still(_wt(p.parent.name, p.name == mergeq_outside.LOCK)):
+            r = runner(p.parent.name, p.name)
+            if r and p.name == "runner.lock" and brake_people.others_batch(p.parent.name, r["pid"]):
+                continue
+            if r is None and not suite_scope.still(_wt(p.parent.name, p.name == mergeq_outside.LOCK)):
                 continue
         except ValueError:                  # no queue's folder
             continue

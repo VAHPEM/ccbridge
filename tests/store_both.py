@@ -221,6 +221,11 @@ DOCS = {"stray_ack.json": lambda: "stray_ack", "stopall-notrec.json": lambda: "s
         "sched_closed.json": lambda: "eureka.sched_closed", "stopall.json": lambda: store_kv.mine("stopall"), "pause-models.json": lambda: "pause.models"}
 
 
+def whose():
+    """What a brake says of the work it found while the store was away: at the door it looks at its own home alone."""
+    return "those of this home only" if os.environ.get("STORE_TESTS_DOOR") == "1" else "whose work"
+
+
 @contextlib.contextmanager
 def down(home, db=None, quick=True):
     """The server of this home is away: its socket's folder is an empty one. With `db` other processes lose their connections too. It comes back

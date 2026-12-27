@@ -18,6 +18,7 @@ POST /api/term/prefs {"repo","pane","model","effort"}  login; claude pane: `term
 POST /api/term/eureka {"repo","op"}      login: open / close / restart pane 7 / e:<owner>; GET /api/term/eurekas
 GET|POST /api/term/control {"action"}    login: Stop all / Restart all, ?preview=, orphans (`webterm_control`)
 POST /api/term/machine {"op"}            login: sleep / wake the support model (`webterm_machine`)
+GET|POST /api/term/accounts              login: the accounts; POST: the app window's login only (`webterm_accounts`)
 POST /api/term/repos/new {}              login: `termrepos.create()` -> {"key","name","path"}; 501 without it
 POST /api/term/repos/delete {"repo", "confirm"?}  login: `termdelete.web_delete`: no confirm -> preview
                                          {name, path, dirty, refusal, history}; confirm (the folder's name) -> to the Trash
@@ -47,7 +48,7 @@ ENDPOINTS = {"/api/term/ws": "GET", "/api/term/prefs": "POST", "/api/term/panes"
              "/api/term/start": "POST", "/api/term/close": "POST",
              "/api/term/repos/delete": "POST", "/api/term/repos/forget": "POST", "/api/term/control": "GET, POST",
              "/api/term/repos": "GET", "/api/term/stop": "POST", "/api/term/eureka": "POST", "/api/term/eurekas": "GET",
-             "/api/term/machine": "POST"}
+             "/api/term/machine": "POST", "/api/term/accounts": "GET, POST"}
 FACTORY = ("/api/term/control", "/api/term/machine")     # they act on the factory: the board answers them itself (`boardforward`)
 
 
@@ -190,7 +191,7 @@ def route(h, method, person, head=False):
     if path == "/api/term/panes":                      # + repos_version (the page's live repo list): termpoll
         send_json(h, *termpoll.answer(one("repo"), one("markers") == "1", lambda: repos(h.directory), person))
         return True
-    if path in ("/api/term/control", "/api/term/eurekas", "/api/term/machine"):   # webterm_<name> (Stop all, ...)
+    if path in ("/api/term/control", "/api/term/eurekas", "/api/term/machine", "/api/term/accounts"):   # webterm_<name> (Stop all, ...)
         return __import__("ccbridge.webterm_" + path[len("/api/term/"):], fromlist=["x"]).route(h, method, person)
     doc = read_body(h)
     if isinstance(doc, tuple):

@@ -244,7 +244,7 @@ class Sidebar(unittest.TestCase):
         self.assertEqual(out["ws"], 0)
         # nothing started without a repo: the list's markers are only read (a 401 there shows the locked note at once)
         self.assertEqual(out["calls"][0], "/api/term/repos")
-        self.assertEqual(set(out["calls"][1:]), {"/api/term/panes?markers=1"})
+        self.assertEqual(set(out["calls"][1:]), {"/api/term/panes?markers=1", "/api/term/accounts"})
 
     def test_sidebar_escapes_repo_names(self):
         out = run_node("""
@@ -795,7 +795,7 @@ class Protocol(unittest.TestCase):
           await t.go("#/terminal/labhand");
           await t.go("#/terminal/mast");
           const log = t.ts.log;
-          return {first: log.slice(0, 3).map((l) => l.method + " " + l.path),
+          return {first: log.filter((l) => l.path !== "/api/term/accounts").slice(0, 3).map((l) => l.method + " " + l.path),
                   headers: Array.from(new Set(log.flatMap((l) => Object.keys(l.headers)))),
                   ws: t.WS.all[0].url, hash: t.win.location.hash};
         """)

@@ -39,13 +39,13 @@ def node_bin():
 
 NODE = node_bin()
 # the board's scripts in load order: index.html lists exactly these
-BOARD_JS = ["transport.js", "board_base.js", "board_data.js", "board_model.js", "board_core.js", "board_parts.js", "board_repo_dialog.js", "control.js",
+BOARD_JS = ["transport.js", "board_base.js", "board_data.js", "board_model.js", "board_core.js", "board_parts.js", "board_repo_dialog.js", "accounts.js", "control.js",
             "board_plan.js", "board_dialog.js", "machine_live.js", "home_model.js", "home.js", "board.js"]
 # the Terminal tab's parts in load order: board.js loads term.js on the tab's first visit, which loads these
 # add-ons among BOARD_JS: listed and small like the board's files, but the board boots without them (board.js uses
 # window.ccbControl only when present): control.js is the header's Stop all / Restart all on every tab
-ADDON_JS = ["control.js", "machine_live.js", "home_model.js", "home.js"]
-TERM_PARTS = ["term_base.js", "term_select.js", "term_core.js", "term_menu.js", "term_repos.js", "term_top.js", "term_conn.js", "term_keys.js",
+ADDON_JS = ["accounts.js", "control.js", "machine_live.js", "home_model.js", "home.js"]
+TERM_PARTS = ["term_base.js", "term_select.js", "term_core.js", "term_menu.js", "term_accounts.js", "term_repos.js", "term_top.js", "term_conn.js", "term_keys.js",
               "term_pace.js", "term_card.js", "term_poll.js", "term_keep.js"]
 TERM_JS = TERM_PARTS + ["term.js"]
 

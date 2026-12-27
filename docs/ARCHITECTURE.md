@@ -323,7 +323,7 @@ header: model / effort `<select>`s (saved via `/api/term/prefs`, one save at a t
 unknown" when unrecorded, hidden when the pane is not running or the server sends no `started`). The page never sends
 input on its own (review R2 D01: a slash command + Enter can answer a permission dialog). A choice in a stopped pane
 only shows "applies at the next start"; in a running pane that was started with something else, `onChoice` asks in
-the page "Restart <pane> with <model>? The conversation continues." and on yes stops and starts it (`fresh` false: the
+the page "Restart <pane> with <model>? The conversation continues." (`talkOf`: with `rules.moves` a new one begins) and on yes reads the state again (`readState`; asked once more when `moves` became true, as Restart and the Eureka page's do), stops and starts it (`fresh` false: the
 same session is resumed). On no (or a pane mid start / stop) the `.thint` row shows `/model x` / `/effort x` with a
 Copy button (`copyText`: `env.clipboard` or `navigator.clipboard`) and the choice applies at the next start; the row
 hides at the next start. A newer choice, an ended pane or a start made meanwhile cancels the restart (tests
@@ -1577,7 +1577,16 @@ The full short form of rules that `.claude/rules/` (or CLAUDE.md) states with le
 - **`use` frees what only waits.** The only stop follows Ve's own `use`, of the jobs named before the typed word: beacon's record says the limit now, the event is
   younger than the job, looked at again under the job's lock. Not in a pause or Stop all, not when the new account could not start.
 
-Tests: `tests/test_accounts.py`, `tests/test_account_panes.py`, `tests/test_account_limits.py`.
+- **The app's change** (`webterm_accounts`, `/api/term/accounts`) is the same function as the command's, `cli_account.switch`. A login may do it only with the mark
+  `accounts` in its record. Only the window asks for it (`deskapp.mint`), and only when the strict check held as its process began (`deskapp.is_ve`: later its starter
+  is gone) and holds still. `start_window` hands on what it saw itself (`NOT_VE`), which can only deny. A login of `app dial`, of `eureka_pane`, with a `ttl`,
+  or without the mark reads and is refused at POST (403).
+- **What the page sends** is what it showed: the account's id (a name used again is refused) and the ids of the waiting jobs. Repositories are keys of the Terminal's list, never paths.
+- **The preview** asks for each pane's own folder whether the account can start there (`held`), as `termaccount.look` does later. A freed task that is only queued is a note, never counted as continued.
+- **What a restart does to the conversation**: before it `termaccount.moves` (the questions of both pages), after it started.json's `talk`, only of a file that this start wrote (`termrecord.stamp`).
+- **The email** is read for the GET's answer alone: in no file, log, event, error or other answer.
+
+Tests: `tests/test_accounts.py`, `tests/test_account_panes.py`, `tests/test_account_limits.py`, `tests/test_web_accounts.py`.
 
 ## API billing: share and limit
 

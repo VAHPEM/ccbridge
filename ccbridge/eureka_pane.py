@@ -180,7 +180,7 @@ def server_restart(key, rp, by="page", pid=eureka_ids.SHARED):
     and role.json are written again by `termsess.start`, so the role follows it and the old host's tree is dead.
     Locks: `guard_lock()` (no task wires the checkout meanwhile), the rules rounds' (no automatic restart in between),
     the pane's (no close / open in between)."""
-    from . import termrepos, termrestart
+    from . import termrecord, termrepos, termrestart
     pane, real = _pid(pid, True), os.path.realpath(str(rp))
     d, (note_why, log_why) = termsess.pane_path(key, pane), BY[by]
     rk = key if pane == eureka_ids.SHARED else (key, pane)
@@ -209,7 +209,7 @@ def server_restart(key, rp, by="page", pid=eureka_ids.SHARED):
                                    prelude=termsess.replay(key, pane) + termrestart._sep("Restart", "same conversation"))
             termrestart.log({"at": time.time(), "repo": real, "pane": pane, "reason": log_why,
                              "old": rec.get("rules"), "new": termrestart._json(d / "started.json").get("rules"),
-                             "mode": "resume", "context_tokens": None})
+                             "mode": termrecord.mode(d, "resume"), "context_tokens": None})
             return state
     finally:
         with _restart_guard:

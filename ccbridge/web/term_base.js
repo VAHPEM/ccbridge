@@ -267,13 +267,15 @@
     return { model: MODELS.includes(x.model) && x.model !== "default" ? x.model : null,
       effort: EFFORTS.includes(x.effort) && x.effort !== "default" ? x.effort : null };
   }
+  /** What a restart does to the conversation. `moves` (termaccount.moves): its repository uses another Claude account now. */
+  const talkOf = (x) => (x && x.moves ? "a new conversation begins, on its repository's Claude account" : "the conversation continues");
   const count = (x) => (Number.isInteger(x) && x >= 0 ? x : null);
   const str200 = (x) => (typeof x === "string" ? x.slice(0, 200) : null);
-  /** The server's `rules` entry (termrestart.marker): {stale, auto, waiting, busy, last: {at, mode, reason}|null}, or null. */
+  /** The server's `rules` entry (termrestart.marker): {stale, auto, waiting, busy, moves, last: {at, mode, reason}|null}, or null. */
   function rulesOf(x) {
     if (!x || typeof x !== "object") return null;
     const l = x.last && typeof x.last === "object" && typeof x.last.at === "number" ? x.last : null;
-    return { stale: x.stale === true, auto: x.auto === true, waiting: str200(x.waiting), busy: str200(x.busy),
+    return { stale: x.stale === true, auto: x.auto === true, waiting: str200(x.waiting), busy: str200(x.busy), moves: x.moves === true,
       last: l ? { at: l.at, mode: l.mode === "summary" || l.mode === "new" ? l.mode : "resume", reason: str200(l.reason) || "" } : null };
   }
   function blankPane(n) { return { pane: n, state: "stopped", exit_code: null, model: null, effort: null, context_tokens: null, tokens_today: 0 }; }
@@ -479,7 +481,7 @@
     };
   }
 
-  const LOGIC = { PANES, AUTOSTART, MAX_CLAUDE, MAX_SHOWN, EUREKA_PANE, cards, layoutClass, plusLimit, restartCuts, countText, normalizeSlots, slotMarks, marksText, machineFigures, NOT_SLASH, MODELS, EFFORTS, CTX_AMBER, CTX_RED, CTX_TIP, NOT_INSTALLED, LOCKED,
+  const LOGIC = { PANES, AUTOSTART, MAX_CLAUDE, MAX_SHOWN, EUREKA_PANE, cards, layoutClass, plusLimit, restartCuts, talkOf, countText, normalizeSlots, slotMarks, marksText, machineFigures, NOT_SLASH, MODELS, EFFORTS, CTX_AMBER, CTX_RED, CTX_TIP, NOT_INSTALLED, LOCKED,
     THEME_VARS, paneDef, validKey, termHash, shortPath, normalizeRepos, orderRepos, renameLine, normalizeWaiting, waitText, waitSig, normalizeQuiet, quietText, quietSig, normalizeRunning, runningText, runningSig, filterRepos, normalizePanes, paneState, fmtTokens,
     ctxLevel, retryDelay, clampSize, parseServerText, themeFrom, makeAdapter };
 

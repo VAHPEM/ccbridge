@@ -1,0 +1,116 @@
+# Who may do what. A controller has its own objects and may act as `deployer`; `deployer` has the kinds of the chart, only in
+# the namespaces of products that follow main. Neither may write in flux-system, machine or kube-system, so Flux cannot
+# change itself. docs/design/PRODUCTS-DEPLOY.md, section 6.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata: {name: products-flux}
+rules:
+  - apiGroups: [source.toolkit.fluxcd.io, kustomize.toolkit.fluxcd.io, helm.toolkit.fluxcd.io]
+    resources: ["*"]
+    verbs: ["*"]
+  - {apiGroups: [""], resources: [events], verbs: [create, patch]}
+  - {nonResourceURLs: [/livez/ping], verbs: [head]}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata: {name: products-flux}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: products-flux}
+subjects:
+  - {kind: ServiceAccount, name: source-controller, namespace: flux-system}
+  - {kind: ServiceAccount, name: kustomize-controller, namespace: flux-system}
+  - {kind: ServiceAccount, name: helm-controller, namespace: flux-system}
+---
+# Which of two pods of a controller works. There is one, but it looks anyway.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata: {name: leader, namespace: flux-system}
+rules:
+  - {apiGroups: [coordination.k8s.io], resources: [leases], verbs: [get, create, update, patch]}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: {name: leader, namespace: flux-system}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: leader}
+subjects:
+  - {kind: ServiceAccount, name: source-controller, namespace: flux-system}
+  - {kind: ServiceAccount, name: kustomize-controller, namespace: flux-system}
+  - {kind: ServiceAccount, name: helm-controller, namespace: flux-system}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata: {name: act-as-deployer, namespace: products}
+rules:
+  - {apiGroups: [""], resources: [serviceaccounts], resourceNames: [deployer], verbs: [get, impersonate]}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: {name: act-as-deployer, namespace: products}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: act-as-deployer}
+subjects:
+  - {kind: ServiceAccount, name: kustomize-controller, namespace: flux-system}
+  - {kind: ServiceAccount, name: helm-controller, namespace: flux-system}
+---
+# The cluster's own age key (`products.sh flux install` makes it). It opens the products' secrets files; nobody else reads it.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata: {name: open-secrets, namespace: products}
+rules:
+  - {apiGroups: [""], resources: [secrets], resourceNames: [sops-age], verbs: [get]}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: {name: open-secrets, namespace: products}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: open-secrets}
+subjects:
+  - {kind: ServiceAccount, name: kustomize-controller, namespace: flux-system}
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata: {name: deployer, namespace: products}
+automountServiceAccountToken: false
+---
+# In `products`: what a release consists of, and helm's notes about each version, which are secrets.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata: {name: deployer, namespace: products}
+rules:
+  - {apiGroups: [source.toolkit.fluxcd.io], resources: [ocirepositories], verbs: [get, create, patch]}
+  - {apiGroups: [helm.toolkit.fluxcd.io], resources: [helmreleases], verbs: [get, create, patch]}
+  - {apiGroups: [""], resources: [secrets], verbs: [get, list, create, update, delete]}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: {name: deployer, namespace: products}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: deployer}
+subjects:
+  - {kind: ServiceAccount, name: deployer, namespace: products}
+---
+# In the namespace of a product: `products.sh follow` binds it there, nobody else does. What holds data or a password has no
+# `delete`: volumes, the database, secrets and the namespace itself.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata: {name: products-deployer}
+rules:
+  - {apiGroups: [""], resources: [namespaces, secrets, persistentvolumeclaims], verbs: [get, create, patch]}
+  - {apiGroups: [apps], resources: [statefulsets], verbs: [get, create, patch]}
+  - {apiGroups: [""], resources: [resourcequotas, services], verbs: [get, create, patch, delete]}
+  - {apiGroups: [apps], resources: [deployments], verbs: [get, create, patch, delete]}
+  - {apiGroups: [batch], resources: [cronjobs, jobs], verbs: [get, create, patch, delete]}
+  - {apiGroups: [networking.k8s.io], resources: [networkpolicies, ingresses], verbs: [get, create, patch, delete]}
+  - {apiGroups: [traefik.io], resources: [ingressroutes], verbs: [get, create, patch, delete]}
+  - {apiGroups: [apps], resources: [replicasets], verbs: [list]}         # the helm-controller looks there whether a version is ready
+  - {apiGroups: [""], resources: [pods], verbs: [get, list, create, patch, delete]}          # the pod of `check` is one of the chart
+---
+# The volume for the dumps belongs to no namespace.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata: {name: products-deployer-volumes}
+rules:
+  - {apiGroups: [""], resources: [persistentvolumes], verbs: [get, create, patch]}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata: {name: products-deployer-volumes}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: products-deployer-volumes}
+subjects:
+  - {kind: ServiceAccount, name: deployer, namespace: products}

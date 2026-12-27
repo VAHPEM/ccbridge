@@ -1,0 +1,53 @@
+# Flux's own rules open every way out; `install.yaml` is made without them. Here: nothing in, nothing out, but what is named.
+# There is no way to the internet. The machine itself (the probes of k3s) is not stopped by such rules.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: closed, namespace: flux-system}
+spec:
+  podSelector: {}
+  policyTypes: [Ingress, Egress]
+  egress:
+    - to:                              # names
+        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: kube-system}}
+          podSelector: {matchLabels: {k8s-app: kube-dns}}
+      ports: [{protocol: UDP, port: 53}, {protocol: TCP, port: 53}]
+    - to: [{ipBlock: {cidr: 10.41.0.1/32}}]                # the API of the cluster
+      ports: [{port: 6443}]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: ask-source, namespace: flux-system}
+spec:
+  podSelector: {matchExpressions: [{key: app, operator: In, values: [kustomize-controller, helm-controller]}]}
+  policyTypes: [Egress]
+  egress:
+    - to: [{podSelector: {matchLabels: {app: source-controller}}}]
+      ports: [{port: 9090}]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: source, namespace: flux-system}
+spec:
+  podSelector: {matchLabels: {app: source-controller}}
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from: [{podSelector: {matchExpressions: [{key: app, operator: In, values: [kustomize-controller, helm-controller]}]}}]
+      ports: [{port: 9090}]
+  egress:
+    - to:
+        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: machine}}
+          podSelector: {matchLabels: {app: registry}}
+      ports: [{port: 5000}]
+---
+# Of all pods only the source-controller reaches the registry, which has no password. k3s and docker reach it from the machine.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: registry, namespace: machine}
+spec:
+  podSelector: {matchLabels: {app: registry}}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: flux-system}}
+          podSelector: {matchLabels: {app: source-controller}}
+      ports: [{port: 5000}]

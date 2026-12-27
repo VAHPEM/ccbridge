@@ -20,7 +20,8 @@ from pathlib import Path
 SHARE = Path(os.environ.get("PRODUCTS_SHARE") or Path.home() / ".local/share/products")
 # The sum of sops is from sops-v3.13.3.checksums.txt of its release. age publishes no such list: its sum is the digest that the
 # release itself shows for the file (https://api.github.com/repos/FiloSottile/age/releases/tags/v1.4.0).
-SOPS_VERSION, AGE_VERSION = "v3.13.3", "v1.4.0"
+# The sum of flux is from flux_2.10.2_checksums.txt of its release; the controllers in flux/ belong to the same version.
+SOPS_VERSION, AGE_VERSION, FLUX_VERSION = "v3.13.3", "v1.4.0", "2.10.2"
 TOOLS = {
     "sops": ("sops-" + SOPS_VERSION, "PRODUCTS_SOPS", None,
              "https://github.com/getsops/sops/releases/download/%s/sops-%s.linux.amd64" % (SOPS_VERSION, SOPS_VERSION),
@@ -28,6 +29,9 @@ TOOLS = {
     "age-keygen": ("age-keygen-" + AGE_VERSION, "PRODUCTS_AGE_KEYGEN", "age/age-keygen",
                    "https://github.com/FiloSottile/age/releases/download/%s/age-%s-linux-amd64.tar.gz" % (AGE_VERSION, AGE_VERSION),
                    "63d2f666efd5456eff86c956449ecb322f2b6eb6c5a5af4714ebb318650867cd"),
+    "flux": ("flux-v" + FLUX_VERSION, "PRODUCTS_FLUX", "flux",
+             "https://github.com/fluxcd/flux2/releases/download/v%s/flux_%s_linux_amd64.tar.gz" % (FLUX_VERSION, FLUX_VERSION),
+             "bb8d4e122bbd22224ecbbd519e0ef65d74e2468410f4293ad56926d1db769544"),
 }
 FILE = "deploy/secrets.sops.yaml"      # in a product's repository
 REGEX = "^(data|stringData)$"          # what SOPS encrypts, as Flux advises

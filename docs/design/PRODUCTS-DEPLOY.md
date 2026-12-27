@@ -1,6 +1,6 @@
 # A merge brings a product's new version by itself
 
-Design of 27 December 2026. Built: steps 3 to 6 at the end; `ship` stops after its step 6 and deploys nothing yet. The place itself: `deploy/products/README.md`. Ve chose Flux with SOPS.
+Design of 27 December 2026. Built: steps 1 to 8 at the end; 9 and 10, the two products on the real machine, come next. The place itself: `deploy/products/README.md`. Ve chose Flux with SOPS.
 [S1] and so on are the sources at the end. "Not tried" means read in the source, never run.
 
 1. A merge into main, on this machine. A user timer sees the commit within a minute and runs `products.sh ship NAME`.
@@ -65,7 +65,8 @@ it runs without a login only after `loginctl enable-linger`.
 9. Wait for the end; note commit, digest and result in `~/.local/share/products/ship/NAME.json` (whole file, then rename).
 
 As built: which products follow main is in `~/.local/share/products/follow/NAME.json` (`{"repository": "/path"}`), for `follow` to write;
-the timer refuses to be installed while there is none. The note's result is `built` after step 6: checked, never deployed.
+the timer refuses to be installed while there is none. For a product that follows no main, the note's result is `built` after step 6:
+checked, never deployed. After `follow` such a commit goes through steps 7 to 9 as well.
 
 A failed build, scan or check is not tried again for the same commit without `--again`; an unreachable cluster or registry is. After
 a crash the note is missing, so the commit is built again.
@@ -83,6 +84,7 @@ one. **Changing one of these three names later uninstalls the product** [S9].
 |---|---|
 | `Kustomization`: `prune: false`, `deletionPolicy: Orphan` [S5] | else a missing file or a deleted `Kustomization` takes the product away |
 | `upgrade.remediation: {retries: 0, remediateLastFailure: true, strategy: rollback}` | one try, then back [S9]; a second try would run a database change twice |
+| `rollback.disableWait: true` | the way back only applies; `ship` waits for the old version (section 4) |
 | `install.remediation` and drift correction left at their defaults (off) | a failed first install stays to be looked at; a product stopped to bring a copy back is not started |
 
 **Moving the two running products**, first the one with the SQLite folder (smaller), then the one with the database:
@@ -97,6 +99,10 @@ one. **Changing one of these three names later uninstalls the product** [S9].
 Step 3 also matters because **after a takeover Flux has nothing to go back to** until it made one good release itself
 ("MissingRollbackTarget" [S8]). The chart keeps the password of `db` by reading it from the cluster (`lookup`); without the right to
 read, helm fails and makes no new password [S10] (not tried, hence the checksum).
+
+As built, `follow` and `auto` also change who holds the fields of the product's objects (helm's name or the helm-controller's): else a
+setting that a later version leaves out would stay in the running product for ever. `unfollow NAME`, after `auto NAME off`, lets Flux
+forget a product that runs on. `ship` makes the product's folder for the dumps, as `up` does: without it no copy could be made.
 
 `remove NAME` of a followed product: suspend both objects, delete the `Kustomization`, then the `HelmRelease` (a suspended one is
 deleted without uninstalling [S8]), then today's way with its last dump.
@@ -125,6 +131,11 @@ in the database or the folder, nor a changed secret, nor what the new version se
 reports failure [S12]. A database change at the start must fit in it. A product with a folder has only one pod, so a broken version
 means it is **down** for up to that time; without a folder the old pod stays until the new one is ready. `HelmRelease.timeout` is
 15 minutes, because it also holds for the copy.
+
+**The way back does not wait in the helm-controller.** Kubernetes tells "deadline exceeded" about the broken version until the old one has
+made progress. A rollback that waits reads this as its own failure and ends at once, "rollback failed", while the old version is still
+starting (seen in the first trial; read in [S20]). With a folder this happens each time, because the one old pod starts only when the broken one is gone; `ship` then said
+"DOWN" about a product that came back. So Flux only applies the old objects, and `ship` gives the old version its own `startWithin`.
 
 **`check`**, new and optional: a command of the product's image, like `files.dump`, run as a `helm test` pod with `APP_URL` after each
 upgrade (`test.enable: true`; a failed test is a failed release [S9]). A network rule lets pods with `role: check` reach `app`, nothing
@@ -169,11 +180,19 @@ Turned down: secrets by hand as today (in no backup, no history); one key for al
 Flux 2.10.2 with three controllers: **source** (fetches release and chart), **kustomize** (decrypts, applies), **helm** (upgrade, copy,
 test, rollback). Left out: notification (it can post to Alertmanager [S15], but pods do not reach the machine's own, and it never sees a
 failed build), the image controllers (they search tags) and source-watcher.
-- **Memory**: each asks for 64 MiB and may take 1 GiB [S16]. Real use is not measured: limit 512 MiB, measure in step 8.
-- **Rights**: as shipped, kustomize- and helm-controller are `cluster-admin` [S16] and use that to act as a named account [S17]. That
-  stays. Every `Kustomization` and `HelmRelease` names the account `deployer` in `products`: the kinds of the chart, `HelmRelease`,
-  `OCIRepository`, reading pods, nothing else; in all namespaces, because the chart makes the namespace. So it can read all secrets.
+- **Memory**: each asks for 64 MiB and may take 1 GiB [S16]. Measured in the first trial, with eleven
+  products side by side: source 60, kustomize 99, helm 82 MiB at most, no restart. The limit stays 512 MiB.
+- **Rights**: as shipped, kustomize- and helm-controller are `cluster-admin` [S16] and use that to act as a named account [S17].
+  Every `Kustomization` and `HelmRelease` names the account `deployer` in `products`.
   Flags [S17]: `--default-service-account=default` (no rights), `--no-cross-namespace-refs=true`, `--no-remote-bases=true`.
+  As built, narrower than first planned, because no controller may change itself: they are not `cluster-admin`. They have their own
+  objects, may act as `deployer` and as nobody else, and the kustomize-controller reads the one secret with the cluster's key.
+  `--feature-gates=DisableConfigWatchers=true` takes away their wish to watch every secret. `deployer` has the kinds of the chart
+  only in the namespaces where `follow` bound it, and no `delete` for namespace, volumes, database and secrets; in `products` it has
+  `HelmRelease`, `OCIRepository` and helm's notes; in all of the cluster only the volumes for the dumps.
+  One right was added: `list` (no other verb) for `replicasets`. The helm-controller looks there whether a version became ready.
+  Measured with a real API server 1.37.4 and the three real controllers as plain processes: without it this was the only refusal in
+  the audit log, and the upgrade did not end.
 - **Network**: Flux's own rules open every way out [S16]. Replace them in `flux-system`: nothing in or out except DNS, the API
   (`10.41.0.1/32`, port 6443), kustomize and helm to source (9090), source to the registry's pods (5000). No internet. One new rule in
   `machine`: of all pods only source reaches the registry.
@@ -244,10 +263,17 @@ Read on 27 December 2026 in the source of these versions. HC, SC, KC: `https://g
 - [S8] HC `internal/reconcile/state.go`, `atomic_release.go`, `internal/controller/helmrelease_controller.go`; [S9] HC `docs/spec/v2/helmreleases.md`
 - [S10] HELM `engine/lookup_func.go`; [S11] HELM `action/upgrade.go`, `cmd/upgrade.go`; [S12] HC `internal/action/wait.go`
 - [S14] https://github.com/getsops/sops/tree/v3.13.3 (`cmd/sops/edit.go`, `cmd/sops/main.go`, `age/keysource.go`); [S7] https://git-scm.com/docs/githooks
+- [S20] https://github.com/kubernetes/kubernetes/tree/v1.37.4/pkg/controller/deployment (`recreate.go`, `progress.go`), HC `internal/reconcile/rollback_remediation.go`
 - [S15] https://github.com/fluxcd/notification-controller/blob/v1.10.2/docs/spec/v1beta3/providers.md; [S18] https://fluxcd.io/flux/releases/
 - [S17] https://fluxcd.io/flux/security/ and https://fluxcd.io/flux/installation/configuration/multitenancy/; [S19] https://www.postgresql.org/docs/18/app-pgrestore.html
 
-**Not checked**: nothing was run, on no cluster. Open until step 8: the takeover; that Kubernetes' "deadline exceeded" ends the wait
-early; the network rule for the API (same form as the one for the model server); the memory. `products.sh push` was not in main: only
-its purpose is known. The repository has no file for Alertmanager, so its address is a guess. The two products' repositories were not
+**Not checked when this was written; seen since in a throwaway cluster** (`deploy/products/try/flux.sh`, first run):
+- The takeover: one product with a folder and one with a database went from `up` to Flux and back to `up` with the same volumes, volume
+  names and password; the counter went on and no copy was lost.
+- "Deadline exceeded" ends the wait early: yes, a version with `startWithin: 25` was given up long before the 15 minutes; but it also ends
+  the wait of the way back, hence `rollback.disableWait` (section 4).
+- The network rule for the API: it works; the controllers did their work and reached no address and no name of the internet.
+- The memory: section 6.
+
+**Still not checked**: the repository has no file for Alertmanager, so its address is a guess. The two products' repositories were not
 looked at: whether they have a `Dockerfile` and how they change their database is seen in steps 9 and 10.

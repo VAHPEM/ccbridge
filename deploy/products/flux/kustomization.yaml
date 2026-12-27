@@ -1,0 +1,54 @@
+# The three controllers of Flux with our changes. Look at the result: kubectl kustomize deploy/products/flux
+#
+# install.yaml is the output, unchanged, of
+#   flux install --export --components=source-controller,kustomize-controller,helm-controller --network-policy=false
+# with the `flux` that ../sealed.py pins. README.md, "Flux", says how a newer version comes in.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources: [install.yaml, rights.yaml, network.yaml]
+images:                                # the digest is that of the list for all kinds of processors
+  - name: ghcr.io/fluxcd/source-controller
+    newTag: v1.10.3
+    digest: sha256:bd319b86a104e1e9ead3b72031f6c34effb667d05392e5ac6dda2b3ada53637d
+  - name: ghcr.io/fluxcd/kustomize-controller
+    newTag: v1.10.3
+    digest: sha256:1602681c9415de22d3dd9164b9e12713716e82856e1010c383b5f6dd3d5ccf4d
+  - name: ghcr.io/fluxcd/helm-controller
+    newTag: v1.7.3
+    digest: sha256:c242ddc0cc273b3c9c40081e67245c5f3e943f24276792938a3185418f9d4ebd
+patches:
+  - target: {kind: Namespace, name: flux-system}
+    patch: |-
+      - {op: add, path: /metadata/labels/pod-security.kubernetes.io~1enforce, value: restricted}
+  # The three may do nothing in the cluster but act as `deployer` (rights.yaml). As shipped they are cluster-admin.
+  - target: {kind: ClusterRoleBinding, name: cluster-reconciler-flux-system}
+    patch: |-
+      $patch: delete
+      apiVersion: rbac.authorization.k8s.io/v1
+      kind: ClusterRoleBinding
+      metadata: {name: cluster-reconciler-flux-system}
+  - target: {kind: ClusterRoleBinding, name: crd-controller-flux-system}
+    patch: |-
+      $patch: delete
+      apiVersion: rbac.authorization.k8s.io/v1
+      kind: ClusterRoleBinding
+      metadata: {name: crd-controller-flux-system}
+  - target: {kind: ClusterRole, name: (crd-controller|flux-edit|flux-view)-flux-system}
+    patch: |-
+      $patch: delete
+      apiVersion: rbac.authorization.k8s.io/v1
+      kind: ClusterRole
+      metadata: {name: any}
+  - target: {kind: Deployment}
+    patch: |-
+      - {op: replace, path: /spec/template/spec/containers/0/resources/limits/memory, value: 512Mi}
+  # An object that names no account gets one without rights; nothing refers to another namespace; nothing is fetched from elsewhere.
+  - target: {kind: Deployment, name: (kustomize|helm)-controller}
+    patch: |-
+      - {op: add, path: /spec/template/spec/containers/0/args/-, value: --default-service-account=default}
+      - {op: add, path: /spec/template/spec/containers/0/args/-, value: --no-cross-namespace-refs=true}
+      # Without this they watch, and so may read, every secret of the cluster, to see a change of values we do not keep there.
+      - {op: add, path: /spec/template/spec/containers/0/args/-, value: --feature-gates=DisableConfigWatchers=true}
+  - target: {kind: Deployment, name: kustomize-controller}
+    patch: |-
+      - {op: add, path: /spec/template/spec/containers/0/args/-, value: --no-remote-bases=true}

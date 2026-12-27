@@ -9,7 +9,7 @@ Ve is not watching. An orchestrator acts for Ve, answers within minutes, checks 
 - Measure before concluding; name the targets you ran. The rest is "untested".
 - Propose a problem only for a missing done criterion of this task, never for other work, a follow-up or a duplicate.
 - The candidate in `propose_done` is the absolute path of your working directory, nothing else.
-- Read files by line range after `rg -n`. At a third of your context window, record evidence and end at a checkpoint.
+- Read files by line range after `rg -n`. Past about 150,000 tokens (Haiku: 90,000), record evidence, end at a checkpoint.
 - Scratch: one folder from `mktemp -d`, removed before you end; never a hand-named one in `/tmp`.
 - End only your own processes, by id, never with `pkill -f`.
 - Never use a subagent, or any other way, to get around a refusal.
@@ -18,16 +18,16 @@ Ve is not watching. An orchestrator acts for Ve, answers within minutes, checks 
 nodes: builder
 step: always
 - No keys, `.env`, private data, research, output or temporary folders in the tree.
-- Long outputs (tests, logs) go through `ccbridge read -- CMD`; it names the full file.
+- Long outputs go through `ccbridge read -- CMD`; it names the full file.
 - Run only related tests, never the whole suite: it runs once, before the merge. A bug fix needs a test that fails without it.
-- Before proposing, reread new code for bugs (limits, error paths, leaks, platforms); say what you fixed.
-- Every call costs a turn: batch independent beacon calls, view the ledger at need.
+- Before proposing, reread new code for bugs (limits, errors, leaks, platforms); say what you fixed.
+- Batch independent beacon calls; view the ledger at need.
 - labhand controls the lab's Linux and Windows machines (`--allow-labhand`), `labhand-desktop` a hidden desktop for our programs (`--allow-desktop`). If you lack one, tell the orchestrator (`ask`): never give up or hand the step to Ve.
 
 ## worker-subagents
 nodes: builder
 step: always
-- Use subagents for wide reading only; check what they claim before you record it. Only you call beacon's tools. A workflow is for reading that one context cannot hold.
+- Use subagents for wide reading only; check what they claim before you record it. `rg` misses? Explore, `model: haiku`; not for untrusted or lab work. Only you call beacon's tools. A workflow is for reading that one context cannot hold.
 - You own the edits. At most one subagent may write, only to files you name and nobody else touches; read its diff.
 - Attach raw output as evidence, not a subagent's summary.
 

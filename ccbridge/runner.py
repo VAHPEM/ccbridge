@@ -12,7 +12,7 @@ import subprocess
 import sys
 import time
 
-from . import (apiday, billing, box, config, desk, jobkill, jobs, jobtokens, jobunit, jobversion, leanstart, localmodel, proctree,
+from . import (accounts, apiday, billing, box, config, desk, jobkill, jobs, jobtokens, jobunit, jobversion, leanstart, localmodel, proctree,
                store_freeze, stream, tasks, testenv_broker, traceon, worker_sandbox)
 from .contract import CONTRACT, job_contract
 from .ledgerio import PANE_VARS
@@ -69,7 +69,7 @@ def claude_command(meta, cfg, prompt):
     if meta.get("permission_mode"):
         cmd += ["--permission-mode", meta["permission_mode"]]
     if meta.get("resume"):
-        cmd += ["--resume", meta["session_id"]]
+        cmd += ["--resume", meta["session_id"]] + (["--fork-session"] if meta.get("fork") else [])
     else:
         cmd += ["--session-id", meta["session_id"]]
     if meta.get("model"):
@@ -265,8 +265,8 @@ def spawn_child(job, cmd, cwd, err, state, extra_env=None):
     """Start the child in its own session and record its pid. A stop that arrived meanwhile wins: `jobs.stop`
     writes its request and then reads that pid, this writes the pid and then reads the request, so one
     of the two sees the other; when it is this side, the child (seconds old, nothing to save) is killed at once."""
-    env = proctree.tagged_env(child_env(), state["tag"]) if state.get("tag") else child_env()
-    env.update(extra_env or {})     # mcp_env
+    env = accounts.env_start(job.meta, child_env())
+    env = dict(proctree.tagged_env(env, state["tag"]) if state.get("tag") else env, **(extra_env or {}))     # mcp_env
     env.update(review_ttl_env(job.meta, env))
     job.update(instructions=jobversion.instructions(job, cwd))
     if local := localmodel.is_local(job.meta):      # last: nothing of the caller's names its server, model or key

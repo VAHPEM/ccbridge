@@ -77,6 +77,11 @@ ever held across a subprocess, a network call or a sleep.**
 | `logs/.rate.json` | logs | logs | each line, RMW | 68 | rewritten | dropped: one line per job, nothing adds up |
 | `logs/.day.json` | logs | logs | each line, RMW | 3.0k | rewritten | dropped: as above |
 | `logs/.lock` | logs | - | each line | 0 | for ever | dropped: the inbox file is replaced by a rename |
+| `askq/Q<n>.json` | askq_file (the hook), askq | `ask`, the hook | each change, RMW | 1k | for ever | file: the hook of a pane writes it also when the database is away |
+| `askq/counter.json` | askq_file | itself | each new question, RMW | 20 | rewritten | file: as above, a number is never given twice |
+| `askq/pane-<pane>.json` | askq_file, askq | the hook | each dialog, RMW | 200 | for ever | file: as above |
+| `askq/phase.json` | askq_phase | the hook | each hand-out, plan or goal made or closed, owner moved | 1k | rewritten | file: derived from the dossiers, read without ccbridge |
+| `askq/queue.lock`, `askq/phase.lock` | askq_file, askq_phase | - | each change | 0 | for ever | file: one writer for the files above |
 | `orch/messages.jsonl` | orch_comm | watch, overview_relay | each message, append | 1.6k | rotated | table `messages` |
 | `orch/messages-<stamp>.jsonl` | orch_comm | overview_relay | at rotation | - | for ever | table `messages` |
 | `orch/reads.json` | orch_comm | watch, tick | each read, RMW | - | rewritten | table `cursors` |
@@ -170,6 +175,9 @@ None here yet; layout from `eureka_store.py`.
 | `mergeq/<repo>/outside/wt/*` | mergeq_outside | the tests outside the box | each such run | 27M | removed after it | file: a git worktree |
 | `mergeq/<repo>/wt/*` | mergeq_run | the suite | each batch | 27M in all | rewritten | file: a git worktree |
 | `config.json` | config | everything | when Ve changes it | 5.4k | for ever | file: a person edits it |
+| `accounts.json` | accounts, cli_account | every start of Claude Code | `account add/use/remove`; the first start of a repository or a conversation on a second account | 60 per repository, 90 per conversation | for ever; above 500, conversations that are gone are dropped | file: read before each start, also while the server is away |
+| `accounts.lock` | accounts | - | each RMW | 0 | for ever | file: keeps `accounts.json` to one writer |
+| `accounts/<name>/` | cli_account, accounts (links), Claude Code | Claude Code | `account add`; a link when main's folder has something new | links, a login | until `account remove` (Trash) | file: Claude Code's own folder |
 | `config.lock` | config | - | each `config` write | 0 | for ever | file: goes with config.json |
 | `resources.lock` | resources | - | every job start | 0 | for ever | file: THE start lock, held across subprocesses |
 | `pause.json` | pause, pause_step, pause_back | every start, board | each pause / resume | 268 | rewritten | table `kv` (`<person>/pause`) |
@@ -264,9 +272,10 @@ A rename, delete, restart or handoff also writes an `events` row.
 | `term/<pane>/s` | ptyhost | board server | the pane's life | - | pane | file: a PTY socket |
 | `term/<pane>/replay.bin` | ptyhost | board server | every 1-2 s of output | - | pane | file: screen content |
 | `term/<pane>/state.json` | ptyhost, termsess | board, refuse_inside_worker | start, end | - | pane | file |
-| `term/<pane>/input.json` | ptyhost | termidle, termrestart | each keystroke burst | - | pane | file |
+| `term/<pane>/input.json` | ptyhost, termtyped | termidle, termrestart | each keystroke burst | - | pane | file |
 | `term/<pane>/spec.json`, `term/<pane>/owner.json`, `term/<pane>/started.json`, `term/<pane>/prefs.json`, `term/<pane>/role.json` | termsess, termrename, termhook | board, roles | per start | - | pane | file |
 | `term/<pane>/activity.json`, `term/<pane>/activity.lock` | termhook | termwait, board | each hook event | - | pane | file |
+| `term/<pane>/askq-why.json` | askq_file | a person | when a dialog opened though the queue is on | 100 | rewritten | file: why the hook could not queue |
 | `term/<pane>/next_plan.json`, `term/<pane>/next_plan.lock` | termnext | termhook (`termnext`), watch | per ended plan | - | pane | file |
 | `term/<pane>/restart.json`, `term/<pane>/rearm.json` | termrestart, termrecord | the next session | per restart | - | pane | file |
 | `term/<pane>/opened.json` | eureka_release | eureka_release | per opening | - | pane | file |
@@ -296,7 +305,7 @@ A rename, delete, restart or handoff also writes an `events` row.
 | `/backup/postgres/barman/store/wals/store-xlog.db` | Barman | Barman, store_drill | per WAL segment | 100 per segment | the segments' | file: Barman's own list of the log; the drill holds it against the files |
 | `/backup/postgres/barman-drill/*` | store_drill | the drill's container | per drill | - | the drill | file: the restored copy |
 | `~/.local/share/ccbridge/client-*/*`, `~/.cache/ccbridge/pg-*/*` | cli_store | store; the test suite | per version | 12M, 82M | for ever | file: programs (6.3, 6.4) |
-| `/run/user/<uid>/ccbridge-box/<job>/.credentials.json`, `<job>.lock`, `renew.lock` | box_login (the job's runner) | the worker in its box | a new login | 4k | the job; `renew.lock` till the next boot | file: in memory, the login's copy without what renews it (section 3) |
+| `/run/user/<uid>/ccbridge-box/<job>/.credentials.json`, `<job>.lock`, `renew.lock`, `renew-<account>.lock` | box_login (the job's runner) | the worker in its box | a new login | 4k | the job; the `renew` locks till the next boot | file: in memory, the login's copy without what renews it (section 3) |
 | `/run/user/<uid>/ccbridge-jobs/<job>.<random>` | jobunit (the starter) | the job's unit, which removes it as it starts | per job with `job_units` on | 4k | a moment; after a killed starter until the next start 10 min later | file: a start's environment, 0600, in memory |
 | `H/lab/<job>/mcp.sock`, `jobs/<id>/lab.log`, `jobs/<id>/downloads/*` | labside (the job's runner), the lab side | the worker's relay; a person | per `--mast` / `--allow-labhand` job | - | the socket: the job; else as the job's folder | file: a socket, a log, files from a VM |
 | `<Trash>/*` | termdelete, termforget | the desktop | per delete | - | the user's | file: the user's Trash |

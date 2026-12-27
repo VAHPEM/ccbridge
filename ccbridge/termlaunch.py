@@ -30,7 +30,7 @@ import sys
 import uuid
 from pathlib import Path
 
-from . import autocompact, config, desk, eureka_ids, leanstart, proctree, rulepack, termclose, termscroll
+from . import accounts, autocompact, config, desk, eureka_ids, leanstart, proctree, rulepack, termclose, termscroll
 
 RULES_DIR = Path(__file__).resolve().parent / "orchestrator_rules"
 PERMISSION_MODE = "auto"
@@ -42,7 +42,7 @@ DIR_SLOT = "@CCBRIDGE_PANE_DIR@"    # in the hook commands; `termsess.start` put
 API_KEYS = ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "BEACON_API_KEY", "BEACON_API_KEY_FILE")
 # what a parent Claude Code session leaves in its children: never in a pane (the board server may have been started
 # from one) nor in a job (`runner.child_env`: an orchestrator pane starts jobs). Not every CLAUDE_*: the login token
-# and the user's own settings (CLAUDE_CODE_OAUTH_TOKEN, CLAUDE_CONFIG_DIR, ...) stay
+# and the user's own settings (CLAUDE_CODE_OAUTH_TOKEN, ...) stay; the config folder: `accounts`
 SESSION_MARKERS = ("CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT", "CLAUDE_CODE_SESSION_ID", "CLAUDE_CODE_CHILD_SESSION",
                    "CLAUDE_CODE_SESSION_ATTENDED", "CLAUDE_CODE_MESSAGING_SOCKET", "CLAUDE_CODE_MESSAGING_TOKEN",
                    "CLAUDE_CODE_EXECPATH", "CLAUDE_CODE_CHILD_NOTES_DIR", "CLAUDE_PID", "CLAUDE_PLUGIN_ROOT",
@@ -233,8 +233,7 @@ def hooks():
 
 # --- sessions -------------------------------------------------------------------------------
 def _claude_config_dir(env=None):
-    env = os.environ if env is None else env
-    return Path(env.get("CLAUDE_CONFIG_DIR") or os.path.expanduser("~/.claude"))
+    return accounts.main_dir() if env is None else accounts.session_dir(env)
 
 
 def conversation_exists(sid, env=None):
@@ -410,7 +409,8 @@ def describe(repo_path, pane, *, fresh=False, model=None, effort=None, restart=N
     repo = _check(repo_path, pane)
     check_choice(model, effort)
     env, removed, added = pane_env()
-    extra = {}              # panes 0-6: never a billing, never a key (pane_env strips API_KEYS)
+    env, account = accounts.env_pane(repo, env, removed, added, shell=pane == 0)
+    extra = {"account": account} if account else {}              # panes 0-6: never a billing, never a key (pane_env strips API_KEYS)
     if eureka_ids.kind(pane) == "eureka":
         if model or effort:
             raise ValueError("the Eureka pane takes no model / effort choice")
@@ -435,7 +435,7 @@ def describe(repo_path, pane, *, fresh=False, model=None, effort=None, restart=N
         sid, resume = session_for(repo, pane, fresh=fresh)
         argv = [find_claude(cfg), "--permission-mode", PERMISSION_MODE, *autocompact.pane_args(find_claude(cfg), cfg),
                 *leanstart.pane_args("orchestrator", cfg=cfg), *desk.pane_args(),
-                "--settings", json.dumps(settings(cfg), separators=(",", ":")),
+                "--settings", json.dumps(accounts.denied(settings(cfg), repo), separators=(",", ":")),
                 "--append-system-prompt", build_prompt(repo, pane, cfg)]
         argv += ["--resume", sid] if resume else ["--session-id", sid]
         # a resumed conversation keeps its old model unless told otherwise: no choice has to be said

@@ -61,7 +61,7 @@ def _record(meta):
 def real_entry(meta):
     """{"command", "args", "env"} of the server to start in the lab box; BoxError when it is not the one that belongs there."""
     if not meta.get("mast"):
-        servers = worker_sandbox.user_config().get("mcpServers")
+        servers = worker_sandbox.user_config(meta).get("mcpServers")
         e = servers.get(worker_sandbox.LABHAND) if isinstance(servers, dict) else None
         if not isinstance(e, dict) or not e.get("command"):
             raise box.BoxError("the user's own MCP servers have no `labhand`: the lab side has nothing to start")

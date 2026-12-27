@@ -6,7 +6,7 @@ import shutil
 import subprocess
 import sys
 
-from . import __version__, api_rest, billing, commit_author, config, jobs, logs, orchestrator, proctree, tasks, untrusted
+from . import __version__, api_rest, billing, cli_account, commit_author, config, jobs, logs, orchestrator, proctree, tasks, untrusted
 from .orchestrator import OrchestratorError
 from .cli_base import UsageError, _executable, find_claude
 
@@ -260,14 +260,7 @@ def cmd_doctor(args):
         try:
             v = subprocess.run([claude, "--version"], capture_output=True, text=True, timeout=30).stdout.strip()
             row("OK", "claude", f"{claude} · {v}")
-            a = subprocess.run([claude, "auth", "status"], capture_output=True, text=True, timeout=30).stdout
-            try:
-                st = json.loads(a)
-                row("OK" if st.get("loggedIn") else "FAIL", "login",
-                    f"{st.get('authMethod')} · {st.get('subscriptionType') or ''} · expires {st.get('loginExpiresAt')}"
-                    + (": claude auth login" if linux and not st.get("loggedIn") else ""))
-            except ValueError:
-                row("WARN", "login", "could not read `claude auth status`")
+            cli_account.doctor_rows(claude, row, linux)
         except (OSError, subprocess.SubprocessError) as e:
             row("FAIL", "claude", str(e))
     else:

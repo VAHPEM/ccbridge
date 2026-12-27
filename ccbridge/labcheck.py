@@ -20,9 +20,9 @@ LINKS = (".env", ".ssh_keys")           # beacon_home's links into the labhand c
 CLONE = "git clone https://github.com/VAHPEM/labhand.git"
 
 
-def registered():
-    """The user-scope `labhand` entry of Claude Code's config (CLAUDE_CONFIG_DIR respected), or None."""
-    servers = user_config().get("mcpServers")
+def registered(where=None):
+    """The user-scope `labhand` entry of Claude Code's config, of the account of `where` (`accounts.of`; None: main), or None."""
+    servers = user_config(where).get("mcpServers")
     entry = servers.get(LABHAND) if isinstance(servers, dict) else None
     return entry if isinstance(entry, dict) else None
 
@@ -107,13 +107,13 @@ def refusal(allow_labhand, mast, cwd=None, new_worktree=False, base=None, links=
     still to be made of the repo `cwd` at `base` (default HEAD). That holds the committed files and the untracked ones
     `links` names (config `worktree_links`, --link): the checkout's other untracked files and its `projects` entry do
     not count there, the user's own settings do."""
-    if not allow_labhand or mast or registered() is not None:
+    if not allow_labhand or mast or registered(cwd) is not None:
         return None
     cfg = config.load()
     if cwd:
         folder = os.path.join(config.expand(cfg["worktrees_dir"]), "new") if new_worktree else cwd
         read = _in_new_worktree(cwd, base or "HEAD", links) if new_worktree else None
-        if LABHAND in worker_mcp_servers({"cwd": folder, "allow_labhand": True}, read):
+        if LABHAND in worker_mcp_servers({"cwd": folder, "repo": cwd, "allow_labhand": True}, read):
             return None
     where = ("a new worktree would have none enabled (it gets only committed and linked files)" if new_worktree
              else "none is enabled in the folder it runs in")

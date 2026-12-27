@@ -32,7 +32,7 @@ import subprocess
 import time
 from pathlib import Path
 
-from . import config, proctree, termlaunch
+from . import accounts, config, proctree, termlaunch
 
 TIMEOUT = 600.0               # seconds the headless fork may take
 MARK = "<!-- ccbridge handoff"
@@ -72,14 +72,14 @@ def start(d, repo, sid, now=None):
         p.unlink()
     except FileNotFoundError:
         pass
-    return dict(spawn(d, argv(find_claude(config.load()), sid, p, nonce), repo, Path(d) / "handoff.log", now), nonce=nonce)
+    return dict(spawn(d, argv(find_claude(config.load()), sid, p, nonce), repo, Path(d) / "handoff.log", now, repo=repo), nonce=nonce)
 
 
-def spawn(key, args, cwd, out, now, mode="ab"):
+def spawn(key, args, cwd, out, now, mode="ab", repo=None):
     """Start the headless program `args` (also `termlimit`'s probe), its output to the file `out`. `key`: what `poll` and
-    `cancel` know it by. -> {"asked", "pid", "tag"}; raises OSError when it cannot."""
+    `cancel` know it by; `repo`: whose Claude account it runs on. -> {"asked", "pid", "tag"}; raises OSError when it cannot."""
     tag = proctree.new_tag()
-    env = proctree.tagged_env(termlaunch.pane_env()[0], tag)
+    env = proctree.tagged_env(accounts.env_start(repo, termlaunch.pane_env()[0]), tag)
     with open(out, mode) as log:
         proc = subprocess.Popen(args, cwd=str(cwd), env=env, stdin=subprocess.DEVNULL, stdout=log, stderr=log,
                                 start_new_session=True)

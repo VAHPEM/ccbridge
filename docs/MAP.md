@@ -1,8 +1,8 @@
 # File map
 
 One row per group of files: what each module is for. Nothing loads this file by itself: look a name up with
-`rg -n NAME docs/MAP.md`. The row with every name, seam and test: `docs/ARCHITECTURE.md`, "File map (full)".
-A new `ccbridge/*.py` gets a row here and there, one in `macos/` here and in `docs/macos/ARCHITECTURE.md` (`tests/test_claude_md.py`).
+`rg -n NAME docs/MAP.md`. Every name, seam and test, a heading per module: `docs/map/<area>.md` (`rg -n NAME docs/map/`).
+A new `ccbridge/*.py` gets a row here and a heading there, one in `macos/` a row here and in `docs/macos/ARCHITECTURE.md` (`tests/test_claude_md.py`).
 
 | file (in `ccbridge/` unless a path) | role |
 |---|---|
@@ -13,6 +13,7 @@ A new `ccbridge/*.py` gets a row here and there, one in `macos/` here and in `do
 | `cli_ledger.py` | `questions`, `answer`, `verify`, `accept`, `reject` ... |
 | `cli_board.py` `cli_admin.py` | `resources`, `board`, `tick`; `config`, `doctor`, `cleanup` |
 | `cli_stray.py` `cli_frozen.py` | `stray`; `refresh-frozen` |
+| `accounts.py` `cli_account.py` | which Claude account a repository uses, its folder, `env_for` of each start; `account list/add/use/remove`, doctor's login rows |
 | `cli_app.py` `deskapp.py` `deskapp_win.py` `deskapp_scheme.py` `deskapp_panes.py` `deskapp_route.py` `deskapp_install.py` `cli_autostart.py` `autostart_linux.py` `boarddial.py` | `app`: Linux window, its requests and panes over the socket, `app open`, `app dial`; `serve`, `autostart` |
 | `orchestrator.py` `orch_base.py` | facade: every `orch_*` name; `refuse_inside_worker`, `ledger_op` |
 | `orch_tasks.py` `orch_labback.py` | lifecycle; a task gives its lab access back |
@@ -30,7 +31,8 @@ A new `ccbridge/*.py` gets a row here and there, one in `macos/` here and in `do
 | `bootinfo.py` `health.py` `recover.py` `recover_jobs.py` | boot, memory, holds, lost jobs |
 | `stopall.py` `stopall_items.py` `stopall_parts.py` `stopall_merge.py` `stopall_vms.py` `stopall_bg.py` `stopall_safe.py` `cli_stopall.py` `launchlog.py` `pause.py` `pause_back.py` `pause_step.py` `pause_ollama.py` `cli_pause.py` | stop, pause |
 | `worktree.py` `graphserver.py` | git: commit, merge, backups; board server |
-| `ptyhost.py` `ptymodes.py` `termws.py` `termframe.py` | PTY host, DEC modes, WebSocket, last frame |
+| `ptyhost.py` `ptymodes.py` `termws.py` `termframe.py` `termtyped.py` | PTY host, DEC modes, WebSocket, last frame, what was typed |
+| `askq.py` `askq_file.py` `askq_text.py` `askq_phase.py` `cli_ask.py` | `ask`: questions for Ve during a run; their files and the hook's part; the end of a turn; the phase |
 | `termsess.py` `termctx.py` `termrestart.py` `termasleep.py` `termlimit.py` `termagents.py` `termnext.py` `termctxrestart.py` `ctxsched.py` `termscan.py` `termhook.py` `termask.py` `termhandoff.py` `termwait.py` `termnotify.py` `ntfy.py` `termidle.py` `termpoll.py` | panes, poll |
 | `termrecord.py` `termrestore.py` `termclose.py` | restore; close |
 | `webterm.py` `webterm_control.py` | `/api/term/*`, control |

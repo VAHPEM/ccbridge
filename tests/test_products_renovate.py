@@ -34,6 +34,7 @@ SUM = "ab" * 32
 # Left out on purpose. (file, pattern in the line): why nobody needs to look for a newer one. Our own versions with any number.
 LEFT_OUT = {
     ("hello/values.yaml", r"^image: localhost:5000/hello:\d+$"): "built here, from hello/Dockerfile",
+    ("start/template/deploy/values.yaml", r"^image: localhost:5000/__NAME__:\d+$"): "the new product builds it, from its Dockerfile",
     ("chart/product/Chart.yaml", r"^version: [\d.]+$"): "our own chart; one it depends on stands further in",
     ("try/versions.sh", r"^BEFORE=[0-9a-f]{40}\b"): "a commit of our own, the last one with the old chart",
     ("scan.py", r"So that 3\.5\.10 comes after 3\.5\.9"): "an example in a comment",
@@ -171,6 +172,8 @@ class Pins(unittest.TestCase):
                                  ("chart/product/Chart.yaml", "dependencies:\n  - name: redis\n    version: 1.2.3\n", False),
                                  ("hello/values.yaml", "image: localhost:5000/hello:17\n", True),
                                  ("hello/values.yaml", "image: ghcr.io/some/hello:17\n", False),
+                                 ("start/template/deploy/values.yaml", "image: localhost:5000/__NAME__:17\n", True),
+                                 ("start/template/deploy/values.yaml", "image: ghcr.io/some/thing:17\n", False),
                                  ("try/versions.sh", "BEFORE=%s      # the chart (0.3.1)\n" % ("ab" * 20), True),
                                  ("try/versions.sh", "THING_VERSION=0.3.1\n", False)):
             with self.subTest(text):

@@ -195,6 +195,16 @@ not host names.
 A new pod gets its network rules some 20 to 40 ms after its start; the chart runs a waiting step first, so nothing of
 the product runs in that gap.
 
+## A new AI product from the start kit
+
+    python3 start/new.py NAME FOLDER       # FOLDER: not there yet, or empty; it becomes a git repository of its own
+
+It makes a small web service that asks the shared model server (`models: true`), with its prompt in a file, a set of
+questions that measures it (`evaluate.py`, also the `check` of the values file), a trace in Langfuse for each model call,
+a Dockerfile, the values file and tests that need no model. Python's standard library only. Read the `README.md` it
+makes, one page: start, change the prompt, measure, ship, go back, and **what is missing before other people get its
+address (it has no sign-in)**. The template is `start/template/`; after a change of it: `start/CHECKS.md`.
+
 ## Secrets beside the code, and `ship`
 
 A product belongs either to `up`, as above, or to its main: then a merge brings the new version by itself, and a broken one goes

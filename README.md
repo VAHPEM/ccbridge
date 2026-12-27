@@ -410,8 +410,9 @@ ccbridge plan priority PLAN high --ve-words "<Ve's words>"   # high|normal|low: 
   publish, spending money, deleting data outside a repo, a change of the agreed scope, an irreversible
   either-way choice): `task.json` gets `needs_ve` = `{"question", "since"}` (under the task.json flock), the
   run board lists it under "Needs you" (kind `decision`, `who` "ve"), `task show` prints it as `NEEDS VE:`,
-  and the task's `decisions.md` logs it. Asking again replaces the question. `ccbridge task ask-ve TASK
-  --clear` removes it once you have decided (logged too; nothing to clear changes nothing). Refused inside
+  and the task's `decisions.md` logs it. It goes into the queue of "Questions during a run" (below), beside any
+  question that already waits. `ccbridge task ask-ve TASK --clear` withdraws the task's open questions once you
+  have decided (logged too; nothing to clear changes nothing). Refused inside
   a worker, like every command that writes; refused for a finished task.
 - **Plan links.** `task new --plan PLAN` records the plan in the task's `task.json`; `plan link PLAN P<n>
   TASK` records `links["P<n>"] = TASK` in the plan (and the task's plan when it has none; a task already
@@ -796,6 +797,36 @@ started from a pane, carries its own). A worker job never has a pane host as an 
 token in `~/.ccbridge/term/orchestrator.token`; nothing reads it any more, so you may delete it.
 The same holds for what the board's time as a web page left behind: `board.secret` and `devices.json` in that folder, and
 `graph-server.pid`, `graph-server.start.json` and `graph-server.kick.json` in `~/.ccbridge`.
+
+## Questions during a run
+
+An open question dialog stops its whole pane. With the setting `ask_queue` on, a question that comes up while a plan
+runs goes into your queue instead, and the pane parks only what waits for the answer and works on. It is off by
+default: then the dialog opens as always.
+
+- **Turn it on:** `"ask_queue": "on"` in `~/.ccbridge/config.json`, then run `ccbridge ask list` once, so the panes
+  learn which plans are running. `"off"` brings the dialogs back; questions already queued can still be answered.
+- **What still opens as a dialog:** the questions before a plan runs (before its first task is handed out), up to the
+  12th (later ones are queued), and those while a goal brief is drafted. Only the dialogs of repository panes 1-6 are
+  replaced.
+- **Answer in the app:** "Needs you" on Home lists the open questions, the oldest first. One is open at a time: pick an
+  option, write your own words, or both, and press "Send".
+- **Answer in a plain shell** (not in a pane, a job or a Claude Code session):
+
+```sh
+ccbridge ask list                          # the questions that wait, the oldest first
+ccbridge ask show Q3                       # one question whole, with its options
+ccbridge ask answer Q3 --choice 1          # an option by number or label; --words "..." for your own
+```
+
+  `answer` shows the question again and asks you to type its id.
+- **Nobody answers for you:** the orchestrators cannot answer, and there is no time limit and no default.
+- **The answer reaches the pane that asked** (or the one that took over its plan), through its `ccbridge watch`, its
+  next turn or its restart, until that pane has read it with `ccbridge ask take Q3`, and not after that.
+- **A question that no longer stands** is withdrawn by the orchestrator that owns it:
+  `ccbridge ask withdraw Q3 --why "..."`.
+- **Known limit:** all of this runs under one account, so a process that leaves its ancestors on purpose is not told
+  apart from yours.
 
 ## `ccbridge log`
 

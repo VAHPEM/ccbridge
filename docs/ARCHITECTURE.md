@@ -904,14 +904,16 @@ REQ-16 measured the flow (237 tasks) and cut only waiting, never a check step (C
 
 An open AskUserQuestion dialog stops its whole pane (25 to 26 Dec 2026: 148 to 468 minutes on five dialogs, while finished tasks of the same
 plans waited). So a question that arises while a plan runs goes into a queue, and the pane works on. Setting `ask_queue` (off): off, the
-dialog is never refused; the command works either way. Tests: `tests/test_askq.py`.
+dialog is never refused; the command works either way. Only a repository pane 1-6 has its dialog refused (`askq_file.who`); `ask new` also takes
+an app chat, and refuses a worker job, a Eureka pane, the Overview and a caller without a name (`askq._asker`). Tests: `tests/test_askq*.py`.
 
 - **Phase** (`askq_file.phase`, from `askq/phase.json`). *goal*: a drafting goal brief that this pane opened (`goal new` records its owner; one
   without an owner counts only while the pane has no plan with a task): the dialog, no cap. *upfront*: no task was handed out under an open
   plan of the pane: the dialog up to the 12th question (`CAP`; questions, not cards; a card that would cross it is queued whole). *running*:
   the rest, also between two waves and in a pause: the queue. The count is the pane's; a new plan or goal of its own sets it to 0.
 - **Where the phase comes from**: `askq_phase.refresh` writes phase.json when a plan or goal is made or closed, an owner moves, or a task is
-  handed out, because the hook cannot pay for an import of ccbridge. If it cannot be renewed it is marked `stale`; the hook then uses the
+  handed out, and by `ccbridge ask new` and `list` (so after the setting is turned on, one of these events has to come first), because the hook
+  cannot pay for an import of ccbridge. If it cannot be renewed it is marked `stale`; the hook then uses the
   last phase it knew of the pane, and without one the dialog opens. Every such dialog leaves its reason in `term/<pane>/askq-why.json`.
 - **While `ccbridge store import` freezes the state** nothing of the queue is written: the commands are refused with its sentence
   (`store_freeze.write`), and the hook, which cannot import that, holds the same lock itself (`askq_file.unfrozen`) and lets the dialog open.
@@ -943,9 +945,10 @@ dialog is never refused; the command works either way. Tests: `tests/test_askq.p
 - **The answer's way** (`askq_wait`): printed is not received. Until the owner ran `ccbridge ask take`, `watch` prints one line per conversation
   (cursor key `a` + plan + id, dropped by `watch_cursor.forget` at a hand-over), and `tick`, `board`, the first message after every restart
   (`termrecord.go_on`), each turn that begins and a compaction (`askq_hook`) show it. After `take` nothing does. A line carries the answer only
-  when it fits whole (`LINE_MAX`), else the command. ccbridge types into no pane.
+  when it fits whole (`LINE_MAX`), else the command. A turn that begins gets the answers whole up to 7,000 characters (`askq_hook.MOST`), beyond
+  that the command; when ccbridge cannot be asked in time (`LIMIT_S`), only the ids of the questions this pane asked. ccbridge types into no pane.
 - **It is open work**: an open question or an answer not taken counts for its owner in `termasleep.sample` (`asks`: the Stop hook wants a watch),
-  `termrecord.owns_open` / `args_of` and `termwait.waiting_events` (`asked Q1`, `answer Q1`); `watch --task / --plan` does not end while one of
+  `termrecord.owns_open` / `args_of`, `askq.holds` (the pane is not free for the next plan) and `termwait.waiting_events` (`asked Q1`, `answer Q1`); `watch --task / --plan` does not end while one of
   its plans has one. `termrestart` starts a sleeping pane for an answer, not for an open question, once per answer: every restart whose first
   message names an answer notes it (`termasleep.note`), so the start after the usage limit and the one for sleepers are not two.
 - **`needs_ve`** of a task is a mark derived from the queue (`askq_mark`): there while a question that names the task is open or its answer not

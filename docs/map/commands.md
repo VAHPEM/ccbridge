@@ -335,6 +335,17 @@ the flock `config.lock` from the read to the replace), `CCBRIDGE_*` env
   `sign_in`.
 - Tests `tests/test_accounts.py`
 
+## `ccbridge/accountlimit.py`
+
+- whose usage limit it is, by the account's id: `pane_on` (a pane), `behind` (the waiting jobs that hold back a start on a repository),
+  `per_task` (the same for rules: `next_step.held`, used by `merge_gate`, `merge_rule`, `next_merge`, `next_back`), `warning` (board header, doctor).
+- `offer` / `free`: `account use` lists the jobs that only wait at the limit of the account the repository leaves;
+- after the typed word it stops each and continues its task on the new account.
+- `_stands` decides, once more under the job's lock right before the stop; what is not certain counts as working.
+- `tell` (the terminal server's round) and `items` (`boardfacts.needs_you`): `account_limit` and `account_broken`; the board reads files only.
+- `lost` in what `tell` says: the repositories whose chosen account is not there; an `account_broken` each.
+- Tests `tests/test_account_limits.py`
+
 ## `ccbridge/cli_account.py`
 
 - `account list`, `add`, `use`, `remove`;

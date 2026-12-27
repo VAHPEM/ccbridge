@@ -95,7 +95,7 @@ class TestWarnMain(MainBase):
         self.assertEqual((w["lines"], w["rev"]), (122, rev2.id))
 
     def test_warn_risk_path_only_own_files(self):
-        self.cc("config", 'review_risk_paths={"repo": ["main.py", "risky/*"]}')
+        self.configure('review_risk_paths={"repo": ["main.py", "risky/*"]}')
         t, rev = self.reviewed_task()
         self.main_moves(5)                                                 # main touches a risk path
         self.merge(t)

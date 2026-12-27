@@ -171,7 +171,7 @@ class TestRefreshFrozen(FrozenBase):
         self.assertIn("overlap", p.stderr)
 
     def test_refresh_frozen_source_from_config_and_doctor_row(self):
-        self.cc("config", f"frozen_source={self.src}")
+        self.configure(f"frozen_source={self.src}")
         self.assertEqual(self.cc("refresh-frozen", check=False).returncode, 0)
         self.assertIn(self.head[:10], cli_frozen.frozen_row({"beacon_home": str(self.dst)}))
         self.assertIn("never refreshed", cli_frozen.frozen_row({"beacon_home": str(self.tmp)}))

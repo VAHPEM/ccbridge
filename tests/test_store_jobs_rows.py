@@ -12,6 +12,7 @@ import pytest
 
 import store_both
 import test_ccbridge
+from door_case import name_self
 from test_store_tasks_core import events, on, table  # noqa: F401  (`on` is a fixture)
 
 from ccbridge import config, jobfind, jobs, store, store_jobs, store_jobstart, store_spool, tasks
@@ -36,7 +37,7 @@ def child(db, j, code, *argv):
 def runs_here(j):
     """This process is the job's runner, as `spawn_runner` and the runner's first step make it."""
     j.p("runner.pid").write_text(f"{os.getpid()}\n")
-    store_jobs.name_runner(j)
+    name_self(j)
     assert j.own()
     return store_jobs._own[j.id]
 
@@ -183,7 +184,7 @@ def test_store_jobs_rows_stop_and_a_starting_child_see_each_other(on, tmp_path):
     """`stop` writes its request, then reads the pid; the runner writes the pid, then reads the request: one of them sees the other."""
     for i in range(12):
         j = jobs.new_job(f"work {i}", "claude", cwd=str(tmp_path / str(i)))
-        p = child(on, j, "j.p('runner.pid').write_text(str(__import__('os').getpid()))\nstore_jobs.name_runner(j)\nassert j.own()\nprint('up', flush=True)\n"
+        p = child(on, j, "j.p('runner.pid').write_text(str(__import__('os').getpid()))\nfrom ccbridge import store_door_switch\nwith store_door_switch.core_thread(): store_jobs.name_runner(j)\nassert j.own()\nprint('up', flush=True)\n"
                          "sys.stdin.readline()\nj.child_pid = 4194000\nprint(j.stop_asked, flush=True)\n")
         assert p.stdout.readline() == "up\n"
         p.stdin.write("go\n")
@@ -200,7 +201,7 @@ def test_store_jobs_rows_a_runner_nobody_named_starts_nothing(on, tmp_path, monk
     j = jobs.new_job("work", "claude", cwd=str(tmp_path))
     assert not j.own() and "starts nothing" in j.p("runner.log").read_text()
     j.p("runner.pid").write_text(f"{os.getpid()}\n")
-    store_jobs.name_runner(j)
+    name_self(j)
     jobs.Job(j.dir).end("stopped", {"status": "stopped"})
     assert not j.own() and j.id not in store_jobs._own              # over before it began
 

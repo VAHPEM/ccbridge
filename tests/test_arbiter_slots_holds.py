@@ -41,7 +41,7 @@ class ArbiterBase(ResBase):
 class TestArbiterSlots(ArbiterBase):
     def setUp(self):
         super().setUp()
-        self.cc("config", "max_parallel=1")
+        self.configure("max_parallel=1")
 
     def slot_race(self, fifo):
         if fifo:
@@ -50,7 +50,7 @@ class TestArbiterSlots(ArbiterBase):
         a = self.runner("a")
         n1, p = self.task()
         self.assertEqual(n1.status(), "queued", p.stdout)
-        h1, p = self.task("--plan", hi.id)
+        h1, p = self.task("--plan", hi.id, "--step", "P1")
         self.assertEqual(h1.status(), "queued", p.stdout)
         board = self.cc("board").stdout
         self.release("a")
@@ -81,7 +81,7 @@ class TestArbiterSlots(ArbiterBase):
     def test_arbiter_never_preempts_a_running_job(self):
         a = self.runner("a")
         hi = self.plan("high")
-        h1, _ = self.task("--plan", hi.id)
+        h1, _ = self.task("--plan", hi.id, "--step", "P1")
         self.assertEqual(h1.status(), "queued")
         out = self.tick().stdout
         self.assertNotIn("started queued task", out)
@@ -95,7 +95,7 @@ class TestArbiterHolds(ArbiterBase):
         a = self.holder("a")
         hi = self.plan("high")
         b, _ = self.task("--hold", R)                  # queued first, normal
-        c, _ = self.task("--hold", R, "--plan", hi.id)  # queued later, high: ahead of b
+        c, _ = self.task("--hold", R, "--plan", hi.id, "--step", "P1")  # queued later, high: ahead of b
         self.assertEqual((b.status(), c.status()), ("queued", "queued"))
         self.assertEqual([t.id for t in resources.queued_ordered()], [c.id, b.id])
         self.assertEqual(resources.blockers(b.id, [R], held={}), [(R, c.id, None)])
@@ -119,11 +119,11 @@ class TestArbiterHolds(ArbiterBase):
         self.release("c")
 
     def test_arbiter_fifo_hold_goes_to_the_older_waiter(self):
-        self.cc("config", "arbiter=fifo")
+        self.configure("arbiter=fifo")
         a = self.holder("a")
         hi = self.plan("high")
         b, _ = self.task("--hold", R)
-        c, _ = self.task("--hold", R, "--plan", hi.id)
+        c, _ = self.task("--hold", R, "--plan", hi.id, "--step", "P1")
         self.assertEqual(resources.blockers(c.id, [R], held={}), [(R, b.id, None)])
         self.release("a")
         self.wait_job(a)

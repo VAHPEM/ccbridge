@@ -499,4 +499,4 @@ def test_asleep_restart_a_long_conversation_goes_through_the_handoff(asleep, env
 def test_asleep_restart_a_round_samples_what_the_panes_own(asleep, env):  # noqa: F811
     termrestart.check_all(env.cfg)
     doc = json.loads((termsess.term_dir() / termasleep.SAMPLE).read_text())
-    assert doc["panes"] == {asleep.d.name: {"open": [TASK], "watch": f" --task {TASK}"}}
+    assert doc["panes"] == {asleep.d.name: {"open": [TASK], "asks": [], "watch": f" --task {TASK}"}}

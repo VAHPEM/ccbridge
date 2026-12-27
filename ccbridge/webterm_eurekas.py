@@ -8,7 +8,7 @@ stopped | waiting, "waiting": reason|null, "asleep": true only where "waiting" i
 owner sleeps; the state stays "waiting"; the page never parses the reason), "mark" (a row with no pane: working | queued |
 waiting | asleep by `req_live`: a sleeping Eureka whose `--req` task or `req bg` run runs is "working", only queued
 jobs "queued", nothing running "asleep", an awake one "waiting"; several REQs: working > queued > waiting > asleep; null
-with a pane), "running" (names of what runs: "REQ-57 · T2", "REQ-57 · run <name>"), "launched", "turn" (epochs|null), "reqs": [{"id", "state", "question"
+with a pane), "running" (names of what runs: "REQ-57 · T2", "REQ-57 · run <name>"), "moves": its next start begins a new conversation (`termaccount.moves`), "launched", "turn" (epochs|null), "reqs": [{"id", "state", "question"
 (60 chars, after `eureka_sleep.text` of one that sleeps), "title", "created", "plan": `req_plan` short name ("P21", a goal id) or null, "asleep_until": while it sleeps, when it wakes at the latest, else null}] (the owner's open REQs of that repo, oldest first), "current": the REQ working /
 input_required and not asleep, or null, "name": the card's title (`eureka_names.name`), "current_label": "P21: REQ-<n>: <title>" of
 `current` (no "P21: " without a plan or goal), or null}. Rows: every live Eureka pid (`eureka_ids.live`: role.json identity, dir named by it) plus
@@ -23,7 +23,7 @@ import json
 import os
 from urllib.parse import parse_qs, urlsplit
 
-from . import boardpages, config, eureka_ids, eureka_names, eureka_sleep, repoid_now, req_live, req_plan, req_titles, tasks, termsess
+from . import boardpages, config, eureka_ids, eureka_names, eureka_sleep, repoid_now, req_live, req_plan, req_titles, tasks, termaccount, termsess
 
 try:
     from . import eureka_sched                     # G-13 wave 2 (the scheduler); absent: no wait reason yet
@@ -157,8 +157,9 @@ def rows(cfg, key, rp, reqs, found=None, me=None):
             launched = _time(termsess.read_state(d).get("started")) or os.stat(role).st_mtime
         except OSError:
             launched = None
-        out.append(_named(_row(key, pid, owner, _state(d), None, launched, _time(act.get("turn")), mine.get(owner, []),
-                          plans, me), real, owner, rs_all, plans, found, me))
+        row = _row(key, pid, owner, _state(d), None, launched, _time(act.get("turn")), mine.get(owner, []), plans, me)
+        row["moves"] = termaccount.moves(_json(d / "started.json"))
+        out.append(_named(row, real, owner, rs_all, plans, found, me))
     for owner, rs in sorted(mine.items(), key=lambda kv: (kv[0] is not None, kv[0] or "")):
         if eureka_ids.of_owner(owner) not in live:
             sl = _asleep(rs)
@@ -183,7 +184,7 @@ def _row(key, pid, owner, state, waiting, launched, turn, rs, plans=None, me=Non
     cur = next((r["id"] for r in rs if r.get("state") in CURRENT and not eureka_sleep.waits(r)), None)
     return {"repo": key, "pid": pid, "owner": owner, "label": label(owner, me), "state": state, "waiting": waiting,
             "launched": launched, "turn": turn, "reqs": [_req_row(r, plans) for r in rs], "current": cur,
-            "asleep": False, "mark": None, "running": []}
+            "asleep": False, "mark": None, "running": [], "moves": False}
 
 
 def _named(row, real, owner, rs_all, plans=None, found=None, me=None):

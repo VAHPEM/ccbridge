@@ -22,6 +22,7 @@ PROTOCOL = 1
 ANSWER = 60.0                   # s for one answer; a page or a list of panes that waits for no server: `HURRIED`
 HURRIED = 5.0
 WAIT = 5.0                      # s a command waits for a core that is starting
+RUNNERS = ("store_jobs.update", "store_jobs.end")          # a runner's own job: here, `store_jobrun.Own` sends what it writes
 ROUNDS = 50                     # how often a change starts over because somebody was faster
 OTHER = ("the board runs another version of ccbridge than this command: nothing was changed. Restart it from the main checkout: `ccbridge serve`")
 
@@ -39,6 +40,7 @@ class _Together(BaseException):
 
 
 _here = _Here()
+_runner = {}                    # {"pid", "job"}: this process is that job's runner (`store_jobwriter`)
 
 
 # --- the line ----------------------------------------------------------------------------------------------------------
@@ -99,7 +101,7 @@ def _patience():
     return 0.0 if watch_round.hurried() else float("inf") if store._local.patience() else WAIT
 
 
-def _line(fresh=False):
+def _line(fresh=False, wait=None):
     """This thread's line, open and known to the core. -> (it, whether it was opened just now)"""
     if _here.pid != os.getpid():
         _here.pid, _here.sock, _here.depth, _here.lost = os.getpid(), None, 0, False
@@ -108,9 +110,10 @@ def _line(fresh=False):
     if _here.sock is not None:
         return _here.sock, False
     from . import store
-    s = _connect(_patience())
+    s = _connect(_patience() if wait is None else wait)
     try:
-        send(s, {"door": PROTOCOL, "schema": store.LATEST})
+        hello = {"door": PROTOCOL, "schema": store.LATEST}
+        send(s, dict(hello, runner=_runner["job"]) if _runner.get("pid") == os.getpid() else hello)
         m = receive(s, ANSWER)
         if "error" in m:
             raise raised(m["error"])
@@ -313,6 +316,13 @@ def call(name, kind, args, kw):
         return v
 
 
+def as_runner(job_id):
+    """From here on this process's lines are those of the runner of `job_id` (`store_door_runner`)."""
+    if (_runner.get("pid"), _runner.get("job")) != (os.getpid(), job_id):
+        drop()
+        _runner.update(pid=os.getpid(), job=job_id)
+
+
 def _round(name):
     """The core does its own round now. As the function itself: a core that is away is `later`, no error."""
     from . import store
@@ -403,7 +413,7 @@ def _sent(name, spec, fn):
 
     @functools.wraps(fn)
     def run(*args, **kw):
-        if not away() or not spec.draft and _draft(args):
+        if not away() or not spec.draft and _draft(args) or name in RUNNERS and _runner.get("pid") == os.getpid():
             return fn(*args, **kw)
         try:
             v = call(name, spec.kind, args, kw)

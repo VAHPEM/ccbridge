@@ -98,6 +98,20 @@ def looked(name):                      # for `status`: the timer cannot say itse
         (NOTES / (name + ".looked")).touch()
 
 
+def unusable(name):
+    """Since when its note cannot be used, or None. That time is the one of a file beside the note."""
+    path = NOTES / (name + ".unusable")
+    with contextlib.suppress(OSError):
+        if not path.exists():
+            path.touch()
+        return path.stat().st_mtime
+
+
+def usable(name):
+    with contextlib.suppress(OSError):
+        (NOTES / (name + ".unusable")).unlink()
+
+
 def followers():
     names = sorted(path.name[:-5] for path in FOLLOWS.glob("*.json")) if FOLLOWS.is_dir() else []
     return [name for name in names if sealed.NAME.fullmatch(name)]

@@ -67,7 +67,7 @@ def _parts(cfg, t, entry):
 def _switch(cfg, t, entry):
     if cfg.get("next_step") != "all":
         yield f"config next_step is {cfg.get('next_step') or 'not set'}, not all: no rule merges"
-    if held := next_step.blocked(cfg):
+    if held := next_step.held(cfg, t):
         yield f"nothing starts by rule now: {held}"
     repo = t.data.get("repo")
     if not mergeq.queue_on(cfg, repo) or not mergeq.suite_command(cfg, repo):

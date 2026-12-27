@@ -7,6 +7,7 @@
   const RD = typeof module !== "undefined" && module.exports ? require("./board_repo_dialog.js") : window.ccbRepoDialog;
   const { REPOS_RETRY_MS, orderRepos, normalizeRepos, GONE_TRIES, validKey, isStr, str, filterRepos, termHash,
     shortPath, renameSeenKey, renameLine, waitText, quietText, runningText, planLabels } = L;
+  const NAMES_MS = 10000;              // a plan's name that has not come by then: its place is given to the title
 
   L.parts.push(function (A) {
     const { env } = A;
@@ -146,16 +147,20 @@
           can.setAttribute("aria-hidden", "true");
           del.append(can);
           w.append(del, a);                                    // beside the link, not in it: its click never opens the repo
+          const acct = A.accountButton(r);
+          if (acct) w.append(acct);
           if (env.plans) w.append(plansButton(r));
           kids.push(w);
+          if (S.menu && S.menu.acct === r.key) kids.push(S.menu.box);
         }
         if (!shown.length) kids.push(el("div", "tempty", S.repos.length ? "No repository matches." : "No repositories."));
       }
+      if (S.menu && S.menu.acct && !kids.includes(S.menu.box)) A.closeMenu(false);      // its row is filtered out or gone
       const had = doc.activeElement && doc.activeElement.getAttribute ? doc.activeElement.getAttribute("data-k") : null;
       list.replaceChildren(...kids);
       S.plansSig = plansSig();
       S.marksSig = marksSig();
-      if (had && /^t(plans|repo|del):/.test(had)) {       // a badge or a state change re-draws the rows: the focus stays put
+      if (had && /^t(plans|repo|del|acct|acct-m):/.test(had)) {       // a badge or a state change re-draws the rows: the focus stays put
         const b = (list.findAll ? list.findAll((e) => e.tagName === "BUTTON" || e.tagName === "A") : Array.from(list.querySelectorAll("button,a")))
           .find((e) => e.getAttribute("data-k") === had);
         if (b && b.focus) b.focus();
@@ -175,15 +180,28 @@
       if (n) b.append(el("span", "tpc", String(n)));
       return b;
     }
-    /** The dialog with the repo's plans named "P<n>: title" in names.plans_order (the panes read's `plan_labels`);
-     *  a failed read opens it with the board's titles. One read at a time. */
+    const planNamed = new Map();                       // repo key -> {labels, at}: its last names, of which question
+    let planAsked = 0, planOut = 0;                    // the newest question; the same while it is out, else 0
+    /** The dialog with the repo's plans, at once: with the names of the last answer for it. The names "P<n>: title"
+     *  (names.plans_order, the panes read's `plan_labels`) follow; without an answer the names known so far stay. */
     async function openPlans(r) {
-      if (S.plansBusy) return;
-      S.plansBusy = true;
-      let labels = null;
-      try { labels = planLabels(await api("GET", "/api/term/panes?repo=" + encodeURIComponent(r.key))); } catch (e) { labels = null; }
-      S.plansBusy = false;
-      if (S.shown) env.plans.open(r, labels ? { labels } : undefined);
+      const n = ++planAsked, known = () => (planNamed.get(r.key) || {}).labels || null;
+      const over = () => { if (planOut === n) planOut = 0; };
+      const give = (labels) => { over(); if (n === planAsked) env.plans.names(r, labels); };
+      planOut = n;
+      env.plans.open(r, { labels: known(), waiting: true });
+      const timer = env.setTimeout(() => give(known()), NAMES_MS);
+      try {
+        const labels = planLabels(await api("GET", "/api/term/panes?repo=" + encodeURIComponent(r.key)));
+        const had = planNamed.get(r.key);
+        // [] says that the names could not be read (termpoll.plan_labels): the ones known stay; null: a server without them
+        if ((!had || had.at < n) && !(labels && !labels.length)) planNamed.set(r.key, { labels, at: n });
+        over();
+        env.plans.names(r, known(), planOut > 0);       // also an earlier question's: it names the same repository
+      } catch (e) {
+        give(known());
+      }
+      env.clearTimeout(timer);
     }
     function plansCount(r) {
       let n = 0;

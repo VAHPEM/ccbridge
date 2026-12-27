@@ -7,7 +7,7 @@
    (`module` defined) `create(env)` and the pure helpers are exported for tests/test_web_machine.py. */
 (function () {
   "use strict";
-  const POLL_MS = 5000, SLOW_MS = 15000;           // SLOW_MS: with live numbers, as often as Prometheus reads
+  const ACCOUNTS_MS = 30000, POLL_MS = 5000, SLOW_MS = 15000;           // SLOW_MS: with live numbers, as often as Prometheus reads
   const SVG = "http://www.w3.org/2000/svg";
   const W = 580, H = 100;                          // the charts' own units; the SVG stretches to its box
   const GB = 1073741824;
@@ -128,7 +128,7 @@
   function create(env) {
     const doc = env.document;
     // range: the pressed one; of: the one `last` was asked for, which is what is drawn
-    const S = { host: null, range: "2h", timer: null, seq: 0, abort: null, last: null, of: "2h", shown: null, off: null, api: null, acting: "" };
+    const S = { host: null, range: "2h", timer: null, accTimer: null, seq: 0, abort: null, last: null, of: "2h", shown: null, off: null, api: null, acting: "" };
     let R = null;                                  // the mounted page's parts
     function el(tag, cls, text) {
       const e = doc.createElement(tag);
@@ -415,7 +415,19 @@
       complain(err);
       S.timer = env.setTimeout(() => { S.timer = null; load(); }, env.live && env.live.has() && !err ? SLOW_MS : POLL_MS);
     }
-    const onVisible = () => { if (doc.hidden) stop(); else load(); };
+    /** The Claude accounts, every ACCOUNTS_MS beside the readings. The answer has the email: it is kept in the page's rows alone. */
+    async function loadAccounts() {
+      if (S.accTimer !== null) { env.clearTimeout(S.accTimer); S.accTimer = null; }
+      const at = R;
+      if (!at || !at.acc || doc.hidden) return;
+      let j = null, err = "";
+      try { j = await env.accountsApi("GET", env.accounts.PATH); } catch (e) { err = e && e.status === 401 ? env.accounts.LOCKED : "The accounts could not be read. Trying again."; }
+      if (R !== at) return;                        // another visit has its own
+      if (j) at.acc.update(j); else at.acc.fail(err);
+      if (S.accTimer !== null) env.clearTimeout(S.accTimer);
+      S.accTimer = doc.hidden ? null : env.setTimeout(() => { S.accTimer = null; loadAccounts(); }, ACCOUNTS_MS);
+    }
+    const onVisible = () => { if (doc.hidden) stop(); else load(); loadAccounts(); };
 
     function mount(host) {
       unmount();
@@ -444,20 +456,22 @@
       body.style.display = "contents";
       const svc = el("section", "mach-card mach-svc"), rows = el("div");
       svc.append(el("h2", null, "Services"), rows);
-      body.append(gpus, hostBox, tabs, svc);
+      const acc = env.accounts ? env.accounts.table({ document: doc, now: () => Date.now() / 1000, copy }) : null;
+      body.append(...[gpus, hostBox, tabs, svc].concat(acc ? [acc.el] : []));
       body.hidden = true;
       root.append(head, err, body);
       host.append(root);
       S.host = host;
       S.last = null;
-      R = { root, sub, mark, err, body, gpus, host: hostCharts(hostBox), syncGpus: keyed(gpus, gpuCard), syncTables: keyed(tabs, table), syncServices: keyed(rows, service) };
+      R = { root, sub, mark, err, body, gpus, acc, host: hostCharts(hostBox), syncGpus: keyed(gpus, gpuCard), syncTables: keyed(tabs, table), syncServices: keyed(rows, service) };
       doc.addEventListener("visibilitychange", onVisible);
       if (env.live) S.off = env.live.watch(() => { if (S.last) render(); else mark.paint(); });
-      load();
+      load(); loadAccounts();
     }
     function unmount() {
       if (S.host === null) return;
       stop();
+      if (S.accTimer !== null) { env.clearTimeout(S.accTimer); S.accTimer = null; }
       if (S.off) { S.off(); S.off = null; }
       doc.removeEventListener("visibilitychange", onVisible);
       R.root.remove();
@@ -471,7 +485,8 @@
     module.exports = { create, POLL_MS, niceMax, bytes, duration, linePath, nearest, gpuParts, tables, every };
     return;
   }
-  window.MachinePage = create({ document, live: window.ccbLive, fetch: window.ccbTransport.request, AbortController: window.AbortController,
+  window.MachinePage = create({ document, live: window.ccbLive, accounts: window.ccbAccounts, accountsApi: window.ccbRepoDialog.makeApi(window.ccbTransport.request),
+    fetch: window.ccbTransport.request, AbortController: window.AbortController,
     setTimeout: (f, ms) => window.setTimeout(f, ms), clearTimeout: (t) => window.clearTimeout(t),
     clipboard: () => window.navigator.clipboard, makeApi: () => window.ccbRepoDialog.makeApi(window.ccbTransport.request) });
 })();

@@ -18,6 +18,7 @@ import types
 import pytest
 
 import store_both
+import quick_clock
 import store_cluster
 from ccbridge import autostart_linux, autostart_timers, cli, cli_store, orch_base, proctree, store, store_backup, store_drill, store_older
 
@@ -96,8 +97,9 @@ def at(monkeypatch):
     with open(home + "/store/server.json", "w") as fh:
         json.dump({"home": home, "stack": stack, "run": stack + "/run", "db": "factory"}, fh)
     shutil.copy(str(cli_store.source("compose.yaml")), stack)
-    yield types.SimpleNamespace(d=d, root=root, fake=fake, home=home, stack=stack, disk=disk, to=disk + "/barman",
-                                read=lambda n: open(os.path.join(fake, n)).read())
+    with quick_clock.on(store_backup):          # the stand-ins answer at once and nothing else runs: no look needs its second
+        yield types.SimpleNamespace(d=d, root=root, fake=fake, home=home, stack=stack, disk=disk, to=disk + "/barman",
+                                    read=lambda n: open(os.path.join(fake, n)).read())
     shutil.rmtree(root)
 
 

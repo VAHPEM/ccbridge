@@ -12,7 +12,7 @@ import pytest
 
 import board_http
 import detach
-from ccbridge import config, logs, mergeq, orch_comm, store, store_freeze, store_import, tasks
+from ccbridge import askq, askq_mark, config, logs, mergeq, orch_comm, store, store_freeze, store_import, tasks
 from model_args import named
 from store_home import AT, P, R, T, put
 from store_off_case import again, back, db, files, home, load, on, one  # noqa: F401 - three are fixtures
@@ -325,6 +325,37 @@ def test_the_commands_work_on_the_files_and_nothing_is_doubled_or_lost(home, on,
     left = board_http._servers(home)
     board_http.stop_board(home)
     assert not left, "a server of this test goes on"
+
+
+# --- questions to Ve ---
+@pytest.mark.parametrize("gone, left", [((), ["One?", "Two?"]), (("Q2",), ["One?"]), (("Q1",), ["Two?"]), (("Q1", "Q2"), [])])
+def test_store_off_again_a_question_that_is_gone_leaves_the_others_open(home, on, tmp_path, monkeypatch, gone, left):
+    """Twice: at the second import the rows are the first import's, or older ones."""
+    monkeypatch.setattr(askq, "_pane_dir", lambda: None)
+    t = tasks.new_task("two questions", repo=str(tmp_path), status="active")
+    t.ask_ve("One?")
+    t.ask_ve("Two?")
+
+    def lines():
+        return [r[0] for r in on.admin("SELECT text FROM events WHERE kind = 'needs-ve' AND closed_at IS NULL AND task_id = %(t)s ORDER BY text", {"t": t.id})]
+    assert lines() == ["One?", "Two?"]
+    back()
+    for q in gone:
+        askq.close(q, "withdrawn while the store was off")
+    again()
+    tasks._switch["sig"] = None
+    askq_mark.settle()
+    assert tasks.on() and lines() == left
+    back()
+    t.ask_ve("Three?")
+    again()
+    tasks._switch["sig"] = None
+    assert tasks.on() and lines() == sorted([*left, "Three?"])
+    back()
+    askq.close(t.data["needs_ve"]["ids"][-1], "withdrawn while the store was off")      # not Q3: `settle` took the home's older question in
+    again()
+    tasks._switch["sig"] = None
+    assert tasks.on() and lines() == left
 
 
 # --- crashes ---------------------------------------------------------------------------------------------------------------

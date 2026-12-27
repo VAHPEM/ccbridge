@@ -23,6 +23,9 @@ A new lesson goes into the section of the same subject in `docs/LESSONS.md`; a n
 - **Rule:** set extra env inside the base's patch (`os.environ[...] = ...` after `super().setUp()`, as
   `tests/test_repo_delete_scratch.py` `TestScratchReviewR2.nested_home` does) or use a `with` block. Cheap detector: run
   the new test file followed by `tests/test_run_parallel.py`.
+- **Showed up:** a test that starts a stray process was red in every worker and green in the merge suite: a worker lives in its job's systemd unit,
+  so all it starts is in that unit, and the sweep leaves it there. It looked unsteady; it was the place.
+- **Rule:** red in every round is not a load flake: run it alone first. A test about strays sets its own unit aside (`tests/test_board_ratelimit.py`, `NO_UNIT`).
 
 ## Timing tests under CPU load
 - **Rule: `python3 tests/steady.py FILE...` on every test file you add or change that waits, starts processes or counts.** It runs
@@ -71,6 +74,18 @@ A new lesson goes into the section of the same subject in `docs/LESSONS.md`; a n
 - **Trap: a recorded end that waits for the process to go (25 Dec).** A pane host writes its end, closes its socket, then goes;
   a viewer reset in between asked `termsess.status`, heard "running" and got no exit frame. **Rule:** who only tells the end
   reads the record (`termsess.status(recorded=True)`); who starts or deletes something waits until the process is gone (`status`).
+- **Trap: a short limit in a test that expects a success.** **Showed up:** `tests/test_term_stop.py` gave every stuck-host
+  test `KILL_WAIT` 1.0 s; on a loaded machine one look at the process table took longer and a good stop was reported as
+  failed. **Now:** 30 s for a success (it returns at once when done), 1.0 s only where the test expects the failure.
+- **Trap: a fake job that ends by itself races the test that looks at it while it runs.** **Showed up:** the plugin
+  ccbridge-mast's `tests/test_mast_wiring.py` read the job after it had ended. **Now:** the fake is held with
+  `FAKE_BEACON_WAIT_FILE` until the test has looked, and let go in a `finally`.
+- **Trap: a red test under load can be a real fault: find the cause before any limit is raised.** **Showed up:** a signal
+  that came just before `ccbridge/boarddial.py` `main()` blocked in its wait, or that another thread received, only set a
+  flag: the Python handler never ran, the process hung and its login stayed valid (6 of 3000 runs). **Now:** `while not
+  mux.done.wait(1)`; `tests/test_boarddial.py` makes the case certain with `signal.pthread_sigmask`, not by hoping for the race.
+- **Trap: more test files at a time is not faster.** **Showed up:** 24 instead of 16 (`CCBRIDGE_SUITE_JOBS`) took 1387 s
+  against 617 s, on a machine under other load (not a strict comparison), and turned timing tests red. **Now:** the default stays at most 16.
 
 ## A faked environment can hide that the real path never works
 - **Trap:** testing an identity or permission rule with a hand-made environment.
@@ -102,6 +117,10 @@ A new lesson goes into the section of the same subject in `docs/LESSONS.md`; a n
   because it had its own `range(4)`.
 - **Rule:** key by the real path; per-name files move only when no other repo has the name; derive limits from the
   owning module (`termrepos.PANES` is `termsess.PANES`).
+- **Showed up:** a row name that is unique in the whole table and can be worked out in advance could be taken first by
+  another account, and the mark was undone. Half of it is random now (`store_plans.ask_ref`).
+- **Showed up:** an import that closed "the row of this task" would close all of them, and a task can wait with several
+  questions. Name the question (`store_plans.ask_start`).
 - **Showed up:** a carve-out in a guard must lift only the entry the match belongs to. The scratch exception of
   `termguard.path_refusal` lifts a "ccbridge's home" entry only for a git repo strictly inside THAT home's own
   `scratch/` (`termguard.scratch_repo`; `SCRATCH_OWN` = orchestrator, eureka, are excluded). Review F1 showed a single
@@ -393,6 +412,8 @@ Gone since 26 Dec 2026: the board on a Mac, its LaunchAgent and the port. The ru
 - **Trap:** advice nobody can follow: at the limit Claude Code opens a menu, so there is no input line to type into, and a
   pane with current rules has no Restart button.
 - **Trap:** a proof kept for ever. A pane held by a draft was started on it an hour later, when usage was gone again (review).
+- **Trap:** two steps that belong together, and the one that makes the command a no-op runs first: after a failure
+  between them, running it again does nothing. Do first the one that leaves the command repeatable (`store_intake.done`).
 - **Showed up:** 27 Dec 2026: usage came back at 01:24, before the reset time in the message; nine panes stood on.
 - **Rule:** spend a single try only once its condition is proven by a later success, never by a named time, and until the next failure only; check an event
   list against the program's own record, in doubt "busy" (`termlimit`, `termagents`; `tests/test_usage_back.py`).
@@ -443,10 +464,11 @@ Gone since 26 Dec 2026: the board on a Mac, its LaunchAgent and the port. The ru
 - **Showed up:** `task continue` refused with "nothing left for the worker".
 - **Rule:** add a problem (`ccbridge problem add`) to give the worker the work.
 
-## A plan step holds one task
-- **Trap:** linking a second task to a step that already has one.
-- **Showed up:** `ccbridge plan link <plan> P<n> <task>` replaced the step's previous task.
-- **Rule:** give each task its own plan step.
+## Whoever reads a plan's links knows that a step may have several tasks
+- **Trap:** reading `links[step]` as one task id; it is text for one task and a list for several.
+- **Showed up:** two readers (a plan's token sum, the notice "needs you") were missed in the first pass: one skipped the list, one
+  would have crashed on it.
+- **Rule:** read `links` through `plan_links` only; `test_plan_step_every_reader_knows_several_tasks` names the readers.
 
 ## Panes ccbridge opens meet Claude Code's own prompts
 - **Trap:** taking an auto-opened pane (Eureka's) for working because it runs.
@@ -1143,7 +1165,8 @@ How Terminal.app starts, keeps and names windows (macOS): `docs/macos/LESSONS.md
 - **Now:** a script does the whole move and can run again (`tests/tools/filemap_split.py`, `--carry` for a branch's own rows), with a check that compares
   the words row by row (`--check REV`). Each join was a new run, no repair by hand.
 - **Rule:** a move that has to wait is such a script, not a hand edit. A test that makes a temp folder uses `tests/tmp_owner.py`; who writes one, or takes
-  a base class or helper from another test file, runs `tests/test_tmp_leaks.py` before the last candidate.
+  a base class or helper from another test file, runs `tests/test_tmp_leaks.py` before the last candidate. A class that another test file imports
+  is a shared helper: the folder it makes needs an owner (`tmp_owner.folder`), also when its own file never needed one.
 
 ## Bringing main into a worktree with no commit of its own
 - **Rule:** the worker runs `git stash; git merge --ff-only main; git stash pop --index`. `task continue` refuses
@@ -1231,6 +1254,7 @@ How Terminal.app starts, keeps and names windows (macOS): `docs/macos/LESSONS.md
   separator) is left as is.
 - **A pane test socket path must fit macOS's 103 bytes.** Long pytest tmp paths broke `tests/test_pane_restore.py`;
   it makes a short home (`tmp_owner.folder("ccbpr-", dir="/tmp")`).
+  `tests/test_tmp_leaks.py` is red under a long `TMPDIR` for the same reason: run it with a short one before you look for a leak.
 - **A filtered watch is still the pane's own watch.** After the 11 Dec 2026 restart pane 3 sat idle 40 min with its
   plan's job cut: its Monitor ran the skill's form `cd ~; ccbridge watch ... | grep --line-buffered -vE "..."; echo
   "watch ended"`, which `termscan.only_watch` called background work, so `intended.json` said `watch: false` and the
@@ -2220,6 +2244,9 @@ Gone since 26 Dec 2026: the board on a phone, and with it every way to the board
 
 ## Containers and a private /tmp: other files, other pids (26 Dec 2026)
 Beside "A shared /tmp runs out of inodes, not of bytes" (above); the private one: `docs/ARCHITECTURE.md`, "The suite's private /tmp".
+- **Trap:** a made-up small process number in a test. It met a real process inside the suite's own pid namespace: a fake
+  `sshd` had the number 30, and the unfaked `procenv.hidden(30)` asked about whoever had it. **Rule:** made-up numbers
+  lie above 2**22 (`N` in `tests/test_askq_ui.py`), and what is not faked is never asked about them.
 - **Trap:** a test mounts a folder of `tmp_path` into a real container. The Docker daemon looks a bind path up in the machine's own /tmp,
   not in the suite's: the mount fails, or the daemon makes an empty folder there, as root.
 - **Rule:** a folder for a real container comes from `tests/disk_dir.py` (`folder`, in /var/tmp, with a sweep of its own).
@@ -2306,3 +2333,16 @@ Beside "A shared /tmp runs out of inodes, not of bytes" (above); the private one
 - **Showed up:** a repository whose `.venv` is a link did not start in the box.
 - **Now:** `ccbridge/box_bind.py` says where a bind lands (`places`) and passes bwrap's last words on (`last_words`); `tests/test_box_venv_link.py`.
 - **Rule:** a path that goes into the box may be a link: take where to bind it from `box_bind.places`.
+
+## A merge suite that started its longest files last (27 Dec 2026)
+- **What happened:** the suite orders its files longest first, by the times of the run before. In the merge queue's box the folder with those times was
+  read-only, so they stayed those of the last run before the box, and a file that was newer had no time and started LAST. No error said so.
+  **Now:** the box shows that one folder writable (`box_bind.suite_times`, `tests/test_box_suite_times.py`), and a file without a known time starts first.
+  **Rule:** what a program keeps from run to run is part of what a new sandbox must let through; "cannot be written costs only the order" needs
+  somebody who looks at the order.
+- **Trap:** a loop over 24 cases in one test, each with a new task in the same home: every look goes over all tasks, so the last case costs many times
+  the first (62 s; the same cases in three tests: 15 s). **Rule:** a loop over cases that each leave something behind gets a fresh home for every few.
+- **Trap:** a set-up helper that saves the config in the test's process instead of `ccbridge config` also dropped what every command leaves
+  (`boot.json`), and a test that compares "before" with "after" turned red. **Rule:** a cheaper way to a state gives the same files; list them.
+- **Trap:** times measured outside the queue's box mislead: `ps` looks at every process of the machine (27 ms among 1,600, 3 ms in the box).
+  **Rule:** measure a test in a pid namespace and a /tmp of its own, as the queue runs it.

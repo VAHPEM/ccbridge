@@ -53,7 +53,7 @@ def new_key():
     return secrets.token_bytes(32)
 
 
-def _sign(key, body):
+def sign(key, body):
     return hmac.new(key, body.encode("utf-8"), hashlib.sha256).hexdigest()
 
 
@@ -123,7 +123,7 @@ class Spool:
         if change.get("now_text"):
             change["now_text"] = change["now_text"][:200]
         body = {"job": self.job, "at": _now().isoformat(), "set": change, "events": events}
-        _check(body)
+        check(body)
         last = self._last
         with contextlib.suppress(OSError):          # a folder that cannot be read: `_put` or the row decides, not this look
             last = max([n for j, n, _ in _listed()[0] if j == self.job] + [last])
@@ -132,7 +132,7 @@ class Spool:
 
     def write(self, rec):
         n, text = rec
-        data = json.dumps({"job": self.job, "n": n, "sig": _sign(self.key, text), "body": text}).encode("ascii")
+        data = json.dumps({"job": self.job, "n": n, "sig": sign(self.key, text), "body": text}).encode("ascii")
         if len(data) > MAX:
             raise ValueError(f"a record of {len(data)} bytes is over the spool's limit of {MAX}")
         name = f"{self.job}-{n}.json"
@@ -159,7 +159,7 @@ class Spool:
             for job, n, name in waiting():
                 if job == self.job:
                     try:
-                        _take_one(name, job, n, self.key, j.job)
+                        _take_one(name, job, n, self.key, j.record)
                     except Bad:                 # an older one: the intake shows it; it does not hold up this one
                         if name == mine:
                             return False
@@ -176,8 +176,8 @@ class Spool:
                 for job, k, name in waiting():
                     if job == self.job:
                         with contextlib.suppress(Bad, OSError):     # OSError: it is in, but a read-only folder keeps the file
-                            _take_one(name, job, k, self.key, j.job)
-            j.job(lambda tx, row: apply(tx, row, rec, ref), ref=ref)
+                            _take_one(name, job, k, self.key, j.record)
+            j.record(rec, ref)
         except (store.StoreError, OSError, LookupError, ValueError, TypeError) as e:
             raise unwritten from e
 
@@ -239,7 +239,7 @@ def _time(text):
     return min(t, _now())
 
 
-def _check(body):
+def check(body):
     change, events = body["set"], body["events"]
     if not isinstance(change, dict) or set(change) - set(store.JOB_MAY):
         raise ValueError(f"a record sets only {', '.join(store.JOB_MAY)}")
@@ -262,12 +262,12 @@ def record(name, job, n, key):
         doc = json.loads(plain(folder() / name, MAX)[0])
         body, sig = doc["body"], doc["sig"]
         if not key or not isinstance(body, str) or not isinstance(sig, str) \
-                or not hmac.compare_digest(_sign(key, body).encode(), sig.encode("utf-8", "replace")):
+                or not hmac.compare_digest(sign(key, body).encode(), sig.encode("utf-8", "replace")):
             raise Bad("no such job" if key is None else "wrong signature")
         rec = json.loads(body)
         if (rec["job"], rec["n"]) != (job, n):
             raise Bad("it was signed under another name")
-        _check(rec)
+        check(rec)
     except (ValueError, KeyError, TypeError, AttributeError, RecursionError) as e:
         raise Bad(f"damaged ({type(e).__name__})")
     return rec
@@ -277,7 +277,7 @@ def record(name, job, n, key):
 def apply(tx, row, rec, ref):
     """The columns of the job's row this record changes; writes its events, the first with `ref`. A signed end replaces `lost`, also late;
     an end that somebody else recorded stays (only a missing result is filled in)."""
-    from . import store_holds, store_usage
+    from . import store_door_rights, store_holds, store_usage
     new, ended, note = dict(rec["set"]), row["ended"] is not None, ""
     end, lost = "ended" in new, ended and row["state"] == "lost"
     if ended and not lost:
@@ -296,34 +296,36 @@ def apply(tx, row, rec, ref):
     ids = dict(task, job_id=row["id"], task_id=row["task_id"])
     state = rec["set"].get("state")
     say = rec["events"] or [{"kind": "state", "from_role": "ccbridge", "text": f"job {state}" if state else "job record"}]
-    for i, e in enumerate(say):
-        text = e["text"][:500 - len(note)] + note if not i else e["text"]
-        given = {k: v for k, v in e.items() if v is not None}
-        if e["kind"] == "state":
-            given["person"] = row["person"]         # who did it; without one an event is its task owner's, and a bare job has no task
-        tx.event(**{**ids, **given, "text": text, "at": _time(rec["at"]), "ref": ref if not i else f"{ref}:{i}"})
-    if isinstance(new.get("result"), dict):
-        store_usage.write(tx, row, new["result"].get("usage"), new.get("ended") or row["ended"])
+    with store_door_rights.core(tx):            # at the door: what ccbridge says of a job is the core's own word
+        for i, e in enumerate(say):
+            text = e["text"][:500 - len(note)] + note if not i else e["text"]
+            given = {k: v for k, v in e.items() if v is not None}
+            if e["kind"] == "state":
+                given["person"] = row["person"]         # who did it; without one an event is its task owner's, and a bare job has no task
+            tx.event(**{**ids, **given, "text": text, "at": _time(rec["at"]), "ref": ref if not i else f"{ref}:{i}"})
+        if isinstance(new.get("result"), dict):
+            store_usage.write(tx, row, new["result"].get("usage"), new.get("ended") or row["ended"])
     if end and not ended:
         store_holds.release(tx, row["id"])
     if lost and end and row["task_id"]:
         other = tx.one("SELECT id FROM jobs WHERE task_id = %(task)s AND id <> %(id)s AND created > %(at)s ORDER BY created LIMIT 1",
                        {"task": row["task_id"], "id": row["id"], "at": row["created"]})
         if other:
-            tx.event("problem", "ccbridge", f"job {row['id']} was taken for lost, but it ended as {state}; job {other['id']} of the same "
-                     "task was started meanwhile and goes on: look at both"[:500], to_role="orchestrator", level="warn", ref=f"{ref}:both", **ids)
+            with store_door_rights.core(tx):
+                tx.event("problem", "ccbridge", f"job {row['id']} was taken for lost, but it ended as {state}; job {other['id']} of the same "
+                         "task was started meanwhile and goes on: look at both"[:500], to_role="orchestrator", level="warn", ref=f"{ref}:both", **ids)
     return new
 
 
 def _take_one(name, job, n, key, change):
-    """One file: its transaction, then it goes. `change(fn, ref=)` changes the job's row. False: somebody else was faster."""
+    """One file: its transaction, then it goes. `change(rec, ref)` writes it (`apply`). False: somebody else was faster."""
     try:
         rec = record(name, job, n, key)
     except FileNotFoundError:
         return False
     ref = f"spool:{job}:{n}"
     try:
-        change(lambda tx, row: apply(tx, row, rec, ref), ref=ref)
+        change(rec, ref)
     except LookupError:
         raise Bad("no such job")
     except (ValueError, TypeError) as e:
@@ -384,7 +386,7 @@ def take(w=None, wait=0.0):
                 continue
             mine = store.Writer(f"job {job}")   # `w` was checked; the event says whose word it is
             try:
-                out["taken"] += _take_one(name, job, n, keys.get(job), lambda fn, ref, job=job: mine.change("jobs", job, None, fn, ref))
+                out["taken"] += _take_one(name, job, n, keys.get(job), lambda rec, ref, job=job: mine.change("jobs", job, None, lambda tx, row: apply(tx, row, rec, ref), ref))
             except Bad as e:
                 out["refused"].append((name, str(e)))
             except store.Down:

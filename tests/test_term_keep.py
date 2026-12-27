@@ -49,6 +49,57 @@ class Keep(unittest.TestCase):
         self.assertEqual((out["socks"], out["resets"], out["bottom"], out["cards"]), (3, 0, 1, 3))
         self.assertEqual(out["text"], "before while away after")
 
+    def test_a_kept_repository_stays_laid_out_but_nothing_in_it_can_be_reached(self):
+        out = run_node(HEAD + """
+          const frames = [], raf = (f) => { frames.push(f); return frames.length; };
+          const t = await boot({win: {requestAnimationFrame: raf}}); await t.openAll();
+          const draw = async () => { for (const f of frames.splice(0)) f(); await t.settle(); };
+          const whole = async (k, done) => { for (let i = 0; i < 12 && !done(); i++) { socks(t, k)[0].bin("text"); await new Promise((f) => setTimeout(f, 40)); await draw(); await t.timers.fire(9); await t.openAll(); } };
+          await whole("a", () => t.xt().length === 3);
+          const grids = () => t.page().byClass("tgrid").map((g) => [g.byClass("tcard")[0].getAttribute("data-k") && t.xt().findIndex((x) => { for (let e = x.el; e; e = e.parentNode) if (e === g) return true; return false; }), g.className.includes("away"), !!g.inert]);
+          await to(t, "b"); const opening = grids();                  // a first opening: the old one is off the page
+          await whole("b", () => t.page().byClass("tgrid").length === 2);
+          const parked = grids();
+          await t.go("#/terminal/a"); const back = grids();
+          await draw(); await t.timers.fire(); const drawn = grids();
+          await t.go("#/plans");
+          return {opening, parked, back, drawn, left: t.page().byClass("tgrid").length};
+        """)
+        self.assertEqual(out["opening"], [[3, False, False]])
+        self.assertEqual(out["parked"], [[3, False, False], [0, True, True]])
+        self.assertEqual(sorted(out["back"]), [[0, False, True], [3, True, True]])   # free once it is drawn
+        self.assertEqual(sorted(out["drawn"]), [[0, False, False], [3, True, True]])
+        self.assertEqual(out["left"], 0)
+
+    def test_output_for_a_kept_repository_takes_it_out_of_the_layout_until_it_is_back(self):
+        out = run_node(HEAD + """
+          const t = await boot(); await t.openAll();
+          const x = t.xOf(1), w = socks(t, "a")[0], write = x.write;
+          const grid = () => { for (let e = x.el; e; e = e.parentNode) if (e.hasClass("tgrid")) return e; return null; };
+          const fed = () => grid().hasClass("fed"), g = grid();
+          await to(t, "b"); await t.timers.fire(9); await t.settle();
+          const quiet = fed();
+          w.bin("one "); w.bin("two "); await t.timers.fire(); const printed = [fed(), g.className.split("fed").length - 1];
+          await t.go("#/terminal/a"); const back = [fed(), t.cards().length];
+          w.bin("three "); await t.timers.fire(); const seen = fed();
+          await to(t, "b"); const again = fed();
+          await t.go("#/terminal/a"); w.bin("four"); await t.timers.fire();
+          return {quiet, printed, back, seen, again, end: fed(), text: x.text()};
+        """)
+        self.assertEqual(out, {"quiet": False, "printed": [True, 1], "back": [False, 3], "seen": False, "again": False, "end": False,
+                               "text": "one two three four"})
+        self.assertIn(".term .tgrid.fed{display:none}", (WEB / "term.css").read_text(encoding="utf-8"))
+
+    def test_a_pane_connected_while_away_sends_its_size_only_once_it_is_back(self):
+        out = run_node(HEAD + """
+          const t = await boot();                                    // Claude Code 1's socket is not open yet
+          const w = socks(t, "a")[0]; await t.go("#/terminal/b");
+          w.open(); await t.timers.fire(); const away = w.sent.length;       // its card has a width, for it is laid out
+          await t.go("#/terminal/a"); await t.timers.fire();
+          return {away, back: w.sent.map((m) => m.type)};
+        """)
+        self.assertEqual(out, {"away": 0, "back": ["resize"]})
+
     def test_only_the_last_two_are_kept_and_leaving_the_tab_ends_all(self):
         out = run_node(HEAD + """
           const t = await boot(); await t.openAll();
@@ -181,6 +232,173 @@ class Keep(unittest.TestCase):
         """)
         self.assertEqual(out, {"during": 0, "sizes": ["100,40", "160,48", "120,30"], "after": [120, 30], "shrunk": True,
                                "text": "onetwothree"})
+
+    def test_a_size_from_elsewhere_while_away_is_fitted_only_once_it_is_back(self):
+        out = run_node(HEAD + """
+          const t = await boot(); await t.openAll(); const x = t.xOf(1); await to(t, "b");
+          const w = socks(t, "a").find((s) => s.url.endsWith("pane=1")), sent = w.sent.length; x.el._size = [80, 24];
+          let fonts = 0, f; Object.defineProperty(x.options, "fontSize", {get: () => f, set(v) { f = v; fonts++; }});
+          w.recv(JSON.stringify({type: "pty_size", cols: 120, rows: 50})); w.bin("text"); await t.timers.fire();
+          const away = [fonts, x.cols, x.rows, w.sent.length - sent];
+          await to(t, "a"); await t.timers.fire();
+          return {away, back: w.sent.slice(sent).map((m) => [m.type, m.cols, m.rows])};
+        """)
+        self.assertEqual(out, {"away": [0, 120, 50, 0], "back": [["resize", 80, 24]]})
+
+
+OPENING = """
+  const R = ["a", "b", "c", "d", "e", "f"].map((k) => ({key: k, name: "repo-" + k, path: "/r/" + k}));
+  const run = (k, n) => ({state: "running", exit_code: null, name: n ? n + " \\u00b7 " + k + " plan" : undefined});
+  const mark = (ns) => Object.fromEntries(ns.map((n) => [n, n ? "idle" : "open"]));
+  const name = (k, ns) => Object.fromEntries(ns.filter(Boolean).map((n) => [n, {name: n + " \\u00b7 " + k + " plan", plans: []}]));
+  /** The Terminal without an open repository; `has`: the panes each one has, `marks`: what the last poll said of them. */
+  const start = async (has, marks, opts) => {
+    const panes = {};
+    for (const r of R) { const l = panes[r.key] = [null]; for (const n of has[r.key] || [1, 2]) l[n] = run(r.key, n); }
+    const t = await H.boot(Object.assign({hash: "#/terminal", repos: R, panes}, opts));
+    t.ts.slots = {}; t.ts.names = {};
+    for (const r of R) { const ns = (marks || {})[r.key] === undefined ? has[r.key] || [1, 2] : marks[r.key]; if (ns) { t.ts.slots[r.key] = mark(ns); t.ts.names[r.key] = name(r.key, ns); } }
+    await t.timers.fire(); await t.settle(); await t.timers.fire(); await t.settle();
+    t.ts.log.length = 0;
+    return t;
+  };
+  const title = (c) => txt(c.byClass("tt")[0]), titles = (t) => t.cards().map(title);
+  const acts = (t) => t.ts.log.filter((l) => l.method !== "GET").map((l) => l.path);
+  const fades = (t) => (t.layout().includes("m-list") ? ["grid"] : [])
+    .concat(t.cards().filter((c) => c.byClass("tbody")[0].className.includes("m-list")).map((c) => c.getAttribute("data-k")));
+  const bars = (t) => t.cards().filter((c) => c.byClass("tbars").length).map((c) => c.getAttribute("data-k"));
+"""
+
+
+@unittest.skipUnless(NODE, "node not found")
+class Opening(unittest.TestCase):
+    """A repository's first opening: its frames in the turn of the click, then the same cards with their terminals."""
+
+    def test_frames_stand_before_the_answer_and_the_same_cards_go_on(self):
+        out = run_node(OPENING + """
+          const t = await start({a: [0, 1, 2]});
+          t.ts.waiting = {a: [{pane: 2, kind: "question", at: 1}]};
+          t.ts.holdPanes = true; await t.go("#/terminal/a");
+          const early = t.cards(), shot = () => ({grid: t.layout(), titles: titles(t), count: txt(t.page().byClass("tcount")[0])});
+          const r = {before: shot(), words: early.map((c) => c.getAttribute("data-act")), bars: bars(t), on: txt(t.page().findAll((e) => e.className === "trepo on")[0].byClass("tn")[0]),
+            head: txt(t.page().byClass("ttitle")[0].findAll((e) => e.tagName === "H1")[0]), loading: t.page().textContent.includes("Loading"),
+            hidden: early[0].byClass("tbars")[0].getAttribute("aria-hidden"), socks: t.WS.all.length, terms: t.xt().length, acts: acts(t)};
+          for (const c of early) for (const w of ["Start", "Stop", "New conversation", "\\u00d7"]) { const b = t.btn(c, w); if (b) b.click(); }
+          t.plus().click(); await t.settle();
+          r.clicked = [acts(t), !!t.dialog(), t.menuItems().length];
+          t.ts.release(); await t.settle(); await t.openAll();
+          return Object.assign(r, {after: shot(), same: t.cards().length === 3 && t.cards().every((c, i) => c === early[i]), socksAfter: t.WS.all.length, actsAfter: acts(t)});
+        """)
+        self.assertEqual(out["before"], {"grid": "tgrid n3", "titles": ["Terminal", "1 \u00b7 a plan", "2 \u00b7 a plan"], "count": "2 of 5 Claude Code, 1 of 1 terminal"})
+        self.assertEqual(out["after"], out["before"])                          # nothing of the head or the layout moves
+        self.assertEqual((out["words"], out["bars"]), (["running", "idle", "idle"], ["pane0", "pane1", "pane2"]))
+        self.assertEqual((out["on"], out["head"], out["loading"], out["hidden"]), ("repo-a", "repo-a", False, "true"))
+        self.assertEqual((out["socks"], out["terms"], out["acts"]), (0, 0, []))
+        self.assertEqual(out["clicked"], [[], False, 0])                       # a frame's buttons are off
+        self.assertEqual((out["same"], out["socksAfter"], out["actsAfter"]), (True, 3, []))
+
+    def test_a_pane_more_and_one_less_in_the_answer(self):
+        out = run_node(OPENING + """
+          const t = await start({a: [0, 2, 3]}, {a: [1, 2]});
+          t.ts.holdPanes = true; await t.go("#/terminal/a");
+          const early = t.cards(), k = () => t.cards().map((c) => c.getAttribute("data-k")), before = k();
+          t.ts.release(); await t.settle(); await t.openAll();
+          return {before, after: k(), kept: t.cards().find((c) => c.getAttribute("data-k") === "pane2") === early[1], grid: t.layout().slice(0, 8),
+                  urls: t.WS.all.map((w) => w.url.slice(-6)), acts: acts(t), bars: (await t.timers.fire(), bars(t))};
+        """)
+        self.assertEqual((out["before"], out["after"]), (["pane1", "pane2"], ["pane0", "pane2", "pane3"]))
+        self.assertEqual((out["kept"], out["grid"], out["acts"], out["bars"]), (True, "tgrid n3", [], []))
+        self.assertEqual(out["urls"], ["pane=2", "pane=3", "pane=0"])           # the closed Claude Code 1: nothing
+
+    def test_quick_clicks_through_five_end_on_the_last_one(self):
+        out = run_node(OPENING + """
+          const t = await start({});
+          t.ts.panes.e[1].state = "stopped"; t.ts.panes.b[1].state = "stopped";
+          t.ts.holdPanes = true;
+          const seen = [];
+          for (const k of ["a", "b", "c", "d", "e"]) { await t.go("#/terminal/" + k); seen.push(titles(t).join()); }
+          t.ts.release(); await t.settle(); await t.openAll(); await t.timers.fire(); await t.openAll();
+          return {seen, titles: titles(t), msgs: t.page().byClass("tmsg").map(txt).filter(Boolean), note: t.page().byClass("tgrid")[0].byClass("tempty").length,
+            repos: Array.from(new Set(t.WS.all.map((w) => /repo=(\\w)/.exec(w.url)[1]))), started: t.ts.log.filter((l) => l.path === "/api/term/start").map((l) => l.body.repo + l.body.pane)};
+        """)
+        self.assertEqual(out["seen"], ["1 \u00b7 %s plan,2 \u00b7 %s plan" % (k, k) for k in "abcde"])
+        self.assertEqual((out["titles"], out["msgs"], out["note"]), (["1 \u00b7 e plan", "2 \u00b7 e plan"], [], 0))
+        self.assertEqual((out["repos"], out["started"]), (["e"], ["e1"]))      # b's Claude Code 1 stays as it was
+
+    def test_a_failed_read_says_why_above_the_frames_and_the_next_one_goes_on_with_them(self):
+        out = run_node(OPENING + """
+          const t = await start({});
+          t.ts.fail["/api/term/panes"] = "busy"; await t.go("#/terminal/a");
+          const early = t.cards(), note = () => t.page().byClass("tgrid")[0].byClass("tempty").map(txt).join(), bad = [note(), early.length, bars(t), t.WS.all.length];
+          delete t.ts.fail["/api/term/panes"]; await t.timers.fire(); await t.settle();
+          const good = [note(), t.cards().length === 2 && t.cards().every((c, i) => c === early[i])];
+          delete t.ts.panes.b; await t.go("#/terminal/b");                    // the server knows no such repository
+          return {bad, good, gone: [note(), t.cards().length], acts: acts(t)};
+        """)
+        self.assertIn("Could not read the panes: busy", out["bad"][0])
+        self.assertEqual(out["bad"][1:], [2, ["pane1", "pane2"], 0])
+        self.assertEqual((out["good"], out["acts"]), (["", True], []))
+        self.assertIn("unknown repo", out["gone"][0])
+        self.assertEqual(out["gone"][1], 0)
+
+    def test_nothing_known_is_an_empty_area_first_and_loading_only_when_it_takes_long(self):
+        out = run_node(OPENING + """
+          const t = await start({}, {a: null, b: null});
+          const grid = () => { const g = t.page().byClass("tgrid")[0]; return [txt(g), g.childNodes.length]; };
+          t.ts.holdPanes = true; await t.go("#/terminal/a");
+          const early = grid(), delays = t.timers.delays(); await t.timers.fire(); const late = grid();
+          await t.go("#/terminal/b"); const next = grid();
+          t.ts.release(); await t.settle();
+          return {early, late, next, wait: delays.includes(400), cards: t.cards().length, bars: bars(t).length};
+        """)
+        self.assertEqual((out["early"], out["late"], out["next"]), (["", 0], ["Loading\u2026", 1], ["", 0]))
+        self.assertEqual((out["wait"], out["cards"]), (True, 2))
+
+    def test_the_fade_plays_once_and_never_for_a_kept_repository_a_poll_or_maximize(self):
+        out = run_node(OPENING + """
+          const frames = [], raf = (f) => { frames.push(f); return frames.length; }, draw = async () => { for (const f of frames.splice(0)) f(); await t.settle(); };
+          const t = await start({a: [0, 1, 2, 3]}, {}, {win: {requestAnimationFrame: raf}});
+          const r = {}, say = (n) => t.wsOf(n).bin("text of " + n), place = (n) => t.cards().find((c) => c.getAttribute("data-k") === "pane" + n).byClass("tbody")[0].childNodes.length;
+          t.ts.holdPanes = true; await t.go("#/terminal/a"); r.click = fades(t);
+          t.ts.release(); await t.settle(); await t.openAll(); r.mounted = bars(t);
+          say(1); await t.settle(); r.first = [fades(t), bars(t)];             // its text is never faint
+          for (let i = 0; i < 9 && t.WS.all.length < 4; i++) { await new Promise((f) => setTimeout(f, 40)); await t.timers.fire(9); await draw(); }
+          await t.openAll(); r.rest = [t.WS.all.length, bars(t)];
+          say(3); await draw(); r.early = fades(t);                            // 3 waits for 2
+          say(2); say(0); await draw(); r.fade = [fades(t), [2, 3, 0].map(place)];
+          await draw(); await t.timers.fire(); await draw(); await t.timers.fire(); r.over = [fades(t), bars(t), [2, 3, 0].map(place)];
+          await t.timers.fire(); await t.settle(); r.poll = fades(t);
+          t.btn(t.cards()[1], "Maximize").click(); r.max = fades(t); t.btn(t.cards()[1], "Restore").click(); r.restore = fades(t);
+          await t.go("#/terminal/b"); r.other = fades(t); await t.go("#/terminal/a"); r.back = [fades(t), bars(t), t.WS.all.filter((w) => w.url.includes("repo=a&")).length];
+          return r;
+        """)
+        self.assertEqual((out["click"], out["mounted"]), ([], ["pane0", "pane1", "pane2", "pane3"]))   # the frames stand there at once
+        self.assertEqual(out["first"], [[], ["pane0", "pane2", "pane3"]])
+        self.assertEqual((out["rest"], out["early"]), ([4, ["pane0", "pane2", "pane3"]], []))
+        self.assertEqual(out["fade"], [["pane0", "pane2", "pane3"], [0, 1, 2]])  # each one step later than the one before
+        self.assertEqual(out["over"], [[], [], [0, 0, 0]])
+        self.assertEqual((out["poll"], out["max"], out["restore"], out["other"], out["back"]), ([], [], [], [], [[], [], 4]))
+
+    def test_left_in_the_middle_of_its_opening_nothing_plays_when_it_comes_back(self):
+        out = run_node(OPENING + """
+          const t = await start({a: [1]});
+          await t.go("#/terminal/a"); await t.openAll();                      // its terminal is there, without a word yet
+          const before = [fades(t), bars(t)];
+          await t.go("#/terminal/b"); await t.go("#/terminal/a");
+          return {before, back: [fades(t), bars(t)], socks: t.WS.all.filter((w) => w.url.includes("repo=a&")).length};
+        """)
+        self.assertEqual(out, {"before": [[], ["pane1"]], "back": [[], []], "socks": 1})
+
+    def test_a_terminal_without_output_loses_its_bars(self):
+        out = run_node(OPENING + """
+          const t = await start({a: [1, 2]});
+          await t.go("#/terminal/a"); await t.openAll();
+          const before = bars(t); await t.timers.fire(); await t.settle();
+          const u = await start({a: [1, 2]}, {}, {xterm: false});
+          await u.go("#/terminal/a");
+          return [before, bars(t), bars(u), u.page().byClass("tnone").length];
+        """)
+        self.assertEqual(out, [["pane1", "pane2"], [], [], 2])
 
 
 @unittest.skipUnless(NODE, "node not found")

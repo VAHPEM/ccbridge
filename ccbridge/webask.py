@@ -93,9 +93,9 @@ def _row(e):
 
 
 def question(d):
-    """(question, since) `ccbridge task ask-ve` left in a task.json, else None."""
+    """(question, since) of a task's mark `needs_ve` that Ve has not answered (answered and not taken is the pane's turn: `askq_wait`), else None."""
     ve = d.get("needs_ve") if isinstance(d, dict) else None
-    q = ve.get("question") if isinstance(ve, dict) else None
+    q = ve.get("question") if isinstance(ve, dict) and not ve.get("answered") else None
     q = " ".join(shown(q).split()) if isinstance(q, str) else ""
     return (q, webparts.parse_ts(ve.get("since"))) if q else None
 

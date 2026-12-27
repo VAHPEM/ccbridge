@@ -26,7 +26,7 @@ def tree(monkeypatch):
             raise store_door_worker.Refused(f"process {pid} on the caller's line of parents cannot be looked up")
         return there[pid]
     monkeypatch.setattr(store_door_worker, "_process", look)
-    monkeypatch.setattr(orch_base, "_known_pane_hosts", lambda: {})
+    monkeypatch.setattr(store_door_worker, "pane_hosts", lambda person, ask=False: {})
 
     def put(**rows):
         there.clear()
@@ -63,12 +63,13 @@ def test_store_door_worker_below_a_req_background_run_is_refused(tree, monkeypat
 def test_store_door_worker_below_an_agent_only_with_a_known_pane_host(tree, monkeypatch):
     tree(p50=(40, 50, 20, 9, "ccbridge"), p40=(20, 40, 20, 8, AGENT), p20=(1, 20, 20, 7, "python3 -m ccbridge.ptyhost /x"))
     refused(50, "none of your panes")
-    monkeypatch.setattr(store_door_worker, "pane_hosts", lambda person: {20: "start"} if person == "ve" else {})
-    monkeypatch.setattr(store_door_worker.watch_round, "same", lambda pid, start, at: (pid, start) == (20, "start"))
+    monkeypatch.setattr(store_door_worker, "pane_hosts", lambda person, ask=False: {20: 7} if person == "ve" else {})
     store_door_worker.check(50, "ve")
     refused(50, "none of your panes", "bo")                     # Ve's pane is no pane of Bo's
-    monkeypatch.setattr(store_door_worker.watch_round, "same", lambda pid, start, at: None)
-    refused(50, "none of your panes")                           # the number is there, its start time cannot be told: another process perhaps
+    monkeypatch.setattr(store_door_worker, "pane_hosts", lambda person, ask=False: {20: 6})
+    refused(50, "none of your panes")                           # the number is there, with another start: another process
+    monkeypatch.setattr(store_door_worker, "pane_hosts", lambda person, ask=False: {20: 7} if ask else {})
+    store_door_worker.check(50, "ve")                           # a pane that began just now: the core asks for the list before it refuses
 
 
 @pytest.mark.parametrize("command, is_it", [("claude", True), ("/usr/bin/claude --resume x", True), ("vim claude.md", False), ("python3 ccbridge", False),

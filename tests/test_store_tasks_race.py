@@ -16,7 +16,7 @@ import test_plan_link
 from test_store_people import lose_answer
 from test_store_tasks_core import events, on, table, whole  # noqa: F401  (`on` is a fixture)
 
-from ccbridge import (config, orch_base, orch_plans, orch_tasks, orchestrator, req_plan, store, store_plans, store_tasks, tasks, termasleep, watch_round,
+from ccbridge import (config, orch_base, orch_plans, orch_tasks, orchestrator, plan_ties, req_plan, store, store_plans, store_tasks, tasks, termasleep, watch_round,
                       worktree)
 
 CHILD = "from ccbridge import orch_base, tasks, config, store_tasks\norch_base.refuse_inside_worker = lambda: None\nt = tasks.Task(config.tasks_dir() / %r)\n"
@@ -59,47 +59,46 @@ def test_store_tasks_race_two_processes_on_one_task(on):
     assert table(on, "tasks", "version") == [(81,)] and len(events(on, t)) == 1 + 3 * 80
 
 
-def opposite():
-    """Plan a's step goes from t1 to t2, plan b's from t2 to t1: each needs its plan and both tasks."""
+def opposite(monkeypatch, wait=3):
+    """Plan a's step has t1 and t2, plan b's t2 and t1; clearing it takes both tasks one after the other. Each has its first before either
+    asks for its second, when these are two."""
     a, b = (tasks.new_task(x, mode="plan") for x in ("a", "b"))
     t1, t2 = tasks.new_task("t1"), tasks.new_task("t2")
-    a.update(links={"P1": t1.id}, status="active")
-    b.update(links={"P1": t2.id}, status="active")
+    a.update(links={"P1": [t1.id, t2.id]}, status="active")
+    b.update(links={"P1": [t2.id, t1.id]}, status="active")
+    t1.update(plan=a.id)
+    t2.update(plan=b.id)
+    real, meet, mine = store_tasks.lock, threading.Barrier(2, timeout=wait), threading.local()
+
+    def lock(ts):
+        ids = {getattr(t, "id", t) for t in ts if t}
+        got = real(ts)
+        # Only a call naming a task may meet: lock() is also called with nothing, and the empty set is
+        # a subset of every set, so an empty call would spend the meeting before either holds a task.
+        if ids and ids <= {t1.id, t2.id} and not getattr(mine, "met", False):
+            mine.met = True
+            with contextlib.suppress(threading.BrokenBarrierError):     # the other one waits for this task: the one order
+                meet.wait()
+        return got
+    monkeypatch.setattr(store_tasks, "lock", lock)
     return a, b, t1, t2
 
 
 def test_store_tasks_race_two_opposite_links(on, monkeypatch):
-    """Both have their plan and stand before the two tasks when either goes on."""
-    a, b, t1, t2 = opposite()
-    real, meet = store_tasks.lock, threading.Barrier(2, timeout=20)
-
-    def lock(ts):
-        if len({getattr(t, "id", t) for t in ts if t}) == 2:
-            meet.wait()
-        return real(ts)
-    monkeypatch.setattr(store_tasks, "lock", lock)
-    assert side_by_side(lambda: orch_plans.link_plan(a.id, "P1", t2.id), lambda: orch_plans.link_plan(b.id, "P1", t1.id)) == [None, None]
-    assert (a.data["links"], b.data["links"]) == ({"P1": t2.id}, {"P1": t1.id})
-    assert (t2.data["plan"], t1.data["plan"]) == (a.id, b.id)
-    assert table(on, "tasks", "id, plan_id", "plan_id IS NOT NULL ORDER BY id") == sorted([(t1.id, b.id), (t2.id, a.id)])
-    assert all("plan link" in p.read("decisions.md") for p in (a, b))
+    a, b, t1, t2 = opposite(monkeypatch)
+    assert side_by_side(lambda: orch_plans.link_plan(a.id, "P1", clear=True), lambda: orch_plans.link_plan(b.id, "P1", clear=True)) == [None, None]
+    assert (a.data["links"], b.data["links"]) == ({}, {})
+    assert "plan" not in t1.data and "plan" not in t2.data
+    assert table(on, "tasks", "id, plan_id", "plan_id IS NOT NULL ORDER BY id") == []
+    assert all("plan unlink" in p.read("decisions.md") for p in (a, b))
 
 
 def test_store_tasks_race_without_the_one_order_they_would_lock_each_other(on, monkeypatch):
     """The check of the check: the same moment, each task locked as it is named. The server ends one of them; that one changed nothing."""
-    a, b, t1, t2 = opposite()
+    a, b, t1, t2 = opposite(monkeypatch, wait=60)
+    monkeypatch.setattr(plan_ties, "_order", list)
     before = {p.id: (p.data, p.read("decisions.md")) for p in (a, b)}
-    real, meet = store_tasks.lock, threading.Barrier(2, timeout=20)
-
-    def lock(ts):
-        ids = list(dict.fromkeys(getattr(t, "id", t) for t in ts if t))
-        if len(ids) != 2:
-            return real(ts)
-        first = real(ids[:1])
-        meet.wait()
-        return dict(first, **real(ids[1:]))
-    monkeypatch.setattr(store_tasks, "lock", lock)
-    got = side_by_side(lambda: orch_plans.link_plan(a.id, "P1", t2.id), lambda: orch_plans.link_plan(b.id, "P1", t1.id))
+    got = side_by_side(lambda: orch_plans.link_plan(a.id, "P1", clear=True), lambda: orch_plans.link_plan(b.id, "P1", clear=True))
     lost = [p for p, e in zip((a, b), got) if e is not None]
     assert len(lost) == 1 and isinstance([e for e in got if e][0], store.StoreError)
     assert (lost[0].data, lost[0].read("decisions.md")) == before[lost[0].id]
@@ -134,6 +133,7 @@ def test_store_tasks_race_decided_done_and_asked_at_once(on):
         ident = on.admin("SELECT id FROM events WHERE kind = 'needs-ve' AND closed_at IS NULL")[0][0]
         assert side_by_side(lambda: store_intake.done(ident, "ve"), lambda: t.ask_ve(f"next {i}")) == [None, None]
         assert on.admin("SELECT text FROM events WHERE kind = 'needs-ve' AND closed_at IS NULL") == [(t.data["needs_ve"]["question"],)] == [(f"next {i}",)]
+        t.ask_ve(clear=True)
 
 
 def test_store_tasks_race_a_start_in_a_round_sees_a_hold_just_made(on, tmp_path, monkeypatch):
@@ -263,7 +263,7 @@ class Fails(store_both.StoreOn, test_plan_link.PlanLinkBase):
 class TestStoreTasksRaceDown(Fails):
     def test_a_server_that_is_down_refuses_and_changes_nothing(self):
         p, _ = self.plan()
-        t, _ = self.new_task(None, None, "--plan", p.id)
+        t, _ = self.new_task(None, None, "--plan", p.id, "--step", "P1")
         self.settle(t)
         self.cc("plan", "link", p.id, "P1", t.id)
         ck = self.tmp / "other.md"

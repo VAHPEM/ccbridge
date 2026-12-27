@@ -8,7 +8,7 @@
   "use strict";
   const L = typeof module !== "undefined" && module.exports ? require("./term_base.js") : window.ccbTermParts;
   const { stateWord, paneState, normalizePanes, ctxLevel, fmtTokens, CTX_TIP, CTX_RED, cards, layoutClass, MODELS, EFFORTS,
-    NOT_INSTALLED, isStr, closable, nameTip, spoken } = L;
+    NOT_INSTALLED, isStr, closable, nameTip, spoken, countText } = L;
 
   L.parts.push(function (A) {
     const { env } = A;
@@ -72,12 +72,15 @@
       if (on && !p.bClose.parentNode) p.hd.append(p.bClose);
       else if (!on && p.bClose.parentNode) p.hd.removeChild(p.bClose);
     }
-    /** No card: why (the list is being read, could not be, or no shown pane is open). */
+    /** No card: why (the list is being read for a while now, could not be, or no shown pane is open). A list that could
+     *  not be read says so above the frames too. */
     function paintNote(empty) {
       if (!S.note) S.note = el("div", "tempty");
-      S.note.textContent = S.ready ? "No pane is open: + adds one." : S.readErr || "Loading…";
-      if (empty && S.note.parentNode !== S.grid) S.grid.append(S.note);
-      else if (!empty && S.note.parentNode) S.note.parentNode.removeChild(S.note);
+      const text = S.ready ? "No pane is open: + adds one." : S.readErr || (S.late ? "Loading…" : "");
+      const show = text && (empty || (!S.ready && S.readErr));
+      S.note.textContent = text;
+      if (show && S.note.parentNode !== S.grid) S.grid.append(S.note);
+      else if (!show && S.note.parentNode) S.note.parentNode.removeChild(S.note);
     }
     /** The layout: the cards `cards()` shows (the shell's card is only hidden, its pane untouched), grid class by
      *  their count (n2 / n3 / n4), a maximized pane alone; "+" state; every shown terminal refit. */
@@ -85,6 +88,7 @@
       if (!S.grid) return;
       const shown = cards(S.panes.map((p) => p.def.pane));
       if (S.max !== null && (!paneBy(S.max) || !shown.includes(S.max))) S.max = null;
+      if (S.max !== null) A.endOpening();                    // else the cards it hides fade in again at Restore
       S.grid.className = "tgrid " + layoutClass(shown.length) + (S.max === null ? "" : " max");
       for (const p of S.panes) {
         const on = S.max === p.def.pane;
@@ -98,6 +102,7 @@
       paintNote(!shown.length);
       paintPlus();
       A.paintTop(shown);
+      if (!S.ready && shown.length) S.count.textContent = countText(shown);    // the frames' count: "+" stands where it will
       for (const p of S.panes) if (shown.includes(p.def.pane)) scheduleFit(p);
     }
     /** The card's hint row: a lead text, then (optional) a command to type yourself with its Copy button. */
@@ -129,6 +134,7 @@
     }
     function onMax(p) {
       if (!alive(p)) return;
+      A.endOpening();
       S.max = S.max === p.def.pane ? null : p.def.pane;
       paintGrid();
       if (p.term) p.term.focus();
@@ -193,13 +199,28 @@
       if (s ? s.model !== p.model : what === "model") parts.push(p.model || "the default model");
       if (s ? s.effort !== p.effort : what === "effort") parts.push(p.effort ? "effort " + p.effort : "the default effort");
       if (p.hint) p.hint.className = "thint hidden";
-      const asked = p.startSeq;
-      const answer = ask("Restart " + p.def.title + " with " + parts.join(" and ") + "? The conversation continues.", "Restart", p);
-      const ok = await answer;
-      if (!alive(p) || n !== p.choices) return;
-      if (p.state !== "running") { showHint(p, word + " saved: applies at the next start."); return; }   // it ended meanwhile
-      if (!ok || p.busy) { kept(); return; }
-      if (p.startSeq !== asked) return;              // started again meanwhile: it already has the choice
+      const asked = p.startSeq, runsWithIt = () => !!p.started && p.started.model === p.model && p.started.effort === p.effort;
+      const same = () => alive(p) && n === p.choices && !p.busy && p.state === "running" && p.startSeq === asked;
+      for (;;) {
+        const talk = L.talkOf(p.rules), moves = !!(p.rules && p.rules.moves);
+        const ok = await ask("Restart " + p.def.title + " with " + parts.join(" and ") + "? " + talk[0].toUpperCase() + talk.slice(1) + ".", "Restart", p);
+        if (!alive(p) || n !== p.choices) return;
+        if (p.state !== "running") { showHint(p, word + " saved: applies at the next start."); return; }   // it ended meanwhile
+        if (!ok || p.busy) { kept(); return; }
+        if (p.startSeq !== asked) return;            // started again meanwhile: it already has the choice
+        // The page's state is up to POLL_MS old: read it again, a "yes" to "it continues" is none to a new conversation.
+        setMsg(p, "Restarting…");
+        let there = false;
+        try { there = await A.readState(p, same, !!p.rules); } catch (e) {
+          if (alive(p) && n === p.choices) setMsg(p, "Not restarted: its state could not be read: " + String(e && e.message || e));
+          return;
+        }
+        if (!alive(p) || n !== p.choices) return;
+        if (!there || !same()) { setMsg(p, ""); showHint(p, word + " saved: applies at the next start."); return; }
+        if (runsWithIt()) { setMsg(p, ""); showHint(p, word + " saved: " + p.def.title + " already runs with it."); return; }
+        if (moves || !(p.rules && p.rules.moves)) break;
+        setMsg(p, "");
+      }
       if (!(await doStop(p)) || !alive(p) || p.busy) return;
       if (await doStart(p, false)) reattach(p);
     }
@@ -260,7 +281,7 @@
       } else if (def.kind === "eureka") {        // the Eureka tab's card (def.pane: 7 or `e:<owner>`): opened and closed
         p.bStart = p.bStop = p.bNew = null;      // by ccbridge, no Start / Stop / model / close / Maximize, only Restart
         p.bRules = button("tb", "Restart", "restart " + def.title, () => { A.onEurekaRestart(p); });
-        p.bRules.setAttribute("title", "Stops this Eureka and starts it again with the same conversation (asks first)");
+        p.bRules.setAttribute("title", "Stops this Eureka and starts it again (asks first)");
         hd.append(p.bRules);
       } else {
         hd.append(p.bStart, p.bStop);
@@ -309,7 +330,7 @@
         p.offData = p.term.onData((data) => send(p, { type: "input", data: String(data) }));
         if (RO) { p.ro = new RO(() => scheduleFit(p)); p.ro.observe(p.body); }
         p.body.addEventListener("focusin", () => { if (p.follow) takeSize(p); });   // tapped / clicked into: its size
-      } else p.body.append(el("div", "tnone", NOT_INSTALLED));
+      } else { A.dropBars(p); p.body.append(el("div", "tnone", NOT_INSTALLED)); }
     }
     /** The terminal off the card (sockets closed, timers stopped, xterm disposed) while the card stays: an Eureka card
      *  collapsed; `mount` puts one back. */

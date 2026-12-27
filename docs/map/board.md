@@ -266,14 +266,22 @@ the run board's file reads (split from `webruns` for the 450-line rule): `JSON_M
 - A build / prepare that raises, a thread that dies or cannot start: no snapshot, requests build themselves (500 only when that fails too, as before);
 - logged once per failing streak to the server's stderr.
 - Freshness: a change waits at most one period + one build, then the next poll.
+- **A page made ahead** (`lead`; eureka.json, home.json, plans.json through `boardpages.ahead`): a request orders one build, `boardpages.AHEAD` s later at the earliest
+  and ready just before the kept version ends: never more builds than when each request built, none by the clock; a version whose build began over 3 s ago is not served.
 - `ENABLED` False in the test suite (`tests/conftest.py`: tests change a file and ask at once).
-- Tests `tests/test_runs_writer.py`
+- Tests `tests/test_runs_writer.py`, `tests/test_page_last_version.py`
 
 ## `ccbridge/webplans.py` / `webplans_git.py`
 
 the Plans page's facts, read only: `/api/plans.json`, `/api/plan/<id>.json`, `/api/task/<id>.json` (`plans.js` gets runs.json and eureka.json from the shell, `mount(el, feed)`, never by a second poll;
 its filters live in the address; a running job's tokens are its live figure or "–": `Facts.used`; the "Trace in Langfuse" link stands beside the task's title) / the files a task changed (`git diff`,
 no lock, never a write)
+A plan with waves has `waves` ({step: wave}) in plans.json: the page draws the Waves panel from it before the plan's own answer.
+
+- `plans.js` keeps what its last 20 views read (in memory; `remember`) and draws it in the turn of the next visit; before a plan's answer came it draws what the runs say (`sketch`),
+  the chosen task's panel with it (`rowOf`, `criteriaGap`; it stays on that task until its state changes, `S.first`), and
+  bars (`.pl-gapbar`) for the numbers still to come. A 403 or 404 forgets that address. `patch` puts in only what differs.
+- `eureka.js` keeps the questions and panes it read last; a first visit draws the shell's copy (`feed.eurekaAnswer`). Tests `tests/test_page_last_version.py`
 
 ## `ccbridge/webask.py`
 
@@ -360,6 +368,14 @@ the Map page: `map_counts(since, until, root, plan)` (shape: module docstring; N
 - `POST /api/term/machine {"op": "sleep" | "wake"}` behind `webterm.route`'s checks: vLLM's `/sleep?level=1` / `/wake_up` at config `support_model_url`.
 - `state(base)` for the Services block. 409 with the reason: no sleep mode, no model set up, requests under way or their number unknown (sleep), another change running, no effect; 502: no answer
 
+## `ccbridge/webterm_accounts.py` / `ccbridge/web/accounts.js`
+
+- `/api/term/accounts` (shapes: the module docstring; "Claude accounts" in ARCHITECTURE.md): GET for any login, POST (`preview`, `change`) only for the window's (`termauth.may_switch`).
+- The change is `cli_account.switch`, the body of `ccbridge account use`; each repository answers for itself.
+- `accounts.js` (window.ccbAccounts): `ask` (the one question, from the preview), `asker` (the buttons of "Needs you", a tick box per repository), `table` (the Machine page's list).
+- `term_accounts.js`: the account's name on a repository's row and its menu; nothing with one account.
+- Tests `tests/test_web_accounts.py`
+
 ## `ccbridge/web/board*.js`
 
 - the board's scripts, each <= 500 lines: classic deferred `<script>` tags in `index.html`'s order (no ES modules: the node tests `require` the same files, and `term*.js` are classic too), sharing
@@ -397,7 +413,10 @@ the Map page: `map_counts(since, until, root, plan)` (shape: module docstring; N
 - Plans carries the number of running plans, the Terminal none for its repos;
 - tests `TerminalTabNoCount` (`test_terminal_tab_no_count_*`).
 - Repo rows without runs share a project name with other rows: `board_data.js` / `plans.js` key them by project + `@term_key`.
-- The Terminal plans dialog: `term.js` draws a plans button on each repo row from `env.plans` {count, open}, and `plansChanged()` redraws the list when the counts change;
+- The Terminal plans dialog: `term_repos.js` draws a plans button on each repo row from `env.plans` {count, open, names}, and `plansChanged()` redraws the list when the counts change;
+- a click opens it in the same turn from `S.runs` (`openPlans`); the names "P<n>: title" come with the panes answer (`planNames`), on the same rows. The order is that of
+  the last answer for the repo, kept in `term_repos.js`, and stands until the next opening; a number still to come is a still bar (`.dph`), ended by the newest answer, an error or 10 s;
+- the one motion is in `shell.css` (`m-in`, `.m-list`): a section carries `.m-list` for 0.6 s from the opening, and loses it at once when a poll changes the rows;
 - `S.dlg` kind "plans" reuses the token dialog's machinery (`openDlg` / `closeDlg` / `trapTab`);
 - `termProject` (a Terminal repo -> board project) and `repoPlans` (open / running, then `DONE_PLANS` = 10 finished) are pure;
 - `planBoard(plan, g)` draws the dialog's board;

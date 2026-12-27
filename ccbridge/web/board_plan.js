@@ -28,7 +28,7 @@
       const t = step.task;
       const dl = decisionLine(dec, step.pid);
       const label = nodeName(plan, step.pid) + " · " + step.title;      // S<n>; the ids in the tooltip
-      const tip = label + " (" + [step.pid, t ? t.id : step.taskId].filter(Boolean).join(", ") + ")";
+      const tip = label + " (" + [step.pid].concat(step.taskIds).join(", ") + ")";
       if (!step.taskId) {
         const done = step.status === "done";
         const d = keyed(el("div", "job" + (done ? "" : " ghost")), "s:" + step.pid);
@@ -102,7 +102,9 @@
         w.setAttribute("title", "steps not yet done that look like a decision without a marker, or whose REQ was canceled / failed");
         sum.append(w);
       }
-      add(b, sum, ...waveGraph(plan, g));
+      // no graph yet: its place stays empty, a word stands there only when it takes long (board_dialog.js `slowGraph`)
+      const wait = () => keyed(el("div", "dwait", S.dlg && S.dlg.slowGraph === plan.id ? "Loading the steps…" : ""), "dwait");
+      add(b, sum, ...(g === undefined ? [wait()] : waveGraph(plan, g)));
       const out = [b];
       const loose = g ? unlinkedTasks(plan, S.runs) : [];
       if (!loose.length) return out;                  // below the graph, never a column of it

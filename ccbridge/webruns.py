@@ -18,7 +18,7 @@ A plan's run also carries `owner` (task.json `owner`, else derived), `next` (its
 import os
 import time
 
-from . import (billing, boardpeople, boardrows, config, helper_quiet, pause, proctree, repoid, resources, tasks, termguard, traceon, usage_people,
+from . import (billing, boardpeople, boardrows, config, helper_quiet, pause, plan_links, proctree, repoid, resources, tasks, termguard, traceon, usage_people,
                webcache, webparts, webpeople, webread, webusage)
 from .webparts import (ACTIVE, FINAL, RUN_ID, _day, _num, board_route, iso, kind_of, labels, parse_ts,  # noqa: F401
                        project_of, repo_now, route_of, run_name, task_status, ts_of)                # - re-exported
@@ -238,9 +238,10 @@ def needs_of(run, g, t, held=None):
         return []
     base = {"run": run["id"], "project": run["project"]}
     out = []
-    ve = t["d"].get("needs_ve")
-    if isinstance(ve, dict) and _str(ve.get("question")).strip():
-        out.append(dict(base, kind="decision", node=None, text=_cut(_str(ve.get("question"))), who="ve"))
+    from . import webask                  # late: the queue's modules read runs too
+    asked = webask.question(t["d"])
+    if asked:
+        out.append(dict(base, kind="decision", node=None, text=_cut(asked[0]), who="ve"))
     base = dict(base, who="orchestrator")
     for q in _list(g.get("questions")) if isinstance(g, dict) else []:
         if isinstance(q, dict):
@@ -373,7 +374,7 @@ def _runs_doc(root, board, now, person):
     member = {}
     for run, _, _ in rows:
         if run["kind"] == "plan":
-            for tid in run["links"].values():
+            for tid in plan_links.ids(run["links"]):
                 member.setdefault(tid, run["id"])
     runs, helpers, needs, held = [], {}, [], pause.board_view()
     views = plan_views(person) if any(run["kind"] == "plan" for run, _, _ in rows) else None

@@ -75,7 +75,7 @@ The PostgreSQL store.
 - `store_jobrun.Own`: the runner's own job, goes on without a server;
 - start and end = signed spool file, row, file goes;
 - the same record again after a broken save.
-- `name_runner`: the runner starts no child before its row names it.
+- `name_runner`: the runner starts no child before its row names it. Named once: no other process takes its place, and a command at the door does not name itself.
 - `all_in`: the spool is in and the server answers, else `recover` judges nothing.
 - Tests `tests/test_store_jobs_*.py`
 
@@ -253,6 +253,14 @@ The PostgreSQL store.
   to it, and a trigger `door` on each such table judges the row before and after for the caller's person. A new table or column is refused until it has a rule there;
 - a change is saved only on the caller's `commit`; a lost answer is settled by the transaction's id, never by sending again.
 - Tests `tests/test_store_door*.py`, on `tests/door_case.py`; `STORE_TESTS_DOOR=1` sends the callers' other store tests through the door
+
+## `ccbridge/store_door_runner.py` / `store_door_panes.py`
+
+- `store_door_runner`: a job's runner has a line for the one job it runs (pid and start from the kernel) and three functions of its own, `begin`, `fields`, `record`;
+- its other side is `store_jobwriter.RunnerWriter`, which goes the way that the switch says at each step.
+- `store_door_panes`: the terminal server tells the core the person's pane hosts on a line that it holds open (`start_loop`);
+- the core looks each one up in `/proc`, and asks for the list before it refuses a caller below an agent's session.
+- Tests `tests/test_store_door_runner_*.py`, `tests/test_store_door_panes.py`
 
 ## `ccbridge/store_version.py`
 

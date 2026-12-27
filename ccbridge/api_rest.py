@@ -153,11 +153,11 @@ def known(choice):
 # --- the usage limit of the subscription --------------------------------------------------------------------------------
 class Walls:
     """`tick`: which queued tasks wait because a live job waits for a usage limit. The subscription and the API have
-    limits of their own: a task waits only behind a job on its own account."""
+    limits of their own, and so has each Claude account (`accountlimit.behind`): a task waits only behind a job on its own."""
 
     def __init__(self, cfg, waits):
         self.cfg, self.key = cfg, None
-        self.api, self.sub = ([w["usage"] for w in waits if (w.get("billing") == "api") == api] for api in (True, False))
+        self.api, self.sub = ([w for w in waits if (w.get("billing") == "api") == api] for api in (True, False))
 
     def bills_api(self, d):
         """The task's next job would bill the API now: its choice, the day's room, no rest, a key that can be read."""
@@ -172,5 +172,6 @@ class Walls:
         """The usage limit task `t` waits for, or None."""
         if not self.api and not self.sub:
             return None
-        mine = self.api if self.bills_api(t.data) else self.sub
-        return max(mine, key=lambda u: u["until"]) if mine else None
+        from . import accountlimit
+        mine = self.api if self.bills_api(t.data) else accountlimit.behind(self.sub, t.data.get("repo"))
+        return max((w["usage"] for w in mine), key=lambda u: u["until"], default=None)

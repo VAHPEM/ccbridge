@@ -23,11 +23,14 @@ def tell(name, note, bad, follows, keep=True):
     before = note.get("alert")
     if not follows or not (bad or before):
         return
-    alerts = []
+    alerts, end = [], now()
+    failed_at = note.get("at") or end.timestamp()              # none: not even a file could be written
+    begun = note.get("alert_since") or failed_at               # the same as last time, as long as it is the same alert
+    since = begun if before == bad else failed_at
     if before and before != bad:
-        alerts.append(alert(name, before, "%s: this failure is over" % name, "", now()))
+        alerts.append(alert(name, before, "%s: this failure is over" % name, "", begun, end))
     if bad:
-        alerts.append(alert(name, bad, *words(name, note, bad), now() + datetime.timedelta(hours=ALERT_HOURS)))
+        alerts.append(alert(name, bad, *words(name, note, bad), since, end + datetime.timedelta(hours=ALERT_HOURS)))
     asked = urllib.request.Request(ALERTS.rstrip("/") + "/api/v2/alerts", data=json.dumps(alerts).encode("utf-8"),
                                    headers={"Content-Type": "application/json"})
     try:
@@ -36,8 +39,8 @@ def tell(name, note, bad, follows, keep=True):
     except (OSError, ValueError) as error:         # the note still has the old alert, so the next minute tries again
         print("products: %s: Alertmanager was not told: %s" % (name, error), file=sys.stderr)
         return
-    if keep and before != bad:
-        note["alert"] = bad
+    if keep and (before != bad or note.get("alert_since") != since):
+        note.update(alert=bad, alert_since=since if bad else None)
         write_note(name, note)
 
 
@@ -64,6 +67,9 @@ def words(name, note, bad):
     return "%s: %s" % (name, said), "Commit %s: %s. %s." % (commit, note["why"], next_)
 
 
-def alert(name, commit, summary, description, end):
+def alert(name, commit, summary, description, since, end):
+    """since: always said, or Alertmanager takes the end for the start, and that is hours ahead."""
+    start = min(datetime.datetime.fromtimestamp(since, datetime.timezone.utc), now())
     return {"labels": {"alertname": "ProductShip", "severity": "critical", "product": name, "commit": commit[:12]},     # who it is: never changes
-            "annotations": {"summary": summary, "description": description}, "endsAt": end.strftime("%Y-%m-%dT%H:%M:%SZ")}
+            "annotations": {"summary": summary, "description": description},
+            "startsAt": start.strftime("%Y-%m-%dT%H:%M:%SZ"), "endsAt": end.strftime("%Y-%m-%dT%H:%M:%SZ")}

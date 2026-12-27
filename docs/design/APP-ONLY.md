@@ -97,10 +97,10 @@ What depends on the reader has the person in its key. An `ETag` is a hash of the
 | where | kept | who may get it |
 |---|---|---|
 | `webapi.py:53` | `_last` | per person: key (endpoint, person); `eureka.json` from files has None: the same for all |
-| `boardpages.py:26` | `_last`, `_values` | per person: key (reader, address): the last pages and lists, for when the store is away; one of each server |
+| `boardpages.py:27` | `_last`, `_values` | per person: key (reader, address): the last pages and lists, for when the store is away; one of each server |
 | `webapi.py:54` | `_runs` | per person: key (runs root, person) |
 | `webdelta.py:37` | `_known` | per person: key (runs root, person): the versions a page holds are its reader's |
-| `webwriter.py:129` | `_writers` | per person: key (runs root, person, home): one writer thread per person whose pages ask, in memory only |
+| `webwriter.py:221` | `_writers` | per person: key (runs root, person, home, page): one writer thread per person and page (runs.json, eureka.json, home.json, plans.json) while somebody asks, in memory only |
 | `boardfacts.py:40` | `_docs` | per person: key (runs root, person) |
 | `webplans.py:39` | `_docs` | per person: key (runs root, person) |
 | `webpeople.py:15` | `_open` | per person: key (home, person, id): the pages the store let them see in the last minute, for when it is away |
@@ -213,7 +213,7 @@ Headers dropped from the page's request: section 3, and `Accept-Encoding` (else 
 
 **No blocking call on the main loop.** Not one `connect`, `recv`, `sendall`, `flock` or file read in a GTK callback. Per pane there is one reader thread and one writer thread with a queue. (The probe wrote input from the main loop. Do not copy that.)
 
-**Limits:** at most 32 MiB of unread output per pane; then the reader thread waits, the board's send waits, and the host's own limit (8 MiB, `ptyhost.OUT_MAX`) drops the pane as it does today. **Do not make the 32 smaller:** with 4 MiB a burst of 20 MB got the pane dropped in 5 of 5 runs (it attached again, but 12 to 13 MB never came to the page). WebKit's own WebSocket holds such a burst in memory today; the new code has to do the same. At most 1 MiB per input message and 4 MiB of input waiting: beyond, the stream closes with 1009. At most 64 streams: 1013.
+**Limits:** at most 32 MiB of unread output per pane; then the reader thread waits, the board's send waits, and the host's own limit (32 MiB, `ptyhost.OUT_MAX`) drops the pane as it does today. **Do not make the 32 smaller:** with 4 MiB a burst of 20 MB got the pane dropped in 5 of 5 runs (it attached again, but 12 to 13 MB never came to the page). WebKit's own WebSocket holds such a burst in memory today; the new code has to do the same. At most 1 MiB per input message and 4 MiB of input waiting: beyond, the stream closes with 1009. At most 64 streams: 1013.
 
 **Pings.** The board pings a pane every 30 s and closes it with 1001 when it has read no frame of the client for 75 s. The stream answers each ping with a pong. A reader that waits (32 MiB unread, or `hold`) reads no ping. So the **writer thread** also sends a pong unasked whenever it has sent nothing for 30 s; the board counts it like any frame. All frames of a stream go out through the writer thread, masked. This holds for every client of a pane, over `app dial` too. `tests/test_deskapp_scheme.py` has both cases: a quiet pane, and a reader that waits longer than the board's limit. What stays as today: a board whose send cannot go on for 60 s ends the connection.
 

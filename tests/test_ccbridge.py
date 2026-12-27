@@ -17,7 +17,7 @@ sys.path.insert(0, str(ROOT))
 
 import tmp_owner  # noqa: E402
 from model_args import named  # noqa: E402
-from ccbridge import (digest, jobs, ledgerio, orch_base, orch_finish, orch_plans, runner,  # noqa: E402
+from ccbridge import (bootinfo, config, digest, jobs, ledgerio, orch_base, orch_finish, orch_plans, runner,  # noqa: E402
                       stream, termlaunch)
 from ccbridge.runner import last_json_object  # noqa: E402
 from board_http import stop_board  # noqa: E402
@@ -60,6 +60,21 @@ class Base(unittest.TestCase):
         if check and p.returncode not in (0,):
             raise AssertionError(f"ccbridge {args} -> {p.returncode}\n{p.stdout}\n{p.stderr}")
         return p
+
+    def configure(self, *pairs):
+        """`ccbridge config KEY=VALUE ...` as set-up: the same `config.save` in this process, without a program's start. A test of the
+        command itself takes `self.cc("config", ...)`."""
+        updates = {}
+        for kv in pairs:
+            k, sep, v = kv.partition("=")
+            assert sep and k in config.DEFAULTS, kv
+            try:
+                updates[k] = json.loads(v)
+            except ValueError:
+                updates[k] = v
+        with mock.patch.dict(os.environ, CCBRIDGE_HOME=self.env["CCBRIDGE_HOME"]):
+            config.save(updates)
+            bootinfo.clock_shift()          # as any command: this boot is noted in the home (a later one would, in the middle of a test)
 
     def cc_done(self, *args, check=True, extra_env=None):
         """`ccbridge run|resume|beacon ...`, then wait for that job to end, polled every 0.1 s (`run --wait` polls

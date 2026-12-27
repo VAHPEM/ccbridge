@@ -27,7 +27,7 @@ import os
 import sys
 import time
 
-from . import jobfind, jobs, jobscan, localmodel, store_usage, tasks, webusage
+from . import jobfind, jobs, jobscan, localmodel, plan_links, store_usage, tasks, webusage
 
 FIELDS = ("input", "output", "cache_read", "cache_write")
 BEFORE_KEY = "token_sessions_before"
@@ -365,13 +365,11 @@ def of_task(t):
 
 
 def of_plan(plan):
-    """The sum over a plan's linked tasks (`links`: step -> task id, each task once); a link to a task that no
+    """The sum over a plan's linked tasks (`plan_links`, each task once); a link to a task that no
     longer exists counts as nothing."""
     from . import config, tasks
-    data = plan.data
-    links = data.get("links") if isinstance(data.get("links"), dict) else {}
     root, total = config.tasks_dir(), None
-    for tid in sorted(set(v for v in links.values() if isinstance(v, str))):
+    for tid in sorted(plan_links.ids(plan.data.get("links"))):
         if not tid or os.path.basename(tid) != tid or tid in (".", "..") or tid == plan.id:
             continue
         if tasks.on() or (root / tid / "task.json").is_file():

@@ -18,7 +18,7 @@ from .cli_jobs import (cmd_beacon, cmd_digest, cmd_list, cmd_result, cmd_resume,
                        cmd_tail, cmd_view, cmd_wait, cmd_window)
 from .cli_ledger import (cmd_answer, cmd_lead, cmd_pick, cmd_problem_add, cmd_problem_set_verify, cmd_problems,
                          cmd_questions, cmd_reopen, cmd_review_problem, cmd_verify)
-from .cli_plans import (add_plan_parsers, cmd_graph, cmd_plan_add, cmd_plan_close, cmd_plan_evidence, cmd_plan_new,
+from .cli_plans import (add_plan_parsers, add_step_args, cmd_graph, cmd_plan_add, cmd_plan_close, cmd_plan_evidence, cmd_plan_new,
                         cmd_plan_propose, cmd_plan_start)
 from .cli_tasks import (cmd_task_abandon, cmd_task_continue, cmd_task_finish, cmd_task_hold, cmd_task_list,
                         cmd_task_new, cmd_task_note, cmd_task_show, cmd_task_ask_ve)
@@ -104,7 +104,7 @@ def build_parser():
                    help="exclusive lab resource(s) its jobs hold (repeatable): kali, windows-desktop, ubuntu-desktop (free lab mode: "
                         "all three), utm, mac-desktop, desktop, or any [a-z0-9][a-z0-9-]* name (store on: R=AMOUNT for a part of a shared one); "
                         "the task is queued while another task's live job holds one")
-    p.add_argument("--plan", metavar="PLAN", help="the plan this task belongs to (the run board lists it under it)")
+    add_step_args(p)
     add_task_req_args(p)
     orch_vlint.add_args(p)
     p.add_argument("--chrome", action=argparse.BooleanOptionalAction, help="browser for its workers (default: config worker_chrome; lab never)")
@@ -154,7 +154,7 @@ def build_parser():
     p.add_argument("--why", help="the reason, recorded in the task's decisions")
     p.add_argument("--no-mast", action="store_true", help="add a lab hold to a task without Mast; needs --why (recorded)")
     p.set_defaults(fn=cmd_task_hold)
-    p = tsub.add_parser("ask-ve", help="flag a decision only Ve can make (the run board's \"Needs you\"), or --clear it")
+    p = tsub.add_parser("ask-ve", help="put a decision only Ve can make into Ve's queue (`ccbridge ask list`), or withdraw it with --clear")
     p.add_argument("task")
     p.add_argument("question", nargs="?")
     p.add_argument("--clear", action="store_true", help="Ve decided: remove the flag")

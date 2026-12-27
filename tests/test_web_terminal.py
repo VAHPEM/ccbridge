@@ -8,6 +8,7 @@ import re
 import subprocess
 import unittest
 
+import chrome_page
 from test_web_board import BOARD_JS, NODE, TERM_JS, WEB, board_src, code_only, read, term_src
 
 import tmp_owner
@@ -243,7 +244,7 @@ class Sidebar(unittest.TestCase):
         self.assertEqual(out["ws"], 0)
         # nothing started without a repo: the list's markers are only read (a 401 there shows the locked note at once)
         self.assertEqual(out["calls"][0], "/api/term/repos")
-        self.assertEqual(set(out["calls"][1:]), {"/api/term/panes?markers=1"})
+        self.assertEqual(set(out["calls"][1:]), {"/api/term/panes?markers=1", "/api/term/accounts"})
 
     def test_sidebar_escapes_repo_names(self):
         out = run_node("""
@@ -794,7 +795,7 @@ class Protocol(unittest.TestCase):
           await t.go("#/terminal/labhand");
           await t.go("#/terminal/mast");
           const log = t.ts.log;
-          return {first: log.slice(0, 3).map((l) => l.method + " " + l.path),
+          return {first: log.filter((l) => l.path !== "/api/term/accounts").slice(0, 3).map((l) => l.method + " " + l.path),
                   headers: Array.from(new Set(log.flatMap((l) => Object.keys(l.headers)))),
                   ws: t.WS.all[0].url, hash: t.win.location.hash};
         """)
@@ -1155,7 +1156,8 @@ class TermPlansList(unittest.TestCase):
           t.plansBtn("mast").click(); await t.settle();
           return {empty, closed, mast: [t.dlg().byClass("dsh").map(txt), rowsOf(t.dlg()).map((r) => r[1])]};
         """)
-        self.assertEqual(out["empty"], ["labhand · Plans", "No plans for this repo yet", 0])
+        self.assertEqual([out["empty"][0], out["empty"][2]], ["labhand · Plans", 0])
+        self.assertRegex(out["empty"][1], "^No plans for this repo yet.*Ask Claude Code")       # and what to do next
         self.assertEqual(out["closed"], [None, True])               # Escape closes, focus back on the plans button
         self.assertEqual(out["mast"], [["Running / open1"], ["Publish Mast on GitHub"]])
 
@@ -1331,6 +1333,224 @@ class TermPlanWaves(unittest.TestCase):
         self.assertRegex(css, r"\.tplans:hover,\.tplans:focus-visible\{color:var\(--ac\)")
         term = code_only(term_src())
         self.assertIn('"Plans of " + r.name', term)
+
+
+NAMED = """
+  const three = (word) => [2, 1, 0].map((n, i) => ({id: "t1126-10000" + n + "-plan-old-" + n, label: "P" + (i + 1) + ": " + word + n}));
+  const rows = () => { const d = t.dlg(); return d ? d.byClass("dplan") : []; };
+  const names = () => rows().map((b) => txt(b.byClass("dpt")[0]));
+  const keys = () => rows().map((b) => b.getAttribute("data-k"));
+  const bars = () => (t.dlg() ? t.dlg().byClass("dph").length : -1);
+  const lists = () => (t.dlg() ? t.dlg().byClass("m-list").length : -1);
+  const label = () => (t.dlg() ? t.dlg().getAttribute("aria-label") : null);
+  const same = (a) => { const b = rows(); return a.length === b.length && a.every((e, i) => e === b[i]); };
+  /** Runs the timers of `ms` alone: the dialog's own clock, no poll. */
+  const after = async (ms) => { for (const [id, x] of [...t.timers.pending]) if (x.delay === ms) { t.timers.pending.delete(id); x.fn(); } await t.settle(); };
+  const t = await H.boot({hash: "#/terminal", runs: runsWith(3)});
+  await t.timers.fire();
+  t.ts.planLabels.ccbridge = three("Name");
+"""
+
+
+@unittest.skipIf(NODE is None, "node not installed")
+class TermPlansAtOnce(unittest.TestCase):
+    """The plan list opens in the turn of the click, from what the page has; the names come later, on the same rows."""
+
+    def run_plans(self, body):
+        return run_node(PLANS_JS + NAMED + body)
+
+    def test_term_plans_at_once_rows_before_the_answer_names_later(self):
+        out = self.run_plans("""
+          t.ts.holdPanes = true;
+          t.plansBtn("ccbridge").click();                              // no settle: the same turn
+          const early = rows(), r = {early: names(), order: keys(), bars: bars(), focus: t.doc.activeElement === early[0],
+            child: early.every((b) => b.childNodes.some((c) => c.hasClass && c.hasClass("dph")))};
+          await t.settle(); r.still = same(early);
+          t.ts.release(); await t.settle();
+          Object.assign(r, {same: same(early), late: names(), lateOrder: keys(), lateBars: bars(), lateFocus: t.doc.activeElement === early[0]});
+          await t.key("Escape"); t.ts.holdPanes = true; t.plansBtn("ccbridge").click();
+          r.second = names(); r.secondOrder = keys(); return r;
+        """)
+        self.assertEqual((len(out["early"]), out["bars"]), (4, 4))
+        self.assertTrue(out["child"] and out["focus"] and out["still"])
+        self.assertTrue(out["same"] and out["lateFocus"])
+        self.assertEqual(out["order"], out["lateOrder"])                # the board's own order stands till the next opening
+        self.assertEqual(out["late"][1:], ["P3: Name0", "P2: Name1", "P1: Name2"])
+        self.assertEqual(out["lateBars"], 0)                            # a plan without a name keeps its title and no empty place
+        self.assertEqual(out["second"][1:], ["P1: Name2", "P2: Name1", "P3: Name0"])        # names and order known at once
+        self.assertEqual(out["secondOrder"][0], "pl:" + PLAN)
+
+    def test_term_plans_at_once_error_older_server_and_no_answer(self):
+        out = self.run_plans("""
+          const r = {};
+          t.ts.fail["/api/term/panes"] = "no";
+          t.plansBtn("ccbridge").click(); await t.settle(); r.error = [rows().length, bars(), names()[2]];
+          await t.key("Escape"); delete t.ts.fail["/api/term/panes"]; delete t.ts.planLabels.ccbridge;
+          t.plansBtn("ccbridge").click(); await t.settle(); r.older = [rows().length, bars(), names()[2]];
+          await t.key("Escape"); t.ts.holdPanes = true;
+          t.plansBtn("ccbridge").click(); await t.settle(); r.waits = bars();
+          await after(10000); r.never = [rows().length, bars(), names()[2]];
+          await t.key("Escape"); t.ts.release(); await t.settle();
+          t.ts.planLabels.ccbridge = three("Name"); t.plansBtn("ccbridge").click(); await t.settle();
+          await t.key("Escape"); t.ts.fail["/api/term/panes"] = "no";
+          t.plansBtn("ccbridge").click(); await t.settle(); r.kept = names(); return r;
+        """)
+        for k in ("error", "older", "never"):
+            self.assertEqual(out[k], [4, 0, "Old plan 1"], k)
+        self.assertEqual(out["waits"], 4)
+        self.assertEqual(out["kept"][1:], ["P1: Name2", "P2: Name1", "P3: Name0"])           # an error takes no name away
+
+    def test_term_plans_at_once_answer_after_escape(self):
+        out = self.run_plans("""
+          t.ts.holdPanes = true;
+          t.plansBtn("ccbridge").click(); await t.settle(); await t.key("Escape");
+          const r = {closed: rows().length, focus: t.doc.activeElement === t.plansBtn("ccbridge")};
+          t.plansBtn("ccbridge").click(); r.again = rows().length;      // the first answer is still out
+          await t.settle(); await t.key("Escape");
+          t.ts.release(); await t.settle(); await t.timers.fire();
+          r.late = t.dlg(); return r;
+        """)
+        self.assertEqual(out, {"closed": 0, "focus": True, "again": 4, "late": None})
+
+    def test_term_plans_at_once_answer_after_another_repository(self):
+        out = self.run_plans("""
+          t.ts.planLabels.mast = [{id: %s, label: "P9: Its own name"}];
+          t.ts.holdPanes = true;
+          t.plansBtn("ccbridge").click(); await t.settle(); await t.key("Escape");
+          t.plansBtn("mast").click();
+          const mine = rows(), r = {at: [label(), bars()]};
+          await t.settle(); t.ts.waiters.shift()(); await t.settle();   // the answer for ccbridge alone
+          r.other = [label(), bars(), same(mine)];
+          t.ts.release(); await t.settle();
+          r.own = [label(), names(), same(mine)]; return r;
+        """ % json.dumps(MAST_PLAN))
+        self.assertEqual(out["at"], ["mast · Plans", 1])
+        self.assertEqual(out["other"], ["mast · Plans", 1, True])       # still waits for its own
+        self.assertEqual(out["own"], ["mast · Plans", ["P9: Its own name"], True])
+
+    def test_term_plans_at_once_nothing_plays_again(self):
+        out = self.run_plans("""
+          const r = {}, more = (id) => { const body = JSON.parse(JSON.stringify(t.srv.routes["/api/runs.json"].body));
+            const p = JSON.parse(JSON.stringify(body.runs.find((x) => x.id === "t1126-100000-plan-old-0")));
+            p.id = id; p.title = "New"; body.runs.push(p); t.srv.routes["/api/runs.json"].body = body; };
+          const poll = async () => { for (const [id, x] of [...t.timers.pending]) if (x.delay !== 600) { t.timers.pending.delete(id); x.fn(); } await t.settle(); };
+          t.ts.holdPanes = true; t.plansBtn("ccbridge").click(); r.open = [lists(), t.dlg().byClass("dpsec").length];
+          const was = rows(); t.ts.release(); await t.settle(); r.named = [lists(), same(was)];
+          more("t1126-200000-plan-new"); await poll();                  // while the opening still plays
+          const row = rows().find((b) => b.getAttribute("data-k") === "pl:t1126-200000-plan-new");
+          r.added = [!!row, lists(), was.every((e) => rows().includes(e))];
+          await t.key("Escape"); t.plansBtn("ccbridge").click(); await t.settle(); r.again = lists();
+          await after(600); r.over = lists();
+          more("t1126-300000-plan-new"); await poll(); r.later = [rows().length, lists()];
+          await t.key("Escape"); t.plansBtn("ccbridge").click(); await t.settle();
+          rows()[0].click(); await t.settle(); t.dlg().byClass("dback")[0].click(); await t.settle();
+          r.back = [rows().length, lists()]; return r;
+        """)
+        self.assertEqual(out["open"], [2, 2])
+        self.assertEqual(out["named"], [2, True])                       # the class stays, so nothing starts again
+        self.assertEqual(out["added"], [True, 0, True])
+        self.assertEqual((out["again"], out["over"]), (2, 0))
+        self.assertEqual(out["later"], [6, 0])
+        self.assertEqual(out["back"], [6, 0])
+
+    def test_term_plans_at_once_one_plan_before_its_graph(self):
+        out = self.run_plans("""
+          const path = "/api/run/" + %s + ".json", route = t.srv.routes[path];
+          let go; const held = new Promise((ok) => { go = ok; });
+          t.srv.handlers[path] = async () => { await held; return route; };
+          t.plansBtn("ccbridge").click(); await t.settle(); rows()[0].click(); await t.settle();
+          const d = t.dlg(), place = () => d.byClass("dwait").map(txt), head = () => [txt(d.byClass("dtitle")[0]), txt(d.byClass("sum")[0])];
+          const r = {head: head(), place: place(), graph: d.byClass("graph").length};
+          await after(400); r.slow = place();
+          go(); await t.settle(); await t.timers.fire();
+          Object.assign(r, {done: place(), graphs: d.byClass("graph").length, head2: head()}); return r;
+        """ % json.dumps(PLAN))
+        self.assertEqual(out["head"][0], "Run board: one page for a whole run")
+        self.assertIn("Steps2 of 7 done", out["head"][1])               # known at once
+        self.assertEqual((out["place"], out["graph"]), ([""], 0))        # its place is empty, no word
+        self.assertEqual(out["slow"], ["Loading the steps…"])
+        self.assertEqual((out["done"], out["graphs"]), ([], 1))
+
+
+def plans_at_once(body):
+    return run_node(PLANS_JS + NAMED + body)
+
+
+@unittest.skipIf(NODE is None or chrome_page.CHROME is None, "node or Chrome missing")
+def test_term_plans_at_once_hidden_state_stays_in_its_row():
+    """A list longer than the dialog scrolls inside it: the hidden words of its last rows do not stretch the backdrop."""
+    dom = plans_at_once("""
+      await t.key("Escape");
+      const body = runsWith(40);
+      for (const p of body.runs) if (/-plan-old-/.test(p.id)) { p.open = true; p.status = "plan"; }
+      const u = await H.boot({hash: "#/terminal", runs: body});
+      await u.timers.fire(); u.plansBtn("ccbridge").click(); await u.settle();
+      const esc = (s) => String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/"/g, "&quot;");
+      const html = (e) => e.nodeType === 3 ? esc(e.nodeValue) : "<" + e.tagName.toLowerCase()
+        + Object.entries(e.attrs).map(([k, v]) => " " + k + '="' + esc(v) + '"').join("") + ">"
+        + e.childNodes.map(html).join("") + "</" + e.tagName.toLowerCase() + ">";
+      return html(u.dlg().parentNode);
+    """)
+    css = "".join('<link rel="stylesheet" href="%s">' % (chrome_page.WEB / f).as_uri() for f in ("board.css", "shell.css"))
+    got = chrome_page.measure("""<!doctype html><meta charset="utf-8">%s<body>%s<pre id="out">pending</pre><script>
+      const q = (s) => document.querySelector(s), b = q(".dlgbk"), d = q(".dplans");
+      q("#out").textContent = JSON.stringify({rows: document.querySelectorAll(".dplan").length,
+        backdrop: b.scrollHeight - b.clientHeight, list: d.scrollHeight - d.clientHeight});</script>""" % (css, dom))
+    assert got["rows"] > 40 and got["list"] > 100, got        # long enough to scroll, inside the dialog
+    assert got["backdrop"] <= 1, got
+
+
+@unittest.skipIf(NODE is None, "node not installed")
+def test_term_plans_at_once_no_early_waiting_text_after_back():
+    """The waiting text counts from this visit of the plan, not from one before the way back."""
+    out = plans_at_once("""
+      const path = "/api/run/" + %s + ".json";
+      t.srv.handlers[path] = () => new Promise(() => {});               // the graph never comes
+      t.plansBtn("ccbridge").click(); await t.settle(); await after(400);   // the dialog's own 400 ms are over
+      const place = () => t.dlg().byClass("dwait").map(txt);
+      const clocks = () => [...t.timers.pending].filter(([, x]) => x.delay === 400);
+      const ring = async ([id, x]) => { t.timers.pending.delete(id); x.fn(); await t.settle(); };
+      rows()[0].click(); await t.settle();
+      const first = clocks();
+      t.dlg().byClass("dback")[0].click(); await t.settle();
+      rows()[0].click(); await t.settle();
+      const second = clocks().filter(([id]) => first.every(([f]) => f !== id));
+      const r = {clocks: [first.length, second.length]};
+      await ring(first[0]); r.early = place();
+      await ring(second[0]); r.due = place(); return r;
+    """ % json.dumps(PLAN))
+    assert out == {"clocks": [1, 1], "early": [""], "due": ["Loading the steps\u2026"]}, out
+
+
+@unittest.skipIf(NODE is None, "node not installed")
+def test_term_plans_at_once_earlier_answer_keeps_the_bar():
+    """An earlier opening's answer gives its names; only the newest question's end takes the still bars away."""
+    out = plans_at_once("""
+      const r = {};
+      /** The answer of the oldest question still out: `labels`. */
+      const answer = async (labels) => { t.ts.planLabels.ccbridge = labels; t.ts.waiters.shift()(); await t.settle(); };
+      const open = async () => { t.plansBtn("ccbridge").click(); await t.settle(); };
+      const named = () => names().filter((x) => x.startsWith("P") && x.includes(": Name")).length;
+      t.ts.holdPanes = true;
+      await open(); await t.key("Escape"); await open();
+      const mine = rows();
+      r.out = [t.ts.waiters.length, bars()];
+      await answer([]); r.unreadable = [bars(), named()];
+      await answer(three("Name").slice(0, 1)); r.newest = [bars(), named(), same(mine)];
+      await t.key("Escape"); await open(); await t.key("Escape"); await open();
+      await answer(three("Name").slice(0, 2)); r.some = [bars(), named()];
+      await after(10000); r.over = [bars(), named()];         // the newest question is given up
+      await answer(three("Name")); r.late = [bars(), named()];
+      await t.key("Escape"); await open(); await t.key("Escape"); await open();
+      await after(10000); r.gaveUp = bars();
+      await answer([]); r.stays = bars(); return r;           // an earlier answer after that brings no bar back
+    """)
+    assert out["out"] == [2, 4], out
+    assert out["unreadable"] == [4, 0], out                     # its own question is still out
+    assert out["newest"] == [0, 1, True], out
+    assert out["some"] == [2, 2], out                           # the names it has are shown, the others still wait
+    assert out["over"] == [0, 2] and out["late"] == [0, 3], out
+    assert (out["gaveUp"], out["stays"]) == (0, 0), out
 
 
 # ---------------------------------------------------------------------------------------------- Restart asks at once

@@ -18,21 +18,25 @@
 (function () {
   "use strict";
   const node = typeof module !== "undefined" && module.exports;
-  const PARTS = ["select", "core", "menu", "repos", "top", "conn", "keys", "pace", "card", "poll", "keep"];                // the view's parts in order, after "base"
+  const PARTS = ["select", "core", "menu", "accounts", "repos", "top", "conn", "keys", "pace", "card", "poll", "keep"];                // the view's parts in order, after "base"
+  const LATE_MS = 400;                                                 // no word of a wait before
   let L = null;                                                        // term_base.js's shared object, once all registered
 
   /** env: document, window, fetch, setTimeout, clearTimeout, openPane, ResizeObserver, loadAsset(url) -> Promise,
    *  getComputedStyle(elem), onChange() (the repo count changed: the board redraws its tab), go(key) (the board
    *  navigates to #/terminal/<key>: a new repository opens). */
   function createTerm(env) {
-    const { renameSeenKey, paneDef, shortPath, normalizePanes, MAX_SHOWN, LOCKED, validKey } = L;
+    const { renameSeenKey, shortPath, normalizePanes, MAX_SHOWN, LOCKED, validKey } = L;
     const A = { env };
     for (const part of L.parts) part(A);
-    const { S, closeMenu, dropAsk, dispose, renderList, el, button, openMenu, addPane, buildPane, main, paintGrid,
+    const { S, closeMenu, dropAsk, dispose, renderList, el, button, openMenu, main, paintGrid,
       api, reposVersion, gotWaiting, ensureAdapter, paneBy, mount, setListed, settle, schedulePoll, loadRepos, host, plansChanged } = A;
 
     function closeRepo() {
       S.gen++;
+      A.leaveOpening();                                       // also of one that is kept: nothing plays when it comes back
+      if (S.lateTimer !== null) { env.clearTimeout(S.lateTimer); S.lateTimer = null; }
+      S.late = false;
       closeMenu(false);
       dropAsk();
       if (S.pollTimer !== null) { env.clearTimeout(S.pollTimer); S.pollTimer = null; }
@@ -66,9 +70,17 @@
       title.append(el("h1", null, repo.name), S.count, plusBox, el("span", "pill", shortPath(repo.path)));
       main.replaceChildren(title, grid);
       paintGrid();
+      drawFrames(repo.key, gen);
       readPanes(repo, gen);
     }
-    /** The opened repo's pane list, then its cards (none before: a closed pane 1 is never drawn, let alone started).
+    /** In the turn of the click: a frame for each pane the last poll knows of (a closed one has no mark), with its name and
+     *  state. Nothing known: an empty area, and "Loading…" once it takes long. */
+    function drawFrames(key, gen) {
+      const words = S.slots.get(key) || {}, named = A.namesOf(key), nums = L.cards(Object.keys(words).map(Number));
+      if (nums.length) { for (const n of nums) A.addFrame(n, words[n], named[n], key, gen); return; }
+      S.lateTimer = env.setTimeout(() => { S.lateTimer = null; S.late = true; paintGrid(); }, LATE_MS);
+    }
+    /** The opened repo's pane list, then its cards' terminals: what the frames became, nothing of them is started before.
      *  A read that fails says so and is tried again by the next poll (term_poll.poll). */
     function readPanes(repo, gen) {
       S.retry = null;
@@ -77,6 +89,7 @@
       Promise.all([ensureAdapter(), panesP]).then(([ad, st]) => {
         if (gen !== S.gen) return;
         if (st.error) {
+          if (st.error.status === 404) A.framesTo([], repo.key, gen);     // no such repository: no panes either
           S.readErr = "Could not read the panes: " + String(st.error.message || st.error) + " (trying again)";
           S.retry = () => { if (gen === S.gen) readPanes(repo, gen); };
           paintGrid();
@@ -87,7 +100,7 @@
         // every Claude pane the server still knows (running or exited) gets its card, one over the limit too: nothing
         // running is ended by opening the page; the shell only while it runs
         const shown = st.filter((s) => s.pane !== 0 || s.state === "running");
-        const panes = shown.map((s) => { const p = buildPane(paneDef(s.pane), repo.key, gen); addPane(p); return p; });
+        const panes = A.framesTo(shown, repo.key, gen);
         S.ready = true;
         paintGrid();
         focusWanted();
@@ -96,17 +109,22 @@
       });
     }
     /** The cards' terminals: Claude Code 1's first, and the others once it shows its screen, all in one go (the shell last):
-     *  one layout for all their sizes, and no drawing of the page between one and the next (docs/desktop-app.md, "Speed"). */
+     *  one layout for all their sizes, and no drawing of the page between one and the next (docs/desktop-app.md, "Speed").
+     *  The others then fade in in their order; Claude Code 1's text is there with its first output. */
     async function connect(order, ad, gen) {
       const rest = order.slice(1), go = (some) => {
         const now = some.filter(([p]) => !p.dead);
-        for (const [p] of now) mount(p, ad);
-        A.sizeAll(now.map(([p]) => p));
+        const ps = now.map(([p]) => p);
+        for (const p of ps) mount(p, ad);
+        A.sizeAll(ps);
+        A.cover(ps, some[0] === order[0]);
         for (const [p, s] of now) settle(p, s, true);
       };
       go(order.slice(0, 1));
       if (rest.length && order[0][1].state === "running") await A.firstScreen(order[0][0]);
-      if (gen === S.gen) go(rest);                            // else left meanwhile
+      if (gen !== S.gen) return;                              // left meanwhile
+      go(rest);
+      A.parkSoon();
     }
     function placeholder(text) {
       closeRepo();
@@ -154,7 +172,7 @@
       if (!first && key === S.key) { focusWanted(); return; }
       S.key = key;
       renderList();
-      if (first) { A.watchMachine(true); A.readMachine(); loadRepos(); ensureAdapter(); }
+      if (first) { A.watchMachine(true); A.readMachine(); loadRepos(); A.loadAccounts(true); ensureAdapter(); }
       sync();
     }
     /** Leaving the Terminal route: every socket is closed (the panes keep running on the server). */

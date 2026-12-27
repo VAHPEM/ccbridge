@@ -24,7 +24,7 @@ import stat
 import threading
 import time
 
-from . import boardrows, config, mergeq, orch_ident, webask, webparts, webpeople, webplans_git, webread, webruns
+from . import boardrows, config, mergeq, orch_ident, plan_links, webask, webparts, webpeople, webplans_git, webread, webruns
 from .webparts import parse_ts, ts_of
 
 PATH = re.compile(r"/api/(?:plans|(?:plan|task)/[A-Za-z0-9][A-Za-z0-9._-]{0,127})\.json")
@@ -33,6 +33,7 @@ ENTRY = re.compile(r"^## (\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d[+-]\d{4}) · (.+)$")
 # "P2: REQ-4 (its reason) (was build)": both brackets may be missing; what it was before is no reason
 MARK = re.compile(r"^(P[\d.]+): (no[-_]req|build|REQ-\d+)(?: \((?!was [\w-]+\)$)(.*?)\))?(?: \(was [\w-]+\))?$")
 STEP = re.compile(r"^[PS]\d+(?:\.\d+)?:\s*(?:wave \d+:\s*)?(?=\S)", re.I)
+WAVE = re.compile(r"^\s*P[0-9]+\s*:\s*wave\s+([0-9]{1,9})\s*:", re.I)     # as the page reads it: board_base.js parseWave
 FINDING = re.compile(r"^F\d+ \((\w+)\): (.+)$", re.S)     # a criterion made from a review finding
 BY_VE = re.compile(r"\bVe (?:decided|approved|asked|chose|wants)\b|^Ve[,:]")
 TEXT_MAX, LIST_MAX, FILE_MAX = 1500, 200, 1024 * 1024
@@ -153,8 +154,7 @@ class Facts:
                 plan = self.of_task.get(of) or self.runs.get(of)
                 if plan:
                     self.children.setdefault(plan["id"], []).append(run)
-        self.asks = webask.Asks(self.person)
-        self.finishing = {n["run"] for n in self.doc["needs"] if n["kind"] == "finish"}
+        self.asks, self.finishing = webask.Asks(self.person), {n["run"] for n in self.doc["needs"] if n["kind"] == "finish"}
         self.batch, self.queue = set(), {}
         for _name, st in mergeq.states():
             run = st.get("running") if isinstance(st.get("running"), dict) else {}
@@ -273,22 +273,23 @@ class Facts:
         """[(run or None, [steps], problem node or None)]: the plan's steps in its order, then its tasks without a step."""
         g, out, at = webread.read_graph(f"{self.root}/{plan['id']}/graph.json"), [], {}
         for n in webread.problems(g):
-            tid = plan["links"].get(n.get("id"))
-            t = self.of_task.get(tid) or self.runs.get(tid)
-            if t is None:
-                if n.get("status") != "abandoned":
-                    out.append((None, [n["id"]], n))
-            elif t["id"] in at:
+            tied = [t for tid in plan_links.of(plan["links"], n.get("id")) if (t := self.of_task.get(tid) or self.runs.get(tid))]
+            if not tied and n.get("status") != "abandoned":
+                out.append((None, [n["id"]], n))
+            for t in tied:
+                if t["id"] not in at:
+                    out.append((t, at.setdefault(t["id"], []), n))
                 at[t["id"]].append(n["id"])
-            else:
-                at[t["id"]] = [n["id"]]
-                out.append((t, at[t["id"]], n))
         impl = {tid for tid in self.reviews if tid in self.of_task}
         for t in self.children.get(plan["id"], ()):
             if t["id"] not in at and _s(self.data.get(t["id"], {}).get("review_of")) not in impl:
                 at[t["id"]] = []
                 out.append((t, [], None))
         return out
+
+    def waves(self, plan):
+        """{step id: its wave}, from the titles of the plan's steps; the graph is the one `members` read (cached)."""
+        return {n["id"]: int(m[1]) for n in webread.problems(webread.read_graph(f"{self.root}/{plan['id']}/graph.json")) for m in [WAVE.match(_s(n.get("title")))] if m and not n.get("parent")}
 
     def step(self, plan, n):
         st = n.get("status")
@@ -309,7 +310,7 @@ class Facts:
                 worked += self.worked(r)
                 tokens += (r.get("live") or r.get("tokens") or {}).get("total") or 0
                 reviews += r is not t
-        return {"id": plan["id"], "task": self.tid.get(plan["id"]), "counts": counts, "tasks": len(members), "worked": worked, "tokens": tokens, "reviews": reviews, "goes_on": goes_on}
+        return {"id": plan["id"], "task": self.tid.get(plan["id"]), "counts": counts, "tasks": len(members), "worked": worked, "tokens": tokens, "reviews": reviews, "goes_on": goes_on, **{k: v for k, v in [("waves", self.waves(plan))] if v}}
 
     def plans(self):
         return {"plans": [self.sums(r) for r in self.doc["runs"] if r["kind"] == "plan"]}

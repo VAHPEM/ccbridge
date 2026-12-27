@@ -56,7 +56,7 @@ def entries(t):
 class TestRestartSim(TaskBase):
     def setUp(self):
         super().setUp()
-        self.cc("config", "boot_hold_min=0", "boot_start_spacing_s=0", "max_parallel=4")
+        self.configure("boot_hold_min=0", "boot_start_spacing_s=0", "max_parallel=4")
         self.repo2 = self.tmp / "repo2"
         self.repo2.mkdir()
         git("init", "-q", "-b", "main", cwd=self.repo2)
@@ -79,7 +79,7 @@ class TestRestartSim(TaskBase):
     def started(self):
         """A task of plan P started on the fake beacon (its worker sleeps) -> the new task."""
         before = {t.id for t in tasks.all_tasks()}
-        self.new_task(None, SLEEP, "--plan", self.p.id)
+        self.new_task(None, SLEEP, "--plan", self.p.id)        # a plan without steps asks for none
         return next(t for t in tasks.all_tasks() if t.id not in before)
 
     def tearDown(self):

@@ -9,7 +9,8 @@ tasks: `task new/list/show/continue/finish/abandon/note`, `task hold` (a task's 
 
 ## `ccbridge/cli_plans.py`
 
-plans (`plan new/start/add/evidence/close/propose`, `_ledger`), `plan link` (`cmd_plan_link` -> `orchestrator.link_plan`) and `graph` (also prints the command that shows the run in the app)
+plans (`plan new/start/add/evidence/close/propose`, `_ledger`), `plan link` (`cmd_plan_link` -> `orchestrator.link_plan`), `plan done` (`cmd_plan_done` -> `plan_ties.plan_done`)
+and `graph` (also prints the command that shows the run in the app)
 
 ## `ccbridge/orch_tasks.py`
 
@@ -19,9 +20,10 @@ plans (`plan new/start/add/evidence/close/propose`, `_ledger`), `plan link` (`cm
   / watch; relinks a worktree; hands `pending_note` to the next job: every session of that job; then clears only the note it delivered, `_delivered` inside `Task.update`, so a note a concurrent
   `task continue --note` appended stays pending), `_worker_model` (`create_task`: `--model`, else `config.worker_model`, stored in task.json `model`; `continue_task` keeps it), `start_task`'s init
   gets `defaults=config.beacon_default_sets(cfg)` (`--set` of the same key wins), `continue_task` (`--note` -> `pending_note`, kept once across a refused start; `NOTE_SEP`), `ask_ve` (`task ask-ve`:
-  `refuse_inside_worker`, then `Task.ask_ve`; its ValueError -> `OrchestratorError`), `set_holds` (`task hold`; an `allow_mac` task keeps `mac-desktop` on `--clear` / a list without it, and says so),
-  `_queue` (inside `Task.update`'s lock), `_new_task_job` (called under the start lock: `resources.blockers`, then `max_parallel` (full: queued, `start_task` returns `(None, lines)`), the
-  `_race_hook("checked")` seam, then the job's meta with `starter_pid` / `starter_start`; `start_task` holds the start lock `resources.lock()` from `active_job_in` through `add_job`),
+  `refuse_inside_worker`, then `Task.ask_ve` -> `askq_mark.ask`; its ValueError -> `OrchestratorError`), `set_holds` (`task hold`; an `allow_mac` task keeps `mac-desktop` on `--clear` / a list
+  without it, and says so), `_queue` (inside `Task.update`'s lock), `_new_task_job` (called under the start lock: `resources.blockers`, then `max_parallel` (full: queued, `start_task` returns
+  `(None, lines)`), the `_race_hook("checked")` seam, then the job's meta with `starter_pid` / `starter_start`; `start_task` holds the start lock `resources.lock()` from `active_job_in`
+  through `add_job`),
   `create_task(..., req=, after=, base=)` and the REQ refusal under the start lock (`orch_reqtasks`);
 - Mast only through the plugin (`_mast` / `_mast_hook` -> `untrusted.hook`: `check`, `held_by`, `link_warning`, `wire_task`, `direct_denied_warning`, `accept_policy`, `repo_test_paragraph`), FAIL
   CLOSED: a `mast` task's start / `continue` is refused (OrchestratorError, exit 2) before any job when the plugin is absent or broken;
@@ -59,11 +61,28 @@ plans (`plan new/start/add/evidence/close/propose`, `_ledger`), `plan link` (`cm
 
 - `create_plan` (`PLAN_SETS` + `config.beacon_default_sets(cfg)`: `verify_timeout=600` unless the user sets it; an adopted run (`--run`): `adopt_config` applies the user's `--set` and the default only
   when the run has no `verify_timeout`), `run_config` (`ccbridge config TASK [K=V]`: beacon's `set_config` as orchestrator, logged in `decisions.md`);
-- plan links: `board_open` (re-exported from `orch_base`), `plan_of(ref)` (exists and `mode` plan, else `OrchestratorError`: `task new --plan` turns it into a usage error before anything is created;
-  `create_task(plan=)` stores `plan`), `link_plan(plan, slot, task, clear, why)` (`SLOT` `P1`..; `refuse_inside_worker`; a link holds the plan's `task.lock` then the task's (fixed order; one task's
-  lock at a time) and writes `links[slot]` + the task's `plan` when unset, a task in another plan or a plan as the task refused; `--clear` under the plan's lock, refused without a link; the task
-  losing the step (cleared or re-pointed) gets its `plan` removed by `_release` (under the plan's lock, then its own) when no other step of the plan links it and its `plan` is this plan; each logged
-  in the plan's `decisions.md`)
+- `board_open` (re-exported from `orch_base`), `plan_of(ref)` (exists and `mode` plan, else `OrchestratorError`: `task new --plan` turns it into a usage error before anything is created;
+  `create_task(plan=)` stores `plan`); the plan's links: `plan_ties`
+
+## `ccbridge/plan_links.py`
+
+- the form of a plan's `links` {step: task id as text, from the second task on a list}, why it is so, and its only readers: `of`, `ids`, `steps_of`, `changed`, `clean`, `text`
+
+## `ccbridge/plan_ties.py`
+
+- `task new --step`: `add_args`, `asked` (refusals, before anything exists -> task.json `step_wanted` / `step_none`), `tie_new` (after the creation, else the tick), `shown` (`task show`)
+- `link_plan` (`plan link`, `--clear`; `_write` holds the plan's `task.lock`, then one task's at a time; store on: one transaction; `_release` takes a task without a step out of the plan),
+  `plan_done` (`plan done`), `ledger_here`, `rows` (the steps as the ledger has them)
+
+## `ccbridge/plan_rule.py`
+
+- steps close and open by themselves: `finished` (called by `orch_finish.finish_close` and `abandon_task`), `sweep` (each tick, `orch_board.tick`), both through `_plan` under the plan's
+  `step.lock`; `_close` one step, `settle` (evidence, proposal, acceptance), `reopen_due`; `by_a_person`, `_req_waits`, `_not_in_main` leave a step alone; `items` for the board;
+  `_spawn` / `main`: a step's `verify:` runs in a process of its own (log: the plan's `step-checks.log`); record: the plan's task.json `step_rule`
+
+## `ccbridge/plan_own.py`
+
+- steps without a task: `due` (when a step's own check runs), `hint` (`plan new`), `left` / `item` (what only `plan done` closes, once), `checked` (a new `verify:` is run anew)
 
 ## `ccbridge/names.py`
 
@@ -132,8 +151,8 @@ plans (`plan new/start/add/evidence/close/propose`, `_ledger`), `plan link` (`cm
 
 - the dossier: `task.json`, `spec.md`, `checklist.md`, `decisions.md`, `progress.md`;
 - task status derived from the last job (stored `queued` / `failed_to_start` and the FINAL ones win; an old race-era dossier reads as a plain task);
-- `Task.ask_ve(question, clear)` (task.json `needs_ve` = {question (whitespace collapsed), since} set or removed inside `Task.update`, logged `ask-ve` in `decisions.md`; a no-op clear logs nothing;
-  refused for a FINAL task);
+- `Task.ask_ve(question, clear)` -> `askq_mark.ask`: an entry of the queue of questions, or its open ones withdrawn (logged `ask-ve` in `decisions.md`; refused for a FINAL task); the task's mark
+  `needs_ve` follows the queue;
 - `Task.update(_change=None, **fields)` / `add_job` read-modify-write `task.json` under the flock `task.lock` (`jobs.locked`), `_change(data)` computed inside it;
 - `new_task(task_id=)` (exactly this id), `new_id_base`;
 - `task.json` `plan` (the plan a task belongs to) / `links` (a plan's `{"P<n>": task id}`), read by the run board

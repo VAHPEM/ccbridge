@@ -10,6 +10,9 @@ shapes below are the contract. Every time is a unix time in seconds or None; eve
                    finished, bars: [[start, end or None (runs), "work" / "review"]] of the last 7 days}, in the plan's order
 `needs_you()`      [{id, kind ("decision" / "pane"), title, why, since, link, action, command (to copy) or None, plan,
                    ask: a question of the queue, answered in place (`webask`): {id, header, options, multi, parks, broken}, else None}]
+                   With a second Claude account also (`accountlimit.items`), each with `account` (its name) and `repositories`:
+                   kind "account_limit": [{name, path, panes, jobs}] that wait on it, `until` (None: `resets` says "reset time not
+                   known"), `accounts`: the others [{name, at_limit: True, False, None ("not known")}]; kind "account_broken": [path]
 `just_finished()`  [{id, kind ("plan" / "task"), short, title, repo, at, result (one line), link}], newest first, 24 h
 `map_counts(since, until)`  how often one role handed work to another, how long it took and what it cost: `mapfacts.map_counts`
                    (the shape: its docstring).
@@ -28,7 +31,8 @@ import statistics
 import threading
 import time
 
-from . import boardrows, config, mergeq, names, pause, webask, webparts, webpeople, webread, webruns
+from . import (accountlimit, boardrows, config, mergeq, names, pause, plan_links, webask, webparts, webpeople, webread,
+               webruns)
 from .webparts import ts_of
 
 DAY = 86400.0
@@ -209,13 +213,12 @@ class Facts:
         g, links, out, seen = webread.read_graph(f"{self.root}/{run['id']}/graph.json"), run["links"], [], set()
         for n in webread.problems(g):
             nid, st = _s(n.get("id")), n.get("status")
-            tid = links.get(nid)
-            t = self.of_task.get(tid)
-            if t is not None and t["status"] != "abandoned":
+            tied = [tid for tid in plan_links.of(links, nid) if (self.of_task.get(tid) or {"status": "abandoned"})["status"] != "abandoned"]
+            for tid in tied:
                 if tid not in seen:                    # one task may close several steps
                     seen.add(tid)
-                    out.append(self.task(tid, t))
-            elif st != "abandoned":
+                    out.append(self.task(tid, self.of_task[tid]))
+            if not tied and st != "abandoned":
                 out.append({"id": None, "ref": run["steps"].get(nid) or nid, "title": STEP.sub("", _s(n.get("title"))),
                             "state": "done" if st == "done" else "waiting", "why": "finished" if st == "done" else "not started",
                             "link": run["graph"], "started": None, "finished": None, "bars": []})
@@ -352,7 +355,7 @@ class Facts:
                                 + ("it asks for a permission" if w["kind"] == "permission" else "it asked a question"),
                                 "since": ts_of(w["at"]), "link": f"#/terminal/{key}/{n}" if own else f"#/eureka/{key}",
                                 "action": "Answer", "command": None, "plan": None, "ask": None})
-        return out
+        return out + accountlimit.items(self, person)
 
     def just_finished(self):
         out = []

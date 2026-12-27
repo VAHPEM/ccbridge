@@ -8,7 +8,7 @@ from unittest import mock
 from plan_steps_world import World
 from test_tasks import git
 
-from ccbridge import next_step, orch_finish, orch_owner, orch_person, pause, plan_own, plan_rule, plan_ties, stopall
+from ccbridge import config, next_step, orch_finish, orch_owner, orch_person, pause, plan_own, plan_rule, plan_ties, stopall
 
 
 class TestPlanStepsClose(World):
@@ -138,6 +138,29 @@ class TestPlanStepsClose(World):
         plan_ties.link_plan(p.id, "P1", self.end(b).id)             # tied anew, on purpose
         self.sweep()
         self.assertEqual(self.status(p, "P1"), "done")
+
+    def test_plan_step_closed_again_by_hand_closes_after_a_wrong_tie(self):
+        """`plan done` and `verify --accept` answer the reopen before them; a `plan done` that failed does not."""
+        for close, want in (("plan done", "done"), ("verify", "done"), ("failed", "in_progress")):
+            with self.subTest(close=close):
+                p, cfg = self.plan(), config.load()
+                self.end(self.task(p, "P1"))
+                self.sweep()
+                self.cc("reopen", p.id, "P1", "--note", "look at it again please", "--why", "the count is wrong")
+                if close == "plan done":
+                    plan_ties.plan_done(cfg, p.id, "P1", "counted it again by hand")
+                elif close == "verify":
+                    row = next(r for r in plan_ties.rows(cfg, p) if r["id"] == "P1")
+                    self.assertTrue(plan_rule.settle(cfg, p, row, "counted", "counted", "counted")[0])
+                    p.log_decision("verify", "P1", "", "counted it again by hand")      # as `ccbridge verify --accept` logs it
+                else:
+                    p.log_decision("plan done", "P1", "P1 stays open: its check is red", "counted it again by hand")
+                b = self.task(p, "P1")
+                self.sweep()
+                self.assertEqual(self.status(p, "P1"), "in_progress")
+                plan_ties.link_plan(p.id, "P1", b.id, clear=True)
+                self.sweep()
+                self.assertEqual(self.status(p, "P1"), want)
 
     def test_plan_step_opens_again_with_a_new_task(self):
         p = self.plan()

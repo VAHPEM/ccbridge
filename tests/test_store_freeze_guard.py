@@ -32,7 +32,7 @@ FUNCTIONS = {
         recover._locked resources.lock resources._race_hook stopall._flock""",
     "output of a child, a process's id, a log that must work without the store": """cli_read.read_command cli_read.cmd_read cli_read._failed graphserver.open_log helper_read.new_file helper_read.finish helper_read._drop
         jobbrake.note_start jobfind._spawn jobkill.log labside.start labside.stop mergeq.spawn mergeq.prune_runs mergeq_outside._tests mergeq_outside._run mergeq_patch._suite next_merge._spawn
-        orch_base.run_steps pause_step.detach recover.spawn_boot runner.run_claude runner.run_beacon stopall_bg.spawn stopall_safe.spawn_driver""",
+        orch_base.run_steps pause_step.detach plan_rule._spawn recover.spawn_boot runner.run_claude runner.run_beacon stopall_bg.spawn stopall_safe.spawn_driver""",
     "what a child or a verify reads by its path": """cli_jobs.cmd_run cli_jobs.cmd_beacon cli_jobs.cmd_resume handoff_wrap.wrap jobunit._take_back
         jobunit._hand_over jobunit._clear orch_review._copy orch_review.stable_checker orch_review.review_new orch_tasks.start_task
         reqbg_proc.make_gate review_need.pre_tree review_snap.take review_snap.drop worker_sandbox.write_worker_settings""",

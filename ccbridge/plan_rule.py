@@ -158,7 +158,7 @@ def _alone(p, have, ts=None):
 
 def by_a_person(p, step):
     """Was `step` opened or rejected after its last task was tied: by a command (decisions.md) or in beacon itself (graph.json's events)?
-    Only a task that is still tied counts: one taken out again (`--clear`) ends nobody's reopen."""
+    Only a task that is still tied counts: one taken out again (`--clear`) ends nobody's reopen; a close by hand does."""
     tied, hand, links = 0.0, False, plan_links.of(p.data.get("links"), step)
     for ts, head, text in orch_trigger.entries_text(p):
         op, _, target = head.replace(f" {orch_trigger.UNSURE}", "").partition(" ")
@@ -168,6 +168,8 @@ def by_a_person(p, step):
                 tied, hand = ts, False
         elif op in ("reopen", "reject") and target == step:
             hand = True
+        elif head == f"verify {step}" or head == f"plan done {step}" and re.search(rf"^{re.escape(step)} done$", text, re.M):
+            tied, hand = ts, False              # a person closed it since: that answers the reopen
     if hand:
         return True
     return any(node == step and ts >= tied for node, ts in (_graph(p) or {}).get("hand") or ())

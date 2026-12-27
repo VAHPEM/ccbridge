@@ -80,7 +80,7 @@ def cmd_task_new(args):
         sets=args.set or [], allow_labhand=args.allow_labhand, allow_mac=allow_mac, window=not args.no_window,
         holds=args.hold, mast_policy=mast_policy, mast_auto=mast_rec, plan=plan, chrome=args.chrome,
         no_ab=bool(getattr(args, "no_ab", False)), extra=extra or None, **rq)
-    print("\n".join(mast_lines + lines + plan_ties.tie_new(cfg, t)))
+    print("\n".join(mast_lines + lines + (plan_ties.tie_new(cfg, t) if step.get("step_wanted") else [])))
     print(f"  dossier {t.dir}")
     print(cli_names.line(t))
     print(f"  run board: {orchestrator.board_open(cfg, t.id)}" + (f" (plan {plan})" if plan else ""))

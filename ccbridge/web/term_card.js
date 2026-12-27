@@ -8,7 +8,7 @@
   "use strict";
   const L = typeof module !== "undefined" && module.exports ? require("./term_base.js") : window.ccbTermParts;
   const { stateWord, paneState, normalizePanes, ctxLevel, fmtTokens, CTX_TIP, CTX_RED, cards, layoutClass, MODELS, EFFORTS,
-    NOT_INSTALLED, isStr, closable, nameTip, spoken } = L;
+    NOT_INSTALLED, isStr, closable, nameTip, spoken, countText } = L;
 
   L.parts.push(function (A) {
     const { env } = A;
@@ -72,12 +72,15 @@
       if (on && !p.bClose.parentNode) p.hd.append(p.bClose);
       else if (!on && p.bClose.parentNode) p.hd.removeChild(p.bClose);
     }
-    /** No card: why (the list is being read, could not be, or no shown pane is open). */
+    /** No card: why (the list is being read for a while now, could not be, or no shown pane is open). A list that could
+     *  not be read says so above the frames too. */
     function paintNote(empty) {
       if (!S.note) S.note = el("div", "tempty");
-      S.note.textContent = S.ready ? "No pane is open: + adds one." : S.readErr || "Loading…";
-      if (empty && S.note.parentNode !== S.grid) S.grid.append(S.note);
-      else if (!empty && S.note.parentNode) S.note.parentNode.removeChild(S.note);
+      const text = S.ready ? "No pane is open: + adds one." : S.readErr || (S.late ? "Loading…" : "");
+      const show = text && (empty || (!S.ready && S.readErr));
+      S.note.textContent = text;
+      if (show && S.note.parentNode !== S.grid) S.grid.append(S.note);
+      else if (!show && S.note.parentNode) S.note.parentNode.removeChild(S.note);
     }
     /** The layout: the cards `cards()` shows (the shell's card is only hidden, its pane untouched), grid class by
      *  their count (n2 / n3 / n4), a maximized pane alone; "+" state; every shown terminal refit. */
@@ -85,7 +88,8 @@
       if (!S.grid) return;
       const shown = cards(S.panes.map((p) => p.def.pane));
       if (S.max !== null && (!paneBy(S.max) || !shown.includes(S.max))) S.max = null;
-      S.grid.className = "tgrid " + layoutClass(shown.length) + (S.max === null ? "" : " max");
+      if (S.max !== null) A.endOpening();                    // else the cards it hides fade in again at Restore
+      S.grid.className = "tgrid " + layoutClass(shown.length) + (S.max === null ? "" : " max") + (S.fresh ? " m-list" : "");
       for (const p of S.panes) {
         const on = S.max === p.def.pane;
         p.card.className = "tcard" + (p.def.kind === "shell" ? " tterm" : p.def.kind === "eureka" ? " teureka" : "")
@@ -98,6 +102,7 @@
       paintNote(!shown.length);
       paintPlus();
       A.paintTop(shown);
+      if (!S.ready && shown.length) S.count.textContent = countText(shown);    // the frames' count: "+" stands where it will
       for (const p of S.panes) if (shown.includes(p.def.pane)) scheduleFit(p);
     }
     /** The card's hint row: a lead text, then (optional) a command to type yourself with its Copy button. */
@@ -129,6 +134,7 @@
     }
     function onMax(p) {
       if (!alive(p)) return;
+      A.endOpening();
       S.max = S.max === p.def.pane ? null : p.def.pane;
       paintGrid();
       if (p.term) p.term.focus();
@@ -324,7 +330,7 @@
         p.offData = p.term.onData((data) => send(p, { type: "input", data: String(data) }));
         if (RO) { p.ro = new RO(() => scheduleFit(p)); p.ro.observe(p.body); }
         p.body.addEventListener("focusin", () => { if (p.follow) takeSize(p); });   // tapped / clicked into: its size
-      } else p.body.append(el("div", "tnone", NOT_INSTALLED));
+      } else { A.dropBars(p); p.body.append(el("div", "tnone", NOT_INSTALLED)); }
     }
     /** The terminal off the card (sockets closed, timers stopped, xterm disposed) while the card stays: an Eureka card
      *  collapsed; `mount` puts one back. */

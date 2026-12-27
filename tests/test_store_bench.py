@@ -1,10 +1,13 @@
 # -*- coding: utf-8 -*-
 """tests/tools/store_bench.py --quick: the measuring script of docs/design/STORE.md works, and what it proves at small scale holds
 (isolation, spool, no lost row). Its times are not judged here: a busy machine would decide. Skipped without a PostgreSQL 18."""
+import contextlib
+import importlib
 import json
 import os
 import random
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -15,6 +18,7 @@ import types
 import pytest
 
 import disk_dir
+import store_cluster
 from disk_dir import PREFIX, held, own, sweep
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -152,6 +156,48 @@ def test_store_bench_a_server_that_stays_away_ends_the_bench(tmp_path, monkeypat
         assert e.type is RuntimeError and "after a kill: the temporary server did not start" in str(e.value)   # red, not a skip
     finally:
         server.over = True
+
+
+def test_store_bench_a_process_of_the_killed_server_that_ends_late(monkeypatch):
+    """On a busy machine the connections' processes outlive a killed server for a moment, and a new one refuses to start beside them. One is
+    frozen here until the new server has refused."""
+    b = store_bench()
+    monkeypatch.setenv("CCBRIDGE_PG_BIN", os.path.join(store_cluster.programs(), "usr/lib/postgresql/18/bin"))
+    store_cluster.client()
+    monkeypatch.setattr(b, "psycopg2", importlib.import_module("psycopg2"))
+    pid = None
+    with disk_dir.folder() as top:
+        d = os.path.join(top, "s")
+        os.mkdir(d)
+        s = b.Server(d, "local", restarts=True)
+        try:
+            c = s.connect()
+            pid = c.info.backend_pid
+            os.kill(pid, signal.SIGSTOP)
+            s.kill9()
+            refused = threading.Event()
+
+            def thaw():
+                end = time.monotonic() + 60
+                while time.monotonic() < end and not refused.is_set():
+                    with open(os.path.join(d, "server.log"), "rb") as fh:
+                        if b.IN_USE in fh.read():
+                            refused.set()
+                    time.sleep(0.02)
+                os.kill(pid, signal.SIGCONT)
+            t = threading.Thread(target=thaw)
+            t.start()
+            try:
+                s.again()
+            finally:
+                t.join()
+            assert refused.is_set()
+            s.connect().close()
+        finally:
+            if pid:
+                with contextlib.suppress(ProcessLookupError):
+                    os.kill(pid, signal.SIGCONT)
+            s.remove()
 
 
 def test_store_bench_a_server_that_ends_at_its_start_is_not_waited_for(tmp_path):

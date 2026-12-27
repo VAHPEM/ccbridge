@@ -404,7 +404,7 @@ Terminal panes, ptys, pane restart and sleep, notifications.
 ## `ccbridge/term_server.py`
 
 - the terminal server of one person (`python -m ccbridge.term_server ROOT`; docs/design/APP-ONLY.md, "The terminal server"): `/api/term/*` through `webterm.route` on `H/run/term.sock` (0600, no port)
-  and the loops of the panes (`termrestart`, `termrestore`, `termnotify`).
+  and the loops of the panes (`termrestart`, `termrestore`, `termnotify`); with config `door` on it tells the core its pane hosts (`store_door_panes.start_loop`).
 - `caller(uid)`: only the board's user id;
 - `boardsock.PERSON` must be there once and name this home's person, else 403.
 - `/api/term/waiting` answers the board alone.
@@ -491,6 +491,11 @@ flag), `pane_args` (for `termlaunch.describe` and `eureka_launch.command`, new a
 - `term_keep.js` (the last two repositories left stay alive off the page: sockets, terminals and output go on, no size is sent; back again, `term_poll.settleWoke` gives each pane without a live socket
   the state in the server's first list, and its socket or last screen; going back never starts a pane, Claude Code 1 included (only a first opening does); back on the page at once, then the server's
   list; ended when the tab is left; `tests/test_term_keep.py`).
+- Opening a repository for the first time (`term.js` `openRepo`, `drawFrames`; the parts are in `term_keep.js`): in the turn of the click a card for each pane the last poll's `slots` name, with its
+  name (`names`) and state and still bars in its body (`addFrame`); it starts, connects and sends nothing and its buttons are off. The server's list goes onto the same cards (`framesTo`: one more, one
+  less); then `connect` as before. A new terminal stays under the bars until its first output, 0.4 s at most (`cover`): Claude Code 1's text is there at once, the others fade in in order. The fade
+  is `shell.css`'s `.m-list`, taken off after 0.3 s and at leaving or Maximize, so it plays once. Nothing known: an empty area, "Loading…" after 0.4 s. A read that failed is said above the frames; an
+  unknown repository (404) has none (`tests/test_term_keep.py`, `Opening`).
 - Entry: open / close a repo, `show` / `hide`.
 - A new file: `index.html`, `term.js`'s node list, `TERM_PARTS` in `tests/test_web_board.py`.
 - Tests `tests/test_term_split.py`

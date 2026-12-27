@@ -65,10 +65,11 @@ def make_handler(root):
 
 
 def _loops():
-    from . import termnotify, termrestart, termrestore
+    from . import store_door_panes, termnotify, termrestart, termrestore
     termrestart.start_loop()              # stale Claude panes restart once idle (its round every EVERY s)
     termrestore.start_once()              # after a restart of the machine: the panes that ran come back (restore_panes)
     termnotify.start_loop()               # a desktop notification when a pane waits for its person (term_notify)
+    store_door_panes.start_loop()         # config `door`: the core learns which panes there are
 
 
 if __name__ == "__main__":

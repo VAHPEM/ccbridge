@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """Whether this process reaches the store through the door (`store_door`; docs/design/STORE.md 3.2): config `door` is on, valid only with `store` on,
-and this is none of the core's own processes. Those have the password and go to the server themselves (`core`): the board server, the jobs' runners
-and the merge queue's (both in this part of step 10), `ccbridge recover`, and the administrator's commands (`store_door_list.DIRECT`)."""
+and this is none of the core's own processes. Those have the password and go to the server themselves (`core`): the board server, the merge
+queue's runner, the wrapper of a REQ's background run, `ccbridge recover`, and the administrator's commands (`store_door_list.DIRECT`)."""
 import contextlib
 import functools
 import json

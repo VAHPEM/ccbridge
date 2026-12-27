@@ -405,7 +405,10 @@ the Map page: `map_counts(since, until, root, plan)` (shape: module docstring; N
 - Plans carries the number of running plans, the Terminal none for its repos;
 - tests `TerminalTabNoCount` (`test_terminal_tab_no_count_*`).
 - Repo rows without runs share a project name with other rows: `board_data.js` / `plans.js` key them by project + `@term_key`.
-- The Terminal plans dialog: `term.js` draws a plans button on each repo row from `env.plans` {count, open}, and `plansChanged()` redraws the list when the counts change;
+- The Terminal plans dialog: `term_repos.js` draws a plans button on each repo row from `env.plans` {count, open, names}, and `plansChanged()` redraws the list when the counts change;
+- a click opens it in the same turn from `S.runs` (`openPlans`); the names "P<n>: title" come with the panes answer (`planNames`), on the same rows. The order is that of
+  the last answer for the repo, kept in `term_repos.js`, and stands until the next opening; a number still to come is a still bar (`.dph`), ended by the newest answer, an error or 10 s;
+- the one motion is in `shell.css` (`m-in`, `.m-list`): a section carries `.m-list` for 0.6 s from the opening, and loses it at once when a poll changes the rows;
 - `S.dlg` kind "plans" reuses the token dialog's machinery (`openDlg` / `closeDlg` / `trapTab`);
 - `termProject` (a Terminal repo -> board project) and `repoPlans` (open / running, then `DONE_PLANS` = 10 finished) are pure;
 - `planBoard(plan, g)` draws the dialog's board;

@@ -18,7 +18,7 @@ from test_store_tasks_core import events, on  # noqa: F401  (`on` is a fixture)
 from ccbridge import jobs, jobtokens, store, store_jobrun, store_spool, tasks
 
 DONE = {"status": "done", "report": {"STATUS": "done"}}
-RUNNER = ("import os\nj.p('runner.pid').write_text(str(os.getpid()))\nstore_jobs.name_runner(j)\nassert j.own()\n"
+RUNNER = ("import os\nj.p('runner.pid').write_text(str(os.getpid()))\nfrom ccbridge import store_door_switch\nwith store_door_switch.core_thread(): store_jobs.name_runner(j)\nassert j.own()\n"
           "j.update(status='running', runner_pid=os.getpid())\n")
 
 

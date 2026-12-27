@@ -19,6 +19,7 @@ Which file does what: `rg -n NAME docs/MAP.md`; per module: `docs/map/`. Files a
 | `tasks.py`, `worktree.py`, `mergeq*.py` | task dossier, git, merge queue |
 | `ledgerio.py`, `review_*.py` | beacon's ledger, reviews |
 | `term*.py`, `pty*.py` | panes, the Terminal |
+| `askq*.py` | questions for Ve |
 | `macos/` | Mac only, also `tests/macos/`, `docs/macos/`; `rg` skips them unless named |
 | `web*.py`, `web/` | run board: server, page |
 | `eureka_*.py`, `req*.py` | Eureka, requests, `req bg` |

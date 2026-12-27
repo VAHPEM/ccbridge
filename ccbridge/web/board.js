@@ -19,7 +19,7 @@
     const A = { env };
     for (const part of B.parts) part(A);
     const { doc, win, S, $, el, keyed, onClick, morphKids, setClass, tick, pollSoon, navigate, onDocClick, onPopState,
-      startHistory, applyRoute, empty, renderTop, closeDlg, trapTab, openPlanCount, openPlans, renderDlg } = A;
+      startHistory, applyRoute, empty, renderTop, closeDlg, trapTab, openPlanCount, openPlans, planNames, renderDlg } = A;
 
     // ---- the header's Stop all / Restart all (control.js), read on the board's poll (board_core's tick)
     const C = env.control && typeof env.control.createControl === "function" && $("ctl")
@@ -75,7 +75,7 @@
           const T = mod.createTerm(Object.assign({}, env.termEnv || {}, { document: doc, window: win, fetch: env.fetch,
             setTimeout: env.setTimeout, clearTimeout: env.clearTimeout, onChange: () => { S.dirty = true; render(); },
             go: (key) => navigate({ view: "terminal", term: key }, true),
-            plans: { count: openPlanCount, open: (repo, extra) => openPlans(repo, extra) } }));
+            plans: { count: openPlanCount, open: (repo, extra) => openPlans(repo, extra), names: planNames } }));
           return { host: T.host, cls: "tpage", it: T,
             show(r) {
               T.show(r.term, r.termPane);

@@ -151,7 +151,7 @@ def test_store_pages_live_no_busy_loop_without_a_server(board, capsys):
     one = store_live.Live(lambda _e: None)
     tries = []
     real = store.open_connection
-    with store_both.down(str(config.home())), mock.patch.object(store, "open_connection", lambda *a, **k: (tries.append(1), real(*a, **k))[1]):
+    with store_both.down(str(config.home()), quick=False), mock.patch.object(store, "open_connection", lambda *a, **k: (tries.append(1), real(*a, **k))[1]):
         th = threading.Thread(target=one.run, daemon=True)
         cpu, began = time.process_time(), time.monotonic()
         th.start()
@@ -294,7 +294,7 @@ def test_store_pages_live_outage_every_page_is_the_last_one_marked_old(board):
     good = {p: get(p, runs) for p in pages}
     assert {(h.code, h.sent.get(boardpages.STATE)) for h in good.values()} == {(200, "ok")}
     webwriter.stop_all()
-    with store_both.down(str(config.home())):
+    with store_both.down(str(config.home()), quick=False):
         for p in pages:
             began = time.monotonic()
             h = get(p, runs)
@@ -583,7 +583,7 @@ def test_store_pages_live_outage_both_servers_mark_their_last_page(board, reques
     pages = ("/api/plans.json", "/api/term/repos", "/api/term/eurekas")
     good = {p: ask(p) for p in pages}
     assert good["/api/term/repos"][2]["repos"] and {(st, h[mark]) for st, h, _ in good.values()} == {(200, "ok")}
-    with store_both.down(str(config.home())):
+    with store_both.down(str(config.home()), quick=False):
         for p in pages:
             st, h, doc = ask(p)
             assert st == 200 and "store is down" in urllib.parse.unquote(h[mark]) and abs(float(h[as_of]) - time.time()) < 60, p

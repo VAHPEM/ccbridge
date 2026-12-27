@@ -738,6 +738,25 @@ def test_terminal_asks_once_and_sends_what_it_showed():
 
 
 @node
+def test_terminal_account_after_a_change_to_a_kept_repository_and_back():
+    """A repository that comes back from the kept ones (term_keep.js) has its name, menu and question as before, and no old question with it."""
+    out = term("""BOOT await t.openAll();
+      const o = {}, to = async (k) => { await t.go("#/terminal/" + k); await t.openAll(); await t.settle(); };
+      const pick = async (n) => { acct(n).click(); await t.settle(); menu().byClass("tmi")[1].click(); await t.settle(); };
+      const all = () => t.page().byClass("tacctd").length, socks = () => t.WS.all.filter((w) => w.url.includes("repo=ccbridge&")).length;
+      const first = socks();
+      await pick("ccbridge"); o.asked = all();
+      await to("mast"); o.away = [all(), acct("ccbridge").textContent, acct("mast").textContent];
+      acct("mast").click(); await t.settle(); o.open = !!menu();
+      await to("ccbridge"); o.back = [all(), menu(), socks() === first && first > 0, acct("ccbridge").textContent];
+      await pick("ccbridge"); o.again = [all(), says()[0], txt(t.doc.activeElement)];
+      btn("Use work").click(); await t.settle(); o.sent = posts().filter((b) => b.confirm).map((b) => b.repos); o.end = all();
+      return o;""", accounts_doc())
+    assert out == {"asked": 1, "away": [0, "main", "workchanging"], "open": True, "back": [0, None, True, "main"],
+                   "again": [1, "Use work for “ccbridge”?", "Cancel"], "sent": [["ccbridge"]], "end": 0}
+
+
+@node
 def test_terminal_says_a_refusal_and_draws_no_markup():
     out = term("""BOOT
       const o = {}, pick = async () => { acct("ccbridge").click(); await t.settle(); menu().byClass("tmi")[1].click(); await t.settle(); };

@@ -24,7 +24,7 @@ import stat
 import threading
 import time
 
-from . import boardrows, config, mergeq, orch_ident, webask, webparts, webpeople, webplans_git, webread, webruns
+from . import boardrows, config, mergeq, orch_ident, plan_links, webask, webparts, webpeople, webplans_git, webread, webruns
 from .webparts import parse_ts, ts_of
 
 PATH = re.compile(r"/api/(?:plans|(?:plan|task)/[A-Za-z0-9][A-Za-z0-9._-]{0,127})\.json")
@@ -273,16 +273,13 @@ class Facts:
         """[(run or None, [steps], problem node or None)]: the plan's steps in its order, then its tasks without a step."""
         g, out, at = webread.read_graph(f"{self.root}/{plan['id']}/graph.json"), [], {}
         for n in webread.problems(g):
-            tid = plan["links"].get(n.get("id"))
-            t = self.of_task.get(tid) or self.runs.get(tid)
-            if t is None:
-                if n.get("status") != "abandoned":
-                    out.append((None, [n["id"]], n))
-            elif t["id"] in at:
+            tied = [t for tid in plan_links.of(plan["links"], n.get("id")) if (t := self.of_task.get(tid) or self.runs.get(tid))]
+            if not tied and n.get("status") != "abandoned":
+                out.append((None, [n["id"]], n))
+            for t in tied:
+                if t["id"] not in at:
+                    out.append((t, at.setdefault(t["id"], []), n))
                 at[t["id"]].append(n["id"])
-            else:
-                at[t["id"]] = [n["id"]]
-                out.append((t, at[t["id"]], n))
         impl = {tid for tid in self.reviews if tid in self.of_task}
         for t in self.children.get(plan["id"], ()):
             if t["id"] not in at and _s(self.data.get(t["id"], {}).get("review_of")) not in impl:

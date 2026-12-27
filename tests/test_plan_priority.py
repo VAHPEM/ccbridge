@@ -57,7 +57,7 @@ class PlanPriorityTest(PlanLinkBase):
 
     def test_task_and_review_take_the_plans_priority_at_scheduling_time(self):
         plan, _ = self.plan()
-        t, _ = self.new_task(None, None, "--plan", plan.id)
+        t, _ = self.new_task(None, None, "--plan", plan.id, "--step", "P1")
         lone, _ = self.new_task(self.tmp / "project")
         self.assertEqual(resources.task_priority(tasks.resolve(t.id).data), "normal")
         self.prio(plan, "high", "--ve-words", WORDS)
@@ -76,7 +76,7 @@ class PlanPriorityTest(PlanLinkBase):
 
     def test_board_shows_prio_only_when_not_normal(self):
         plan, _ = self.plan()
-        t, _ = self.new_task(None, None, "--plan", plan.id)
+        t, _ = self.new_task(None, None, "--plan", plan.id, "--step", "P1")
         out = self.cc("board").stdout
         self.assertNotIn("prio ", out)
         self.prio(plan, "low", "--ve-words", WORDS)

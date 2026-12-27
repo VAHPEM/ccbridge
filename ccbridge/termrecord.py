@@ -35,6 +35,41 @@ SAVE_S = 120.0                      # seconds between two samples of `save_watch
 _now, _sleep = time.time, time.sleep
 
 
+# --- what a start really began ------------------------------------------------------------------------------------------
+def renamed(prelude, how=b"new conversation"):
+    """The line between the old output and the new session (`termrestart._sep`, the last one in `prelude`) says `how`; what is above it stays."""
+    at = max(prelude.rfind(b"--- ccbridge "), 0) if prelude else 0
+    return prelude and prelude[:at] + prelude[at:].replace(b"same conversation", how)
+
+
+def began(argv, prelude):
+    """By the command that starts: -> (started.json's `talk`: "resumed", "new", None: not told, `prelude` that says no other). A restart that
+    asked for the old conversation gets a new one when its account is another now, or when it is not there any more."""
+    talk = "resumed" if "--resume" in argv else "new" if "--session-id" in argv else None
+    return talk, renamed(prelude) if talk == "new" else prelude
+
+
+def stamp(d):
+    """Which started.json is in pane dir `d`: another one after each start that got as far as writing it."""
+    try:
+        st = os.stat(Path(d) / "started.json")
+        return st.st_ino, st.st_mtime_ns
+    except OSError:
+        return None
+
+
+def mode(d, asked, before=False):
+    """`asked` ("resume", ...) as `restarts.jsonl` names it after the start of the pane in dir `d`. `before`: the `stamp` from before a start
+    that may have failed: the same one still there tells of an earlier start, so what was asked for stays."""
+    if before is not False and before == stamp(d):
+        return asked
+    try:
+        with open(Path(d) / "started.json", encoding="utf-8") as fh:
+            return "new" if asked == "resume" and json.load(fh).get("talk") == "new" else asked
+    except (OSError, ValueError, AttributeError):
+        return asked
+
+
 def _warn(what, e):
     print(f"termrecord: {what}: {type(e).__name__}: {e}", file=sys.stderr)
 

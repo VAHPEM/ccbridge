@@ -74,6 +74,18 @@ A new lesson goes into the section of the same subject in `docs/LESSONS.md`; a n
 - **Trap: a recorded end that waits for the process to go (25 Dec).** A pane host writes its end, closes its socket, then goes;
   a viewer reset in between asked `termsess.status`, heard "running" and got no exit frame. **Rule:** who only tells the end
   reads the record (`termsess.status(recorded=True)`); who starts or deletes something waits until the process is gone (`status`).
+- **Trap: a short limit in a test that expects a success.** **Showed up:** `tests/test_term_stop.py` gave every stuck-host
+  test `KILL_WAIT` 1.0 s; on a loaded machine one look at the process table took longer and a good stop was reported as
+  failed. **Now:** 30 s for a success (it returns at once when done), 1.0 s only where the test expects the failure.
+- **Trap: a fake job that ends by itself races the test that looks at it while it runs.** **Showed up:** the plugin
+  ccbridge-mast's `tests/test_mast_wiring.py` read the job after it had ended. **Now:** the fake is held with
+  `FAKE_BEACON_WAIT_FILE` until the test has looked, and let go in a `finally`.
+- **Trap: a red test under load can be a real fault: find the cause before any limit is raised.** **Showed up:** a signal
+  that came just before `ccbridge/boarddial.py` `main()` blocked in its wait, or that another thread received, only set a
+  flag: the Python handler never ran, the process hung and its login stayed valid (6 of 3000 runs). **Now:** `while not
+  mux.done.wait(1)`; `tests/test_boarddial.py` makes the case certain with `signal.pthread_sigmask`, not by hoping for the race.
+- **Trap: more test files at a time is not faster.** **Showed up:** 24 instead of 16 (`CCBRIDGE_SUITE_JOBS`) took 1387 s
+  against 617 s, on a machine under other load (not a strict comparison), and turned timing tests red. **Now:** the default stays at most 16.
 
 ## A faked environment can hide that the real path never works
 - **Trap:** testing an identity or permission rule with a hand-made environment.
@@ -105,6 +117,10 @@ A new lesson goes into the section of the same subject in `docs/LESSONS.md`; a n
   because it had its own `range(4)`.
 - **Rule:** key by the real path; per-name files move only when no other repo has the name; derive limits from the
   owning module (`termrepos.PANES` is `termsess.PANES`).
+- **Showed up:** a row name that is unique in the whole table and can be worked out in advance could be taken first by
+  another account, and the mark was undone. Half of it is random now (`store_plans.ask_ref`).
+- **Showed up:** an import that closed "the row of this task" would close all of them, and a task can wait with several
+  questions. Name the question (`store_plans.ask_start`).
 - **Showed up:** a carve-out in a guard must lift only the entry the match belongs to. The scratch exception of
   `termguard.path_refusal` lifts a "ccbridge's home" entry only for a git repo strictly inside THAT home's own
   `scratch/` (`termguard.scratch_repo`; `SCRATCH_OWN` = orchestrator, eureka, are excluded). Review F1 showed a single
@@ -396,6 +412,8 @@ Gone since 26 Dec 2026: the board on a Mac, its LaunchAgent and the port. The ru
 - **Trap:** advice nobody can follow: at the limit Claude Code opens a menu, so there is no input line to type into, and a
   pane with current rules has no Restart button.
 - **Trap:** a proof kept for ever. A pane held by a draft was started on it an hour later, when usage was gone again (review).
+- **Trap:** two steps that belong together, and the one that makes the command a no-op runs first: after a failure
+  between them, running it again does nothing. Do first the one that leaves the command repeatable (`store_intake.done`).
 - **Showed up:** 27 Dec 2026: usage came back at 01:24, before the reset time in the message; nine panes stood on.
 - **Rule:** spend a single try only once its condition is proven by a later success, never by a named time, and until the next failure only; check an event
   list against the program's own record, in doubt "busy" (`termlimit`, `termagents`; `tests/test_usage_back.py`).
@@ -446,10 +464,11 @@ Gone since 26 Dec 2026: the board on a Mac, its LaunchAgent and the port. The ru
 - **Showed up:** `task continue` refused with "nothing left for the worker".
 - **Rule:** add a problem (`ccbridge problem add`) to give the worker the work.
 
-## A plan step holds one task
-- **Trap:** linking a second task to a step that already has one.
-- **Showed up:** `ccbridge plan link <plan> P<n> <task>` replaced the step's previous task.
-- **Rule:** give each task its own plan step.
+## Whoever reads a plan's links knows that a step may have several tasks
+- **Trap:** reading `links[step]` as one task id; it is text for one task and a list for several.
+- **Showed up:** two readers (a plan's token sum, the notice "needs you") were missed in the first pass: one skipped the list, one
+  would have crashed on it.
+- **Rule:** read `links` through `plan_links` only; `test_plan_step_every_reader_knows_several_tasks` names the readers.
 
 ## Panes ccbridge opens meet Claude Code's own prompts
 - **Trap:** taking an auto-opened pane (Eureka's) for working because it runs.
@@ -2225,6 +2244,9 @@ Gone since 26 Dec 2026: the board on a phone, and with it every way to the board
 
 ## Containers and a private /tmp: other files, other pids (26 Dec 2026)
 Beside "A shared /tmp runs out of inodes, not of bytes" (above); the private one: `docs/ARCHITECTURE.md`, "The suite's private /tmp".
+- **Trap:** a made-up small process number in a test. It met a real process inside the suite's own pid namespace: a fake
+  `sshd` had the number 30, and the unfaked `procenv.hidden(30)` asked about whoever had it. **Rule:** made-up numbers
+  lie above 2**22 (`N` in `tests/test_askq_ui.py`), and what is not faked is never asked about them.
 - **Trap:** a test mounts a folder of `tmp_path` into a real container. The Docker daemon looks a bind path up in the machine's own /tmp,
   not in the suite's: the mount fails, or the daemon makes an empty folder there, as root.
 - **Rule:** a folder for a real container comes from `tests/disk_dir.py` (`folder`, in /var/tmp, with a sweep of its own).

@@ -5,7 +5,7 @@ import json
 import threading
 import time
 
-from . import jobbrake, store, store_jobs, store_spool
+from . import jobbrake, store, store_jobs, store_jobwriter, store_spool
 
 RETRY, START_WAIT, END_WAIT = 5.0, 60.0, 600.0      # seconds: between two looks for a server that is away; for the row to name us; for an end's place
 MOST = 1 << 20                                      # characters of one part of a result
@@ -18,10 +18,8 @@ def begin(job):
     until, why = time.monotonic() + START_WAIT, "its row was over before it began"
     while True:
         try:
-            w = store.job_writer(job.id)
-            with w._open() as tx:
-                row = tx.one("SELECT spool_key, ended IS NOT NULL AS over FROM jobs WHERE id = %(id)s", {"id": job.id})
-                key, over = bytes(row["spool_key"] or b""), row["over"]
+            w = store_jobwriter.RunnerWriter(job.id)
+            key, over = w.begin()
             if not over:
                 store_jobs._own[job.id] = Own(job, w, key)
                 return True
@@ -67,7 +65,7 @@ class Own:
         elif time.monotonic() - self.away <= RETRY:
             return False
         try:
-            store.open_connection("factory", wait=0.0).close()
+            self.writer.up()
             return True
         except store.StoreError as e:
             self._down(e)
@@ -98,7 +96,7 @@ class Own:
                 return self._save({"state": state, "doc": fields}, f"job {state}: {self._title()}")
             if self._again() and not self._waits():
                 try:
-                    self.writer.job(lambda tx, row: {"doc": dict(row["doc"], **fields)})
+                    self.writer.fields(fields)
                     self.away = None
                     return True
                 except store.StoreError as e:           # saved or not: the same fields once more do no harm

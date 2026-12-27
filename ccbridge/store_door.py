@@ -23,7 +23,7 @@ import sys
 import threading
 import time
 
-from . import boardsock, orch_ident, store, store_door_client, store_door_switch, store_door_list, store_door_rights, store_door_wire, store_door_worker, store_freeze, store_people, store_repos, store_tasks, store_version
+from . import boardsock, orch_ident, store, store_door_client, store_door_switch, store_door_list, store_door_panes, store_door_rights, store_door_runner, store_door_wire, store_door_worker, store_freeze, store_people, store_repos, store_tasks, store_version
 from .store_door_wire import Bad, Cut, pack, receive, send, unpack
 
 NAME = "door"
@@ -148,7 +148,7 @@ def _listed(message, key):
     """(the function, its `Call`) for the name in the message. Only what is on the list is ever looked up."""
     name = message.get(key)
     mod, _, fn = name.partition(".") if isinstance(name, str) else ("", "", "")
-    spec = store_door_list.CALLS.get(mod, {}).get(fn)
+    spec = {**store_door_list.CALLS, **store_door_list.RUNNER}.get(mod, {}).get(fn)
     if spec is None:
         raise store.StoreError("refused: the door has no such function; when the command is right, the board runs another version of ccbridge: "
                                "restart it (`ccbridge serve`)")
@@ -174,8 +174,8 @@ def _run(message, key, person, tx, told):
 class _Line:
     """One connection of a caller, in a thread of its own."""
 
-    def __init__(self, sock, uid, person):
-        self.sock, self.uid, self.person, self.end = sock, uid, person, 0.0
+    def __init__(self, sock, uid, person, runner=None):
+        self.sock, self.uid, self.person, self.runner, self.end = sock, uid, person, runner, 0.0
         self.spoiled = None                     # what refused a change of the block that is open
 
     def say(self, message):
@@ -221,6 +221,7 @@ class _Line:
         if "saved" in m:
             return {"v": self.saved(m["saved"])}
         key = "begin" if "begin" in m else "call"
+        store_door_runner.may(self.runner, m.get(key))
         kind = _listed(m, key)[1].kind
         if (key == "begin") != (kind in ("block", "look")):
             raise Bad("a block is begun, a function is called")
@@ -293,7 +294,7 @@ class _Line:
         if key == "begin":
             self.block(m, tx, told)
             return {"done": 1}
-        if kind in ("block", "look", "round"):
+        if kind in ("block", "look", "round", "runner"):
             raise Bad("that is not called in a block")
         mark = "told" in m                      # the call has functions: up to where one is needed it is undone alone
         if mark and not look:
@@ -351,7 +352,8 @@ def _greet(sock):
             if _shut["why"]:
                 raise store.StoreError(_shut["why"])
             person = _person(uid)
-            store_door_worker.check(pid, person)
+            line = (store_door_panes.greeted(sock, pid, uid, person, _connections) if "panes" in m
+                    else _Line(sock, uid, person, store_door_runner.greeted(m, pid, person, _connections)))
         except store_door_worker.Refused as e:
             send(sock, {"error": {"kind": "OrchestratorError", "text": f"refused by the core: {e}; the orchestrator's commands are not for the worker"}})
             return None
@@ -359,7 +361,7 @@ def _greet(sock):
             send(sock, _Line.failed(e))
             return None
         send(sock, {"ok": 1, "person": person})
-        return _Line(sock, uid, person)
+        return line
     except (Cut, Bad, OSError):
         return None
 
@@ -424,6 +426,7 @@ class Door:
         with contextlib.suppress(OSError):
             self.listening.shutdown(2)
         self.thread.join(5)
+        store_door_panes.forget()
         self.listening.close()
         while _pool:
             for c in _pool.pop().values():
@@ -439,6 +442,7 @@ def start():
     try:
         with contextlib.suppress(store.Down):
             store_version.known(anew=True)
+        store_door_panes.forget()
         return Door()
     except (OSError, boardsock.Busy, boardsock.NotOwn, store.StoreError) as e:
         sys.stderr.write(f"the store's door is not open: {type(e).__name__}: {e}\n")

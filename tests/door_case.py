@@ -58,7 +58,7 @@ CORE_FILES = {                      # files whose code under test is the core's 
     "test_store_backup": _BACKUP, "test_store_import_command": _IMPORT, "test_store_import_crash": _IMPORT, "test_store_import_load": _IMPORT, "test_store_import_people": _IMPORT,
     "test_store_import_rules": _IMPORT, "test_store_import_trip": _IMPORT, "test_store_import_unlisted": _IMPORT,
     "test_store_jobs_recover": "`ccbridge recover` after a restart: a process of the core's",
-    "test_store_jobs_units": "a job's runner in its unit: the core's until part 2 of step 10",
+    "test_store_jobs_units": "a job's runner in its unit: its process goes both ways: `test_store_door_runner_*`",
     "test_pgstore_cli": "`ccbridge store ...`: the administrator's, with the password",
     "test_store_client": "the connections, transactions and roles of the core itself",
     "test_store_holds_migrate": "`store migrate`: the administrator's, with the password",
@@ -158,6 +158,12 @@ def set_door(home, value):
     os.replace(p + ".new", p)
 
 
+def name_self(job):
+    """The row of `job` names this process as its runner, as whoever starts one names it. A command at the door cannot name itself."""
+    with store_door_switch.core_thread():
+        store_jobs.name_runner(job)
+
+
 def second(db, pid="bo", name="Bo", account="bo"):
     """A second active person beside the first, whose row names this account."""
     import pwd
@@ -212,6 +218,7 @@ def runners_are_core():
             if callable(fn):
                 stack.enter_context(mock.patch.object(store_jobrun.Own, name, _as_core(fn)))
         stack.enter_context(mock.patch.object(store_jobrun, "begin", _as_core(store_jobrun.begin)))
+        stack.enter_context(mock.patch.object(store_door_client, "as_runner", lambda job_id: None))      # the same process is the commands' too: `test_store_door_runner_*`
         for name in ("update", "change", "end"):
             fn = getattr(store_jobs, name)
             stack.enter_context(mock.patch.object(store_jobs, name, lambda job, *a, _fn=fn, **kw: (_as_core(_fn) if job.id in store_jobs._own else _fn)(job, *a, **kw)))

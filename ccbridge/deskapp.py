@@ -71,6 +71,9 @@ def clean_env(env=None):
     return dict(out, PYTHONPATH=paths) if paths else out
 
 
+NOT_VE = "CCBRIDGE_WINDOW_NOT_VE"       # set by `start_window` for a window that somebody else than Ve opened; it can only deny
+
+
 def window_env(env=None):
     """The window's environment: the user's own (`clean_env`: no kill tag, nothing of a worker's), so it
     outlives the pane or shell that opened it, plus the ccbridge settings the caller had."""
@@ -112,6 +115,8 @@ def start_window(route=None, token=None):
         raise RuntimeError(NEEDS.format(SYSTEM_PYTHON))
     root, env = str(config.repo_root()), desktop_env()
     env["PYTHONPATH"] = os.pathsep.join(x for x in (root, env.get("PYTHONPATH")) if x)
+    if not is_ve():                     # looked at here too: `desktop_env` took away what would tell, and this process ends soon
+        env[NOT_VE] = "1"
     if token:
         env.update(XDG_ACTIVATION_TOKEN=token, DESKTOP_STARTUP_ID=token)
     path = app_dir() / "app.log"
@@ -218,10 +223,27 @@ def ensure_board():
 
 
 # --- the login ---------------------------------------------------------------------------------------------------
-def mint(old=None):
-    """-> a valid login: `old` while it still counts, else a new one. A worker must not get one."""
+def is_ve():
+    """Was this process started by Ve, not by a pane, Eureka, a job, a background run or an app chat? The check of `ccbridge account use`, and
+    `webask`'s look at the whole chain above. For `deskapp_win.main`: later the window has left behind what started it."""
+    from . import cli_account, webask
+    if os.environ.get(NOT_VE):
+        return False
+    try:
+        return cli_account._is_ve() and webask.refusal(os.getpid()) is None
+    except Exception as e:  # noqa: BLE001 - not certain: the window opens, its login cannot change accounts
+        print(f"no Claude account can be changed in this window: {type(e).__name__}", file=sys.stderr, flush=True)
+        return False
+
+
+def mint(old=None, ve=False):
+    """-> a valid login: `old` while it still counts, else a new one. A worker must not get one. `ve`: `is_ve` when the window's process began;
+    its login may change Claude accounts, if the strict check still holds now."""
     orchestrator.refuse_inside_worker()
-    return old if old and termauth.still_valid(old) else termauth.new_login()
+    if old and termauth.still_valid(old):
+        return old
+    from . import cli_account
+    return termauth.new_login(accounts=ve is True and cli_account._is_ve())
 
 
 def headers(login):

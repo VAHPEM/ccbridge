@@ -12,6 +12,12 @@ Terminal panes, ptys, pane restart and sleep, notifications.
 - survives the board server's restart;
 - tests `tests/test_term_ptyhost.py`
 
+## `ccbridge/pane_scope.py`
+
+- config `front_weight` (ARCHITECTURE "The board and the panes first on the CPU"): `put(pid, cut)` (from `ptyhost`: the held program into a scope of its own; "" or why not, never raises),
+  `slice_text` (the file of `ccb-panes.slice`, written by `autostart_linux.install`), `doctor_row`, `check_config`;
+- tests `tests/test_front_weight.py`, a real scope `tests/test_front_weight_unit.py` (outside the box); what it brings: `tests/tools/front_weight_bench.py` (by hand)
+
 ## `ccbridge/termsess.py`
 
 - the Terminal tab's session manager: (repo key, pane 0..7, 7 = Eureka, kind `eureka`; `start` refuses a repo `termrepos.renaming` (review R2 B04); `listed` / `forget` (removes a pane dir):
@@ -404,7 +410,7 @@ Terminal panes, ptys, pane restart and sleep, notifications.
 ## `ccbridge/term_server.py`
 
 - the terminal server of one person (`python -m ccbridge.term_server ROOT`; docs/design/APP-ONLY.md, "The terminal server"): `/api/term/*` through `webterm.route` on `H/run/term.sock` (0600, no port)
-  and the loops of the panes (`termrestart`, `termrestore`, `termnotify`).
+  and the loops of the panes (`termrestart`, `termrestore`, `termnotify`); with config `door` on it tells the core its pane hosts (`store_door_panes.start_loop`).
 - `caller(uid)`: only the board's user id;
 - `boardsock.PERSON` must be there once and name this home's person, else 403.
 - `/api/term/waiting` answers the board alone.
@@ -479,7 +485,8 @@ flag), `pane_args` (for `termlaunch.describe` and `eureka_launch.command`, new a
   hidden textarea once, as DELs and new text (WebKit's U+00A0 for a space at the end counts as a space, one in the event's own text stays); text dropped on the terminal goes out as a paste).
 - View parts, `L.parts.push((A) => ...)`, run in order by `createTerm`: `term_select.js` (`termSelect(t, elem)`, called by the adapter: a plain drag selects also where the program tracks the mouse,
   the copy key takes the text of the release; see "Scrolling"; `tests/test_term_select.py`), `term_core.js` (state `S`, elements, skeleton, API calls, adapter, theme), `term_menu.js` (confirm, "+"
-  menu, keys), `term_repos.js` (repo list, new, delete), `term_conn.js` (the pane's stream (`openPane`), fit, start / stop), `term_keys.js` (`fontSize`; `holdBack`, put on before the adapter, drops
+  menu, keys), `term_accounts.js` (the Claude account on a repository's row),
+  `term_repos.js` (repo list, new, delete), `term_conn.js` (the pane's stream (`openPane`), fit, start / stop), `term_keys.js` (`fontSize`; `holdBack`, put on before the adapter, drops
   the repeats of a held Backspace once another key came, and guards against a stalled pane: once 8 Backspaces got no output, a held one repeats only every 250 ms until there is output; any output lets
   all through, so a program that needs e.g. 50 ms for each key and draws each one keeps a backlog; a separate press always passes; `tests/test_term_ime.py`), `term_pace.js` (output in step: while the
   page's panes print much, held briefly and written joined, order and callbacks kept; a `reset` drops what is held; an echo, a replay and a new pane's first 2 s never held; `firstScreen`: the other
@@ -490,6 +497,11 @@ flag), `pane_args` (for `termlaunch.describe` and `eureka_launch.command`, new a
 - `term_keep.js` (the last two repositories left stay alive off the page: sockets, terminals and output go on, no size is sent; back again, `term_poll.settleWoke` gives each pane without a live socket
   the state in the server's first list, and its socket or last screen; going back never starts a pane, Claude Code 1 included (only a first opening does); back on the page at once, then the server's
   list; ended when the tab is left; `tests/test_term_keep.py`).
+- Opening a repository for the first time (`term.js` `openRepo`, `drawFrames`; the parts are in `term_keep.js`): in the turn of the click a card for each pane the last poll's `slots` name, with its
+  name (`names`) and state and still bars in its body (`addFrame`); it starts, connects and sends nothing and its buttons are off. The server's list goes onto the same cards (`framesTo`: one more, one
+  less); then `connect` as before. A new terminal stays under the bars until its first output, 0.4 s at most (`cover`): Claude Code 1's text is there at once, the others fade in in order. The fade
+  is `shell.css`'s `.m-list`, taken off after 0.3 s and at leaving or Maximize, so it plays once. Nothing known: an empty area, "Loading…" after 0.4 s. A read that failed is said above the frames; an
+  unknown repository (404) has none (`tests/test_term_keep.py`, `Opening`).
 - Entry: open / close a repo, `show` / `hide`.
 - A new file: `index.html`, `term.js`'s node list, `TERM_PARTS` in `tests/test_web_board.py`.
 - Tests `tests/test_term_split.py`

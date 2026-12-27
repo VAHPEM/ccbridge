@@ -1,0 +1,5 @@
+#!/bin/sh
+# Test shim (tests/no_real_terminal.py puts this directory first on PATH): no test asks the real systemd. Every pane host asks for
+# its program's scope and goes on without one, so a call here is not written down: it is no fault of the test.
+echo "busctl: refused in tests" >&2
+exit 1

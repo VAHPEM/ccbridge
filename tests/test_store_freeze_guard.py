@@ -32,7 +32,7 @@ FUNCTIONS = {
         recover._locked resources.lock resources._race_hook stopall._flock""",
     "output of a child, a process's id, a log that must work without the store": """cli_read.read_command cli_read.cmd_read cli_read._failed graphserver.open_log helper_read.new_file helper_read.finish helper_read._drop
         jobbrake.note_start jobfind._spawn jobkill.log labside.start labside.stop mergeq.spawn mergeq.prune_runs mergeq_outside._tests mergeq_outside._run mergeq_patch._suite next_merge._spawn
-        orch_base.run_steps pause_step.detach recover.spawn_boot runner.run_claude runner.run_beacon stopall_bg.spawn stopall_safe.spawn_driver""",
+        orch_base.run_steps pause_step.detach plan_rule._spawn recover.spawn_boot runner.run_claude runner.run_beacon stopall_bg.spawn stopall_safe.spawn_driver""",
     "what a child or a verify reads by its path": """cli_jobs.cmd_run cli_jobs.cmd_beacon cli_jobs.cmd_resume handoff_wrap.wrap jobunit._take_back
         jobunit._hand_over jobunit._clear orch_review._copy orch_review.stable_checker orch_review.review_new orch_tasks.start_task
         reqbg_proc.make_gate review_need.pre_tree review_snap.take review_snap.drop worker_sandbox.write_worker_settings""",
@@ -133,11 +133,12 @@ def test_the_guard_passes_what_is_behind():
 
 
 def test_a_store_transaction_that_writes_is_behind_the_freeze():
-    """A transaction of the writing role is opened in two places, both behind it: `store.py` and the runners' writer."""
+    """A transaction of the writing role is opened in two places, both behind it: `store.py` and the runners' writer. The door looks up who runs a job in one that the server lets write nothing."""
     def calls(text):
         return [n for n in ast.walk(ast.parse(text)) if isinstance(n, ast.Call) and ast.unparse(n.func).split(".")[-1] == "_transaction"
                 and n.args and ast.unparse(n.args[0]) == "'factory'"]
     found = {m: len(calls(text)) for m, text in sources().items() if calls(text)}
-    assert found == {"store": 1, "store_jobwriter": 1}
+    assert found == {"store": 1, "store_jobwriter": 1, "store_door_runner": 1}
+    assert re.search(r'_transaction\("factory"\) as tx:[^\n]*\n +tx\.run\("SET TRANSACTION READ ONLY"\)', sources()["store_door_runner"])
     assert "store_freeze.around(_transaction(" in sources()["store"]
     assert "with store_freeze.write(), store._transaction(" in sources()["store_jobwriter"]

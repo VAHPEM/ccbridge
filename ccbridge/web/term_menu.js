@@ -38,6 +38,7 @@
       const m = S.menu;
       if (!m) {
         if (e.key === "ArrowDown" && S.plus && doc.activeElement === S.plus && !S.plus.disabled) { stop(); openMenu(); }
+        else if (e.key === "ArrowDown" && A.accountFocus() !== null) { stop(); A.openAccounts(A.accountFocus()); }
         return;
       }
       if (e.key === "Escape") { stop(); closeMenu(true); return; }
@@ -101,7 +102,7 @@
       const full = why.every((w) => w);
       setDisabled(S.plus, !S.ready || full);                  // ready: the panes list was read
       S.plus.setAttribute("title", S.ready && full ? PLUS_FULL : "New pane: Claude Code or Terminal");
-      if (!S.menu) return;
+      if (!S.menu || S.menu.acct) return;                     // the accounts' menu (term_accounts.js)
       if (full) { closeMenu(false); return; }
       S.menu.items.forEach((x, i) => {
         setDisabled(x.b, !!why[i]);
@@ -109,7 +110,9 @@
       });
     }
     function openMenu() {
-      if (S.menu || !S.plus || S.plus.disabled) return;
+      if (!S.plus || S.plus.disabled) return;
+      if (S.menu && S.menu.acct) closeMenu(false);
+      if (S.menu) return;
       const box = el("div", "tmenu");
       box.setAttribute("role", "menu");
       box.setAttribute("aria-label", "new pane");
@@ -135,6 +138,11 @@
       if (!m) return;
       S.menu = null;
       if (m.box.parentNode) m.box.parentNode.removeChild(m.box);
+      if (m.acct) {
+        m.closed();
+        if (back) m.opener().focus();
+        return;
+      }
       if (!S.plus) return;
       S.plus.setAttribute("aria-expanded", "false");
       if (back && S.plus.focus) S.plus.focus();

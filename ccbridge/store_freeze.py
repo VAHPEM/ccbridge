@@ -60,7 +60,7 @@ def runner(main):
         finally:
             _patient.clear()
             _patient.update(was)
-    return store_door_switch.as_core(run)               # such a process is one of the core's: it does not use the door
+    return run
 
 
 def _dir():

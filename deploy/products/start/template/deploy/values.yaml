@@ -1,0 +1,12 @@
+# ./products.sh up __NAME__ deploy/values.yaml    (all a values file may say: chart/product/values.yaml of the place)
+image: localhost:5000/__NAME__:1
+health: /healthz
+startWithin: 60
+check: [python3, /app/evaluate.py, --check]   # the first entry of questions.json, asked of the running product
+models: true
+database: {enabled: false}
+env:
+  MODEL: ""              # empty: the first model the server lists
+  MODEL_TIMEOUT: "60"    # seconds; the check has two minutes
+  MAX_AT_ONCE: "4"
+resources: {memory: 128Mi, memoryReserved: 64Mi, cpu: "0.5", disk: 256Mi}

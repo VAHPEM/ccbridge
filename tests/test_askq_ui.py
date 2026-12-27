@@ -29,20 +29,22 @@ EVIL = "<img src=x onerror=\"document.title='bad'\"> which one?"
 KEY = "0123456789ab"
 HOME = ("GET", "/api/home.json")
 browser = pytest.mark.skipif(not CHROME, reason="no Chrome")
-SHELL = {40: (1, 40, "/usr/lib/systemd/systemd --user"), 50: (40, 50, "bash")}
-PANE = {**SHELL, 60: (40, 60, "/usr/bin/python3 -m ccbridge.ptyhost /x/term/pane1"), 61: (60, 61, "bash")}
+N = 2 ** 22                                                        # a made-up process is N + n: Linux gives no real one such a number
+SHELL = {N + 40: (1, N + 40, "/usr/lib/systemd/systemd --user"), N + 50: (N + 40, N + 50, "bash")}
+PANE = {**SHELL, N + 60: (N + 40, N + 60, "/usr/bin/python3 -m ccbridge.ptyhost /x/term/pane1"), N + 61: (N + 60, N + 61, "bash")}
 
 
 def sender(mp, above=None, env=None):
     """The process table as the board sees it: this process (the other end of every socket here) under the last of `above`
-    ({pid: (parent, group, command)}), else under a plain shell."""
+    ({pid: (parent, group, command)}), else under a plain shell. No question about a made-up process reaches the real system."""
     rows = dict(above or SHELL)
     rows[os.getpid()] = (max(rows), os.getpid(), "python3 -m ccbridge app")
     table = {p: (pp, pg, "start", text) for p, (pp, pg, text) in rows.items()}
-    real_ps, real_sid = proctree._ps, os.getsid
+    real_ps, real_sid, real_hidden = proctree._ps, os.getsid, procenv.hidden
     mp.setattr(proctree, "_ps", lambda cmd, until=None: dict(table) if cmd is proctree.PS_NOENV else real_ps(cmd, until))
     mp.setattr(os, "getsid", lambda p: rows[p][1] if p in rows else real_sid(p))
     mp.setattr(procenv, "environs", lambda pids: {p: (env or {}).get(p, []) for p in pids})
+    mp.setattr(procenv, "hidden", lambda p: p < N and real_hidden(p))
 
 
 class Board:
@@ -471,13 +473,13 @@ def test_askq_ui_answer_without_login_is_refused(b):
 
 @pytest.mark.parametrize("above, env", [
     (PANE, None),
-    ({**SHELL, 60: (40, 60, "python3 -m ccbridge _runner /x/jobs/j1"), 61: (60, 61, "bash")}, None),
-    ({**SHELL, 60: (50, 60, "python3 -m ccbridge.reqbg_proc R1")}, None),
-    ({**SHELL, 60: (50, 60, "claude --resume x")}, None),
-    ({**SHELL, 60: (50, 60, "/x/share/claude/versions/2.1.0 -p")}, None),
-    ({**SHELL, 60: (50, 60, "node /x/node_modules/@anthropic-ai/claude-code/cli.js")}, None),
-    ({**PANE, 70: (1, 61, "sh -c left")}, None),                    # left behind: its parent is gone, its group's leader is the pane's
-    (SHELL, {50: [orch_ident._WORKER_VARS[0].encode() + b"=x"]}),
+    ({**SHELL, N + 60: (N + 40, N + 60, "python3 -m ccbridge _runner /x/jobs/j1"), N + 61: (N + 60, N + 61, "bash")}, None),
+    ({**SHELL, N + 60: (N + 50, N + 60, "python3 -m ccbridge.reqbg_proc R1")}, None),
+    ({**SHELL, N + 60: (N + 50, N + 60, "claude --resume x")}, None),
+    ({**SHELL, N + 60: (N + 50, N + 60, "/x/share/claude/versions/2.1.0 -p")}, None),
+    ({**SHELL, N + 60: (N + 50, N + 60, "node /x/node_modules/@anthropic-ai/claude-code/cli.js")}, None),
+    ({**PANE, N + 70: (1, N + 61, "sh -c left")}, None),                    # left behind: its parent is gone, its group's leader is the pane's
+    (SHELL, {N + 50: [orch_ident._WORKER_VARS[0].encode() + b"=x"]}),
 ], ids=["pane", "job", "background", "claude", "version", "node", "left-behind", "environment"])
 def test_askq_ui_pane_with_a_valid_login_is_refused(b, monkeypatch, above, env):
     b.w.plan()
@@ -492,17 +494,21 @@ HIDE = "import ctypes, time\nif %d: ctypes.CDLL(None).prctl(4, 0, 0, 0, 0)\nprin
 
 @pytest.mark.skipif(sys.platform != "linux", reason="/proc")
 def test_askq_ui_hidden_environment_is_refused(monkeypatch):
-    mark, ours = orch_ident._WORKER_VARS[0], procenv.ours
+    mark, sshd = orch_ident._WORKER_VARS[0], N + 30
+    ours, hidden, environs, getsid = procenv.ours, procenv.hidden, procenv.environs, os.getsid
 
     def told(hide, parent=1, uid=None):
         """`refusal` of a real process with a worker's mark, its place in the table made up; `uid`: is the parent this account's?"""
         p = subprocess.Popen([sys.executable, "-c", HIDE % hide], env={"PATH": os.environ["PATH"], mark: "1"}, stdout=subprocess.PIPE, start_new_session=True)
         try:
             p.stdout.readline()
-            table = {p.pid: (parent, p.pid, "start", "sshd: x@notty"), 30: (1, 30, "start", "sshd")}
+            table = {p.pid: (parent, p.pid, "start", "sshd: x@notty"), sshd: (1, sshd, "start", "sshd")}
             with monkeypatch.context() as m:
                 m.setattr(proctree, "_ps", lambda cmd, until=None: table)
-                m.setattr(procenv, "ours", lambda pid: uid if pid == 30 else ours(pid))
+                m.setattr(procenv, "ours", lambda pid: uid if pid == sshd else ours(pid))
+                m.setattr(procenv, "hidden", lambda pid: pid != sshd and hidden(pid))
+                m.setattr(procenv, "environs", lambda pids: {**environs([x for x in pids if x != sshd]), **{x: [] for x in pids if x == sshd}})
+                m.setattr(os, "getsid", lambda pid: sshd if pid == sshd else getsid(pid))
                 assert procenv.hidden(p.pid) is bool(hide)
                 return webask.refusal(p.pid)
         finally:
@@ -510,8 +516,8 @@ def test_askq_ui_hidden_environment_is_refused(monkeypatch):
             p.wait()
             p.stdout.close()
     assert "worker's or a pane's" in told(0)
-    assert told(1) == told(1, 30, True) == told(1, 30, None) == webask.UNKNOWN      # whatever it calls itself
-    assert told(1, 30, False) is None                              # root's sshd started it: Ve's login over SSH
+    assert told(1) == told(1, sshd, True) == told(1, sshd, None) == webask.UNKNOWN      # whatever it calls itself
+    assert told(1, sshd, False) is None                              # root's sshd started it: Ve's login over SSH
 
 
 def test_askq_ui_dialled_login_from_a_pane_is_refused(b, monkeypatch, capsys):
@@ -524,7 +530,8 @@ def test_askq_ui_dialled_login_from_a_pane_is_refused(b, monkeypatch, capsys):
     dial = {boardsock.LOGIN: termauth.new_login(ttl=600)}          # what `app dial` makes, however the pane came by it
     assert b.send(qid, ["Port 2"], head=dial)[0] == 403 and still_open(qid)
     # Ve's own client on another machine: sshd, a shell, the dial
-    sender(monkeypatch, {30: (1, 30, "sshd: /usr/sbin/sshd -D"), 31: (30, 31, "sshd: x@notty"), 32: (31, 32, "bash -c ccbridge app dial")})
+    sender(monkeypatch, {N + 30: (1, N + 30, "sshd: /usr/sbin/sshd -D"), N + 31: (N + 30, N + 31, "sshd: x@notty"),
+                         N + 32: (N + 31, N + 32, "bash -c ccbridge app dial")})
     assert cli_app.dial() == 0 and dialled == [1]
     assert b.send(qid, ["Port 2"], head=dial)[0] == 200
 

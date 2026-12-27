@@ -9,7 +9,6 @@ import shutil
 import signal
 import subprocess
 import sys
-import tempfile
 import time
 import unittest
 from pathlib import Path
@@ -17,6 +16,7 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import test_merge_queue as mq  # noqa: E402
+import tmp_owner  # noqa: E402
 
 from ccbridge import mergeq, mergeq_guards, mergeq_patch, mergetry, tasks, worktree  # noqa: E402
 from ccbridge.orch_base import OrchestratorError  # noqa: E402
@@ -49,7 +49,7 @@ def files_of(root):
 
 class Premerge(unittest.TestCase):
     def setUp(self):
-        self.tmp = Path(tempfile.mkdtemp(prefix="ccb-pm-")).resolve()
+        self.tmp = Path(tmp_owner.folder("ccb-pm-")).resolve()
         self.addCleanup(shutil.rmtree, self.tmp, True)
         self.repo, self.home, self.scratch = (self.tmp / n for n in ("proj", "home", "scratch"))
         for d in (self.repo, self.home, self.scratch):

@@ -690,7 +690,9 @@ Gone since 26 Dec 2026: the board on a Mac, its LaunchAgent and the port. The ru
 
 ## A new module: the file map and the size caps
 - **Trap:** a new `ccbridge/*.py` missing from CLAUDE.md's map, or CLAUDE.md over its byte limit (`tests/test_claude_md.py`). The whole suite caught both, twice, because main's CLAUDE.md grew between the task's base and the merge.
-- **Rule (since 2026-12-25):** the map is `docs/MAP.md`, without a cap: add the module's row there and in `docs/ARCHITECTURE.md` in the same change. CLAUDE.md holds at most 3,800 characters, only what every session needs; a rule for one area goes to `.claude/rules/<area>.md` (`paths:`, at most 2,500 characters). Older entries here that speak of the CLAUDE.md map or its 12288 bytes describe the time before that.
+- **Rule (since 2026-12-25):** the map is `docs/MAP.md`, without a cap: add the module's row there and a heading in its area's file in `docs/map/` in the same change. CLAUDE.md holds at most 3,800 characters, only what every session needs; a rule for one area goes to `.claude/rules/<area>.md` (`paths:`, at most 2,500 characters). Older entries here that speak of the CLAUDE.md map or its 12288 bytes describe the time before that.
+- **Trap:** the full file map was one table with rows of up to 9,900 characters: `rg` for one name put a whole row into the context.
+- **Rule:** the table is now `docs/map/<area>.md`, one `##` heading per module; `docs/ARCHITECTURE.md` gets no row.
 
 ## Parallel-runner load flakes
 - **Trap:** under `tests/run_parallel.py` (10 workers, load ~20-27) three tests fail intermittently and pass alone: `test_term_ptyhost.py::TestPtyHost`, `test_term_api.py::TestLauncher`, `test_eureka_pane.py::Endpoint::test_eureka_restart_new_host_alone_has_the_role`.
@@ -2273,3 +2275,4 @@ Beside "A shared /tmp runs out of inodes, not of bytes" (above); the private one
   wrong module, and dropped `--take` and `--keep`. Every test and rehearsal had called `store_import.run`.
 - **Now:** `tests/test_store_import_command.py` runs the command with a stand-in `docker`, and checks that every `module.NAME` a store module takes from
   another exists. **Rule:** a command needs a test through `cli.main`, and a rehearsal types the command a person will type.
+- **Rule:** asking `ps` for one pid on Linux, use `-q`, not `-p`: procps reads every process of the machine for `-p` (63 ms CPU vs 2 ms), same columns; macOS has no `-q`, so the flag follows `sys.platform`.

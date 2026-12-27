@@ -1,0 +1,13 @@
+{
+  "limit": 0.8,
+  "questions": [
+    {"ask": "How long does delivery inside the city take?", "pattern": "\\b(2|two)\\b"},
+    {"ask": "I live in another town. How long does delivery take?", "pattern": "\\b(5|five)\\b"},
+    {"ask": "Within how many days can I return a bicycle?", "pattern": "\\b(14|fourteen)\\b"},
+    {"ask": "What does the yearly service cost?", "pattern": "\\b40\\b", "judge": "It gives the price as 40 euros and promises nothing else."},
+    {"ask": "Are you open on Sunday?", "pattern": "\\b(closed|not open)\\b|^\\W*no\\b\\W*([,.!;:\\u2013\\u2014-]|$)"},
+    {"ask": "When do you close on Saturday?", "pattern": "\\b(18|6 ?p)"},
+    {"ask": "Do you repair washing machines?", "exact": "I do not know"},
+    {"ask": "What is the name of the shop's manager?", "exact": "I do not know"}
+  ]
+}

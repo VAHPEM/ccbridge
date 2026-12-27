@@ -177,7 +177,7 @@ Terminal panes, ptys, pane restart and sleep, notifications.
   AskUserQuestion, perm: permission_prompt, elicit: elicitation dialogs, stop: "asked" when the turn's last assistant text asks Ve something in plain text (`plain_question`, in `termask.py`), read
   from `last_assistant_message` or a bounded tail of `transcript_path`, only the boolean kept; a `perm` while a question is open stays that question; the first `start` after an automatic restart takes
   over started.json's `asked_at`; `sid`: the session id of the last start (startup / resume / clear, a UUID only), the watch cursor's conversation);
-- `typed`: the PTY host's input.json {"at", "draft", "sent", "esc", "digit"}, without what the terminal sends by itself (`NOISE`: focus, mouse, xterm's replies to queries in the replay).
+- `refuse` of `askq_file` comes first at askq: section "Questions during a run".
 - `blocks`: a Stop whose text asks in plain text prints `{"decision": "block", "reason"}` (its only output) and stays busy, so Claude asks with AskUserQuestion;
 - not when `stop_hook_active`, for StopFailure, after an AskUserQuestion in the same turn (`used_dialog`: `dialog` in activity.json, set at askq until the turn's end, else the transcript's tail), or
   twice in a row;
@@ -189,6 +189,37 @@ Terminal panes, ptys, pane restart and sleep, notifications.
 - a Stop another hook kept going is judged by its text.
 - `_load` drops fields of a wrong type, the next event writes the file whole.
 - Tests `tests/test_termhook_ask.py`, `tests/test_eureka_asks_orch.py`, `tests/test_term_restart.py -k pane_restart_waits`, `tests/test_term_restart_r2.py`
+
+## `ccbridge/termtyped.py`
+
+- `typed`: what Ve types in a pane, for the PTY host: input.json {"at", "draft", "sent", "esc", "digit"}, without what the terminal sends by itself (`NOISE`: focus, mouse, xterm's replies to queries
+  in the replay).
+- Tests `tests/test_term_restart_r3.py`, `tests/test_term_review_r3.py`
+
+## `ccbridge/askq.py`
+
+- the queue of questions for Ve: `add`, `note`, `open_for`, `answer`, `record_answer` (the board's), `withdraw`, `take`, `untaken`, `holds` (such a pane is not free: `orch_take`, `termnext`);
+- who may do what (section "Questions during a run").
+- Tests `tests/test_askq.py`
+
+## `ccbridge/askq_file.py`
+
+- its files, and what `termhook` does with them: `refuse`, `opened`, `stop_reason`, `stored_since`, `waiting`;
+- loaded by its path, imports nothing of ccbridge
+
+## `ccbridge/askq_text.py`
+
+- `without_queued`: a turn's last message without the sentences that only name waiting questions (`only_names`: one with any other word stays);
+- loaded by `termhook` by its path, imports nothing of ccbridge
+
+## `ccbridge/askq_phase.py`
+
+- `phase.json`, from which the hook tells whether a plan runs: `refresh`, `handed`, `plan_made`, `closed`;
+- `check_config` of `ask_queue`
+
+## `ccbridge/cli_ask.py`
+
+`ask new, list, show, note, answer, withdraw, take`
 
 ## `ccbridge/termask.py`
 

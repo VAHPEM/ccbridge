@@ -32,7 +32,7 @@ AREAS = (
     ("repos", "Repositories and projects: ids, clones, adding, renaming, deleting.",
      r"term(repos|delete|guard|forget|rename|back|alias|project)|repo|store_repos|mergeq_clones|cli_repo"),
     ("terminal", "Terminal panes, ptys, pane restart and sleep, notifications.",
-     r"term|pty|autocompact|ctxsched|plan_notice|ntfy|web/(term|transport)"),
+     r"term|pty|askq|cli_ask|autocompact|ctxsched|plan_notice|ntfy|web/(term|transport)"),
     ("store", "The PostgreSQL store.", r"store|holdroom|cli_store"),
     ("logs", "`ccbridge log` and `read`, the watch, the Overview feed, the quiet mark.",
      r"log|helper_|overview_|watch_|cli_(log|read|overview|watch)"),

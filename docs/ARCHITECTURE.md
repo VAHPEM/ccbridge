@@ -900,6 +900,51 @@ REQ-16 measured the flow (237 tasks) and cut only waiting, never a check step (C
   Both copies leave out sockets, FIFOs and devices (`review_snap.special`): `shutil` raises on them, and every test
   board leaves a `run/board.sock` (tests `g11c_snapshot`).
 
+## Questions during a run
+
+An open AskUserQuestion dialog stops its whole pane (25 to 26 Dec 2026: 148 to 468 minutes on five dialogs, while finished tasks of the same
+plans waited). So a question that arises while a plan runs goes into a queue, and the pane works on. Setting `ask_queue` (off): off, the
+dialog is never refused; the command works either way. Tests: `tests/test_askq.py`.
+
+- **Phase** (`askq_file.phase`, from `askq/phase.json`). *goal*: a drafting goal brief that this pane opened (`goal new` records its owner; one
+  without an owner counts only while the pane has no plan with a task): the dialog, no cap. *upfront*: no task was handed out under an open
+  plan of the pane: the dialog up to the 12th question (`CAP`; questions, not cards; a card that would cross it is queued whole). *running*:
+  the rest, also between two waves and in a pause: the queue. The count is the pane's; a new plan or goal of its own sets it to 0.
+- **Where the phase comes from**: `askq_phase.refresh` writes phase.json when a plan or goal is made or closed, an owner moves, or a task is
+  handed out, because the hook cannot pay for an import of ccbridge. If it cannot be renewed it is marked `stale`; the hook then uses the
+  last phase it knew of the pane, and without one the dialog opens. Every such dialog leaves its reason in `term/<pane>/askq-why.json`.
+- **While `ccbridge store import` freezes the state** nothing of the queue is written: the commands are refused with its sentence
+  (`store_freeze.write`), and the hook, which cannot import that, holds the same lock itself (`askq_file.unfrozen`) and lets the dialog open.
+  Accepted limit: a hook killed after it stored a question, whose dialog Ve then answers during a freeze, leaves the entry open (`opened` may
+  not write); its owner clears it with `ccbridge ask withdraw`.
+- **The refusal** (`refuse`): one limit (`LIMIT_S`, 3 s of the hook's 10) for phase, lock and write. All entries of the card are on disk
+  (temporary file, fsync, rename) before `permissionDecision: deny` is printed. Whatever fails removes them, and the dialog opens as if there
+  were no queue. A hook killed after its writes leaves entries and an open dialog: PostToolUse of the same call id (`opened`) withdraws them.
+  It also withdraws an open entry with the same question (`_same`) stored by an earlier call or by `ask new`: Ve has answered it in the dialog.
+  Both only for a question the dialog's result (`tool_response`) has an answer to (`_answered`): one that Ve left open, or a dialog that closed
+  itself, changes nothing.
+- **The turn goes on**: a refused call sets no `ask`, `dialog` or waiting mark, and `used_dialog` passes over it (it knows the refusal by
+  `MARK`), so a plain-text question at the end of the same turn is still caught; `stop_reason` then names `ccbridge ask new`. A question that
+  command stored after the block ends `blocked` and `wait_list`. A sentence is left out before the message is judged
+  (`askq_text.only_names`) only when no word remains after the waiting ids, a short closed list of phrases ("your answer to Q1",
+  "is still open") and those questions' stored words (question, header, option labels, "the <word of it>") are taken away. Every other word keeps
+  it, so an unknown word sends a turn back once and never loses a question. Never add a word to the list that can ask or name new work. A
+  list item stays whole when the lines below it go on with anything else, and the list's title stays above another item, a table, a quote or a
+  code block; a paragraph of its own after the list is no part of it. Known
+  limit: "Q1 (the port, and the host)", nouns in brackets beside one of Q1's own, passes as its description.
+- **A question** belongs to its plan (the one with the newest hand-out; `ask note --plan`) and goes with it to a new owner; without a plan it is
+  the asker's, and the next plan of that pane in the repository takes it over. The same open question of one plan is stored once. A plan that is
+  finished or abandoned withdraws its open questions and says so.
+- **States**: open -> answered -> taken, open -> withdrawn. `askq._change` alone changes one, under the lock and from the state it expects.
+  Nothing answers by itself: no time limit, no default.
+- **Who answers**: only the person whose plan it is. `answer` takes no name: `orch_give._caller` must return a person in a plain shell (as for
+  `plan handoff --back`), and the person types the question's id on the terminal. `record_answer` is for the board, which passes the person of
+  the connection it checked; it too refuses under a pane's host, a job or a Claude Code session, and any process that
+  acts for an orchestrator (`CCBRIDGE_ORCH=app:<name>`; so a board started from such a shell must drop that variable). It asks for no terminal.
+- **Known limit**: all of this runs under one account. A process that edits the files under `askq/`, or leaves its ancestors behind, is not
+  stopped by these checks, and an app chat that does not say its name looks like a plain shell but for the terminal, which
+  `record_answer` does not check. A worker's deny rules (`worker_sandbox.relay_rules`) and the box (`SECRET_H`) keep the folder from jobs, as far as they reach.
+
 ## Context-threshold restart and pane attribution (G-11 F, REQ-22)
 REQ-19 could not decide on existing data whether restarting long panes saves money; REQ-22 measures it live (arms
 `off` / `on150`, pane-day crossover). ccbridge supplies the switch, off, and the logs the A/B counts.

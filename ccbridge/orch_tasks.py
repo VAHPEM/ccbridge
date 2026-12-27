@@ -14,7 +14,7 @@ from .orch_base import (
     refuse_inside_worker, refuse_mac_access, run_steps, setup_step, write_graph)
 from .orch_finish import backups_in, is_wired
 from .untrusted import auto_log, kept_on_failure
-from . import desk, eureka_pane, labcheck, localmodel, names_store, orch_labback, orch_person, orch_problems, orch_reqtasks, orch_trigger, store_routes, testenv_broker, watch_round, worktree
+from . import askq_phase, desk, eureka_pane, labcheck, localmodel, names_store, orch_labback, orch_person, orch_problems, orch_reqtasks, orch_trigger, store_routes, testenv_broker, watch_round, worktree
 
 
 # --- Mast: only through the plugin (`ext`, `untrusted`), FAIL CLOSED -------------------------------------------
@@ -133,7 +133,7 @@ def create_task(cfg, repo, title, spec_text, checklist_text, worktree_mode="auto
     if after:        # req.lock after the task.lock writes, never under them; a `--req` task's link: after its start
         orch_reqtasks.link_task(rq["req_id"], t.id, waits=True)
     if rq["waiting"]:
-        return t, lines + [f"waiting for {rq['req_id']} (status waiting_req): it starts after {rq['req_id']} ends and `req ack`"]
+        return askq_phase.handed(t), lines + [f"waiting for {rq['req_id']} (status waiting_req): it starts after {rq['req_id']} ends and `req ack`"]
     if not start:
         return t, lines + [f"held: not started; `ccbridge task continue {t.id}` starts it"]
     full = len(jobs.active_jobs()) >= cfg["max_parallel"]
@@ -143,7 +143,7 @@ def create_task(cfg, repo, title, spec_text, checklist_text, worktree_mode="auto
     warn = _mast_hook(why_mast, "link_warning", mast_info, links, fields.get("linked", [])) if mast_info else []
     with kept_on_failure(warn):
         _job, more = orch_reqtasks.first_start(start_task, t, cfg, window, None if after else rq["req_id"], full)
-    return t, lines + more
+    return askq_phase.handed(t), lines + more
 
 
 def _queue(t, why="", waiting_for=None):
@@ -376,8 +376,8 @@ def continue_task(t, cfg, note=None, window=True, accept_policy=False, apply=lam
             t.note(note)
     if len(jobs.active_jobs()) >= cfg["max_parallel"] and not pause.line(cfg):
         _queue(t)
-        return trig.log(None, [f"queued: {cfg['max_parallel']} job(s) running (`ccbridge tick` starts it)"])
-    return trig.log(*start_task(t, cfg, window=window))
+        return askq_phase.handed(trig.log(None, [f"queued: {cfg['max_parallel']} job(s) running (`ccbridge tick` starts it)"]))
+    return askq_phase.handed(trig.log(*start_task(t, cfg, window=window)))
 
 
 def _accept_policy(t):

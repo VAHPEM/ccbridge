@@ -82,6 +82,7 @@ ever held across a subprocess, a network call or a sleep.**
 | `askq/pane-<pane>.json` | askq_file, askq | the hook | each dialog, RMW | 200 | for ever | file: as above |
 | `askq/phase.json` | askq_phase | the hook | each hand-out, plan or goal made or closed, owner moved | 1k | rewritten | file: derived from the dossiers, read without ccbridge |
 | `askq/queue.lock`, `askq/phase.lock` | askq_file, askq_phase | - | each change | 0 | for ever | file: one writer for the files above |
+| `askq/mark.lock` | askq_mark | - | each change of a question, a round that repairs a mark or a copy | 0 | for ever | file: one writer for the marks `needs_ve`, their rows and the copies in `kv`; taken before `queue.lock` |
 | `orch/messages.jsonl` | orch_comm | watch, overview_relay | each message, append | 1.6k | rotated | table `messages` |
 | `orch/messages-<stamp>.jsonl` | orch_comm | overview_relay | at rotation | - | for ever | table `messages` |
 | `orch/reads.json` | orch_comm | watch, tick | each read, RMW | - | rewritten | table `cursors` |
@@ -546,7 +547,7 @@ Map's count). `log --done` refuses: the files know no "done". What is no longer 
 With `store=on` and two people (step 1b): a line's `events.person` is the one whose Linux account runs the command (`store_people.me`; nobody fits:
 refused; from step 10 the caller whom the door or the board names, 3.2). A `needs-ve` line about a plan or task names it (`task_id`, `plan_id`) and no person: it is whose the plan or task is when it is read, so it goes
 along with `give`, and `log --done` closes it only for that person; a line that names neither, both may close (`store_plans.check_done`, step 5a). Closing a
-question of `task ask-ve` takes it out of the task's document too. `ccbridge log` cannot name a task yet: such a line names neither. The spool and the inbox need no person: both follow the job's row, and its usage gets the job's person by trigger.
+question of `task ask-ve` withdraws it in the queue (`askq_mark.line_done`), and the task's mark follows; the row is closed last, so that the same command finishes one that was cut in half. `ccbridge log` cannot name a task yet: such a line names neither. The spool and the inbox need no person: both follow the job's row, and its usage gets the job's person by trigger.
 
 | rule | how |
 |---|---|

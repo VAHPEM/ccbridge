@@ -222,6 +222,25 @@ Terminal panes, ptys, pane restart and sleep, notifications.
 
 `ask new, list, show, note, answer, withdraw, take`
 
+## `ccbridge/askq_wait.py`
+
+- how an answer reaches the pane that owns the question: `entries` (watch), `keeps` (a watch goes on), `lines` (`tick`, `board`), `first` (first message after a restart),
+  `whole` (a turn that begins), `waiting` / `events` / `pane_waits` / `plans_of` (open work of a pane);
+- reads only
+- Tests `tests/test_askq_answer.py`, `tests/test_askq_wake.py`
+
+## `ccbridge/askq_hook.py`
+
+- `told(d, payload)`: what `termhook` prints for a turn that begins (UserPromptSubmit) and after a compaction (SessionStart `compact`);
+- loaded by its path, asks `askq_wait.whole` in a forked child with a time limit
+- Tests `tests/test_askq_prompt.py`
+
+## `ccbridge/askq_mark.py`
+
+- `needs_ve`, derived from the queue (`mark`, `renew`, `after`, `settle`), its rows and copies with the store on;
+- `ask` (`Task.ask_ve`), `line_done` (`log --done`)
+- Tests `tests/test_askq_answer.py`
+
 ## `ccbridge/termask.py`
 
 - `plain_question(text)`: does a turn's last message ask Ve something in plain text? Regex rules, vi + en, over its last two prose paragraphs and the lists around them;

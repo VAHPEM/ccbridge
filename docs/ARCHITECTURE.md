@@ -933,13 +933,32 @@ dialog is never refused; the command works either way. Tests: `tests/test_askq.p
   code block; a paragraph of its own after the list is no part of it. Known
   limit: "Q1 (the port, and the host)", nouns in brackets beside one of Q1's own, passes as its description.
 - **A question** belongs to its plan (the one with the newest hand-out; `ask note --plan`) and goes with it to a new owner; without a plan it is
-  the asker's, and the next plan of that pane in the repository takes it over. The same open question of one plan is stored once. A plan that is
-  finished or abandoned withdraws its open questions and says so.
+  the asker's, and the next plan of that pane in the repository takes it over. The same open question of one plan is stored once (two tasks may
+  each ask it). A plan, or a task without one, that is finished or abandoned withdraws its open questions and says so.
 - **States**: open -> answered -> taken, open -> withdrawn. `askq._change` alone changes one, under the lock and from the state it expects.
   Nothing answers by itself: no time limit, no default.
 - **Who answers**: only the person whose plan it is. `answer` takes no name: `orch_give._caller` must return a person in a plain shell (as for
   `plan handoff --back`), and the person types the question's id on the terminal. `record_answer` writes it and too refuses under a pane's host, a job or a Claude Code session, and any process that
   acts for an orchestrator (`CCBRIDGE_ORCH=app:<name>`; so a board started from such a shell must drop that variable). It asks for no terminal.
+- **The answer's way** (`askq_wait`): printed is not received. Until the owner ran `ccbridge ask take`, `watch` prints one line per conversation
+  (cursor key `a` + plan + id, dropped by `watch_cursor.forget` at a hand-over), and `tick`, `board`, the first message after every restart
+  (`termrecord.go_on`), each turn that begins and a compaction (`askq_hook`) show it. After `take` nothing does. A line carries the answer only
+  when it fits whole (`LINE_MAX`), else the command. ccbridge types into no pane.
+- **It is open work**: an open question or an answer not taken counts for its owner in `termasleep.sample` (`asks`: the Stop hook wants a watch),
+  `termrecord.owns_open` / `args_of` and `termwait.waiting_events` (`asked Q1`, `answer Q1`); `watch --task / --plan` does not end while one of
+  its plans has one. `termrestart` starts a sleeping pane for an answer, not for an open question, once per answer: every restart whose first
+  message names an answer notes it (`termasleep.note`), so the start after the usage limit and the one for sleepers are not two.
+- **`needs_ve`** of a task is a mark derived from the queue (`askq_mark`): there while a question that names the task is open or its answer not
+  taken; the task's automatic steps stand still. "Needs you" shows it only while Ve has not answered. A question without a task marks none.
+  `task ask-ve` adds an entry; `--clear` and `ccbridge log --done` withdraw with a reason and never write an answer. A mark from before the queue
+  becomes an entry at the next `tick` or `watch`.
+- **`plan give` to another person** takes the plan's questions along: the new owner's next round copies them from `kv` into the own queue under
+  new numbers, with options, `parks` and an answer not taken (`askq_mark._bring`, `_adopt`; `store_kv.questions`). A question is known again by when it was
+  asked and its text, and a copy only moves it on (open, answered, taken or withdrawn): given back or
+  passed on again, nothing is asked twice (of several people's copies the furthest one counts). An answer whose
+  copy is not there yet is not asked again: the task goes on waiting, and `tick` says whose round brings it.
+- **Store on**: the files stay the source. Each entry is copied to `kv` (`<person>/askq/Q12`); each open question that names a task has one row
+  `needs-ve` in `events` (ref `ask:<person>/Q12/<task>`). A server that was away gets both at the next `tick` or `watch`.
 - **In the app** (`webask`, `web/home.js`): "Needs you" on Home lists the open questions, the oldest first; one is open at a time and only its
   "Send" sends. What is half written is kept per question in the page's `sessionStorage` until the question is gone, and an older question
   that comes in does not push away the one Ve is at. When another question opens by itself, its "Send" waits a second, so a double click answers one only.

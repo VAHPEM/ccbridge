@@ -23,8 +23,8 @@ a question is open is that dialog's own notification: it stays the same question
 keeps only "asked" (Esc on a dialog); a key that answers a permission / input dialog, or a sent line (input.json),
 clears it on the reader's side (`termwait`). An automatic restart carries "asked" over (started.json `asked_at`).
 A question in plain text may not end a turn (`blocks`): the Stop hook prints `{"decision": "block", "reason": REASON}`,
-(its only output; `termasleep`: also open work with no watch), Claude asks again with AskUserQuestion, the pane stays busy. Never twice in a row
-(`stop_hook_active`), after AskUserQuestion in the turn, for StopFailure, nor in the Overview pane (started.json "pane"
+(its only output; also open work with no watch, `termasleep`, and the next plan, `termnext`), Claude asks again with AskUserQuestion, the pane
+stays busy. Never twice in a row (`stop_hook_active`), after AskUserQuestion in the turn, for StopFailure, nor in the Overview pane (started.json "pane"
 "ov": never asks, no "asked"). A Eureka pane (role.json) has no such tool: EUREKA_REASON sends it to `req ask`, its next
 Stop is judged by its text alone. `blocked`: when this hook refused a Stop of the current turn, until the next prompt or
 AskUserQuestion. A repo pane's next Stop marks it "asked" whatever the text says (the choice may be restated), unless
@@ -32,9 +32,8 @@ the last line is NO_QUESTION, which REASON asks for when Claude was not asking. 
 refused message listed things waiting for Ve: NO_QUESTION then clears nothing, nor when its own message has such a list.
 `sid`: the session id of the last `start` (a UUID; `watch_cursor`: /clear is new). `dialog`: when this turn last opened
 AskUserQuestion, until its end. A wrong-shaped activity.json counts as far as it is right. Never fails (exit 0).
-`typed` is the PTY host's side (`ptyhost`): what Ve types goes to `input.json` {"at", "draft", "sent", "esc", "digit"}
-(the last three: when a plain Enter, a bare Esc / Ctrl-C, a lone digit came last); "draft": something typed is not yet
-sent (`_draft`): `termrestart` never restarts over it (F04)."""
+`typed` is the PTY host's side (`ptyhost`): what Ve types goes to `input.json` {"at", "draft", "sent", "esc", "digit"} (the last three: when
+a plain Enter, a bare Esc / Ctrl-C, a lone digit came last); "draft": something typed is not yet sent (`_draft`): never restarted over (F04)."""
 import fcntl
 import importlib.util
 import json
@@ -432,7 +431,8 @@ def main(argv):
     if argv[1] == "start" and payload.get("source") not in (None, "startup", "resume", "clear"):
         return 0                       # compact (inside a running turn) / fork: the turn's state stays as it was
     blocked = argv[1] == "stop" and blocks(argv[2], payload)
-    unwatched = argv[1] == "stop" and getattr(_rules("termasleep"), "unwatched", lambda *a: "")(argv[2], payload)
+    look = lambda name, ask: getattr(_rules(name), ask, lambda *a: "")(argv[2], payload)  # noqa: E731
+    unwatched = argv[1] == "stop" and (look("termasleep", "unwatched") or not blocked and look("termnext", "pushed"))
     try:                               # refused for the watch alone: busy again; a question in it stays open (`blocked`)
         held = bool(blocked or unwatched and asked(payload))
         update(argv[2], "askdone" if unwatched and not held else argv[1], payload, held)

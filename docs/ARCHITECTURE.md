@@ -610,6 +610,22 @@ commits' merge (review round 2, F1: no second set of file rules).
   ends after that merge; so does switching this off); an id that names its file in another way is put down to the listed file it fits, or to all
   files of the run; nothing is reverted. Stop all kills it with all it started, a
   pause ends it; it runs again afterwards (`want` in the state's part `outside`; a tick starts it).
+- **First on the CPU** (`suite_scope`; config `suite_weight`: 0 = off, the default, or 1 to 10000, read at each run; Linux): every test run of
+  the queue (short list, whole suite, re-run, culprit search, the part outside the box) is `ccb-suite-<pid>-<random>.scope` directly in
+  `ccb.slice` with that `CPUWeight`.
+  - *Why there:* a weight counts only between neighbours. There the run stands beside `ccb-jobs.slice` (100), and has left the group of whoever
+    started the runner (the board's service in `app.slice`, with the panes and their checks). `ccb.slice`, `app.slice` and `session.slice` keep
+    their 100: the desktop loses nothing. A priority, no quota.
+  - *Start:* `systemd-run --user --scope` becomes a few lines of Python, and those become bwrap or the suite: one pid, parent and session, so
+    `suite.json` and `kill_suite` stay as they are. In between it says on a socket of its own that the scope stands; the starter writes down name,
+    path and inode (`suite-scope.json` beside the worktree) and only then sends the program. No word in 10 s, a refusal, another group than
+    the one named, a record that cannot be written: it is ended, the program starts once the plain way, and the run's output says why in one line.
+    No exit code is read as a refusal, and `box.popen` (`start=`) never sees one. Without `start` `box.popen` is as it was.
+  - *End:* a scope does not end with its starter. The run's end (also a time-out), `kill_suite`, Stop all and `pause` (also when the process of
+    the run is dead: `still` finds what it left), the next runner, the next run in that worktree and the clean-up of a dead `whose_red` end the scope that is written down (`cgroup.kill`, looked at by its inode, so never a later one of the same path), also when
+    the weight is 0 by then. A restart of the board ends nothing.
+  - Tests: `tests/test_suite_weight.py` (stand-in: `tests/scope_stand_in.py`), a real scope: `tests/test_suite_weight_unit.py` (outside the box).
+    What it brings: `tests/tools/suite_weight_bench.py` (by hand, from main).
 - **Skips because of the box** carry one mark (`tests/box_hides.py`); a file that has one and is not on the list fails in the box, also
   one that skips as a whole while it is collected (counted as one). The suite prints "skipped because of the box: N", in a box also for 0;
   `merge status` shows it with the numbers of the last batches, and none when the last suite did not say it.
@@ -686,6 +702,27 @@ The orchestrator's independent review of a task in two commands. Owner orchestra
   `pre/since-REV.patch`, the spec reviews only it (REV's findings folder and the full diff as context), task.json
   `review_since`. Exclusive with `--base`. `review skip IMPL --why W` (>= 8 chars, `refuse_inside_worker`): task.json
   `review_skip` {tree, ts, why}, a decisions.md entry.
+
+## The model table (`model_table`)
+Every job that is handed out names its model and the reason (`--model`, `--model-why`); no switch turns this off.
+- **Refusal** (exit 2, with the table, nothing created): `run`, `beacon`, `task new`, `review new` without both. Not for `--small`, and not
+  when an A/B experiment that sets a model takes the task: decided before the draw, because a draw is spent at once.
+- **Forbidden**, by the model's family: `local` / haiku for untrusted or lab work (`restricted`: the one function that sees all of
+  `--untrusted`, Mast, labhand, a lab hold (both also given back), the desktop, a browser asked for with `--chrome`: `want_chrome` True) and for a review; below opus, or of no known family, for a review of a risk
+  diff. It holds for `task continue`, `resume` and `task hold` too.
+- **A lab hold given back**: `task hold` sets `had_lab_hold` (`gave_back`, under the start lock) once a job of the task ran with a lab hold, and
+  nothing takes it away. Not `had_labhand`, which also bars the API and the browser.
+- **A review nobody named a model for** (`pick`): opus whenever in doubt. `scope` = the files a finish would commit now (`merge_own.look`), with
+  `--base` all from that commit, with `since` the fix round's rows plus what the review snapshot leaves out (`.claude/`).
+- **Below the CLI nothing is refused for a missing reason**: `stored` keeps "rule: <who>" or an empty one, never an invented one.
+- **`local` not ready**: `start_task` asks the server before it takes the start lock (`away`), makes the job's meta with the
+  fallback (`fallen`) and changes the task's model once the job has its slot (`fall_back`; a start that is queued changes nothing), so
+  queued, recovered and automatically continued tasks get it too. beacon gets the new session limit before the job is made (`fitted`):
+  its refusal leaves no job; a job that is not made (a lost claim) puts the old limit back. Accepted: when beacon refuses that
+  too, the start reports it and the run keeps the fallback's limit (a reset at every start would undo a limit set by hand). A refused
+  address stays refused.
+- **The printed `review new`** (`review_cmd`) keeps its pick in review_need.json, keyed by the whole working tree (`wt_sig` with the wiring).
+- **Stored** as `model_why` in task.json and meta.json; with config `store` on it is `routes.reason`.
 
 ## Short path (`task new --small`, `small_path`)
 A very small change goes to a worker with ONE check, this machine's own model first.
@@ -1402,6 +1439,10 @@ The full short form of rules that `.claude/rules/` (or CLAUDE.md) states with le
 
 `apiday.py` (Ve, 25 Dec 2026: half of the work on the API, 50 USD a day). The switch stays config `api_billing`.
 
+- **What pays.** The monthly credit of a Claude plan (Max, Ultra, Team) pays for the headless jobs: `claude -p` with a key of the Console
+  organization that is linked to the plan. It does not pay for interactive Claude Code, so not for an Eureka pane on the API. It does not
+  roll over. When it is used up the API stops, unless the organization has bought credit or has auto-reload on: then that money is spent,
+  up to the day limit, and ccbridge cannot tell the difference.
 - **Share** (`api_share`, 0-100, default 100). A new task nobody named a billing for bills the API when that keeps the API's
   part of the local day's eligible new tasks at or below the share (50: the second, the fourth ...). Chosen in `create_task`
   under the lock it holds, counted in `~/.ccbridge/api_share.json`, written into task.json (`billing`, `billing_why` =
@@ -1423,6 +1464,17 @@ The full short form of rules that `.claude/rules/` (or CLAUDE.md) states with le
   `api_went_on`); until then the board shows it as a task whose job ended.
   On Linux the cost is the larger of this measure and the relay's own count, and the relay lets no new request through from the
   ceiling on (402, which Claude Code does not try again).
+- **When the API refuses the account** (`api_rest.py`, 26 Dec 2026; Linux only: the relay hears it). Four kinds: the credit is used up (400
+  with Anthropic's sentence, 402), a spend limit is reached (one set in the Claude Console for the organization or the workspace: 400 with the
+  sentence; the usage tier's for a month: 429 with `error.details.error_code` `enforced_spend_limit_reached`, any other 429 is an ordinary one), the key is not valid or expired (401), the key has no right or no workspace (403, 400 with the sentence).
+  Matched by status, error type, `error_code` and the beginning of the sentence (`api_relay_bill.refusal`), never by a text a request can put there; any other
+  error changes nothing. The job ends as at its ceiling, with its own `billing_why`, and its task goes on with the subscription; what it
+  cost counts for the day. The API then rests (`api_rest.json`, one record for this ccbridge home): the share and queued jobs take the subscription.
+  - Credit or spend limit: after 24 hours one job tries again. Refused: another 24 hours; a 200: the rest is over.
+  - Key: until `ccbridge apikey set` stores one; one `needs-ve` line in the log says so.
+  - `ccbridge apikey set` and `ccbridge config api_billing=true` end every rest. A named `--billing api` is tried all the same, after a line
+    that says what is known. `ccbridge apikey status`, the board and doctor show the rest in one sentence.
+  - On macOS (no relay) nothing of this happens: a refused job ends in an error, as before.
 - **What can still go over.** On Linux about one request. The relay lets a new one pass only while what is spent, the most that those
   under way can still cost and the most that it can cost itself fit under the ceiling; with none under way it passes as long as the
   ceiling is not reached. Computed, not measured, for Opus 5.6: a request on a cached context of 150k tokens with 16k tokens of answer
@@ -1552,8 +1604,9 @@ stayed in the service's group, and a new instance started it with no call. Not y
   other content: with nothing in `streaming/` it asks from its slot and is never refused), and the newest whole piece in the folder against the
   server's own of that name. `"older"` in `backup.json` keeps the folder with the ids of its copies then, and it is refused while one of them is there: a disk that is away looks
   like a folder emptied by hand, so a missing folder forgets nothing. (Without any copy the id is `*`: refused while anything is in it; forgotten by `begin`
-  when Barman is about to start in it, emptied: what Barman makes from then on is new. If its disk was away when it was refused, the id is `gone`: refused
-  even when empty, until `back`, at the start of a backup, has seen its copies.) `catalogue` raises when a copy's file cannot be read: taken for no copy,
+  when Barman is about to start in it, emptied: what Barman makes from then on is new. A file `store/refused-older-server` beside its content refuses
+  it again when only its disk was away then. A folder that is known already and empty gets no new sign from a complaint read a second time. If its disk was away when it was refused, the id is `gone`: refused
+  even when empty, until `back`, at the start of a backup, has seen its copies.) `catalogue` raises when a copy's file cannot be read, or has no `status` line: taken for no copy,
   a gap would pass for a first begin; only `check` and `doctor` leave it out. Barman is stopped only when the folder is the one it has. `"looked"` stays when the container's log could not be read. A piece that cannot be
   read is an error for the folder asked for (`check`: the row `files`), and does not matter in one that is only being left. `store check` only looks. Not seen: Barman away until the server had passed,
   then started by hand and the server's piece removed, all before the next `store backup`. A server in a newer timeline than the newest base backup was restored (`restored`): begun anew, the gap told.

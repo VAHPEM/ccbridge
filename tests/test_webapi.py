@@ -4,6 +4,7 @@ CCBRIDGE_HOME, beacon_runs and web dir; plain HTTP requests."""
 import gzip
 import json
 import os
+import statistics
 import subprocess
 import sys
 import threading
@@ -76,7 +77,7 @@ class WebBase(unittest.TestCase):
         self.addCleanup(p.stop)
 
     def req(self, path, method="GET", headers=None):
-        c = BoardConnection(timeout=5)
+        c = BoardConnection(timeout=60)        # the answer ends the wait; a cold build of 300 runs took over 5 s on a loaded machine
         try:
             c.putrequest(method, path, skip_host=True, skip_accept_encoding=True)
             for k, v in (headers or {}).items():
@@ -118,7 +119,7 @@ class TestRuns(WebBase):
         self.assertEqual([r["id"] for r in doc["runs"]], ["t-c", "t-b", "t-a", "t-plan"])     # newest created first
         runs = {r["id"]: r for r in doc["runs"]}
         for r in doc["runs"]:          # a plan also: its owner, next action, orphan flag (`webruns.plan_fields`)
-            self.assertEqual(set(r), self.KEYS | ({"owner", "next", "orphan"} if r["kind"] == "plan" else set()))
+            self.assertEqual(set(r), self.KEYS | ({"owner", "next", "orphan"} if r["kind"] == "plan" else {"model", "model_why"}))
         plan = runs["t-plan"]
         self.assertEqual((plan["kind"], plan["status"], plan["open"], plan["links"]["P1"], plan["labels"]),
                          ("plan", "plan", True, "t-a", []))
@@ -532,8 +533,9 @@ class TestRuns(WebBase):
 
     def test_v2_runs_fast_under_load(self):
         """runs.json stays cheap with 300 runs, measured so that machine load cannot fail it: a warm request opens
-        no run / task / job file and starts no subprocess (counted), and building runs_doc costs CPU time (min of
-        5) within RUNS_RATIO of a fixed calibration loop timed interleaved in the same run (no wall clock)."""
+        no run / task / job file and starts no subprocess (counted), and building runs_doc costs CPU time within
+        RUNS_RATIO of a fixed calibration loop (no wall clock). Each build is compared with the loops right before and after it,
+        and the median of 15 counts: the least of each, taken apart, may come from different moments of a loaded machine."""
         for i in range(300):
             self.task(f"t{i:03d}-task", status="done" if i % 3 else "queued", jobs=[f"j{i}"],
                       repo=f"/x/repo{i % 7}", mode="plan" if i % 50 == 0 else None)
@@ -562,16 +564,20 @@ class TestRuns(WebBase):
             for i in range(200_000):
                 n += i & 7
             return n
-        req_t, cal_t = [], []             # thread_time: this thread's CPU only (process_time misses the server
-        for _ in range(5):                # thread's time now and then on macOS), so build runs_doc right here
-            t0 = time.thread_time()
-            calibrate()
-            cal_t.append(time.thread_time() - t0)
-            t0 = time.thread_time()
+
+        def cpu(fn):                      # thread_time: this thread's CPU only (process_time misses the server
+            t0 = time.thread_time()       # thread's time now and then on macOS), so build runs_doc right here
+            fn()
+            return time.thread_time() - t0
+
+        def build():
             self.assertEqual(len(webruns.runs_doc(self.runs)["runs"]), 300)
-            req_t.append(time.thread_time() - t0)
-        ratio = min(req_t) / max(min(cal_t), 1e-4)
-        print(f"runs_doc cpu {min(req_t):.4f}s, calibration {min(cal_t):.4f}s, ratio {ratio:.2f}")
+        req_t, cal_t = [], [cpu(calibrate)]
+        for _ in range(15):
+            req_t.append(cpu(build))
+            cal_t.append(cpu(calibrate))
+        ratio = statistics.median(r / max((a + b) / 2, 1e-4) for r, a, b in zip(req_t, cal_t, cal_t[1:]))
+        print(f"runs_doc cpu {statistics.median(req_t):.4f}s, calibration {statistics.median(cal_t):.4f}s, ratio {ratio:.2f}")
         self.assertLess(ratio, self.RUNS_RATIO, (req_t, cal_t))
 
     def test_v2_runs_looks_at_the_settings_once_not_per_run(self):

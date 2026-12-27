@@ -530,7 +530,7 @@
       for (const t of rows) {
         const w = of(t), a = taskLink(d, t, "pl-row", "t:", row === t);
         const st = stateWord(t);
-        a.append(mono(t.ref || "–", "pl-no"), el("span", "pl-name", t.title, w !== null ? el("small", "", "wave " + w) : null), el("span", "pl-repo", t.repo),
+        a.append(mono(t.ref || "–", "pl-no"), el("span", "pl-name", t.title, w !== null ? el("small", "", "wave " + w) : null, t.model ? tip(el("small", "", t.model), t.model_why) : null), el("span", "pl-repo", t.repo),
           tip(el("span", "pl-state", dot(t.state), el("span", "", st, quiet(t) ? el("small", "pl-quiet", quiet(t)) : null)), t.why),
           el("span", "pl-crit", bar(t.done, t.total), mono(t.total ? t.done + "/" + t.total : "–")), el("span", "pl-num", el("em", "", "worked "), mono(worked(t.worked))),
           el("span", "pl-num", el("em", "", "tokens "), mono(used(t))), el("span", "pl-num", el("em", "", "reviews "), mono(String(t.reviews.length))));
@@ -559,6 +559,7 @@
       const title = t ? t.title : g.title;
       const review = !!((run && run.kind === "review") || (d && d.review_of));
       const out = [el("div", "pl-sh", t && t.ref ? mono(t.ref, "pl-no") : null, tip(el("h2", "", title), id), review ? el("span", "pl-chip", "review") : null, traceLink(run))];
+      if (run && run.model) out.push(el("p", "pl-mu", "Model: " + run.model + " · " + run.modelWhy));
       if (t) out.push(el("p", "pl-say", dot(t.state), el("b", "", stateWord(t)), " ", saying(t)));
       if (t && quiet(t)) out.push(el("p", "pl-mu", "Nothing recorded: " + quiet(t) + (t.quiet.step ? ", at: " + t.quiet.step : "")));
       if (d && d.review_of && S.byId.get(d.review_of)) out.push(el("p", "pl-mu", "It reads ", link(runRoute(S.byId.get(d.review_of)), "", runName(S.byId.get(d.review_of)))));
@@ -904,7 +905,7 @@
       const asks = new Map();                                             // repository -> its open Eureka questions
       for (const r of (doc_(EUREKA) || { reqs: [] }).reqs) if (!CLOSED_REQ.includes(r.state)) asks.set(r.project, (asks.get(r.project) || 0) + 1);
       const out = [el("div", "pl-ph", el("h2", "", "Repositories"), el("span", "pl-mu", [q ? all.length + " of " + every.length : n.repos.length, use.total_7d ? fmtTokens(use.total_7d.total) + " tokens in 7 days" : "", use.total_1h ? fmtTokens(use.total_1h.total) + " in the last hour" : ""].filter(Boolean).join(" · ")))];
-      if (use.api && (use.api.on || use.api.today_jobs)) out.push(el("p", "pl-mu", "API billing " + (use.api.on ? "on" : "off") + ", today " + count(use.api.today_jobs, "job") + ", $" + use.api.today_usd.toFixed(2) + " of $" + use.api.limit + (use.api.on ? ", " + use.api.share + " % of new tasks" : "")));
+      if (use.api && (use.api.on || use.api.today_jobs)) out.push(el("p", "pl-mu", "API billing " + (use.api.on ? "on" : "off") + ", today " + count(use.api.today_jobs, "job") + ", $" + use.api.today_usd.toFixed(2) + " of $" + use.api.limit + (use.api.on ? ", " + use.api.share + " % of new tasks" : "") + (use.api.rest ? ". " + use.api.rest : "")));
       const spent = (t) => (t ? t.total : 0);
       for (const p of use.people || []) if (spent(p.total_7d)) out.push(el("p", "pl-mu", p.person + ": " + fmtTokens(spent(p.total_7d)) + " tokens in 7 days (" + p.repos.filter((r) => spent(r.total_7d)).map((r) => r.name + " " + fmtTokens(r.total_7d.total)).join(", ") + ")"));
       const [rows, more] = cut("repos", all, 12);
@@ -965,7 +966,7 @@
         const plan = S.byId.get(planOf(r)), k = needs.get(r.id) || 0;
         const a = tip(link(runRoute(r), "pl-rnrow"), r.id);
         a.append(deco("pl-dot pl-i-" + B.runIcon(r).slice(2)), el("span", "pl-name", el("span", "", runName(r, !v.project)), k ? el("span", "pl-chip need", k + (k === 1 ? " needs you" : " need you")) : hand.has(r.id) ? el("span", "pl-chip", B.handlingChip(hand.get(r.id))) : null,
-          el("small", "", [r.kind, plan ? "in " + runName(plan) : "", B.progressText(r, r.kind === "plan" ? "steps" : "criteria"), r.queued_reason ? "queued: " + r.queued_reason : "", r.labels.join(", "), r.req ? "Eureka " + r.req : ""].filter(Boolean).join(" · "))),
+          el("small", "", [r.kind, plan ? "in " + runName(plan) : "", B.progressText(r, r.kind === "plan" ? "steps" : "criteria"), r.queued_reason ? "queued: " + r.queued_reason : "", r.labels.join(", "), r.req ? "Eureka " + r.req : ""].filter(Boolean).join(" · ")), r.model ? tip(el("small", "", r.model), r.modelWhy) : null),
         el("span", "", statusWord(r)), el("span", "pl-num", mono(liveDur(r.duration_s, r.open) || "–")), el("span", "pl-num", el("em", "", "tokens "), mono(usedBy(r))), el("span", "pl-num", mono(fmtWhen(r.created, now()))));
         out.push(a);
       }

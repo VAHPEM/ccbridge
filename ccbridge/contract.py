@@ -12,12 +12,12 @@ from .rulepack import task_node  # noqa: F401
 TOKEN_RULES = """\
 - Token discipline (every turn re-reads the whole context, so keep it small):
   - specs cite files; `rg -n`, line ranges; targeted tests only (whole suite: orchestrator, once, pre-merge);
-    `| tail -n 20`; 1/3 of the window:
-    end at a checkpoint. Never skip verification or weaken review.
+    `| tail -n 20`; past about 150,000
+    tokens (Haiku: 90,000): checkpoint. Never skip verification or weaken review.
   - Read the project's CLAUDE.md map first; never whole large files; iterate with pytest -k <keyword>.
   - Big output to a file; do not paste long outputs, diffs or files into messages or evidence: summarise
     and give the path. Subagents start cold: only for wide read-only fan-out, never small lookups.
-  - Past about a third of the context window, record what you have (the ledger's evidence in a beacon
+  - Past about 150,000 tokens (Haiku: 90,000), record what you have (the ledger's evidence in a beacon
     run) and end at a checkpoint: beacon resumes in a fresh session from the ledger.
 """
 
@@ -161,7 +161,7 @@ def spec_text(spec, limit=16000):
     """The task's specification as `beacon_prompt` puts it in."""
     spec = (spec or "").strip() or "(no specification file; follow the checklist)"
     return spec if len(spec) <= limit else \
-        spec[:limit] + f"\n… (cut at {limit} characters; the rest is in the task's spec.md)"
+        spec[:limit] + f"\n… (cut at {limit} characters; the rest: `ccbridge task show <this task> --spec-lines 9999`)"
 
 
 def beacon_prompt(task_id, spec, limit=16000, note="", handoff="", logfilter=False, advice="", mast="", holds=(), node="builder", testenv=False, boxed=False):

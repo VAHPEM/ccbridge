@@ -36,7 +36,7 @@ Web pages (WebFetch, curl): save to a file in your scratch folder and `rg -n` it
 Any file or command: `rg -n` first, then line ranges; never read or `cat` a file over 600 lines whole. Bound
 Bash output (`| tail -n 20`, `| head -n 60`, `sed -n` of 120 lines at most;
 under 8k chars a call; longer goes to a file; in a verify, never pipe the test).
-A worker past about 150k tokens of context records its evidence and ends at a checkpoint.
+A worker past about 150,000 tokens (Haiku: 90,000) records its evidence and ends at a checkpoint.
 
 ## Invariants for every change
 

@@ -52,6 +52,14 @@ def read():
     return doc
 
 
+def unread():
+    """`read` gave no items: is names.json there but not an index without items (garbled, closed, or written since)? Store on: it raises."""
+    if _store() or stamp() is None:
+        return False
+    doc = jobs.read_json(path(), None)
+    return not isinstance(doc, dict) or doc.get("items") != {}
+
+
 def reader():
     """For whom `read` leaves out private repositories, when a request says it (`webpeople.viewing`); None: this process's person, or files."""
     return _store().reader() if _store() else None

@@ -214,7 +214,7 @@
 
 ## `ccbridge/helper_stop.py`
 
-- `Stop`: TERM / INT / HUP to `ccbridge read` go to CMD and what it started, after `GRACE_S` `proctree.kill_found`.
+- `Stop`: TERM / INT / HUP to `ccbridge read` go to CMD and what it started, a parent before its child (a shell whose `wait` ends first says 0), after `GRACE_S` `proctree.kill_found`.
 - A signal to the whole group may end CMD before the loop looked: `end` handles it then.
 - The same signal within `AGAIN_S` is a repeat (`timeout` sends two), later it means now;
 - another signal is passed on too, within the grace of the first.

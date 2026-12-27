@@ -1,0 +1,23 @@
+{
+  "version": "2.0.3",
+  "source": "archive_sha256: checksums.txt of the release (the same digests GitHub's API shows for its files). program_sha256: the program inside those archives, computed on 26 Dec 2026.",
+  "url": "https://github.com/betterleaks/betterleaks/releases/download/v2.0.3/betterleaks_2.0.3_{platform}.tar.gz",
+  "platforms": {
+    "linux_x64": {
+      "archive_sha256": "08300905d9c526a19712779ba05084a734ed9fdcc633da72a8ec4a708a6ba2ac",
+      "program_sha256": "180e4c18aa5f556b4b8e25c900840370bced8b6775105de9b84b20ef7f96b171"
+    },
+    "linux_arm64": {
+      "archive_sha256": "8790663ed57553f56aa8b750773c745fc900a5bf88055a224317fea37f096927",
+      "program_sha256": "1f1b00e5a4088d0a931f84ed1e784d78299ad736fcecdf45ac83e201bf0db204"
+    },
+    "darwin_x64": {
+      "archive_sha256": "3a6dd8b2ccef0d6afedb5cffa32b5fcdafd19dda249f4df6a7366ab3f3c364a4",
+      "program_sha256": "44f29b65d05e2c246322cbe9aa7ee6397719f9e91a3d90155387f716f1a558a5"
+    },
+    "darwin_arm64": {
+      "archive_sha256": "66b4ee570aeb0a8183503c89f39c5f619a526756ddc07ceaf67e7903754b7fce",
+      "program_sha256": "1da6e503b2355f256c781cbaf74ddc9afb92413acf8c6123710b77b7af324474"
+    }
+  }
+}

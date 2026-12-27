@@ -90,7 +90,7 @@ def _build(doc):
             add((f"{im['rk']}:" if not im["req"] else "") + f"{im['head']}.{im['task']}.R{e['r']}", tid)
             for p in plans_of.get(e["of"], ()):
                 kids[p].append(tid)
-    return {"info": info, "keys": keys, "names": rnames, "kids": kids}
+    return {"info": info, "keys": keys, "names": rnames, "kids": kids, "unread": not items and names_store.unread()}
 
 
 def index():

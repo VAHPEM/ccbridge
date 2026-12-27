@@ -296,7 +296,7 @@ def _in_turn(r):
     from . import eureka_ids, eureka_release, termrestart, termsess
     d = eureka_release._dir(repoid_now.of(r), eureka_ids.of_owner(r.get("owner")))
     act = jobs.read_json(d / "activity.json", {})
-    return isinstance(act, dict) and bool(act) and bool(termrestart._turn(act)) and termsess.host_alive(
+    return isinstance(act, dict) and bool(act) and bool(termrestart._turn(act, d)) and termsess.host_alive(
         termsess.read_state(d), d) is not False
 
 

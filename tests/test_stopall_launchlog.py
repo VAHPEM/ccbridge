@@ -12,6 +12,7 @@ import subprocess
 import sys
 import time
 
+import ownclock
 from ccbridge import cli, launchlog, stopall, stopall_bg as bg, termlaunch, worker_sandbox
 from test_stopall import env  # noqa: F401  (the fixture)
 from test_stopall_bg import PRINT, _real_parts_nothing_else, fos  # noqa: F401  (the fixture)
@@ -34,12 +35,17 @@ def _lc(record, labels):
     return dict(os.environ, CCBRIDGE_LAUNCHLOG_LAUNCHCTL=exe)
 
 
-def _hook(record, command, *, raw=None, who=("job",), cwd="/tmp", event="PreToolUse", loaded=(), tid="tu1"):
+def _hook_call(record, command, raw=None, who=("job",), cwd="/tmp", event="PreToolUse", tid="tu1"):
+    """(argv, stdin) of one hook call."""
     data = raw if raw is not None else json.dumps({"session_id": "s1", "cwd": cwd, "hook_event_name": event,
                                                    "tool_use_id": tid, "tool_name": "Bash",
                                                    "tool_input": {"command": command}})
-    return subprocess.run([sys.executable, "-I", SCRIPT, str(record), *who], input=data.encode(), capture_output=True,
-                          timeout=30, env=_lc(record, loaded))
+    return [sys.executable, "-I", SCRIPT, str(record), *who], data.encode()
+
+
+def _hook(record, command, *, loaded=(), **kw):
+    argv, data = _hook_call(record, command, **kw)
+    return subprocess.run(argv, input=data, capture_output=True, timeout=30, env=_lc(record, loaded))
 
 
 def _call(record, command, before=(), after=(), post="PostToolUse", **kw):
@@ -121,13 +127,14 @@ def test_stopall_launchlog_hook_always_allows_and_records_0600(tmp_path):
 def test_stopall_launchlog_hook_fast(tmp_path):
     rec = tmp_path / "launchlog.jsonl"
     best = min(_timed(rec) for _ in range(5))
-    assert best < 0.5, best                    # measured ~30 ms on this Mac; the bound leaves room for a busy suite
+    assert best < 0.5, best                    # measured ~30 ms
 
 
 def _timed(rec):
-    t = time.monotonic()
-    _hook(rec, "launchctl submit -l f -- /bin/true")
-    return time.monotonic() - t
+    """The hook's own time, its waits too: the wall clock also counts the machine's load, CPU time misses a sleep or a lock."""
+    took, code, out = ownclock.child(*_hook_call(rec, "launchctl submit -l f -- /bin/true"), env=_lc(rec, ()))
+    assert (code, out) == (0, b"")
+    return took
 
 
 def test_stopall_launchlog_hook_in_panes_and_workers_beside_logfilter(tmp_path, monkeypatch):

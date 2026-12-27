@@ -12,6 +12,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+import ownclock
 import tmp_owner
 from ccbridge import names, names_store
 
@@ -119,9 +120,9 @@ class TestBackfill(BackfillBase):
         for i in range(1000):
             kind = {"mode": "plan"} if i % 20 == 0 else {"plan": f"t0101-{(i // 20) * 20:06d}-x"}
             self.dossier(f"t0101-{i:06d}-x", 1000 + i, **kind)
-        t0 = time.perf_counter()
+        t0 = ownclock.now()                     # its own work and waits, not the machine's load
         new, _ = names_store.backfill()
-        took = time.perf_counter() - t0
+        took = ownclock.now() - t0
         self.assertEqual(len(new), 1000)
         self.assertLess(took, 5.0)
         self.assertEqual(names.ref("t0101-000999-x"), "P50.T19")

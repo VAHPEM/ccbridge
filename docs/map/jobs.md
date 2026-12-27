@@ -175,6 +175,11 @@ status line and digest / live viewer and the Terminal window (`window_script`: v
 - lean starts: what each role's session leaves out, the one place with the sets;
 - `--supervised` for beacon's setup (section "Lean starts")
 
+## `ccbridge/suite_scope.py`
+
+- config `suite_weight` (section "Merge queue", "First on the CPU"): `of(cfg, wt)` (None with 0) -> `Scope`: `popen` (in place of `subprocess.Popen`; falls back to it), `end`;
+- `end_left(wt)` (what a killed runner left; Stop all), `still(wt)` (does it run?), `check_config`
+
 ## `ccbridge/billing.py`
 
 - API billing (Ve, 12 Dec 2026): `api_billing` (config, default false: `ccbridge config api_billing=true|false`, the one switch) is the default billing of new worker jobs and Eureka panes (at
@@ -210,6 +215,8 @@ status line and digest / live viewer and the Terminal window (`window_script`: v
   `<CCBRIDGE_HOME>/ccbridge-anthropic-api.cred` (0600).
 - `read`: the decrypt command;
 - `helper`: that command as `apiKeyHelper`.
+- `stamp`: which file holds the key now;
+- a relay notes it, so that a late refusal of the key before never rests a new one (`api_rest`), whatever the clock does.
 - `trouble`: no or too old systemd-creds, in one sentence: nothing is stored, jobs use the subscription (`billing.NO_CREDS`), never a plain file.
 - `wrong`: what `set` refuses, without the value.
 - `deny_bash` / `paths`: what `worker_sandbox` refuses every worker (the name, the path, `systemd-creds ... decrypt`; Read / Edit of the file).
@@ -231,19 +238,28 @@ status line and digest / live viewer and the Terminal window (`window_script`: v
 ## `ccbridge/apiday.py`
 
 - API billing's share and limits ("API billing: share and limit" below): `with_share` (config `api_share`, chosen once in `create_task`), `reserve` / `held` / `closing` (config `api_day_usd_max`,
-  `api_job_usd_max`), `Guard` / `finish` / `go_on` (a job at its ceiling), `bound` / `end_orphans` (its runner died), `Walls` (who waits for which usage limit), `spend`.
+  `api_job_usd_max`), `Guard` / `finish` / `go_on` (a job at its ceiling), `bound` / `end_orphans` (its runner died), `spend`.
 - Tests `tests/test_api_share_limit.py`
+
+## `ccbridge/api_rest.py`
+
+- the API refused the account or its key ("When the API refuses the account" in "API billing: share and limit" below): `heard` (asked by `apiday.Guard`), `begin` / `over` / `closed` (the record
+  `api_rest.json`), `line` / `known` (what people read);
+- `Walls` (who waits for which usage limit).
+- Tests `tests/test_api_refused.py`
 
 ## `ccbridge/localmodel.py`
 
 - `--model local`: a worker on this machine's model server (vLLM's Anthropic Messages API).
-- `checked` / `server`: config `support_model_url` + `support_model_name` (empty, not loopback (127.0.0.1, ::1, localhost), a login or query in the address, a name holding "claude": `Refused`, one
-  sentence, before anything exists);
+- `checked` / `server`: config `support_model_url` + `support_model_name` (empty: `NotSet`, only not ready; not loopback (127.0.0.1, ::1, localhost), a login or query in the address, a name holding
+  "claude": `Refused`, one sentence, before anything exists);
 - `check_config`: never a default (`worker_model`, `model`, A/B arms);
 - `not_for_review`;
 - `change` (`task continue --model / --billing`: checks the resulting pair and writes nothing; its function is `continue_task(apply=)`, called after every refusal there, so a refused continue leaves
   model, billing and the run's session limit alone), `set_model`.
-- `down`: `/v1/models`, then a one-token message: `require_up` in `start_task` ends the task `failed_to_start`, `prepare` in the runner looks again.
+- `down`: `/v1/models`, then a one-token message: away before the start: the job starts on the fallback (`model_table.away`);
+- `require_up` in `start_task` ends a task with a refused address `failed_to_start`;
+- `prepare` in the runner looks again.
 - `child_env` (in `runner.spawn_child`, last): on top of `API_KEYS` it drops every `ANTHROPIC_*`, `CLAUDE_CODE_USE_*` / `_OAUTH_*` / `_SKIP_*` and the Bedrock token, then sets the address, the fixed
   token `local`, the model names, the context limits and the switches for telemetry, updates, betas and connectors;
 - `with_settings` puts the same values into the job's `--settings` (they outrank other settings files' `env`), names `EMPTY` (provider switches, custom headers, socket, keys, login token) as "" there
@@ -255,6 +271,13 @@ status line and digest / live viewer and the Terminal window (`window_script`: v
 - Weaker than with Claude: auto mode's classifier asks the model named by ANTHROPIC_DEFAULT_SONNET_MODEL, so the local model reviews its own actions (deny rules and hooks do not depend on it);
 - from 16 Feb 2027 Claude Code's auto mode refuses actions that need a check on a server without its server-side review (its own notice), so `local` needs another answer by then.
 - Tests `tests/test_local_model.py` (a fake server)
+
+## `ccbridge/model_table.py`
+
+- every hand-out names its model and why (section "The model table"): `ROWS` / `text()`, `required` / `new_job` / `new_task` (before anything exists and before an A/B draw), `family` / `restricted` /
+  `forbidden` / `hold` / `gave_back`, `stored` (`create_task`), `continuing`, `failed_rounds` / `stronger` (a hint), `away` / `instead` / `fallen` / `fitted` / `fall_back` (`local` not ready), `marks`
+  (haiku's session limit), `scope` / `pick` / `for_review` / `on_review` / `review_cmd` (a review's model);
+- tests `tests/test_model_table.py`, `tests/test_model_table_review.py`
 
 ## `ccbridge/testenv.py` / `ccbridge/testenv_setup.py` / `ccbridge/testenv_files.py` / `ccbridge/cli_test.py`
 

@@ -2,12 +2,18 @@
 
 Rules and texts for each role, the sandbox, the box, plugins.
 
-## `ccbridge/box.py` / `box_check.py` / `box_job.py` / `box_login.py` / `box_seal.py` / `labside.py` / `lab_relay.py`
+## `ccbridge/box.py` / `box_bind.py` / `box_check.py` / `box_job.py` / `box_login.py` / `box_seal.py` / `labside.py` / `lab_relay.py`
 
 - the box (`docs/design/STORE.md`, section 3), unused while config `store` and `box` are both `off`: every process that runs what a worker wrote starts through `box.popen(box, cmd)`, bubblewrap with
   an allow-list;
 - `box_seal.py` is its last step inside (two Landlock scopes) and reports on a socket pair, so a start returns only when the box stands, else `BoxError` and nothing ran (a bwrap that ended before
-  that, because another program's mount went meanwhile, is started again: `reqbg_bwrap.STARTS`).
+  that, because another program's mount went meanwhile, is started again: `reqbg_bwrap.STARTS`; the `BoxError` says bwrap's last line when the caller's stdout or stderr is a pipe, at most 300
+  characters).
+- `box_bind.places`: a path reached through a link is bound at its real place and at its other spelling;
+- the second bind is left out where the binds so far show the link in the box and it leads to the real place (bwrap cannot mount on a link: a repository that is one of the tools, with `.venv` a link
+  to a folder elsewhere);
+- when that link ends at a name the box lacks (a second link), or where earlier binds put the same folder or only parts of it, the bind goes to that name;
+- a `hide` folder is emptied at both spellings.
 - Who gets which: `box.worker` (`runner.spawn_child` by `box_job.start`), `checked` (`ledgerio.run_check`: verify pre-check, lint, review demo), `helper` (`ledgerio._run`, an op that runs a verify),
   `suite` (`mergeq_patch.run_suite`), `reqbg` (`reqbg_proc.popen`, today's limits on top).
 - `Popen.pid` is bwrap's, `box.pid(p)` the program's own: signal that one.

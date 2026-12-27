@@ -346,9 +346,10 @@ def test_store_eureka_readers_all_find_what_only_the_tables_have(on, repo):
     assert not (config.home() / "eureka").exists()
 
 
-def test_store_eureka_readers_a_round_asks_the_same_few_questions_for_any_number_of_reqs(asked, repo, on):  # noqa: F811
-    from ccbridge import cli_watch, names
+def test_store_eureka_readers_a_round_asks_the_same_few_questions_for_any_number_of_reqs(asked, repo, on, monkeypatch):  # noqa: F811
+    from ccbridge import cli_watch, names, repoid
     cfg = config.load()
+    monkeypatch.setattr(repoid, "FRESH", float("inf"))          # counted, not timed: its clock step between two rounds is one question more
 
     def fill(n):
         for _ in range(n):

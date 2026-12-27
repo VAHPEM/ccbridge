@@ -81,6 +81,8 @@
       created: str(r.created), updated: str(r.updated), finished: str(r.finished, null) || null,
       duration_s: count(r.duration_s), tokens: normTokens(r.tokens), live: normLive(r.live), trace: traceHref(r.trace),
       req: reqId(r.req), after_req: reqId(r.after_req),
+      // which model does the work and why (`model_table.shown`): text of an orchestrator, only ever set as text
+      model: str(r.model).slice(0, 64), modelWhy: str(r.model_why).slice(0, 300),
       // a plan's owner, next action (one line, as text) and whether it is orphaned (`webruns.plan_fields`)
       owner: kind === "plan" ? (str(r.owner_shown) || str(r.owner)).slice(0, 80) : "",
       next: kind === "plan" ? str(r.next).replace(/\s+/g, " ").trim().slice(0, 300) : "",
@@ -250,7 +252,7 @@
     const others = repoList("others", u.other_repos);          // known repos without runs
     const slots = remember(old, next, "slots", "", isObj(doc.slots) ? doc.slots : {}, (sl) => ({ running: count(sl.running), max: count(sl.max) }));
     const totals = remember(old, next, "totals", "", [u.total_7d, u.total_1h, u.api, u.people], (t) => ({ total_7d: normTokens(t[0]), total_1h: normTokens(t[1]), people: normPeople(t[3]),
-      api: isObj(t[2]) ? { on: t[2].on === true, today_jobs: count(t[2].today_jobs), today_usd: num(t[2].today_usd) || 0, share: num(t[2].share) || 0, limit: num(t[2].limit) || 0 } : null }));
+      api: isObj(t[2]) ? { on: t[2].on === true, today_jobs: count(t[2].today_jobs), today_usd: num(t[2].today_usd) || 0, share: num(t[2].share) || 0, limit: num(t[2].limit) || 0, rest: str(t[2].rest) } : null }));
     // who reads this, only while there is more than one person (`webpeople.mark`): null with one, and then no page shows a difference
     const me = remember(old, next, "me", "", isObj(doc.me) ? doc.me : null, (m) => (m && str(m.id) ? { id: m.id, admin: m.admin === true } : null));
     return { me, runs, repos, needs, handling, slots, generated: num(doc.generated), termWaiting: count(doc.terminal_waiting),

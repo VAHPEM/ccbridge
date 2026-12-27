@@ -350,7 +350,7 @@ def catch_up(d, pane, bt, watch):
     if o is None:
         act, asked = termrestart._json(d / "activity.json"), termrestart._asked(d)
         armed = bool(watch) or watch_left(d)[0]
-        mid = bool(act) and bool(termrestart._turn(act))
+        mid = bool(act) and bool(termrestart._turn(act, d))
         o = {"boot": bt, "armed": armed, "mid": mid, "asked": asked, "owns": not armed and owns_open(d)}
     return termrestore.first_message(pane, o["boot"], o["armed"], o["mid"], o["asked"], o["owns"], d), o
 

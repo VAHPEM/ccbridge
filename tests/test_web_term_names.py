@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """Terminal-tab panes named after their plan (P49 · T5), through the real Terminal code on the fake DOM
-(tests/fixtures/webterm/harness.js): each Claude card shows the server's `name` (termpoll.pane_name), its hover the
-full labels of "P3 + P4", the name follows the next poll, the shell card keeps "Terminal", a missing or bad name keeps
+(tests/fixtures/webterm/harness.js): each Claude card shows the server's `name` (termpoll.pane_title), its hover the
+full labels of its open plans, the name follows the next poll, the shell card keeps "Terminal", a missing or bad name keeps
 "Claude Code N"; the plans panel lists the server's labels in its order."""
 import unittest
 
@@ -25,20 +25,20 @@ class Names(unittest.TestCase):
         """ % ("true" if shell else "false", json.dumps(panes), body))
 
     def test_term_names_ui_cards_show_names_shell_unchanged(self):
-        out = self.boot([pane(), pane(name="P1: demo off when idle, token-audit items"),
-                         pane(name="mast · pane 2"), pane(name="✓ P4: old work")], "return head();")
-        self.assertEqual(out, [["Terminal", None], ["P1: demo off when idle, token-audit items"] * 2,
-                               ["mast · pane 2"] * 2, ["✓ P4: old work"] * 2])
+        out = self.boot([pane(), pane(name="1 · demo off when idle, token-audit items"),
+                         pane(name="2 · free"), pane(name="3 · old work")], "return head();")
+        self.assertEqual(out, [["Terminal", None], ["1 · demo off when idle, token-audit items"] * 2,
+                               ["2 · free"] * 2, ["3 · old work"] * 2])
 
     def test_term_names_ui_two_plans_hover_lists_full_labels(self):
-        out = self.boot([pane(), pane(name="P3 + P4", plans=["P3: first thing", "P4: second <b>thing</b>"])],
+        out = self.boot([pane(), pane(name="1 · second <b>thing</b> +1", plans=["P3: first thing", "P4: second <b>thing</b>"])],
                         "return head()[1];")
-        self.assertEqual(out, ["P3 + P4", "P3: first thing\nP4: second <b>thing</b>"])
+        self.assertEqual(out, ["1 · second <b>thing</b> +1", "P3: first thing\nP4: second <b>thing</b>"])
 
     def test_term_names_ui_follows_the_next_poll_and_dialog_texts(self):
-        out = self.boot([pane(), pane(name="mast · pane 1")], """
+        out = self.boot([pane(), pane(name="1 · free")], """
           const before = head()[1];
-          t.ts.panes.mast[1].name = "P2: settled title";
+          t.ts.panes.mast[1].name = "1 · settled title";
           await t.timers.fire();                                      // one poll
           const after = head()[1];
           t.btn(t.cards()[1], "New conversation").click(); await t.settle();
@@ -47,12 +47,12 @@ class Names(unittest.TestCase):
             .map((e) => e.getAttribute("aria-label")).filter((v) => v);
           return {before, after, asked, labels};
         """)
-        self.assertEqual(out["before"], ["mast · pane 1", "mast · pane 1"])
-        self.assertEqual(out["after"], ["P2: settled title", "P2: settled title"])
-        self.assertIn("Stop P2: settled title and start a new conversation?", out["asked"])
+        self.assertEqual(out["before"], ["1 · free", "1 · free"])
+        self.assertEqual(out["after"], ["1 · settled title", "1 · settled title"])
+        self.assertIn("Stop pane 1 · settled title and start a new conversation?", out["asked"])
         self.assertTrue(out["labels"])
-        self.assertTrue(all("P2: settled title" in v for v in out["labels"]), out["labels"])
-        self.assertFalse(any("Claude Code" in v or "pane 1" in v for v in out["labels"]), out["labels"])
+        self.assertTrue(all("pane 1 · settled title" in v for v in out["labels"]), out["labels"])
+        self.assertFalse(any("Claude Code" in v or "free" in v for v in out["labels"]), out["labels"])
 
     def test_term_names_ui_no_or_bad_name_keeps_claude_code_n(self):
         out = self.boot([pane(name="ignored for the shell"), pane(), pane(name=42), pane(name="   ")],

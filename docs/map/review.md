@@ -38,7 +38,8 @@ set-verify refuses done / abandoned first; partial failure -> what exists + `_fi
 
 ## `ccbridge/cli_review.py`
 
-`review new` / `review apply` (`cmd_review_new`, `cmd_review_apply`; `add_review_parsers`, called by `build_parser`)
+- `review new` / `review apply` (`cmd_review_new`, `cmd_review_apply`; `add_review_parsers`, called by `build_parser`);
+- `task round` (`cmd_task_round`, `add_round`)
 
 ## `ccbridge/review_check.py`
 

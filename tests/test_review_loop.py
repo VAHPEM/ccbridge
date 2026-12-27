@@ -91,7 +91,7 @@ class TestReviewNew(ReviewBase):
         self.assertIn("P2: every finding has review/F<n>.md", ck)
         self.assertIn("review_check/review_check-", ck)
         self.assertIn(f"review new {rev.id}", impl.read("decisions.md"))
-        self.assertEqual(rev.data.get("model") or "", "")    # the default model
+        self.assertEqual(rev.data["model"], "opus")
 
     def test_rl_review_new_plan_model_focus_file(self):
         ck = self.tmp / "plan.md"
@@ -102,8 +102,8 @@ class TestReviewNew(ReviewBase):
         impl = self.settle(self.new_task(None, None, "--plan", plan.id)[0])
         focus = self.tmp / "focus.md"
         focus.write_text("look at the queue order\n")
-        rev, _ = self.review_new(impl, "--focus-file", str(focus), "--model", "sonnet")
-        self.assertEqual((rev.data["plan"], rev.data["model"]), (plan.id, "sonnet"))
+        rev, _ = self.review_new(impl, "--focus-file", str(focus), "--model", "claude-opus-5-6")
+        self.assertEqual((rev.data["plan"], rev.data["model"]), (plan.id, "claude-opus-5-6"))
         self.assertIn("look at the queue order", rev.read("spec.md"))
         _, p = self.review_new(impl, "--focus", "a", "--focus-file", str(focus), check=False)
         self.assertEqual(p.returncode, 2)

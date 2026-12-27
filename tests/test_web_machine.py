@@ -13,6 +13,7 @@ import threading
 import time
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest import mock
 from urllib.parse import parse_qs, urlsplit
 
@@ -67,7 +68,7 @@ class FakeProm:
                 args = {k: v[0] for k, v in parse_qs(u.query).items()}
                 fake.asked.append((u.path, args))
                 if fake.slow and fake.slow(args["query"]):
-                    fake.go.wait(10)
+                    fake.go.wait(60)
                 self.reply(200, {"status": "success", "data": {"result": fake.result(u.path, args)}})
         self.url = serve(test, H)
 
@@ -221,20 +222,48 @@ class Api(Base):
         self.assertEqual(self.machine()[1]["error"], webmachine.OFF)
 
     def test_web_machine_api_time_limit(self):
-        with mock.patch.object(webmachine, "LIMIT", 0.5):
-            self.prom.slow = lambda q: "smartctl" in q                         # two of the readings hang
+        with mock.patch.object(webmachine, "LIMIT", 5):                         # the good readings have time on a loaded machine too
+            self.prom.slow = lambda q: "smartctl" in q                         # two of the readings hang, for 60 s
             t = time.monotonic()
             d = self.machine()[1]
-            self.assertLess(time.monotonic() - t, 2)
+            self.assertLess(time.monotonic() - t, 30)
             self.assertEqual((d["ok"], d["error"], d["now"]["nvme_temp"]), (True, webmachine.PARTLY, None))
             self.assertEqual(d["now"]["ram_total"], 64 * GB)
+        with mock.patch.object(webmachine, "LIMIT", 0.5):
             webmachine.forget()
             self.prom.slow = lambda q: True
             t = time.monotonic()
             d = self.machine()[1]
-            self.assertLess(time.monotonic() - t, 2)
+            self.assertLess(time.monotonic() - t, 30)
             self.assertEqual((d["ok"], d["error"]), (False, webmachine.AWAY))
         self.assertEqual(webmachine.LIMIT, 2.0)
+
+    def test_web_machine_api_time_limit_is_one_for_all_readings(self):
+        """On a held clock: a query that begins late gets only what is left, nothing begins after the end, and the page waits `LIMIT` s."""
+        clock, given, waits, ran = [100.0], [], [], []
+        held = mock.patch.object(webmachine, "time", SimpleNamespace(monotonic=lambda: clock[0], time=time.time))
+
+        def late(jobs, limit):
+            self.assertEqual(limit, webmachine.LIMIT)
+            clock[0] += limit - 0.1
+            [fn() for (group, _), fn in jobs.items() if group != "own"]
+            return {}
+        with held, mock.patch.object(webmachine, "in_time", late), \
+                mock.patch.object(webmachine, "query", lambda base, path, args, timeout: given.append(round(timeout, 6))):
+            webmachine.build("30m")
+        self.assertEqual((set(given), len(given) > len(webmachine.NOW)), ({0.1}, True))
+
+        class Event:
+            set = staticmethod(lambda: None)
+            wait = staticmethod(lambda limit=None: waits.append(limit))
+
+        def slow():
+            clock[0] += 2.0
+            return 1
+        at_once = SimpleNamespace(Lock=threading.Lock, Event=Event, Thread=lambda target, daemon: SimpleNamespace(start=target))
+        with held, mock.patch.object(webmachine, "threading", at_once):
+            self.assertEqual(webmachine.in_time({"slow": slow, "next": lambda: ran.append(1)}, 2.0), {"slow": 1})
+        self.assertEqual((ran, waits), ([], [2.0]))
 
     def test_web_machine_api_no_cards_and_nvidia_smi_only(self):
         self.prom.cards = 0

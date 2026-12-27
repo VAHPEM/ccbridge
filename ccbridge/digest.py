@@ -148,7 +148,7 @@ def digest_claude(job, full=False, max_chars=16000):
     head = [f"JOB {job.id} · {st} · {fmt_dur(job.elapsed())} · {fmt_cost(r.get('cost_usd'))} · "
             f"turns {r.get('num_turns', '?')} · tools {s['tool_calls']}",
             f"cwd {m.get('cwd')} · session {s['session_id'] or m.get('session_id')} · "
-            f"mode {s['permission_mode'] or m.get('permission_mode')} · model {s['model'] or m.get('model') or '?'}"]
+            f"mode {s['permission_mode'] or m.get('permission_mode')} · model {s['model'] or m.get('model') or '?'}" + (f" ({m['model_why']})" if m.get("model_why") else "")]
     tok = jobtokens.line(jobtokens.of_job(job, st))
     if tok:
         head.append(tok)

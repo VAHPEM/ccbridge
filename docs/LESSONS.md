@@ -1,7 +1,8 @@
 # Lessons: traps that cost a run, and what prevents them now
 
 Read before writing tests or verifies, safety or path checks, PTY / Terminal code, board start or macOS privacy work,
-or splitting a run into parallel tasks. One section per trap. Add one only when it changes how the next worker works (a one-off bug belongs in its test).
+or splitting a run into parallel tasks. One section per trap.
+A new lesson goes into the section of the same subject in `docs/LESSONS.md`; a new section only when none fits; old lessons are not rewritten. Add one only when it changes how the next worker works (a one-off bug belongs in its test).
 
 ## Tests must be hermetic
 - **Trap:** a test or demo reaches the real `~/.ccbridge`, `~/.claude` or HOME.
@@ -24,12 +25,16 @@ or splitting a run into parallel tasks. One section per trap. Add one only when 
   the new test file followed by `tests/test_run_parallel.py`.
 
 ## Timing tests under CPU load
+- **Rule: `python3 tests/steady.py FILE...` on every test file you add or change that waits, starts processes or counts.** It runs
+  them again and again on 2 crowded CPUs, together in changed order and side by side, and names what turned red.
 - **Trap:** a sleep or a tight wall-clock bound that passes alone and fails when the suite runs in parallel.
 - **Showed up:** load-sensitive timeout tests; a PTY stop that took 0.7-3 s alone took 5.5 s at a load average around 40.
 - **Rule:** wait on an event (`tests/timing_gate/`: `gate` / `gate_env`, `mark_env`), never on a sleep; assert on what
   happened (an exit code, a file), keeping a wall bound only to catch a hang. Re-run a suspected load flake once
   before treating it as a bug.
   Example (10 Dec): `test_log_orch_api_page_of_10000_under_50ms` failed at load ~16, passed alone.
+- **Trap:** a test repaired against load can become too weak. A longer wait must stay below every other end of the same thing (a pane's
+  own `sleep 60`, a shipped limit of 30 s); CPU time misses work that waits (a sleep, a lock, a query): `tests/ownclock.py` counts it.
 - **Showed up:** `tests/test_term_ptyhost.py::TestPtyHost::test_exit_code_reported` failed once in a whole suite under
   load (status `('running', None)` instead of `('exited', 7)`) and passed 5 of 5 alone: a candidate for
   `tests/timing_gate/`. Not fixed in the 5-6 Dec run.
@@ -375,6 +380,18 @@ Gone since 26 Dec 2026: the board on a Mac, its LaunchAgent and the port. The ru
 - **Rule:** the Stop hook refuses such an end once, and a pane that slept in spite of it is restarted once per episode
   (`termasleep`; tests `turn_end_unwatched`, `asleep_restart`).
 
+## A "once" spent while it cannot help is lost
+- **Trap:** a pane asleep over its own work was restarted once per episode, also with no usage left: its first turn failed
+  at once, the episode counted as handled, and nothing started it when usage was back.
+- **Trap:** a list kept by start and stop events alone. No SubagentStop came for four killed or failed subagents, so their
+  pane was "busy" for ever.
+- **Trap:** advice nobody can follow: at the limit Claude Code opens a menu, so there is no input line to type into, and a
+  pane with current rules has no Restart button.
+- **Trap:** a proof kept for ever. A pane held by a draft was started on it an hour later, when usage was gone again (review).
+- **Showed up:** 27 Dec 2026: usage came back at 01:24, before the reset time in the message; nine panes stood on.
+- **Rule:** spend a single try only once its condition is proven by a later success, never by a named time, and until the next failure only; check an event
+  list against the program's own record, in doubt "busy" (`termlimit`, `termagents`; `tests/test_usage_back.py`).
+
 ## A re-armed `ccbridge watch` repeats what was already handled
 - **Trap:** treating each line of a new watch as news.
 - **Showed up:** re-arming it printed task done / job ended events that had already been handled.
@@ -675,7 +692,7 @@ Gone since 26 Dec 2026: the board on a Mac, its LaunchAgent and the port. The ru
 - **Trap:** a new `ccbridge/*.py` missing from CLAUDE.md's map, or CLAUDE.md over its byte limit (`tests/test_claude_md.py`). The whole suite caught both, twice, because main's CLAUDE.md grew between the task's base and the merge.
 - **Rule (since 2026-12-25):** the map is `docs/MAP.md`, without a cap: add the module's row there and a heading in its area's file in `docs/map/` in the same change. CLAUDE.md holds at most 3,800 characters, only what every session needs; a rule for one area goes to `.claude/rules/<area>.md` (`paths:`, at most 2,500 characters). Older entries here that speak of the CLAUDE.md map or its 12288 bytes describe the time before that.
 - **Trap:** the full file map was one table with rows of up to 9,900 characters: `rg` for one name put a whole row into the context.
-- **Rule:** the table is now `docs/map/<area>.md`, one `##` heading per module. A new module gets a row in `docs/MAP.md` and a heading in its area's file, none in `docs/ARCHITECTURE.md`.
+- **Rule:** the table is now `docs/map/<area>.md`, one `##` heading per module; `docs/ARCHITECTURE.md` gets no row.
 
 ## Parallel-runner load flakes
 - **Trap:** under `tests/run_parallel.py` (10 workers, load ~20-27) three tests fail intermittently and pass alone: `test_term_ptyhost.py::TestPtyHost`, `test_term_api.py::TestLauncher`, `test_eureka_pane.py::Endpoint::test_eureka_restart_new_host_alone_has_the_role`.
@@ -917,7 +934,8 @@ Gone since 26 Dec 2026: the board on a Mac, its LaunchAgent and the port. The ru
 - **Fix:** G-11 I: StopFailure keeps `failed` (+ a short `failed_error`) until the next start / prompt / Stop; a live
   pane idle `termidle.STUCK_AFTER` s after one is an attention item ("last turn cut by an API error"), once per failed
   turn; `ccbridge eureka restart --repo R` restarts the Eureka pane (the page's op, logged as from the CLI). Panes 1-6:
-  Ve types or presses Restart (ccbridge never types). Nothing retries by itself.
+  Ve types, or Stop then Start (ccbridge never types). Nothing retries by itself, but a turn cut by the usage limit
+  (`termlimit`, 27 Dec).
 - **Rule:** a hook event that ends a turn badly needs its own trace in the state file; "idle" alone hides it.
 
 ## Cutting `race` and `refresh-graphs` (2026-12-07)
@@ -1261,7 +1279,7 @@ How Terminal.app starts, keeps and names windows (macOS): `docs/macos/LESSONS.md
 - **A spec-overriding answer goes into spec.md too.** An independent reviewer sees only the spec and the diff, not the
   orchestrator's answer to a worker question. 11 Dec, W5-T8: the review flagged the `mergeq_restore_wait_max_min`
   DEFAULTS entry the orchestrator had asked for, an automatic round reverted it, and without it `config._load_user`
-  refuses the key (every command exits). **Rule:** add a Round note to spec.md whenever an answer overrides the spec.
+  refuses the key (every command exits). **Rule:** add a Round note (`ccbridge task round`) whenever an answer overrides the spec.
 
 ## Short names, Log tab Orchestrators, heads-ups (plan P49, 11 Dec 2026)
 - **Heads-up false positives seen live.** A worktree holding a staged `git merge main` was reported as changing main's
@@ -1460,7 +1478,7 @@ How Terminal.app starts, keeps and names windows (macOS): `docs/macos/LESSONS.md
 - **`auto_round` applies finished reviews by itself** (`orch_auto._review`): the orchestrator does not also run
   `review apply` (exception: a review that ended `needs_orchestrator`, see above).
 - **A review finding may need a file outside the write set.** The reviewer sees only spec + diff: answer the worker
-  and add a `## Round N` note to spec.md naming the extra file.
+  and add a Round note (`ccbridge task round`) naming the extra file.
 
 ## Orchestrators log readable (P60, 13 Dec 2026)
 - **Trap:** names in a log change over time.
@@ -1587,7 +1605,7 @@ Gone since 26 Dec 2026: the board on a phone, and with it every way to the board
 - **Trap:** a design change mid-task that a running job never sees.
 - **Showed up:** a job gets `spec.md` in its prompt when it starts (`orch_tasks.py`, `beacon_prompt(..., t.read("spec.md"))`);
   editing the file later changes nothing for the running job.
-- **Rule:** append a `## Round N` to the task's spec and restart the job (stop, then `task continue --note`).
+- **Rule:** add a Round note (`ccbridge task round`) and restart the job (stop, then `task continue --note`).
 
 
 ## REQ background runs (P63, Dec 2026)
@@ -1967,6 +1985,17 @@ Gone since 26 Dec 2026: the board on a phone, and with it every way to the board
   too early after fast typing (1.7 s again). The page must answer from its own keydown (`TAKEN_JS`).
 - **Trap:** mouse events made by a script do not end a composition as a real click does: text seemed lost in WebKitGTK only
   because of that. The lab moves a real pointer (mutter's `NotifyPointerMotionRelative`).
+- **Trap (WebKitGTK, 26 Dec 2026):** after a held Backspace the next space was lost. xterm's textarea is `white-space: nowrap`: a
+  space at its end that a script wrote ("là " after a deletion) goes when text is put after it. The next word then sent a DEL
+  that no key asked for, and a typed space was never sent. **Now:** `imeInput` sets `white-space: pre`.
+- **Trap (Wayland):** Space pressed before Backspace is up: the input method takes the Space, GTK does not see it and goes on
+  repeating Backspace, which deleted that space. **Now:** `holdBack` drops repeats once another key or its text came.
+- **Trap:** two listeners on one element: `stopPropagation` does not keep an event from the second. `imeInput` took a dropped repeat
+  for the end of the word: "việt " typed over the hold came out as "v". **Now:** `mount` puts `holdBack` on before the adapter,
+  and it calls `stopImmediatePropagation`. Only a key pressed while Backspace is down ends a hold: in Chrome a hold that starts in
+  an open word has no keydown for its press, only repeats.
+- **Rule:** let the hold end inside a word, after a word and after a space, and overlap the keys as fast hands do, with a
+  space and with a letter: 24 of 24 runs passed without the last two.
 
 ## A page load that starts may never arrive (26 Dec 2026)
 - **Trap:** the app's window ended the panes' streams at WebKit's `STARTED`. A load that is given up (an outside link clicked, or
@@ -2240,3 +2269,9 @@ Beside "A shared /tmp runs out of inodes, not of bytes" (above); the private one
 - **Trap:** the number in `/proc/<pid>/ns/mnt` goes to the next namespace as soon as the old one is gone. "Nobody is in it" met a parallel test's
   new box: 17 of 180 runs red, six at a time, then 0 of 180. **Rule:** hold the namespace's file open for as long as you compare its number.
 - **Trap:** a test file started with `&` in a shell script has SIGINT ignored: a Ctrl-C test is red there, and nowhere else.
+
+## A command that only its inner function's tests knew (27 Dec 2026)
+- **What happened:** the first real `ccbridge store import` stopped with an AttributeError before its first row: `cmd_import` took a constant from the
+  wrong module, and dropped `--take` and `--keep`. Every test and rehearsal had called `store_import.run`.
+- **Now:** `tests/test_store_import_command.py` runs the command with a stand-in `docker`, and checks that every `module.NAME` a store module takes from
+  another exists. **Rule:** a command needs a test through `cli.main`, and a rehearsal types the command a person will type.

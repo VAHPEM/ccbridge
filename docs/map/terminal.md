@@ -99,6 +99,41 @@ Terminal panes, ptys, pane restart and sleep, notifications.
 - macOS untested.
 - Tests `tests/test_pane_asleep.py` (`-k turn_end_unwatched`, `asleep_restart`)
 
+## `ccbridge/termlimit.py`
+
+- a Claude pane (1-6, Eureka 7, `e:<owner>`; not one billed to the API) whose last turn the usage limit cut (activity.json `failed`, `rate_limit`) goes on by itself when usage is back.
+- `look` (asked first by `termrestart.check_pane`): until then no restart of any kind ("waits for usage"), and an episode marked by a start whose first turn was cut is forgotten (`termasleep.forget`).
+- `step` (each round): the proof, always later than the failure, is a pane's turn that began after it and ended well, or the probe: the smallest Claude model, one word, through `termhandoff.spawn` (no
+  API key) with no tool, MCP server, setting or hook, only while a pane stands there, at most one per `EVERY` = 300 s and one at a time, killed after `PROBE_S` = 60 s, none in a pause, off with
+  `pane_usage_probe=false`.
+- A proof counts only while it is later than `gone`, the latest failure at the limit of any pane or probe: a pane held by a draft meanwhile waits for a new one.
+- Then one start per failure through the usual restart and its guards, `APART` s apart, trigger `usage`;
+- a start cut again within `QUICK` s needs a proof 15 min later than that failure, doubled each time up to 4 h.
+- State `term/usage_limit.json`.
+- Board line: `termidle.stuck`.
+- Tests `tests/test_usage_back.py` (`-k waits_for_usage`, `starts_once`, `probe`, `board_line`)
+
+## `ccbridge/termagents.py`
+
+- which subagents of a pane still run: `running(d, act)` = activity.json's `agents` without those whose end Claude Code wrote into the conversation (`<task-notification>` with `<status>` killed /
+  stopped / failed / completed, as a message of its own, never quoted): no SubagentStop comes for every killed or failed one.
+- In doubt it runs (no record, another form, its own transcript grew after that end).
+- Used by `termrestart._turn`, `termidle`.
+- Tests `tests/test_usage_back.py -k subagent`
+
+## `ccbridge/termnext.py`
+
+- a repo's Claude pane (1-6) whose last plan ended goes on with the next one.
+- `<pane dir>/next_plan.json` {ended, sid, at, told, start}, under the flock `next_plan.lock`: `note` (by `task finish` / `abandon`, `plan refuse`), `forget` (by `plan take`; also when the pane is
+  seen with an open plan).
+- `pushed(d, payload)`, called by `termhook` at a Stop (loaded by its path, `-I`): no file, one failed look and nothing imported;
+- else a forked child (`LOOK_S` = 4 s, killed then) asks `orch_nextplan.first`, and the Stop is refused once per ended plan and candidate (`told` is written before the refusal).
+- Only in the conversation (`sid`) in which the plan ended, or the one ccbridge began for it with a hand-over (started.json `own_turn`);
+- never for StopFailure, after a refusal for a question, in another kind of pane or in doubt.
+- `event`: one line of `ccbridge watch`.
+- Config `pane_next_plan`.
+- Tests `tests/test_nextplan_trigger.py`
+
 ## `ccbridge/termrecord.py` / `ccbridge/termrestore.py`
 
 - after a restart of the machine every pane that was running comes back: `termrecord` = `intended.json` (added by `termsess.start`, dropped by Stop / close / repo delete / forget, moved by rename,
@@ -276,9 +311,15 @@ Terminal panes, ptys, pane restart and sleep, notifications.
   `repos_version()` = sha1 of (st_ino, st_size, st_mtime_ns) of `term/repos.json` and `term/rename_status.json` (two stats, ~45 µs), also on the 404 of a gone repo;
 - the page re-reads the repo list only when it changes;
 - `waiting` (`termwait`), `quiet` (`termidle.states()`, + the asked repo) and `running` (`termidle.running`).
-- Each pane 1-7 of `?repo=K` also gets `name` and `plans` (`pane_name(rp, pane)`, P49 · T5): `names.owner_label` of the identity `orch_ident` gives it (`<basename of the repo's realpath>/p<N>`, 7:
-  `/eureka`): `<repo> · pane N`, `P1: <title>`, `✓ P1: <title>`, `<repo> · Eureka`, and where `owner_label` joins open plans (`P3 + P4`), not that but the one the pane works on now with how many more:
-  `P2: <title> +2` (`_several`; a plan of another repo keeps its repo's name before it).
+- Each Claude pane 1-6 of `?repo=K` (and of `names`, the repo list's lines) gets its title `name` and `plans` from `pane_title(rp, pane)`: `<n> · <plan's title>`, of several open plans the one it
+  works on now and ` +<how many more>`, with none `<n> · free`;
+- `plans` = number and whole title of every open plan (the tooltip; where one is of another repo, each names its repo);
+- control and direction characters are removed;
+- one look at `names.owned_live`;
+- a names failure, or a names.json or plan's task.json that is there but cannot be read (`_unread`, from what `names` cached): no name, never "free".
+- Eureka's panes, and all panes on the Home page (`boardfacts`), have `pane_name(rp, pane)` (P49 · T5): `names.owner_label` of the identity `orch_ident` gives it
+  (`<basename of the repo's realpath>/p<N>`, 7: `/eureka`): `<repo> · pane N`, `P1: <title>`, `✓ P1: <title>`, `<repo> · Eureka`, and where `owner_label` joins open plans (`P3 + P4`), not that but the
+  one the pane works on now with how many more: `P2: <title> +2` (`_several`; a plan of another repo keeps its repo's name before it).
 - Works on now (`_works_on`): the open plan whose task or review has the latest started job that still runs;
 - none runs: the one whose task or review changed last (task.json `updated`, or its job's end);
 - nothing known: the lowest P.
@@ -294,7 +335,8 @@ Terminal panes, ptys, pane restart and sleep, notifications.
 - Cost: the names index (four stats) and a stat per plan dossier, plus, for a pane with two or more open plans, one per task and review of those plans;
 - a task.json re-read only when it changed;
 - `?markers=1` never calls `names`.
-- The page (`term_card.paintName`, from `apply`) shows `name` as the card's title (`def.title`: the dialogs too) and the labels as its hover;
+- The page (`term_card.paintName`, from `apply`) shows `name` as the card's title, as text, and `plans` as its hover;
+- dialogs and the buttons' names (`def.title`) say `pane <n> · <title>` (`term_base.spoken`);
 - no or a bad name keeps "Claude Code N".
 - Tests `tests/test_term_repos_live.py`, `tests/test_term_pane_names.py`, `tests/test_web_term_names.py`
 
@@ -351,6 +393,11 @@ Terminal panes, ptys, pane restart and sleep, notifications.
 - `part(repo)`: Ve's notes for the repository in a pane's prompt, by `termlaunch.files_name`, cut at `OVERRIDE_MAX`;
 - notes that only another repository of the same name has are named, not loaded
 
+## `ccbridge/autocompact.py`
+
+when an orchestrator or Eureka pane compacts: `check_config` (`pane_autocompact`), `known` (does this program's `--help` name `--autocompact`: asked once per program file and process; no answer = no
+flag), `pane_args` (for `termlaunch.describe` and `eureka_launch.command`, new and resumed; not pane 0, no worker)
+
 ## `ccbridge/termscroll.py`
 
 - the wheel's speed in a Claude or Eureka pane: `check_config` (`pane_scroll_speed`), `saved` (did the user save one with `/scroll-speed`), `screen` (what `termlaunch.screen_env` sets);
@@ -371,12 +418,12 @@ Terminal panes, ptys, pane restart and sleep, notifications.
   hidden textarea once, as DELs and new text (WebKit's U+00A0 for a space at the end counts as a space, one in the event's own text stays); text dropped on the terminal goes out as a paste).
 - View parts, `L.parts.push((A) => ...)`, run in order by `createTerm`: `term_select.js` (`termSelect(t, elem)`, called by the adapter: a plain drag selects also where the program tracks the mouse,
   the copy key takes the text of the release; see "Scrolling"; `tests/test_term_select.py`), `term_core.js` (state `S`, elements, skeleton, API calls, adapter, theme), `term_menu.js` (confirm, "+"
-  menu, keys), `term_repos.js` (repo list, new, delete), `term_conn.js` (the pane's stream (`openPane`), fit, start / stop), `term_keys.js` (`fontSize`; `holdBack`, a guard against a stalled pane:
-  once 8 Backspaces got no output, a held one repeats only every 250 ms until there is output; any output lets all through, so a program that needs e.g. 50 ms for each key and draws each one keeps a
-  backlog; a separate press always passes; `tests/test_term_ime.py`), `term_pace.js` (output in step: while the page's panes print much, held briefly and written joined, order and callbacks kept; a
-  `reset` drops what is held; an echo, a replay and a new pane's first 2 s never held; `firstScreen`: the other cards' terminals are built once Claude Code 1's text is drawn; a synchronized redraw,
-  mode 2026, written once its end is here), `term_card.js` (pane cards, layout, model / effort), `term_poll.js` (poll: waiting, rules Restart, Eureka card; Restart asks at once from the page's state,
-  `reread` follows).
+  menu, keys), `term_repos.js` (repo list, new, delete), `term_conn.js` (the pane's stream (`openPane`), fit, start / stop), `term_keys.js` (`fontSize`; `holdBack`, put on before the adapter, drops
+  the repeats of a held Backspace once another key came, and guards against a stalled pane: once 8 Backspaces got no output, a held one repeats only every 250 ms until there is output; any output lets
+  all through, so a program that needs e.g. 50 ms for each key and draws each one keeps a backlog; a separate press always passes; `tests/test_term_ime.py`), `term_pace.js` (output in step: while the
+  page's panes print much, held briefly and written joined, order and callbacks kept; a `reset` drops what is held; an echo, a replay and a new pane's first 2 s never held; `firstScreen`: the other
+  cards' terminals are built once Claude Code 1's text is drawn; a synchronized redraw, mode 2026, written once its end is here), `term_card.js` (pane cards, layout, model / effort), `term_poll.js`
+  (poll: waiting, rules Restart, Eureka card; Restart asks at once from the page's state, `reread` follows).
 - While `document.hidden` the runs, Terminal and Log polls fetch nothing;
 - visible again: at once (`tests/test_web_visibility.py`).
 - `term_keep.js` (the last two repositories left stay alive off the page: sockets, terminals and output go on, no size is sent; back again, `term_poll.settleWoke` gives each pane without a live socket

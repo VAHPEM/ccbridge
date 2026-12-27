@@ -30,7 +30,7 @@ import subprocess
 import tempfile
 import time
 
-from . import gitsafe, jobs, repoid, review_delta, small_path, tasks
+from . import gitsafe, jobs, model_table, repoid, review_delta, small_path, tasks
 
 WIRING = (".claude", ".mcp.json", "CLAUDE.md.beacon-bak", "AGENTS.md", ".codex", ".agents")
 GIT_TIMEOUT = 120
@@ -201,11 +201,11 @@ def _skip(exclude, wiring=WIRING):
     return [f":(exclude){x.rstrip('/')}" for x in (*wiring, *exclude) if x.strip("/")]
 
 
-def wt_sig(wd, exclude=()):
+def wt_sig(wd, exclude=(), wiring=WIRING):
     """A cheap signature of the working tree's uncommitted state: `git status` (no index write, no file read but
     racy ones) + each listed path's (size, mtime_ns). Changes with any edit after the last job (review F2)."""
     out = _git(["--no-optional-locks", "status", "--porcelain", "-z", "-uall", "--no-renames", "--", ".",
-                *_skip(exclude)], wd)
+                *_skip(exclude, wiring)], wd)
     h = hashlib.sha256(out)
     for rec in out.split(b"\0"):
         if len(rec) > 3:
@@ -353,10 +353,7 @@ def check(cfg, t, reviews=None, fresh=False):
             return {"kind": "none", "rev": judged, "lines": m["lines"], "risk": "", "tree": now, "part": part,
                     "line": f"{t.id}: {part}", "sig": f"review:none:{judged}"}
         why += f", {severe}" if severe else ""
-    if rev:
-        part = f"fix round needs review ({why}) -> ccbridge review new {t.id} --since-review {rev}"
-    else:
-        part = f"review needed ({why}) -> ccbridge review new {t.id}"
+    part = f"{'fix round needs review' if rev else 'review needed'} ({why}) -> {model_table.review_cmd(cfg, t, rev)}"
     return {"kind": "fix" if rev else "need", "rev": rev, "lines": m["lines"], "risk": m["risk"], "tree": now,
             "part": part, "line": f"{t.id}: {part}", "sig": f"review:{'fix' if rev else 'need'}:{rev}:{now}"}
 

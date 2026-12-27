@@ -113,7 +113,7 @@ The PostgreSQL store.
 
 ## `ccbridge/store_freeze.py`
 
-- the marker `H/store/freeze` while `store import` runs (`docs/design/STORE.md` 4).
+- the marker `H/store/freeze` while `store import` or `store off` runs (its `why` tells which) (`docs/design/STORE.md` 4).
 - **Every place that creates, changes or removes a state file does it inside `store_freeze.write(path)`** (or `jobs.locked`, `write_json`, `put_text`, which hold it): the lock `store/freeze.lock`
   shared, then a look for the marker;
 - there: one sentence (`text`), nothing written;
@@ -134,20 +134,35 @@ The PostgreSQL store.
 - `tests/test_store_freeze_guard.py` finds the write sites in the code: a new one is behind it or named there with the reason.
 - Tests `tests/test_store_freeze.py`
 
-## `ccbridge/store_import.py` / `store_quiet.py` / `store_fates.py` / `store_files.py` / `store_load.py` / `store_load_more.py` / `store_foreign.py` / `store_export.py` / `ccbridge/cli_store_move.py`
+## `ccbridge/store_import.py` / `store_quiet.py` / `store_fates.py` / `store_files.py` / `store_load.py` / `store_load_more.py` / `store_foreign.py` / `store_export.py` / `store_rows.py` /
+## `ccbridge/cli_store_move.py`
 
-- `ccbridge store import [--from DIR] [--leave NAME] [--dry-run] [--abort]`, `store export DIR` (`docs/design/STORE.md` 4; nobody has run it on real state yet).
+- `ccbridge store import [--from DIR] [--leave NAME] [--dry-run] [--abort]`, `store export DIR` (`docs/design/STORE.md` 4; run on the real state on 27 Dec 2026, `store=on` since then).
 - `store_import`: the steps, the one transaction per source, the marker's notes, `--abort`.
 - `store_quiet.running`: what still runs.
 - `store_fates`: section 1 of the design as a table;
 - a file it does not name stops the import, `--leave NAME` keeps an unnamed folder at the top out (`store_files.leave`).
 - `store_files`: list with hashes, dated copy.
+- `store_rows`: rows in and out of the tables, clashes, `imports`.
 - `store_load` (repositories, tasks, jobs) and `store_load_more`: files to rows, in memory, no server.
 - `store_foreign`: another machine's records (`-mac`, `imported`).
 - `store_export`: rows to files, and `compare`, the proof that runs inside the transaction.
 - Config `people` (authors of commits): `store_people.take_authors`, `old_authors`.
 - **A new state file with fate `table` needs its line in `store_fates`, a loader and its way back.** An error text names files, never content.
 - Tests `tests/test_store_fates.py`, `tests/test_store_import_*.py` (made-up home: `tests/store_home.py`)
+
+## `ccbridge/store_off.py` / `store_back.py` / `store_again.py`
+
+- `ccbridge store off [--keep PATH]` and the `store import` after it (`docs/design/STORE.md` 4; `store off` has run only on copies of a real home, never on the real state).
+- `store_off`: the six steps;
+- **nothing is deleted**, an original goes to `replaced-<date>/`;
+- until `config store=off` the store is the truth, so any refusal lifts the marker, and a crash is finished by the same command;
+- config `store_off` (the run and its folder) is written with the switch, and any other write that changes `store` empties it.
+- `store_back`: the old layout of the store as it is now (hidden tasks, log lines, reading marks), also `store export`.
+- `store_again`: rows of the files now against rows of what the store would give, one transaction, proved by the way back;
+- it changes no history, what it cannot decide stops it by name (`--take`, `--keep`).
+- A new state file with fate `table`: `store_again.GOES` says whether ccbridge itself removes it.
+- Tests `tests/test_store_off_*.py` (`store_off_case.py`, `store_off_child.py`)
 
 ## `ccbridge/store_messages.py`
 

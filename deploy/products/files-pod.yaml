@@ -1,0 +1,30 @@
+# Holds the folder of a product at /files while the product is stopped, to bring a copy back (README.md, "Files").
+apiVersion: v1
+kind: Pod
+metadata:
+  name: files
+  labels: {role: restore}              # no network rule names it: nothing in, nothing out
+spec:
+  restartPolicy: Never
+  automountServiceAccountToken: false
+  enableServiceLinks: false
+  securityContext:
+    runAsNonRoot: true
+    runAsUser: 10001                   # `user` of the product's values file, or it cannot read what comes back
+    runAsGroup: 10001
+    seccompProfile: {type: RuntimeDefault}
+  containers:
+    - name: files
+      image: docker.io/library/postgres:18.7-trixie
+      command: [sh, -c, "umask 077; trap exit TERM; sleep 7200 & wait"]
+      resources:
+        limits: {cpu: 500m, memory: 128Mi, ephemeral-storage: 64Mi}
+      securityContext:
+        allowPrivilegeEscalation: false
+        capabilities:
+          drop: [ALL]
+      volumeMounts:
+        - {name: files, mountPath: /files}
+  volumes:
+    - name: files
+      persistentVolumeClaim: {claimName: files}

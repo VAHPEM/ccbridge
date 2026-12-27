@@ -136,6 +136,12 @@ is one), `orch_plans.create_plan`'s failed beacon init, finish's teardown / comm
 `board_open(cfg, task or id)` (`ccbridge app open <id>`, quoted; on a Mac `ccbridge task show <id>`; printed by `plan new`, `task new`, `task show`, `graph`; tests `tests/test_board_url.py`),
 `ledger_state` / `ledger_op`
 
+## `ccbridge/orch_round.py`
+
+- `task_round(t, text, title)`: `ccbridge task round`, a `## Round <n>` note in a task's spec;
+- number (`orch_review._round_no`) and append are one step: files under the task's `review.lock`, as `review apply`, the store in one `tasks.together`;
+- tests `tests/test_task_round.py`
+
 ## `ccbridge/autostart_linux.py`
 
 - Linux's side of `cli_autostart` and `boardserver`: the systemd user service `ccbridge-board.service`;
@@ -226,8 +232,8 @@ is one), `orch_plans.create_plan`'s failed beacon init, finish's teardown / comm
 ## `ccbridge/orch_adopt.py`
 
 - `plan adopt` (every check again under `orch/adopt.lock`, then one task flock at a time: plan + open tasks / reviews to the caller, `adopted`, `owner_prev`, decisions.md, `post()` to the old owner
-  and `repo:<name>`, Log line; a race: one winner), `plan next` (`NEXT_MAX` 300, control characters stripped, `next_hist` last 5), `plan show`, `refuse_not_owner` / `guard` (`cli.main`, before the
-  handler).
+  and `repo:<name>`, Log line; a race: one winner), `plan next` (`NEXT_MAX` 300, control characters stripped, `next_hist` last 5), `plan show` (`--models`: `model_lines`, one line per task and review;
+  the board shows the same pair, `model_table.shown`), `refuse_not_owner` / `guard` (`cli.main`, before the handler).
 - Tests `tests/test_adopt_plan.py`, `tests/test_next_action.py`
 
 ## `ccbridge/orch_handoff.py`
@@ -272,6 +278,37 @@ is one), `orch_plans.create_plan`'s failed beacon init, finish's teardown / comm
 - `orch_handoff.trust(repo)`, read before the start: only `projects[<main checkout's root>].hasTrustDialogAccepted` of Claude Code's user file (`worker_sandbox.user_config`; a folder above counts only
   outside git, and then as "may"; the home folder is never stored);
 - not trusted: `trust_lines` in the output and one needs-ve line (`log_trust`), the pane starts all the same.
+
+## `ccbridge/orch_nextplan.py`
+
+- what a free pane may do next (README "A free pane takes the next plan"), read-only, one choice for the command, the hook and the watch: `choose(cfg, me, repo)` -> (candidates in order, left out with
+  reasons): orphans (`orch_owner.orphans`), waiting plans of a live owner (`_waiting`), locked goals nobody began (`goal_state`, `goal_work`: how a goal with work is told without a recorded tie);
+- `_never`: what is offered to nobody;
+- `halted`: a pause, Stop all, a usage limit;
+- `open_work`, `is_pane`.
+- One look = one `records()`, passed through `open_work`, `halted` and `choose`, inside `watch_round.one()`: one `ps` for all hosts and jobs, each file read once (`tests/test_nextplan_cost.py`).
+- A refusal of another pane hides a plan while `_Look.changed` is not later than `refused[pane].at`, a goal while its `goal_sum` is the same;
+- `changed` leaves out what `keep` / `refuse` wrote (`idle` {active, until}).
+- A tasks folder that cannot be looked into (`_folders`), a garbled dossier, status, merge queue, pane or REQ record raises `Unreadable` (`records`, `_whole_files`): nobody is free then, nothing is
+  offered, the hook and the watch are silent, `plan take` names the record.
+- Tests `tests/test_nextplan_choose.py`, `tests/test_nextplan_unreadable.py`
+
+## `ccbridge/orch_take.py`
+
+- `plan take` / `refuse` / `keep`, and `for_goal` (`plan new --goal`: task.json `goal`).
+- `take`: under `adopt.lock`, then `resources.lock()`, the choice is made again and moved by `orch_adopt.move` with `orch_give.move_mail`;
+- a goal gets goal.json `claimed`.
+- `refuse`: back to the live owner before, else nobody's (`given`: an orphan at once);
+- task.json / goal.json `refused` {pane: {why, ts, at; a goal: sum}}, written in the move and in its note `moving.json` (`extra`), so a kill cannot lose it;
+- `--clear` by the owner or a shell.
+- `keep`: task.json `keep`, counts only while `by` is the owner.
+- Neither is work: `orch_adopt.aside` keeps the activity from before (`idle`), `took` {by, active} the one from before a take.
+- Every other move drops both;
+- of a move that was cut off only a refusal's own note restores `idle` (`given_back`), and what its owner did on the plan since counts (`noted_active`, read before the move is ended).
+- `keep` checks the owner and writes under `adopt.lock`, as `refuse` does.
+- `ended`: the hint of `task finish` / `abandon`.
+- `brief`: what is printed for the new owner.
+- Tests `tests/test_nextplan_take.py`
 
 ## `ccbridge/siblings.py`
 

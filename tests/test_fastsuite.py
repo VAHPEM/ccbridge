@@ -192,8 +192,12 @@ class TestFastSuite(unittest.TestCase):
 
     def test_fastsuite_the_parts_share_the_slots(self):
         """Never more files at a time than CCBRIDGE_SUITE_JOBS, over all three parts, and that many are reached."""
+        # each waits until three have begun (however late a pytest starts: with three slots they do), then stays long enough
+        # for a fourth one, were it let in, to be seen beside it
         busy = "import os, time\ndef test_busy():\n    with open(os.environ['PIDS'], 'a') as f:\n" \
-               "        f.write('+\\n')\n        f.flush()\n        time.sleep(0.4)\n        f.write('-\\n')\n"
+               "        f.write('+\\n')\n        f.flush()\n        end = time.monotonic() + 60\n" \
+               "        while open(os.environ['PIDS']).read().count('+') < 3 and time.monotonic() < end:\n" \
+               "            time.sleep(0.02)\n        time.sleep(0.4)\n        f.write('-\\n')\n"
         for root in (self.tree, self.mast, self.tok):
             for n in range(3):
                 self.put(root, f"test_busy{n}.py", busy)

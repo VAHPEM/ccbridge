@@ -32,7 +32,7 @@ AREAS = (
     ("repos", "Repositories and projects: ids, clones, adding, renaming, deleting.",
      r"term(repos|delete|guard|forget|rename|back|alias|project)|repo|store_repos|mergeq_clones|cli_repo"),
     ("terminal", "Terminal panes, ptys, pane restart and sleep, notifications.",
-     r"term|pty|ctxsched|plan_notice|ntfy|web/(term|transport)"),
+     r"term|pty|autocompact|ctxsched|plan_notice|ntfy|web/(term|transport)"),
     ("store", "The PostgreSQL store.", r"store|holdroom|cli_store"),
     ("logs", "`ccbridge log` and `read`, the watch, the Overview feed, the quiet mark.",
      r"log|helper_|overview_|watch_|cli_(log|read|overview|watch)"),
@@ -45,7 +45,7 @@ AREAS = (
      r"cli_(review|next|ledger|ab)"),
     ("jobs", "Jobs, the start lock, holds, billing, traces, the test environment.",
      r"job|runner|resources|arbiter|stream|digest|leanstart|billing|apikey|api_relay|apiday|localmodel|otlp|trace|"
-     r"harness|testenv|cli_(jobs|test)"),
+     r"harness|testenv|suite_scope|api_rest|model_table|cli_(jobs|test)"),
     ("recovery", "Stop, pause, restart recovery, processes and the machine.",
      r"proctree|bootinfo|procenv|tmpspace|health|recover|stopall|pause|launchlog"),
     ("sandbox", "Rules and texts for each role, the sandbox, the box, plugins.",

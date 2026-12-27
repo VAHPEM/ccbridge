@@ -155,7 +155,7 @@ class Facts:
                 if plan:
                     self.children.setdefault(plan["id"], []).append(run)
         self.asks, self.finishing = webask.Asks(self.person), {n["run"] for n in self.doc["needs"] if n["kind"] == "finish"}
-        self.batch, self.queue, self.waves = set(), {}, {}       # waves: plan's run id -> {step id: its wave}
+        self.batch, self.queue = set(), {}
         for _name, st in mergeq.states():
             run = st.get("running") if isinstance(st.get("running"), dict) else {}
             self.batch.update(t for t in run.get("tasks") or [e.get("task") for e in run.get("entries") or ()
@@ -285,8 +285,11 @@ class Facts:
             if t["id"] not in at and _s(self.data.get(t["id"], {}).get("review_of")) not in impl:
                 at[t["id"]] = []
                 out.append((t, [], None))
-        self.waves[plan["id"]] = {n["id"]: int(m[1]) for n in webread.problems(g) for m in [WAVE.match(_s(n.get("title")))] if m and not n.get("parent")}
         return out
+
+    def waves(self, plan):
+        """{step id: its wave}, from the titles of the plan's steps; the graph is the one `members` read (cached)."""
+        return {n["id"]: int(m[1]) for n in webread.problems(webread.read_graph(f"{self.root}/{plan['id']}/graph.json")) for m in [WAVE.match(_s(n.get("title")))] if m and not n.get("parent")}
 
     def step(self, plan, n):
         st = n.get("status")
@@ -307,7 +310,7 @@ class Facts:
                 worked += self.worked(r)
                 tokens += (r.get("live") or r.get("tokens") or {}).get("total") or 0
                 reviews += r is not t
-        return {"id": plan["id"], "task": self.tid.get(plan["id"]), "counts": counts, "tasks": len(members), "worked": worked, "tokens": tokens, "reviews": reviews, "goes_on": goes_on, **{k: v for k, v in [("waves", self.waves[plan["id"]])] if v}}
+        return {"id": plan["id"], "task": self.tid.get(plan["id"]), "counts": counts, "tasks": len(members), "worked": worked, "tokens": tokens, "reviews": reviews, "goes_on": goes_on, **{k: v for k, v in [("waves", self.waves(plan))] if v}}
 
     def plans(self):
         return {"plans": [self.sums(r) for r in self.doc["runs"] if r["kind"] == "plan"]}

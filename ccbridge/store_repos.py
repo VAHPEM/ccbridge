@@ -7,10 +7,13 @@ anew under it and decides then, so the second finds what the first wrote. The ru
 file, no subprocess runs in the transaction."""
 import json
 import os
+import threading
 
 from . import repoaddr, repoid, repoid_rows
+from . import store_door_client
 
 _count = [0]                      # this process' own changes: `repoid.table` reads the rows again
+_mine = threading.local()         # `.changed`: this thread has changed the list since `moved` was asked
 KEPT = ("clones", "was", "left", "origin", "queue", "second", "names", "handed", "gone")
 
 
@@ -18,6 +21,12 @@ def changes():
     """What `repoid.table` keeps its rows by. Inside a transaction under way nothing is kept: it may be rolled back."""
     from . import store_tasks                               # here and below: it reads through this module
     return object() if store_tasks._now.tx is not None else _count[0]
+
+
+def moved():
+    """Has this thread changed the list since it was asked last? The core says so to its caller, whose own copy is old then."""
+    was, _mine.changed = getattr(_mine, "changed", False), False
+    return was
 
 
 def _row(r):
@@ -59,6 +68,7 @@ def change_in(tx, fn):
             tx.run("UPDATE repos SET path = coalesce(%(path)s, path), name = coalesce(%(name)s, name), doc = (doc - %(keys)s::text[]) || %(doc)s::jsonb "
                    "WHERE key = %(key)s", args)
     _count[0] += 1
+    _mine.changed = True
     return out
 
 
@@ -103,3 +113,6 @@ def find(tx, path):
     now = _read(tx)
     rid = repoid.Table(now).find(path)[0]
     return rid if rid in now else None
+
+
+store_door_client.wrap(globals())

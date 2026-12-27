@@ -116,7 +116,7 @@ def append(sender, to, text, *, re=None, urgent=False, kind="msg", subject=None,
         msg["subject"] = " ".join(str(subject).split())[:SUBJECT_MAX]
     if needs_reply:
         msg["needs_reply"] = list(dict.fromkeys(needs_reply))
-    if kind == "msg" and sender != orch_ident.SYSTEM:
+    if kind == "msg" and not orch_ident.is_system(sender):
         try:                            # the sender's open plans now (before the lock); a failure: no key, sent anyway
             from . import orch_owner
             msg["from_plans"] = orch_owner.open_plans_of(sender)
@@ -146,7 +146,7 @@ def store(msgs):
 def post(to, text, *, kind="system", urgent=False, re=None, subject=None, needs_reply=None, hold=None):
     """A message from ccbridge itself (other modules: heads-ups; a collision's root: `subject`, `needs_reply`, the identities that must answer in
     its thread). -> the stored message (`hold`: `append`)."""
-    return append(orch_ident.SYSTEM, to, text, re=re, urgent=urgent, kind=kind, subject=subject, needs_reply=needs_reply, hold=hold)
+    return append(orch_ident.notice(), to, text, re=re, urgent=urgent, kind=kind, subject=subject, needs_reply=needs_reply, hold=hold)
 
 
 def send(to, text, *, re=None, urgent=False, from_ve=False, why=None):
@@ -356,6 +356,12 @@ def inbox(me, *, peek=False, every=False, stats=None, show=None):
         if mark:
             _mark_locked(d, me, mark)
     return told(msgs)
+
+
+def system_marked(m):
+    """ccbridge itself signed it, or a command of this person's own did for it; another person's `bo:ccbridge` is Bo's word, whatever `kind` it says."""
+    who = m.get("from")
+    return who == orch_ident.SYSTEM or orch_ident.is_system(who) and orch_ident.person_of(who) == orch_ident.person()
 
 
 def ve_marked(m):

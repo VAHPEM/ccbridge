@@ -14,6 +14,7 @@ import json
 import os
 
 from . import jobs, jobtokens, tasks                 # `store_tasks` in the functions: `orch_tasks` loads this one with store=off too
+from . import store_door_client
 
 DEFAULT = "default"
 
@@ -92,9 +93,7 @@ def started(t, job, change, **fields):
 def facts(t):
     """What the files of the open attempt say, read before a transaction opens. {} when there is none, or they cannot be read: numbers for a
     statistic never stand in the way of a finish."""
-    from . import store_tasks
-    open_ = store_tasks.rows("SELECT extract(epoch FROM at)::float8 AS at, (doc ->> 'jobs')::int AS jobs FROM routes WHERE task_id = %(t)s AND ended IS NULL",
-                             {"t": t.id})
+    open_ = open_attempt(t.id)
     if not open_:
         return {}
     d, out = t.data, {}
@@ -109,6 +108,12 @@ def facts(t):
     except (OSError, ValueError, TypeError, KeyError, AttributeError):
         pass
     return out
+
+
+def open_attempt(tid):
+    from . import store_tasks
+    return store_tasks.rows("SELECT extract(epoch FROM at)::float8 AS at, (doc ->> 'jobs')::int AS jobs FROM routes WHERE task_id = %(t)s AND ended IS NULL",
+                            {"t": tid})
 
 
 def _seconds(m):
@@ -145,3 +150,6 @@ def _close(tx, tid, passed, what, failed=False):
 def end(tx, tid, state, what):
     """For `store_tasks`: the task is `state` now."""
     _close(tx, tid, True if state == "done" else None, what)
+
+
+store_door_client.wrap(globals())

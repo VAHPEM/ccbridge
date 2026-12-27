@@ -207,9 +207,9 @@ address (it has no sign-in)**. The template is `start/template/`; after a change
 
 ## Secrets beside the code, and `ship`
 
-**`ship` does not deploy yet.** It builds, scans, pushes and checks what is on main, then says that nothing was deployed. The
-part that gives it to the cluster (Flux) comes next; until then `up` brings a product up to date, as above. The whole plan:
-`docs/design/PRODUCTS-DEPLOY.md`.
+A product belongs either to `up`, as above, or to its main: then a merge brings the new version by itself, and a broken one goes
+back (next section, "A product that follows its main"). `ship` builds, scans, pushes and checks what is on main. When the product
+follows main, Flux brings it; else nothing is deployed. Why it is made like this: `docs/design/PRODUCTS-DEPLOY.md`.
 
 In a product's repository: `Dockerfile`, `deploy/values.yaml`, and if needed `deploy/secrets.sops.yaml` with `.sops.yaml`, and
 `deploy/holes.txt` (exceptions for the scan, as in `holes.txt` above).
@@ -236,12 +236,15 @@ it, a file in Git LFS is only its pointer, and a submodule stops. The first fail
 
 | Exit code | Stopped because | Next |
 |---|---|---|
-| 40 | main holds a file `deploy/HOLD` | take it away with a merge |
-| 41 | another ship of this product is running | wait |
+| 3 | the new version did not become ready, its check failed, or no copy could be made; the version before runs | repair, merge |
+| 4 | **it needs you**: the version before does not start either, or it runs and fails its `check` too, on data that the new one changed | `status hello`; a person decides: repair forward, or bring back the copy that the message names |
+| 40 | main holds a file `deploy/HOLD`, or its automatic is off | take it away with a merge; `auto hello on` |
+| 41 | another ship of this product is running, or an `up` | wait |
 | 42 | the commit is not in main, or main was rewritten after the last time | look at main; the message names the note to delete when it is right |
 | 43 | a file is missing, or a name or link in the commit leads out of it | repair, merge |
 | 44, 45 | the build or the scan failed | repair, merge; after new versions of packages: `ship hello --again` |
 | 46 | the secrets file or `deploy/values.yaml` is not right | repair, merge |
+| 47 | the release could not be packed or pushed | the message says it; it is tried again |
 | 1, 2 | something else on this machine; wrong words | the message says it |
 
 - A commit that failed by itself is not tried twice; `--again` does it, and builds with fresh base images. What may pass by
@@ -251,9 +254,79 @@ it, a file in Git LFS is only its pointer, and a submodule stops. The first fail
 - The notes lie in `~/.local/share/products/ship`: per product the last commit, its image and the result.
 
 **The timer**: `./products.sh ship --install` looks each minute at every product that follows its main, `--uninstall` takes it
-away. No product can follow yet, so `--install` refuses. It runs a copy of these scripts: `--install` again after a change of them. It
+away. While no product follows its main `--install` refuses. It runs a copy of these scripts: `--install` again after a change of them. It
 goes on without a login only after `loginctl enable-linger`; the output is in `journalctl --user -u products-ship`. A failure goes to
 Alertmanager (`PRODUCTS_ALERTS`, `http://127.0.0.1:9093` when not set) and ends after the repair. A timer that does not run cannot say so.
+
+## A product that follows its main
+
+What is merged into main runs some minutes later. Flux, three small controllers in the cluster, fetches what `ship` packed and
+does the upgrade with the same chart as `up`: first the copy, then the new version, then its `check`; when one of them fails, the
+version before comes back. The phone rings then, and stays quiet when all is well.
+
+| | The second person (needs no account here) | The person with `kubectl` |
+|---|---|---|
+| bring a version | merge into main | the same; or at once `./products.sh ship hello` |
+| look | the product's page; the phone when something is wrong | `./products.sh status hello`: commit live, commit on main, last result, last look |
+| go back | revert the commit, merge | the same; or at once `./products.sh back hello` |
+| stop the automatic | merge a file `deploy/HOLD`, later take it away | the same; or `./products.sh auto hello off`, later `on` |
+| change a secret | `sops edit deploy/secrets.sops.yaml`, merge | the same; or `./products.sh secrets hello`, merge |
+
+- **`back`** goes one version back, with the settings **and the secrets of then**; the data stays. A copy is made first. The next merge
+  brings main again, so revert the bad commit before it.
+- **`auto hello off`** stops the timer and Flux for this product. Then `up` may be used. `auto hello on` brings back what main
+  brought last, and drops what `up` changed. When `up` brought a folder or a database that this version does not know, it refuses: merge
+  the settings that run, then `unfollow hello` and `follow hello REPOSITORY --image DIGEST`. `back` only warns of it.
+- **What Flux does not see**: a version that is ready, and that `check` is content with, stays, also when it breaks an hour later.
+- **After going back** `ship` asks the version before its `check` once, because the new one may have changed the data. When the
+  product has no `check`, the message says that nobody asked: look at the product then.
+- **Only the state `runs` is success.** `status` also shows when the timer looked last; a timer that does not run cannot ring.
+
+**Flux, once**: `./products.sh flux install`. It makes a key of the cluster's own and prints the public half (later: `flux key`). For
+each product with secrets, add this to `age:` in `.sops.yaml` after a comma, run the `sops updatekeys` that it names, commit, merge.
+Your own private key never goes into the cluster.
+
+**A new product**: its repository with a `Dockerfile` and `deploy/values.yaml` (without `image`), then
+
+    ./products.sh follow hello REPOSITORY
+    ./products.sh ship --install                  # the timer, when it is not there yet
+
+**A product that `up` made** changes its owner without loss. First only the version that already runs goes to Flux:
+
+    ./products.sh dump hello                                     # and see that the copy is new
+    ./products.sh follow hello REPOSITORY --image DIGEST         # leave --image away: it names the one that runs, and does nothing
+
+It refuses when `deploy/values.yaml` on main is not what runs now, and names the settings that differ. The pod starts anew once. It
+compares the volumes and the password of the database before and after. When something is wrong, the automatic is off and it prints the
+way back; when only the copy failed, repair that and go on with `auto hello on`; when that fails too, the automatic
+is off again. It compares with the data from before the first try. After "A VOLUME OR THE PASSWORD IS NOT THE SAME" look first:
+the next `auto hello on` takes the data as it is. When `follow` itself was cut off, run it again: it goes on, with the same comparison (the timer makes it too, and rings
+when something differs). Until Flux has a good version, `ship` does not bring main: a broken main would have nothing to go back to.
+The secrets file comes later, in a merge of its own, with the names that the secrets have now.
+
+**Give a product back to `up`**: `auto hello off`, then `unfollow hello`. It runs on. `remove hello` works for both kinds.
+
+**Take Flux away**: both commands above for each product, then `./products.sh ship --uninstall` and `./products.sh flux remove`. It
+refuses while a product still belongs to Flux. The products run on, and `up` owns them. The cluster's key stays.
+
+**Bring a copy back** into a product that follows main: `auto hello off` first, so that nothing starts it meanwhile, and `dump hello`.
+Then as described above for files; before a dump of the database the database must be **empty**, because `pg_restore --clean` drops only
+what is in the dump. At the end `auto hello on`.
+
+**After a lost disk**: `admin.sh`, your key from its copy, `flux install`, the new public key into each product's `.sops.yaml` (above),
+merge, `follow` and `ship` for each product, then the dumps and files.
+
+**A newer Flux**, by hand, about three times a year and before a new minor version of k3s:
+
+1. Version and SHA-256 of the program in `sealed.py` (Renovate offers both; the sums are also in the release's list).
+2. Make `flux/install.yaml` anew with the command that stands at the top of `flux/kustomization.yaml`; put the new versions and digests there.
+3. Read the difference, above all rights and arguments. Run `python3 -m unittest tests.test_products_flux`, then `try/flux.sh`.
+4. `./products.sh flux install`.
+
+**Who may do what**: the controllers are not administrators. They can only act as the account `deployer`, which has rights in the
+products that follow main and may delete no volume, no database, no secret and no namespace. They reach no internet address, only the
+cluster and its registry. The registry has no password, but a push alone changes nothing: a release counts only by the digest that
+somebody with `kubectl` rights wrote down. `try/flux.sh` shows all this in a cluster of its own that it throws away.
 
 ## Extra parts, beyond what k3s brings (Traefik, storage class, DNS, metrics)
 
@@ -262,6 +335,8 @@ Alertmanager (`PRODUCTS_ALERTS`, `http://127.0.0.1:9093` when not set) and ends 
 | registry (one pod, 32 MB) | an image built here runs here without administrator rights |
 | three forwarders (systemd, idle without use) | loopback is closed to pods, and cluster addresses to the user's tools |
 | Grype (one program in your own folder) | looks for known holes in an image before the registry gets it |
+| Flux (three controllers), only after `flux install` | brings what was merged, and goes back |
+| flux, sops, age (programs in your own folder) | pack a release, encrypt secrets, make keys |
 | helm (one program in your own folder) | renders the chart, notes what is installed, makes the last dump before a delete |
 
 There is no database operator: one small PostgreSQL per product and a nightly job do the same here.

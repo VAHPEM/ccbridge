@@ -5,19 +5,23 @@
 `SET ROLE factory_owner`: this module alone holds that text. Only `ccbridge store migrate` runs it (and `store start` on a database
 that is still empty), never a normal command on the fly. `make_product()` runs as `dbadmin`, who is no superuser."""
 import base64
+import contextlib
 import hashlib
 import hmac
 import re
 import secrets
+import time
 
-from . import __version__, orch_base, store, store_schema
+from . import __version__, orch_base, store, store_schema, store_schema_door
 
 LOCK = 0x63636264               # the advisory lock of migrations
+PATIENCE, PAUSE = 10.0, 0.2     # s a migration tries to have its tables; s between two tries
+QUIET = {5: "SHARE ROW EXCLUSIVE"}                              # a migration that changes no table lets readers on; any other: nobody
 RESTORE_POINT = "SELECT pg_create_restore_point('before_migration_v%d')"      # as the superuser, before a migration
 IMPORT_POINT = "SELECT pg_create_restore_point('before_store_import')"
 NAME_RE = re.compile(r"[a-z][a-z0-9_]{0,40}")
 RESERVED = ("postgres", "template0", "template1", "factory_owner", "all", "none", "public", "replication", "sameuser", "samerole",
-            "samegroup", "user") + store_schema.LOGINS
+            "samegroup", "user", store_schema_door.ROLE) + store_schema.LOGINS
 
 
 def verifier(password, salt=None, rounds=4096):
@@ -53,6 +57,8 @@ def migrate(before=None):
         todo = [m for m in store_schema.MIGRATIONS if m[0] > had]
         if todo and had and before:
             before(had)
+        if any(n == 5 for n, _ in todo):
+            _door_role(c)
         for n, sql in todo:
             if _apply(c, n, sql):
                 done.append(n)
@@ -61,8 +67,62 @@ def migrate(before=None):
         c.close()
 
 
+def _door_role(c):
+    """The role of migration 5, which `factory_owner` cannot make: the server's, so one that another database of it made is there already."""
+    def there():
+        k = c.cursor()
+        k.execute("SELECT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = %s) AND pg_has_role('factory', %s, 'SET')", (store_schema_door.ROLE,) * 2)
+        yes = k.fetchone()[0]
+        c.rollback()
+        return yes
+    try:
+        if there():
+            return
+    except store.client().Error:                                # `pg_has_role` knows no such role
+        c.rollback()
+    d = store.open_connection("dbadmin", "postgres")
+    try:
+        d.autocommit = True
+        for sql in store_schema_door.MAKE:
+            with contextlib.suppress(store.client().errors.DuplicateObject):
+                d.cursor().execute(sql)
+    except store.client().Error as e:
+        raise store.StoreError(f"the role {store_schema_door.ROLE} could not be made, the store is unchanged: {str(e).strip().splitlines()[0]}") from e
+    finally:
+        d.close()
+
+
+class _Busy(Exception):
+    """Somebody holds one of the tables."""
+
+
 def _apply(c, n, sql):
-    """One migration, one transaction; False when another `migrate` was faster."""
+    """One migration, one transaction; False when another `migrate` was faster. It never waits for a table: whoever waits for one stops all that
+    come after, so it asks for all of them at once, lets go, and asks again for `PATIENCE` s."""
+    end = time.monotonic() + PATIENCE
+    while True:
+        try:
+            return _once(c, n, sql)
+        except _Busy:
+            if time.monotonic() >= end:
+                raise store.StoreError(f"migration {n} was not begun, the store stays at version {n - 1}: for {PATIENCE:.0f} s somebody held one of "
+                                       "its tables (a dump, a long job of the store): try again when that is over") from None
+        time.sleep(PAUSE)
+
+
+def _take(k, n):
+    """All tables of the store, or none of them: `_Busy`."""
+    k.execute("SELECT string_agg(format('%I.%I', schemaname, tablename), ', ' ORDER BY tablename) FROM pg_tables WHERE schemaname = 'public'")
+    tables = k.fetchone()[0]
+    if tables:
+        try:
+            k.execute(f"LOCK TABLE {tables} IN {QUIET.get(n, 'ACCESS EXCLUSIVE')} MODE NOWAIT")
+        except store.client().errors.LockNotAvailable:
+            k.connection.rollback()
+            raise _Busy() from None
+
+
+def _once(c, n, sql):
     pg = store.client()
     try:
         k = c.cursor()
@@ -79,6 +139,8 @@ def _apply(c, n, sql):
             return False
         if have != n - 1:
             raise store.StoreError(f"migration {n} needs version {n - 1}, the store is version {have}")
+        _take(k, n)
+        k.execute("SET LOCAL lock_timeout = '2s'")
         k.execute(sql)
         k.execute("INSERT INTO migrations (version, ccbridge) VALUES (%s, %s)", (n, __version__))
         c.commit()

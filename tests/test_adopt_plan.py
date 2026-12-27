@@ -92,7 +92,7 @@ def test_adopt_plan_decisions_entry_and_posts(home, monkeypatch):
     sent = orch_comm.read_all()
     tos = sorted(t for m in sent for t in m["to"])
     assert tos == ["ccbridge/p1", "repo:repoA"]
-    assert all(m["from"] == orch_ident.SYSTEM and f"plan {p.id} was adopted by ccbridge/p2" in m["text"] for m in sent)
+    assert all(orch_ident.is_system(m["from"]) and f"plan {p.id} was adopted by ccbridge/p2" in m["text"] for m in sent)
 
 
 def test_adopt_plan_other_repo_refused_bytes_unchanged(home, monkeypatch, capsys):

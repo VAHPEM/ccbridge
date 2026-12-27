@@ -9,7 +9,7 @@ import re
 
 _ID = "[^/]+"
 _ROWS = r"""
-own      -            store/freeze(\.lock|\.tmp\d+)?
+own      -            store/freeze(\.lock|\.alive|\.tmp\d+)?
 own      -            (before-store|replaced)-[^/]+/.+
 
 table    task         tasks/ID/task\.json

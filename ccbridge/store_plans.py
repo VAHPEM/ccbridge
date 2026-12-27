@@ -6,8 +6,11 @@ A `needs-ve` row names its task and plan and no person: it belongs to whoever ow
 `plan give`, and only that person closes it (`check_done`). Hidden: the tasks of a forgotten repository (`termforget`, `termdelete`, back with
 `termback`) and one whose first start was undone (`orch_reqtasks.first_start`); names and numbers are never given again."""
 import copy
+import hashlib
+import secrets
 
 from . import store, store_people, store_tasks, watch_round
+from . import store_door_client
 from .store_spool import clean
 
 
@@ -87,25 +90,46 @@ def finding(t, rev, f, res):
 
 
 # --- what waits for a person -------------------------------------------------------------------------------------------
+def ask_ref(key, loaded=False):
+    """A new `ref` for a row of the question `key` (`<person>/Q12/<task>`): "ask:" and 32 hex digits, the only form a caller of the door may
+    write (`store_schema_door`). The first half says which question it is (`same_ask`); the second is random, for a ref is there once in the
+    whole table: nobody can take the next one first, and a question that waits again gets a row beside its closed one. `loaded`:
+    the import's, the same for the same file, and in a form no caller may write."""
+    return f"ask:{_digest(key)}" + (":import" if loaded else secrets.token_hex(8))
+
+
+def _digest(key):
+    return hashlib.sha256(key.encode("utf-8", "replace")).hexdigest()[:16]
+
+
+def same_ask(ref, key):
+    return ref.startswith("ask:" + _digest(key))
+
+
+def ask_start(ref):
+    """What every row of the question with the loaded `ref` begins with: a task can wait with several. "" for a ref that names no question."""
+    return ref[:-len(":import")] if ref.startswith("ask:") and ref.endswith(":import") else ""
+
+
 def ask(t, asks):
-    """`askq_mark.renew`: `asks` {ref: question} are what `t` asks Ve now. Each has one row `needs-ve`, however often this is called; the
-    other open rows of `ask-ve` about `t` are closed."""
+    """`askq_mark.renew`: `asks` {key (`ask_ref`): question} are what `t` asks Ve now. Each has one open row `needs-ve`, however often this
+    is called; the other open rows of `ask-ve` about `t` are closed."""
     with store_tasks.transaction() as tx:
         row = store_tasks.locked_row(t)
-        tx.run("UPDATE events SET closed_at = now(), closed_by = %(by)s WHERE closed_at IS NULL AND kind = 'needs-ve' AND task_id = %(id)s "
-               "AND ref LIKE 'ask:%%' AND NOT ref = ANY(%(refs)s)", {"by": tx._actor, "id": t.id, "refs": list(asks)})
-        for ref, question in asks.items():
-            if tx.one("SELECT id FROM events WHERE ref = %(ref)s AND kind = 'needs-ve' LIMIT 1", {"ref": ref}) is None:
-                store_tasks.event(tx, row, "needs-ve", question, to_role="ve", trust="orchestrator", person=None, ref=ref)
-            else:                                           # it names this task again (`ask note --task`)
-                tx.run("UPDATE events SET closed_at = NULL, closed_by = NULL WHERE ref = %(ref)s AND kind = 'needs-ve' AND closed_at IS NOT NULL",
-                       {"ref": ref})
+        had = tx.all("SELECT ref, closed_at IS NULL AS open FROM events WHERE task_id = %(id)s AND kind = 'needs-ve' AND ref LIKE 'ask:%%'", {"id": t.id})
+        old = [r["ref"] for r in had if r["open"] and not any(same_ask(r["ref"], k) for k in asks)]
+        if old:
+            tx.run("UPDATE events SET closed_at = now(), closed_by = %(by)s WHERE closed_at IS NULL AND kind = 'needs-ve' AND task_id = %(id)s "
+                   "AND ref = ANY(%(refs)s)", {"by": tx._actor, "id": t.id, "refs": old})
+        for key, question in asks.items():
+            if not any(r["open"] and same_ask(r["ref"], key) for r in had):     # new, or it names this task again (`ask note --task`)
+                store_tasks.event(tx, row, "needs-ve", question, to_role="ve", trust="orchestrator", person=None, ref=ask_ref(key))
 
 
 def check_done(tx, ident):
     """For `log --done` (`store_intake.done`), first in its transaction (the task's row, then the line's, as `ask` locks them): an open line
     about a plan or task is closed only by the person it belongs to now; one that names neither, by anybody. -> (ref, id of the
-    plan or task) when it is a question of `task ask-ve`, which `askq_mark.line_done` withdraws then; else None."""
+    plan or task) when it is a question of `task ask-ve`, which `askq_mark.line_done` withdraws; else None."""
     look = "SELECT coalesce(task_id, plan_id) AS about, ref FROM events WHERE id = %(id)s AND kind = 'needs-ve' AND closed_at IS NULL"
     e = tx.one(look, {"id": ident})
     row = tx.one("SELECT t.id, t.kind, t.title, t.plan_id, t.repo, t.person, p.name FROM tasks t JOIN people p "
@@ -185,3 +209,6 @@ def forgotten(ids=None):
         return {r["id"]: r["repo"] for r in store_tasks.rows("SELECT id, doc ->> 'repo' AS repo FROM tasks WHERE hidden_why = 'forgotten' ORDER BY id")}
     return {r["id"]: (r["repo"], r["why"]) for r in store_tasks.rows(
         "SELECT id, doc ->> 'repo' AS repo, hidden_why AS why FROM tasks WHERE id = ANY(%(ids)s)", {"ids": list(ids)})}
+
+
+store_door_client.wrap(globals())

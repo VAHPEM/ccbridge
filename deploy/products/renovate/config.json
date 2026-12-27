@@ -50,6 +50,11 @@
       "defaultRegistryUrlTemplate": "https://api.github.com/repos/FiloSottile/age/releases?per_page=100",
       "transformTemplates": ["{\"releases\": [$[draft=false and prerelease=false].{\"version\": tag_name, \"releaseTimestamp\": published_at, \"changelogUrl\": html_url, \"digest\": $substringAfter(assets[digest and $contains(name, /-linux-amd64\\.tar\\.gz$/)].digest, \"sha256:\")}]}"]
     },
+    "flux": {
+      "description": "One offer for all of Flux: the three controllers in flux/ belong to the release of the program.",
+      "defaultRegistryUrlTemplate": "https://api.github.com/repos/fluxcd/flux2/releases?per_page=100",
+      "transformTemplates": ["{\"releases\": [$[draft=false and prerelease=false].{\"version\": tag_name, \"releaseTimestamp\": published_at, \"changelogUrl\": html_url, \"digest\": $substringAfter(assets[digest and $contains(name, /_linux_amd64\\.tar\\.gz$/)].digest, \"sha256:\")}]}"]
+    },
     "k3d": {
       "defaultRegistryUrlTemplate": "https://api.github.com/repos/k3d-io/k3d/releases?per_page=100",
       "transformTemplates": ["{\"releases\": [$[draft=false and prerelease=false].{\"version\": tag_name, \"releaseTimestamp\": published_at, \"changelogUrl\": html_url, \"digest\": $substringAfter(assets[digest and name=\"k3d-linux-amd64\"].digest, \"sha256:\")}]}"]
@@ -99,6 +104,14 @@
       "matchStrings": ["\\nAGE_VERSION, AGE_SHA256 = \"(?<currentValue>v[^\"]+)\", \"(?<currentDigest>[0-9a-f]{64})\""],
       "depNameTemplate": "age",
       "datasourceTemplate": "custom.age"
+    },
+    {
+      "customType": "regex",
+      "description": "flux, and with it the controllers: deploy/products/README.md, \"A newer Flux\", says what to change together",
+      "managerFilePatterns": ["/^deploy/products/sealed\\.py$/"],
+      "matchStrings": ["\\nFLUX_VERSION, FLUX_SHA256 = \"(?<currentValue>v[^\"]+)\", \"(?<currentDigest>[0-9a-f]{64})\""],
+      "depNameTemplate": "flux",
+      "datasourceTemplate": "custom.flux"
     },
     {
       "customType": "regex",

@@ -9,11 +9,12 @@ import sys
 from pathlib import Path
 
 UNIT = "products-ship"
-PARTS = ("products.sh", "scan.py", "sealed.py", "ship.py", "ship_timer.py", "chart")
+PARTS = ("products.sh", "cluster.py", "controllers.py", "deploy.py", "follow.py", "release.py", "scan.py", "sealed.py", "ship.py", "ship_base.py", "ship_git.py", "ship_tell.py", "ship_timer.py",
+         "chart", "flux")
 PROGRAMS = ("bash", "python3", "git", "docker", "kubectl", "curl")
 # What the person's settings say about the place goes along; nothing else of the account does.
 KEPT = ("KUBECONFIG", "DOCKER_HOST", "DOCKER_CONTEXT", "DOCKER_CONFIG", "PRODUCTS_SHARE", "PRODUCTS_DUMPS", "PRODUCTS_REGISTRY",
-        "PRODUCTS_ALERTS", "PRODUCTS_HELM", "PRODUCTS_GRYPE", "PRODUCTS_SOPS")
+        "PRODUCTS_ALERTS", "PRODUCTS_HELM", "PRODUCTS_GRYPE", "PRODUCTS_SOPS", "PRODUCTS_FLUX")
 TIMER = """[Unit]
 Description=Look each minute whether a product has a new version on main
 

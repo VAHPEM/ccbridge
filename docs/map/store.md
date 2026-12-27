@@ -242,3 +242,25 @@ The PostgreSQL store.
 - `line` = an orchestrator's line as an event;
 - `done` = `log --done`.
 - Tests `tests/test_store_intake.py`
+
+## `ccbridge/store_door.py` / `store_door_client.py` / `store_door_list.py` / `store_door_rights.py` / `store_schema_door.py` / `store_door_worker.py` / `store_door_wire.py` / `store_door_switch.py`
+
+- the door (`docs/design/STORE.md` 3.2, "The door, as built"): with config `door` on (needs `store=on` and a store at version 5) commands, panes and rounds call the store's functions in the
+  board server, over `H/run/door.sock`, and open no connection and read no password;
+- **a new public function of a store module that writes, or asks the database, goes into `store_door_list` with its kind and checks, or among its exceptions with a reason**;
+- the core sets `actor` and `person` from the account the kernel names; what a caller says about itself is refused when wrong, never corrected;
+- **whose row may be written is decided by the database** (`store_schema_door`, migration 5): the door's transactions have the role `factory_door`, which may write only the columns granted
+  to it, and a trigger `door` on each such table judges the row before and after for the caller's person. A new table or column is refused until it has a rule there;
+- a change is saved only on the caller's `commit`; a lost answer is settled by the transaction's id, never by sending again.
+- Tests `tests/test_store_door*.py`, on `tests/door_case.py`; `STORE_TESTS_DOOR=1` sends the callers' other store tests through the door
+
+## `ccbridge/store_version.py`
+
+- a store older than this code (`docs/design/STORE.md` 2.3, "The order for a new version"): `store.check_version` takes `store.OLDEST` to `store.LATEST`;
+- `fits` = what config `door` needs, `may_switch` = `ccbridge config door=on`, `known` = asked by the core until it was true once, `older` / `doctor_rows` = the note.
+- Tests `tests/test_store_door_version.py`; `STORE_TESTS_VERSION=4` makes every store test's database at version 4
+
+## `ccbridge/store_jobrows.py` / `store_taskrows.py` / `store_pagerows.py` / `store_jobwriter.py`
+
+- the plain questions of `store_jobs`, `store_tasks` and `store_board`, by themselves so that a caller of the door keeps its round's looks;
+- `JobWriter`, a runner's own writer

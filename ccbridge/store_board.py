@@ -9,7 +9,7 @@
 import json
 import threading
 
-from . import jobs as jobs_, store_eureka, store_holds, store_jobs, store_merge, store_people, store_spool, store_tasks, watch_round
+from . import jobs as jobs_, store_eureka, store_holds, store_jobrows, store_jobs, store_merge, store_pagerows, store_spool, store_taskrows, store_tasks, watch_round
 
 _books_read = {}            # (server, database, task) -> ((its last note's id, how many, when), the book)
 _looks = threading.local()
@@ -52,7 +52,7 @@ def _tasks():
         if have is not None:
             out[i] = _of("task", i, have[1], base=base)
     left = [i for i in ids if i not in out]             # no round; or another thread's new connection emptied `_docs` just now
-    for r in store_tasks.rows("SELECT id, (doc - 'review_need')::text AS doc FROM tasks WHERE id = ANY(%(ids)s)", {"ids": left}) if left else ():
+    for r in store_taskrows.documents(left) if left else ():
         out[r["id"]] = _of("task", r["id"], r["doc"])
     return {i: out[i] for i in ids if i in out}
 
@@ -64,15 +64,13 @@ def tasks():
 
 def away(run):
     """The run `run` (its folder's name, a task's id but for few) belongs to a task, and to none on this person's lists."""
-    got = {r["id"] for r in store_tasks.rows("SELECT id FROM tasks WHERE id = %(run)s OR right(beacon_run, length(%(run)s) + 1) = '/' || %(run)s",
-                                             {"run": run})}
+    got = set(store_pagerows.of_run(run))
     return bool(got) and not got & set(tasks())
 
 
 def _books():
     """{task: (its last note's id, how many, when)} of the decisions books."""
-    return _kept("board.books", lambda: {r["owner"]: (r["last"], r["n"], r["at"]) for r in store_tasks.rows(
-        "SELECT owner, max(id) AS last, count(*) AS n, extract(epoch FROM max(at))::float8 AS at FROM notes WHERE book = 'decisions' GROUP BY owner")})
+    return _kept("board.books", lambda: {r["owner"]: (r["last"], r["n"], r["at"]) for r in store_pagerows.books()})
 
 
 def logged_at(tid):
@@ -84,7 +82,7 @@ def marks(tid):
     """`store_plans.marks`, the same way."""
     def make():
         out = {}
-        for r in store_tasks.rows("SELECT DISTINCT ON (task_id, step) task_id, step, doc FROM decisions ORDER BY task_id, step, rev DESC"):
+        for r in store_pagerows.marks():
             out.setdefault(r["task_id"], {})[r["step"]] = r["doc"]
         return out
     return _kept("board.marks", make).get(tid) or {}
@@ -92,8 +90,7 @@ def marks(tid):
 
 def need(tid):
     """`store_plans.need`, the same way."""
-    return _kept("board.needs", lambda: {r["id"]: r["need"] for r in store_tasks.rows(
-        "SELECT id, doc -> 'review_need' AS need FROM tasks WHERE doc ? 'review_need'")}).get(tid) or {}
+    return _kept("board.needs", lambda: {r["id"]: r["need"] for r in store_pagerows.needs()}).get(tid) or {}
 
 
 def _logs():
@@ -104,8 +101,7 @@ def _logs():
     seen = {i: seen[i] for i in tasks() if i in seen}
     out = {i: have for i, v in seen.items() if (have := _books_read.get((*base, i))) and have[0] == v}    # held here: another thread may empty `_books_read` now
     old = [i for i in seen if i not in out]
-    for r in store_tasks.rows("SELECT owner, string_agg(body, '' ORDER BY id) AS body FROM notes WHERE book = 'decisions' AND owner = ANY(%(ids)s) "
-                              "GROUP BY owner", {"ids": old}) if old else ():
+    for r in store_pagerows.whole_books("decisions", old) if old else ():
         out[r["owner"]] = _books_read[(*base, r["owner"])] = (seen[r["owner"]], r["body"])
     return out
 
@@ -118,10 +114,8 @@ def log(tid):
 def texts(ids):
     """{task: {"spec": its newest one, "progress": the whole book}} as `Task.read` gives them, of the tasks `ids` that have any; two questions."""
     out, ids = {}, list(ids)
-    for name, sql in (("spec", "SELECT DISTINCT ON (owner) owner, body FROM texts WHERE name = 'spec' AND owner = ANY(%(ids)s) ORDER BY owner, rev DESC"),
-                      ("progress", "SELECT owner, string_agg(body, '' ORDER BY id) AS body FROM notes WHERE book = 'progress' AND owner = ANY(%(ids)s) "
-                                   "GROUP BY owner")):
-        for r in store_tasks.rows(sql, {"ids": ids}) if ids else ():
+    for name, got in (("spec", store_pagerows.newest_texts("spec", ids)), ("progress", store_pagerows.whole_books("progress", ids))) if ids else ():
+        for r in got:
             out.setdefault(r["owner"], {})[name] = r["body"]
     return out
 
@@ -129,9 +123,7 @@ def texts(ids):
 def revisions():
     """{task: a value that changes with its document, its texts, its books and its jobs}, in a fixed number of questions (`store_live`)."""
     seen = store_tasks._seen()[1] or {}
-    said = {r["owner"]: (r["texts"], r["notes"]) for r in store_tasks.rows(
-        "SELECT owner, max(n) FILTER (WHERE t) AS texts, max(n) FILTER (WHERE NOT t) AS notes FROM (SELECT owner, sum(rev) AS n, true AS t FROM texts "
-        "GROUP BY owner UNION ALL SELECT owner, max(id), false FROM notes GROUP BY owner) x GROUP BY owner")}
+    said = {r["owner"]: (r["texts"], r["notes"]) for r in store_pagerows.written()}
     jobs = store_jobs._seen() or {}
     return {i: (seen.get(i), said.get(i), tuple(jobs.get(j) for j in d.get("jobs") or () if isinstance(j, str))) for i, d in tasks().items()}
 
@@ -186,10 +178,7 @@ def _kin():
     (`runner.chrome_fields`) and of the jobs whose meta has no end (`jobtokens._next`; a lost one's too)."""
     keys = "beacon_run", "session_id"
     runs = {d.get(keys[0]) for d in tasks().values() if d.get("status") not in store_tasks.FINAL and isinstance(d.get(keys[0]), str)}
-    without_end = "j.doc->>'{0}' IN (SELECT o.doc->>'{0}' FROM jobs o WHERE o.doc->>'ended_ts' IS NULL)".format
-    got = store_jobs._keep(store_jobs._rows(
-        f"SELECT {store_jobs.DOC} FROM jobs j WHERE j.doc->>'beacon_run' = ANY(%(runs)s) OR {' OR '.join(map(without_end, keys))} "
-        "ORDER BY j.id COLLATE \"C\"", {"runs": sorted(runs)}))
+    got = store_jobs._keep(store_jobs._rows(store_jobrows.linked, sorted(runs)))
     metas = {i: json.loads(v[2]) for i, v in got.items()}
     out = {(keys[0], r): [] for r in runs}
     out.update({(k, m[k]): [] for m in metas.values() if m.get("ended_ts") is None for k in keys if isinstance(m.get(k), str)})
@@ -277,22 +266,13 @@ def queue_events():
     """{queue: its log as `events.log` had it} of the queues on this person's lists, in one question."""
     names = {i: n for n, r in store_merge._all().items() if store_merge._shown(r) for i in [r["key"][len(store_merge.HEAD):]]}
     out = {n: [] for n in names.values()}
-    for r in store_tasks.rows("SELECT repo, at, text FROM events WHERE kind = 'merge' AND from_role = 'merge_queue' AND repo = ANY(%(r)s) ORDER BY id",
-                              {"r": list(names)}) if names else ():
+    for r in store_pagerows.merges(list(names)) if names else ():
         out[names[r["repo"]]].append(f"{r['at'].astimezone().strftime('%Y-%m-%dT%H:%M:%S%z')} {r['text']}")
     return {n: "\n".join(ls) for n, ls in out.items()}
 
 
 def said(since, kinds):
-    """The `ccbridge log` lines of `kinds` (a task's own question, `ask-ve`, is in its document), oldest first; a line's time is whole seconds."""
-    return store_tasks.rows(
-        "SELECT e.id, e.kind, floor(extract(epoch FROM e.at))::float8 AS at, e.actor, e.text, e.closed_at IS NULL AS open, coalesce(e.task_id, e.plan_id) "
-        "AS about, coalesce(r.path, e.repo) AS path FROM events e LEFT JOIN repos r ON r.key = e.repo WHERE e.kind = ANY(%(kinds)s) "
-        "AND e.at >= to_timestamp(%(since)s) AND NOT starts_with(coalesce(e.ref, ''), 'ask:') "
-        f"AND {store_people.sees_sql('e.repo')} AND (e.repo IS NOT NULL OR coalesce(e.person, %(person)s) = %(person)s) "
-        "AND NOT EXISTS (SELECT 1 FROM tasks t WHERE t.id IN (e.task_id, e.plan_id) AND NOT "
-        f"(t.hidden_at IS NULL AND {store_people.sees_sql('t.repo')})) ORDER BY e.id",
-        {"kinds": list(kinds), "since": since, "person": store_people.viewer()})
+    return store_pagerows.said(since, list(kinds))
 
 
 def eureka(kind):

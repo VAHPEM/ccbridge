@@ -23,6 +23,7 @@
 import json
 
 from . import orch_ident, store, store_tasks
+from . import store_door_client
 from .store_spool import clean
 
 
@@ -109,7 +110,7 @@ def move(reader, fn):
     with store_tasks.transaction() as tx:
         row, made = _locked(tx, "INSERT INTO cursors (reader, doc, at) VALUES (%(k)s, 'null', now()) ON CONFLICT DO NOTHING", _PLACE, reader)
         old = dict(row, doc=json.loads(row["doc"]))
-        new = fn(dict(row, doc=json.loads(row["doc"])))
+        new = fn(dict(row, doc=json.loads(row["doc"]), **({"at": 0.0} if made else {})))
         if new is None:
             if made:
                 tx.run("DELETE FROM cursors WHERE reader = %(k)s", {"k": reader})
@@ -125,3 +126,6 @@ def drop_old(beginning, seconds):
     with store_tasks.transaction() as tx:
         return tx.run("DELETE FROM cursors WHERE starts_with(reader, %(b)s) AND at < now() - make_interval(secs => %(s)s)",
                       {"b": beginning, "s": seconds})
+
+
+store_door_client.wrap(globals())

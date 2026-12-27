@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
 """Ve's answer reaches the orchestrator that owns the question, once per conversation until it was taken (`askq_wait`), and `task ask-ve`
 is an entry of the same queue (`askq_mark`). Store off and on; panes are names, no real one."""
+import contextlib
 import os
 import pwd
 import types
@@ -376,14 +377,14 @@ def test_askq_works_with_store_off(alone):
 
 @pytest.mark.parametrize("alone", ["store_tasks_plans"], indirect=True)
 def test_askq_works_with_store_on(alone):
-    from ccbridge import store_kv, store_tasks
+    from ccbridge import store_kv, store_plans, store_tasks
     assert tasks.on()
     rows = lambda: store_tasks.rows("SELECT ref, text, closed_at IS NULL AS open FROM events WHERE kind = 'needs-ve' ORDER BY id")  # noqa: E731
     t = way(alone)
     for _ in range(2):
         askq_mark._copied.clear()
         askq_mark.settle()
-    assert [(r["ref"], r["open"]) for r in rows()] == [(f"ask:ve/Q1/{t.id}", False)]
+    assert [r["open"] for r in rows()] == [False] and store_plans.same_ask(rows()[0]["ref"], f"ve/Q1/{t.id}")
     assert store_kv.read(store_kv.mine("askq/Q1")) == askq.get("Q1")
     # one that only the file has (the hook wrote it, or the server was away): it comes under its own id, once
     home = config.home()
@@ -392,5 +393,61 @@ def test_askq_works_with_store_on(alone):
     for _ in range(3):
         askq_mark.settle()
     assert store_kv.read(store_kv.mine("askq/Q2"))["text"] == "Which host?" and set(store_kv.under(store_kv.mine("askq/"))) == {"ve/askq/Q1", "ve/askq/Q2"}
-    assert [(r["ref"], r["text"], r["open"]) for r in rows()][1:] == [(f"ask:ve/Q2/{t.id}", "Which host?", True)]
+    assert [(r["text"], r["open"]) for r in rows()][1:] == [("Which host?", True)] and store_plans.same_ask(rows()[1]["ref"], f"ve/Q2/{t.id}")
     assert t.data["needs_ve"]["ids"] == ["Q2"]
+
+
+def test_askq_works_through_the_store_door(tmp_path, monkeypatch):
+    """The core judges each row: the queue's own are of a form it takes, a closed one is never opened again, and `log --done` withdraws here."""
+    import door_case
+    from ccbridge import store_door_switch, store_kv, store_plans, store_tasks
+    monkeypatch.setenv("STORE_TESTS_DOOR", "1")
+    made = off_on("store_tasks_plans", tmp_path, monkeypatch)
+    w = next(made)  # noqa: F811
+    try:
+        assert tasks.on() and store_door_switch.away()
+        t = way(w)
+        qid = askq.add("Which key?", task=t.id)[0]["id"]
+        rows = lambda: store_tasks.rows("SELECT id, ref, closed_at IS NULL AS open FROM events WHERE kind = 'needs-ve' AND text = 'Which key?' ORDER BY id")  # noqa: E731
+        u = w.task("second", tasks.Task(config.tasks_dir() / t.data["plan"]), status="active")
+        askq.note(qid, task=u.id)
+        assert "needs_ve" not in t.data and [r["open"] for r in rows()] == [False, True]
+        askq.note(qid, task=t.id)                                      # back again: a new row, the closed one stays closed
+        got = rows()
+        assert [r["open"] for r in got] == [False, False, True] and all(store_plans.same_ask(got[i]["ref"], f"ve/{qid}/{t.id}") for i in (0, 2))
+        assert t.data["needs_ve"]["ids"] == [qid] and "needs_ve" not in u.data
+        assert store_intake.done(got[2]["id"], "ve") == ("Which key?", True)
+        assert askq.get(qid)["state"] == "withdrawn" and "needs_ve" not in t.data and not any(r["open"] for r in rows())
+        with store_door_switch.core_thread():                          # what another person had asked about a plan that was given here
+            store_kv.change("ana/askq/Q1", lambda _old: {"id": "Q1", "plan": t.data["plan"]})
+        assert [c["id"] for c in store_kv.questions([t.data["plan"]], but="ve")] == ["Q1"]
+    finally:
+        with contextlib.suppress(StopIteration):
+            next(made)
+
+
+@pytest.mark.parametrize("alone", ["store_tasks_plans"], indirect=True)
+@pytest.mark.parametrize("nth", [1, 3])
+def test_askq_log_done_cut_in_half_is_finished_by_the_next(alone, monkeypatch, nth):
+    """The store goes away before the question is withdrawn, or after it (the look between them, of `askq.close`, is not raised): the line is not closed over an open question, and the same command
+    finishes it; no second row was written for the question."""
+    from ccbridge import store
+    _p, t = own(alone, "active")
+    t.ask_ve("Which port?")
+    rows = lambda: store_tasks.rows("SELECT id, closed_at IS NULL AS open FROM events WHERE kind = 'needs-ve' ORDER BY id")  # noqa: E731
+    row = rows()[0]["id"]
+    real, calls = askq_mark.renew, []
+
+    def renew(tid):
+        calls.append(tid)
+        if len(calls) == nth:
+            raise store.Down("the core is away")
+        return real(tid)
+    with monkeypatch.context() as m:
+        m.setattr(askq_mark, "renew", renew)
+        with pytest.raises(store.Down):
+            store_intake.done(row, "ve")
+    store_intake.done(row, "ve")
+    assert askq.get("Q1")["state"] == "withdrawn" and "needs_ve" not in t.data
+    assert [(r["id"], r["open"]) for r in rows()] == [(row, False)]
+    assert store_intake.done(row, "ve") == ("Which port?", False)

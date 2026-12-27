@@ -10,7 +10,7 @@
   from the copies in the store (all that name the plan), `_adopt` from the task's mark (what has no copy yet). A question is known again by
   when it was asked and its text (`_twin`), and a copy only moves it on (`RANK`): nothing is asked twice, also when the plan comes back.
 - **Store on**: the files stay the source. `_mirror` copies each entry to the table `kv` (`<person>/askq/Q12`), and each open question that names a
-  task has one row `needs-ve` in `events` (`store_plans.ask`, ref `ask:<person>/Q12/<task>`): the same id, once, however often it is copied.
+  task has one row `needs-ve` in `events` (`store_plans.ask`, whose ref begins with a digest of `<person>/Q12/<task>`): once, however often it is copied.
 Lock order: `mark.lock`, then `queue.lock`; then the task's own."""
 import contextlib
 import os
@@ -158,13 +158,14 @@ def renew(tid):
             _adopt(home, t, had)
         found = _naming(tid)
         want = mark(found)
-        if had != want and t.data and (had is not None or not final):
-            t.update(lambda d: d.pop("needs_ve", None) if want is None else d.update(needs_ve=want))
-        if tasks.on():
-            if t.data and not final:
-                from . import store_plans
-                store_plans.ask(t, {f"ask:{orch_ident.person()}/{a['id']}/{tid}": a["question"] for a in (want or {}).get("asks", ())})
-            _mirror(home, [e["id"] for e in found])
+        with tasks.together():                                     # store on: the mark, its rows and the copies are one write
+            if had != want and t.data and (had is not None or not final):
+                t.update(lambda d: d.pop("needs_ve", None) if want is None else d.update(needs_ve=want))
+            if tasks.on():
+                if t.data and not final:
+                    from . import store_plans
+                    store_plans.ask(t, {f"{orch_ident.person()}/{a['id']}/{tid}": a["question"] for a in (want or {}).get("asks", ())})
+                _mirror(home, [e["id"] for e in found])
 
 
 def _mirror(home, ids):
@@ -284,11 +285,11 @@ def _clear(t):
 
 
 def line_done(ref, tid, text):
-    """`log --done` closed the row `ref` ("ask:...") of task or plan `tid`: its question is withdrawn. The row's text is a cut one."""
+    """`log --done` of the row `ref` ("ask:...") of task or plan `tid`: its question is withdrawn, and the row closed with it.
+    The row's text is a cut one."""
     renew(tid)
-    person, _, rest = ref[len("ask:"):].partition("/")
     found = [e for e in _naming(tid) if e["state"] == OPEN]
-    qid = rest.partition("/")[0] if person == orch_ident.person() else ""
+    from .store_plans import same_ask
     from .store_tasks import line
-    _withdraw([e for e in found if e["id"] == qid] or [e for e in found if line(_line(e["text"])) == text], DONE)
+    _withdraw([e for e in found if same_ask(ref, f"{orch_ident.person()}/{e['id']}/{tid}")] or [e for e in found if line(_line(e["text"])) == text], DONE)
     renew(tid)

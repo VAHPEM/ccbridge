@@ -21,7 +21,7 @@ import re
 import secrets
 import time
 
-from . import jobs, orch_base, orch_ident, repoaddr, store, store_people, store_tasks, watch_round
+from . import jobs, orch_base, orch_ident, repoaddr, store, store_door_client, store_door_rights, store_people, store_tasks, watch_round
 from .orch_base import OrchestratorError
 from .store_spool import clean
 
@@ -45,7 +45,7 @@ def _forget():
 
 
 # --- reading -----------------------------------------------------------------------------------------------------------
-def _versions(kind):
+def versions(kind):
     """{id: (version, hidden)} of all rows of `kind` ("bg": of all background runs)."""
     if kind == "bg":
         got = store_tasks.rows("SELECT req_id || '/' || name AS id, updated::text AS version, false AS hidden FROM bg_runs")
@@ -54,7 +54,8 @@ def _versions(kind):
     return {r["id"]: (r["version"], r["hidden"]) for r in got}
 
 
-def _texts_of(kind, ids):
+def documents(kind, ids):
+    """[{id, version, doc}] of these rows of `kind`."""
     if kind == "bg":
         return store_tasks.rows("SELECT req_id || '/' || name AS id, updated::text AS version, doc::text AS doc FROM bg_runs "
                                 "WHERE req_id || '/' || name = ANY(%(ids)s)", {"ids": ids})
@@ -68,9 +69,9 @@ def _look(kind):
         have = kept.setdefault("eureka", {}).get(kind)
         if have and watch_round.holds(have[0], store_tasks.LOOK):
             return have[1]
-    now, at = time.monotonic(), store.place()
-    seen, docs = _versions(kind), store_tasks._docs
-    key = (lambda i: (at["run"], at["db"], f"{kind}:{i}"))
+    now, base = time.monotonic(), store_tasks._base()
+    seen, docs = versions(kind), store_tasks._docs
+    key = (lambda i: (*base, f"{kind}:{i}"))
     out = {}
     if not inside:                          # rolled back, a version number is used again: nothing is kept from inside
         for i, (v, hidden) in seen.items():
@@ -78,7 +79,7 @@ def _look(kind):
             if hit is not None and hit[0] == v:
                 out[i] = (hit[1], hidden)
     left = [i for i in seen if i not in out]
-    for r in _texts_of(kind, left) if left else ():
+    for r in documents(kind, left) if left else ():
         out[r["id"]] = (r["doc"], seen[r["id"]][1])
         if not inside:
             docs[key(r["id"])] = (r["version"], r["doc"])
@@ -97,12 +98,16 @@ def read(kind, ident):
         hit = _look(kind).get(ident)
         if hit is not None:                 # one made since that look: asked below
             return json.loads(hit[0])
-    got = _texts_of(kind, [ident])
+    got = documents(kind, [ident])
     return json.loads(got[0]["doc"]) if got else None
 
 
 def exists(kind, ident):
-    return _round() and ident in _look(kind) or bool(store_tasks.rows(f"SELECT 1 AS x FROM {TABLES[kind]} WHERE id = %(id)s", {"id": ident}))
+    return _round() and ident in _look(kind) or there(kind, ident)
+
+
+def there(kind, ident):
+    return bool(store_tasks.rows(f"SELECT 1 AS x FROM {TABLES[kind]} WHERE id = %(id)s", {"id": ident}))
 
 
 def docs(kind):
@@ -119,8 +124,9 @@ def stamps(ids):
 
 # --- numbers and creation ----------------------------------------------------------------------------------------------
 def _counter(tx, kind):
-    tx.run("INSERT INTO counters (name, next) VALUES (%(n)s, 1) ON CONFLICT DO NOTHING", {"n": kind})
-    return tx.one("SELECT next FROM counters WHERE name = %(n)s FOR UPDATE", {"n": kind})["next"]
+    with store_door_rights.core(tx):
+        tx.run("INSERT INTO counters (name, next) VALUES (%(n)s, 1) ON CONFLICT DO NOTHING", {"n": kind})
+        return tx.one("SELECT next FROM counters WHERE name = %(n)s FOR UPDATE", {"n": kind})["next"]
 
 
 def next_id(kind, floor):
@@ -128,8 +134,12 @@ def next_id(kind, floor):
     with transaction() as tx:
         n = _counter(tx, kind)
         top = tx.one(f"SELECT coalesce(max(substring(id FROM '[0-9]+$')::int), 0) AS n FROM {TABLES[kind]}")["n"]
-        n = max(n, top + 1, floor + 1)
-        tx.run("UPDATE counters SET next = %(v)s WHERE name = %(n)s", {"v": n + 1, "n": kind})
+        n = max(n, top + 1)
+        if store_door_rights.acting() and not (isinstance(floor, int) and floor <= n):
+            raise store.StoreError(f"refused: the store counts to {PREFIX[kind]}-{n}, a folder says {PREFIX[kind]}-{floor}: move that folder away; nothing was changed")
+        n = max(n, floor + 1)
+        with store_door_rights.core(tx):
+            tx.run("UPDATE counters SET next = %(v)s WHERE name = %(n)s", {"v": n + 1, "n": kind})
     return f"{PREFIX[kind]}-{n}"
 
 
@@ -169,6 +179,7 @@ def _value(k):
 def create(kind, doc, by="factory"):
     """The row of a new goal, REQ or idea, and its event."""
     d = clean(doc)
+    store_door_rights.owner(None, None, None, d.get("owner"))
     with transaction() as tx:
         repo = store_tasks._repo(tx, d.get("repo"))
         _mine(d["id"], repo)
@@ -189,11 +200,12 @@ def _event(tx, kind, row, what, text, by=None, **more):
 
 
 def _locked(tx, kind, ident):
-    row = tx.one(f"SELECT id, state, title, {_WHOSE[kind]} AS repo, (doc - '{KEY}')::text AS doc FROM {TABLES[kind]} WHERE id = %(id)s "
+    row = tx.one(f"SELECT id, state, title, person, {_WHOSE[kind]} AS repo, (doc - '{KEY}')::text AS doc FROM {TABLES[kind]} WHERE id = %(id)s "
                  "FOR NO KEY UPDATE", {"id": ident})
     if row is None:
         raise LookupError(f"no {ident}")
     _mine(ident, row["repo"])
+    store_door_rights.rows([row], tx, change=True)
     return row
 
 
@@ -206,6 +218,7 @@ def update(kind, ident, change, stamp=False):
         if stamp:
             d["updated"] = jobs.now_iso()
         new = clean(d)
+        store_door_rights.owner(tx, row, old.get("owner"), new.get("owner"))
         was, now = _cols(kind, old), _cols(kind, new)
         sets = {k: v for k, v in now.items() if v != was[k]}
         named = "".join(f"{k} = {_value(k)}, " for k in sets)
@@ -311,6 +324,11 @@ def runs(rid):
     """{name: record} of one REQ's background runs."""
     if _round():
         return {i.partition("/")[2]: json.loads(t) for i, (t, _) in sorted(_look("bg").items()) if i.partition("/")[0] == rid}
+    return bg_runs(rid)
+
+
+def bg_runs(rid):
+    """`runs`, asked now."""
     return {r["name"]: json.loads(r["doc"]) for r in
             store_tasks.rows("SELECT name, doc::text AS doc FROM bg_runs WHERE req_id = %(r)s ORDER BY name", {"r": rid})}
 
@@ -319,7 +337,7 @@ def update_runs(rid, change):
     """`change(runs)` edits {name: record}, under the lock of the REQ's row. -> what it returned."""
     with transaction() as tx:
         row = _locked(tx, "req", rid)
-        old, new = runs(rid), runs(rid)
+        old, new = bg_runs(rid), bg_runs(rid)
         out = change(new)
         for name, rec in new.items():
             if rec == old.get(name):
@@ -344,3 +362,6 @@ def moved(tx, path, was, now, every):
         if ids:
             sets = "repo = %(now)s" if kind == "req" else f"doc = jsonb_set(doc, '{{{KEY}}}', to_jsonb(%(now)s::text))"
             tx.run(f"UPDATE {table} SET {sets}, version = version + 1 WHERE id = ANY(%(ids)s)", {"now": now, "ids": ids})
+
+
+store_door_client.wrap(globals())

@@ -15,6 +15,7 @@ import contextlib
 import json
 
 from . import orch_ident, store, store_kv, store_tasks
+from . import store_door_client, store_door_rights
 from .store_spool import clean
 from .store_tasks import line, rows, transaction
 
@@ -29,12 +30,22 @@ def put(msgs):
     with transaction() as tx:
         for m in msgs:
             m = clean(m)
+            if m.get("moved"):
+                was = store_door_rights.handed_on(tx, m)
+                if was:                         # word for word what is there already, whoever wrote it
+                    with store_door_rights.core(tx):
+                        _put(tx, m, was["person"], was["role"], was["trust"])
+                    continue
             own, person = m["kind"] == "system", mine if m["from"] == orch_ident.SYSTEM else orch_ident.person_of(m["from"])
-            tx.run("INSERT INTO messages (id, at, sender, recipients, reply_to, kind, urgent, relay_turn, doc, person) VALUES (%(id)s, %(ts)s, "
-                   "%(from)s, %(to)s, %(re)s, %(kind)s, %(urgent)s, %(turn)s, %(doc)s, %(person)s)",
-                   dict(m, turn=(m.get("ve_relay") or {}).get("turn"), doc=m, person=person))
-            tx.event("system", "ccbridge" if own else "orchestrator", line(f"message to {', '.join(m['to'])}: {m['text']}"), ref=REF + m["id"],
-                     trust="ccbridge" if own else "orchestrator", reply_to=REF + m["re"] if m.get("re") else None, person=person)
+            _put(tx, m, person, *["ccbridge" if own else "orchestrator"] * 2)
+
+
+def _put(tx, m, person, role, trust):
+    tx.run("INSERT INTO messages (id, at, sender, recipients, reply_to, kind, urgent, relay_turn, doc, person) VALUES (%(id)s, %(ts)s, "
+           "%(from)s, %(to)s, %(re)s, %(kind)s, %(urgent)s, %(turn)s, %(doc)s, %(person)s)",
+           dict(m, turn=(m.get("ve_relay") or {}).get("turn"), doc=m, person=person))
+    tx.event("system", role, line(f"message to {', '.join(m['to'])}: {m['text']}"), ref=REF + m["id"],
+             trust=trust, reply_to=REF + m["re"] if m.get("re") else None, person=person)
 
 
 def _docs(sql, args=None):
@@ -145,3 +156,6 @@ def one_marker():
     with transaction() as tx:
         tx.run("SELECT pg_advisory_xact_lock(hashtextextended('relay', 0))")
         yield
+
+
+store_door_client.wrap(globals())

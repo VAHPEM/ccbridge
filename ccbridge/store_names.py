@@ -12,9 +12,10 @@ import json
 import threading
 import time
 
-from . import store, store_people, store_tasks, tasks, watch_round
+from . import store, store_pagerows, store_people, store_tasks, tasks, watch_round
+from . import store_door_client, store_door_rights
 
-COUNT = "names"                     # its row in `counters`
+COUNT = store_pagerows.NAMES        # its row in `counters`
 WORK = ("status", "created", "updated", "jobs", "plan", "review_of")        # what `works` gives of a document
 
 
@@ -37,9 +38,7 @@ def reader():
 def read(everybody=False):
     """The store as `names_store.read` gives it. Without the items of a private repository of somebody else, unless `everybody` (who gives out
     a number needs them all)."""
-    mine = "true" if everybody else f"NOT EXISTS (SELECT 1 FROM tasks t WHERE t.id = names.item_id AND NOT ({store_people.sees_sql('t.repo')}))"
-    got = store_tasks.rows(f"SELECT item_id, doc::text AS doc FROM names WHERE {mine} ORDER BY item_id", None if everybody else {"person": _me()})
-    return {"v": 1, "items": {r["item_id"]: json.loads(r["doc"]) for r in got}}
+    return {"v": 1, "items": {r["item_id"]: json.loads(r["doc"]) for r in store_pagerows.names(everybody)}}
 
 
 @contextlib.contextmanager
@@ -75,11 +74,7 @@ def _stamp():
     kept = watch_round.kept() if store_tasks._now.tx is None else None
     if kept is not None and "names" in kept and watch_round.holds(kept["names"][0], store_tasks.LOOK):
         return kept["names"][1]
-    at, who = store.place(), _me()
-    r = store_tasks.rows("SELECT (SELECT next FROM counters WHERE name = %(n)s) AS n, (SELECT string_agg(key, ' ' ORDER BY key) FROM repos WHERE "
-                         "person <> %(who)s) AS shut, (SELECT oid::text FROM pg_database WHERE datname = current_database()) AS db, "
-                         "pg_postmaster_start_time()::text AS up", {"n": COUNT, "who": who})[0]
-    out = (at["run"], at["db"], who, r["db"], r["up"], r["n"], r["shut"])
+    out = store_pagerows.names_stamp()
     if kept is not None:
         kept["names"] = (time.monotonic(), out)
     return out
@@ -103,9 +98,7 @@ def _states(ids):
         shown = set(store_tasks.ids())
         return {i: tasks.Task(i).data for i in ids if i in shown}
     keys = ("title", "status", "owner", "finished", "updated")
-    got = store_tasks.rows("SELECT id, " + ", ".join(f"doc ->> '{k}' AS {k}" for k in keys) + f" FROM tasks WHERE id = ANY(%(ids)s) AND {store_tasks.SHOWN}",
-                           {"ids": list(ids), "person": _me()})
-    return {r["id"]: {k: r[k] for k in keys} for r in got}
+    return {r["id"]: {k: r["doc"].get(k) for k in keys} for r in store_pagerows.plan_states(list(ids), list(keys))}
 
 
 def works(plans):
@@ -126,7 +119,9 @@ def works(plans):
 def changing():
     """The transaction under way or a new one, and the one lock. -> (tx, the document as it is under the lock)."""
     with store_tasks.transaction() as tx:
-        tx.run("INSERT INTO counters (name, next) VALUES (%(n)s, 1) ON CONFLICT (name) DO UPDATE SET next = counters.next + 1", {"n": COUNT})
+        with store_door_rights.core(tx):
+            tx.run("INSERT INTO counters (name, next) VALUES (%(n)s, 1) ON CONFLICT (name) DO UPDATE SET next = counters.next + 1", {"n": COUNT})
+        tx.counted = True                               # `uncount` takes this one step back, once, and only while nothing was saved
         try:
             yield tx, read(everybody=True)
         finally:
@@ -134,8 +129,9 @@ def changing():
             (_look.kept or {}).clear()
 
 
-def _save(tx, tid, e, text, role):
+def save(tx, tid, e, text, role):
     """Item `e` of dossier `tid`, and the event of its change. StoreError: no such task, or in a private repository of somebody else."""
+    tx.counted = False
     row = tx.one("SELECT id, kind, plan_id, repo FROM tasks WHERE id = %(id)s", {"id": tid})
     if row is None:
         raise store.StoreError(f"no task or plan {tid} in the store: it gets no name")
@@ -167,11 +163,19 @@ def assign(todo, make, repos):
         for tid, d, want in todo:
             if a.assign(tid, d, want):
                 e = doc["items"][tid]
-                _save(tx, tid, e, f"{d.get('title') or tid}: named {_said(e)}", "ccbridge")
+                save(tx, tid, e, f"{d.get('title') or tid}: named {_said(e)}", "ccbridge")
                 new.append(tid)
         if not new:                 # nothing to count
-            tx.run("UPDATE counters SET next = next - 1 WHERE name = %(n)s", {"n": COUNT})
+            uncount(tx)
     return new
+
+
+def uncount(tx):
+    """No name was changed in this transaction: the step of `changing` is taken back."""
+    if getattr(tx, "counted", False):
+        with store_door_rights.core(tx):
+            tx.run("UPDATE counters SET next = next - 1 WHERE name = %(n)s", {"n": COUNT})
+        tx.counted = False
 
 
 def retitle(tid, title):
@@ -180,7 +184,7 @@ def retitle(tid, title):
         e = doc["items"].get(tid)
         if not e or e.get("kind") == "review" or e.get("title") == title:
             return False
-        _save(tx, tid, dict(e, title=title), f"{title}: its short name's title, was {e.get('title')}", None)
+        save(tx, tid, dict(e, title=title), f"{title}: its short name's title, was {e.get('title')}", None)
     return True
 
 
@@ -198,3 +202,6 @@ def finish_rename(old, new, asked=None):
     with store.Writer(store_people._actor(who, asked)).transaction() as tx:
         if store_people._repo(tx, old) or tx.one("SELECT 1 AS x FROM tasks WHERE repo = %(path)s LIMIT 1", {"path": old}):
             store_people.move_repo(tx, old, new, who)
+
+
+store_door_client.wrap(globals())

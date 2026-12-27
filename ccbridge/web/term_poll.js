@@ -124,13 +124,14 @@
       const r = p.state === "running" ? p.rules : null;
       const recent = r && r.last && Date.now() / 1000 - r.last.at < 600 ? r.last : null;
       const nw = p.state === "running" && p.noWatch ? p.noWatch : null;
-      const own = !r ? "" : r.stale ? (r.auto ? "rules updated: restarts when idle"
+      const acc = r && r.stale && r.auto && /^(changes|stays on its) account/.exec(r.waiting || "");   // termaccount.says
+      const own = !r ? "" : acc ? (acc[1] === "changes" ? "changes account when idle" : "account not changed") : r.stale ? (r.auto ? "rules updated: restarts when idle"
         : p.bRules ? "rules updated: Restart to apply (keeps the conversation)" : "rules updated: restart to apply")
-        : !recent ? "" : /^rules updated/.test(recent.reason) ? "restarted: rules updated" : "restarted";
+        : !recent ? "" : /^rules updated/.test(recent.reason) ? "restarted: rules updated" : /^account changed/.test(recent.reason) ? "restarted: account changed" : "restarted";
       const text = own + (nw ? (own ? " · " : "") + "no watch armed" : "");
-      const why = !r ? "" : r.stale ? (r.auto ? "Its rules changed since it started; ccbridge restarts it once its turn has ended and nobody typed for a while" + (r.waiting ? " (now: " + r.waiting + ")" : "")
+      const why = !r ? "" : acc ? "Its repository's Claude account: it " + r.waiting : r.stale ? (r.auto ? "Its rules changed since it started; ccbridge restarts it once its turn has ended and nobody typed for a while" + (r.waiting ? " (now: " + r.waiting + ")" : "")
         : "Started before ccbridge recorded rule fingerprints: it never restarts by itself") + (p.bRules ? ". " + NOT_SLASH : "")
-        : recent ? recent.reason + " (" + (recent.mode === "summary" ? "new conversation with a handoff summary" : "same conversation") + ")" : "";
+        : recent ? recent.reason + " (" + (recent.mode === "summary" ? "new conversation with a handoff summary" : recent.mode === "new" ? "new conversation" : "same conversation") + ")" : "";
       const tip = why + (nw ? (why ? "\n" : "") + "No watch armed since " + new Date(nw.since * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })
         + ": nothing wakes this pane for its ended or waiting tasks (" + nw.tasks.join(", ") + "). Type to it to go on." : "");
       if (p.rulesEl.textContent !== text) p.rulesEl.textContent = text;
@@ -141,7 +142,7 @@
       if (S.dlg && S.dlg.rules && S.dlg.owner === p && !show) S.dlg.done(false);   // its question is about a session that is gone
       if (show) {
         p.bRules.setAttribute("title", (!r.auto || r.busy === null ? "Asks first, then stops the pane even in the middle of a turn (no signal from its hooks: ccbridge cannot see what it does)"
-          : "Asks first, then stops the pane") + " and starts it again with the same conversation");
+          : "Asks first, then stops the pane") + " and starts it again with " + (acc ? "a new conversation on its repository's account" : "the same conversation"));
         if (!p.bRules.parentNode) p.rulesEl.parentNode.insertBefore(p.bRules, p.bCompact);
       } else if (p.bRules.parentNode) p.bRules.parentNode.removeChild(p.bRules);
     }

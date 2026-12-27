@@ -1501,7 +1501,7 @@ The full short form of rules that `.claude/rules/` (or CLAUDE.md) states with le
   A record that names a second account without an id is nobody's: a new conversation, a fork; such a job does not start. Main's id is `main`.
 - **No resume across accounts.** `termsess.start` asks `pane_start`: a stored conversation of another account becomes a new one with the re-arm message.
   Whose it is says `talks` in the state; the pane's `started.json` `account` is a label the pane can write, so it can only make a conversation new.
-  A start under a new id (`--session-id`) rewrites the note, and on main takes it out: a pane opened unused on `work` leaves no mark.
+  An id noted for one account is never another's, whether or not its transcript can be seen: `pane_start` gives a new one, `pane_started` refuses it.
   A resumed job of another account has `fork` in its meta and runs with `--fork-session`. ccbridge never sets an approval of Claude Code's.
 - **The box** gets a copy of the access token of the job's own account. The renewal has a lock and a remembered end time per account and runs on that
   account; the notice names the account and its sign-in command. `accounts/`, `accounts.json` and `accounts.lock` are in `box.SECRET_H`.
@@ -1509,7 +1509,10 @@ The full short form of rules that `.claude/rules/` (or CLAUDE.md) states with le
   the whole start, `remove` sees a pane that is starting and refuses. A job is made under the start lock, which `remove` takes.
 - **Who.** `add`, `use` and `remove` ask `cli_account.only_ve`: a plain shell outside panes, jobs and sessions, then a word typed on a terminal.
 - **Limits.** The panes run as the same user without a box, so the deny rules are best effort, not a wall; an app chat is known only by the name it gives
-  itself, and a fully detached process with an empty environment is not recognised by `only_ve`. Live panes do not follow a `use`: a pane changes at its next start.
+  itself, and a fully detached process with an empty environment is not recognised by `only_ve`.
+- **Live panes follow a `use`** (`termaccount`, in `termrestart`'s round): the account in started.json differs from the choice, by id, so the pane is due, before
+  "waits for usage" and behind every guard of a restart, Pause and an open question too. It always gets a new conversation; the handoff's fork runs on the old
+  account as `talks` names it, on the new one at the limit. An account that could not start the pane holds it: no restart for any reason, logged once (`kept`).
 
 Tests: `tests/test_accounts.py`.
 

@@ -73,7 +73,7 @@ Terminal panes, ptys, pane restart and sleep, notifications.
 - `check_all` every `EVERY` s from `term_server` (`start_loop`), waits while the checkout is wired;
 - below `pane_resume_max_tokens` `--resume`, above it a handoff written by a headless fork of its conversation (`termhandoff`) then a new conversation with it;
 - old replay as `prelude` + separator;
-- `restarts.jsonl`;
+- `restarts.jsonl` (an entry with `kept` is no restart: `termaccount`);
 - off with `pane_auto_restart=false`.
 - Tests `tests/test_pane_goes_on.py` (`-k pane_goes_on`), `tests/test_term_restart.py` (`-k pane_rules_stale`, `pane_restart_waits`, `pane_restart_context`, `auto_restart_watch`, `page_restart`,
   `restart_record`)
@@ -229,6 +229,14 @@ Terminal panes, ptys, pane restart and sleep, notifications.
 - Loaded by `termhook` by its path, only at a turn's end (`-I` keeps ccbridge's folder off sys.path);
 - not loadable: no question.
 - Tests `tests/test_termhook_ask.py`
+
+## `ccbridge/termaccount.py`
+
+- a changed Claude account as a restart reason of its own (panes 1-6 and Eureka, not one billed to the API): `look` (asked by `termrestart.check_pane` before the usage wait) -> the account the pane
+  goes over to, or why it is held (`unready`: folder, sign-in, setup, trust; the reason once in `restarts.jsonl` with `kept`, remembered in `term/account_waits.json`);
+- `waits` (Pause, Stop all, an open question), `due` / `says` (the state in the marker's `waiting`; page: `term_poll.paintRules`);
+- `fork` (the handoff on the old account, `fork_on`; on the new one at the limit), `again` (once more on the new one when the limit cut it), `has_talk`.
+- Tests `tests/test_account_panes.py`
 
 ## `ccbridge/termhandoff.py`
 

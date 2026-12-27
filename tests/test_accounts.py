@@ -724,7 +724,7 @@ def test_no_resume_across_a_name_used_again(w, pane):
 
 @pytest.mark.parametrize("pane", [1, 7])
 def test_no_resume_across_an_unused_conversation(w, pane):
-    """A pane opened on `work` where nothing was said, then used on main under the same id: the conversation is main's alone."""
+    """A pane opened on `work` where nothing was said: its id stays work's, and main gets one of its own."""
     keep = {"mode": "resume"} if pane == 7 else None                                   # without it Eureka begins a new id each time
     w.two()
     unused, _ = w.pane(w.a, pane, restart=keep)
@@ -732,7 +732,7 @@ def test_no_resume_across_an_unused_conversation(w, pane):
     w.use("main", w.a)
     got, _ = w.pane(w.a, pane, restart=keep)
     sid = w.talk(got["argv"])
-    assert "--session-id" in got["argv"] and sid in unused["argv"]
+    assert "--session-id" in got["argv"] and sid not in unused["argv"]
     w.stop(w.a, pane)
     got, _ = w.pane(w.a, pane, restart=keep)
     assert got["argv"][got["argv"].index("--resume") + 1] == sid
@@ -740,6 +740,72 @@ def test_no_resume_across_an_unused_conversation(w, pane):
     (termsess.pane_path(repoid.pane_id(w.a), pane) / "started.json").unlink()          # the state's note is the only word left
     w.use("work", w.a)
     fresh(w.pane(w.a, pane, restart=keep)[0], sid)
+
+
+@pytest.mark.parametrize("pane", [1, 7])
+@pytest.mark.parametrize("was, now", [("main", "work"), ("work", "main")])
+def test_no_resume_after_transcripts_were_away(w, pane, was, now):
+    """One start while no transcript can be seen does not hand the conversation's id to the other account."""
+    keep = {"mode": "resume"} if pane == 7 else None
+    w.two()
+    w.use(was, w.a)
+    sid = w.talk(w.pane(w.a, pane, restart=keep)[0]["argv"])
+    w.stop(w.a, pane)
+    w.use(now, w.a)
+    projects, away = w.main / "projects", w.tmp / "away"
+    projects.rename(away)
+    projects.mkdir()
+    fresh(w.pane(w.a, pane, restart=keep)[0], sid)
+    w.stop(w.a, pane)
+    projects.rmdir()
+    away.rename(projects)
+    fresh(w.pane(w.a, pane, restart=keep)[0], sid)
+    assert accounts.talk(sid) == accounts.ident(was)
+
+
+def test_no_resume_by_a_command_with_the_other_accounts_id(w):
+    """The look under the lock: an id noted for one account never becomes another's, resumed or not."""
+    w.two()
+    sid = w.talk(w.pane(w.a)[0]["argv"])
+    with pytest.raises(accounts.AccountError, match="changed during the start"):
+        accounts.pane_started({"argv": ["claude", "--session-id", sid], "account": "main"}, "main")
+    assert accounts.talk(sid) == accounts.ident("work")
+
+
+def full(w, **extra):
+    """More conversations than are kept, all old and gone, and `extra` -> what a prune leaves."""
+    w.two()
+    talks = {**{f"gone-{i}": [accounts.ident("work"), 1] for i in range(accounts.TALKS_MAX + 1)}, **extra}
+    accounts._prune(talks)
+    return talks
+
+
+def test_prune_wrong_talk(w):
+    """What is not [id, number] is no TypeError, and stays: whose that conversation is, is not known."""
+    (w.main / "projects" / "-x").mkdir()
+    (w.main / "projects" / "-x" / "there.jsonl").write_text("{}")
+    wrong = {"a": "work", "b": None, "c": [], "d": ["0" * 16], "e": ["0" * 16, "1"], "f": [1, 1], "g": {"x": 1}, "h": ["0" * 16, 1, 1], "i": ["0" * 16, True]}
+    assert full(w, **wrong) == wrong
+
+
+def test_prune_not_while_the_transcripts_are_away(w):
+    assert len(full(w)) == accounts.TALKS_MAX + 1
+
+
+@pytest.mark.parametrize("value", [["work"], {"a": 1}, None, 5, True])
+def test_list_wrong_repo_value(w, capsys, value):
+    w.two()
+    p = w.home / "accounts.json"
+    st = json.loads(p.read_text())
+    st["repos"][accounts.key(w.a)] = value
+    p.write_text(json.dumps(st))
+    capsys.readouterr()
+    assert cli.main(["account", "list"]) == 0
+    out = capsys.readouterr().out
+    assert f"wrong value: {json.dumps(value)}" in out and w.a in out and "nothing starts there" in out
+    assert cli.main(["account", "list", "--json"]) == 0 and any("wrong value" in k for k in json.loads(capsys.readouterr().out)["unknown"])
+    with pytest.raises(accounts.AccountError):
+        accounts.for_repo(w.a)
 
 
 def test_no_resume_across_a_record_without_an_id(w):

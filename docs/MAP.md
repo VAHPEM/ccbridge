@@ -1,8 +1,8 @@
 # File map
 
 One row per group of files: what each module is for. Nothing loads this file by itself: look a name up with
-`rg -n NAME docs/MAP.md`. The row with every name, seam and test: `docs/ARCHITECTURE.md`, "File map (full)".
-A new `ccbridge/*.py` gets a row here and there, one in `macos/` here and in `docs/macos/ARCHITECTURE.md` (`tests/test_claude_md.py`).
+`rg -n NAME docs/MAP.md`. Every name, seam and test, a heading per module: `docs/map/<area>.md` (`rg -n NAME docs/map/`).
+A new `ccbridge/*.py` gets a row here and a heading there, one in `macos/` a row here and in `docs/macos/ARCHITECTURE.md` (`tests/test_claude_md.py`).
 
 | file (in `ccbridge/` unless a path) | role |
 |---|---|

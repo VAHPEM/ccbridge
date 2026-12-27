@@ -3,7 +3,7 @@
 Status: implemented
 
 This file describes the contract as built (merged on main: store-core, analyze, rules, board, pane, reqtasks; beacon's
-experiment mode on labhand main). Module internals are in `docs/ARCHITECTURE.md`. beacon names
+experiment mode on labhand main). Module internals are in `docs/map/`. beacon names
 (`beacon/EXPERIMENT.md` in labhand): run config keys `experiment_mode=true`, `budget_sessions=<int>`,
 `budget_usd=<float>`, `budget_tokens=0` (0 = none); problem status `inconclusive` (settled, not done: beacon sets it on
 budget exhaustion for todo / in_progress / blocked problems; the orchestrator may set it with a reason); graph.json may
@@ -228,7 +228,7 @@ Modules (each < 450 lines, stdlib only): `eureka_store.py`, `orch_goals.py`, `or
 `cli_goals.py`, `cli_reqs.py`, `cli_ideas.py`, `cli_parser_eureka.py`, `eureka_analyze.py`, `eureka_pane.py`,
 `eureka_launch.py`, `webterm_eureka.py`, `webeureka.py`; rules file `orchestrator_rules/eureka.md`. The CLI calls
 only `orchestrator.X`; every new command goes through `cli.py`. The changes to older modules are described in their
-rows of `docs/ARCHITECTURE.md`. `contract.py` is unchanged: experiment worker rules travel in each `--req` task's
+headings in `docs/map/`. `contract.py` is unchanged: experiment worker rules travel in each `--req` task's
 spec.
 
 ## Data layout

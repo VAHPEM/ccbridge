@@ -27,8 +27,9 @@ import tempfile
 import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-sys.path[:0] = [os.path.dirname(HERE), HERE]
+sys.path[:0] = [os.path.dirname(HERE), HERE, os.path.join(HERE, "tools")]
 
+import filemap_split  # noqa: E402
 import run_parallel  # noqa: E402
 from ccbridge import config, mergeq, mergeq_guards, mergeq_patch, mergetry, siblings, tasks, worktree  # noqa: E402
 
@@ -129,6 +130,28 @@ def added_markers(base, tree, root):
         if markers(f"{tree}:{new}", root) - (collections.Counter() if kind == "A" else markers(f"{base}:{old}", root)):
             out.append(new)
     return out
+
+
+def table_rows(root, rev):
+    """The rows of the old file map table (docs/ARCHITECTURE.md) at `rev`; [] without one, or one that cannot be read."""
+    p = subprocess.run(["git", "show", f"{rev}:{filemap_split.ARCH}"], cwd=root, capture_output=True, timeout=300)
+    try:
+        return filemap_split.rows(p.stdout.decode(errors="replace")) if p.returncode == 0 else []
+    except filemap_split.Stop:
+        return []
+
+
+def old_file_map(root, commit, base, name):
+    """What to do when this work still writes into the file map's old table, which `base` moved to docs/map/."""
+    mine = table_rows(root, commit)
+    if not mine or table_rows(root, base) or not git(["ls-tree", base, filemap_split.MAPDIR], root):
+        return
+    if mine == table_rows(root, git(["merge-base", commit, base], root)):
+        return                              # the table as this work found it: the merge takes `base`'s side
+    raise Stop(1, f"the file map moved to {filemap_split.MAPDIR}/<area>.md on {name}, and this work still writes into the old "
+                  f"table of {filemap_split.ARCH}. Move it: `git merge --no-commit --no-ff {name}` (in the box: the "
+                  f"orchestrator does it, `ccbridge task join-main`), then `python3 tests/tools/filemap_split.py --carry "
+                  f"{name}`, resolve what else conflicts, stage the files, then run this again")
 
 
 def own_list(cfg, tree):
@@ -272,6 +295,7 @@ def check(a, tmp, procs):
     objects = scratch_objects(root, tmp)
     commit = commit or mergetry.commit_of(root, d, cfg)
     tree, files = mergetry.attempt(root, commit, base)
+    old_file_map(root, commit, base, name)
     if files:
         raise Stop(1, f"conflict with {onto} in: {', '.join(files)}\nrun `git merge --no-commit --no-ff {name}`, resolve, "
                       "leave it staged, then run this again (in the box: the orchestrator does it, `ccbridge task join-main`)")

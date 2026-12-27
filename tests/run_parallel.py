@@ -6,7 +6,7 @@
 `pytest --collect-only` lists the tests; they are grouped into units (a test class, or a test file's module-level
 functions), and a unit whose last measured time is longer than `--split` seconds is split into its single tests;
 `--files` (`tests/run_suite.sh`): a unit is a whole test file, never split, so a file's tests stay in one process.
-N workers (default: the CPU count) take units from one queue, longest first by the last run's times
+N workers (default: the CPU count) take units from one queue, longest first by the last run's times, those without one
 (`--times FILE`, default `<tmp>/ccbridge-run-parallel-times.json`; never inside the repo), else by test count. Each
 unit is one `python3 -m pytest` with its own temp dir (TMPDIR / TMP / TEMP), `-p no:cacheprovider` (no shared
 `.pytest_cache`) and a JUnit XML report, from which the counts and failures are aggregated. A unit matching
@@ -116,7 +116,7 @@ def unit_of(node_id):
 
 
 def plan(ids, times, split, files=False):
-    """Units (id, [node ids]) longest first; a unit measured longer than `split` s becomes one unit per test.
+    """Units (id, [node ids]) longest first, before them those without a known time, most tests first; a unit measured longer than `split` s becomes one unit per test.
     `files`: one unit per test file, never split."""
     groups = {}
     for nid in ids:
@@ -133,7 +133,7 @@ def plan(ids, times, split, files=False):
         known = times.get(uid)
         if known is None and len(members) == 1:
             known = times.get(members[0])
-        return (known if known is not None else -1, len(members))
+        return (known if known is not None else float("inf"), len(members))     # unknown: a long one that starts last bounds the run
     return sorted(units, key=cost, reverse=True)
 
 

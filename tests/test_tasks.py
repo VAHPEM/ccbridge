@@ -36,8 +36,8 @@ class TaskBase(Base):
         (self.repo / ".gitignore").write_text(".env\n")
         git("add", "-A", cwd=self.repo)
         git("commit", "-q", "-m", "init", cwd=self.repo)
-        self.cc("config", "git_name=Tester", "git_email=tester@example.invalid",
-                'commit_trailers=["Co-Authored-By: Claude <noreply@anthropic.com>"]')
+        self.configure("git_name=Tester", "git_email=tester@example.invalid",
+                       'commit_trailers=["Co-Authored-By: Claude <noreply@anthropic.com>"]')
         self.spec = self.tmp / "spec.md"
         self.spec.write_text("# Make work.txt\nGoal: the worker writes work.txt.\nVe answered: name = Ada.\n")
         self.ck = self.tmp / "ck.md"
@@ -549,7 +549,7 @@ class TestGuards(TaskBase):
         data = json.loads(cfgp.read_text())
         self.assertEqual(data["git_name"], "Tester")
         self.assertEqual(data["max_parallel"], 3)
-        self.cc("config", "max_parallel=2")
+        self.configure("max_parallel=2")
         self.assertEqual(json.loads(cfgp.read_text())["max_parallel"], 2)
         p = self.cc("config", "nope=1", check=False)
         self.assertEqual(p.returncode, 2)

@@ -66,14 +66,30 @@ def patch_board(mod, answer=NO_BOARD):
     mod._spawn = _spawn
 
 
+def patch_code(mod):
+    """`boardserver.ensure_server` asks a fresh process for this checkout's code (`graphserver.current_code`), to compare it with a running
+    board's. In a test's child without boards that process is spared: `fingerprint()`, the same number, as nobody changes the checkout."""
+    real = mod.current_code
+    if hasattr(real, "real"):
+        return
+
+    def current_code():
+        return real() if os.environ.get(BOARD) else mod.fingerprint()
+
+    current_code.real = real
+    mod.current_code = current_code
+
+
 class Finder(importlib.abc.MetaPathFinder):
     """Patches `ccbridge.ext` / `siblings` / `boardserver` right after it is executed, whichever path it is imported from."""
 
-    def __init__(self, paths):
+    def __init__(self, paths, child=False):
         paths = dict(paths)
         self.patches = {"ccbridge.ext": lambda mod: patch(mod, paths), "ccbridge.siblings": patch_siblings,
                         "ccbridge.boardserver": patch_board,
                         "ccbridge.term_start": lambda mod: patch_board(mod, None)}
+        if child:
+            self.patches["ccbridge.graphserver"] = patch_code
         setattr(self, MARK, True)
 
     def find_spec(self, fullname, path, target=None):
@@ -101,7 +117,7 @@ class Finder(importlib.abc.MetaPathFinder):
         return None
 
 
-def install(paths):
+def install(paths, child=False):
     ext = sys.modules.get("ccbridge.ext")
     if ext is not None:
         patch(ext, paths)
@@ -112,7 +128,7 @@ def install(paths):
     if "ccbridge.term_start" in sys.modules:
         patch_board(sys.modules["ccbridge.term_start"], None)
     sys.meta_path[:] = [f for f in sys.meta_path if not getattr(f, MARK, False)]     # one finder: the newest paths
-    sys.meta_path.insert(0, Finder(paths))
+    sys.meta_path.insert(0, Finder(paths, child))
 
 
 def keep_user_site():
@@ -132,5 +148,5 @@ def keep_user_site():
 _JSON = os.path.join(os.path.dirname(os.path.abspath(__file__)), "plugin_paths.json")
 if __name__ == "usercustomize" and os.path.isfile(_JSON):
     with open(_JSON, encoding="utf-8") as _fh:
-        install(json.load(_fh))
+        install(json.load(_fh), child=True)
     keep_user_site()

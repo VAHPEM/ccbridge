@@ -215,7 +215,7 @@ class TestBoardRateLimit(RateLimitBase):
 
 class TestBoardRateLimitHeader(RateLimitBase):
     def test_board_ratelimit_header_warns_while_a_live_job_waits(self):
-        self.cc("config", "max_parallel=3")
+        self.configure("max_parallel=3")
         t = self.running_task()
         other = self.tmp / "other"
         other.mkdir()

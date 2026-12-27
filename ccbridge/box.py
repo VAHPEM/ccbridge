@@ -431,9 +431,9 @@ def helper(cfg, tree, run):
 
 def suite(cfg, wt):
     """A merge suite: it also reads the plugins' checkouts, whose tests run too. Its tests detach servers (sessions of their own): the pid
-    namespace ends them with it, and so frees its /tmp."""
+    namespace ends them with it, and so frees its /tmp. It keeps the times of its files from run to run (`box_bind.suite_times`)."""
     more = [config.expand(x) for x in (cfg.get("plugins") or {}).values() if isinstance(x, str) and x]
-    return Box(cfg, read=[p for p in more if not secret(p)] + links(wt, cfg), write=[wt], trees=[wt], pids=True)
+    return Box(cfg, read=[p for p in more if not secret(p)] + links(wt, cfg), write=[wt] + box_bind.suite_times(), trees=[wt], pids=True)
 
 
 def reqbg(cfg, cwd, out):

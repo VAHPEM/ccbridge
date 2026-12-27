@@ -90,7 +90,7 @@ class TestFinishDroppings(TaskBase):
         self.assertNotIn("finish_exclude", out)
 
     def test_finish_droppings_configurable(self):
-        self.cc("config", 'finish_exclude=["notes-tool/", "TOOL.md"]')
+        self.configure('finish_exclude=["notes-tool/", "TOOL.md"]')
         t = self.reviewed("--worktree", "no")
         (self.repo / "notes-tool").mkdir()
         (self.repo / "notes-tool" / "a.txt").write_text("x\n")

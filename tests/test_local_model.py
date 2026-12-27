@@ -97,7 +97,7 @@ class LocalBase(TaskBase):
         self.setup_model()
 
     def setup_model(self, url=None, name=NAME):
-        self.cc("config", f"support_model_url={self.server.url if url is None else url}", f"support_model_name={name}")
+        self.configure(f"support_model_url={self.server.url if url is None else url}", f"support_model_name={name}")
 
     def away(self):
         if self.up:
@@ -145,7 +145,7 @@ class TestLocalModelStart(LocalBase):
 
     def test_local_model_sends_no_metrics(self):
         """`metrics_otlp_url` on: a local job's tokens and Claude Code's made-up price stay out of the live sums."""
-        self.cc("config", "metrics_otlp_url=http://127.0.0.1:9/api/v1/otlp")
+        self.configure("metrics_otlp_url=http://127.0.0.1:9/api/v1/otlp")
         self.run_local()
         (call,) = self.calls()
         self.assertEqual([k for k in call["env"] if k.startswith("OTEL_") or k == "CLAUDE_CODE_ENABLE_TELEMETRY"], [])
@@ -153,7 +153,7 @@ class TestLocalModelStart(LocalBase):
 
     def test_local_model_job_is_traced_but_not_metered(self):
         """Both receivers set: its spans go to the relay on this machine, its metrics nowhere."""
-        self.cc("config", "metrics_otlp_url=http://127.0.0.1:9/api/v1/otlp", "traces_otlp_url=http://127.0.0.1:9")
+        self.configure("metrics_otlp_url=http://127.0.0.1:9/api/v1/otlp", "traces_otlp_url=http://127.0.0.1:9")
         self.run_local()
         (call,) = self.calls()
         self.assertEqual((call["env"]["OTEL_METRICS_EXPORTER"], call["env"]["OTEL_TRACES_EXPORTER"]), ("none", "otlp"))
@@ -257,12 +257,14 @@ class TestLocalModelStart(LocalBase):
         self.assertEqual(self.state(t), before, args)
 
     def test_local_model_refused_continue_changes_nothing(self):
+        go = self.tmp / "go-on"
         self.cc("task", "new", "--repo", str(self.repo), "--spec", str(self.spec), "--checklist", str(self.ck),
-                "--no-window", "--model", "sonnet", extra_env={"FAKE_BEACON_SLEEP": "8"})
+                "--no-window", "--model", "sonnet", extra_env={"FAKE_BEACON_WAIT_FILE": str(go)})
         t = tasks.all_tasks()[0]
         self.assertIn("150000", self.state(t)[2])        # the session limit is in what is compared
         self.refused(t, "is running", "--model", "local")
         self.refused(t, "is running", "--billing", "api")
+        go.write_text("go\n")
         self.settle_all()
         self.refused(t, "exclude each other", "--billing", "api", "--model", "local")
         t.update(billing="api")
@@ -364,7 +366,7 @@ class TestLocalModelEnds(LocalBase):
         self.assertEqual(localmodel.finish({}, "", "done", {"cost_usd": 2}), ("done", {"cost_usd": 2}))
 
     def test_local_model_turn_limit_from_the_config(self):
-        self.cc("config", "local_max_turns=7")
+        self.configure("local_max_turns=7")
         self.run_local()
         argv = self.calls()[0]["argv"]
         self.assertEqual(argv[argv.index("--max-turns") + 1], "7")

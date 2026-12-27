@@ -53,7 +53,7 @@ class TestInheritedJob(TaskBase):
         self.assertEqual(telemetry(self.run_env()), [])
 
     def test_telemetry_inherited_job_receivers_on_gets_only_ccbridges(self):
-        self.cc("config", "metrics_otlp_url=http://127.0.0.1:9/api/v1/otlp", "traces_otlp_url=http://127.0.0.1:9")
+        self.configure("metrics_otlp_url=http://127.0.0.1:9/api/v1/otlp", "traces_otlp_url=http://127.0.0.1:9")
         env = self.run_env()
         self.assertEqual(env["CLAUDE_CODE_ENABLE_TELEMETRY"], "1")
         for k, v in INHERITED.items():

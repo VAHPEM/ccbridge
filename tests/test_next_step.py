@@ -32,7 +32,7 @@ real_put = next_step._put
 class ReviewRules(NeedBase):
     def setUp(self):
         super().setUp()
-        self.cc("config", "next_step=review", "auto_round_grace=0")
+        self.configure("next_step=review", "auto_round_grace=0")
 
     def big(self, n=120, *more):
         t = self.settled_task(*more)
@@ -77,7 +77,7 @@ class TestReviewRules(ReviewRules):
         t = self.big(10)
         self.cc("tick")
         self.change(t, 120)
-        self.cc("config", "next_step=off")
+        self.configure("next_step=off")
         self.cc("tick")
         self.assertEqual(self.reviews(t), [])
 
@@ -131,7 +131,7 @@ class TestReviewRules(ReviewRules):
         rev = self.ended(t, [finding("F1", sev="low")])
         self.cc("tick")
         self.assertEqual(tasks.resolve(rev.id).status(), "review")          # auto_round is off: as before
-        self.cc("config", 'auto_round={"repo": true}')
+        self.configure('auto_round={"repo": true}')
         self.cc("tick")
         self.assertEqual(tasks.resolve(rev.id).status(), "done")
         self.assertEqual(tasks.resolve(t.id).data["reviews"][rev.id]["findings"], {"F1": "P2"})

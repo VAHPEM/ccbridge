@@ -2272,3 +2272,16 @@ Beside "A shared /tmp runs out of inodes, not of bytes" (above); the private one
   wrong module, and dropped `--take` and `--keep`. Every test and rehearsal had called `store_import.run`.
 - **Now:** `tests/test_store_import_command.py` runs the command with a stand-in `docker`, and checks that every `module.NAME` a store module takes from
   another exists. **Rule:** a command needs a test through `cli.main`, and a rehearsal types the command a person will type.
+
+## A merge suite that started its longest files last (27 Dec 2026)
+- **What happened:** the suite orders its files longest first, by the times of the run before. In the merge queue's box the folder with those times was
+  read-only, so they stayed those of the last run before the box, and a file that was newer had no time and started LAST. No error said so.
+  **Now:** the box shows that one folder writable (`box_bind.suite_times`, `tests/test_box_suite_times.py`), and a file without a known time starts first.
+  **Rule:** what a program keeps from run to run is part of what a new sandbox must let through; "cannot be written costs only the order" needs
+  somebody who looks at the order.
+- **Trap:** a loop over 24 cases in one test, each with a new task in the same home: every look goes over all tasks, so the last case costs many times
+  the first (62 s; the same cases in three tests: 15 s). **Rule:** a loop over cases that each leave something behind gets a fresh home for every few.
+- **Trap:** a set-up helper that saves the config in the test's process instead of `ccbridge config` also dropped what every command leaves
+  (`boot.json`), and a test that compares "before" with "after" turned red. **Rule:** a cheaper way to a state gives the same files; list them.
+- **Trap:** times measured outside the queue's box mislead: `ps` looks at every process of the machine (27 ms among 1,600, 3 ms in the box).
+  **Rule:** measure a test in a pid namespace and a /tmp of its own, as the queue runs it.

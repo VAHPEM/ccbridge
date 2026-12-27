@@ -72,7 +72,7 @@ class TableBase(LocalBase):
     def experiment(self, arms, only):
         """An A/B experiment that is on, its next draw `only`."""
         ab = dict(config.DEFAULTS["ab_experiment"], enabled=True, arms=arms, name="cost-" + "-".join(sorted(arms)))
-        self.cc("config", "ab_experiment=" + json.dumps(ab))
+        self.configure("ab_experiment=" + json.dumps(ab))
         (self.home / "ab").mkdir(exist_ok=True)
         store_both.put_doc(self.home / "ab" / f"{ab['name']}.json",
                            {"experiment": ab["name"], "arms": sorted(arms), "block_size": ab["block_size"], "remaining": [only]})
@@ -226,7 +226,7 @@ class TestModelTableForbidden(TableBase):
         self.assertEqual(model_table.instead(config.load(), {"model": "local", "want_chrome": True})[0], "sonnet")
 
     def test_model_table_chrome_not_asked_changes_nothing(self):
-        self.cc("config", "worker_chrome=true")
+        self.configure("worker_chrome=true")
         for more, want in (((), None), (("--no-chrome",), False)):
             t, _ = self.made("--model", "haiku", "--model-why", WHY, *more)
             self.assertEqual((t.data["model"], t.data["want_chrome"]), ("haiku", want))

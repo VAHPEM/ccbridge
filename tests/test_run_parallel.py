@@ -11,6 +11,8 @@ import textwrap
 import unittest
 from pathlib import Path
 
+import run_parallel
+
 RUNNER = Path(__file__).resolve().parent / "run_parallel.py"
 
 PASSING = """
@@ -202,6 +204,12 @@ class TestRunParallel(RunParallelCase):
         self.assertLess(json.loads(self.times.read_text())["tests/test_pass.py::TestA"], 999)
         code, out = self.run_runner("tests")
         self.assertEqual(self.summary(out), ("3 passed, 1 skipped", 2))
+
+    def test_run_parallel_starts_a_file_without_a_known_time_first(self):
+        """It may be the longest; one that starts last bounds the run. Two of them: the one with more tests first."""
+        ids = ["tests/a.py::t", "tests/b.py::t", "tests/new.py::t", "tests/big.py::t", "tests/big.py::u"]
+        units = run_parallel.plan(ids, {"tests/a.py": 1.0, "tests/b.py": 300.0}, 30, files=True)
+        self.assertEqual([u for u, _ in units], ["tests/big.py", "tests/new.py", "tests/b.py", "tests/a.py"])
 
     def test_run_parallel_pytest_args_pass_through(self):
         self.write("test_pass.py", PASSING)

@@ -100,16 +100,19 @@ def plan_made(p):
 
 
 def closed(t):
-    """Dossier `t` is finished or abandoned: a plan's open questions are withdrawn. -> lines that say so."""
-    if t.data.get("mode") != "plan":
+    """Dossier `t` is finished or abandoned: the open questions of a plan, or of a task without one, are withdrawn. -> lines that say so."""
+    from . import orch_owner
+    what = "plan" if t.data.get("mode") == "plan" else "task"
+    if what == "task" and orch_owner.plan_id_of(t.data):
         return []
     try:
         from . import askq
         gone = askq.plan_closed(t)
-        out = [f"question {e['id']} withdrawn, its plan is closed: {askq.short(e)}" for e in gone]
+        out = [f"question {e['id']} withdrawn, its {what} is closed: {askq.short(e)}" for e in gone]
         if out:
-            t.log_decision("ask", t.id, "\n".join(out), "the plan is closed")
+            t.log_decision("ask", t.id, "\n".join(out), f"the {what} is closed")
     except Exception as e:  # noqa: BLE001 - the plan is closed all the same
         out = [f"WARNING: its open questions for Ve could not be withdrawn: {type(e).__name__}: {e}"]
-    refresh()
+    if what == "plan":
+        refresh()
     return out

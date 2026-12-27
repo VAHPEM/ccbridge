@@ -6,7 +6,7 @@
 `pytest --collect-only` lists the tests; they are grouped into units (a test class, or a test file's module-level
 functions), and a unit whose last measured time is longer than `--split` seconds is split into its single tests;
 `--files` (`tests/run_suite.sh`): a unit is a whole test file, never split, so a file's tests stay in one process.
-N workers (default: the CPU count) take units from one queue, longest first by the last run's times
+N workers (default: the CPU count) take units from one queue, longest first by the last run's times, those without one
 (`--times FILE`, default `<tmp>/ccbridge-run-parallel-times.json`; never inside the repo), else by test count. Each
 unit is one `python3 -m pytest` with its own temp dir (TMPDIR / TMP / TEMP), `-p no:cacheprovider` (no shared
 `.pytest_cache`) and a JUnit XML report, from which the counts and failures are aggregated. A unit matching
@@ -29,11 +29,13 @@ import contextlib
 import fcntl
 import fnmatch
 import json
+import math
 import os
 import queue
 import re
 import shutil
 import signal
+import stat
 import subprocess
 import sys
 import tempfile
@@ -116,7 +118,7 @@ def unit_of(node_id):
 
 
 def plan(ids, times, split, files=False):
-    """Units (id, [node ids]) longest first; a unit measured longer than `split` s becomes one unit per test.
+    """Units (id, [node ids]) longest first, before them those without a known time, most tests first; a unit measured longer than `split` s becomes one unit per test.
     `files`: one unit per test file, never split."""
     groups = {}
     for nid in ids:
@@ -133,15 +135,27 @@ def plan(ids, times, split, files=False):
         known = times.get(uid)
         if known is None and len(members) == 1:
             known = times.get(members[0])
-        return (known if known is not None else -1, len(members))
+        return (known if known is not None else float("inf"), len(members))     # unknown: a long one that starts last bounds the run
     return sorted(units, key=cost, reverse=True)
 
 
+TIMES_LIMIT = 32 << 20      # bytes; the whole suite's times take about 1 MB
+
+
 def load_times(path):
+    """The last run's times, {} without them. The code under test can write their folder, so whatever is found there (a pipe, a file that is no
+    list of numbers) costs the order of this run and no more: the run's end puts a good file in its place."""
     try:
-        data = json.loads(Path(path).read_text())
-        return {k: float(v) for k, v in data.items()}
-    except (OSError, ValueError, AttributeError, TypeError):
+        fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK)         # a pipe nobody writes to is opened at once too
+        with os.fdopen(fd, "rb") as fh:
+            if not stat.S_ISREG(os.fstat(fd).st_mode):
+                return {}
+            text = fh.read(TIMES_LIMIT + 1)
+        if len(text) > TIMES_LIMIT:
+            return {}
+        times = {k: float(v) for k, v in json.loads(text).items()}
+        return {k: v for k, v in times.items() if math.isfinite(v)}
+    except (OSError, ValueError, AttributeError, TypeError, OverflowError, RecursionError):
         return {}
 
 
@@ -162,7 +176,11 @@ def save_times(path, times, results):
         fd, tmp = tempfile.mkstemp(prefix=os.path.basename(path) + ".", suffix=".tmp", dir=os.path.dirname(path) or ".")
         with os.fdopen(fd, "w") as fh:
             fh.write(json.dumps(times, indent=0, sort_keys=True))
-        os.replace(tmp, path)
+        try:
+            os.replace(tmp, path)
+        except IsADirectoryError:       # no file replaces a folder: it is kept, under a name of its own
+            os.rename(path, tmp + ".aside")
+            os.replace(tmp, path)
     except OSError:     # a place that cannot be written costs the order of the next run, never this one
         if tmp:
             with contextlib.suppress(OSError):

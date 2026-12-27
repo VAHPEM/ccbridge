@@ -19,9 +19,10 @@ plans (`plan new/start/add/evidence/close/propose`, `_ledger`), `plan link` (`cm
   / watch; relinks a worktree; hands `pending_note` to the next job: every session of that job; then clears only the note it delivered, `_delivered` inside `Task.update`, so a note a concurrent
   `task continue --note` appended stays pending), `_worker_model` (`create_task`: `--model`, else `config.worker_model`, stored in task.json `model`; `continue_task` keeps it), `start_task`'s init
   gets `defaults=config.beacon_default_sets(cfg)` (`--set` of the same key wins), `continue_task` (`--note` -> `pending_note`, kept once across a refused start; `NOTE_SEP`), `ask_ve` (`task ask-ve`:
-  `refuse_inside_worker`, then `Task.ask_ve`; its ValueError -> `OrchestratorError`), `set_holds` (`task hold`; an `allow_mac` task keeps `mac-desktop` on `--clear` / a list without it, and says so),
-  `_queue` (inside `Task.update`'s lock), `_new_task_job` (called under the start lock: `resources.blockers`, then `max_parallel` (full: queued, `start_task` returns `(None, lines)`), the
-  `_race_hook("checked")` seam, then the job's meta with `starter_pid` / `starter_start`; `start_task` holds the start lock `resources.lock()` from `active_job_in` through `add_job`),
+  `refuse_inside_worker`, then `Task.ask_ve` -> `askq_mark.ask`; its ValueError -> `OrchestratorError`), `set_holds` (`task hold`; an `allow_mac` task keeps `mac-desktop` on `--clear` / a list
+  without it, and says so), `_queue` (inside `Task.update`'s lock), `_new_task_job` (called under the start lock: `resources.blockers`, then `max_parallel` (full: queued, `start_task` returns
+  `(None, lines)`), the `_race_hook("checked")` seam, then the job's meta with `starter_pid` / `starter_start`; `start_task` holds the start lock `resources.lock()` from `active_job_in`
+  through `add_job`),
   `create_task(..., req=, after=, base=)` and the REQ refusal under the start lock (`orch_reqtasks`);
 - Mast only through the plugin (`_mast` / `_mast_hook` -> `untrusted.hook`: `check`, `held_by`, `link_warning`, `wire_task`, `direct_denied_warning`, `accept_policy`, `repo_test_paragraph`), FAIL
   CLOSED: a `mast` task's start / `continue` is refused (OrchestratorError, exit 2) before any job when the plugin is absent or broken;
@@ -132,8 +133,8 @@ plans (`plan new/start/add/evidence/close/propose`, `_ledger`), `plan link` (`cm
 
 - the dossier: `task.json`, `spec.md`, `checklist.md`, `decisions.md`, `progress.md`;
 - task status derived from the last job (stored `queued` / `failed_to_start` and the FINAL ones win; an old race-era dossier reads as a plain task);
-- `Task.ask_ve(question, clear)` (task.json `needs_ve` = {question (whitespace collapsed), since} set or removed inside `Task.update`, logged `ask-ve` in `decisions.md`; a no-op clear logs nothing;
-  refused for a FINAL task);
+- `Task.ask_ve(question, clear)` -> `askq_mark.ask`: an entry of the queue of questions, or its open ones withdrawn (logged `ask-ve` in `decisions.md`; refused for a FINAL task); the task's mark
+  `needs_ve` follows the queue;
 - `Task.update(_change=None, **fields)` / `add_job` read-modify-write `task.json` under the flock `task.lock` (`jobs.locked`), `_change(data)` computed inside it;
 - `new_task(task_id=)` (exactly this id), `new_id_base`;
 - `task.json` `plan` (the plan a task belongs to) / `links` (a plan's `{"P<n>": task id}`), read by the run board

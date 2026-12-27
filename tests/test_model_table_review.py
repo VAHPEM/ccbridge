@@ -23,7 +23,7 @@ class TestModelTableReview(NeedBase):
         self.risk(["core/**"])
 
     def risk(self, globs):
-        self.cc("config", "review_risk_paths=" + json.dumps({"repo": globs}))
+        self.configure("review_risk_paths=" + json.dumps({"repo": globs}))
 
     def put(self, t, name, text="x\n"):
         p = Path(t.data["workdir"], name)

@@ -130,11 +130,11 @@ def before_it(name):
 
 def before_again(name, noted, live):
     """The same for a takeover that `auto on` repeats: only a good end compares the data, so until then that from before the first try counts."""
-    if noted and live == MOVING:       # no end was noted: Flux may have made a release of its own since, and that is no way back
-        return noted
-    if noted and live != deploy.CHANGED:       # it failed; an `up` may have run since, so the way back is asked anew
-        return dict(before_it(name), data=noted["data"])
-    return before_it(name)             # the difference was told: whoever types `auto on` now takes the data as it is
+    if noted and live == MOVING and cluster.owner(name) == "flux":     # no end was noted, and Flux was never stopped, so no `up` ran:
+        return noted                   # a release that came since is Flux's own, and that is no way back
+    if noted and live != deploy.CHANGED:       # it failed or was stopped; an `up` may have run since, so the way back is asked anew
+        return dict(noted, revision=before_it(name)["revision"])
+    return dict(before_it(name), as_it_is=live == deploy.CHANGED)      # it was told: whoever types `auto on` now takes the data as it is
 
 
 def settle(name, path, note, then, told=True):
@@ -144,8 +144,9 @@ def settle(name, path, note, then, told=True):
         if told:
             code = deploy.finish(name, note, None)
         if code == 0:
-            print("%s belongs to Flux now; its volumes and its password are the same. What is on main comes next: products.sh ship %s, or the timer"
-                  % (name, name))
+            data = "its volumes and its password were taken as they are now, not compared with those from before the difference that was told" \
+                if then.get("as_it_is") else "the volumes and the password from before are the same"
+            print("%s belongs to Flux now; %s. What is on main comes next: products.sh ship %s, or the timer" % (name, data, name))
             return 0
     except Stop as stop:
         complain(name, stop)
@@ -208,7 +209,7 @@ def back(name):
         print("%s: back to %s, with the secrets of then; the data stays ..." % (name, deploy.short(older[-1])))
         for what in cluster.left_out(name, older[-1]):
             print("  CAREFUL: that version runs without its %s; the volume stays" % what)
-        deploy.start(name, note, older[-1])
+        deploy.start(name, note, dict(older[-1], by_hand=True))
         code = deploy.finish(name, note, True)
         if note.get("live") == RUNS:
             print("  The next merge ships main again: revert the bad commit before it.")
@@ -236,7 +237,10 @@ def auto(name, word):
             print("%s: the automatic is on already" % name)
             return 0
         note = note_of(name)
-        entry = (note.get("good") or [note.get("told")])[-1]
+        told = note.get("told") or {}
+        entry = (note.get("good") or [told])[-1]
+        if entry and told.get("by_hand") and told.get("release") == entry["release"]:
+            entry = dict(entry, by_hand=True)          # still the version that a person went back to
         with up_lock(name):
             idle(name)
             runs = cluster.get("secret", "-l", "owner=helm,name=" + name)
@@ -253,6 +257,8 @@ def auto(name, word):
             first = deploy.not_taken(note)                     # then this is the takeover once more
             if first:
                 entry = dict(entry, before=before_again(name, entry.get("before"), note.get("live")))
+                note["told"] = entry                           # before Flux may have it again: whoever goes on after a kill reads this
+                write_note(name, note)
             print("%s: back to what main brought last, %s ..." % (name, deploy.short(entry)))
             if runs:
                 cluster.hand_over(name, release.helm(), HELM, FLUX)
@@ -307,7 +313,8 @@ def forget(name):
             if there and (there["metadata"].get("labels") or {}).get("products/product") == "true" and not cluster.get(
                     "secret", "-l", "owner=helm,name=" + name) and not cluster.get("pvc", namespace=name):
                 cluster.kubectl("delete", "namespace", name, "--wait=false")       # `follow` made it, and no version ever came
-            for path in (FOLLOWS / (name + ".json"), NOTES / (name + ".json"), NOTES / (name + ".looked")):
+            for path in (FOLLOWS / (name + ".json"), NOTES / (name + ".json"), NOTES / (name + ".looked"),
+                         NOTES / (name + ".unusable")):
                 with contextlib.suppress(FileNotFoundError):
                     path.unlink()
     return 0
@@ -318,7 +325,10 @@ def status(name):
     if not path:
         print("  main:             it follows none; `up` owns it" if cluster.owner(name) == "up" else "  main:             Flux has it, but not from this account")
         return 0
-    image, known = cluster.image(name), (note.get("good") or []) + [note.get("told") or {}]
+    image, good, last = cluster.image(name), note.get("good") or [], [note.get("told") or {}]
+    # Two commits can have the same image, so the one that went back, or is not there yet, counts only when no good one fits.
+    behind = note.get("live") in (BACK, deploy.WRONG, cluster.REFUSED, MOVING) or note.get("why") == cluster.NOT_STARTED
+    known = last + good if behind else good + last
     live = [deploy.short(one) for one in known if image and one.get("image") == image]
     try:
         head = Repository(os.path.realpath(path)).main()[:12]
@@ -327,12 +337,16 @@ def status(name):
     print("  follows main of:  %s, automatic %s" % (path, "OFF (products.sh auto %s on)" % name if paused(name) else "on"))
     print("  commit live:      %s" % (live[-1] if live else "none" if not image else "none that ship knows: %s" % image))
     print("  commit on main:   %s" % head)
-    result = note.get("result")
+    result, commit, told = note.get("result"), (note.get("commit") or "")[:12], note.get("told") or {}
+    if told.get("by_hand") and result in deploy.CODES:         # what the note says last is about that version, not about main's
+        commit = deploy.short(told)
     if result == "failed":
         result = "stopped at step %s: %s" % (note.get("step"), note.get("why"))
     elif result in deploy.CODES:
         result = deploy.sentence(name, note)
-    print("  last result:      %s %s" % ((note.get("commit") or "")[:12], result or "none yet"))
+    print("  last result:      %s %s" % (commit, result or "none yet"))
+    if told.get("by_hand") and image == told["image"] and note.get("live") not in (BACK, deploy.WRONG, cluster.REFUSED, MOVING):
+        print("  went back:        a person did, with `back`; %sthe next merge brings main" % ("after `auto %s on` " % name if paused(name) else ""))
     try:
         seen = datetime.datetime.fromtimestamp((NOTES / (name + ".looked")).stat().st_mtime).strftime("%Y-%m-%d %H:%M")
     except OSError:

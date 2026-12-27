@@ -1,6 +1,6 @@
 # A merge brings a product's new version by itself
 
-Design of 27 December 2026. Built: steps 1 to 8 at the end; 9 and 10, the two products on the real machine, come next. The place itself: `deploy/products/README.md`. Ve chose Flux with SOPS.
+Design of 27 December 2026. Built: steps 1 to 9 at the end; 10, the product with the database on the real machine, comes next. The place itself: `deploy/products/README.md`. Ve chose Flux with SOPS.
 [S1] and so on are the sources at the end. "Not tried" means read in the source, never run.
 
 1. A merge into main, on this machine. A user timer sees the commit within a minute and runs `products.sh ship NAME`.
@@ -117,7 +117,8 @@ build main, also when `follow` was cut off while it waited. The volumes and the 
 sees the end of the takeover compares them (`follow` again, `ship`, the timer, `auto off`): when they differ, the version does not count
 as good, main does not come, the phone rings, and `follow` again names the way back.
 After a takeover that failed, `auto NAME on` still compares with the data from before the first try. Only when a difference was told
-does the next `auto NAME on` take the data as it is.
+does the next `auto NAME on` take the data as it is, and it says so. A difference is what is missing or changed; a volume that was
+only added is none. The way back in the note counts only while Flux was never stopped: after that an `up` may have run, so it is asked anew.
 
 Each version is noted with whether it has the folder and the database. `auto NAME on` refuses one that lacks what the
 running version has and whose data is there (`up` brought it since; a volume alone also stays behind after a way back); the way is a merge of these settings, `unfollow`, `follow`. `back` only warns: a person asked for that version.
@@ -226,7 +227,7 @@ failed build), the image controllers (they search tags) and source-watcher.
 | | second person (no account on the machine needed) | Ve |
 |---|---|---|
 | ship | merge into main | the same; or `products.sh ship NAME` |
-| look | the product's page; the phone when something is wrong | `products.sh status NAME`: commit live, commit on main, last result, last look |
+| look | the product's page; the phone when something is wrong | `products.sh status NAME`: commit live, commit on main, last result, last look; after `back`, that a person went back |
 | go back | revert the commit, merge | the same; or at once `products.sh back NAME` |
 | stop the automatic | merge a file `deploy/HOLD` | the same; or `products.sh auto NAME off` / `on` |
 | a secret | `sops edit`, merge | the same, or `products.sh secrets NAME` |
@@ -250,7 +251,7 @@ failed build), the image controllers (they search tags) and source-watcher.
 Flux really gives two things here: it finishes after a crash, and `ship` needs no private key. It pays off with a second machine.
 
 ## Build steps
-Steps 1 to 6 are the same with and without Flux. Until step 9 all trials run in a throwaway cluster (k3d, as for `watch/`).
+Steps 1 to 6 are the same with and without Flux. Before step 9 all trials ran in a throwaway cluster (k3d, as for `watch/`).
 
 | # | Build | Check |
 |---|---|---|
@@ -262,7 +263,7 @@ Steps 1 to 6 are the same with and without Flux. Until step 9 all trials run in 
 | 6 | The message and the timer | a failed build rings the phone once and ends after the repair; a killed `ship` is made up for a minute later |
 | 7 | **Question 1.** Without Flux: section 8 in place of step 8 | Answered: Flux, so step 8 is next |
 | 8 | `deploy/products/flux/`; `follow`, `ship` 7 to 9, `back`, `auto`, `status`, `remove`, `up` refuses | `hello` in four versions again; a push to the registry alone changes nothing; source opens no internet address; memory noted; a restart in the middle of an upgrade ends well |
-| 9 | The product with the SQLite folder, on the real machine (section 3) | volume UIDs and checksums as before; then one good merge, one broken one, `back` once |
+| 9 | The product with the SQLite folder, on the real machine (section 3) | volume UIDs and checksums as before; then one good merge, one broken one, `back` once. **Done on 27 December 2026**: taken over without loss, one good merge, one `back`, and one broken merge (its `check` failed) that went back by itself |
 | 10 | The product with the database | the same; and a `-before` dump restored into a throwaway database |
 | 11 | README: section 7, a lost disk, updating Flux, and bringing a copy back: `auto NAME off`, `dump NAME`, stop the app, **empty the database** (`pg_restore --clean` drops only what is in the dump [S19]), restore, start the old version | the second person ships and goes back with the README alone |
 
@@ -297,5 +298,7 @@ Read on 27 December 2026 in the source of these versions. HC, SC, KC: `https://g
 - The helm-controller killed in the middle of an upgrade: the upgrade ended well and the next merge went through.
 - The memory: section 6.
 
-**Still not checked**: the repository has no file for Alertmanager, so its address is a guess. The two products' repositories were not
-looked at: whether they have a `Dockerfile` and how they change their database is seen in steps 9 and 10.
+**Seen on the real machine** on 27 December 2026: step 9, and Alertmanager's address (`127.0.0.1:9093`).
+
+**Still not checked**: the repository of the product with the database was not looked at: whether it has a `Dockerfile` and how it changes
+its database is seen in step 10.

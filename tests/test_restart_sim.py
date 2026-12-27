@@ -56,7 +56,7 @@ def entries(t):
 class TestRestartSim(TaskBase):
     def setUp(self):
         super().setUp()
-        self.cc("config", "boot_hold_min=0", "boot_start_spacing_s=0", "max_parallel=4")
+        self.configure("boot_hold_min=0", "boot_start_spacing_s=0", "max_parallel=4")
         self.repo2 = self.tmp / "repo2"
         self.repo2.mkdir()
         git("init", "-q", "-b", "main", cwd=self.repo2)

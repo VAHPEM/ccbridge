@@ -24,7 +24,8 @@ import release
 import scan
 import sealed
 from ship_base import (BUILD, BUILDS, BUSY, CHECK, HELD, HISTORY, IMAGE_IS_BAD, LONGEST_WAIT, NOTES, OTHER, SCAN, SHARE, USE,
-                       Stop, few, followed, followers, lock, looked, now, paused, plain, read_json, run, up_lock, write_note)
+                       Stop, few, followed, followers, lock, looked, now, paused, plain, read_json, run, unusable, up_lock, usable,
+                       write_note)
 from ship_git import Repository, own_file
 from ship_tell import failing, tell
 from ship_timer import install, uninstall
@@ -127,6 +128,7 @@ def ship(name, path=None, asked=None, again=False, timer=False, copy=True):
         follows, commit = followed(name), None
         if follows and paused(name):
             if timer:
+                look_worked(name, note)
                 return 0
             raise Stop(HELD, "read", "its automatic is off", "products.sh auto %s on" % name, noted=False)
         try:
@@ -140,6 +142,7 @@ def ship(name, path=None, asked=None, again=False, timer=False, copy=True):
                         return ending
                 if follows and deploy.not_taken(note):     # main must not be the first version Flux gets: it could not go back
                     ending = deploy.look(name, note, follows) if ending is None else ending
+                    look_worked(name, note)
                     if deploy.not_taken(note):
                         way = "auto %s off, then the repair, then products.sh auto %s on" % (name, name)
                         if note.get("live") == deploy.CHANGED:
@@ -151,12 +154,16 @@ def ship(name, path=None, asked=None, again=False, timer=False, copy=True):
                 repository = Repository(path)
                 head = repository.main()                                                     # step 1
                 commit = head if asked is None else in_main(repository, asked, head)
-                if repository.held(head) or repository.held(commit):
+                held = repository.held(head) or repository.held(commit)
+                seen = note.get("commit") == commit and not again and (handled(note, follows) or note.get("result") == "failed"
+                                                                       and (note.get("lasting") or timer and not due(note)))
+                if held or not seen or ending is not None:           # else the look goes on: seen_before asks the cluster
+                    look_worked(name, note)
+                if held:
                     print("%s: held, there is a file deploy/HOLD on main" % name)
                     tell(name, note, None if note.get("live") in (None, cluster.RUNS) else deploy.key(note["told"]), follows)
                     return HELD
-                if note.get("commit") == commit and not again and (handled(note, follows) or note.get("result") == "failed"
-                                                                  and (note.get("lasting") or timer and not due(note))):
+                if seen:
                     return seen_before(name, note, follows) if ending is None else ending
                 shipped = note.get("shipped")
                 if shipped and not repository.comes_after(str(shipped), commit):             # step 2
@@ -199,15 +206,22 @@ def failed(name, note, stop, commit, follows):
         # Only the look failed (no cluster, no git): what is noted is still true. At the second time the phone hears of it, for
         # as long as it lasts: this alert ends by itself.
         note["misses"] = note.get("misses", 0) + 1
+        note["missed"] = note.get("missed") or now().timestamp()
         write_note(name, note)
         if note["misses"] > 1:
-            tell(name, dict(note, step=stop.step, why=plain(stop.why)), "unknown", follows, keep=False)
+            tell(name, dict(note, step=stop.step, why=plain(stop.why), at=note["missed"]), "unknown", follows, keep=False)
         return
     tries = note.get("tries", 0) + 1 if note.get("commit") == commit and note.get("result") == "failed" else 1
     note.update(commit=commit, result="failed", step=stop.step, why=plain(stop.why), code=stop.code, lasting=stop.lasting,
                 tries=tries, at=now().timestamp(), digest=None)
     write_note(name, note)
     tell(name, note, failing(note), follows)
+
+
+def look_worked(name, note):
+    """The trouble with looking is over: the next one counts from its own first time."""
+    if [note.pop(key) for key in ("misses", "missed") if key in note]:
+        write_note(name, note)
 
 
 STEPS = ("read", "history", "secrets", "build", "scan", "check", "pack", "ship")      # these say something about the commit itself
@@ -261,8 +275,7 @@ def seen_before(name, note, follows):
     commit = str(note["commit"])[:12]
     if note["result"] in deploy.CODES:
         code = deploy.look(name, note, follows)
-        if note.pop("misses", None):
-            write_note(name, note)
+        look_worked(name, note)
         return code
     if note["result"] == "built":
         print("%s %s: was built and checked before; nothing was deployed" % (name, commit))
@@ -281,6 +294,7 @@ def every():
     for name in followers():
         try:
             ship(name, timer=True)
+            usable(name)
             continue
         except Stop as stop:
             if stop.code == BUSY:
@@ -290,7 +304,7 @@ def every():
             why, detail = "ship itself failed", "%s %s" % (type(error).__name__, error)
         print("products: %s: %s: %s" % (name, why, plain(detail)), file=sys.stderr)
         # Its note cannot be used, so it is left as it is, and this alert ends by itself.
-        tell(name, {"step": "ship", "why": why}, "unknown", True, keep=False)
+        tell(name, {"step": "ship", "why": why, "at": unusable(name)}, "unknown", True, keep=False)
         worst = OTHER
     return worst
 

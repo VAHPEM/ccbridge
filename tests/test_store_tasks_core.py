@@ -3,6 +3,7 @@
 `tasks.py`, from the tables alone; each change has its event and its person in the same transaction. Two processes, a server that is down:
 test_store_tasks_race.py; plans, reviews, owners: test_store_tasks_plans.py."""
 import json
+import re
 import os
 import pwd
 import subprocess
@@ -78,7 +79,7 @@ def test_store_tasks_core_same_document_as_the_files(on, tmp_path, monkeypatch):
             t.note("half way")
             t.log_decision("hold", t.id, "holds: x", "it needs it")
             t.ask_ve("Push it?")
-            out.append([str(x).replace(t.id, "ID") for x in (json.dumps(t.data, sort_keys=True), t.read("spec.md"), t.read("decisions.md"),
+            out.append([re.sub(r"\bQ[12]\b", "Q", str(x).replace(t.id, "ID")) for x in (json.dumps(t.data, sort_keys=True), t.read("spec.md"), t.read("decisions.md"),
                                                              t.read("progress.md"), t.read("checklist.md", "none"))])
     for a, b in zip(*out):
         assert a == b
@@ -144,10 +145,10 @@ def test_store_tasks_core_an_end_closes_what_waited(on):
     t = tasks.new_task("one", status="active")
     t.ask_ve("Push it?")
     t.ask_ve("Push it now?")
-    assert table(on, "events", "text, closed_at IS NULL", "kind = 'needs-ve' ORDER BY id") == [("Push it?", False), ("Push it now?", True)]
+    assert table(on, "events", "text, closed_at IS NULL", "kind = 'needs-ve' ORDER BY id") == [("Push it?", True), ("Push it now?", True)]
     t.update(status="done")
     assert table(on, "tasks", "ended IS NOT NULL") == [(True,)]
-    assert table(on, "events", "closed_by", "text = 'Push it now?'") == [("ended",)]
+    assert table(on, "events", "closed_by", "kind = 'needs-ve'") == [("ended",), ("ended",)]
     t.update(status="active")
     assert table(on, "tasks", "ended") == [(None,)]
 
@@ -241,7 +242,7 @@ def test_store_tasks_core_done_of_an_old_line_keeps_the_new_question(on):
     t.ask_ve("Push it?")
     old = open_lines(on)["Push it?"]
     t.ask_ve("Delete it?")
-    assert store_intake.done(old, "ve") == ("Push it?", False)
+    assert store_intake.done(old, "ve") == ("Push it?", True) and store_intake.done(old, "ve") == ("Push it?", False)
     assert t.data["needs_ve"]["question"] == "Delete it?" and list(open_lines(on)) == ["Delete it?"]
 
 

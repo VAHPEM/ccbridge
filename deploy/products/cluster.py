@@ -161,6 +161,11 @@ def data(name):
     return [volumes, hashlib.sha256(base64.b64decode(((secret or {}).get("data") or {}).get("password", ""))).hexdigest()]
 
 
+def same_data(before, then):
+    """Is all that data() saw `before` still there, unchanged? What was only added is no loss: a new volume, or a first password."""
+    return all(volume in then[0] for volume in before[0]) and before[1] in (then[1], hashlib.sha256(b"").hexdigest())
+
+
 # --- step 6, for a product that deploys
 
 DATA = {"files": ("files", "PersistentVolumeClaim", "files"), "database": ("data-db-0", "StatefulSet", "db")}

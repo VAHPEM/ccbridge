@@ -134,6 +134,7 @@ def test_store_tasks_race_decided_done_and_asked_at_once(on):
         ident = on.admin("SELECT id FROM events WHERE kind = 'needs-ve' AND closed_at IS NULL")[0][0]
         assert side_by_side(lambda: store_intake.done(ident, "ve"), lambda: t.ask_ve(f"next {i}")) == [None, None]
         assert on.admin("SELECT text FROM events WHERE kind = 'needs-ve' AND closed_at IS NULL") == [(t.data["needs_ve"]["question"],)] == [(f"next {i}",)]
+        t.ask_ve(clear=True)
 
 
 def test_store_tasks_race_a_start_in_a_round_sees_a_hold_just_made(on, tmp_path, monkeypatch):

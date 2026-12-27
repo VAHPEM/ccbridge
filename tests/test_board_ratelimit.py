@@ -4,6 +4,8 @@ beacon logs {"event": "wait", "kind": "rate_limit", "seconds": N, "until": <epoc
 session waits for the subscription's usage limit (older beacons: no until / reset), and ends a run that would wait
 more than 6 hours with the reason `usage_limit`."""
 import json
+import os
+import signal
 import subprocess
 import sys
 import time
@@ -12,7 +14,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from test_tasks import DETACH, TaskBase  # noqa: E402
 
-from ccbridge import tasks  # noqa: E402
+from ccbridge import jobunit, tasks  # noqa: E402
 from ccbridge import orch_board  # noqa: E402
 from test_ccbridge import ROOT  # noqa: E402
 from timing_gate.sitecustomize import mark_env, slow_env  # noqa: E402
@@ -215,7 +217,7 @@ class TestBoardRateLimit(RateLimitBase):
 
 class TestBoardRateLimitHeader(RateLimitBase):
     def test_board_ratelimit_header_warns_while_a_live_job_waits(self):
-        self.cc("config", "max_parallel=3")
+        self.configure("max_parallel=3")
         t = self.running_task()
         other = self.tmp / "other"
         other.mkdir()
@@ -270,6 +272,14 @@ class TestBoardRateLimitHeader(RateLimitBase):
         self.assertNotIn("usage limit", self.cc("doctor", check=False).stdout)
 
 
+# `sitecustomize` of the job's runner. The suite may run in a job's unit itself (a worker's, config `job_units`): all it starts is in that
+# unit, and the sweep leaves a unit's processes to the unit. The suite's own unit counts as none here; any other one still counts.
+NO_UNIT = """from ccbridge import jobunit
+real = jobunit.in_unit
+jobunit.in_unit = lambda pid: real(pid) and jobunit.cgroup(pid) != %r
+"""
+
+
 class TestBoardRateLimitUnderLoad(RateLimitBase):
     """A loaded Mac: some other process of this user (another test worker's, another Claude Code job's) is orphaned
     while this test's job runs. The job's end sweep lists it (jobstray: outside the job's dir, not killed) and
@@ -290,8 +300,6 @@ class TestBoardRateLimitUnderLoad(RateLimitBase):
 
     @staticmethod
     def _kill(pid):
-        import os
-        import signal
         try:
             os.kill(pid, signal.SIGKILL)
         except ProcessLookupError:
@@ -299,7 +307,11 @@ class TestBoardRateLimitUnderLoad(RateLimitBase):
 
     def test_under_load_board_ratelimit_ended_usage_limit_with_a_foreign_orphan(self):
         until = time.time() + 7 * 3600
-        env = {"FAKE_BEACON_SCENARIO": "usage_limit", "FAKE_BEACON_UNTIL": str(until)}
+        site = self.tmp / "site"
+        site.mkdir()
+        (site / "sitecustomize.py").write_text(NO_UNIT % jobunit.cgroup())
+        env = {"FAKE_BEACON_SCENARIO": "usage_limit", "FAKE_BEACON_UNTIL": str(until),
+               "PYTHONPATH": os.pathsep.join([str(site), str(ROOT)])}
         t, _ = self.new_task(extra_env=env)
         t = tasks.resolve(t.id)
         self.wait_text(Path(str(self.go) + ".waiting"), "")         # the job's child runs (its start is `since`)

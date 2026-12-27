@@ -221,47 +221,6 @@ class TestBack(BackBase):
                 self.assertEqual(len(self.asked), asked)
                 self.assertRegex(self.board(t), "waits for its orchestrator: .* for the second time")
 
-    def test_queue_sends_back_once_across_restart(self):
-        """The process dies before or after any of its writes, or around the ledger's or the start's: the worker gets it once."""
-        real, ledger, goes = next_step._put, self.ledger, self.goes_on
-        for cause, acts in (("conflict", 5), ("red", 7)):
-            for cut in range(2 * acts):
-                if cause == "red":
-                    t = self.red(f"r{cut}")
-                else:
-                    self.main_commit({"f.py": f"base {cut}\n"})
-                    t = self.ready(f"c{cut}", {"f.py": f"mine {cut}\n"})
-                    self.main_commit({"f.py": f"theirs {cut}\n"})
-                    with mock.patch.object(next_back, "turn", return_value=None):
-                        self.tick()
-                    self.assertIn("does not merge on", self.step(t)["text"])
-                calls = []
-
-                def dies(fn):
-                    def run(*a, **k):
-                        calls.append(1)
-                        here = len(calls) == cut // 2 + 1
-                        if here and cut % 2 == 0:
-                            raise Died()
-                        got = fn(*a, **k)
-                        if here:
-                            raise Died()
-                        return got
-                    return run
-                with self.subTest(cause=cause, cut=cut):
-                    with mock.patch.object(next_step, "_put", side_effect=dies(real)), \
-                            mock.patch.object(next_back, "ledger_op", side_effect=dies(ledger)), \
-                            mock.patch.object(orchestrator, "continue_task", side_effect=dies(goes)), self.assertRaises(Died):
-                        self.rounds()
-                    self.rounds()
-                    now = tasks.resolve(t.id)
-                    if not self.back(t)[-1].get("text"):        # it died with the worker started: said when that job is over
-                        self.assertIn(now.last_job.status(), ("running", "lost"))        # (the fake one has no process)
-                        now.last_job.update(status="done", ended_ts=time.time())
-                        self.rounds()
-                    self.once(t, ".")
-                t.update(status="abandoned")
-
     def test_queue_sends_back_needs_new_review(self):
         """The clean review from before does not count, however small the fix."""
         t = self.ready("a", MINE)
@@ -349,6 +308,60 @@ class TestBack(BackBase):
         self.assertEqual((decide.call_count, start.call_count, self.states_of(t)), (0, 0, ["done"]))
         self.assertEqual((self.back(t), tasks.resolve(t.id).data.get("sent_back"), mergeq.read("proj").get("red_main")),
                          ([], None, None))
+
+
+class TestBackRestart(BackBase):
+    """Before and after each of the 5 acts after a conflict and of the 7 after a red suite. In three tests: each look goes over all tasks of the
+    home, so 24 of them in one home cost several times as much."""
+
+    def across_restart(self, cause, cuts):
+        """The process dies before or after any of its writes, or around the ledger's or the start's: the worker gets it once."""
+        real, ledger, goes = next_step._put, self.ledger, self.goes_on
+        for cut in cuts:
+            if cause == "red":
+                t = self.red(f"r{cut}")
+            else:
+                self.main_commit({"f.py": f"base {cut}\n"})
+                t = self.ready(f"c{cut}", {"f.py": f"mine {cut}\n"})
+                self.main_commit({"f.py": f"theirs {cut}\n"})
+                with mock.patch.object(next_back, "turn", return_value=None):
+                    self.tick()
+                self.assertIn("does not merge on", self.step(t)["text"])
+            calls = []
+
+            def dies(fn):
+                def run(*a, **k):
+                    calls.append(1)
+                    here = len(calls) == cut // 2 + 1
+                    if here and cut % 2 == 0:
+                        raise Died()
+                    got = fn(*a, **k)
+                    if here:
+                        raise Died()
+                    return got
+                return run
+            with self.subTest(cause=cause, cut=cut):
+                with mock.patch.object(next_step, "_put", side_effect=dies(real)), \
+                        mock.patch.object(next_back, "ledger_op", side_effect=dies(ledger)), \
+                        mock.patch.object(orchestrator, "continue_task", side_effect=dies(goes)), self.assertRaises(Died):
+                    self.rounds()
+                self.rounds()
+                now = tasks.resolve(t.id)
+                if not self.back(t)[-1].get("text"):        # it died with the worker started: said when that job is over
+                    self.assertIn(now.last_job.status(), ("running", "lost"))        # (the fake one has no process)
+                    now.last_job.update(status="done", ended_ts=time.time())
+                    self.rounds()
+                self.once(t, ".")
+            t.update(status="abandoned")
+
+    def test_queue_sends_back_once_across_restart_conflict(self):
+        self.across_restart("conflict", range(10))
+
+    def test_queue_sends_back_once_across_restart_red(self):
+        self.across_restart("red", range(7))
+
+    def test_queue_sends_back_once_across_restart_red_later(self):
+        self.across_restart("red", range(7, 14))
 
 
 class TestProcess(BackBase):

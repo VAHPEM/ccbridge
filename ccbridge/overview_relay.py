@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Ve's words relayed by the Overview pane (docs/ARCHITECTURE.md file map): `orch msg <to>... --from-ve`.
+"""Ve's words relayed by the Overview pane (docs/map/): `orch msg <to>... --from-ve`.
 
 A message is marked as Ve's (`ve_relay` in the store, `Ve via Overview:` for receivers) only when every step holds,
 else it is sent as plain information and the sender reads `not marked as Ve's: <why>` (fail closed on every doubt):

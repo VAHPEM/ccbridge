@@ -22,7 +22,9 @@ from ccbridge import (config, eureka_launch, eureka_pane, proctree, rulepack, te
 REAL_PANE_COMMAND = termsess.pane_command          # the real launcher (termlaunch), captured before any patch
 FAKE = """#!%s
 import json, os, sys
-out = os.environ["FAKE_ARGV_OUT"]
+if sys.argv[1:] == ["--help"]:      # asked before a start (autocompact.known): not a pane, nothing recorded
+    sys.exit(print("  --autocompact <auto|tokens>  Auto-compact window size"))
+out =os.environ["FAKE_ARGV_OUT"]
 with open(out + "-tmp.%%d" %% os.getpid(), "w") as f:      # written aside, then renamed: a reader never sees it half
     json.dump({"argv": sys.argv[1:], "env": dict(os.environ)}, f)
 os.replace(out + "-tmp.%%d" %% os.getpid(), out + ".%%d" %% os.getpid())
@@ -201,7 +203,7 @@ class Endpoint(FakeMixin, ServerBase):
         rec = self.recorded()
         self.assertEqual(len(rec), 1)                             # one host, one claude
         argv = rec[0]["argv"]
-        self.assertEqual(argv[:2], ["--permission-mode", "auto"])
+        self.assertEqual(argv[:4], ["--permission-mode", "auto", "--autocompact", "183k"])
         self.assertTrue(argv[-1].startswith("You are the Eureka orchestrator"))
         self.assertNotIn("ANTHROPIC_API_KEY", rec[0]["env"])
         self.assertEqual(rec[0]["env"]["CCBRIDGE_TERM_PANE"], "repo:eureka")

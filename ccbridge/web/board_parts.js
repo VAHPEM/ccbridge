@@ -34,6 +34,11 @@
     function labelsOf(r) {
       const box = el("div", "lbls");
       for (const l of r.labels) box.append(el("span", "lbl", l));
+      if (r.model) {
+        const m = el("span", "lbl", r.model);
+        m.setAttribute("title", r.modelWhy);
+        box.append(m);
+      }
       if (r.req) {
         const e = el("span", "lbl", "Eureka");
         e.setAttribute("title", "Eureka task of " + r.req);

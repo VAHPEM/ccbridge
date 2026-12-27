@@ -8,7 +8,10 @@ the first named no place that is right.
 The passages are data; whatever a file says, the answer can only be lines of files of this tree.
 
 Who calls (`caller`): in a job the model's address comes in the variable VAR, set by its runner (`for_job`), because the box hides
-config.json; else from the config. Untrusted and lab work gets neither. Nothing here writes a file."""
+config.json; else from the config. Untrusted and lab work gets neither. Nothing here writes a file.
+
+At most four processes of this machine ask at once (`seat`)."""
+import fcntl
 import json
 import os
 import re
@@ -26,6 +29,10 @@ AGAIN_S = 3                         # less than this left: no second request
 SPARE_S = 0.4                       # kept for the check of what has come when the time is up
 QUICK_S, QUICK_TOKENS = 6, 100      # so long before the end thinking stops, and a request without it gives the places
 THINK_S = 2                         # less than this for thinking: none at all
+# One folder for each asker at once, on this machine. Four: with 1 or 4 askers it finds 24 of 40 places (Haiku 25), with 8 only 22 (27 Dec 2026).
+# System folders, because the box shows the disk's own (the same inode, so the same lock) and hides ccbridge's home; Linux and macOS have them.
+SEATS = ("/usr", "/usr/bin", "/usr/lib", "/usr/share")
+_held = []                          # this process's seat: its open lock, kept until the process ends
 START = 12                          # characters of a line that are enough to quote it
 UNTRUSTED = "refused: not for untrusted work: use rg"
 NO_ADDRESS = "refused: this job was given no address of the local model: use rg"
@@ -108,6 +115,29 @@ def caller(folder, end):
     if here != root and own != here and not own.startswith(here + "/"):
         raise UsageError("find: refused: %s is not the tree of this job (%s)" % (here, root))
     return cfg, root, below, links
+
+
+def seat():
+    """Takes one of SEATS for this process, or NotFound at once: no waiting. A lock (flock) on a folder opened to read: nothing is written, and the
+    kernel frees it when the process is gone, however it went. No child inherits it."""
+    why = None
+    for folder in () if _held else SEATS:
+        try:
+            fd = os.open(folder, os.O_RDONLY | os.O_DIRECTORY)
+        except OSError as e:
+            why = e
+            continue
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            _held.append(fd)
+            return
+        except OSError as e:
+            os.close(fd)
+            why = why if isinstance(e, BlockingIOError) else e
+    if why:
+        raise NotFound("it cannot be told how many others are asking the local model (%s)" % why)
+    if not _held:
+        raise NotFound("%d others are asking the local model right now" % len(SEATS))
 
 
 # --- the model ----------------------------------------------------------------------------------------------------
@@ -269,6 +299,7 @@ def find(question, paths, folder, end, stats):
     except localmodel.Refused as e:
         raise NotFound(str(e))
     tree = find_tree.Tree(root, paths, end, "" if below == "." else below, links)
+    seat()
     awake(cfg, end)
     got = find_rank.passages(tree, find_rank.words(question), question, end)
     if not got:

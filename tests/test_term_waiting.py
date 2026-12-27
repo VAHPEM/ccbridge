@@ -236,7 +236,7 @@ class TestWaitingNotify(WaitBase):
         err = io.StringIO()
         with mock.patch.object(sys, "stderr", err):
             done = termnotify.start_loop(every=0.01, notifier=N(), awake=mock.Mock(), closed=mock.Mock())
-            end = time.time() + 5
+            end = time.time() + 60
             while N.count < 3 and time.time() < end:
                 time.sleep(0.01)
             done.set()

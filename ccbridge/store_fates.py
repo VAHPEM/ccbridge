@@ -74,13 +74,13 @@ table    queue        mergeq/ID/state\.json
 table    queue_log    mergeq/ID/events\.log
 table    suite        mergeq/ID/suite\.json
 dropped  -            mergeq/ID/state\.json\.lock
-file     -            mergeq/ID/((runner|outside)\.(lock|pid|log)|runs/.+|(outside/)?wt/.+)
+file     -            mergeq/ID/((runner|outside)\.(lock|pid|log)|runs/.+|(outside/)?(wt/.+|suite-scope\.json))
 
 table    brake        (pause|stopall)\.json
 table    kv           pause-models\.json|stopall-notrec\.json|stray_ack\.json|ab/[^/]+\.json
 dropped  -            stray_ack\.lock|ab/[^/]+\.lock|orders/[^/]+\.json
 file     -            (pause|stopall)-(private|wait)(-[^/]+)?\.json(\.corrupt)?
-file     -            api_share\.(json|lock)|ccbridge-anthropic-api\.cred
+file     -            api_(share|rest)\.(json|lock)|ccbridge-anthropic-api\.cred
 file     -            api-\d+-\d+-[^/]+/(s|token)
 file     -            config\.(json|lock)|resources\.lock|pause(-on|-item|-start|-step|-models)?\.lock|pause-(step|models)\.(log|pid)
 file     -            stopall\.lock|restartall\.lock|stopall\.drive\.lock|stopall-driver\.(log|pid)|stopall-bg/.+|launchlog\.jsonl
@@ -94,6 +94,7 @@ file     -            review_check/review_check-[^/]+\.py|vlint/.+|testenv/.+|te
 file     -            lab-quarantine/.+
 file     other        scratch/.+
 file     other        (reports|briefs|worktrees|audits|mast-stage)/.+
+file     -            askq/[^/]+\.(json|lock)
 file     -            term/.+
 """
 _TMP = re.compile(r"(.+?)\.((?:\d+\.)?tmp\d*|[0-9a-f]{32})", re.S)        # an atomic write that was cut off, beside its file

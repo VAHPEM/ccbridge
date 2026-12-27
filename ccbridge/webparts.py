@@ -10,7 +10,7 @@ import re
 import threading
 import time
 
-from . import boardrows, config, names, repoid, repoid_now, small_path, termalias, webcache, webread
+from . import boardrows, config, model_table, names, repoid, repoid_now, small_path, termalias, webcache, webread
 from .webread import _list, _str
 
 RUN_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}")
@@ -103,7 +103,7 @@ def labels(d, kind):
     out = [] if kind == "plan" else ["worktree" if d.get("worktree") else "checkout"]
     out += [name for key, name in (("allow_labhand", "labhand"), ("mast", "mast"), ("allow_mac", "mac"), ("allow_desktop", "desktop"))
             if d.get(key)]
-    out += ["small", f"model {d.get('model')}"] if small_path.is_small(d) else []
+    out += ["small"] if small_path.is_small(d) else []
     return out
 
 
@@ -140,6 +140,8 @@ def _static(d, tid, root):
            "worktree": bool(d.get("worktree")), "labels": labels(d, kind),
            "plan": plan if isinstance(plan, str) and plan else None, "inferred_plan": None, "links": links,
            "req": _str(d.get("req")) or None, "after_req": _str(d.get("after_req")) or None}
+    if kind != "plan":
+        run["model"], run["model_why"] = model_table.columns(d)
     updated = max((x for x in (parse_ts(d.get("updated")), finished, created) if x), default=None)
     return run, {"id": name, "tid": tid, "created": created, "finished": finished, "updated": updated,
                  "day": _day(created) if created else None, "iso": {"created": iso(created), "updated": iso(updated),

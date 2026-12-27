@@ -14,7 +14,7 @@ from unittest import mock
 from term_helpers import wait_until
 from test_term_restart_r2 import R2Base, _alive
 
-from ccbridge import ptyhost, termhandoff, termhook, termrestart, termsess
+from ccbridge import ptyhost, termhandoff, termrestart, termsess, termtyped
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -23,7 +23,7 @@ class TestMultilineDraft(R2Base):
     def typed(self, *chunks):
         path, last = str(self.tmp / "input.json"), [0.0, False]
         for i, c in enumerate(chunks):
-            termhook.typed(path, c, last, now=1000.0 + 2 * i)
+            termtyped.typed(path, c, last, now=1000.0 + 2 * i)
         return json.loads(Path(path).read_text())["draft"]
 
     def test_pane_multiline_draft_newline_keys_keep_draft(self):

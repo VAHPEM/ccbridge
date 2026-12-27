@@ -12,7 +12,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from box_world import git, real_box, world  # noqa: E402,F401  (world: a fixture)
-from find_world import NAME, ROOT, Model, address, ask, place, put, repo  # noqa: E402
+from find_world import NAME, ROOT, Model, address, ask, command, place, put, repo  # noqa: E402
 from test_box_starts import OK, mark, started  # noqa: E402
 
 from ccbridge import box, cli, cli_find, config, eureka_role, find, find_tree, logs, runner  # noqa: E402
@@ -20,7 +20,8 @@ from ccbridge import box, cli, cli_find, config, eureka_role, find, find_tree, l
 Q = "Where is the brake pulled?"
 LABS = ({"allow_labhand": True},)
 UNTRUSTED = ({"mast": True}, {"untrusted": True}, {"mast_auto": {"reasons": ["x"]}})
-CMD = "%s %s/bin/ccbridge find '%s' > got.txt 2> err.txt; echo $? >> got.txt" % ("CCBRIDGE_PYTHON=" + shlex.quote(sys.executable), ROOT, Q)
+SEATS = "mkdir -p seat0 seat1 seat2 seat3\n"
+CMD = SEATS + "%s '%s' > got.txt 2> err.txt; echo $? >> got.txt" % (shlex.join(command(["seat%d" % i for i in range(4)])), Q)
 
 
 class Job:

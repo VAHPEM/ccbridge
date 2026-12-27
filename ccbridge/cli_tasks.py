@@ -3,14 +3,11 @@
 import argparse
 import os
 
-from . import ab_experiment, billing, cli_names, cli_next, config, desk, digest, jobs, jobtokens, localmodel, next_merge, next_step, orch_vlint, orchestrator, resources, review_steps, small_path, store_public, tasks, untrusted
+from . import ab_experiment, billing, cli_names, cli_next, config, desk, digest, jobs, jobtokens, localmodel, next_merge, next_step, orch_take, orch_vlint, orchestrator, resources, review_steps, small_path, store_public, tasks, untrusted
 from .cli_base import UsageError, check_mode, read_text_arg, title_of
 from .cli_board import cmd_tick
 from .runner import chrome_fields
-
-
-MODEL_HINT = ("model: default (opus). Mechanical work (docs, integration, small fixes): --model sonnet "
-              "(`ccbridge rules step spec`).")
+from . import model_table
 
 
 # --- tasks --------------------------------------------------------------------------------------
@@ -47,6 +44,8 @@ def cmd_task_new(args):
         localmodel.checked(cfg, args.model, bill)
     except localmodel.Refused as e:
         raise UsageError(f"--model: {e}")
+    extra = dict({"billing": bill} if bill else {}, **cli_next.fields(args), **({"allow_desktop": True} if desk.given(vars(args)) else {}))
+    model_why = model_table.new_task(cfg, args, holds, extra)      # also decides whether an A/B experiment names the model: before its draw
     _billing_check(bill, args, holds, False)        # API billing never for untrusted work: before anything exists
     try:        # Mast on by itself for untrusted work; a refused opt-out / fail-closed start: before anything exists
         mast_policy, mast_rec, mast_lines = untrusted.auto_decide(
@@ -55,13 +54,13 @@ def cmd_task_new(args):
     except untrusted.MastRefused as e:     # ext.MastUnavailable too: the plugin absent or broken
         raise UsageError(str(e))
     _billing_check(bill, args, holds, mast_policy is not None)     # ... nor for work Mast was chosen for
-    extra = dict({"billing": bill} if bill else {}, **cli_next.fields(args), **({"allow_desktop": True} if desk.given(vars(args)) else {}))
+    billing.tell(bill)
     if args.small:
         if mast_policy is not None:      # a lab hold
             raise UsageError("--small does not go with work that needs Mast (a lab hold): use --spec and --checklist")
         spec, checklist, more = small_path.prepare(cfg, args)
         extra.update(more)
-        mast_lines = mast_lines + [f"small: model {args.model} ({more['small']['model_why']})"]
+        mast_lines = mast_lines + [f"small: model {args.model} ({model_why or more['small']['model_why']})"]
     else:
         spec, checklist = read_text_arg(args.spec, "spec"), read_text_arg(args.checklist, "checklist")
     # read by the merge by rule: a task without the list always waits for its orchestrator
@@ -73,7 +72,7 @@ def cmd_task_new(args):
         rq.get("base"), args.set or [])
     t, lines = orchestrator.create_task(
         cfg, args.repo, title, spec, checklist, worktree_mode=args.worktree, links=args.link or [],
-        model=args.model or "", mode=check_mode(args.permission_mode) if args.permission_mode else None,
+        model=args.model or "", model_why=model_why, mode=check_mode(args.permission_mode) if args.permission_mode else None,
         sets=args.set or [], allow_labhand=args.allow_labhand, allow_mac=allow_mac, window=not args.no_window,
         holds=args.hold, mast_policy=mast_policy, mast_auto=mast_rec, plan=plan, chrome=args.chrome,
         no_ab=bool(getattr(args, "no_ab", False)), extra=extra or None, **rq)
@@ -81,8 +80,7 @@ def cmd_task_new(args):
     print(f"  dossier {t.dir}")
     print(cli_names.line(t))
     print(f"  run board: {orchestrator.board_open(cfg, t.id)}" + (f" (plan {plan})" if plan else ""))
-    if not args.model and not rq.get("req"):     # Ve's rule: model by task kind; the default stays as it is
-        print(MODEL_HINT)
+    print(f"  model {model_table.shown(t.data)}")
     if args.wait:
         return cmd_tick(argparse.Namespace(wait=args.wait, interval=10, no_window=args.no_window))
     return 0
@@ -157,7 +155,7 @@ def show_parts(cfg, t):
     say(f"repo {d.get('repo')} · workdir {d.get('workdir')}"
           + (f" · branch {d.get('branch')} from {d.get('base_branch')} ({d.get('worktree_reason')})"
              if d.get("worktree") else ""))
-    say(f"run {d.get('beacon_run')} · mode {d.get('permission_mode')} · model {d.get('model') or 'default'}"
+    say(f"run {d.get('beacon_run')} · mode {d.get('permission_mode')} · model {model_table.shown(d)}"
           f" · wired {bool(d.get('wired'))}"
           + (" (was wired before)" if d.get("pre_wired") else ""))
     say(f"run board: {orchestrator.board_open(cfg, t.id)}")
@@ -189,6 +187,8 @@ def show_parts(cfg, t):
                        + (f"; audit and taint {d['mast_dir']}/audit" if d.get("mast_dir") else "") + ")"]
     if access:
         say("access " + "; ".join(access))
+    if d.get("had_labhand"):
+        say("lab access given back: no lab for its next jobs, never the API")
     if untrusted.auto_show(d.get("mast_auto"), d):
         say(untrusted.auto_show(d.get("mast_auto"), d))
     if d.get("mode") != "plan":
@@ -226,8 +226,9 @@ def cmd_task_continue(args):
     model, choice, pre = getattr(args, "model", None), getattr(args, "billing", None), []
     if model or choice:
         orchestrator.refuse_inside_worker()
+    _, why = model_table.continuing(args, t.data)
     try:
-        write = localmodel.change(t, cfg, model, choice)      # checked here, written once nothing refuses the continue
+        write = localmodel.change(t, cfg, model, choice, why=why)      # checked here, written once nothing refuses the continue
     except billing.Refused as e:
         raise UsageError(str(e))
     except ValueError as e:
@@ -235,7 +236,7 @@ def cmd_task_continue(args):
     job, lines = orchestrator.continue_task(t, cfg, note=args.note, window=not args.no_window,
                                             accept_policy=getattr(args, "accept_policy", False),
                                             apply=lambda: pre.extend(write()))
-    print("\n".join(pre + lines))
+    print("\n".join(pre + lines + [f"model {model_table.shown(t.data)}"] + [x for x in [model_table.stronger(t)] if x]))
     return 0
 
 
@@ -251,21 +252,21 @@ def cmd_task_finish(args):
                                          force=args.force, no_queue_why=getattr(args, "why", None),
                                          into=getattr(args, "into", None)):
         print(line)
-    print(f"task {t.id} done")
+    print("\n".join([f"task {t.id} done"] + orch_take.ended(t, cfg)))
     return 0
 
 
 def cmd_task_abandon(args):
     cfg = config.load()
     t = tasks.resolve(args.task)
-    print("\n".join(orchestrator.abandon_task(t, cfg, args.why)))
+    print("\n".join(orchestrator.abandon_task(t, cfg, args.why) + orch_take.ended(t, cfg)))
     return 0
 
 
 def cmd_task_hold(args):
     t = tasks.resolve(args.task)
-    print("\n".join(orchestrator.set_holds(t, args.resources, clear=args.clear, why=args.why or "",
-                                                no_mast=args.no_mast)))
+    change = orchestrator.give_back_lab if args.no_lab else orchestrator.set_holds
+    print("\n".join(change(t, args.resources, clear=args.clear, why=args.why or "", no_mast=args.no_mast)))
     return 0
 
 

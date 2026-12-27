@@ -17,6 +17,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+from model_args import named  # noqa: E402
 from test_api_billing import KEY, files_with_key
 from ccbridge import apikey, billing, cli, config, jobs, orchestrator, proctree, worker_sandbox
 from test_ccbridge import Base as RunBase
@@ -71,7 +72,7 @@ class KeyBase(unittest.TestCase):
         out = io.StringIO()
         with mock.patch.object(sys, "stdin", io.StringIO(stdin)), contextlib.redirect_stdout(out), \
                 contextlib.redirect_stderr(out):
-            code = cli.main(list(argv))
+            code = cli.main(named(argv))
         return code, out.getvalue()
 
     def calls(self):
@@ -131,6 +132,16 @@ class TestKey(KeyBase):
                     self.assertNotIn(part, out)
             self.assertFalse(self.file.exists())
         self.assertNotIn("encrypt", self.calls())
+
+    def test_api_key_linux_takes_every_kind_of_key(self):
+        for kind in ("usr", "usr01", "svc", "svc01"):
+            key = KEY.replace("api03", kind)
+            code, out = self.cc("apikey", "set", stdin=key)
+            self.assertEqual(code, 0, out)
+            self.assertEqual(apikey.read(), key)
+        for kind in ("oat01", "admin01", "sid01", "xyz01"):
+            code, out = self.cc("apikey", "set", stdin=KEY.replace("api03", kind))
+            self.assertEqual(code, 2, out)
 
     def test_api_key_linux_too_old_or_absent_never_a_plain_file(self):
         for version, body, want in (("255", None, "systemd 255 is too old"), ("0", "#!/bin/sh\nexit 1\n", "no working systemd-creds")):

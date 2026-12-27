@@ -35,6 +35,13 @@ spec:
             matchLabels: {app.kubernetes.io/name: traefik}
       ports:
         - {port: http}
+    {{- if .Values.check }}
+    - from:
+        - podSelector:
+            matchLabels: {role: check}
+      ports:
+        - {port: http}
+    {{- end }}
   egress:
     - to:
         - namespaceSelector:

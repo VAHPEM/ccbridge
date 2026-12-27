@@ -143,12 +143,12 @@ def test_find_an_error_is_not_asked_again(tmp_path):
         assert code == 1 and "HTTP 503" in out and len(m.seen) == 1
 
 
-def test_find_eight_at_once_get_their_places(tmp_path):
+def test_find_four_at_once_get_their_places(tmp_path):
     r = repo(tmp_path / "r")
     with Model([place()], delay=5) as m:
         t = time.monotonic()
-        ps = [start(tmp_path, m, r, Q) for _ in range(8)]
+        ps = [start(tmp_path, m, r, Q) for _ in range(4)]
         got = [p.communicate(timeout=60) + (p.returncode,) for p in ps]
         took = time.monotonic() - t
-        assert [g[::2] for g in got] == [("cart.py:4: def pull_brake(wheel):\n", 0)] * 8, got
-        assert took < 20 and len(m.seen) == 8
+        assert [g[::2] for g in got] == [("cart.py:4: def pull_brake(wheel):\n", 0)] * 4, got
+        assert took < 20 and len(m.seen) == 4

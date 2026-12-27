@@ -23,8 +23,8 @@ class TokenDiscipline(unittest.TestCase):
 
     def test_token_discipline_in_beacon_prompt(self):
         text = contract.beacon_prompt("t9", "the spec", note="a note")
-        rules = ("Read files by line range after `rg -n`", "go through `ccbridge read -- CMD`", "At a third of your context window",
-                 "end at a checkpoint", "never the whole suite: it runs once, before the merge")
+        rules = ("Read files by line range after `rg -n`", "go through `ccbridge read -- CMD`", "Past about 150,000 tokens (Haiku: 90,000)",
+                 "record evidence, end at a checkpoint", "never the whole suite: it runs once, before the merge")
         long = norm(contract.beacon_prompt("t9", "x" * 50000, limit=100))
         for rule in rules:          # before the spec, so a spec cut at the limit never cuts the rules
             self.assertLess(norm(text).index(rule), norm(text).index("# Task specification"))
@@ -40,7 +40,7 @@ class TokenDiscipline(unittest.TestCase):
         low = norm(rules).lower()
         for needle in ("claude.md", "line ranges", "targeted tests only", "-k", "whole suite: orchestrator, once, pre-merge",
                        "tail -n 20", "do not paste", "subagents", "read-only fan-out",
-                       "third of the context window", "checkpoint", "fresh session from the ledger"):
+                       "150,000 tokens (haiku: 90,000)", "checkpoint", "fresh session from the ledger"):
             self.assertIn(needle, low, needle)
 
 

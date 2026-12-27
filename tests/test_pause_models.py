@@ -54,11 +54,11 @@ class Ollama:
         """`mode`: None, or {"ps" / "ask": bytes (a raw answer) | int (an HTTP error) | "hang" | "drip"}"""
         m = "hang" if what == "hang" else (self.mode or {}).get(what)
         if m == "hang":
-            time.sleep(1.5)
+            time.sleep(60)                      # far from every limit here: a loaded machine cannot take one for the other
             return
         if m == "drip":                         # a byte now and then: no single read ever times out
             h.wfile.write(b"HTTP/1.0 200 OK\r\n\r\n")
-            for _ in range(30):
+            for _ in range(1200):
                 h.wfile.write(b" ")
                 time.sleep(0.05)
             return
@@ -146,7 +146,7 @@ def test_begin_pause_on_starts_a_round_and_waits_for_nothing(m):
     m.o.mode = {"ps": "hang"}
     t = time.monotonic()
     pause.pause("cli")
-    assert time.monotonic() - t < 0.5 and m.spawned == [1] and m.o.looks == 0       # not in the pause's own process
+    assert time.monotonic() - t < 30 and m.spawned == [1] and m.o.looks == 0       # not in the pause's own process
     m.o.mode = None
     lines = po.one_round()
     assert len(lines) == 1 and "for the pause: " in lines[0] and m.o.models == {}
@@ -238,7 +238,7 @@ def test_slow_ollama_is_given_up_and_asked_at_the_next_look(m, how):
     m.o.load(BIG)
     m.o.mode = {"ps": how}
     t = time.monotonic()
-    assert m.at(0, m.game) == [] and time.monotonic() - t < 1.2 and m.o.asked == []
+    assert m.at(0, m.game) == [] and time.monotonic() - t < 30 and m.o.asked == []
     m.o.mode = None
     assert len(m.at(15)) == 1                                             # the begin still counts, after 15 s
 

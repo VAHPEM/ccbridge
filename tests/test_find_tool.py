@@ -11,7 +11,7 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parent / "tools" / "find_test"))
 import find_test  # noqa: E402
-from find_world import Model, address, place, put, repo  # noqa: E402
+from find_world import Model, address, command, place, put, repo, seats  # noqa: E402
 
 CLAUDE = """#!%s
 import json, os, sys
@@ -42,7 +42,7 @@ def w(tmp_path, monkeypatch):
     monkeypatch.setenv("CLAUDECODE", "1")
     monkeypatch.setenv("CLAUDE_CODE_OAUTH_TOKEN", "the plan's login")
     monkeypatch.setenv("CCBRIDGE_HOME", str(tmp_path / "home"))
-    monkeypatch.setenv("CCBRIDGE_PYTHON", sys.executable)
+    monkeypatch.setattr(find_test, "FIND", [*command(seats(tmp_path / "seats")), "--stats", "--"])
     return tmp_path
 
 

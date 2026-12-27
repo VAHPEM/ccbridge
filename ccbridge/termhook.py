@@ -3,7 +3,7 @@
 
 Run as a plain script (`python3 -I termhook.py EVENT PANE_DIR`, from `termlaunch.hooks()`; `termsess.start` fills in the
 dir. No env var carries it: a Bash child or worker job never learns it, review F02). Of ccbridge it loads only
-`termask.py`, by its path. It writes `PANE_DIR/activity.json` under the flock `activity.lock`:
+`termask.py`, `termasleep.py`, `askq_file.py` and `askq_text.py`, by path. It writes `PANE_DIR/activity.json` under the flock `activity.lock`:
 {"state": "busy"|"idle"|"waiting", "event", "at", "agents": [subagent ids running], "turn": the last prompt's
 time, "first": the session's first prompt's time, "wait_at": when a `wait` came that nothing ended yet (`termidle`)}.
 EVENT: `start` (SessionStart startup / resume / clear: idle, no agent; a `compact` one is ignored: an auto-compact
@@ -23,8 +23,8 @@ a question is open is that dialog's own notification: it stays the same question
 keeps only "asked" (Esc on a dialog); a key that answers a permission / input dialog, or a sent line (input.json),
 clears it on the reader's side (`termwait`). An automatic restart carries "asked" over (started.json `asked_at`).
 A question in plain text may not end a turn (`blocks`): the Stop hook prints `{"decision": "block", "reason": REASON}`,
-(its only output; `termasleep`: also open work with no watch), Claude asks again with AskUserQuestion, the pane stays busy. Never twice in a row
-(`stop_hook_active`), after AskUserQuestion in the turn, for StopFailure, nor in the Overview pane (started.json "pane"
+(its only output; also open work with no watch, `termasleep`, and the next plan, `termnext`), Claude asks again with AskUserQuestion, the pane
+stays busy. Never twice in a row (`stop_hook_active`), after AskUserQuestion in the turn, for StopFailure, nor in the Overview pane (started.json "pane"
 "ov": never asks, no "asked"). A Eureka pane (role.json) has no such tool: EUREKA_REASON sends it to `req ask`, its next
 Stop is judged by its text alone. `blocked`: when this hook refused a Stop of the current turn, until the next prompt or
 AskUserQuestion. A repo pane's next Stop marks it "asked" whatever the text says (the choice may be restated), unless
@@ -32,9 +32,9 @@ the last line is NO_QUESTION, which REASON asks for when Claude was not asking. 
 refused message listed things waiting for Ve: NO_QUESTION then clears nothing, nor when its own message has such a list.
 `sid`: the session id of the last `start` (a UUID; `watch_cursor`: /clear is new). `dialog`: when this turn last opened
 AskUserQuestion, until its end. A wrong-shaped activity.json counts as far as it is right. Never fails (exit 0).
-`typed` is the PTY host's side (`ptyhost`): what Ve types goes to `input.json` {"at", "draft", "sent", "esc", "digit"}
-(the last three: when a plain Enter, a bare Esc / Ctrl-C, a lone digit came last); "draft": something typed is not yet
-sent (`_draft`): `termrestart` never restarts over it (F04)."""
+**Questions during a run** (`askq_file`, setting `ask_queue`): while the pane's plan runs, `askq` prints a refusal instead
+(`refuse`): no dialog, so nothing of it is recorded here; `used_dialog` passes over such a call; `blocks` names `ccbridge ask
+new`; a question that command stored since the block ends `blocked` and `wait_list`; what only names queued ids asks nothing."""
 import fcntl
 import importlib.util
 import json
@@ -92,28 +92,7 @@ TRAILER = re.compile(r"\W*(?:(?:báo cáo|report|chi tiết|details?|kết quả
 WAIT_SCAN = 40000                      # characters of a message's end searched for a wait list (`termask`: 8000)
 _memo = [None, None]                   # ((text, rules), its `_wait_tail`): one message, looked at up to four times
 AGENTS_MAX, ERR_MAX = 64, 160
-_loaded = {}                           # modules beside this one (termask, termasleep), once loaded
-DIGITS = tuple(b"%d" % i for i in range(1, 10))        # a permission dialog's shortcuts
-# input that is no typing: what the terminal sends by itself. Focus in / out, mouse reports, and xterm's answers to
-# queries in the output, sent again at every replay: device attributes (c), status / cursor position (n, R), DECRPM
-# ($y), window size (t), keyboard flags (?u), OSC / DCS replies. It leaves the draft state as it was; so does a bare
-# Esc (it interrupts a turn, never sends nor clears the input line)
-NOISE = re.compile(rb"\x1b\[(?:I|O|<[0-9;]*[Mm])|\x1b\[M[\x20-\xff]{3}|\x1b\[[?>=]?[0-9;]*[cnR]"
-                   rb"|\x1b\[\??[0-9;]*\$y|\x1b\[[0-9;]+t|\x1b\[\?[0-9]*u|\x1b[\]P][^\x07\x1b]*(?:\x07|\x1b\\)")
-PASTE = re.compile(rb"\x1b\[200~.*?(?:\x1b\[201~|$)", re.S)     # a bracketed paste: text, its newlines send nothing
-
-
-def _draft(rest, prev):
-    """Is something typed still unsent after `rest` (`prev` = the last byte of the previous chunk)? Only a plain Enter
-    (`\\r` after neither `\\` nor Esc) sends and Ctrl-C clears; Ctrl-J (`\\n`), `\\` + Enter and Option+Enter
-    (`\\x1b\\r`) add a line to the draft (review round 3, F01)."""
-    rest = PASTE.sub(b"x", rest)
-    if rest[-1:] == b"\x03":
-        return False
-    if rest[-1:] != b"\r":
-        return True
-    before = rest[-2:-1] or prev
-    return before in (b"\\", b"\x1b")
+_loaded = {}                           # modules beside this one (termask, termasleep, askq_file), once loaded
 
 
 def _write(path, doc):
@@ -122,32 +101,6 @@ def _write(path, doc):
         json.dump(doc, fh)
     os.chmod(tmp, 0o600)
     os.replace(tmp, path)
-
-
-def typed(path, payload, last, now=None):
-    """Record typed `payload` in `path` (input.json); `last` = [time written, draft(, last byte, answer keys)] of the
-    previous call (updated). Written when the draft state changes or a key that may answer a dialog came, else at most
-    once a second. Never raises."""
-    now = time.time() if now is None else now
-    rest = NOISE.sub(b"", bytes(payload))
-    if not rest:
-        return
-    last += [b"", {}][len(last) - 2:] if len(last) < 4 else []
-    keys, at, draft = last[3], now, last[1]
-    if rest == b"\x1b":                       # no typing ("at", "draft" stay), but it closes a dialog
-        key, at = "esc", last[0]
-    else:
-        draft, last[2] = _draft(rest, last[2]), rest[-1:]
-        key = ("esc" if rest[-1:] == b"\x03" else "sent") if not draft else "digit" if rest in DIGITS else None
-    if key:
-        keys[key] = now
-    elif draft == last[1] and now - last[0] < 1:
-        return
-    try:
-        _write(path, dict(keys, at=at, draft=draft))
-        last[0], last[1] = at, draft
-    except OSError:
-        pass
 
 
 def _text(entry):
@@ -264,9 +217,18 @@ def _final(payload):
     return ""
 
 
-def asked(payload):
-    """Did the turn that just ended ask Ve something in its last text, or end with a list of things waiting for Ve?"""
+def _queue(name, *args, default=False):
+    """`askq_file.<name>(*args)`; `default` when that file cannot be loaded."""
+    mod = _rules("askq_file")
+    return getattr(mod, name)(*args) if mod else default
+
+
+def asked(payload, d=None):
+    """Did the turn that just ended ask Ve something in its last text, or end with a list of things waiting for Ve? `d`: the
+    pane dir; what only names questions in the queue is neither."""
     text = _final(payload)
+    mod = _rules("askq_text") if d and text else None
+    text = mod.without_queued(text, WAIT_HEAD, lambda names: _queue("waiting", d, names)) if mod else text
     return plain_question(text) or wait_list(text, end=True)
 
 
@@ -283,18 +245,28 @@ def _cleared(doc, payload):
     return not doc.get("wait_list") and _no_question(payload) and not wait_list(_final(payload))
 
 
+def _refused(body):
+    """The ids of the calls whose result in this message is the queue's refusal (`askq_file.MARK`)."""
+    mark = getattr(_rules("askq_file"), "MARK", None)
+    return {b.get("tool_use_id") for b in body if mark and isinstance(b, dict) and b.get("type") == "tool_result"
+            and mark in json.dumps(b.get("content"), ensure_ascii=False)} if isinstance(body, list) else set()
+
+
 def used_dialog(d, payload):
-    """Did this turn call AskUserQuestion (`dialog` of activity.json, or the transcript's tail, back to Ve's prompt)?"""
+    """Did this turn open AskUserQuestion (`dialog` of activity.json, or the transcript's tail, back to Ve's prompt)? A call that
+    the queue refused opened nothing."""
     if _load(d).get("dialog"):
         return True
+    refused = set()
     for entry in _tail(payload.get("transcript_path")):
         if not isinstance(entry, dict) or entry.get("isMeta") or entry.get("isSidechain"):
             continue
         if _text(entry) is False:
             return False
         body = entry["message"].get("content") if isinstance(entry.get("message"), dict) else None
-        tools = [b.get("name") for b in body if isinstance(b, dict) and b.get("type") == "tool_use"] \
-            if isinstance(body, list) else []
+        refused |= _refused(body) if entry.get("type") == "user" else set()
+        tools = [b.get("name") for b in body if isinstance(b, dict) and b.get("type") == "tool_use"
+                 and b.get("id") not in refused - {None}] if isinstance(body, list) else []
         if entry.get("type") == "assistant" and "AskUserQuestion" in tools:
             return True
     return False
@@ -304,8 +276,8 @@ def blocks(d, payload):
     """The reason to refuse this Stop with (the turn asks in plain text: see the module docstring), or False. Never raises."""
     try:
         return (payload.get("hook_event_name") == "Stop" and not payload.get("stop_hook_active")
-                and _started(d).get("pane") != "ov" and asked(payload)
-                and (EUREKA_REASON if _eureka(d) else not used_dialog(d, payload) and REASON))
+                and _started(d).get("pane") != "ov" and asked(payload, d) and (EUREKA_REASON if _eureka(d) else
+                    not used_dialog(d, payload) and (_queue("stop_reason", d, NO_QUESTION, default="") or REASON)))
     except Exception:  # noqa: BLE001 - a bug here must never keep a turn from ending
         return False
 
@@ -378,7 +350,7 @@ def _ask(d, event, doc, payload, now):
                 return None, None
             return "asked", now                   # told to use AskUserQuestion, it did not: the question is still open
         try:
-            yes = _started(d).get("pane") != "ov" and asked(payload)   # the Overview never asks: facts only
+            yes = _started(d).get("pane") != "ov" and asked(payload, d)   # the Overview never asks: facts only
         except Exception:  # noqa: BLE001 - the hook only observes: never fails a turn
             yes = False
         return ("asked", now) if yes else (None, None)
@@ -395,6 +367,8 @@ def update(d, event, payload, blocked=False):
     try:
         fcntl.flock(fd, fcntl.LOCK_EX)
         doc = _load(d)
+        if event == "stop" and _queue("stored_since", d, doc.get("blocked")):     # it did as told: `ccbridge ask new`
+            doc = {k: v for k, v in doc.items() if k not in ("blocked", "wait_list")}
         agents = doc.get("agents", []) if event != "start" else []
         aid = payload.get("agent_id")
         if event == "substart" and isinstance(aid, str) and aid not in agents:
@@ -431,10 +405,15 @@ def main(argv):
     payload = payload if isinstance(payload, dict) else {}
     if argv[1] == "start" and payload.get("source") not in (None, "startup", "resume", "clear"):
         return 0                       # compact (inside a running turn) / fork: the turn's state stays as it was
+    if argv[1] == "askq" and _queue("refuse", argv[2], payload):
+        return 0                       # the question is in the queue: no dialog opens, the turn goes on as it was
+    if argv[1] == "askdone":
+        _queue("opened", argv[2], payload)
     blocked = argv[1] == "stop" and blocks(argv[2], payload)
-    unwatched = argv[1] == "stop" and getattr(_rules("termasleep"), "unwatched", lambda *a: "")(argv[2], payload)
+    look = lambda name, ask: getattr(_rules(name), ask, lambda *a: "")(argv[2], payload)  # noqa: E731
+    unwatched = argv[1] == "stop" and (look("termasleep", "unwatched") or not blocked and look("termnext", "pushed"))
     try:                               # refused for the watch alone: busy again; a question in it stays open (`blocked`)
-        held = bool(blocked or unwatched and asked(payload))
+        held = bool(blocked or unwatched and asked(payload, argv[2]))
         update(argv[2], "askdone" if unwatched and not held else argv[1], payload, held)
     except Exception:  # noqa: BLE001 - the hook never fails a turn
         pass

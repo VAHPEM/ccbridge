@@ -17,6 +17,7 @@ import time
 from . import cli_store, store, store_backup
 
 ANY = "*"                                       # among the ids: the folder had no copy that could be seen, so any content is the old one
+MARK = "refused-older-server"                    # with ANY, a file beside the content: it comes back with the disk, and goes when the folder is emptied by hand
 GONE = "gone"                                   # among them: its disk was away then, so an empty folder is no new one until its copies were seen
 
 # the server's words, by pg_receivewal. It can give the piece that Barman's folder ends with never again: removed, or of a history it left
@@ -101,8 +102,13 @@ def catalogue(to, lenient=False):
     try:
         for p in [os.path.join(p, n) for n in sorted(os.listdir(p)) if n.endswith("-backup.info")]:
             try:
-                d = dict(ln.split("=", 1) for ln in (cli_store._read(p) or "").splitlines() if "=" in ln)
-                if d.get("status") == "DONE":
+                text = cli_store._read(p)
+                if text is None:                # removed meanwhile
+                    continue
+                d = dict(ln.split("=", 1) for ln in text.splitlines() if "=" in ln)
+                if not d.get("status"):         # Barman writes one from the start: the file is empty or cut short
+                    raise ValueError("no status")
+                if d["status"] == "DONE":
                     out.append({"id": os.path.basename(p)[:-len("-backup.info")], "full": d.get("parent_backup_id", "None") == "None",
                                 "timeline": int(d.get("timeline", 0)), "end": datetime.datetime.fromisoformat(d.get("end_time", "")).timestamp()})
             except (OSError, ValueError):
@@ -127,18 +133,35 @@ def _filled(to):
 
 def refused(to):
     """Known as ahead of the server, and its content of then is there: emptied by hand it is a new folder."""
-    ids = store_backup.settings().get("older", {}).get(to, [])
-    return GONE in ids or not set(ids).isdisjoint(_copies(to)) or ANY in ids and _filled(to)
+    older = store_backup.settings().get("older", {})
+    ids = older.get(to, [])
+    return to in older and os.path.lexists(_mark(to)) or GONE in ids or not set(ids).isdisjoint(_copies(to)) or ANY in ids and _filled(to)
+
+
+def _mark(to):
+    return os.path.join(to, "store", MARK)
+
+
+def _put_mark(folders):
+    """`begin` forgets ANY for an empty mount point: with this file the disk says it again when it is back."""
+    for f in folders:
+        if _filled(f) and not os.path.lexists(_mark(f)):
+            with contextlib.suppress(OSError), open(_mark(f), "w", encoding="utf-8") as fh:     # a disk that takes no file: refused by ANY as before
+                fh.write("The PostgreSQL server is older than this backup, which cannot go on here: ccbridge store backup --to DIR\n")
 
 
 def _now(to):
-    """What `to` is known by from now on."""
+    """What `to` is known by from now on. One that is known already and is empty now was emptied by hand, or is as it was: the same complaint
+    read a second time is no new sign (GONE would refuse it for good)."""
+    if store_backup.settings().get("older", {}).get(to):
+        return _copies(to) or [ANY] * _filled(to)
     return _copies(to) or [ANY if _filled(to) and store_backup.settings().get("made") != to else GONE]
 
 
 def back():
-    """Before a backup, into any folder: one whose disk was away and is there again is known by its copies."""
+    """Before a backup, into any folder: one whose disk was away and is there again is known by its copies, one without copies by MARK."""
     older = store_backup.settings().get("older", {})
+    _put_mark(f for f, ids in older.items() if ANY in ids)
     seen = {f: sorted({*ids, *_copies(f)} - {GONE}) for f, ids in older.items() if GONE in ids and _copies(f)}
     if seen:
         store_backup.save(older={**older, **seen})
@@ -161,7 +184,9 @@ def remember(stack, folders, **more):
     """On the disk first, then Barman is stopped, if it is one of these that it has: the next `store backup --to` starts it with the new one."""
     cfg = store_backup.settings()
     older = cfg.get("older", {})
-    store_backup.save(older={**older, **{f: sorted({*older.get(f, []), *_now(f)}) for f in folders}}, **more)
+    older = {**older, **{f: sorted({*older.get(f, []), *_now(f)}) for f in folders}}
+    store_backup.save(older=older, **more)
+    _put_mark(f for f in folders if ANY in older[f])
     if cfg.get("to") in folders:
         with contextlib.suppress(store.StoreError):         # refused it is in any case
             cli_store._run(cli_store._compose(stack, "--profile", "backup", "stop", "barman"), "stopping Barman", 120)

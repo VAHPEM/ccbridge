@@ -96,14 +96,14 @@ def term_secret_rules():
 
 def relay_rules():
     """Deny rules against a forged "Ve via Overview:" relay by same-uid writes (`overview_relay`): no worker edits
-    the orchestrator messages (<home>/orch), the relay once-store (<home>/overview) or a Claude Code transcript
+    the orchestrator messages (<home>/orch), the questions for Ve (<home>/askq), the relay once-store (<home>/overview) or a Claude Code transcript
     (<config dir>/projects/**/*.jsonl; the memory folders there stay writable). Bash, best effort (command text can
     never be complete: --mast is the OS boundary), writes only, reads stay allowed: a write op (`WRITE_OPS`) before a
     dir of theirs (any spelling) or, after `.ccbridge`, `orch/messages.jsonl` / `overview/relayed.json` (a repo's own
     messages.jsonl stays writable), or a dir, then `&&` / `;`, then a write op (`cd <dir> && printf >> file`)."""
     from . import termlaunch
-    out, names = [], [".ccbridge/orch", ".ccbridge/overview", ".claude/projects"]   # store names only with a path
-    for d in both(str(config.home() / "orch")) + both(str(config.home() / "overview")):
+    out, names = [], [".ccbridge/orch", ".ccbridge/askq", ".ccbridge/overview", ".claude/projects"]   # store names only with a path
+    for d in [x for n in ("orch", "askq", "overview") for x in both(str(config.home() / n))]:
         out += [f"{t}({r}{s})" for r in _rule_paths(d) for t in ("Edit", "Write") for s in ("", "/**")]
         names += [d] + [q for q in [_home_form(d)] if q]
     for root in both(str(termlaunch._claude_config_dir() / "projects")):

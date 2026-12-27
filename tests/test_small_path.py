@@ -123,9 +123,9 @@ class TestSmallStart(SmallBase):
 
     def test_small_start_board_and_show_mark_it_and_name_the_model(self):
         t = self.ended(extra_env=None)
-        self.assertRegex(self.cc("board").stdout, rf"{t.id}.* · model local · small")
+        self.assertRegex(self.cc("board").stdout, rf"{t.id}.* · model local \(the local model server answers\) · small")
         self.assertIn("small: one check, model local (the local model server answers)", self.cc("task", "show", t.id).stdout)
-        self.assertEqual(webparts.labels(t.data, "task"), ["worktree", "small", "model local"])
+        self.assertEqual(webparts.labels(t.data, "task"), ["worktree", "small"])       # model and reason are fields of their own
         self.assertEqual(webparts.labels({"worktree": True, "model": "opus"}, "task"), ["worktree"])
 
 
@@ -185,7 +185,7 @@ class TestSmallModel(SmallBase):
         self.assertIn("A first attempt by the local model", t.last_job.p("append_prompt.txt").read_text())
         show = self.cc("task", "show", t.id).stdout
         self.assertIn("small: one check, model sonnet (the local attempt ended without passing", show)
-        self.assertRegex(self.cc("board").stdout, rf"{t.id}.* · model sonnet · small \(the local attempt did not pass\)")
+        self.assertRegex(self.cc("board").stdout, rf"{t.id}.* · model sonnet \(the short path: the local attempt failed\) · small \(the local attempt did not pass\)")
 
     def test_small_model_second_failure_is_the_orchestrators(self):
         t = self.ended(extra_env=CRASH)
@@ -208,11 +208,10 @@ class TestSmallModel(SmallBase):
         self.away()
         (self.tmp / "go").write_text("")
         self.settle(tasks.all_tasks()[0])
-        self.assertIn(AWAY, self.cc("tick", "--no-window").stdout)
-        self.assertEqual(tasks.resolve(t.id).status(), "failed_to_start")
-        self.cc("tick", "--no-window")
+        said = self.cc("tick", "--no-window").stdout
+        self.assertIn(AWAY, tasks.resolve(t.id).data["model_why"], said)
         self.assertEqual(self.settle(t).status(), "review")
-        self.assertEqual((self.models(t), t.p("local-attempt.patch").exists()), (["local", "sonnet"], False))
+        self.assertEqual((self.models(t), t.p("local-attempt.patch").exists()), (["sonnet"], False))
 
     def test_small_model_what_is_not_a_failed_local_try_is_left_alone(self):
         done = self.ended(extra_env=None)

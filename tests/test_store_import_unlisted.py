@@ -140,6 +140,6 @@ def test_leave_on_the_command_line(home, monkeypatch):
     got = []
     monkeypatch.setattr(store_import, "run", lambda *a, **k: got.append((a, k)) or 0)
     cli_store_move.cmd_import(p.parse_args(["import", "--dry-run", "--leave", "a", "--leave", "b"]))
-    assert got == [((None, True, None), {"leave": ["a", "b"]})]
+    assert got == [((None, True, None), {"leave": ["a", "b"], "take": [], "keep": []})]
     with pytest.raises(store.StoreError, match="goes alone"):
         cli_store_move.cmd_import(p.parse_args(["import", "--abort", "--leave", "a"]))

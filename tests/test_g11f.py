@@ -230,7 +230,7 @@ class TestPaneAttr(PaneAttrBase):
         self.assertTrue(line.endswith("; " + want), line)        # a continue's line carries the same fields
         text = tasks.resolve(t.id).read("decisions.md")
         self.assertRegex(text, rf"task new {t.id}\n{re.escape(want)}\ntitle=\"[^\n]*\"; repo=repo; worktree=(yes|no); "
-                               r"mode=\S+\n")
+                               r"mode=\S+; model=opus; model_why=\"[^\n]+\"\n")
         self.assertIn("was=", text.split(f"task abandon {t.id}")[1])
 
     def test_g11f_pane_attr_outside_a_pane_is_dash(self):

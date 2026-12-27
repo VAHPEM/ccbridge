@@ -11,6 +11,10 @@ import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path[:0] = [str(ROOT), str(ROOT / "tests")]
+import tmp_owner  # noqa: E402
+from ccbridge import find  # noqa: E402
+
 NAME = "acme/Test-30B"
 CODE = '''"""Brakes of the cart."""
 
@@ -24,6 +28,22 @@ def pull_brake(wheel):
 def other(wheel):
     return wheel
 '''
+
+
+def seats(at):
+    """Four folders of the test's own in place of the machine's real places (`find.SEATS`): a test never takes one of those."""
+    for i in range(4):
+        (Path(at) / ("seat%d" % i)).mkdir(parents=True, exist_ok=True)
+    return tuple(str(Path(at) / ("seat%d" % i)) for i in range(4))
+
+
+find.SEATS = seats(tmp_owner.folder("ccbt-"))             # for `cli.main` in the test's own process
+
+
+def command(places, limit=None):
+    """`ccbridge find` as a process of its own with these `places` (and `limit` seconds). Only code can set them, no variable of the environment."""
+    code = "import sys; sys.path.insert(0, %r); from ccbridge import cli, cli_find, find; find.SEATS = %r; cli_find.LIMIT_S = %r or cli_find.LIMIT_S; "
+    return [sys.executable, "-c", (code + "sys.exit(cli.main())") % (str(ROOT), tuple(places), limit), "find"]
 
 
 def git(cwd, *a):
@@ -66,7 +86,7 @@ class Model:
     def __init__(self, say=None, delay=0, asleep=False, hang="", status=200, quick=None):
         self.say, self.delay, self.asleep, self.hang, self.status, self.seen = say, delay, asleep, hang, status, []
         self.quick = say if quick is None else quick
-        self.gone = threading.Event()
+        self.gone, self.gets = threading.Event(), 0
         outer = self
 
         class H(http.server.BaseHTTPRequestHandler):
@@ -97,6 +117,7 @@ class Model:
                     self.wfile.write(b"data: [DONE]\n\n")
 
             def do_GET(self):
+                outer.gets += 1
                 if outer.hang == "all":
                     outer.gone.wait(60)
                 if self.path == "/is_sleeping" and outer.asleep is None:
@@ -159,12 +180,12 @@ def address(model, tree, own=None, links=(), url=None):
     return json.dumps({"url": url or model.url, "name": NAME, "tree": str(tree), "own": str(own or tree), "links": list(links)})
 
 
-def start(tmp, model, tree, *args, cwd=None, var=None, **env):
-    """`bin/ccbridge find ...` as a process of its own, with an empty ccbridge home."""
+def start(tmp, model, tree, *args, cwd=None, var=None, limit=None, **env):
+    """`ccbridge find ...` as a process of its own, with an empty ccbridge home and places for four askers under `tmp`."""
     home = tmp / "home"
     home.mkdir(exist_ok=True)
-    env = dict(os.environ, CCBRIDGE_HOME=str(home), CCBRIDGE_PYTHON=sys.executable, CCBRIDGE_FIND=var or address(model, tree), PYTHONDONTWRITEBYTECODE="1", **env)
-    return subprocess.Popen([str(ROOT / "bin/ccbridge"), "find", *args], cwd=str(cwd or tree), env=env, stdin=subprocess.DEVNULL,
+    env = dict(os.environ, CCBRIDGE_HOME=str(home), CCBRIDGE_FIND=var or address(model, tree), PYTHONDONTWRITEBYTECODE="1", **env)
+    return subprocess.Popen(command(seats(tmp / "seats"), limit) + list(args), cwd=str(cwd or tree), env=env, stdin=subprocess.DEVNULL,
                             stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
 
 

@@ -12,7 +12,7 @@ import pytest
 
 import store_both
 import test_term_pane_names
-from ccbridge import (boardfacts, box, config, jobs, names, names_store, orch_base, orch_ident, pause, store, store_names, store_tasks, tasks,
+from ccbridge import (boardfacts, box, config, jobs, names, names_store, orch_base, orch_ident, pause, repoid, store, store_names, store_tasks, tasks,
                       termpoll, termrecord, termwait)
 
 
@@ -95,6 +95,7 @@ def asked(on, monkeypatch):
     """The questions this process put to the store."""
     out, real = [], store_tasks.rows
     monkeypatch.setattr(store_tasks, "rows", lambda sql, args=None: out.append(sql) or real(sql, args))
+    monkeypatch.setattr(repoid, "FRESH", float("inf"))      # counted, not timed: its clock step on the way is one question more
     return out
 
 
@@ -111,7 +112,7 @@ def test_store_panes_a_poll_asks_the_same_few_questions_for_any_number_of_plans(
     make(repo, "work", plan=ps[1].id)
     poll()                                              # the index is made
     name, few = poll()
-    assert name == "P2: plan 1 +1"
+    assert name == "1 · plan 1 +1"
     ps += [make(repo, f"plan {i}", mode="plan", status="active") for i in range(2, 12)]
     for p in ps:
         make(repo, "of it", plan=p.id, req="REQ-7")

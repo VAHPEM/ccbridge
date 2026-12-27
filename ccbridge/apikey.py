@@ -24,12 +24,21 @@ NAME = "ccbridge-anthropic-api"
 CREDS = "/usr/bin/systemd-creds"
 TEST_CREDS = "CCBRIDGE_TEST_CREDS"      # test seam: a fake `systemd-creds` (tests never use the real one)
 SINCE = 256                             # the first systemd with `systemd-creds --user`
-LOOKS = re.compile(r"sk-ant-api\d{1,4}-[A-Za-z0-9_-]{16,400}")  # no login token, no admin key: neither is for a job
+LOOKS = re.compile(r"sk-ant-(?:api|usr|svc)\d{0,4}-[A-Za-z0-9_-]{16,400}")  # no login token, no admin key: neither is for a job
 SET = "`ccbridge apikey set` in your own terminal"
 
 
 def path():
     return os.path.abspath(str(config.home() / f"{NAME}.cred"))
+
+
+def stamp():
+    """Which file holds the key now: another value after each `store`, whatever the clock does. None: there is none."""
+    try:
+        st = os.stat(path())
+    except OSError:
+        return None
+    return st.st_ino, st.st_mtime_ns
 
 
 def paths():
@@ -106,7 +115,7 @@ def wrong(value):
         return "the value is empty"
     if any(c.isspace() for c in value):
         return "the value has spaces or line breaks"
-    return "" if LOOKS.fullmatch(value) else "the value does not look like an Anthropic API key (sk-ant-api...)"
+    return "" if LOOKS.fullmatch(value) else "the value does not look like an Anthropic API key (sk-ant-api..., sk-ant-usr... or sk-ant-svc...)"
 
 
 def store(value):
@@ -154,7 +163,7 @@ def _ask():
 
 
 def cmd_apikey(args):
-    from . import billing
+    from . import api_rest, billing
     from .orchestrator import OrchestratorError, refuse_inside_worker
     refuse_inside_worker()
     mac = billing.keychain()
@@ -164,7 +173,7 @@ def cmd_apikey(args):
             line = "a key is in the Keychain" if ok else f"no key in the Keychain: {billing.STORE_CMD}"
         else:
             ok, line = state()
-        print(f"API key: {line}")
+        print("\n".join(filter(None, (f"API key: {line}", api_rest.line()))))
         return 0 if ok else 1
     if mac:
         do = billing.STORE_CMD if args.op == "set" else f"security delete-generic-password -s {NAME}"
@@ -174,6 +183,7 @@ def cmd_apikey(args):
             raise OrchestratorError(f"nothing was stored: {why}")
         store_freeze.look()                 # an import under way refuses it: also before
         store(_ask())
+        api_rest.over()                     # what the API said was about the key before
         print("API key: stored, encrypted for this user on this machine (jobs use it with `ccbridge config api_billing=true`)")
         return 0
     try:

@@ -151,7 +151,7 @@ def last_seen(o, t=None, seen=None):
 
 
 def pane_hosts():
-    """{pane identity: True (a live PTY host) | False (gone) | None (`ps` failed: could not look)} over every pane
+    """{pane identity: True (a live PTY host) | False (gone) | None (`ps` failed, state.json garbled: could not look)} over every pane
     dir under `<home>/term` naming its repo. A slot with no pane dir is absent: gone."""
     from . import termsess
     out = {}
@@ -161,7 +161,8 @@ def pane_hosts():
             hit = orch_ident.pane_of_dir(d)
             if not hit:
                 continue
-            alive = termsess.host_alive(termsess.read_state(d), d)
+            st = termsess.read_state(d)
+            alive = termsess.host_alive(st, d) if st else None
         except Exception:  # noqa: BLE001 - a pane dir we cannot read: could not look
             if not hit:
                 continue
@@ -233,20 +234,21 @@ def orphaned(t, now, boot_ts, cfg, hosts=None, seen=None, pid=None):
     return True, f"pane {o} host gone, slot silent {age(None if last is None else now - last)}"
 
 
-def orphans(cfg, repo=None, now=None, pid=None):
-    """[{"plan", "title", "repo", "owner", "last_seen", "next", "why"}] of the open plans orphaned now (of `repo`), as person `pid` sees it."""
+def orphans(cfg, repo=None, now=None, pid=None, every=None, hosts=None, seen=None):
+    """[{"plan", "title", "repo", "owner", "last_seen", "next", "why"}] of the open plans orphaned now (of `repo`), as person `pid` sees it.
+    `every`, `hosts`, `seen`: the dossiers, `pane_hosts()` and status records when the caller has read them."""
     pid = orch_ident.person() if pid is None else pid
     now = time.time() if now is None else now
     want = repoid.main(repo) if repo else None
-    boot, seen, hosts, out = False, None, None, []      # looked up at the first open plan (no plan: no `sysctl`)
-    for t in tasks.all_tasks():
+    boot, out = False, []       # looked up at the first open plan (no plan: no `sysctl`)
+    for t in tasks.all_tasks() if every is None else every:
         d = t.data
         if d.get("mode") != "plan" or d.get("status") in tasks.FINAL:
             continue
         if want and repoid.main(d.get("repo") or "") != want:
             continue
         if boot is False:
-            boot, seen = boot_ts(), orch_comm.statuses()
+            boot, seen = boot_ts(), orch_comm.statuses() if seen is None else seen
         o = derived_owner(t)[0]
         if hosts is None and orch_ident.is_pane(o):
             hosts = pane_hosts()

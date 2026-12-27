@@ -21,13 +21,12 @@ import re
 import shutil
 import subprocess
 import sys
-import tempfile
 import threading
 import time
 
 ROOT = pathlib.Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT))
-from ccbridge import localmodel, termlaunch  # noqa: E402
+from ccbridge import find, localmodel, termlaunch  # noqa: E402
 
 FIND = [str(ROOT / "bin" / "ccbridge"), "find", "--stats", "--"]
 CLAUDE = os.environ.get("CCBRIDGE_CLAUDE") or "claude"
@@ -97,7 +96,9 @@ def checkout(case, folder):
     at = folder / ("%s-%s" % (os.path.basename(repo), case["commit"][:12]))
     if at.exists():
         return at
-    part = pathlib.Path(tempfile.mkdtemp(prefix=".part-", dir=str(folder)))
+    part = folder / (".part-%d" % os.getpid())
+    shutil.rmtree(part, ignore_errors=True)         # of a killed run that had this number
+    part.mkdir()
     env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
     env.update(GIT_LFS_SKIP_SMUDGE="1", GIT_TERMINAL_PROMPT="0")
     try:
@@ -187,7 +188,7 @@ def run(args):
         left = [c for c in todo.values() if not (c["id"] in done and same(done[c["id"]], c))]
         where = {c["id"]: checkout(c, trees) for c in left}
         lock, broken = threading.Lock(), []
-        with open(path, "a", encoding="utf-8") as f, concurrent.futures.ThreadPoolExecutor(max(1, args.parallel)) as pool:
+        with open(path, "a", encoding="utf-8") as f, concurrent.futures.ThreadPoolExecutor(max(1, min(args.parallel, len(find.SEATS)) if args.way == "find" else args.parallel)) as pool:
             def one(c):
                 began = time.monotonic()
                 try:
@@ -252,7 +253,7 @@ def main(argv=None):
         if name == "run":
             p.add_argument("--way", required=True, choices=("find", "haiku"))
             p.add_argument("--checkouts", required=True, metavar="DIR")
-            p.add_argument("--parallel", type=int, default=1, metavar="N")
+            p.add_argument("--parallel", type=int, default=1, metavar="N", help="asked at once; `find` never more than its cap")
             p.add_argument("--only", nargs="+", metavar="ID")
             p.add_argument("--tools", default=TOOLS, help="Haiku's tools (default %(default)s); read-only ones only")
     args = ap.parse_args(argv)

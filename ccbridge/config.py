@@ -37,11 +37,11 @@ DEFAULTS = {       # a `~/<repo>` of siblings.REPOS: the folder beside the main 
     "finish_exclude": [".codex/", "AGENTS.md", ".agents/"], "trusted_filters": ["lfs"],     # gitsafe.py: git filters that may run on a worker's tree
     "frozen_source": "~/labhand",       # repo whose beacon/ and labhand/ `ccbridge refresh-frozen` copies
     "term_chrome": True, "pane_fullscreen": True, "pane_scroll_speed": 6,   # Claude panes start with `--chrome` (Claude in Chrome); in the fullscreen renderer (termlaunch.SCREEN); lines per wheel notch there (termscroll)
-    "pane_auto_restart": True,          # a Claude pane whose rules changed restarts by itself once idle (termrestart)
+    "pane_auto_restart": True, "pane_usage_probe": True,   # a Claude pane whose rules changed restarts by itself once idle (termrestart); one at the usage limit: a small probe asks if usage is back (termlimit)
     "term_notify": True,                # a macOS notification when a Claude pane waits for Ve's answer (termnotify)
     "term_notify_idle": True,           # ... and when a repo has gone quiet (termidle); term_notify false: neither
     "pane_resume_max_tokens": 150_000,  # ... resuming its conversation below this context, else a handoff summary
-    "pane_ctx_restart": {},             # REQ-22: repo / <repo>:<pane> -> tokens: idle summary restart (termctxrestart)
+    "pane_ctx_restart": {}, "pane_autocompact": "183k",   # REQ-22: repo / <repo>:<pane> -> tokens: idle summary restart (termctxrestart); the panes' `--autocompact`: they compact at about 150k (autocompact)
     "lean_starts": True, "worker_chrome": False, "api_billing": False, "api_share": 100, "api_day_usd_max": 50, "api_job_usd_max": 10,   # lean_starts: leave out what a role never uses (`leanstart.py`); workers' Chrome (never lab) / API billing (`billing.py`), its share in %, USD per day and per job (`apiday.py`)
     "worker_mcp_trim": True,            # workers load only the MCP servers their task needs, schemas deferred (runner)
     "worker_bash_max_output": {},        # repo name -> 4000..128000 chars: bashOutputMaxChars in that repo's workers
@@ -82,7 +82,7 @@ DEFAULTS = {       # a `~/<repo>` of siblings.REPOS: the folder beside the main 
     "log_max_per_min": 60, "log_max_day_bytes": 5_000_000, "log_keep_days": 14, "log_lint": True, "helpers_read": True,   # `ccbridge read` (cli_read.py)
     "merge_queue": {},  # the merge queue (`merge enqueue`, docs/ARCHITECTURE.md "Merge queue"), per repo: off unless true
     "merge_outside": {}, "merge_suite": {"ccbridge": "tests/run_suite.sh --"},   # merge_outside: mergeq_outside; repo name -> suite command (`--`: rerun_argv keeps the script)
-    "merge_timeout": 3600, "stopall_grace_min": 5,  # s per suite run (group killed after); safe Stop all's limit, min
+    "merge_timeout": 3600, "suite_weight": 0, "stopall_grace_min": 5,  # s per suite run (group killed after); suite_scope: CPU weight of the queue's test runs, 1..10000 (0 = off); safe Stop all's limit, min
     "pause_apps": [], "pause_app_quiet_min": 10, "pause_unload_models": True,   # pause.py: [{"name", "path"}]: no new work while one is open + min; pause_ollama.py
     "merge_shortlist": list(mergeq_guards.GUARDS), "merge_batch": 3, "mergeq_restore_wait_max_min": 20,   # tests run before a batch's whole suite (those the tree has); tasks per suite run; mergeq_yield: min a batch waits for panes
     "auto_round": {},                   # REQ-16's automatic round (`orch_auto`, every tick / watch), per repo: off unless true
@@ -100,12 +100,12 @@ DEFAULTS = {       # a `~/<repo>` of siblings.REPOS: the folder beside the main 
         + ["**/ccbridge_mast/**"], "ccbridge-mast": ["ccbridge_mast/**"],     # ccbridge-mast: the Mast plugin repo
         "mast": ["mast/gateway/*", "mast/policy.py", "mast/envelope.py", "mast/taint/*"],
         "labhand": ["labhand/remote.py", "labhand/jobs.py", "labhand/safety.py", "labhand/output.py", "beacon/gate.py", "beacon/hooks.py", "beacon/ledger.py"]},
-    "orphan_app_silence_min": 60, "orphan_boot_grace_min": 45, "orphan_pane_silence_min": 120,  # orch_owner (REQ-35)
+    "orphan_app_silence_min": 60, "orphan_boot_grace_min": 45, "orphan_pane_silence_min": 120, "pane_next_plan": True, "next_plan_quiet_min": 30,  # orch_owner (REQ-35), orch_nextplan
     "recover_after_boot": True, "recover_max_in_row": 1, "recover_net_wait_s": 600,  # restart recovery: recover pass
     "recover_interrupt_window_s": 600, "hold_health": {}, "hold_health_vm": {}, "boot_panes_max": 2, "boot_min_gap_min": 30, "boot_crash_resume_max": 1,
     "boot_swap_free_min_mb": 2048, "boot_mem_free_min_pct": 15, "boot_start_spacing_s": 120, "boot_hold_min": 3, "boot_wake_plan_h": 24,
     "plugins": {"mast": "~/ccbridge-mast", "tokaudit": "~/ccbridge-tokaudit"},   # dirs of ccbridge_<name>/ (ext.py); never env
-    "person": "", "store": "off", "box": "off", "job_units": "off", "box_tools": [], "test_env": [], "ntfy_topic": "", "ntfy_server": "https://ntfy.sh", "keep_awake": True, "prometheus_url": "http://127.0.0.1:9090", "support_model_url": "", "metrics_otlp_url": "", "traces_otlp_url": "", "traces_page_url": "",   # webmachine; store.py: on = PostgreSQL, off = files; the last three: `otlp` ("" = off, loopback only), the board's link; G-16 C ntfy ("" = off), Mac kept awake
+    "person": "", "ask_queue": "off", "store": "off", "store_off": "", "box": "off", "job_units": "off", "box_tools": [], "test_env": [], "ntfy_topic": "", "ntfy_server": "https://ntfy.sh", "keep_awake": True, "prometheus_url": "http://127.0.0.1:9090", "support_model_url": "", "metrics_otlp_url": "", "traces_otlp_url": "", "traces_page_url": "",   # webmachine; store.py: on = PostgreSQL, off = files; store_off: written by `ccbridge store off` alone (store_back.last); the last three: `otlp` ("" = off, loopback only), the board's link; G-16 C ntfy ("" = off), Mac kept awake
 }
 
 USAGE_KEYS = tuple(k for k in DEFAULTS if k.startswith("usage_"))
@@ -290,8 +290,8 @@ def validate(cfg):
     if bad is not None:
         raise SystemExit(f"ccbridge: pane_ctx_restart{' key ' + repr(bad) if bad else ''} must be an object: repo or "
                          f"<repo>:<pane> -> tokens >= {CTX_MIN} | false | a non-empty {{\"YYYY-MM-DD\": tokens | false}}")
-    for key in ("term_chrome", "pane_fullscreen", "worker_chrome", "pane_auto_restart", "term_notify", "term_notify_idle", "review_late_rounds",
-                "worker_mcp_trim", "worker_claudeai_connectors", "log_lint", "helpers_read", "api_billing", "keep_awake", "lab_free_mode", "lean_starts"):
+    for key in ("term_chrome", "pane_fullscreen", "worker_chrome", "pane_auto_restart", "pane_usage_probe", "term_notify", "term_notify_idle", "review_late_rounds",
+                "worker_mcp_trim", "worker_claudeai_connectors", "log_lint", "helpers_read", "api_billing", "keep_awake", "lab_free_mode", "lean_starts", "pane_next_plan"):
         if not isinstance(cfg[key], bool):
             raise SystemExit(f"ccbridge: {key} must be true or false")
     for key in ("frozen_source", "mast_bin", "mast_policy", "coach_root", "coach_python", "coach_home", "ntfy_topic", "ntfy_server"):
@@ -326,9 +326,9 @@ def validate(cfg):
     if isinstance(rl, bool) or not isinstance(rl, int) or rl < 1 or not isinstance(rp, dict) or not all(
             isinstance(v, list) and all(isinstance(g, str) and g for g in v) for v in rp.values()):
         raise SystemExit("ccbridge: review_min_lines must be a whole number >= 1, review_risk_paths an object: repo name -> a list of path globs")
-    from . import apiday, box, commit_author, ext, helper_quiet, jobunit, localmodel, orch_headsup, overview_watch, resources, small_path, store, termscroll, traceon, webmachine        # late: they import config
+    from . import apiday, askq_phase, autocompact, box, commit_author, ext, helper_quiet, jobunit, localmodel, orch_headsup, overview_watch, resources, small_path, store, suite_scope, termscroll, traceon, webmachine        # late: they import config
     ext.validate_plugins(cfg)
-    for m in (resources, orch_headsup, overview_watch, traceon, store, box, commit_author, helper_quiet, jobunit, localmodel, small_path, termscroll, webmachine, apiday):
+    for m in (resources, orch_headsup, overview_watch, traceon, store, box, commit_author, helper_quiet, jobunit, localmodel, small_path, suite_scope, termscroll, webmachine, apiday, autocompact, askq_phase):
         m.check_config(cfg)
     for key in ("worktree_links", "commit_trailers", "finish_exclude", "merge_shortlist", "test_env", "trusted_filters"):
         if not isinstance(cfg[key], list) or not all(isinstance(x, str) for x in cfg[key]):
@@ -443,8 +443,8 @@ def save(updates, defaults=True):
         user = _file()
         if callable(updates):
             updates = updates(_merge(dict(DEFAULTS), user))
-        cur = _merge(_merge(dict(DEFAULTS), user), updates)
-        validate(cur)
-        cur = cur if defaults else _merge(user, updates)
+        updates = dict({"store_off": ""} if updates.get("store", user.get("store", "off")) != user.get("store", "off") and "store_off" in user else {}, **updates)    # until it is on again
+        validate(_merge(_merge(dict(DEFAULTS), user), updates))
+        cur = _merge(_merge(dict(DEFAULTS), user) if defaults else user, updates)
         jobs.write_json(p, cur)         # its temp file is this process's own
     return cur

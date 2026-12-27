@@ -2,15 +2,17 @@
 """Worker-side token levers: the per-task / per-job model (`--model`, config `worker_model`) and the beacon config
 every new run gets (`beacon_defaults`, the measured `max_session_context_tokens`: docs/token-costs.md)."""
 import json
+import os
 import re
 import sys
 import unittest
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from test_tasks import TaskBase  # noqa: E402
 
-from ccbridge import config, jobs, tasks  # noqa: E402
+from ccbridge import config, jobs, orch_tasks, tasks  # noqa: E402
 
 
 def flag(argv, name):
@@ -46,18 +48,20 @@ class TestWorkerModel(TaskBase):
         self.assertNotIn("bypassPermissions", argv)
 
     def test_worker_model_unset_passes_no_model_flag(self):
-        self.assertNotIn("--model", self.last_argv(self.run_job()))
+        old = jobs.new_job("old", "claude", cwd=str(self.repo), model="", session_id="s-old")          # from before every job named one
+        old.end("done", {"session_id": "s-old"})
+        self.started("resume", old.id, "--prompt", "more")
+        self.assertNotIn("--model", self.claude_calls()[-1])
 
-    def test_worker_model_config_default_and_flag_wins(self):
+    def test_worker_model_config_default_loses_to_the_flag(self):
         self.cc("config", "worker_model=claude-haiku-5-5")
-        self.assertEqual(flag(self.last_argv(self.run_job()), "--model"), "claude-haiku-5-5")
         self.assertEqual(flag(self.last_argv(self.run_job("--model", "claude-opus-5-5")), "--model"), "claude-opus-5-5")
 
     def test_worker_model_env_and_legacy_model_key(self):
         self.cc("config", "model=claude-old-name")
-        self.assertEqual(flag(self.last_argv(self.run_job()), "--model"), "claude-old-name")
-        job = self.run_job(extra_env={"CCBRIDGE_WORKER_MODEL": "claude-env-model"})
-        self.assertEqual(flag(self.last_argv(job), "--model"), "claude-env-model")
+        self.assertEqual(config.worker_model(config.load()), "claude-old-name")
+        with mock.patch.dict(os.environ, {"CCBRIDGE_WORKER_MODEL": "claude-env-model"}):
+            self.assertEqual(config.worker_model(config.load()), "claude-env-model")
 
     def test_worker_model_resume_keeps_parent_model(self):
         parent = self.run_job("--model", "claude-sonnet-5-5")
@@ -101,7 +105,8 @@ class TestWorkerModel(TaskBase):
 
     def test_worker_model_config_default_for_task(self):
         self.cc("config", "worker_model=claude-haiku-5-5")
-        t, _ = self.new_task()
+        with mock.patch.dict(os.environ, self.env):          # below the CLI: a caller in code names none
+            t, _ = orch_tasks.create_task(config.load(), str(self.repo), "x", "# x", "- [ ] P1 x\n", window=False)
         self.assertEqual(t.data["model"], "claude-haiku-5-5")
         self.assertEqual(t.last_job.meta["model"], "claude-haiku-5-5")
         self.tick()

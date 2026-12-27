@@ -10,6 +10,7 @@ from . import config, jobs, ledgerio, names_store, orch_decisions, store_freeze,
 from .runner import beacon_env
 from .orch_base import (OperationFailed, OrchestratorError, beacon_paths, init_steps, ledger_op, refuse_inside_worker,
                         board_open, write_graph)
+from . import askq_phase
 
 
 # A plan's verify commands run from the orchestrator's shell (`ccbridge plan propose`), not inside a Claude Code
@@ -18,9 +19,9 @@ from .orch_base import (OperationFailed, OrchestratorError, beacon_paths, init_s
 PLAN_SETS = ("verify_timeout=600",)
 
 
-def create_plan(cfg, title, checklist_text=None, workdir=None, run=None, sets=()):
+def create_plan(cfg, title, checklist_text=None, workdir=None, run=None, sets=(), goal=None):
     """A plan: the orchestrator's own work tracked like a beacon run (ledger + graph), no Claude Code job.
-    With `run` an existing run is adopted. -> (task, lines)."""
+    With `run` an existing run is adopted; `goal`: the locked goal it is made for (task.json `goal`). -> (task, lines)."""
     refuse_inside_worker()
     beacon_paths(cfg)           # refused before anything exists
     workdir = config.expand(workdir or os.getcwd())
@@ -33,9 +34,12 @@ def create_plan(cfg, title, checklist_text=None, workdir=None, run=None, sets=()
         for s in steps:
             if s["marker"] and s["marker"][0] == "req":
                 orch_decisions.check_req(s["marker"][1], s["id"])
+    if goal:
+        from . import orch_take
+        goal = orch_take.for_goal(goal, workdir)
     t = tasks.new_task(title, repo=workdir, mode="plan", workdir=workdir, worktree=False, sets=list(sets or []), draft=True)
     run = config.expand(run) if run else os.path.join(config.expand(cfg["beacon_runs"]), t.id)
-    t.update(beacon_run=run, status="active")
+    t.update(beacon_run=run, status="active", **({"goal": goal} if goal else {}))
     if t.draft is None:
         names_store.allocate(t)        # P<n> of its repo, under the names lock (display only)
     fresh = not existing and not os.path.exists(run)
@@ -43,7 +47,7 @@ def create_plan(cfg, title, checklist_text=None, workdir=None, run=None, sets=()
         lines = _begin_plan(cfg, t, run, existing, checklist_text, steps, sets)
     url = write_graph(cfg, t) or board_open(cfg, t)
     t.update(graph_url=url)
-    lines.append(f"run board: {url}")
+    lines += askq_phase.plan_made(t) + [f"run board: {url}"]
     return t, lines
 
 
@@ -220,6 +224,7 @@ def link_plan(plan_ref, slot, task_ref=None, clear=False, why=""):
             released = _release(p, links, before) if before and before != t.id else ""
         note = f" (replaces {before}{released})" if before and before != t.id else ""
         p.log_decision("plan link", f"{p.id} {slot}", f"{slot} -> {t.id}{note}", why)
+    askq_phase.handed(t)
     names_store.allocate(t, want=("tp", p.id))     # the plan's next T<n> (its old ref keeps resolving)
     return f"plan {p.id}: {slot} -> {t.id}{note}"
 

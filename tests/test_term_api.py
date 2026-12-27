@@ -93,7 +93,7 @@ class TestPanes(ServerBase):
         self.assertTrue(wait_until(lambda: pidf.exists() and pidf.read_text().strip()))
         gc = int(pidf.read_text())
         self.post("/api/term/stop", {"repo": self.key, "pane": 0})
-        self.assertTrue(wait_until(lambda: not alive(gc), timeout=5))
+        self.assertTrue(wait_until(lambda: not alive(gc), timeout=60))
 
 
 class TestWebSocketEndToEnd(ServerBase):

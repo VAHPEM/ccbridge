@@ -410,7 +410,7 @@ def test_store_backup_copy_leaves_a_disk_that_cannot_be_read(at, capsys, monkeyp
     assert "files" not in rows(capsys) and run(capsys, "backup")[0] == 0
 
 
-@pytest.mark.parametrize("bad", ["one copy", "damaged", "the folder"])
+@pytest.mark.parametrize("bad", ["one copy", "damaged", "empty", "cut short", "the folder"])
 @pytest.mark.parametrize("place", ["gone", "lost", "restored"])
 def test_store_backup_copy_a_gap_is_told_when_the_copies_cannot_be_read(at, capsys, monkeypatch, monday, place, bad):
     """Whether there were copies cannot be known then: an error before anything is changed, not a first begin without a word."""
@@ -426,9 +426,10 @@ def test_store_backup_copy_a_gap_is_told_when_the_copies_cannot_be_read(at, caps
                 raise OSError(errno.EIO, os.strerror(errno.EIO), p)
             return fn(p, *a, **k)
         return go
-    if bad == "damaged":
+    text = {"damaged": "status=DONE\nend_time=???\n", "empty": "", "cut short": "backup_label=None\nbegin_off"}.get(bad)
+    if text is not None:
         with open(info, "w") as fh:
-            fh.write("status=DONE\nend_time=???\n")
+            fh.write(text)
     elif bad == "one copy":
         monkeypatch.setattr("builtins.open", failing(open, info))
     else:
@@ -442,7 +443,7 @@ def test_store_backup_copy_a_gap_is_told_when_the_copies_cannot_be_read(at, caps
     assert [x["kind"] for x in said(at.home)] == ["needs-ve"]
     assert rows(capsys)["base backup"][0] == "WARN"         # `check` still shows its rows
     broken.clear()
-    if bad == "damaged":
+    if text is not None:
         with open(info, "w") as fh:
             fh.write(good)
     real = store_backup.barman
@@ -504,6 +505,62 @@ def test_store_backup_copy_a_folder_refused_while_its_disk_was_away_is_not_begun
     assert store_backup.settings()["older"][at.to] == ["20260101T000000"]
     shutil.rmtree(at.to)                        # emptied now, after it was seen
     assert ", full, in " in run(capsys, "backup", "--to", at.to)[1]
+
+
+@pytest.mark.parametrize("copies", [False, True])
+def test_store_backup_copy_an_emptied_folder_is_new_when_the_old_complaint_is_read_again(at, capsys, monday, copies):
+    """Barman's complaint stays in its container's log and is read a second time, when the folder that it was about is empty."""
+    assert run(capsys, "backup")[0] == 0
+    if not copies:                              # the server was older before a first copy ended
+        os.makedirs(at.to + "/store/wals")
+        shutil.rmtree(at.to + "/store/meta")
+        store_backup.save(made=None)
+    ids = store_older._copies(at.to) if copies else ["*"]
+    refuse(at, capsys)
+    assert store_backup.settings()["older"] == {at.to: ids}
+    shutil.rmtree(at.to), os.mkdir(at.to)       # emptied by hand
+    if copies:
+        assert run(capsys, "backup", "--to", at.disk + "/new")[0] == 0
+    store_backup.save(to=at.to, looked=0)
+    at.d("log", f"0 {SAID}{AHEAD}\n")
+    store_older.look(at.stack, at.to)           # reads it, and does not refuse the empty folder
+    at.d("log")
+    assert store_backup.settings()["older"] == {at.to: ids}
+    code, out = run(capsys, "backup", "--to", at.to)
+    assert code == 0 and ", full, in " in out, out
+
+
+def test_store_backup_copy_an_emptied_folder_that_was_begun_anew_can_be_refused_again(at, capsys, monday):
+    """Known by its old copies, emptied, begun: a server put back once more before a copy ended is seen by the content alone."""
+    assert run(capsys, "backup")[0] == 0
+    refuse(at, capsys)
+    shutil.rmtree(at.to), os.makedirs(at.to + "/store/wals")
+    at.d("log", f"0 {SAID}{AHEAD}\n"), store_backup.save(looked=0)
+    with pytest.raises(store.StoreError, match="cannot take its log"):
+        store_older.look(at.stack, at.to)
+
+
+@pytest.mark.parametrize("before", [False, True])
+def test_store_backup_copy_a_refused_folder_stays_refused_after_a_failed_copy_on_its_mount_point(at, capsys, monday, before):
+    """Refused without copies, its disk away, a first copy on the empty mount point that fails, the disk back. `before`: remembered by an
+    older ccbridge, which left no mark."""
+    assert run(capsys, "backup")[0] == 0
+    os.makedirs(at.to + "/store/wals")
+    shutil.rmtree(at.to + "/store/meta")
+    store_backup.save(made=None)
+    refuse(at, capsys)
+    mark = os.path.join(at.to, "store", store_older.MARK)
+    assert os.path.isfile(mark)
+    if before:
+        os.unlink(mark)
+        assert run(capsys, "backup")[0] == 1    # this one's next try leaves it
+    os.rename(at.to, at.root + "/away"), os.mkdir(at.to)
+    at.d("full-disk")
+    code, out = run(capsys, "backup")
+    assert code == 1 and "cannot take its log" not in out and store_backup.settings()["older"] == {at.to: []}, out
+    os.unlink(at.fake + "/full-disk")
+    shutil.rmtree(at.to), os.rename(at.root + "/away", at.to)
+    stays_refused(at, capsys)                   # its last step: emptied by hand it is a new folder
 
 
 def test_store_backup_copy_a_place_held_for_a_moment_is_not_followed(at, monkeypatch):

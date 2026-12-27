@@ -81,6 +81,18 @@ def test_find_short_quote_must_be_unique(said, tmp_path):
     assert find.check(tree, place("twin/py", 1, "open_the_door(1)"), [1, 2]) == ("twin/py", 1, "open_the_door(1)")
 
 
+def test_find_start_of_the_named_line_is_not_another_line(tmp_path):
+    """The model names line 7 and quotes its start, which is the whole of line 2: line 7 or nothing, never line 2."""
+    r = repo(tmp_path / "r", door__py="class A:\n    def open_door(self,\n                  key):\n        pass\n\nclass B:\n"
+                                      "    def open_door(self, key, force=False):\n        return key\n")
+    tree = find_tree.Tree(str(r), [], time.monotonic() + 60)
+    start, two = "def open_door(self,", ("door/py", 2, "    def open_door(self,")
+    assert find.check(tree, place("door/py", 7, start), [6, 7, 8]) == ("door/py", 7, "    def open_door(self, key, force=False):")
+    assert find.check(tree, place("door/py", 7, start), range(1, 9)) is None            # line 2 was shown, too
+    assert find.check(tree, place("door/py", 2, start), range(1, 9)) == two
+    assert find.check(tree, place("door/py", 4, start), range(1, 9)) == two             # a wrong number is still corrected
+
+
 def test_find_ambiguous_quote_is_dropped(said):
     assert said([place(line=5, quote="return wheel")]) == ""                # twice there, and none of them is named
     assert said([place(line=7, quote="return wheel")]) == "cart.py:7:     return wheel\n"

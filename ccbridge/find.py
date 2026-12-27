@@ -268,6 +268,8 @@ def check(tree, place, near=()):
     if not lines or not quote:
         return None
     there = [i for i, x in enumerate(lines, 1) if x.strip() == quote]
+    if type(line) is int and line not in there and 0 < line <= len(lines) and lines[line - 1].strip().startswith(quote):
+        there = []                  # the start of the line it names: not another line that ends there
     if not there and len(quote) >= START:
         there = [i for i, x in enumerate(lines, 1) if x.strip().startswith(quote)]
         if any(i != line for i in there if i in near):

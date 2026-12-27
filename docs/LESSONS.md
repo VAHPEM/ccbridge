@@ -154,6 +154,11 @@ A new lesson goes into the section of the same subject in `docs/LESSONS.md`; a n
   "A/B g5-1: arm sonnet"); `task new --model` or `--set` of an arm's key means no arm, but a task that must run on the
   default model (security, design, review, research, docs) takes `--no-ab`.
 - A review of a diff that touches no invariant, security check or design question is mechanical: run it on Sonnet. Opus only for security / design reviews.
+- **Trap:** taking `--autocompact` for the point where Claude Code compacts. It is the window: the compaction comes about 33,000 tokens below the number
+  (`ccbridge/autocompact.py`).
+- **Showed up:** old panes (window 400,000) compacted at 366,000 to 368,000; panes started with `183k` compact at 150,000 to 155,000 (8 seen on 27 Dec).
+- **Now:** config `pane_autocompact` is `183k`, for compaction at about 150,000.
+- **Rule:** measure where it happens (the `compact_boundary` lines of a real transcript) before a number goes into a config key.
 
 ## Checklist verifies
 - **Trap:** a verify that already passes proves nothing; a suite-running verify that is cut off.
@@ -788,6 +793,11 @@ Gone since 26 Dec 2026: the board on a Mac, its LaunchAgent and the port. The ru
   across a call that takes it again (`abandon_task` updates `task.json`: deadlock). Release the claim on failure so the
   next round retries; expire a stale claim (dead pid, or older than `CLAIM_MAX_AGE`). See `orch_reqclose._claim` and
   `test_concurrent_cancel_and_tick_abandon_once`.
+- **Trap:** "put the old value back" computed instead of read. `localmodel.fit` changes a run's session limit to fit another model, and later put back what
+  the config would give, not what the run had.
+- **Showed up:** a limit set by hand was lost, silently.
+- **Now:** it reads the run's own value first (`test_model_table_lost_claim_keeps_a_limit_set_by_hand`).
+- **Rule:** what will be put back is read from the place that will be changed, before the change.
 
 ## Mast repo-test mode (G-9b, 2026-12-07): moved with the plugin to `~/ccbridge-mast` docs/LESSONS.md
 
@@ -1108,6 +1118,12 @@ How Terminal.app starts, keeps and names windows (macOS): `docs/macos/LESSONS.md
   fingerprint covers the plugin files (`graphserver.plugin_files` / `fingerprint`), so a change of config `plugins`
   needs a board restart. After the 14a9f53 merge `doctor` said "board started by launchd: no"; the kickstart in "Server-side
   changes need a board restart" fixed it.
+- **Trap:** a state asked from a file that the store has replaced. With the PostgreSQL store on, a job's `meta.json` is no longer written, and the
+  token-audit plugin still asked whether that file exists.
+- **Showed up:** it called every finished audit job lost and dropped its result. Its tests ran with the store off.
+- **Now:** it asks the job (`job.known`).
+- **Rule:** a plugin asks `jobs.Job`, never for a file of the job's folder. When a storage changes, search the plugin repositories for the old file
+  names too, and test them with the store on.
 
 ## A test that rebuilds a child's environment must keep the plugin checkouts
 - **Trap:** the fake launchctl in `tests/test_board_launchd.py` starts the board with only the plist's environment.
@@ -1120,6 +1136,14 @@ How Terminal.app starts, keeps and names windows (macOS): `docs/macos/LESSONS.md
 - **Trap:** splitting files into another repo from a copy. **Showed up:** main changed `plugins/mast/tests/...`
   (ec07d2a) after the copy, and the copy failed on 3.9. **Rule:** re-sync moved files against main right before the
   merge (a verify that compares them), and run them on `/usr/bin/python3` too.
+- **Trap:** moving a big table (the file map) while other tasks still write into it.
+- **Showed up:** the move waited behind other merges, and each brought new rows into the old table. What still failed the merge batch: a temp folder
+  without an owner. The new test took a base class from another test file, which made its folder shared code; `tests/test_tmp_leaks.py` refuses that,
+  and `tests/premerge.py` does not run that file.
+- **Now:** a script does the whole move and can run again (`tests/tools/filemap_split.py`, `--carry` for a branch's own rows), with a check that compares
+  the words row by row (`--check REV`). Each join was a new run, no repair by hand.
+- **Rule:** a move that has to wait is such a script, not a hand edit. A test that makes a temp folder uses `tests/tmp_owner.py`; who writes one, or takes
+  a base class or helper from another test file, runs `tests/test_tmp_leaks.py` before the last candidate.
 
 ## Bringing main into a worktree with no commit of its own
 - **Rule:** the worker runs `git stash; git merge --ff-only main; git stash pop --index`. `task continue` refuses
@@ -2276,3 +2300,9 @@ Beside "A shared /tmp runs out of inodes, not of bytes" (above); the private one
 - **Now:** `tests/test_store_import_command.py` runs the command with a stand-in `docker`, and checks that every `module.NAME` a store module takes from
   another exists. **Rule:** a command needs a test through `cli.main`, and a rehearsal types the command a person will type.
 - **Rule:** asking `ps` for one pid on Linux, use `-q`, not `-p`: procps reads every process of the machine for `-p` (63 ms CPU vs 2 ms), same columns; macOS has no `-q`, so the flag follows `sys.platform`.
+
+## A bind onto a path that is itself a link (27 Dec 2026)
+- **Trap:** bwrap cannot mount on a link that is already in the box.
+- **Showed up:** a repository whose `.venv` is a link did not start in the box.
+- **Now:** `ccbridge/box_bind.py` says where a bind lands (`places`) and passes bwrap's last words on (`last_words`); `tests/test_box_venv_link.py`.
+- **Rule:** a path that goes into the box may be a link: take where to bind it from `box_bind.places`.

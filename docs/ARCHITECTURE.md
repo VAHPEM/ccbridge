@@ -1490,6 +1490,39 @@ The full short form of rules that `.claude/rules/` (or CLAUDE.md) states with le
   (stripped; markers in `decisions.json`).
 - **Group modules**: an orchestrator function is called as `orchestrator.X` because tests patch it there.
 
+## Claude accounts
+
+`accounts.py` is the only module that reads `CLAUDE_CONFIG_DIR` or builds the path of Claude Code's folder; `test_one_source` finds another one
+(deny rules and lists of hidden places are allowed by name). The rules:
+
+- **No state file, no change.** Until the first `account add` nothing is checked or written, and the folder is the one the environment names.
+- **The account comes from the repository or the job, never from the caller.** A pane of a second account hands its environment to what it starts, so
+  `env_for` sets or removes the variable at every start. `main` is reached as it was at the first `account add` (`main.set`: a path, or null for unset;
+  unset stays unset, because with `~/.claude` set Claude Code looks for another `.claude.json`). With a second account
+  `CLAUDE_CODE_OAUTH_TOKEN` is removed too: it would sign in every folder as the same account.
+- **Not certain means no start.** A state that is damaged or gone while `accounts/` is there, a name that is not there, a missing or open folder, a link
+  that is no longer one to its place, a repository that cannot be told, a state of another `version`, a login (or another name that is the account's own) that is a link: `AccountError`,
+  and never another account. A plain shell (pane 0) still opens, with a folder that cannot exist and without the token, since the repair is done in a shell. Readers of the conversations use `main_dir`, which answers always.
+- **The choice** is kept by `repoid.key` (a worktree and a clone are their repository, a rename keeps it). The first start of a repository writes the default
+  down as its own choice; `use --default` first does so for every repository ccbridge knows.
+- **Folders.** `<home>/accounts/<name>/` (0700) has links into main's folder for what `LINKED` names, made when main has it and checked at each start.
+  The login, `.claude.json`, `backups/`, `sessions/` and caches are its own. ccbridge writes no `settings.json` through a second folder.
+- **Whose a record is** is told by the account's id, made at `account add` (`fields`, `owner`, `ident`): a name removed and added again is another account.
+  A record that names a second account without an id is nobody's: a new conversation, a fork; such a job does not start. Main's id is `main`.
+- **No resume across accounts.** `termsess.start` asks `pane_start`: a stored conversation of another account becomes a new one with the re-arm message.
+  Whose it is says `talks` in the state; the pane's `started.json` `account` is a label the pane can write, so it can only make a conversation new.
+  A start under a new id (`--session-id`) rewrites the note, and on main takes it out: a pane opened unused on `work` leaves no mark.
+  A resumed job of another account has `fork` in its meta and runs with `--fork-session`. ccbridge never sets an approval of Claude Code's.
+- **The box** gets a copy of the access token of the job's own account. The renewal has a lock and a remembered end time per account and runs on that
+  account; the notice names the account and its sign-in command. `accounts/`, `accounts.json` and `accounts.lock` are in `box.SECRET_H`.
+- **A start and `account remove`.** `pane_started` looks at the account again under `accounts.lock` before the host starts; from the pane's flock, held through
+  the whole start, `remove` sees a pane that is starting and refuses. A job is made under the start lock, which `remove` takes.
+- **Who.** `add`, `use` and `remove` ask `cli_account.only_ve`: a plain shell outside panes, jobs and sessions, then a word typed on a terminal.
+- **Limits.** The panes run as the same user without a box, so the deny rules are best effort, not a wall; an app chat is known only by the name it gives
+  itself, and a fully detached process with an empty environment is not recognised by `only_ve`. Live panes do not follow a `use`: a pane changes at its next start.
+
+Tests: `tests/test_accounts.py`.
+
 ## API billing: share and limit
 
 `apiday.py` (Ve, 25 Dec 2026: half of the work on the API, 50 USD a day). The switch stays config `api_billing`.

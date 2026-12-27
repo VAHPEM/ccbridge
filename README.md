@@ -1160,6 +1160,7 @@ a task; with `--allow-mac` the job holds `mac-desktop` and is refused while it i
 | `rules show ROLE` / `rules step STEP [--node ROLE]` / `rules list` / `rules check` | the rules one role gets at the start of a session (`orchestrator`, `app`, `builder`, `small`, `reviewer`, `eureka`, `reader`) / those of one step (the step's own command prints them once per conversation, later only a pointer to this command) / every rule block: id, roles, step, characters / exit 1 with every fault of the source, a lost file or block too. Without `ccbridge/orchestrator_rules/src/` a session starts on a short built-in text: `show` and `step` say so and exit 1 |
 | `cleanup [--dry-run]` | close the Terminal windows of jobs that no longer run (older ccbridge's too), remove `ccbridge log` day files older than `log_keep_days` and what a killed `ccbridge test` left; exit 0 also when there is nothing to close, 1 when a window could not be closed or the check could not run (see Notes), 2 inside a worker |
 | `test [--repo DIR] [--env-from-tree] [-- ARGS...]` | a repository's tests in a container without a network (see "Tests in a container"); the exit code is the tests' own |
+| `account list [--json]` / `account add NAME` / `account use NAME [--repo PATH \| --default]` / `account remove NAME` | Claude accounts per repository (see "Accounts"); all but `list` only in your own shell |
 | `config [--init] [KEY=VALUE ...]` / `config TASK [KEY=VALUE ...] [--why W]` / `doctor` | ccbridge's settings / a task's or plan's beacon run config (e.g. `verify_timeout`) / checks |
 
 Exit codes: 0 ok, 1 operation failed (a beacon step, teardown, a finish commit, a merge, a ledger helper, also
@@ -1420,6 +1421,40 @@ but cannot be set up, or the Mast plugin is absent or broken, the start is refus
 `labhand` server registered for your user (Linux, step 6) or enabled in the folder the worker runs in: without one the start is refused, with the command to run. The wiring, sandbox, taint
 marking and repo-test mode live in the Mast plugin (`ccbridge_mast/`, its own PRIVATE repository `~/ccbridge-mast`,
 loaded through `ccbridge/ext.py`, config `plugins.mast`); the full text: `~/ccbridge-mast/README.md`.
+
+## Accounts
+
+A repository can use another Claude account than the one you signed in with first. That first one is called `main`. Without a second account
+nothing changes. Linux only.
+
+```
+ccbridge account add work                     # makes the folder and prints your steps: sign in, set up, trust each repository
+ccbridge account use work --repo ~/project    # this repository, its worktrees and its clones, from the next start on
+ccbridge account use work --default           # repositories ccbridge has not seen yet; the others keep theirs
+ccbridge account list                         # accounts, the repositories that use them, and what is still missing
+ccbridge account remove work                  # once no repository uses it and it is signed out
+```
+
+`add`, `use` and `remove` work only in a plain shell of yours, outside the panes, and ask you to type the name again. ccbridge never signs in, never
+switches by itself and never falls back to another account: when an account's folder, a link in it or `accounts.json` is not as it should be, nothing starts on that
+repository, and the message says what to repair. `ccbridge doctor` has one login row per account.
+
+Settings, skills, plugins, agents, hooks, `CLAUDE.md` and the conversations are shared with `main` by links. The login and `.claude.json` (setup, trust, your
+own MCP servers) are per account; `add` prints the commands that register the same MCP servers. It shows only what is known to be harmless (plain options,
+the package's name, a server's address without its path); everything else is left out and named, for you to fill in.
+
+Known limits:
+
+- `use` changes the choice only. An open pane or a running job stays on its account until it ends. Its next start uses the new one.
+- A conversation is never resumed on another account: the pane starts a new one. A job that continues another account's conversation works on a fork.
+- An account that is removed and added again under the same name counts as another one: its old conversations are not resumed.
+- `CLAUDE_CODE_OAUTH_TOKEN` in the settings signs in every account as the same one; `list` says when it is set. Take it out.
+- Two sessions of different accounts that install plugins at the same moment can lose an entry in the shared `settings.json`.
+- The other accounts' folders are denied to panes and workers and hidden from the box. Panes run as your user without a box, so for them this is best
+  effort, not a wall. A chat of the Claude app is recognised only by the name it gives itself.
+- Who changes an account is told from the processes above the command. A process that has fully detached itself and has an empty environment is not
+  recognised: it passes for your own shell. The word typed on a terminal is then the only check left, and a program can type it.
+- The API key, its share and its day limit are separate: no account changes them.
 
 ## Lean starts
 

@@ -29,7 +29,7 @@ import sys
 import time
 from pathlib import Path
 
-from . import config, procenv, proctree, stopall, store_freeze, watch_round
+from . import accounts, config, procenv, proctree, stopall, store_freeze, watch_round
 
 ACTIVE = ("starting", "running")
 GIVEN_UP = "start.failed"                # `jobfind.give_up`
@@ -311,7 +311,7 @@ class Job:
 
 def new_job(title, kind, **meta):
     stopall.refuse(bare=not meta.get("task"))     # Stop all: no job of any kind; a pause: no bare job (a task queues)
-    root = config.jobs_dir()
+    meta, root = dict(meta, **accounts.job_fields(meta)), config.jobs_dir()
     root.mkdir(parents=True, exist_ok=True, mode=0o700)
     base = time.strftime("%Y%m%d-%H%M%S") + "-" + slug(title)
     for i in range(100):

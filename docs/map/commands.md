@@ -326,3 +326,17 @@ defaults (incl. `finish_exclude` = `.codex/` `AGENTS.md` `.agents/`, `frozen_sou
 `CCBRIDGE_WORKER_MODEL`, else legacy `model`, else "" = the CLI's own default; passed to the worker as `--model`), `term_chrome` (default true, a JSON boolean or `load` / `save` refuse: Claude panes
 get `--chrome`), `worker_chrome` (default false; true: worker jobs too, see `runner`), `beacon_default_sets(cfg)` (`beacon_defaults` as `K=V` init sets, validated), `~/.ccbridge/config.json` (`save`:
 the flock `config.lock` from the read to the replace), `CCBRIDGE_*` env
+
+## `ccbridge/accounts.py`
+
+- the one source for Claude Code's folder ("Claude accounts" below): `state` (None without a second account; `AccountError` when it cannot be told), `for_repo`, `of` (a job's meta or a repository),
+  `start_for` (writes the default into a repository's own choice), `folder`, `main_dir`, `session_dir`, `user_file`, `ready` (folder and links checked), `env_for` / `env_start` / `env_pane`, `ident` /
+  `fields` / `owner` (the account's id in every record), `job_fields` (meta `account`, `account_id`, `fork`), `pane_start` / `pane_started` (never a resume across accounts), `denied` (deny rules),
+  `sign_in`.
+- Tests `tests/test_accounts.py`
+
+## `ccbridge/cli_account.py`
+
+- `account list`, `add`, `use`, `remove`;
+- `only_ve` (who may), `confirm` (a word typed on a terminal), `look` (what an account still lacks), `mcp_lines` (the commands for the MCP servers, possible keys left out), `doctor_rows` (one login
+  row per account)

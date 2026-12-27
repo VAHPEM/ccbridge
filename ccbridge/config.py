@@ -397,10 +397,10 @@ def coach(cfg):
 def coach_run(co, args, cwd=None, timeout=120):
     """`<coach_python> <coach_root>/agent_usage_coach ARGS...` -> CompletedProcess, None when it could not run."""
     import subprocess
-    from .runner import child_env
+    from . import accounts, runner
     try:
         return subprocess.run([co["python"], co["pkg"]] + list(args), capture_output=True, text=True, cwd=cwd,
-                              timeout=timeout, env=child_env(), stdin=subprocess.DEVNULL)
+                              timeout=timeout, env=accounts.env_for(accounts.MAIN, runner.child_env()), stdin=subprocess.DEVNULL)
     except (OSError, subprocess.SubprocessError):
         return None
 

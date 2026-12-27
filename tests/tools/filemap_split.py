@@ -54,7 +54,7 @@ AREAS = (
      r"tasks|names|labcheck|desk\.|orch_(tasks|finish|incommit|trailers|plans|labback|files|board|quiet|decisions)|"
      r"cli_(tasks|plans|names)"),
     ("commands", "The CLI, the desktop app, the orchestrator's facade and helpers, messages and owners, config.",
-     r"__init__|cli|deskapp|autostart|orchestrator\.py|orch_|config|siblings"),
+     r"__init__|cli|deskapp|autostart|orchestrator\.py|orch_|config|accounts|siblings"),
 )
 
 SPLIT = re.compile(r"(?<=[.;]) (?=[A-Za-z`(\"\[]|\*\*)")

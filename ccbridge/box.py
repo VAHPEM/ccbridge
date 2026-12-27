@@ -34,7 +34,7 @@ CACHES = (".cache/uv", ".cache/pip", ".local/share/uv")     # readable; what is 
 # never bound, whoever names them (a config, a link a worker left): below the home, below H
 SECRET_HOME = (".ssh", ".gnupg", ".config", ".docker", ".kube", ".labhand", ".mast", ".local/share/keyrings", ".claude", ".claude.json")
 SECRET_H = ("store", "spool", "term", "orch", "askq", "overview", "config.json", "lab", "app", "logs", "jobs", "run",
-            "mast-stage", "lab-quarantine")
+            "mast-stage", "lab-quarantine", "accounts", "accounts.json", "accounts.lock")
 SECRET_LINKS = (".env", ".ssh_keys")    # of config `worktree_links`: keys, not in the box
 
 

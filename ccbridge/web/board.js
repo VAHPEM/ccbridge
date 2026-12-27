@@ -30,7 +30,8 @@
     // `load()` gives its module; `open(mod)` a view {host, show(route), close()} (`show` mounts the first time, `close`
     // unmounts). `keep`: the view and its host stay for the next visit (Home, Terminal). `state`: "" not loaded, "loading",
     // "ready", "failed" (`error`: why). Whatever throws while a page loads or is put on the screen ends in one place, `fail`
-    const feed = { runs: () => S.norm, eureka: () => S.eureka, poll: pollSoon, head: () => $("phead") };
+    const LATE_MS = 400;                           // a page whose script is on its way says so only after this
+    const feed = { runs: () => S.norm, eureka: () => S.eureka, eurekaAnswer: () => S.cache.get("/api/eureka.json") || null, poll: pollSoon, head: () => $("phead") };
     function needs(mod, fn) { if (!mod || typeof mod[fn] !== "function") throw new Error("its script did not run"); return mod; }
     /** A page of `window.<Name>Page = {mount(el, feed), unmount()}`, which polls by itself (`feed`: the shell's own copy of
      *  runs.json and eureka.json, so a page need not read them again; it hears of new ones by `changed()`. "/" asks its
@@ -121,11 +122,13 @@
     }
     function load(p) {
       p.state = "loading";
+      p.late = false;
+      const t = env.setTimeout(() => { p.late = true; if (p.state === "loading") { S.dirty = true; render(); } }, LATE_MS);
       const got = (mod) => { p.mod = mod; p.state = "ready"; };
       Promise.resolve().then(() => {
         if (!p.load) throw new Error("no script for this page");
         return p.load();
-      }).then(got, (e) => fail(p, e)).then(() => { S.dirty = true; render(); });
+      }).then(got, (e) => fail(p, e)).then(() => { env.clearTimeout(t); S.dirty = true; render(); });
     }
     /** true when the route's page is on the screen (else the caller says it is loading, or why it could not be opened). */
     function showPage(p, page, r) {
@@ -180,7 +183,8 @@
       if (p && showPage(p, page, r)) { renderDlg(); return; }
       const next = el("div", p ? "tpage" : "page");
       if (!p) next.append(empty("Loading…"));          // the old `#run=<id>` link, before runs.json came
-      else next.append(p.state === "failed" ? failed(p) : keyed(empty(p.wait), "pload:" + p.name));
+      else if (p.state === "failed") next.append(failed(p));
+      else if (p.late) next.append(keyed(empty(p.wait), "pload:" + p.name));
       setClass(page, next.className);
       morphKids(page, next);
       renderDlg();

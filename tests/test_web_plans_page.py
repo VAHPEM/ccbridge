@@ -347,7 +347,8 @@ class PlansPage(PlansBase):
           await w.go("#/r/other/run/t-in"); await w.timers.fire(); await w.timers.fire();
           const tab = w.byKey("tab:criteria"), o = {{found: tab !== null, plan: w.panel("Tasks")}};
           await change("t-alone", "changed once"); await change("t-alone", "changed twice"); o.kept = tab === w.byKey("tab:criteria");
-          await change("t-in", "Inside, renamed"); o.follows = tab !== w.byKey("tab:criteria");
+          const doc = JSON.parse(JSON.stringify(R["/api/task/t-in.json"].body)); doc.row.title = "Inside, renamed"; R["/api/task/t-in.json"] = {{status: 200, body: doc}};
+          await change("t-in", "Inside, renamed"); o.follows = w.panel("Selected task").includes("Inside, renamed");
           return o;""")
         self.assertIn("Inside", out.pop("plan"))
         self.assertEqual(out, {"found": True, "kept": True, "follows": True})

@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""How the board server makes a page with config `store` on (docs/design/STORE.md row 4, 3.1). Off: every call here is `make()`, nothing else.
+"""How the board server makes a page with config `store` on (docs/design/STORE.md row 4, 3.1). Off: every call here but `ahead` is `make()`, nothing else.
 
 - **Lanes.** The server has a thread per request, and a new thread is a new connection that knows no row. So pages are made on one long-lived
   thread (`run`), which keeps its connection and the rows it read; the Terminal's lists have a second one, because they wait for `ps`.
@@ -7,6 +7,8 @@
 - **An outage** (`answer`): the last page this server gave for the same address, with its time and the store's sentence in the headers `STATE`
   and `AS_OF`; without one, 503 with the sentence. Never an empty list. A page that
   the store closed since (403, 404: hidden, made private) has none (`drop`). `web/transport.js` shows both in the red bar. The next request asks again.
+- **Ahead** (`ahead`): eureka.json, home.json and plans.json are answered from the version that `webwriter` made for this poll, on no lane: a
+  page that is being built holds nobody up. With the store off too.
 - **Whose page.** Requests say for whom they are (`webpeople.viewing`, per thread): the lane reads for the same person, and what is shared or kept
   here has that person in its key.
 - `STATE` says "ok" on every page made from the tables: the bar goes with the first one."""
@@ -17,9 +19,10 @@ import time
 import urllib.parse
 from collections import OrderedDict
 
-from . import boardrows, tasks, watch_round, webpeople
+from . import boardrows, tasks, watch_round, webcache, webpeople, webwriter
 
 STATE, AS_OF = "X-Ccbridge-Store", "X-Ccbridge-As-Of"     # "ok" or the sentence, percent-encoded; the kept page's time (epoch seconds)
+AHEAD = 1.2                     # s from a request to the build for the next one: pages poll every 2.5 to 5 s, a build takes under 1 s
 KEPT = 32                       # pages remembered (a map or a plan each its own)
 _last, _values, _guard = OrderedDict(), {}, threading.Lock()           # address -> (its body, made at); `kept`
 
@@ -159,6 +162,30 @@ def answer(address, make, off=None):
     elif st in (403, 404):
         drop(address)
     return st, body, ((STATE, "ok"),)
+
+
+class Refused(Exception):
+    """A build that ended with another status than 200: said to the request, never kept."""
+
+
+def ahead(root, address, person, make):
+    """(200, body) of a page that `webwriter` makes ahead of the next poll, for `person`; before that, and without the writer, made now.
+    `make()` -> (status, body). Raises what `make` raises."""
+    key = (str(root), address)
+    if not webwriter.ENABLED:
+        return run(make, key)
+    flight = webcache.Flight()
+
+    def build():                                               # on the writer's thread too: it reads for the same person
+        with webpeople.viewing(person):
+            st, body = run(make, key)
+        if st != 200:
+            raise Refused(st, body)
+        return body if isinstance(body, webcache.Encoded) else webcache.Encoded(body)
+    try:
+        return 200, webwriter.writer(root, person, lambda: flight.get(build), page=address, lead=AHEAD).body()
+    except Refused as e:
+        return e.args
 
 
 def remember(address, body):

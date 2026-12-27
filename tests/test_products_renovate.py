@@ -40,6 +40,15 @@ LEFT_OUT = {
     ("scan.py", r"So that 3\.5\.10 comes after 3\.5\.9"): "an example in a comment",
     ("scan.py", r"may each have a fix \(3\.8\.12, 3\.9\.5\)"): "an example in a comment",
 }
+LEFT_OUT.update({
+    ("flux/install.yaml", r"^# Flux Version: v|^ *app\.kubernetes\.io/version: v|^ *image: ghcr\.io/fluxcd/(source|kustomize|helm)-controller:v"):
+        "the export of `flux`, whose version in sealed.py is looked for; tests/test_products_flux.py holds them together",
+    ("flux/install.yaml", r"^ *controller-gen\.kubebuilder\.io/version: v"): "written by Flux into its own export",
+    ("flux/install.yaml", r'^ *Examples: "refs/heads/main"|^ *appended to the chart version e\.g\.'): "an example in a description",
+    ("flux/kustomization.yaml", r"^    (newTag: v|digest: sha256:)"): "the controllers of that export",
+    ("release.py", r"name: reader\\nversion: 0\.0\.1"): "a chart of our own that only reads a values file",
+    ("try/beside.py", r'"name": "(stand-in|alpine)", "version": "\d"'): "made up, in place of a scan",
+})
 if (PLACE / "headlamp").is_dir():
     LEFT_OUT[("headlamp/headlamp.yaml", r"image: ghcr\.io/headlamp-k8s/headlamp@sha256:")] = \
         "the digest of the version in the comment at the top, which is looked for"
@@ -130,15 +139,15 @@ class Pins(unittest.TestCase):
                     ("renovate/renovate", "renovate/renovate.py")):
             self.assertIn(one, found)
 
-    def test_sops_and_age_are_found_with_the_version_and_the_sum_that_are_used(self):
+    def test_sops_age_and_flux_are_found_with_the_version_and_the_sum_that_are_used(self):
         path = "deploy/products/sealed.py"
         text = place_files()[path]
         spec = importlib.util.spec_from_file_location("products_sealed_pins", str(PLACE / "sealed.py"))
         sealed = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(sealed)
         found = {name: (version, text[start:end]) for _, name, version, (start, end) in renovate.pins(CONFIG, {path: text})}
-        self.assertEqual({"sops", "age"}, set(found))
-        for name, tool in (("sops", "sops"), ("age", "age-keygen")):
+        self.assertEqual({"sops", "age", "flux"}, set(found))
+        for name, tool in (("sops", "sops"), ("age", "age-keygen"), ("flux", "flux")):
             version, line = found[name]
             address, wanted = sealed.TOOLS[tool][3:]
             self.assertIn("/download/%s/" % version, address)
@@ -458,8 +467,8 @@ class Limit(unittest.TestCase):
 
     def test_the_need_is_one_request_for_each_list_of_releases(self):
         self.assertEqual(0, renovate.github_needs(CONFIG, {"deploy/products/requirements.txt": "thing==1.0\n"}))
-        self.assertEqual(8, renovate.github_needs(CONFIG, place_files()),
-                         "k3s, helm, Grype, sops, age, k3d, Headlamp, kube-state-metrics")
+        self.assertEqual(9, renovate.github_needs(CONFIG, place_files()),
+                         "k3s, helm, Grype, sops, age, flux, k3d, Headlamp, kube-state-metrics")
 
 
 DOCKER = r"""#!%s

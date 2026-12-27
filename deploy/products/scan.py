@@ -7,6 +7,7 @@ import contextlib
 import datetime
 import fcntl
 import hashlib
+import io
 import json
 import os
 import re
@@ -420,6 +421,8 @@ def push(words):
                                    "  Build it for one platform, and push again.")
         remember(repository, file)     # before the tag: `holes` must know them as soon as the image can run
         registry(repository, image.rsplit(":", 1)[1], manifest, kind)
+        if os.environ.get("PRODUCTS_DIGEST_FD"):                   # `ship` deploys this digest and never asks the tag, which others can write
+            os.write(int(os.environ["PRODUCTS_DIGEST_FD"]), digest(io.BytesIO(manifest)).encode("ascii"))
     print("%s is scanned and pushed" % image)
     print("\n".join(lines), end="\n" if lines else "")
     return 0

@@ -4,19 +4,25 @@ import contextlib
 import fcntl
 import hashlib
 import http.server
+import io
 import json
 import os
+import re
 import shutil
 import signal
 import subprocess
 import sys
+import tarfile
 import tempfile
 import threading
 import time
 import unittest
 from pathlib import Path
 
+import tmp_owner
+
 PLACE = Path(__file__).resolve().parent.parent / "deploy" / "products"
+PARTS = ("products.sh", "cluster.py", "deploy.py", "follow.py", "release.py", "sealed.py", "ship.py", "ship_base.py", "ship_git.py", "ship_tell.py", "ship_timer.py")
 SEALED = "ENC[AES256_GCM,data:c2VhbGVk,iv:%s=,tag:%s==,type:str]" % ("A" * 43, "B" * 22)
 SECRETS = """apiVersion: v1
 kind: Secret
@@ -40,8 +46,23 @@ sops:
 MANIFEST = b'{"a": "manifest"}'
 
 
+def chart():
+    """Our chart as the registry has it: (manifest, layer)."""
+    raw, top = io.BytesIO(), PLACE / "chart/product"
+    with tarfile.open(fileobj=raw, mode="w:gz") as archive:
+        for path in sorted(top.rglob("*")):
+            if path.is_file():
+                archive.add(str(path), "product/" + str(path.relative_to(top)))
+    layer = raw.getvalue()
+    return json.dumps({"layers": [{"mediaType": "application/vnd.cncf.helm.chart.content.v1.tar+gzip",
+                                   "digest": "sha256:" + hashlib.sha256(layer).hexdigest()}]}).encode(), layer
+
+
+CHART, LAYER = chart()
+
+
 class Server(http.server.ThreadingHTTPServer):
-    """The registry (one manifest) and Alertmanager in one."""
+    """The registry (one manifest, and our chart) and Alertmanager in one."""
 
     def __init__(self):
         self.alerts, self.away = [], False
@@ -50,7 +71,7 @@ class Server(http.server.ThreadingHTTPServer):
 
 class Answer(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
-        self.answer(200, MANIFEST)
+        self.answer(200, LAYER if "/charts/product/blobs/" in self.path else CHART if "/charts/product/" in self.path else MANIFEST)
 
     def do_POST(self):
         said = json.loads(self.rfile.read(int(self.headers["Content-Length"])).decode())
@@ -72,7 +93,7 @@ class Answer(http.server.BaseHTTPRequestHandler):
 @unittest.skipUnless(sys.platform.startswith("linux"), "the place for products is a Linux machine")
 class ShipCase(unittest.TestCase):
     def setUp(self):
-        holder = tempfile.TemporaryDirectory()
+        holder = tmp_owner.TemporaryDirectory()
         self.addCleanup(holder.cleanup)
         self.top = Path(holder.name).resolve()
         for name in ("bin", "home", "share", "repo/deploy", "place"):
@@ -82,22 +103,40 @@ class ShipCase(unittest.TestCase):
         self.addCleanup(self.server.server_close)
         self.addCleanup(self.server.shutdown)
         # The scan has its own tests: here a stand-in for scan.py's push, beside the real rest.
-        for name in ("products.sh", "ship.py", "sealed.py", "ship_timer.py"):
+        for name in PARTS:
             shutil.copy(str(PLACE / name), str(self.top / "place" / name))
         shutil.copytree(str(PLACE / "chart"), str(self.top / "place/chart"))
         (self.top / "place/scan.py").write_text((PLACE / "scan.py").read_text(encoding="utf-8").replace(
-            'if __name__ == "__main__":', 'if __name__ == "__main__":\n    sys.exit(subprocess.call(["fakescan"] + sys.argv[1:]))\nif 0:'),
+            'if __name__ == "__main__":', 'if __name__ == "__main__":\n'
+            '    code = subprocess.call(["fakescan"] + sys.argv[1:])\n'
+            '    if not code and "PRODUCTS_DIGEST_FD" in os.environ and not os.path.exists(os.environ["FAKE"] + "/no-digest"):\n'
+            '        os.write(int(os.environ["PRODUCTS_DIGEST_FD"]), digest(io.BytesIO(registry(*sys.argv[2].split(":"))[0])).encode())\n'
+            '    sys.exit(code)\nif 0:'),
             encoding="utf-8")
         os.symlink(sys.executable, str(self.top / "bin/python3"))
         self.fake("docker", 'echo "docker $1" >> T/log; [ "$1" = build ] || { [ ! -e T/no-docker ]; exit; }\n'
                             'env | sort > T/env; printf "%s\\n" "$@" > T/words; for last; do :; done; rm -rf T/context; cp -a "$last" T/context\n'
                             '[ ! -e T/meanwhile ] || . T/meanwhile\n[ ! -e T/no-build ] || { echo "hunter2 in the output"; exit 1; }')
         self.fake("fakescan", 'echo "scan $*" >> T/log; [ ! -e T/scan-code ] || exit "$(cat T/scan-code)"')
-        self.fake("helm", 'echo "helm $1" >> T/log; printf "%s\\n" "$@" > T/helm-words; [ ! -e T/no-helm ] || { echo "bad values" >&2; exit 1; }\n'
-                          'printf -- "---\\nkind: Deployment\\nmetadata:\\n"')
+        # `template reader` is how release.py reads a values file: here `port: 80` is all there ever is in one.
+        # `check` in a test's folder: the product has one, and this is how it ends: 0, 1 (the pod failed), or away (nobody could ask).
+        # `claims` in a test's folder: what else the chart renders, `PersistentVolumeClaim files` or `StatefulSet db`, a line each.
+        self.fake("helm", 'case "$1" in get) [ "$2" != hooks ] || { [ ! -e T/check ] || echo "    helm.sh/hook: test"; exit 0; } ;;\n'
+                          'test) echo "$2" >> T/checks; exec python3 "%s" check "$2" "$(cat T/check)" ;; esac\n'
+                          % (Path(__file__).resolve().parent / "products_cluster.py") +
+                          'case "$1 $2" in "template reader") printf "data: {values: \\"%s\\"}\\n" "$(echo "{\\"port\\": 80}" | base64)"; exit ;; esac\n'
+                          'echo "helm $1" >> T/log; for last; do :; done; cat "$last" > T/helm-values; [ ! -e T/no-helm ] || { echo "bad values" >&2; exit 1; }\n'
+                          'printf -- "---\\nkind: Deployment\\nmetadata:\\n  name: app\\n"\n'
+                          '[ ! -e T/claims ] || while read -r kind name; do printf -- "---\\nkind: $kind\\nmetadata:\\n  name: $name\\n"; done < T/claims')
         self.fake("sops", 'echo "sops $1" >> T/log; grep -q "^sops:" "$4" && echo "{\\"encrypted\\":true}" || echo "{\\"encrypted\\":false}"')
+        # `flux push artifact` keeps the folder under its digest, where the stand-in for the cluster finds it.
+        self.fake("flux", 'echo "flux $1" >> T/log; [ ! -e T/no-push ] || exit 1; d=$(cat "$5"/*.yaml | sha256sum | cut -d" " -f1); mkdir -p T/releases\n'
+                          'rm -rf T/releases/$d; cp -r "$5" T/releases/$d; echo "{\\"digest\\": \\"sha256:$d\\"}"')
+        self.fake("kubectl", 'exec python3 "%s" "$@"' % (Path(__file__).resolve().parent / "products_cluster.py"))
         self.env = {"PATH": "%s:/usr/bin:/bin" % (self.top / "bin"), "HOME": str(self.top / "home"), "PRODUCTS_SHARE": str(self.top / "share"),
-                    "PRODUCTS_HELM": str(self.top / "bin/helm"), "PRODUCTS_SOPS": str(self.top / "bin/sops"), "TOP_SECRET": "hunter2",
+                    "PRODUCTS_DUMPS": str(self.top / "dumps"),
+                    "PRODUCTS_HELM": str(self.top / "bin/helm"), "PRODUCTS_SOPS": str(self.top / "bin/sops"),
+                    "PRODUCTS_FLUX": str(self.top / "bin/flux"), "FAKE": str(self.top), "PRODUCTS_TICK": "0.02", "TOP_SECRET": "hunter2",
                     "PRODUCTS_REGISTRY": "localhost:%d" % self.server.server_port, "PYTHONDONTWRITEBYTECODE": "1",
                     "PRODUCTS_ALERTS": "http://127.0.0.1:%d" % self.server.server_port}
         self.repo = self.top / "repo"
@@ -109,7 +148,7 @@ class ShipCase(unittest.TestCase):
 
     def fake(self, name, body):
         path = self.top / "bin" / name
-        path.write_text("#!/bin/bash\n%s\n" % body.replace("T/", "%s/" % self.top), encoding="utf-8")
+        path.write_text("#!/bin/bash\n%s\n" % re.sub(r"(?<![\w.])T/", lambda _: "%s/" % self.top, body), encoding="utf-8")
         path.chmod(0o755)
 
     def flag(self, name, text=""):
@@ -166,7 +205,7 @@ class Steps(ShipCase):
         note = self.note()
         self.assertEqual((note["commit"], note["shipped"], note["result"]), (self.first, self.first, "built"))
         self.assertEqual(note["digest"], "sha256:" + hashlib.sha256(MANIFEST).hexdigest())
-        self.assertIn("/shop@%s," % note["digest"], (self.top / "helm-words").read_text())
+        self.assertIn("/shop@%s\"" % note["digest"], (self.top / "helm-values").read_text())
         self.assertIn("/shop:%s\n" % self.first[:12], (self.top / "words").read_text())
 
     def test_the_same_commit_is_not_built_twice_unless_asked(self):
@@ -408,8 +447,8 @@ class Alone(ShipCase):
         with open(str(self.top / "share/ship/shop.lock")) as file:
             fcntl.flock(file, fcntl.LOCK_EX)           # until the docker that was left is done
         self.ship("--all")
-        self.assertEqual(self.log(), self.ALL)
-        self.assertEqual(self.note()["result"], "built")
+        self.assertEqual(self.log(), self.ALL + ["flux push"])
+        self.assertEqual(self.note()["result"], "runs")
 
     def test_a_stopped_ship_leaves_no_folder_and_no_note(self):
         self.flag("meanwhile", "touch T/inside; sleep 30".replace("T/", "%s/" % self.top))
@@ -507,7 +546,7 @@ class Telling(ShipCase):
     def test_one_broken_product_does_not_stop_the_others(self):
         (self.top / "share/follow/a.json").write_text('{"repository": "/nowhere"}')
         self.round()
-        self.assertEqual(self.note()["result"], "built")
+        self.assertEqual(self.note()["result"], "runs")
 
 
 @unittest.skipUnless(sys.platform.startswith("linux"), "the place for products is a Linux machine")
@@ -517,11 +556,11 @@ class Trees(unittest.TestCase):
     def refused(self, *files):
         sys.path.insert(0, str(PLACE))
         self.addCleanup(sys.path.remove, str(PLACE))
-        import ship
+        import ship_git
         with tempfile.TemporaryDirectory() as top:
             (Path(top) / "in").mkdir()
-            with self.assertRaises((ship.Stop, OSError)):
-                ship.unpack([(mode, name, [raw]) for mode, name, raw in files], Path(top) / "in")
+            with self.assertRaises((ship_git.Stop, OSError)):
+                ship_git.unpack([(mode, name, [raw]) for mode, name, raw in files], Path(top) / "in")
             self.assertEqual([path.name for path in Path(top).iterdir()], ["in"])
 
     def test_names_that_lead_out(self):

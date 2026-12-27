@@ -109,6 +109,8 @@ Terminal panes, ptys, pane restart and sleep, notifications.
 - A proof counts only while it is later than `gone`, the latest failure at the limit of any pane or probe: a pane held by a draft meanwhile waits for a new one.
 - Then one start per failure through the usual restart and its guards, `APART` s apart, trigger `usage`;
 - a start cut again within `QUICK` s needs a proof 15 min later than that failure, doubled each time up to 4 h.
+- With a second Claude account the proof, `gone` and the probe's time are kept per account (`accounts` in the state file; main's stay on top): `accountlimit.pane_on` says whose limit a pane is at, the
+  probe runs on that account, one at a time over all. An account on which no pane stands is not asked.
 - State `term/usage_limit.json`.
 - Board line: `termidle.stuck`.
 - Tests `tests/test_usage_back.py` (`-k waits_for_usage`, `starts_once`, `probe`, `board_line`)

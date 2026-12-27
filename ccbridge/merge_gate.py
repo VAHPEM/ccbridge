@@ -61,7 +61,7 @@ def last_call(run, entries):
             stay.append(e)
             continue
         if held is None:
-            held = _held()
+            held = _held(tasks.resolve(e["task"]))          # one queue is one repository: one account
         if said := BUSY if next_step._wanted([tasks.resolve(e["task"])]) else held:
             _leave(run, e, f"finish refused ({run.branch} unchanged; the task stays finishable): {said}", said)
         else:
@@ -69,11 +69,11 @@ def last_call(run, entries):
     return stay
 
 
-def _held():
-    """Why no rule acts at all now, "" when it may; what cannot be read is a reason."""
+def _held(t):
+    """Why no rule acts on `t` now, "" when it may; what cannot be read is a reason."""
     try:
         cfg = config.load()
-        said = next_step.blocked(cfg) or ("" if cfg.get("next_step") == "all" else
+        said = next_step.held(cfg, t) or ("" if cfg.get("next_step") == "all" else
                                           f"config next_step is {cfg.get('next_step')} now, not all: no rule merges")
     except (Exception, SystemExit) as ex:  # noqa: BLE001 - not known: not by rule
         said = f"whether rules may act now cannot be read ({merge_rule._line(ex)})"

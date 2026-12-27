@@ -1428,9 +1428,17 @@ Settings, skills, plugins, agents, hooks, `CLAUDE.md` and the conversations are 
 own MCP servers) are per account; `add` prints the commands that register the same MCP servers. It shows only what is known to be harmless (plain options,
 the package's name, a server's address without its path); everything else is left out and named, for you to fill in.
 
+At a usage limit only the work on that account waits; repositories on another account go on. "Needs you" on the board then names the account, the
+repositories with work that waits, when the limit resets if that is known, what is known of the other accounts, and the command to copy. ccbridge does not switch by
+itself. `account use` lists the jobs of that repository that only wait at the limit of the account it leaves; once you have typed the name they are stopped, and
+their tasks go on with the new account. A job that works is not touched. Nothing is stopped while ccbridge is paused, or while the new account cannot start: the same
+command again does it later. If a task does not go on after its job was stopped, it stays open and names the reason and the command that continues it. An account that
+cannot start (not signed in, its folder not as it should be) is named in "Needs you" too, with the command that signs in;
+so is a repository whose chosen account is not there, with the command that gives it another one.
+
 Known limits:
 
-- A running job ends on the account it has; the next one uses the new account.
+- A running job ends on the account it has; the next one uses the new account. The exception is a job that only waits at a usage limit: see above.
 - The repository's open panes go over by themselves within minutes, not at once: a pane finishes its turn first, and waits while you have typed something, a
   question to you is open, a command runs in the background or ccbridge is paused. Then it starts a new conversation, with a handoff written from the old one
   when there is one. A pane that stands at the limit of its old account does not wait for that limit's reset. Its card says "changes account when idle".

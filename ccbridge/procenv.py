@@ -118,14 +118,41 @@ def _settle(pids):
 def _unread(pid):
     """`environs` of a process whose environ file gave an error other than gone / not permitted."""
     try:
-        with open(f"{proctree.PROC}/{pid}/status", "rb") as fh:
-            st = dict(ln.split(b":", 1) for ln in fh.read().splitlines() if b":" in ln)
+        st = _status(pid)
     except (FileNotFoundError, ProcessLookupError):
         return []
     except OSError:
         return None
-    me, uids = b"%d" % os.getuid(), st.get(b"Uid", b"").split()[:2]      # real, effective (a setuid program: ours too)
-    return [] if st.get(b"State", b"").split()[:1] == [b"Z"] or (uids and me not in uids) else None
+    return [] if st.get(b"State", b"").split()[:1] == [b"Z"] or _mine(st) is False else None
+
+
+def _status(pid):
+    with open(f"{proctree.PROC}/{pid}/status", "rb") as fh:
+        return dict(ln.split(b":", 1) for ln in fh.read().splitlines() if b":" in ln)
+
+
+def _mine(st):
+    uids = st.get(b"Uid", b"").split()[:2]                               # real, effective (a setuid program: ours too)
+    return b"%d" % os.getuid() in uids if uids else None
+
+
+def ours(pid):
+    """Is `pid` a process of this account? None: cannot tell. Not from the owner of /proc/<pid>, which is root for one that hides."""
+    try:
+        return _mine(_status(pid))
+    except OSError:
+        return None
+
+
+def hidden(pid):
+    """Does `pid`, not known to be another account's, keep its environment from us? `environs` says [] for it, as for one without any."""
+    try:
+        with open(f"{proctree.PROC}/{pid}/environ", "rb"):
+            return False
+    except PermissionError:
+        return ours(pid) is not False
+    except OSError:
+        return False                                                     # gone, or `environs` says None
 
 
 def environs(pids):

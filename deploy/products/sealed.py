@@ -18,16 +18,18 @@ import tempfile
 from pathlib import Path
 
 SHARE = Path(os.environ.get("PRODUCTS_SHARE") or Path.home() / ".local/share/products")
-# The sum of sops is from sops-v3.13.3.checksums.txt of its release. age publishes no such list: its sum is the digest that the
-# release itself shows for the file (https://api.github.com/repos/FiloSottile/age/releases/tags/v1.4.0).
-SOPS_VERSION, AGE_VERSION = "v3.13.3", "v1.4.0"
+# The sum of sops is from sops-VERSION.checksums.txt of its release. age publishes no such list: its sum is the digest that the
+# release itself shows for the file (https://api.github.com/repos/FiloSottile/age/releases/tags/VERSION).
+# One line for each, version and sum: renovate/config.json looks for this form.
+SOPS_VERSION, SOPS_SHA256 = "v3.13.3", "e5bec3346a873ae91d871550f3e698c1aad962aff462a080e40f25fde17fef6b"
+AGE_VERSION, AGE_SHA256 = "v1.4.0", "63d2f666efd5456eff86c956449ecb322f2b6eb6c5a5af4714ebb318650867cd"
 TOOLS = {
     "sops": ("sops-" + SOPS_VERSION, "PRODUCTS_SOPS", None,
              "https://github.com/getsops/sops/releases/download/%s/sops-%s.linux.amd64" % (SOPS_VERSION, SOPS_VERSION),
-             "e5bec3346a873ae91d871550f3e698c1aad962aff462a080e40f25fde17fef6b"),
+             SOPS_SHA256),
     "age-keygen": ("age-keygen-" + AGE_VERSION, "PRODUCTS_AGE_KEYGEN", "age/age-keygen",
                    "https://github.com/FiloSottile/age/releases/download/%s/age-%s-linux-amd64.tar.gz" % (AGE_VERSION, AGE_VERSION),
-                   "63d2f666efd5456eff86c956449ecb322f2b6eb6c5a5af4714ebb318650867cd"),
+                   AGE_SHA256),
 }
 FILE = "deploy/secrets.sops.yaml"      # in a product's repository
 REGEX = "^(data|stringData)$"          # what SOPS encrypts, as Flux advises

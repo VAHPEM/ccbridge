@@ -19,6 +19,8 @@ import time
 import unittest
 from pathlib import Path
 
+import tmp_owner
+
 PLACE = Path(__file__).resolve().parent.parent / "deploy" / "products"
 PARTS = ("products.sh", "cluster.py", "deploy.py", "follow.py", "release.py", "sealed.py", "ship.py", "ship_base.py", "ship_git.py", "ship_tell.py", "ship_timer.py")
 SEALED = "ENC[AES256_GCM,data:c2VhbGVk,iv:%s=,tag:%s==,type:str]" % ("A" * 43, "B" * 22)
@@ -91,7 +93,7 @@ class Answer(http.server.BaseHTTPRequestHandler):
 @unittest.skipUnless(sys.platform.startswith("linux"), "the place for products is a Linux machine")
 class ShipCase(unittest.TestCase):
     def setUp(self):
-        holder = tempfile.TemporaryDirectory()
+        holder = tmp_owner.TemporaryDirectory()
         self.addCleanup(holder.cleanup)
         self.top = Path(holder.name).resolve()
         for name in ("bin", "home", "share", "repo/deploy", "place"):

@@ -628,6 +628,21 @@ commits' merge (review round 2, F1: no second set of file rules).
     the weight is 0 by then. A restart of the board ends nothing.
   - Tests: `tests/test_suite_weight.py` (stand-in: `tests/scope_stand_in.py`), a real scope: `tests/test_suite_weight_unit.py` (outside the box).
     What it brings: `tests/tools/suite_weight_bench.py` (by hand, from main).
+- **The board and the panes first on the CPU** (`pane_scope`; config `front_weight`, default 1000, 0 = off; Linux with the user's systemd). A priority, no quota:
+
+      user@.service   app.slice 100    ccbridge-board.service front_weight   board, terminal server, pane hosts (and panes from before)
+                                       desktop programs 100
+                      session.slice 100
+                      ccb.slice 100    ccb-panes.slice front_weight          ccb-pane-<pid>-<random>.scope 100 each: a pane's program, all it starts
+                                       ccb-suite-*.scope suite_weight, ccb-jobs.slice 100
+
+  - *Start:* the pane's host has forked the program and holds it back; systemd (`busctl`, `StartTransientUnit` with its pid) moves that process. No
+    answer in 5 s, a refusal: the same process goes on in the board's group, never a second start; `host.log` says why.
+  - *End:* as before, by `proctree`. `KillMode=process`: the scope's stop (a shutdown) kills nothing, so no host writes down an end that the restore after a boot
+    would take for the program's own. `OOMPolicy`, `ManagedOOMPreference` as the board's; systemd-oomd now takes one pane, not the board with all of them.
+  - *Weights* are in the unit files that `autostart install` writes; `doctor` names older ones; without the slice's file a new pane stays in the board's group. A pane that runs is not moved.
+    Not done: a pane's program before its own children (nobody could move them but a poll of the host; niceness is inherited and never comes back, also by a board started there). Known: a
+    pane's test suite in a scope beside its program's cuts 100 ms of work there from 335 to 163 ms (load 150 to 180); it needs whoever starts the suite to put it there.
 - **Skips because of the box** carry one mark (`tests/box_hides.py`); a file that has one and is not on the list fails in the box, also
   one that skips as a whole while it is collected (counted as one). The suite prints "skipped because of the box: N", in a box also for 0;
   `merge status` shows it with the numbers of the last batches, and none when the last suite did not say it.

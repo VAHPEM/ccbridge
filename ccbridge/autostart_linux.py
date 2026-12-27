@@ -21,7 +21,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from . import config, proctree
+from . import config, pane_scope, proctree
 
 UNIT = "ccbridge-board.service"
 MARK = "CCBRIDGE_BOARD_UNIT"
@@ -80,7 +80,7 @@ def unit_env():
 def unit_text():
     """The unit. ValueError for a path a unit file cannot hold or systemd refuses."""
     from . import cli_autostart as ca
-    env, log = unit_env(), str(ca.log_path())
+    env, log, weight = unit_env(), str(ca.log_path()), config.load()["front_weight"]
     for s in (ca.program(), log, *env.values()):
         if re.search(r"[\x00-\x1f\x7f]", s):
             raise ValueError(f"a path holds a control character: {s!r}")
@@ -91,7 +91,7 @@ def unit_text():
         "# Written by `ccbridge autostart install`; remove it with `ccbridge autostart uninstall`.",
         "[Unit]", "Description=ccbridge run board", "StartLimitIntervalSec=0", "",
         "[Service]", "Type=oneshot", "RemainAfterExit=yes", "Restart=no", "KillMode=process", "OOMPolicy=continue",
-        "ManagedOOMPreference=avoid", f"TimeoutStartSec={START_TIMEOUT}",
+        "ManagedOOMPreference=avoid", *([f"CPUWeight={weight}"] if weight else []), f"TimeoutStartSec={START_TIMEOUT}",
         *(f"Environment={_quote(f'{k}={v}')}" for k, v in env.items()),
         f"ExecStart={_quote(':' + ca.program())} serve",       # ":": no $VARIABLE in the path is replaced
         f"StandardOutput=append:{log}", f"StandardError=append:{log}", "",
@@ -147,6 +147,13 @@ def _failed(what, rc, out):
     return 1
 
 
+def _write(path, text):
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text(text, encoding="utf-8")
+    os.chmod(tmp, 0o644)
+    os.replace(tmp, path)
+
+
 def install():
     """Write the unit (atomically, 0644), enable it, run it once. -> exit code (2: refused, nothing written)."""
     from . import cli_autostart as ca
@@ -156,12 +163,15 @@ def install():
         print(f"ccbridge: refused: {e}", file=sys.stderr)
         return 2
     ca._make_log()
-    path = unit_path()
+    path, weight = unit_path(), config.load()["front_weight"]
     path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name(path.name + ".tmp")
-    tmp.write_text(text, encoding="utf-8")
-    os.chmod(tmp, 0o644)
-    os.replace(tmp, path)
+    panes = path.with_name(pane_scope.SLICE)
+    if weight:
+        _write(panes, pane_scope.slice_text(weight))
+        print(f"wrote {panes} (CPU weight {weight}, as the board: a pane that runs already moves there when it is started again)")
+    else:
+        panes.unlink(missing_ok=True)
+    _write(path, text)
     print(f"wrote {path} (runs {ca.program()} serve; log {ca.log_path()})")
     # restart, not start: a second install must run `serve` again; it waits for `serve`, so a failure is seen here
     for args, limit in ((("daemon-reload",), 30), (("enable", UNIT), 30), (("restart", UNIT), START_TIMEOUT + 30)):
@@ -184,9 +194,12 @@ def uninstall():
     wants = path.parent / "default.target.wants" / UNIT
     if wants.is_symlink():                       # the user's systemd did not answer: no start is left behind
         wants.unlink()
-    if path.exists():
-        path.unlink()
-        print(f"removed {path}")
+    panes = path.with_name(pane_scope.SLICE)
+    there = [f for f in (path, panes) if f.exists()]
+    for f in there:
+        f.unlink()
+        print(f"removed {f}")
+    if there:
         systemctl("daemon-reload")
     else:
         print(f"no {path}: nothing to remove")

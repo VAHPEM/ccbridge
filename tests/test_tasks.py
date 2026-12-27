@@ -50,7 +50,7 @@ class TaskBase(Base):
 
     def graph(self, tid):
         """The run's graph as the board serves it."""
-        c = BoardConnection(timeout=5)
+        c = BoardConnection(timeout=60)                   # the answer ends the wait, however loaded the machine
         try:
             c.request("GET", f"/api/run/{tid}.json")
             return json.loads(c.getresponse().read())

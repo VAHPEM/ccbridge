@@ -45,7 +45,7 @@ class TestStop(_Stuck, TermBase):
         d, host, child = self.stuck_host(self.KEY)
         self.assertEqual(termsess.stop(self.KEY, 2), "stopped")
         self.assertFalse(alive(host), "stop() said stopped while the host lives")
-        self.assertTrue(wait_until(lambda: not alive(child), timeout=5))
+        self.assertTrue(wait_until(lambda: not alive(child), timeout=60))
         self.assertEqual(termsess.status(self.KEY, 2)["state"], "stopped")
 
     def test_stop_reports_alive_host_that_survives_as_error(self):
@@ -160,7 +160,7 @@ class TestLeftoversAndEnded(_Stuck, TermBase):
 
     def orphan(self):
         """The host died unrecorded, its child (ignores SIGHUP) lives."""
-        code = "import signal,time\nfor s in (1, 15): signal.signal(s, signal.SIG_IGN)\nprint('up', flush=True)\ntime.sleep(60)"
+        code = "import signal,time\nfor s in (1, 15): signal.signal(s, signal.SIG_IGN)\nprint('up', flush=True)\ntime.sleep(600)"
         cmd = lambda repo, pane, **k: {"argv": [sys.executable, "-c", code], "cwd": repo, "env": dict(os.environ)}
         self.assertEqual(termsess.start("k", str(self.repo), 2, command=cmd), "running")
         d = termsess.pane_dir("k", 2)
@@ -174,7 +174,7 @@ class TestLeftoversAndEnded(_Stuck, TermBase):
             got += s.recv(4096)
         s.close()
         os.kill(st["host_pid"], signal.SIGKILL)
-        self.assertTrue(wait_until(lambda: not alive(st["host_pid"]), timeout=5))
+        self.assertTrue(wait_until(lambda: not alive(st["host_pid"]), timeout=60))
         self.assertTrue(alive(st["child_pid"]))
         return d, st
 
@@ -191,7 +191,7 @@ class TestLeftoversAndEnded(_Stuck, TermBase):
     def test_kill_identity_stop_kills_a_dead_hosts_leftovers(self):
         _, st = self.orphan()
         self.assertEqual(termsess.stop("k", 2), "stopped")
-        self.assertTrue(wait_until(lambda: not alive(st["child_pid"]), timeout=5))
+        self.assertTrue(wait_until(lambda: not alive(st["child_pid"]), timeout=60))
 
     def test_recorded_end_with_a_live_host_is_running_and_never_a_second_host(self):
         d, host, _ = self.stuck_host("k")
@@ -356,14 +356,14 @@ class TestTaglessPs(TermBase):
                 self.assertFalse(proctree.kill_orphans(None, None, tag), with_e)
             self.assertIsNone(p.poll())
             self.assertTrue(proctree.kill_orphans(None, None, tag))
-            self.assertEqual(p.wait(timeout=5), -signal.SIGKILL)
+            self.assertEqual(p.wait(timeout=60), -signal.SIGKILL)
 
     def test_tagless_ps_still_kills_the_recorded_child(self):
         p = self.orphan(proctree.new_tag())
         start = proctree.ps_table()[p.pid][2]
         with ps_failing(True):
             self.assertFalse(proctree.kill_orphans(p.pid, start, proctree.new_tag()))
-        self.assertEqual(p.wait(timeout=5), -signal.SIGKILL)
+        self.assertEqual(p.wait(timeout=60), -signal.SIGKILL)
 
     def test_tagless_ps_without_a_tag_has_looked(self):
         with ps_failing(True):
@@ -383,7 +383,7 @@ class TestTaglessPs(TermBase):
         self.assertEqual(termsess.read_state(d)["state"], "running")
         self.assertIsNone(p.poll())
         self.assertEqual(termsess.stop("k", 2), "stopped")
-        self.assertEqual(p.wait(timeout=5), -signal.SIGKILL)
+        self.assertEqual(p.wait(timeout=60), -signal.SIGKILL)
 
 
 if __name__ == "__main__":

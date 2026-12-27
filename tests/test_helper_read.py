@@ -13,6 +13,7 @@ import sys
 import threading
 import time
 from pathlib import Path
+from unittest import mock
 
 import pytest
 
@@ -178,9 +179,9 @@ def test_helper_read_looks_through_colours_and_carriage_returns():
 
 
 def test_helper_read_is_quick_on_a_line_without_end():
-    t = time.time()
+    t = time.thread_time()                  # its own work: the wall clock also counts the machine's load
     helper_read.short("[" * 300_000 + "\n" + "(" * 300_000 + "\n_ " + "a[" * 100_000 + "\n_ a" + "[] (" * 100_000 + "\n" + "validation " * 50_000, 1)
-    assert time.time() - t < 10
+    assert time.thread_time() - t < 10
 
 
 # --- exit codes, input, environment -----------------------------------------------------------------------------------
@@ -433,28 +434,20 @@ def test_helper_read_a_signal_to_the_whole_group(box):
     assert not list((box / "tmp").rglob("errors-*"))
 
 
-@pytest.mark.parametrize("pause, code, cleaned", [(0.1, 7, True), (helper_stop.AGAIN_S + 0.5, 137, False)])
-def test_helper_read_two_quick_signals_keep_the_grace(box, pause, code, cleaned):
-    """`timeout` sends TERM twice at once; a second one after a while means: now."""
-    line = "trap 'sleep 2; echo x > clean; exit 7' TERM; echo up > up; while :; do sleep 0.05; done"
-    p = start("--", "bash", "-c", line)
-    until(box / "proj" / "up")
-    p.send_signal(signal.SIGTERM)
-    time.sleep(pause)
-    p.send_signal(signal.SIGTERM)
-    p.communicate(timeout=30)
-    assert (p.returncode, (box / "proj" / "clean").exists()) == (code, cleaned)
-
-
 HANG_S = 30     # the grace where CMD must end by itself: a loaded machine may give it no time for seconds, so this only ends a hang
 
 
 @contextlib.contextmanager
-def term_once_up(box):
-    """TERM to this process once the command wrote `up`; one that comes too late must not end the test run."""
+def term_once_up(box, again=None):
+    """TERM to this process once the command wrote `up`; one that comes too late must not end the test run. `again`: a second TERM
+    so many seconds after the command wrote `got`."""
     def send():
         until(box / "proj" / "up")
         os.kill(os.getpid(), signal.SIGTERM)
+        if again is not None:
+            until(box / "proj" / "got")
+            time.sleep(again)
+            os.kill(os.getpid(), signal.SIGTERM)
     sender = threading.Thread(target=send)
     mine = signal.signal(signal.SIGTERM, lambda *_: None)
     try:
@@ -463,6 +456,20 @@ def term_once_up(box):
     finally:
         sender.join()
         signal.signal(signal.SIGTERM, mine)
+
+
+@pytest.mark.parametrize("same_s, cleans_s, code, cleaned", [(HANG_S, 1, 7, True), (0.2, 120, 137, False)])
+def test_helper_read_two_quick_signals_keep_the_grace(box, monkeypatch, same_s, cleans_s, code, cleaned):
+    """`timeout` sends TERM twice at once; a second one after a while means: now. What is "a while" is set far from the pause
+    between the two here, and CMD's own end far from the kill: a loaded machine cannot swap them."""
+    monkeypatch.setattr(helper_stop, "AGAIN_S", same_s)
+    monkeypatch.setattr(helper_stop, "GRACE_S", 2 * HANG_S)
+    line = f"trap 'echo x > got; sleep {cleans_s}; echo x > clean; exit 7' TERM; echo up > up; while :; do sleep 0.05; done"
+    with term_once_up(box, again=0.5):
+        t = time.monotonic()
+        assert cli_read.read_command(["bash", "-c", line]) == code
+        assert time.monotonic() - t < 2 * HANG_S            # not by the grace
+    assert (box / "proj" / "clean").exists() == cleaned
 
 
 def test_helper_read_a_signal_after_a_broken_reading(box, monkeypatch, capfd):
@@ -538,12 +545,22 @@ def test_helper_read_another_signal_wins_no_time(box):
     """The grace runs from the first signal: whoever stops this process waits no longer because he asked twice."""
     p = start("--", "bash", "-c", "trap '' INT TERM; echo up > up; while :; do sleep 0.05; done")
     until(box / "proj" / "up")
-    t = time.time()
     p.send_signal(signal.SIGINT)
     time.sleep(helper_stop.GRACE_S - 1)
     p.send_signal(signal.SIGTERM)
     p.communicate(timeout=30)
-    assert p.returncode == 137 and time.time() - t < helper_stop.GRACE_S + 1.5
+    assert p.returncode == 137
+    now, passed, killed = [100.0], [], []                   # when it is killed: on a held clock, not on a loaded machine's
+    stop, cmd = helper_stop.Stop(), mock.Mock(pid=os.getpid(), **{"poll.return_value": None})
+    with mock.patch.object(helper_stop, "time", mock.Mock(monotonic=lambda: now[0])), \
+            mock.patch.object(helper_stop, "_terminal_sent_it", lambda: False), \
+            mock.patch.object(helper_stop.proctree, "signal_pid", lambda pid, s: passed.append(s)), \
+            mock.patch.object(stop, "_find", lambda table: {cmd.pid}), mock.patch.object(stop, "kill", lambda p: killed.append(now[0])):
+        for wait, sig in ((0, signal.SIGINT), (helper_stop.GRACE_S - 1, signal.SIGTERM), (0.75, None), (0.25, None)):
+            now[0] += wait
+            stop.got += [sig] if sig else []
+            stop.step(cmd)
+    assert passed == [signal.SIGINT, signal.SIGTERM] and killed == [100.0 + helper_stop.GRACE_S]
 
 
 def test_helper_read_a_signal_finds_an_orphan_with_redirected_output(box):
@@ -618,6 +635,18 @@ def test_helper_read_own_session_parent_lives_through_the_grace(box):
     finally:
         if alive(kid):
             os.kill(kid, signal.SIGKILL)
+
+
+@pytest.mark.parametrize("first", [min, max])
+def test_helper_read_a_stop_tells_the_parent_before_its_child(box, monkeypatch, first):
+    """A shell whose child ends first goes on (`wait` returns) and may say 0 before its own signal comes. Which of the two is found
+    first depends on their numbers: here it is each once, and the next signal comes late."""
+    find, tell = helper_stop.Stop._find, helper_stop.proctree.signal_pid
+    monkeypatch.setattr(helper_stop.Stop, "_find", lambda self, table: sorted(find(self, table), reverse=first is max))
+    monkeypatch.setattr(helper_stop.proctree, "signal_pid", lambda pid, s: (tell(pid, s), time.sleep(0.5)))
+    monkeypatch.setattr(helper_stop, "GRACE_S", HANG_S)
+    with term_once_up(box):
+        assert cli_read.read_command(["sh", "-c", "sleep 300 > /dev/null 2>&1 & echo up > up; wait"]) == 143
 
 
 @pytest.mark.skipif(not sys.platform.startswith("linux"), reason="who holds the pipe is seen by /proc")
@@ -717,12 +746,13 @@ def test_helper_read_a_background_process_survives_its_next_line(box, monkeypatc
     """It holds the pipe that `ccbridge read` read: closed, that would kill it. Also after an error of the reading."""
     if broken:
         monkeypatch.setattr(cli_read, "run", lambda *_: 1 / 0)
-    line = "(sleep 4; for i in 1 2 3; do echo tick $i || exit; sleep 0.2; done; head -c 300000 /dev/zero && echo end > end) & echo started; exit 3"
-    t = time.time()
-    assert cli_read.read_command(["sh", "-c", line]) == 3 and time.time() - t < 4
-    out = capfd.readouterr().out
+    line = ("(n=0; until [ -e go ] || [ $n -gt 600 ]; do sleep 0.1; n=$((n+1)); done; for i in 1 2 3; do echo tick $i || exit; sleep 0.2; done;"
+            " head -c 300000 /dev/zero && echo end > end) & echo started; exit 3")
+    assert cli_read.read_command(["sh", "-c", line]) == 3
+    out = capfd.readouterr().out                            # "tick" in it: the reader waited for the background process
+    (box / "proj" / "go").write_text("x")
     assert "started" in out and "tick" not in out and ("still runs" in out) is not broken
-    assert until(box / "proj" / "end", 15) == "end\n"
+    assert until(box / "proj" / "end", 60) == "end\n"
 
 
 @pytest.mark.parametrize("what", ["run", "report", "file"])

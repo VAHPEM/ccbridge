@@ -69,7 +69,7 @@ class TestPaneExemption(TermBase):
         # cap only bounds a hang (under load ~40 the probe's imports + host shutdown took over 20 s)
         d = termsess.pane_dir("probe", 1)
         ended = wait_until(lambda: termsess.read_state(d).get("state") not in (None, "running"), timeout=PROBE_CAP)
-        out = wait_until(lambda: termsess.replay("probe", 1), timeout=5) or b""
+        out = wait_until(lambda: termsess.replay("probe", 1), timeout=60) or b""
         text = out.decode(errors="replace")
         self.assertTrue(ended, f"probe host did not end in {PROBE_CAP} s: {termsess.read_state(d)} {text!r}")
         self.assertIn("PROBE_END", text, f"state {termsess.read_state(d)}")

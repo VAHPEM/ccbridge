@@ -7,12 +7,14 @@ import io
 import json
 import os
 import shutil
+import statistics
 import threading
 import time
 import unittest
 from pathlib import Path
 from unittest import mock
 
+import ownclock
 import tmp_owner
 from ccbridge import names, names_store, orch_ident, tasks
 
@@ -364,14 +366,32 @@ class TestPerf(NamesBase):
                 mock.patch.object(builtins, "open", side_effect=lambda *a, **k: opens.append(a) or real_open(*a, **k)), \
                 mock.patch.object(io, "open", side_effect=lambda *a, **k: opens.append(a) or real_io(*a, **k)), \
                 mock.patch.object(os, "open", side_effect=lambda *a, **k: opens.append(a) or real_os(*a, **k)):
-            t0 = time.perf_counter()
-            for tid in ids:
-                names.label(tid, repo=True)
-                names.resolve(names.ref(tid), repo="ccbridge")
-            took = time.perf_counter() - t0
+            def cpu(fn):                                            # this thread's own work: the wall clock also counts the machine's load
+                t0 = time.thread_time()
+                fn()
+                return time.thread_time() - t0
+
+            def loop():
+                n = 0
+                for i in range(100_000):
+                    n += i & 7
+
+            def calls(some):
+                for tid in some:
+                    names.label(tid, repo=True)
+                    names.resolve(names.ref(tid), repo="ccbridge")
+            loops, took = [cpu(loop)], []
+            for i in range(0, 1000, 100):                           # a loop beside each part: a busy core slows both
+                took.append(cpu(lambda: calls(ids[i:i + 100])))
+                loops.append(cpu(loop))
         self.assertEqual(builds, [])
         self.assertEqual(opens, [])
-        self.assertLess(took, 0.5, f"{took:.3f} s for 1000 label + 1000 resolve calls")
+        ratio = statistics.median(t / max((a + b) / 2, 1e-4) for t, a, b in zip(took, loops, loops[1:]))
+        self.assertLess(ratio, 30, (took, loops))              # 10 to 16 here; 0.5 s for all calls was 21 to 33
+        t0, c0 = ownclock.now(), time.thread_time()            # CPU time misses waits: once more, beside the patches (the clock opens a file)
+        calls(ids)
+        waits = (ownclock.now() - t0) - (time.thread_time() - c0)
+        self.assertLess(waits, 0.25, "label and resolve wait (a sleep, a lock, a process)")
         self.assertEqual(names.label(ids[1]), "P1 · T1: task 2")
         self.assertEqual(names.resolve("P20.T49", repo="ccbridge"), ids[-1])
 

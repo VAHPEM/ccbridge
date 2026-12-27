@@ -119,15 +119,16 @@ class TestWarm(WriterBase):
 
     def test_writer_change_visible_within_freshness_bound(self):
         with mock.patch.object(webwriter, "EVERY", 0.4), mock.patch.object(webwriter, "CALM", 1.2):   # shipped
-            w = self.warm_up()
+            w, asked, wait = self.warm_up(), [], threading.Event.wait
+            w._wake.wait = lambda s: asked.append(s) or wait(w._wake, s)
             for i in range(3):
                 time.sleep(0.13 * i)
                 self.task(f"n-{i}", title="new")
-                t0 = time.monotonic()
-                self.assertTrue(wait_for(lambda: f"n-{i}" in self.ids(self.runs_json()), timeout=5, step=0.02))
-                took = time.monotonic() - t0
-                self.assertLess(took, 1.7, f"a change took {took:.2f} s to show")   # CALM + one build, not 2.5 s
+                n = w.builds                                        # one may be under way: the next one begins after the change
+                self.assertTrue(wait_for(lambda: self.runs_json() and w.builds >= n + 2))
+                self.assertIn(f"n-{i}", self.ids(self.runs_json()))
             self.assertTrue(w.warm())
+            self.assertLessEqual(max(asked), 1.2)                   # so a change shows after CALM + one build, not 2.5 s
 
     def test_writer_delta_protocol_unknown_version_304_and_gzip(self):
         self.warm_up()
@@ -177,7 +178,7 @@ class TestIdle(WriterBase):
     def test_writer_idle_stop_and_restart(self):
         w = self.warm_up()
         th = w._thread
-        self.assertTrue(wait_for(lambda: not th.is_alive(), timeout=5), "the writer did not stop")
+        self.assertTrue(wait_for(lambda: not th.is_alive(), timeout=60), "the writer did not stop")
         self.assertFalse(w.warm())
         n = len(self.calls)
         time.sleep(0.3)
@@ -343,23 +344,27 @@ class TestRound2(WriterBase):
     def test_writer_period_backs_off_while_nothing_changes(self):
         """Review F2: builds that give the same body stretch the period to CALM; a changed body sets it back."""
         a, b = encoded_docs(2)
-        state = {"body": a, "n": 0}
+        asked, flip = [], [0]                                       # the pauses the writer asks for, not how many fit in a second
 
-        def build():
-            state["n"] += 1
-            return state["body"]
-        with mock.patch.object(webwriter, "EVERY", 0.02), mock.patch.object(webwriter, "CALM", 0.16):
-            w = webwriter.Writer(build)
+        class Wake(threading.Event):
+            def wait(self, timeout=None):
+                asked.append(timeout)
+                return super().wait(timeout)
+
+        def changing():
+            flip[0] += 1
+            return (a, b)[flip[0] % 2]
+        held = mock.Mock(wraps=time, monotonic=lambda: 1000.0)       # a build takes no time on the writer's clock
+        with mock.patch.object(webwriter, "EVERY", 0.02), mock.patch.object(webwriter, "CALM", 0.16), \
+                mock.patch.object(webwriter, "REST", 0.01), mock.patch.object(webwriter, "time", held):
+            w = webwriter.Writer(lambda: a)
             self.addCleanup(w.stop)
+            w._wake = Wake()
             w.body()
-            time.sleep(1.0)
-            calm = state["n"]
-            self.assertLessEqual(calm, 12, f"{calm} builds in 1 s with nothing changing (constant period: ~50)")
-            flip = {"i": 0}
-
-            def changing():
-                flip["i"] += 1
-                return (a, b)[flip["i"] % 2]
+            self.assertTrue(wait_for(lambda: len(asked) >= 8))
+            self.assertEqual(asked[:8], [0.02, 0.04, 0.08] + [0.16] * 5)
             w._build = changing
-            time.sleep(0.5)
-            self.assertGreaterEqual(flip["i"], 12, "a body that changes every build keeps the short period")
+            self.assertTrue(wait_for(lambda: flip[0] >= 13))
+            n = len(asked)                                          # a body that changes every build keeps the short period
+            self.assertEqual(asked[n - 11:n], [0.02] * 11)
+            w.stop()

@@ -23,7 +23,7 @@ import subprocess
 import sys
 import time
 
-from . import box, config, jobs, jobstop, mergeq, mergeq_store, pause, proctree, repoid, stopall, store_freeze, suite_scope
+from . import box, config, jobs, jobstop, mergeq, mergeq_store, pause, proctree, repoid, stopall, store_door_switch, store_freeze, suite_scope
 from . import mergeq_patch as mp
 
 LIST = "tests/OUTSIDE_BOX"
@@ -154,6 +154,7 @@ def ensure(name, st=None):
 
 # --- the process -------------------------------------------------------------------------------------------------------------
 @store_freeze.runner        # its writes wait for the end of an import: what a run found must not be lost
+@store_door_switch.as_core
 def main(name):
     while True:
         fd = mergeq.hold_runner_lock(name, LOCK)

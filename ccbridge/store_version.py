@@ -13,6 +13,8 @@ def fits(have=None):
             c = store.open_connection("factory_read", wait=0)
             try:
                 have = store.version_of(c)
+            except store.client().Error as e:           # it went away after it let us in
+                raise store._error(e, store.place()) from None
             finally:
                 c.close()
     store.check_version(have)

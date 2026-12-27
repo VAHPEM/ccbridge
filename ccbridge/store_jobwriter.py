@@ -1,9 +1,13 @@
 # -*- coding: utf-8 -*-
-"""The writer of a job's runner (`store.job_writer`; docs/design/STORE.md 3): one job's row and nothing of another's."""
+"""The writer of a job's runner (`store.job_writer`; docs/design/STORE.md 3): one job's row and nothing of another's. `RunnerWriter` is what the
+runner holds: with config `door` on it goes to the core (`store_door_runner`), else to the server itself, asked at each step, so a job outlives the switch."""
 import contextlib
+import json
 import os
 
-from . import store, store_freeze
+from . import orch_base, store, store_door_client, store_freeze, store_spool
+from .store_door_switch import away
+from .store_door_wire import pack
 from .store import JOB_MAY, WAIT, Duplicate, StoreError, _Writer, host
 
 
@@ -39,6 +43,10 @@ class JobWriter(_Writer):
             return new
         return self._change("jobs", self.job_id, version, only, ref)
 
+    def record(self, rec, ref):
+        """A record of the spool (`store_spool.apply`); one that is in already adds nothing."""
+        return self.job(lambda tx, row: store_spool.apply(tx, row, rec, ref), ref=ref)
+
     def task(self, state=None, ledger=None, version=None):
         """The task's `state` and / or `doc.ledger`, nothing else of it; None: the job has no task."""
         if self.task_id is None:
@@ -57,3 +65,64 @@ class JobWriter(_Writer):
             return True
         except Duplicate:
             return False
+
+
+class RunnerWriter:
+    """For `store_jobrun.Own` and its spool: each step goes the way that is open now."""
+
+    def __init__(self, job_id):
+        self.job_id, self.key, self._own = job_id, None, None
+        store_door_client.as_runner(job_id)         # also with the door off: it may be opened while the job runs
+
+    def _direct(self):
+        self._own = self._own or store.job_writer(self.job_id)
+        return self._own
+
+    def begin(self):
+        """(the key for the job's spool, whether the job is over)."""
+        if away():
+            v = self._send("begin")
+            self.key = bytes.fromhex(v["key"])
+            return self.key, v["over"]
+        with self._direct()._open() as tx:
+            row = tx.one("SELECT spool_key, ended IS NOT NULL AS over FROM jobs WHERE id = %(id)s", {"id": self.job_id})
+        self.key = bytes(row["spool_key"] or b"")
+        return self.key, row["over"]
+
+    def up(self):
+        """One short look whether the store can be reached now; StoreError."""
+        if not away():
+            store.open_connection("factory", wait=0.0).close()
+            return
+        with self._line():
+            store_door_client._line(fresh=True, wait=0.0)
+
+    def fields(self, new):
+        if away():
+            self._send("fields", new)
+        else:
+            self._direct().job(lambda tx, row: {"doc": dict(row["doc"], **new)})
+
+    def record(self, rec, ref):
+        if away():
+            text = json.dumps(rec)
+            self._send("record", text, store_spool.sign(self.key, text))
+        else:
+            self._direct().record(rec, ref)
+
+    @contextlib.contextmanager
+    def _line(self):
+        store_door_client.as_runner(self.job_id)
+        try:
+            yield
+        except orch_base.OrchestratorError as e:            # an older board takes a runner for a worker: the spool has it then
+            raise StoreError(str(e)) from None
+
+    def _send(self, name, *args):
+        """A change of the core's, saved when this returns. Not `store_door_client.call`: this is no command, and a runner would be refused as a worker."""
+        c = store_door_client
+        with self._line(), store_freeze.write():
+            m = c._ask({"call": "store_door_runner." + name, "args": pack(list(args)), "held": bool(store_freeze._mine.depth)})
+            v = c._value(m)
+            c._commit(m["xid"])
+            return v

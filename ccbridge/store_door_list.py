@@ -3,7 +3,7 @@
 
 `CALLS`: module -> function -> `Call`. Its kind: `read`; `change` (one transaction, saved when the caller says so); `block` (a context manager:
 one transaction that is held between the caller's calls); `look` (the same, it only reads); `round` (the core's own work, done now: no
-arguments, each file a transaction of its own, twice does no harm). `checks`: what the core looks at in the arguments
+arguments, each file a transaction of its own, twice does no harm); `runner` (a change that only a job's runner may ask for: `store_door_runner`). `checks`: what the core looks at in the arguments
 before it runs (`store_door_rights`): `task` / `job` = rows of the caller's person, `key` = no key of another person, `person` = the caller's
 own id, `name` = a name of that person, `label`, `message`, `draft`, `plan` = one to give or take back, `new_job`, `dead`, `beginning`. That is for the words of
 a refusal: what is refused at last is decided by the database, for every row (`store_schema_door`).
@@ -59,6 +59,8 @@ CALLS = {
     "store_door_rights": {"change_row": change()},
 }
 
+RUNNER = {"store_door_runner": {n: Call("runner") for n in ("begin", "fields", "record")}}          # on a job's runner's line alone (`store_door_runner.may`)
+
 DIRECT = ("store", "share", "doctor", "recover")          # commands that are the core's or the administrator's: the direct way (`cli.main`)
 
 EXCEPT = {          # reason -> names; `module.*`: all of it
@@ -71,8 +73,9 @@ EXCEPT = {          # reason -> names; `module.*`: all of it
         "store_intake.tick_lines store_intake.take_now store.Writer.change store.Writer.transaction",
     "administration, `ccbridge store ...`: the core's account, with the password":
         "store_import.* store_off.* store_again.* store_rows.* store_migrate.* store_load_more.* store_people.set_slots store_people.take_authors",
-    "a job's runner, which goes to the server itself until part 2 of step 10":
-        "store_jobrun.begin store_jobwriter.* store_spool.Spool.save store_spool.Spool.store",
+    "a job's runner, at the caller: with the door on they send what they write to `store_door_runner`":
+        "store_jobwriter.* store_spool.Spool.save store_spool.Spool.store",
     "the merge queue's own process, one of the core's": "store_merge.claim store_merge.release store_merge.suite store_merge.suite_runs",
+    "the core's side of a job's runner, for its line alone (`RUNNER`)": "store_door.start store_door_runner.fields store_door_runner.record store_door_runner.greeted",
     "the board server's own thread": "store_live.*",
 }

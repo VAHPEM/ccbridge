@@ -3,7 +3,7 @@
 import argparse
 import os
 
-from . import ab_experiment, billing, cli_names, cli_next, config, desk, digest, jobs, jobtokens, localmodel, next_merge, next_step, orch_take, orch_vlint, orchestrator, resources, review_steps, small_path, store_public, tasks, untrusted
+from . import ab_experiment, billing, cli_names, cli_next, config, desk, digest, jobs, jobtokens, localmodel, next_merge, next_step, orch_take, orch_vlint, orchestrator, plan_links, plan_ties, resources, review_steps, small_path, store_public, tasks, untrusted
 from .cli_base import UsageError, check_mode, read_text_arg, title_of
 from .cli_board import cmd_tick
 from .runner import chrome_fields
@@ -37,6 +37,10 @@ def cmd_task_new(args):
         except (orchestrator.OrchestratorError, LookupError) as e:
             raise UsageError(str(e))
     cfg = config.load()
+    try:
+        step = plan_ties.asked(cfg, plan, getattr(args, "step", None), getattr(args, "step_why", None))
+    except orchestrator.OrchestratorError as e:
+        raise UsageError(str(e))
     if why := desk.new_refusal(args, holds, cfg):
         raise UsageError(why)
     bill = getattr(args, "billing", None)
@@ -44,7 +48,7 @@ def cmd_task_new(args):
         localmodel.checked(cfg, args.model, bill)
     except localmodel.Refused as e:
         raise UsageError(f"--model: {e}")
-    extra = dict({"billing": bill} if bill else {}, **cli_next.fields(args), **({"allow_desktop": True} if desk.given(vars(args)) else {}))
+    extra = dict({"billing": bill} if bill else {}, **cli_next.fields(args), **step, **({"allow_desktop": True} if desk.given(vars(args)) else {}))
     model_why = model_table.new_task(cfg, args, holds, extra)      # also decides whether an A/B experiment names the model: before its draw
     _billing_check(bill, args, holds, False)        # API billing never for untrusted work: before anything exists
     try:        # Mast on by itself for untrusted work; a refused opt-out / fail-closed start: before anything exists
@@ -76,7 +80,7 @@ def cmd_task_new(args):
         sets=args.set or [], allow_labhand=args.allow_labhand, allow_mac=allow_mac, window=not args.no_window,
         holds=args.hold, mast_policy=mast_policy, mast_auto=mast_rec, plan=plan, chrome=args.chrome,
         no_ab=bool(getattr(args, "no_ab", False)), extra=extra or None, **rq)
-    print("\n".join(mast_lines + lines))
+    print("\n".join(mast_lines + lines + plan_ties.tie_new(cfg, t)))
     print(f"  dossier {t.dir}")
     print(cli_names.line(t))
     print(f"  run board: {orchestrator.board_open(cfg, t.id)}" + (f" (plan {plan})" if plan else ""))
@@ -160,15 +164,13 @@ def show_parts(cfg, t):
           + (" (was wired before)" if d.get("pre_wired") else ""))
     say(f"run board: {orchestrator.board_open(cfg, t.id)}")
     if d.get("plan"):
-        say(f"plan {d['plan']}")
+        say(f"plan {d['plan']}" + plan_ties.shown(t))
     if small_path.show(d):
         say(small_path.show(d))
     for ln in ab_experiment.lines(d):            # one line per experiment the task is in
         say(ln)
-    links = d.get("links") if isinstance(d.get("links"), dict) else {}
     if d.get("mode") == "plan":
-        say("links " + (", ".join(f"{k} -> {v}" for k, v in sorted(
-            links.items(), key=lambda kv: (len(kv[0]), kv[0]))) if links else "none") + " (`ccbridge plan link`)")
+        say("links " + (plan_links.text(d.get("links")) or "none") + " (`ccbridge plan link`)")
     if low := next_step.low_left(d):
         say(low)
     for ln in review_steps.show(cfg, t) + next_merge.show(cfg, t):

@@ -117,7 +117,7 @@ class TestSmallStart(SmallBase):
         ab = {"enabled": True, "name": "x", "arms": {"a": {"model": "opus"}, "b": {"model": "opus"}}}
         self.cc("config", "ab_experiment=" + json.dumps(ab))
         self.cc("plan", "new", "--title", "p", "--checklist", str(self.ck), "--workdir", str(self.repo))
-        d = self.small("--plan", "repo:P1")[0].data
+        d = self.small("--plan", "repo:P1", "--step", "P1")[0].data
         self.assertNotIn("ab", d)
         self.assertEqual((d["ab_all"], d["model"], bool(d["plan"])), ([], "local", True))
 

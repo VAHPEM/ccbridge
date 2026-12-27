@@ -794,6 +794,17 @@ REQ-16 measured the flow (237 tasks) and cut only waiting, never a check step (C
     left to the orchestrator, never retried.
   - Seen: decisions.md `by rule: <what> (instead of waiting for <command>)`, a board / tick / watch item with the signal
     `auto:next:<task>:<key>` for 60 min, and on the board `by rule, <when>: <what>` before it happens. Tests `test_next_step.py`.
+- **A plan's step closes and opens by rule** (`plan_rule`, `plan_own`), whatever config `next_step` says; a Pause and Stop all hold it
+  (asked again under the lock and before each step).
+  - When: a task of the step is done and none is open (an abandoned one does not count; a dossier that cannot be read counts as open;
+    a commit merged into no branch, from a detached HEAD, keeps the step open: record `unmerged`, said once).
+    `finished` in the round the task ends, `sweep` at each tick. Actor `orchestrator`, never `human`.
+  - At most once: one process at a time under the plan's `step.lock` (as above: a command by hand goes first), and the record `step_rule`
+    in the plan's task.json: the rule acts only when a tied task is not in the record's `tasks`; `claimed` is a process that died in it,
+    and its step is finished, unless a person opened it since. `plan link --clear` drops the step's record. So what a person closed, reopened (`by_a_person`) or abandoned stays until a new task is tied.
+  - A `verify:` runs in a detached process, in the plan's folder, only when that is on the tasks' base branch and holds their commits
+    (`_not_in_main`); else the step waits and says why. A red check is not repeated until another task finishes or the check changes.
+  - Seen: decisions.md `by rule: ...`, a board item `auto:step:<plan>:<step>:<ts>` for 60 min. Tests `test_plan_steps_rule.py`.
 - **Into the queue by rule** (`next_merge`, `next_shadow`, `merge_marks`): for a settled task that no rule above has a step for, with
   `next_step` = `all` or `shadow`.
   - The round (`turn`): the answer of `merge_rule.why_not` is kept in task.json `next_merge` with a digest of all it was made from

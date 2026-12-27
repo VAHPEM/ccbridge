@@ -8,7 +8,7 @@
   // ---- relations
   /** A plan's tasks: linked from a step, or naming it as plan / inferred_plan; newest first. */
   function tasksOfPlan(runs, plan) {
-    const linked = new Set(Object.values(plan.links));
+    const linked = new Set([].concat(...Object.values(plan.links)));
     return runs.filter((r) => r.kind !== "plan" && (linked.has(r.id) || planOf(r) === plan.id));
   }
   function problemsOf(g) { return g ? g.nodes.filter((n) => n.kind === "problem" && !n.parent) : []; }
@@ -22,8 +22,9 @@
     const waves = new Map();
     const noWave = [];
     for (const n of problemsOf(g).slice().sort((a, b) => byPid(a.id, b.id))) {
-      const tid = plan.links[n.id] || null;
-      const step = { pid: n.id, title: stripTitle(n.title), status: n.status, taskId: tid, task: tid ? byId.get(tid) || null : null };
+      const all = plan.links[n.id] || [];       // several: the box is the newest one still open, else the last tied
+      const tid = all.slice().reverse().find((id) => (byId.get(id) || {}).open) || all[all.length - 1] || null;
+      const step = { pid: n.id, title: stripTitle(n.title), status: n.status, taskId: tid, task: tid ? byId.get(tid) || null : null, taskIds: all };
       const w = parseWave(n.title);
       if (w === null) noWave.push(step);
       else { if (!waves.has(w)) waves.set(w, []); waves.get(w).push(step); }
@@ -54,7 +55,7 @@
   }
   /** Tasks of the plan (by `plan` or `inferred_plan`) that no step of it links: shown below the wave graph. */
   function unlinkedTasks(plan, runs) {
-    const linked = new Set(Object.values(plan.links));
+    const linked = new Set([].concat(...Object.values(plan.links)));
     return tasksOfPlan(runs, plan).filter((r) => !linked.has(r.id));
   }
   const DONE_PLANS = 10;                // the plans dialog: finished plans shown (most recent first)

@@ -300,8 +300,9 @@ ccbridge plan evidence PLAN S5 "35 tests pass" --content-file log.txt
 ccbridge plan close PLAN S5 done --evidence 12
 ccbridge plan propose PLAN P5 S5 --evidence 12   # P5's verify command runs now
 ccbridge graph [TASK]              # rewrite any task's / plan's graph, start the run board, print the command that shows it
-ccbridge task new ... --plan PLAN  # this task is a step of PLAN (the board lists it under the plan)
-ccbridge plan link PLAN P3 TASK    # plan step P3 is done by TASK; `plan link PLAN P3 --clear` removes it
+ccbridge task new ... --plan PLAN --step P3   # this task is for step P3 of PLAN, which closes when its tasks are finished
+ccbridge plan link PLAN P3 TASK    # one more task for step P3; `plan link PLAN P3 [TASK] --clear` removes it
+ccbridge plan done PLAN P8 --why "<what was checked>"   # close a step that no task closes
 ccbridge plan decide PLAN P3 --req REQ-12 --why "..."   # or --no-req "<reason>" / --build: P3's decision marker
 ccbridge plan decisions PLAN [--md] # each step's marker, its REQ's state / verdict, warnings (--md: for the report)
 ccbridge plan priority PLAN high --ve-words "<Ve's words>"   # high|normal|low: the order its tasks get slots, holds, merges
@@ -413,12 +414,24 @@ ccbridge plan priority PLAN high --ve-words "<Ve's words>"   # high|normal|low: 
   and the task's `decisions.md` logs it. Asking again replaces the question. `ccbridge task ask-ve TASK
   --clear` removes it once you have decided (logged too; nothing to clear changes nothing). Refused inside
   a worker, like every command that writes; refused for a finished task.
-- **Plan links.** `task new --plan PLAN` records the plan in the task's `task.json`; `plan link PLAN P<n>
-  TASK` records `links["P<n>"] = TASK` in the plan (and the task's plan when it has none; a task already
-  in another plan is refused, exit 2); `--clear` removes a link. A task that loses its step (cleared, or
-  the step re-pointed to another task) leaves the plan when no other step of that plan links it. Each is
-  logged in the plan's
-  `decisions.md`; `task show` prints a task's plan and a plan's links.
+- **Plan links.** `task new --plan PLAN --step P<n>[,P<n>...]` ties the new task to the plan's step(s); an unknown,
+  abandoned or malformed step is refused, and so is `--plan` without `--step` (the message lists the open steps); nothing is
+  created then. Work that belongs to no step: `--step none --step-why "<reason>"` (`task show` prints it). A plan without
+  steps asks for none, and neither does what ccbridge starts by itself (reviews, token audits).
+  `plan link PLAN P<n> TASK` ties one more task to a step by hand (a task already in another plan is refused, exit 2);
+  `--clear` with TASK takes that one out, without it all of the step's; a task without another step of the plan leaves it.
+  Each is logged in the plan's `decisions.md`; `task show` prints a task's step and a plan's links.
+- **A plan's steps close by themselves** (`plan_rule`), in the round in which the last task ends (`task finish`, the merge
+  queue, `task abandon`), else at the next tick: when a step has a finished task and no open one (abandoned ones do not
+  count; a commit merged into no branch keeps the step open, and the board says so once). The ledger gets
+  the task ids and their merge commits as evidence, `decisions.md` a line `by rule: ...`. A step with a
+  `verify:` closes only when that passes in the plan's folder, which must have the merged work; red: it stays open and the
+  board says so once. A step without a task closes by its own `verify:`, run once every step with tasks is done and again after
+  each task of the plan that finishes. One with neither is named by `plan new` and, when it is all that is left, once by the
+  board: `ccbridge plan done PLAN P<n> --why "<what was checked>"` closes it (evidence, proposal and acceptance in one;
+  refused while a task of the step is open). A new open task on a closed step opens it again.
+  Left alone: a paused, orphan or other person's plan, one whose run is on another machine, a step of a REQ that nobody has
+  acknowledged, and what a person closed, reopened or abandoned, until a new task is tied to it.
 - **Decision markers** (`orch_decisions`). A step that settles a decision says how, on an optional line
   under it, indented like `verify:` / `note:` (at most one per step; two, a bad one, an unknown REQ or a
   no-req reason under `MIN_REASON` characters: `plan new` refuses, exit 2, nothing created):
@@ -1104,14 +1117,15 @@ a task; with `--allow-mac` the job holds `mac-desktop` and is refused while it i
 | command | does |
 |---|---|
 | `task new --repo DIR --spec F --checklist F --model NAME --model-why TEXT [--worktree auto\|yes\|no] [--hold R[,R...]] [--link P] [--set K=V] [--allow-labhand] [--allow-mac] [--allow-desktop] [--wait S]` | create + start (or queue) a task; `--allow-mac`: the labhand-mac server (this Mac's mouse, keyboard, screen) + the hold `mac-desktop` |
-| `task new --small --repo DIR --title T --do TEXT --verify CMD [--plan P] [--model M [--model-why T]]` | a very small change: the dossier is made for you, the local model first, then `sonnet` once (section "The short path"); it needs no model |
+| `task new --small --repo DIR --title T --do TEXT --verify CMD [--plan P --step P<n>] [--model M [--model-why T]]` | a very small change: the dossier is made for you, the local model first, then `sonnet` once (section "The short path"); it needs no model |
 | `task new ... --allow-passing P<n>[,P<n>]` | the verify lint: every checklist `verify:` runs once on the base before anything is created; one that already passes refuses the task (exit 2, nothing created) unless named here. Every `task continue` is logged in decisions.md as `continue` with its trigger (`trigger=answer #1; mode=manual; job_end_s=..; trigger_s=..; pane=..`) |
 | `task new ... --review-focus TEXT` / `--review-focus-file F` | what the reviewers of a review that starts by itself hunt for (config `next_step`) |
 | `task new ... --hold-merge REASON` / `merge hold TASK --why W`, `--clear` | no rule merges the task: it must not reach main, or waits for another one; `merge enqueue` by hand still works |
 | `task hold TASK R [R ...]` / `task hold TASK --clear [--no-lab --why W]` / `ccbridge resources` | change the exclusive resources a task holds (next job on); `--no-lab`: give back its lab access too / who holds and who waits for each |
 | `task ask-ve TASK "QUESTION"` / `task ask-ve TASK --clear` | flag a decision only Ve can make (the run board's "Needs you", `task show`'s `NEEDS VE:`) / remove it once Ve decided |
 | `plan new --checklist F [--workdir D] [--run R] [--set K=V]` / `plan start\|add\|evidence\|close\|propose PLAN …` / `graph [TASK]` | the orchestrator's own plan; its graph and the command that shows it in the app |
-| `task new ... --plan PLAN` / `plan link PLAN P<n> TASK` / `plan link PLAN P<n> --clear` | a task as a plan's step (the run board lists it under the plan) |
+| `task new ... --plan PLAN --step P<n>[,P<n>...]` (or `--step none --step-why W`) / `plan link PLAN P<n> TASK` / `plan link PLAN P<n> [TASK] --clear` | a task for a plan's step(s); a step closes by itself when all its tasks are finished |
+| `plan done PLAN P<n> --why W` | close a step without a task: evidence, proposal and acceptance in one |
 | `plan decide PLAN P<n> (--req REQ-<n> \| --no-req "<reason>" \| --build) --why W` / `plan decisions PLAN [--md]` | a plan step's decision marker / every step's marker, REQ state and warnings |
 | `plan priority PLAN high\|normal\|low --ve-words W` | the plan's priority (Ve's words required): its tasks' order for slots, holds, merges |
 | `plan show PLAN --models` / `rules show models` | model and reason of every task and review of a plan / the model table |

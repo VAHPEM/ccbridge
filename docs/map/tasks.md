@@ -9,7 +9,8 @@ tasks: `task new/list/show/continue/finish/abandon/note`, `task hold` (a task's 
 
 ## `ccbridge/cli_plans.py`
 
-plans (`plan new/start/add/evidence/close/propose`, `_ledger`), `plan link` (`cmd_plan_link` -> `orchestrator.link_plan`) and `graph` (also prints the command that shows the run in the app)
+plans (`plan new/start/add/evidence/close/propose`, `_ledger`), `plan link` (`cmd_plan_link` -> `orchestrator.link_plan`), `plan done` (`cmd_plan_done` -> `plan_ties.plan_done`)
+and `graph` (also prints the command that shows the run in the app)
 
 ## `ccbridge/orch_tasks.py`
 
@@ -59,11 +60,28 @@ plans (`plan new/start/add/evidence/close/propose`, `_ledger`), `plan link` (`cm
 
 - `create_plan` (`PLAN_SETS` + `config.beacon_default_sets(cfg)`: `verify_timeout=600` unless the user sets it; an adopted run (`--run`): `adopt_config` applies the user's `--set` and the default only
   when the run has no `verify_timeout`), `run_config` (`ccbridge config TASK [K=V]`: beacon's `set_config` as orchestrator, logged in `decisions.md`);
-- plan links: `board_open` (re-exported from `orch_base`), `plan_of(ref)` (exists and `mode` plan, else `OrchestratorError`: `task new --plan` turns it into a usage error before anything is created;
-  `create_task(plan=)` stores `plan`), `link_plan(plan, slot, task, clear, why)` (`SLOT` `P1`..; `refuse_inside_worker`; a link holds the plan's `task.lock` then the task's (fixed order; one task's
-  lock at a time) and writes `links[slot]` + the task's `plan` when unset, a task in another plan or a plan as the task refused; `--clear` under the plan's lock, refused without a link; the task
-  losing the step (cleared or re-pointed) gets its `plan` removed by `_release` (under the plan's lock, then its own) when no other step of the plan links it and its `plan` is this plan; each logged
-  in the plan's `decisions.md`)
+- `board_open` (re-exported from `orch_base`), `plan_of(ref)` (exists and `mode` plan, else `OrchestratorError`: `task new --plan` turns it into a usage error before anything is created;
+  `create_task(plan=)` stores `plan`); the plan's links: `plan_ties`
+
+## `ccbridge/plan_links.py`
+
+- the form of a plan's `links` {step: task id as text, from the second task on a list}, why it is so, and its only readers: `of`, `ids`, `steps_of`, `changed`, `clean`, `text`
+
+## `ccbridge/plan_ties.py`
+
+- `task new --step`: `add_args`, `asked` (refusals, before anything exists -> task.json `step_wanted` / `step_none`), `tie_new` (after the creation, else the tick), `shown` (`task show`)
+- `link_plan` (`plan link`, `--clear`; `_write` holds the plan's `task.lock`, then one task's at a time; store on: one transaction; `_release` takes a task without a step out of the plan),
+  `plan_done` (`plan done`), `ledger_here`, `rows` (the steps as the ledger has them)
+
+## `ccbridge/plan_rule.py`
+
+- steps close and open by themselves: `finished` (called by `orch_finish.finish_close` and `abandon_task`), `sweep` (each tick, `orch_board.tick`), both through `_plan` under the plan's
+  `step.lock`; `_close` one step, `settle` (evidence, proposal, acceptance), `reopen_due`; `by_a_person`, `_req_waits`, `_not_in_main` leave a step alone; `items` for the board;
+  `_spawn` / `main`: a step's `verify:` runs in a process of its own (log: the plan's `step-checks.log`); record: the plan's task.json `step_rule`
+
+## `ccbridge/plan_own.py`
+
+- steps without a task: `due` (when a step's own check runs), `hint` (`plan new`), `left` / `item` (what only `plan done` closes, once), `checked` (a new `verify:` is run anew)
 
 ## `ccbridge/names.py`
 

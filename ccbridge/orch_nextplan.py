@@ -22,7 +22,7 @@ import os
 import re
 import time
 
-from . import config, eureka_store, jobs, orch_adopt, orch_comm, orch_ident, orch_owner, repoid, repoid_now, tasks, watch_round, webread
+from . import config, eureka_store, jobs, orch_adopt, orch_comm, orch_ident, orch_owner, plan_links, repoid, repoid_now, tasks, watch_round, webread
 from .orch_base import OrchestratorError
 
 UNKNOWN_STEPS = 10 ** 6         # a plan whose steps cannot be read comes after all others
@@ -179,7 +179,7 @@ class _Look:
     def members(self, p):
         """Every task of plan `p`: its own, their reviews, and those a step links."""
         out = {t.id: t for t in self.parts.get(p.id, ())}
-        out.update((i, self.by_id[i]) for i in (p.data.get("links") or {}).values() if i in self.by_id)
+        out.update((i, self.by_id[i]) for i in plan_links.ids(p.data.get("links")) if i in self.by_id)
         return list(out.values())
 
     def graph(self, p):
@@ -221,11 +221,11 @@ def open_steps(look, p):
     if not g or g.get("nodes") is None:
         return None
     asked = {str(q.get("node") or "").partition(".")[0] for q in g.get("questions") or ()}
-    links, out = p.data.get("links") or {}, []
+    links, out = p.data.get("links"), []
     for n in g["nodes"]:
         if n["status"] not in CLOSED:
-            t = look.by_id.get(links.get(n["id"]))
-            out.append((n["id"], n["id"] in asked or bool(t and t.status() not in tasks.FINAL and t.data.get("needs_ve"))))
+            ts = [look.by_id[i] for i in plan_links.of(links, n["id"]) if i in look.by_id]
+            out.append((n["id"], n["id"] in asked or any(t.status() not in tasks.FINAL and t.data.get("needs_ve") for t in ts)))
     return out
 
 

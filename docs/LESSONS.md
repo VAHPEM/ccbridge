@@ -452,10 +452,11 @@ Gone since 26 Dec 2026: the board on a Mac, its LaunchAgent and the port. The ru
 - **Showed up:** `task continue` refused with "nothing left for the worker".
 - **Rule:** add a problem (`ccbridge problem add`) to give the worker the work.
 
-## A plan step holds one task
-- **Trap:** linking a second task to a step that already has one.
-- **Showed up:** `ccbridge plan link <plan> P<n> <task>` replaced the step's previous task.
-- **Rule:** give each task its own plan step.
+## Whoever reads a plan's links knows that a step may have several tasks
+- **Trap:** reading `links[step]` as one task id; it is text for one task and a list for several.
+- **Showed up:** two readers (a plan's token sum, the notice "needs you") were missed in the first pass: one skipped the list, one
+  would have crashed on it.
+- **Rule:** read `links` through `plan_links` only; `test_plan_step_every_reader_knows_several_tasks` names the readers.
 
 ## Panes ccbridge opens meet Claude Code's own prompts
 - **Trap:** taking an auto-opened pane (Eureka's) for working because it runs.

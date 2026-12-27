@@ -113,8 +113,8 @@ class TestStoreTasksPlansRows(store_both.StoreOn, test_plan_link.PlanLinkBase):
 
     def test_the_dossiers_folder_is_empty(self):
         p, _ = self.plan()
-        t, _ = self.new_task(None, None, "--plan", p.id)
-        self.assertEqual(sorted(f.name for f in (config.tasks_dir() / p.id).iterdir()), [])
+        t, _ = self.new_task(None, None, "--plan", p.id, "--step", "P1")
+        self.assertEqual(sorted(f.name for f in (config.tasks_dir() / p.id).iterdir() if not f.name.startswith("step.")), [])      # its locks are files
         self.assertEqual(json.loads(json.dumps(t.data))["plan"], p.id)
 
 

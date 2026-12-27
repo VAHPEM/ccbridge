@@ -19,6 +19,7 @@ A new `ccbridge/*.py` gets a row here and a heading there, one in `macos/` a row
 | `orch_tasks.py` `orch_labback.py` | lifecycle; a task gives its lab access back |
 | `orch_finish.py` `orch_trailers.py` `orch_incommit.py` | finish, abandon, teardown / trailers / `--in` |
 | `orch_plans.py` `orch_decisions.py` `orch_owner.py` `orch_adopt.py` `orch_handoff.py` `orch_give.py` `orch_nextplan.py` `orch_take.py` | plans, config, decisions; orphans, adopt/next/handoff, `--mine`; the next plan of a free pane: choose, take/refuse/keep |
+| `plan_links.py` `plan_ties.py` `plan_rule.py` `plan_own.py` | a plan's steps and their tasks: form, by hand, by rule, steps without a task |
 | `orch_person.py` `commit_author.py` `cli_people.py` | whose a plan or task is; `plan give`; the author of its commits, `person`; `usage` |
 | `names.py` `names_store.py` `cli_names.py` | short names (P3 · T2), `rename` |
 | `orch_board.py` `orch_quiet.py` | board, signals, tick, quiet |

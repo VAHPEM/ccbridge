@@ -28,8 +28,8 @@ can become administrator of the machine, as with the group `docker`: that is you
 
 ## A product
 
-    docker build -t localhost:5000/hello:1 hello
-    ./products.sh push hello:1                    # scans it first; the only way into the registry
+    docker build -t localhost:5000/hello:2 hello
+    ./products.sh push hello:2                    # scans it first; the only way into the registry
     ./products.sh up hello hello/values.yaml      # http://hello.localhost:8480
     ./products.sh status                          # all; with a name: one in detail
     ./products.sh logs hello
@@ -51,7 +51,7 @@ the image. What goes up is what was scanned, also when the tag moves meanwhile; 
   `RUN apt-get update && apt-get -y upgrade`), and `docker build --pull --no-cache` runs it anew.
 - **Once a week, and when a big hole is in the news**: `./products.sh holes`. Holes become known after the push; this looks at
   the images that run now, and names those that need a new build. It does not scan images from elsewhere (the database's) and
-  says so. `./products.sh holes hello:1` shows every serious hole of one local image and pushes nothing.
+  says so. `./products.sh holes hello:2` shows every serious hole of one local image and pushes nothing.
 - **An exception**, when a hole cannot be repaired now: a line in the product's own `holes.txt`, with the last day it holds.
   After that day the push stops again. `push` finds the file in the folder beside this script that has the product's name;
   one from elsewhere, or for a name with a `/` in it, is named: `./products.sh push guard:3 ../guard/holes.txt`. An
@@ -75,6 +75,39 @@ the image. What goes up is what was scanned, also when the tag moves meanwhile; 
 
 Grype and its list lie in `~/.local/share/products` (4 GB, up to 9 while it is renewed). Only the list is downloaded; nothing about
 your images goes out, and Grype does not look for new versions of itself.
+
+**A new version** is the same `up` with another `image`. It first copies the database and the files as they are; without a
+good copy there is no new version. Then it waits until the new version is ready, asks its `check`, and says how it ended:
+
+| What happens | What `up` does | Ends with |
+|---|---|---|
+| the new version runs, and its check is content | nothing more | 0 |
+| no copy could be made (the folder is full, the database is broken), or helm refuses | nothing was changed, the old version runs on | 1 |
+| it is not ready within `startWithin` (180 s), or its check fails | the old version comes back, and is asked its check too | 3 |
+| the old version does not run or answers wrong as well; or there was none that ran | it says so and stops: **a person decides** | 4 |
+| it breaks an hour later, is slow, writes wrong data | **nothing notices** | 0 |
+
+What a product must do for that:
+
+- **Only add to its database.** Going back brings the old program, not the old data. A version that removes or renames
+  something leaves the old one with a database it does not know. Remove one version later.
+- **Be ready only when it works**: `health` is a path that answers 200 then, and a change of the database at the start fits
+  into `startWithin`. With `files.path` a product is down from the start of the update until one version is ready.
+- **Have a `check`**: a command of its image that asks the running product, at `APP_URL`, one real question, compares the
+  answer and fails when it is wrong (`hello/app.py` has one). It gets `env` but no `secrets`, reaches the product and
+  nothing else, and has two minutes. Without it, "ready" is all that counts.
+
+**The copies from before a version** lie beside the nightly ones and end in `-before.dump` and `-before.files`; the newest 5 of
+each stay. The version that runs makes them, with its own image. They never come back by themselves, because what was written
+after them would be lost; below is how to do it by hand. Files without `files.dump` are in no copy, and `up` warns. When a broken
+database cannot be copied and the new version is the repair: `up NAME VALUES.yaml --without-copy`. A product that does not run has
+no version to go back to: `up` only goes forward then. A changed `database.image` is not a new version of the product; going
+back from one may need a person.
+
+A lost connection does not stop an `up` half-way: it still asks the check and goes back; `status` shows whether the product
+runs. Of one product only one `up` runs at a time. When no version ever ran there is nothing to copy, and `up` goes on
+without. `secretsRevision` is a checksum of the product's secrets: another value starts the product anew, with copy and
+check. `try/versions.sh` shows all this in a cluster of its own that it throws away.
 
 **Dumps**: every night at 02:10 UTC into `/backup/postgres/products/NAME`, 14 are kept; the one made at take-away is
 never cleaned up. When that last dump fails, nothing is deleted, and the message says how to go on without one. To bring
@@ -161,6 +194,16 @@ not host names.
 
 A new pod gets its network rules some 20 to 40 ms after its start; the chart runs a waiting step first, so nothing of
 the product runs in that gap.
+
+## A new AI product from the start kit
+
+    python3 start/new.py NAME FOLDER       # FOLDER: not there yet, or empty; it becomes a git repository of its own
+
+It makes a small web service that asks the shared model server (`models: true`), with its prompt in a file, a set of
+questions that measures it (`evaluate.py`, also the `check` of the values file), a trace in Langfuse for each model call,
+a Dockerfile, the values file and tests that need no model. Python's standard library only. Read the `README.md` it
+makes, one page: start, change the prompt, measure, ship, go back, and **what is missing before other people get its
+address (it has no sign-in)**. The template is `start/template/`; after a change of it: `start/CHECKS.md`.
 
 ## Secrets beside the code, and `ship`
 
@@ -294,3 +337,72 @@ graphics cards' containers or the real network card. So check once:
 8. With the first product that keeps files (its folder, copy and way back were tried without a cluster only): `dump NAME`
    while it is in use, `tar -tf` on the result, and the way back once, before there is anything to lose. When it had run
    without `files` before, see that `up` goes through: it changes how the product is replaced.
+
+## Renovate: newer versions are proposed
+
+`renovate/` looks once a week which pinned versions of the place are old, and tells. It changes nothing: you decide about
+each one.
+
+    renovate/renovate.py check        # the list now: part, version, the one offered, its age, checksum, release notes
+    renovate/renovate.py --install    # a user timer, Mondays 07:30; run it in the repository itself, once
+    renovate/renovate.py --remove     # takes the timer and the notes about earlier offers away
+
+**What runs, with which rights.** [Renovate](https://docs.renovatebot.com/), pinned by version and digest, in a container
+that ends after a minute or so. It is not root, has no key, no Docker socket and no kubeconfig, and sees a read-only copy of
+the tracked files of `deploy/products`. The timer runs the files of the repository as they are on that day, so a new part
+needs no second `--install`. What is new goes to Alertmanager (`PRODUCTS_ALERTS`, else `http://127.0.0.1:9093`) as one
+message; the same offer is not sent again, nor the next build of a line already offered. One message names 20 at most, the
+rest comes in the next one. When the check or a part of it fails, that is told once too, and again when something else fails.
+
+**Why a report and no pull requests.** Renovate can also open pull requests, but needs a GitHub key that may write branches
+and pull requests, and here changes come in by the merge queue: a pull request would only be a message. Run on local files
+([`--platform=local`](https://docs.renovatebot.com/modules/platform/local/)) it makes no branch, needs no key, and still
+[writes a report](https://docs.renovatebot.com/self-hosted-configuration/#reporttype) with versions, dates and digests.
+Renovate calls this mode experimental; its image is pinned, so it can only change when Renovate itself is updated. Its own
+GitHub sources want a key, so `config.json` reads GitHub's public lists of releases (at most eight requests a run). Read on
+27 December 2026.
+
+**GitHub's limit.** Without a key GitHub answers 60 requests an hour for the whole machine, and other programs use them too. The
+check asks first how many are left. When there are too few, the timer waits until GitHub counts anew, at most an hour; by hand
+it says when that is and ends with 1. If a lookup fails because of the limit all the same, the message says so.
+
+**The rules**
+
+- Nothing under 14 days is offered; it stands under "Not yet". The date is the one of Docker Hub, GitHub or PyPI
+  (for the chart: of its own list; [minimumReleaseAge](https://docs.renovatebot.com/key-concepts/minimum-release-age/)). Without a
+  date it waits.
+- Docker builds its own images (`postgres`, `python`, `registry`) again and again, and each time the date is new. Such a version is
+  also offered when this check has known it for 14 days; the note then says when the image was built.
+- **No shorter time for a security fix**: Renovate knows holes of Python and other packages, not of images, k3s, helm or charts.
+  When a hole is in the news, do not wait for the list. `./products.sh holes` looks at the images of products.
+- A major version of PostgreSQL stands last, with a note: it needs a dump and a restore, never only a new tag.
+- k3s goes one minor version at a time, and not past the Kubernetes the pinned helm is made for
+  ([table](https://helm.sh/docs/topics/version_skew/), copied into `renovate.py`). **The charts say nothing that a program could
+  check**: before a new minor version of k3s, read the notes of the Langfuse chart, and what Kubernetes takes away.
+- ClickHouse stays on the lines that are kept for a year (March and August).
+- What only measures (`watch/try/`) and Renovate itself are in the list, but send no message of their own.
+
+**Taking an offer**: a normal task, one part at a time. Read the notes, put version **and** sum into the file named under
+`in`, run the tests, merge, then bring it to the running place:
+
+| Part | The sum again, by yourself | Tests (`python3 -m unittest`) | To the running place |
+|---|---|---|---|
+| k3s, `admin.sh` | `curl -fsSL ADDRESS \| sha256sum`, ADDRESS as in `put_k3s` | `tests.test_products_place_files` | `./admin.sh --check`, then as under "Once" |
+| helm, `products.sh` | `curl -fsSL https://get.helm.sh/helm-VERSION-linux-amd64.tar.gz \| sha256sum` | `tests.test_products_place_files` | fetched at the next `products.sh up` |
+| Grype, `scan.py` | `curl -fsSL ADDRESS \| sha256sum`, ADDRESS as `URL` there | `tests.test_products_place_scan` | fetched at the next `push` |
+| sops, age, `sealed.py` | the same, ADDRESS as in `TOOLS` there | `tests.test_products_secrets` | fetched at the next use |
+| k3d, `try/versions.sh` | `curl -fsSL ADDRESS \| sha256sum`, ADDRESS as in the script | `tests.test_products_renovate`, then `try/versions.sh` itself | nothing: only the trial uses it |
+| chart of Langfuse, `watch/versions.env` | `helm pull langfuse --repo URL --version VERSION`, then `sha256sum` | `tests.test_products_watch_files`, `..._scripts` | `watch/backup.sh`, then `watch/install.sh` |
+| images in `watch/` | `docker buildx imagetools inspect IMAGE:TAG` shows the digest | the same | the same |
+| Headlamp, `headlamp/headlamp.yaml` | the same; version and digest in the comment at the top, the digest in both `image:` lines | `tests.test_products_headlamp` | `headlamp/headlamp.sh up` |
+| PostgreSQL of the products, `chart/product/values.yaml` and `files-pod.yaml` | the same | `tests.test_products_place_chart` | `products.sh dump NAME`, then `up`, for each product |
+| registry, `machine/cluster.yaml` | the same; then `SUMS` in `admin.sh` | `tests.test_products_place_files` | as k3s |
+| `hello/` | the same | `tests.test_products_place_chart` | build under a new tag, `push`, `up` |
+| Renovate, `renovate/renovate.py` | the same | `tests.test_products_renovate` | the next run |
+
+`tests.test_products_renovate` belongs to each of them. An image pinned by its tag alone can become `TAG@sha256:...` in an
+`image:` line; the check understands both. "THE SAME VERSION HAS ANOTHER CHECKSUM NOW" is no offer but a warning: ask the
+maker first.
+
+**A new part** of the place: when nothing in `renovate/config.json` finds its version, `tests.test_products_renovate` fails
+and names the line. Add a manager there, or a line to `LEFT_OUT` in the test with the reason.

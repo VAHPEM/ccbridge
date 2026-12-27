@@ -237,14 +237,14 @@ def contents(db):
 def one(empty, monkeypatch):
     """A store at version 1 with rows, and the ccbridge of today, which knows version 2."""
     with monkeypatch.context() as m:
-        for mod, name, value in ((store_schema, "MIGRATIONS", store_schema.MIGRATIONS[:1]), (store_schema, "LATEST", 1), (store, "LATEST", 1)):
+        for mod, name, value in ((store_schema, "MIGRATIONS", store_schema.MIGRATIONS[:1]), (store_schema, "LATEST", 1), (store, "LATEST", 1), (store, "OLDEST", 1)):
             m.setattr(mod, name, value)
         assert store_migrate.migrate() == (0, [1])
         with store.Writer("t").transaction() as tx:
             tx.run(ROWS)
         store.close()
     m = store_schema.MIGRATIONS[:2]
-    for mod, name, value in ((store_schema, "MIGRATIONS", m), (store_schema, "LATEST", 2), (store, "LATEST", 2)):
+    for mod, name, value in ((store_schema, "MIGRATIONS", m), (store_schema, "LATEST", 2), (store, "LATEST", 2), (store, "OLDEST", 2)):
         monkeypatch.setattr(mod, name, value)
     return empty
 

@@ -25,6 +25,7 @@ import time
 from . import config, orch_base, store_door_client, store_door_switch, store_freeze, store_limit, watch_round
 from .store_schema import LATEST
 
+OLDEST = 4                      # the oldest schema version this code runs on; `config door` needs more (`store_version.fits`)
 CLIENT = "2.9.13"               # psycopg2-binary, as requirements-store.txt pins it
 WAIT = 5.0                      # seconds a command waits for a server that is away
 VERSIONED = {"tasks": "id", "jobs": "id", "goals": "id", "reqs": "id", "ideas": "id", "kv": "key"}     # table: its key
@@ -191,7 +192,7 @@ def version_of(conn):
 def check_version(have):
     if have > LATEST:
         raise StoreError(f"the store is version {have}, this ccbridge knows {LATEST}: use the newer ccbridge")
-    if have < LATEST:
+    if have < OLDEST:
         raise StoreError(f"the store is version {have}, this ccbridge needs {LATEST}: ccbridge store migrate")
 
 

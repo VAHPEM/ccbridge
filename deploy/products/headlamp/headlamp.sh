@@ -11,6 +11,7 @@ set -euo pipefail
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 TOKENS=${HEADLAMP_TOKENS:-$HOME/.local/share/products/headlamp}
 LIFE=168h                              # 7 days, see ../README.md
+SETTLE=${HEADLAMP_SETTLE:-100}         # seconds `up` watches the new pod; an eviction for a full disk came after about 60
 export KUBECONFIG=${KUBECONFIG:-/etc/rancher/k3s/k3s.yaml}
 
 die() { echo "headlamp: $*" >&2; exit 1; }
@@ -28,6 +29,57 @@ restart() {                            # ends every open connection
     h rollout restart deployment/headlamp >/dev/null && h rollout status deployment/headlamp --timeout=3m >/dev/null
 }
 
+dead_pods() {                          # one line per dead pod, the newest last: when it last changed, its name, its status
+    # A deployment's pod never ends by itself: an evicted server ends with 0 and is Succeeded, not only Failed.
+    h get pods -l role=page -o 'jsonpath={range .items[*]}{.metadata.creationTimestamp} {.status.conditions[*].lastTransitionTime} {.status.containerStatuses[*].state.terminated.finishedAt}{"\t"}{.metadata.name}{"\t"}{.status.phase}{"\t"}{.metadata.deletionTimestamp}{"\t"}{.status.reason}: {.status.message}{"\n"}{end}' |
+        awk -F '\t' '($3 == "Failed" || $3 == "Succeeded") && $4 == "" { n = split($1, at, " "); last = ""
+                              for (i = 1; i <= n; i++) if (at[i] > last) last = at[i]
+                              print last "\t" $2 "\t" ($5 == ": " ? "" : $5) }' | LC_ALL=C sort
+}
+
+reason_of() {                          # a line of dead_pods; a status that says nothing leaves it to the pod's events
+    local name said=${1##*$'\t'}
+    name=${1#*$'\t'}
+    name=${name%%$'\t'*}
+    if [ -z "$said" ]; then            # the eviction's own event, else the newest warning, else the newest event
+        said=$(h get events --field-selector="involvedObject.name=$name" -o 'jsonpath={range .items[*]}{.metadata.creationTimestamp} {.lastTimestamp}{"\t"}{.type}{"\t"}{.reason}{"\t"}{.message}{"\n"}{end}' |
+            awk -F '\t' 'NF >= 4 { n = split($1, at, " "); last = ""; for (i = 1; i <= n; i++) if (at[i] > last) last = at[i]
+                                   print ($3 == "Evicted" ? 2 : $2 == "Warning" ? 1 : 0) "\t" last "\t" $3 ": " $4 }' |
+            LC_ALL=C sort | tail -n 1 | cut -f 3-) || said=""
+    fi
+    echo "${said:-no reason given}"
+}
+
+live_pods() {                          # the page's pods that are neither dead nor on their way out
+    h get pods -l role=page -o 'jsonpath={range .items[*]}{.metadata.name} {.status.phase} {.metadata.deletionTimestamp}{"\n"}{end}' |
+        awk 'NF == 2 && $2 != "Failed" && $2 != "Succeeded" { print $1 }'
+}
+
+why_dead() {                           # why that pod died; without a line for it, why the newest dead one did
+    local dead line
+    dead=$(dead_pods)
+    line=$(printf '%s\n' "$dead" | awk -F '\t' -v pod="$1" '$2 == pod')
+    if [ -n "$line" ]; then reason_of "$line"
+    elif [ -n "$dead" ]; then
+        line=$(printf '%s\n' "$dead" | tail -n 1)
+        echo "the newest dead pod (died ${line%%$'\t'*}) says: $(reason_of "$line")"
+    else echo "no dead pod says why: kubectl -n headlamp get events"; fi
+}
+
+stays() {                              # an eviction comes after the rollout has succeeded: the same pod has to stay
+    local pod left=$SETTLE step
+    pod=$(live_pods)
+    while :; do
+        [ -n "$pod" ] && [ "$(live_pods)" = "$pod" ] || die "it did not stay up, the pod was replaced or is gone: $(why_dead "$pod")"
+        [ "$left" -gt 0 ] || break
+        step=$((left < 5 ? left : 5))
+        sleep "$step"
+        left=$((left - step))
+    done
+    [ "$(h get deployment headlamp -o 'jsonpath={.status.readyReplicas}')" -ge 1 ] 2>/dev/null ||
+        die "it did not stay up, the pod is not ready: kubectl -n headlamp get events"
+}
+
 up() {
     local tailnet=${HEADLAMP_TAILNET:-}
     # Nothing but a name and a port may get into the rule.
@@ -35,15 +87,31 @@ up() {
     [ -z "$(k get namespace headlamp -o name --ignore-not-found)" ] || there || die "the namespace headlamp belongs to something else"
     k apply -f "$HERE/headlamp.yaml" -f "$HERE/network.yaml" -f "$HERE/address.yaml" -f "$HERE/role.json" >/dev/null
     [ -z "$tailnet" ] || sed "s/@TAILNET@/$tailnet/g" "$HERE/tailnet.yaml" | k apply -f - >/dev/null
-    h rollout status deployment/headlamp --timeout=5m >/dev/null || die "it did not come up: kubectl -n headlamp get events"
+    h rollout status deployment/headlamp --timeout=5m >/dev/null || die "it did not come up: $(why_dead "")"
+    stays
+    echo "Headlamp is up: the new pod has stayed for $SETTLE seconds."
     status
 }
 
 status() {
-    local tailnet ready
+    local tailnet ready state dead count newest="" hour_ago
     is_up
     ready=$(h get deployment headlamp -o 'jsonpath={.status.readyReplicas}')
-    echo "Headlamp: $([ "${ready:-0}" -ge 1 ] && echo up || echo DOWN)"
+    state=$([ "${ready:-0}" -ge 1 ] && echo up || echo DOWN)
+    dead=$(dead_pods)
+    count=$(printf '%s' "$dead" | awk 'END { print NR }')
+    if [ "$count" -gt 0 ]; then
+        newest=$(printf '%s\n' "$dead" | tail -n 1)
+        hour_ago=$(date -u -d '1 hour ago' +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || date -u -v-1H +%Y-%m-%dT%H:%M:%SZ)
+        if [ "$state" = up ] && [[ ${newest%%$'\t'*} > $hour_ago ]]; then state="NOT FINE, a pod died within the last hour"; fi
+    fi
+    echo "Headlamp: $state"
+    if [ "$count" -gt 0 ]; then
+        echo "  dead pods:         $count, the newest (${newest%%$'\t'*}): $(reason_of "$newest")"
+        echo "                     (cleared with: kubectl -n headlamp delete pod -l role=page --field-selector=status.phase!=Running,status.phase!=Pending)"
+    else
+        echo "  dead pods:         0"
+    fi
     echo "  on this machine:   http://headlamp.localhost:8480"
     tailnet=$(h get ingressroute tailnet -o 'jsonpath={.spec.routes[0].match}' --ignore-not-found | cut -d'`' -f4)
     if [ -n "$tailnet" ]; then

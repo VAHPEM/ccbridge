@@ -15,7 +15,7 @@ from unittest import mock
 from term_helpers import wait_until
 from test_term_restart import RestartBase
 
-from ccbridge import ptyhost, runner, termhandoff, termhook, termlaunch, termrestart, termsess, worker_sandbox
+from ccbridge import ptyhost, runner, termhandoff, termhook, termlaunch, termrestart, termsess, termtyped, worker_sandbox
 
 
 class R2Base(RestartBase):
@@ -215,7 +215,7 @@ class TestNeverTypes(R2Base):
         path, last = str(self.tmp / "input.json"), [0.0, False]
         for data, want in ((b"abc", True), (b"\x1b", True), (b"\x1b[O", True), (b"\r", False),
                            (b"\x1b[<0;10;5M", False), (b"x\x03", False)):
-            termhook.typed(path, data, last)
+            termtyped.typed(path, data, last)
             self.assertEqual(json.loads(Path(path).read_text())["draft"], want, data)
 
 

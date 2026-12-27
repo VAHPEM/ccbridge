@@ -316,17 +316,35 @@ def _template(d):
         store_migrate.migrate()
 
 
-class Database:
-    """A test's own database, a copy of the migrated template, and the home that leads to it."""
+NEWEST = ("test_store_door", "test_store_migrate", "test_pgstore_cli")      # the door needs version 5; the others say what the newest is, and make old ones
 
-    def __init__(self, home, empty=False, up=None):
+
+def migrated(home, version):
+    """The empty store of `home` is brought to `version` only, as an older ccbridge left it."""
+    from ccbridge import orch_base, store, store_migrate, store_schema
+    with mock.patch.dict(os.environ, CCBRIDGE_HOME=str(home)), mock.patch.object(orch_base, "refuse_inside_worker"), \
+            mock.patch.object(store_schema, "MIGRATIONS", store_schema.MIGRATIONS[:version]), \
+            mock.patch.object(store_schema, "LATEST", version), mock.patch.object(store, "LATEST", version), mock.patch.object(store, "OLDEST", min(version, store.OLDEST)):
+        store_migrate.migrate()
+
+
+class Database:
+    """A test's own database, a copy of the migrated template, and the home that leads to it. `version`: a store that is still at that one;
+    `STORE_TESTS_VERSION=4` makes every one so (docs/design/STORE.md 2.3: the code of a new version runs on the old one too), but not in the
+    files `NEWEST`."""
+
+    def __init__(self, home, empty=False, up=None, version=None):
+        if not empty and version is None and os.environ.get("STORE_TESTS_DOOR") != "1" and not os.path.basename(os.environ.get("PYTEST_CURRENT_TEST", "").partition("::")[0]).startswith(NEWEST):
+            version = int(os.environ.get("STORE_TESTS_VERSION") or 0)
         if os.environ.get("STORE_TESTS_DOOR") == "1":
             import door_case
             door_case.has_database()
         self.up, self.home = up or server(), str(home)
         self.name = "t_" + hashlib.sha256(self.home.encode()).hexdigest()[:20]
-        self.admin(f"CREATE DATABASE {self.name} OWNER factory_owner" + ("" if empty else " TEMPLATE factory"), db="postgres")
+        self.admin(f"CREATE DATABASE {self.name} OWNER factory_owner" + ("" if empty or version else " TEMPLATE factory"), db="postgres")
         make_home(self.home, self.up, self.name)
+        if version:
+            migrated(self.home, version)
 
     def admin(self, sql, args=None, db=None):
         """SQL as the superuser, each call its own transaction (only the suite's rules allow that)."""

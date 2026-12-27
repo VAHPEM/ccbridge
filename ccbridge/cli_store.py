@@ -19,7 +19,7 @@ import sys
 import tempfile
 import time
 
-from . import cli_store_move, config, jobs, orch_base, store, store_freeze, store_migrate, store_people, store_schema
+from . import cli_store_move, config, jobs, orch_base, store, store_freeze, store_migrate, store_people, store_schema, store_version
 
 STACK = "/srv/stacks/postgres"
 FILES = ("compose.yaml", "postgresql.conf", "pg_hba.conf")
@@ -350,11 +350,13 @@ def cmd_status(args):
     print(f"stack: {at['stack']}\ncontainer: {_container(at['stack'])}")
     try:
         f = store_migrate.facts()
-        v, want = f["version"], store_schema.LATEST
+        v = f["version"]
         print(f"server: PostgreSQL {f['server'].split()[0]}, up since {f['since'].astimezone():%Y-%m-%d %H:%M:%S}")
         print(f"socket folder: {at['run']}, TCP: {f['listen'] or 'none'}")
         print(f"schema: version {v}, {f['bytes'] / 1e6:.0f} MB")
         store.check_version(v)
+        if store_version.older(v):
+            print(f"note: {store_version.older(v)}")
     except store.StoreError as e:
         print(f"problem: {e}")
         code = 1
@@ -399,6 +401,7 @@ def doctor_rows(cfg, row):
         f = store_migrate.facts()
         store.check_version(f["version"])
         row("OK", "store", f"PostgreSQL {f['server'].split()[0]}, schema version {f['version']}")
+        store_version.doctor_rows(cfg, f["version"], row)
     except store.StoreError as e:
         row("FAIL", "store", str(e))
     good, text = _files()

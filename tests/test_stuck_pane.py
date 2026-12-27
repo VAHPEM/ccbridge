@@ -129,7 +129,7 @@ class StuckPane(StuckBase):
         self.pane(3)
         (i,) = termidle.stuck(self.now)
         self.assertIn("pane 3 of repo", i["attention"])
-        self.assertIn("Ve types into it or presses its Restart (ccbridge never types)", i["attention"])
+        self.assertIn("next: Ve types into it, or Stop, then Start, in the Terminal tab (ccbridge never types)", i["attention"])
         self.assertNotIn("eureka restart", i["attention"])
 
     def test_stuck_pane_none_dead_fresh_newer_prompt_busy_or_ok(self):

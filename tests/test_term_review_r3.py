@@ -17,7 +17,7 @@ from test_term_waiting import WaitBase, act, stand_in
 from test_web_board import NODE
 from test_web_terminal import run_node
 
-from ccbridge import ptyhost, ptymodes, termhook, termnotify, termrestart, termsess, termwait, webruns
+from ccbridge import ptyhost, ptymodes, termhook, termnotify, termrestart, termsess, termtyped, termwait, webruns
 
 XTERM = os.path.join(os.path.dirname(termsess.__file__), "web", "vendor", "xterm", "xterm.js")
 
@@ -188,7 +188,7 @@ class TestWaiting(WaitBase):
         if (d / "input.json").exists():
             (d / "input.json").unlink()
         for i, c in enumerate(chunks):
-            termhook.typed(str(d / "input.json"), c, last, now=at + 0.01 * (i + 1))
+            termtyped.typed(str(d / "input.json"), c, last, now=at + 0.01 * (i + 1))
         return termwait.pane_ask(str(d))[0]
 
     def test_term_waiting_cleared_by_answer(self):
@@ -215,7 +215,7 @@ class TestWaiting(WaitBase):
 
     def test_term_waiting_cleared_by_answer_before_the_dialog_does_not_count(self):
         d = self.pane()
-        termhook.typed(str(d / "input.json"), b"go\r", [0.0, False, b""])
+        termtyped.typed(str(d / "input.json"), b"go\r", [0.0, False, b""])
         time.sleep(0.02)
         self.hook(d, "perm")
         self.assertEqual(termwait.pane_ask(str(d))[0], "permission")

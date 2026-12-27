@@ -37,7 +37,14 @@ only what every account has:
     kubectl -n headlamp get pod -l role=page -o 'jsonpath={.items[0].status.containerStatuses[0].ready}'
     kubectl -n headlamp exec deployment/headlamp -c headlamp -- wc -c /var/run/secrets/kubernetes.io/serviceaccount/token
 
-**5. The network.** The API answers, and wants a sign-in (`401 Unauthorized`); the other two print `closed`:
+**5. The pod stays.** Takes three minutes. The same pod name twice, then `No resources found in headlamp namespace.` (dead
+pods of an earlier fault go first: `kubectl -n headlamp delete pod -l role=page --field-selector=status.phase!=Running,status.phase!=Pending`; an evicted pod is
+`Failed` or `Succeeded`):
+
+    kubectl -n headlamp get pod -l role=page -o name; sleep 180; kubectl -n headlamp get pod -l role=page -o name
+    kubectl -n headlamp get pods -l role=page --field-selector=status.phase!=Running
+
+**6. The network.** The API answers, and wants a sign-in (`401 Unauthorized`); the other two print `closed`:
 
     kubectl -n headlamp exec deployment/headlamp -c headlamp -- wget -qO- --no-check-certificate https://10.43.0.1:443/version
     kubectl -n headlamp exec deployment/headlamp -c headlamp -- wget -qO- -T 5 http://10.41.0.1:8000/v1/models || echo closed
@@ -48,11 +55,11 @@ From another pod (here the product `hello`, when it is up) the page is closed (`
     kubectl -n hello exec deployment/app -- python3 -c 'import urllib.request as u; u.urlopen("http://headlamp.headlamp", timeout=5)' || echo closed
     curl -s -o /dev/null -w '%{http_code}\n' -H 'Host: headlamp.localhost:8480' http://127.0.0.1:8480/
 
-**6. In the browser**, at `http://headlamp.localhost:8480`, with the token of `check`: pods, events and one log open; Secrets says it is
+**7. In the browser**, at `http://headlamp.localhost:8480`, with the token of `check`: pods, events and one log open; Secrets says it is
 not allowed; no button changes anything (an attempt is answered with an error). The browser's network view shows no
 other address than this page. The same through `https://machine.example.ts.net:8452` after the command in `../README.md`.
 
-**7. No other page of the tailnet name gets the token** (after `up` with `HEADLAMP_TAILNET`; use the names given there). `200` for
+**8. No other page of the tailnet name gets the token** (after `up` with `HEADLAMP_TAILNET`; use the names given there). `200` for
 Headlamp itself, `404` when another page asks; for a product with a `tailnet:` address, `404`:
 
     ask() { curl -s -o /dev/null -w '%{http_code}\n' "$@"; }
@@ -60,7 +67,7 @@ Headlamp itself, `404` when another page asks; for a product with a `tailnet:` a
     ask -H 'X-Forwarded-Host: machine.example.ts.net:8452' -H 'Origin: https://machine.example.ts.net:8451' http://127.0.0.1:8480/
     ask -H 'X-Forwarded-Host: machine.example.ts.net:8451' http://127.0.0.1:8480/clusters/main
 
-**8. Taken away.** Leave a log open in the browser and run:
+**9. Taken away.** Leave a log open in the browser and run:
 
     T=~/.local/share/products/headlamp/check.token; cp -p "$T" "$T.old"
     ./headlamp.sh deny check                       # the open log ends, the page asks for a new token

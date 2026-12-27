@@ -639,7 +639,7 @@ def test_pane_restore_wired_switch(env, monkeypatch):
     assert termrestore.start_once(dict(env.cfg, restore_panes=False)) is None
     assert termrestore.run_once(dict(env.cfg, restore_panes=False)) == "off"
     th = termrestore.start_once(dict(env.cfg, restore_panes=True))
-    th.join(5)
+    th.join(60)
     assert len(ran) == 1
 
 

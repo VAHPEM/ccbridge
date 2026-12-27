@@ -50,6 +50,17 @@ def _down(why="", **more):
     return watch_round.noted(e)
 
 
+def _closed(why):
+    """No door: is it the whole board that is away, or did the board not open it?"""
+    from . import boardsock, store, watch_round
+    try:
+        boardsock._open(2.0, "board").close()
+    except (OSError, boardsock.NotOwn):
+        return _down(why)
+    return watch_round.noted(store.Down("the board runs, but its door to the store is not open: `ccbridge doctor` says why; when it finds nothing, "
+                                        "restart the board: `ccbridge serve`"))
+
+
 def drop():
     """Close this thread's line. What was not saved is undone by the core."""
     s, _here.sock = _here.sock if _here.pid == os.getpid() else None, None
@@ -71,7 +82,7 @@ def _connect(wait):
             if s is not None:
                 s.close()
             if time.monotonic() >= end:
-                raise _down("nobody listens at its socket" if isinstance(e, boardsock.Stopped) else str(e)) from None
+                raise _closed(str(e) if not isinstance(e, boardsock.Stopped) else "nobody listens at its socket") from None
         except OSError as e:
             if s is not None:
                 s.close()

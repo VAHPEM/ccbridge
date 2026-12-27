@@ -139,7 +139,7 @@ def slots(listing):
                 act = p and runs and webread.read_json(str(d / "activity.json"))
                 if p or runs:
                     got[str(p)] = ("open" if not p else "stopped" if not runs else "running" if not act else
-                                   "working" if act.get("agents") or termrestart._turn(act) else "idle")
+                                   "working" if termrestart._turn(act, d) else "idle")
             except (OSError, ValueError, termsess.TermError):
                 pass
         if got:

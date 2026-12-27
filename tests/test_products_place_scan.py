@@ -465,7 +465,7 @@ class TestTexts(unittest.TestCase):
     def test_products_place_scan_no_text_says_docker_push(self):
         for name in ("README.md", "products.sh"):
             self.assertNotIn("docker push", (PLACE / name).read_text(encoding="utf-8"), name)
-        self.assertIn("./products.sh push hello:1", (PLACE / "README.md").read_text(encoding="utf-8"))
+        self.assertIn("./products.sh push hello:2", (PLACE / "README.md").read_text(encoding="utf-8"))
 
 
 if __name__ == "__main__":

@@ -5,6 +5,7 @@ The door's transactions take the role `factory_door` (`store_door_rights.enter`)
 columns granted here, and each table it may write has a trigger `door` that judges the row before and after. So a function, a column or a
 table added later is refused until it has a rule. The core's own transactions have the role `factory`: no trigger's body runs for them."""
 
+VERSION = 5                     # what config `door` needs of a store; with the door off nothing outside `store_door*` uses what it brings
 ROLE = "factory_door"
 MAKE = (f"CREATE ROLE {ROLE} NOLOGIN", f"GRANT {ROLE} TO factory WITH INHERIT FALSE, SET TRUE")      # by `dbadmin`, before migration 5: a role is the server's
 

@@ -94,6 +94,7 @@ file     -            review_check/review_check-[^/]+\.py|vlint/.+|testenv/.+|te
 file     -            lab-quarantine/.+
 file     other        scratch/.+
 file     other        (reports|briefs|worktrees|audits|mast-stage)/.+
+file     -            askq/[^/]+\.(json|lock)
 file     -            term/.+
 """
 _TMP = re.compile(r"(.+?)\.((?:\d+\.)?tmp\d*|[0-9a-f]{32})", re.S)        # an atomic write that was cut off, beside its file

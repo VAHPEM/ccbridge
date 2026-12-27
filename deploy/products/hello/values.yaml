@@ -1,4 +1,5 @@
 # ./products.sh up hello hello/values.yaml
-image: localhost:5000/hello:1
+image: localhost:5000/hello:2
 health: /healthz
+check: [python3, /app.py, check]
 models: true

@@ -22,10 +22,11 @@ panes that create tasks at once draw from the same block. A refused `task new` u
 
 ## Which tasks get an arm
 
-New implementation tasks whose orchestrator chose neither the model nor the rotation limit. No arm (no `ab` key, the
+New implementation tasks whose orchestrator chose nothing that the experiment's arms set. No arm (no `ab` key, the
 task is created exactly as without the experiment) for:
 
-- `task new --model ...`
+- `task new --model ...`, when an arm sets a model. Without both, `--model` and `--model-why` are not needed: the arm is the reason.
+  When no arm sets a model both are needed, and the task still gets its arm
 - `task new --set max_session_context_tokens=...` (or a `--set` of any other key that an arm sets)
 - `--req` tasks (all of Eureka's), `--after` and token-audit follow-ups
 - `task new --no-ab`
@@ -209,7 +210,7 @@ number of arms. Changed arms are a new experiment: give it a new `name`, or the 
 ## Keep a running task in its arm
 
 Changing a task's model or rotation limit mid-run spoils its arm: the record still names the arm, the tokens no
-longer come from it. So no `task continue --model` (today `task continue` has no such flag and keeps the task's
+longer come from it. So no `task continue --model` (without it `task continue` keeps the task's
 model) and no `ccbridge config <task> max_session_context_tokens=...` on a task that has an arm. If it had to be
 done, say so in a `task note` and when reading the result.
 

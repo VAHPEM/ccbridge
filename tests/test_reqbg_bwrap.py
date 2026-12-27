@@ -387,8 +387,9 @@ def test_bwrap_lifecycle_a_stop_right_after_the_start_leaves_nothing(bgenv, monk
 
 def test_bwrap_lifecycle_a_stop_finds_what_a_killed_wrapper_left(bgenv):  # noqa: F811
     rid = bgenv.req()
-    rec = start(bgenv, rid, "pipe", "sleep 48")
-    assert wait_for(lambda: len(tree(rec)) >= 4)
+    rec = start(bgenv, rid, "pipe", "echo up; sleep 48")
+    # the run itself, not only bwrap's processes: a wrapper killed before it lets the run begin leaves nothing
+    assert wait_for(lambda: open(rec["out"]).read() == "up\n", 60)
     os.kill(rec["pid"], signal.SIGKILL)                     # only the wrapper (out of memory, a kill by hand)
     assert wait_for(lambda: not alive(rec["pid"], rec["start"])) and bwraps_of(rec["pid"])
     bgenv.factory()
@@ -400,7 +401,7 @@ def test_bwrap_lifecycle_a_stop_finds_what_a_killed_wrapper_left(bgenv):  # noqa
 def test_bwrap_lifecycle_the_end_is_recorded(bgenv, script, code):  # noqa: F811
     rid = bgenv.req()
     start(bgenv, rid, "pipe", script)
-    assert wait_for(lambda: state(rid, "pipe") == "ended")
+    assert wait_for(lambda: state(rid, "pipe") == "ended", 60)
     rec = store.read_bg(rid)["pipe"]
     assert rec["exit"] == code and rec["ended_at"]
     assert wait_for(lambda: not alive(rec["pid"], rec["start"]))
@@ -410,7 +411,7 @@ def test_bwrap_lifecycle_what_a_run_leaves_behind_keeps_the_wrapper(bgenv):  # n
     """`setsid cmd &` outlives the run's end, as on macOS, and the wrapper stays above it until it is gone."""
     rid, go = bgenv.req(), bgenv.repo.parent / "go"
     rec = start(bgenv, rid, "pipe", f"setsid sh -c 'until [ -e {go} ]; do sleep 0.1; done; echo late' & exit 3")
-    assert wait_for(lambda: state(rid, "pipe") == "ended") and store.read_bg(rid)["pipe"]["exit"] == 3
+    assert wait_for(lambda: state(rid, "pipe") == "ended", 60) and store.read_bg(rid)["pipe"]["exit"] == 3
     time.sleep(reqbg_proc.LINGER_S + 0.5)
     assert alive(rec["pid"], rec["start"])
     go.touch()

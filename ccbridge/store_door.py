@@ -23,7 +23,7 @@ import sys
 import threading
 import time
 
-from . import boardsock, orch_ident, store, store_door_client, store_door_switch, store_door_list, store_door_rights, store_door_wire, store_door_worker, store_freeze, store_people, store_repos, store_tasks
+from . import boardsock, orch_ident, store, store_door_client, store_door_switch, store_door_list, store_door_rights, store_door_wire, store_door_worker, store_freeze, store_people, store_repos, store_tasks, store_version
 from .store_door_wire import Bad, Cut, pack, receive, send, unpack
 
 NAME = "door"
@@ -335,6 +335,7 @@ def _freeze(held):
 # --- the socket --------------------------------------------------------------------------------------------------------
 def _person(uid):
     """The person whose account called; StoreError: nobody's."""
+    store_version.known()
     with _connections(None), store.reader() as r:
         return store_people.caller(r, uid)
 
@@ -430,12 +431,15 @@ class Door:
 
 
 def start():
-    """For the board server, once its own socket is there. None: config `door` is off, or this server cannot hold it (said in its log)."""
+    """For the board server, once its own socket is there. None: config `door` is off, or this server cannot hold it (said in its log), or the
+    store is older than the door needs. A store that is away now is looked at when the first caller comes (`_person`)."""
     from . import config
     if not store_door_switch.switched(config.load()):
         return None
     try:
+        with contextlib.suppress(store.Down):
+            store_version.known(anew=True)
         return Door()
-    except (OSError, boardsock.Busy, boardsock.NotOwn) as e:
+    except (OSError, boardsock.Busy, boardsock.NotOwn, store.StoreError) as e:
         sys.stderr.write(f"the store's door is not open: {type(e).__name__}: {e}\n")
         return None

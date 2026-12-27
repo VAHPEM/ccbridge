@@ -11,6 +11,7 @@ import time
 
 import pytest
 
+import ownclock
 import store_cluster
 from test_store_jobs_rows import child, clean  # noqa: F401  (`clean` is a fixture)
 from test_store_tasks_core import on  # noqa: F401  (a fixture)
@@ -83,9 +84,9 @@ def test_store_jobs_read_a_round_costs_the_same_with_5000_old_jobs(world, asked,
     first = [" ".join(q.split())[:160] for q in asked]
     world["db"].admin(OLD, (world["old"].id, 5000))
     ask(asked)
-    begun = time.monotonic()
+    begun = ownclock.now()              # its own work and waits, not the machine's load
     again = ask(asked)
-    took = time.monotonic() - begun
+    took = ownclock.now() - begun
     print(f"POLL {who}: {n} questions, with 5,000 old jobs {again}, {took * 1000:.0f} ms")
     assert again == n <= 60, [q for q in map(lambda q: " ".join(q.split())[:160], asked) if q not in first or first.remove(q)]
     assert jobs.active_jobs()[0].id == world["job"].id and took < 10

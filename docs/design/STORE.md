@@ -77,6 +77,11 @@ ever held across a subprocess, a network call or a sleep.**
 | `logs/.rate.json` | logs | logs | each line, RMW | 68 | rewritten | dropped: one line per job, nothing adds up |
 | `logs/.day.json` | logs | logs | each line, RMW | 3.0k | rewritten | dropped: as above |
 | `logs/.lock` | logs | - | each line | 0 | for ever | dropped: the inbox file is replaced by a rename |
+| `askq/Q<n>.json` | askq_file (the hook), askq | `ask`, the hook | each change, RMW | 1k | for ever | file: the hook of a pane writes it also when the database is away |
+| `askq/counter.json` | askq_file | itself | each new question, RMW | 20 | rewritten | file: as above, a number is never given twice |
+| `askq/pane-<pane>.json` | askq_file, askq | the hook | each dialog, RMW | 200 | for ever | file: as above |
+| `askq/phase.json` | askq_phase | the hook | each hand-out, plan or goal made or closed, owner moved | 1k | rewritten | file: derived from the dossiers, read without ccbridge |
+| `askq/queue.lock`, `askq/phase.lock` | askq_file, askq_phase | - | each change | 0 | for ever | file: one writer for the files above |
 | `orch/messages.jsonl` | orch_comm | watch, overview_relay | each message, append | 1.6k | rotated | table `messages` |
 | `orch/messages-<stamp>.jsonl` | orch_comm | overview_relay | at rotation | - | for ever | table `messages` |
 | `orch/reads.json` | orch_comm | watch, tick | each read, RMW | - | rewritten | table `cursors` |
@@ -253,6 +258,7 @@ A rename, delete, restart or handoff also writes an `events` row.
 | `term/sessions.owner.json` | termlaunch | the test suite's guard | when either file above is made | - | rewritten | file |
 | `term/intended.json`, `term/intended.lock` | termrecord | termrestore | per pane change | - | rewritten | file |
 | `term/open_work.json` | termasleep | termhook (`termasleep`) | each restart round (15 s) | - | rewritten | file |
+| `term/usage_limit.json`, `term/usage_probe.log` | termlimit | termlimit, termidle | only while a pane stands at the usage limit | - | rewritten | file |
 | `term/renames.json`, `term/rename_status.json` | termalias, termrepos, termdelete | board, names | per rename | - | for ever | file |
 | `term/rename.log`, `term/delete.log` | termrepos, termrename, termdelete, termforget | termalias, logs | per rename / delete | - | for ever | file |
 | `term/restarts.jsonl` | termrestart | termrestart | per restart | - | for ever | file |
@@ -263,9 +269,10 @@ A rename, delete, restart or handoff also writes an `events` row.
 | `term/<pane>/s` | ptyhost | board server | the pane's life | - | pane | file: a PTY socket |
 | `term/<pane>/replay.bin` | ptyhost | board server | every 1-2 s of output | - | pane | file: screen content |
 | `term/<pane>/state.json` | ptyhost, termsess | board, refuse_inside_worker | start, end | - | pane | file |
-| `term/<pane>/input.json` | ptyhost | termidle, termrestart | each keystroke burst | - | pane | file |
+| `term/<pane>/input.json` | ptyhost, termtyped | termidle, termrestart | each keystroke burst | - | pane | file |
 | `term/<pane>/spec.json`, `term/<pane>/owner.json`, `term/<pane>/started.json`, `term/<pane>/prefs.json`, `term/<pane>/role.json` | termsess, termrename, termhook | board, roles | per start | - | pane | file |
 | `term/<pane>/activity.json`, `term/<pane>/activity.lock` | termhook | termwait, board | each hook event | - | pane | file |
+| `term/<pane>/askq-why.json` | askq_file | a person | when a dialog opened though the queue is on | 100 | rewritten | file: why the hook could not queue |
 | `term/<pane>/next_plan.json`, `term/<pane>/next_plan.lock` | termnext | termhook (`termnext`), watch | per ended plan | - | pane | file |
 | `term/<pane>/restart.json`, `term/<pane>/rearm.json` | termrestart, termrecord | the next session | per restart | - | pane | file |
 | `term/<pane>/opened.json` | eureka_release | eureka_release | per opening | - | pane | file |
@@ -279,6 +286,7 @@ A rename, delete, restart or handoff also writes an `events` row.
 | `<run>/graph.json` | beacon; ledgerio after a write | webread, webapi, overview_feed | each ledger act | - | for ever | file: beacon's export; the board's only view of a run |
 | `<run>/pre/*`, `since-<rev>.patch` | review_snap, review_need | the reviewer, by path | per review | - | for ever | file: a frozen source tree (`diff.patch`, `spec.md`, `review-spec.md`, `BASE`, `TREE`, `TAKEN`) |
 | `<run>/sessions/*.jsonl`, `<run>/decisions.jsonl`, `<run>/watch.jsonl`, `<run>/activity.jsonl` | (beacon) | view, webusage, jobtokens | each turn | - | for ever | file: transcripts |
+| `~/.claude/projects/<folder>/<session>/subagents/agent-<id>.jsonl` | (Claude Code) | termagents | each subagent turn | - | Claude Code's | file: a subagent's transcript |
 | `<frozen beacon>/FROZEN.json` | cli_frozen | doctor | per refresh | - | for ever | file: describes that folder |
 | `~/Library/LaunchAgents/*.plist` | cli_autostart, stopall_bg | launchd | per install | - | for ever | file: launchd's |
 | `~/.config/systemd/user/ccbridge-board.service` | autostart_linux | systemd (user) | per install | - | for ever | file: systemd's |
@@ -884,9 +892,26 @@ waits; "any card" takes the fullest with room; two wants, one without room: noth
 | version | highest row in `migrations`. Migrations are numbered SQL files, forward only, each one transaction under `pg_advisory_xact_lock`, run by `ccbridge store migrate` after `SET ROLE factory_owner`; never on the fly in a normal command |
 | before a migration | a named restore point (`pg_create_restore_point`) and a `pg_dump -Fc`; the newest two dumps are kept |
 | newer database, older code | refused with one line ("the store is version 4, this ccbridge knows 3") |
+| older database, newer code | runs from `store.OLDEST` on, used in `check_version` alone; below it refused with one line ("this ccbridge needs 5: ccbridge store migrate"). `ccbridge doctor` and `store status` name an older store that works: a note, not a fault |
+| its locks | all tables at once with `NOWAIT`, and all let go when one is held; again every 0.2 s for 10 s, then it fails with nothing changed. So nobody queues behind it. Version 5 changes no table and lets readers on; any other migration takes the tables for itself |
 | compatible step | add first, use later, drop a release later: a connection that old code has open keeps working; a new one is refused (the row above) |
 | retention | `events` 400 days (floor in the function: 365), an open question, proposal or "Needs you" row never; everything else for ever. Daily from `tick` by `prune_events`, 5,000 rows a time |
 | size | an event about 300 B: 1,000 a day are 110 MB a year; a task with texts and jobs about 25 kB: 10,000 tasks are 250 MB |
+
+**The order for a new version** (from version 5 on). A merge is live at once: each new command runs `main`, while the board, the terminal server, watches and runners keep the code they began with, and `store migrate` never
+runs by itself. So the code comes first and the schema after it:
+
+1. **Code that runs on both.** `LATEST` goes up, `OLDEST` stays. What needs the new version asks for it itself and refuses in one sentence (config `door`: `store_version.fits`), it never does something else in silence. The store
+   tests pass on both: `STORE_TESTS_VERSION=4` makes every test's database at version 4.
+2. **Merge.** On the old store nothing changes.
+3. **Every process on that code:** the board, the terminal server, watches, the runners of jobs that began before. The old code refuses the new version, so one that was forgotten stops at its next connection.
+4. **`ccbridge store migrate`.** Processes with the new code go on over it, on the connections they hold.
+5. **Switch on** what needed it (`ccbridge config door=on`, then the board anew: it opens the door when it starts).
+6. A later merge may raise `OLDEST`, once no store is older.
+
+**Which migration may not go this way:** one after which the code of step 1 no longer runs, or the old one's rows are wrong: a column, table, function or right that is taken away, renamed or means something else; a new column
+without a default that must be filled; a constraint or trigger that refuses what is written today. It is cut in two (first add and write both, later take away, with a merge between), or everything stops for it (5.1, "Updates").
+One that rewrites a big table is no quiet one either: every writer waits until it is through. Version 5 is of the good kind: a role, functions, grants and triggers whose body runs for that role alone.
 
 ## 3. Who may write what
 
@@ -1064,7 +1089,7 @@ socket that only one person reaches could name the person instead: so a containe
 with `actor` and `person` set by itself. What a function passed to `change` works out stays with the caller, who reads, computes, sends row, version, new fields and events; a `Conflict` starts over. So the store modules of steps 5 to 7 stay as they
 are, and a command needs no database client. The door is not in the box.
 
-**The door, as built (26 Dec 2026, step 10 part 1; still in one account, behind config `door`, off by default and refused without `store=on`):** `store_door.py` (the core's side), `store_door_client.py` (the caller's), `store_door_list.py`,
+**The door, as built (26 Dec 2026, step 10 part 1; still in one account, behind config `door`, off by default and refused without `store=on` and on a store below version 5):** `store_door.py` (the core's side), `store_door_client.py` (the caller's), `store_door_list.py`,
 `store_door_rights.py`, `store_door_worker.py`, `store_door_wire.py`, `store_door_switch.py`. The socket is `H/run/door.sock`; `/run/factory` comes with step 11.
 
 - **What may be called** is a list by hand: each function with its kind and with what the core checks in its arguments. A store module sends its listed functions itself (`store_door_client.wrap`, its last line), so no command changed.
@@ -1098,6 +1123,8 @@ are, and a command needs no database client. The door is not in the box.
 - **Speed** (`tests/tools/store_door_speed.py`, 41 rounds in turns, medians on a loaded machine, with the rules for rows): a new process's first read 7.1 ms (own connection: 23.9); all of `ccbridge task list` 144 ms against 164 direct. One more read on
   an open line 0.26 ms (own open connection: 0.10), one more change 1.7 ms (0.54).
 - **Tests** with the door: `tests/test_store_door*.py`; with `STORE_TESTS_DOOR=1` every store test whose code is a caller's (commands, panes, rounds) too. `tests/door_case.py` lists with a reason each the files that stay on the direct way (`CORE_FILES`: the core's or the administrator's own work) and the single tests that mean nothing at the door (`NOT_THROUGH_THE_DOOR`). A caller's file that has a database and sends nothing to the door fails that run. The second person there is the one function that asks the kernel, replaced; part 3 repeats it with real accounts.
+- **An older store** (2.3): `ccbridge config door=on` looks at the store's version first and is refused below 5, with nothing written. With the key written by hand the board does not open the socket and says why in its log; commands
+  end with one sentence and never go the direct way, `ccbridge doctor` has a fault row. A store that is away when the board starts is looked at when the first caller comes.
 - **Open:** the runner's own few functions (`claim`, state, end, `now`, spool) and its list of pane hosts (the seam: `store_door_worker.pane_hosts`; until then the core reads the panes' folders of this one account); `recover`, pause and limits per person
   (part 2); approvals, two real accounts (part 3); the core's own account at both ends (`store_door_client._connect` believes only its own uid until step 11).
 
@@ -1399,7 +1426,7 @@ queue merges in a tree of its own, with hooks off, the suite in the box, the tas
 
 ## 4. Import and the way back
 
-`ccbridge store import [--from DIR] [--leave NAME] [--dry-run] [--abort]` (built, step 8a; nobody has run it on real state yet); `--from ~/mac-factory` for the Mac's records (that folder is still empty today).
+`ccbridge store import [--from DIR] [--leave NAME] [--dry-run] [--abort]` (built, step 8a; run on the real state on 27 Dec 2026: 772 tasks, 1,343 jobs and 3,133 messages in 6 s, `store=on` since then; `store off` has run only on copies of a real home); `--from ~/mac-factory` for the Mac's records (that folder is still empty today).
 
 | step | what |
 |---|---|

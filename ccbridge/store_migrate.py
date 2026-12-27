@@ -10,10 +10,13 @@ import hashlib
 import hmac
 import re
 import secrets
+import time
 
 from . import __version__, orch_base, store, store_schema, store_schema_door
 
 LOCK = 0x63636264               # the advisory lock of migrations
+PATIENCE, PAUSE = 10.0, 0.2     # s a migration tries to have its tables; s between two tries
+QUIET = {5: "SHARE ROW EXCLUSIVE"}                              # a migration that changes no table lets readers on; any other: nobody
 RESTORE_POINT = "SELECT pg_create_restore_point('before_migration_v%d')"      # as the superuser, before a migration
 IMPORT_POINT = "SELECT pg_create_restore_point('before_store_import')"
 NAME_RE = re.compile(r"[a-z][a-z0-9_]{0,40}")
@@ -89,8 +92,37 @@ def _door_role(c):
         d.close()
 
 
+class _Busy(Exception):
+    """Somebody holds one of the tables."""
+
+
 def _apply(c, n, sql):
-    """One migration, one transaction; False when another `migrate` was faster."""
+    """One migration, one transaction; False when another `migrate` was faster. It never waits for a table: whoever waits for one stops all that
+    come after, so it asks for all of them at once, lets go, and asks again for `PATIENCE` s."""
+    end = time.monotonic() + PATIENCE
+    while True:
+        try:
+            return _once(c, n, sql)
+        except _Busy:
+            if time.monotonic() >= end:
+                raise store.StoreError(f"migration {n} was not begun, the store stays at version {n - 1}: for {PATIENCE:.0f} s somebody held one of "
+                                       "its tables (a dump, a long job of the store): try again when that is over") from None
+        time.sleep(PAUSE)
+
+
+def _take(k, n):
+    """All tables of the store, or none of them: `_Busy`."""
+    k.execute("SELECT string_agg(format('%I.%I', schemaname, tablename), ', ' ORDER BY tablename) FROM pg_tables WHERE schemaname = 'public'")
+    tables = k.fetchone()[0]
+    if tables:
+        try:
+            k.execute(f"LOCK TABLE {tables} IN {QUIET.get(n, 'ACCESS EXCLUSIVE')} MODE NOWAIT")
+        except store.client().errors.LockNotAvailable:
+            k.connection.rollback()
+            raise _Busy() from None
+
+
+def _once(c, n, sql):
     pg = store.client()
     try:
         k = c.cursor()
@@ -107,6 +139,8 @@ def _apply(c, n, sql):
             return False
         if have != n - 1:
             raise store.StoreError(f"migration {n} needs version {n - 1}, the store is version {have}")
+        _take(k, n)
+        k.execute("SET LOCAL lock_timeout = '2s'")
         k.execute(sql)
         k.execute("INSERT INTO migrations (version, ccbridge) VALUES (%s, %s)", (n, __version__))
         c.commit()

@@ -35,8 +35,9 @@
   separator line naming the reason, so the pane's screen shows the earlier output again.
 - **Context trigger** (config `pane_ctx_restart`, off by default): `termctxrestart` (fresh panes too, mode summary).
 - **Asleep over its own work** (`termasleep.slept`: no watch, its task waits): a fresh pane too, once per episode.
+- **Cut by the usage limit** (`termlimit`): no restart until usage is back, then one per failure, a fresh pane too.
 - **Log**: one JSON line per restart in `~/.ccbridge/term/restarts.jsonl` {"at", "repo", "pane", "reason", "old",
-  "new", "mode", "context_tokens", "trigger": rules | context | asleep, "session" (context), "slept"}; the board's pane entry
+  "new", "mode", "context_tokens", "trigger": rules | context | asleep | usage, "session" (context), "slept", "limited"}; the board's pane entry
   (`marker`) shows the last one. Standard library only."""
 import hashlib
 import json
@@ -48,13 +49,13 @@ import threading
 import time
 from pathlib import Path
 
-from . import (config, eureka_ids, ptyhost, ptymodes, rulepack, termasleep, termctxrestart, termhandoff, termlaunch,
-               termrecord, termscan, termsess, termwait)
+from . import (config, eureka_ids, ptyhost, ptymodes, rulepack, termagents, termasleep, termctxrestart, termhandoff, termlaunch,
+               termlimit, termrecord, termscan, termsess, termwait)
+from .termhandoff import handoff_message
 from .termscan import only_watch, scan as _scan  # noqa: F401 - what runs under a pane
 
 QUIET = 180.0                 # seconds without typing before a restart
 EVERY = 15.0                  # seconds between the board server's rounds
-HANDOFF_MAX = 40000           # characters of a handoff given to the new conversation
 LOG_TAIL = 64 * 1024
 REARM = "rearm.json"          # in the pane dir: a stop ended its armed watch, the next session is told to arm it
 _FP = re.compile(r"[0-9a-f]{16}")
@@ -98,11 +99,11 @@ def stale(rec):
     return rec["rules"] != fingerprint(rec["repo"], rec["pane"]), True
 
 
-def _turn(act):
-    """Why the session with hook record `act` (activity.json, not empty) is in the middle of something, else ""."""
+def _turn(act, d):
+    """Why the session in dir `d` with hook record `act` (activity.json, not empty) is in the middle of something, else ""."""
     if act.get("state") != "idle":
         return "waiting for Ve's answer" if act.get("state") == "waiting" else "turn running"
-    return "subagents running" if act.get("agents") else ""
+    return "subagents running" if termagents.running(d, act) else ""
 
 
 def _background(d):
@@ -158,7 +159,7 @@ def busy(d, ps=True):
     round's outcome (`_last`) names only the first reason it met ("auto restart off", "typed recently"), not what
     runs. One `ps` per read at most (`termscan.one_table`), of a stale pane only (`marker`; `ps` false: none)."""
     act = _json(Path(d) / "activity.json")
-    why = _turn(act) if act else ""
+    why = _turn(act, d) if act else ""
     if not why and _json(Path(d) / "input.json").get("draft") is True:
         why = "unsent input in the pane"
     return why or (_background(d) if ps else "") or ("" if act else None)
@@ -179,8 +180,8 @@ def idle(d, now=None):
     act = _json(Path(d) / "activity.json")
     if not act:
         return False, "no hook signal yet"
-    if _turn(act):
-        return False, _turn(act)
+    if _turn(act, d):
+        return False, _turn(act, d)
     typed = _json(Path(d) / "input.json")
     if isinstance(typed.get("at"), (int, float)) and now - typed["at"] < QUIET:
         return False, "typed recently"
@@ -226,7 +227,9 @@ def last_restart(repo, pane):
 def restart(d, rec, mode, reason, tokens, handoff=None, now=None, cause="rules updated", extra=None):
     """Stop the pane, start it again (`mode` resume | summary) with its old output first; logs (+ `extra`:
     trigger, session). -> the log entry, or why not when the pane is no longer idle (a prompt sent since the check)."""
-    key, repo, pane = rec["key"], rec["repo"], rec["pane"]
+    key, repo, pane, limited = rec["key"], rec["repo"], rec["pane"], (extra or {}).get("limited")
+    if limited:
+        termlimit.apart()
     termscan.renew()
     from . import stopall                      # Stop all: no stop that its start would leave stopped
     ok, why = (False, stopall.line() or "Stop all") if stopall.stopped() else idle(d, now)   # idle again: may be stale
@@ -234,7 +237,7 @@ def restart(d, rec, mode, reason, tokens, handoff=None, now=None, cause="rules u
         return why
     _drop_ask(d, _json(Path(d) / "restart.json"))
     asked = _asked(d)
-    note = rearm(pane, cause, asked, d) if note_watch(d, pane) or (extra or {}).get("slept") else None
+    note = rearm(pane, cause, asked, d) if note_watch(d, pane) or limited or (extra or {}).get("slept") else None
     termsess.stop(key, pane)
     how = "new conversation" + (" with a handoff summary" if mode == "summary" else "")
     sep = _sep(reason, "same conversation" if mode == "resume" else how)
@@ -248,6 +251,7 @@ def restart(d, rec, mode, reason, tokens, handoff=None, now=None, cause="rules u
         entry = {"at": time.time(), "repo": repo, "pane": pane, "reason": reason, "old": rec.get("rules"),
                  "new": new, "mode": mode, "context_tokens": tokens, **(extra or {})}
         termasleep.note(key, pane, (extra or {}).get("slept"))
+        termlimit.spend(d, limited)
         log(entry)
     return entry
 
@@ -328,14 +332,6 @@ def _done(result):
     return "restarted" if isinstance(result, dict) else result
 
 
-def handoff_message(path, text, why="its rules changed"):
-    if len(text) > HANDOFF_MAX:
-        text = text[:HANDOFF_MAX] + f"\n[handoff cut at {HANDOFF_MAX} characters; the whole file: {path}]"
-    return (f"[ccbridge] This pane was restarted because {why}. The previous conversation was long, so "
-            f"this is a new one; your previous session wrote this handoff ({path}):\n\n{text}\n\n"
-            f"Continue from it under the current rules.")
-
-
 def check_pane(d, cfg, now=None):
     """One round for the pane in dir `d`: -> what happened ("fresh", "restarted", "asked", or why it waits)."""
     now = time.time() if now is None else now
@@ -351,8 +347,9 @@ def check_pane(d, cfg, now=None):
         rec["rules"] = "unknown"                   # no fingerprint (any process of the pane can write it): stale
     ask = _json(Path(d) / "restart.json")
     limit = termctxrestart.threshold(cfg, repo, pane)
-    slept = termasleep.slept(d, key, pane, cfg, now)
-    why = _blocked(rec, key, pane, repo, cfg, limit is not None or bool(slept))
+    waits, limited = termlimit.look(d, key, pane, cfg)
+    slept = {} if waits else termasleep.slept(d, key, pane, cfg, now)
+    why = _blocked(rec, key, pane, repo, cfg, limit is not None or bool(slept or limited or waits)) or waits
     ok = not why
     if ok:
         ok, why = idle(d, now)
@@ -363,15 +360,16 @@ def check_pane(d, cfg, now=None):
     from . import termctx
     tokens = termctx.usage(repo, pane).get("context_tokens")
     sid = termctx.session_id(repo, pane) if limit else None
-    rules, hit = limit is None and not slept or stale(rec)[0], termctxrestart.due(limit, tokens, key, pane, sid)
-    if not rules and not hit and not slept:        # fresh, below the threshold (or this conversation fell back)
+    rules, hit = limit is None and not slept and not limited or stale(rec)[0], termctxrestart.due(limit, tokens, key, pane, sid)
+    if not (rules or hit or slept or limited):      # fresh, below the threshold (or this conversation fell back)
         if ask or str(d) in termhandoff._procs:
             _drop_ask(d, ask)
         return "fresh"
     reason = "; ".join(x for x in (rules and f"rules updated ({rec['rules']} -> {fingerprint(repo, pane)})",
-                                   hit and f"context >= {limit}", slept and "asleep over its own work") if x)
-    cause, trigger, because = termasleep.words(rules, hit)
-    kw = {"cause": cause, "extra": {"trigger": trigger, **({"session": sid} if hit else {}), **({"slept": slept} if slept else {})}}
+                                   hit and f"context >= {limit}", limited and "usage is back", slept and "asleep over its own work") if x)
+    cause, trigger, because = termlimit.WORDS if limited and not rules and not hit else termasleep.words(rules, hit)
+    kw = {"cause": cause, "extra": {"trigger": trigger, **({"session": sid} if hit else {}), **({"slept": slept} if slept else {}),
+                                                     **({"limited": limited} if limited else {})}}
 
     def fallback(why):                             # --resume keeps the big context: never again in this conversation
         got = restart(d, rec, "resume", f"{reason}; no handoff ({why})", tokens, now=now, **kw)
@@ -411,6 +409,7 @@ def check_all(cfg=None):
     out = {}
     termasleep.sample(cfg)
     with _round, termscan.one_table():
+        termlimit.step(cfg)
         for sub in sorted(termsess.term_dir().iterdir()):
             rec = _json(sub / "started.json") if sub.is_dir() else {}
             if not rec.get("key") or not isinstance(rec["key"], str) or not eureka_ids.valid(rec.get("pane")):

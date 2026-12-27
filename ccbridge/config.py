@@ -37,11 +37,11 @@ DEFAULTS = {       # a `~/<repo>` of siblings.REPOS: the folder beside the main 
     "finish_exclude": [".codex/", "AGENTS.md", ".agents/"], "trusted_filters": ["lfs"],     # gitsafe.py: git filters that may run on a worker's tree
     "frozen_source": "~/labhand",       # repo whose beacon/ and labhand/ `ccbridge refresh-frozen` copies
     "term_chrome": True, "pane_fullscreen": True, "pane_scroll_speed": 6,   # Claude panes start with `--chrome` (Claude in Chrome); in the fullscreen renderer (termlaunch.SCREEN); lines per wheel notch there (termscroll)
-    "pane_auto_restart": True,          # a Claude pane whose rules changed restarts by itself once idle (termrestart)
+    "pane_auto_restart": True, "pane_usage_probe": True,   # a Claude pane whose rules changed restarts by itself once idle (termrestart); one at the usage limit: a small probe asks if usage is back (termlimit)
     "term_notify": True,                # a macOS notification when a Claude pane waits for Ve's answer (termnotify)
     "term_notify_idle": True,           # ... and when a repo has gone quiet (termidle); term_notify false: neither
     "pane_resume_max_tokens": 150_000,  # ... resuming its conversation below this context, else a handoff summary
-    "pane_ctx_restart": {},             # REQ-22: repo / <repo>:<pane> -> tokens: idle summary restart (termctxrestart)
+    "pane_ctx_restart": {}, "pane_autocompact": "183k",   # REQ-22: repo / <repo>:<pane> -> tokens: idle summary restart (termctxrestart); the panes' `--autocompact`: they compact at about 150k (autocompact)
     "lean_starts": True, "worker_chrome": False, "api_billing": False, "api_share": 100, "api_day_usd_max": 50, "api_job_usd_max": 10,   # lean_starts: leave out what a role never uses (`leanstart.py`); workers' Chrome (never lab) / API billing (`billing.py`), its share in %, USD per day and per job (`apiday.py`)
     "worker_mcp_trim": True,            # workers load only the MCP servers their task needs, schemas deferred (runner)
     "worker_bash_max_output": {},        # repo name -> 4000..128000 chars: bashOutputMaxChars in that repo's workers
@@ -105,7 +105,7 @@ DEFAULTS = {       # a `~/<repo>` of siblings.REPOS: the folder beside the main 
     "recover_interrupt_window_s": 600, "hold_health": {}, "hold_health_vm": {}, "boot_panes_max": 2, "boot_min_gap_min": 30, "boot_crash_resume_max": 1,
     "boot_swap_free_min_mb": 2048, "boot_mem_free_min_pct": 15, "boot_start_spacing_s": 120, "boot_hold_min": 3, "boot_wake_plan_h": 24,
     "plugins": {"mast": "~/ccbridge-mast", "tokaudit": "~/ccbridge-tokaudit"},   # dirs of ccbridge_<name>/ (ext.py); never env
-    "person": "", "store": "off", "store_off": "", "door": "off", "box": "off", "job_units": "off", "box_tools": [], "test_env": [], "ntfy_topic": "", "ntfy_server": "https://ntfy.sh", "keep_awake": True, "prometheus_url": "http://127.0.0.1:9090", "support_model_url": "", "metrics_otlp_url": "", "traces_otlp_url": "", "traces_page_url": "",   # webmachine; store.py: on = PostgreSQL, off = files; the last three: `otlp` ("" = off, loopback only), the board's link; G-16 C ntfy ("" = off), Mac kept awake
+    "person": "", "ask_queue": "off", "store": "off", "store_off": "", "door": "off", "box": "off", "job_units": "off", "box_tools": [], "test_env": [], "ntfy_topic": "", "ntfy_server": "https://ntfy.sh", "keep_awake": True, "prometheus_url": "http://127.0.0.1:9090", "support_model_url": "", "metrics_otlp_url": "", "traces_otlp_url": "", "traces_page_url": "",   # webmachine; store.py: on = PostgreSQL, off = files; store_off: written by `ccbridge store off` alone (store_back.last); the last three: `otlp` ("" = off, loopback only), the board's link; G-16 C ntfy ("" = off), Mac kept awake
 }
 
 USAGE_KEYS = tuple(k for k in DEFAULTS if k.startswith("usage_"))
@@ -290,7 +290,7 @@ def validate(cfg):
     if bad is not None:
         raise SystemExit(f"ccbridge: pane_ctx_restart{' key ' + repr(bad) if bad else ''} must be an object: repo or "
                          f"<repo>:<pane> -> tokens >= {CTX_MIN} | false | a non-empty {{\"YYYY-MM-DD\": tokens | false}}")
-    for key in ("term_chrome", "pane_fullscreen", "worker_chrome", "pane_auto_restart", "term_notify", "term_notify_idle", "review_late_rounds",
+    for key in ("term_chrome", "pane_fullscreen", "worker_chrome", "pane_auto_restart", "pane_usage_probe", "term_notify", "term_notify_idle", "review_late_rounds",
                 "worker_mcp_trim", "worker_claudeai_connectors", "log_lint", "helpers_read", "api_billing", "keep_awake", "lab_free_mode", "lean_starts", "pane_next_plan"):
         if not isinstance(cfg[key], bool):
             raise SystemExit(f"ccbridge: {key} must be true or false")
@@ -326,9 +326,9 @@ def validate(cfg):
     if isinstance(rl, bool) or not isinstance(rl, int) or rl < 1 or not isinstance(rp, dict) or not all(
             isinstance(v, list) and all(isinstance(g, str) and g for g in v) for v in rp.values()):
         raise SystemExit("ccbridge: review_min_lines must be a whole number >= 1, review_risk_paths an object: repo name -> a list of path globs")
-    from . import apiday, box, commit_author, ext, helper_quiet, jobunit, localmodel, orch_headsup, overview_watch, resources, small_path, store, store_door_switch, suite_scope, termscroll, traceon, webmachine        # late: they import config
+    from . import apiday, askq_phase, autocompact, box, commit_author, ext, helper_quiet, jobunit, localmodel, orch_headsup, overview_watch, resources, small_path, store, store_door_switch, suite_scope, termscroll, traceon, webmachine        # late: they import config
     ext.validate_plugins(cfg)
-    for m in (resources, orch_headsup, overview_watch, traceon, store, store_door_switch, box, commit_author, helper_quiet, jobunit, localmodel, small_path, suite_scope, termscroll, webmachine, apiday):
+    for m in (resources, orch_headsup, overview_watch, traceon, store, store_door_switch, box, commit_author, helper_quiet, jobunit, localmodel, small_path, suite_scope, termscroll, webmachine, apiday, autocompact, askq_phase):
         m.check_config(cfg)
     for key in ("worktree_links", "commit_trailers", "finish_exclude", "merge_shortlist", "test_env", "trusted_filters"):
         if not isinstance(cfg[key], list) or not all(isinstance(x, str) for x in cfg[key]):

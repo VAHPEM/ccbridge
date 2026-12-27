@@ -27,7 +27,7 @@ import fcntl
 import os
 import time
 
-from . import billing, digest, orch_auto, orch_trigger, pause, review_check, review_need, review_steps, small_path, \
+from . import billing, digest, model_table, orch_auto, orch_trigger, pause, review_check, review_need, review_steps, small_path, \
     stopall, tasks, watch_round
 from .orch_base import OrchestratorError, ledger_state
 
@@ -197,7 +197,7 @@ def next_of(cfg, t, ts, s=None):
 
 def _review(cfg, t, need):
     since = need["rev"] if need["kind"] == "fix" else ""
-    cmd = f"ccbridge review new {t.id}" + (f" --since-review {since}" if since else "")
+    cmd = model_table.review_cmd(cfg, t, since)
 
     def go(again, window):
         from . import orchestrator

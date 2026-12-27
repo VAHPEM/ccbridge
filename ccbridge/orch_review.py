@@ -11,7 +11,7 @@ import re
 import shlex
 import shutil
 
-from . import box, config, jobs, ledgerio, localmodel, orch_owner, review_check, review_need, review_snap, review_steps, tasks, testenv_broker
+from . import box, config, jobs, ledgerio, localmodel, model_table, orch_owner, review_check, review_need, review_snap, review_steps, tasks, testenv_broker
 from .orch_base import OperationFailed, OrchestratorError, refuse_inside_worker
 from .orch_finish import droppings_in, finish_task
 from .orch_problems import _norm, _state, add_problem, set_verify
@@ -114,19 +114,21 @@ def review_checklist(steps=()):
     return CHECKLIST.format(checker=checker) + (STEPS_LINE.format(checker=checker, ids=" ".join(steps)) if steps else "")
 
 
-def review_new(cfg, impl, focus="", tests=(), model="", window=True, base="", since_review=None, billing=None):
+def review_new(cfg, impl, focus="", tests=(), model="", window=True, base="", since_review=None, billing=None, model_why=""):
     """`ccbridge review new`: create and start the review task of `impl` (`base`: review the joined change since
-    that commit; `since_review`: the review task whose fix round to review). -> (task, report lines)."""
+    that commit; `since_review`: the review task whose fix round to review). No `model`: the table picks it
+    (`model_table.for_review`). -> (task, report lines)."""
     refuse_inside_worker()
     _open_impl(impl)
     if base and since_review:
         raise OrchestratorError("refused: --base and --since-review exclude each other; nothing was created")
+    model_table.allow(model, {"review_of": impl.id})
     try:
-        localmodel.not_for_review(model)
         base = review_need.check_base(impl, base) if base else ""
         since = review_need.check_since(cfg, impl, since_review) if since_review else None
     except ValueError as e:
         raise OrchestratorError(f"refused: {e}; nothing was created")
+    model, model_why = model_table.for_review(cfg, impl, model, model_why, base, since["rev"] if since else "", focus)
     d, title = impl.data, f"Review {impl.id}"
     rid = _free_id(impl, title)
     if since:
@@ -146,7 +148,7 @@ def review_new(cfg, impl, focus="", tests=(), model="", window=True, base="", si
     owner = orch_owner.effective_owner(impl)      # the review belongs to the reviewed task's owner, not the caller
     try:
         t, lines = create_task(cfg, d.get("repo") or d["workdir"], title, spec, review_checklist(ids), worktree_mode="yes",
-                               model=model or "", window=window, plan=d.get("plan"), no_ab=True, task_id=rid,
+                               model=model, model_why=model_why, window=window, plan=d.get("plan"), no_ab=True, task_id=rid,
                                extra={"review_of": impl.id, **({"owner": owner} if owner else {}),
                                       **({"review_base": base} if base else {}),
                                       **({"review_since": since["rev"]} if since else {}),
@@ -156,7 +158,7 @@ def review_new(cfg, impl, focus="", tests=(), model="", window=True, base="", si
             review_snap.drop(impl, rid)
         raise
     what = f" of the change since {base[:12]}" if base else f" of the fix round since {since['rev']}" if since else ""
-    impl.log_decision("review new", t.id, f"independent review {t.id}{what} started" + (
+    impl.log_decision("review new", t.id, f"independent review {t.id}{what} started on {model} ({model_why or model_table.NO_WHY})" + (
         f" (focus: {focus.strip()[:200]})" if focus else ""), "review loop")
     return t, lines + said + [f"review of {impl.id}: when it ends, `ccbridge review apply {impl.id} --review {t.id}`"]
 

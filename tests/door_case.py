@@ -52,7 +52,7 @@ _IMPORT = "`store import` and what it reads: the administrator's, with the passw
 _OFF = "`store off` and the way back: the administrator's, with the password; that it closes the door: `test_store_door_off`"
 _BACKUP = "the backup and its trial: the administrator's, with the password"
 CORE_FILES = {                      # files whose code under test is the core's own work, so they stay on the direct way with `STORE_TESTS_DOOR=1`
-    "test_store_backup": _BACKUP, "test_store_import_crash": _IMPORT, "test_store_import_load": _IMPORT, "test_store_import_people": _IMPORT,
+    "test_store_backup": _BACKUP, "test_store_import_command": _IMPORT, "test_store_import_crash": _IMPORT, "test_store_import_load": _IMPORT, "test_store_import_people": _IMPORT,
     "test_store_import_rules": _IMPORT, "test_store_import_trip": _IMPORT, "test_store_import_unlisted": _IMPORT,
     "test_store_jobs_recover": "`ccbridge recover` after a restart: a process of the core's",
     "test_store_jobs_units": "a job's runner in its unit: the core's until part 2 of step 10",

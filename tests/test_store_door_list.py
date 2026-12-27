@@ -140,7 +140,7 @@ def test_store_door_list_every_listed_module_sends():
 
 # the core's own processes and the administrator's commands: they have the password (`store_door_switch`)
 DIRECT = {"store_door", "store_backup", "store_drill", "store_older", "store_quiet", "store_import", "store_load", "store_load_more", "store_foreign",
-          "store_export", "store_migrate", "store_setup", "store_live", "store_jobrun", "store_jobwriter", "store_schema"}
+          "store_export", "store_migrate", "store_setup", "store_live", "store_jobrun", "store_jobwriter", "store_schema", "store_version"}
 
 
 def round_the_list(texts):

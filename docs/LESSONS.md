@@ -1,7 +1,8 @@
 # Lessons: traps that cost a run, and what prevents them now
 
 Read before writing tests or verifies, safety or path checks, PTY / Terminal code, board start or macOS privacy work,
-or splitting a run into parallel tasks. One section per trap. Add one only when it changes how the next worker works (a one-off bug belongs in its test).
+or splitting a run into parallel tasks. One section per trap.
+A new lesson goes into the section of the same subject in `docs/LESSONS.md`; a new section only when none fits; old lessons are not rewritten. Add one only when it changes how the next worker works (a one-off bug belongs in its test).
 
 ## Tests must be hermetic
 - **Trap:** a test or demo reaches the real `~/.ccbridge`, `~/.claude` or HOME.
@@ -24,12 +25,16 @@ or splitting a run into parallel tasks. One section per trap. Add one only when 
   the new test file followed by `tests/test_run_parallel.py`.
 
 ## Timing tests under CPU load
+- **Rule: `python3 tests/steady.py FILE...` on every test file you add or change that waits, starts processes or counts.** It runs
+  them again and again on 2 crowded CPUs, together in changed order and side by side, and names what turned red.
 - **Trap:** a sleep or a tight wall-clock bound that passes alone and fails when the suite runs in parallel.
 - **Showed up:** load-sensitive timeout tests; a PTY stop that took 0.7-3 s alone took 5.5 s at a load average around 40.
 - **Rule:** wait on an event (`tests/timing_gate/`: `gate` / `gate_env`, `mark_env`), never on a sleep; assert on what
   happened (an exit code, a file), keeping a wall bound only to catch a hang. Re-run a suspected load flake once
   before treating it as a bug.
   Example (10 Dec): `test_log_orch_api_page_of_10000_under_50ms` failed at load ~16, passed alone.
+- **Trap:** a test repaired against load can become too weak. A longer wait must stay below every other end of the same thing (a pane's
+  own `sleep 60`, a shipped limit of 30 s); CPU time misses work that waits (a sleep, a lock, a query): `tests/ownclock.py` counts it.
 - **Showed up:** `tests/test_term_ptyhost.py::TestPtyHost::test_exit_code_reported` failed once in a whole suite under
   load (status `('running', None)` instead of `('exited', 7)`) and passed 5 of 5 alone: a candidate for
   `tests/timing_gate/`. Not fixed in the 5-6 Dec run.
@@ -149,6 +154,11 @@ or splitting a run into parallel tasks. One section per trap. Add one only when 
   "A/B g5-1: arm sonnet"); `task new --model` or `--set` of an arm's key means no arm, but a task that must run on the
   default model (security, design, review, research, docs) takes `--no-ab`.
 - A review of a diff that touches no invariant, security check or design question is mechanical: run it on Sonnet. Opus only for security / design reviews.
+- **Trap:** taking `--autocompact` for the point where Claude Code compacts. It is the window: the compaction comes about 33,000 tokens below the number
+  (`ccbridge/autocompact.py`).
+- **Showed up:** old panes (window 400,000) compacted at 366,000 to 368,000; panes started with `183k` compact at 150,000 to 155,000 (8 seen on 27 Dec).
+- **Now:** config `pane_autocompact` is `183k`, for compaction at about 150,000.
+- **Rule:** measure where it happens (the `compact_boundary` lines of a real transcript) before a number goes into a config key.
 
 ## Checklist verifies
 - **Trap:** a verify that already passes proves nothing; a suite-running verify that is cut off.
@@ -374,6 +384,18 @@ Gone since 26 Dec 2026: the board on a Mac, its LaunchAgent and the port. The ru
 - **Showed up:** 25 Dec 2026: a pane answered Ve and ended its turn with no watch; seven tasks waited up to 78 minutes.
 - **Rule:** the Stop hook refuses such an end once, and a pane that slept in spite of it is restarted once per episode
   (`termasleep`; tests `turn_end_unwatched`, `asleep_restart`).
+
+## A "once" spent while it cannot help is lost
+- **Trap:** a pane asleep over its own work was restarted once per episode, also with no usage left: its first turn failed
+  at once, the episode counted as handled, and nothing started it when usage was back.
+- **Trap:** a list kept by start and stop events alone. No SubagentStop came for four killed or failed subagents, so their
+  pane was "busy" for ever.
+- **Trap:** advice nobody can follow: at the limit Claude Code opens a menu, so there is no input line to type into, and a
+  pane with current rules has no Restart button.
+- **Trap:** a proof kept for ever. A pane held by a draft was started on it an hour later, when usage was gone again (review).
+- **Showed up:** 27 Dec 2026: usage came back at 01:24, before the reset time in the message; nine panes stood on.
+- **Rule:** spend a single try only once its condition is proven by a later success, never by a named time, and until the next failure only; check an event
+  list against the program's own record, in doubt "busy" (`termlimit`, `termagents`; `tests/test_usage_back.py`).
 
 ## A re-armed `ccbridge watch` repeats what was already handled
 - **Trap:** treating each line of a new watch as news.
@@ -673,7 +695,9 @@ Gone since 26 Dec 2026: the board on a Mac, its LaunchAgent and the port. The ru
 
 ## A new module: the file map and the size caps
 - **Trap:** a new `ccbridge/*.py` missing from CLAUDE.md's map, or CLAUDE.md over its byte limit (`tests/test_claude_md.py`). The whole suite caught both, twice, because main's CLAUDE.md grew between the task's base and the merge.
-- **Rule (since 2026-12-25):** the map is `docs/MAP.md`, without a cap: add the module's row there and in `docs/ARCHITECTURE.md` in the same change. CLAUDE.md holds at most 3,800 characters, only what every session needs; a rule for one area goes to `.claude/rules/<area>.md` (`paths:`, at most 2,500 characters). Older entries here that speak of the CLAUDE.md map or its 12288 bytes describe the time before that.
+- **Rule (since 2026-12-25):** the map is `docs/MAP.md`, without a cap: add the module's row there and a heading in its area's file in `docs/map/` in the same change. CLAUDE.md holds at most 3,800 characters, only what every session needs; a rule for one area goes to `.claude/rules/<area>.md` (`paths:`, at most 2,500 characters). Older entries here that speak of the CLAUDE.md map or its 12288 bytes describe the time before that.
+- **Trap:** the full file map was one table with rows of up to 9,900 characters: `rg` for one name put a whole row into the context.
+- **Rule:** the table is now `docs/map/<area>.md`, one `##` heading per module; `docs/ARCHITECTURE.md` gets no row.
 
 ## Parallel-runner load flakes
 - **Trap:** under `tests/run_parallel.py` (10 workers, load ~20-27) three tests fail intermittently and pass alone: `test_term_ptyhost.py::TestPtyHost`, `test_term_api.py::TestLauncher`, `test_eureka_pane.py::Endpoint::test_eureka_restart_new_host_alone_has_the_role`.
@@ -769,6 +793,11 @@ Gone since 26 Dec 2026: the board on a Mac, its LaunchAgent and the port. The ru
   across a call that takes it again (`abandon_task` updates `task.json`: deadlock). Release the claim on failure so the
   next round retries; expire a stale claim (dead pid, or older than `CLAIM_MAX_AGE`). See `orch_reqclose._claim` and
   `test_concurrent_cancel_and_tick_abandon_once`.
+- **Trap:** "put the old value back" computed instead of read. `localmodel.fit` changes a run's session limit to fit another model, and later put back what
+  the config would give, not what the run had.
+- **Showed up:** a limit set by hand was lost, silently.
+- **Now:** it reads the run's own value first (`test_model_table_lost_claim_keeps_a_limit_set_by_hand`).
+- **Rule:** what will be put back is read from the place that will be changed, before the change.
 
 ## Mast repo-test mode (G-9b, 2026-12-07): moved with the plugin to `~/ccbridge-mast` docs/LESSONS.md
 
@@ -915,7 +944,8 @@ Gone since 26 Dec 2026: the board on a Mac, its LaunchAgent and the port. The ru
 - **Fix:** G-11 I: StopFailure keeps `failed` (+ a short `failed_error`) until the next start / prompt / Stop; a live
   pane idle `termidle.STUCK_AFTER` s after one is an attention item ("last turn cut by an API error"), once per failed
   turn; `ccbridge eureka restart --repo R` restarts the Eureka pane (the page's op, logged as from the CLI). Panes 1-6:
-  Ve types or presses Restart (ccbridge never types). Nothing retries by itself.
+  Ve types, or Stop then Start (ccbridge never types). Nothing retries by itself, but a turn cut by the usage limit
+  (`termlimit`, 27 Dec).
 - **Rule:** a hook event that ends a turn badly needs its own trace in the state file; "idle" alone hides it.
 
 ## Cutting `race` and `refresh-graphs` (2026-12-07)
@@ -1088,6 +1118,12 @@ How Terminal.app starts, keeps and names windows (macOS): `docs/macos/LESSONS.md
   fingerprint covers the plugin files (`graphserver.plugin_files` / `fingerprint`), so a change of config `plugins`
   needs a board restart. After the 14a9f53 merge `doctor` said "board started by launchd: no"; the kickstart in "Server-side
   changes need a board restart" fixed it.
+- **Trap:** a state asked from a file that the store has replaced. With the PostgreSQL store on, a job's `meta.json` is no longer written, and the
+  token-audit plugin still asked whether that file exists.
+- **Showed up:** it called every finished audit job lost and dropped its result. Its tests ran with the store off.
+- **Now:** it asks the job (`job.known`).
+- **Rule:** a plugin asks `jobs.Job`, never for a file of the job's folder. When a storage changes, search the plugin repositories for the old file
+  names too, and test them with the store on.
 
 ## A test that rebuilds a child's environment must keep the plugin checkouts
 - **Trap:** the fake launchctl in `tests/test_board_launchd.py` starts the board with only the plist's environment.
@@ -1100,6 +1136,14 @@ How Terminal.app starts, keeps and names windows (macOS): `docs/macos/LESSONS.md
 - **Trap:** splitting files into another repo from a copy. **Showed up:** main changed `plugins/mast/tests/...`
   (ec07d2a) after the copy, and the copy failed on 3.9. **Rule:** re-sync moved files against main right before the
   merge (a verify that compares them), and run them on `/usr/bin/python3` too.
+- **Trap:** moving a big table (the file map) while other tasks still write into it.
+- **Showed up:** the move waited behind other merges, and each brought new rows into the old table. What still failed the merge batch: a temp folder
+  without an owner. The new test took a base class from another test file, which made its folder shared code; `tests/test_tmp_leaks.py` refuses that,
+  and `tests/premerge.py` does not run that file.
+- **Now:** a script does the whole move and can run again (`tests/tools/filemap_split.py`, `--carry` for a branch's own rows), with a check that compares
+  the words row by row (`--check REV`). Each join was a new run, no repair by hand.
+- **Rule:** a move that has to wait is such a script, not a hand edit. A test that makes a temp folder uses `tests/tmp_owner.py`; who writes one, or takes
+  a base class or helper from another test file, runs `tests/test_tmp_leaks.py` before the last candidate.
 
 ## Bringing main into a worktree with no commit of its own
 - **Rule:** the worker runs `git stash; git merge --ff-only main; git stash pop --index`. `task continue` refuses
@@ -2249,3 +2293,16 @@ Beside "A shared /tmp runs out of inodes, not of bytes" (above); the private one
 - **Trap:** the number in `/proc/<pid>/ns/mnt` goes to the next namespace as soon as the old one is gone. "Nobody is in it" met a parallel test's
   new box: 17 of 180 runs red, six at a time, then 0 of 180. **Rule:** hold the namespace's file open for as long as you compare its number.
 - **Trap:** a test file started with `&` in a shell script has SIGINT ignored: a Ctrl-C test is red there, and nowhere else.
+
+## A command that only its inner function's tests knew (27 Dec 2026)
+- **What happened:** the first real `ccbridge store import` stopped with an AttributeError before its first row: `cmd_import` took a constant from the
+  wrong module, and dropped `--take` and `--keep`. Every test and rehearsal had called `store_import.run`.
+- **Now:** `tests/test_store_import_command.py` runs the command with a stand-in `docker`, and checks that every `module.NAME` a store module takes from
+  another exists. **Rule:** a command needs a test through `cli.main`, and a rehearsal types the command a person will type.
+- **Rule:** asking `ps` for one pid on Linux, use `-q`, not `-p`: procps reads every process of the machine for `-p` (63 ms CPU vs 2 ms), same columns; macOS has no `-q`, so the flag follows `sys.platform`.
+
+## A bind onto a path that is itself a link (27 Dec 2026)
+- **Trap:** bwrap cannot mount on a link that is already in the box.
+- **Showed up:** a repository whose `.venv` is a link did not start in the box.
+- **Now:** `ccbridge/box_bind.py` says where a bind lands (`places`) and passes bwrap's last words on (`last_words`); `tests/test_box_venv_link.py`.
+- **Rule:** a path that goes into the box may be a link: take where to bind it from `box_bind.places`.

@@ -369,10 +369,17 @@ class TestSleepAsleepLabel(EurekaBase):
         self.assertIn("ci green", r["sleep"]["text"])
 
     def test_asleep_label_gone_when_awake_by_time_and_etag_moves(self):
-        self.reqdoc("REQ-1", sleep=self.sleep(until="x", until_ts=time.time() + 2))
+        now = [time.time()]                           # the sleep's clock: held, however long a request takes
+        with mock.patch.object(webeureka.eureka_sleep, "time", mock.Mock(wraps=time, time=lambda: now[0])):
+            self.awake_by_time(now)
+
+    def awake_by_time(self, now):
+        self.reqdoc("REQ-1", sleep=self.sleep(until="x", until_ts=now[0] + 2))
         st, h, _ = self.req("/api/eureka.json")
         self.assertIsNotNone(self.reqs()["REQ-1"]["sleep"])
-        time.sleep(2.2)                               # no file changed
+        now[0] += 1.9
+        self.assertIsNotNone(self.reqs()["REQ-1"]["sleep"])
+        now[0] += 0.2                                 # no file changed
         st2, h2, _ = self.req("/api/eureka.json")
         self.assertIsNone(self.reqs()["REQ-1"]["sleep"])
         self.assertNotEqual(h.get("etag"), h2.get("etag"))

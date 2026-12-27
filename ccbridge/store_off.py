@@ -85,10 +85,10 @@ def run(keep=(), say=print):
 def _halves(name):
     """The brake's private halves are in `pause.json` and `stopall.json` again. Left here, the next import would keep them for its own."""
     there = [f.name for f in (store_brake._path(store_load_more.spec(p), "private", store_load.WHO) for p in BRAKE) if os.path.lexists(f)]
-    if any(os.path.lexists(os.path.join(_home(), name, f)) for f in there):
-        name = store_back.today(_home(), "replaced")            # a run that died had put them aside, the next one made them again: the first ones stay
-    for f in there:
-        _aside(name, f)
+    new = store_back.today(_home(), "replaced")
+    for f in there:                                             # each by itself: `store import --keep` reads the folder `name` alone
+        taken = os.path.lexists(os.path.join(_home(), name, f)) # a run that died had put it aside, the next one made it again: the first one stays
+        _aside(new if taken else name, f)
 
 
 def _back(h, keep, say, aside):

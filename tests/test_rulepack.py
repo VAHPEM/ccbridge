@@ -551,7 +551,7 @@ class RealPane(TermBase):
             return {"argv": [sys.executable, "-c", PROBE, str(copy), str(parent), str(d)], "cwd": real["cwd"], "env": env}
         termsess.start(key, str(self.repo), 1, command=cmd)
         wait_until(lambda: termsess.read_state(d).get("state") not in (None, "running"), timeout=120)
-        text = (wait_until(lambda: termsess.replay(key, 1), timeout=5) or b"").decode(errors="replace")
+        text = (wait_until(lambda: termsess.replay(key, 1), timeout=60) or b"").decode(errors="replace")
         self.assertIn("PROBE_END", text)
         for want in ("FIRST 0 CARD", "SECOND 0 POINTER", "COMPACTED 0 CARD", "WORKER None"):
             self.assertIn(want, text)

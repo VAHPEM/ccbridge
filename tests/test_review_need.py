@@ -16,7 +16,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from test_review_loop import ReviewBase  # noqa: E402
 from test_tasks import git  # noqa: E402
 
-from ccbridge import config, review_need, tasks  # noqa: E402
+from ccbridge import config, model_table, review_need, tasks  # noqa: E402
 
 CFG = {"review_min_lines": 100, "review_risk_paths": config.DEFAULTS["review_risk_paths"], "finish_exclude": []}
 
@@ -151,7 +151,7 @@ class TestWarn(NeedBase):
         t = self.settled_task()
         self.assertNotIn("review needed", self.cc("tick").stdout)        # nothing changed yet
         self.change(t, 120)
-        want = f"review needed ({120 + W} changed lines) -> ccbridge review new {t.id}"
+        want = f"review needed ({120 + W} changed lines) -> {model_table.review_cmd(config.load(), t)}"
         out = self.cc("tick").stdout
         self.assertEqual(out.count(want), 1, out)
         self.assertIn("all problems settled", out)                         # the task's own attention stays
@@ -203,7 +203,7 @@ class TestWarn(NeedBase):
             out = orch_merge.enqueue(t, config.load())
         upd.assert_called_once()                                            # queued all the same
         self.assertEqual(out[-1], f"WARNING (not blocking): {t.id}: review needed ({130 + W} changed lines) -> "
-                                  f"ccbridge review new {t.id}")
+                                  f"{model_table.review_cmd(config.load(), t)}")
 
 
 class TestSkip(NeedBase):
@@ -240,8 +240,8 @@ class TestDelta(NeedBase):
         self.change(t, 10, "fix.py")                                         # a small fix round: no line
         self.assertNotIn("fix round", self.cc("board").stdout)
         self.change(t, 110, "fix.py")
-        want = f"fix round needs review (110 changed lines since {rev.id}) -> ccbridge review new {t.id} " \
-               f"--since-review {rev.id}"
+        want = f"fix round needs review (110 changed lines since {rev.id}) -> " \
+               f"{model_table.review_cmd(config.load(), t, rev.id)}"
         self.assertIn(want, self.cc("tick").stdout)
         self.assertEqual([x for x in self.watch_lines() if "fix round" in x], [f"{t.id}: {want}"])
 

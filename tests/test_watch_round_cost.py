@@ -509,8 +509,9 @@ def test_a_watch_whose_starter_lives_goes_on(home):
     starter(home, f'"$PY" -c "$RUN" "$OUT/a" {args} > "$OUT/out_bg" 2>&1 & wait $!; echo $? > "$OUT/rc_bg"\n'
                   f'{{ "$PY" -c "$RUN" "$OUT/b" {args}; echo $? > "$OUT/rc_pipe.t"; }} 2>&1 | cat > "$OUT/out_pipe"\n'
                   'mv "$OUT/rc_pipe.t" "$OUT/rc_pipe"')
-    starter(home, f'exec "$PY" -c "$RUN" "$OUT/c" {args} > "$OUT/out_launchd" 2>&1')
+    launchd = starter(home, f'exec "$PY" -c "$RUN" "$OUT/c" {args} > "$OUT/out_launchd" 2>&1')
     until((home.tmp / "rc_pipe").exists, 120)
+    until(lambda: not alive(launchd), 120)                  # it may begin after the others: all it says is there at its end
     assert (home.tmp / "rc_bg").read_text() == (home.tmp / "rc_pipe").read_text() == "0\n"
     for name in ("bg", "pipe", "launchd"):
         assert "is gone" not in (home.tmp / f"out_{name}").read_text()

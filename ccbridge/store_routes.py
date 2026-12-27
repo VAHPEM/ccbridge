@@ -2,7 +2,7 @@
 """Which model builds a task (docs/design/STORE.md 2.1, table `routes`; step 5b): one row per choice, only with config `store` on.
 
 - **The choice** is written before a job starts, in the transaction that saves the task (`first`) or changes its model (`again`): the model,
-  who chose (`rule`: the config's default, an A/B arm, the short path; `ve`: a person's own shell; `orchestrator`) and why, and what the
+  who chose (`rule`: the config's default, an A/B arm, the short path; `ve`: a person's own shell; `orchestrator`) and why (`model_why`, `model_table`), and what the
   choice was made from (`doc`). No model named: `default`, Claude Code's own.
 - **`used`** when the job's runner is up (`started`): the model the job was started with.
 - **The rest** when the task ends (`end`) or the next choice is made. `passed`: true for a task that is done; false when a proposal of this
@@ -27,11 +27,11 @@ def _choice(d, asked, actor_is_person):
     """(chosen_by, reason) of a new task's model. `asked`: what `--model` said."""
     arm = next((a for a in d.get("ab_all") or [] if (a.get("applied") or {}).get("model")), None)
     if arm:
-        return "rule", f"A/B experiment {arm.get('experiment')}: arm {arm.get('arm')}"
+        return "rule", d.get("model_why") or f"A/B experiment {arm.get('experiment')}: arm {arm.get('arm')}"
     why = (d.get("small") or {}).get("model_why")
     if asked and why in (None, "--model"):
-        return "ve" if actor_is_person else "orchestrator", "--model"
-    return "rule", f"the short path: {why}" if why else "the config's default" if d.get("model") else "nothing named one: Claude Code's own default"
+        return "ve" if actor_is_person else "orchestrator", d.get("model_why") or "--model"
+    return "rule", d.get("model_why") or (f"the short path: {why}" if why else "the config's default" if d.get("model") else "nothing named one: Claude Code's own default")
 
 
 def _features(d, checklist):
@@ -58,24 +58,25 @@ def first(tx, row, d, checklist, asked):
         _insert(tx, row, d, checklist, *_choice(d, asked, tx._actor == store_tasks._now.who))
 
 
-def again(t, model, rule=None, what=None):
+def again(t, model, rule=None, what=None, why="", failed=None):
     """`task continue --model`, and the short path's second try (`rule`: why): the model of the next jobs, and its row when it is another one.
-    `what`: the open attempt's `facts`, from a caller that opens a transaction around this."""
+    `what`: the open attempt's `facts`, from a caller that opens a transaction around this. `why`: the reason a person gave. `failed`: whether
+    the open attempt failed; None: a `rule` says so."""
     if not tasks.on():
-        t.update(model=model)
+        t.update(model=model, model_why=rule or why)
         return
     from . import store_tasks
     what = facts(t) if what is None else what
     with store_tasks.transaction([t]) as tx:
-        d = t.update(model=model)
+        d = t.update(model=model, model_why=rule or why)
         row = store_tasks.locked_row(t)
         last = tx.one("SELECT chosen, ended FROM routes WHERE task_id = %(t)s ORDER BY attempt DESC LIMIT 1", {"t": t.id})
         if last and last["ended"] is None:
             if last["chosen"] == _model(d):
                 return
-            _close(tx, t.id, None, what, failed=bool(rule))
+            _close(tx, t.id, None, what, failed=bool(rule) if failed is None else failed)
         by = "rule" if rule else "ve" if tx._actor == store_tasks._now.who else "orchestrator"
-        _insert(tx, row, d, t.read("checklist.md"), by, rule or "task continue --model")
+        _insert(tx, row, d, t.read("checklist.md"), by, rule or why or "task continue --model")
 
 
 def started(t, job, change, **fields):

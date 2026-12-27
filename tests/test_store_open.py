@@ -69,7 +69,7 @@ def test_store_open_nothing_starts_for_a_hidden_task(two):  # noqa: F811
 
 # --- the update --------------------------------------------------------------------------------------------------------
 def test_store_open_an_update_migrates_before_it_reads(store_db, tmp_path):
-    for have in (store.LATEST - 1, store.LATEST + 1):                                   # why the order matters
+    for have in (store.OLDEST - 1, store.LATEST + 1):                                   # why the order matters
         with pytest.raises(store.StoreError):
             store.check_version(have)
     text = doc()

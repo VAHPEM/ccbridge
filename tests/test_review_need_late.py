@@ -13,7 +13,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from test_review_loop import finding, write_review  # noqa: E402
 from test_review_need import NeedBase  # noqa: E402
 
-from ccbridge import config, mergeq, orch_merge, review_need, tasks  # noqa: E402
+from ccbridge import config, mergeq, model_table, orch_merge, review_need, tasks  # noqa: E402
 
 
 class LateBase(NeedBase):
@@ -79,8 +79,8 @@ class TestLateRounds(LateBase):
     def test_late_round_two_is_unchanged(self):
         t, rev = self.rounds(["low"])
         w = self.need(t)
-        self.assertEqual(w["part"], f"fix round needs review (110 changed lines since {rev.id}) -> ccbridge review "
-                                    f"new {t.id} --since-review {rev.id}")
+        self.assertEqual(w["part"], f"fix round needs review (110 changed lines since {rev.id}) -> "
+                                    f"{model_table.review_cmd(config.load(), t, rev.id)}")
 
     def test_late_round_counts_only_finished_reviews(self):
         t, rev = self.rounds(["low"], ["low"])

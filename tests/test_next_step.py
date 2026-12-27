@@ -19,7 +19,7 @@ from test_merge_queue import MQBase, git  # noqa: E402
 from test_review_loop import finding, write_review  # noqa: E402
 from test_review_need import NeedBase  # noqa: E402
 
-from ccbridge import (cli_parser, cli_watch, config, jobs, mergeq, next_step, orch_base, orch_board, orchestrator,  # noqa: E402
+from ccbridge import (cli_parser, cli_watch, config, jobs, mergeq, model_table, next_step, orch_base, orch_board, orchestrator,  # noqa: E402
                       review_need, stopall, tasks)
 from ccbridge.orch_base import OrchestratorError  # noqa: E402
 
@@ -389,7 +389,7 @@ class TestSeen(Settled):
         self.assertIn("at the next tick / watch round: an independent review starts", next_step.say(self.cfg, t, v, tasks.all_tasks()))
         self.round()
         t = tasks.resolve(t.id)
-        want = f"by rule: review r1 queued (instead of waiting for `ccbridge review new {t.id}`)"
+        want = f"by rule: review r1 queued (instead of waiting for `{model_table.review_cmd(self.cfg, t)}`)"
         self.assertEqual(t.read("decisions.md").count(want), 1)
         (item,) = next_step.items([t])
         self.assertEqual(item["attention"], want)
@@ -400,7 +400,7 @@ class TestSeen(Settled):
 class TestSeenByCommand(ReviewRules):
     def test_next_step_seen_on_the_board_before_and_after(self):
         t = self.big()
-        cmd = f"`ccbridge review new {t.id}`"
+        cmd = f"`{model_table.review_cmd(config.load(), t)}`"
         before = self.cc("board").stdout
         self.assertIn("; by rule, at the next tick / watch round: an independent review starts", before)
         tick = self.cc("tick", "--no-window").stdout

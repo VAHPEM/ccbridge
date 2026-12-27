@@ -38,6 +38,7 @@ TIMEOUT = 600.0               # seconds the headless fork may take
 MARK = "<!-- ccbridge handoff"
 NAME = "handoff.md"
 MAX_TURNS = "4"
+HANDOFF_MAX = 40000           # characters of a handoff given to the new conversation
 _procs = {}                   # pane dir -> Popen of its running handoff fork (this board server's)
 
 
@@ -66,17 +67,24 @@ def start(d, repo, sid, now=None):
     from .cli_base import find_claude
     now = time.time() if now is None else now
     cancel(d)
-    p, nonce, tag = path(d), secrets.token_hex(16), proctree.new_tag()
+    p, nonce = path(d), secrets.token_hex(16)
     try:
         p.unlink()
     except FileNotFoundError:
         pass
+    return dict(spawn(d, argv(find_claude(config.load()), sid, p, nonce), repo, Path(d) / "handoff.log", now), nonce=nonce)
+
+
+def spawn(key, args, cwd, out, now, mode="ab"):
+    """Start the headless program `args` (also `termlimit`'s probe), its output to the file `out`. `key`: what `poll` and
+    `cancel` know it by. -> {"asked", "pid", "tag"}; raises OSError when it cannot."""
+    tag = proctree.new_tag()
     env = proctree.tagged_env(termlaunch.pane_env()[0], tag)
-    with open(Path(d) / "handoff.log", "ab") as log:
-        proc = subprocess.Popen(argv(find_claude(config.load()), sid, p, nonce), cwd=str(repo), env=env,
-                                stdin=subprocess.DEVNULL, stdout=log, stderr=log, start_new_session=True)
-    _procs[str(d)] = proc
-    return {"asked": now, "nonce": nonce, "pid": proc.pid, "tag": tag}
+    with open(out, mode) as log:
+        proc = subprocess.Popen(args, cwd=str(cwd), env=env, stdin=subprocess.DEVNULL, stdout=log, stderr=log,
+                                start_new_session=True)
+    _procs[str(key)] = proc
+    return {"asked": now, "pid": proc.pid, "tag": tag}
 
 
 def _kill(proc, tag):
@@ -97,15 +105,15 @@ def cancel(d, ask=None):
         proctree.kill_found(lambda t: proctree.members(t, None, tag))
 
 
-def poll(d, ask, now=None):
-    """-> "running" | "done" | "timeout" | "lost" (not started by this board server: killed by its tag)."""
+def poll(d, ask, now=None, limit=None):
+    """(`limit`: seconds, else TIMEOUT) -> "running" | "done" | "timeout" | "lost" (not started by this board server: killed by its tag)."""
     now = time.time() if now is None else now
     proc = _procs.get(str(d))
     if proc is None:
         cancel(d, ask)
         return "lost"
     if proc.poll() is None:
-        if now - ask.get("asked", now) < TIMEOUT:
+        if now - ask.get("asked", now) < (TIMEOUT if limit is None else limit):
             return "running"
         _procs.pop(str(d), None)
         _kill(proc, ask.get("tag"))
@@ -128,3 +136,11 @@ def read(d, ask):
     if not ask.get("nonce") or first.strip() != f"{MARK} {ask['nonce']} -->":
         return ""
     return rest.strip()
+
+
+def handoff_message(path, text, why="its rules changed"):
+    if len(text) > HANDOFF_MAX:
+        text = text[:HANDOFF_MAX] + f"\n[handoff cut at {HANDOFF_MAX} characters; the whole file: {path}]"
+    return (f"[ccbridge] This pane was restarted because {why}. The previous conversation was long, so "
+            f"this is a new one; your previous session wrote this handoff ({path}):\n\n{text}\n\n"
+            f"Continue from it under the current rules.")

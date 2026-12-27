@@ -161,6 +161,7 @@ def test_pgstore_off_no_other_module_uses_the_store():
         "store_door_rights.py",
         "store_door_switch.py",
         "store_door_wire.py",
+        "store_version.py",
         "store_drill.py",
         "store_eureka.py",
         "store_export.py",

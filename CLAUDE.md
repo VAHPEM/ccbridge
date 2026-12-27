@@ -8,7 +8,7 @@ Rules for one area are in `.claude/rules/<area>.md`; Claude Code loads each when
 
 ## Map
 
-Which file does what: `rg -n NAME docs/MAP.md`. Files are in `ccbridge/` unless a path is given.
+Which file does what: `rg -n NAME docs/MAP.md`; per module: `docs/map/`. Files are in `ccbridge/` unless a path is given.
 
 | file | area |
 |---|---|
@@ -36,7 +36,7 @@ Web pages (WebFetch, curl): save to a file in your scratch folder and `rg -n` it
 Any file or command: `rg -n` first, then line ranges; never read or `cat` a file over 600 lines whole. Bound
 Bash output (`| tail -n 20`, `| head -n 60`, `sed -n` of 120 lines at most;
 under 8k chars a call; longer goes to a file; in a verify, never pipe the test).
-A worker past about 150k tokens of context records its evidence and ends at a checkpoint.
+A worker past about 150,000 tokens (Haiku: 90,000) records its evidence and ends at a checkpoint.
 
 ## Invariants for every change
 
@@ -49,7 +49,7 @@ A worker past about 150k tokens of context records its evidence and ends at a ch
   flock.
 - **Detached processes**: `start_new_session`, no inherited pipes.
 - **At most 450 lines** per `ccbridge/*.py`, also in `ccbridge/macos/`.
-- A new module gets a row in `docs/MAP.md` and in `docs/ARCHITECTURE.md`.
+- A new module gets a row in `docs/MAP.md` and a heading in its area's file in `docs/map/`.
 
 ## Test
 

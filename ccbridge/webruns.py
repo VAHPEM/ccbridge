@@ -397,6 +397,8 @@ def _runs_doc(root, board, now, person):
         runs.append(run)
         helpers[run["id"]] = h
         needs += needs_of(run, g, t, held)
+    from . import webask                  # late: the queue's modules read runs too
+    needs = webask.Asks(person).into(needs, {t["id"]: run for run, _g, t in rows})      # the queue's questions: the one list of every page
     repos = repos_of(runs, helpers, needs, now, registry())
     ps = {}                               # a project's plans in `names.plans_order`, per folder newest first
     for r in runs:

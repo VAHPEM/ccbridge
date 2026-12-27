@@ -938,9 +938,21 @@ dialog is never refused; the command works either way. Tests: `tests/test_askq.p
 - **States**: open -> answered -> taken, open -> withdrawn. `askq._change` alone changes one, under the lock and from the state it expects.
   Nothing answers by itself: no time limit, no default.
 - **Who answers**: only the person whose plan it is. `answer` takes no name: `orch_give._caller` must return a person in a plain shell (as for
-  `plan handoff --back`), and the person types the question's id on the terminal. `record_answer` is for the board, which passes the person of
-  the connection it checked; it too refuses under a pane's host, a job or a Claude Code session, and any process that
+  `plan handoff --back`), and the person types the question's id on the terminal. `record_answer` writes it and too refuses under a pane's host, a job or a Claude Code session, and any process that
   acts for an orchestrator (`CCBRIDGE_ORCH=app:<name>`; so a board started from such a shell must drop that variable). It asks for no terminal.
+- **In the app** (`webask`, `web/home.js`): "Needs you" on Home lists the open questions, the oldest first; one is open at a time and only its
+  "Send" sends. What is half written is kept per question in the page's `sessionStorage` until the question is gone, and an older question
+  that comes in does not push away the one Ve is at. When another question opens by itself, its "Send" waits a second, so a double click answers one only.
+  In texts and labels each unseen or direction character is named, as `<U+200B>` (`webask.shown`); labels that would still look the same are spelled out
+  (`_names`); the answer names the queue's own label. Half of a surrogate pair is stored as U+FFFD (`askq_file.whole`). An entry that is no whole one, that
+  cannot be sent as UTF-8 or whose plan cannot be looked up is listed as damaged. `POST /api/term/ask` needs a login, no foreign `Origin` and a JSON body, and the process at the other end of
+  the socket (`boardsock.peer`) must have no pane host, job, background run or Claude Code above it, nor as leader of its session or group, nor a worker's
+  variable in an environment; what cannot be told is refused (403), as is a process of this account that hides its environment (`procenv.hidden`),
+  unless another account's process started it (root's `sshd`). The board looks itself, before `boardforward`, behind which only the
+  board would be seen. `app dial` refuses the same processes; one that Ve starts over SSH passes. `askq.board_answer` writes it, in the process that the board's
+  record names alone. An answer to a question that is not open any more is a 409 that says so, and nothing is written.
+- **A plan with an open question** shows as running, with the number of its questions, while anything of it goes on (`webask.goes_on`: a task
+  that runs, is queued, in review, in the merge queue or waits for its orchestrator, or a step nobody started); else it "needs you".
 - **Known limit**: all of this runs under one account. A process that edits the files under `askq/`, or leaves its ancestors behind, is not
   stopped by these checks, and an app chat that does not say its name looks like a plain shell but for the terminal, which
   `record_answer` does not check. A worker's deny rules (`worker_sandbox.relay_rules`) and the box (`SECRET_H`) keep the folder from jobs, as far as they reach.

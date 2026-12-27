@@ -5,8 +5,9 @@ The files, the states' names and the hook's part are `askq_file`'s; the phase is
 - **Ask, note, withdraw, take**: the orchestrator that owns the question (`owner_of`): its plan's owner, so it moves with the
   plan; without a plan the one who asked. A worker job, a Eureka pane, the Overview and a caller without a name are refused.
 - **Answer**: only the person whose question it is, in a plain shell: `orch_give._caller` as for `plan handoff --back`, then a
-  confirmation typed on the controlling terminal. `answer` takes no name from its caller. The board calls `record_answer`
-  with the person of the connection it checked; that one too refuses under a pane, a job or a Claude Code session.
+  confirmation typed on the controlling terminal. `answer` takes no name from its caller. The board calls `board_answer` with the
+  person of the connection it checked (`webask`), which works in the running board alone; `record_answer` refuses under a pane, a job
+  or a Claude Code session.
 - **States**: open -> answered -> taken, open -> withdrawn. `_change` alone changes one, under the queue's lock and only from
   the state it expects. Nothing answers by itself: no time limit, no default.
 Known limit: all of this is one account; who edits the files or leaves its ancestors behind is not stopped here."""
@@ -19,7 +20,7 @@ from .askq_file import ANSWERED, OPEN, TAKEN, WITHDRAWN, now_iso
 from .orch_base import OrchestratorError, refuse_inside_worker
 
 WORDS_MAX = 8000
-_CTRL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]")
+_CTRL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069\ud800-\udfff]")
 
 
 def _home():
@@ -331,15 +332,28 @@ def answer(qid, choice=(), words=""):
 
 
 def _words(words):
-    words = str(words or "").strip()
+    words = askq_file.whole(words).strip()
     if len(words) > WORDS_MAX:
         raise OrchestratorError(f"refused: at most {WORDS_MAX} characters")
     return words
 
 
 def record_answer(qid, choice, words, person, channel):
-    """Write the answer of `person`, whom the caller has checked: `answer`, or the board for a checked connection."""
+    """Write the answer of `person`, whom the caller has checked."""
     _nobodys_session()
+    return _record(qid, choice, words, person, channel)
+
+
+def board_answer(qid, choice, words, person):
+    """The answer of `person` from the app: `webask.route` checked the connection it came on. In the running board alone, whose own
+    environment says who started it, not who answers."""
+    from . import boardsock
+    if boardsock._record("board").get("pid") != os.getpid():
+        raise OrchestratorError("refused: only the running board takes an answer from the app")
+    return _record(qid, choice, words, person, "app")
+
+
+def _record(qid, choice, words, person, channel):
     words = _words(words)
     if not orch_ident.valid_person(person) or channel not in ("app", "shell"):
         raise OrchestratorError("refused: an answer needs its person and its channel")

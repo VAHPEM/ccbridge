@@ -841,7 +841,7 @@
       for (const r of rows) {
         const s = by.get(r.id), asks = (needs.get(r.id) || 0) + B.tasksOfPlan(n.runs, r).reduce((a, t) => a + (needs.get(t.id) || 0), 0);
         const a = tip(link(runRoute(r), "pl-prow"), r.id);
-        a.append(mono(r.ref || "–", "pl-no"), el("span", "pl-name", el("span", "", stripTitle(r.title)), asks ? el("span", "pl-chip need", asks + (asks === 1 ? " needs you" : " need you")) : null, r.orphan ? tip(el("span", "pl-chip", "no owner"), adoptHint(r)) : null,
+        a.append(mono(r.ref || "–", "pl-no"), el("span", "pl-name", el("span", "", stripTitle(r.title)), asks ? (s && s.goes_on ? el("span", "pl-chip need", "running, " + asks + (asks === 1 ? " question" : " questions")) : el("span", "pl-chip need", asks + (asks === 1 ? " needs you" : " need you"))) : null, r.orphan ? tip(el("span", "pl-chip", "no owner"), adoptHint(r)) : null,
           el("small", "", [r.project, r.total !== null ? (r.done || 0) + " of " + r.total + " steps" : "", r.owner ? "run by " + r.owner : "", r.open && r.next ? "next: " + r.next : "", r.open ? "" : words(r.status)].filter(Boolean).join(" · "))),
         strip(s), el("span", "pl-num", el("em", "", "worked "), mono(s ? worked(s.worked) : "–")), el("span", "pl-num", el("em", "", "tokens "), mono(s && s.tokens ? fmtTokens(s.tokens) : "–")),
         el("span", "pl-num", el("em", "", "reviews "), mono(s ? String(s.reviews) : "–")), el("span", "pl-num", mono(fmtWhen(r.open ? r.created : r.finished || r.updated, now()))));
@@ -851,7 +851,7 @@
     }
     function needsPart(project, n) {
       const mine = (x) => !project || x.project === project;
-      const line = (x, text) => { const r = S.byId.get(x.run); return tip(link(r ? runRoute(r, x.node) : routeHash({ view: "run", project: x.project, id: x.run, p: x.node }), "pl-line", text, el("small", "", [r ? runName(r) : x.run, x.project, B.isCliHint(x.text) ? "" : x.text].filter(Boolean).join(" · "))), x.text); };
+      const line = (x, text) => { const r = S.byId.get(x.run); return tip(link(x.ask ? "#/" : r ? runRoute(r, x.node) : routeHash({ view: "run", project: x.project, id: x.run, p: x.node }), "pl-line", text, el("small", "", [r ? runName(r) : x.run, x.project, x.ask ? "answer it on Home" : B.isCliHint(x.text) ? "" : x.text].filter(Boolean).join(" · "))), x.text); };
       const needs = n.needs.filter(mine), rest = n.handling.filter((x) => mine(x) && mayShow(S.byId.get(x.run)));
       const out = [el("div", "pl-ph", el("h2", "", "Needs you"), el("span", "pl-mu", String(needs.length)))];
       out.push(...(needs.length ? needs.map((x) => line(x, B.needSentence(x, "", S.byId.get(x.run)))) : [none("Nothing needs your decision.")]));

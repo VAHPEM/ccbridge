@@ -198,7 +198,8 @@ Terminal panes, ptys, pane restart and sleep, notifications.
 
 ## `ccbridge/askq.py`
 
-- the queue of questions for Ve: `add`, `note`, `open_for`, `answer`, `record_answer` (the board's), `withdraw`, `take`, `untaken`, `holds` (such a pane is not free: `orch_take`, `termnext`);
+- the queue of questions for Ve: `add`, `note`, `open_for`, `answer`, `board_answer` (the board's), `record_answer`, `withdraw`, `take`, `untaken`;
+- `holds` (such a pane is not free: `orch_take`, `termnext`);
 - who may do what (section "Questions during a run").
 - Tests `tests/test_askq.py`
 

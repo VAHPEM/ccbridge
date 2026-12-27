@@ -5,10 +5,11 @@ shapes below are the contract. Every time is a unix time in seconds or None; eve
 
 `plans()`          [PLAN], running first: {id, short ("P3"), title, repo (folder name), owner (its identity), owner_name (as the Terminal
                    names that pane: `Facts.who`), state ("running" / "needs_you" / "waiting" / "paused"), now (one line), since, eta (None: no honest estimate), done,
-                   total, link, tasks: [TASK]}
+                   total, link, asks (its open questions, `webask`), tasks: [TASK]}: "needs_you" only when nothing else of it can go on
   TASK             {id (None: a step nobody started), ref ("T2" / "S5"), title, state (`STATES`), why, link, started,
                    finished, bars: [[start, end or None (runs), "work" / "review"]] of the last 7 days}, in the plan's order
-`needs_you()`      [{id, kind ("decision" / "pane"), title, why, since, link, action, command (to copy) or None, plan}]
+`needs_you()`      [{id, kind ("decision" / "pane"), title, why, since, link, action, command (to copy) or None, plan,
+                   ask: a question of the queue, answered in place (`webask`): {id, header, options, multi, parks, broken}, else None}]
 `just_finished()`  [{id, kind ("plan" / "task"), short, title, repo, at, result (one line), link}], newest first, 24 h
 `map_counts(since, until)`  how often one role handed work to another, how long it took and what it cost: `mapfacts.map_counts`
                    (the shape: its docstring).
@@ -27,7 +28,7 @@ import statistics
 import threading
 import time
 
-from . import boardrows, config, mergeq, names, pause, webparts, webpeople, webread, webruns
+from . import boardrows, config, mergeq, names, pause, webask, webparts, webpeople, webread, webruns
 from .webparts import ts_of
 
 DAY = 86400.0
@@ -88,13 +89,6 @@ def count(n, one, many=None):
     return f"{n} {one if n == 1 else many or one + 's'}"
 
 
-def question(d):
-    """(question, since) `ccbridge task ask-ve` left in a task.json, else None."""
-    ve = d.get("needs_ve") if isinstance(d, dict) else None
-    q = " ".join(_s(ve.get("question")).split()) if isinstance(ve, dict) else ""
-    return (q, webparts.parse_ts(ve.get("since"))) if q else None
-
-
 def queues(st):
     """Of one merge queue `st`: ({task id of its batch: since}, {waiting task id: its place})."""
     batch, queue = {}, {}
@@ -131,6 +125,8 @@ class Facts:
         self.batch, self.queue = {}, {}                           # task id -> since / place in its queue
         self._queues()
         self._median, self._who = {}, {}
+        self.tid = {run["id"]: tid for tid, run in self.of_task.items()}
+        self.asks = webask.Asks(self.person)
 
     def _queues(self):
         for _name, st in mergeq.states():
@@ -157,14 +153,14 @@ class Facts:
 
     # ---- one task
     def ve_question(self, run):
-        return question(self.data.get(run["id"])) if run["open"] else None
+        return self.asks.asked(run, self.tid.get(run["id"]), self.data.get(run["id"]))
 
     def state(self, tid, run):
         """(one of STATES, why in a few words)."""
         st, d = run["status"], self.data.get(run["id"], {})
         if st == "done":
             return "done", "merged" if d.get("merged") else "finished"
-        if self.ve_question(run):
+        if self.ve_question(run) and not webask.moves(run, tid, self):
             who = webpeople.other(run, self.person)
             return ("waiting", f"waits for {who}'s answer") if who else ("needs_you", "waits for your answer")
         if tid in self.batch:
@@ -260,9 +256,12 @@ class Facts:
         return round(max(ends) + rounds * (max(later) if later else 0))
 
     def questions(self, run):
-        """[(run that asks, question, since)] of a plan and its open tasks."""
+        """[(question, since)] of a plan and its tasks, the oldest first."""
         mine = [run] + [t for t in self.doc["runs"] if t["kind"] != "plan" and t["plan"] == run["id"]]
-        return [(r,) + q for r in mine for q in [self.ve_question(r)] if q]
+        ids = {self.tid.get(r["id"]) for r in mine}
+        out = [(" ".join(q["text"].split()), q["since"]) for q in self.asks.of_plan(self.tid.get(run["id"]), ids)]
+        out += [q for r in mine if self.tid.get(r["id"]) not in self.asks.named for q in [self.ve_question(r)] if q]
+        return sorted(out, key=lambda q: q[1] or 0)
 
     def plan(self, run):
         tasks = self.tasks(run)
@@ -270,10 +269,11 @@ class Facts:
         busy = by["working"] + by["review"] + by["merging"]
         left = [t for t in tasks if t["state"] != "done"]
         since, now = webparts.parse_ts(run["updated"]), ""
-        if asks:
+        goes_on = any(webask.goes_on(t["state"], self.runs[t["id"]]["status"] if t["id"] else None) for t in left)
+        if asks and not goes_on:
             who = webpeople.other(run, self.person)
-            state, now = ("waiting", f"waits for {who}'s answer: {asks[0][1]}") if who else ("needs_you", asks[0][1])
-            since = min((a[2] for a in asks if a[2]), default=since)
+            state, now = ("waiting", f"waits for {who}'s answer: {asks[0][0]}") if who else ("needs_you", asks[0][0])
+            since = min((a[1] for a in asks if a[1]), default=since)
         elif self.held or (left and len(by["hold"]) == len(left)):
             state, now = "paused", "All work is paused" if self.held else "Every open task is on hold"
         elif busy:
@@ -291,10 +291,11 @@ class Facts:
                    "Every task is done: its orchestrator closes it" if tasks and not left else
                    f"Next: {nxt}" if nxt else
                    count(len(by["merge"]), "task waits to merge", "tasks wait to merge") if by["merge"] else "Nothing runs")
+            state = "running" if asks else state               # with a mark: the rest goes on while a question waits
         return {"id": run["id"], "short": short(run), "title": run["title"], "repo": run["project"],
                 "owner": _s(run.get("owner")), "owner_name": self.who(_s(run.get("owner"))), "state": state, "now": now, "since": since and round(since),
                 "eta": self._eta(run, tasks) if state == "running" else None, "done": len(tasks) - len(left),
-                "total": len(tasks), "link": run["graph"], "tasks": tasks}
+                "total": len(tasks), "link": run["graph"], "asks": len(asks), "tasks": tasks}
 
     def plans(self):
         rank = {"needs_you": 0, "running": 0, "waiting": 1, "paused": 1}
@@ -320,8 +321,15 @@ class Facts:
         """What waits for `person` (default: whom these facts are for): a question of another person's plan or task is that person's."""
         from . import orch_ident
         out, person = [], self.person if person is None else person
+        for q in (self.asks if person == self.person else webask.Asks(person)).rows:
+            run = self.asks.about(q, self.of_task)
+            plan = self.of_task.get(q["plan"]) or run and self.of_task.get(run["plan"])
+            out.append({"id": q["id"], "kind": "decision", "title": q["text"], "why": " · ".join(x for x in (
+                        f"{short(plan)}: {plan['title']}" if plan else "", self.asks.project(q, run)) if x), "since": q["since"] and round(q["since"]),
+                        "link": None, "action": None, "command": None, "plan": plan and plan["id"],
+                        "ask": {k: q[k] for k in ("id", "header", "options", "multi", "parks", "broken")}})
         for run in self.doc["runs"]:
-            q = self.ve_question(run)
+            q = None if self.tid.get(run["id"]) in self.asks.named else self.ve_question(run)
             if not q or orch_ident.person_of(self.governs(run)) != person:
                 continue
             cmd = COMMAND.search(q[0])
@@ -329,7 +337,8 @@ class Facts:
             plan = run if run["kind"] == "plan" else self.of_task.get(run["plan"])
             out.append({"id": f"{run['id']}:{round(q[1] or 0)}", "kind": "decision", "title": q[0], "why":
                         f"{run['label_repo'] or run['title']} waits for you", "since": q[1] and round(q[1]), "link": link,
-                        "action": action, "command": cmd.group(1).strip() if cmd else None, "plan": plan and plan["id"]})
+                        "action": action, "command": cmd.group(1).strip() if cmd else None, "plan": plan and plan["id"], "ask": None})
+        out.sort(key=lambda x: x["since"] or 0)                    # the oldest question first; then the panes' dialogs
         if self.doc.get("terminal_waiting"):
             from . import boardpeople, termpoll
             paths = {x.get("term_key"): x["repo"] for x in self.doc["repos"]}
@@ -342,7 +351,7 @@ class Facts:
                     out.append({"id": f"{key}/{n}:{w['at']}", "kind": "pane", "title": f"{title} waits for you", "why": f"{repo}: "
                                 + ("it asks for a permission" if w["kind"] == "permission" else "it asked a question"),
                                 "since": ts_of(w["at"]), "link": f"#/terminal/{key}/{n}" if own else f"#/eureka/{key}",
-                                "action": "Answer", "command": None, "plan": None})
+                                "action": "Answer", "command": None, "plan": None, "ask": None})
         return out
 
     def just_finished(self):

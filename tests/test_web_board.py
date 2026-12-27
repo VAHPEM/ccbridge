@@ -183,7 +183,8 @@ class CspStatic(unittest.TestCase):
     def test_csp_fetch_only_api(self):
         js = code_only(board_src())
         sites = re.findall(r"\bfetch\s*\(([^,)]*)", js)
-        self.assertEqual(sites, ["path", "path", "path", "liveUrl(", "job.url("], "transport.js's own, fetchJSON's env.fetch(path, ...), the live numbers and Home's two polls")
+        self.assertEqual(sites, ["path", "path", "path", "liveUrl(", '"/api/term/ask"', "job.url("],
+                         "transport.js's own, fetchJSON's env.fetch(path, ...), the live numbers, Ve's answer and Home's two polls")
         self.assertIn('const URL_ = "/api/machine-live.json";', js)
         self.assertEqual(re.findall(r"\burl: \(\) => ([^,]+),", js), ['"/api/home.json"', '"/api/machine.json?range=" + S.range'])
         self.assertIn('if (!isStr(path) || !path.startsWith("/api/")) throw', js)

@@ -1017,6 +1017,7 @@ A Claude pane (1-6) whose last plan has ended goes on with the next one of its r
 - **Never**: what only waits for Ve, a closed or held plan, Eureka's, another person's, one the owner keeps, one this pane
   gave back. Nothing is offered in a pause, after "Stop all" or while a job waits for the usage limit.
   Nor while a record that says who owns what cannot be read: `plan take` names it.
+  Nor while a question of the pane waits for Ve, or Ve's answer to it was not read yet (`ccbridge ask take`).
 - `ccbridge plan take [--dry-run]`: takes the first one, whole, and prints what its new owner needs first. The choice is
   checked again under the locks: two panes never get one plan, and an owner that has just started a job keeps it. The
   former owner gets one message. `--dry-run` lists all candidates and what was left out, each with its reason. Refused

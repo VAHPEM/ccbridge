@@ -323,7 +323,7 @@ def stop_merge(x):
 def _stop_merge(x):
     """Kill the running batch's suite tree; its runner sees the lock (`stopall.halting`), puts the batch back at the
     queue's front and exits. No runner: put back here. Main is never touched."""
-    from . import mergeq, mergeq_run
+    from . import mergeq, mergeq_run, suite_scope
     from . import mergeq_patch as mp
     name = x["name"]
     st = mergeq.read(name)
@@ -339,6 +339,7 @@ def _stop_merge(x):
             raise RuntimeError("its runner is still in a step (prepare / merge); it puts the batch back at the "
                                "queue's front and exits at its next check")
         return x
+    suite_scope.end_left(mergeq.qdir(name) / "wt")
     mergeq_run.requeue_front(name, mergeq.in_batch(st))
     mergeq.update(name, lambda s: s.update(running=None) if (s.get("running") or {}).get("id") == x["batch"] else None)
     return x

@@ -73,6 +73,16 @@ def untaken(owner):
     return [e for e in every() if e["state"] == ANSWERED and owner_of(e) == owner]
 
 
+def holds(owner):
+    """What keeps the pane `owner` from being free for the next plan (`orch_take`, `termnext`): its questions without an answer
+    and its answers not taken yet. Raises `orch_nextplan.Unreadable` when the queue cannot be read."""
+    from . import orch_nextplan
+    try:
+        return [e for e in every() if e["state"] in (OPEN, ANSWERED) and owner_of(e) == owner]
+    except (OSError, ValueError, KeyError, TypeError) as err:
+        raise orch_nextplan.Unreadable(f"the queue of questions for Ve ({type(err).__name__})") from None
+
+
 # --- the one way a question changes ---------------------------------------------------------------------------------
 def _change(qid, expected, change):
     """`change(entry)` -> new fields, under the lock, when its state is one of `expected`. -> the entry as written."""

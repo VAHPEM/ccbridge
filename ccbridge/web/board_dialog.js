@@ -5,10 +5,13 @@
   "use strict";
   const B = typeof module !== "undefined" && module.exports ? require("./board_base.js") : window.ccbBoard;
   const { isStr, isObj, str, runIcon, words, runName, isRunning, liveDur, fmtWhen, fmtTokens, fmtInt, fmtPct,
-    cacheHit, tokenParts, liveText, termProject, repoPlans, routeHash } = B;
+    cacheHit, tokenParts, liveText, termProject, plansOf, repoPlans, tasksOfPlan, routeHash } = B;
+  const NAME_RE = /^(P\d+): ([\s\S]*)$/;
+  const WAIT_MS = 400;                  // before it no waiting text: most answers are quicker
+  const OPENED_MS = 600;                // shell.css's fade is over after 0.27 s; 0.3 s later `.m-list` goes
 
   B.parts.push(function (A) {
-    const { doc, now, S, $, el, add, anchor, icon, keyed, onClick, morphKids, pollSoon, planBoard } = A;
+    const { env, doc, now, S, $, el, add, anchor, icon, keyed, onClick, morphKids, pollSoon, planBoard } = A;
 
     // ---- the token details dialog: one, over a dimmed backdrop, outside #page (the page's patcher never touches it);
     // S.dlg = {src: {kind: "run"|"plans", key}, btn: the opener's data-k, from: the page it opened on}. Every render patches its
@@ -16,7 +19,7 @@
     let D = null;                                   // {bk, panel} while open
     function pageOfRoute(r) { return [r.view, r.project || "", r.id || ""].join("|"); }
     function openDlg(src, btn) {
-      S.dlg = { src, btn, from: pageOfRoute(S.route) };
+      S.dlg = { src, btn, from: pageOfRoute(S.route), fresh: true };
       if (!D) {
         const bk = el("div", "dlgbk");
         const panel = el("div", src.kind === "plans" ? "dlg dplans" : "dlg");
@@ -100,7 +103,7 @@
       return out;
     }
     // ---- the Terminal tab's plans dialog (S.dlg.src = {kind: "plans", key: project, name: the repo's name, plan: the
-    // plan whose wave board shows, or null: the list}); term.js draws the opener (a repo row's plans button)
+    // plan whose wave board shows, or null: the list}; S.dlg.fresh: it was just opened, order: its rows'); term_repos.js draws the opener (a repo row's plans button)
     /** Every link and button inside the dialog joins its Tab cycle (trapTab walks `.dfoc`). */
     function focusables(root) {
       for (const e of root.findAll ? root.findAll(() => true) : root.querySelectorAll("*")) {
@@ -126,18 +129,38 @@
       }
       return planCounts.m.get(pj) || 0;
     }
-    /** `extra.labels` (the Terminal's, names.plans_order): [{id, label}]: the rows' "P<n>: title" and their order. */
+    /** `fn(d)` and the dialog drawn again after `ms`, when the dialog of now (`d`) is still the open one. */
+    function later(ms, fn) {
+      const d = S.dlg;
+      env.setTimeout(() => { if (d && S.dlg === d) { fn(d); renderDlg(); } }, ms);
+    }
+    function labelMap(labels) { return Array.isArray(labels) ? new Map(labels.map((x, i) => [x.id, { label: x.label, at: i }])) : null; }
+    /** `extra.labels` ([{id, label}], names.plans_order): the names "P<n>: title" known so far, their order is the list's.
+     *  `extra.waiting`: an answer with the names is still out (`planNames` brings it). */
     function openPlans(repo, extra) {
       const project = termProject(repo);
       if (!project || !isObj(repo) || !isStr(repo.key)) return;
-      const labels = extra && Array.isArray(extra.labels) ? new Map(extra.labels.map((x, i) => [x.id, { label: x.label, at: i }])) : null;
-      openDlg({ kind: "plans", key: project, name: str(repo.name) || project, plan: null, labels }, "tplans:" + repo.key);
+      openDlg({ kind: "plans", key: project, repo: repo.key, name: str(repo.name) || project, plan: null,
+        labels: labelMap(extra && extra.labels), waiting: !!(extra && extra.waiting) }, "tplans:" + repo.key);
+      later(WAIT_MS, (d) => { d.slow = true; });
+      later(OPENED_MS, (d) => { d.fresh = false; });
+    }
+    /** The names are there (`labels`), or will not come (null: the board's titles): the same rows in the same order.
+     *  `waiting`: these are an earlier question's, the dialog's own is still out. A closed dialog and another
+     *  repository's are left alone. */
+    function planNames(repo, labels, waiting) {
+      if (!S.dlg || S.dlg.src.kind !== "plans" || !isObj(repo) || S.dlg.src.repo !== repo.key) return;
+      S.dlg.src = Object.assign({}, S.dlg.src, { labels: labelMap(labels), waiting: !!waiting });
+      renderDlg();
     }
     /** The list <-> one plan's board, in the same dialog; the focus moves to the view's first control. */
     function plansView(id) {
       if (!S.dlg || S.dlg.src.kind !== "plans") return;
       const back = S.dlg.src.plan;
       S.dlg.src = Object.assign({}, S.dlg.src, { plan: id });
+      S.dlg.fresh = false;                            // the way back is no opening
+      S.dlg.slowGraph = null;
+      const visit = S.dlg.visit = (S.dlg.visit || 0) + 1;     // a timer of an earlier visit does nothing
       S.dirty = true;
       A.render();
       if (!D) return;
@@ -145,57 +168,107 @@
       const f = id ? Array.from(D.panel.querySelectorAll(".dback"))[0]
         : Array.from(D.panel.querySelectorAll(".dplan")).find((e) => e.getAttribute("data-k") === "pl:" + back);
       if (f) f.focus();
-      if (id) pollSoon();                             // its graph.json (graphIds)
+      if (!id) return;
+      pollSoon();                                     // its graph.json (graphIds)
+      later(WAIT_MS, (d) => { if (d.visit === visit) d.slowGraph = id; });
     }
     /** A plan's shown title: its "P<n>: title" when the Terminal gave labels, else the board's label (runName). */
     function planName(src, p) { const x = src.labels && src.labels.get(p.id); return x ? x.label : runName(p); }
+    /** The name in `e`, number and title as two texts that read "P<n>: title". While the number may still come, `before`
+     *  (`e`, or the row around it) gets the still bar in its place; without one the title has the whole width. */
+    function putName(e, name, waiting, before) {
+      const m = NAME_RE.exec(name);
+      if (m) return add(e, el("span", "dpn", m[1]), el("span", "dpx", ": "), el("span", "dpl", m[2]));
+      if (waiting) {
+        const bar = keyed(el("span", "dph"), "dph");
+        bar.setAttribute("aria-hidden", "true");
+        before.append(bar);
+      } else e.className += " nonum";
+      return add(e, el("span", "dpl", name));
+    }
+    function isOpenPlan(p) { return p.open || isRunning(p); }
+    /** [the state mark's class, the state in words] */
+    function planState(p) {
+      if (!isOpenPlan(p)) return [runIcon(p), words(p.status) || "finished"];
+      const tasks = tasksOfPlan(S.runs, p), ids = new Set(tasks.map((t) => t.id).concat(p.id));
+      if (S.needs.some((n) => ids.has(n.run))) return ["i-need", "needs you"];
+      return isRunning(p) || tasks.some(isRunning) ? ["i-run", "running"] : ["i-todo", "open, nothing runs"];
+    }
+    function stepBar(p) {
+      const level = p.total && p.done ? Math.max(1, Math.min(20, Math.floor(20 * p.done / p.total))) : 0;
+      const bar = add(el("span", "ubar dpb" + (p.total ? "" : " off")), el("i", "w" + level));
+      bar.setAttribute("aria-hidden", "true");
+      return bar;
+    }
     function planRow(p) {
-      const b = keyed(el("button", "dplan"), "pl:" + p.id);
-      const name = planName(S.dlg.src, p);
+      const src = S.dlg.src, name = planName(src, p), state = planState(p);
+      const b = keyed(el("button", "dplan" + (isOpenPlan(p) ? "" : " past")), "pl:" + p.id);
       b.setAttribute("type", "button");
       b.setAttribute("title", name + " (" + p.id + ")");
-      add(b, icon(runIcon(p)), el("span", "dpt", name),
-        el("span", "dps", p.total !== null ? (p.done || 0) + " of " + p.total + " steps" : "—"),
-        el("span", "dpw", fmtWhen(p.created, now()) || "—"), el("span", "dpd", liveDur(p.duration_s, p.open) || "—"));
+      const mark = icon(state[0]);
+      mark.setAttribute("title", state[1]);
+      b.append(mark);
+      const began = el("span", "dpw", fmtWhen(p.created, now()) || "—"), ran = el("span", "dpd", liveDur(p.duration_s, p.open) || "—");
+      began.setAttribute("title", "began");
+      ran.setAttribute("title", isOpenPlan(p) ? "open for" : "took");
+      const shown = putName(el("span", "dpt"), name, src.waiting, b);
+      add(b, shown, stepBar(p), el("span", "dps", p.total !== null ? (p.done || 0) + " of " + p.total + " steps" : "—"),
+        began, ran, el("span", "dpx", ", " + state[1]));
       onClick(b, () => plansView(p.id));
       return b;
+    }
+    /** The order at the opening, kept until the dialog is opened again: the last names' own, unknown ones after them in
+     *  the board's order. A plan that comes later stands last. */
+    function orderOf(src) {
+      const at = (id) => { const x = src.labels && src.labels.get(id); return x ? x.at : Infinity; };
+      const ids = plansOf(S.runs, src.key, S.repos).map((p) => p.id).sort((a, b) => (at(a) - at(b)) || 0);
+      return new Map(ids.map((id, i) => [id, i]));
+    }
+    function planContent(src, out) {
+      const plan = S.byId.get(src.plan) || null;
+      const name = plan ? planName(src, plan) : src.plan;
+      const back = el("button", "dback", "‹ Plans");
+      back.setAttribute("type", "button");
+      back.setAttribute("aria-label", "Back to the plans of " + src.name);
+      onClick(back, () => plansView(null));
+      const title = el("div", "dtitle");
+      putName(title, name, src.waiting && plan, title);
+      add(out, add(el("div", "dhead"), add(el("div", "dht"), back, el("div", "dmu", src.name), title), closeButton()));
+      D.panel.setAttribute("aria-label", src.name + " · " + name);
+      if (!plan) { out.append(el("div", "dsec dmu", S.loaded ? "This plan is no longer on the board." : S.dlg.slow ? "Loading…" : "")); return out; }
+      const gs = S.graphs.get(plan.id);
+      const g = !gs ? undefined : gs.status === "ok" ? gs.g : null;      // undefined: not there yet, null: there is none
+      out.append(add(keyed(el("div", "dboard"), "dboard:" + plan.id), ...planBoard(plan, g)));
+      if (g === null) {
+        out.append(keyed(el("div", "dsec dmu", gs.status === "missing" ? "No wave graph yet (beacon writes graph.json): its tasks in one column."
+          : "The wave graph could not be shown (" + words(gs.status) + "): its tasks in one column."), "dnog"));
+      }
+      return out;
     }
     function plansContent() {
       const src = S.dlg.src;
       const out = el("div");
-      if (src.plan) {
-        const plan = S.byId.get(src.plan) || null;
-        const title = plan ? planName(src, plan) : src.plan;
-        const back = el("button", "dback", "‹ Plans");
-        back.setAttribute("type", "button");
-        back.setAttribute("aria-label", "Back to the plans of " + src.name);
-        onClick(back, () => plansView(null));
-        add(out, add(el("div", "dhead"), add(el("div", "dht"), back, el("div", "dtitle", title),
-          el("div", "dmu", src.name + " · plan")), closeButton()));
-        D.panel.setAttribute("aria-label", src.name + " · " + title);
-        if (!plan) { out.append(el("div", "dsec dmu", S.loaded ? "This plan is no longer on the board." : "Loading…")); return out; }
-        const gs = S.graphs.get(plan.id);
-        if (!gs) { out.append(keyed(el("div", "dsec dmu", "Loading the wave board…"), "dload")); return out; }
-        const g = gs.status === "ok" ? gs.g : null;
-        if (!g) {
-          out.append(keyed(el("div", "dsec dmu", gs.status === "missing" ? "No wave graph yet (beacon writes graph.json): its tasks in one column."
-            : "The wave graph could not be shown (" + words(gs.status) + "): its tasks in one column."), "dnog"));
-        }
-        out.append(add(keyed(el("div", "dboard"), "dboard:" + plan.id), ...planBoard(plan, g)));
+      if (src.plan) return planContent(src, out);
+      D.panel.setAttribute("aria-label", src.name + " · Plans");
+      add(out, add(el("div", "dhead"), add(el("div", "dht"), el("div", "dtitle", src.name + " · Plans")), closeButton()));
+      if (!S.loaded) { out.append(keyed(el("div", "dsec dmu", S.dlg.slow ? "Loading…" : ""), "dload")); return out; }
+      const pl = repoPlans(S.runs, src.key, S.repos);
+      if (!pl.open.length && !pl.done.length) {
+        out.append(add(keyed(el("div", "dsec dempty"), "dempty"), el("b", null, "No plans for this repo yet"),
+          el("span", null, "Ask Claude Code in this repository for a plan: it is listed here as soon as it exists.")));
         return out;
       }
-      D.panel.setAttribute("aria-label", src.name + " · Plans");
-      add(out, add(el("div", "dhead"), add(el("div", "dht"), el("div", "dtitle", src.name + " · Plans"),
-        el("div", "dmu", "Plans in " + src.key)), closeButton()));
-      const pl = repoPlans(S.runs, src.key, S.repos);
-      if (!S.loaded) { out.append(el("div", "dsec dmu", "Loading…")); return out; }
-      if (!pl.open.length && !pl.done.length) { out.append(keyed(el("div", "dsec dempty", "No plans for this repo yet"), "dempty")); return out; }
+      if (!S.dlg.order) S.dlg.order = orderOf(src);
+      const at = (p) => (S.dlg.order.has(p.id) ? S.dlg.order.get(p.id) : Infinity);
+      for (const l of [pl.open, pl.done]) l.sort((a, b) => (at(a) - at(b)) || 0);
+      const rows = [pl.open, pl.done].map((l) => l.map((p) => p.id).join()).join("|");
+      if (S.dlg.rows === undefined) S.dlg.rows = rows;
+      else if (S.dlg.rows !== rows) S.dlg.fresh = false;                 // a row that a poll brings never fades in
       const section = (label, list, k) => {
         if (!list.length) return;
-        const sec = keyed(el("div", "dpsec"), k);
+        const sec = keyed(el("div", "dpsec" + (S.dlg.fresh ? " m-list" : "")), k);
         add(sec, add(el("div", "dsh"), el("span", null, label), el("span", "c", String(list.length))));
-        const at = (p) => { const x = src.labels && src.labels.get(p.id); return x ? x.at : Infinity; };   // unknown ids last, in the board's order
-        for (const p of src.labels ? list.slice().sort((a, b) => (at(a) - at(b)) || 0) : list) sec.append(planRow(p));
+        for (const p of list) sec.append(planRow(p));
         out.append(sec);
       };
       section("Running / open", pl.open, "ds:open");
@@ -209,6 +282,6 @@
       morphKids(D.panel, dlgContent());
     }
 
-    Object.assign(A, { pageOfRoute, openDlg, dropDlg, closeDlg, trapTab, openPlanCount, openPlans, renderDlg });
+    Object.assign(A, { pageOfRoute, openDlg, dropDlg, closeDlg, trapTab, openPlanCount, openPlans, planNames, renderDlg });
   });
 })();

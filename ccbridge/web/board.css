@@ -237,20 +237,61 @@ padding:0 3px;border:0;border-radius:4px;background:none;color:var(--mu);cursor:
 .tpc{min-width:14px;height:14px;padding:0 4px;box-sizing:border-box;border-radius:7px;background:var(--ac);color:var(--bg);
 font-size:10px;font-weight:600;line-height:14px;text-align:center}
 .trepow:has(.tpc) .trepo{padding-right:52px}
+/* the plans dialog, the list and one plan's board, in shell.css's tokens; the shared rules above stay for the other dialogs */
 .dlgbk:has(.dplans){padding-top:6vh}
-.dlg.dplans{width:1180px;max-width:100%;max-height:86vh;overflow:auto;box-sizing:border-box}
-.dplans .dpsec{margin-bottom:6px}.dplans .dsh{display:flex;align-items:center;gap:8px}
-.dplans .dsh .c{background:var(--bd);border-radius:2em;padding:0 7px;font-size:12px;font-weight:500;letter-spacing:0;text-transform:none}
-.dplan{display:grid;grid-template-columns:16px minmax(0,1fr) 110px 110px 70px;gap:12px;align-items:center;width:100%;
-padding:9px 12px;border:1px solid var(--bd);border-radius:6px;background:var(--bg);color:var(--fg);font:inherit;font-size:14px;
-text-align:left;cursor:pointer;margin-top:6px}
-.dplan:hover{border-color:var(--mu)}.dplan:focus-visible{outline:2px solid var(--ac);outline-offset:2px}
-.dplan .dpt{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.dplan .dps,.dplan .dpw,.dplan .dpd{color:var(--mu);font-size:12px;white-space:nowrap;text-align:right}
-.dback{font:inherit;font-size:13px;padding:2px 8px 2px 4px;margin:0 0 6px -4px;border:0;border-radius:6px;background:none;
-color:var(--ac);cursor:pointer}
-.dback:hover{background:var(--hover)}.dback:focus-visible{outline:2px solid var(--ac);outline-offset:2px}
-.dempty{color:var(--mu);padding:24px 0;text-align:center}
-.dmore{display:inline-block;margin-top:10px;font-size:13px}
-.dboard .graph{max-width:100%}
+.dlg.dplans{width:78rem;max-width:100%;max-height:86vh;overflow:auto;box-sizing:border-box;padding:0 1.07rem 1.07rem;border-color:var(--p-edge);
+background:var(--p-bg);color:var(--p-fg);font:.93rem/1.4 var(--p-sans);font-variant-numeric:tabular-nums;scroll-padding:4rem 0 1rem}
+.dlg.dplans::-webkit-scrollbar{width:.8rem}.dlg.dplans::-webkit-scrollbar-track{background:none}
+.dlg.dplans::-webkit-scrollbar-thumb{border:.27rem solid var(--p-bg);border-radius:.4rem;background:var(--p-thin)}
+.dplans button{font-family:inherit}.dplans :focus-visible{outline:2px solid var(--c-1);outline-offset:2px}
+.dplans .dhead{position:sticky;top:0;z-index:1;align-items:center;gap:.8rem;margin:0 -.27rem;padding:.8rem .27rem .67rem;background:var(--p-bg)}
+.dplans .dht{display:flex;flex-wrap:wrap;align-items:center;gap:.4rem .53rem}
+.dplans .dtitle{display:flex;align-items:center;gap:.6rem;min-width:0;font-size:1.07rem;font-weight:600;color:var(--p-hi)}.dplans .dback~.dtitle{flex:1 0 100%}
+.dplans .dmu{color:var(--p-mu);font-size:.87rem}.dplans .dsec{padding:.67rem 0}
+.dplans .dclose{width:2.13rem;height:2.13rem;border:0;border-radius:6px;background:none;color:var(--p-mu);font-size:1.33rem}.dplans .dclose:hover{color:var(--p-hi);background:var(--p-row)}
+.dplans .dpsec+.dpsec{margin-top:1.2rem}
+.dplans .dsh{display:flex;align-items:baseline;gap:.53rem;margin:0;font-size:.87rem;font-weight:500;color:var(--p-mu2);text-transform:none;letter-spacing:0}
+.dplans .dsh .c{color:var(--p-mu);font-weight:400}
+/* a row: state, number, title, how far (bar and words), began, run time. The number's place is one cell, whoever fills it */
+/* relative: the row holds its hidden words (.dpx); else they scroll the backdrop */
+.dplan{--dn:2.13rem;position:relative;display:grid;grid-template-columns:.53rem var(--dn) minmax(0,1fr) 6rem 6.4rem 7.6rem 4.4rem;column-gap:.6rem;align-items:center;width:100%;margin-top:.4rem;
+padding:.47rem .67rem;border:1px solid var(--p-line);border-radius:6px;background:var(--p-panel);color:var(--p-hi);font-size:.93rem;line-height:1.4;text-align:left;cursor:pointer}
+.dplan:hover{background:var(--p-row);border-color:var(--p-edge)}
+.dplan.past{background:none;color:var(--p-mu2)}.dplan.past:hover{background:var(--p-row);color:var(--p-fg)}
+.dplan>*{grid-row:1}.dplan .dph{grid-column:2;justify-self:start}
+.dplan .dpt{grid-column:2/4;display:grid;grid-template-columns:var(--dn) minmax(0,1fr);column-gap:.6rem;align-items:baseline}
+.dplan .dpl{grid-column:2;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.dplan .nonum .dpl{grid-column:1/-1}
+.dplans .dpn{color:var(--p-mu2);font-weight:400}.dplan .dpn{font-size:.87rem;white-space:nowrap}.dplans .dtitle .dpl{min-width:0}
+/* a number that is still to come: as wide as "P15", for the text itself measures it */
+.dplans .dph{flex:none;display:block;height:.6rem;border-radius:3px;background:var(--p-track);font-size:.87rem;font-weight:400;overflow:hidden}.dplans .dph::before{content:"P15";color:transparent}
+.dplans .dtitle .dph{font-size:inherit;height:.73rem}
+.dplans .dpx{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:pre}
+.dplan .dps,.dplan .dpw,.dplan .dpd{color:var(--p-mu2);font-size:.87rem;white-space:nowrap;text-align:right}.dplan.past .dps,.dplan.past .dpw,.dplan.past .dpd{color:var(--p-mu)}
+.dplans .ubar{height:4px;border-radius:2px;background:var(--p-track)}.dplans .ubar i{border-radius:2px;background:var(--c-ok)}.dplan.past .ubar i{background:var(--p-thin)}.dplans .dpb.off{visibility:hidden}
+/* the state marks: one dot, as on Home and Plans */
+.dplans .ico{width:.53rem;height:.53rem;border:0;border-radius:50%;background:var(--p-mu)}.dplans .ico::after{content:none}
+.dplans .i-run{background:var(--c-run)}.dplans .i-need{background:var(--c-need)}.dplans .i-ok{background:var(--c-ok)}.dplans .i-bad,.dplans .i-inc{background:var(--c-3)}
+.dplans .i-todo,.dplans .i-queue,.dplans .i-skip{box-sizing:border-box;border:2px solid var(--p-mu);background:none}
+.dplans .dback{margin:0 0 0 -.4rem;padding:.13rem .53rem .13rem .4rem;border:0;border-radius:6px;background:none;color:var(--c-1);font-size:.87rem;cursor:pointer}.dplans .dback:hover{background:var(--p-row)}
+.dplans .dempty{padding:2.67rem 0;color:var(--p-mu2);text-align:center}.dplans .dempty b{display:block;color:var(--p-hi);font-weight:500}
+.dplans .dmore{display:inline-block;margin-top:.8rem;color:var(--c-1);font-size:.87rem}
+/* one plan's board: its facts, the waves, the tasks beside them */
+.dplans .box{border-color:var(--p-line);border-radius:8px;background:var(--p-panel)}.dplans .mt{margin-top:.8rem}
+.dplans .sum{gap:.67rem 2.4rem;padding:.8rem 1.07rem}.dplans .sum div{color:var(--p-mu);font-size:.87rem}.dplans .sum b{margin-top:0;color:var(--p-hi);font-size:.93rem;font-weight:500}.dplans .sum .dsum b{color:var(--t-run)}
+.dplans .dwait{min-height:12rem;padding:.8rem 1.07rem;border-top:1px solid var(--p-line);color:var(--p-mu)}
+.dplans .graph{max-width:100%;box-sizing:border-box;padding:.8rem 1.07rem 1.07rem;border-color:var(--p-line);border-radius:0 0 8px 8px;background:none}.dplans .graph:has(+ .nowave){border-radius:0}
+.dplans .graph::-webkit-scrollbar-track{background:var(--p-panel)}.dplans .graph::-webkit-scrollbar-thumb{background:var(--p-edge);border-color:var(--p-panel)}
+.dplans .nowave{padding:.8rem 1.07rem 1.07rem;border-color:var(--p-line);background:none}
+.dplans .col,.dplans .wcol{gap:.53rem}.dplans .wcols{gap:.53rem}.dplans .wcol{flex-basis:17rem;width:17rem}.dplans .link{width:1.6rem}.dplans .link::before{border-top:1px solid var(--p-edge)}
+.dplans .col h5,.dplans .nowave h5{margin:0;color:var(--p-mu2);font-size:.87rem;font-weight:500}
+.dplans .job{align-items:baseline;gap:.53rem;padding:.47rem .67rem;border-color:var(--p-line);background:var(--p-bg);color:var(--p-fg);font-size:.93rem}
+.dplans a.job:hover{border-color:var(--p-edge);background:var(--p-row)}.dplans .job.on{border-color:var(--p-thin);color:var(--p-hi)}.dplans .job.ghost{border-color:var(--p-edge);background:none;color:var(--p-mu2)}
+.dplans .job .ico{margin:0}.dplans .job .js,.dplans .job .d{color:var(--p-mu);font-size:.87rem}
+.dplans .job .jm{font:.8rem/1.4 var(--p-sans)}.dplans .job .dm{border-color:var(--p-edge);color:var(--p-mu2)}.dplans .job .dm.req{border-color:var(--c-1);color:var(--c-1)}.dplans .job .dw{color:var(--t-run)}
+.dplans .bh{gap:.53rem;padding:.67rem 1.07rem;border:0;background:none;color:var(--p-hi)}.dplans .bh b{font-weight:500}.dplans .bh .c{padding:0;background:none;color:var(--p-mu);font-size:.87rem}
+.dplans .row{grid-template-columns:.53rem minmax(0,1fr) 9rem 8rem;gap:.6rem;padding:.53rem 1.07rem;border-top:1px solid var(--p-row);color:var(--p-fg)}.dplans .row:hover{background:var(--p-row)}
+.dplans .row .tt{color:var(--p-fg);font-weight:400}.dplans .row .tx{padding:0;color:inherit;font:inherit;cursor:inherit}.dplans .row .sub,.dplans .row .meta{color:var(--p-mu);font-size:.87rem}.dplans .row .sub b{color:var(--p-mu2);font-weight:400}
+.dplans .lbl{background:var(--p-btn);color:var(--p-mu2);font:.87rem var(--p-sans)}.dplans .need{border-color:var(--c-need);background:none;color:var(--t-need);font-size:.87rem}
+.dplans .chip{border-color:var(--p-edge);color:var(--p-mu2);font-size:.87rem}.dplans .chip.warn{border-color:var(--c-run);color:var(--t-run)}.dplans .empty{padding:0;color:var(--p-mu)}
+@media (max-width:900px){.dplan{grid-template-columns:.53rem var(--dn) minmax(0,1fr) 6.4rem 4.4rem}.dplan .dpb,.dplan .dpw{display:none}}
 .rdlg{position:fixed;z-index:20;top:72px}

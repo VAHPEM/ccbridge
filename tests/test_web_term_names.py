@@ -79,11 +79,12 @@ class PlansPanel(unittest.TestCase):
           const t = await H.boot({hash: "#/terminal", runs: runsWith(3)});
           await t.timers.fire();
           t.ts.planLabels.ccbridge = %s;
-          t.plansBtn("ccbridge").click(); await t.settle();
+          t.plansBtn("ccbridge").click(); await t.settle();             // the first answer names the rows; the next opening is in its order
+          await t.key("Escape"); t.plansBtn("ccbridge").click(); await t.settle();
           const d = t.dlg();
           const secs = d.byClass("dpsec").map((sec) => sec.byClass("dplan").map((b) =>
             [b.getAttribute("data-k"), txt(b.byClass("dpt")[0]), b.getAttribute("title")]));
-          const tags = d.byClass("dpt").map((e) => e.childNodes.filter((n) => n.tagName).length);
+          const tags = d.byClass("dpt").map((e) => e.findAll((n) => n.tagName !== "SPAN").length);
           d.byClass("dplan")[0].click(); await t.settle();
           return {secs, tags, one: txt(t.dlg().byClass("dtitle")[0])};
         """ % (self.LABELS % '"%s"' % PLAN))
@@ -101,6 +102,7 @@ class PlansPanel(unittest.TestCase):
           await t.timers.fire();
           t.ts.planLabels.ccbridge = [{id: "t1126-100001-plan-old-1", label: "P2: Old plan 1"}, {id: 5, label: "bad"}];
           t.plansBtn("ccbridge").click(); await t.settle();
+          await t.key("Escape"); t.plansBtn("ccbridge").click(); await t.settle();
           const part = t.dlg().byClass("dpsec")[1].byClass("dpt").map(txt);
           await t.key("Escape");
           delete t.ts.planLabels.ccbridge;                               // an older server: the board's titles

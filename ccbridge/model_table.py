@@ -102,6 +102,13 @@ def _clip(s, n=MAX_SHOWN):
     return s if len(s) <= n else s[:n - 1] + "…"
 
 
+def columns(d):
+    """(model, reason) of a task's data, as the board and `plan show --models` print them: one clean line each."""
+    small = d.get("small") if isinstance(d.get("small"), dict) else {}
+    why = d.get("model_why") or small.get("model_why")
+    return _clip(d.get("model") or "default", 64), _clip(why, 300) if why else NO_WHY
+
+
 # --- what the table forbids ----------------------------------------------------------------------------------------------
 def restricted(d):
     """What makes this work untrusted or lab work, or "". `d`: a task's data, a job's meta, or the same names from the options."""

@@ -12,7 +12,7 @@ Nothing here ever fails the command that ran."""
 import sys
 import time
 
-from . import config, contract, jobs, rulepack, watch_round
+from . import config, contract, jobs, model_table, rulepack, watch_round
 from .orch_base import OperationFailed
 
 APP_S = 6 * 3600.0              # an app chat has no session id: its name counts as one conversation this long
@@ -187,6 +187,9 @@ def cmd_rules(args):
         for b in rulepack.blocks():
             print(f"{b['id']}\t{','.join(b['nodes'])}\t{b['step']}\t{len(b['text'])}")
         return 0
+    if args.op == "show" and args.node == "models":
+        print(model_table.text())
+        return 0
     node = args.node or _own_node()
     text = rulepack.pack(node) if args.op == "show" else rulepack.card(node, args.step)
     if not text:
@@ -206,8 +209,8 @@ def add_parser(sub):
     p = sub.add_parser("rules", help="the rules of one role (show), of one step (step), every rule block (list), its "
                        "faults (check)")
     s = p.add_subparsers(dest="op", required=True)
-    q = s.add_parser("show", help="the rules a role gets at the start of a session")
-    q.add_argument("node", choices=rulepack.NODES)
+    q = s.add_parser("show", help="the rules a role gets at the start of a session; `models`: the model table")
+    q.add_argument("node", choices=(*rulepack.NODES, "models"))
     q = s.add_parser("step", help="the rules of one step (the step's own command prints them once by itself)")
     q.add_argument("step", choices=rulepack.STEPS)
     q.add_argument("--node", choices=rulepack.NODES, help="whose (default: the caller's own role)")

@@ -22,7 +22,7 @@ import time
 from contextlib import contextmanager
 from pathlib import Path
 
-from . import config, proctree, repoid, repoid_now
+from . import accounts, config, proctree, repoid, repoid_now
 
 BASE = "new-repository"
 NAME_RE = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*")
@@ -329,7 +329,7 @@ def pane_dir_path(key, pane):
 
 
 def claude_projects():
-    return Path(os.environ.get("CLAUDE_CONFIG_DIR") or os.path.expanduser("~/.claude")) / "projects"
+    return accounts.main_dir() / "projects"
 
 
 def _log(line):

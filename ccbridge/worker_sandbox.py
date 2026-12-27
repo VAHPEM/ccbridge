@@ -7,7 +7,7 @@ import json
 import os
 import re
 
-from . import apikey, config, leanstart, repoid
+from . import accounts, apikey, config, leanstart, repoid
 
 CCB_NAMES = ("config.json", "tasks", "jobs", "races", "cleanup", "resources.lock",
              "graph-server.log", "briefs", "reviews", "evidence", "term", "mast-stage", "run", os.path.basename(apikey.path()))
@@ -96,14 +96,14 @@ def term_secret_rules():
 
 def relay_rules():
     """Deny rules against a forged "Ve via Overview:" relay by same-uid writes (`overview_relay`): no worker edits
-    the orchestrator messages (<home>/orch), the relay once-store (<home>/overview) or a Claude Code transcript
+    the orchestrator messages (<home>/orch), the questions for Ve (<home>/askq), the relay once-store (<home>/overview) or a Claude Code transcript
     (<config dir>/projects/**/*.jsonl; the memory folders there stay writable). Bash, best effort (command text can
     never be complete: --mast is the OS boundary), writes only, reads stay allowed: a write op (`WRITE_OPS`) before a
     dir of theirs (any spelling) or, after `.ccbridge`, `orch/messages.jsonl` / `overview/relayed.json` (a repo's own
     messages.jsonl stays writable), or a dir, then `&&` / `;`, then a write op (`cd <dir> && printf >> file`)."""
     from . import termlaunch
-    out, names = [], [".ccbridge/orch", ".ccbridge/overview", ".claude/projects"]   # store names only with a path
-    for d in both(str(config.home() / "orch")) + both(str(config.home() / "overview")):
+    out, names = [], [".ccbridge/orch", ".ccbridge/askq", ".ccbridge/overview", ".claude/projects"]   # store names only with a path
+    for d in [x for n in ("orch", "askq", "overview") for x in both(str(config.home() / n))]:
         out += [f"{t}({r}{s})" for r in _rule_paths(d) for t in ("Edit", "Write") for s in ("", "/**")]
         names += [d] + [q for q in [_home_form(d)] if q]
     for root in both(str(termlaunch._claude_config_dir() / "projects")):
@@ -148,7 +148,7 @@ def worker_settings(mcp_opt_in=False, bash_hook=None, own_path=None, repo=None, 
         home = _home_form(own_path)
         deny += [f"{tool}({r})" for r in _rule_paths(own_path) for tool in ("Edit", "Write")] + \
             [f"Bash(*{p}*)" for p in [own_path] + ([home, "$HOME" + home[1:]] if home else [])]
-    out = dict(leanstart.job_settings(meta or {}), permissions={"deny": deny})
+    out = accounts.denied(dict(leanstart.job_settings(meta or {}), permissions={"deny": deny}), meta or repo)
     cap = bash_max_chars(repo)
     if cap:
         out["bashOutputMaxChars"] = cap
@@ -239,10 +239,9 @@ def _read_obj(path):
     return d if isinstance(d, dict) else {}
 
 
-def user_config():
-    """Claude Code's user-scope file: ~/.claude.json, or the one in CLAUDE_CONFIG_DIR; {} when unreadable. Read only."""
-    cdir = os.environ.get("CLAUDE_CONFIG_DIR")
-    return _read_obj(os.path.join(cdir, ".claude.json") if cdir else "~/.claude.json")
+def user_config(where=None):
+    """Claude Code's user-scope file of the account of `where` (`accounts.user_config`); {} when unreadable. Read only."""
+    return accounts.user_config(where)
 
 
 def _names(srcs, key):
@@ -253,12 +252,12 @@ def worker_mcp_servers(meta, read=None):
     """{name: entry} a trimmed worker loads. A project server counts only when enabled the way Claude Code enables
     it (enabledMcpjsonServers / enableAllProjectMcpServers, minus disabledMcpjsonServers). ~/.claude.json: read only.
     `read(name)` -> dict: how a JSON file of the project is read (default: from the folder `cwd`)."""
-    cwd, user = meta.get("cwd") or ".", user_config()
+    cwd, user = meta.get("cwd") or ".", user_config(meta)
     read = read or (lambda name: _read_obj(os.path.join(cwd, name)))
     projects = user.get("projects") if isinstance(user.get("projects"), dict) else {}
     # enabling counts from local / user sources only: a repo's committed .claude/settings.json could enable itself
     srcs = [read(".claude/settings.local.json"), projects.get(cwd),
-            projects.get(os.path.realpath(cwd)), _read_obj("~/.claude/settings.json")]
+            projects.get(os.path.realpath(cwd)), _read_obj(accounts.user_settings())]
     srcs = [x for x in srcs if isinstance(x, dict)]
     shared = read(".claude/settings.json")
     on, off = _names(srcs, "enabledMcpjsonServers"), _names(srcs + [shared], "disabledMcpjsonServers")

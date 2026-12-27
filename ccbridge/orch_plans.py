@@ -10,6 +10,7 @@ from . import config, jobs, ledgerio, names_store, orch_decisions, store_freeze,
 from .runner import beacon_env
 from .orch_base import (OperationFailed, OrchestratorError, beacon_paths, init_steps, ledger_op, refuse_inside_worker,
                         board_open, write_graph)
+from . import askq_phase
 
 
 # A plan's verify commands run from the orchestrator's shell (`ccbridge plan propose`), not inside a Claude Code
@@ -46,7 +47,7 @@ def create_plan(cfg, title, checklist_text=None, workdir=None, run=None, sets=()
         lines = _begin_plan(cfg, t, run, existing, checklist_text, steps, sets)
     url = write_graph(cfg, t) or board_open(cfg, t)
     t.update(graph_url=url)
-    lines.append(f"run board: {url}")
+    lines += askq_phase.plan_made(t) + [f"run board: {url}"]
     return t, lines
 
 
@@ -223,6 +224,7 @@ def link_plan(plan_ref, slot, task_ref=None, clear=False, why=""):
             released = _release(p, links, before) if before and before != t.id else ""
         note = f" (replaces {before}{released})" if before and before != t.id else ""
         p.log_decision("plan link", f"{p.id} {slot}", f"{slot} -> {t.id}{note}", why)
+    askq_phase.handed(t)
     names_store.allocate(t, want=("tp", p.id))     # the plan's next T<n> (its old ref keeps resolving)
     return f"plan {p.id}: {slot} -> {t.id}{note}"
 

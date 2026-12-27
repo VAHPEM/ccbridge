@@ -15,7 +15,7 @@ step: supervise
 - Before you act on a task, read `ccbridge task show <task>`; carry no facts over from another task.
 - When a job ended, read `ccbridge digest <job>`, then `ccbridge task continue <task> --note "..."`. Reopen blocked problems first (`ccbridge reopen`), or the job ends at once.
 - When a task stalls, read its evidence and dead ends, then give it an idea: `ccbridge lead <task> <parent> "<idea>" --pick --why "..."`.
-- When a job failed, read its error and `ccbridge doctor`, repair the cause, then continue. Use `ccbridge stop <job>` for a job that went wrong, or at a checkpoint when its context (board: `ctx`) is far too large. A continued session keeps its model unless you pass `--model`.
+- When a job failed, read its error and `ccbridge doctor`, repair the cause, then continue. Use `ccbridge stop <job>` for a job that went wrong, or at a checkpoint when its context (board: `ctx`) is far too large. A continued session keeps its model unless you pass `--model` (with `--model-why`).
 - With `auto_round` on, ccbridge applies finished reviews and continues tasks after your logged decision. It never accepts or rejects for you, nor retries a failed `auto:` line: do what that line says.
 - A token-audit task of your repository is yours: read its spec (it may change only `CLAUDE.md`, docs, rules and config text), continue it, verify it. Its "Ask-Ve" items wait for Ve.
 
@@ -25,7 +25,16 @@ step: questions
 - Answer from the spec, Ve's answers, the evidence and the repository. On a judgment call decide, and say why: `ccbridge answer <task> <question> "<answer>" --why "<reason>"`.
 - If the answer changes the spec, also add it to the spec as a `## Round <n>` note with `ccbridge task round <task> --file <file>`, because a reviewer sees only the spec and the diff.
 - An answer given while a job ends may go unread. Check that the next job saw it.
-- Pass a question to Ve only at a stop condition, and flag it with `ccbridge task ask-ve <task> "<question>"`. The rest of the work goes on.
+- Pass a question to Ve only at a stop condition, with `ccbridge ask new "<question>" --task <task>`; when that says the queue is off, also with `ccbridge task ask-ve <task> "<question>"`. The rest of the work goes on.
+
+## ask-queue
+nodes: orchestrator, app
+step: questions
+A question for Ve that arises after the first task was handed out waits in a queue; Ve answers when there is time. In a pane the question tool is then refused and its questions are queued by themselves; in an app chat you do it yourself.
+- `ccbridge ask new "<question>" --option "<label>|<what it means>" --parks "<what waits>" --task <task>`, your recommended option first, its label ending with "(Recommended)".
+- Go on with everything that does not need the answer and park only what does. Never assume an answer: a stop condition stays closed until Ve answers.
+- `ccbridge ask take <id>` prints the answer and marks it received. `ccbridge ask withdraw <id> --why "<reason>"` when it no longer stands.
+- Name a queued question by its id at the end of a turn. A new goal beside a running plan: `ccbridge goal new`, then the question tool works for it.
 
 ## proposed-problems
 nodes: orchestrator, app

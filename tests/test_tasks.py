@@ -545,11 +545,13 @@ class TestGuards(TaskBase):
 
     def test_config_init_and_set(self):
         cfgp = self.home / "config.json"
-        self.assertTrue(cfgp.exists())            # written by setUp's `config git_name=...`
+        cfgp.unlink()                             # setUp's `configure` wrote it; here the command itself does
+        self.cc("config", "git_name=Tester")
+        self.assertTrue(cfgp.exists())
         data = json.loads(cfgp.read_text())
         self.assertEqual(data["git_name"], "Tester")
         self.assertEqual(data["max_parallel"], 3)
-        self.configure("max_parallel=2")
+        self.cc("config", "max_parallel=2")
         self.assertEqual(json.loads(cfgp.read_text())["max_parallel"], 2)
         p = self.cc("config", "nope=1", check=False)
         self.assertEqual(p.returncode, 2)

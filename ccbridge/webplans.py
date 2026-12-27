@@ -263,6 +263,7 @@ class Facts:
         return {"id": run["id"], "steps": list(steps), "ref": short(run), "title": run["title"],
                 "repo": run["project"], "state": state, "why": why, "done": run.get("done") or 0, "total": run.get("total"),
                 "worked": self.worked(run), **self.used(run), "quiet": run.get("quiet"),
+                "model": run.get("model"), "model_why": run.get("model_why"),
                 "reviews": self.review_rows(self.tid.get(run["id"]))}
 
     # ---- one plan

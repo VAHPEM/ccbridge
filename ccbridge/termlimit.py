@@ -224,7 +224,8 @@ def _step(cfg, now):
     if on and wait and "probe" not in doc and not 0 <= now - doc.get("probed", 0) < EVERY and not termasleep._halted(cfg):
         doc["probed"] = now
         try:
-            doc["probe"] = termhandoff.spawn(key, probe_argv(find_claude(cfg)), root, root / OUT, now, "wb")
+            doc["probe"] = termhandoff.spawn(key, probe_argv(find_claude(cfg)), root, root / OUT, now, "wb",
+                                                repo=_json(wait[0] / "started.json").get("repo"))
         except OSError as e:
             print(f"termlimit: no probe: {type(e).__name__}: {e}", file=sys.stderr)
     if json.dumps(doc, sort_keys=True) != was:

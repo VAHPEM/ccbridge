@@ -1,0 +1,12 @@
+# Secrets never come into the repository. Only deploy/secrets.sops.yaml, which is encrypted, is committed.
+.env
+.env.*
+*.env
+*.key
+*.pem
+keys.txt
+secrets.yaml
+secrets.yml
+
+__pycache__/
+*.pyc

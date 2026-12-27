@@ -29,7 +29,7 @@ import sys
 import time
 from pathlib import Path
 
-from . import config, procenv, proctree, stopall, store_freeze, watch_round
+from . import accounts, config, procenv, proctree, stopall, store_freeze, watch_round
 
 ACTIVE = ("starting", "running")
 GIVEN_UP = "start.failed"                # `jobfind.give_up`
@@ -114,7 +114,7 @@ def _ps_rows(args):
         f = ln.split(None, 7)            # pid, stat, lstart (5 words: "Sat Nov 21 21:03:06 2026"), command
         if len(f) >= 7 and f[0].isdigit():
             rows[int(f[0])] = (f[1], fix(f[2:7]), f[7] if len(f) > 7 else "")
-    return procenv.named(rows, 2) if args[0] == "-p" else rows       # `-A`: the board's polls, its kernel threads
+    return procenv.named(rows, 2) if args[0] in ("-p", "-q") else rows  # `-A`: the board's polls, its kernel threads
 
 
 def _table():
@@ -148,7 +148,7 @@ def _row(pid, expect=None, fresh=False):
         return table[pid]                # still that process: not ended, not a zombie, its pid not reused
     at = time.time()
     for attempt in range(UNREADABLE_TRIES):
-        rows = _ps_rows(["-p", str(pid)])
+        rows = _ps_rows(["-q" if sys.platform.startswith("linux") else "-p", str(pid)])  # Linux procps reads every process for `-p`; `-q` asks for this one only (macOS has no `-q`)
         if rows is None:
             return False
         row = rows.get(pid)
@@ -311,7 +311,7 @@ class Job:
 
 def new_job(title, kind, **meta):
     stopall.refuse(bare=not meta.get("task"))     # Stop all: no job of any kind; a pause: no bare job (a task queues)
-    root = config.jobs_dir()
+    meta, root = dict(meta, **accounts.job_fields(meta)), config.jobs_dir()
     root.mkdir(parents=True, exist_ok=True, mode=0o700)
     base = time.strftime("%Y%m%d-%H%M%S") + "-" + slug(title)
     for i in range(100):

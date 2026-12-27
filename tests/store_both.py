@@ -12,8 +12,8 @@ import os
 import threading
 from unittest import mock
 
-import quick_clock
 import store_cluster
+import quick_clock
 import test_ccbridge
 from timing_gate import sitecustomize
 
@@ -220,9 +220,10 @@ DOCS = {"stray_ack.json": lambda: "stray_ack", "stopall-notrec.json": lambda: "s
 
 
 @contextlib.contextmanager
-def down(home, db=None):
+def down(home, db=None, quick=True):
     """The server of this home is away: its socket's folder is an empty one. With `db` other processes lose their connections too. It comes back
-    when the block ends and not before, so in this process the store's wait for it (`store.WAIT`) passes at once."""
+    when the block ends and not before, so in this process the store's wait for it (`store.WAIT`) passes at once; a test that
+    measures this wait takes `quick=False`, the real clock."""
     p = os.path.join(str(home), "store", "server.json")
     with open(p, encoding="utf-8") as fh:
         was = fh.read()
@@ -238,7 +239,7 @@ def down(home, db=None):
     if db is not None:
         db.admin("SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = current_database() AND pid <> pg_backend_pid()")
     try:
-        with quick_clock.on(store):
+        with quick_clock.on(store) if quick else contextlib.nullcontext():
             yield
     finally:
         put(was)

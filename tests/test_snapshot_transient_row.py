@@ -29,7 +29,7 @@ def transient_rows(pids, times=1):
 
     def rows(args):
         out = real(args)
-        if len(args) == 2 and args[0] == "-p" and int(args[1]) in pids and out and int(args[1]) in out:
+        if len(args) == 2 and args[0] in ("-p", "-q") and int(args[1]) in pids and out and int(args[1]) in out:
             pid = int(args[1])
             served[pid] = served.get(pid, 0) + 1
             if served[pid] <= times:
@@ -96,7 +96,7 @@ class TestSnapshotTransientRow(unittest.TestCase):
             pids.add(self.spawn())
             for _ in range(3):
                 self.assertFalse(jobs.pid_alive(self.p.pid, expect="some-other-job"))
-        ask = ["-p", str(self.p.pid)]
+        ask = ["-q" if sys.platform.startswith("linux") else "-p", str(self.p.pid)]
         # the snapshot, the unreadable answers asked again, one readable answer, then nothing more for the round
         self.assertEqual(calls, [["-A"]] + [ask] * (unreadable_first + 1))
 

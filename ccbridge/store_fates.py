@@ -48,6 +48,7 @@ dropped  -            overview/relayed\.lock
 file     -            overview/watch\.lock|overview-relay\.used|overview/home/.+
 table    cursor       watch/[^/]+\.json
 file     -            watch/[^/]+\.lock
+file     -            accounts\.(json|lock)|accounts/.+
 table    cards        rulecards\.json
 dropped  -            rulecards\.lock|repos\.json\.lock|names\.lock
 table    repos        repos\.json
@@ -94,6 +95,7 @@ file     -            review_check/review_check-[^/]+\.py|vlint/.+|testenv/.+|te
 file     -            lab-quarantine/.+
 file     other        scratch/.+
 file     other        (reports|briefs|worktrees|audits|mast-stage)/.+
+file     -            askq/[^/]+\.(json|lock)
 file     -            term/.+
 """
 _TMP = re.compile(r"(.+?)\.((?:\d+\.)?tmp\d*|[0-9a-f]{32})", re.S)        # an atomic write that was cut off, beside its file

@@ -12,7 +12,7 @@ twice is a no-op); unreadable / malformed / over-long lines are skipped.
 
 `transcripts(sid, cwd)`: the session's transcript `<config>/projects/<encoded cwd>/<sid>.jsonl` (else the same name in
 any project folder: a renamed or removed worktree) and its subagents' `<sid>/subagents/*.jsonl`; config = env
-`CLAUDE_CONFIG_DIR`, else `~/.claude` (the runner's env is the worker's).
+`accounts.main_dir` (all accounts share the conversations).
 
 `price(m)`: a message's cost in USD by `PRICES` (per million tokens: input, output, cache read, 5-minute cache write,
 1-hour cache write; fast mode `speed == "fast"` at 2x; `LONG`: Haiku 5.5's rate card for a prompt over 100K tokens, 5x),
@@ -29,7 +29,7 @@ import os
 import re
 import threading
 
-from . import termctx
+from . import accounts, termctx
 
 PRICES = {   # model id: (input, output, cache read, cache write 5 min, cache write 1 h), USD per million tokens
     "claude-opus-5-6": (4.0, 20.0, 0.20, 5.0, 8.0),
@@ -169,7 +169,7 @@ def scan(path):
 
 
 def config_dir():
-    return os.environ.get("CLAUDE_CONFIG_DIR") or os.path.expanduser("~/.claude")
+    return str(accounts.main_dir())
 
 
 def transcripts(sid, cwd):

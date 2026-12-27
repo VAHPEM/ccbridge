@@ -21,7 +21,7 @@ import tempfile
 import threading
 import time
 
-from . import config
+from . import accounts
 
 LOOK_S = 3.0                    # how often the real file is looked at
 HELD_S = 5.0                    # how long a start tries for its lock: another runner's sweep holds it for a moment
@@ -33,8 +33,11 @@ READ = ("settings.json", "settings.local.json", "CLAUDE.md", "plugins", "skills"
 
 
 def claude_dir():
-    from .termlaunch import _claude_config_dir
-    return str(_claude_config_dir())
+    return str(accounts.folder())
+
+
+def login_file(account=accounts.MAIN):
+    return os.path.join(claude_dir() if account == accounts.MAIN else str(accounts.folder(account)), NAME)
 
 
 def slug(path):
@@ -92,10 +95,10 @@ def _remove(folder):
 class Login:
     """The copy for one job, kept fresh by a thread of its runner."""
 
-    def __init__(self, job_id, claude=None):
+    def __init__(self, job_id, claude=None, account=accounts.MAIN):
         self.top = memory()
         self.folder, self.claude = os.path.join(self.top, job_id), claude
-        self.src = os.path.join(claude_dir(), NAME)
+        self.account, self.src = account, login_file(account)
         self.seen, self.lock, self._stop, self._thread = None, None, threading.Event(), None
 
     def start(self):
@@ -129,7 +132,7 @@ class Login:
     def _sweep(self):
         """The copies of runners that were killed: their lock is free."""
         for n in os.listdir(self.top):
-            if not n.endswith(".lock") or n == "renew.lock":
+            if not n.endswith(".lock") or n == "renew.lock" or n.startswith("renew-"):
                 continue
             p = os.path.join(self.top, n)
             try:
@@ -172,7 +175,7 @@ class Login:
         end = ends(text)
         if not self.claude or end is None or end - (now or time.time()) > RENEW_S or "refreshToken" not in text:
             return False
-        with open(os.path.join(self.top, "renew.lock"), "a+", encoding="ascii") as fh:
+        with open(os.path.join(self.top, "renew.lock" if self.account == accounts.MAIN else f"renew-{self.account}.lock"), "a+", encoding="ascii") as fh:
             fcntl.flock(fh, fcntl.LOCK_EX)
             fh.seek(0)
             if fh.read().strip() == str(end):   # another runner tried for this token
@@ -191,17 +194,20 @@ class Login:
         d = tempfile.mkdtemp(prefix="ccb-login-")
         try:
             subprocess.run([self.claude, "-p", "Say ok.", "--model", "haiku", "--tools", "", "--strict-mcp-config", "--setting-sources", "",
-                            "--no-session-persistence"], cwd=d, env=child_env(), stdin=subprocess.DEVNULL, capture_output=True, timeout=120)
+                            "--no-session-persistence"], cwd=d, env=accounts.env_for(self.account, child_env()), stdin=subprocess.DEVNULL, capture_output=True, timeout=120)
         except (OSError, subprocess.SubprocessError):
             pass
         finally:
             shutil.rmtree(d, ignore_errors=True)
 
-    @staticmethod
-    def _tell():
+    def _tell(self):
         from . import logs
+        text = "Claude Code's login could not be renewed: sign in again (open claude, then /login), or the running workers stop"
         try:
-            logs.write("Claude Code's login could not be renewed: sign in again (open claude, then /login), or the running workers stop",
+            if accounts.several():
+                text = f"Login of the Claude account {self.account} not renewed, its workers will stop. Sign in: {accounts.sign_in(self.account)}"
+                text = text if len(text) <= logs.MSG_CHARS else f"Login of the Claude account {self.account} not renewed: `ccbridge account list` has the command"
+            logs.write(text,
                        level="warn", source="box", by="ccbridge", kind="needs-ve")
         except (logs.LogError, OSError):
             pass
@@ -220,7 +226,7 @@ class Login:
 def own_config(meta):
     """`~/.claude.json` for the box: no user-scope MCP server (their entries may hold keys), no other project."""
     from .worker_sandbox import user_config
-    d = dict(user_config())
+    d = dict(user_config(meta))
     d.pop("mcpServers", None)
     mine = {p for x in (meta.get("cwd"), meta.get("repo")) if x for p in (x, os.path.realpath(x))}
     projects = d.get("projects") if isinstance(d.get("projects"), dict) else {}
@@ -230,7 +236,7 @@ def own_config(meta):
 
 def add(b, meta, login):
     """Claude Code's part of the box `b`."""
-    c, home = claude_dir(), os.path.expanduser("~")
+    c, account = claude_dir(), accounts.of(meta)
     b.read += [os.path.join(c, n) for n in READ]
     # beacon's roles start sessions in the run folder; a worker's own are filed under its working tree
     for d in filter(None, (meta.get("cwd"), meta.get("beacon_run"))):
@@ -240,7 +246,11 @@ def add(b, meta, login):
             b.write.append(p)
     if meta.get("repo") and meta["repo"] != meta.get("cwd"):
         b.read.append(os.path.join(c, "projects", slug(meta["repo"]), "memory"))      # a worktree's session reads its repository's memory
-    b.files[os.path.join(c if os.environ.get("CLAUDE_CONFIG_DIR") else home, ".claude.json")] = own_config(meta)
+    b.files[accounts.user_file(account)] = own_config(meta)
+    if account != accounts.MAIN:                # its folder in the box: links into main's, as outside, and its own login
+        at = str(accounts.folder(account))
+        b.symlinks.update({os.path.join(at, n): os.path.join(c, n) for n in ("projects", *READ) if os.path.lexists(os.path.join(at, n))})
+        c = at
     if login:
         b.at.append((login.folder, INSIDE))
         b.symlinks[os.path.join(c, NAME)] = INSIDE + "/" + NAME

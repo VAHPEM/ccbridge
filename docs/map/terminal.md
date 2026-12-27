@@ -12,6 +12,12 @@ Terminal panes, ptys, pane restart and sleep, notifications.
 - survives the board server's restart;
 - tests `tests/test_term_ptyhost.py`
 
+## `ccbridge/pane_scope.py`
+
+- config `front_weight` (ARCHITECTURE "The board and the panes first on the CPU"): `put(pid, cut)` (from `ptyhost`: the held program into a scope of its own; "" or why not, never raises),
+  `slice_text` (the file of `ccb-panes.slice`, written by `autostart_linux.install`), `doctor_row`, `check_config`;
+- tests `tests/test_front_weight.py`, a real scope `tests/test_front_weight_unit.py` (outside the box); what it brings: `tests/tools/front_weight_bench.py` (by hand)
+
 ## `ccbridge/termsess.py`
 
 - the Terminal tab's session manager: (repo key, pane 0..7, 7 = Eureka, kind `eureka`; `start` refuses a repo `termrepos.renaming` (review R2 B04); `listed` / `forget` (removes a pane dir):

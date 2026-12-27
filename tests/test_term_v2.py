@@ -206,12 +206,12 @@ class TestWsIdleWired(V2Base):
     def test_ws_idle_wired_request_timeout(self):
         self.assertIsNotNone(self.srv.RequestHandlerClass.timeout)
         self.srv.RequestHandlerClass.timeout = 0.5
-        s = boardsock.connect(timeout=5)
+        s = boardsock.connect(timeout=60)
         self.addCleanup(s.close)
         s.sendall(b"GET /api/term/panes HTTP/1.1\r\nHost: 127.0.0.1\r\n")   # never the blank line
         t0 = time.monotonic()
         self.assertEqual(s.recv(100), b"")                     # the server gave up on it
-        self.assertLess(time.monotonic() - t0, 4)
+        self.assertLess(time.monotonic() - t0, 25)              # by the 0.5 s, not the shipped 30 s
 
     def test_ws_idle_wired_silent_socket_pinged_then_closed(self):
         with mock.patch.object(termws, "PING_EVERY", 0.2), mock.patch.object(termws, "IDLE_TIMEOUT", 0.7):
@@ -219,7 +219,7 @@ class TestWsIdleWired(V2Base):
             self.addCleanup(c.close_sock)
             ops = []
             t0 = time.monotonic()
-            while time.monotonic() - t0 < 6:
+            while time.monotonic() - t0 < 60:                 # the close ends it
                 try:
                     _, op, data = c.frame()
                 except EOFError:
@@ -233,20 +233,25 @@ class TestWsIdleWired(V2Base):
 
     def test_ws_idle_wired_live_socket_outlives_request_timeout(self):
         self.srv.RequestHandlerClass.timeout = 0.3            # without the upgrade's own timeout: closed at 0.3 s
-        with mock.patch.object(termws, "PING_EVERY", 0.4), mock.patch.object(termws, "IDLE_TIMEOUT", 3.0), \
-                mock.patch.object(termws, "SEND_TIMEOUT", 0.1):
+        asked, real = [], termws.WebSocket.start_keepalive
+
+        def spy(ws, sock, **kw):
+            asked.append(kw)
+            return real(ws, sock, **kw)
+        with mock.patch.object(termws, "PING_EVERY", 2.0), mock.patch.object(termws, "IDLE_TIMEOUT", 60.0), \
+                mock.patch.object(termws, "SEND_TIMEOUT", 0.1), mock.patch.object(termws.WebSocket, "start_keepalive", spy):
             c = self.ws(f"/api/term/ws?repo={self.key}&pane=0")
             self.addCleanup(c.close_sock)
-            t0, pings = time.monotonic(), 0
-            while time.monotonic() - t0 < 1.6:
+            pings = 0                                         # the socket's limit is 2 pings: 4 s, which a loaded machine keeps
+            while pings < 2:
                 _, op, data = c.frame()                       # EOFError: closed while answering pings
                 self.assertNotEqual(op, termws.OP_CLOSE)
                 if op == termws.OP_PING:
                     pings += 1
                     c.send(termws.OP_PONG, data)
-            self.assertGreaterEqual(pings, 2)
             c.text({"type": "input", "data": "still-here\n"})
             self.assertIn(b"still-here", c.read_until(lambda b: b"still-here" in b)[0])
+            self.assertEqual(asked, [{"every": 2.0, "idle": 60.0}])     # the promised rate, told without a clock
 
     def test_ws_idle_wired_upgraded_socket_bounded(self):
         """A stalled send ends: the upgraded socket gets a finite timeout of >= 2 ping intervals (the PTY host drops

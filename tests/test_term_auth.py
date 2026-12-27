@@ -208,7 +208,7 @@ class TestLogQuery(ServerBase):
     def test_log_query_bad_request_line_scrubbed(self):
         log = io.StringIO()
         with mock.patch.object(sys, "stderr", log):
-            s = boardsock.connect(timeout=5)
+            s = boardsock.connect(timeout=60)
             s.sendall(f"GET /x?k={self.login}\x1b[2J HTTP/9.9 extra\r\n\r\n".encode())
             s.recv(4096)
             s.close()

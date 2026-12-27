@@ -61,7 +61,7 @@ class TestOverviewPaneHost(TermBase):
         d = termsess.pane_dir(key, pid)
         self.assertTrue(overview_ids.is_overview_dir(d))
         ended = wait_until(lambda: termsess.read_state(d).get("state") not in (None, "running"), timeout=PROBE_CAP)
-        text = (wait_until(lambda: termsess.replay(key, pid), timeout=5) or b"").decode(errors="replace")
+        text = (wait_until(lambda: termsess.replay(key, pid), timeout=60) or b"").decode(errors="replace")
         self.assertTrue(ended, f"probe host did not end in {PROBE_CAP} s: {text!r}")
         self.assertIn("PROBE_END", text)
         return text

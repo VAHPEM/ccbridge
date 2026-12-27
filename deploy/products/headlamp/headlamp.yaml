@@ -108,8 +108,9 @@ spec:
             - {name: tmp, mountPath: /tmp}
             - {name: cluster, mountPath: /var/run/secrets/kubernetes.io/serviceaccount, readOnly: true}
       volumes:
-        # Headlamp unpacks its web files here at every start: 824 files, 33884 KiB (v0.47.0), constant afterwards. A limit
-        # below that gets the pod evicted within a minute. The container's ephemeral-storage above covers this and the logs.
+        # Headlamp unpacks its web files here at every start: 824 files, 33884 KiB in the version pinned here, constant
+        # afterwards. A limit below that gets the pod evicted within a minute. The container's ephemeral-storage above
+        # covers this and the logs.
         - name: tmp
           emptyDir: {sizeLimit: 96Mi}
         - name: cluster

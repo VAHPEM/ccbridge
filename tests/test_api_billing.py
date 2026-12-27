@@ -358,13 +358,14 @@ class TestApiBillingEnvEureka(FakeMixin, TermBase):
         """F2: a Keychain read that never answers (a locked Keychain's dialog) is cut well inside the starter's wait:
         the pane starts on the subscription, its state says why."""
         sec = self.tmp / "security-hangs"
-        sec.write_text("#!/bin/sh\nexec sleep 60\n")
+        beats = self.tmp / "beats"                       # how long the read was waited for, whatever else the start does
+        sec.write_text(f"#!/bin/sh\nn=0; while [ $n -lt 600 ]; do date +%s >> '{beats}'; sleep 0.1; n=$((n+1)); done\n")
         sec.chmod(0o755)
         (self.home / "config.json").write_text(json.dumps({"api_billing": True}))
-        t0 = time.time()
         with mock.patch.dict(os.environ, {billing.TEST_SECURITY: str(sec)}):
             key, files = self.start(7)
-        self.assertLess(time.time() - t0, termsess.START_WAIT / 2)
+        at = [int(x) for x in beats.read_text().split()]
+        self.assertLess(at[-1] - at[0], termsess.START_WAIT / 2)
         self.assertNotIn("ANTHROPIC_API_KEY", json.loads(files[-1].read_text())["env"])
         self.assertIsNone(self.helper_of(json.loads(files[-1].read_text())))
         st = termsess.read_state(termsess.pane_path(key, 7))

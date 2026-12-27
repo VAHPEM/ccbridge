@@ -11,6 +11,7 @@ from unittest import mock
 
 import pytest
 
+import ownclock
 import store_both
 import test_ccbridge
 import test_job_units as unit_files
@@ -328,9 +329,9 @@ def test_store_jobs_brake_is_quick_beside_old_folders(on, tmp_path, monkeypatch)
     p, real, asked = stand_in(j), jobs._ps_rows, []
     monkeypatch.setattr(jobs, "_ps_rows", lambda args: asked.append(args) or real(args))
     try:
-        at = time.perf_counter()
+        at = ownclock.now()                 # its own work and waits, not the machine's load
         assert [x.id for x in jobbrake.live()] == ["now"]
-        took = time.perf_counter() - at
+        took = ownclock.now() - at
     finally:
         p.kill()
         p.wait()

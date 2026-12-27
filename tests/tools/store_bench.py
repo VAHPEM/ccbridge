@@ -54,6 +54,7 @@ QUICK = {"writers": 4, "readers": 1, "seconds": 2.0, "kills": 12, "server_kills"
 PARTS = ("load", "call", "clients", "server", "isolation", "testdb")
 ROLES = ("factory", "factory_read", "dbadmin", "barman")
 SUITE = (5000, 1101.0)         # tests, seconds (merge batch b2, 24 Dec 2026): were every test to make a database
+START_S = 300                  # a server's start ends the wait, and so does its death: this only ends a hang
 TASKS = 64                     # rows the writers update
 
 
@@ -154,7 +155,9 @@ class Server:
 
     def wait(self, role, first=False):
         """Until the server takes a login (the image's first start runs a temporary server before the real one)."""
-        end, why = time.monotonic() + 60, ""
+        if len(os.fsencode(self.run + "/.s.PGSQL.5432")) > 107:      # no wait would help
+            raise CannotRun(f"the folder's path is too long for a socket: {self.d}")
+        end, look, why = time.monotonic() + START_S, time.monotonic() + 1, ""
         while time.monotonic() < end:
             try:
                 if first and self.kind == "docker" and b"init process complete" not in subprocess.run(
@@ -165,7 +168,18 @@ class Server:
             except no_answer() as e:
                 why = str(e).strip()
                 time.sleep(0.05)
+            if time.monotonic() > look:
+                if self.gone():
+                    break
+                look = time.monotonic() + 1
         raise CannotRun(f"the temporary server did not start: {self.d}: {why[-200:]}")
+
+    def gone(self):
+        """Has the server ended? No answer from Docker is no yes."""
+        if self.kind == "local":
+            return self.proc.poll() is not None
+        r = subprocess.run(["docker", "inspect", "-f", "{{.State.Status}}", self.name], capture_output=True, text=True)
+        return r.stdout.strip() in ("exited", "dead") or "no such" in r.stderr.lower()
 
     def _hba(self, text):
         with open(os.path.join(self.pgdata, "pg_hba.conf"), "w", encoding="utf-8") as fh:
@@ -518,24 +532,32 @@ def part_server(server, size, rnd):
                 odd.append(repr(e)[:200])
                 return
     ts = [threading.Thread(target=writer, args=(f"s{i}",)) for i in range(size["writers"])]
-    for t in ts:
-        t.start()
     spool, keys = os.path.join(server.d, "spool"), {}
     os.makedirs(spool)
-    for i in range(size["server_kills"]):
-        time.sleep(rnd.uniform(0.5, 1.5))
-        server.kill9()
-        for j in range(5):
-            jid = f"j{i}-{j}"
-            keys[jid] = secrets.token_bytes(32)
-            spool_put(spool, keys[jid], {"job": jid, "ref": f"{jid}:end"})
-        t = time.monotonic()
-        server.again()
-        gaps.append(round((time.monotonic() - t) * 1e3))
-    time.sleep(0.5)
-    stop.set()
     for t in ts:
-        t.join()
+        t.start()
+    try:
+        for i in range(size["server_kills"]):
+            n, end = len(acked), time.monotonic() + START_S
+            while len(acked) == n and not odd and time.monotonic() < end:      # under load: a slow machine may not have begun yet
+                time.sleep(0.02)
+            time.sleep(rnd.uniform(0.5, 1.5))
+            server.kill9()
+            for j in range(5):
+                jid = f"j{i}-{j}"
+                keys[jid] = secrets.token_bytes(32)
+                spool_put(spool, keys[jid], {"job": jid, "ref": f"{jid}:end"})
+            t = time.monotonic()
+            try:
+                server.again()
+            except CannotRun as e:                            # it ran here: a failure, not "cannot run here"
+                raise RuntimeError(f"after a kill: {e}") from None
+            gaps.append(round((time.monotonic() - t) * 1e3))
+        time.sleep(0.5)
+    finally:
+        stop.set()                                            # else they ask a dead server for ever, and this program never ends
+        for t in ts:
+            t.join()
     spool_put(spool, b"a worker's guess", {"job": "j0-0", "ref": "j0-0:forged"})
     c = server.connect()
     spool_take(c, spool, keys, keep=True)                     # as if killed between commit and unlink

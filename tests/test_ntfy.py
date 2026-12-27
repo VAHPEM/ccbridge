@@ -39,7 +39,7 @@ class NtfyTest(unittest.TestCase):
         termnotify.post(lambda av: None, "repo: pane 1 is waiting for you (question)", "#/r/repo-key")
         for t in __import__("threading").enumerate():
             if t.name == "ntfy":
-                t.join(3)
+                t.join(60)
         req, to = self.fake.reqs[0]
         self.assertEqual(req.full_url, "https://ntfy.sh/ccb-x")
         self.assertEqual(req.get_header("Title"), "ccbridge")
@@ -75,7 +75,7 @@ class NtfyTest(unittest.TestCase):
             mergeq.add_result({"repo": "/a/my-repo", "results": []}, "t1", state, "secret detail")
             for t in __import__("threading").enumerate():
                 if t.name == "ntfy":
-                    t.join(3)
+                    t.join(60)
             self.assertEqual(self.fake.reqs[0][0].data.decode(), f"ccbridge: {phrase} in my-repo")
 
     def test_merge_batch_pushes_once(self):

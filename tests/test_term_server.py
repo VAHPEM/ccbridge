@@ -167,10 +167,14 @@ class Down(TermBase):
         self.addCleanup(s.close)
         boardsock.write_record("c" * 16, "term")
         self.assertEqual(boardpeople.quiet("ve"), 0)
-        t0 = time.monotonic()
-        for _ in range(50):
+        now = mock.Mock(wraps=time, monotonic=mock.Mock(return_value=time.monotonic()))     # held: within `RETRY` s, however slow
+        with mock.patch.object(boardpeople, "time", now), mock.patch.object(boardpeople, "ask", return_value=None) as ask:
+            for _ in range(50):
+                self.assertEqual(boardpeople.quiet("ve"), 0)
+            self.assertEqual(ask.call_count, 0)                          # each one asked would wait for the whole time limit
+            now.monotonic.return_value += boardpeople.RETRY
             boardpeople.quiet("ve")
-        self.assertLess(time.monotonic() - t0, 0.5)
+            self.assertEqual(ask.call_count, 1)
 
     def test_down_a_request_waits_for_one_that_is_starting(self):
         with mock.patch.dict(term_start._since, at=time.monotonic()):

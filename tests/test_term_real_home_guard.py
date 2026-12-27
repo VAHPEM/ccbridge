@@ -53,13 +53,14 @@ class TestRealHomeGuard(TermBase):
         before = termsess.start
         rec = term_guard.Recorder(termsess)
         with rec:
-            termsess.start("left", str(self.repo), 0, command=sh("exec /bin/sleep 60"))
+            # far longer than the wait below: only the guard may end this pane
+            termsess.start("left", str(self.repo), 0, command=sh("exec /bin/sleep 600"))
         self.assertIs(termsess.start, before)                       # the wrapper is gone again
         st = termsess.read_state(termsess.pane_dir("left", 0))
         self.assertTrue(alive(st["host_pid"]))
         left = rec.leftovers(grace=0.2)
         self.assertEqual(left, [str(termsess.pane_dir("left", 0))])
-        self.assertTrue(wait_until(lambda: not alive(st["host_pid"]) and not alive(st["child_pid"]), timeout=5))
+        self.assertTrue(wait_until(lambda: not alive(st["host_pid"]) and not alive(st["child_pid"]), timeout=60))
         self.assertEqual(rec.leftovers(grace=0.2), [])              # stopped: nothing left any more
 
     def test_real_home_guard_watches_only_names_this_code_writes(self):

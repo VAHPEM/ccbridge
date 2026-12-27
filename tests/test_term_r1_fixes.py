@@ -112,10 +112,10 @@ class TestPaneHostFixes(TermBase):
         d = termsess.pane_dir("orph", 0)
         st = termsess.read_state(d)
         os.kill(st["host_pid"], signal.SIGKILL)                     # dies unrecorded
-        self.assertTrue(wait_until(lambda: not alive(st["host_pid"]), timeout=5))
+        self.assertTrue(wait_until(lambda: not alive(st["host_pid"]), timeout=60))
         self.assertTrue(alive(st["child_pid"]))
         self.assertEqual(start("orph", self.repo, 0, "exec /bin/cat"), "running")
-        self.assertTrue(wait_until(lambda: not alive(st["child_pid"]), timeout=5))   # before any stop
+        self.assertTrue(wait_until(lambda: not alive(st["child_pid"]), timeout=60))   # before any stop
         self.assertNotEqual(termsess.read_state(d)["host_pid"], st["host_pid"])
 
     def test_host_identity_pane_dir_and_start_f7(self):

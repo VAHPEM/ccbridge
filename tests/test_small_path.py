@@ -205,6 +205,7 @@ class TestSmallModel(SmallBase):
         self.configure("max_parallel=1")
         t, out = self.small()
         self.assertEqual((t.status(), t.data["model"]), ("queued", "local"))
+        self.wait_text(self.tmp / "go.waiting", "", within=120)  # first job held: it has asked the server
         self.away()
         (self.tmp / "go").write_text("")
         self.settle(tasks.all_tasks()[0])

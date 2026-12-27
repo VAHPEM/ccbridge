@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
 """The shell's poll pacing: the interval counts from the poll's start, the backoff holds in full after a failure (node, fake
 DOM and server)."""
+import json
 import sys
 import unittest
 from pathlib import Path
@@ -35,6 +36,26 @@ class HomeRender(unittest.TestCase):
           return {slow};
         """)
         self.assertEqual(out["slow"], [700])      # runs only (eureka keeps the 2.5 s pace): 300 ms, 1 s (running runs)
+
+    def test_no_plan_open_is_said(self):
+        # first draw with no home data yet ("Loading…"), then a good read with no plans: the card must say so,
+        # not stay on "Loading…" because the two draws had the same signature
+        out = self.run_js("""
+          const HOME = require(%s);
+          const empty = {host: "box", generated: Date.UTC(2026, 10, 27, 12, 0, 0) / 1000, slots: {running: 0, max: 8},
+            open_tasks: 0, tokens: {hour: 0, day: 0, api: null}, plans: [], needs_you: [], just_finished: [], working: [],
+            merges: [], repos: []};
+          let release; const gate = new Promise((r) => { release = r; });
+          const t = await H.boot({hash: "#/", home: HOME, setup: (srv) => { const old = srv.fetch;
+            srv.fetch = async (p, q) => { if (p.indexOf("/api/home.json") !== 0) return old(p, q);
+              await gate; return {status: 200, headers: {get: () => null}, text: async () => JSON.stringify(empty)}; }; }});
+          const said = () => t.$("page").byClass("hp-plans")[0].byClass("hnone").map((e) => e.textContent);
+          const first = said();
+          release(); await t.settle();
+          return {first, second: said()};
+        """ % json.dumps(str(HERE.parent / "ccbridge" / "web" / "home.js")))
+        self.assertEqual(out["first"], ["Loading…"])
+        self.assertEqual(out["second"], ["No plan is open."])
 
     def test_home_render_backoff_after_slow_failure_is_full(self):
         # a poll failing as slowly as the backoff (a server that accepts and hangs) must not retry back to back:

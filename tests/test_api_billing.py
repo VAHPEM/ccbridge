@@ -23,6 +23,7 @@ from ccbridge import (billing, cli_admin, cli_parser, cli_review, cli_tasks, con
                       orch_tasks, ptyhost, runner, tasks, termlaunch, termsess, webruns)
 from mac_only import mac_branch  # noqa: E402
 import tmp_owner  # noqa: E402
+from model_args import named  # noqa: E402
 from term_helpers import TermBase, key_of, wait_until  # noqa: E402
 from test_ccbridge import Base as RunBase  # noqa: E402
 from test_eureka_pane import REAL_PANE_COMMAND, FakeMixin  # noqa: E402
@@ -211,7 +212,7 @@ class TestApiBillingEnvUnit(unittest.TestCase):
         job = jobs.Job(jd)
         jobs.write_json(jd / "meta.json", {"billing": "api", "billing_why": "task"})
         with mock.patch.dict(os.environ, {billing.TEST_SECURITY: fake_security(self.d, False)}):
-            meta = billing.helper_meta(job, job.meta)
+            meta = billing.helper_meta(job, job.meta, {})
         self.assertNotIn("api_key_helper", meta)
         self.assertEqual(job.meta["billing"], "subscription")
         self.assertEqual(job.meta["billing_why"], billing.MISSING)
@@ -232,7 +233,7 @@ class TestApiBillingEnvUnit(unittest.TestCase):
                                                "beacon_run": str(Path(self.d) / "run"), "cwd": self.d})
             job = jobs.Job(jd)
             with mock.patch.dict(os.environ, {billing.TEST_SECURITY: fake_security(self.d, present)}):
-                meta, want = billing.helper_meta(job, job.meta), billing.key_helper()
+                meta, want = billing.helper_meta(job, job.meta, {}), billing.key_helper()
                 cmd = runner.beacon_command(meta, None, config.load())
                 state = {"tag": None}
                 with open(Path(self.d) / "err", "w") as err:
@@ -398,7 +399,7 @@ class ChoiceBase(unittest.TestCase):
         return job
 
     def parse(self, *argv):
-        return cli_parser.build_parser().parse_args(list(argv))
+        return cli_parser.build_parser().parse_args(named(argv))
 
     def refused(self, fn, *a):
         with self.assertRaises(Exception) as cm:

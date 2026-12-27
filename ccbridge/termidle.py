@@ -40,8 +40,8 @@ import shlex
 import sys
 import time
 
-from . import (config, eureka_ids, eureka_store, jobfind, jobs, repoid_now, tasks, termnotify, termrestart, termsess, termwait, webread,
-               webruns)
+from . import (config, eureka_ids, eureka_store, jobfind, jobs, repoid_now, tasks, termagents, termlimit, termnotify, termrestart,
+               termsess, termwait, webread, webruns)
 
 QUIET_FOR = 120.0               # seconds without any activity before a repo counts as quiet
 EVERY = 15.0                    # seconds between two looks
@@ -118,31 +118,62 @@ def running_panes():
 
 
 def stuck(now=None):
-    """Attention items of live panes (1-7) whose last turn an API error cut (activity.json `failed`, `termhook`) and
-    that have sat idle, no newer prompt, for STUCK_AFTER s: one per (pane, failed turn), signal `pane:stuck:...`.
-    Nothing restarts or types: the item names the next step. The text holds the folder's name / path (printable),
-    never the error text (the pane can write its own dir). `ps` only for such a pane; no term dir: none (none made)."""
+    """Attention items of live panes (1-7, an owner's Eureka) whose last turn an API error cut (activity.json `failed`,
+    `termhook`) and that have sat idle, no newer prompt, for STUCK_AFTER s (cut by the usage limit: at once): one per
+    (pane, failed turn), signal `pane:stuck:...`. Nothing here restarts or types: the item names the next step
+    (`_next`). The text holds the folder's name / path (printable), never the error text (the pane can write its own
+    dir). `ps` only for such a pane; no term dir: none (none made)."""
     now, out = time.time() if now is None else now, []
     if not (config.home() / "term").is_dir():
         return out
     for e in sorted(os.scandir(termsess.term_dir()), key=lambda e: e.name):
         act = termwait._json(os.path.join(e.path, "activity.json"))
         at, turn = termwait._time(act.get("failed")), termwait._time(act.get("turn"))
-        if at is None or not 0 < at < 4e9 or act.get("state") != "idle" or now - at < STUCK_AFTER or (turn or 0) > at:
+        if at is None or not 0 < at < 4e9 or act.get("state") != "idle" or (turn or 0) > at:
             continue                                      # 0 < at < 4e9: NaN / inf / absurd (the pane's own file)
         rec = termwait._json(os.path.join(e.path, "started.json"))
         key, repo, pane = rec.get("key"), rec.get("repo"), rec.get("pane")
-        if not (isinstance(key, str) and isinstance(repo, str) and repo.isprintable() and type(pane) is int
-                and 1 <= pane <= termsess.EUREKA_PANE and termwait.alive(termsess.read_state(e.path))):
+        if not (isinstance(key, str) and isinstance(repo, str) and repo.isprintable()
+                and (type(pane) is int and 1 <= pane <= termsess.EUREKA_PANE or eureka_ids.is_owned(pane))
+                and termwait.alive(termsess.read_state(e.path))):
             continue
-        nxt = (f"`ccbridge eureka restart --repo {shlex.quote(repo)}`" if pane == termsess.EUREKA_PANE else
-               "Ve types into it or presses its Restart (ccbridge never types)")
+        limited = termlimit.failed_at(e.path, act) is not None
+        if not limited and now - at < STUCK_AFTER:
+            continue
+        name = f"Eureka of {eureka_ids.owner_of_pid(pane)} in" if eureka_ids.is_owned(pane) else f"pane {pane} of"
+        by = "cut by the usage limit" if limited else "cut by an API error"
         sig = f"pane:stuck:{key}:{pane}:{at:.3f}"
-        line = (f"pane {pane} of {os.path.basename(repo.rstrip('/'))}: last turn cut by an API error at "
-                f"{time.strftime('%H:%M', time.localtime(at))}, idle since; next: {nxt}")
+        line = (f"{name} {os.path.basename(repo.rstrip('/'))}: last turn {by} at "
+                f"{time.strftime('%H:%M', time.localtime(at))}, idle since; {_next(e.path, repo, pane, act, at, limited)}")
         out.append({"id": f"pane:{key}:{pane}", "kind": "pane", "status": "stuck", "repo": repo, "attention": line,
                     "waits_for_finish": False, "signals": [sig], "lines": {sig: line}})
     return out
+
+
+def _next(d, repo, pane, act, at, limited):
+    """What comes next for the pane in `d` whose turn was cut at `at`: a step the reader can follow, and for a pane at the
+    usage limit whether it waits for usage and what of its own keeps ccbridge from starting it (`termlimit`)."""
+    step = "Stop, then Start, in the Terminal tab"
+    if pane == termsess.EUREKA_PANE or eureka_ids.is_owned(pane):
+        owner = f" --owner {shlex.quote(eureka_ids.owner_of_pid(pane))}" if eureka_ids.is_owned(pane) else ""
+        step = f"`ccbridge eureka restart --repo {shlex.quote(repo)}{owner}`"
+    elif not limited:
+        step = f"Ve types into it, or {step} (ccbridge never types)"
+    if not limited:
+        return f"next: {step}"
+    cfg, doc = config.load(), termlimit.read()
+    back = termlimit.is_back(doc, d, at)
+    out = "usage is back" if back else termlimit.WAITS
+    if not cfg["pane_auto_restart"]:
+        return f"{out}; ccbridge does not start it again (pane_auto_restart is off); next, with usage: {step}"
+    if termlimit.spent(doc, d, at):
+        return f"{out}; it was started again once already; next, with usage: {step}"
+    if not back and not cfg["pane_usage_probe"]:
+        out += " (no probe asks for it: pane_usage_probe is off)"
+    why = termrestart.busy(d) or ("a question for Ve is open" if termwait.open_ask(str(d))[0] else "")
+    if why:
+        out += f"; its start waits: {why}" + (" (never killed: it may be work)" if why == "background command running" else "")
+    return f"{out}; ccbridge then starts it again by itself; to do it by hand, with usage: {step}"
 
 
 def _own(rec, act):
@@ -290,7 +321,8 @@ class Watcher:
             return UNKNOWN, False
         asks = _dialog(d, act)
         # a dialog excuses only the turn that shows it, not what runs beside it
-        if act.get("agents") or not asks and termrestart._turn(act):
+        agents = termagents.running(d, act)
+        if agents or not asks and termrestart._turn(dict(act, agents=[]), d):
             return ACTIVE, asks
         mark = (termsess.read_state(d).get("host_start"), act.get("at"), act.get("event"))
         if self.clear.get(d) != mark:

@@ -12,6 +12,7 @@ import time
 import unittest
 from unittest import mock
 
+from model_args import GIVEN
 from test_api_billing import ChoiceBase, fake_security
 from ccbridge import (apiday, billing, config, jobs, localmodel, orch_board, orch_merge, orch_tasks, pause_step, proctree,
                       tasks)
@@ -226,7 +227,7 @@ class DayLimit(ChoiceBase):
         job = self.task_job(self.task(billing="api"))
         self.assertIsNone(apiday.reserve(config.load()))
         with mock.patch.object(billing, "read_key", return_value=None):
-            billing.helper_meta(job, job.meta)
+            billing.helper_meta(job, job.meta, {})
         self.assertIsNotNone(apiday.reserve(config.load()))
 
     def test_api_day_limit_cost_leaves_out_earlier_jobs_and_prices_an_unknown_model(self):
@@ -254,7 +255,7 @@ class DayLimitRace(RunBase):
         ps = []
         for i in range(4):
             (self.tmp / f"p{i}").mkdir()
-            ps.append(subprocess.Popen([*DETACH, sys.executable, "-m", "ccbridge", "run", "--cwd", str(self.tmp / f"p{i}"),
+            ps.append(subprocess.Popen([*DETACH, sys.executable, "-m", "ccbridge", "run", *GIVEN, "--cwd", str(self.tmp / f"p{i}"),
                                         "--prompt", "SLEEP60", "--billing", "api"], env=env, cwd=str(self.tmp),
                                        stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True))
         outs = [p.communicate(timeout=120)[0] for p in ps]

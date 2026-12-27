@@ -1,4 +1,4 @@
-"""`task new` without --model prints one model hint line; not with --model, nor for a --req task."""
+"""`task new` says the model and the reason it stored; without them it is refused, also for a --req task (`model_table`)."""
 import contextlib
 import io
 import os
@@ -10,7 +10,7 @@ from unittest import mock
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
-from ccbridge import cli_parser, cli_tasks  # noqa: E402
+from ccbridge import cli_parser, cli_tasks, orch_base  # noqa: E402
 
 
 class ModelHint(unittest.TestCase):
@@ -21,23 +21,21 @@ class ModelHint(unittest.TestCase):
             ns = cli_parser.build_parser().parse_args(
                 ["task", "new", "--repo", ".", "--spec", f"{tmp}/spec", "--checklist", f"{tmp}/ck", *extra])
             out = io.StringIO()
-            with mock.patch("ccbridge.orchestrator.create_task", return_value=(mock.Mock(id="t", dir="d"), [])), \
+            with mock.patch("ccbridge.orchestrator.create_task", side_effect=lambda *a, **kw: (mock.Mock(id="t", dir="d", data=kw), [])), \
                     mock.patch("ccbridge.orchestrator.board_open", return_value="u"), \
                     mock.patch("ccbridge.orchestrator.verify_lint", return_value=[]), \
                     contextlib.redirect_stdout(out):
                 cli_tasks.cmd_task_new(ns)
             return out.getvalue()
 
-    def test_hint_once_without_model(self):
-        out = self.run_new()
-        self.assertEqual(out.count(cli_tasks.MODEL_HINT), 1)
-        self.assertIn("--model sonnet", cli_tasks.MODEL_HINT)
+    def test_model_and_reason_are_said_once(self):
+        out = self.run_new("--model", "sonnet", "--model-why", "docs of one command")
+        self.assertEqual(out.count("model sonnet (docs of one command)"), 1, out)
 
-    def test_no_hint_with_model(self):
-        self.assertNotIn("model:", self.run_new("--model", "sonnet"))
-
-    def test_no_hint_for_req_task(self):
-        self.assertNotIn(cli_tasks.MODEL_HINT, self.run_new("--req", "REQ-1"))
+    def test_refused_without_them_also_for_a_req_task(self):
+        for more in ((), ("--req", "REQ-1"), ("--model", "sonnet")):
+            with self.assertRaisesRegex(orch_base.OrchestratorError, "--model-why (is|are) missing"):
+                self.run_new(*more)
 
 
 if __name__ == "__main__":

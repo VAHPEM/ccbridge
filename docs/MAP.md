@@ -15,13 +15,13 @@ A new `ccbridge/*.py` gets a row here and there, one in `macos/` here and in `do
 | `cli_stray.py` `cli_frozen.py` | `stray`; `refresh-frozen` |
 | `cli_app.py` `deskapp.py` `deskapp_win.py` `deskapp_scheme.py` `deskapp_panes.py` `deskapp_route.py` `deskapp_install.py` `cli_autostart.py` `autostart_linux.py` `boarddial.py` | `app`: Linux window, its requests and panes over the socket, `app open`, `app dial`; `serve`, `autostart` |
 | `orchestrator.py` `orch_base.py` | facade: every `orch_*` name; `refuse_inside_worker`, `ledger_op` |
-| `orch_tasks.py` | lifecycle |
+| `orch_tasks.py` `orch_labback.py` | lifecycle; a task gives its lab access back |
 | `orch_finish.py` `orch_trailers.py` `orch_incommit.py` | finish, abandon, teardown / trailers / `--in` |
-| `orch_plans.py` `orch_decisions.py` `orch_owner.py` `orch_adopt.py` `orch_handoff.py` `orch_give.py` | plans, config, decisions; orphans, adopt/next/handoff, `--mine` |
+| `orch_plans.py` `orch_decisions.py` `orch_owner.py` `orch_adopt.py` `orch_handoff.py` `orch_give.py` `orch_nextplan.py` `orch_take.py` | plans, config, decisions; orphans, adopt/next/handoff, `--mine`; the next plan of a free pane: choose, take/refuse/keep |
 | `orch_person.py` `commit_author.py` `cli_people.py` | whose a plan or task is; `plan give`; the author of its commits, `person`; `usage` |
 | `names.py` `names_store.py` `cli_names.py` | short names (P3 · T2), `rename` |
 | `orch_board.py` `orch_quiet.py` | board, signals, tick, quiet |
-| `orch_problems.py` `orch_review.py` `cli_review.py` `review_check.py` `review_snap.py` `review_need.py` `review_delta.py` `review_steps.py` | ledger review, `problem`; `review`; steps the reviewer judges |
+| `orch_problems.py` `orch_review.py` `orch_round.py` `cli_review.py` `review_check.py` `review_snap.py` `review_need.py` `review_delta.py` `review_steps.py` | ledger review, `problem`; `review`; steps the reviewer judges |
 | `orch_auto.py` `orch_trigger.py` `orch_vlint.py` `next_step.py` `cli_next.py` | auto round, `continue` log, verify lint; next step by rule |
 | `resources.py` `arbiter.py` `holdroom.py` | `--hold`, THE start lock `lock()`; `arbiter_order`; amounts and room (store on) |
 | `tasks.py` `ledgerio.py` | task dossier; channel into beacon's ledger |
@@ -31,7 +31,7 @@ A new `ccbridge/*.py` gets a row here and there, one in `macos/` here and in `do
 | `stopall.py` `stopall_items.py` `stopall_parts.py` `stopall_merge.py` `stopall_vms.py` `stopall_bg.py` `stopall_safe.py` `cli_stopall.py` `launchlog.py` `pause.py` `pause_back.py` `pause_step.py` `pause_ollama.py` `cli_pause.py` | stop, pause |
 | `worktree.py` `graphserver.py` | git: commit, merge, backups; board server |
 | `ptyhost.py` `ptymodes.py` `termws.py` `termframe.py` | PTY host, DEC modes, WebSocket, last frame |
-| `termsess.py` `termctx.py` `termrestart.py` `termasleep.py` `termctxrestart.py` `ctxsched.py` `termscan.py` `termhook.py` `termask.py` `termhandoff.py` `termwait.py` `termnotify.py` `ntfy.py` `termidle.py` `termpoll.py` | panes, poll |
+| `termsess.py` `termctx.py` `termrestart.py` `termasleep.py` `termlimit.py` `termagents.py` `termnext.py` `termctxrestart.py` `ctxsched.py` `termscan.py` `termhook.py` `termask.py` `termhandoff.py` `termwait.py` `termnotify.py` `ntfy.py` `termidle.py` `termpoll.py` | panes, poll |
 | `termrecord.py` `termrestore.py` `termclose.py` | restore; close |
 | `webterm.py` `webterm_control.py` | `/api/term/*`, control |
 | `term_server.py` `term_start.py` `boardforward.py` | terminal server: itself, its start and watch, the board's way to it |
@@ -59,11 +59,15 @@ A new `ccbridge/*.py` gets a row here and there, one in `macos/` here and in `do
 | `next_merge.py` `next_shadow.py` `merge_marks.py` | into the queue by rule; `merge shadow`; `--hold-merge`, `allow_passing` |
 | `joinmerge.py` `gitsafe.py` | `task join-main`: main into a worktree, conflicts staged; git on a worker's tree runs nothing of it |
 | `mergeq_outside.py` | after a boxed suite's merge: the tests the box hides (`tests/OUTSIDE_BOX`), outside it |
+| `suite_scope.py` | config `suite_weight`: the queue's test runs in a scope of their own in `ccb.slice` |
 | `mergeq_guards.py` `mergetry.py` | the list of guard tests; does a task merge now? (`tests/premerge.py`) |
 | `ab_experiment.py` `cli_ab.py` `handoff_wrap.py` | `docs/ab-experiment.md`; handoff |
 | `config.py` `siblings.py` `billing.py` `apiday.py` `apikey.py` | defaults, `~/.ccbridge/config.json`, `CCBRIDGE_*` env |
+| `api_relay.py` `api_relay_server.py` `api_relay_bill.py` | an API job's way to the Anthropic API on Linux: start and stop in the runner; the server that holds the key; what a request costs |
 | `ccbridge-mast` / `ccbridge-tokaudit` | plugin repos beside it; API v1 via `ext.py` |
+| `api_rest.py` | the API refused the account or its key: who may try again and when; `Walls` |
 | `localmodel.py` | `--model local`: loopback only |
+| `model_table.py` | which model gets which work: `--model` / `--model-why`, refusals, a review's model, the fallback |
 | `small_path.py` | `task new --small` |
 | `untrusted.py` | who needs Mast; fail-closed gates |
 | `worker_sandbox.py` `leanstart.py` `labcheck.py` `desk.py` | worker settings; deny; what a role leaves out; labhand; the hidden desktop (`--allow-desktop`) |
@@ -82,8 +86,9 @@ A new `ccbridge/*.py` gets a row here and there, one in `macos/` here and in `do
 | `store.py` `store_schema.py` `store_migrate.py` `store_people.py` `store_tasks.py` `store_plans.py` `store_names.py` `store_eureka.py` `store_routes.py` `store_jobs.py` `store_jobstart.py` `store_jobrun.py` `store_holds.py` `store_usage.py` `store_public.py` `store_board.py` `store_live.py` `store_limit.py` `store_kv.py` `store_merge.py` `store_brake.py` `store_messages.py` `store_spool.py` `store_intake.py` `cli_store.py` | PostgreSQL, off |
 | `store_import.py` `store_freeze.py` `store_quiet.py` `store_fates.py` `store_files.py` `store_load.py` `store_load_more.py` `store_foreign.py` `store_export.py` `cli_store_move.py` | `store import`, `store export`; the freeze every write asks |
 | `store_backup.py` `store_older.py` `store_drill.py` `autostart_timers.py` | the store's backup: Barman, dump, doctor's rows; a server older than its backup; restore drill; timers |
+| `store_off.py` `store_back.py` `store_again.py` `store_rows.py` | `store off`, the way back; the old layout of a store in use; what the import after it takes in; rows in and out of the tables, for both |
 | `boardfacts.py` `plan_notice.py` | Home's facts; notices |
-| `box.py` `box_check.py` `box_job.py` `box_login.py` `box_seal.py` `labside.py` `lab_relay.py` | the box: workers, verifies, suites; lab beside it; off |
+| `box.py` `box_bind.py` `box_check.py` `box_job.py` `box_login.py` `box_seal.py` `labside.py` `lab_relay.py` | the box: workers, verifies, suites; lab beside it; off |
 | `ccbridge/web/` | board; pages `home.js` `plans.js` `term.js` `eureka.js` `map.js` `machine.js`; Ctrl K `finder.js` |
 | `ccbridge/web/term_select.js` | drag to select and the copy key in a pane |
 | `tests/` | fakes, tests |

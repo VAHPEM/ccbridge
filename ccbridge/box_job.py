@@ -39,6 +39,8 @@ def start(job, cmd, state, **kw):
         b = box.worker(job, meta, cfg, login, lab)
         if state.get("broker"):
             b.read.append(os.path.dirname(state["broker"].sock))        # `ccbridge test`: a mount of its own, so nobody replaces it
+        if state.get("api"):
+            b.read.append(state["api"].folder)      # the way to the API: a socket and this job's token (`api_relay`), no key
         if lab:
             b.symlinks[os.path.join(os.path.expanduser("~"), labside.DOWNLOADS)] = str(job.p("downloads"))
         return box.popen(b, cmd, leader=True, **kw)

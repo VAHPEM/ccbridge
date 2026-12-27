@@ -13,6 +13,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+from model_args import named  # noqa: E402
 import plugin_checkouts
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -58,7 +59,7 @@ class Without(unittest.TestCase):
         out, err = io.StringIO(), io.StringIO()
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
             try:
-                code = cli.main(list(argv))
+                code = cli.main(named(argv))
             except SystemExit as e:
                 code = e.code
         return code, out.getvalue(), err.getvalue()

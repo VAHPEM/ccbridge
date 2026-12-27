@@ -37,7 +37,7 @@ from . import billing, procenv, proctree, ptymodes, termframe, termtyped, traceo
 
 RING = 256 * 1024                 # replay buffer: the last 256 KiB of output
 MSG_MAX = 2 * 1024 * 1024         # one wire message, either way
-OUT_MAX = 8 * 1024 * 1024         # a client that falls this far behind is dropped
+OUT_MAX = 32 * 1024 * 1024        # 20 MB at once arrives whole with 32 MiB (10/10 at 40 ms RTT), not 16 MiB (0/10); per slow client
 IN_MAX = 4 * 1024 * 1024          # input waiting for the PTY beyond this is dropped
 CHUNK = 64 * 1024
 HOST_TAG_VAR = "CCBRIDGE_TERM_HOST_TAG"   # = the host's kill tag: a pane's own tag is no job marker (orch_base)

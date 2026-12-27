@@ -331,6 +331,37 @@ class Dial(ServerBase):
         self.assertIsNone(self.p.poll())
 
 
+@unittest.skipUnless(hasattr(signal, "pthread_sigmask"), "pthread_sigmask")
+class SignalToAnotherThread(unittest.TestCase):
+    def test_dial_ended_by_a_signal_to_another_thread_revokes_the_login(self):
+        child = ("import signal, sys; from ccbridge import boarddial, boardsock, termauth\n"
+                 "boardsock.state = lambda: {'code': 'x'}\n"
+                 "termauth.new_login = lambda ttl=None: 'y'\n"
+                 "termauth.revoke = lambda v: print('revoked', file=sys.stderr, flush=True)\n"
+                 "start = boarddial.Mux.start\n"
+                 "def then_block(self):\n"
+                 "    start(self)\n"
+                 "    signal.pthread_sigmask(signal.SIG_BLOCK, [signal.SIGTERM])\n"
+                 "    print('ready', file=sys.stderr, flush=True)\n"
+                 "boarddial.Mux.start = then_block\n"
+                 "sys.exit(boarddial.main())")
+        p = subprocess.Popen([sys.executable, "-c", child], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                             stderr=subprocess.PIPE, cwd=str(ROOT),
+                             env=dict(os.environ, PYTHONPATH=str(ROOT), PYTHONDONTWRITEBYTECODE="1"))
+        try:
+            self.assertEqual(p.stderr.readline(), b"ready\n")
+            time.sleep(0.5)                                  # the main thread is in its wait
+            p.send_signal(signal.SIGTERM)
+            self.assertEqual(p.wait(20), 0)
+            self.assertEqual(p.stderr.read(), b"revoked\n")
+        finally:
+            p.kill()
+            p.wait()
+            p.stdin.close()
+            p.stdout.close()
+            p.stderr.close()
+
+
 @LINUX
 class Command(ServerBase):
     def dial(self):

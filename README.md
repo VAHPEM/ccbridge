@@ -810,7 +810,7 @@ for a Terminal pane (a verify run from a pane is worker code: `worker`), `shell`
 What to log (workers are told this in their contract, orchestrators in their rules): a stage that is done, or what only
 you can do. Decisions and problems go into the task's evidence and notes; never secrets or raw sample text.
 
-Workers may run `ccbridge log` although they may run no orchestrator command (their other one is `ccbridge read`): it writes only under
+Workers may run `ccbridge log` although they may run no orchestrator command (their others are `ccbridge read` and `ccbridge find`): it writes only under
 `~/.ccbridge/logs/`, and nothing in ccbridge reads these lines as instructions.
 A `--mast` worker is the exception: its sandbox denies writes to `~/.ccbridge/logs/`, so the command is refused there
 (exit 2). That is by design: a worker that handles untrusted content must not be able to edit log files directly. Its
@@ -834,6 +834,19 @@ anything runs. When it cannot tell, it refuses as well: run the command without 
 to find them it adds one variable to the command's environment, `CCBRIDGE_READ_TAG`.
 Config `helpers_read: false` switches it off (the command runs as without it); after three errors of its own in a day it does that itself until the next day.
 macOS: not tested.
+
+## `ccbridge find`
+
+```
+ccbridge find "where is a job's child process started?" [path ...]
+```
+
+The local model (config `support_model_url`, `support_model_name`) finds the place, no token of the plan is spent. Printed are at most 5 lines
+`file:line: text`, the best first, 2,500 characters in all. Each was found in the file by code: nothing the model writes itself is shown. Else one line `not found: why`
+and exit code 1; only then ask an Explore subagent on Haiku. All of it takes at most 20 seconds; a server that is away or asleep is noticed at once.
+It looks at the files git tracks or would add in the repository you are in (a reviewer: in the tree under review), never at names like secrets. Needs
+`rg`. Workers may run it; untrusted and lab work may not (exit 2: use `rg`). `--stats` adds requests, tokens and seconds on the standard error.
+A reviewer may use it to find places, but reads the diff itself.
 
 ## Eureka (research and experiments)
 
@@ -1094,6 +1107,7 @@ a task; with `--allow-mac` the job holds `mac-desktop` and is refused while it i
 | `serve` | start the run board if it is not up (a board running other code is replaced from the main checkout) and exit; exit 1 when it could not start; refused inside a worker |
 | `autostart install \| uninstall \| status` | Linux: the systemd user service `ccbridge-board.service`, which runs `ccbridge serve` at every login (see Install on Linux; log `autostart.log` in the ccbridge home) / whether its file exists, it is loaded, the board answers, and whether it starts without a login. On a Mac, which has no board, `install` is refused and `uninstall` removes the LaunchAgent of an earlier ccbridge. install / uninstall refused inside a worker |
 | `log [--repo PATH] --kind needs-ve\|milestone [--level info\|warn\|error] [--source NAME] [--about TASK] [-v] MESSAGE`, `log --done ID` | one line for Ve; other kinds are not kept; a worker may run it (see "`ccbridge log`") |
+| `find "question" [path ...]` | where is ...? The local model looks, code checks each line; at most 5 `file:line: text`, or `not found` (exit 1), within 20 s; a worker may run it (see "`ccbridge find`") |
 | `read -- CMD ARG...` / `read FILE` | the short of a long output, the whole in a file; exit code: the command's own; a worker may run it (see "`ccbridge read`") |
 | `rules show ROLE` / `rules step STEP [--node ROLE]` / `rules list` / `rules check` | the rules one role gets at the start of a session (`orchestrator`, `app`, `builder`, `small`, `reviewer`, `eureka`, `reader`) / those of one step (the step's own command prints them once per conversation, later only a pointer to this command) / every rule block: id, roles, step, characters / exit 1 with every fault of the source, a lost file or block too. Without `ccbridge/orchestrator_rules/src/` a session starts on a short built-in text: `show` and `step` say so and exit 1 |
 | `cleanup [--dry-run]` | close the Terminal windows of jobs that no longer run (older ccbridge's too), remove `ccbridge log` day files older than `log_keep_days` and what a killed `ccbridge test` left; exit 0 also when there is nothing to close, 1 when a window could not be closed or the check could not run (see Notes), 2 inside a worker |

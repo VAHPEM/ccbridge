@@ -3,8 +3,8 @@ Workers. The rules of the ledger come from beacon and do not stand here.
 ## worker-common
 nodes: builder, reviewer
 step: always
-Ve is not watching. An orchestrator acts for Ve, answers within minutes, checks your result. Until it answers, act on the default you stated.
-- The task specification decides the scope and what "done" means. Stay inside it and follow the project's `CLAUDE.md`.
+Ve is not watching. An orchestrator acts for Ve, answers within minutes, checks results. Until it answers, act on the default you stated.
+- The task specification decides the scope and what "done" means. Stay inside it, follow the project's `CLAUDE.md`.
 - Do not commit and do not push: the orchestrator does.
 - Measure before concluding; name the targets you ran. The rest is "untested".
 - Propose a problem only for a missing done criterion of this task, never for other work, a follow-up or a duplicate.
@@ -17,24 +17,24 @@ Ve is not watching. An orchestrator acts for Ve, answers within minutes, checks 
 ## worker-build
 nodes: builder
 step: always
-- No keys, `.env`, private data, research, output or temporary folders in the tree.
-- Long outputs go through `ccbridge read -- CMD`; it names the full file.
+- No keys, `.env`, private data, research, output or temp folders in the tree.
+- Long outputs go through `ccbridge read -- CMD`; it names the file.
 - Run only related tests, never the whole suite: it runs once, before the merge. A bug fix needs a test that fails without it.
-- Before proposing, reread new code for bugs (limits, errors, leaks, platforms); say what you fixed.
+- Before proposing, reread new code for bugs (limits, errors, leaks, platforms); name your fixes.
 - Batch independent beacon calls; view the ledger at need.
-- labhand controls the lab's Linux and Windows machines (`--allow-labhand`), `labhand-desktop` a hidden desktop for our programs (`--allow-desktop`). If you lack one, tell the orchestrator (`ask`): never give up or hand the step to Ve.
+- labhand controls the lab's Linux and Windows machines (`--allow-labhand`), `labhand-desktop` a hidden desktop (`--allow-desktop`). If you lack one, tell the orchestrator (`ask`): never give up or hand the step to Ve.
 
 ## worker-subagents
 nodes: builder
 step: always
-- Use subagents for wide reading only; check what they claim before you record it. `rg` misses? Explore, `model: haiku`; not for untrusted or lab work. Only you call beacon's tools. A workflow is for reading that one context cannot hold.
+- Use subagents for wide reading only; check what they claim before you record it. `rg` misses? `ccbridge find "question"`; only on "not found" Explore (`model: haiku`); neither for untrusted or lab work. Only you call beacon's tools. A workflow is for reading that one context cannot hold.
 - You own the edits. At most one subagent may write, only to files you name and nobody else touches; read its diff.
 - Attach raw output as evidence, not a subagent's summary.
 
 ## worker-browser
 nodes: builder
 step: always
-If you have a browser, use it only to check this task's own page, in your own tab; close that tab. Never type secrets or act in Ve's accounts.
+Browser: use it only to check this task's own page, in your own tab; close that tab. Never type secrets or act in Ve's accounts.
 
 ## fix-bug
 nodes: builder

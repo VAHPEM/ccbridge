@@ -17,7 +17,7 @@ import json
 import os
 import re
 
-from . import store, store_back, store_eureka, store_export, store_fates, store_files, store_import, store_load, store_load_more, store_tasks
+from . import store, store_back, store_eureka, store_export, store_fates, store_files, store_import, store_load, store_load_more, store_plans, store_tasks
 from .store_load import KEEP, KEYS, MESSAGES_AT, TABLES, Stop
 
 READS = store_back.READS
@@ -256,7 +256,7 @@ class Plan:
         for ref, e in was.items():
             if ref not in now or now[ref]["text"] != e["text"]:
                 col, kind = CLOSE[ref.partition("ask:")[0] + "ask:"]
-                self.close.append((col, e[col], kind))
+                self.close.append((col, e[col], kind, store_plans.ask_start(ref)))
         self.insert["events"] += [dict(e, ref=f"{ref}:{self.first}") for ref, e in now.items() if ref not in was or was[ref]["text"] != e["text"]]
 
     def _findings(self):
@@ -319,9 +319,9 @@ def _update(tx, t, k, r, o, cols):
 
 def apply(tx, p):
     """The rows of the plan `p`, in an order the keys and links allow."""
-    for col, ident, kind in p.close:
-        tx.run(f"UPDATE events SET closed_at = now(), closed_by = %(a)s WHERE {col} = %(i)s AND kind = %(k)s AND closed_at IS NULL",
-               {"a": store_load.ACTOR, "i": ident, "k": kind})
+    for col, ident, kind, start in p.close:
+        tx.run(f"UPDATE events SET closed_at = now(), closed_by = %(a)s WHERE {col} = %(i)s AND kind = %(k)s AND closed_at IS NULL "
+               "AND (%(s)s = '' OR starts_with(ref, %(s)s))", {"a": store_load.ACTOR, "i": ident, "k": kind, "s": start})
     for tid in sorted(p.hidden):
         tx.run("UPDATE tasks SET hidden_at = now(), hidden_why = 'forgotten', version = version + 1, updated = now() WHERE id = %(i)s AND hidden_at IS NULL", {"i": tid})
     new = {t: {r["id"] for r in p.insert[t]} for t in ("tasks", "goals")}

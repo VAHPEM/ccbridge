@@ -34,7 +34,9 @@ A new `ccbridge/*.py` gets a row here and a heading there, one in `macos/` a row
 | `worktree.py` `graphserver.py` | git: commit, merge, backups; board server |
 | `ptyhost.py` `ptymodes.py` `termws.py` `termframe.py` `termtyped.py` | PTY host, DEC modes, WebSocket, last frame, what was typed |
 | `askq.py` `askq_file.py` `askq_text.py` `askq_phase.py` `cli_ask.py` | `ask`: questions for Ve during a run; their files and the hook's part; the end of a turn; the phase |
+| `askq_wait.py` `askq_hook.py` `askq_mark.py` | Ve's answer on its way to the pane: watch, tick, board, restarts; a turn that begins; `needs_ve`, `task ask-ve` and the store's copy |
 | `termaccount.py` | a live pane goes over to the account its repository uses now |
+| `accountlimit.py` | the usage limit of each Claude account: what it holds back, the jobs `account use` frees, the "Needs you" items |
 | `termsess.py` `termctx.py` `termrestart.py` `termasleep.py` `termlimit.py` `termagents.py` `termnext.py` `termctxrestart.py` `ctxsched.py` `termscan.py` `termhook.py` `termask.py` `termhandoff.py` `termwait.py` `termnotify.py` `ntfy.py` `termidle.py` `termpoll.py` | panes, poll |
 | `termrecord.py` `termrestore.py` `termclose.py` | restore; close |
 | `webterm.py` `webterm_control.py` | `/api/term/*`, control |
@@ -84,6 +86,7 @@ A new `ccbridge/*.py` gets a row here and a heading there, one in `macos/` a row
 | `jobkill.py` `jobstray.py` | job kill at stop/end; strays |
 | `jobunit.py` | a job in its own systemd unit, config `job_units`; off |
 | `logs.py` `cli_log.py` `logread.py` `logfile.py` `logrow.py` `logwho.py` | `ccbridge log` |
+| `cli_find.py` `find.py` `find_rank.py` `find_tree.py` | `ccbridge find`: the command and its 20 s; who calls, at most 4 at once, the model, the check of its quotes; the passages; which files may be read |
 | `cli_read.py` `helper_stop.py` `helper_read.py` `helper_judge.py` | `ccbridge read`: run; signals; the short, its patterns, the file; what is refused |
 | `overview_feed.py` `overview_logs.py` `overview_watch.py` `cli_overview.py` `cli_parser_overview.py` | Overview |
 | `repoid.py` `repoid_rows.py` `repoid_now.py` `repoaddr.py` `store_repos.py` `mergeq_clones.py` | a repository's fixed id, its clones: rows, rules, whose a document is now, `origin`; in the store; one queue |

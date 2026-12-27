@@ -124,6 +124,21 @@ class TestPlanStepsClose(World):
         self.assertEqual(self.sweep(), [])
         self.assertEqual(self.status(p, "P1"), "in_progress")
 
+    def test_plan_step_reopened_by_hand_stays_open_after_a_wrong_tie(self):
+        """A task tied by mistake and taken out again ends nobody's reopen; one that stays tied does."""
+        p = self.plan()
+        self.end(self.task(p, "P1"))
+        self.sweep()
+        self.cc("reopen", p.id, "P1", "--note", "look at it again please", "--why", "the count is wrong")
+        b, c = self.task(p, "P1"), self.task(p, "P1")
+        for t in (b, c):
+            plan_ties.link_plan(p.id, "P1", t.id, clear=True)
+            self.sweep()
+            self.assertEqual(self.status(p, "P1"), "in_progress")
+        plan_ties.link_plan(p.id, "P1", self.end(b).id)             # tied anew, on purpose
+        self.sweep()
+        self.assertEqual(self.status(p, "P1"), "done")
+
     def test_plan_step_opens_again_with_a_new_task(self):
         p = self.plan()
         self.end(self.task(p, "P1"))
@@ -264,6 +279,24 @@ class TestPlanStepsNotTooMuch(World):
         self.cc("plan", "done", p.id, "P1", "--why", "merged by hand into main")
         self.assertEqual(self.status(p, "P1"), "done")
         self.assertIn("not merged", self.evidence(p)[-1]["content"])
+
+    def test_plan_step_unmerged_commit_of_a_cut_off_finish_keeps_it_open(self):
+        """The first finish died after its commit: the second one commits nothing, the commit is still merged nowhere."""
+        git("checkout", "-q", "--detach", cwd=self.repo)
+        head = git("rev-parse", "HEAD", cwd=self.repo).strip()
+        wt, br = self.tmp / "cut", "ccbridge/cut"
+        git("worktree", "add", "-q", "-b", br, str(wt), head, cwd=self.repo)
+        p = self.plan()
+        t = self.task(p, "P1", worktree=True, base_branch=None, base_commit=head, branch=br, workdir=str(wt))
+        t.update(status="ended")
+        (wt / "work.txt").write_text("the work\n")
+        with mock.patch.object(orch_finish, "notify"), mock.patch.object(orch_finish, "teardown", return_value=[]):
+            with mock.patch.object(orch_finish, "finish_close", side_effect=KeyboardInterrupt), self.assertRaises(KeyboardInterrupt):
+                orch_finish.finish_task(t, self.cfg, force=True)
+            orch_finish.finish_task(t, self.cfg, force=True)
+        self.assertEqual(t.data["commit"], git("rev-parse", br, cwd=self.repo).strip())
+        self.sweep()
+        self.assertEqual(self.status(p, "P1"), "todo")
 
     def test_plan_step_commit_in_the_checkout_closes_it(self):
         p = self.plan()

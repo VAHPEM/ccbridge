@@ -3,7 +3,7 @@
 
 Run as a plain script (`python3 -I termhook.py EVENT PANE_DIR`, from `termlaunch.hooks()`; `termsess.start` fills in the
 dir. No env var carries it: a Bash child or worker job never learns it, review F02). Of ccbridge it loads only
-`termask.py`, `termasleep.py`, `askq_file.py` and `askq_text.py`, by path. It writes `PANE_DIR/activity.json` under the flock `activity.lock`:
+`termask.py`, `termasleep.py`, `askq_file.py`, `askq_text.py` and `askq_hook.py`, by path. It writes `PANE_DIR/activity.json` under the flock `activity.lock`:
 {"state": "busy"|"idle"|"waiting", "event", "at", "agents": [subagent ids running], "turn": the last prompt's
 time, "first": the session's first prompt's time, "wait_at": when a `wait` came that nothing ended yet (`termidle`)}.
 EVENT: `start` (SessionStart startup / resume / clear: idle, no agent; a `compact` one is ignored: an auto-compact
@@ -395,6 +395,17 @@ def update(d, event, payload, blocked=False):
         os.close(fd)
 
 
+def _answers(d, payload, event):
+    """Print Ve's answers that this pane has not taken yet (`askq_hook`): Claude Code puts them into the turn. -> 0."""
+    text = getattr(_rules("askq_hook"), "told", lambda *a: "")(d, payload)
+    if text:
+        try:
+            os.write(1, json.dumps({"hookSpecificOutput": {"hookEventName": event, "additionalContext": text}}).encode() + b"\n")
+        except OSError:
+            pass
+    return 0
+
+
 def main(argv):
     if len(argv) < 3 or argv[1] not in tuple(STATES) + ("substart", "substop") or not os.path.isdir(argv[2]):
         return 0
@@ -404,7 +415,7 @@ def main(argv):
         payload = {}
     payload = payload if isinstance(payload, dict) else {}
     if argv[1] == "start" and payload.get("source") not in (None, "startup", "resume", "clear"):
-        return 0                       # compact (inside a running turn) / fork: the turn's state stays as it was
+        return _answers(argv[2], payload, "SessionStart") if payload["source"] == "compact" else 0      # inside a running turn: its state stays
     if argv[1] == "askq" and _queue("refuse", argv[2], payload):
         return 0                       # the question is in the queue: no dialog opens, the turn goes on as it was
     if argv[1] == "askdone":
@@ -422,7 +433,7 @@ def main(argv):
             os.write(1, json.dumps({"decision": "block", "reason": "\n\n".join(r for r in (blocked, unwatched) if r)}).encode() + b"\n")
         except OSError:
             pass
-    return 0
+    return _answers(argv[2], payload, "UserPromptSubmit") if argv[1] == "prompt" else 0
 
 
 if __name__ == "__main__":

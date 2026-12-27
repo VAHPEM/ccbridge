@@ -272,30 +272,10 @@ class Task:
             store_plans().finding(self, rev, f, res)
 
     def ask_ve(self, question=None, clear=False):
-        """task.json `needs_ve` = {"question", "since"} set (or removed with `clear`) under the task.json flock and
-        logged in decisions.md; ValueError for a bad call. -> lines. The orchestrator's `ask_ve` guards it."""
-        q = " ".join((question or "").split())
-        if clear == bool(q):
-            raise ValueError("give a question or --clear, not both" if clear else "give a question, or --clear")
-        if q and self.status() in FINAL:
-            raise ValueError(f"task {self.id} is {self.status()}: nothing waits for Ve's decision")
-        old = {}
-
-        def change(d):
-            old["v"] = d.pop("needs_ve", None)
-            if q:
-                d["needs_ve"] = {"question": q, "since": jobs.now_iso()}
-        with together([self]):
-            self.update(change)
-            was = old["v"].get("question") if isinstance(old["v"], dict) else None
-            if on():
-                store_plans().ask(self, q)
-            if clear and not was:
-                return [f"task {self.id}: nothing waited for Ve"]
-            self.log_decision("ask-ve", self.id, f"Ve decides: {q}" if q else f"cleared: {was}",
-                              "a stop condition: only Ve decides" if q else "Ve decided, or the question no longer stands")
-        return [(f"task {self.id} waits for Ve: {q}" + (f" (replaces: {was})" if was else "")) if q
-                else f"task {self.id}: Ve's decision cleared ({was})"]
+        """`needs_ve` is a mark that follows the queue of questions (`askq_mark`): put one in it, or withdraw the open ones. ValueError
+        for a bad call. -> lines. The orchestrator's `ask_ve` guards it."""
+        from . import askq_mark
+        return askq_mark.ask(self, question, clear)
 
     def note(self, text):
         self.append("progress.md", f"\n## {jobs.now_iso()}\n{text.strip()}\n")

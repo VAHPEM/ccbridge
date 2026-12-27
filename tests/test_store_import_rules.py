@@ -8,7 +8,7 @@ import pytest
 
 import store_cluster  # noqa: F401 - the suite's server
 import store_home
-from ccbridge import repoid, repoid_rows, store, store_fates, store_import, store_load, store_load_more
+from ccbridge import repoid, repoid_rows, store, store_fates, store_import, store_load, store_load_more, store_plans
 from store_home import AT, Q, TOKEN, jl, put
 from store_import_case import db, go, home, one, stops, tree  # noqa: F401 - two are fixtures
 
@@ -91,6 +91,17 @@ def test_store_import_a_question_of_a_task_that_is_over_is_not_open(home, db, tm
     assert db.admin("SELECT task_id, ref FROM events WHERE closed_at IS NULL AND kind IN ('needs-ve', 'question', 'proposal')") == [
         ("t1201-000002-open", "ask:import:t1201-000002-open")]
     assert one(db, "SELECT count(*) FROM events WHERE closed_by = 'import' AND closed_at = at") == (3,)
+
+
+def test_askq_import_gives_each_open_question_its_own_row(home, db, tmp_path):
+    a, _ = bare(home, tmp_path)
+    asks = [{"id": f"Q{i}", "question": f"Which, {i}?", "since": AT} for i in (3, 5)]
+    mark = {"question": asks[0]["question"], "since": AT, "asks": asks, "ids": ["Q3", "Q4", "Q5"], "person": "ve"}
+    store_home.task(home, "t1201-000001-two", "Two", a, "working", needs_ve=mark)
+    store_home.task(home, "t1201-000002-read", "Read", a, "working", needs_ve=dict(mark, asks=[], ids=["Q4"], answered=True))
+    go()
+    assert db.admin("SELECT ref, text FROM events WHERE closed_at IS NULL AND kind = 'needs-ve' ORDER BY text") == [
+        (store_plans.ask_ref("ve/Q3/t1201-000001-two", loaded=True), "Which, 3?"), (store_plans.ask_ref("ve/Q5/t1201-000001-two", loaded=True), "Which, 5?")]
 
 
 def test_store_import_no_secret_becomes_a_row_or_a_word(home, db):

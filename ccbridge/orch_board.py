@@ -3,7 +3,7 @@
 import os
 import time
 
-from . import (api_rest, apiday, boardrows, config, digest, eureka_sleep, eureka_store, ext, helper_quiet, jobs, jobtokens, ledgerio, logs, orch_decisions, orch_quiet, plan_rule,
+from . import (accountlimit, api_rest, apiday, boardrows, config, digest, eureka_sleep, eureka_store, ext, helper_quiet, jobs, jobtokens, ledgerio, logs, orch_decisions, orch_quiet, plan_rule,
                orch_reqclose, orch_reqtasks, names, orch_headsup, pause, pause_step, repoid_now, resources, review_need, small_path, stopall, stream, tasks, tmpspace, watch_round)
 from .orch_base import OrchestratorError, ledger_state
 from .orch_tasks import start_task
@@ -62,7 +62,7 @@ def task_view(cfg, t, held=None, queued=None, st=None, info=None):
     run = d.get("beacon_run")
     if run and j and j.meta.get("kind") == "beacon":
         if st == "running":
-            v["usage"] = digest.usage_limit(run)             # a live job waiting for the usage limit's reset
+            v.update(accountlimit.of_meta(j.meta), usage=digest.usage_limit(run))     # a live job waiting for the usage limit's reset
             v["quiet"] = helper_quiet.mark(cfg, j.dir, j.meta, run)      # shown on its row, never an item or a signal
         elif st == "needs_orchestrator" and (v["why"] or "").endswith("usage_limit"):
             v["usage_ended"] = digest.usage_limit(run, ended=True)
@@ -109,8 +109,8 @@ def attention(v):
         parts.append(f"{len(v['proposed'])} proposed problem(s) to review ({ids}): `ccbridge problems {v['id']}` then "
                      f"`ccbridge accept|reject {v['id']} P<n> --why ...`")
     if v.get("usage"):
-        parts.insert(0, digest.usage_text(v["usage"]) + ": nothing to do until then; new jobs would hit the same "
-                     "limit (the job resumes by itself)")
+        parts.insert(0, digest.usage_text(v["usage"]) + ": nothing to do until then; new jobs " + ("on its Claude account " if v.get("account") else "")
+                     + "would hit the same limit (the job resumes by itself)")
     parts += [text for _, text in v.get("token_alerts") or ()]       # once each in tick / watch: signals
     probs = v["problems"]
     if st == "plan":
@@ -332,20 +332,18 @@ def _decision_warnings(t, v, rcache):
 
 def usage_warning(views):
     """The board header's warning while live jobs wait for the usage limit (`views`: their task views)."""
-    last = max(views, key=lambda v: v["usage"]["until"])
-    return (f"WARNING: {len(views)} job(s) waiting for the usage limit (" + ", ".join(v["id"] for v in views)
-            + f"; resets {last['usage']['when']}): new jobs would hit the same limit, start none before then")
+    return accountlimit.warning(views)
 
 
 def usage_waits(cfg, every=None):
-    """[{"id", "usage"}] of every task whose live job waits for the usage limit now (`ccbridge doctor`)."""
+    """[{"id", "usage", "billing"; with a second Claude account its `account`, `account_id`}] of every task whose live job waits for the usage limit now (`ccbridge doctor`)."""
     out = []
     for t in tasks.all_tasks() if every is None else every:
         j, run = t.last_job, t.data.get("beacon_run")
         if run and j and j.meta.get("kind") == "beacon" and t.status() == "running":
             lim = digest.usage_limit(run)
             if lim:
-                out.append({"id": t.id, "usage": lim, "billing": j.meta.get("billing")})
+                out.append({"id": t.id, "usage": lim, "billing": j.meta.get("billing"), **accountlimit.of_meta(j.meta)})
     return out
 
 

@@ -240,6 +240,7 @@ def finish_prepare(t, cfg, commit=True, message=None, trailers=None, force=False
         res["commit"] = _commit(t, wd, msg, ident, out, "beacon wiring removed, linked files unlinked", cfg)
         out.append(f"committed {res['commit'][:10]} on {d['branch']}" if res["commit"] else "nothing to commit")
         if not d.get("base_branch"):
+            res["commit"] = res["commit"] or worktree.own_head(repo, d["branch"], d.get("base_commit"))      # a finish that was cut off made it
             out.append(f"the checkout was on a detached HEAD: branch {d['branch']} is left for Ve to merge")
     elif d.get("mode") == "plan":
         out.append("plan: nothing to commit (the orchestrator commits its own work in each repo as it goes)")

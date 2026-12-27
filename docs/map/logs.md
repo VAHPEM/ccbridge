@@ -1,6 +1,6 @@
 # logs
 
-`ccbridge log` and `read`, the watch, the Overview feed, the quiet mark.
+`ccbridge log`, `read` and `find`, the watch, the Overview feed, the quiet mark.
 
 ## `ccbridge/helper_quiet.py`
 
@@ -296,3 +296,35 @@
 - `NO_MAST`;
 - `mast_hook(name, *a)` calls a Mast `log_*` hook through `ext` -> (value, "") or (None, why) when the plugin is absent, broken or raising, never a crash.
 - Tests `tests/test_mast_fail_closed.py`, ccbridge-mast's `tests/test_log_mast_stream.py`
+
+## `ccbridge/cli_find.py`
+
+- `ccbridge find "question" [path ...]` (workers may run it; see "Safety"): the limit (`LIMIT_S` from the start of the process, by SIGALRM; `before`: the gates of `cli.main` too), what is printed,
+  exit code 0 / 1 (`not found: why; next: ...`) / 2 (refused).
+- `--stats`: requests, tokens, seconds on stderr
+
+## `ccbridge/find.py`
+
+- `for_job` (runner, in `spawn_child`): the variable CCBRIDGE_FIND with address, model name, tree (`testenv_broker.subject`: a review's is the tree under review), own worktree, `worktree_links`;
+- none for lab and untrusted work.
+- `caller`: who asks and in which root.
+- `seat`: one of the four places (`SEATS`: flock on system folders, freed by the kernel), or "not found" at once; before the first request. Tests `tests/test_find_cap.py`
+- `awake`: `/v1/models` and `/is_sleeping` within `ALIVE_S`.
+- `think`: the first request, low thinking, streamed;
+- what has come when the time is up counts.
+- `quick`: the second one, without thinking (`continue_final_message`; not streamed, vLLM loses the text then): with the thoughts so far when the first still thinks `QUICK_S` before the end, or with
+  the next passages when it named no right place.
+- `named`: the rows `passage:line:start`.
+- `check`: the quote (the line, or its start when that is unique in the passage) against the file read again
+
+## `ccbridge/find_rank.py`
+
+- the passages, plain code: `words` of the question, rg's count of each, BM25 over definitions and sections of the best files (tests and docs count less unless asked for), of each unit its first lines
+  and those with the rarest words;
+- `PARTS` lists of `CHARS` characters
+
+## `ccbridge/find_tree.py`
+
+- `Tree`: the files git tracks or would add, minus names like secrets (copies of them, too), names that read as `file:line:`, links, binary and big files;
+- `lines` is the only way a file is read (`testenv_files.read`: folder by folder, no link);
+- a path outside or with `..` is refused

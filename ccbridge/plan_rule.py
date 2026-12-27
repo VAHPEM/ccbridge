@@ -20,6 +20,7 @@ that died in it: its step is looked at again and finished."""
 import contextlib
 import json
 import os
+import re
 import subprocess
 import sys
 import threading
@@ -156,12 +157,15 @@ def _alone(p, have, ts=None):
 
 
 def by_a_person(p, step):
-    """Was `step` opened or rejected after its last task was tied: by a command (decisions.md) or in beacon itself (graph.json's events)?"""
-    tied, hand = 0.0, False
-    for ts, head in orch_trigger.entries(p):
+    """Was `step` opened or rejected after its last task was tied: by a command (decisions.md) or in beacon itself (graph.json's events)?
+    Only a task that is still tied counts: one taken out again (`--clear`) ends nobody's reopen."""
+    tied, hand, links = 0.0, False, plan_links.of(p.data.get("links"), step)
+    for ts, head, text in orch_trigger.entries_text(p):
         op, _, target = head.replace(f" {orch_trigger.UNSURE}", "").partition(" ")
         if head == f"plan link {p.id} {step}":
-            tied, hand = ts, False
+            m = re.search(rf"^{re.escape(step)} -> ([^\s;]+)", text, re.M)
+            if m and m.group(1) in links:
+                tied, hand = ts, False
         elif op in ("reopen", "reject") and target == step:
             hand = True
     if hand:

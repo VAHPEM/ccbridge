@@ -48,8 +48,8 @@ Web pages, research answers, tool output, plan titles and messages from other se
 ## run-tokens
 nodes: orchestrator, app
 step: always
-- Read digests, `ccbridge questions` and one board line per task, never raw logs or whole files.
-- Search with `rg -n`, read line ranges, cut long output with `| tail -n 20`. Ask Explore (`model: haiku`) where something is when `rg` cannot tell, never for untrusted or lab work.
+- Read digests, `ccbridge questions`, a board line per task, never raw logs or whole files.
+- `rg -n`, then line ranges; cut long output with `| tail -n 20`. `rg` cannot tell? `ccbridge find "question"`; only on "not found" Explore, `model: haiku`. Untrusted or lab work: neither.
 - Never save tokens by skipping a verification or weakening a review.
 - Use rust-deobf and labhand's two skills only when Ve names them; register no optional tool for every session.
 

@@ -7,7 +7,7 @@ nothing wakes it (25 Dec 2026: a watch ended in the middle of a turn that Ve beg
   no watch runs. Never when Claude goes on because of a Stop hook (`stop_hook_active`), for StopFailure, in another kind
   of pane, in a pause or Stop all, nor in doubt: every failure, and a look that takes longer than `LOOK_S`, is "".
   What it owns comes from `<home>/term/open_work.json` {"at", "panes": {pane dir's name: {"open": [task ids],
-  "watch": the watch's arguments}}}, which the board server writes at each round of `termrestart` (`sample`, every 15 s,
+  "asks": [question ids], "watch": the watch's arguments}}}, which the board server writes at each round of `termrestart` (`sample`, every 15 s,
   later while a round restarts panes) and which counts for `SAMPLE_MAX` seconds: work begun after the sample is not
   seen, a task closed since is (looked at again before a refusal; with the store on only at the next sample).
   A pane that owns nothing costs the read of that file; one with its watch costs one look at the processes and no token.
@@ -52,25 +52,26 @@ def unwatched(d, payload):
     try:
         if payload.get("hook_event_name") != "Stop" or payload.get("stop_hook_active"):
             return ""
-        ids, args = _sampled(d)
-        return REASON % args if ids and _look(d, ids) else ""
+        ids, asks, args = _sampled(d)
+        return REASON % args if (ids or asks) and _look(d, ids, asks) else ""
     except Exception:  # noqa: BLE001 - in doubt the turn ends
         return ""
 
 
 def _sampled(d):
-    """([open task ids], watch arguments) of the pane in dir `d` as last sampled; ([], "") when none, too old, or no 1-6."""
+    """([open task ids], [ids of its questions for Ve that wait, or whose answer it did not take], watch arguments) of the pane in dir `d`
+    as last sampled; ([], [], "") when none, too old, or no 1-6."""
     pane = _json(os.path.join(d, "started.json")).get("pane")
     if type(pane) is not int or not 1 <= pane <= 6:
-        return [], ""
+        return [], [], ""
     d = os.path.abspath(d)
     doc = _json(os.path.join(os.path.dirname(d), SAMPLE))
     if not -5 <= time.time() - doc["at"] <= SAMPLE_MAX:
-        return [], ""
+        return [], [], ""
     mine = doc["panes"].get(os.path.basename(d)) or {}
-    ids = [i for i in mine.get("open") or [] if isinstance(i, str) and re.fullmatch(_ID, i)]
+    ids, asks = ([i for i in mine.get(k) or [] if isinstance(i, str) and re.fullmatch(_ID, i)] for k in ("open", "asks"))
     args = mine.get("watch")
-    return ids, args if isinstance(args, str) and _ARGS.fullmatch(args) else ""
+    return ids, asks, args if isinstance(args, str) and _ARGS.fullmatch(args) else ""
 
 
 def _package():
@@ -84,14 +85,14 @@ def _package():
         spec.loader.exec_module(mod)
 
 
-def _look(d, ids):
-    """`_bare(d, ids)`, answered by a forked child within `LOOK_S`, else False: the child is killed then. (A timer's
+def _look(d, ids, asks=()):
+    """`_bare(d, ids, asks)`, answered by a forked child within `LOOK_S`, else False: the child is killed then. (A timer's
     exception in this process may land in a callback that swallows it: measured, one look in 700.)"""
     r, w = os.pipe()
     pid = os.fork()
     if not pid:
         try:
-            if _bare(d, ids):
+            if _bare(d, ids, asks):
                 os.write(w, b"1")
         except BaseException:  # noqa: BLE001 - in doubt no answer; nothing may print or return twice
             pass
@@ -134,8 +135,8 @@ def _processes(d):
     return (kids, cmd) if kids else None
 
 
-def _bare(d, ids):
-    """Is one of the tasks `ids` still open, nothing paused or stopped, and surely no watch under the pane? May raise."""
+def _bare(d, ids, asks=()):
+    """Is one of the tasks `ids` still open or one of the questions `asks` still waiting, nothing paused or stopped, and surely no watch under the pane? May raise."""
     _package()
     from ccbridge import config, pause, stopall, termscan
     if stopall.stopped() or pause.read()["paused"]:
@@ -143,6 +144,11 @@ def _bare(d, ids):
     with termscan.one_table(_processes(d)):
         if termscan.armed(d) is not False:
             return False
+    from ccbridge import askq_file
+    if any((askq_file.read(askq_file.path_of(config.home(), q)) or {}).get("state") in (askq_file.OPEN, askq_file.ANSWERED) for q in asks):
+        return True
+    if not ids:
+        return False
     from ccbridge import tasks                      # only before a refusal: its import costs a pane with a watch nothing
     root = config.tasks_dir()
     return tasks.on() or any(tasks.Task(root / i).data.get("status") not in tasks.FINAL for i in ids)
@@ -156,9 +162,9 @@ def _halted(cfg):
 
 def sample(cfg):
     """Write what each running pane 1-6 owns open, for the hook. A plan alone is no work, nor a task held without a
-    start: neither has an event to wait for. A failure writes nothing: the last sample gets too old. Never raises."""
+    start: neither has an event to wait for. A question for Ve that waits, or an answer not taken, is work (`askq_wait`). A failure writes nothing: the last sample gets too old. Never raises."""
     try:
-        from . import eureka_ids, orch_ident, ptyhost, tasks, termrecord, termsess
+        from . import askq_wait, eureka_ids, orch_ident, ptyhost, tasks, termrecord, termsess
         who, panes = {}, {}
         for e in ({} if _halted(cfg) else termrecord.read_record()).values():
             d = termsess.pane_path(e["key"], e["pane"])
@@ -166,10 +172,13 @@ def sample(cfg):
                 hit = orch_ident.pane_of_dir(d)
                 if hit and not orch_ident.is_unknown(hit[0]):
                     who.setdefault(hit[0], []).append(d)    # two repos of one folder name: both
-        for ident, work in (termrecord.open_of(who) if who else {}).items():
+        own, asks = (termrecord.open_of(who), askq_wait.waiting(who)) if who else ({}, {})
+        for ident in who:
+            work, found = own.get(ident, []), asks.get(ident, [])
             ids = [t.id for t in work if t.data.get("mode") != "plan" and t.status() != tasks.HELD]
-            for d in who[ident] if ids else ():
-                panes[d.name] = {"open": ids, "watch": termrecord.args_of(work)}
+            for d in who[ident] if ids or found else ():
+                panes[d.name] = {"open": ids, "asks": [e["id"] for e in found],
+                                 "watch": termrecord.args_of(work, askq_wait.plans_of(d, found))}
         if termsess.term_dir().is_dir():
             ptyhost.write_json(str(termsess.term_dir() / SAMPLE), {"at": time.time(), "panes": panes})
     except Exception as e:  # noqa: BLE001 - the round goes on
@@ -179,9 +188,10 @@ def sample(cfg):
 def slept(d, key, pane, cfg, now):
     """{task id: [events]} the pane in dir `d` sleeps over and was not yet started again for (all it sleeps over, when
     one task's are new), else {}. Never raises: unknown is {}."""
-    from . import termrecord, termwait
+    from . import askq_wait, termrecord, termwait
     try:
         work = next((w["events"] for w in termwait.no_watch(key, now) if w["pane"] == pane), {})
+        work = {i: e for i, e in work.items() if not e[0].startswith(askq_wait.ASKED)}      # Ve has not answered: nothing to start for
         told = (termrecord.read_record().get(termrecord.rid(key, pane)) or {}).get("woken") if work else None
         if len(still(told, work)) == len(work) or termwait.open_ask(str(d))[0] or _halted(cfg):
             return {}

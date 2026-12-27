@@ -16,7 +16,7 @@ from .orch_base import OrchestratorError
 # Factory: everything but Eureka's own REQ transitions
 EUREKA_ONLY = {"req take", "req ask", "req sleep", "req rule", "req result", "req fail", "req reject"}
 # Eureka: reads of anything (reads = list / show / board / graph / status / tail / questions / problems)
-READS = {"board", "graph", "status", "tail", "list", "wait", "digest", "resources", "questions", "problems", "watch",
+READS = {"board", "graph", "status", "tail", "list", "wait", "digest", "resources", "questions", "problems", "watch", "find",
          "task list", "task show", "req list", "req show", "goal show", "goal list", "plan decisions",
          "account list", "rules show", "rules step", "rules list", "rules check", "ask list", "ask show"}
 EUREKA_REQ = {"req take", "req ask", "req sleep", "req rule", "req result", "req fail", "req reject", "req cancel",

@@ -82,7 +82,7 @@ def stuck(cfg, t):
 def _held(cfg, t):
     """Nothing is done with `t` now: rules are held, or it is another person's (it may be given away at any moment)."""
     with watch_round.fresh():
-        return next_step.blocked(cfg) or not orch_person.mine(t)
+        return next_step.held(cfg, t) or not orch_person.mine(t)
 
 
 # --- one task in a round ----------------------------------------------------------------------------------------------------

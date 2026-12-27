@@ -797,11 +797,13 @@ REQ-16 measured the flow (237 tasks) and cut only waiting, never a check step (C
 - **A plan's step closes and opens by rule** (`plan_rule`, `plan_own`), whatever config `next_step` says; a Pause and Stop all hold it
   (asked again under the lock and before each step).
   - When: a task of the step is done and none is open (an abandoned one does not count; a dossier that cannot be read counts as open;
-    a commit merged into no branch, from a detached HEAD, keeps the step open: record `unmerged`, said once).
+    a commit merged into no branch, from a detached HEAD, keeps the step open: record `unmerged`, said once;
+    a finish run again records the commit that the cut-off one made, `worktree.own_head`).
     `finished` in the round the task ends, `sweep` at each tick. Actor `orchestrator`, never `human`.
   - At most once: one process at a time under the plan's `step.lock` (as above: a command by hand goes first), and the record `step_rule`
     in the plan's task.json: the rule acts only when a tied task is not in the record's `tasks`; `claimed` is a process that died in it,
     and its step is finished, unless a person opened it since. `plan link --clear` drops the step's record. So what a person closed, reopened (`by_a_person`) or abandoned stays until a new task is tied.
+    A task taken out again does not count as one: `by_a_person` looks only at ties whose task is still in `links`.
   - A `verify:` runs in a detached process, in the plan's folder, only when that is on the tasks' base branch and holds their commits
     (`_not_in_main`); else the step waits and says why. A red check is not repeated until another task finishes or the check changes.
   - Seen: decisions.md `by rule: ...`, a board item `auto:step:<plan>:<step>:<ts>` for 60 min. Tests `test_plan_steps_rule.py`.
@@ -944,13 +946,32 @@ dialog is never refused; the command works either way. Tests: `tests/test_askq.p
   code block; a paragraph of its own after the list is no part of it. Known
   limit: "Q1 (the port, and the host)", nouns in brackets beside one of Q1's own, passes as its description.
 - **A question** belongs to its plan (the one with the newest hand-out; `ask note --plan`) and goes with it to a new owner; without a plan it is
-  the asker's, and the next plan of that pane in the repository takes it over. The same open question of one plan is stored once. A plan that is
-  finished or abandoned withdraws its open questions and says so.
+  the asker's, and the next plan of that pane in the repository takes it over. The same open question of one plan is stored once (two tasks may
+  each ask it). A plan, or a task without one, that is finished or abandoned withdraws its open questions and says so.
 - **States**: open -> answered -> taken, open -> withdrawn. `askq._change` alone changes one, under the lock and from the state it expects.
   Nothing answers by itself: no time limit, no default.
 - **Who answers**: only the person whose plan it is. `answer` takes no name: `orch_give._caller` must return a person in a plain shell (as for
   `plan handoff --back`), and the person types the question's id on the terminal. `record_answer` writes it and too refuses under a pane's host, a job or a Claude Code session, and any process that
   acts for an orchestrator (`CCBRIDGE_ORCH=app:<name>`; so a board started from such a shell must drop that variable). It asks for no terminal.
+- **The answer's way** (`askq_wait`): printed is not received. Until the owner ran `ccbridge ask take`, `watch` prints one line per conversation
+  (cursor key `a` + plan + id, dropped by `watch_cursor.forget` at a hand-over), and `tick`, `board`, the first message after every restart
+  (`termrecord.go_on`), each turn that begins and a compaction (`askq_hook`) show it. After `take` nothing does. A line carries the answer only
+  when it fits whole (`LINE_MAX`), else the command. ccbridge types into no pane.
+- **It is open work**: an open question or an answer not taken counts for its owner in `termasleep.sample` (`asks`: the Stop hook wants a watch),
+  `termrecord.owns_open` / `args_of` and `termwait.waiting_events` (`asked Q1`, `answer Q1`); `watch --task / --plan` does not end while one of
+  its plans has one. `termrestart` starts a sleeping pane for an answer, not for an open question, once per answer: every restart whose first
+  message names an answer notes it (`termasleep.note`), so the start after the usage limit and the one for sleepers are not two.
+- **`needs_ve`** of a task is a mark derived from the queue (`askq_mark`): there while a question that names the task is open or its answer not
+  taken; the task's automatic steps stand still. "Needs you" shows it only while Ve has not answered. A question without a task marks none.
+  `task ask-ve` adds an entry; `--clear` and `ccbridge log --done` withdraw with a reason and never write an answer. A mark from before the queue
+  becomes an entry at the next `tick` or `watch`.
+- **`plan give` to another person** takes the plan's questions along: the new owner's next round copies them from `kv` into the own queue under
+  new numbers, with options, `parks` and an answer not taken (`askq_mark._bring`, `_adopt`; `store_kv.questions`). A question is known again by when it was
+  asked and its text, and a copy only moves it on (open, answered, taken or withdrawn): given back or
+  passed on again, nothing is asked twice (of several people's copies the furthest one counts). An answer whose
+  copy is not there yet is not asked again: the task goes on waiting, and `tick` says whose round brings it.
+- **Store on**: the files stay the source. Each entry is copied to `kv` (`<person>/askq/Q12`); each open question that names a task has one row
+  `needs-ve` in `events` (ref `ask:<person>/Q12/<task>`). A server that was away gets both at the next `tick` or `watch`.
 - **In the app** (`webask`, `web/home.js`): "Needs you" on Home lists the open questions, the oldest first; one is open at a time and only its
   "Send" sends. What is half written is kept per question in the page's `sessionStorage` until the question is gone, and an older question
   that comes in does not push away the one Ve is at. When another question opens by itself, its "Send" waits a second, so a double click answers one only.
@@ -1455,12 +1476,22 @@ CLAUDE.md states in short each invariant that holds for every change, `.claude/r
   orphan; the plan moves only by `plan give`. Every round by rule (`tick`, `watch`, next step, auto round, small path, waiting
   REQs, recovery, the drain after a pause) skips what is not `orch_person.mine`: a new round needs that check too. A name is taken apart and
   written by `orch_ident` alone. Tests `tests/test_orch_person.py`.
-- **`ccbridge log` and `ccbridge read` are the commands a worker may run.** `ccbridge log` goes past `refuse_inside_worker()` (`cli_log.cmd_log` calls no
+- **`ccbridge log` and `ccbridge read` are the commands a worker may run.** (And `ccbridge find`, below.) `ccbridge log` goes past `refuse_inside_worker()` (`cli_log.cmd_log` calls no
   guard; `eureka_role.gate` treats `log` like a read): it writes only under `<CCBRIDGE_HOME>/logs/` (`logs.write`,
   under its flock, bounded by `log_max_per_min` / `log_max_day_bytes`; store=on: its own `inbox/<job>/`), `by` is ccbridge's (`logs.writer`, process
   ancestry, never the caller's), and nothing in ccbridge reads those lines as instructions. A `--mast` worker cannot: `mast_sandbox` denies writes to CCBRIDGE_HOME (but the
   worktree) and has no hole for `logs/` (a hole would allow direct edits past `by` and the limits); the command says so and exits 2.
   Tests `tests/test_log_write_cli.py`, `tests/test_log_review_r2.py`.
+- **`ccbridge find` reads what the worker can read, prints only lines that stand in a file, writes nothing.** It sees the files git tracks or would add in one tree: the
+  caller's own, for a reviewer the tree under review; never a link, a `..` path, a name like a secret. What the model returns is printed only as the
+  text of a line that code read again, so an instruction in a file can at most choose among lines of the repository. The model's address comes from
+  the runner (the box hides `config.json`), never from the caller of the job, and must be loopback (`localmodel.server`). Untrusted and lab work gets no address and
+  is refused by its meta or its dossier; the task is found by the names of all folders above the caller's and the searched one, and by the tasks' `workdir`, so a
+  repository inside a worktree is the task's, too. The top level is the nearest folder with `.git`; git naming another one (`core.worktree`) is refused. A worker can set the variable itself: that opens nothing, it shares the machine's network anyway.
+  At most four processes of the machine ask at once (`find.seat`, before the first request): each holds a `flock` on one of the folders `find.SEATS`, opened
+  to read. They are system folders because the box shows the disk's own (same inode, same lock) and hides ccbridge's home; the kernel frees the lock when the
+  process is gone. No queue: the fifth gets "not found" and Haiku; when no lock can be tried, "not found" with the reason, never a request without a place.
+  Tests `tests/test_find_cap.py`, `tests/test_find_places.py`, `test_find_time.py`, `test_find_tree.py`, `test_find_worker.py`; measured by `tests/tools/find_test/find_test.py`.
 - **`ccbridge read -- X` gives no right the worker lacks.** X is a child: same user, sandbox, environment (plus the mark `CCBRIDGE_READ_TAG`), folder; ccbridge's own commands behind it are
   refused as before (ancestry and kill tag stay). Rules that judge the text of a Bash call, and how each sees X: settings files (project, user, Mast's `BYPASS`)
   and hooks (beacon's guard): `helper_judge` checks them before X starts; the rules given with `--settings` (`worker_sandbox`): each Bash rule begins with `*`, a
@@ -1536,8 +1567,12 @@ The full short form of rules that `.claude/rules/` (or CLAUDE.md) states with le
 - **Live panes follow a `use`** (`termaccount`, in `termrestart`'s round): the account in started.json differs from the choice, by id, so the pane is due, before
   "waits for usage" and behind every guard of a restart, Pause and an open question too. It always gets a new conversation; the handoff's fork runs on the old
   account as `talks` names it, on the new one at the limit. An account that could not start the pane holds it: no restart for any reason, logged once (`kept`).
+- **A usage limit is one account's** (`accountlimit`). A pane counts for the account its started.json names only while that is its repository's choice, else for
+  nobody. A waiting job holds back starts on its own account (its meta; none: `main`); a start counts for the account its repository has now.
+- **`use` frees what only waits.** The only stop follows Ve's own `use`, of the jobs named before the typed word: beacon's record says the limit now, the event is
+  younger than the job, looked at again under the job's lock. Not in a pause or Stop all, not when the new account could not start.
 
-Tests: `tests/test_accounts.py`.
+Tests: `tests/test_accounts.py`, `tests/test_account_panes.py`, `tests/test_account_limits.py`.
 
 ## API billing: share and limit
 

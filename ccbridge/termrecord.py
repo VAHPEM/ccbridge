@@ -258,19 +258,21 @@ def open_work(d):
 
 
 def owns_open(d):
-    """Does the pane in dir `d` own an open task or plan? False when it cannot tell."""
-    return bool(open_work(d))
+    """Does the pane in dir `d` own an open task or plan, or does a question of it wait (`askq_wait`)? False when it cannot tell."""
+    from . import askq_wait
+    return bool(open_work(d)) or askq_wait.pane_waits(d)
 
 
 def watch_args(d):
     """The arguments " --plan ID --task ID ..." for what the pane in dir `d` owns open (a task of an own plan comes with the plan),
     "" when nothing, more than `IDS_MAX`, or an id not of ccbridge's own form (`ID`): the watch then covers all."""
-    return args_of(open_work(d) if d else [])
+    from . import askq_wait
+    return args_of(open_work(d), askq_wait.plans_of(d)) if d else ""
 
 
-def args_of(work):
-    """`watch_args` of the open tasks and plans `work`."""
-    plans = sorted(t.id for t in work if t.data.get("mode") == "plan")
+def args_of(work, asking=()):
+    """`watch_args` of the open tasks and plans `work`, and of the plans `asking` whose question or answer waits."""
+    plans = sorted({t.id for t in work if t.data.get("mode") == "plan"}.union(asking))
     alone = sorted(t.id for t in work if t.data.get("mode") != "plan" and t.data.get("plan") not in plans)
     ids = [("--plan", i) for i in plans] + [("--task", i) for i in alone]
     return "".join(f" {f} {i}" for f, i in ids) if len(ids) <= IDS_MAX and all(ID.fullmatch(i) for _f, i in ids) else ""
@@ -278,16 +280,18 @@ def args_of(work):
 
 def go_on(d=None, brief=False):
     """What a pane ccbridge started again does next, in its first message: catch up, arm one watch over what it owns
-    (`watch_args`), continue; in a pause only look. `brief`: continue / only look, no catch up."""
+    (`watch_args`), continue; in a pause only look; before all that the answers of Ve it has not taken. `brief`: continue / only look, no catch up."""
     from . import pause
     try:
         halt = pause.peek(config.load())
     except Exception as e:  # noqa: BLE001 - unknown: `tick` and every start ask the pause themselves
         halt = _warn("pause", e)
     look = "ccbridge is paused: only look, start and continue no work until the pause ends."
+    from . import askq_wait
+    told = askq_wait.first(d) if d else ""
     if brief:
-        return look if halt else "Continue where you were."
-    return (f"Run `ccbridge tick --wait 0` once to catch up, start one `ccbridge watch --once{watch_args(d and Path(d))}` "
+        return told + (look if halt else "Continue where you were.")
+    return (f"{told}Run `ccbridge tick --wait 0` once to catch up, start one `ccbridge watch --once{watch_args(d and Path(d))}` "
             f"in the background again (Bash run_in_background) as your rules say"
             + (f". {look}" if halt else ", then continue where you were."))
 

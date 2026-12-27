@@ -238,9 +238,10 @@ def needs_of(run, g, t, held=None):
         return []
     base = {"run": run["id"], "project": run["project"]}
     out = []
-    ve = t["d"].get("needs_ve")
-    if isinstance(ve, dict) and _str(ve.get("question")).strip():
-        out.append(dict(base, kind="decision", node=None, text=_cut(_str(ve.get("question"))), who="ve"))
+    from . import webask                  # late: the queue's modules read runs too
+    asked = webask.question(t["d"])
+    if asked:
+        out.append(dict(base, kind="decision", node=None, text=_cut(asked[0]), who="ve"))
     base = dict(base, who="orchestrator")
     for q in _list(g.get("questions")) if isinstance(g, dict) else []:
         if isinstance(q, dict):

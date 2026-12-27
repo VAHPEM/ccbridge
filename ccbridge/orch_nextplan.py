@@ -112,14 +112,15 @@ def _whole_files():
             raise Unreadable(f"the state of the pane in term/{f.parent.name}")
 
 
-def halted(cfg, every=None):
-    """Why nothing is offered now (Stop all, a pause, a usage limit), None: nothing holds."""
-    from . import orch_board, pause, stopall
+def halted(cfg, every=None, repo=None):
+    """Why nothing is offered now (Stop all, a pause, a usage limit; `repo`: one of its Claude account), None: nothing holds."""
+    from . import accountlimit, orch_board, pause, stopall
     why = (stopall.line() or "Stop all is on") if stopall.stopped() else pause.peek(cfg)
     if why:
         return why
     with watch_round.one():                     # the jobs' liveness from one process list
         waits = orch_board.usage_waits(cfg, every)
+    waits = accountlimit.behind(waits, repo) if repo else waits
     return f"{waits[0]['id']} waits for the usage limit" if waits else None
 
 
@@ -412,7 +413,7 @@ def choose(cfg, me, repo, now=None, every=None):
 def first(cfg, me, repo, every=None):
     """The first candidate for the free pane `me`, None: there is none, or nothing is offered now (`halted`)."""
     with watch_round.one():                     # `halted` asks for the jobs, `choose` for the hosts: the same process list
-        return None if halted(cfg, every) else next(iter(choose(cfg, me, repo, every=every)[0]), None)
+        return None if halted(cfg, every, repo) else next(iter(choose(cfg, me, repo, every=every)[0]), None)
 
 
 def line(c):

@@ -31,7 +31,7 @@ CALLS = {
         "mark": change(**T), "set_need": change(**T), "finding": change(task=("t", "rev")), "ask": change(**T), "hide": change(**T), "show": change(**T),
         "forget": change(task=("ts",)), "unforget": change(task=("ts",))},
     "store_kv": {
-        "read": READ, "under": READ, "cursor": READ, "change": change(key=("key",)), "delete": change(key=("key",)), "move": change(key=("reader",)),
+        "read": READ, "under": READ, "questions": READ, "cursor": READ, "change": change(key=("key",)), "delete": change(key=("key",)), "move": change(key=("reader",)),
         "drop_old": change(beginning=("beginning",))},
     "store_messages": {
         "put": change(message=("msgs",)), "read_all": READ, "find": READ, "thread": READ, "end": READ, "since": READ, "relayed": READ, "one_marker": BLOCK},
@@ -54,7 +54,7 @@ CALLS = {
         "versions": READ, "documents": READ, "there": READ, "stamps": READ, "find_by_key": READ, "text": READ, "texts": READ, "names": READ, "notes": READ,
         "bg_runs": READ, "transaction": BLOCK, "reqs_lock": BLOCK, "next_id": change(), "create": change(), "update": change(), "put_text": change(),
         "note": change(), "update_runs": change()},
-    "store_intake": {"take": ROUND, "line": change(label=("by",)), "done": change(label=("by",))},
+    "store_intake": {"take": ROUND, "line": change(label=("by",)), "close": change(label=("by",))},
     "store_spool": {"take": ROUND},
     "store_door_rights": {"change_row": change()},
 }
@@ -63,12 +63,12 @@ DIRECT = ("store", "share", "doctor", "recover")          # commands that are th
 
 EXCEPT = {          # reason -> names; `module.*`: all of it
     "takes the transaction of a listed function, in the core":
-        "store.Tx.event store_tasks.event store_holds.claim store_holds.release store_people.authors_seen store_plans.check_done store_plans.put_marks "
+        "store.Tx.event store_tasks.event store_holds.claim store_holds.release store_people.authors_seen store_plans.put_marks "
         "store_repos.change_in store_repos.meet_in store_routes.end store_routes.first store_usage.write store_spool.apply store_eureka.moved store_door_rights.event",
     "runs at the caller and writes only through functions that are listed":
         "store_brake.update store_tasks.together store_people.writer store_people.renamed store_names.assign store_names.retitle store_jobs.again "
         "store_jobs.begin store_jobs.settle store_jobs.all_in store_jobstart.create store_jobstart.begin_row store_messages.mark_read "
-        "store_intake.tick_lines store_intake.take_now store.Writer.change store.Writer.transaction",
+        "store_intake.tick_lines store_intake.take_now store_intake.done store.Writer.change store.Writer.transaction",
     "administration, `ccbridge store ...`: the core's account, with the password":
         "store_import.* store_off.* store_again.* store_rows.* store_migrate.* store_load_more.* store_people.set_slots store_people.take_authors",
     "a job's runner, which goes to the server itself until part 2 of step 10":

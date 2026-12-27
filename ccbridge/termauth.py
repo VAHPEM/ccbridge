@@ -7,7 +7,7 @@ the page), the command line for a Eureka pane (`eureka_pane`) and `ccbridge app 
 when the kernel names the caller's account: a worker outside the box runs under the same one.
 
 The record (`logins.json`, 0600, in the 0700 `term/`, under its flock `logins.lock`): sha256(value) -> {expiry, and
-`fixed` for a one-shot `ttl` login}, so reading that file gives no login. A value is valid before its expiry and while its
+`fixed` for a one-shot `ttl` login, `accounts` for one that may change Claude accounts}, so reading that file gives no login. A value is valid before its expiry and while its
 record exists. `revoke` drops one, `revoke_all` (`ccbridge term logout`) every one: the board closes every open terminal
 WebSocket at its next check (`webterm.bridge`, R2 A05). Sliding renewal (`renew`): a login that is used gets its record's
 expiry moved to now + MAX_AGE, at most once per RENEW_EVERY; never a `fixed` (one-shot), expired or revoked one. A record
@@ -88,15 +88,15 @@ def revoke_all():
     _logins(lambda doc: {})
 
 
-def new_login(ttl=None):
+def new_login(ttl=None, accounts=False):
     """A fresh login, recorded (expired records pruned, at most MAX_LOGINS kept). `ttl` (seconds): a one-shot login
     (`eureka_pane`, `app dial`) that lives that long and drops no other record; its record is marked `fixed`: `renew`
-    never extends it."""
+    never extends it. `accounts`: it may change Claude accounts (`may_switch`): the app's window alone asks for it (`deskapp.mint`)."""
     value, now = secrets.token_hex(32), time.time()
 
     def add(doc):
         live = {k: v for k, v in doc.items() if _exp(v) > now}
-        live[_digest(value)] = {"exp": now + (MAX_AGE if ttl is None else float(ttl))}
+        live[_digest(value)] = {"exp": now + (MAX_AGE if ttl is None else float(ttl)), **({"accounts": True} if accounts and ttl is None else {})}
         if ttl is not None:
             live[_digest(value)]["fixed"] = True
             return live
@@ -129,6 +129,12 @@ def _find(doc, value):
 def still_valid(value):
     """`value` is a live login (asked for each request, and again while a pane's WebSocket is open)."""
     return _is_value(value) and _exp(_find(_logins(), value)[1]) > time.time()
+
+
+def may_switch(value):
+    """May the login `value` change which Claude account a repository uses? A login without the mark, also an older one, may not."""
+    rec = _find(_logins(), value)[1] if _is_value(value) else {}
+    return _exp(rec) > time.time() and rec.get("accounts") is True and "fixed" not in rec
 
 
 def _due(doc, value, now):

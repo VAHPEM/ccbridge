@@ -441,7 +441,7 @@ def main():
         login = termauth.new_login(ttl=termauth.MAX_AGE)
         mux.hail({"v": VERSION, "code": rec["code"], "login": login})
         mux.start()
-        mux.done.wait()
+        while not mux.done.wait(1): pass  # a signal may land in another thread, so wake to run its handler
     finally:
         if login:
             termauth.revoke(login)

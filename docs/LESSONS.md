@@ -74,6 +74,18 @@ A new lesson goes into the section of the same subject in `docs/LESSONS.md`; a n
 - **Trap: a recorded end that waits for the process to go (25 Dec).** A pane host writes its end, closes its socket, then goes;
   a viewer reset in between asked `termsess.status`, heard "running" and got no exit frame. **Rule:** who only tells the end
   reads the record (`termsess.status(recorded=True)`); who starts or deletes something waits until the process is gone (`status`).
+- **Trap: a short limit in a test that expects a success.** **Showed up:** `tests/test_term_stop.py` gave every stuck-host
+  test `KILL_WAIT` 1.0 s; on a loaded machine one look at the process table took longer and a good stop was reported as
+  failed. **Now:** 30 s for a success (it returns at once when done), 1.0 s only where the test expects the failure.
+- **Trap: a fake job that ends by itself races the test that looks at it while it runs.** **Showed up:** the plugin
+  ccbridge-mast's `tests/test_mast_wiring.py` read the job after it had ended. **Now:** the fake is held with
+  `FAKE_BEACON_WAIT_FILE` until the test has looked, and let go in a `finally`.
+- **Trap: a red test under load can be a real fault: find the cause before any limit is raised.** **Showed up:** a signal
+  that came just before `ccbridge/boarddial.py` `main()` blocked in its wait, or that another thread received, only set a
+  flag: the Python handler never ran, the process hung and its login stayed valid (6 of 3000 runs). **Now:** `while not
+  mux.done.wait(1)`; `tests/test_boarddial.py` makes the case certain with `signal.pthread_sigmask`, not by hoping for the race.
+- **Trap: more test files at a time is not faster.** **Showed up:** 24 instead of 16 (`CCBRIDGE_SUITE_JOBS`) took 1387 s
+  against 617 s, on a machine under other load (not a strict comparison), and turned timing tests red. **Now:** the default stays at most 16.
 
 ## A faked environment can hide that the real path never works
 - **Trap:** testing an identity or permission rule with a hand-made environment.
@@ -452,10 +464,11 @@ Gone since 26 Dec 2026: the board on a Mac, its LaunchAgent and the port. The ru
 - **Showed up:** `task continue` refused with "nothing left for the worker".
 - **Rule:** add a problem (`ccbridge problem add`) to give the worker the work.
 
-## A plan step holds one task
-- **Trap:** linking a second task to a step that already has one.
-- **Showed up:** `ccbridge plan link <plan> P<n> <task>` replaced the step's previous task.
-- **Rule:** give each task its own plan step.
+## Whoever reads a plan's links knows that a step may have several tasks
+- **Trap:** reading `links[step]` as one task id; it is text for one task and a list for several.
+- **Showed up:** two readers (a plan's token sum, the notice "needs you") were missed in the first pass: one skipped the list, one
+  would have crashed on it.
+- **Rule:** read `links` through `plan_links` only; `test_plan_step_every_reader_knows_several_tasks` names the readers.
 
 ## Panes ccbridge opens meet Claude Code's own prompts
 - **Trap:** taking an auto-opened pane (Eureka's) for working because it runs.

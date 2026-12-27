@@ -39,7 +39,9 @@ The tests and their fakes.
   slash, "other", quoting, run dir vs task id) equal to runs.json's, port; `write_graph` runs `beacon graph --run RUN --no-open` (fake beacon refuses it without `--no-open`) and answers the command
   that shows it in the app, None without a run), `test_plan_link.py` (`test_plan_link_*`: `task new --plan` stored + URLs, plan must be a plan, link / decisions / clear, task in another plan refused
   with files unchanged, bad arguments, refused inside a worker, runs.json gives a plan's tasks its id as `plan` and an unlinked task on its repo as `inferred_plan`, the plan's `--workdir` unresolved,
-  R3 F3: a task losing its step leaves the plan unless another step links it), `test_exit_code.py` (`test_exit_code_*`), `test_stray_noise.py` (`test_stray_noise_list_*` one entry per process across
+  R3 F3: a task losing its step leaves the plan unless another step links it), `test_plan_steps_ties.py` (hand-out, several tasks, every reader of `links`, `plan done`),
+  `test_plan_steps_rule.py` (a step closes and opens by itself, and when it must not; steps without a task), `test_plan_steps_store.py` (both with the store on; world: `plan_steps_world.py`),
+  `test_exit_code.py` (`test_exit_code_*`), `test_stray_noise.py` (`test_stray_noise_list_*` one entry per process across
   jobs, board summary, doctor lines, pid reuse; `_attr_*` job tag / none / hidden / unknown, also on real processes it starts; `_ack_*` pid + start, tagged needs --force, refused in a worker, missing
   / corrupt file, dead acks dropped; seams `jobs.all_jobs`, `jobs._ps_rows`, `jobstray.environments`), `test_exit_leftovers.py` (`test_exit_code_leftover_*`: a bare `beacon` job's failed step, a
   worktree that could not be created: exit 1; refusals before anything: 2), `timing_gate/` (test-only `sitecustomize`: `gate` / `gate_env`, `mark_env`, `slow_env`; the `test_load_robust_*` tests

@@ -10,7 +10,8 @@ from .cli_base import UsageError, read_text_arg
 BY_HAND = {("review", "new"), ("review", "apply"), ("review", "skip"), ("merge", "enqueue"), ("merge", "hold"), ("problem", "add"),
            ("problem", "set-verify"), ("answer", None), ("verify", None), ("accept", None), ("reject", None),
            ("reopen", None), ("lead", None), ("pick", None), ("task", "continue"), ("task", "finish"),
-           ("task", "abandon"), ("task", "hold"), ("task", "ask-ve"), ("task", "round"), ("task", "join-main")}
+           ("task", "abandon"), ("task", "hold"), ("task", "ask-ve"), ("task", "round"), ("task", "join-main"),
+           ("plan", "propose"), ("plan", "done")}
 
 
 def add_args(p):
@@ -35,8 +36,8 @@ def fields(args):
 
 def hand(args):
     cmd = getattr(args, "command", None)
-    sub = getattr(args, f"{cmd}_cmd", None) if cmd in ("review", "merge", "problem", "task") else None
-    ref = getattr(args, "task", None)
+    sub = getattr(args, f"{cmd}_cmd", None) if cmd in ("review", "merge", "problem", "task", "plan") else None
+    ref = getattr(args, "plan" if (cmd, sub) == ("plan", "done") else "task", None)
     if (cmd, sub) not in BY_HAND or not isinstance(ref, str):
         return contextlib.nullcontext()
     try:

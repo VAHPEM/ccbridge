@@ -552,7 +552,9 @@ commits' merge (review round 2, F1: no second set of file rules).
   re-enqueues); the rest go on.
 - **Fail**: the failing tests re-run alone first. Passing alone, they re-run together with the test files the batch's
   tasks changed (`tests/...` in base..batch head) in ONE session, in path order (the suite's collection order), in the
-  batch's worktree, bounded by `merge_timeout` (`runs/<batch>-<n>-together.out`). One of the failing ids failing
+  batch's worktree, bounded by `merge_timeout` (`runs/<batch>-<n>-together.out`); only ids whose file is in the
+  worktree are repeated (an absolute id outside it, a plugin's, is left out, and none left is a flake, no run).
+  One of the failing ids failing
   again: **order-dependent**, not a flake: no flake count, no batch re-run, the red path below; the result detail
   (the note first, so `DETAIL_MAX` keeps it) and `events.log` name those ids, the files run with them and "pass
   alone". They pass together (other tests failing there decide nothing), or no test file changed: a flake

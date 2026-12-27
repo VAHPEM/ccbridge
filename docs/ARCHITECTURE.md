@@ -1554,8 +1554,12 @@ The full short form of rules that `.claude/rules/` (or CLAUDE.md) states with le
 - **Live panes follow a `use`** (`termaccount`, in `termrestart`'s round): the account in started.json differs from the choice, by id, so the pane is due, before
   "waits for usage" and behind every guard of a restart, Pause and an open question too. It always gets a new conversation; the handoff's fork runs on the old
   account as `talks` names it, on the new one at the limit. An account that could not start the pane holds it: no restart for any reason, logged once (`kept`).
+- **A usage limit is one account's** (`accountlimit`). A pane counts for the account its started.json names only while that is its repository's choice, else for
+  nobody. A waiting job holds back starts on its own account (its meta; none: `main`); a start counts for the account its repository has now.
+- **`use` frees what only waits.** The only stop follows Ve's own `use`, of the jobs named before the typed word: beacon's record says the limit now, the event is
+  younger than the job, looked at again under the job's lock. Not in a pause or Stop all, not when the new account could not start.
 
-Tests: `tests/test_accounts.py`.
+Tests: `tests/test_accounts.py`, `tests/test_account_panes.py`, `tests/test_account_limits.py`.
 
 ## API billing: share and limit
 

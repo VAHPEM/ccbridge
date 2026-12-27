@@ -5,13 +5,12 @@ The caller's `refuse_inside_worker` looks at its own environment first; the core
 caller says. It reads the caller's line of parents, and who leads their groups and its session, from `/proc`: what `ps` prints, for those
 processes alone (a `ps` of the whole machine takes longer than the call it guards). Refused:
 - a job's runner or a REQ background run's wrapper above it, or leading its session or a group (`orch_base._linked`);
-- a `claude` above it, unless one of that person's pane hosts is above it too: pid and start time;
+- a `claude` above it, unless one of that person's pane hosts is above it too, by pid and start time (`store_door_panes`);
 - a process that ended, changed or cannot be read while it was looked at.
 This finds mistakes and a worker that got out by accident; the wall is the box, which has no door."""
 import os
-import time
 
-from . import orch_base, proctree, watch_round
+from . import orch_base, proctree
 
 DEEP = 200              # parents looked at; more: refused
 
@@ -30,6 +29,14 @@ def _process(pid):
         return int(f[1]), int(f[2]), int(f[3]), int(f[19]), line
     except (OSError, ValueError, IndexError):
         raise Refused(f"process {pid} on the caller's line of parents cannot be looked up") from None
+
+
+def started(pid):
+    """When `pid` began, in the kernel's ticks since the boot; None: there is no such process."""
+    try:
+        return _process(pid)[3]
+    except Refused:
+        return None
 
 
 def _look(pid):
@@ -72,23 +79,36 @@ def is_claude(command):
     return any(os.path.basename(w) == "claude" or "/@anthropic-ai/claude-code/" in w for w in command.split()[:3])
 
 
-def pane_hosts(person):
-    """{pid: start time} of the live pane hosts of `person`. THE SEAM for part 2 of step 10: that person's runner tells the core its list; in
-    this one account the core reads the panes' folders itself, and they are the one person's."""
-    return {pid: start for pid, (_dir, _tag, start) in orch_base._known_pane_hosts().items()}
+def pane_hosts(person, ask=False):
+    """{pid: start in ticks} of the live pane hosts of `person`, as that person's terminal server told and the core looked up. `ask`: asked for now."""
+    from . import store_door_panes
+    return store_door_panes.anew(person) if ask else store_door_panes.known(person)
 
 
-def check(pid, person):
-    """Refused, with the reason, when the caller is a worker's or it cannot be told."""
+def _above(pid):
+    """-> (the line of parents of `pid`, what `_look` read of them). Refused when a job or a background run is above it."""
     if not isinstance(pid, int) or pid <= 1:
         raise Refused("the kernel names no process of the caller")
-    at = time.time()
     chain, session, table = _look(pid)
     if linked(table, chain, session, orch_base._is_runner):
         raise Refused("it descends from a ccbridge job's runner, so it is a worker's")
     if linked(table, chain, session, orch_base._is_reqbg):
         raise Refused("it runs under a REQ background run, so a Eureka's script chose it")
+    return chain, table
+
+
+def apart(pid):
+    """Refused when a job, a background run or any Claude Code session is above `pid`: for a pane's host and for who names the hosts."""
+    chain, table = _above(pid)
     if any(is_claude(table[p][3]) for p in chain):
-        hosts = pane_hosts(person)
-        if not any(p in hosts and watch_round.same(p, hosts[p], at) is True for p in chain):
+        raise Refused("it runs under a Claude Code session")
+
+
+def check(pid, person):
+    """Refused, with the reason, when the caller is a worker's or it cannot be told."""
+    chain, table = _above(pid)
+    if any(is_claude(table[p][3]) for p in chain):
+        def below(hosts):
+            return any(hosts.get(p) == table[p][2] for p in chain)
+        if not below(pane_hosts(person)) and not below(pane_hosts(person, ask=True)):       # perhaps the pane began just now
             raise Refused("it runs under a Claude Code session that is in none of your panes")

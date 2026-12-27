@@ -404,7 +404,7 @@ Terminal panes, ptys, pane restart and sleep, notifications.
 ## `ccbridge/term_server.py`
 
 - the terminal server of one person (`python -m ccbridge.term_server ROOT`; docs/design/APP-ONLY.md, "The terminal server"): `/api/term/*` through `webterm.route` on `H/run/term.sock` (0600, no port)
-  and the loops of the panes (`termrestart`, `termrestore`, `termnotify`).
+  and the loops of the panes (`termrestart`, `termrestore`, `termnotify`); with config `door` on it tells the core its pane hosts (`store_door_panes.start_loop`).
 - `caller(uid)`: only the board's user id;
 - `boardsock.PERSON` must be there once and name this home's person, else 403.
 - `/api/term/waiting` answers the board alone.

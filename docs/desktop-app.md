@@ -150,6 +150,11 @@ under heavy load (load average 35 to 91 on 32 processors). Medians in ms:
 - **What changed:** the font is set once, after the replay; Claude Code 1 comes first, the others together after it; the last
   two repositories left stay alive (`term_keep.js`; going back starts no pane, only a first opening starts Claude Code 1); while much is printed, output is joined (`term_pace.js`); a terminal's
   changes lay out that terminal only.
+- **Tried on 28 Dec 2026 for a key's echo while six panes print, and not kept:** the panes without the focus drawn one after the other,
+  and drawn only once in 0.95 s, all together, while keys are typed or the pointer moves. In turn in one window (180 keys each, load 72 to 136,
+  no graphics card) main took 95 ms (nine of ten under 564), once in 0.95 s 145 (594); never drawing the others at all 80 (255) against
+  92 (247). So how often the other panes are drawn does not decide it. A key's way behind the page (window process, board, terminal
+  server, pane host, program and back) took 2.8 ms; the rest is the wait for the page's thread, its frame and the way to the screen.
 - **What limits the first opening:** with buffers of one size the time for all six fell by about a fifth to a quarter, not
   by half. What is left is building six terminals and drawing their first frames.
 - **What it costs:** two repositories kept alive hold 12 more sockets and up to about 10 MB (within the spread of the runs).

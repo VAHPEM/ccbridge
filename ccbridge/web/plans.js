@@ -530,7 +530,7 @@
       for (const t of rows) {
         const w = of(t), a = taskLink(d, t, "pl-row", "t:", row === t);
         const st = stateWord(t);
-        a.append(mono(t.ref || "–", "pl-no"), el("span", "pl-name", t.title, w !== null ? el("small", "", "wave " + w) : null), el("span", "pl-repo", t.repo),
+        a.append(mono(t.ref || "–", "pl-no"), el("span", "pl-name", t.title, w !== null ? el("small", "", "wave " + w) : null, t.model ? tip(el("small", "", t.model), t.model_why) : null), el("span", "pl-repo", t.repo),
           tip(el("span", "pl-state", dot(t.state), el("span", "", st, quiet(t) ? el("small", "pl-quiet", quiet(t)) : null)), t.why),
           el("span", "pl-crit", bar(t.done, t.total), mono(t.total ? t.done + "/" + t.total : "–")), el("span", "pl-num", el("em", "", "worked "), mono(worked(t.worked))),
           el("span", "pl-num", el("em", "", "tokens "), mono(used(t))), el("span", "pl-num", el("em", "", "reviews "), mono(String(t.reviews.length))));
@@ -559,6 +559,7 @@
       const title = t ? t.title : g.title;
       const review = !!((run && run.kind === "review") || (d && d.review_of));
       const out = [el("div", "pl-sh", t && t.ref ? mono(t.ref, "pl-no") : null, tip(el("h2", "", title), id), review ? el("span", "pl-chip", "review") : null, traceLink(run))];
+      if (run && run.model) out.push(el("p", "pl-mu", "Model: " + run.model + " · " + run.modelWhy));
       if (t) out.push(el("p", "pl-say", dot(t.state), el("b", "", stateWord(t)), " ", saying(t)));
       if (t && quiet(t)) out.push(el("p", "pl-mu", "Nothing recorded: " + quiet(t) + (t.quiet.step ? ", at: " + t.quiet.step : "")));
       if (d && d.review_of && S.byId.get(d.review_of)) out.push(el("p", "pl-mu", "It reads ", link(runRoute(S.byId.get(d.review_of)), "", runName(S.byId.get(d.review_of)))));
@@ -965,7 +966,7 @@
         const plan = S.byId.get(planOf(r)), k = needs.get(r.id) || 0;
         const a = tip(link(runRoute(r), "pl-rnrow"), r.id);
         a.append(deco("pl-dot pl-i-" + B.runIcon(r).slice(2)), el("span", "pl-name", el("span", "", runName(r, !v.project)), k ? el("span", "pl-chip need", k + (k === 1 ? " needs you" : " need you")) : hand.has(r.id) ? el("span", "pl-chip", B.handlingChip(hand.get(r.id))) : null,
-          el("small", "", [r.kind, plan ? "in " + runName(plan) : "", B.progressText(r, r.kind === "plan" ? "steps" : "criteria"), r.queued_reason ? "queued: " + r.queued_reason : "", r.labels.join(", "), r.req ? "Eureka " + r.req : ""].filter(Boolean).join(" · "))),
+          el("small", "", [r.kind, plan ? "in " + runName(plan) : "", B.progressText(r, r.kind === "plan" ? "steps" : "criteria"), r.queued_reason ? "queued: " + r.queued_reason : "", r.labels.join(", "), r.req ? "Eureka " + r.req : ""].filter(Boolean).join(" · ")), r.model ? tip(el("small", "", r.model), r.modelWhy) : null),
         el("span", "", statusWord(r)), el("span", "pl-num", mono(liveDur(r.duration_s, r.open) || "–")), el("span", "pl-num", el("em", "", "tokens "), mono(usedBy(r))), el("span", "pl-num", mono(fmtWhen(r.created, now()))));
         out.push(a);
       }

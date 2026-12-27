@@ -91,7 +91,7 @@
     const h = hay.filter(isStr).join(" ").toLowerCase();
     return t.split(/\s+/).every((w) => h.includes(w));
   }
-  function runMatches(r, q) { return matchText([r.title, r.id, r.status, r.kind].concat(r.labels), q); }
+  function runMatches(r, q) { return matchText([r.title, r.id, r.status, r.kind, r.model].concat(r.labels), q); }
   /** One repo's run list after the sidebar choice, the Status / Kind / Plan filters and the text filter. */
   function repoRuns(runs, needs, route, handling) {
     const nb = needsByRun(needs);

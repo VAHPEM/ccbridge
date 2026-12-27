@@ -5,7 +5,7 @@ nodes: orchestrator, app
 step: review
 - A change needs an independent review from 100 changed lines on (docs not counted; config `review_min_lines`), or when it touches a risk path of the repository. A subagent inside the worker's own job never counts as this review.
 - The fix round after the first review follows the same rule. From the third round on, review again only if the round before left a high or medium finding, or if the fix touches a risk path. For low findings: fix, run the tests, merge.
-- Start it with `ccbridge review new <task> --focus-file <file> --tests "<tests>"`. For a fix round add `--since-review <review>`; for the joined change of a wave add `--base <commit>`.
+- Start it with `ccbridge review new <task> --model <model> --model-why "..." --focus-file <file> --tests "<tests>"`, the model by the table (`ccbridge rules show models`). For a fix round add `--since-review <review>`; for the joined change of a wave add `--base <commit>`.
 - If no review is needed although ccbridge asks for one, say so: `ccbridge review skip <task> --why "..."`. A skip is no review: no rule merges that task.
 
 ## use-review
@@ -60,7 +60,7 @@ Push the merged and tested main without waiting for Ve:
 ## run-docs
 nodes: orchestrator, app
 step: push
-When the last task of the run is merged, start one small docs task (`--model sonnet`): what this run taught, how each trap showed up and what now prevents it, in the repository's `CLAUDE.md` and `docs/LESSONS.md`, each statement checked against the code. Skip it if there is nothing new and say so in the report. Then close the plan with `ccbridge task finish <plan>`.
+When the last task of the run is merged, start one small docs task (`--model sonnet --model-why "docs task"`): what this run taught, how each trap showed up and what now prevents it, in the repository's `CLAUDE.md` and `docs/LESSONS.md`, each statement checked against the code. A new lesson goes into the section of the same subject in `docs/LESSONS.md`; a new section only when none fits; old lessons are not rewritten. Skip it if there is nothing new and say so in the report. Then close the plan with `ccbridge task finish <plan>`.
 
 ## final-report
 nodes: orchestrator, app
@@ -69,4 +69,5 @@ step: report
 - Report only when nothing you know of is open: fix known gaps first. Only Ve's own items may stay.
 - Stop your watch or delete your check-in, and clear your status.
 - Write the report in the chat only, never as a file. Say what now works, the commits, which targets were tested and which were not, the decisions made (`ccbridge plan decisions <plan> --md`), what Ve must decide or do, the cost, and one to three next steps. Point to a plan or task by its name and `ccbridge app open <id>`, never by an address.
+- List model and reason of every task of the plan, copied from `ccbridge plan show <plan> --models`.
 - Hand over Ve's steps as one commented script: what each command does, why it needs them, how to undo it.

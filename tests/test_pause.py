@@ -16,6 +16,7 @@ from ccbridge import (bootinfo, cli, cli_jobs, cli_watch, config, jobs, mergeq, 
                       orch_tasks, orchestrator, pause, pause_back, pause_step, recover, reqbg_proc, reqbg_stopall, resources, stopall,
                       stopall_bg, stopall_parts as sp, tasks, webruns)
 from ccbridge.orch_base import OrchestratorError
+from model_args import GIVEN  # noqa: E402
 from run_sandbox import run_sandbox
 from test_req_bg import bgenv, start as bg_start, state as bg_state  # noqa: F401  (bgenv: a fixture)
 from test_stopall import env  # noqa: F401  (the fixture)
@@ -272,7 +273,7 @@ def test_start_paths_bare_jobs_and_req_bg_refused_nothing_changed(paused):
     assert says(e.value) and jobs.all_jobs() == []
     brief = paused.env["tmp"] / "brief.md"
     brief.write_text("do it")
-    assert cli.main(["run", "--cwd", paused.repo, "--brief", str(brief)]) == 2 and jobs.all_jobs() == []
+    assert cli.main(["run", *GIVEN, "--cwd", paused.repo, "--brief", str(brief)]) == 2 and jobs.all_jobs() == []
 
 
 def test_start_paths_tick_starts_nothing(paused, monkeypatch):

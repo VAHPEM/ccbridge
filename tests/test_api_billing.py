@@ -23,6 +23,7 @@ from ccbridge import (billing, cli_admin, cli_parser, cli_review, cli_tasks, con
                       orch_tasks, ptyhost, runner, tasks, termlaunch, termsess, webruns)
 from mac_only import mac_branch  # noqa: E402
 import tmp_owner  # noqa: E402
+from model_args import named  # noqa: E402
 from term_helpers import TermBase, key_of, wait_until  # noqa: E402
 from test_ccbridge import Base as RunBase  # noqa: E402
 from test_eureka_pane import REAL_PANE_COMMAND, FakeMixin  # noqa: E402
@@ -397,7 +398,7 @@ class ChoiceBase(unittest.TestCase):
         return job
 
     def parse(self, *argv):
-        return cli_parser.build_parser().parse_args(list(argv))
+        return cli_parser.build_parser().parse_args(named(argv))
 
     def refused(self, fn, *a):
         with self.assertRaises(Exception) as cm:

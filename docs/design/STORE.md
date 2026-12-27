@@ -1136,7 +1136,7 @@ queue merges in a tree of its own, with hooks off, the suite in the box, the tas
 
 ## 4. Import and the way back
 
-`ccbridge store import [--from DIR] [--leave NAME] [--dry-run] [--abort]` (built, step 8a; nobody has run it on real state yet); `--from ~/mac-factory` for the Mac's records (that folder is still empty today).
+`ccbridge store import [--from DIR] [--leave NAME] [--dry-run] [--abort]` (built, step 8a; run on the real state on 27 Dec 2026: 772 tasks, 1,343 jobs and 3,133 messages in 6 s, `store=on` since then; `store off` has run only on copies of a real home); `--from ~/mac-factory` for the Mac's records (that folder is still empty today).
 
 | step | what |
 |---|---|

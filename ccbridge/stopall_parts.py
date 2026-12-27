@@ -129,7 +129,7 @@ def _resume_bare(j, prompt=BARE_PROMPT):
     import contextlib
     import io
     from . import cli_jobs, jobs
-    ns = argparse.Namespace(job=j.id, prompt=prompt, brief=None, title=None, permission_mode=None, model=None,
+    ns = argparse.Namespace(job=j.id, prompt=prompt, brief=None, title=None, permission_mode=None, model=None, model_why=None,
                             max_budget_usd=None, no_contract=False, no_window=True, wait=None, billing=None)
     with contextlib.redirect_stdout(io.StringIO()):
         cli_jobs.cmd_resume(ns)

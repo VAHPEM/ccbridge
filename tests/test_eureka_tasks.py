@@ -17,6 +17,7 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from eureka_put import drop_req, put_req  # noqa: E402
+from model_args import named  # noqa: E402
 from test_tasks import TaskBase, git  # noqa: E402
 
 from ccbridge import (  # noqa: E402
@@ -54,10 +55,12 @@ class EurekaBase(TaskBase):
         self.files = self.tmp / "files"
         self.files.mkdir()
 
+    fill = staticmethod(named)          # the model and reason a test does not name itself
+
     def run_cli(self, *argv):
         out, err = io.StringIO(), io.StringIO()
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
-            code = cli.main([str(a) for a in argv])
+            code = cli.main(self.fill([str(a) for a in argv]))
         return code, out.getvalue(), err.getvalue()
 
     def ok(self, *argv):

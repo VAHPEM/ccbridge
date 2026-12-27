@@ -67,6 +67,7 @@ A new `ccbridge/*.py` gets a row here and there, one in `macos/` here and in `do
 | `ccbridge-mast` / `ccbridge-tokaudit` | plugin repos beside it; API v1 via `ext.py` |
 | `api_rest.py` | the API refused the account or its key: who may try again and when; `Walls` |
 | `localmodel.py` | `--model local`: loopback only |
+| `model_table.py` | which model gets which work: `--model` / `--model-why`, refusals, a review's model, the fallback |
 | `small_path.py` | `task new --small` |
 | `untrusted.py` | who needs Mast; fail-closed gates |
 | `worker_sandbox.py` `leanstart.py` `labcheck.py` `desk.py` | worker settings; deny; what a role leaves out; labhand; the hidden desktop (`--allow-desktop`) |

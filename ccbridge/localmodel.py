@@ -14,6 +14,7 @@ What ends such a run: the server not answering (at the start at once; later `Gua
 
 Usage: a local job's tokens sit under `local` of its usage, its other counters are 0 and its cost is 0 (`usage`), so
 no sum of the plan's tokens ever holds them."""
+import contextlib
 import http.client
 import ipaddress
 import json
@@ -23,7 +24,7 @@ import threading
 import time
 from urllib.parse import urlsplit
 
-from . import store_freeze
+from . import model_table, store_freeze
 
 NAME = "local"
 TOKEN = "local"                     # the Authorization word: the server asks for none; never a key
@@ -48,6 +49,10 @@ class Refused(ValueError):
     """`local` cannot be used here: one sentence saying why."""
 
 
+class NotSet(Refused):
+    """No address or no name in the config: not ready, so a job takes the fallback (`model_table.away`)."""
+
+
 def is_local(src):
     """A task's data or a job's meta that runs on this machine's model."""
     return (src or {}).get("model") == NAME
@@ -68,10 +73,10 @@ def check_config(cfg):
 
 
 def server(cfg):
-    """(scheme, host, port, base url, model name) from the config, or Refused: not set, or not a loopback address."""
+    """(scheme, host, port, base url, model name) from the config, or Refused: not set (NotSet), or not a loopback address."""
     url, name = (cfg.get("support_model_url") or "").strip(), (cfg.get("support_model_name") or "").strip()
-    if not url or not name:
-        raise Refused("the model `local` is not set up: set config support_model_url and support_model_name")
+    if not url:
+        raise NotSet("the model `local` is not set up: set config support_model_url and support_model_name")
     try:
         u = urlsplit(url)
         host, port = u.hostname or "", u.port or (443 if u.scheme == "https" else 80)
@@ -82,6 +87,8 @@ def server(cfg):
     if not _loopback(host):
         raise Refused("config support_model_url is not a loopback address (127.0.0.1, ::1, localhost): "
                       "the model `local` runs on this machine only")
+    if not name:
+        raise NotSet("the model `local` is not set up: set config support_model_name")
     if any(c.isspace() for c in name) or name.startswith("-") or "claude" in name.lower():
         raise Refused("config support_model_name must be one word, not starting with '-' and without \"claude\" in it "
                       "(the token count tells local work from the plan's by the name)")
@@ -99,9 +106,10 @@ def _loopback(host):
 
 
 def checked(cfg, model, billing=None):
-    """`model` for a new job; `local` only when the config allows it (Refused otherwise)."""
+    """`model` for a new job; `local` only when the config allows it (Refused otherwise). Not set up is only not ready."""
     if model == NAME:
-        server(cfg)
+        with contextlib.suppress(NotSet):
+            server(cfg)
         _pair(model, billing)
     return model
 
@@ -161,9 +169,12 @@ def why_not(cfg):
 
 
 def require_up(t, job, cfg):
-    """A task's start: a local one whose server cannot take it ends here, `failed_to_start` with the sentence."""
-    why = why_not(cfg) if is_local(job.meta) else ""
-    if why:
+    """A task's start on `local` with a refused address ends here, `failed_to_start` with the sentence. A server that is
+    away gave the task another model before the job was made (`model_table.away`)."""
+    try:
+        checked(cfg, job.meta.get("model"))
+    except Refused as e:
+        why = str(e)
         from .orch_base import OrchestratorError, fail_job
         fail_job(job, why, cost_usd=0.0)
         t.update(status="failed_to_start", error=why, queued_reason=None, waiting_for=None)
@@ -177,8 +188,9 @@ def session_context(cfg):
 
 
 def sets(cfg, d):
-    """`--set` items of the run's init step: a local task's session limit fits the model (a smaller own one stays)."""
-    given = list(d.get("sets") or [])
+    """`--set` items of the run's init step: a local task's session limit fits the model (a smaller own one stays);
+    haiku: `model_table.marks`."""
+    given = model_table.marks(d.get("model"), d.get("sets"))
     if not is_local(d):
         return given
     own, top = [kv.partition("=")[2] for kv in given if kv.partition("=")[0] == CTX_KEY], session_context(cfg)
@@ -194,48 +206,59 @@ def context_of(cfg, d):
     return next((str(v) for k, v in reversed(every) if k == CTX_KEY), None)
 
 
-def change(t, cfg, model=None, choice=None, rule=None):
+def change(t, cfg, model=None, choice=None, rule=None, why=""):
     """`task continue --model / --billing`: checks what the task would have after both (Refused, billing.Refused,
     ValueError) and writes nothing. -> a function for `continue_task(apply=)`, which writes both once nothing refuses
-    the continue any more, -> lines. `rule`: why no person chose the model (the short path)."""
+    the continue any more, -> lines. `rule`: why no person chose the model (the short path); `why`:
+    the person's reason."""
     from . import apiday, billing, config, jobs
     from .orch_base import OrchestratorError
     d = t.data
     if choice:
         billing.task_check(t, choice)
     if model:
-        if d.get("review_of"):
-            not_for_review(model)
         checked(cfg, config.check_model(model), choice or apiday.named(d))
+        model_table.on_review(cfg, d, model) if d.get("review_of") else model_table.allow(model, d)
     elif choice:
         _pair(d.get("model"), choice)
 
     def apply():
         if (model or choice) and (busy := jobs.active_job_in(d["workdir"])):       # the start would refuse it
             raise OrchestratorError(f"job {busy.id} already runs in {d['workdir']}")
-        lines = [set_model(t, cfg, model, choice, rule)] if model else []       # first: its ledger write can fail
+        lines = [set_model(t, cfg, model, choice, rule, why)] if model else []       # first: its ledger write can fail
         return ([billing.task_set(t, choice)] if choice else []) + lines
     return apply
 
 
-@store_freeze.whole
-def set_model(t, cfg, model, choice=None, rule=None):
-    """The model of the task's next jobs (`choice`: their new billing), with the session limit that fits it. -> a line."""
-    from . import apiday, config, store_routes, tasks
+def fit(t, cfg, model):
+    """beacon's session limit in the task's run as `model` needs it (the ledger write can fail). -> what puts the old one back."""
     from .orch_base import ledger_op
+    d = t.data
+    if not os.path.exists(os.path.join(d.get("beacon_run") or "", "ledger.db")):
+        return lambda: None
+    old = context_of(cfg, d)
+    size = context_of(cfg, dict(d, model=model)) or (old and str(model_table.CONTEXT))
+    if not size or size == old:
+        return lambda: None
+    ledger_op(cfg, t, "set_config", pairs=[(CTX_KEY, size)])
+    return lambda: ledger_op(cfg, t, "set_config", pairs=[(CTX_KEY, old or str(model_table.CONTEXT))])
+
+
+@store_freeze.whole
+def set_model(t, cfg, model, choice=None, rule=None, why="", failed=None, fitted=False):
+    """The model of the task's next jobs (`choice`: their new billing), with the session limit that fits it. -> a line.
+    `failed`: the attempt before did not pass (None: a `rule` says so). `fitted`: the run has the limit already (`fit`)."""
+    from . import apiday, config, store_routes, tasks
     d = t.data
     if d.get("review_of"):
         not_for_review(model)
     model = checked(cfg, config.check_model(model), choice or apiday.named(d))
-    new = dict(d, model=model)
-    if os.path.exists(os.path.join(d.get("beacon_run") or "", "ledger.db")):
-        size = context_of(cfg, new)
-        if size and size != context_of(cfg, d):
-            ledger_op(cfg, t, "set_config", pairs=[(CTX_KEY, size)])
+    if not fitted:
+        fit(t, cfg, model)
     what = store_routes.facts(t) if tasks.on() else None        # files and maybe a `ps`: never inside the transaction
     with tasks.together([t]):
-        store_routes.again(t, model, rule, what)
-        t.log_decision("task model", t.id, f"model={model}", "task continue --model")
+        store_routes.again(t, model, rule, what, why, failed)
+        t.log_decision("task model", t.id, f"model={model}", rule or why or "task continue --model")
     return f"model: {model} for the next jobs"
 
 

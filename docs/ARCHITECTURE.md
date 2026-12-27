@@ -1444,12 +1444,22 @@ CLAUDE.md states in short each invariant that holds for every change, `.claude/r
   orphan; the plan moves only by `plan give`. Every round by rule (`tick`, `watch`, next step, auto round, small path, waiting
   REQs, recovery, the drain after a pause) skips what is not `orch_person.mine`: a new round needs that check too. A name is taken apart and
   written by `orch_ident` alone. Tests `tests/test_orch_person.py`.
-- **`ccbridge log` and `ccbridge read` are the commands a worker may run.** `ccbridge log` goes past `refuse_inside_worker()` (`cli_log.cmd_log` calls no
+- **`ccbridge log` and `ccbridge read` are the commands a worker may run.** (And `ccbridge find`, below.) `ccbridge log` goes past `refuse_inside_worker()` (`cli_log.cmd_log` calls no
   guard; `eureka_role.gate` treats `log` like a read): it writes only under `<CCBRIDGE_HOME>/logs/` (`logs.write`,
   under its flock, bounded by `log_max_per_min` / `log_max_day_bytes`; store=on: its own `inbox/<job>/`), `by` is ccbridge's (`logs.writer`, process
   ancestry, never the caller's), and nothing in ccbridge reads those lines as instructions. A `--mast` worker cannot: `mast_sandbox` denies writes to CCBRIDGE_HOME (but the
   worktree) and has no hole for `logs/` (a hole would allow direct edits past `by` and the limits); the command says so and exits 2.
   Tests `tests/test_log_write_cli.py`, `tests/test_log_review_r2.py`.
+- **`ccbridge find` reads what the worker can read, prints only lines that stand in a file, writes nothing.** It sees the files git tracks or would add in one tree: the
+  caller's own, for a reviewer the tree under review; never a link, a `..` path, a name like a secret. What the model returns is printed only as the
+  text of a line that code read again, so an instruction in a file can at most choose among lines of the repository. The model's address comes from
+  the runner (the box hides `config.json`), never from the caller of the job, and must be loopback (`localmodel.server`). Untrusted and lab work gets no address and
+  is refused by its meta or its dossier; the task is found by the names of all folders above the caller's and the searched one, and by the tasks' `workdir`, so a
+  repository inside a worktree is the task's, too. The top level is the nearest folder with `.git`; git naming another one (`core.worktree`) is refused. A worker can set the variable itself: that opens nothing, it shares the machine's network anyway.
+  At most four processes of the machine ask at once (`find.seat`, before the first request): each holds a `flock` on one of the folders `find.SEATS`, opened
+  to read. They are system folders because the box shows the disk's own (same inode, same lock) and hides ccbridge's home; the kernel frees the lock when the
+  process is gone. No queue: the fifth gets "not found" and Haiku; when no lock can be tried, "not found" with the reason, never a request without a place.
+  Tests `tests/test_find_cap.py`, `tests/test_find_places.py`, `test_find_time.py`, `test_find_tree.py`, `test_find_worker.py`; measured by `tests/tools/find_test/find_test.py`.
 - **`ccbridge read -- X` gives no right the worker lacks.** X is a child: same user, sandbox, environment (plus the mark `CCBRIDGE_READ_TAG`), folder; ccbridge's own commands behind it are
   refused as before (ancestry and kill tag stay). Rules that judge the text of a Bash call, and how each sees X: settings files (project, user, Mast's `BYPASS`)
   and hooks (beacon's guard): `helper_judge` checks them before X starts; the rules given with `--settings` (`worker_sandbox`): each Bash rule begins with `*`, a

@@ -12,7 +12,7 @@ import subprocess
 import sys
 import time
 
-from . import (accounts, apiday, billing, box, config, desk, jobkill, jobs, jobtokens, jobunit, jobversion, leanstart, localmodel, proctree,
+from . import (accounts, apiday, billing, box, config, desk, find, jobkill, jobs, jobtokens, jobunit, jobversion, leanstart, localmodel, proctree,
                store_freeze, stream, tasks, testenv_broker, traceon, worker_sandbox)
 from .contract import CONTRACT, job_contract
 from .ledgerio import PANE_VARS
@@ -273,7 +273,7 @@ def spawn_child(job, cmd, cwd, err, state, extra_env=None):
         env, cmd = localmodel.child_env(state["cfg"], env), localmodel.with_settings(state["cfg"], cmd)
     # a local job sends no metrics: its tokens are not the plan's, its price is made up; Langfuse gets no price from a span
     env, state["relay"] = traceon.start(env, job, metered=not local)
-    state["broker"] = testenv_broker.for_job(job, state, env)       # `ccbridge test`: also takes a stale address out of `env`
+    state["broker"] = testenv_broker.for_job(job, state, find.for_job(job, state, env))       # `ccbridge test`, `ccbridge find`: also take a stale address out of `env`
     env = state["api"].env(env) if state.get("api") else env        # billing api on Linux: the way to its relay
     kw = {"cwd": cwd, "env": env, "stdin": subprocess.DEVNULL, "stdout": subprocess.PIPE, "stderr": err, "text": True,
           "encoding": "utf-8", "errors": "replace", "start_new_session": True}

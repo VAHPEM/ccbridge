@@ -233,13 +233,14 @@ def restart(d, rec, mode, reason, tokens, handoff=None, now=None, cause="rules u
     sep = _sep(reason, "same conversation" if mode == "resume" else how)
     spec = {"mode": "resume"} if mode == "resume" else {"mode": "summary", "handoff": handoff or ""}
     spec.update({"message": note} if note else {})
+    was = termrecord.stamp(d)
     try:
         termrecord.start_owing(Path(d), {"armed": bool(note), "asked": asked} if note else None, lambda: termsess.start(
             key, repo, pane, prelude=termsess.replay(key, pane) + sep, restart=spec, asked=asked))
     finally:
         new = _json(Path(d) / "started.json").get("rules")
         entry = {"at": time.time(), "repo": repo, "pane": pane, "reason": reason, "old": rec.get("rules"),
-                 "new": new, "mode": mode if handoff or mode == "resume" else "new", "context_tokens": tokens, **(extra or {})}
+                 "new": new, "mode": termrecord.mode(d, mode, was) if handoff or mode == "resume" else "new", "context_tokens": tokens, **(extra or {})}
         termasleep.note(key, pane, {**(askq_wait.told(d) if note else {}), **((extra or {}).get("slept") or {})})      # both restarts
         termlimit.spend(d, limited)
         log(entry)
@@ -300,8 +301,9 @@ def after_rename(stopped, spellings, dest):
         if (nk, pane) in done:
             continue
         done.add((nk, pane))
+        d = termsess.pane_path(nk, pane)
+        was = termrecord.stamp(d)
         try:
-            d = termsess.pane_path(nk, pane)
             asked = _asked(d)
             armed = pane and any((p / REARM).exists() for p in (d, termsess.pane_path(key, pane)))
             spec = {"mode": "resume", "message": rearm(pane, "its repo was renamed", asked, d)} if armed else None
@@ -311,9 +313,9 @@ def after_rename(stopped, spellings, dest):
         except Exception as e:  # noqa: BLE001 - one pane failing must not keep the others stopped
             got = f"{type(e).__name__}: {e}"
         if pane:
-            rules = _json(termsess.pane_path(nk, pane) / "started.json").get("rules")
+            rules = _json(d / "started.json").get("rules")
             log({"at": time.time(), "repo": dest, "pane": pane, "reason": reason, "old": None, "new": rules,
-                 "mode": "resume", "context_tokens": None, "result": got})
+                 "mode": termrecord.mode(d, "resume", was), "context_tokens": None, "result": got})
         out.append((nk, pane, got))
     return out
 
@@ -419,7 +421,7 @@ def check_all(cfg=None):
 
 
 def marker(key, pane):
-    """The board's `rules` entry of a running claude / Eureka pane: {"stale", "auto", "waiting", "busy", "last"}."""
+    """The board's `rules` entry of a running claude / Eureka pane: {"stale", "auto", "waiting", "busy", "last", "moves"}."""
     d = termsess.pane_path(key, pane)
     rec = _json(d / "started.json")
     if not rec:
@@ -430,7 +432,7 @@ def marker(key, pane):
     return {"stale": is_stale, "auto": auto, "waiting": says or _last.get((key, pane)) if is_stale else None,
             "busy": eureka_busy(d, rec.get("repo"), is_stale, pane) if termsess.kind(pane) == "eureka"
             else busy(d) if is_stale else None,
-            "last": last_restart(rec.get("repo"), pane)}
+            "last": last_restart(rec.get("repo"), pane), "moves": termaccount.moves(rec)}
 
 
 def start_loop(every=EVERY):

@@ -18,7 +18,8 @@
     const nowS = () => (env.now ? env.now() : Date.now()) / 1000;
     const S = { on: false, range: "2h", home: null, homeText: "", homeErr: "", machine: null, machineErr: "", plan: null, cross: null,
       runs: { home: { timer: null, gen: 0, errors: 0, etag: null }, machine: { timer: null, gen: 0, errors: 0, etag: null } },
-      sigs: new Map(), hits: [], hit: -1, copied: null };
+      sigs: new Map(), hits: [], hit: -1, copied: null,
+      ask: { open: null, drafts: new Map(), forms: new Map(), sent: new Set(), sending: null, said: "", composing: false, at: null, turn: 0, fresh: false, hold: false } };
 
     const live = env.live || null, mark = live ? live.mark() : null;
     let unwatch = null, returns = 0;
@@ -101,12 +102,12 @@
     }
     function paintPlans(plans, now) {
       const rows = plans.map((p) => [p, M.planWhen(p, now)]);
-      part("plans", P.plans.body, [!S.home, S.homeErr && !S.home, rows.map(([p, w]) => [p.id, p.title, M.planSub(p), p.state, p.now, w, p.done, p.total, p.tasks.map((t) => t.state)])],
+      part("plans", P.plans.body, [!S.home, S.homeErr && !S.home, rows.map(([p, w]) => [p.id, p.title, M.planSub(p), p.state, p.asks, p.now, w, p.done, p.total, p.tasks.map((t) => t.state)])],
         () => (!S.home ? [wait()] : !plans.length ? [none("No plan is open.")] : rows.map(([p, w]) => keyed(add(link(p.link, "hplan"),
           add(el("span", "hpn"), attr(el("b", null, p.title), { title: p.title }), attr(el("small", null, M.planSub(p)), { title: M.planSub(p) })),
           add(el("span", "hpp"), cells(p), attr(el("span", "hnow", p.now), { title: p.now })),
           el("span", "hnum", p.done + " of " + p.total), el("span", "hwhen", w),
-          add(el("span", "hst p-" + p.state), deco("hdot"), el("span", null, M.PLAN_WORD[p.state] || p.state))), p.id))));
+          add(el("span", "hst p-" + p.state), deco("hdot"), el("span", null, M.planWord(p)))), p.id))));
       part("plansnote", P.plans.note, [!S.home, plans.length > 0], () => (plans.length ? legend([["s-done", "done"], ["s-review", "in review"], ["s-merge", "to merge"],
         ["s-working", "working"], ["s-needs_you", "needs you"], ["s-waiting", "waiting"]]) : []));
     }
@@ -204,13 +205,109 @@
     });
 
     // ---- the right column
+    // Ve's questions (`ask`: one of the queue): one is open at a time, first the oldest; only its "Send" sends. What is chosen or
+    // half written lies in S.ask.drafts, and the form's own elements are kept, so a redraw takes nothing away.
+    const A = S.ask, KEEP = "ccbAskDrafts", HOLD = 1000;      // ms, longer than a double click
+    const draft = (id) => A.drafts.get(id) || { choice: [], words: "" };
+    function readDrafts() {
+      try {
+        const d = JSON.parse(env.keep.getItem(KEEP));
+        for (const id of Object.keys(d)) A.drafts.set(id, { choice: (Array.isArray(d[id].choice) ? d[id].choice : []).filter((c) => str(c)), words: str(d[id].words) });
+      } catch (e) { /* nothing kept, or no store: the drafts live as long as the page */ }
+    }
+    if (env.keep) readDrafts();
+    function setDraft(id, d) {
+      if (d && (d.choice.length || d.words)) A.drafts.set(id, d); else A.drafts.delete(id);
+      try { if (env.keep) env.keep.setItem(KEEP, JSON.stringify(Object.fromEntries(A.drafts))); } catch (e) { /* as above */ }
+    }
+    /** The questions as they are now: what was sent is hidden until the board leaves it out itself; drafts of gone ones go. */
+    function heard(rows) {
+      const ids = new Set(rows.filter((x) => isObj(x.ask)).map((x) => x.id));
+      for (const id of A.sent) if (!ids.has(id)) A.sent.delete(id);
+      for (const id of Array.from(A.drafts.keys())) if (!ids.has(id)) setDraft(id, null);
+      for (const id of Array.from(A.forms.keys())) if (!ids.has(id)) A.forms.delete(id);
+    }
+    function askForm(x) {
+      const q = x.ask, key = JSON.stringify(q), had = A.forms.get(x.id);
+      if (had && had.key === key) { had.state(); return had.node; }
+      const node = el("div", "hqa"), many = q.multi === true, opts = M.list(q.options).filter((o) => isObj(o) && str(o.label));
+      const known = opts.map((o) => o.label), picked = () => draft(x.id).choice.filter((c) => known.includes(c));
+      if (many) node.append(el("small", null, "Several may be chosen."));
+      const buttons = opts.map((o, i) => {
+        const rec = o.recommended === true, name = str(o.shown) || o.label, b = keyed(el("button", "hbtn hopt"), "o" + i + ":" + x.id);
+        add(b, el("span", null, name), rec ? el("em", null, "recommended") : null, str(o.description) ? el("small", null, o.description) : null);
+        b.setAttribute("type", "button");
+        b.addEventListener("click", (ev) => {
+          if (A.fresh && ev.detail > 1) return;          // the rest of a double click that opened this question
+          const on = picked(), was = on.includes(o.label);
+          A.open = x.id;                                 // Ve is at this one: an older question that comes in does not push it away
+          setDraft(x.id, { choice: was ? on.filter((c) => c !== o.label) : many ? known.filter((c) => c === o.label || on.includes(c)) : [o.label], words: draft(x.id).words });
+          state();
+        });
+        node.append(b);
+        return b;
+      });
+      const words = keyed(attr(el("textarea"), { rows: "2", maxlength: "8000", "aria-label": "Your own words", placeholder: opts.length ? "Your own words, alone or with an option" : "Your answer" }), "w:" + x.id);
+      words.value = draft(x.id).words;
+      words.addEventListener("input", () => { A.open = x.id; setDraft(x.id, { choice: picked(), words: words.value }); state(); });
+      words.addEventListener("compositionstart", () => { A.composing = true; });
+      words.addEventListener("compositionend", () => { A.composing = false; env.setTimeout(paint, 0); });
+      words.addEventListener("blur", () => { A.composing = false; });
+      const go = keyed(attr(el("button", "hbtn", "Send"), { type: "button" }), "s:" + x.id);
+      go.addEventListener("click", (ev) => { if (!(A.fresh && ev.detail > 1)) send(x.id, picked(), words.value); });
+      add(node, words, go);
+      function state() {
+        const on = picked(), busy = A.sending !== null;
+        buttons.forEach((b, i) => b.setAttribute("aria-pressed", on.includes(known[i]) ? "true" : "false"));
+        go.disabled = busy || A.hold || (!on.length && !words.value.trim());
+        put(go, A.sending === x.id ? "Sending…" : "Send");
+      }
+      state();
+      A.forms.set(x.id, { key, node, state });
+      return node;
+    }
+    async function send(id, choice, words) {
+      if (A.sending !== null || A.hold || (!choice.length && !words.trim())) return;
+      A.sending = id; A.said = ""; paint();
+      let said = "The answer did not reach the board. Try again.";
+      try {
+        const r = await env.fetch("/api/term/ask", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id, choice, words }),
+          cache: "no-store", credentials: "same-origin", redirect: "error" });
+        let j = null;
+        try { j = JSON.parse(await r.text()); } catch (e) { /* the status says enough */ }
+        const gone = r.status === 409 && isObj(j) && str(j.state) && j.state !== "open";
+        said = r.status === 200 ? "" : r.status === 401 ? "This window's login has ended. Reload the window, then send again." : (isObj(j) && str(j.error)) || said;
+        if (r.status === 200 || gone) { A.sent.add(id); A.open = null; setDraft(id, null); }
+      } catch (e) { /* no answer: the question stays, with what was written */ }
+      A.sending = null; A.said = said;
+      paint(); again("home");
+    }
+    function askRow(x, open, ago) {
+      const parks = str(x.ask.parks), t = add(el("div", "hmin"), str(x.ask.header) ? el("small", null, x.ask.header) : null, attr(el("div", open ? "hstrong hqt" : "hclamp hstrong", x.title), { title: x.title }),
+        el("small", null, [x.why + ago, parks && !open ? "waits for it: " + parks : ""].filter(Boolean).join(" · ")), parks && open ? el("small", "hqt", "Waits for it: " + parks) : null);
+      if (open) return add(el("div", "hrow hask hopen"), deco("hdot p-needs_you"), t, askForm(x));
+      const b = x.ask.broken ? null : keyed(attr(el("button", "hbtn", "Answer"), { type: "button" }), "a:" + x.id);
+      if (b) b.addEventListener("click", () => { A.open = x.id; A.said = ""; turned(x.id, true); paint(); });
+      return add(el("div", "hrow hask"), deco("hdot p-needs_you"), t, b && add(el("div", "hacts"), b));
+    }
+    /** Another question is open now. By itself, maybe under a pointer that is about to click: its "Send" waits a moment. By Ve (`own`): it does not. */
+    function turned(id, own) {
+      if (A.at === id) return;
+      const n = A.turn += 1;
+      A.at = id; A.fresh = id !== null; A.hold = A.fresh && !own;
+      if (A.fresh) env.setTimeout(() => { if (n === A.turn) { A.fresh = A.hold = false; for (const f of A.forms.values()) f.state(); } }, HOLD);
+    }
     function paintNeeds(now) {
-      const rows = S.home ? M.list(S.home.needs_you) : [];
-      const n = rows.filter((x) => x.kind === "decision").length, w = rows.length - n;
-      P.needs.note.textContent = [n ? n + (n === 1 ? " question" : " questions") : "", w ? w + (w === 1 ? " pane" : " panes") : ""].filter(Boolean).join(", ");
-      part("needs", P.needs.body, [!S.home, S.copied, rows, rows.map((x) => (num(x.since) === null ? "" : M.dur(now - x.since)))], () => (!S.home ? [wait()] : !rows.length ? [none("Nothing waits for you.")]
+      if (A.composing) return;                         // a syllable is being typed: its field stays where it is
+      const rows = S.home ? M.list(S.home.needs_you).filter((x) => !(isObj(x.ask) && A.sent.has(x.id))) : [];
+      const can = rows.filter((x) => isObj(x.ask) && !x.ask.broken), open = can.find((x) => x.id === A.open) || can.find((x) => A.drafts.has(x.id)) || can[0] || null;
+      turned(open && open.id);
+      const n = rows.filter((x) => x.kind === "decision").length, a = rows.filter((x) => str(x.kind).startsWith("account_")).length, w = rows.length - n - a;
+      P.needs.note.textContent = [n ? n + (n === 1 ? " question" : " questions") : "", w ? w + (w === 1 ? " pane" : " panes") : "", a ? a + (a === 1 ? " account" : " accounts") : ""].filter(Boolean).join(", ");
+      part("needs", P.needs.body, [!S.home, S.homeErr && !S.home, S.copied, A.said, A.sending, open && open.id, rows, rows.map((x) => (num(x.since) === null ? "" : M.dur(now - x.since)))], () => [A.said ? attr(none(A.said), { role: "status" }) : null].concat(!S.home ? [S.homeErr ? none("The board could not read what waits for you. It tries again.") : wait()] : !rows.length ? [none("Nothing waits for you.")]
         : rows.map((x) => {
           const cmd = str(x.command), ago = num(x.since) === null ? "" : ", " + M.dur(now - x.since) + " ago";
+          if (isObj(x.ask)) return askRow(x, x === open, ago);
           const t = add(el("div", "hmin"), attr(el("div", "hclamp hstrong", x.title), { title: x.title }), el("small", null, x.why + ago), cmd ? attr(el("code", null, cmd), { title: cmd }) : null);
           const acts = el("div", "hacts");
           if (cmd) {
@@ -314,7 +411,7 @@
     // ---- polls: one request at a time each; a late answer of an earlier range or visit is dropped (gen)
     const JOBS = {
       home: { url: () => "/api/home.json", every: () => HOME_MS,
-        got: (j) => { S.home = isObj(j) ? j : S.home; S.homeErr = ""; }, failed: () => { S.homeErr = "The board could not read the plans. It tries again."; } },
+        got: (j) => { S.home = isObj(j) ? j : S.home; S.homeErr = ""; if (isObj(j)) heard(M.list(j.needs_you)); }, failed: () => { S.homeErr = "The board could not read the plans. It tries again."; } },
       machine: { url: () => "/api/machine.json?range=" + S.range, every: () => (S.range === "30m" || S.range === "2h" ? MACHINE_MS : MACHINE_SLOW_MS),
         got: (j) => { S.machine = j; S.machineErr = ""; },
         failed: (st) => { S.machineErr = st === 404 ? "The machine numbers are not here yet." : "The machine numbers could not be read. The board tries again."; } },

@@ -11,7 +11,7 @@ import subprocess
 import sys
 
 from . import __version__, config, digest, eureka_role, jobs, orchestrator, resources, tasks, view  # noqa: F401
-from . import cli_next, cli_rules, orch_ident, orch_owner, repoid, watch_round
+from . import cli_next, cli_rules, orch_ident, orch_owner, repoid, store_door_switch, store_door_list, watch_round
 from .orchestrator import OperationFailed, OrchestratorError
 from .worktree import GitError
 from .runner import beacon_command, beacon_env, claude_command, display_command  # noqa: F401
@@ -86,6 +86,8 @@ from .cli_store import cmd_share, cmd_store  # noqa: F401
 from .cli_log import (  # noqa: F401
     cmd_log
 )
+from . import cli_find
+from .cli_find import cmd_find  # noqa: F401
 from .cli_read import cmd_read  # noqa: F401
 from .cli_people import cmd_person, cmd_usage  # noqa: F401
 from .cli_rules import cmd_rules  # noqa: F401
@@ -108,10 +110,16 @@ def main(argv=None):
     _never_fail_on_a_name()
     ap = build_parser()
     args = ap.parse_args(argv)
+    if args.command in store_door_list.DIRECT:
+        return store_door_switch.as_core(_main)(args)
+    return _main(args)
+
+
+def _main(args):
     try:
         name = getattr(args, "as_name", None)
         orch_ident.set_as(name if isinstance(name, str) else None)   # `--as app:NAME`: an address, no privilege
-        with watch_round.one():         # one look at the pane hosts for the gates
+        with watch_round.one(), cli_find.before(args):       # one look at the pane hosts for the gates
             resolve_refs(args)          # short names (P3.T2, S<n>, C<n>) -> ids, before any gate or handler
             eureka_role.gate(args)      # the role table (Ve's shell / Cowork: one glob): before any handler
             orch_owner.guard(args)      # an adopted plan: its old owner's write ops refused (nothing written)
@@ -119,7 +127,7 @@ def main(argv=None):
             code = args.fn(args) or 0
         if code == 0:
             orch_owner.after(args)      # an older plan's first plan op writes its owner once
-        if not args.command.startswith("_") and args.command != "serve":   # not the runner / window / server
+        if not args.command.startswith("_") and args.command not in ("serve", "find"):   # not the runner / window / server, nor what writes nothing
             orchestrator.orch_touch()   # the caller's last_seen: at most one small write a minute, never fails
         cli_rules.after(args, code)     # the rules of the step this command belongs to, once per conversation
         return code

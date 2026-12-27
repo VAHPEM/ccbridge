@@ -33,6 +33,9 @@ A new `ccbridge/*.py` gets a row here and a heading there, one in `macos/` a row
 | `worktree.py` `graphserver.py` | git: commit, merge, backups; board server |
 | `ptyhost.py` `ptymodes.py` `termws.py` `termframe.py` `termtyped.py` | PTY host, DEC modes, WebSocket, last frame, what was typed |
 | `askq.py` `askq_file.py` `askq_text.py` `askq_phase.py` `cli_ask.py` | `ask`: questions for Ve during a run; their files and the hook's part; the end of a turn; the phase |
+| `askq_wait.py` `askq_hook.py` `askq_mark.py` | Ve's answer on its way to the pane: watch, tick, board, restarts; a turn that begins; `needs_ve`, `task ask-ve` and the store's copy |
+| `termaccount.py` | a live pane goes over to the account its repository uses now |
+| `accountlimit.py` | the usage limit of each Claude account: what it holds back, the jobs `account use` frees, the "Needs you" items |
 | `termsess.py` `termctx.py` `termrestart.py` `termasleep.py` `termlimit.py` `termagents.py` `termnext.py` `termctxrestart.py` `ctxsched.py` `termscan.py` `termhook.py` `termask.py` `termhandoff.py` `termwait.py` `termnotify.py` `ntfy.py` `termidle.py` `termpoll.py` | panes, poll |
 | `termrecord.py` `termrestore.py` `termclose.py` | restore; close |
 | `webterm.py` `webterm_control.py` | `/api/term/*`, control |
@@ -82,14 +85,17 @@ A new `ccbridge/*.py` gets a row here and a heading there, one in `macos/` a row
 | `jobkill.py` `jobstray.py` | job kill at stop/end; strays |
 | `jobunit.py` | a job in its own systemd unit, config `job_units`; off |
 | `logs.py` `cli_log.py` `logread.py` `logfile.py` `logrow.py` `logwho.py` | `ccbridge log` |
+| `cli_find.py` `find.py` `find_rank.py` `find_tree.py` | `ccbridge find`: the command and its 20 s; who calls, at most 4 at once, the model, the check of its quotes; the passages; which files may be read |
 | `cli_read.py` `helper_stop.py` `helper_read.py` `helper_judge.py` | `ccbridge read`: run; signals; the short, its patterns, the file; what is refused |
 | `overview_feed.py` `overview_logs.py` `overview_watch.py` `cli_overview.py` `cli_parser_overview.py` | Overview |
 | `repoid.py` `repoid_rows.py` `repoid_now.py` `repoaddr.py` `store_repos.py` `mergeq_clones.py` | a repository's fixed id, its clones: rows, rules, whose a document is now, `origin`; in the store; one queue |
-| `store.py` `store_schema.py` `store_migrate.py` `store_people.py` `store_tasks.py` `store_plans.py` `store_names.py` `store_eureka.py` `store_routes.py` `store_jobs.py` `store_jobstart.py` `store_jobrun.py` `store_holds.py` `store_usage.py` `store_public.py` `store_board.py` `store_live.py` `store_limit.py` `store_kv.py` `store_merge.py` `store_brake.py` `store_messages.py` `store_spool.py` `store_intake.py` `cli_store.py` | PostgreSQL, off |
+| `store.py` `store_schema.py` `store_migrate.py` `store_people.py` `store_tasks.py` `store_plans.py` `store_names.py` `store_eureka.py` `store_routes.py` `store_jobs.py` `store_jobstart.py` `store_jobrun.py` `store_jobrows.py` `store_jobwriter.py` `store_taskrows.py` `store_pagerows.py` `store_holds.py` `store_usage.py` `store_public.py` `store_board.py` `store_live.py` `store_limit.py` `store_kv.py` `store_merge.py` `store_brake.py` `store_messages.py` `store_spool.py` `store_intake.py` `cli_store.py` | PostgreSQL, off |
+| `store_door.py` `store_door_client.py` `store_door_list.py` `store_door_rights.py` `store_schema_door.py` `store_door_worker.py` `store_door_wire.py` `store_door_switch.py` `store_version.py` | the door: commands reach the store through the board server (config `door`, off); a store older than the code |
 | `store_import.py` `store_freeze.py` `store_quiet.py` `store_fates.py` `store_files.py` `store_load.py` `store_load_more.py` `store_foreign.py` `store_export.py` `cli_store_move.py` | `store import`, `store export`; the freeze every write asks |
 | `store_backup.py` `store_older.py` `store_drill.py` `autostart_timers.py` | the store's backup: Barman, dump, doctor's rows; a server older than its backup; restore drill; timers |
 | `store_off.py` `store_back.py` `store_again.py` `store_rows.py` | `store off`, the way back; the old layout of a store in use; what the import after it takes in; rows in and out of the tables, for both |
 | `boardfacts.py` `plan_notice.py` | Home's facts; notices |
+| `webask.py` | Ve's questions on the board: the one list, the answer, who may send it |
 | `box.py` `box_bind.py` `box_check.py` `box_job.py` `box_login.py` `box_seal.py` `labside.py` `lab_relay.py` | the box: workers, verifies, suites; lab beside it; off |
 | `ccbridge/web/` | board; pages `home.js` `plans.js` `term.js` `eureka.js` `map.js` `machine.js`; Ctrl K `finder.js` |
 | `ccbridge/web/term_select.js` | drag to select and the copy key in a pane |

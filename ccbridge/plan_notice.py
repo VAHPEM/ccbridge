@@ -4,7 +4,7 @@ what was told is kept in `~/.ccbridge/plan-notices.json` (single writer: the boa
 reload of the page, a restart of the board or a second look never repeats one. Config `store` "on": a row of `cursors` (`<person>/plan-notices`).
 
 - **Begins to need Ve**: a plan, or an open task of it, carries a question flagged with `ccbridge task ask-ve`
-  (`boardfacts.question`). A second question while an earlier told one is still open is not a new beginning;
+  (`webask.question`). A second question while an earlier told one is still open is not a new beginning;
   one asked after the earlier ones were cleared is. A waiting pane has its own notice (`termnotify.Notifier`).
 - **Finishes**: a plan's dossier is done, within the last day. An abandoned plan says nothing.
 - The first round ever, and every round while `term_notify` is off, only marks what is there: it is never told later.
@@ -42,14 +42,14 @@ def _read(p):
 def look(root=None, now=None):
     """[(plan's task id, run, {ids of its open questions}, id of its finish or None)] of every plan, from the dossiers
     alone (a `stat` each while nothing changed): this runs without a board tab, so it never builds runs.json."""
-    from . import boardfacts
+    from . import boardfacts, webask
     now = time.time() if now is None else now
     recs = [r for r in webparts.records(boardfacts.board_root(root), webparts.Reals()) if r["run"]]
     plans = {r["id"]: r for r in recs if r["run"]["kind"] == "plan"}
     linked = {tid: p for p, r in plans.items() for tid in r["run"]["links"].values()}
     asks = {}
     for r in recs:
-        q = boardfacts.question(r["d"]) if r["run"]["open"] else None
+        q = webask.question(r["d"]) if r["run"]["open"] else None
         plan = r["id"] if r["id"] in plans else r["run"]["plan"] or linked.get(r["id"])
         if q and plan in plans and plans[plan]["run"]["open"]:
             asks.setdefault(plan, set()).add(f"ask:{plan}:{r['id']}:{round(q[1] or 0)}")

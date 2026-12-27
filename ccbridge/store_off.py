@@ -20,7 +20,7 @@ import shutil
 import uuid
 
 from . import config, jobs, resources, store, store_back, store_brake, store_export, store_files, store_freeze, store_import, store_intake, store_load, store_people
-from . import store_load_more, store_quiet, store_spool
+from . import store_door_switch, store_load_more, store_quiet, store_spool
 from .store_load import Stop
 
 WHY = store_freeze.OFF
@@ -120,12 +120,15 @@ def _back(h, keep, say, aside):
             continue
         _said(h, len(files))
         _at("said")
-        config.save(dict({"store": "off", "store_off": f"{h.marker['run']} {name}"}, **authors), defaults=False)
+        door = {"door": "on"} if store_door_switch.switched(config.load()) else {}         # it is the way to a store that is on, refused without one
+        config.save(dict({"store": "off", "store_off": f"{h.marker['run']} {name}"}, **dict.fromkeys(door, "off"), **authors), defaults=False)
         _at("off")
         if not _late():
             say(f"{len(files)} files are the state again")
+            if door:
+                say("config door is off as well: after the next `ccbridge store import`, `ccbridge config door=on` opens it again")
             return name
-        config.save({"store": "on"}, defaults=False)
+        config.save({"store": "on", **door}, defaults=False)
     raise Stop("something arrives in the spool all the time: wait until it is quiet, then do it again")
 
 

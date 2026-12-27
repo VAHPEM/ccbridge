@@ -73,7 +73,7 @@ Terminal panes, ptys, pane restart and sleep, notifications.
 - `check_all` every `EVERY` s from `term_server` (`start_loop`), waits while the checkout is wired;
 - below `pane_resume_max_tokens` `--resume`, above it a handoff written by a headless fork of its conversation (`termhandoff`) then a new conversation with it;
 - old replay as `prelude` + separator;
-- `restarts.jsonl`;
+- `restarts.jsonl` (an entry with `kept` is no restart: `termaccount`);
 - off with `pane_auto_restart=false`.
 - Tests `tests/test_pane_goes_on.py` (`-k pane_goes_on`), `tests/test_term_restart.py` (`-k pane_rules_stale`, `pane_restart_waits`, `pane_restart_context`, `auto_restart_watch`, `page_restart`,
   `restart_record`)
@@ -109,6 +109,8 @@ Terminal panes, ptys, pane restart and sleep, notifications.
 - A proof counts only while it is later than `gone`, the latest failure at the limit of any pane or probe: a pane held by a draft meanwhile waits for a new one.
 - Then one start per failure through the usual restart and its guards, `APART` s apart, trigger `usage`;
 - a start cut again within `QUICK` s needs a proof 15 min later than that failure, doubled each time up to 4 h.
+- With a second Claude account the proof, `gone` and the probe's time are kept per account (`accounts` in the state file; main's stay on top): `accountlimit.pane_on` says whose limit a pane is at, the
+  probe runs on that account, one at a time over all. An account on which no pane stands is not asked.
 - State `term/usage_limit.json`.
 - Board line: `termidle.stuck`.
 - Tests `tests/test_usage_back.py` (`-k waits_for_usage`, `starts_once`, `probe`, `board_line`)
@@ -198,7 +200,8 @@ Terminal panes, ptys, pane restart and sleep, notifications.
 
 ## `ccbridge/askq.py`
 
-- the queue of questions for Ve: `add`, `note`, `open_for`, `answer`, `record_answer` (the board's), `withdraw`, `take`, `untaken`, `holds` (such a pane is not free: `orch_take`, `termnext`);
+- the queue of questions for Ve: `add`, `note`, `open_for`, `answer`, `board_answer` (the board's), `record_answer`, `withdraw`, `take`, `untaken`;
+- `holds` (such a pane is not free: `orch_take`, `termnext`);
 - who may do what (section "Questions during a run").
 - Tests `tests/test_askq.py`
 
@@ -221,6 +224,25 @@ Terminal panes, ptys, pane restart and sleep, notifications.
 
 `ask new, list, show, note, answer, withdraw, take`
 
+## `ccbridge/askq_wait.py`
+
+- how an answer reaches the pane that owns the question: `entries` (watch), `keeps` (a watch goes on), `lines` (`tick`, `board`), `first` (first message after a restart),
+  `whole` (a turn that begins), `waiting` / `events` / `pane_waits` / `plans_of` (open work of a pane);
+- reads only
+- Tests `tests/test_askq_answer.py`, `tests/test_askq_wake.py`
+
+## `ccbridge/askq_hook.py`
+
+- `told(d, payload)`: what `termhook` prints for a turn that begins (UserPromptSubmit) and after a compaction (SessionStart `compact`);
+- loaded by its path, asks `askq_wait.whole` in a forked child with a time limit
+- Tests `tests/test_askq_prompt.py`
+
+## `ccbridge/askq_mark.py`
+
+- `needs_ve`, derived from the queue (`mark`, `renew`, `after`, `settle`), its rows and copies with the store on;
+- `ask` (`Task.ask_ve`), `line_done` (`log --done`)
+- Tests `tests/test_askq_answer.py`
+
 ## `ccbridge/termask.py`
 
 - `plain_question(text)`: does a turn's last message ask Ve something in plain text? Regex rules, vi + en, over its last two prose paragraphs and the lists around them;
@@ -229,6 +251,14 @@ Terminal panes, ptys, pane restart and sleep, notifications.
 - Loaded by `termhook` by its path, only at a turn's end (`-I` keeps ccbridge's folder off sys.path);
 - not loadable: no question.
 - Tests `tests/test_termhook_ask.py`
+
+## `ccbridge/termaccount.py`
+
+- a changed Claude account as a restart reason of its own (panes 1-6 and Eureka, not one billed to the API): `look` (asked by `termrestart.check_pane` before the usage wait) -> the account the pane
+  goes over to, or why it is held (`unready`: folder, sign-in, setup, trust; the reason once in `restarts.jsonl` with `kept`, remembered in `term/account_waits.json`);
+- `waits` (Pause, Stop all, an open question), `due` / `says` (the state in the marker's `waiting`; page: `term_poll.paintRules`);
+- `fork` (the handoff on the old account, `fork_on`; on the new one at the limit), `again` (once more on the new one when the limit cut it), `has_talk`.
+- Tests `tests/test_account_panes.py`
 
 ## `ccbridge/termhandoff.py`
 

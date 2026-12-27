@@ -1146,7 +1146,8 @@ How Terminal.app starts, keeps and names windows (macOS): `docs/macos/LESSONS.md
 - **Now:** a script does the whole move and can run again (`tests/tools/filemap_split.py`, `--carry` for a branch's own rows), with a check that compares
   the words row by row (`--check REV`). Each join was a new run, no repair by hand.
 - **Rule:** a move that has to wait is such a script, not a hand edit. A test that makes a temp folder uses `tests/tmp_owner.py`; who writes one, or takes
-  a base class or helper from another test file, runs `tests/test_tmp_leaks.py` before the last candidate.
+  a base class or helper from another test file, runs `tests/test_tmp_leaks.py` before the last candidate. A class that another test file imports
+  is a shared helper: the folder it makes needs an owner (`tmp_owner.folder`), also when its own file never needed one.
 
 ## Bringing main into a worktree with no commit of its own
 - **Rule:** the worker runs `git stash; git merge --ff-only main; git stash pop --index`. `task continue` refuses
@@ -1234,6 +1235,7 @@ How Terminal.app starts, keeps and names windows (macOS): `docs/macos/LESSONS.md
   separator) is left as is.
 - **A pane test socket path must fit macOS's 103 bytes.** Long pytest tmp paths broke `tests/test_pane_restore.py`;
   it makes a short home (`tmp_owner.folder("ccbpr-", dir="/tmp")`).
+  `tests/test_tmp_leaks.py` is red under a long `TMPDIR` for the same reason: run it with a short one before you look for a leak.
 - **A filtered watch is still the pane's own watch.** After the 11 Dec 2026 restart pane 3 sat idle 40 min with its
   plan's job cut: its Monitor ran the skill's form `cd ~; ccbridge watch ... | grep --line-buffered -vE "..."; echo
   "watch ended"`, which `termscan.only_watch` called background work, so `intended.json` said `watch: false` and the

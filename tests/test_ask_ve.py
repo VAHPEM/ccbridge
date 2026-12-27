@@ -32,11 +32,13 @@ class AskVe(Base):
         show = self.cc("task", "show", self.t.id, check=False).stdout
         self.assertIn("NEEDS VE: Push the release to GitHub?", show)
         out = self.cc("task", "ask-ve", self.t.id, "Spend $20 on the VM?").stdout
-        self.assertIn("(replaces: Push the release to GitHub?)", out)
+        self.assertIn("(Q2); it also waits for Q1", out)
+        self.assertEqual(self.t.data["needs_ve"]["question"], "Push the release to GitHub?")      # the older one stays first
+        self.assertEqual([a["question"] for a in self.t.data["needs_ve"]["asks"]], ["Push the release to GitHub?", "Spend $20 on the VM?"])
         out = self.cc("task", "ask-ve", self.t.id, "--clear").stdout
-        self.assertIn("Ve's decision cleared (Spend $20 on the VM?)", out)
+        self.assertIn("Ve's decision cleared (Push the release to GitHub?; Spend $20 on the VM?)", out)
         self.assertNotIn("needs_ve", self.t.data)
-        self.assertIn("cleared: Spend $20 on the VM?", self.t.read("decisions.md"))
+        self.assertIn("cleared: Push the release to GitHub?; Spend $20 on the VM?", self.t.read("decisions.md"))
         self.assertNotIn("NEEDS VE", self.cc("task", "show", self.t.id, check=False).stdout)
         n = self.t.read("decisions.md").count("## ")
         self.assertIn("nothing waited for Ve", self.cc("task", "ask-ve", self.t.id, "--clear").stdout)

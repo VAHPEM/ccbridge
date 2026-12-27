@@ -83,6 +83,9 @@ def cmd_config(args):
                 updates[k] = json.loads(v)
             except ValueError:
                 updates[k] = v
+        if updates.get("door") in ("on", True):
+            from . import store_version
+            store_version.may_switch(updates)
         config.save(updates)
         print(f"updated {config.path()}: {', '.join(updates)}")
         if updates.get("api_billing") is True and api_rest.over():

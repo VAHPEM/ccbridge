@@ -14,8 +14,13 @@
 #   ./products.sh key                     make your own key for secrets, once
 #   ./products.sh secrets NAME            in the product's repository: change its encrypted secrets in your editor
 #   ./products.sh secrets NAME SECRET KEY   the same for one value, read from standard input
-#   ./products.sh ship NAME REPOSITORY    build, scan and check what is on main there; nothing is deployed yet
+#   ./products.sh follow NAME REPOSITORY [--image DIGEST]   from now on what is merged into main there runs by itself
+#   ./products.sh ship NAME [REPOSITORY]  what is on main now: build, scan, check; and bring it, when NAME follows main
 #   ./products.sh ship --all | --install | --uninstall   all products that follow main; each minute by a timer
+#   ./products.sh back NAME               a product that follows main: the version before runs again
+#   ./products.sh auto NAME off | on      nothing comes by itself any more, and `up` may be used; or as before
+#   ./products.sh unfollow NAME           after `auto NAME off`: Flux forgets the product, which runs on, and `up` owns it
+#   ./products.sh flux install | key | remove   the part that brings the versions, and the public half of its key
 #   ./products.sh dump NAME               a dump of the database and a copy of the files now
 #   ./products.sh remove NAME             a last dump and copy, then everything of the product is deleted but these
 set -euo pipefail
@@ -89,6 +94,7 @@ oldest_save() {                        # one word for the table: what is saved w
 up() {
     local name=${1:-} values=${2:-} claim folder new was='' pending
     local -a hooks=()
+    FORCE=()
     name_ok "$name"; [ -f "$values" ] || die "use: products.sh up NAME VALUES.yaml [--without-copy]"
     case "${3:-}" in
         --without-copy) hooks=(--no-hooks) ;;
@@ -97,9 +103,17 @@ up() {
     esac
     cluster_ok; get_helm
     folder "$name"
-    # One `up` at a time, to its very end: the way back of one must not take away the version of the next.
+    # One `up` at a time, to its very end: the way back of one must not take away the version of the next. follow.py and ship.py
+    # hold it too while they change the owner, so the owner is asked under the lock.
     exec 9< "$DUMPS/$name"
     flock -n 9 || die "another up of $name is running. Nothing was changed. Run the same up again when it has ended."
+    # One owner of each release: somebody else's change would make Flux forget the version to go back to.
+    case "$(python3 "$HERE/follow.py" owner "$name")" in
+        up) ;;
+        off) FORCE=(--force-conflicts) ;;                  # some fields may still be those of the helm-controller
+        flux) die "$name follows main: merge, or \`products.sh auto $name off\` first" ;;
+        *) die "it is not clear who owns $name. Nothing was changed." ;;
+    esac
     set -- "$name" "$HERE/chart/product" --namespace "$RELEASES" --values "$values" --set-string "database.dump.folder=$DUMPS" \
         --set "database.dump.user=$(id -u),database.dump.group=$(id -g)"
     new=$("$HELM" template "$@")
@@ -246,7 +260,7 @@ bring() {                              # NAME REVISION-TO-GO-BACK-TO WORDS-FOR-H
     disown "$WATCHER"
     # A first installation that fails is not taken away again: often only a secret is missing, and it needs the product to exist.
     [ -z "$was" ] || set -- "$@" --rollback-on-failure --wait
-    helm_on upgrade --install --create-namespace "$@" || bad=yes
+    helm_on upgrade --install --create-namespace "$@" ${FORCE[@]+"${FORCE[@]}"} || bad=yes
     [ -z "$last" ] || failed=$(k -n "$name" get job dump-before dump-files-before -o name --ignore-not-found) || true
     if [ -n "$bad" ] && [ -n "$failed" ]; then
         for failed in $failed; do
@@ -292,7 +306,7 @@ go_back() {                            # NAME REVISION: the new version runs, bu
         exit 4
     fi
     echo "going back ..."
-    helm_on rollback "$1" "$2" --wait || true         # what counts is what runs then
+    helm_on rollback "$1" "$2" --wait ${FORCE[@]+"${FORCE[@]}"} || true         # what counts is what runs then
     back "$1"
 }
 
@@ -349,7 +363,7 @@ status_one() {
     local tailnet folder path
     echo "$1"
     echo "  on this machine:  $(address "$1")"
-    tailnet=$(k -n "$1" get ingressroute tailnet -o 'jsonpath={.spec.routes[0].match}' --ignore-not-found 2>/dev/null | cut -d'`' -f4)
+    tailnet=$(k -n "$1" get ingressroute tailnet -o 'jsonpath={.spec.routes[0].match}' --ignore-not-found 2>/dev/null | cut -d'`' -f4) || tailnet=''      # a cluster without Traefik
     if [ -n "$tailnet" ]; then
         echo "  through Tailscale: https://$tailnet"
         echo "                    (once: tailscale serve --bg --https=${tailnet##*:} http://127.0.0.1:8480)"
@@ -368,6 +382,7 @@ status_one() {
             echo "  last copy:        NONE IS MADE, the files are in no backup: files.dump is not set (last one: $(last_dump "$1" files))"
         fi
     fi
+    python3 "$HERE/follow.py" status "$1" || true
     echo "  limits in use:    $(k -n "$1" get resourcequota product -o go-template='memory {{index .status.used "limits.memory"}} of {{index .status.hard "limits.memory"}}, processors {{index .status.used "limits.cpu"}} of {{index .status.hard "limits.cpu"}}, disk {{index .status.used "limits.ephemeral-storage"}} of {{index .status.hard "limits.ephemeral-storage"}}, pods {{.status.used.pods}} of {{.status.hard.pods}}')"
     echo
     k -n "$1" get pods -o 'custom-columns=POD:.metadata.name,STATE:.status.phase,READY:.status.containerStatuses[*].ready,RESTARTS:.status.containerStatuses[*].restartCount,LAST END:.status.containerStatuses[*].lastState.terminated.reason'
@@ -445,6 +460,7 @@ $(throw_away_files "$1")
   Then run remove again."
     fi
     claim=$(data "$1"); base=$(k -n "$1" get statefulset db -o name --ignore-not-found)
+    python3 "$HERE/follow.py" stop "$1" || die "Flux could not be stopped for $1. Nothing was deleted."
     if [ -n "$claim" ] && [ -z "$base" ]; then
         die "the database of $1 is switched off, but its data is still there and cannot be dumped. Nothing was deleted.
   To keep a dump: ./products.sh up $1 VALUES.yaml with the database switched on, then remove again.
@@ -476,7 +492,8 @@ $(throw_away_files "$1")
         echo "$1 has no database and no files, so no dump; it is deleted ..."
         hooks=(--no-hooks)             # helm may still know a last dump, of a database deleted by hand
     fi
-    if ! "$HELM" uninstall "$1" --namespace "$RELEASES" --wait --timeout 15m ${hooks[@]+"${hooks[@]}"} >/dev/null; then
+    python3 "$HERE/follow.py" forget "$1" || die "Flux does not let go of $1. Nothing was deleted; run remove again"
+    if ! "$HELM" uninstall "$1" --ignore-not-found --namespace "$RELEASES" --wait --timeout 15m ${hooks[@]+"${hooks[@]}"} >/dev/null; then
         k -n "$1" logs job/dump-final 2>/dev/null || true
         k -n "$1" logs job/dump-files-final --all-containers 2>/dev/null || true
         die "$1 was not deleted completely; run remove again"
@@ -492,6 +509,9 @@ case "$command" in
     push)   exec python3 "$HERE/scan.py" push "$@" ;;
     holes)  [ $# -gt 0 ] || cluster_ok; exec python3 "$HERE/scan.py" holes "$@" ;;
     key|secrets) exec python3 "$HERE/sealed.py" "$command" "$@" ;;
+    follow|back|auto) get_helm; exec python3 "$HERE/follow.py" "$command" "$@" ;;
+    unfollow) name_ok "${1:-}"; python3 "$HERE/follow.py" forget "$1"; echo "$1 is no longer brought by Flux; \`up\` owns it" ;;
+    flux)   exec python3 "$HERE/controllers.py" "$@" ;;
     ship)   exec python3 "$HERE/ship.py" "$@" ;;
     helm)   get_helm; echo "$HELM" ;;  # for ship.py: where the pinned helm is
     up)     up "$@" ;;

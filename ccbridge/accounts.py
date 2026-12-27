@@ -348,13 +348,13 @@ def talk(sid):
 
 
 def _stored(repo, pane):
-    """The pane's conversation, when Claude Code has it."""
+    """The pane's conversation id, whether or not its transcript can be seen now."""
     from . import termlaunch
     try:
         sid = json.loads((termlaunch.term_dir() / "sessions.json").read_text(encoding="utf-8"))[f"{os.path.realpath(str(repo))}#{pane}"]
     except (OSError, ValueError, KeyError, TypeError):
         return None
-    return sid if isinstance(sid, str) and termlaunch.conversation_exists(sid) else None
+    return sid if isinstance(sid, str) else None
 
 
 def pane_start(repo, pane, d, fresh, restart, prelude, asked=None):
@@ -394,13 +394,10 @@ def pane_started(cmd, name):
         ready(name)
         mine = ident(name)
         if sid and talk(sid) != mine:
-            if how == "--resume":                               # the name was removed and added again meanwhile
+            if how == "--resume" or sid in st["talks"]:         # another account's: the name was removed and added again meanwhile
                 raise changed
-            if name == MAIN:                                    # opened on another account and never used there: main's from now on
-                st["talks"].pop(sid, None)
-            else:
-                st["talks"][sid] = [mine, int(time.time())]
-                _prune(st["talks"])
+            st["talks"][sid] = [mine, int(time.time())]
+            _prune(st["talks"])
         return fields(name)
 
 
@@ -408,8 +405,9 @@ def _prune(talks):
     if len(talks) <= TALKS_MAX:
         return
     there = {p.stem for p in (main_dir() / "projects").glob("*/*.jsonl")}
-    for sid, (_id, at) in list(talks.items()):
-        if sid not in there and time.time() - at > 86400:
+    for sid, v in list(talks.items()) if there else ():         # none in sight: the folder is away, not the conversations
+        if sid not in there and isinstance(v, list) and len(v) == 2 and isinstance(v[0], str) and type(v[1]) in (int, float) \
+                and time.time() - v[1] > 86400:
             del talks[sid]
 
 

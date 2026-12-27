@@ -86,6 +86,9 @@ def check(grace=None):
 
 def pytest_sessionfinish(session, exitstatus):
     _FOUND[:] = check()
+    case = sys.modules.get("door_case")
+    _FOUND.extend((f, "with STORE_TESTS_DOOR=1 its tests had a database and nothing went through the door (door_case.CORE_FILES)")
+                  for f in (case.never_went() if case else ()))
     if _FOUND and int(exitstatus) == 0:
         session.exitstatus = 1
 

@@ -275,6 +275,14 @@ the Plans page's facts, read only: `/api/plans.json`, `/api/plan/<id>.json`, `/a
 its filters live in the address; a running job's tokens are its live figure or "–": `Facts.used`; the "Trace in Langfuse" link stands beside the task's title) / the files a task changed (`git diff`,
 no lock, never a write)
 
+## `ccbridge/webask.py`
+
+- the queue on the board: `Asks(person)`, the one list behind Home, the Plans page, runs.json's `needs` and every count;
+- `goes_on`: does anything of a plan with an open question still go on?
+- `POST /api/term/ask`, answered by the board itself;
+- `refusal(pid)`: may this process act for Ve (also `app dial`)?
+- Section "Questions during a run" in `docs/ARCHITECTURE.md`. Tests `tests/test_askq_ui.py`
+
 ## `ccbridge/webcache.py`
 
 - what the board keeps between two builds.

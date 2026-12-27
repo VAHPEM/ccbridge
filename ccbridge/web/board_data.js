@@ -142,8 +142,9 @@
     return out;
   }
   function normalizeNeed(x) {
-    if (!isObj(x) || !validRunId(x.run)) return null;
-    return { run: x.run, project: validProject(x.project) ? x.project : "other",
+    const ask = isObj(x) && /^Q[1-9]\d{0,8}$/.test(str(x.ask)) ? x.ask : null;      // a question of the queue may be about no run
+    if (!isObj(x) || !(validRunId(x.run) || (ask && x.run === null))) return null;
+    return { run: x.run, ask, project: validProject(x.project) ? x.project : "other",
       kind: hasOwn(NEED_KINDS, x.kind) ? x.kind : "question", node: validProblemId(x.node) ? x.node : null,
       text: str(x.text) || "needs you", who: x.who === "ve" ? "ve" : "orchestrator" };   // no `who`: never an alarm
   }
@@ -245,7 +246,7 @@
     const repoList = (name, raws) => list(name, each(name, raws, rowKey, normalizeRepo)
       .filter((x) => x && !seen.has(rowKey(x)) && seen.add(rowKey(x))));
     const repos = Array.isArray(doc.repos) ? repoList("repos", doc.repos) : remember(old, next, "derived", "", runs, deriveRepos);
-    const all = each("need", doc.needs, (n) => [n.run, n.kind, n.node].join("|"), normalizeNeed).filter(Boolean);
+    const all = each("need", doc.needs, (n) => [n.run, n.kind, n.node, n.ask].join("|"), normalizeNeed).filter(Boolean);
     const needs = list("needs", all.filter((n) => n.who === "ve"));
     const handling = list("handling", all.filter((n) => n.who !== "ve"));
     const u = isObj(doc.usage) ? doc.usage : {};

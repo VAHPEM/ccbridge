@@ -11,9 +11,9 @@ from test_webapi import WebBase
 
 from ccbridge import boardfacts, mapfacts, names, names_store, termwait, webparts
 
-PLAN = {"id", "short", "title", "repo", "owner", "owner_name", "state", "now", "since", "eta", "done", "total", "link", "tasks"}
+PLAN = {"id", "short", "title", "repo", "owner", "owner_name", "state", "now", "since", "eta", "done", "total", "link", "asks", "tasks"}
 TASK = {"id", "ref", "title", "state", "why", "link", "started", "finished", "bars"}
-NEED = {"id", "kind", "title", "why", "since", "link", "action", "command", "plan"}
+NEED = {"id", "kind", "title", "why", "since", "link", "action", "command", "plan", "ask"}
 FINISHED = {"id", "kind", "short", "title", "repo", "at", "result", "link"}
 
 
@@ -116,7 +116,7 @@ class BoardFacts(FactsBase):
         self.assertEqual((p["state"], p["eta"]), ("running", None))
 
     def test_boardfacts_needs_you_question_link_and_command(self):
-        self.plan(steps=["todo"])
+        self.plan(steps=["todo"], links={"P1": "t-a"})
         self.assertEqual(self.facts().needs_you(), [])
         self.task("t-a", plan="t-plan", status="active", needs_ve={"question": "Copy the runs: `rsync -a old new` please",
                                                                    "since": self.iso(60)})

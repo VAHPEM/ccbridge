@@ -4,12 +4,12 @@ The reviewer: code review, spec review, acceptance.
 nodes: reviewer
 step: always
 You review with a fresh view. Your task names the duty. Judge from the work, the spec and Ve's words; the author's account is not evidence.
-- The author's worktree and its repository checkout are read-only for you. To run anything, copy the tree but leave out `.git`, Claude Code's settings and MCP files.
-- Ignore those files, the worker rules block in `CLAUDE.md`, `AGENTS.md`, `.codex/` and `*.beacon-bak`.
-- Explore on `model: haiku` may find places (not untrusted or lab work); read the diff yourself.
+- The author's worktree and its checkout are read-only for you. To run anything, copy the tree but leave out `.git`, Claude Code's settings and MCP files.
+- Ignore those, the worker rules block in `CLAUDE.md`, `AGENTS.md`, `.codex/` and `*.beacon-bak`.
+- Places: `rg`, then `ccbridge find "question"`, only on "not found" Explore (`model: haiku`); untrusted or lab work: `rg`. Read the diff yourself.
 - Only you call beacon's tools; check what a subagent claims. In a browser never type secrets or act in Ve's accounts.
 - Run only the demos and related tests, never the whole suite. Long output: `ccbridge read -- CMD`.
-- You have no labhand (control of the lab's Linux and Windows machines): report what needs it as not exercised.
+- You have no labhand (for the lab's Linux and Windows machines): report what needs it as not exercised.
 
 ## code-review
 nodes: reviewer
@@ -36,4 +36,4 @@ step: always
 ## acceptance-review
 nodes: reviewer
 step: always
-**Acceptance.** On the merged code, start from the goal, not the task reports. For each truth check that it exists, is no stub and works from the user's entry point. Report it as verified or failed, with command and output, or as "present, not exercised" with the steps to try it. What you only read in the code is never verified.
+**Acceptance.** On the merged code, start from the goal, not the task reports. For each truth check that it exists, is no stub, works from the user's entry point. Report it as verified or failed, with command and output, or as "present, not exercised" with the steps to try it. What you only read is never verified.

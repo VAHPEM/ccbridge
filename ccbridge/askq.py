@@ -5,8 +5,9 @@ The files, the states' names and the hook's part are `askq_file`'s; the phase is
 - **Ask, note, withdraw, take**: the orchestrator that owns the question (`owner_of`): its plan's owner, so it moves with the
   plan; without a plan the one who asked. A worker job, a Eureka pane, the Overview and a caller without a name are refused.
 - **Answer**: only the person whose question it is, in a plain shell: `orch_give._caller` as for `plan handoff --back`, then a
-  confirmation typed on the controlling terminal. `answer` takes no name from its caller. The board calls `record_answer`
-  with the person of the connection it checked; that one too refuses under a pane, a job or a Claude Code session.
+  confirmation typed on the controlling terminal. `answer` takes no name from its caller. The board calls `board_answer` with the
+  person of the connection it checked (`webask`), which works in the running board alone; `record_answer` refuses under a pane, a job
+  or a Claude Code session.
 - **States**: open -> answered -> taken, open -> withdrawn. `_change` alone changes one, under the queue's lock and only from
   the state it expects. Nothing answers by itself: no time limit, no default.
 Known limit: all of this is one account; who edits the files or leaves its ancestors behind is not stopped here."""
@@ -19,7 +20,7 @@ from .askq_file import ANSWERED, OPEN, TAKEN, WITHDRAWN, now_iso
 from .orch_base import OrchestratorError, refuse_inside_worker
 
 WORDS_MAX = 8000
-_CTRL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]")
+_CTRL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069\ud800-\udfff]")
 
 
 def _home():
@@ -84,17 +85,43 @@ def holds(owner):
 
 
 # --- the one way a question changes ---------------------------------------------------------------------------------
+def _follow(*found):
+    """The queue changed: the marks of the tasks and the store follow (`askq_mark`), outside the queue's lock."""
+    from . import askq_mark
+    askq_mark.after(*found)
+
+
 def _change(qid, expected, change):
     """`change(entry)` -> new fields, under the lock, when its state is one of `expected`. -> the entry as written."""
+    was, e = _changed(qid, expected, change)
+    if e != was:
+        _follow(was, e)
+    return e
+
+
+def _changed(qid, expected, change):
     home = _home()
     with store_freeze.write(askq_file.root(home)), askq_file.locked(home):
         e = get(qid)
         if e["state"] not in expected:
             raise OrchestratorError(f"refused: {e['id']} is {e['state']}" + (f" (since {e['answered_at']})" if e.get("answered_at")
                                     else "") + f", not {' or '.join(expected)}; nothing was changed")
-        e = dict(e, **change(e))
+        was, e = e, dict(e, **change(e))
         askq_file.write(askq_file.path_of(home, e["id"]), e)
-        return e
+        return was, e
+
+
+def name_task(home, e, tid):
+    """Under the queue's lock: the waiting question `e` that names no task names `tid`. -> the entry."""
+    if not e.get("task"):
+        e = dict(e, task=tid)
+        askq_file.write(askq_file.path_of(home, e["id"]), e)
+    return e
+
+
+def close(qid, why):
+    """Withdraw an open question for `task ask-ve --clear` and `log --done`, whose commands check who calls. Never an answer."""
+    return _change(qid, (OPEN,), lambda _e: {"state": WITHDRAWN, "why": why})
 
 
 def _asker():
@@ -167,10 +194,13 @@ def add(text, options=(), *, header="", multi=False, parks="", task=None, plan=N
     home = _home()
     with store_freeze.write(askq_file.root(home)), askq_file.locked(home):
         got, made = askq_file.store(home, [q], repo=repo, pane=pane, plan=pid, task=tid, asked_by=me, parks=_parks(parks))
+        was, e = got[0], name_task(home, got[0], tid) if tid else got[0]      # it waited already, about no task
         if d:                                         # the Stop hook: this pane did what it was told
             at = askq_file.pane_file(home, d)
             askq_file.write(at, dict(askq_file._pane(home, d), new_at=time.time()))
-    return got[0], bool(made)
+    if made or e != was:
+        _follow(e)
+    return e, bool(made)
 
 
 def _parks(text):
@@ -239,6 +269,8 @@ def _each(fits, fields):
             if fits(e):
                 out.append(dict(e, **fields))
                 askq_file.write(askq_file.path_of(home, e["id"]), out[-1])
+    if out:
+        _follow(*out)
     return out
 
 
@@ -251,8 +283,10 @@ def take_over(p, owner):
 
 
 def plan_closed(p):
-    return _each(lambda e: e.get("plan") == p.id and e["state"] == OPEN,
-                 {"state": WITHDRAWN, "why": f"its plan is {p.status()}"})
+    """Plan `p`, or a task without a plan, is closed: nobody waits for its open questions. -> those withdrawn."""
+    what = "plan" if p.data.get("mode") == "plan" else "task"
+    return _each(lambda e: e["state"] == OPEN and e.get(what) == p.id and (what == "plan" or not e.get("plan")),
+                 {"state": WITHDRAWN, "why": f"its {what} is {p.status()}"})
 
 
 # --- the answer -----------------------------------------------------------------------------------------------------
@@ -331,15 +365,28 @@ def answer(qid, choice=(), words=""):
 
 
 def _words(words):
-    words = str(words or "").strip()
+    words = askq_file.whole(words).strip()
     if len(words) > WORDS_MAX:
         raise OrchestratorError(f"refused: at most {WORDS_MAX} characters")
     return words
 
 
 def record_answer(qid, choice, words, person, channel):
-    """Write the answer of `person`, whom the caller has checked: `answer`, or the board for a checked connection."""
+    """Write the answer of `person`, whom the caller has checked."""
     _nobodys_session()
+    return _record(qid, choice, words, person, channel)
+
+
+def board_answer(qid, choice, words, person):
+    """The answer of `person` from the app: `webask.route` checked the connection it came on. In the running board alone, whose own
+    environment says who started it, not who answers."""
+    from . import boardsock
+    if boardsock._record("board").get("pid") != os.getpid():
+        raise OrchestratorError("refused: only the running board takes an answer from the app")
+    return _record(qid, choice, words, person, "app")
+
+
+def _record(qid, choice, words, person, channel):
     words = _words(words)
     if not orch_ident.valid_person(person) or channel not in ("app", "shell"):
         raise OrchestratorError("refused: an answer needs its person and its channel")

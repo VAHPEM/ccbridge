@@ -12,8 +12,7 @@ hook that meets it lets the dialog open. `<pane dir>/askq-why.json` {"at", "why"
 gives the hook 10 s and opens the dialog when it takes longer. Every question of the card is on disk before the refusal is
 printed. Whatever fails before that removes them again, and the dialog opens as if there were no queue. A hook killed
 between the two leaves both: PostToolUse (`opened`) then withdraws the entries, as for any waiting question a dialog asked again.
-**The phase** (`phase`): "goal" (an own drafting goal brief: dialog, no cap), "upfront" (dialog up to the `CAP`th
-question) or "running" (queue)."""
+**The phase** (`phase`): "goal" (an own drafting goal brief: dialog, no cap), "upfront" (dialog up to the `CAP`th question) or "running" (queue)."""
 import contextlib
 import fcntl
 import json
@@ -158,8 +157,12 @@ def entries(home, until=None):
 
 
 # --- a new question -------------------------------------------------------------------------------------------------
+def whole(text):                       # a mark for half of a surrogate pair (a cut emoji, a byte that is no UTF-8): no page can be sent one
+    return re.sub("[\ud800-\udfff]", "\ufffd", str(text or ""))
+
+
 def _line(text, most):
-    return " ".join(str(text or "").split())[:most]
+    return " ".join(whole(text).split())[:most]
 
 
 def clean(q):
@@ -167,14 +170,14 @@ def clean(q):
     for one that cannot be kept whole."""
     if not isinstance(q, dict) or not isinstance(q.get("question"), str) or not q["question"].strip():
         raise ValueError("a question without a text")
-    text, raw = q["question"].strip(), q.get("options") or []
+    text, raw = whole(q["question"]).strip(), q.get("options") or []
     if len(text) > TEXT_MAX or not isinstance(raw, list) or len(raw) > OPTIONS_MAX:
         raise ValueError(f"at most {TEXT_MAX} characters and {OPTIONS_MAX} options")
     options = []
     for o in raw:
         o = {"label": o} if isinstance(o, str) else o
         label = _line(o.get("label"), LABEL_MAX + 1) if isinstance(o, dict) else ""
-        about = str(o.get("description") or "").strip() if label else ""
+        about = whole(o.get("description")).strip() if label else ""
         if not label or max(len(label), len(about)) > LABEL_MAX or label in [x["label"] for x in options]:
             raise ValueError(f"an option needs a label of its own, at most {LABEL_MAX} characters")
         options.append({"label": label, "description": about, "recommended": label.lower().endswith(RECOMMENDED)})
@@ -185,7 +188,7 @@ def _same(e, new):
     """Is `e` this question, still without an answer that was taken?"""
     whose = ("plan",) if new["plan"] or e.get("plan") else ("repo", "asked_by")
     return (e.get("state") in (OPEN, ANSWERED) and all(e.get(k) == new[k] for k in whose)
-            and " ".join(str(e.get("text")).split()) == " ".join(new["text"].split())
+            and (not new.get("task") or e.get("task") in (None, "", new["task"])) and " ".join(str(e.get("text")).split()) == " ".join(new["text"].split())
             and [o["label"] for o in e.get("options") or []] == [o["label"] for o in new["options"]])
 
 
@@ -397,7 +400,7 @@ def _answered(payload, text):
         return True
     answers = got.get("answers")
     return isinstance(answers, dict) and any(
-        str(k).split() == str(text).split() and (v.strip() if isinstance(v, str) else v) for k, v in answers.items())
+        whole(k).split() == whole(text).split() and (v.strip() if isinstance(v, str) else v) for k, v in answers.items())
 
 
 def opened(d, payload):

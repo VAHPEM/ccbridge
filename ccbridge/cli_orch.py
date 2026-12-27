@@ -54,7 +54,7 @@ def _show(m):
     to = ", ".join(t for t in m.get("to") or () if isinstance(t, str))
     ve = "Ve via Overview: " if orchestrator.orch_ve_marked(m) else ""     # recomputed: a stored flag is never trusted
     head = (f"{ve}{m['id']} {_when(m)} {m.get('from')} -> {to}" + (" URGENT" if m.get("urgent") else "")
-            + (f" re {m['re']}" if m.get("re") else "") + (" [system]" if m.get("kind") == "system" else ""))
+            + (f" re {m['re']}" if m.get("re") else "") + (" [system]" if m.get("kind") == "system" and orchestrator.orch_system_marked(m) else ""))
     subj = [f"subject: {orchestrator.orch_named_text(m['subject'])}"] if m.get("subject") else []
     return head + "\n  " + "\n  ".join(subj + (orchestrator.orch_named_text(m.get("text", "")).splitlines() or [""]))
 

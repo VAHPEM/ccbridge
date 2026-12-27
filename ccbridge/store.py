@@ -22,16 +22,17 @@ import sys
 import threading
 import time
 
-from . import config, orch_base, store_freeze, store_limit, watch_round
+from . import config, orch_base, store_door_client, store_door_switch, store_freeze, store_limit, watch_round
 from .store_schema import LATEST
 
+OLDEST = 4                      # the oldest schema version this code runs on; `config door` needs more (`store_version.fits`)
 CLIENT = "2.9.13"               # psycopg2-binary, as requirements-store.txt pins it
 WAIT = 5.0                      # seconds a command waits for a server that is away
 VERSIONED = {"tasks": "id", "jobs": "id", "goals": "id", "reqs": "id", "ideas": "id", "kv": "key"}     # table: its key
 UPDATED = ("tasks", "goals", "reqs", "ideas", "kv")         # ... with a column `updated`
 JOB_MAY = ("state", "doc", "result", "ended", "now_text", "now_at")      # what a runner changes in its own row
 SOON = ("starting up", "shutting down", "recovery mode", "not yet accepting", "too many clients", "remaining connection slots")
-_local, _away = type("_Local", (threading.local,), {"patience": bool})(), {}       # may `open_connection` wait on?; {socket folder: until when it only tries}
+_local, _away = type("_Local", (threading.local,), {"patience": bool, "joined": None})(), {}       # may `open_connection` wait on?; {socket folder: until when it only tries}
 
 
 class StoreError(orch_base.OperationFailed):
@@ -109,6 +110,7 @@ def place():
 
 def password(role):
     """The text of `H/store/<role>.pass`: only a plain file of ours that nobody else can read."""
+    store_door_switch.refuse_direct()
     p = folder() / f"{role}.pass"
     try:
         fd = os.open(p, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
@@ -153,6 +155,7 @@ def down_text(at, why=None):
 
 def open_connection(role, db=None, wait=WAIT):
     """A new connection of `role`; waits up to `wait` seconds for a server that is away or starting."""
+    store_door_switch.refuse_direct()
     end = time.monotonic() + (0 if watch_round.hurried() or wait == WAIT and time.monotonic() < _away.get(place()["run"], 0) else wait)
     while True:
         at, pg, secret = place(), client(), password(role)
@@ -189,7 +192,7 @@ def version_of(conn):
 def check_version(have):
     if have > LATEST:
         raise StoreError(f"the store is version {have}, this ccbridge knows {LATEST}: use the newer ccbridge")
-    if have < LATEST:
+    if have < OLDEST:
         raise StoreError(f"the store is version {have}, this ccbridge needs {LATEST}: ccbridge store migrate")
 
 
@@ -254,6 +257,13 @@ class Tx:
         rows = self.all(sql, args)
         return rows[0] if rows else None
 
+    door = None                 # the person of a door's caller this is for, while the statements are that caller's (`store_door_rights`)
+    at_core = None              # its id in the core, for a caller of the door
+
+    def xid(self):
+        """The transaction's id: `Writer._saved` tells by it whether it was saved. None at a caller of the door, which settles that itself."""
+        return self.one("SELECT pg_current_xact_id()::text AS x")["x"]
+
     def event(self, kind, from_role, text, to_role=None, trust="ccbridge", **more):
         """Write one row of `events`; `actor` (and a job's ids) are set here, never by the caller."""
         if self._actor is None:
@@ -261,6 +271,9 @@ class Tx:
         if "actor" in more or any(more.get(k, v) != v for k, v in self.fixed.items()):
             raise ValueError("actor, job and task of an event are set by the store")
         row = dict(more, **self.fixed, kind=kind, from_role=from_role, to_role=to_role, text=text, trust=trust, actor=self._actor)
+        if self.door is not None:
+            from . import store_door_rights                     # late: it needs this module
+            row = store_door_rights.voice(self, row)
         if not all(k.isidentifier() for k in row):
             raise ValueError("an event's columns are plain names")
         self.run(f"INSERT INTO events ({', '.join(row)}) VALUES ({', '.join(f'%({k})s' for k in row)})", row)
@@ -284,6 +297,16 @@ def _error(e, at):
 
 @contextlib.contextmanager
 def _transaction(role, actor=None, wait=WAIT):
+    if _local.joined is not None:               # a call of the door (`store_door`): all of it is the one transaction
+        tx, was = _local.joined, _local.joined._actor
+        tx._actor = was if actor in (None, "ccbridge") else actor
+        try:
+            yield tx
+        except client().Error as e:             # its writer hears of it as at the end of a transaction of its own
+            raise _error(e, place()) from None
+        finally:
+            tx._actor = was
+        return
     pg, at = client(), place()
     c, committing, busy = _connection(role, wait), False, _local.busy
     busy.add(role)
@@ -310,6 +333,8 @@ def _transaction(role, actor=None, wait=WAIT):
 
 def reader(wait=WAIT):
     """`with store.reader() as r`: one read-only transaction of `factory_read` (it cannot see a job's signing key)."""
+    if store_door_switch.away():
+        return store_door_client.block("store.reader", "look")
     return _transaction("factory_read", wait=wait)
 
 
@@ -323,7 +348,16 @@ class _Writer:
         self.actor = actor
 
     def _open(self, wait=WAIT):
+        if store_door_switch.away():
+            return store_freeze.around(store_door_client.block("store_tasks.transaction", "block", name=self.actor))
         return store_freeze.around(_transaction("factory", self.actor, wait=wait))
+
+    def saved(self, xid):
+        """Was the transaction `xid` (`Tx.xid`) saved? Asked when its answer was lost."""
+        if store_door_switch.away():
+            return store_door_client.saved(xid)
+        with self._open() as tx:
+            return self._saved(tx, xid)
 
     def _change(self, table, key, version, fn, ref):
         tried = []                                              # the first try's transaction id
@@ -384,67 +418,25 @@ class Writer(_Writer):
         before and is not made again. A broken connection is tried once more, only with a `ref` or a `version`, never when the first was saved."""
         if table not in VERSIONED:
             raise ValueError(f"{table} has no version")
+        if store_door_switch.away():
+            return store_door_client.call("store_door_rights.change_row", "change", (table, key, version, fn, ref), {})
         return self._change(table, key, version, fn, ref)
 
 
 def writer(actor):
     """For the trusted side (Ve's shell, panes, the board server, the merge runner). Refuses a worker."""
-    orch_base.refuse_inside_worker()
+    if _local.joined is None:                   # the door has looked at its caller itself
+        orch_base.refuse_inside_worker()
     return Writer(actor)
-
-
-class JobWriter(_Writer):
-    """Made by `job_writer()`: a job's runner writes its own row, its task's `state` and `doc.ledger`, and events with that job's
-    ids. Every transaction asks again whether this process is the row's runner (host, pid, start time)."""
-
-    def __init__(self, job_id):
-        super().__init__(f"job {job_id}")
-        self.job_id = job_id
-        with self._open():
-            pass
-
-    @contextlib.contextmanager
-    def _open(self, wait=WAIT):
-        from . import jobs                                      # late: only a runner needs it
-        with store_freeze.write(), _transaction("factory", self.actor, wait=wait) as tx:
-            row = tx.one("SELECT task_id, host, runner_pid, runner_start FROM jobs WHERE id = %(id)s", {"id": self.job_id}) or {}
-            began = jobs.proc_start(os.getpid())
-            if not began or (row.get("host"), row.get("runner_pid")) != (host(), os.getpid()) \
-                    or " ".join((row["runner_start"] or "").split()) != " ".join(began.split()):
-                raise StoreError(f"refused: this process is not the runner of job {self.job_id}")
-            self.task_id = row["task_id"]
-            tx.fixed = {"job_id": self.job_id, "task_id": self.task_id}
-            yield tx
-
-    def job(self, fn, version=None, ref=None):
-        """`Writer.change` on this job's own row; columns: `JOB_MAY`."""
-        def only(tx, row):
-            new = dict(fn(tx, row) or {})
-            if set(new) - set(JOB_MAY):
-                raise ValueError(f"a runner sets only {', '.join(JOB_MAY)}")
-            return new
-        return self._change("jobs", self.job_id, version, only, ref)
-
-    def task(self, state=None, ledger=None, version=None):
-        """The task's `state` and / or `doc.ledger`, nothing else of it; None: the job has no task."""
-        if self.task_id is None:
-            return None
-
-        def set_it(tx, row):
-            new = {} if state is None else {"state": state}
-            return new if ledger is None else dict(new, doc=dict(row["doc"], ledger=ledger))
-        return self._change("tasks", self.task_id, version, set_it, None)
-
-    def event(self, kind, from_role, text, **more):
-        """One event of this job by itself (`Tx.event`); a `ref` that is there already adds nothing: False."""
-        try:
-            with self._open() as tx:
-                tx.event(kind, from_role, text, **more)
-            return True
-        except Duplicate:
-            return False
 
 
 def job_writer(job_id):
     """For a job's runner. Refused for every other process, a worker below the runner too."""
-    return JobWriter(job_id)
+    return __getattr__("JobWriter")(job_id)
+
+
+def __getattr__(name):                          # late: that module needs this one
+    if name == "JobWriter":
+        from .store_jobwriter import JobWriter
+        return JobWriter
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

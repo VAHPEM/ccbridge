@@ -17,7 +17,7 @@ import os
 import secrets
 import unicodedata
 
-from . import logs, store, store_people, store_repos, store_spool
+from . import logs, store, store_door_client, store_people, store_repos, store_spool
 
 MAX_NOW = 1024
 ENTRIES = 100                   # files and folders removed from an ended job's inbox per round
@@ -223,16 +223,29 @@ def _about(tx, tid, person):
     return {"task_id": t["id"], "plan_id": t["id"] if t["kind"] == "plan" else t["plan_id"]}
 
 
-def done(ident, by):
-    """Ve did what a `needs-ve` line asked for: it is closed. -> (its text, True) or (text, False) when it was closed before."""
+def close(ident, by, asks=True):
+    """`done`'s one transaction, where the store is. -> (its text, whether it was open, `store_plans.check_done`'s answer). `asks` False: an
+    open question of the queue is only looked at, with the same check of whose it is, and stays open."""
     w = store.writer(by)
     from . import store_plans
     with w.transaction() as tx:
-        if 0 < ident < 2**63:
-            store_plans.check_done(tx, ident)
+        asked = store_plans.check_done(tx, ident) if 0 < ident < 2**63 else None
         row = tx.one("SELECT kind, text, closed_at FROM events WHERE id = %(id)s FOR UPDATE", {"id": ident}) if 0 < ident < 2**63 else None
         if row is None or row["kind"] != "needs-ve":
             raise logs.LogError(f"no needs-ve line has the id {ident}" + ("" if row is None else f" (it is a {row['kind']})"))
-        if row["closed_at"] is None:
+        if row["closed_at"] is None and (asks or not asked):
             tx.run("UPDATE events SET closed_at = now(), closed_by = %(by)s WHERE id = %(id)s", {"id": ident, "by": by})
-        return row["text"], row["closed_at"] is None
+        return row["text"], row["closed_at"] is None, asked
+
+
+def done(ident, by):
+    """Ve did what a `needs-ve` line asked for: it is closed. -> (its text, True) or (text, False) when it was closed before."""
+    text, now, asked = close(ident, by, asks=False)
+    if asked:                                       # a question of the queue, whose files are the caller's: withdrawn, never answered
+        from . import askq_mark
+        askq_mark.line_done(*asked, text)           # first: when it fails the line is still open, and the same command does the rest
+        close(ident, by)                            # `line_done` closed it with the question, unless the queue has no such question
+    return text, now
+
+
+store_door_client.wrap(globals())

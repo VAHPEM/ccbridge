@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """What the Plans page shows beyond runs.json and graph.json: three read-only documents (`webapi.route` -> `route`).
 
-GET /api/plans.json       {plans: [{id, task, counts, tasks, worked, tokens, reviews}]}: every plan's tasks by state
+GET /api/plans.json       {plans: [{id, task, counts, tasks, worked, tokens, reviews, goes_on (`webask.goes_on`)}]}: every plan's tasks by state
 GET /api/plan/<id>.json   {id, task, counts, tasks: [ROW], worked, tokens, reviews, events, decisions}
 GET /api/task/<id>.json   {id, plan: {id, task} or None, row: ROW, jobs, from: {P4: "review 1"}, talk, changes, events, decisions}
 
@@ -24,7 +24,7 @@ import stat
 import threading
 import time
 
-from . import boardrows, config, mergeq, orch_ident, webparts, webpeople, webplans_git, webread, webruns
+from . import boardrows, config, mergeq, orch_ident, webask, webparts, webpeople, webplans_git, webread, webruns
 from .webparts import parse_ts, ts_of
 
 PATH = re.compile(r"/api/(?:plans|(?:plan|task)/[A-Za-z0-9][A-Za-z0-9._-]{0,127})\.json")
@@ -153,6 +153,7 @@ class Facts:
                 plan = self.of_task.get(of) or self.runs.get(of)
                 if plan:
                     self.children.setdefault(plan["id"], []).append(run)
+        self.asks = webask.Asks(self.person)
         self.finishing = {n["run"] for n in self.doc["needs"] if n["kind"] == "finish"}
         self.batch, self.queue = set(), {}
         for _name, st in mergeq.states():
@@ -170,9 +171,10 @@ class Facts:
             return "done", "merged" if d.get("merged") else "finished"
         if st == "abandoned":
             return "dropped", "stopped for good"
-        if isinstance(d.get("needs_ve"), dict) and _s(d["needs_ve"].get("question")).strip():
+        asked = self.asks.asked(run, tid, d)
+        if asked and not webask.moves(run, tid, self):
             who = webpeople.other(run, self.person)
-            return ("waiting", f"{who}'s answer") if who else ("needs_you", _cut(" ".join(d["needs_ve"]["question"].split()), 300))
+            return ("waiting", f"{who}'s answer") if who else ("needs_you", _cut(asked[0], 300))
         if tid in self.batch:
             return "merging", "merging now"
         busy = [i for i, r in enumerate(self.reviews.get(tid, ())) if r["status"] == "running"]
@@ -298,15 +300,16 @@ class Facts:
     def sums(self, plan, members=None):
         """The list's row of a plan: its tasks by state (no review files read)."""
         members = self.members(plan) if members is None else members
-        counts, tokens, worked, reviews = {}, (plan.get("tokens") or {}).get("total") or 0, 0, 0
+        counts, tokens, worked, reviews, goes_on = {}, (plan.get("tokens") or {}).get("total") or 0, 0, 0, False
         for t, _steps, n in members:
             st = self.state(t)[0] if t else self.step(plan, n)["state"]
+            goes_on = goes_on or webask.goes_on(st, t and t["status"])
             counts[st] = counts.get(st, 0) + 1
             for r in [t] + self.reviews.get(self.tid.get(t["id"]), []) if t else ():
                 worked += self.worked(r)
                 tokens += (r.get("live") or r.get("tokens") or {}).get("total") or 0
                 reviews += r is not t
-        return {"id": plan["id"], "task": self.tid.get(plan["id"]), "counts": counts, "tasks": len(members), "worked": worked, "tokens": tokens, "reviews": reviews}
+        return {"id": plan["id"], "task": self.tid.get(plan["id"]), "counts": counts, "tasks": len(members), "worked": worked, "tokens": tokens, "reviews": reviews, "goes_on": goes_on}
 
     def plans(self):
         return {"plans": [self.sums(r) for r in self.doc["runs"] if r["kind"] == "plan"]}

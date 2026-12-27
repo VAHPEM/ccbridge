@@ -23,6 +23,7 @@
 import json
 
 from . import orch_ident, store, store_tasks
+from . import store_door_client
 from .store_spool import clean
 
 
@@ -65,6 +66,13 @@ def under(beginning):
     return {r["key"]: json.loads(r["doc"]) for r in got if r["doc"] != "null"}
 
 
+def questions(plans, but):
+    """The copies of questions for Ve (`askq_mark._mirror`) about `plans` in the queues of everybody `but` this person."""
+    got = store_tasks.rows("SELECT doc::text AS doc FROM kv WHERE split_part(key, '/', 2) = 'askq' AND split_part(key, '/', 1) <> %(me)s "
+                           "AND doc->>'plan' = ANY(%(plans)s) ORDER BY key", {"me": but, "plans": list(plans)})
+    return [json.loads(r["doc"]) for r in got]
+
+
 def change(key, fn):
     """-> the document as it is then (None: there is none)."""
     with store_tasks.transaction() as tx:
@@ -102,7 +110,7 @@ def move(reader, fn):
     with store_tasks.transaction() as tx:
         row, made = _locked(tx, "INSERT INTO cursors (reader, doc, at) VALUES (%(k)s, 'null', now()) ON CONFLICT DO NOTHING", _PLACE, reader)
         old = dict(row, doc=json.loads(row["doc"]))
-        new = fn(dict(row, doc=json.loads(row["doc"])))
+        new = fn(dict(row, doc=json.loads(row["doc"]), **({"at": 0.0} if made else {})))
         if new is None:
             if made:
                 tx.run("DELETE FROM cursors WHERE reader = %(k)s", {"k": reader})
@@ -118,3 +126,6 @@ def drop_old(beginning, seconds):
     with store_tasks.transaction() as tx:
         return tx.run("DELETE FROM cursors WHERE starts_with(reader, %(b)s) AND at < now() - make_interval(secs => %(s)s)",
                       {"b": beginning, "s": seconds})
+
+
+store_door_client.wrap(globals())

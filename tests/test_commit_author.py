@@ -138,6 +138,13 @@ class PeopleOn(QueueOn):
         super().setUp()
         works_for(self.db, "ve")
 
+    def owned(self, name, owner, **more):
+        """Made by the one whose it is; what comes after is Ve's again."""
+        works_for(self.db, orch_ident.person_of(owner))
+        t = super().owned(name, owner, **more)
+        works_for(self.db, "ve")
+        return t
+
     def as_person(self, pid, people=None, **more):
         self.write_cfg(**more)
         for p in ("ve", "ana"):
@@ -179,8 +186,7 @@ def db(request, tmp_path, monkeypatch):
     orch_ident.forget()
     with setting(request.param, tmp_path / "ccb") as got:
         if got is not None:
-            got.admin("INSERT INTO people (id, name, account, slots) VALUES ('ana', 'Ana', 'x-ana', 0)")
-            monkeypatch.setattr(store_people, "me", lambda tx: "ve")       # else: whose Linux account runs the test
+            works_for(got, "ve")
         yield got
     orch_ident.forget()
 

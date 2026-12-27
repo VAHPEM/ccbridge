@@ -12,12 +12,13 @@ import os
 import threading
 from unittest import mock
 
+import door_case
 import store_cluster
 import quick_clock
 import test_ccbridge
 from timing_gate import sitecustomize
 
-from ccbridge import box, config, jobs, mergeq, orch_base, orch_ident, reqbg_proc, store, store_jobs, store_kv, store_people, tasks
+from ccbridge import box, config, jobs, mergeq, orch_base, orch_ident, reqbg_proc, store, store_door_client, store_jobs, store_kv, store_people, tasks
 
 GONE = ("task.json", "spec.md", "checklist.md", "decisions.md", "progress.md", "decisions.json", "review_need.json", "task.lock", "decisions.lock")
 EUREKA_GONE = ("goal.json", "req.json", "idea.json", "bg.json", "brief.md", "clarifications.md", "rule.json", "analysis.json", "result.json", "result.md",
@@ -38,7 +39,7 @@ def turn_on(home, up=None):
             cfg = json.load(fh)
     with open(p, "w", encoding="utf-8") as fh:
         json.dump(dict(cfg, store="on"), fh)
-    return db
+    return door_case.through(db, home) if door_case.wanted() else db
 
 
 def client_env():
@@ -112,7 +113,7 @@ class QueueOn:
             p = mock.patch.object(box, "on", lambda cfg=None: False)
             p.start()
             self.addCleanup(p.stop)
-        super().write_cfg(**dict({"store": "on"}, **more))
+        super().write_cfg(**{"store": "on", **({"door": "on"} if door_case.wanted() else {}), **more})
 
     def tearDown(self):
         left = [str(p) for name in QUEUE_GONE for p in (self.home / "mergeq").glob("*/" + name)]
@@ -141,6 +142,7 @@ def works_for(db, pid):
     db.admin("INSERT INTO people (id, name, account, slots) VALUES ('ana', 'Ana', 'x-ana', 0) ON CONFLICT DO NOTHING")
     db.admin("UPDATE people SET account = 'x-' || id")
     db.admin("UPDATE people SET account = %s WHERE id = %s", (store_people.pwd.getpwuid(os.getuid()).pw_name, pid))
+    store_door_client.drop()                    # a process of another person's has a line of its own to the door
     orch_ident.forget()
 
 
@@ -235,6 +237,7 @@ def down(home, db=None, quick=True):
             fh.write(text)
         os.replace(p + ".new", p)               # whole for a runner that reads it now
         store.close()
+        door_case.restarted()
     put(json.dumps(dict(json.loads(was), run=empty)))
     if db is not None:
         db.admin("SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = current_database() AND pid <> pg_backend_pid()")

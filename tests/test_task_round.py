@@ -12,7 +12,7 @@ import store_both  # noqa: E402
 from test_ccbridge import DETACH, Base  # noqa: E402
 from test_review_loop import ReviewBase, finding  # noqa: E402
 
-from ccbridge import config, jobs, orch_adopt, orch_review, orch_round, orchestrator, store_tasks, tasks  # noqa: E402
+from ccbridge import config, jobs, orch_adopt, orch_review, orch_round, orchestrator, store_door_switch, store_tasks, tasks  # noqa: E402
 from ccbridge.orch_base import OrchestratorError  # noqa: E402
 
 
@@ -80,7 +80,8 @@ class TaskRound(Base):
         from ccbridge.cli_parser import build_parser
         args = build_parser().parse_args(["task", "round", self.t.id, "--file", "x"])
         self.assertEqual(orch_adopt._target(args), self.t.id)
-        self.t.update(owner="ana:app:x")
+        with store_door_switch.core_thread():           # ana's own act: at the store's door nobody does it for her
+            self.t.update(owner="ana:app:x")
         self.refused("ana")
 
     def test_long_spec_says_the_worker_does_not_see_it(self):

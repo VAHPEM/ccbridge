@@ -74,7 +74,7 @@ def test_hold_wait_tells_waiter_once_with_holder_status_place_and_aging(home, mo
     w = queued("alpha work", A, ["ollama"])
     assert orch_headsup.step(cfg()) == 1
     (m,) = msgs()
-    assert m["from"] == "ccbridge" and m["kind"] == "system" and m["to"] == [A, B] and m["needs_reply"] == [A, B]
+    assert orch_ident.is_system(m["from"]) and m["kind"] == "system" and m["to"] == [A, B] and m["needs_reply"] == [A, B]
     t = m["text"]
     for part in (w.id, "ollama", "app chat · beta", holder.id, "since 10:12", "training run until 15:00", "1 of 1 in line",
                  "level normal", "from normal to high in", "agree"):

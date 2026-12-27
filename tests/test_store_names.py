@@ -10,6 +10,7 @@ from unittest import mock
 
 import pytest
 
+import door_case
 import store_both
 import test_names
 import test_names_backfill
@@ -116,8 +117,8 @@ def test_store_names_a_number_is_a_row_with_its_event_and_person(on, repo):
     assert [x[1:] for x in named(on)] == [("plan", 1, None, "a plan"), ("task", 1, p.id, "work"), ("review", 1, t.id, None)]
     got = on.admin("SELECT e.task_id, e.plan_id, e.text, e.person, e.actor, e.from_role FROM events e JOIN names n ON n.item_id = e.task_id "
                    "WHERE e.text LIKE '%%: named %%' ORDER BY e.id")
-    assert got == [(p.id, p.id, "a plan: named P1", "ve", "repo/p1", "ccbridge"), (t.id, p.id, f"work: named T1 of {p.id}", "ve", "repo/p1", "ccbridge"),
-                   (r.id, None, f"look: named R1 of {t.id}", "ve", "repo/p1", "ccbridge")]
+    who = ("ve", "repo/p1", "orchestrator" if door_case.wanted() else "ccbridge")          # at the door it is said in the person's name
+    assert got == [(p.id, p.id, "a plan: named P1", *who), (t.id, p.id, f"work: named T1 of {p.id}", *who), (r.id, None, f"look: named R1 of {t.id}", *who)]
     orch_plans.rename_dossier(p, "a better title")
     assert names.label(p.id) == "P1: a better title" and named(on)[0][4] == "a better title"
     assert on.admin("SELECT person, from_role FROM events WHERE text LIKE '%%short name%%'") == [("ve", "orchestrator")]

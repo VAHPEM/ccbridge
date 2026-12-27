@@ -166,7 +166,7 @@ def _no_real_boot_json(monkeypatch):
 
 
 @pytest.fixture
-def store_db(tmp_path, monkeypatch):
+def store_db(request, tmp_path, monkeypatch):
     """A database of this test's own in the suite's PostgreSQL (`store_cluster.Database`), and a CCBRIDGE_HOME that leads to it."""
     import store_cluster
     from ccbridge import store
@@ -174,9 +174,23 @@ def store_db(tmp_path, monkeypatch):
     home.mkdir(mode=0o700)
     monkeypatch.setenv("CCBRIDGE_HOME", str(home))
     db = store_cluster.Database(home)
-    yield db
+    # the same tests, with config `door` on wherever `store` is; the door's own open one themselves
+    import door_case
+    if door_case.wanted():
+        with door_case.everywhere(home):
+            yield db
+    else:
+        yield db
     store.close()
     db.drop()
+
+
+@pytest.fixture(autouse=True)
+def _door_leaves_out(request):
+    """With `STORE_TESTS_DOOR=1`: the few tests that mean nothing at the store's door, each with its reason (`door_case`)."""
+    if os.environ.get("STORE_TESTS_DOOR") == "1":
+        import door_case
+        door_case.left_out(getattr(request.node, "originalname", None) or request.node.name)
 
 
 @pytest.fixture(autouse=True)

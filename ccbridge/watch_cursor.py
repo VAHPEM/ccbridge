@@ -12,7 +12,7 @@ Store on: a `Row`, the same keys in the table `cursors` (`<person>/watch/<sha of
 
 Keys (`cli_watch`): `s` + board item id + signal (class "sig"; the signal names its occurrence: question id, candidate
 / problem id, job id of a state, merge result seq); `m` + message id and `r` + thread + reminders ("msg"); `d` + task
-+ final status (task done lines, "hist"). A candidate's key also names its proposal (`item_key`: pending_ts), so one
++ final status (task done lines, "hist"); `a` + plan + question id (an answer of Ve not taken yet, "msg": `askq_wait.entries`). A candidate's key also names its proposal (`item_key`: pending_ts), so one
 proposed again after a rejection prints even if no watch ran in between. A "sig" key whose signal is gone from the board for `GONE_S` seconds is
 dropped: the same signal coming back (a candidate proposed again, a REQ without a pane again) is new and prints.
 
@@ -213,7 +213,7 @@ def forget(ident, ids):
     it again."""
     def without(doc):
         if isinstance(doc, dict) and isinstance(doc.get("keys"), dict):
-            return dict(doc, keys={k: v for k, v in doc["keys"].items() if k[:2] not in ("s\t", "d\t") or k.split("\t")[1] not in ids})
+            return dict(doc, keys={k: v for k, v in doc["keys"].items() if k[:2] not in ("s\t", "d\t", "a\t") or k.split("\t")[1] not in ids})
     if _on():
         from . import store_kv
 

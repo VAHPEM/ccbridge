@@ -82,6 +82,7 @@ ever held across a subprocess, a network call or a sleep.**
 | `askq/pane-<pane>.json` | askq_file, askq | the hook | each dialog, RMW | 200 | for ever | file: as above |
 | `askq/phase.json` | askq_phase | the hook | each hand-out, plan or goal made or closed, owner moved | 1k | rewritten | file: derived from the dossiers, read without ccbridge |
 | `askq/queue.lock`, `askq/phase.lock` | askq_file, askq_phase | - | each change | 0 | for ever | file: one writer for the files above |
+| `askq/mark.lock` | askq_mark | - | each change of a question, a round that repairs a mark or a copy | 0 | for ever | file: one writer for the marks `needs_ve`, their rows and the copies in `kv`; taken before `queue.lock` |
 | `orch/messages.jsonl` | orch_comm | watch, overview_relay | each message, append | 1.6k | rotated | table `messages` |
 | `orch/messages-<stamp>.jsonl` | orch_comm | overview_relay | at rotation | - | for ever | table `messages` |
 | `orch/reads.json` | orch_comm | watch, tick | each read, RMW | - | rewritten | table `cursors` |
@@ -218,7 +219,7 @@ None here yet; layout from `eureka_store.py`.
 | `store/<role>.pass` | cli_store | store | once | 49 | for ever | file: a secret |
 | `store/backup.json` | store_backup, store_older, store_drill | `store check`, `doctor` | per `store backup`, per drill | 200 | rewritten | file: where the backup is, a gap not told yet, folders that are ahead of the server with the ids of their copies, how the last drill ended; read while the server is down |
 | `store/backup.lock` | store_backup | backup, dump, drill | per run | 0 | for ever | file: a lock |
-| `store/freeze`, `store/freeze.lock` | store_freeze | every write path | per import / `store off` | - | the marker: until its end; the lock: for ever | file: stops every write, also while the server is down |
+| `store/freeze`, `store/freeze.lock`, `store/freeze.alive` | store_freeze | every write path | per import / `store off` | - | the marker: until its end; the locks: for ever | file: stops every write, also while the server is down |
 | `before-store-<date>/*`, `replaced-<date>/*` | store_import, store_files (the copy); store_off (`replaced-`; `replaced-<date>.new/` until the swap is done) | a person; the way back | per import; per `store off` | - | until Ve deletes them | file: the originals |
 | `public/tasks.json`, `public/task-<id>.json`, `public/merge.json`, `public/resources.json` | store_public (step 4: called by the board server) | `task list`, `task show`, `merge status`, `resources` in the box | after a change | - | rewritten | file: for who cannot reach the store (section 3) |
 | `orders/<id>.json` | - | - | - | - | - | dropped: never built, nobody sends orders to another's runner (3.2) |
@@ -261,11 +262,12 @@ A rename, delete, restart or handoff also writes an `events` row.
 | `term/sessions.owner.json` | termlaunch | the test suite's guard | when either file above is made | - | rewritten | file |
 | `term/intended.json`, `term/intended.lock` | termrecord | termrestore | per pane change | - | rewritten | file |
 | `term/open_work.json` | termasleep | termhook (`termasleep`) | each restart round (15 s) | - | rewritten | file |
-| `term/usage_limit.json`, `term/usage_probe.log` | termlimit | termlimit, termidle | only while a pane stands at the usage limit | - | rewritten | file |
+| `term/usage_limit.json`, `term/usage_probe.log` | termlimit | termlimit, termidle, accountlimit | while a pane stands at the usage limit; each round while a second Claude account is at its limit or cannot start | - | rewritten | file |
 | `term/renames.json`, `term/rename_status.json` | termalias, termrepos, termdelete | board, names | per rename | - | for ever | file |
 | `term/rename.log`, `term/delete.log` | termrepos, termrename, termdelete, termforget | termalias, logs | per rename / delete | - | for ever | file |
 | `term/restarts.jsonl` | termrestart | termrestart | per restart | - | for ever | file |
 | `term/ctx_marks.json` | termctxrestart | termctxrestart | per context restart | - | newest 20 | file |
+| `term/account_waits.json` | termaccount | termaccount | when a pane is held on its account, or no longer | - | with the pane's folder | file |
 | `term/close-<digest>.lock` | termclose | - | per close | - | for ever | file |
 | `term/overrides/<repo>.md` | (Ve) | termlaunch | - | - | for ever | file: a person edits it |
 | `term/deleted/<stamp>/manifest.json`, `term/deleted/<stamp>/sessions.json`, `term/deleted/<stamp>/manifest.restored.json`, `term/deleted/<stamp>/sessions.restored.json` | termdelete, termforget, termback | `repo restore` | per delete | - | for ever | file |
@@ -545,7 +547,7 @@ Map's count). `log --done` refuses: the files know no "done". What is no longer 
 With `store=on` and two people (step 1b): a line's `events.person` is the one whose Linux account runs the command (`store_people.me`; nobody fits:
 refused; from step 10 the caller whom the door or the board names, 3.2). A `needs-ve` line about a plan or task names it (`task_id`, `plan_id`) and no person: it is whose the plan or task is when it is read, so it goes
 along with `give`, and `log --done` closes it only for that person; a line that names neither, both may close (`store_plans.check_done`, step 5a). Closing a
-question of `task ask-ve` takes it out of the task's document too. `ccbridge log` cannot name a task yet: such a line names neither. The spool and the inbox need no person: both follow the job's row, and its usage gets the job's person by trigger.
+question of `task ask-ve` withdraws it in the queue (`askq_mark.line_done`), and the task's mark follows; the row is closed last, so that the same command finishes one that was cut in half. `ccbridge log` cannot name a task yet: such a line names neither. The spool and the inbox need no person: both follow the job's row, and its usage gets the job's person by trigger.
 
 | rule | how |
 |---|---|
@@ -635,7 +637,7 @@ CREATE TRIGGER private_repo BEFORE INSERT OR UPDATE OF person, repo, ended, hidd
 | `tasks.repo` | holds `repos.key`, a fixed id (`repoid`, stage **names**, built): the clones are a list in `repos.doc` (`clones`: machine, path; `was`: paths it had; `left`: clones that were deleted, for `repo restore`; `names`: {machine: name}, kept when the first clone there leaves; `handed`: when another clone became the first), the machine being the id in `machine-id`, not `store.host`, and the hash of a path is only the id a new repository gets |
 | private | **stays unused for now:** everybody sees all plans and all code. Columns, triggers and commands stay as built: the other person's lists leave such a repository out, no job of theirs starts in it (the claim looks too), and a `give`, a new, a reopened or a restored task there is refused, as is making a repository private while somebody else has open work in it; a hidden task is none. It would be order, **not secrecy**: the shared copies are readable for the group `people` |
 | single documents (`kv`), `cursors` | what one person has of his own (`pause`, a `watch` cursor) begins with `<person>/` |
-| **versions 4, 5, 6** | 4: step 6c (`sql v4`, 2.2, built). 5: step 10 (`sql step 10`, 3.2). 6: step 11 takes the defaults `'ve'` away, also in `usage_person`: with two people a forgotten `person` is an error, not Ve's. A step that needs a version earlier takes the next free number, and these move up in the same order |
+| **versions 4 to 7** | 4: step 6c (`sql v4`, 2.2, built). 5: step 10 part 1, the door's rights (3.2, built). 6: step 10 part 3 (`sql step 10`, 3.2). 7: step 11 takes the defaults `'ve'` away, also in `usage_person`: with two people a forgotten `person` is an error, not Ve's. A step that needs a version earlier takes the next free number, and these move up in the same order |
 
 **As built in step 1b** (`store_people.py`; each function takes the caller's open transaction, so rows and events are saved together):
 
@@ -895,9 +897,26 @@ waits; "any card" takes the fullest with room; two wants, one without room: noth
 | version | highest row in `migrations`. Migrations are numbered SQL files, forward only, each one transaction under `pg_advisory_xact_lock`, run by `ccbridge store migrate` after `SET ROLE factory_owner`; never on the fly in a normal command |
 | before a migration | a named restore point (`pg_create_restore_point`) and a `pg_dump -Fc`; the newest two dumps are kept |
 | newer database, older code | refused with one line ("the store is version 4, this ccbridge knows 3") |
+| older database, newer code | runs from `store.OLDEST` on, used in `check_version` alone; below it refused with one line ("this ccbridge needs 5: ccbridge store migrate"). `ccbridge doctor` and `store status` name an older store that works: a note, not a fault |
+| its locks | all tables at once with `NOWAIT`, and all let go when one is held; again every 0.2 s for 10 s, then it fails with nothing changed. So nobody queues behind it. Version 5 changes no table and lets readers on; any other migration takes the tables for itself |
 | compatible step | add first, use later, drop a release later: a connection that old code has open keeps working; a new one is refused (the row above) |
 | retention | `events` 400 days (floor in the function: 365), an open question, proposal or "Needs you" row never; everything else for ever. Daily from `tick` by `prune_events`, 5,000 rows a time |
 | size | an event about 300 B: 1,000 a day are 110 MB a year; a task with texts and jobs about 25 kB: 10,000 tasks are 250 MB |
+
+**The order for a new version** (from version 5 on). A merge is live at once: each new command runs `main`, while the board, the terminal server, watches and runners keep the code they began with, and `store migrate` never
+runs by itself. So the code comes first and the schema after it:
+
+1. **Code that runs on both.** `LATEST` goes up, `OLDEST` stays. What needs the new version asks for it itself and refuses in one sentence (config `door`: `store_version.fits`), it never does something else in silence. The store
+   tests pass on both: `STORE_TESTS_VERSION=4` makes every test's database at version 4.
+2. **Merge.** On the old store nothing changes.
+3. **Every process on that code:** the board, the terminal server, watches, the runners of jobs that began before. The old code refuses the new version, so one that was forgotten stops at its next connection.
+4. **`ccbridge store migrate`.** Processes with the new code go on over it, on the connections they hold.
+5. **Switch on** what needed it (`ccbridge config door=on`, then the board anew: it opens the door when it starts).
+6. A later merge may raise `OLDEST`, once no store is older.
+
+**Which migration may not go this way:** one after which the code of step 1 no longer runs, or the old one's rows are wrong: a column, table, function or right that is taken away, renamed or means something else; a new column
+without a default that must be filled; a constraint or trigger that refuses what is written today. It is cut in two (first add and write both, later take away, with a merge between), or everything stops for it (5.1, "Updates").
+One that rewrites a big table is no quiet one either: every writer waits until it is through. Version 5 is of the good kind: a role, functions, grants and triggers whose body runs for that role alone.
 
 ## 3. Who may write what
 
@@ -1075,6 +1094,45 @@ socket that only one person reaches could name the person instead: so a containe
 with `actor` and `person` set by itself. What a function passed to `change` works out stays with the caller, who reads, computes, sends row, version, new fields and events; a `Conflict` starts over. So the store modules of steps 5 to 7 stay as they
 are, and a command needs no database client. The door is not in the box.
 
+**The door, as built (26 Dec 2026, step 10 part 1; still in one account, behind config `door`, off by default and refused without `store=on` and on a store below version 5):** `store_door.py` (the core's side), `store_door_client.py` (the caller's), `store_door_list.py`,
+`store_door_rights.py`, `store_door_worker.py`, `store_door_wire.py`, `store_door_switch.py`. The socket is `H/run/door.sock`; `/run/factory` comes with step 11.
+
+- **What may be called** is a list by hand: each function with its kind and with what the core checks in its arguments. A store module sends its listed functions itself (`store_door_client.wrap`, its last line), so no command changed.
+  A public function that writes and is on no list, or one that asks the database past the list, fails a test. Raw SQL at a caller fails at once: with the door on, `open_connection` and `password` refuse.
+- **A change is one transaction, saved only when the caller says so.** The answer goes out first, with the transaction's id, then the caller says `commit`. A line cut before that undoes all of it. When the answer to `commit` is lost, the caller asks by the
+  id (`pg_xact_status`), also a core that was started anew: **nothing is ever sent twice**, and no table of calls is needed. When no core answers within 5 s, the command says that it does not know and that one has to look first.
+- **A function given to `change` stays at the caller.** The core runs the call up to where it needs the function, rolls back and says what it would hand over. The caller works that out while no row is locked and sends the call with what it saw and what came
+  out: fields and events. The row says something else by then: it starts over with the new one, 50 times at most. An event is checked as strictly as its row; `actor` and `person` are the core's.
+- **What a caller keeps** of the store is dropped after its own change, the list of repositories only when the core says with its answer that one changed: a tick asks as many questions through the door as directly.
+- **`ccbridge store off` closes the door too** (config `door` goes to `off` in the same write as `store`, for the door is refused without a store) and says so; after the next `store import` it is switched on again by hand.
+- **A block** (`tasks.together`, `store.reader`) is one transaction held on one line: 10 s at most between two calls, 60 s in all, then it is undone. That is the one place where a caller holds a lock in the core.
+- **Rights: the database decides, for every row, by the row before and after** (schema version 5, `store_schema_door.py`, below). The door's transaction takes the role `factory_door` (`SET LOCAL ROLE`, `store_door_rights.enter`) and names its person
+  in a setting. The role may write only the columns granted to it, and each table it may write has a trigger `door` that looks at OLD and NEW for that person: `person`, `owner` and `person` inside the document, the plan, the task under review, the
+  REQ, the job, the sender, the actor. So it covers what a listed function works out itself, what a caller's function sends back, and **a function added next year**: whatever code wrote the statement, a table or column without a grant and a document of
+  `kv` without a rule are refused. The checks of the arguments (`store_door_list`) stay for the better words; nothing rests on them. A foreign name is refused, never corrected.
+  - What a row cannot say is a rule in the function, whose statement then runs as the core's (`store_door_rights.core`): the merge queue (one's own entries only, new ones at the end; never head, results, batches; `red_main`, the word that main is red by itself, once per commit of main and only for a task of one's own that failed there), counters (one step), the copy of unread
+    mail that goes along with a plan (`handed_on`: word for word, so the sender stays the sender).
+  - **Ids and names that a caller makes.** The id of a new task, job or message is plain (letters, digits, `.`, `_`, `-`, at most 150), and a task's is not one of a goal, REQ or idea, so no id can read as two of
+    them; what a transaction handed on is kept as a JSON list. An event's `ref` says a thing once, so a caller's event has none or one that callers write: `ask:`, `req-ask:`, `log:` and `mergeq-line:` with 32 random hex digits, `msg:` of a
+    message of their own, `usage:` of a job of their own. Every other name (`merge:`, `spool:`, `import:`, one added next year) is the core's.
+  - A refused call spoils its block: nothing of it can be saved.
+  - **ccbridge's own voice.** `ccbridge`, `merge_queue` and the other names of the system are never a caller's. What a command says for ccbridge (heads-ups, reminders, "the plan went to B") is signed `<person>:ccbridge` with trust `orchestrator`: it
+    weighs what that person's own message weighs. For oneself it is shown as `[system]` as before; from another person it is not. `ccbridge` can be no person's id. A caller's line in a queue's log carries its author.
+  - The core's own transactions keep the role `factory`; no trigger's body runs for them. Measured (40 rounds in turns): a change of a task 1.09 ms with the rules, 1.12 without; of a `kv` document 0.60 and 0.58.
+  - `tests/test_store_door_every.py` tries every listed changing function as a second person against the first one's rows; a new one without a try fails. The review's attacks are `tests/test_store_door_attacks.py`.
+- **Who does not use it:** the board server, the jobs' runners and the merge queue's (until part 2), `recover`, `doctor`, `ccbridge store ...`, `ccbridge share`.
+- **The freeze:** the caller takes the lock in `H/store/` before its call, as today, and says that it holds it; the core looks at the marker itself too. With one account the caller's lock decides who was first (the core believes it only while it gets the
+  lock too), the core's look decides for everybody whose client did not ask. With two accounts only the core's look is left; the import is over by then.
+- **When it fails:** no board: `the core is down (...). Start it: ccbridge serve`, after 5 s, exit 1. Another version: refused, with the same command as the way out. An answer that does not come within 60 s (5 s for a page or a notice): nothing was changed.
+  Each line has a thread, each call one of 16 places (12 for one person): garbage, half a message or a huge one costs that line alone. During an update `store_door.shut(why)` refuses everybody with `why`; `factory update` (5.1) will call it.
+- **Speed** (`tests/tools/store_door_speed.py`, 41 rounds in turns, medians on a loaded machine, with the rules for rows): a new process's first read 7.1 ms (own connection: 23.9); all of `ccbridge task list` 144 ms against 164 direct. One more read on
+  an open line 0.26 ms (own open connection: 0.10), one more change 1.7 ms (0.54).
+- **Tests** with the door: `tests/test_store_door*.py`; with `STORE_TESTS_DOOR=1` every store test whose code is a caller's (commands, panes, rounds) too. `tests/door_case.py` lists with a reason each the files that stay on the direct way (`CORE_FILES`: the core's or the administrator's own work) and the single tests that mean nothing at the door (`NOT_THROUGH_THE_DOOR`). A caller's file that has a database and sends nothing to the door fails that run. The second person there is the one function that asks the kernel, replaced; part 3 repeats it with real accounts.
+- **An older store** (2.3): `ccbridge config door=on` looks at the store's version first and is refused below 5, with nothing written. With the key written by hand the board does not open the socket and says why in its log; commands
+  end with one sentence and never go the direct way, `ccbridge doctor` has a fault row. A store that is away when the board starts is looked at when the first caller comes.
+- **Open:** the runner's own few functions (`claim`, state, end, `now`, spool) and its list of pane hosts (the seam: `store_door_worker.pane_hosts`; until then the core reads the panes' folders of this one account); `recover`, pause and limits per person
+  (part 2); approvals, two real accounts (part 3); the core's own account at both ends (`store_door_client._connect` believes only its own uid until step 11).
+
 **In the app** the person is the account the kernel names for the caller of the board's socket (`SO_PEERCRED`; `boardsock.person(uid)`, the one place that turns an account into a person; `docs/design/APP-ONLY.md`, section 1 and "People"). Today it knows this
 account alone and refuses every other. For several people it answers from `people`; no message changes, because a client never says who it is. From there on the person is an argument, down to every store call, and part of the key of every answer that depends on it.
 There is no port and no sign-in page. The login that the window makes for itself (`X-CCB-Login`) stays beside this: a worker outside the box runs under its person's own account, so the account alone does not say that it is the person.
@@ -1092,7 +1150,7 @@ what cannot be looked up is refused.
 | where | checks |
 |---|---|
 | the caller's `ccbridge`, before it connects | `refuse_inside_worker()` whole, as today: `CLAUDECODE`, beacon's variables, the kill tag, the sandbox, `ps`, the panes |
-| the core, for the pid from the kernel | one `ps` of its own, no environment: `job_linked` and `reqbg_linked` (new: both take the caller's pid, and its session and group instead of their own). A caller below a `claude` process passes only if one of that person's pane hosts is above it: pid **and** start time, both seen in that `ps` |
+| the core, for the pid from the kernel | its own look, no environment (built: `store_door_worker`). It reads the caller's line of parents and the leaders of their groups and session from `/proc`, each start time twice; a `ps` of the whole machine, as first planned here, took longer than the call it guards. `job_linked` and `reqbg_linked` as today, for the caller's pid, session and group. A caller below a `claude` process passes only if one of that person's pane hosts is above it: pid **and** start time, both seen in that `ps` |
 | the person's runner | tells the core its live pane hosts (pid, start: `_known_pane_hosts()`), at each connect, before a pane's first command and after its end. The core takes only processes of the runner's own uid and keeps the list in memory: after a restart of the core, panes are refused until that runner has called |
 
 This finds mistakes and a worker that got out by accident; the wall is still the box, which has no door.
@@ -1107,6 +1165,234 @@ This finds mistakes and a worker that got out by accident; the wall is still the
 
 **Approvals.** Ve's yes is a row for one exact version, never words that an orchestrator types. Host changes need it, and merges that touch ccbridge's risk paths. The merge queue and the host's command look for the very commit they are about to use:
 one more commit, and there is no yes. No function of the door writes this table.
+
+Schema version 5 (`store_schema_door.py`): who may write which row through the door. The role `factory_door` is made by `ccbridge store migrate` as `dbadmin` before it.
+
+```sql v5
+CREATE FUNCTION door_me() RETURNS text LANGUAGE plpgsql STABLE AS $$        -- whom this transaction works for
+  DECLARE me text := current_setting('ccbridge.person', true); BEGIN
+    IF coalesce(me, '') = '' THEN RAISE insufficient_privilege USING MESSAGE = 'this change names no person'; END IF;
+    RETURN me; END $$;
+CREATE FUNCTION door_no(what text, whose text) RETURNS void LANGUAGE plpgsql AS $$
+  BEGIN RAISE insufficient_privilege USING MESSAGE = format('%s is %s''s, this caller works for %s: only %s changes it', what, whose, door_me(), whose); END $$;
+CREATE FUNCTION door_never(what text) RETURNS void LANGUAGE plpgsql AS $$
+  BEGIN RAISE insufficient_privilege USING MESSAGE = what; END $$;
+CREATE FUNCTION door_given(item text) RETURNS boolean LANGUAGE sql STABLE AS $$     -- handed on in this very transaction
+  SELECT coalesce(coalesce(nullif(current_setting('ccbridge.given', true), ''), '[]')::jsonb ? item, false) $$;
+CREATE FUNCTION door_id(item text, form text) RETURNS void LANGUAGE plpgsql AS $$   -- a caller makes ids: plain ones, that hold no separator of anything
+  BEGIN
+    IF (item ~ form AND length(item) <= 150) IS NOT TRUE THEN PERFORM door_never(format('%s is no id ccbridge makes', to_json(left(item, 80)))); END IF; END $$;
+CREATE FUNCTION door_whose(name text) RETURNS text LANGUAGE sql IMMUTABLE AS $$     -- `orch_ident.person_of`
+  SELECT CASE WHEN name ~ '^[a-z][a-z0-9]{0,15}:.' AND split_part(name, ':', 1) NOT IN ('app', 'repo', 'ccbridge') THEN split_part(name, ':', 1) ELSE 've' END $$;
+CREATE FUNCTION door_task(item text) RETURNS void LANGUAGE plpgsql AS $$
+  DECLARE whose text; BEGIN
+    SELECT person INTO whose FROM tasks WHERE id = item;
+    IF whose <> door_me() AND NOT door_given(item) THEN PERFORM door_no(item, whose); END IF; END $$;
+CREATE FUNCTION door_job(item text) RETURNS void LANGUAGE plpgsql AS $$
+  DECLARE whose text; BEGIN
+    SELECT person INTO whose FROM jobs WHERE id = item;
+    IF whose <> door_me() THEN PERFORM door_no(item, whose); END IF; END $$;
+CREATE FUNCTION door_wish(item text) RETURNS void LANGUAGE plpgsql AS $$            -- a goal, REQ or idea
+  DECLARE whose text; BEGIN
+    SELECT person INTO whose FROM (SELECT person FROM reqs WHERE id = item UNION ALL SELECT person FROM goals WHERE id = item
+      UNION ALL SELECT person FROM ideas WHERE id = item) x WHERE person <> door_me() LIMIT 1;
+    IF whose IS NOT NULL THEN PERFORM door_no(item, whose); END IF; END $$;
+CREATE FUNCTION door_owner(name text) RETURNS void LANGUAGE plpgsql AS $$           -- an orchestrator's name in a row or its document
+  BEGIN
+    IF name <> '' AND name !~ '(^|:)(legacy-)?unknown$' AND door_whose(name) <> door_me() THEN PERFORM door_no('the name ' || name, door_whose(name)); END IF; END $$;
+CREATE FUNCTION door_actor(who text) RETURNS void LANGUAGE plpgsql AS $$           -- who did it: the person, a name of theirs, or a word that is nobody's
+  BEGIN
+    IF who = door_me() THEN RETURN; END IF;
+    IF lower(translate(who, '_-', '  ')) ~ '^(ccbridge|merge queue|import|github|gate|lab|decider|job( .*)?)$' THEN
+      PERFORM door_never(format('%s is a name of ccbridge itself, never a caller''s', who)); END IF;
+    IF EXISTS (SELECT 1 FROM people WHERE id = who) THEN PERFORM door_no('the name ' || who, who); END IF;
+    IF who ~ '[:/]' OR who = 'overview' THEN PERFORM door_owner(who); END IF; END $$;
+CREATE FUNCTION door_doc(doc jsonb, whose text) RETURNS void LANGUAGE plpgsql AS $$         -- what a document says of its person and owner
+  BEGIN
+    IF doc ->> 'person' <> whose THEN PERFORM door_no('the person in that document', doc ->> 'person'); END IF;
+    IF whose = door_me() THEN PERFORM door_owner(doc ->> 'owner');
+    ELSIF doc ->> 'owner' <> '' AND door_whose(doc ->> 'owner') NOT IN (whose, door_me()) THEN
+      PERFORM door_no('the name ' || (doc ->> 'owner'), door_whose(doc ->> 'owner')); END IF; END $$;
+
+CREATE FUNCTION door_tasks() RETURNS trigger LANGUAGE plpgsql AS $$
+  DECLARE me text := door_me(); new_ boolean := TG_OP = 'INSERT'; BEGIN
+    IF new_ THEN
+      IF NEW.person <> me THEN PERFORM door_no(NEW.id, NEW.person); END IF;
+      PERFORM door_id(NEW.id, '^(?!(G|REQ|I)-[0-9]+$)[A-Za-z0-9][A-Za-z0-9._-]*$');         -- nor one of a goal, REQ or idea: texts and notes know both by id
+    ELSE
+      IF OLD.person <> me AND NOT door_given(OLD.id) AND NOT (NEW.person = me AND EXISTS (       -- a plan one gave away and nobody took yet comes back
+          SELECT 1 FROM tasks t LEFT JOIN tasks o ON o.id = t.review_of JOIN tasks p ON p.id IN (t.id, t.plan_id, o.plan_id) AND p.kind = 'plan'
+            WHERE t.id = OLD.id AND p.doc #>> '{given,from}' = me AND coalesce(p.doc ->> 'owner', '') ~ '^$|(^|:)unknown$'
+              AND door_whose(coalesce(p.doc ->> 'owner', '')) = p.doc #>> '{given,to}')) THEN
+        PERFORM door_no(OLD.id, OLD.person); END IF;
+      IF NEW.person <> OLD.person THEN
+        IF me NOT IN (OLD.person, NEW.person) THEN PERFORM door_no(OLD.id, OLD.person); END IF;
+        IF (OLD.id, OLD.doc, OLD.state, OLD.plan_id, OLD.review_of, OLD.repo, OLD.owner) IS DISTINCT FROM
+           (NEW.id, NEW.doc, NEW.state, NEW.plan_id, NEW.review_of, NEW.repo, NEW.owner) THEN
+          PERFORM door_never(OLD.id || ' changes hands as it is, nothing else of it changes with that'); END IF;
+        PERFORM set_config('ccbridge.given', (coalesce(nullif(current_setting('ccbridge.given', true), ''), '[]')::jsonb || to_jsonb(OLD.id))::text, true);
+        RETURN NEW; END IF; END IF;
+    IF new_ OR (NEW.plan_id, NEW.doc -> 'plan') IS DISTINCT FROM (OLD.plan_id, OLD.doc -> 'plan') THEN
+      PERFORM door_task(NEW.plan_id), door_task(NEW.doc ->> 'plan'); END IF;
+    IF new_ OR (NEW.review_of, NEW.doc -> 'review_of') IS DISTINCT FROM (OLD.review_of, OLD.doc -> 'review_of') THEN
+      PERFORM door_task(NEW.review_of), door_task(NEW.doc ->> 'review_of'); END IF;
+    IF new_ OR (NEW.req_id, NEW.doc -> 'req') IS DISTINCT FROM (OLD.req_id, OLD.doc -> 'req') THEN
+      PERFORM door_wish(NEW.req_id), door_wish(NEW.doc ->> 'req'); END IF;
+    IF new_ OR (NEW.owner, NEW.doc -> 'owner', NEW.doc -> 'person') IS DISTINCT FROM (OLD.owner, OLD.doc -> 'owner', OLD.doc -> 'person') THEN
+      PERFORM door_doc(NEW.doc, NEW.person), door_doc(jsonb_build_object('owner', NEW.owner), NEW.person); END IF;
+    RETURN NEW; END $$;
+CREATE TRIGGER door BEFORE INSERT OR UPDATE ON tasks FOR EACH ROW WHEN (current_user = 'factory_door') EXECUTE FUNCTION door_tasks();
+
+CREATE FUNCTION door_jobs() RETURNS trigger LANGUAGE plpgsql AS $$
+  DECLARE me text := door_me(); BEGIN
+    IF TG_OP = 'INSERT' THEN
+      IF NEW.person <> me THEN PERFORM door_no(NEW.id, NEW.person); END IF;
+      PERFORM door_id(NEW.id, '^[A-Za-z0-9][A-Za-z0-9._-]*$');
+    ELSIF NEW.person <> OLD.person THEN                                     -- a queued one goes along with its task (`give`)
+      IF NOT door_given(OLD.task_id) OR OLD.state <> 'queued' OR OLD.doc <> NEW.doc THEN PERFORM door_no(OLD.id, OLD.person); END IF;
+      RETURN NEW;
+    ELSIF OLD.person <> me THEN PERFORM door_no(OLD.id, OLD.person); END IF;
+    PERFORM door_task(NEW.task_id), door_task(NEW.doc ->> 'task'), door_doc(NEW.doc, NEW.person);
+    RETURN NEW; END $$;
+CREATE TRIGGER door BEFORE INSERT OR UPDATE ON jobs FOR EACH ROW WHEN (current_user = 'factory_door') EXECUTE FUNCTION door_jobs();
+
+CREATE FUNCTION door_part() RETURNS trigger LANGUAGE plpgsql AS $$          -- a row that belongs to a task, job or REQ: the arguments name its columns
+  DECLARE me text := door_me(); r jsonb; col text; item text; BEGIN
+    FOREACH r IN ARRAY CASE TG_OP WHEN 'INSERT' THEN ARRAY[to_jsonb(NEW)] WHEN 'DELETE' THEN ARRAY[to_jsonb(OLD)] ELSE ARRAY[to_jsonb(OLD), to_jsonb(NEW)] END LOOP
+      FOREACH col IN ARRAY TG_ARGV LOOP
+        item := r ->> col;
+        IF col IN ('owner', 'item_id', 'req_id') AND NOT EXISTS (SELECT 1 FROM tasks WHERE id = item UNION ALL SELECT 1 FROM reqs WHERE id = item
+            UNION ALL SELECT 1 FROM goals WHERE id = item UNION ALL SELECT 1 FROM ideas WHERE id = item) THEN
+          PERFORM door_never(format('%s has no row %s', TG_TABLE_NAME, item)); END IF;
+        IF col = 'job_id' THEN PERFORM door_job(item); ELSE PERFORM door_task(item), door_wish(item); END IF;
+      END LOOP;
+      IF TG_OP = 'INSERT' THEN PERFORM door_actor(r ->> 'actor'); END IF;
+      IF r ->> 'person' <> me AND NOT coalesce(door_given(r ->> 'task_id'), false) THEN PERFORM door_no('that row of ' || TG_TABLE_NAME, r ->> 'person'); END IF;
+    END LOOP;
+    RETURN CASE TG_OP WHEN 'DELETE' THEN OLD ELSE NEW END; END $$;
+CREATE TRIGGER door BEFORE INSERT ON texts FOR EACH ROW WHEN (current_user = 'factory_door') EXECUTE FUNCTION door_part('owner');
+CREATE TRIGGER door BEFORE INSERT ON notes FOR EACH ROW WHEN (current_user = 'factory_door') EXECUTE FUNCTION door_part('owner');
+CREATE TRIGGER door BEFORE INSERT ON decisions FOR EACH ROW WHEN (current_user = 'factory_door') EXECUTE FUNCTION door_part('task_id');
+CREATE TRIGGER door BEFORE INSERT OR UPDATE ON findings FOR EACH ROW WHEN (current_user = 'factory_door') EXECUTE FUNCTION door_part('review_id', 'task_id');
+CREATE TRIGGER door BEFORE INSERT OR UPDATE ON routes FOR EACH ROW WHEN (current_user = 'factory_door') EXECUTE FUNCTION door_part('task_id');
+CREATE TRIGGER door BEFORE INSERT OR UPDATE ON bg_runs FOR EACH ROW WHEN (current_user = 'factory_door') EXECUTE FUNCTION door_part('req_id');
+CREATE TRIGGER door BEFORE DELETE ON holds FOR EACH ROW WHEN (current_user = 'factory_door') EXECUTE FUNCTION door_part('job_id');
+CREATE TRIGGER door BEFORE INSERT OR UPDATE ON names FOR EACH ROW WHEN (current_user = 'factory_door') EXECUTE FUNCTION door_part('item_id');
+
+CREATE FUNCTION door_number() RETURNS trigger LANGUAGE plpgsql AS $$        -- P7 is one plan of a repository, and nobody uses the numbers up
+  BEGIN
+    IF EXISTS (SELECT 1 FROM names WHERE kind = 'plan' AND n = NEW.n AND path IS NOT DISTINCT FROM NEW.path AND item_id <> NEW.item_id)
+      OR NEW.n > 100 + (SELECT coalesce(max(n), 0) FROM names WHERE kind = 'plan') THEN PERFORM door_never(format('P%s is taken, or far from the next short number', NEW.n)); END IF;
+    RETURN NEW; END $$;
+CREATE TRIGGER door_number BEFORE INSERT OR UPDATE OF n ON names FOR EACH ROW WHEN (current_user = 'factory_door' AND NEW.kind = 'plan') EXECUTE FUNCTION door_number();
+
+CREATE FUNCTION door_wishes() RETURNS trigger LANGUAGE plpgsql AS $$        -- goals, reqs, ideas
+  DECLARE me text := door_me(); r jsonb := to_jsonb(NEW); BEGIN
+    IF TG_OP = 'UPDATE' AND OLD.person <> me THEN PERFORM door_no(OLD.id, OLD.person); END IF;
+    IF NEW.person <> me THEN PERFORM door_no(NEW.id, NEW.person); END IF;
+    IF TG_OP = 'INSERT' THEN PERFORM door_id(NEW.id, '^(G|REQ|I)-[1-9][0-9]*$'); END IF;
+    PERFORM door_doc(NEW.doc, NEW.person), door_owner(r ->> 'owner'), door_wish(r ->> 'goal_id'), door_wish(NEW.doc ->> 'goal');
+    RETURN NEW; END $$;
+CREATE TRIGGER door BEFORE INSERT OR UPDATE ON goals FOR EACH ROW WHEN (current_user = 'factory_door') EXECUTE FUNCTION door_wishes();
+CREATE TRIGGER door BEFORE INSERT OR UPDATE ON reqs FOR EACH ROW WHEN (current_user = 'factory_door') EXECUTE FUNCTION door_wishes();
+CREATE TRIGGER door BEFORE INSERT OR UPDATE ON ideas FOR EACH ROW WHEN (current_user = 'factory_door') EXECUTE FUNCTION door_wishes();
+
+CREATE FUNCTION door_messages() RETURNS trigger LANGUAGE plpgsql AS $$
+  BEGIN
+    IF NEW.sender = 'ccbridge' OR NEW.kind = 'system' AND NEW.sender <> door_me() || ':ccbridge' THEN PERFORM door_never('a message of ccbridge itself is never a caller''s'); END IF;
+    IF NEW.person <> door_me() THEN PERFORM door_no('that message', NEW.person); END IF;
+    IF NEW.doc ->> 'from' IS DISTINCT FROM NEW.sender OR NEW.doc ->> 'kind' IS DISTINCT FROM NEW.kind THEN PERFORM door_never('a message''s document names its sender and kind'); END IF;
+    PERFORM door_owner(NEW.sender), door_id(NEW.id, '^[A-Za-z0-9][A-Za-z0-9._-]*$');
+    RETURN NEW; END $$;
+CREATE TRIGGER door BEFORE INSERT ON messages FOR EACH ROW WHEN (current_user = 'factory_door') EXECUTE FUNCTION door_messages();
+
+CREATE FUNCTION door_events() RETURNS trigger LANGUAGE plpgsql AS $$
+  DECLARE me text := door_me(); BEGIN
+    IF TG_OP = 'INSERT' THEN
+      IF NEW.person <> me THEN PERFORM door_no('that event', NEW.person); END IF;
+      IF NEW.from_role NOT IN ('ve', 'orchestrator', 'eureka', 'builder', 'reviewer') OR NEW.from_role = 've' AND NEW.actor <> me THEN
+        PERFORM door_never(format('an event %s of %s is never a caller''s', NEW.kind, NEW.from_role)); END IF;
+      IF NEW.trust = 'ccbridge' THEN PERFORM door_never('only ccbridge itself writes an event with its own trust'); END IF;
+      IF NEW.at <> now() AND NEW.kind <> 'usage' OR NEW.at > now() THEN PERFORM door_never('an event is written when it happens'); END IF;
+      IF num_nonnulls(NEW.closed_at, NEW.closed_by) > 0 THEN PERFORM door_never('a new event is open'); END IF;
+      IF NOT (NEW.ref IS NULL OR NEW.ref ~ '^(ask|req-ask|log|mergeq-line):[0-9a-f]{32}$'      -- a name says a thing once: a caller takes none that is the core's or another's
+          OR NEW.kind = 'usage' AND coalesce(starts_with(NEW.ref, 'usage:' || NEW.job_id || ':'), false)
+          OR EXISTS (SELECT 1 FROM messages WHERE 'msg:' || id = NEW.ref AND person = me)) THEN
+        PERFORM door_never(format('the name %s of an event is never a caller''s', to_json(left(NEW.ref, 80)))); END IF;
+      IF EXISTS (SELECT 1 FROM repos WHERE key = NEW.repo AND person <> me) THEN PERFORM door_never('that is a private repository of somebody else'); END IF;
+      PERFORM door_actor(NEW.actor);
+    ELSIF OLD.closed_at IS NOT NULL OR OLD.kind NOT IN ('needs-ve', 'question', 'proposal') THEN PERFORM door_never('that event is not open');
+    ELSE PERFORM door_actor(nullif(NEW.closed_by, 'ended')); END IF;
+    PERFORM door_task(NEW.task_id), door_task(NEW.plan_id), door_job(NEW.job_id), door_wish(NEW.req_id);
+    RETURN NEW; END $$;
+CREATE TRIGGER door BEFORE INSERT OR UPDATE ON events FOR EACH ROW WHEN (current_user = 'factory_door') EXECUTE FUNCTION door_events();
+
+CREATE FUNCTION door_repos() RETURNS trigger LANGUAGE plpgsql AS $$         -- a shared one is everybody's
+  BEGIN
+    IF TG_OP = 'UPDATE' AND OLD.person <> door_me() THEN PERFORM door_no('the private repository ' || OLD.name, OLD.person); END IF;
+    IF NEW.person <> door_me() THEN PERFORM door_no('the private repository ' || NEW.name, NEW.person); END IF;
+    RETURN NEW; END $$;
+CREATE TRIGGER door BEFORE INSERT OR UPDATE ON repos FOR EACH ROW WHEN (current_user = 'factory_door') EXECUTE FUNCTION door_repos();
+
+CREATE FUNCTION door_people() RETURNS trigger LANGUAGE plpgsql AS $$
+  BEGIN IF OLD.id <> door_me() THEN PERFORM door_no('that row of people', OLD.id); END IF; RETURN NEW; END $$;
+CREATE TRIGGER door BEFORE UPDATE ON people FOR EACH ROW WHEN (current_user = 'factory_door') EXECUTE FUNCTION door_people();
+
+CREATE FUNCTION door_cursors() RETURNS trigger LANGUAGE plpgsql AS $$       -- a reader's place begins with its person
+  DECLARE reader text := CASE TG_OP WHEN 'DELETE' THEN OLD.reader ELSE NEW.reader END; BEGIN
+    IF NOT starts_with(reader, door_me() || '/') THEN PERFORM door_no('the place ' || reader, split_part(reader, '/', 1)); END IF;
+    RETURN CASE TG_OP WHEN 'DELETE' THEN OLD ELSE NEW END; END $$;
+CREATE TRIGGER door BEFORE INSERT OR UPDATE OR DELETE ON cursors FOR EACH ROW WHEN (current_user = 'factory_door') EXECUTE FUNCTION door_cursors();
+
+CREATE FUNCTION door_kv() RETURNS trigger LANGUAGE plpgsql AS $$            -- each kind of document by its key; one that is not here is the core's
+  DECLARE me text := door_me(); k text; e text; was jsonb := 'null'; now_ jsonb := 'null'; BEGIN
+    IF TG_OP <> 'INSERT' THEN k := OLD.key; was := OLD.doc; END IF;
+    IF TG_OP <> 'DELETE' THEN k := NEW.key; now_ := NEW.doc; END IF;
+    IF starts_with(k, me || '/') THEN NULL;
+    ELSIF k IN ('orch.status', 'billing.eureka', 'eureka.sched', 'eureka.sched_ended', 'eureka.sched_closed') THEN       -- everybody's in one: by entry
+      IF jsonb_typeof(was) <> 'object' THEN was := '{}'; END IF;
+      IF jsonb_typeof(now_) NOT IN ('object', 'null') THEN PERFORM door_never(k || ' has an entry for each'); END IF;
+      IF jsonb_typeof(now_) <> 'object' THEN now_ := '{}'; END IF;
+      FOR e IN SELECT x FROM jsonb_object_keys(was || now_) x WHERE was -> x IS DISTINCT FROM now_ -> x LOOP
+        IF k = 'orch.status' THEN PERFORM door_owner(e);
+        ELSIF NOT starts_with(e, me || '/') THEN PERFORM door_no(format('%s in %s', e, k), split_part(e, '/', 1)); END IF;
+      END LOOP;
+    ELSIF starts_with(k, 'eureka.pane_wait.') THEN
+      IF coalesce(was ->> 'person', me) <> me OR coalesce(now_ ->> 'person', me) <> me THEN PERFORM door_no(k, coalesce(was ->> 'person', now_ ->> 'person')); END IF;
+    ELSIF k IN ('orch.headsup', 'pause.models', 'stopall.notrec', 'stray_ack') OR starts_with(k, 'ab.') THEN NULL;      -- the machine's: whoever looks writes what they saw
+    ELSE PERFORM door_never(k || ' is ccbridge''s own or another person''s document'); END IF;
+    RETURN CASE TG_OP WHEN 'DELETE' THEN OLD ELSE NEW END; END $$;
+CREATE TRIGGER door BEFORE INSERT OR UPDATE OR DELETE ON kv FOR EACH ROW WHEN (current_user = 'factory_door') EXECUTE FUNCTION door_kv();
+
+GRANT SELECT ON tasks, holds, resources, texts, notes, decisions, findings, names, goals, reqs, ideas, bg_runs, merge_batches, merge_queue, messages, events,
+  routes, repos, people, cursors, counters, kv TO factory_door;
+GRANT SELECT (id, task_id, kind, state, priority, wants, amounts, host, cwd, runner_pid, runner_start, now_text, now_at, doc, result, version, created,
+  claimed, ended, person) ON jobs TO factory_door;
+GRANT INSERT (id, kind, title, state, repo, plan_id, review_of, req_id, owner, priority, beacon_run, ended, person, doc, created, updated),
+  UPDATE (kind, title, state, repo, plan_id, review_of, req_id, owner, priority, beacon_run, started, ended, hidden_at, hidden_why, person, doc, version, updated)
+  ON tasks TO factory_door;
+GRANT INSERT (id, task_id, kind, state, wants, host, cwd, spool_key, doc, person, created),
+  UPDATE (state, doc, result, ended, cwd, runner_pid, runner_start, person, version) ON jobs TO factory_door;
+GRANT DELETE ON holds TO factory_door;
+GRANT INSERT (owner, name, rev, body, sha256, locked, actor, at) ON texts TO factory_door;
+GRANT INSERT (owner, book, at, actor, body) ON notes TO factory_door;
+GRANT INSERT (task_id, step, kind, req_id, reason, actor, at, doc) ON decisions TO factory_door;
+GRANT INSERT (review_id, id, task_id, severity, state, title, doc), UPDATE (state, doc) ON findings TO factory_door;
+GRANT INSERT (item_id, kind, n, parent, title, path, doc, created), UPDATE (n, parent, title, doc) ON names TO factory_door;
+GRANT INSERT (id, state, title, person, doc, created, updated), UPDATE (state, title, doc, version, updated) ON goals, ideas TO factory_door;
+GRANT INSERT (id, state, title, goal_id, key, owner, repo, person, doc, created, updated),
+  UPDATE (state, title, goal_id, key, owner, repo, doc, version, updated) ON reqs TO factory_door;
+GRANT INSERT (req_id, name, state, host, pid, person, doc, updated), UPDATE (state, host, pid, doc, updated) ON bg_runs TO factory_door;
+GRANT INSERT (id, at, sender, recipients, reply_to, kind, urgent, relay_turn, doc, person) ON messages TO factory_door;
+GRANT INSERT (at, kind, from_role, to_role, actor, trust, level, repo, plan_id, task_id, job_id, req_id, person, text, ref, reply_to, tokens_in, tokens_cached,
+  tokens_out, cost_usd, work_ms, wait_ms, model), UPDATE (closed_at, closed_by) ON events TO factory_door;
+GRANT INSERT (task_id, attempt, doc, chosen, chosen_by, reason, person), UPDATE (used, ended, passed, first_try, rounds, tokens, cost_usd, work_ms)
+  ON routes TO factory_door;
+GRANT INSERT (key, path, name, doc), UPDATE (path, name, doc, person) ON repos TO factory_door;
+GRANT UPDATE (git_name, git_mail, version) ON people TO factory_door;
+GRANT INSERT (reader, doc, at), UPDATE (doc, last_tx, last_id, at), DELETE ON cursors TO factory_door;
+GRANT INSERT (key, doc, version, updated), UPDATE (doc, version, updated), DELETE ON kv TO factory_door;
+```
 
 ```sql step 10
 ALTER TABLE people                                     -- who calls: `account`; the kernel names it to the board
@@ -1271,7 +1557,7 @@ today's file code beside its own. A step's number is its name; the order is the 
 | 7b | first half: messages, cursors, `orch.status`, `orch.headsup`; second half: the other single documents (`kv`), Eureka's too | new `store_kv.py`, `store_messages.py`, `orch_files.py`; first half: `orch_comm.py`, `orch_nextplan.py`, `orch_take.py`, `orch_headsup.py`, `orch_aware.py`, `plan_notice.py`, `overview_watch.py`, `overview_relay.py`, `watch_cursor.py`, `cli_rules.py`, `cli_orch.py`, `cli_watch.py`; second half: `store_brake.py`, `stopall_items.py`, `eureka_docs.py`, `pause*.py`, `stopall.py`, `stopall_parts.py`, `reqbg_stopall.py`, `launchlog.py`, `jobstray.py`, `ab_experiment.py`, `eureka_sched.py`, `eureka_release.py`, `eureka_guard.py`, `billing.py` | 1b | C |
 | 8 | Barman on `/backup`, its timer, the first restore drill; the freeze in every write path; import, export, proofs; tests, both directions: a running job or batch refuses and leaves no marker, one that ends meanwhile keeps its end, a waiting spool file is in the export, a bad one stops; import on the Linux workstation, then the Mac; `store=on` | new `store_import.py`, `store_files.py`, `store_fates.py`, `store_quiet.py`, `store_load.py`, `store_load_more.py`, `store_foreign.py`, `store_export.py`, `store_freeze.py`, `cli_store_move.py` (8a, built), `store_off.py`, `store_back.py`, `store_again.py`, `store_rows.py` (8b, built), and for the backup (8c, built) `store_backup.py`, `store_drill.py`, `autostart_timers.py`, `deploy/postgres/barman/*`; `cli_store.py`, and the guard's one line where a file is written | 2-7b | A |
 | 9 | two weeks later: the file code and `store=off` go; request lines out of `graph-server.log` | the modules above | 8 | A |
-| 10 | **the split**, still in **one** account: terminal server and board are two servers and the person is an argument in every request and cache key (both **built** 26 Dec: `term_server.py`, `term_start.py`, `boardforward.py`, `boardpeople.py`, `webpeople.py`; the board starts the terminal server, no unit of its own; "Mine / All" and 403 on the pages); open: core and runner two services of Ve's; commands go through the door; `plan give` between two runners (the command and the right to change only what is one's own: stage **names**); sign-in per person, approvals (`sql step 10`, schema version 5); the check for workers in three parts; what 3.2 lists per person; tested with two accounts in a container | new `store_door.py`, `person_runner.py`, `term_server.py`, `deploy/factory/*`; `orch_base.py`, `orch_board.py`, `cli_ledger.py`, `cli_tasks.py`, `cli_merge.py`, `store.py`, `store_people.py`, `store_schema.py`, `runner.py`, `recover.py`, `pause*.py`, `stopall.py`, `graphserver.py`, `webruns.py`, `webterm.py`, `termauth.py`, `termws.py`, `cli_plans.py` | 4, 8 | B |
+| 10 | **the split**, still in **one** account: terminal server and board are two servers and the person is an argument in every request and cache key (both **built** 26 Dec: `term_server.py`, `term_start.py`, `boardforward.py`, `boardpeople.py`, `webpeople.py`; the board starts the terminal server, no unit of its own; "Mine / All" and 403 on the pages); commands, panes and rounds through the door, behind config `door` (**built** 26 Dec: `store_door*.py`, "The door, as built" in 3.2); open: core and runner two services of Ve's; `plan give` between two runners (the command and the right to change only what is one's own: stage **names**); sign-in per person, approvals (`sql step 10`, the next free schema version); the check for workers in three parts; what 3.2 lists per person; tested with two accounts in a container | `store_door*.py` (built), new `person_runner.py`, `term_server.py`, `deploy/factory/*`; `orch_base.py`, `orch_board.py`, `cli_ledger.py`, `cli_tasks.py`, `cli_merge.py`, `store.py`, `store_people.py`, `store_schema.py`, `runner.py`, `recover.py`, `pause*.py`, `stopall.py`, `graphserver.py`, `webruns.py`, `webterm.py`, `termauth.py`, `termws.py`, `cli_plans.py` | 4, 8 | B |
 | 11 | **the core's own account** (5.1): core to `factory` with its programs in `/srv/factory/app/`, `factory update`, shared repositories and their deploy keys, `ccb-helper`, Ve's everyday account out of the administrator groups, schema version 6; an hour with two accounts in a throw-away machine; **then the second person** | new `store_move.py`, `ccb_helper.py`; `box.py`, `cli_store.py`, `cli_parser.py`, `cli_admin.py`, `config.py`, `store_schema.py`, `worktree.py`, `mergeq.py`, `mergeq_patch.py`, `orch_finish.py`, `ntfy.py` | 10 | A |
 
 At once: 1 and 2; then 1b and 3; then 5; then the stages below; then 6, 7a and 7b; then 4. After that 8, 10, 11, one by one; 9 whenever its two weeks are over; Temporal's trial last. Step 1 stays as it is built. Steps side by side share no file, step 4 needs every step that fills a table its queries read, and
@@ -1284,7 +1570,7 @@ Ve has a rootless Docker, the runner starts the containers of jobs in it (`ccbri
 
 **Names, as built** (`orch_ident.py` parses and writes them, `orch_person.py` says whose a plan or task is):
 
-- One written form per name: `ve:app:x` is stored as `app:x`. `app` and `repo` can be no person's id (`repo:x` is a message's target).
+- One written form per name: `ve:app:x` is stored as `app:x`. `app`, `repo` and `ccbridge` can be no person's id (`repo:x` is a message's target; `bo:ccbridge` signs what ccbridge says on Bo's behalf, 3.2).
 - Whose process it is: the row in `people`; with `store=off` the config key `person`. If that cannot be read the command fails: it is never taken for the first person.
 - A plan or task made in another person's plain shell has the owner `<person>:unknown`.
 - Messages to `all` and `repo:<name>` reach the orchestrators of everybody; each has an own read mark.

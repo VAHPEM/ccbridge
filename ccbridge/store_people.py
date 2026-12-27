@@ -11,7 +11,7 @@ import json
 import os
 import pwd
 
-from . import config, orch_base, orch_ident, repoid, store, store_repos
+from . import config, orch_base, orch_ident, repoid, store, store_door_client, store_door_rights, store_repos
 
 # take a queued job, if a slot of its person's share or an idle one is free and each thing it wants has room for the amount (2.2)
 CLAIM = r"""
@@ -58,14 +58,19 @@ def people(tx):
 
 
 def me(tx):
-    """The id of the person this process works for: the only one there is, or the one whose Linux account runs it."""
+    """The id of the person this process works for (in the core: the door's caller): the only one there is, or the one whose Linux account runs it."""
+    return caller(tx, (orch_ident.acts_for() or (os.getuid(),))[0])
+
+
+def caller(tx, uid):
+    """The id of the person whose Linux account `uid` is; the only one there is may have no account on record, then it is this process's."""
     active = [p for p in people(tx) if p["state"] == "active"]
-    if len(active) == 1 and active[0]["account"] is None:
+    if len(active) == 1 and active[0]["account"] is None and uid == os.getuid():
         return active[0]["id"]
     try:
-        login = pwd.getpwuid(os.getuid()).pw_name
+        login = pwd.getpwuid(uid).pw_name
     except KeyError:
-        login = str(os.getuid())
+        login = str(uid)
     for p in active:
         if p["account"] == login:
             return p["id"]
@@ -161,7 +166,8 @@ def old_authors(tx, had):
 
 def writer(what):
     """(a writer, the caller's id) for a command about `what`; refused in a worker and while the store is off."""
-    orch_base.refuse_inside_worker()
+    if store._local.joined is None:             # as `store.writer`: the door has looked at its caller, not at the core
+        orch_base.refuse_inside_worker()
     if not store.enabled():
         raise orch_base.OrchestratorError(f"the store is off (config store=off), {what} are kept only in it: nothing was changed")
     with store.reader() as r:
@@ -298,6 +304,7 @@ def give(tx, plan, to, by):
     if shut:
         raise store.StoreError(f"{shut['name']} is private to {shut['whose']}, who has to run ccbridge repo share {shut['name']} first: "
                                "nothing was changed")
+    store_door_rights.gives(tx, plan)
     tx.run(GIVE, {"plan": plan, "to": to})
     _note(tx, by, f"plan {'taken over from ' + row['name'] if by == to else 'given to ' + new['name']}", repo=row["repo"], plan_id=plan)
     return True
@@ -371,7 +378,8 @@ def put_back(tx, moved, by):
             tx.run("UPDATE repos SET path = %(path)s, name = %(name)s, doc = %(doc)s WHERE key = %(key)s",
                    {"path": r["path"], "name": r["name"], "key": r["key"], "doc": r["doc"]})
     for t in moved["tasks"]:
-        tx.run("UPDATE tasks SET repo = %(repo)s, updated = %(updated)s, version = version + 1 WHERE id = %(id)s", t)
+        tx.run("UPDATE tasks SET repo = %(repo)s, updated = %(updated)s, version = version + 1 WHERE id = %(id)s AND repo = %(key)s",
+               dict(t, key=moved["key"]))
     if moved["row"]:
         _note(tx, by, f"{moved['row']['name']}: not renamed to {moved['name']} after all", repo=moved["key"])
 
@@ -381,14 +389,19 @@ def rename_refusal(old, new):
     folders is somebody else's private repository; else None."""
     if store.enabled():
         try:
-            with store.reader() as r:
-                who = me(r)
-                for row in (_repo(r, old, ""), _repo(r, new, "")):
-                    if row:
-                        _not_anothers(r, row, who)
+            nobody_elses([old, new])
         except store.StoreError as e:
             return str(e)
     return None
+
+
+def nobody_elses(paths):
+    """StoreError when one of these folders is somebody else's private repository."""
+    with store.reader() as r:
+        who = me(r)
+        for row in [_repo(r, p, "") for p in paths]:
+            if row:
+                _not_anothers(r, row, who)
 
 
 def asks():
@@ -410,8 +423,8 @@ def renamed(old, new, undos, asked=None):
         if not sent:
             return
         try:
-            with w.transaction() as tx:
-                if w._saved(tx, sent[0]):
+            if w.saved(sent[0]):
+                with w.transaction() as tx:
                     put_back(tx, sent[1], who)
         except store.StoreError as e:
             raise store.StoreError(f"the store may have {os.path.basename(old)} as {new} now ({e}); if it was private, run "
@@ -419,4 +432,7 @@ def renamed(old, new, undos, asked=None):
     undos.append(undo)
     with w.transaction() as tx:
         moved = move_repo(tx, old, new, who)
-        sent.extend((tx.one("SELECT pg_current_xact_id()::text AS x")["x"], moved))
+        sent.extend((tx.at_core or tx.xid(), moved))
+
+
+store_door_client.wrap(globals())

@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
 """The small world of the `test_nextplan_*` files: a temporary home with the store off and on, fake panes, plans whose ledger
 is a graph.json, goals. No real pane, board or plan."""
+import contextlib
 import json
 import os
 import time
@@ -8,7 +9,7 @@ import time
 import pytest
 from store_both import BOTH, setting
 
-from ccbridge import config, eureka_store, orch_base, orch_comm, orch_ident, orch_nextplan, orch_owner, proctree, tasks
+from ccbridge import config, eureka_store, orch_base, orch_comm, orch_ident, orch_nextplan, orch_owner, proctree, store_door_switch, tasks
 
 ME, OTHER, THIRD = "repoA/p1", "repoA/p2", "repoA/p3"
 HOUR = 3600.0
@@ -35,7 +36,12 @@ class World:
         src = "pane" if "/" in who else "unknown" if who == orch_ident.UNKNOWN else "as"
         self.mp.setattr(orch_ident, "whoami", lambda: (who, self.repo if src == "pane" else None, src))
 
-    def plan(self, title, owner=OTHER, steps=("todo",), quiet=2 * HOUR, repo="repoA", questions=(), **data):
+    def plan(self, title, owner=OTHER, *args, **more):
+        """`_plan`. Another person's is made by the core: at the store's door nobody but they themselves can make one."""
+        with store_door_switch.core_thread() if ":" in owner else contextlib.nullcontext():
+            return self._plan(title, owner, *args, **more)
+
+    def _plan(self, title, owner, steps=("todo",), quiet=2 * HOUR, repo="repoA", questions=(), **data):
         """An open plan whose ledger has `steps` (statuses of P1, P2, ...); `quiet`: seconds since anything of it changed."""
         self.n += 1
         r, run = str(self.tmp / repo), self.tmp / "runs" / f"run{self.n}"

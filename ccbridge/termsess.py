@@ -199,7 +199,7 @@ def start(key, repo_path, pane, *, fresh=False, cols=80, rows=24, command=None, 
     and `restart` (passed to the launcher), and `asked`: when the old session asked Ve what he has not answered yet
     (started.json `asked_at`: the new session's first hook takes it over, `termhook`). started.json `own_turn`: the
     session begins with a message of ccbridge's own (`restart`): that turn is no news for Ve (`termidle`)."""
-    from . import stopall, termrepos
+    from . import accounts, stopall, termrepos
     if kind(pane) != "shell" and (halt := stopall.line()):    # Stop all: no Claude Code / Eureka pane starts
         raise TermError(halt)
     renaming = getattr(termrepos, "renaming", None)       # a stand-in termrepos (tests) may lack it
@@ -225,6 +225,12 @@ def start(key, repo_path, pane, *, fresh=False, cols=80, rows=24, command=None, 
             if prelude is not None and kind(pane) == "claude" and termclose.closed(d):
                 raise TermError("the pane was closed meanwhile: not started again")
             sock = sock_path(d)
+            account = None
+            if kind(pane) != "shell":
+                try:            # a conversation of another Claude account becomes a new one
+                    account, fresh, restart, prelude = accounts.pane_start(repo_path, eureka_ids.norm(pane), d, fresh, restart, prelude, asked)
+                except accounts.AccountError as e:
+                    raise TermError(str(e)) from e
             choice = {k: v for k, v in prefs_in(d).items() if v}     # only what was chosen (fakes take no kwargs)
             choice.update({"restart": restart} if restart else {})
             fp = None
@@ -232,6 +238,7 @@ def start(key, repo_path, pane, *, fresh=False, cols=80, rows=24, command=None, 
                 from . import termrestart
                 fp = termrestart.fingerprint(os.path.realpath(str(repo_path)), eureka_ids.norm(pane))
             cmd = (command or pane_command)(str(repo_path), eureka_ids.norm(pane), fresh=bool(fresh), **choice)
+            told = accounts.pane_started(cmd, account)
             _drop_fork(d)
             # started.json stays until it is replaced: without state.json it says "not closed" (`termclose.closed`)
             for name in ("state.json", "s", "replay.bin", "role.json", "activity.json", "input.json",
@@ -252,7 +259,7 @@ def start(key, repo_path, pane, *, fresh=False, cols=80, rows=24, command=None, 
                 ptyhost.write_json(str(d / "started.json"), {"model": _flag(cmd["argv"], "--model"),
                                                              "effort": _flag(cmd["argv"], "--effort"), "key": key,
                                                              "repo": real, "pane": eureka_ids.norm(pane),
-                                                             "rules": fp, **extra})
+                                                             "rules": fp, **told, **extra})
             ptyhost.write_json(str(d / "spec.json"), {"argv": list(cmd["argv"]), "cwd": cmd["cwd"],
                                                       "env": dict(cmd["env"]), "sock": sock,
                                                       "repo": os.path.realpath(str(repo_path)),

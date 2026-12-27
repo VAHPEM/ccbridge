@@ -19,7 +19,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from . import launchlog, proctree
+from . import accounts, launchlog, proctree
 
 PREFIX = "ccbridge read -- "
 WRAPPERS = launchlog.PREFIX | {"timeout", "gtimeout", "stdbuf", "ionice", "setsid", "xargs", "doas", "caffeinate", "chrt", "taskset"}
@@ -85,7 +85,7 @@ def settings(meta, cwd):
     """-> [(settings, folder its `/path` rules start at, its hooks count for this session)]"""
     m = _managed()
     paths = [(p, m, True) for p in [m / "managed-settings.json", *sorted((m / "managed-settings.d").glob("*.json"))]]
-    user = Path(os.environ.get("CLAUDE_CONFIG_DIR") or os.path.expanduser("~/.claude"))
+    user = accounts.session_dir()           # we run inside the session this is about
     paths.append((user / "settings.json", user, True))
     own = projects(meta)
     own += [x for x in map(_main_checkout, own) if x]

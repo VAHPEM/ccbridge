@@ -95,8 +95,8 @@ def check_env(cfg, t):
     bhome, _bpy = beacon_paths(cfg)
     if t.data.get("mode") == "plan":
         return ledgerio.helper_env(bhome)
-    from .runner import child_env
-    env = child_env()
+    from . import accounts, runner
+    env = accounts.env_for(accounts.of(t.data.get("repo")), runner.child_env())
     run = t.data.get("beacon_run") or ""
     env.update(BEACON_RUN=run, BEACON_WATCHDOG="1")                      # beacon watch, for its session
     env.update(PYTHONPATH=os.path.abspath(bhome), BEACON_RUN=run,           # the MCP config's env block

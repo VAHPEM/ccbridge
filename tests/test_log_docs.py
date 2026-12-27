@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""`ccbridge log` is documented: README's own section, docs/ARCHITECTURE.md rows, the file map's and the invariant
+"""`ccbridge log` is documented: README's own section, the headings of docs/map/, the short map's and the invariant
 that `ccbridge log` and `ccbridge read` are the commands a worker may run (`log` writes only ~/.ccbridge/logs/, never read as
 instructions)."""
 import unittest
@@ -32,10 +32,14 @@ class LogDocs(unittest.TestCase):
             self.assertNotIn(gone, read("README.md"))
 
     def test_log_docs_architecture_rows(self):
-        rows = [ln for ln in read("docs/ARCHITECTURE.md").splitlines() if ln.startswith("| `ccbridge/")]
+        heads = {}
+        for f in sorted((ROOT / "docs" / "map").glob("*.md")):
+            for part in f.read_text(encoding="utf-8").split("\n## ")[1:]:
+                head, _, body = part.partition("\n")
+                heads[head] = body
         for m in MODULES:
-            self.assertTrue(any(f"`{m}`" in r.split(" | ")[0] or f"/{m}`" in r.split(" | ")[0] for r in rows), m)
-        mast = [ln for ln in read("docs/ARCHITECTURE.md").splitlines() if ln.startswith("| `~/ccbridge-mast`")]
+            self.assertTrue(any(f"`{m}`" in h or f"/{m}`" in h for h in heads), m)
+        mast = [b for h, b in heads.items() if h.startswith("`~/ccbridge-mast`")]
         self.assertTrue(mast and "`logmast`" in mast[0], mast)          # the Mast stream's module: the plugin repo
         inv = section(read("docs/ARCHITECTURE.md"), "\n## Invariants in full")
         self.assertIn("`ccbridge log` and `ccbridge read` are the commands a worker may run", inv)

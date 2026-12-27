@@ -238,9 +238,10 @@ def needs_of(run, g, t, held=None):
         return []
     base = {"run": run["id"], "project": run["project"]}
     out = []
-    ve = t["d"].get("needs_ve")
-    if isinstance(ve, dict) and _str(ve.get("question")).strip() and not ve.get("answered"):       # answered: the pane's turn (`askq_wait`)
-        out.append(dict(base, kind="decision", node=None, text=_cut(_str(ve.get("question"))), who="ve"))
+    from . import webask                  # late: the queue's modules read runs too
+    asked = webask.question(t["d"])
+    if asked:
+        out.append(dict(base, kind="decision", node=None, text=_cut(asked[0]), who="ve"))
     base = dict(base, who="orchestrator")
     for q in _list(g.get("questions")) if isinstance(g, dict) else []:
         if isinstance(q, dict):
@@ -397,6 +398,8 @@ def _runs_doc(root, board, now, person):
         runs.append(run)
         helpers[run["id"]] = h
         needs += needs_of(run, g, t, held)
+    from . import webask                  # late: the queue's modules read runs too
+    needs = webask.Asks(person).into(needs, {t["id"]: run for run, _g, t in rows})      # the queue's questions: the one list of every page
     repos = repos_of(runs, helpers, needs, now, registry())
     ps = {}                               # a project's plans in `names.plans_order`, per folder newest first
     for r in runs:

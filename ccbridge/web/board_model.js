@@ -127,7 +127,7 @@
       case "proposal": return "Proposed problem" + node + ": " + t;
       case "finish": return "Ready to finish: " + t;
       case "job_ended": return "Job ended: " + t;
-      case "decision": return "Your decision: " + t;
+      case "decision": return n.ask ? n.text : "Your decision: " + t;
       default: return "Waiting: " + t;
     }
   }

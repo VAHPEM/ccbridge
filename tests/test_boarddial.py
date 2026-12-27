@@ -22,7 +22,7 @@ sys.path[:0] = [str(ROOT), str(ROOT / "tests")]
 from board_http import on_thread  # noqa: E402
 from term_helpers import ServerBase, WSClient, wait_until  # noqa: E402
 
-from ccbridge import boarddial, boardsock, cli_app, orch_base, orchestrator, proctree  # noqa: E402
+from ccbridge import boarddial, boardsock, cli_app, orch_base, orchestrator, proctree, webask  # noqa: E402
 from ccbridge.boarddial import CHUNK, CREDIT, DATA, END, HEAD, HELLO, OPEN, RESET, STREAMS, WINDOW  # noqa: E402
 
 LINUX = unittest.skipUnless(proctree._linux(), "the board's socket is Linux only")
@@ -356,8 +356,8 @@ class Command(ServerBase):
     def test_dial_without_a_board_says_so_and_starts_none(self):
         self.srv.shutdown()
         self.srv.server_close()
-        with mock.patch.object(orchestrator, "refuse_inside_worker"):
-            rc, err = self.dial()
+        with mock.patch.object(orchestrator, "refuse_inside_worker"), mock.patch.object(webask, "refusal", return_value=None):
+            rc, err = self.dial()                                  # as from Ve's shell: this suite may run under a job
         self.assertEqual(rc, 1)
         self.assertIn("starts none", err)
 

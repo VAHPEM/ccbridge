@@ -10,7 +10,7 @@
 - **The import may have switched the store on** between somebody's choice and the write: a write of a file whose rows the store has now is refused
   (`_moved`), whoever makes it. `whole`: a function that takes the lock before it chooses, so its choice holds until it is done.
 - **What acts outside this home first** (a merge, a removed worktree, beacon's ledger) is `whole` too: else it is refused after it acted.
-- **What goes on** (`free`): `term/`, `store/` itself, what the board server and a boot say about themselves, a file outside this home. Those files stay files.
+- **What goes on** (`free`): `term/`, the Claude accounts (each start of a pane asks them), `store/` itself, what the board server and a boot say about themselves, a file outside this home. Those files stay files.
   `public/` too (`store_public`, each round of `store_live`): copies made from rows, never read back. The board's kept pages are in its memory only.
 - **The spool** (`store_live`, each second): its rows go in by a transaction, so they are refused like any other; the files wait in `spool/` for the end.
 
@@ -31,8 +31,8 @@ MARKER, LOCK = "freeze", "freeze.lock"
 OFF = "ccbridge store off"      # `why` of the way back's marker
 WAIT = 30.0                     # seconds the import waits for the writes under way
 POLL = 0.05
-FREE = ("term", "store", "run", "app", "public", "boot.json", "boot.lock", "clean_stop.json", "graph-server.start.json", "graph-server.kick.json",
-        "graph-server.pid", "graph-server.lock", "graph-server.log")       # first part of a path under H
+FREE = ("term", "accounts", "accounts.json", "accounts.lock", "store", "run", "app", "public", "boot.json", "boot.lock", "clean_stop.json",
+        "graph-server.start.json", "graph-server.kick.json", "graph-server.pid", "graph-server.lock", "graph-server.log")       # first part of a path under H
 
 
 class _Mine(threading.local):

@@ -1,8 +1,8 @@
 # File map
 
 One row per group of files: what each module is for. Nothing loads this file by itself: look a name up with
-`rg -n NAME docs/MAP.md`. The row with every name, seam and test: `docs/ARCHITECTURE.md`, "File map (full)".
-A new `ccbridge/*.py` gets a row here and there, one in `macos/` here and in `docs/macos/ARCHITECTURE.md` (`tests/test_claude_md.py`).
+`rg -n NAME docs/MAP.md`. Every name, seam and test, a heading per module: `docs/map/<area>.md` (`rg -n NAME docs/map/`).
+A new `ccbridge/*.py` gets a row here and a heading there, one in `macos/` a row here and in `docs/macos/ARCHITECTURE.md` (`tests/test_claude_md.py`).
 
 | file (in `ccbridge/` unless a path) | role |
 |---|---|
@@ -13,6 +13,7 @@ A new `ccbridge/*.py` gets a row here and there, one in `macos/` here and in `do
 | `cli_ledger.py` | `questions`, `answer`, `verify`, `accept`, `reject` ... |
 | `cli_board.py` `cli_admin.py` | `resources`, `board`, `tick`; `config`, `doctor`, `cleanup` |
 | `cli_stray.py` `cli_frozen.py` | `stray`; `refresh-frozen` |
+| `accounts.py` `cli_account.py` | which Claude account a repository uses, its folder, `env_for` of each start; `account list/add/use/remove`, doctor's login rows |
 | `cli_app.py` `deskapp.py` `deskapp_win.py` `deskapp_scheme.py` `deskapp_panes.py` `deskapp_route.py` `deskapp_install.py` `cli_autostart.py` `autostart_linux.py` `boarddial.py` | `app`: Linux window, its requests and panes over the socket, `app open`, `app dial`; `serve`, `autostart` |
 | `orchestrator.py` `orch_base.py` | facade: every `orch_*` name; `refuse_inside_worker`, `ledger_op` |
 | `orch_tasks.py` `orch_labback.py` | lifecycle; a task gives its lab access back |
@@ -90,6 +91,7 @@ A new `ccbridge/*.py` gets a row here and there, one in `macos/` here and in `do
 | `store_backup.py` `store_older.py` `store_drill.py` `autostart_timers.py` | the store's backup: Barman, dump, doctor's rows; a server older than its backup; restore drill; timers |
 | `store_off.py` `store_back.py` `store_again.py` `store_rows.py` | `store off`, the way back; the old layout of a store in use; what the import after it takes in; rows in and out of the tables, for both |
 | `boardfacts.py` `plan_notice.py` | Home's facts; notices |
+| `webask.py` | Ve's questions on the board: the one list, the answer, who may send it |
 | `box.py` `box_bind.py` `box_check.py` `box_job.py` `box_login.py` `box_seal.py` `labside.py` `lab_relay.py` | the box: workers, verifies, suites; lab beside it; off |
 | `ccbridge/web/` | board; pages `home.js` `plans.js` `term.js` `eureka.js` `map.js` `machine.js`; Ctrl K `finder.js` |
 | `ccbridge/web/term_select.js` | drag to select and the copy key in a pane |

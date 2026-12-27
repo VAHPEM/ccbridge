@@ -48,6 +48,7 @@ dropped  -            overview/relayed\.lock
 file     -            overview/watch\.lock|overview-relay\.used|overview/home/.+
 table    cursor       watch/[^/]+\.json
 file     -            watch/[^/]+\.lock
+file     -            accounts\.(json|lock)|accounts/.+
 table    cards        rulecards\.json
 dropped  -            rulecards\.lock|repos\.json\.lock|names\.lock
 table    repos        repos\.json

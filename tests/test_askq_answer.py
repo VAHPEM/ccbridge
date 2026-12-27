@@ -10,8 +10,8 @@ from nextplan_world import ME, OTHER, w  # noqa: F401 - fixture
 from store_both import setting
 from test_ask_ve import webruns
 
-from ccbridge import (askq, askq_mark, askq_phase, askq_wait, boardfacts, cli_ask, cli_board, cli_watch, config, orch_base, orch_ident,
-                      orch_person, store_intake, store_tasks, tasks, watch_cursor)
+from ccbridge import (askq, askq_mark, askq_phase, askq_wait, cli_ask, cli_board, cli_watch, config, orch_base, orch_ident,
+                      orch_person, store_intake, store_tasks, tasks, watch_cursor, webask)
 
 
 @pytest.fixture(autouse=True)
@@ -162,7 +162,7 @@ def test_askq_task_ask_ve_is_the_same_list(w):  # noqa: F811
     answered("Q1")
     assert (t.data["needs_ve"]["question"], t.data["needs_ve"]["ids"]) == ("Push it?", ["Q1", "Q2"])
     answered("Q2")
-    assert t.data["needs_ve"]["answered"] is True and boardfacts.question(t.data) is None     # the pane's turn, not Ve's
+    assert t.data["needs_ve"]["answered"] is True and webask.question(t.data) is None     # the pane's turn, not Ve's
     run = {"id": t.id, "project": "x", "open": True, "status": "active"}
     assert [n for n in webruns.needs_of(run, {}, {"d": t.data, "jid": None, "meta": None, "jst": None}) if n["who"] == "ve"] == []
     askq.take("Q1")

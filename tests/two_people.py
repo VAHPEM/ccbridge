@@ -77,10 +77,10 @@ class TwoPeople(ServerBase):
             return st, got.decode("latin-1")
 
     def plan(self, tid, owner, question):
-        """A plan of `owner` in Ve's home that waits for its person's answer to `question`."""
+        """A plan of `owner` in Ve's home that waits for its person's answer to `question`: no step of it is left."""
         self.task(tid, self.repo)
         p = self.home / "tasks" / tid / "task.json"
         p.write_text(json.dumps(dict(json.loads(p.read_text()), mode="plan", status="running", owner=owner,
                                      needs_ve={"question": question, "since": "2026-12-26T10:00:00+0700"})))
         (self.runs / tid / "graph.json").write_text(json.dumps({"run": {"id": tid, "title": tid, "status": "running"}, "nodes": [
-            {"id": "P1", "kind": "problem", "title": question, "status": "in_progress", "source": "human"}]}))
+            {"id": "P1", "kind": "problem", "title": question, "status": "done", "source": "human"}]}))

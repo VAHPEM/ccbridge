@@ -239,7 +239,7 @@ def needs_of(run, g, t, held=None):
     base = {"run": run["id"], "project": run["project"]}
     out = []
     ve = t["d"].get("needs_ve")
-    if isinstance(ve, dict) and _str(ve.get("question")).strip():
+    if isinstance(ve, dict) and _str(ve.get("question")).strip() and not ve.get("answered"):       # answered: the pane's turn (`askq_wait`)
         out.append(dict(base, kind="decision", node=None, text=_cut(_str(ve.get("question"))), who="ve"))
     base = dict(base, who="orchestrator")
     for q in _list(g.get("questions")) if isinstance(g, dict) else []:

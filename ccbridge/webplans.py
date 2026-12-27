@@ -170,7 +170,7 @@ class Facts:
             return "done", "merged" if d.get("merged") else "finished"
         if st == "abandoned":
             return "dropped", "stopped for good"
-        if isinstance(d.get("needs_ve"), dict) and _s(d["needs_ve"].get("question")).strip():
+        if isinstance(d.get("needs_ve"), dict) and _s(d["needs_ve"].get("question")).strip() and not d["needs_ve"].get("answered"):
             who = webpeople.other(run, self.person)
             return ("waiting", f"{who}'s answer") if who else ("needs_you", _cut(" ".join(d["needs_ve"]["question"].split()), 300))
         if tid in self.batch:

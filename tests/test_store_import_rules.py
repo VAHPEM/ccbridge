@@ -93,6 +93,17 @@ def test_store_import_a_question_of_a_task_that_is_over_is_not_open(home, db, tm
     assert one(db, "SELECT count(*) FROM events WHERE closed_by = 'import' AND closed_at = at") == (3,)
 
 
+def test_askq_import_gives_each_open_question_its_own_row(home, db, tmp_path):
+    a, _ = bare(home, tmp_path)
+    asks = [{"id": f"Q{i}", "question": f"Which, {i}?", "since": AT} for i in (3, 5)]
+    mark = {"question": asks[0]["question"], "since": AT, "asks": asks, "ids": ["Q3", "Q4", "Q5"], "person": "ve"}
+    store_home.task(home, "t1201-000001-two", "Two", a, "working", needs_ve=mark)
+    store_home.task(home, "t1201-000002-read", "Read", a, "working", needs_ve=dict(mark, asks=[], ids=["Q4"], answered=True))
+    go()
+    assert db.admin("SELECT ref, text FROM events WHERE closed_at IS NULL AND kind = 'needs-ve' ORDER BY ref") == [
+        ("ask:ve/Q3/t1201-000001-two", "Which, 3?"), ("ask:ve/Q5/t1201-000001-two", "Which, 5?")]
+
+
 def test_store_import_no_secret_becomes_a_row_or_a_word(home, db):
     said = "\n".join(go())
     assert TOKEN not in said

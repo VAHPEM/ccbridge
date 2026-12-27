@@ -226,13 +226,14 @@ def _about(tx, tid, person):
 def done(ident, by):
     """Ve did what a `needs-ve` line asked for: it is closed. -> (its text, True) or (text, False) when it was closed before."""
     w = store.writer(by)
-    from . import store_plans
+    from . import askq_mark, store_plans
     with w.transaction() as tx:
-        if 0 < ident < 2**63:
-            store_plans.check_done(tx, ident)
+        asked = store_plans.check_done(tx, ident) if 0 < ident < 2**63 else None
         row = tx.one("SELECT kind, text, closed_at FROM events WHERE id = %(id)s FOR UPDATE", {"id": ident}) if 0 < ident < 2**63 else None
         if row is None or row["kind"] != "needs-ve":
             raise logs.LogError(f"no needs-ve line has the id {ident}" + ("" if row is None else f" (it is a {row['kind']})"))
         if row["closed_at"] is None:
             tx.run("UPDATE events SET closed_at = now(), closed_by = %(by)s WHERE id = %(id)s", {"id": ident, "by": by})
-        return row["text"], row["closed_at"] is None
+    if asked:                                       # a question of the queue: withdrawn, never answered
+        askq_mark.line_done(*asked, row["text"])
+    return row["text"], row["closed_at"] is None

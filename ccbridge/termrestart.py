@@ -49,7 +49,7 @@ import threading
 import time
 from pathlib import Path
 
-from . import (config, eureka_ids, ptyhost, ptymodes, rulepack, termagents, termasleep, termctxrestart, termhandoff, termlaunch,
+from . import (askq_wait, config, eureka_ids, ptyhost, ptymodes, rulepack, termagents, termasleep, termctxrestart, termhandoff, termlaunch,
                termlimit, termrecord, termscan, termsess, termwait)
 from .termhandoff import handoff_message
 from .termscan import only_watch, scan as _scan  # noqa: F401 - what runs under a pane
@@ -250,7 +250,7 @@ def restart(d, rec, mode, reason, tokens, handoff=None, now=None, cause="rules u
         new = _json(Path(d) / "started.json").get("rules")
         entry = {"at": time.time(), "repo": repo, "pane": pane, "reason": reason, "old": rec.get("rules"),
                  "new": new, "mode": mode, "context_tokens": tokens, **(extra or {})}
-        termasleep.note(key, pane, (extra or {}).get("slept"))
+        termasleep.note(key, pane, {**(askq_wait.told(d) if note else {}), **((extra or {}).get("slept") or {})})      # both restarts
         termlimit.spend(d, limited)
         log(entry)
     return entry

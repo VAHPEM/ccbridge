@@ -6,7 +6,6 @@ A `needs-ve` row names its task and plan and no person: it belongs to whoever ow
 `plan give`, and only that person closes it (`check_done`). Hidden: the tasks of a forgotten repository (`termforget`, `termdelete`, back with
 `termback`) and one whose first start was undone (`orch_reqtasks.first_start`); names and numbers are never given again."""
 import copy
-import secrets
 
 from . import store, store_people, store_tasks, watch_round
 from .store_spool import clean
@@ -88,32 +87,35 @@ def finding(t, rev, f, res):
 
 
 # --- what waits for a person -------------------------------------------------------------------------------------------
-def ask(t, question):
-    """`Task.ask_ve`: the open `needs-ve` row of this task is closed; a `question` opens a new one."""
+def ask(t, asks):
+    """`askq_mark.renew`: `asks` {ref: question} are what `t` asks Ve now. Each has one row `needs-ve`, however often this is called; the
+    other open rows of `ask-ve` about `t` are closed."""
     with store_tasks.transaction() as tx:
         row = store_tasks.locked_row(t)
         tx.run("UPDATE events SET closed_at = now(), closed_by = %(by)s WHERE closed_at IS NULL AND kind = 'needs-ve' AND task_id = %(id)s "
-               "AND ref LIKE 'ask:%%'", {"by": tx._actor, "id": t.id})
-        if question:
-            store_tasks.event(tx, row, "needs-ve", question, to_role="ve", trust="orchestrator", person=None, ref="ask:" + secrets.token_hex(16))
+               "AND ref LIKE 'ask:%%' AND NOT ref = ANY(%(refs)s)", {"by": tx._actor, "id": t.id, "refs": list(asks)})
+        for ref, question in asks.items():
+            if tx.one("SELECT id FROM events WHERE ref = %(ref)s AND kind = 'needs-ve' LIMIT 1", {"ref": ref}) is None:
+                store_tasks.event(tx, row, "needs-ve", question, to_role="ve", trust="orchestrator", person=None, ref=ref)
+            else:                                           # it names this task again (`ask note --task`)
+                tx.run("UPDATE events SET closed_at = NULL, closed_by = NULL WHERE ref = %(ref)s AND kind = 'needs-ve' AND closed_at IS NOT NULL",
+                       {"ref": ref})
 
 
 def check_done(tx, ident):
     """For `log --done` (`store_intake.done`), first in its transaction (the task's row, then the line's, as `ask` locks them): an open line
-    about a plan or task is closed only by the person it belongs to now; one that names neither, by anybody. The question of `task ask-ve`
-    leaves its task's document too."""
+    about a plan or task is closed only by the person it belongs to now; one that names neither, by anybody. -> (ref, id of the
+    plan or task) when it is a question of `task ask-ve`, which `askq_mark.line_done` withdraws then; else None."""
     look = "SELECT coalesce(task_id, plan_id) AS about, ref FROM events WHERE id = %(id)s AND kind = 'needs-ve' AND closed_at IS NULL"
     e = tx.one(look, {"id": ident})
-    row = tx.one("SELECT t.id, t.kind, t.title, t.plan_id, t.repo, t.person, t.doc ? 'needs_ve' AS asked, p.name FROM tasks t JOIN people p "
+    row = tx.one("SELECT t.id, t.kind, t.title, t.plan_id, t.repo, t.person, p.name FROM tasks t JOIN people p "
                  "ON p.id = t.person WHERE t.id = %(id)s FOR NO KEY UPDATE OF t", {"id": e["about"]}) if e and e["about"] else None
     if row is None or tx.one(look, {"id": ident}) is None:                  # closed while this one waited: nothing is left to do
-        return
+        return None
     me = store_people.me(tx)
     if row["person"] != me:
         raise store.StoreError(f"that line is about {row['id']}, which is {row['name']}'s: only {row['name']} closes it; nothing was changed")
-    if row["asked"] and (e["ref"] or "").startswith("ask:"):
-        tx.run("UPDATE tasks SET doc = doc - 'needs_ve', version = version + 1, updated = now() WHERE id = %(id)s", {"id": row["id"]})
-        store_tasks.event(tx, row, "system", f"{row['title']}: needs_ve changed", from_role="ve", person=me)
+    return (e["ref"], row["id"]) if (e["ref"] or "").startswith("ask:") else None
 
 
 # --- what a poll asks -------------------------------------------------------------------------------------------------

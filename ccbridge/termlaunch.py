@@ -204,7 +204,7 @@ def settings(cfg=None, role="orchestrator"):
 # Claude Code hook events -> `termhook.py` event (idle tracking for `termrestart`). SessionStart not for `compact`
 # (fired inside a running turn, F01); a Notification for a prompt waiting for Ve, or `idle_prompt` (the end of a turn
 # interrupted with Esc, which runs no Stop)
-HOOKS = (("SessionStart", "startup|resume|clear", "start"), ("UserPromptSubmit", None, "prompt"),
+HOOKS = (("SessionStart", "startup|resume|clear|compact", "start"), ("UserPromptSubmit", None, "prompt"),
          ("Stop", None, "stop"), ("StopFailure", None, "stop"), ("Notification", "idle_prompt", "idle"),
          ("Notification", "permission_prompt", "perm"), ("Notification", "elicitation_dialog|elicitation_url_dialog",
                                                          "elicit"), ("Notification", "agent_needs_input", "wait"),

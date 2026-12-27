@@ -184,7 +184,7 @@ class TestRulesStale(RestartBase):
             matchers = {e["matcher"]: e["hooks"][0]["command"].split()[-2] for e in h["Notification"]}
             self.assertEqual(matchers["idle_prompt"], "idle")
             self.assertEqual(matchers["permission_prompt"], "perm")           # waiting too (termhook.STATES)
-            self.assertEqual(h["SessionStart"][0]["matcher"], "startup|resume|clear")
+            self.assertEqual(h["SessionStart"][0]["matcher"], "startup|resume|clear|compact")
             compact = h["SessionStart"].pop()                                 # a summary drops the cards it was shown
             self.assertEqual((compact["matcher"], compact["hooks"][0]["command"]),
                              ("compact", f"touch {termlaunch.DIR_SLOT}/compacted"))

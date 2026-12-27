@@ -342,13 +342,15 @@ def kept(l, p):
 
 # --- what is open now --------------------------------------------------------------------------------------------------
 def asked(l, p):
-    """A question an unfinished task waits with is open: the row `Task.ask_ve` would have written."""
+    """A question an unfinished task waits with is open: the row `askq_mark.renew` would have written."""
     tid = p.split("/")[1]
     t = l.tasks[tid]
     q = t["doc"].get("needs_ve")
     if t["ended"] is None and not l.foreign and isinstance(q, dict) and isinstance(q.get("question"), str) and q["question"].strip():
-        l.event("ask:import:" + tid, "needs-ve", "orchestrator", store_tasks.line(q["question"]), when(q.get("since")) or t["updated"], to_role="ve",
-                trust="orchestrator", repo=t["repo"], person=None, **l.about(tid))
+        own = isinstance(q.get("person"), str) and isinstance(q.get("asks"), list)      # a mark of the queue (`askq_mark.mark`): a row for each open question
+        for ref, a in [(f"ask:{q['person']}/{a['id']}/{tid}", a) for a in q["asks"] if isinstance(a, dict) and {"id", "question"} <= a.keys()] if own else [("ask:import:" + tid, q)]:
+            l.event(ref, "needs-ve", "orchestrator", store_tasks.line(a["question"]), when(a.get("since")) or t["updated"], to_role="ve",
+                    trust="orchestrator", repo=t["repo"], person=None, **l.about(tid))
     return l.n[p]
 
 

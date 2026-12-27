@@ -89,9 +89,9 @@ def count(n, one, many=None):
 
 
 def question(d):
-    """(question, since) `ccbridge task ask-ve` left in a task.json, else None."""
+    """(question, since) `ccbridge task ask-ve` left in a task.json and Ve has not answered, else None."""
     ve = d.get("needs_ve") if isinstance(d, dict) else None
-    q = " ".join(_s(ve.get("question")).split()) if isinstance(ve, dict) else ""
+    q = " ".join(_s(ve.get("question")).split()) if isinstance(ve, dict) and not ve.get("answered") else ""
     return (q, webparts.parse_ts(ve.get("since"))) if q else None
 
 

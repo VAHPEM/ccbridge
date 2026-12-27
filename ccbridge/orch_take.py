@@ -17,7 +17,7 @@ import os
 import re
 import time
 
-from . import config, eureka_store, jobs, logs, orch_adopt, orch_comm, orch_give, orch_ident, orch_nextplan, orch_owner, orch_person, resources, tasks, watch_round
+from . import askq, config, eureka_store, jobs, logs, orch_adopt, orch_comm, orch_give, orch_ident, orch_nextplan, orch_owner, orch_person, resources, tasks, watch_round
 from .orch_base import OrchestratorError, refuse_inside_worker
 
 WATCH = ("start one `ccbridge watch --once` in the background (Bash run_in_background): it ends with a line when there is "
@@ -52,6 +52,11 @@ def _free(me, every=None):
     plans = [t.id for t in held if t.data.get("mode") == "plan"]
     if plans:
         raise OrchestratorError(f"refused: {me} still owns {', '.join(plans)}: end it first (`ccbridge task finish PLAN`)")
+    asked = askq.holds(me)
+    if asked:
+        read = [e["id"] for e in asked if e["state"] == askq.ANSWERED]
+        raise OrchestratorError(f"refused: {me} is not free: " + (f"Ve answered {', '.join(read)}: read it and act on it first (`ccbridge ask take "
+                                f"{read[0]}`)" if read else f"{', '.join(e['id'] for e in asked)} still waits for Ve's answer (`ccbridge ask list`)"))
 
 
 # --- take ---------------------------------------------------------------------------------------------------------------
@@ -379,7 +384,7 @@ def ended(t, cfg):
         termnext.note(me, repo, t.id)
         with watch_round.one():
             every = orch_nextplan.records() if cfg.get("pane_next_plan") else None
-            if every is None or orch_nextplan.open_work(me, every) or orch_nextplan.halted(cfg, every):
+            if every is None or orch_nextplan.open_work(me, every) or askq.holds(me) or orch_nextplan.halted(cfg, every):
                 return []
         return ["this was this pane's last open plan. Give Ve the final report first; then run `ccbridge plan take` and go on with the plan it "
                 f"gives you. If it has none: {WATCH}"]

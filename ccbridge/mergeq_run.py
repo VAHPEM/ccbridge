@@ -17,7 +17,7 @@ import sys
 import time
 import traceback
 
-from . import commit_author, config, merge_gate, mergeq, mergeq_outside, mergeq_store, mergeq_yield, orchestrator, pause, stopall, store_freeze, suite_scope, tasks, worktree
+from . import commit_author, config, merge_gate, mergeq, mergeq_outside, mergeq_store, mergeq_yield, orchestrator, pause, stopall, store_door_switch, store_freeze, suite_scope, tasks, worktree
 from . import mergeq_clones as clones, mergeq_patch as mp
 from .mergeq import requeue_front
 from .mergeq_take import _arbiter, take  # noqa: F401 - the tests' names for them
@@ -87,6 +87,12 @@ class Run:
             self.note(f"changed test files unknown ({ex}): no order-dependence check")
             files = []
         if not files:
+            return True
+        wt = os.path.normpath(str(self.wt))         # plugin ids (absolute, outside the tree) decide nothing here
+        ids = [i for i in ids if not os.path.isabs(i.split("::")[0])
+               or os.path.normpath(i.split("::")[0]) == wt
+               or os.path.normpath(i.split("::")[0]).startswith(wt + os.sep)]
+        if not ids:
             return True
         out = self.dir / "runs" / f"{self.id}-{self.n}-together.out"
         ok, failing = stopall.halting(mp.run_suite, cmd, self.wt, out, limit, mp.together_ids(ids, files))
@@ -333,6 +339,7 @@ def recover_ff(name, cfg):
 
 
 @store_freeze.runner        # its writes wait for the end of an import
+@store_door_switch.as_core
 def main(name):
     with mergeq_store.runner_waits():
         return _main(name)

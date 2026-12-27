@@ -154,7 +154,7 @@ def build_parser():
     p.add_argument("--why", help="the reason, recorded in the task's decisions")
     p.add_argument("--no-mast", action="store_true", help="add a lab hold to a task without Mast; needs --why (recorded)")
     p.set_defaults(fn=cmd_task_hold)
-    p = tsub.add_parser("ask-ve", help="flag a decision only Ve can make (the run board's \"Needs you\"), or --clear it")
+    p = tsub.add_parser("ask-ve", help="put a decision only Ve can make into Ve's queue (`ccbridge ask list`), or withdraw it with --clear")
     p.add_argument("task")
     p.add_argument("question", nargs="?")
     p.add_argument("--clear", action="store_true", help="Ve decided: remove the flag")

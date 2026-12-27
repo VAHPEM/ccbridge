@@ -3,7 +3,7 @@
 import argparse
 import time
 
-from . import boardrows, config, jobs, orch_quiet, orchestrator, resources, store_public, watch_round
+from . import askq_mark, askq_wait, boardrows, config, jobs, orch_quiet, orchestrator, resources, store_public, watch_round
 from .cli_base import EXIT_RUNNING
 
 
@@ -41,6 +41,8 @@ def _board(args):
     halt = stopall.line() or cli_pause.line_with_count()               # Stop all / a pause: one line first
     print(halt + "\n\n" + text if halt else text)
     print(_orch_line())
+    for line in askq_wait.lines(orchestrator.orch_identity()):
+        print(line)
     from . import termwait
     for line in termwait.no_watch_lines():      # a pane nothing wakes: said at the pane, no item of anybody's
         print(line)
@@ -73,7 +75,7 @@ def _handed_lines():
 
 def _msg_block(me):
     """`tick`'s first lines: the unread count, urgent messages in full, then a `reply needed:` line per collision
-    thread still waiting for `me`'s answer (marks nothing read). -> (text, count of unread)."""
+    thread still waiting for `me`'s answer, and one per answer of Ve that `me` has not taken (marks nothing read). -> (text, count of unread)."""
     if not me or me == "unknown":
         return "", 0
     msgs = orchestrator.orch_unread(me)[0]
@@ -83,7 +85,8 @@ def _msg_block(me):
         if m.get("urgent"):
             lines.append(f"  URGENT {m['id']} from {m.get('from')}: " + " ".join(m.get("text", "").split()))
     lines += [orchestrator.orch_reply_line(p) for p in orchestrator.orch_pending(me)]
-    return "\n".join(lines), len(msgs)
+    answers = askq_wait.lines(me)
+    return "\n".join(lines + answers), len(msgs) + len(answers)
 
 
 def cmd_tick(args):
@@ -107,6 +110,7 @@ def cmd_tick(args):
         # ends while the board is built is caught by the next round instead of leaving a stale "running".
         with watch_round.one():         # one `ps` for the round's liveness checks, one read of each file
             was_running = bool(jobs.active_jobs())
+            askq_mark.settle()          # a task's question waits: no automatic step of it below
             with orch_quiet.view(quiet=not full, rows=full):
                 text, items = orchestrator.tick_items(cfg, window=window)
             args.rule_items = items         # `cli_rules.after`: the rules of the steps they call for

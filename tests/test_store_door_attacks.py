@@ -603,7 +603,7 @@ def test_the_name_of_an_event_is_taken(two, tmp_path):
     assert "of an event is never a caller's" in r["error"]["text"], r
 
 
-@pytest.mark.parametrize("ref", ["usage:j-ve:s:m", "spool:j-ve:1", "spool-refused:x", "import:people", "again:home:1", "msg:m-ve", "log:x", "ask:" + "0" * 32 + "\n", ""])
+@pytest.mark.parametrize("ref", ["usage:j-ve:s:m", "spool:j-ve:1", "spool-refused:x", "import:people", "again:home:1", "msg:m-ve", "log:x", "ask:" + "0" * 32 + "\n", "ask:" + "0" * 16 + ":import", ""])
 def test_no_name_of_the_cores_is_a_callers(two, ref):
     with two():
         assert "error" not in Wire().change("store_tasks.save", [draft("t-bo")])

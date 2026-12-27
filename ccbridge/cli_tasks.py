@@ -175,7 +175,11 @@ def show_parts(cfg, t):
         say(ln)
     ve = d.get("needs_ve") if isinstance(d.get("needs_ve"), dict) else None
     if ve:
-        say(f"NEEDS VE: {ve.get('question')} (since {ve.get('since')}; `ccbridge task ask-ve {t.id} --clear`)")
+        asks = ve.get("asks") if isinstance(ve.get("asks"), list) else [ve]
+        for a in asks:
+            say(f"NEEDS VE: {a.get('question')} (since {a.get('since')}; " + (f"{a['id']}; " if a.get("id") else "") + f"`ccbridge task ask-ve {t.id} --clear`)")
+        for q in sorted(set(ve.get("ids") or ()) - {a.get("id") for a in asks}):
+            say(f"VE ANSWERED {q}: `ccbridge ask take {q}`; until then this task's automatic steps wait")
     holds = list(d.get("holds") or [])
     many = d.get("hold_amounts") or {}
     say("holds " + (", ".join(f"{h}={many[h]}" if h in many else h for h in holds) if holds else "nothing") + " (exclusive resources, for each new job)")

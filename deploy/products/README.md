@@ -267,7 +267,7 @@ version before comes back. The phone rings then, and stays quiet when all is wel
 | | The second person (needs no account here) | The person with `kubectl` |
 |---|---|---|
 | bring a version | merge into main | the same; or at once `./products.sh ship hello` |
-| look | the product's page; the phone when something is wrong | `./products.sh status hello`: commit live, commit on main, last result, last look |
+| look | the product's page; the phone when something is wrong | `./products.sh status hello`: commit live, commit on main, last result, last look; after `back`, that a person went back |
 | go back | revert the commit, merge | the same; or at once `./products.sh back hello` |
 | stop the automatic | merge a file `deploy/HOLD`, later take it away | the same; or `./products.sh auto hello off`, later `on` |
 | change a secret | `sops edit deploy/secrets.sops.yaml`, merge | the same; or `./products.sh secrets hello`, merge |
@@ -300,7 +300,7 @@ It refuses when `deploy/values.yaml` on main is not what runs now, and names the
 compares the volumes and the password of the database before and after. When something is wrong, the automatic is off and it prints the
 way back; when only the copy failed, repair that and go on with `auto hello on`; when that fails too, the automatic
 is off again. It compares with the data from before the first try. After "A VOLUME OR THE PASSWORD IS NOT THE SAME" look first:
-the next `auto hello on` takes the data as it is. When `follow` itself was cut off, run it again: it goes on, with the same comparison (the timer makes it too, and rings
+the next `auto hello on` takes the data as it is, and says so. A volume that was only added is no difference. When `follow` itself was cut off, run it again: it goes on, with the same comparison (the timer makes it too, and rings
 when something differs). Until Flux has a good version, `ship` does not bring main: a broken main would have nothing to go back to.
 The secrets file comes later, in a merge of its own, with the names that the secrets have now.
 

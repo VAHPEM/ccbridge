@@ -285,9 +285,10 @@ def test_store_jobs_brake_a_start_under_way_starts_no_child(on, tmp_path, monkey
         old.mkdir()
         os.utime(old, (1, 1))
         assert jobbrake.live() == []
+    from door_case import name_self
     from ccbridge import store_jobs
     j.p("runner.pid").write_text(f"{os.getpid()}\n")
-    store_jobs.name_runner(j)
+    name_self(j)
     old = {s: signal.getsignal(s) for s in (signal.SIGHUP, signal.SIGTERM, signal.SIGINT)}
     try:
         assert runner.main(str(j.dir)) == 0

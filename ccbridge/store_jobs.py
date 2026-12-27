@@ -373,11 +373,16 @@ def ask_stop(job, at):
 
 
 def name_runner(job):
-    """The row says who the job's runner is; until then the runner waits, and starts nothing if this never comes."""
+    """The row says who the job's runner is; until then the runner waits, and starts nothing if this never comes. Said once: that process
+    gets the job's key at the door, so no other takes its place, and at the door no command names itself."""
     pid = job.runner_pid
     start = jobs.proc_start(pid)
     with _row(job.id) as (tx, row):
         if row["ended"] is None:
+            store_door_rights.names(pid)
+            was = tx.one("SELECT runner_pid, runner_start FROM jobs WHERE id = %(id)s", {"id": job.id})
+            if was["runner_pid"] is not None and (was["runner_pid"], (was["runner_start"] or "").split()) != (pid, (start or "").split()):
+                raise store.StoreError(f"refused: job {job.id} has its runner already; nothing was changed")
             tx.run("UPDATE jobs SET runner_pid = %(pid)s, runner_start = %(start)s, version = version + 1 WHERE id = %(id)s",
                    {"pid": pid, "start": start, "id": job.id})
 

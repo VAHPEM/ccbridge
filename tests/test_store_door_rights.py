@@ -185,3 +185,16 @@ def test_store_door_rights_everything_a_block_did_goes_with_a_refusal(two, tmp_p
 def test_store_door_rights_nothing_is_checked_for_the_core_itself(two):
     """The board, the runners and the queue work for everybody."""
     assert store_door_rights.acting() is None
+
+
+def test_store_door_rights_nobody_takes_the_row_name_of_anothers_question(two, tmp_path, monkeypatch):
+    """A row's name is there once in the whole table: one that can be known before it is written could be taken first, and the mark undone."""
+    from ccbridge import askq
+    monkeypatch.setattr(askq, "_pane_dir", lambda: None)
+    t = tasks.new_task("mine", repo=str(tmp_path), status="active")
+    with two():
+        u = tasks.new_task("his", repo=str(tmp_path), status="active")
+        store_plans.ask(u, {f"ve/Q1/{t.id}": "x"})
+    t.ask_ve("Which port?")
+    assert t.data["needs_ve"]["ids"] == ["Q1"]
+    assert two.db.admin("SELECT text FROM events WHERE kind = 'needs-ve' AND closed_at IS NULL ORDER BY id") == [("x",), ("Which port?",)]

@@ -410,8 +410,9 @@ ccbridge plan priority PLAN high --ve-words "<Ve's words>"   # high|normal|low: 
   publish, spending money, deleting data outside a repo, a change of the agreed scope, an irreversible
   either-way choice): `task.json` gets `needs_ve` = `{"question", "since"}` (under the task.json flock), the
   run board lists it under "Needs you" (kind `decision`, `who` "ve"), `task show` prints it as `NEEDS VE:`,
-  and the task's `decisions.md` logs it. Asking again replaces the question. `ccbridge task ask-ve TASK
-  --clear` removes it once you have decided (logged too; nothing to clear changes nothing). Refused inside
+  and the task's `decisions.md` logs it. It goes into the queue of "Questions during a run" (below), beside any
+  question that already waits. `ccbridge task ask-ve TASK --clear` withdraws the task's open questions once you
+  have decided (logged too; nothing to clear changes nothing). Refused inside
   a worker, like every command that writes; refused for a finished task.
 - **Plan links.** `task new --plan PLAN` records the plan in the task's `task.json`; `plan link PLAN P<n>
   TASK` records `links["P<n>"] = TASK` in the plan (and the task's plan when it has none; a task already
@@ -796,6 +797,36 @@ started from a pane, carries its own). A worker job never has a pane host as an 
 token in `~/.ccbridge/term/orchestrator.token`; nothing reads it any more, so you may delete it.
 The same holds for what the board's time as a web page left behind: `board.secret` and `devices.json` in that folder, and
 `graph-server.pid`, `graph-server.start.json` and `graph-server.kick.json` in `~/.ccbridge`.
+
+## Questions during a run
+
+An open question dialog stops its whole pane. With the setting `ask_queue` on, a question that comes up while a plan
+runs goes into your queue instead, and the pane parks only what waits for the answer and works on. It is off by
+default: then the dialog opens as always.
+
+- **Turn it on:** `"ask_queue": "on"` in `~/.ccbridge/config.json`, then run `ccbridge ask list` once, so the panes
+  learn which plans are running. `"off"` brings the dialogs back; questions already queued can still be answered.
+- **What still opens as a dialog:** the questions before a plan runs (before its first task is handed out), up to the
+  12th (later ones are queued), and those while a goal brief is drafted. Only the dialogs of repository panes 1-6 are
+  replaced.
+- **Answer in the app:** "Needs you" on Home lists the open questions, the oldest first. One is open at a time: pick an
+  option, write your own words, or both, and press "Send".
+- **Answer in a plain shell** (not in a pane, a job or a Claude Code session):
+
+```sh
+ccbridge ask list                          # the questions that wait, the oldest first
+ccbridge ask show Q3                       # one question whole, with its options
+ccbridge ask answer Q3 --choice 1          # an option by number or label; --words "..." for your own
+```
+
+  `answer` shows the question again and asks you to type its id.
+- **Nobody answers for you:** the orchestrators cannot answer, and there is no time limit and no default.
+- **The answer reaches the pane that asked** (or the one that took over its plan), through its `ccbridge watch`, its
+  next turn or its restart, until that pane has read it with `ccbridge ask take Q3`, and not after that.
+- **A question that no longer stands** is withdrawn by the orchestrator that owns it:
+  `ccbridge ask withdraw Q3 --why "..."`.
+- **Known limit:** all of this runs under one account, so a process that leaves its ancestors on purpose is not told
+  apart from yours.
 
 ## `ccbridge log`
 
@@ -1443,9 +1474,17 @@ Settings, skills, plugins, agents, hooks, `CLAUDE.md` and the conversations are 
 own MCP servers) are per account; `add` prints the commands that register the same MCP servers. It shows only what is known to be harmless (plain options,
 the package's name, a server's address without its path); everything else is left out and named, for you to fill in.
 
+At a usage limit only the work on that account waits; repositories on another account go on. "Needs you" on the board then names the account, the
+repositories with work that waits, when the limit resets if that is known, what is known of the other accounts, and the command to copy. ccbridge does not switch by
+itself. `account use` lists the jobs of that repository that only wait at the limit of the account it leaves; once you have typed the name they are stopped, and
+their tasks go on with the new account. A job that works is not touched. Nothing is stopped while ccbridge is paused, or while the new account cannot start: the same
+command again does it later. If a task does not go on after its job was stopped, it stays open and names the reason and the command that continues it. An account that
+cannot start (not signed in, its folder not as it should be) is named in "Needs you" too, with the command that signs in;
+so is a repository whose chosen account is not there, with the command that gives it another one.
+
 Known limits:
 
-- A running job ends on the account it has; the next one uses the new account.
+- A running job ends on the account it has; the next one uses the new account. The exception is a job that only waits at a usage limit: see above.
 - The repository's open panes go over by themselves within minutes, not at once: a pane finishes its turn first, and waits while you have typed something, a
   question to you is open, a command runs in the background or ccbridge is paused. Then it starts a new conversation, with a handoff written from the old one
   when there is one. A pane that stands at the limit of its old account does not wait for that limit's reset. Its card says "changes account when idle".

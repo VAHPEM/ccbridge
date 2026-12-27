@@ -294,6 +294,12 @@ def blocked(cfg):
     return digest.usage_text(lim[0]["usage"]) if lim else ""
 
 
+def held(cfg, t):
+    """`blocked` for a step on task `t`: a usage limit holds it only when it is that of its repository's Claude account."""
+    from . import accountlimit
+    return accountlimit.per_task(cfg, blocked(cfg))(t)
+
+
 def _stamp(t, m):
     j = t.last_job
     return (t.id, m, *t.stamp(), j.id if j else "")
@@ -301,14 +307,15 @@ def _stamp(t, m):
 
 def run(cfg, window=True):
     """One round: at most one step per task, reviews first (a closed one frees its implementer). -> tick lines."""
-    from . import orch_person
+    from . import accountlimit, orch_person
     m = mode(cfg)
-    if m == "off" or blocked(cfg):
+    if m == "off" or (why := blocked(cfg)) and not accountlimit.second():
         return []
+    why = accountlimit.per_task(cfg, why)
     from . import next_back, next_merge
     ts, out = tasks.all_tasks(), []
     for t in sorted(ts, key=lambda t: (not t.data.get("review_of"), next_merge.looked(t) if m in next_merge.ASKED else 0)):
-        if t.data.get("mode") != "beacon" or t.status() not in ("review", "needs_orchestrator"):
+        if t.data.get("mode") != "beacon" or t.status() not in ("review", "needs_orchestrator") or why(t):
             continue
         k, now = _stamp(t, m), time.time()
         if _SEEN.get(k, 0) > now:
@@ -340,7 +347,7 @@ def _act(cfg, t, first, window):
         if not mine:
             return None
         # as it is now: a pause or Stop all since the round began; under the lock no other rule or command changes it
-        step = None if blocked(cfg) else next_of(cfg, t, tasks.all_tasks())
+        step = None if held(cfg, t) else next_of(cfg, t, tasks.all_tasks())
         if step is None or step.key != first.key or step.when > time.time():
             return None
         to = step.locks[0] if step.locks else t         # the implementer keeps its review's record
@@ -393,7 +400,7 @@ def say(cfg, t, v, ts):
             from . import next_merge
             return low + next_merge.say(cfg, t)
         left = step.when - time.time()
-        when = f"once this ends: {why}" if (why := blocked(cfg)) else "at the next tick / watch round" if left <= 0 \
+        when = f"once this ends: {why}" if (why := held(cfg, t)) else "at the next tick / watch round" if left <= 0 \
             else f"in {int(left) + 1} s, at the next tick / watch round after it"
         return f"{low}; by rule, {when}: {step.what}"
     except Exception:  # noqa: BLE001 - a hint only: the board never fails for it

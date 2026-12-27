@@ -626,6 +626,23 @@ def test_askq_ui_counts_agree(b):
         assert page.js("[...document.querySelectorAll('a.pl-line')].filter((e) => e.innerText.includes('answer it on Home')).length") == 3
 
 
+@pytest.mark.parametrize("here", (True, False), ids=("in the queue", "its entry elsewhere"))
+def test_askq_ui_answered_marks_the_task_but_asks_nobody(b, here):
+    """Answered and not taken: the task keeps its mark, and no page or count shows it as a question, also when the queue here lacks it."""
+    p, t = b.w.plan()
+    t.update(status="active")
+    qid = b.ask("One?", ago=900, task=t.id)
+    assert b.req("POST", webask.PATH, {"id": qid, "choice": [], "words": "Yes."})[0] == 200
+    mark = tasks.resolve(t.id).data["needs_ve"]
+    assert mark["answered"] and mark["ids"] == [qid]
+    if not here:
+        os.remove(b.w.home / "askq" / f"{qid}.json")
+    home, runs = b.home(), b.req("GET", "/api/runs.json")[1]
+    assert (home["needs_you"], [n for n in runs["needs"] if n["who"] == "ve"], [x["asks"] for x in home["plans"]]) == ([], [], [0])
+    assert webplans.Facts(b.runs).asks.asked({"open": True}, t.id, tasks.resolve(t.id).data) is None
+    assert b.req("POST", webask.PATH, {"id": qid, "choice": [], "words": "No."})[0] != 200
+
+
 # --- the pictures for Ve: CCB_ASK_SHOTS names their folder ----------------------------------------------------------
 @browser
 @pytest.mark.skipif(not os.environ.get("CCB_ASK_SHOTS"), reason="CCB_ASK_SHOTS names no folder")

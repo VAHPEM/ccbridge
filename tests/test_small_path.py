@@ -115,7 +115,7 @@ class TestSmallStart(SmallBase):
 
     def test_small_start_no_ab_arm_and_a_plan(self):
         ab = {"enabled": True, "name": "x", "arms": {"a": {"model": "opus"}, "b": {"model": "opus"}}}
-        self.cc("config", "ab_experiment=" + json.dumps(ab))
+        self.configure("ab_experiment=" + json.dumps(ab))
         self.cc("plan", "new", "--title", "p", "--checklist", str(self.ck), "--workdir", str(self.repo))
         d = self.small("--plan", "repo:P1")[0].data
         self.assertNotIn("ab", d)
@@ -202,7 +202,7 @@ class TestSmallModel(SmallBase):
 
     def test_small_model_server_gone_at_the_start(self):
         self.small(extra_env=dict(FAKE_BEACON_WAIT_FILE=str(self.tmp / "go")))       # fills the one slot
-        self.cc("config", "max_parallel=1")
+        self.configure("max_parallel=1")
         t, out = self.small()
         self.assertEqual((t.status(), t.data["model"]), ("queued", "local"))
         self.away()
@@ -434,7 +434,7 @@ class TestSmallLimit(SmallBase):
         self.assertIsNone(self.warn(t, small_max_lines=41))
 
     def test_small_limit_no_review_starts_by_itself(self):
-        self.cc("config", "next_step=review", "auto_round_grace=0")
+        self.configure("next_step=review", "auto_round_grace=0")
         t = self.finished(lambda wd: (wd / "a.py").write_text("x\n" * 300))
         cfg = config.load()
         self.assertEqual(review_need.check(cfg, t, fresh=True)["kind"], "need")

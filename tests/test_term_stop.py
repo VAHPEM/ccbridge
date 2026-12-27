@@ -19,8 +19,10 @@ from ccbridge import procenv, proctree, ptyhost, termsess
 class _Stuck:
     """Shared: start pane 2, SIGSTOP its host, short waits."""
 
-    def stuck_host(self, key):
-        for name, v in (("STOP_WAIT", 0.3), ("TERM_WAIT", 0.3), ("KILL_WAIT", 1.0)):
+    # A success returns as soon as the host is gone, so it gets KILL_WAIT 30.0; a test expecting stop() to fail
+    # passes kill_wait=1.0, so it does not wait out the 30 s before the TermError.
+    def stuck_host(self, key, kill_wait=30.0):
+        for name, v in (("STOP_WAIT", 0.3), ("TERM_WAIT", 0.3), ("KILL_WAIT", kill_wait)):
             p = mock.patch.object(termsess, name, v, create=True)
             p.start()
             self.addCleanup(p.stop)
@@ -49,7 +51,7 @@ class TestStop(_Stuck, TermBase):
         self.assertEqual(termsess.status(self.KEY, 2)["state"], "stopped")
 
     def test_stop_reports_alive_host_that_survives_as_error(self):
-        d, host, _ = self.stuck_host(self.KEY)
+        d, host, _ = self.stuck_host(self.KEY, kill_wait=1.0)
         with self.unkillable(), self.assertRaisesRegex(termsess.TermError, str(host)):
             termsess.stop(self.KEY, 2)
         self.assertTrue(alive(host))
@@ -57,7 +59,7 @@ class TestStop(_Stuck, TermBase):
         self.assertEqual(termsess.status(self.KEY, 2)["state"], "running")
 
     def test_stop_reports_alive_host_when_ps_cannot_tell(self):
-        _, host, _ = self.stuck_host(self.KEY)
+        _, host, _ = self.stuck_host(self.KEY, kill_wait=1.0)
         with mock.patch.object(ptyhost, "proc_info", lambda *a: None), \
                 mock.patch.object(proctree, "signal_pid") as sent, self.assertRaises(termsess.TermError):
             termsess.stop(self.KEY, 2)
@@ -194,7 +196,7 @@ class TestLeftoversAndEnded(_Stuck, TermBase):
         self.assertTrue(wait_until(lambda: not alive(st["child_pid"]), timeout=60))
 
     def test_recorded_end_with_a_live_host_is_running_and_never_a_second_host(self):
-        d, host, _ = self.stuck_host("k")
+        d, host, _ = self.stuck_host("k", kill_wait=1.0)
         ptyhost.write_json(str(d / "state.json"), dict(termsess.read_state(d), state="stopped"))
         os.unlink(termsess.sock_path(d))                          # what the host does next
         self.assertEqual(termsess.status("k", 2)["state"], "running")
@@ -209,7 +211,7 @@ class TestLeftoversAndEnded(_Stuck, TermBase):
 
 class TestDeadlineRetry(_Stuck, TermBase):
     def test_stop_deadline_retry_hanging_ps_gets_the_remaining_time(self):
-        _, host, _ = self.stuck_host("k")
+        _, host, _ = self.stuck_host("k", kill_wait=1.0)
         real, limits = subprocess.run, []
 
         def run(argv, *a, **k):
@@ -306,7 +308,7 @@ class TestStopApi(_Stuck, ServerBase):
         return {p["pane"]: p["state"] for p in json.loads(body)["panes"]}[2]
 
     def test_stop_api_truth_host_survives(self):
-        _, host, _ = self.stuck_host(self.key)
+        _, host, _ = self.stuck_host(self.key, kill_wait=1.0)
         self.post("/api/term/start", {"repo": self.key, "pane": 1})      # pane 2 is not the last Claude pane
         with self.unkillable():
             st, doc = self.post("/api/term/stop", {"repo": self.key, "pane": 2})

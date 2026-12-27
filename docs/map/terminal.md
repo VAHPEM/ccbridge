@@ -109,6 +109,8 @@ Terminal panes, ptys, pane restart and sleep, notifications.
 - A proof counts only while it is later than `gone`, the latest failure at the limit of any pane or probe: a pane held by a draft meanwhile waits for a new one.
 - Then one start per failure through the usual restart and its guards, `APART` s apart, trigger `usage`;
 - a start cut again within `QUICK` s needs a proof 15 min later than that failure, doubled each time up to 4 h.
+- With a second Claude account the proof, `gone` and the probe's time are kept per account (`accounts` in the state file; main's stay on top): `accountlimit.pane_on` says whose limit a pane is at, the
+  probe runs on that account, one at a time over all. An account on which no pane stands is not asked.
 - State `term/usage_limit.json`.
 - Board line: `termidle.stuck`.
 - Tests `tests/test_usage_back.py` (`-k waits_for_usage`, `starts_once`, `probe`, `board_line`)
@@ -221,6 +223,25 @@ Terminal panes, ptys, pane restart and sleep, notifications.
 ## `ccbridge/cli_ask.py`
 
 `ask new, list, show, note, answer, withdraw, take`
+
+## `ccbridge/askq_wait.py`
+
+- how an answer reaches the pane that owns the question: `entries` (watch), `keeps` (a watch goes on), `lines` (`tick`, `board`), `first` (first message after a restart),
+  `whole` (a turn that begins), `waiting` / `events` / `pane_waits` / `plans_of` (open work of a pane);
+- reads only
+- Tests `tests/test_askq_answer.py`, `tests/test_askq_wake.py`
+
+## `ccbridge/askq_hook.py`
+
+- `told(d, payload)`: what `termhook` prints for a turn that begins (UserPromptSubmit) and after a compaction (SessionStart `compact`);
+- loaded by its path, asks `askq_wait.whole` in a forked child with a time limit
+- Tests `tests/test_askq_prompt.py`
+
+## `ccbridge/askq_mark.py`
+
+- `needs_ve`, derived from the queue (`mark`, `renew`, `after`, `settle`), its rows and copies with the store on;
+- `ask` (`Task.ask_ve`), `line_done` (`log --done`)
+- Tests `tests/test_askq_answer.py`
 
 ## `ccbridge/termask.py`
 
@@ -383,7 +404,7 @@ Terminal panes, ptys, pane restart and sleep, notifications.
 ## `ccbridge/term_server.py`
 
 - the terminal server of one person (`python -m ccbridge.term_server ROOT`; docs/design/APP-ONLY.md, "The terminal server"): `/api/term/*` through `webterm.route` on `H/run/term.sock` (0600, no port)
-  and the loops of the panes (`termrestart`, `termrestore`, `termnotify`).
+  and the loops of the panes (`termrestart`, `termrestore`, `termnotify`); with config `door` on it tells the core its pane hosts (`store_door_panes.start_loop`).
 - `caller(uid)`: only the board's user id;
 - `boardsock.PERSON` must be there once and name this home's person, else 403.
 - `/api/term/waiting` answers the board alone.
@@ -469,6 +490,11 @@ flag), `pane_args` (for `termlaunch.describe` and `eureka_launch.command`, new a
 - `term_keep.js` (the last two repositories left stay alive off the page: sockets, terminals and output go on, no size is sent; back again, `term_poll.settleWoke` gives each pane without a live socket
   the state in the server's first list, and its socket or last screen; going back never starts a pane, Claude Code 1 included (only a first opening does); back on the page at once, then the server's
   list; ended when the tab is left; `tests/test_term_keep.py`).
+- Opening a repository for the first time (`term.js` `openRepo`, `drawFrames`; the parts are in `term_keep.js`): in the turn of the click a card for each pane the last poll's `slots` name, with its
+  name (`names`) and state and still bars in its body (`addFrame`); it starts, connects and sends nothing and its buttons are off. The server's list goes onto the same cards (`framesTo`: one more, one
+  less); then `connect` as before. A new terminal stays under the bars until its first output, 0.4 s at most (`cover`): Claude Code 1's text is there at once, the others fade in in order. The fade
+  is `shell.css`'s `.m-list`, taken off after 0.3 s and at leaving or Maximize, so it plays once. Nothing known: an empty area, "Loading…" after 0.4 s. A read that failed is said above the frames; an
+  unknown repository (404) has none (`tests/test_term_keep.py`, `Opening`).
 - Entry: open / close a repo, `show` / `hide`.
 - A new file: `index.html`, `term.js`'s node list, `TERM_PARTS` in `tests/test_web_board.py`.
 - Tests `tests/test_term_split.py`

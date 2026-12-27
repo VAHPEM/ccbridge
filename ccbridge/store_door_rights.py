@@ -10,6 +10,7 @@ A refusal is a StoreError, so all of the change is undone. Nothing is corrected.
 import contextlib
 import os
 import re
+import threading
 import time
 
 from . import mergeq, orch_ident, repoid, store, store_people, store_schema_door
@@ -18,7 +19,10 @@ EVENT = {"kind", "from_role", "text", "to_role", "trust", "ref", "reply_to", "ta
          "closed_at", "detail"}
 TRUST = ("ccbridge", "orchestrator", "worker")         # what a store function may say; `voice` takes the first one away
 ROLES = ("ve", "orchestrator", "eureka", "builder", "reviewer")         # who a caller's event may be from, as `door_events` has it
+ID = "[A-Za-z0-9][A-Za-z0-9._-]*"                                       # as `door_id` in `store_schema_door`; at most 150 characters
 ROWS = {"kv": ("doc",), "tasks": ("doc", "state", "title")}            # table -> what `change_row` sets of it
+
+calls = threading.local()                                               # `pid`: the process whose command this door's thread answers, from the kernel
 
 
 def _no(what, whose, person):
@@ -28,6 +32,12 @@ def _no(what, whose, person):
 def acting():
     """The person a door's thread works for; None: the core works for itself, everything is allowed."""
     return (orch_ident.acts_for() or (None, None))[1]
+
+
+def names(pid):
+    """`store_jobs.name_runner` is about to write that `pid` runs a job. Who starts a runner names it: a command that names itself wants the job's key."""
+    if pid is not None and pid == getattr(calls, "pid", None):
+        raise store.StoreError("refused: a command does not name itself as a job's runner; nothing was changed")
 
 
 def _given(tx):
@@ -250,6 +260,8 @@ def handed_on(tx, m):
     if not isinstance(old, str) or old not in (was.get("to") or ()) or not isinstance(to, list) or len(to) != 1 or not orch_ident.valid(to[0]):
         _never("that is no copy of a message that waits")
     _name(old, person)
+    if not isinstance(m["id"], str) or len(m["id"]) > 150 or not re.fullmatch(ID, m["id"]):
+        _never(f"{str(m['id'])[:80]!r} is no id ccbridge makes")
     want = dict(was, id=m["id"], to=to, re=was["id"], moved=was["id"], moved_from=old)
     if want.get("needs_reply"):
         want["needs_reply"] = [to[0] if x == old else x for x in want["needs_reply"]]

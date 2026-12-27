@@ -8,6 +8,7 @@ import os
 import shutil
 import subprocess
 import sys
+import time
 import unittest
 from pathlib import Path
 
@@ -353,6 +354,10 @@ class Ends(DeployCase):
         after = self.note()
         self.assertEqual([after[key] for key in ("result", "commit", "good")], [before[key] for key in ("result", "commit", "good")])
         self.assertEqual(len(self.server.alerts), 1)
+        missed = after["missed"] - 3600                        # an hour later: the same alert, with the start of the first miss
+        (self.top / "share/ship/shop.json").write_text(json.dumps(dict(after, missed=missed)))
+        self.ship("shop", code=1)
+        self.assertEqual(self.server.alerts[-1][-1]["startsAt"], time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(missed)))
         (self.top / "no-cluster").unlink()
         self.ship("shop")
         self.assertEqual(self.log(), [], "nothing is built again")
@@ -788,8 +793,8 @@ class TakeOver(DeployCase):
         self.assertEqual([one["manager"] for one in said], ["helm"])
 
 
-def scene(act):                        # one scene of a takeover, outside of the class so that it is found by its bare name
-    class One(TakeOver):
+def scene(act, kind=TakeOver):         # one scene of a takeover, outside of the class so that it is found by its bare name
+    class One(kind):
         def runTest(self):
             act(self)
     result = unittest.TestResult()
@@ -849,6 +854,121 @@ def test_auto_on_after_a_cut_off_takeover_names_the_release_of_up():
     scene(act)
 
 
+def up_again(case):                    # an `up` while Flux was stopped: release 2 runs, release 1 is the one before it
+    world = case.world()
+    first = world["Secret/products/sh.helm.release.v1.shop.v1"]
+    second = json.loads(json.dumps(first))
+    first["metadata"]["labels"]["status"] = "superseded"
+    second["metadata"].update(name="sh.helm.release.v1.shop.v2", labels=dict(second["metadata"]["labels"], version="2", status="deployed"))
+    world["Secret/products/sh.helm.release.v1.shop.v2"] = second
+    case.change(world)
+
+
+def stopped_without_an_end(case):      # the takeover was cut off, Flux was stopped, nobody noted an end; then an `up`
+    case.killed()
+    world = case.world()
+    for kind in ("Kustomization", "HelmRelease"):
+        if kind + "/products/shop" in world:
+            world[kind + "/products/shop"]["spec"]["suspend"] = True
+    case.change(world)
+    case.products("auto", "shop", "off")
+    case.assertEqual(case.note()["live"], "deploying")
+    up_again(case)
+
+
+def test_auto_on_after_an_up_never_names_the_release_before_it():
+    def act(case):
+        stopped_without_an_end(case)
+        other_volume(case)             # and it still compares with the volumes from before
+        said = case.products("auto", "shop", "on", code=1)
+        case.assertIn("A VOLUME OR THE PASSWORD IS NOT THE SAME", said)
+        case.assertIn("rollback shop 2 --namespace products", said)
+        case.assertNotIn("rollback shop 1 ", said)
+    scene(act)
+
+
+def test_auto_on_that_is_killed_has_noted_the_new_way_back_first():
+    """Else the next `ship` tells Flux the old note, and Flux owns the product with a way back from before the `up`."""
+    def act(case):
+        stopped_without_an_end(case)
+        path = case.top / "bin/helm"
+        path.write_text(path.read_text().replace('"get manifest") exit', '"get manifest") kill -9 $PPID; exit'))
+        done = subprocess.run(["bash", str(case.top / "place/products.sh"), "auto", "shop", "on"], stdin=subprocess.DEVNULL,
+                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=case.env, timeout=60)
+        case.assertNotEqual(done.returncode, 0)
+        case.assertEqual(case.note()["told"]["before"]["revision"], 2)
+    scene(act)
+
+
+def test_auto_on_after_a_failed_takeover_takes_an_added_volume_for_no_difference():
+    def act(case):
+        case.flag("outcome", "nocopy")
+        case.follow_it("--image", RUNNING, code=3)
+        world = case.world()
+        world["Claim/shop/more"] = {"kind": "Claim", "metadata": {"name": "more", "namespace": "shop"}, "spec": {"volumeName": "disk9"}}
+        case.change(world)
+        case.flag("outcome", "runs")
+        case.assertIn("are the same", case.products("auto", "shop", "on"))
+        case.assertEqual((case.note()["live"], len(case.note()["good"])), ("runs", 1))
+    scene(act)
+
+
+def test_same_data_means_that_nothing_from_before_is_missing_or_changed():
+    sys.path.insert(0, str(base.PLACE))
+    try:
+        import cluster
+    finally:
+        sys.path.remove(str(base.PLACE))
+    none, old, new = (hashlib.sha256(one).hexdigest() for one in (b"", b"old", b"new"))
+    one, two = ["files", "u1", "disk1"], ["more", "u2", "disk2"]
+    for before, then, same in (
+            ([[one], old], [[one], old], True), ([[one], old], [[one, two], old], True), ([[one], none], [[one, two], new], True),
+            ([[], none], [[two], none], True), ([[one, two], old], [[one], old], False), ([[one], old], [[], old], False),
+            ([[one], old], [[one], new], False), ([[one], old], [[one], none], False), ([[one], old], [[["files", "u9", "disk1"]], old], False),
+            ([[one], old], [[["files", "u1", "disk9"], two], old], False)):
+        assert cluster.same_data(before, then) is same, (before, then)
+
+
+def test_auto_on_after_a_told_difference_says_that_it_took_the_data_as_it_is():
+    def act(case):
+        case.cut_while_it_waits()
+        case.follow_it("--image", RUNNING, code=1)
+        case.flag("outcome", "nocopy")                         # the difference was told; this try fails for another reason
+        case.assertNotIn("taken as they are now", case.products("auto", "shop", "on", code=3))
+        case.flag("outcome", "runs")
+        said = case.products("auto", "shop", "on")
+        case.assertIn("belongs to Flux now", said)
+        case.assertIn("taken as they are now", said)
+        case.assertNotIn("are the same", said)
+    scene(act)
+
+
+def test_status_says_that_a_person_went_back_until_the_next_merge():
+    def act(case):
+        case.begin("two")
+        two = case.note()["commit"]
+        case.assertNotIn("went back", case.products("status", "shop"))
+        case.products("back", "shop")
+        case.ship("--all")             # the look of the timer changes nothing about it, and neither does off and on
+        case.products("auto", "shop", "off")
+        case.assertRegex(case.products("status", "shop"), r"went back: .*; after `auto shop on` the next merge brings main")
+        case.products("auto", "shop", "on")
+        said = case.products("status", "shop")
+        case.assertRegex(said, r"commit live: +%s\n" % case.first[:12])
+        case.assertRegex(said, r"last result: +%s runs\n" % case.first[:12])
+        case.assertRegex(said, r"went back: +a person did, with `back`; the next merge brings main")
+        case.assertNotIn("%s runs" % two[:12], said)
+        three = case.commit("three")
+        case.ship("shop")
+        said = case.products("status", "shop")
+        case.assertRegex(said, r"last result: +%s runs\n" % three[:12])
+        case.assertNotIn("a person did", said)
+        case.flag("outcome", "back")   # a `back` that did not come: main's version runs on
+        case.products("back", "shop", code=3)
+        case.assertNotIn("a person did", case.products("status", "shop"))
+    scene(act, DeployCase)
+
+
 class Status(DeployCase):
     def test_status_shows_live_main_result_and_look(self):
         self.begin()
@@ -862,6 +982,28 @@ class Status(DeployCase):
         self.assertRegex(said, r"last look: +20\d\d-\d\d-\d\d \d\d:\d\d")
         self.products("auto", "shop", "off")
         self.assertIn("automatic OFF", self.products("status", "shop"))
+
+    def test_status_names_the_version_that_runs_when_the_one_that_went_back_has_the_same_image(self):
+        self.begin()
+        self.flag("outcome", "back")
+        bad = self.commit("only the values")
+        self.ship("shop", code=3)
+        path, note = self.top / "share/ship/shop.json", self.note()
+        note["told"]["image"] = note["good"][-1]["image"]
+        path.write_text(json.dumps(note))
+        said = self.products("status", "shop")
+        self.assertRegex(said, r"commit live: +%s\n" % self.first[:12])
+        self.assertRegex(said, r"last result: +%s WENT BACK" % bad[:12])
+        path.write_text(json.dumps(dict(note, live="down", result="down")))        # this one did come
+        self.assertRegex(self.products("status", "shop"), r"commit live: +%s\n" % bad[:12])
+
+    def test_status_does_not_say_went_back_before_the_end(self):
+        self.begin("two")
+        self.products("back", "shop")
+        path, note = self.top / "share/ship/shop.json", self.note()
+        self.assertIn("a person did", self.products("status", "shop"))
+        path.write_text(json.dumps(dict(note, live="deploying", result="deploying")))      # cut off, and the image is the same already
+        self.assertNotIn("a person did", self.products("status", "shop"))
 
     def test_status_goes_on_in_a_cluster_without_traefik(self):
         self.begin()

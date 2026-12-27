@@ -74,7 +74,7 @@ class TestAutoContinue(G11CBase):
         out = self.cc("tick", extra_env=ASK).stdout
         self.assertNotIn("auto: continued", out)                 # inside the grace: untouched
         self.assertEqual(self.jobs_of(t), 1)
-        self.cc("config", "auto_round_grace=0")
+        self.configure("auto_round_grace=0")
         out = self.cc("tick", extra_env=ASK).stdout
         self.assertIn(f"auto: continued {t.id} (trigger answer #1", out)
         self.assertEqual(self.jobs_of(t), 2)
@@ -88,9 +88,9 @@ class TestAutoContinue(G11CBase):
 
     def test_g11c_auto_continue_off_by_default_and_per_repo(self):
         t = self.answered()
-        self.cc("config", "auto_round_grace=0")
+        self.configure("auto_round_grace=0")
         self.assertNotIn("auto:", self.cc("tick", extra_env=ASK).stdout)       # no auto_round at all
-        self.cc("config", 'auto_round={"other-repo": true}')
+        self.configure('auto_round={"other-repo": true}')
         self.assertNotIn("auto:", self.cc("tick", extra_env=ASK).stdout)       # on for another repo only
         self.assertEqual(self.jobs_of(t), 1)
         self.assertEqual(continues(t), [])
@@ -313,7 +313,7 @@ class TestAutoReview(G11CBase):
 
     def test_g11c_auto_review_off_unless_on_for_the_repo(self):
         impl, rev = self.reviewed([finding("F1")])
-        self.cc("config", 'auto_round={"other": true}')
+        self.configure('auto_round={"other": true}')
         self.assertNotIn("auto:", self.cc("tick").stdout)
         self.assertEqual(tasks.resolve(rev.id).status(), "review")
         self.assertFalse((impl.p("reviews") / rev.id / "findings.json").exists())
@@ -426,7 +426,7 @@ class TestVerifyLint(G11CBase):
     def test_g11c_vlint_lints_once_at_the_base_with_links(self):
         count = self.tmp / "count"
         (self.repo / ".env").write_text("SECRET=1\n")             # an untracked worktree_links entry
-        self.cc("config", 'worktree_links=[".env"]')
+        self.configure('worktree_links=[".env"]')
         self.checklist(("write work.txt", f"echo run >> {count}; test -f .env && test -f work.txt"))
         p = self.cc("task", "new", "--repo", str(self.repo), "--spec", str(self.spec), "--checklist", str(self.ck),
                     check=False)

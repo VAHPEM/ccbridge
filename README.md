@@ -1028,6 +1028,7 @@ A Claude pane (1-6) whose last plan has ended goes on with the next one of its r
 - **Never**: what only waits for Ve, a closed or held plan, Eureka's, another person's, one the owner keeps, one this pane
   gave back. Nothing is offered in a pause, after "Stop all" or while a job waits for the usage limit.
   Nor while a record that says who owns what cannot be read: `plan take` names it.
+  Nor while a question of the pane waits for Ve, or Ve's answer to it was not read yet (`ccbridge ask take`).
 - `ccbridge plan take [--dry-run]`: takes the first one, whole, and prints what its new owner needs first. The choice is
   checked again under the locks: two panes never get one plan, and an owner that has just started a job keeps it. The
   former owner gets one message. `--dry-run` lists all candidates and what was left out, each with its reason. Refused
@@ -1424,16 +1425,20 @@ switches by itself and never falls back to another account: when an account's fo
 repository, and the message says what to repair. `ccbridge doctor` has one login row per account.
 
 Settings, skills, plugins, agents, hooks, `CLAUDE.md` and the conversations are shared with `main` by links. The login and `.claude.json` (setup, trust, your
-own MCP servers) are per account; `add` prints the commands that register the same MCP servers, with possible keys left out and named.
+own MCP servers) are per account; `add` prints the commands that register the same MCP servers. It shows only what is known to be harmless (plain options,
+the package's name, a server's address without its path); everything else is left out and named, for you to fill in.
 
 Known limits:
 
 - `use` changes the choice only. An open pane or a running job stays on its account until it ends. Its next start uses the new one.
 - A conversation is never resumed on another account: the pane starts a new one. A job that continues another account's conversation works on a fork.
+- An account that is removed and added again under the same name counts as another one: its old conversations are not resumed.
 - `CLAUDE_CODE_OAUTH_TOKEN` in the settings signs in every account as the same one; `list` says when it is set. Take it out.
 - Two sessions of different accounts that install plugins at the same moment can lose an entry in the shared `settings.json`.
 - The other accounts' folders are denied to panes and workers and hidden from the box. Panes run as your user without a box, so for them this is best
   effort, not a wall. A chat of the Claude app is recognised only by the name it gives itself.
+- Who changes an account is told from the processes above the command. A process that has fully detached itself and has an empty environment is not
+  recognised: it passes for your own shell. The word typed on a terminal is then the only check left, and a program can type it.
 - The API key, its share and its day limit are separate: no account changes them.
 
 ## Lean starts

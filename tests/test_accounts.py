@@ -14,8 +14,8 @@ import pytest
 import tmp_owner
 
 from ccbridge import (accounts, box, box_job, box_login, cli, cli_account, config, eureka_launch, helper_judge, jobs, jobscan, labcheck, ledgerio,
-                      logs, orch_base, orch_handoff, orch_ident, repoid, runner, store, store_files, termctx, termhandoff, termlaunch, termrepos, termrestart,
-                      termsess, worker_sandbox)
+                      logs, orch_base, orch_handoff, orch_ident, orch_problems, proctree, repoid, runner, store, store_files, termctx, termhandoff,
+                      termlaunch, termlimit, termrepos, termrestart, termsess, worker_sandbox)
 from ccbridge.orch_base import OrchestratorError
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -248,7 +248,7 @@ def test_per_repo_readers(w):
     assert "other" in worker_sandbox.user_config(w.a)["mcpServers"] and labcheck.registered(w.a)["command"] == "/bin/its-own"
     assert labcheck.registered(w.b)["command"] == labcheck.registered()["command"] == "/bin/true"
     assert orch_handoff.trust(w.a) == "yes" and orch_handoff.trust(w.b) != "yes"
-    meta = {"id": "j", "account": "work", "cwd": w.a, "allow_labhand": True}
+    meta = {"id": "j", **accounts.fields("work"), "cwd": w.a, "allow_labhand": True}
     assert worker_sandbox.worker_mcp_servers(meta)["labhand"]["command"] == "/bin/its-own"
     sid = "0" * 8 + "-1111-4111-8111-" + "1" * 12
     d = termctx.project_dir(w.a)
@@ -269,6 +269,29 @@ def test_per_repo_handoff_and_helper(w):
     (at / "settings.json").write_text('{"permissions": {}, "mark": 1}')
     w.mp.setenv(VAR, str(at))                       # `ccbridge read` runs in the session it judges for
     assert any(d.get("mark") for d, _root, _live in helper_judge.settings({}, w.a))
+
+
+def test_per_repo_usage_probe(w):
+    """The probe that asks whether usage is back runs on the account of the pane that waits."""
+    at = w.two()
+    w.pane(w.a)
+    d, n = termsess.pane_path(repoid.pane_id(w.a), 1), len(w.starts())
+    w.mp.setattr(termlimit, "failed_at", lambda sub: time.time() - 7200 if sub == d else None)
+    termlimit.step(config.load())
+    wait(lambda: len(w.starts()) > n)
+    got = w.starts()[-1]
+    assert "Say ok." in got["argv"] and got["env"][VAR] == str(at)
+
+
+def test_per_repo_verify_environment(w):
+    """A verify runs in the environment of the task's worker: its repository's account, also for a caller of another one."""
+    at = w.two()
+    w.mp.setattr(orch_problems, "beacon_paths", lambda cfg: ("/x", sys.executable))
+    w.mp.setenv(accounts.TOKEN, MADE_UP)
+    for repo, folder, caller in ((w.a, at, w.main), (w.b, w.main, at)):
+        w.mp.setenv(VAR, str(caller))
+        env = orch_problems.check_env({}, type("T", (), {"data": {"repo": repo, "beacon_run": "/r"}})())
+        assert env[VAR] == str(folder) and accounts.TOKEN not in env
 
 
 def test_caller_env_of_another_account(w):
@@ -401,6 +424,43 @@ def test_name_refused_in_the_state(w):
         accounts.for_repo(w.a)
 
 
+CALLER = """import os, subprocess, sys
+if sys.argv[1] == "detach":                 # nothing above it but init: neither this test's worker nor its session
+    if os.fork():
+        os._exit(0)
+    os.setsid()
+    if os.fork():
+        os._exit(0)
+    env = {k: v for k, v in os.environ.items() if k != sys.argv[3]}
+    env.update({"CLAUDECODE": "1"} if sys.argv[2] == "own" else {})
+    subprocess.run([sys.executable, __file__, "ask", sys.argv[2]], env=env)
+else:
+    from ccbridge import cli_account, orch_base
+    if sys.argv[2] == "own":                # a session its first check lets pass (one in a pane's shell)
+        cli_account.refuse_inside_worker = lambda: None
+    try:
+        cli_account.only_ve()
+        said = "passed"
+    except orch_base.OrchestratorError as e:
+        said = str(e)
+    with open(os.environ["SAID"] + ".new", "w") as fh:
+        fh.write(said)
+    os.replace(os.environ["SAID"] + ".new", os.environ["SAID"])
+"""
+
+
+@pytest.mark.parametrize("who, answer", [("nobody", "passed"), ("above", "refused: only Ve"), ("own", "refused: only Ve")])
+def test_only_ve_by_the_real_ancestry(w, who, answer):
+    """No made-up answer about who calls: real processes, `ps` and /proc. `above`: a job's process whose child dropped its environment."""
+    script, said = w.tmp / "caller.py", w.tmp / "said"
+    script.write_text(CALLER)
+    env = {"PATH": os.environ["PATH"], "HOME": str(w.user), "CCBRIDGE_HOME": str(w.home), "PYTHONPATH": str(ROOT), "SAID": str(said)}
+    env.update({proctree.TAG_VAR: "a" * 32} if who == "above" else {})
+    subprocess.run([sys.executable, str(script), "detach", who, proctree.TAG_VAR], env=env, check=True, timeout=30)
+    wait(said.exists)
+    assert said.read_text().startswith(answer), said.read_text()
+
+
 # --- P4: nothing falls back -------------------------------------------------------------------------------------------------------
 def no_start(w, repo):
     n = len(w.starts())
@@ -418,10 +478,15 @@ def no_start(w, repo):
     assert len(w.starts()) == n
 
 
-@pytest.mark.parametrize("text", ["", "{", "[]", "null", "{}", '{"version": 1, "main": {}, "accounts": {}, "repos": {}, "talks": {}, "default": "main"}'])
+@pytest.mark.parametrize("text", ["", "{", "[]", "null", "{}", '{"version": 1, "main": {}, "accounts": {}, "repos": {}, "talks": {}, "default": "main"}',
+                                  {"default": []}, {"default": {}}, {"default": None}])
 def test_no_fallback_broken_state(w, text):
+    """`text`: the file's whole text, or what is changed in a good one."""
     w.two()
-    (w.home / "accounts.json").write_text(text)
+    p = w.home / "accounts.json"
+    p.write_text(text if isinstance(text, str) else json.dumps(dict(json.loads(p.read_text()), **text)))
+    with pytest.raises(accounts.AccountError):
+        accounts.state()
     no_start(w, w.a)
     no_start(w, w.b)
     assert accounts.main_dir() == w.main            # the board still finds the conversations
@@ -446,6 +511,91 @@ def test_no_fallback_unknown_account(w):
     with pytest.raises(OrchestratorError):
         jobs.new_job("x", "claude", cwd=w.a)
     assert accounts.start_for(w.b) == "main"        # the others go on
+
+
+def test_no_fallback_empty_account_list(w):
+    """`work` is chosen but no account is listed: the same refusal as `for_repo`'s, never main."""
+    w.two()
+    p = w.home / "accounts.json"
+    p.write_text(json.dumps(dict(json.loads(p.read_text()), accounts={})))
+    with pytest.raises(accounts.AccountError, match="'work'"):
+        accounts.start_for(w.a)
+    no_start(w, w.a)
+    assert accounts.start_for(w.b) is None and w.pane(w.b)[0]["env"][VAR] == str(w.main)      # its choice is main
+
+
+@pytest.mark.parametrize("version", [0, 2, "1", "x", None, True, 1.5])
+def test_no_fallback_unknown_version(w, version):
+    w.two()
+    p = w.home / "accounts.json"
+    p.write_text(json.dumps(dict(json.loads(p.read_text()), version=version)))
+    before = p.read_bytes()
+    with pytest.raises(accounts.AccountError, match="not of version 1"):
+        accounts.state()
+    no_start(w, w.a)
+    no_start(w, w.b)
+    for argv in (["add", "more"], ["use", "main", "--repo", w.a], ["use", "main", "--default"], ["remove", "work"]):
+        assert cli.main(["account", *argv]) != 0
+    assert p.read_bytes() == before                 # nothing writes such a file back
+
+
+@pytest.mark.parametrize("bad", [None, {}, {"added": 1}, {"added": 1, "id": "work"}, {"added": 1, "id": "main"}])
+def test_no_fallback_account_without_an_id(w, bad):
+    w.two()
+    p = w.home / "accounts.json"
+    p.write_text(json.dumps(dict(json.loads(p.read_text()), accounts={"work": bad})))
+    no_start(w, w.a)
+
+
+def test_no_fallback_token_of_a_broken_state(w):
+    """Pane 0 opens for the repair, without what would sign Claude Code in there."""
+    w.two()
+    w.mp.setenv(accounts.TOKEN, MADE_UP)
+    assert accounts.TOKEN not in termlaunch.describe(w.a, 0)["command"]["env"]
+    (w.home / "accounts.json").write_text("{")
+    got = termlaunch.describe(w.a, 0)
+    assert accounts.TOKEN not in got["command"]["env"] and accounts.TOKEN in got["removed"] and got["command"]["env"][VAR] == accounts.NOWHERE
+
+
+@pytest.mark.parametrize("name", [".credentials.json", ".claude.json", "backups", "sessions", "cache", "."])
+def test_login_that_is_a_link(w, name):
+    """What is an account's own is no link, and neither is its folder: it would run as another account."""
+    at = w.two()
+    (w.main / ".credentials.json").write_text("{}")
+    assert accounts.start_for(w.a) == "work"
+    if name == ".":
+        at.rename(w.tmp / "elsewhere")
+        at.symlink_to(w.tmp / "elsewhere")
+    else:
+        (at / name).symlink_to(w.main / name)
+    no_start(w, w.a)
+    with pytest.raises(accounts.AccountError, match="is not a folder of yours" if name == "." else "is a link"):
+        accounts.ready("work")
+    assert cli_account.look("work", accounts.state(), [])["missing"]
+    assert accounts.start_for(w.b) == "main"
+
+
+def test_login_that_is_a_link_in_a_left_folder(w):
+    """`add` takes over a folder with its own links only."""
+    w.add()
+    (w.main / ".credentials.json").write_text("{}")
+    for n, (name, to) in enumerate(((".credentials.json", w.main / ".credentials.json"), ("odd", w.main / "skills"), ("skills", w.tmp))):
+        left = w.home / "accounts" / f"left-{n}"
+        left.mkdir(mode=0o700)
+        (left / name).symlink_to(to)
+        assert cli.main(["account", "add", left.name]) == 2 and left.name not in accounts.names(accounts.state())
+    (w.home / "accounts" / "good").mkdir(mode=0o700)
+    (w.home / "accounts" / "good" / "skills").symlink_to(w.main / "skills")
+    assert cli.main(["account", "add", "good"]) == 0
+
+
+def test_login_that_is_a_link_is_not_signed_out(w, capsys):
+    """Signing out through it would sign main out."""
+    at = w.add()
+    (at / ".credentials.json").symlink_to(w.main / ".credentials.json")
+    assert cli.main(["account", "remove", "work"]) == 2
+    err = capsys.readouterr().err
+    assert "is a link" in err and "logout" not in err
 
 
 def test_no_fallback_missing_folder(w):
@@ -548,6 +698,112 @@ def test_no_resume_across_after_remove(w):
     fresh(w.pane(w.a)[0], sid)
 
 
+def again(w):
+    """`work` is removed and added again: another account under the old name."""
+    w.use("main", w.a)
+    assert cli.main(["account", "remove", "work"]) == 0 and cli.main(["account", "add", "work"]) == 0
+    w.use("work", w.a)
+
+
+@pytest.mark.parametrize("pane", [1, 7])
+def test_no_resume_across_a_name_used_again(w, pane):
+    w.two()
+    got, rec = w.pane(w.a, pane)
+    sid, old = w.talk(got["argv"]), rec.get("account_id")
+    w.stop(w.a, pane)
+    _, first = w.job(w.a)
+    again(w)
+    got, rec = w.pane(w.a, pane, restart={"mode": "resume"})
+    fresh(got, sid)
+    assert rec["account"] == "work" and rec["account_id"] == accounts.ident("work") != old
+    got, meta = w.job(w.a, resume=True, parent=first["id"], session_id="made-by-claude")
+    assert "--fork-session" in got["argv"] and meta["fork"] == old and meta["account_id"] == rec["account_id"]
+    with pytest.raises(accounts.AccountError, match="another Claude account"):          # and the old job itself never runs on the new one
+        accounts.env_start(first, {})
+
+
+@pytest.mark.parametrize("pane", [1, 7])
+def test_no_resume_across_an_unused_conversation(w, pane):
+    """A pane opened on `work` where nothing was said, then used on main under the same id: the conversation is main's alone."""
+    keep = {"mode": "resume"} if pane == 7 else None                                   # without it Eureka begins a new id each time
+    w.two()
+    unused, _ = w.pane(w.a, pane, restart=keep)
+    w.stop(w.a, pane)
+    w.use("main", w.a)
+    got, _ = w.pane(w.a, pane, restart=keep)
+    sid = w.talk(got["argv"])
+    assert "--session-id" in got["argv"] and sid in unused["argv"]
+    w.stop(w.a, pane)
+    got, _ = w.pane(w.a, pane, restart=keep)
+    assert got["argv"][got["argv"].index("--resume") + 1] == sid
+    w.stop(w.a, pane)
+    (termsess.pane_path(repoid.pane_id(w.a), pane) / "started.json").unlink()          # the state's note is the only word left
+    w.use("work", w.a)
+    fresh(w.pane(w.a, pane, restart=keep)[0], sid)
+
+
+def test_no_resume_across_a_record_without_an_id(w):
+    """A name alone does not say which account it was: a new conversation, a fork."""
+    w.two()
+    got, _ = w.pane(w.a)
+    sid = w.talk(got["argv"])
+    w.stop(w.a)
+    p = termsess.pane_path(repoid.pane_id(w.a), 1) / "started.json"
+    rec = json.loads(p.read_text())
+    rec.pop("account_id", None)
+    p.write_text(json.dumps(rec))
+    got, _ = w.pane(w.a)
+    fresh(got, sid)
+    sid = w.talk(got["argv"])
+    w.stop(w.a)
+    with accounts.changing() as st:
+        st["talks"][sid] = ["work", 1]
+    fresh(w.pane(w.a)[0], sid)
+    _, first = w.job(w.a)
+    jobs.Job(config.jobs_dir() / first["id"]).update(account_id=None)
+    got, meta = w.job(w.a, resume=True, parent=first["id"], session_id="made-by-claude")
+    assert "--fork-session" in got["argv"] and meta["fork"] == accounts.UNKNOWN
+
+
+def test_no_resume_across_a_name_used_again_during_the_start(w):
+    w.two()
+    got, _ = w.pane(w.a)
+    w.talk(got["argv"])
+    w.stop(w.a)
+    cmd = termlaunch.describe(w.a, 1)["command"]
+    assert "--resume" in cmd["argv"] and accounts.pane_started(cmd, "work")["account"] == "work"
+    again(w)
+    with pytest.raises(accounts.AccountError, match="changed during the start"):
+        accounts.pane_started(cmd, "work")
+
+
+def test_remove_during_a_start(w, capsys):
+    """Both commands between the start's look at the account and its host: the pane that is starting is counted."""
+    at, real, codes = w.two(), termlaunch.pane_command, []
+
+    def meanwhile(*a, **k):
+        cmd = real(*a, **k)
+        w.use("main", w.a)
+        codes.append(cli.main(["account", "remove", "work"]))
+        return cmd
+    w.mp.setattr(termlaunch, "pane_command", meanwhile)
+    got, _ = w.pane(w.a)
+    assert codes == [2] and "starting" in capsys.readouterr().err and got["env"][VAR] == str(at) and at.is_dir()
+    assert cli.main(["account", "remove", "work"]) == 2 and "runs on work" in capsys.readouterr().err
+    w.stop(w.a)
+    assert cli.main(["account", "remove", "work"]) == 0
+
+
+def test_remove_during_a_start_seen_by_the_start(w):
+    """Without that count: the start looks again itself, under the lock."""
+    w.two()
+    cmd = termlaunch.describe(w.a, 1)["command"]
+    w.use("main", w.a)
+    assert cli.main(["account", "remove", "work"]) == 0
+    with pytest.raises(accounts.AccountError, match="no Claude account 'work'"):
+        accounts.pane_started(cmd, "work")
+
+
 def test_no_resume_across_a_change_during_the_start(w):
     w.two()
     w.mp.setattr(accounts, "pane_start", lambda repo, pane, d, fresh, restart, prelude, asked=None: ("main", fresh, restart, prelude))
@@ -611,7 +867,7 @@ def test_box_login_folder_in_the_box(w, logins):
     b = type("B", (), {})()
     b.read, b.write, b.at, b.files, b.symlinks = [], [], [], {}, {}
     (logins / ".claude.json").write_text(json.dumps({"mcpServers": {"x": {"env": {"K": MADE_UP}}}, "own": 1}))
-    box_login.add(b, {"id": "j", "account": "work", "cwd": w.a}, box_login.Login("j", None, "work"))
+    box_login.add(b, {"id": "j", **accounts.fields("work"), "cwd": w.a}, box_login.Login("j", None, "work"))
     assert json.loads(b.files[str(logins / ".claude.json")])["own"] == 1 and MADE_UP not in "".join(b.files.values())
     assert b.symlinks[str(logins / "projects")] == str(w.main / "projects") and b.symlinks[str(logins / "settings.json")]
     assert b.symlinks[str(logins / box_login.NAME)] == f"{box_login.INSIDE}/{box_login.NAME}"
@@ -654,7 +910,7 @@ def test_hidden_from_panes_and_workers(w):
         text = argv_or_text if isinstance(argv_or_text, str) else argv_or_text[argv_or_text.index("--settings") + 1]
         return set(json.loads(text)["permissions"]["deny"])
     work = [deny(termlaunch.describe(w.a, 1)["command"]["argv"]), deny(eureka_launch.command(w.a)),
-            deny(worker_sandbox.worker_settings(repo=w.a, meta={"id": "j", "account": "work", "cwd": w.a}))]
+            deny(worker_sandbox.worker_settings(repo=w.a, meta={"id": "j", **accounts.fields("work"), "cwd": w.a}))]
     for d in work:
         for p in (w.home / "accounts.json", other, at / ".credentials.json", w.main / ".credentials.json", w.main / ".claude.json"):
             assert {f"Read(/{p})", f"Edit(/{p})", f"Bash(*{p}*)"} <= d, p
@@ -690,11 +946,36 @@ def test_commands_add(w, capsys):
     out = capsys.readouterr().out
     assert at.stat().st_mode & 0o777 == 0o700 and os.readlink(at / "projects") == str(w.main / "projects")
     assert json.loads((w.home / "accounts.json").read_text())["main"] == {"set": str(w.main)}
-    assert key not in out and "short" not in out and "<LAB_KEY>" in out and "/bin/plain" in out and "left out" in out and "sign in" in out
+    assert key not in out and "short" not in out and "<LAB_KEY>" in out and "/bin/plain" not in out and "left out" in out and "sign in" in out
     assert cli.main(["account", "add", "work"]) == 2
     (w.home / "accounts" / "left").mkdir()
     (w.home / "accounts" / "left" / "file").write_text("x")
     assert cli.main(["account", "add", "left"]) == 2 and "left" not in json.loads((w.home / "accounts.json").read_text())["accounts"]
+
+
+def test_commands_add_leaves_keys_out(w, capsys):
+    """Only what is known to be harmless is printed; each thing left out is named."""
+    key, url = "MADEUPKEY0123456789abcdef", "https://mcp.example.invalid"
+    servers = {
+        "http": {"type": "http", "url": f"{url}/s/{key}/mcp"}, "short": {"type": "http", "url": f"{url}/hunter"}, "plain": {"type": "http", "url": url},
+        "host": {"type": "http", "url": f"https://{key}.example.invalid"}, "user": {"type": "http", "url": "https://hunter:hunter@mcp.example.invalid"},
+        "remote": {"command": "npx", "args": ["-y", "mcp-remote@1.2", f"{url}/{key}"]},
+        "header": {"command": "npx", "args": ["--header", "Authorization: Bearer hunter/key"]},
+        "word": {"command": "npx", "args": ["-y", "@made/up", "--port", "hunter", "hunter", "-phunter", "--db=hunter"]},
+        "after": {"command": "npx", "args": ["--token", "hunter"]}, "path": {"command": "/bin/lab", "args": ["/hunter", "hunter"]},
+        "line": {"command": "KEY=hunter lab"}, "odd": {"command": ["hunter"], "url": ["hunter"], "type": "Hunter hunter", "args": "hunter"}}
+    w.user_file.write_text(json.dumps({"mcpServers": servers}))
+    w.add()
+    text = capsys.readouterr().out
+    assert key not in text and "hunter" not in text and key.lower() not in text
+    lines = text.splitlines()
+    of = {n: lines[i:i + 2] for n in servers for i, x in enumerate(lines) if f" --scope user {n} " in x}
+    named = {n: rows[1].partition("left out, may be keys: ")[2] for n, rows in of.items()}
+    assert named == {
+        "http": "url path", "short": "url path", "plain": "", "host": "url", "user": "url path", "remote": "argument 3", "header": "argument 2",
+        "word": "argument 4, argument 5, argument 6, argument 7 (--db)", "after": "argument 2", "path": "argument 1, argument 2", "line": "command",
+        "odd": "command, url, type, args"}
+    assert f'"{url}"' in of["plain"][0] and '"-y", "mcp-remote@1.2", "<argument 3>"' in of["remote"][0] and '"@made/up", "--port"' in of["word"][0]
 
 
 def test_commands_remove(w, capsys):

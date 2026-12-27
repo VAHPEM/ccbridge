@@ -77,6 +77,11 @@ ever held across a subprocess, a network call or a sleep.**
 | `logs/.rate.json` | logs | logs | each line, RMW | 68 | rewritten | dropped: one line per job, nothing adds up |
 | `logs/.day.json` | logs | logs | each line, RMW | 3.0k | rewritten | dropped: as above |
 | `logs/.lock` | logs | - | each line | 0 | for ever | dropped: the inbox file is replaced by a rename |
+| `askq/Q<n>.json` | askq_file (the hook), askq | `ask`, the hook | each change, RMW | 1k | for ever | file: the hook of a pane writes it also when the database is away |
+| `askq/counter.json` | askq_file | itself | each new question, RMW | 20 | rewritten | file: as above, a number is never given twice |
+| `askq/pane-<pane>.json` | askq_file, askq | the hook | each dialog, RMW | 200 | for ever | file: as above |
+| `askq/phase.json` | askq_phase | the hook | each hand-out, plan or goal made or closed, owner moved | 1k | rewritten | file: derived from the dossiers, read without ccbridge |
+| `askq/queue.lock`, `askq/phase.lock` | askq_file, askq_phase | - | each change | 0 | for ever | file: one writer for the files above |
 | `orch/messages.jsonl` | orch_comm | watch, overview_relay | each message, append | 1.6k | rotated | table `messages` |
 | `orch/messages-<stamp>.jsonl` | orch_comm | overview_relay | at rotation | - | for ever | table `messages` |
 | `orch/reads.json` | orch_comm | watch, tick | each read, RMW | - | rewritten | table `cursors` |
@@ -267,9 +272,10 @@ A rename, delete, restart or handoff also writes an `events` row.
 | `term/<pane>/s` | ptyhost | board server | the pane's life | - | pane | file: a PTY socket |
 | `term/<pane>/replay.bin` | ptyhost | board server | every 1-2 s of output | - | pane | file: screen content |
 | `term/<pane>/state.json` | ptyhost, termsess | board, refuse_inside_worker | start, end | - | pane | file |
-| `term/<pane>/input.json` | ptyhost | termidle, termrestart | each keystroke burst | - | pane | file |
+| `term/<pane>/input.json` | ptyhost, termtyped | termidle, termrestart | each keystroke burst | - | pane | file |
 | `term/<pane>/spec.json`, `term/<pane>/owner.json`, `term/<pane>/started.json`, `term/<pane>/prefs.json`, `term/<pane>/role.json` | termsess, termrename, termhook | board, roles | per start | - | pane | file |
 | `term/<pane>/activity.json`, `term/<pane>/activity.lock` | termhook | termwait, board | each hook event | - | pane | file |
+| `term/<pane>/askq-why.json` | askq_file | a person | when a dialog opened though the queue is on | 100 | rewritten | file: why the hook could not queue |
 | `term/<pane>/next_plan.json`, `term/<pane>/next_plan.lock` | termnext | termhook (`termnext`), watch | per ended plan | - | pane | file |
 | `term/<pane>/restart.json`, `term/<pane>/rearm.json` | termrestart, termrecord | the next session | per restart | - | pane | file |
 | `term/<pane>/opened.json` | eureka_release | eureka_release | per opening | - | pane | file |

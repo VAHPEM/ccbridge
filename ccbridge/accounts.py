@@ -1,14 +1,16 @@
 # -*- coding: utf-8 -*-
 """Which Claude account a repository uses, and where that account's folder is: the one source (docs/ARCHITECTURE.md "Claude accounts").
 
-`<home>/accounts.json` {"version", "main": {"set": the CLAUDE_CONFIG_DIR of the first `account add`, or null for unset}, "accounts": {name: {"added"}},
-"default", "repos": {`repoid.key`: name}, "talks": {conversation id: [name, when]} (not of `main`)}; written under `accounts.lock`.
+`<home>/accounts.json` {"version", "main": {"set": the CLAUDE_CONFIG_DIR of the first `account add`, or null for unset}, "accounts": {name: {"added", "id"}},
+"default", "repos": {`repoid.key`: name}, "talks": {conversation id: [account id, when]} (not of `main`)}; written under `accounts.lock`.
 An account beside `main` lives in `<home>/accounts/<name>/`: what `LINKED` names is a link into main's folder, its login is its own.
 
 - No state file: no second account was ever added. Then nothing is checked, written or changed, and the folder is the one the environment names.
 - With one, no code learns the folder from its own environment: a pane of a second account hands its environment to what it starts.
 - Whatever is missing or not as it was made raises `AccountError`: no start, never another account. Only `main_dir`, for the conversations,
   which all accounts share, answers then too.
+- Whose a conversation or a job is, is told by the account's id: a name that was removed and added again is another account. A record of a
+  second account without an id is nobody's (`UNKNOWN`).
 - No token is read here, and no error holds anything but names and paths."""
 import contextlib
 import json
@@ -28,6 +30,9 @@ NAME_MAX = 24
 LINKED = ("projects", "file-history", "skills", "plugins", "settings.json", "settings.local.json", "keybindings.json", "CLAUDE.md", "rules",
           "agents", "commands", "hooks", "output-styles", "workflows")
 OWN = (".credentials.json", ".claude.json", "backups")     # the login, and what tells whose it is
+VERSION = 1
+ID = re.compile(r"[0-9a-f]{16}")
+UNKNOWN = "unknown"                     # neither an id nor `main`: equal to no account's
 NOWHERE = "/dev/null/ccbridge-account-unknown"              # no folder can be made there: a shell whose account is not known
 TALKS_MAX = 500                         # above it, conversations whose transcript has gone are dropped
 
@@ -54,8 +59,11 @@ def _well_formed(st):
     if not isinstance(main, dict) or "set" not in main or not all(isinstance(st.get(k), dict) for k in ("accounts", "repos", "talks")):
         return False
     at = main["set"]
+    ids = [a.get("id") if isinstance(a, dict) else None for a in st["accounts"].values()]
+    if not all(isinstance(i, str) and ID.fullmatch(i) for i in ids) or len(set(ids)) != len(ids):
+        return False
     return (at is None or isinstance(at, str) and os.path.isabs(at)) and all(valid_name(n) and n != MAIN for n in st["accounts"]) \
-        and (st.get("default") == MAIN or st.get("default") in st["accounts"])
+        and st.get("default") in names(st)
 
 
 def state():
@@ -69,6 +77,9 @@ def state():
         return None
     except (OSError, ValueError, RecursionError) as e:
         raise AccountError(f"{state_path()} cannot be read ({type(e).__name__}): no Claude Code starts until it is repaired") from None
+    if isinstance(st, dict) and (type(st.get("version")) is not int or st["version"] != VERSION):
+        raise AccountError(f"{state_path()} is not of version {VERSION}, the one this ccbridge knows (written by another ccbridge?): "
+                           "no Claude Code starts until it is repaired")
     if not _well_formed(st):
         raise AccountError(f"{state_path()} is damaged: no Claude Code starts until it is repaired")
     return st
@@ -97,6 +108,29 @@ def names(st):
 def several(st=None):
     st = st or state()
     return bool(st and st["accounts"])
+
+
+def ident(name):
+    """The id of the account `name`, `main` for main."""
+    if name == MAIN:
+        return MAIN
+    st = state()
+    if name not in names(st):
+        raise AccountError(f"there is no Claude account {name!r} (`ccbridge account list`)")
+    return st["accounts"][name]["id"]
+
+
+def fields(name):
+    """What a job's meta and a pane's started.json say of their account."""
+    return {"account": name} if name == MAIN else {"account": name, "account_id": ident(name)}
+
+
+def owner(rec):
+    """The id of the account a record with `fields` is of; without an account it is from before the second one: main's."""
+    if (rec.get("account") or MAIN) == MAIN:
+        return MAIN
+    got = rec.get("account_id")
+    return got if isinstance(got, str) and ID.fullmatch(got) else UNKNOWN
 
 
 # --- which account -------------------------------------------------------------------------------------------------------
@@ -128,7 +162,10 @@ def of(where):
     if not isinstance(where, dict):
         return for_repo(where)
     if where.get("account") or where.get("id"):
-        return where.get("account") or MAIN
+        name = where.get("account") or MAIN
+        if owner(where) != ident(name):
+            raise AccountError(f"the job was made for another Claude account {name!r} than the one there is now: start a new job")
+        return name
     at = where.get("repo") or where.get("cwd")
     return for_repo(at) if at else MAIN
 
@@ -137,9 +174,12 @@ def start_for(repo):
     """The account of a start on `repo` now, its folder checked; None when there is no second one. The default becomes the repository's
     own choice here, so that a later change of the default does not move it."""
     st = state()
+    if st is None:
+        return None
+    name = for_repo(repo)               # also with an empty list of accounts: a choice that names none of them is refused
     if not several(st):
         return None
-    name, rid = for_repo(repo), key(repo)
+    rid = key(repo)
     if rid not in st["repos"]:
         with changing() as now:
             name = now["repos"].setdefault(rid, now["default"])
@@ -157,8 +197,7 @@ def folder(name=MAIN):
     st = state()
     if name == MAIN:
         return session_dir() if st is None else session_dir({VAR: st["main"]["set"]})
-    if name not in names(st):
-        raise AccountError(f"there is no Claude account {name!r} (`ccbridge account list`)")
+    ident(name)                         # it is on the list
     return accounts_dir() / name
 
 
@@ -211,7 +250,8 @@ def _link(at, target, name):
 
 
 def ready(name):
-    """-> the folder of `name`, checked before a start: it is there, the user's alone, and every link is still one to its place."""
+    """-> the folder of `name`, checked before a start: it is there, the user's alone, every link is still one to its place, and what is the
+    account's own (the login first of all) is no link."""
     at = folder(name)
     if name == MAIN:
         if not at.is_dir():
@@ -223,6 +263,12 @@ def ready(name):
         raise AccountError(f"the folder of the Claude account {name!r} is missing: {at}") from None
     if not stat.S_ISDIR(st.st_mode) or st.st_uid != os.getuid() or st.st_mode & 0o077:
         raise AccountError(f"{at} is not a folder of yours alone (0700): the Claude account {name!r} does not start")
+    try:
+        own = [n for n in sorted(os.listdir(at)) if (n in OWN or n == "sessions" or "cache" in n) and os.path.islink(at / n)]
+    except OSError as e:
+        raise AccountError(f"the folder of the Claude account {name!r} cannot be read ({type(e).__name__}): {at}") from None
+    if own:
+        raise AccountError(f"the Claude account {name!r} does not start: {at / own[0]} is a link, but this is the account's own; take the link away")
     for n in LINKED:
         _link(at / n, folder() / n, name)
     return at
@@ -260,7 +306,7 @@ def env_pane(repo, env, removed, added, shell=False):
     except AccountError:
         if not shell:
             raise
-        name, new = None, dict(env, **{VAR: NOWHERE})
+        name, new = None, {**{k: v for k, v in env.items() if k != TOKEN}, VAR: NOWHERE}
     removed += [k for k in (VAR, TOKEN) if k in env and k not in new]
     added += [VAR] if VAR in new and new[VAR] != env.get(VAR) else []
     return new, name
@@ -268,7 +314,7 @@ def env_pane(repo, env, removed, added, shell=False):
 
 # --- jobs -------------------------------------------------------------------------------------------------------------------
 def job_fields(meta):
-    """For the meta of a new job: {} without a second account, else `account`, and `fork` (the account of the conversation) when it
+    """For the meta of a new job: {} without a second account, else `fields`, and `fork` (the id of the conversation's account) when it
     resumes one of another account. OrchestratorError when the account is not certain."""
     from .orch_base import OrchestratorError
     try:
@@ -276,26 +322,29 @@ def job_fields(meta):
             return {}
         name = start_for(meta.get("repo") or meta.get("cwd"))
         was = _job_talk(meta) if meta.get("resume") else None
-        return {**({"account": name} if name else {}), **({"fork": was} if was and was != (name or MAIN) else {})}
+        return {**(fields(name) if name else {}), **({"fork": was} if was and was != ident(name or MAIN) else {})}
     except AccountError as e:
         raise OrchestratorError(f"no job was started: {e}") from e
 
 
 def _job_talk(meta):
-    """The account the conversation `meta` resumes belongs to. A fork that ended before it had an id of its own left its parent's."""
+    """The id of the account the conversation `meta` resumes belongs to. A fork that ended before it had an id of its own left its parent's."""
     from . import jobs
     try:
         pm = jobs.resolve(meta["parent"]).meta
     except (KeyError, LookupError, TypeError, AttributeError):
         return talk(meta.get("session_id"))
-    return pm["fork"] if pm.get("fork") and pm.get("session_id") == meta.get("session_id") else pm.get("account") or MAIN
+    return pm["fork"] if pm.get("fork") and pm.get("session_id") == meta.get("session_id") else owner(pm)
 
 
 # --- conversations of panes ---------------------------------------------------------------------------------------------------
 def talk(sid):
-    """The account the conversation `sid` was held on."""
-    got = ((state() or {}).get("talks") or {}).get(sid)
-    return got[0] if isinstance(got, list) and got else MAIN
+    """The id of the account the conversation `sid` was held on; one that is not noted is main's."""
+    talks = (state() or {}).get("talks") or {}
+    if sid not in talks:
+        return MAIN
+    got = talks[sid][0] if isinstance(talks[sid], list) and talks[sid] else None
+    return got if isinstance(got, str) and ID.fullmatch(got) else UNKNOWN
 
 
 def _stored(repo, pane):
@@ -319,10 +368,11 @@ def pane_start(repo, pane, d, fresh, restart, prelude, asked=None):
     if sid is None:
         return name, fresh, restart, prelude
     try:
-        label = json.loads((Path(d) / "started.json").read_text(encoding="utf-8")).get("account")
+        rec = json.loads((Path(d) / "started.json").read_text(encoding="utf-8"))
+        label = owner(rec) if rec.get("account") else talk(sid)
     except (OSError, ValueError, AttributeError):
-        label = None
-    if {talk(sid), label or talk(sid)} == {name or MAIN}:
+        label = talk(sid)
+    if {talk(sid), label} == {ident(name or MAIN)}:
         return name, fresh, restart, prelude
     from . import termrestart
     note = (restart or {}).get("message") or termrestart.rearm(pane, "its repository uses another Claude account now", asked, d)
@@ -331,25 +381,34 @@ def pane_start(repo, pane, d, fresh, restart, prelude, asked=None):
 
 
 def pane_started(cmd, name):
-    """Before the host of the pane starts: note whose conversation it is -> what started.json says of it ({} without a second account)."""
-    if name is None:
+    """Before the host of the pane starts, under the lock `account remove` takes: the account is looked at again, and whose conversation it is
+    noted -> what started.json says of it ({} without a second account). From here on `remove` sees the start by the pane's own lock."""
+    changed = AccountError("the repository's Claude account was changed during the start: start the pane again")
+    argv = list(cmd["argv"]) if name or cmd.get("account") else []
+    how, sid = next(((a, argv[i + 1]) for i, a in enumerate(argv[:-1]) if a in ("--session-id", "--resume")), (None, None))
+    if name is None and not sid:                                # no second account, or a plain shell
         return {}
     if cmd.get("account", name) != name:
-        raise AccountError("the repository's Claude account was changed during the start: start the pane again")
-    argv = list(cmd["argv"])
-    sid = next((argv[i + 1] for i, a in enumerate(argv[:-1]) if a in ("--session-id", "--resume")), None)
-    if sid and name != MAIN and talk(sid) != name:
-        with changing() as st:
-            st["talks"][sid] = [name, int(time.time())]
-            _prune(st["talks"])
-    return {"account": name}
+        raise changed
+    with changing() as st:
+        ready(name)
+        mine = ident(name)
+        if sid and talk(sid) != mine:
+            if how == "--resume":                               # the name was removed and added again meanwhile
+                raise changed
+            if name == MAIN:                                    # opened on another account and never used there: main's from now on
+                st["talks"].pop(sid, None)
+            else:
+                st["talks"][sid] = [mine, int(time.time())]
+                _prune(st["talks"])
+        return fields(name)
 
 
 def _prune(talks):
     if len(talks) <= TALKS_MAX:
         return
     there = {p.stem for p in (main_dir() / "projects").glob("*/*.jsonl")}
-    for sid, (_name, at) in list(talks.items()):
+    for sid, (_id, at) in list(talks.items()):
         if sid not in there and time.time() - at > 86400:
             del talks[sid]
 

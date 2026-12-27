@@ -44,6 +44,10 @@ FUNCTIONS = {
     "a worker's inbox file, moved into place after a write behind the freeze": "logs.set_now",
     "its own temporary file, after a write that failed": "eureka_store.write_file",
     "a link in the folder of a Claude account, which goes on during a freeze": "accounts._link",
+    "called only behind the freeze (`askq_file.unfrozen` in a pane's hook, which cannot import ccbridge; `store_freeze.write` elsewhere)": """askq_file.write
+        askq_file.remove askq_file.locked""",
+    "the freeze's own lock, for that hook": "askq_file.unfrozen",
+    "the terminal": "askq._confirm",
     "this machine's id": "repoid_rows.keep_machine",
     "beacon's coach folder": "cli_ledger._drop_record",
     "called only under a write that is behind the freeze": "orch_comm._rotate",

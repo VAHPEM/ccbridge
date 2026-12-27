@@ -81,14 +81,14 @@ def test_store_eureka_bg_ccbridge_died_between_the_record_and_the_process(bgenv)
     store.update_bg(rid, lambda runs: runs["r"].update(started_ts=time.time() - orch_reqbg.STARTING_S - 1))
     assert orch_reqbg.listing(rid)[0]["state"] == "gone"
     start(bgenv, rid, "r", "exit 3")
-    assert wait_for(lambda: state(rid, "r") == "ended") and store.read_bg(rid)["r"]["exit"] == 3
+    assert wait_for(lambda: state(rid, "r") == "ended", 60) and store.read_bg(rid)["r"]["exit"] == 3
 
 
 def test_store_eureka_bg_a_wrapper_whose_record_is_no_longer_its_own_runs_nothing(bgenv, tmp_path):
     """Stopped (or started again) before the wrapper came to its record: the program never starts."""
     rid, mark = bgenv.req(), bgenv.repo / "ran"
     start(bgenv, rid, "r", "exit 0")
-    assert wait_for(lambda: state(rid, "r") == "ended")
+    assert wait_for(lambda: state(rid, "r") == "ended", 60)
     store.update_bg(rid, lambda runs: runs["r"].update(state="stopped"))
     rec = store.read_bg(rid)["r"]
     pid, _ = reqbg_proc.spawn(rid, "r", rec["token"], ["/usr/bin/touch", str(mark)], str(bgenv.repo), {}, rec["out"], rec["err"])

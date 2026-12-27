@@ -7,6 +7,7 @@ import http.server
 import io
 import json
 import os
+import re
 import shutil
 import signal
 import subprocess
@@ -104,7 +105,11 @@ class ShipCase(unittest.TestCase):
             shutil.copy(str(PLACE / name), str(self.top / "place" / name))
         shutil.copytree(str(PLACE / "chart"), str(self.top / "place/chart"))
         (self.top / "place/scan.py").write_text((PLACE / "scan.py").read_text(encoding="utf-8").replace(
-            'if __name__ == "__main__":', 'if __name__ == "__main__":\n    sys.exit(subprocess.call(["fakescan"] + sys.argv[1:]))\nif 0:'),
+            'if __name__ == "__main__":', 'if __name__ == "__main__":\n'
+            '    code = subprocess.call(["fakescan"] + sys.argv[1:])\n'
+            '    if not code and "PRODUCTS_DIGEST_FD" in os.environ and not os.path.exists(os.environ["FAKE"] + "/no-digest"):\n'
+            '        os.write(int(os.environ["PRODUCTS_DIGEST_FD"]), digest(io.BytesIO(registry(*sys.argv[2].split(":"))[0])).encode())\n'
+            '    sys.exit(code)\nif 0:'),
             encoding="utf-8")
         os.symlink(sys.executable, str(self.top / "bin/python3"))
         self.fake("docker", 'echo "docker $1" >> T/log; [ "$1" = build ] || { [ ! -e T/no-docker ]; exit; }\n'
@@ -112,9 +117,15 @@ class ShipCase(unittest.TestCase):
                             '[ ! -e T/meanwhile ] || . T/meanwhile\n[ ! -e T/no-build ] || { echo "hunter2 in the output"; exit 1; }')
         self.fake("fakescan", 'echo "scan $*" >> T/log; [ ! -e T/scan-code ] || exit "$(cat T/scan-code)"')
         # `template reader` is how release.py reads a values file: here `port: 80` is all there ever is in one.
-        self.fake("helm", 'case "$1 $2" in "template reader") printf "data: {values: \\"%s\\"}\\n" "$(echo "{\\"port\\": 80}" | base64)"; exit ;; esac\n'
+        # `check` in a test's folder: the product has one, and this is how it ends: 0, 1 (the pod failed), or away (nobody could ask).
+        # `claims` in a test's folder: what else the chart renders, `PersistentVolumeClaim files` or `StatefulSet db`, a line each.
+        self.fake("helm", 'case "$1" in get) [ "$2" != hooks ] || { [ ! -e T/check ] || echo "    helm.sh/hook: test"; exit 0; } ;;\n'
+                          'test) echo "$2" >> T/checks; exec python3 "%s" check "$2" "$(cat T/check)" ;; esac\n'
+                          % (Path(__file__).resolve().parent / "products_cluster.py") +
+                          'case "$1 $2" in "template reader") printf "data: {values: \\"%s\\"}\\n" "$(echo "{\\"port\\": 80}" | base64)"; exit ;; esac\n'
                           'echo "helm $1" >> T/log; for last; do :; done; cat "$last" > T/helm-values; [ ! -e T/no-helm ] || { echo "bad values" >&2; exit 1; }\n'
-                          'printf -- "---\\nkind: Deployment\\nmetadata:\\n  name: app\\n"')
+                          'printf -- "---\\nkind: Deployment\\nmetadata:\\n  name: app\\n"\n'
+                          '[ ! -e T/claims ] || while read -r kind name; do printf -- "---\\nkind: $kind\\nmetadata:\\n  name: $name\\n"; done < T/claims')
         self.fake("sops", 'echo "sops $1" >> T/log; grep -q "^sops:" "$4" && echo "{\\"encrypted\\":true}" || echo "{\\"encrypted\\":false}"')
         # `flux push artifact` keeps the folder under its digest, where the stand-in for the cluster finds it.
         self.fake("flux", 'echo "flux $1" >> T/log; [ ! -e T/no-push ] || exit 1; d=$(cat "$5"/*.yaml | sha256sum | cut -d" " -f1); mkdir -p T/releases\n'
@@ -135,7 +146,7 @@ class ShipCase(unittest.TestCase):
 
     def fake(self, name, body):
         path = self.top / "bin" / name
-        path.write_text("#!/bin/bash\n%s\n" % body.replace("T/", "%s/" % self.top), encoding="utf-8")
+        path.write_text("#!/bin/bash\n%s\n" % re.sub(r"(?<![\w.])T/", lambda _: "%s/" % self.top, body), encoding="utf-8")
         path.chmod(0o755)
 
     def flag(self, name, text=""):

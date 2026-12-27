@@ -7,10 +7,8 @@
     products.sh status NAME            here the part about main and Flux; for products.sh: owner, stop, forget
 
 docs/design/PRODUCTS-DEPLOY.md, sections 3 and 7."""
-import base64
 import contextlib
 import datetime
-import hashlib
 import json
 import os
 import re
@@ -24,7 +22,7 @@ import release
 import scan
 import sealed
 from cluster import BACK, FLUX, HELM, MOVING, RUNS
-from ship_base import BUILDS, CHECK, FOLLOWS, NOTES, OTHER, USE, Stop, followed, lock, paused, plain, read_json, write_note
+from ship_base import BUILDS, CHECK, FOLLOWS, NOTES, OTHER, USE, Stop, followed, lock, paused, plain, read_json, up_lock, write_note
 from ship_git import Repository, own_file
 from ship_tell import tell
 
@@ -55,6 +53,16 @@ def follow(name, path, image):
         if cluster.owner(name) != "up":
             if not before:             # the file about it was lost; the objects of Flux are there
                 raise Stop(OTHER, "follow", "Flux has it already, but nobody here follows a main for it", "products.sh remove, or look at %s" % FOLLOWS)
+            note = note_of(name)
+            if deploy.not_taken(note):         # whatever `ship` noted meanwhile: only a good end is the end of a takeover
+                if cluster.owner(name) != "flux" or paused(name) and note.get("result") != MOVING:
+                    raise Stop(OTHER, "follow", "Flux has not taken over the version that runs, and it is stopped",
+                               "products.sh auto %s on" % name)
+                print("%s: the takeover was cut off, it goes on ..." % name, flush=True)
+                with up_lock(name):
+                    cluster.point(name, note["told"]["release"])
+                    set_auto(name, path, "on")
+                return settle(name, path, note, note["told"].get("before") or before_it(name))
             print("%s follows main of %s already, automatic %s" % (name, path, "off" if paused(name) else "on"))
             return 0
         runs = cluster.get("secret", "-l", "owner=helm,name=" + name)
@@ -65,67 +73,104 @@ def follow(name, path, image):
         there = cluster.one("namespace", name)
         if there and (there["metadata"].get("labels") or {}).get("products/product") != "true":
             raise Stop(OTHER, "follow", "the namespace belongs to something else", name)
-        cluster.allow(name, new=True)
-        set_auto(name, path, "on")
+        with up_lock(name):
+            if cluster.get("secret", "-l", "owner=helm,name=" + name):
+                raise Stop(OTHER, "follow", "an `up` brought it just now", "once more: products.sh follow %s %s" % (name, path))
+            cluster.allow(name, new=True)
+            set_auto(name, path, "on")
         print("%s follows main of %s. Its first version comes with: products.sh ship %s, or by the timer within a minute" % (name, path, name))
         return 0
 
 
 def take_over(name, path, repository, head, image):
     """The version that runs goes to Flux, and only that one, so that nothing else can be the reason when something is wrong."""
-    running = image_that_runs(name)
-    if image != running:
-        raise Stop(USE, "follow", "name the image that runs now" if not image else "another image runs than you named",
-                   "products.sh follow %s %s --image %s" % (name, path, running))
     folder = BUILDS / (name + ".own")
     if folder.exists():
         shutil.rmtree(str(folder))
     (folder / "main").mkdir(parents=True)
     try:
-        repository.unpack(head, folder / "main")
         program = release.helm()
-        said = release.read_values(program, own_file(folder / "main", "deploy/values.yaml"), folder)
-        values = release.complete(said, "%s/%s@%s" % (scan.REGISTRY, name, running))
-        now = json.loads(release.run([program, "get", "values", name, "--namespace", release.RELEASES, "--output", "json"], "follow", OTHER,
-                                     "helm does not know its values", lasting=False).decode("utf-8")) or {}
-        other = sorted(different(now, values))
-        if other:                      # only the names: a value may be none of the terminal's business
-            raise Stop(CHECK, "follow", "deploy/values.yaml on main is not what runs now", "different: %s. Merge a repair, or run `up` with that file first"
-                       % ", ".join(other))
-        kept = data(name)
-        revision = max(int(one["metadata"]["labels"]["version"]) for one in cluster.get("secret", "-l", "owner=helm,name=%s,status=deployed" % name))
-        pushed, chart = release.pack(program, name, running[7:19], values, None, True, folder)
-        cluster.allow(name, new=False)
-        set_auto(name, path, "on")     # from here on `up` refuses
-        code, note = OTHER, dict(note_of(name), good=[])
-        try:
-            cluster.hand_over(name, program, HELM, FLUX)
-            deploy.start(name, note, {"commit": None, "release": pushed, "chart": chart, "image": values["image"]},
-                         commit=None, digest=None)         # so what is on main goes through next, also when it was built before
+        with up_lock(name):
+            running = image_that_runs(name)
+            if image != running:
+                raise Stop(USE, "follow", "name the image that runs now" if not image else "another image runs than you named",
+                           "products.sh follow %s %s --image %s" % (name, path, running))
+            repository.unpack(head, folder / "main")
+            said = release.read_values(program, own_file(folder / "main", "deploy/values.yaml"), folder)
+            values = release.complete(said, "%s/%s@%s" % (scan.REGISTRY, name, running))
+            now = json.loads(release.run([program, "get", "values", name, "--namespace", release.RELEASES, "--output", "json"], "follow", OTHER,
+                                         "helm does not know its values", lasting=False).decode("utf-8")) or {}
+            other = sorted(different(now, values))
+            if other:                  # only the names: a value may be none of the terminal's business
+                raise Stop(CHECK, "follow", "deploy/values.yaml on main is not what runs now",
+                           "different: %s. Merge a repair, or run `up` with that file first" % ", ".join(other))
+            then, keeps = before_it(name), cluster.keeping(release.render(program, name, values, folder))
+            pushed, chart = release.pack(program, name, running[7:19], values, None, True, folder)
+            cluster.allow(name, new=False)
+            set_auto(name, path, "off")          # on when Flux was told: if this is cut off, no `ship` gives it main first
+            told, note = False, dict(note_of(name), good=[])
+            try:
+                cluster.hand_over(name, program, HELM, FLUX)
+                deploy.start(name, note, {"commit": None, "release": pushed, "chart": chart, "image": values["image"], "keeps": keeps,
+                                          "before": then}, commit=None, digest=None)         # so what is on main goes through next, also when it was built before
+                set_auto(name, path, "on")
+                told = True
+            except Stop as stop:
+                complain(name, stop)
+        return settle(name, path, note, then, told)        # `up` refuses now, so its lock is free again
+    finally:
+        shutil.rmtree(str(folder), ignore_errors=True)
+
+
+def before_it(name):
+    """What is compared at the end of a takeover (deploy.ended), and the way back. It is in the note too, for a `follow` that goes on with one that was cut off."""
+    return {"data": cluster.data(name), "revision": max([int(one["metadata"]["labels"]["version"]) for one in cluster.get(
+        "secret", "-l", "owner=helm,name=%s,status=deployed" % name)] or [0])}
+
+
+def before_again(name, noted, live):
+    """The same for a takeover that `auto on` repeats: only a good end compares the data, so until then that from before the first try counts."""
+    if noted and live == MOVING:       # no end was noted: Flux may have made a release of its own since, and that is no way back
+        return noted
+    if noted and live != deploy.CHANGED:       # it failed; an `up` may have run since, so the way back is asked anew
+        return dict(before_it(name), data=noted["data"])
+    return before_it(name)             # the difference was told: whoever types `auto on` now takes the data as it is
+
+
+def settle(name, path, note, then, told=True):
+    """The end of a takeover. A bad one turns the automatic off again and names the way back."""
+    code = OTHER
+    try:
+        if told:
             code = deploy.finish(name, note, None)
-        except Stop as stop:
-            print("products: %s: %s\n  %s" % (name, plain(stop.why), plain(stop.detail)), file=sys.stderr)
-        if code == 0 and data(name) == kept:
+        if code == 0:
             print("%s belongs to Flux now; its volumes and its password are the same. What is on main comes next: products.sh ship %s, or the timer"
                   % (name, name))
             return 0
-        if code == 0:
-            print("%s: A VOLUME OR THE PASSWORD IS NOT THE SAME AS BEFORE: it NEEDS YOU" % name, file=sys.stderr)
-        try:
-            turn_off(name, path)
-        finally:                       # the way back is named also when the cluster went away
-            print("%s was not taken over well, so its automatic is off. The way back:\n  %s rollback %s %d --namespace %s --force-conflicts"
-                  % (name, program, name, revision, release.RELEASES), file=sys.stderr)
-        return code or OTHER
-    finally:
-        shutil.rmtree(str(folder), ignore_errors=True)
+    except Stop as stop:
+        complain(name, stop)
+        code = OTHER
+    try:
+        turn_off(name, path)
+    finally:                           # the way back is named also when the cluster went away
+        print("%s was not taken over well, so its automatic is off.%s" % (name, " The way back:\n  %s rollback %s %d --namespace %s --force-conflicts" % (
+            release.helm(), name, then["revision"], release.RELEASES) if then["revision"] else ""), file=sys.stderr)
+    return code or OTHER
+
+
+def complain(name, stop):
+    print("products: %s: %s\n  %s" % (name, plain(stop.why), plain(stop.detail)), file=sys.stderr)
+
+
+def idle(name):
+    if cluster.get("secret", "-l", "owner=helm,name=%s,status in (pending-install,pending-upgrade,pending-rollback)" % name):
+        raise Stop(OTHER, "follow", "an up of it is running, or one was cut off", "when none is running: the same `up` again says what to do")
 
 
 def image_that_runs(name):
     if not cluster.available(name):
         raise Stop(OTHER, "follow", "it does not run well now", "bring it up first: products.sh up %s VALUES.yaml" % name)
-    if cluster.get("secret", "-l", "owner=helm,name=%s,status in (pending-install,pending-upgrade,pending-rollback)" % name):
-        raise Stop(OTHER, "follow", "an up of it is running, or one was cut off")
+    idle(name)
     seen = {status.get("imageID", "").rpartition("@")[2] for pod in cluster.get("pods", "-l", "role=app", namespace=name)
             for status in pod.get("status", {}).get("containerStatuses", []) if status.get("name") == "app"}
     if len(seen) != 1 or not re.fullmatch("sha256:[0-9a-f]{64}", min(seen)):
@@ -144,13 +189,6 @@ def different(one, two, path=""):
     return [] if one == two else [path]
 
 
-def data(name):
-    """What a takeover must never change: the volumes, their names, and the password of the database (its checksum)."""
-    secret = cluster.one("secret", "db", namespace=name)
-    return (sorted((one["metadata"]["name"], one["metadata"]["uid"], one["spec"].get("volumeName")) for one in cluster.get("pvc", namespace=name)),
-            hashlib.sha256(base64.b64decode(((secret or {}).get("data") or {}).get("password", ""))).hexdigest())
-
-
 # --- back
 
 def back(name):
@@ -162,12 +200,14 @@ def back(name):
         if note.get("result") == MOVING:
             raise Stop(OTHER, "back", "a new version is on its way", "wait for its end: products.sh status %s" % name)
         told, good = note.get("told") or {}, note.get("good") or []
-        if note.get("live") == BACK:
+        if note.get("live") in (BACK, deploy.WRONG):
             raise Stop(OTHER, "back", "the version before runs already", "it went back by itself")
         older = [one for one in good if one["release"] != told.get("release")]
         if not older:
             raise Stop(OTHER, "back", "there is no version before it")
         print("%s: back to %s, with the secrets of then; the data stays ..." % (name, deploy.short(older[-1])))
+        for what in cluster.left_out(name, older[-1]):
+            print("  CAREFUL: that version runs without its %s; the volume stays" % what)
         deploy.start(name, note, older[-1])
         code = deploy.finish(name, note, True)
         if note.get("live") == RUNS:
@@ -197,16 +237,28 @@ def auto(name, word):
             return 0
         note = note_of(name)
         entry = (note.get("good") or [note.get("told")])[-1]
-        if not entry:                  # Flux never had it
+        with up_lock(name):
+            idle(name)
+            runs = cluster.get("secret", "-l", "owner=helm,name=" + name)
+            if runs and cluster.owner(name) == "up":       # Flux never had it, or a takeover was cut off: main must not be its first version
+                raise Stop(OTHER, "auto", "Flux has not taken over the version that runs", "products.sh follow %s %s" % (name, path))
+            if not entry:
+                set_auto(name, path, "on")
+                print("%s: on; what is on main comes next" % name)
+                return 0
+            for what in cluster.switched_off(name, release.helm(), entry) if runs else ():     # `up` brought it since
+                raise Stop(CHECK, "auto", "the version that Flux had last knows no %s, but the data is there" % what,
+                           "Nothing was changed. Merge the settings that run now, then hand it over anew: products.sh unfollow %s, "
+                           "then products.sh follow %s %s" % (name, name, path))
+            first = deploy.not_taken(note)                     # then this is the takeover once more
+            if first:
+                entry = dict(entry, before=before_again(name, entry.get("before"), note.get("live")))
+            print("%s: back to what main brought last, %s ..." % (name, deploy.short(entry)))
+            if runs:
+                cluster.hand_over(name, release.helm(), HELM, FLUX)
             set_auto(name, path, "on")
-            print("%s: on; what is on main comes next" % name)
-            return 0
-        print("%s: back to what main brought last, %s ..." % (name, deploy.short(entry)))
-        if cluster.get("secret", "-l", "owner=helm,name=" + name):
-            cluster.hand_over(name, release.helm(), HELM, FLUX)
-        set_auto(name, path, "on")
-        deploy.start(name, note, entry)
-        return deploy.finish(name, note, True)
+            deploy.start(name, note, entry)
+        return settle(name, path, note, entry["before"]) if first else deploy.finish(name, note, True)
 
 
 def turn_off(name, path):
@@ -218,11 +270,12 @@ def turn_off(name, path):
         print("%s: a version is on its way, its end comes first ..." % name)
         with contextlib.suppress(Stop):
             deploy.finish(name, note, True)
-    if cluster.owner(name) != "up":
-        cluster.suspend(name)
-        cluster.quiet(name)
-    if cluster.get("secret", "-l", "owner=helm,name=" + name):      # also when a takeover ended before Flux had its objects
-        cluster.hand_over(name, release.helm(), FLUX, HELM)
+    with up_lock(name):                # `up` is allowed from the moment both are stopped, but the fields come first
+        if cluster.owner(name) != "up":
+            cluster.suspend(name)
+            cluster.quiet(name)
+        if cluster.get("secret", "-l", "owner=helm,name=" + name):  # also when a takeover ended before Flux had its objects
+            cluster.hand_over(name, release.helm(), FLUX, HELM)
     tell(name, note, None, True)
 
 

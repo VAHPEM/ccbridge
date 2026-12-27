@@ -232,7 +232,7 @@ class Env(Case):
         body = json.dumps(export(TURN[:1])).encode()
 
         def post(path, data, **kw):
-            c = http.client.HTTPConnection("127.0.0.1", relay.server.server_port, timeout=5)
+            c = http.client.HTTPConnection("127.0.0.1", relay.server.server_port, timeout=60)
             try:
                 c.request("POST", path, data, {"Content-Type": "application/json"}, **kw)
                 return c.getresponse().status
@@ -518,9 +518,10 @@ class Usage(Case):
     def annotate(self, url, done=lambda runs: "live" in runs["a"], tries=200):
         for _ in range(tries):
             rows, states = self.rows()
-            t0 = time.monotonic()
-            otlp_usage.annotate(url, rows, states, ("starting", "running"), str(self.tmp / "jobs"))
-            self.assertLess(time.monotonic() - t0, 1.0)         # never waits for Prometheus
+            asked_by, query = [], otlp_usage.query
+            with mock.patch.object(otlp_usage, "query", lambda *a: (asked_by.append(threading.current_thread()), query(*a))[1]):
+                otlp_usage.annotate(url, rows, states, ("starting", "running"), str(self.tmp / "jobs"))
+            self.assertNotIn(threading.current_thread(), asked_by)      # never waits for Prometheus: another thread asks
             runs = {r["id"]: r for r, _, _ in rows}
             if done(runs):
                 break

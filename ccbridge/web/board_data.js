@@ -81,6 +81,8 @@
       created: str(r.created), updated: str(r.updated), finished: str(r.finished, null) || null,
       duration_s: count(r.duration_s), tokens: normTokens(r.tokens), live: normLive(r.live), trace: traceHref(r.trace),
       req: reqId(r.req), after_req: reqId(r.after_req),
+      // which model does the work and why (`model_table.shown`): text of an orchestrator, only ever set as text
+      model: str(r.model).slice(0, 64), modelWhy: str(r.model_why).slice(0, 300),
       // a plan's owner, next action (one line, as text) and whether it is orphaned (`webruns.plan_fields`)
       owner: kind === "plan" ? (str(r.owner_shown) || str(r.owner)).slice(0, 80) : "",
       next: kind === "plan" ? str(r.next).replace(/\s+/g, " ").trim().slice(0, 300) : "",

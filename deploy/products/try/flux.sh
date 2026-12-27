@@ -19,7 +19,7 @@ CONTROLLERS="source-controller kustomize-controller helm-controller"
 
 [ "$(id -u)" != 0 ] || { echo "not as root: the dumps belong to a user" >&2; exit 2; }
 for tool in docker kubectl git curl python3; do command -v $tool > /dev/null || { echo "$tool is missing" >&2; exit 2; }; done
-WORK=$(mktemp -d); MEMORY=$(mktemp -d /dev/shm/products-try-XXXXXX) || exit 2
+WORK=$(mktemp -d); mkdir "$WORK/tmp"; MEMORY=$(mktemp -d /dev/shm/products-try-XXXXXX) || exit 2
 P=$WORK/place/products.sh              # a copy, because the address of the API is another one here
 K3D=$WORK/k3d
 read -r API_PORT PORT ALERTS_PORT < <(python3 -c '
@@ -34,7 +34,7 @@ finish() {
     trap - EXIT INT TERM
     [ ${#PIDS[@]} -eq 0 ] || kill "${PIDS[@]}" 2> /dev/null
     [ ${#BESIDE[@]} -eq 0 ] || kill "${BESIDE[@]}" 2> /dev/null
-    [ ! -x "$K3D" ] || "$K3D" cluster delete "$CLUSTER" > /dev/null 2>&1
+    [ ! -x "$K3D" ] || TMPDIR=$WORK/tmp "$K3D" cluster delete "$CLUSTER" > /dev/null 2>&1
     docker images --format '{{.Repository}}:{{.Tag}}' | grep -E "^(localhost:$PORT/|hello-flux-$$:)" | xargs -r docker rmi > /dev/null 2>&1
     chmod -R u+rwX "$WORK"; rm -rf "$WORK" "$MEMORY"
     if docker ps -aq --filter "name=$CLUSTER" 2> /dev/null | grep -q .; then echo "the cluster is still there: docker ps --filter name=$CLUSTER"; fi
@@ -160,10 +160,12 @@ case_changed() {
 $CHECK" || return
     merge changes "$FAST
 $CHECK"
-    ok "3 the new version changed the database and does not start: exit 3, the old pod was never stopped" code 3 ship "$NAME"
+    ok "3 the new version changed the database and does not start, and the old one answers wrong on it: exit 4" code 4 ship "$NAME"
     ok "3 there is a copy from before the change" [ "$(copies | wc -l)" = 1 ]
-    if [ -z "$(visit)" ]; then echo "SEEN  $NAME: 3 the old pod is ready, but answers wrong on the changed database: nobody asks its check after the way back"
-    else echo "SEEN  $NAME: 3 the old pod still answers"; fi
+    ok "3 it says that the old version fails its check, and names that copy" said "fails its check too and NEEDS YOU: .*$(copies)"
+    ok "3 the phone hears of it, with the commit" rang "$HEAD"
+    ok "3 a second look says the same" code 4 ship "$NAME"
+    ok "3 it is true: the old pod answers wrong" [ -z "$(visit)" ]
 }
 
 case_changed_files() {
@@ -296,7 +298,12 @@ env: {A: b}"
     ok "follow wants the image that runs, and names it" [ -n "$digest" ]
     ok "other settings on main: refused, and up still owns it" code 46 follow "$NAME" "$WORK/repo/$NAME" --image "$digest"
     merge good "$1"
-    ok "the takeover" code 0 follow "$NAME" "$WORK/repo/$NAME" --image "$digest"
+    chmod 500 "$PRODUCTS_DUMPS/$NAME"
+    ok "a takeover without a copy is no success, exit 3" code 3 follow "$NAME" "$WORK/repo/$NAME" --image "$digest"
+    ok "it says that nothing was started" said 'the version before runs on: no copy could be made'
+    chmod 700 "$PRODUCTS_DUMPS/$NAME"
+    ok "the product runs on" [ "$(visit)" -gt "$count" ]
+    ok "the takeover, once more with auto on" code 0 auto "$NAME" on
     ok "volumes, their names and the password stay" [ "$kept" = "$(kept)" ]
     ok "the counter goes on" [ "$(visit)" -gt "$count" ]
     merge never "$FAST
@@ -308,6 +315,13 @@ ${1#*$'\n'}"
     ok "and is live" live
     ok "volumes, their names and the password stay" [ "$kept" = "$(kept)" ]
     ok "the counter goes on" [ "$(visit)" -gt "$count" ]
+    digest=$HEAD
+    merge good "$SLOW
+database: {enabled: false}"
+    ok "a merge that switches the data off is not taken, exit 46" code 46 ship "$NAME"
+    ok "and the version before runs on" live "$digest"
+    merge good "$1"
+    ok "its repair goes through" code 0 ship "$NAME"
     ok "no copy is lost or renamed" [ -z "$(comm -23 <(echo "$nightly") <(ls "$PRODUCTS_DUMPS/$NAME"))" ]
     ok "auto off, and up owns it again" code 0 auto "$NAME" off
     ok "up goes through" code 0 up "$NAME" "$up"
@@ -431,7 +445,7 @@ build() {
 }
 build & built=$!
 printf 'mirrors:\n  "localhost:%s":\n    endpoint: ["http://10.43.0.50:5000"]\n' "$PORT" > "$WORK/registries.yaml"
-"$K3D" cluster create "$CLUSTER" --image "$K3S" --no-lb --api-port "127.0.0.1:$API_PORT" --volume "$PRODUCTS_DUMPS:$PRODUCTS_DUMPS@server:0" \
+TMPDIR=$WORK/tmp "$K3D" cluster create "$CLUSTER" --image "$K3S" --no-lb --api-port "127.0.0.1:$API_PORT" --volume "$PRODUCTS_DUMPS:$PRODUCTS_DUMPS@server:0" \
     --port "127.0.0.1:$PORT:5001@server:0:direct" --registry-config "$WORK/registries.yaml" \
     --k3s-arg "--disable=traefik,metrics-server,servicelb@server:0" --kubeconfig-update-default=false --kubeconfig-switch-context=false \
     --timeout 180s > "$WORK/k3d.log" 2>&1 || { tail -n 15 "$WORK/k3d.log"; stop "no cluster"; }

@@ -41,8 +41,8 @@ while True:
 OUTER = SUBREAPER.replace("print(subprocess.run(sys.argv[1:], stdout=2).returncode, flush=True)",
                           "subprocess.Popen(sys.argv[1:])")
 # A daemon that shed the job: no environment, a session of its own, started and left by a parent that ends at once.
-SHED = ("import subprocess, sys; p = subprocess.Popen(['/bin/sleep', '600'], start_new_session=True, stdin=-3, stdout=-3,"
-        " stderr=-3, env={}, cwd=sys.argv[2]); open(sys.argv[1], 'w').write(str(p.pid))")
+SHED = ("import os, subprocess, sys; p = subprocess.Popen(['/bin/sleep', '600'], start_new_session=True, stdin=-3, stdout=-3,"
+        " stderr=-3, env={}, cwd=sys.argv[2]); open(sys.argv[1], 'w').write(str(p.pid)); os._exit(0)")
 
 # argv: a file to wait for, then SHED's; a process of the job (its tag, a session of its own) that sheds a daemon late.
 LATE = f"import os, sys, time\nwhile not os.path.exists(sys.argv[1]): time.sleep(0.01)\ndel sys.argv[1]\n{SHED}"
@@ -85,6 +85,8 @@ class TestSubreaper(Base):
             self.assertEqual(int(stat_fields(self.inner)[1]), self.reaper.pid, "a subreaper under the other")
         else:
             self.assertEqual(self.inner, self.reaper.pid, "the runner's parent is the subreaper")
+        if shed_in:             # while the one that started it lives, the daemon is a descendant of the job's, and a stop kills it
+            self.assertTrue(wait_until(lambda: int(stat_fields(self.left[0])[1]) == self.inner, LIMIT), "it was never an orphan")
         return job
 
     def wait_end(self, job):

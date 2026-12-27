@@ -44,7 +44,7 @@ notes.write_text(json.dumps(seen))
 def end(kind, **k):
     print(json.dumps(dict(type="result", subtype=kind, num_turns=3, usage={"output_tokens": 7, "input_tokens": 5}, **k)))
 if "SLEEP" in what:
-    time.sleep(60)
+    time.sleep(600)
 if "TWICE" in what and "--resume" not in a:
     end("error_max_turns"); sys.exit(1)
 if "SOLVE" in what or "--resume" in a:
@@ -216,7 +216,7 @@ class WithoutAModel(unittest.TestCase):
         t0 = time.monotonic()
         row = self.go("SLEEP", "--model", "slow", "--minutes", "0.1")[1][-1]
         self.assertEqual((row["solved"], row["end"]), (False, "time"))
-        self.assertLess(time.monotonic() - t0, 40)
+        self.assertLess(time.monotonic() - t0, 300)                 # ended by its 6 s, not by the session's own 600 s
 
     def test_model_bakeoff_the_turns_of_a_run_end(self):
         with mock.patch.object(run_builder, "TURNS_ALL", 3):

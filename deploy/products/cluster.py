@@ -1,7 +1,9 @@
 """The cluster as `ship` sees it: the objects of Flux for one product, who owns it, and what became of a new version (steps 8 and 9).
 
 Everything is asked with kubectl, by the person or the timer; Flux itself is never asked to report."""
+import base64
 import datetime
+import hashlib
 import json
 import os
 import re
@@ -9,14 +11,17 @@ import subprocess
 import time
 
 import scan
-from release import ACCOUNT, RELEASES, follower, namespace
-from ship_base import OTHER, Stop, now, run
+from release import ACCOUNT, RELEASES, follower, helm, holds, namespace
+from ship_base import CHECK, OTHER, Stop, now, run
 
 os.environ.setdefault("KUBECONFIG", "/etc/rancher/k3s/k3s.yaml")
 SOURCE, APPLIES, RELEASE = ("ocirepositories.source.toolkit.fluxcd.io", "kustomizations.kustomize.toolkit.fluxcd.io",
                             "helmreleases.helm.toolkit.fluxcd.io")
 MANAGER = "--field-manager=products"   # not `kubectl`: what that one wrote, the kustomize-controller takes back
 MOVING, RUNS, BACK, BROKEN, REFUSED, ELSE = "deploying", "runs", "back", "down", "refused", "other"
+NOT_STARTED = "no copy could be made before it, so it was not started"
+LATE = "it became ready too late"        # with RUNS: a first version, so nobody asked its check
+NO_WAY_BACK = "it runs, but it became ready too late: Flux calls it failed, and had no version to go back to"
 HELM, FLUX = "helm", "helm-controller"             # who holds the fields of a product's objects
 
 
@@ -96,10 +101,14 @@ TICK = float(os.environ.get("PRODUCTS_TICK") or 3)         # s between two looks
 
 # --- a change of the owner
 
+def manifest(name, program):
+    return run([program, "get", "manifest", name, "--namespace", RELEASES], "owner", OTHER, "helm does not know the release", lasting=False)
+
+
 def hand_over(name, program, old, new):
     """Who wrote the fields of the product's objects. Without this a setting that a later version leaves out would stay in the
     running product for ever: the API keeps a field as long as one of its writers has not taken it back."""
-    made = run([program, "get", "manifest", name, "--namespace", RELEASES], "owner", OTHER, "helm does not know the release", lasting=False)
+    made = manifest(name, program)
     said = kubectl("get", "-f", "-", "--ignore-not-found", "--show-managed-fields", "-o", "json", given=made)
     found = json.loads(said.decode("utf-8")) if said.strip() else {}
     for item in found.get("items", [found] if found else []):
@@ -145,6 +154,42 @@ def let_go(name):
     kubectl("-n", name, "delete", "rolebinding", "products-deployer", "--ignore-not-found", why="Flux does not let go of it")
 
 
+def data(name):
+    """What a takeover must never change: the volumes, their names, and the password of the database (its checksum)."""
+    secret = one("secret", "db", namespace=name)
+    volumes = sorted([one["metadata"]["name"], one["metadata"].get("uid"), one["spec"].get("volumeName")] for one in get("pvc", namespace=name))
+    return [volumes, hashlib.sha256(base64.b64decode(((secret or {}).get("data") or {}).get("password", ""))).hexdigest()]
+
+
+# --- step 6, for a product that deploys
+
+DATA = {"files": ("files", "PersistentVolumeClaim", "files"), "database": ("data-db-0", "StatefulSet", "db")}
+
+
+def keeping(shown):
+    """Which of the two places for data this version has. shown: what helm rendered. It is noted with each version."""
+    return [what for what, (_, kind, item) in sorted(DATA.items()) if holds(shown, kind, item)]
+
+
+def left_out(name, entry):
+    """The places whose data is in the cluster, but which this version would run without."""
+    return [what for what, (claim, _, _) in sorted(DATA.items()) if what not in (entry.get("keeps") or []) and one("pvc", claim, namespace=name)]
+
+
+def switched_off(name, program, entry):
+    """Of these, what the version that runs now has: a volume alone also stays behind after a version that went back."""
+    left = left_out(name, entry)
+    return [what for what in keeping(manifest(name, program)) if what in left] if left else []
+
+
+def keeps(name, entry):
+    """As `up` does: a merge must not switch off the folder or the database while the data is there."""
+    for what in left_out(name, entry):
+        raise Stop(CHECK, "check", "deploy/values.yaml switches its %s off, but the data is still there" % what,
+                   "Nothing was changed. Merge a repair. If the data shall go: products.sh auto %s off, then `up` with that file names the steps"
+                   % name)
+
+
 # --- step 8
 
 def point(name, digest):
@@ -172,9 +217,9 @@ def stopped(item):
 def once_more(name, entry):
     """The same release after a failure: nothing in it changed, so the helm-controller must be asked. Gives the mark to wait for."""
     for _ in range(40):
-        state, _ = judge(name, entry)
+        state, why = judge(name, entry)
         release = parts(name)[2]
-        if state in (BACK, BROKEN):
+        if state in (BACK, BROKEN) or why == NO_WAY_BACK:
             mark = str(int(time.time()))
             kubectl("-n", RELEASES, "annotate", RELEASE, name, "--overwrite", MANAGER, "reconcile.fluxcd.io/requestedAt=" + mark,
                     "reconcile.fluxcd.io/resetAt=" + mark, step="deploy", why="Flux could not be asked once more")
@@ -233,7 +278,7 @@ def judge(name, entry):
 def ended_badly(name, entry, release):
     failed = condition(release, "Released").get("message", "")
     if "pre-upgrade" in failed:
-        why = "no copy could be made before it, so it was not started"
+        why = NOT_STARTED
     elif condition(release, "TestSuccess").get("status") == "False":
         why = "it was ready, but its check failed"
     else:
@@ -241,8 +286,12 @@ def ended_badly(name, entry, release):
     back = condition(release, "Remediated").get("status") == "True"
     if back and not available(name) and not late(name, condition(release, "Remediated")):
         return MOVING, "the version before is starting again"          # `rollback.disableWait`, see release.py
+    if why == NOT_STARTED:             # nothing was changed, also when Flux has no version to go back to, as after a takeover
+        return (BACK if available(name) else BROKEN), why
     if not back and image(name) == entry["image"] and available(name) and condition(release, "TestSuccess").get("status") != "False":
-        return RUNS, ""                # a first installation that was only late, for example until its secret was there
+        if condition(release, "Released").get("reason") == "InstallFailed":
+            return RUNS, LATE          # a first version that was only late, for example until its secret was there
+        return ELSE, NO_WAY_BACK
     return (BACK if back and available(name) else BROKEN), why
 
 
@@ -254,6 +303,24 @@ def late(name, said):
         return True
     limit = ((deployment(name) or {}).get("spec") or {}).get("progressDeadlineSeconds") or 180
     return (now() - then).total_seconds() > limit + 10 * TICK
+
+
+def answers(name):
+    """After a way back: does the old version pass its own `check`? None: it has none. Asked with helm, as `up` does, not by Flux."""
+    program, there = helm(), ["--namespace", RELEASES]
+    why = "nobody could ask the version before its check"
+    if not re.search(rb"helm\.sh/hook[\"']?: *[\"']?test\b", run([program, "get", "hooks", name] + there, "deploy", OTHER, why, lasting=False)):
+        return None
+    before = one("pod", "check", namespace=name)       # the one that asked the new version may still lie there
+    try:
+        run([program, "test", name, "--timeout", "4m"] + there, "deploy", OTHER, why, lasting=False)
+        return True
+    except Stop:
+        pod = one("pod", "check", namespace=name)
+        fresh = pod and pod["metadata"].get("uid") != (before or {"metadata": {}})["metadata"].get("uid")
+        if fresh and (pod.get("status") or {}).get("phase") == "Failed":
+            return False
+        raise                          # no answer is not a wrong one: the next look asks again
 
 
 def deployment(name):

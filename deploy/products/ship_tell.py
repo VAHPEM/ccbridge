@@ -5,6 +5,7 @@ import os
 import sys
 import urllib.request
 
+from cluster import NOT_STARTED
 from ship_base import ALERT_HOURS, now, write_note
 
 ALERTS = os.environ.get("PRODUCTS_ALERTS") or "http://127.0.0.1:9093"
@@ -44,16 +45,22 @@ def words(name, note, bad):
     """(summary, description) of the alert: product, commit, step and next command, never the output of a build."""
     commit = bad[:12]
     if note.get("step") != "deploy":
-        runs = "The product was not well before that either: products.sh status %s." % name if note.get("live") in ("down", "other") else \
+        runs = "The product was not well before that either: products.sh status %s." % name if note.get("live") in ("down", "wrong", "other", "changed") else \
             "The version that runs was not touched."
         return ("%s: ship stopped at step %s" % (name, note["step"]),
                 "Commit %s: %s. %s Next: merge a repair, or `products.sh ship %s --again`; the whole output: "
                 "journalctl --user -u products-ship" % (commit, note["why"], runs, name))
     said, next_ = {
         "back": ("the new version went back by itself", "The version before runs again. Next: merge a repair"),
+        "wrong": ("went back, but the old version fails its check too: it needs you",
+                  "Next: `kubectl -n %s logs check`, then merge a repair, or bring the copy back" % name),
         "down": ("DOWN, it needs you", "Next: `products.sh status %s`, then merge a repair, or `products.sh back %s`" % (name, name)),
+        "changed": ("Flux has it, but a volume or the password is not the same as before: it needs you",
+                    "Main does not come. Next: the same `products.sh follow %s ...` again names the way back" % name),
         "refused": ("Flux did not take the new version", "The version that runs was not touched. Next: `products.sh status %s`" % name),
     }.get(note.get("live"), ("nobody knows whether the new version runs", "Next: `products.sh status %s`" % name))
+    if (note.get("live"), note["why"]) == ("back", NOT_STARTED):
+        said, next_ = "the new version was not started", "The version before runs on. Next: products.sh dump %s shows why no copy could be made" % name
     return "%s: %s" % (name, said), "Commit %s: %s. %s." % (commit, note["why"], next_)
 
 

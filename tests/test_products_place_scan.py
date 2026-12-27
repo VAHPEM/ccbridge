@@ -166,6 +166,26 @@ class TestPush(ScanCase):
         self.assertIn("1 serious without a fixed version, 2 less serious", said)
         self.assertRegex((self.top / "scanned").read_text(), r"^docker-archive:/")
 
+    def test_products_place_scan_ship_learns_the_digest_from_the_scan(self):
+        """The tag is open to every program of the machine; what `ship` deploys must not come from there."""
+        self.report()
+        place = "import sys\nsys.path.insert(0, %r)\nimport os, ship\n" % str(PLACE) + (
+            "class Main:\n    main = lambda self: None\n    comes_after = lambda self, *_: True\n"
+            "work = ship.Work('hello', Main(), 'abcdef012345' + '0' * 28, ship.BUILDS / 'hello', os.open(os.devnull, 0), False, True, True)\n"
+            "work.holes = None\nwork.push()\nprint(work.digest)")
+        real = Answer.do_PUT
+        self.addCleanup(setattr, Answer, "do_PUT", real)
+
+        def put(handler):              # somebody else writes the same tag right behind
+            real(handler)
+            if handler.path.endswith("/abcdef012345"):
+                handler.server.tags["abcdef012345"] = "sha256:" + "f" * 64
+        Answer.do_PUT = put
+        env = {"PATH": "%s/bin:%s" % (self.top, os.environ["PATH"]), "HOME": str(self.top), "LC_ALL": "C", "PRODUCTS_REGISTRY": self.host,
+               "PRODUCTS_SHARE": str(self.top / "share"), "PRODUCTS_GRYPE": str(self.top / "bin/grype"), "PYTHONDONTWRITEBYTECODE": "1"}
+        done = subprocess.run([sys.executable, "-c", place], env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        self.assertEqual(done.stdout.decode().splitlines()[-1], self.image, done.stdout.decode())
+
     def test_products_place_scan_a_serious_hole_with_a_fix_stops(self):
         self.report(hole("CVE-2026-1", "High", ["1.9"]), hole("CVE-2026-2", "Critical", ["1.10"]), hole("CVE-2026-1", "High", ["1.9"]),
                     hole("GHSA-aaaa-bbbb-cc22", "High", ["3.8.12", "3.9.5"], "pip", "3.9.0", "python", suggested="3.8.12"),

@@ -227,9 +227,9 @@ it, a file in Git LFS is only its pointer, and a submodule stops. The first fail
 | Exit code | Stopped because | Next |
 |---|---|---|
 | 3 | the new version did not become ready, its check failed, or no copy could be made; the version before runs | repair, merge |
-| 4 | **it is down**: the version before does not start either | `status hello`; a person decides |
+| 4 | **it needs you**: the version before does not start either, or it runs and fails its `check` too, on data that the new one changed | `status hello`; a person decides: repair forward, or bring back the copy that the message names |
 | 40 | main holds a file `deploy/HOLD`, or its automatic is off | take it away with a merge; `auto hello on` |
-| 41 | another ship of this product is running | wait |
+| 41 | another ship of this product is running, or an `up` | wait |
 | 42 | the commit is not in main, or main was rewritten after the last time | look at main; the message names the note to delete when it is right |
 | 43 | a file is missing, or a name or link in the commit leads out of it | repair, merge |
 | 44, 45 | the build or the scan failed | repair, merge; after new versions of packages: `ship hello --again` |
@@ -265,9 +265,11 @@ version before comes back. The phone rings then, and stays quiet when all is wel
 - **`back`** goes one version back, with the settings **and the secrets of then**; the data stays. A copy is made first. The next merge
   brings main again, so revert the bad commit before it.
 - **`auto hello off`** stops the timer and Flux for this product. Then `up` may be used. `auto hello on` brings back what main
-  brought last, and drops what `up` changed.
-- **What Flux does not see**: a version that is ready, and that `check` is content with, stays, also when it breaks an hour later. And
-  after going back the `check` of the version before is not asked again: look at the product when a version had changed its database.
+  brought last, and drops what `up` changed. When `up` brought a folder or a database that this version does not know, it refuses: merge
+  the settings that run, then `unfollow hello` and `follow hello REPOSITORY --image DIGEST`. `back` only warns of it.
+- **What Flux does not see**: a version that is ready, and that `check` is content with, stays, also when it breaks an hour later.
+- **After going back** `ship` asks the version before its `check` once, because the new one may have changed the data. When the
+  product has no `check`, the message says that nobody asked: look at the product then.
 - **Only the state `runs` is success.** `status` also shows when the timer looked last; a timer that does not run cannot ring.
 
 **Flux, once**: `./products.sh flux install`. It makes a key of the cluster's own and prints the public half (later: `flux key`). For
@@ -286,7 +288,11 @@ Your own private key never goes into the cluster.
 
 It refuses when `deploy/values.yaml` on main is not what runs now, and names the settings that differ. The pod starts anew once. It
 compares the volumes and the password of the database before and after. When something is wrong, the automatic is off and it prints the
-way back. The secrets file comes later, in a merge of its own, with the names that the secrets have now.
+way back; when only the copy failed, repair that and go on with `auto hello on`; when that fails too, the automatic
+is off again. It compares with the data from before the first try. After "A VOLUME OR THE PASSWORD IS NOT THE SAME" look first:
+the next `auto hello on` takes the data as it is. When `follow` itself was cut off, run it again: it goes on, with the same comparison (the timer makes it too, and rings
+when something differs). Until Flux has a good version, `ship` does not bring main: a broken main would have nothing to go back to.
+The secrets file comes later, in a merge of its own, with the names that the secrets have now.
 
 **Give a product back to `up`**: `auto hello off`, then `unfollow hello`. It runs on. `remove hello` works for both kinds.
 
@@ -302,7 +308,7 @@ merge, `follow` and `ship` for each product, then the dumps and files.
 
 **A newer Flux**, by hand, about three times a year and before a new minor version of k3s:
 
-1. Version and SHA-256 of the program in `sealed.py` (the sums are in the release's list).
+1. Version and SHA-256 of the program in `sealed.py` (Renovate offers both; the sums are also in the release's list).
 2. Make `flux/install.yaml` anew with the command that stands at the top of `flux/kustomization.yaml`; put the new versions and digests there.
 3. Read the difference, above all rights and arguments. Run `python3 -m unittest tests.test_products_flux`, then `try/flux.sh`.
 4. `./products.sh flux install`.
@@ -396,3 +402,72 @@ graphics cards' containers or the real network card. So check once:
 8. With the first product that keeps files (its folder, copy and way back were tried without a cluster only): `dump NAME`
    while it is in use, `tar -tf` on the result, and the way back once, before there is anything to lose. When it had run
    without `files` before, see that `up` goes through: it changes how the product is replaced.
+
+## Renovate: newer versions are proposed
+
+`renovate/` looks once a week which pinned versions of the place are old, and tells. It changes nothing: you decide about
+each one.
+
+    renovate/renovate.py check        # the list now: part, version, the one offered, its age, checksum, release notes
+    renovate/renovate.py --install    # a user timer, Mondays 07:30; run it in the repository itself, once
+    renovate/renovate.py --remove     # takes the timer and the notes about earlier offers away
+
+**What runs, with which rights.** [Renovate](https://docs.renovatebot.com/), pinned by version and digest, in a container
+that ends after a minute or so. It is not root, has no key, no Docker socket and no kubeconfig, and sees a read-only copy of
+the tracked files of `deploy/products`. The timer runs the files of the repository as they are on that day, so a new part
+needs no second `--install`. What is new goes to Alertmanager (`PRODUCTS_ALERTS`, else `http://127.0.0.1:9093`) as one
+message; the same offer is not sent again, nor the next build of a line already offered. One message names 20 at most, the
+rest comes in the next one. When the check or a part of it fails, that is told once too, and again when something else fails.
+
+**Why a report and no pull requests.** Renovate can also open pull requests, but needs a GitHub key that may write branches
+and pull requests, and here changes come in by the merge queue: a pull request would only be a message. Run on local files
+([`--platform=local`](https://docs.renovatebot.com/modules/platform/local/)) it makes no branch, needs no key, and still
+[writes a report](https://docs.renovatebot.com/self-hosted-configuration/#reporttype) with versions, dates and digests.
+Renovate calls this mode experimental; its image is pinned, so it can only change when Renovate itself is updated. Its own
+GitHub sources want a key, so `config.json` reads GitHub's public lists of releases (at most eight requests a run). Read on
+27 December 2026.
+
+**GitHub's limit.** Without a key GitHub answers 60 requests an hour for the whole machine, and other programs use them too. The
+check asks first how many are left. When there are too few, the timer waits until GitHub counts anew, at most an hour; by hand
+it says when that is and ends with 1. If a lookup fails because of the limit all the same, the message says so.
+
+**The rules**
+
+- Nothing under 14 days is offered; it stands under "Not yet". The date is the one of Docker Hub, GitHub or PyPI
+  (for the chart: of its own list; [minimumReleaseAge](https://docs.renovatebot.com/key-concepts/minimum-release-age/)). Without a
+  date it waits.
+- Docker builds its own images (`postgres`, `python`, `registry`) again and again, and each time the date is new. Such a version is
+  also offered when this check has known it for 14 days; the note then says when the image was built.
+- **No shorter time for a security fix**: Renovate knows holes of Python and other packages, not of images, k3s, helm or charts.
+  When a hole is in the news, do not wait for the list. `./products.sh holes` looks at the images of products.
+- A major version of PostgreSQL stands last, with a note: it needs a dump and a restore, never only a new tag.
+- k3s goes one minor version at a time, and not past the Kubernetes the pinned helm is made for
+  ([table](https://helm.sh/docs/topics/version_skew/), copied into `renovate.py`). **The charts say nothing that a program could
+  check**: before a new minor version of k3s, read the notes of the Langfuse chart, and what Kubernetes takes away.
+- ClickHouse stays on the lines that are kept for a year (March and August).
+- What only measures (`watch/try/`) and Renovate itself are in the list, but send no message of their own.
+
+**Taking an offer**: a normal task, one part at a time. Read the notes, put version **and** sum into the file named under
+`in`, run the tests, merge, then bring it to the running place:
+
+| Part | The sum again, by yourself | Tests (`python3 -m unittest`) | To the running place |
+|---|---|---|---|
+| k3s, `admin.sh` | `curl -fsSL ADDRESS \| sha256sum`, ADDRESS as in `put_k3s` | `tests.test_products_place_files` | `./admin.sh --check`, then as under "Once" |
+| helm, `products.sh` | `curl -fsSL https://get.helm.sh/helm-VERSION-linux-amd64.tar.gz \| sha256sum` | `tests.test_products_place_files` | fetched at the next `products.sh up` |
+| Grype, `scan.py` | `curl -fsSL ADDRESS \| sha256sum`, ADDRESS as `URL` there | `tests.test_products_place_scan` | fetched at the next `push` |
+| sops, age, `sealed.py` | the same, ADDRESS as in `TOOLS` there | `tests.test_products_secrets` | fetched at the next use |
+| k3d, `try/versions.sh` | `curl -fsSL ADDRESS \| sha256sum`, ADDRESS as in the script | `tests.test_products_renovate`, then `try/versions.sh` itself | nothing: only the trial uses it |
+| chart of Langfuse, `watch/versions.env` | `helm pull langfuse --repo URL --version VERSION`, then `sha256sum` | `tests.test_products_watch_files`, `..._scripts` | `watch/backup.sh`, then `watch/install.sh` |
+| images in `watch/` | `docker buildx imagetools inspect IMAGE:TAG` shows the digest | the same | the same |
+| Headlamp, `headlamp/headlamp.yaml` | the same; version and digest in the comment at the top, the digest in both `image:` lines | `tests.test_products_headlamp` | `headlamp/headlamp.sh up` |
+| PostgreSQL of the products, `chart/product/values.yaml` and `files-pod.yaml` | the same | `tests.test_products_place_chart` | `products.sh dump NAME`, then `up`, for each product |
+| registry, `machine/cluster.yaml` | the same; then `SUMS` in `admin.sh` | `tests.test_products_place_files` | as k3s |
+| `hello/` | the same | `tests.test_products_place_chart` | build under a new tag, `push`, `up` |
+| Renovate, `renovate/renovate.py` | the same | `tests.test_products_renovate` | the next run |
+
+`tests.test_products_renovate` belongs to each of them. An image pinned by its tag alone can become `TAG@sha256:...` in an
+`image:` line; the check understands both. "THE SAME VERSION HAS ANOTHER CHECKSUM NOW" is no offer but a warning: ask the
+maker first.
+
+**A new part** of the place: when nothing in `renovate/config.json` finds its version, `tests.test_products_renovate` fails
+and names the line. Add a manager there, or a line to `LEFT_OUT` in the test with the reason.

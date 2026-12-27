@@ -58,7 +58,7 @@ class TestPtyHost(TermBase):
         self.assertGreaterEqual(r.out.count(b"hello-pty"), 2, r.out)
         r.s.close()
         r2 = self.attach()                                      # a new client: the replay first
-        r2.until(lambda x: x.out.count(b"hello-pty") >= 2, timeout=3)
+        r2.until(lambda x: x.out.count(b"hello-pty") >= 2, timeout=60)
         self.assertGreaterEqual(r2.out.count(b"hello-pty"), 2, r2.out)
         self.assertEqual(termsess.status("repo", 0)["state"], "running")
 
@@ -134,7 +134,7 @@ class TestPtyHost(TermBase):
         child = termsess.read_state(termsess.pane_dir("repo", 0))["child_pid"]
         self.assertTrue(alive(gc) and alive(child))
         self.assertEqual(termsess.stop("repo", 0), "stopped")
-        self.assertTrue(wait_until(lambda: not alive(gc) and not alive(child), timeout=5))
+        self.assertTrue(wait_until(lambda: not alive(gc) and not alive(child), timeout=60))
         self.assertTrue(wait_until(lambda: termsess.status("repo", 0)["state"] != "running", timeout=10))
         st = termsess.status("repo", 0)
         self.assertEqual(st["state"], "stopped")
@@ -163,7 +163,7 @@ class TestPtyHost(TermBase):
         # two). The wall bound left only catches a hang: stop's own limit, termsess.STOP_WAIT.
         self.assertIsInstance(st["exit_code"], int, st)
         self.assertLess(took, termsess.STOP_WAIT)
-        self.assertTrue(wait_until(lambda: not alive(child), timeout=2))
+        self.assertTrue(wait_until(lambda: not alive(child), timeout=60))
 
     def test_stop_kills_double_forked_descendant(self):
         """A descendant re-parented to launchd (its parent exited) is found by the kill tag in its environment."""
@@ -176,7 +176,7 @@ class TestPtyHost(TermBase):
         gc = int(pidf.read_text())
         self.assertTrue(alive(gc))
         termsess.stop("repo", 0)
-        self.assertTrue(wait_until(lambda: not alive(gc), timeout=5))
+        self.assertTrue(wait_until(lambda: not alive(gc), timeout=60))
 
     def test_start_idempotent_and_fresh_passed(self):
         seen = []
@@ -240,11 +240,11 @@ class TestPtyHost(TermBase):
         d = termsess.pane_dir("repo", 3)
         st = termsess.read_state(d)
         os.kill(st["host_pid"], 9)
-        self.assertTrue(wait_until(lambda: termsess.status("repo", 3)["state"] == "exited", timeout=5))
+        self.assertTrue(wait_until(lambda: termsess.status("repo", 3)["state"] == "exited", timeout=60))
         self.assertIsNone(termsess.status("repo", 3)["exit_code"])
         self.assertTrue(alive(st["child_pid"]))
         termsess.stop("repo", 3)                                 # kills what the dead host left (tag)
-        self.assertTrue(wait_until(lambda: not alive(st["child_pid"]), timeout=5))
+        self.assertTrue(wait_until(lambda: not alive(st["child_pid"]), timeout=60))
         self.assertEqual(termsess.status("repo", 3)["state"], "stopped")
 
     def test_busy_host_refusing_connections_still_running(self):

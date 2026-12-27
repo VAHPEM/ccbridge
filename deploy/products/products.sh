@@ -102,6 +102,11 @@ up() {
         *) die "unknown word: $3 (use: products.sh up NAME VALUES.yaml [--without-copy])" ;;
     esac
     cluster_ok; get_helm
+    folder "$name"
+    # One `up` at a time, to its very end: the way back of one must not take away the version of the next. follow.py and ship.py
+    # hold it too while they change the owner, so the owner is asked under the lock.
+    exec 9< "$DUMPS/$name"
+    flock -n 9 || die "another up of $name is running. Nothing was changed. Run the same up again when it has ended."
     # One owner of each release: somebody else's change would make Flux forget the version to go back to.
     case "$(python3 "$HERE/follow.py" owner "$name")" in
         up) ;;
@@ -109,10 +114,6 @@ up() {
         flux) die "$name follows main: merge, or \`products.sh auto $name off\` first" ;;
         *) die "it is not clear who owns $name. Nothing was changed." ;;
     esac
-    folder "$name"
-    # One `up` at a time, to its very end: the way back of one must not take away the version of the next.
-    exec 9< "$DUMPS/$name"
-    flock -n 9 || die "another up of $name is running. Nothing was changed. Run the same up again when it has ended."
     set -- "$name" "$HERE/chart/product" --namespace "$RELEASES" --values "$values" --set-string "database.dump.folder=$DUMPS" \
         --set "database.dump.user=$(id -u),database.dump.group=$(id -g)"
     new=$("$HELM" template "$@")

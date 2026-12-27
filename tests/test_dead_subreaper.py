@@ -18,7 +18,7 @@ from term_helpers import wait_until  # noqa: E402
 from test_ccbridge import Base  # noqa: E402
 from test_linux_real import kill, running, stat_fields  # noqa: E402
 
-from ccbridge import jobkill, jobs, jobstray, procenv, proctree  # noqa: E402
+from ccbridge import jobkill, jobs, jobstray, jobunit, procenv, proctree  # noqa: E402
 
 pytestmark = pytest.mark.skipif(not sys.platform.startswith("linux"), reason="needs a Linux kernel: child subreapers")
 LIMIT = real.LIMIT
@@ -56,6 +56,10 @@ class TestDeadSubreaper(Base):
         super().setUp()
         self.left = []
         self.addCleanup(lambda: kill(*self.left))
+        # this suite may run in a job's unit itself: then every daemon here would be that unit's own, and no stray
+        p = mock.patch.object(jobunit, "in_unit", lambda pid: False)
+        p.start()
+        self.addCleanup(p.stop)
         self.box = self.tmp / "outer"
         self.box.mkdir()
 

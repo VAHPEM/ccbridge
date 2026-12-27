@@ -1,9 +1,11 @@
 """deploy/products: steps 7 to 9 of `ship`, and who owns a product: `follow`, `back`, `auto`, `status`, `remove`, `up`.
 
 docker, helm, flux and sops are stand-ins; the cluster with its controllers is tests/products_cluster.py; git is real; no network."""
+import fcntl
 import hashlib
 import json
 import os
+import shutil
 import subprocess
 import sys
 import unittest
@@ -122,6 +124,72 @@ class Ends(DeployCase):
         self.assertIn("over", self.summary())
         self.assertNotIn(bad, [one["commit"] for one in self.note()["good"]])
 
+    def went_back(self, check):        # a broken version, for a product whose old version answers like this
+        self.begin()
+        self.flag("check", check)
+        self.flag("outcome", "back")
+        return self.commit("bad")
+
+    def asks(self):                    # how often the check was asked
+        path = self.top / "checks"
+        return len(path.read_text().splitlines()) if path.exists() else 0
+
+    def test_deploy_the_old_version_is_asked_its_check_once(self):
+        self.went_back("0")
+        said = self.ship("shop", code=3)
+        self.assertIn("WENT BACK by itself, the version before runs again", said)
+        self.assertNotIn("nobody asked", said)
+        self.ship("shop", code=3)
+        self.assertEqual(self.asks(), 1)
+
+    def test_deploy_the_old_version_fails_its_check_too(self):
+        bad = self.went_back("1")
+        folder = Path(self.env["PRODUCTS_DUMPS"]) / "shop"
+        (folder / "2026-01-01-before.dump").write_text("of an earlier version")
+        os.utime(str(folder / "2026-01-01-before.dump"), (1, 1))
+        future = 4000000000            # the hook makes it after Flux was told
+        (folder / "2026-12-27-before.dump").write_text("")
+        os.utime(str(folder / "2026-12-27-before.dump"), (future, future))
+        said = self.ship("shop", code=4)
+        self.assertIn("the old version fails its check too and NEEDS YOU", said)
+        self.assertIn("the copy from just before it: 2026-12-27-before.dump", said)
+        self.assertNotIn("2026-01-01", said)
+        self.assertEqual((self.note()["live"], [one["commit"] for one in self.note()["good"]]), ("wrong", [self.first]))
+        self.assertIn("it needs you", self.summary())
+        self.assertIn("2026-12-27-before.dump", self.server.alerts[-1][-1]["annotations"]["description"])
+        self.assertEqual(self.server.alerts[-1][-1]["labels"]["commit"], bad[:12])
+        self.ship("shop", code=4)      # the next look says the same, and does not ask again
+        self.assertEqual(self.asks(), 1)
+        self.assertIn("NEEDS YOU", self.products("status", "shop"))
+        self.assertIn("runs already", self.products("back", "shop", code=1))
+        self.flag("outcome", "runs")
+        self.commit("repair")
+        self.ship("shop")
+        self.assertIn("over", self.summary())
+
+    def test_deploy_nobody_could_ask_the_check_is_not_an_answer(self):
+        self.went_back("1")
+        world = self.world()           # the pod that asked the new version lies there, and says nothing about the old one
+        world["Pod/shop/check"] = {"kind": "Pod", "metadata": {"name": "check", "namespace": "shop", "uid": "old", "generation": 1}, "status": {"phase": "Failed"}}
+        self.change(world)
+        self.flag("check", "away")
+        self.assertIn("nobody could ask", self.ship("shop", code=1))
+        self.assertEqual(self.note()["result"], "deploying", "its end is still open")
+        self.flag("check", "0")
+        self.assertIn("runs again", self.ship("shop", code=3))
+
+    def test_deploy_without_a_check_it_says_that_nobody_asked(self):
+        self.begin()
+        self.flag("outcome", "back")
+        self.commit("bad")
+        self.assertIn("nobody asked whether the old version answers right", self.ship("shop", code=3))
+
+    def test_deploy_a_version_that_never_started_needs_no_question(self):
+        self.went_back("1")
+        self.flag("outcome", "copy")
+        self.ship("shop", code=3)
+        self.assertEqual(self.asks(), 0)
+
     def test_deploy_the_old_version_gets_its_time_to_start(self):
         self.begin()                   # with a folder the old pod is gone, so after the way back the product is not there at once
         self.flag("outcome", "back")
@@ -196,6 +264,76 @@ class Ends(DeployCase):
         self.change(world)
         self.ship("--all")
         self.assertEqual([one["commit"] for one in self.note()["good"]], [self.first, two, three])
+
+    def test_deploy_after_no_end_a_repair_is_shipped(self):
+        self.begin()
+        self.flag("outcome", "moving")
+        self.commit("two")
+        self.ship("--all")
+        note = self.note()
+        note["told"]["since"] -= 36000
+        (self.top / "share/ship/shop.json").write_text(json.dumps(note))
+        self.assertIn("no end in the time it had", self.ship("--all"))
+        self.assertEqual((self.note()["result"], self.note()["live"]), ("other", "other"))
+        self.assertIn("nobody knows", self.summary())
+        self.ship("--all")
+        self.assertEqual(self.log(), [], "the same commit is not built again")
+        self.flag("outcome", "runs")
+        repair = self.commit("repair")
+        self.ship("--all")
+        self.assertEqual((self.note()["told"]["commit"], self.note()["live"]), (repair, "runs"))
+        self.assertIn("over", self.summary())
+
+    def test_deploy_again_asks_flux_after_a_late_version_without_a_way_back(self):
+        self.begin()
+        self.flag("outcome", "late")
+        self.commit("two")
+        self.assertIn("no version to go back to", self.ship("shop", code=1))
+        self.asked()
+        self.ship("shop", code=1)
+        self.assertEqual(self.asked(), [], "a look alone asks for nothing")
+        self.flag("outcome", "runs")
+        self.ship("shop", "--again")
+        self.assertTrue([one for one in self.asked() if one.startswith("annotate")])
+        self.assertEqual(self.note()["live"], "runs")
+
+    def test_deploy_a_first_version_that_was_late_is_asked_its_check(self):
+        self.products("follow", "shop", str(self.repo))
+        self.flag("outcome", "late-install")
+        self.flag("check", "1")
+        self.assertIn("became ready too late, and its check fails", self.ship("shop", code=4))
+        self.ship("shop", code=4)
+        self.assertEqual((self.asks(), self.note()["good"]), (1, []), "asked once")
+        self.flag("check", "0")
+        self.commit("repair")
+        self.ship("shop")
+        self.assertEqual((self.asks(), self.note()["live"]), (2, "runs"))
+
+    def test_deploy_a_late_upgrade_without_a_way_back_is_no_success(self):
+        self.begin()
+        self.flag("outcome", "late")
+        self.commit("two")
+        self.assertIn("had no version to go back to", self.ship("shop", code=1))
+        self.assertEqual([one["commit"] for one in self.note()["good"]], [self.first])
+
+    def test_deploy_a_merge_cannot_switch_the_data_off(self):
+        for claim, item, what in (("files", "PersistentVolumeClaim files", "files"), ("data-db-0", "StatefulSet db", "database")):
+            with self.subTest(claim):
+                self.flag("claims", item + "\n")
+                self.begin() if what == "files" else self.ship("shop", "--again")
+                world = self.world()
+                world["Claim/shop/" + claim] = {"kind": "Claim", "metadata": {"name": claim, "namespace": "shop"}, "spec": {}}
+                self.change(world)
+                self.commit("still on")
+                self.ship("shop")
+                told = self.digest()
+                self.flag("claims")
+                self.commit("off")
+                self.assertIn("switches its %s off, but the data is still there" % what, self.ship("shop", code=46))
+                self.assertEqual((self.digest(), "flux push" in self.log()), (told, False))
+                world = self.world()
+                del world["Claim/shop/" + claim]
+                self.change(world)
 
     def test_deploy_no_end_rings(self):
         self.begin()
@@ -290,6 +428,99 @@ class Owners(DeployCase):
         self.ship("shop")
         self.assertEqual(self.log(), [], "the bad commit is not tried again")
 
+    def test_auto_on_refuses_a_version_without_the_folder_or_the_database_that_is_there(self):
+        self.begin()
+        for claim, what, item in (("files", "files", "PersistentVolumeClaim files\n"), ("data-db-0", "database", "StatefulSet db\n")):
+            self.products("auto", "shop", "off")
+            self.flag("claims", item)  # `helm get manifest` shows it too, as after an `up`
+            world, before = self.world(), self.digest()
+            world["Claim/shop/" + claim] = {"kind": "Claim", "metadata": {"name": claim, "namespace": "shop"}, "spec": {}}       # `up` made it
+            self.change(world)
+            said = self.products("auto", "shop", "on", code=46)
+            self.assertIn("knows no %s, but the data is there" % what, said)
+            self.assertIn("unfollow shop", said)
+            self.assertEqual((self.stopped(), self.digest()), ([True, True], before))
+            del world["Claim/shop/" + claim]
+            self.change(world)
+            (self.top / "claims").unlink()
+            self.products("auto", "shop", "on")
+
+    def test_auto_on_takes_the_version_that_runs_beside_a_kept_volume(self):
+        self.begin()
+        first = self.image()
+        for outcome in ("back", "runs"):       # the version with the folder went back by itself, or it ran and `back` left it
+            self.flag("claims", "PersistentVolumeClaim files\n")
+            self.flag("outcome", outcome)
+            self.commit("with a folder, " + outcome)
+            self.ship("shop", code=0 if outcome == "runs" else 3)
+            world = self.world()
+            world["Claim/shop/files"] = {"kind": "Claim", "metadata": {"name": "files", "namespace": "shop"}, "spec": {}}
+            self.change(world)
+            (self.top / "claims").unlink()                 # what helm shows from here on is the version before
+            if outcome == "runs":
+                self.products("back", "shop")
+            self.flag("outcome", "runs")
+            self.products("auto", "shop", "off")
+            self.products("auto", "shop", "on")
+            self.assertEqual((self.image(), self.note()["live"], self.stopped()[1]), (first, "runs", False), outcome)
+
+    def test_auto_on_takes_a_version_with_the_folder(self):
+        self.flag("claims", "PersistentVolumeClaim files\n")
+        self.begin()
+        world = self.world()
+        world["Claim/shop/files"] = {"kind": "Claim", "metadata": {"name": "files", "namespace": "shop"}, "spec": {}}
+        self.change(world)
+        self.assertEqual(self.note()["good"][-1]["keeps"], ["files"])
+        self.products("auto", "shop", "off")
+        self.products("auto", "shop", "on")
+        self.assertEqual(self.note()["live"], "runs")
+
+    def up_works(self):                # as the lock of `up` in products.sh; gives back what ends it
+        folder = Path(self.env["PRODUCTS_DUMPS"]) / "shop"
+        folder.mkdir(parents=True, exist_ok=True)
+        handle = os.open(str(folder), os.O_RDONLY)
+        fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        return lambda: os.close(handle)
+
+    def test_auto_waits_for_the_end_of_an_up(self):
+        self.begin()
+        self.products("auto", "shop", "off")
+        done = self.up_works()
+        self.asked()
+        for word in ("on", "off"):
+            self.assertIn("an `up` of it is running", self.products("auto", "shop", word, code=41))
+        self.assertEqual((self.stopped(), self.asked()), ([True, True], []))
+        done()
+        self.products("auto", "shop", "on")
+        self.assertEqual(self.stopped(), [False, False])
+
+    def test_auto_on_refuses_an_up_that_was_cut_off(self):
+        self.begin()
+        self.products("auto", "shop", "off")
+        world = self.world()
+        world["Secret/products/v2"] = {"kind": "Secret", "metadata": {"name": "v2", "namespace": "products", "labels": {
+            "owner": "helm", "name": "shop", "status": "pending-install", "version": "2"}}}
+        self.change(world)
+        self.assertIn("one was cut off", self.products("auto", "shop", "on", code=1))
+        self.assertEqual(self.stopped(), [True, True])
+
+    def test_follow_and_ship_wait_for_the_end_of_an_up(self):
+        done = self.up_works()
+        self.products("follow", "shop", str(self.repo), code=41)
+        self.assertFalse((self.top / "share/follow/shop.json").exists())
+        done()
+        self.products("follow", "shop", str(self.repo))
+        done = self.up_works()
+        self.ship("shop", code=41)
+        self.assertNotIn("OCIRepository/products/shop", self.world())
+        done()
+        self.ship("shop")
+
+    def test_up_asks_for_the_owner_under_its_lock(self):
+        text = (self.top / "place/products.sh").read_text()
+        text = text[text.index("\nup() {"):]
+        self.assertLess(text.index("flock -n 9"), text.index('follow.py" owner'))
+
     def test_auto_off_hands_the_fields_to_helm(self):
         self.begin()
         world = self.world()
@@ -342,6 +573,16 @@ class Back(DeployCase):
         self.ship("shop")
         self.assertEqual([one["commit"] for one in self.note()["good"]], [self.first, four], "what was left behind counts no more")
 
+    def test_back_warns_of_a_version_without_the_folder(self):
+        self.begin()
+        self.flag("claims", "PersistentVolumeClaim files\n")
+        self.commit("two")
+        self.ship("shop")
+        world = self.world()
+        world["Claim/shop/files"] = {"kind": "Claim", "metadata": {"name": "files", "namespace": "shop"}, "spec": {}}
+        self.change(world)
+        self.assertIn("CAREFUL: that version runs without its files", self.products("back", "shop"))
+
     def test_back_after_it_went_back_by_itself_refuses(self):
         self.begin("two")
         self.flag("outcome", "back")
@@ -373,6 +614,7 @@ class TakeOver(DeployCase):
         world.put({"kind": "Claim", "metadata": {"name": "files", "namespace": "shop"}, "spec": {"volumeName": "disk1"}})
         world.run("shop", "%s@%s" % (self.place, RUNNING))
         world.save()
+        self.flag("claims", "PersistentVolumeClaim files\n")
         path = self.top / "bin/helm"
         path.write_text(path.read_text().replace(
             "#!/bin/bash\n", '#!/bin/bash\ncase "$1 $2" in "get values") cat "%s/live-values"; exit ;; "get manifest") exit ;; esac\n' % self.top))
@@ -419,6 +661,122 @@ class TakeOver(DeployCase):
         self.ship("--all")
         self.assertEqual((self.log(), self.asked()), ([], []))
 
+    def test_take_over_without_a_copy_is_no_success(self):
+        self.flag("outcome", "nocopy")
+        said = self.follow_it("--image", RUNNING, code=3)
+        self.assertIn("did not come, the version before runs on: no copy could be made", said)
+        self.assertIn("rollback shop 1 --namespace products", said)
+        self.assertEqual((self.note()["live"], self.note()["good"], self.stopped()), ("back", [], [True, True]))
+        self.assertIn("no copy could be made", self.products("auto", "shop", "on", code=3))
+        self.assertEqual(self.note()["good"], [])
+
+    def test_take_over_that_was_killed_is_finished_by_follow(self):
+        path, cut = self.top / "bin/helm", self.top / "cut"
+        path.write_text(path.read_text().replace('"get manifest") exit', '"get manifest") [ -e %s ] || { touch %s; kill -9 $PPID; }; exit' % (cut, cut)))
+        self.assertNotEqual(subprocess.run(["bash", str(self.top / "place/products.sh"), "follow", "shop", str(self.repo), "--image", RUNNING],
+                                           stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=self.env).returncode, 0)
+        self.assertTrue(cut.exists())
+        before = self.log()
+        said = subprocess.run(self.words("--all"), stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=self.env)
+        self.assertEqual((said.stdout, self.log()), (b"", before), "main does not come first")
+        self.assertIn("products.sh follow shop", self.products("auto", "shop", "on", code=1))
+        self.assertIn("belongs to Flux now", self.follow_it("--image", RUNNING))
+        self.ship("--all")
+        self.assertEqual([one["commit"] for one in self.note()["good"]], [None, self.first])
+
+    def automatic(self):
+        return json.loads((self.top / "share/follow/shop.json").read_text())["auto"]
+
+    def test_take_over_that_fails_again_with_auto_on_gives_flux_no_main(self):
+        self.flag("outcome", "nocopy")
+        self.follow_it("--image", RUNNING, code=3)
+        self.assertIn("The way back", self.products("auto", "shop", "on", code=3))
+        self.assertEqual((self.automatic(), self.stopped()), ("off", [True, True]))
+        self.assertIn("auto shop on", self.follow_it("--image", RUNNING, code=1), "`follow` does not say that all is well")
+        self.flag("outcome", "runs")
+        self.assertIn("belongs to Flux now", self.products("auto", "shop", "on"))
+        self.ship("--all")
+        self.assertEqual([one["commit"] for one in self.note()["good"]], [None, self.first])
+
+    def killed(self):                  # `follow` ends without a word right after Flux was told
+        path, real, cut = (self.top / "bin" / one for one in ("kubectl", "kubectl-real", "cut"))
+        path.rename(real)
+        path.write_text('#!/bin/bash\n"%s" "$@"; code=$?\nif [ ! -e "%s" ] && grep -q "OCIRepository/products/shop\\"" "%s"; then touch "%s"; '
+                        'kill -9 $PPID; fi\nexit $code\n' % (real, cut, self.top / "cluster.json", cut))
+        path.chmod(0o755)
+        self.assertNotEqual(subprocess.run(["bash", str(self.top / "place/products.sh"), "follow", "shop", str(self.repo), "--image", RUNNING],
+                                           stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=self.env).returncode, 0)
+        self.assertTrue(cut.exists())
+        self.assertEqual((self.automatic(), self.note()["result"]), ("off", "deploying"))
+
+    def test_take_over_killed_after_flux_was_told_is_finished_by_follow(self):
+        self.killed()
+        self.assertIn("belongs to Flux now", self.follow_it("--image", RUNNING))
+        self.assertEqual((self.automatic(), self.note()["result"]), ("on", "runs"))
+        self.ship("--all")
+        self.assertEqual([one["commit"] for one in self.note()["good"]], [None, self.first])
+
+    def test_take_over_killed_after_flux_was_told_still_compares_the_volumes(self):
+        self.killed()
+        world = self.world()
+        world["Claim/shop/files"]["spec"]["volumeName"] = "disk2"
+        self.change(world)
+        said = self.follow_it("--image", RUNNING, code=1)
+        self.assertIn("A VOLUME OR THE PASSWORD IS NOT THE SAME", said)
+        self.assertIn("rollback shop 1 --namespace products", said)
+        self.assertEqual(self.automatic(), "off")
+
+    def cut_while_it_waits(self, disk="disk2"):        # and meanwhile the volume is another one
+        self.killed()
+        (self.top / "share/follow/shop.json").write_text(json.dumps({"repository": str(self.repo), "auto": "on"}))
+        world = self.world()
+        world["Claim/shop/files"]["spec"]["volumeName"] = disk
+        self.change(world)
+
+    def test_take_over_cut_off_while_it_waited_still_compares_the_volumes(self):
+        self.cut_while_it_waits()
+        said = self.follow_it("--image", RUNNING, code=1)
+        self.assertIn("A VOLUME OR THE PASSWORD IS NOT THE SAME", said)
+        self.assertIn("rollback shop 1 --namespace products", said)
+        self.assertEqual((self.automatic(), self.note()["good"]), ("off", []))
+
+    def test_take_over_cut_off_and_seen_by_the_timer_first_brings_no_main(self):
+        self.cut_while_it_waits()
+        shutil.rmtree(str(self.top / "share/build/shop.own"))
+        for _ in range(2):             # each minute the same, and the phone knows
+            self.assertRegex(self.ship("--all"), r"main does not come[^\n]*\n  products.sh follow shop .* again compares once more")
+            self.assertEqual((self.note()["told"]["commit"], self.note()["good"], self.note()["live"]), (None, [], "changed"))
+        self.assertIn("is not the same as before", self.summary())
+        self.assertNotIn("docker build", " ".join(self.log()))
+        said = self.follow_it("--image", RUNNING, code=1)      # and `follow` does not say that all is well
+        self.assertIn("rollback shop 1 --namespace products", said)
+        self.assertEqual((self.automatic(), self.stopped()), ("off", [True, True]))
+
+    def test_take_over_cut_off_while_it_waited_ends_well_with_the_same_volumes(self):
+        self.cut_while_it_waits("disk1")
+        self.assertIn("belongs to Flux now", self.follow_it("--image", RUNNING))
+        self.assertEqual((self.automatic(), self.note()["live"]), ("on", "runs"))
+        self.assertIn("follows main", self.follow_it("--image", RUNNING))
+
+    def test_auto_off_after_a_cut_off_takeover_compares_the_volumes(self):
+        self.cut_while_it_waits()
+        self.assertIn("A VOLUME OR THE PASSWORD IS NOT THE SAME", self.products("auto", "shop", "off"))
+        self.assertEqual((self.note()["live"], self.note()["good"]), ("changed", []))
+
+    def test_ship_gives_flux_no_main_after_a_takeover_that_was_cut_off_and_failed(self):
+        self.killed()
+        (self.top / "share/follow/shop.json").write_text(json.dumps({"repository": str(self.repo), "auto": "on"}))       # cut while it waited
+        shutil.rmtree(str(self.top / "share/build/shop.own"))        # Ctrl-C, unlike a kill, leaves nothing behind
+        note, world = self.note(), self.world()
+        self.flag("outcome", "nocopy")
+        world["HelmRelease/products/shop"]["metadata"]["annotations"] = {"reconcile.fluxcd.io/resetAt": "x"}
+        self.change(world)
+        self.assertIn("main does not come", self.ship("shop", code=3))
+        self.assertIn("main does not come", self.ship("shop", "--again", code=3))
+        self.assertEqual((self.note()["told"], self.note()["good"]), (note["told"], []))
+        self.assertNotIn("docker build", " ".join(self.log()))
+        self.assertIn("was not started", self.summary())
+
     def test_take_over_cut_off_before_flux_had_it_gives_the_fields_back(self):
         world = self.world()
         world["Deployment/shop/app"]["apiVersion"] = "apps/v1"
@@ -428,6 +786,67 @@ class TakeOver(DeployCase):
         self.assertIn("rollback shop 1 --namespace products", self.follow_it("--image", RUNNING, code=1))
         said = self.world()["Deployment/shop/app"]["metadata"]["managedFields"]
         self.assertEqual([one["manager"] for one in said], ["helm"])
+
+
+def scene(act):                        # one scene of a takeover, outside of the class so that it is found by its bare name
+    class One(TakeOver):
+        def runTest(self):
+            act(self)
+    result = unittest.TestResult()
+    One().run(result)
+    wrong = result.errors + result.failures + result.skipped
+    assert not wrong and result.testsRun == 1, "\n".join(why for _, why in wrong)
+
+
+def other_volume(case):
+    world = case.world()
+    world["Claim/shop/files"]["spec"]["volumeName"] = "disk2"
+    case.change(world)
+
+
+def test_auto_on_after_a_failed_takeover_compares_with_the_volumes_from_before():
+    def act(case, outcome, code, live):
+        case.flag("outcome", outcome)
+        case.follow_it("--image", RUNNING, code=code)
+        case.assertEqual(case.note()["live"], live)
+        case.products("auto", "shop", "on", code=code)         # it fails once more: the data from before the first try stays noted
+        other_volume(case)
+        case.flag("outcome", "runs")
+        said = case.products("auto", "shop", "on", code=1)
+        case.assertIn("A VOLUME OR THE PASSWORD IS NOT THE SAME", said)
+        case.assertNotIn("are the same", said)
+        case.assertEqual((case.note()["live"], case.note()["good"], case.stopped()), ("changed", [], [True, True]))
+        case.products("auto", "shop", "on")                    # it was told, so now it is the person's decision
+        case.assertEqual((case.note()["live"], len(case.note()["good"])), ("runs", 1))
+    for one in (("nocopy", 3, "back"), ("down", 4, "down")):
+        scene(lambda case, one=one: act(case, *one))
+
+
+def test_auto_on_after_a_failed_takeover_ends_well_with_the_same_volumes():
+    def act(case):
+        case.flag("outcome", "nocopy")
+        case.follow_it("--image", RUNNING, code=3)
+        case.flag("outcome", "runs")
+        case.assertIn("are the same", case.products("auto", "shop", "on"))
+        case.assertEqual((case.note()["live"], len(case.note()["good"])), ("runs", 1))
+    scene(act)
+
+
+def test_auto_on_after_a_cut_off_takeover_names_the_release_of_up():
+    def act(case):
+        case.killed()
+        world = case.world()           # Flux went on and made release 2; that of `up` is 1
+        first = world["Secret/products/sh.helm.release.v1.shop.v1"]
+        second = json.loads(json.dumps(first))
+        first["metadata"]["labels"]["status"] = "superseded"
+        second["metadata"]["name"] = "sh.helm.release.v1.shop.v2"
+        second["metadata"]["labels"]["version"] = "2"
+        world["Secret/products/sh.helm.release.v1.shop.v2"] = second
+        case.change(world)
+        other_volume(case)
+        case.assertIn("rollback shop 1 --namespace products", case.products("auto", "shop", "on", code=1))
+        case.assertEqual((case.note()["live"], case.note()["told"]["before"]["revision"]), ("changed", 1))
+    scene(act)
 
 
 class Status(DeployCase):

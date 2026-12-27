@@ -52,10 +52,10 @@ class Pinned(unittest.TestCase):
         self.assertEqual(len(re.findall(r"^kind: Deployment$", read("install.yaml"), re.M)), 3)
 
     def test_flux_pinned_program_is_of_the_same_version_as_the_controllers(self):
-        self.assertIn("# Flux Version: v%s\n" % sealed.FLUX_VERSION, read("install.yaml"))
+        self.assertIn("# Flux Version: %s\n" % sealed.FLUX_VERSION, read("install.yaml"))
         _, _, member, url, digest = sealed.TOOLS["flux"]
         self.assertEqual(member, "flux")
-        self.assertIn("/v%s/flux_%s_linux_amd64.tar.gz" % (sealed.FLUX_VERSION, sealed.FLUX_VERSION), url)
+        self.assertIn("/%s/flux_%s_linux_amd64.tar.gz" % (sealed.FLUX_VERSION, sealed.FLUX_VERSION[1:]), url)
         self.assertRegex(digest, "^[0-9a-f]{64}$")
 
 

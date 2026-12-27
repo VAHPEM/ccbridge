@@ -2,7 +2,8 @@
 
 Run as `kubectl`; the folder with its state is $FAKE. It answers like the real ones did on a real API server: a suspended object is
 left alone, a new digest changes the HelmRelease, and its end is what the file `outcome` says: runs, back, down, copy, refused,
-moving or foreign. After `back` the old version is ready at once, or after as many looks as the file `slow` says. Each call that changes something is a line in `asked`."""
+moving, foreign, nocopy (as copy, but there was no version to go back to), or late (up at last, but the helm-controller gave up;
+`late-install`: the same with the very first version). After `back` the old version is ready at once, or after as many looks as the file `slow` says. Each call that changes something is a line in `asked`."""
 import json
 import os
 import sys
@@ -11,7 +12,7 @@ from pathlib import Path
 
 TOP = Path(os.environ["FAKE"])
 KINDS = {"ocirepositories": "OCIRepository", "kustomizations": "Kustomization", "helmreleases": "HelmRelease", "crd": "CRD", "pvc": "Claim",
-         "secret": "Secret", "namespace": "Namespace", "deployment": "Deployment", "rolebinding": "RoleBinding", "pods": "Pod",
+         "secret": "Secret", "namespace": "Namespace", "deployment": "Deployment", "rolebinding": "RoleBinding", "pods": "Pod", "pod": "Pod",
          "customresourcedefinition": "CRD"}
 
 
@@ -19,8 +20,8 @@ def kind(word):
     return KINDS.get(word.split(".")[0], word.split(".")[0])
 
 
-def on(type_, status, message=""):
-    return {"type": type_, "status": "True" if status else "False", "message": message,
+def on(type_, status, message="", reason=""):
+    return {"reason": reason, "type": type_, "status": "True" if status else "False", "message": message,
             "lastTransitionTime": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}
 
 
@@ -82,7 +83,7 @@ class World:
         image = release["spec"]["values"]["image"]
         if outcome == "foreign":
             image = "somebody/else:1"
-        if outcome in ("back", "copy") and app:
+        if outcome in ("back", "copy", "nocopy") and app:
             image = app["spec"]["template"]["spec"]["containers"][0]["image"]
         self.run(name, image, outcome != "down")
         release["status"] = {
@@ -94,6 +95,9 @@ class World:
                          # a way back that waits reads the failure of the new version, which the deployment still tells, as its own
                          on("Remediated", release["spec"].get("rollback", {}).get("disableWait") is True, "Progress deadline exceeded")],
                 "copy": [on("Ready", False), on("Stalled", True), on("Released", False, "pre-upgrade hooks failed"), on("Remediated", True)],
+                "nocopy": [on("Ready", False), on("Stalled", True), on("Released", False, "pre-upgrade hooks failed", "UpgradeFailed")],
+                "late": [on("Ready", False), on("Stalled", True), on("Released", False, "late", "UpgradeFailed")],
+                "late-install": [on("Ready", False), on("Stalled", True), on("Released", False, "late", "InstallFailed")],
                 "down": [on("Ready", False), on("Stalled", True), on("Released", False, "late"), on("Remediated", False)]}[outcome]}
 
     def run(self, name, image, up=True):
@@ -128,9 +132,20 @@ def slow(app):                         # one look at a version that is still sta
         app["status"]["availableReplicas"] = 0
 
 
+def helm_test(name, end):              # `helm test`: a new pod asks; `away`: helm fails before there is one
+    world = World()
+    if end != "away":
+        pod = world.put({"kind": "Pod", "metadata": {"name": "check", "namespace": name}, "status": {"phase": "Failed" if end == "1" else "Succeeded"}})
+        pod["metadata"]["uid"] = str(time.time_ns())
+        world.save()
+    sys.exit(0 if end == "0" else "pod check failed")
+
+
 def main(words):
     if (TOP / "no-cluster").exists():
         sys.exit("the server is away")
+    if words[0] == "check":
+        return helm_test(*words[1:])
     world, space, rest, options = World(), "default", [], {}
     words = list(words)
     while words:

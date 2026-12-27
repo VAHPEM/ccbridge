@@ -114,3 +114,25 @@ def lock(name):
         except BlockingIOError:
             raise Stop(BUSY, "lock", "another ship of it is running", noted=False)
         yield file.fileno()
+
+
+@contextlib.contextmanager
+def up_lock(name):
+    """The lock that `up` holds to its very end (products.sh). Whoever changes the owner of a product, or tells Flux something, holds it
+    too, so that no `up` is still at work then; `up` asks for the owner when it has the lock."""
+    try:
+        for folder in (DUMPS, os.path.join(DUMPS, name)):
+            if not os.path.isdir(folder):
+                os.makedirs(folder, mode=0o700)
+        handle = os.open(folder, os.O_RDONLY)
+    except OSError:                    # then no `up` can begin either, and Flux can be stopped all the same
+        yield
+        return
+    try:
+        try:
+            fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise Stop(BUSY, "lock", "an `up` of it is running", "try again when it has ended", noted=False)
+        yield
+    finally:
+        os.close(handle)

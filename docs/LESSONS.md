@@ -1,7 +1,8 @@
 # Lessons: traps that cost a run, and what prevents them now
 
 Read before writing tests or verifies, safety or path checks, PTY / Terminal code, board start or macOS privacy work,
-or splitting a run into parallel tasks. One section per trap. Add one only when it changes how the next worker works (a one-off bug belongs in its test).
+or splitting a run into parallel tasks. One section per trap.
+A new lesson goes into the section of the same subject in `docs/LESSONS.md`; a new section only when none fits; old lessons are not rewritten. Add one only when it changes how the next worker works (a one-off bug belongs in its test).
 
 ## Tests must be hermetic
 - **Trap:** a test or demo reaches the real `~/.ccbridge`, `~/.claude` or HOME.
@@ -24,12 +25,16 @@ or splitting a run into parallel tasks. One section per trap. Add one only when 
   the new test file followed by `tests/test_run_parallel.py`.
 
 ## Timing tests under CPU load
+- **Rule: `python3 tests/steady.py FILE...` on every test file you add or change that waits, starts processes or counts.** It runs
+  them again and again on 2 crowded CPUs, together in changed order and side by side, and names what turned red.
 - **Trap:** a sleep or a tight wall-clock bound that passes alone and fails when the suite runs in parallel.
 - **Showed up:** load-sensitive timeout tests; a PTY stop that took 0.7-3 s alone took 5.5 s at a load average around 40.
 - **Rule:** wait on an event (`tests/timing_gate/`: `gate` / `gate_env`, `mark_env`), never on a sleep; assert on what
   happened (an exit code, a file), keeping a wall bound only to catch a hang. Re-run a suspected load flake once
   before treating it as a bug.
   Example (10 Dec): `test_log_orch_api_page_of_10000_under_50ms` failed at load ~16, passed alone.
+- **Trap:** a test repaired against load can become too weak. A longer wait must stay below every other end of the same thing (a pane's
+  own `sleep 60`, a shipped limit of 30 s); CPU time misses work that waits (a sleep, a lock, a query): `tests/ownclock.py` counts it.
 - **Showed up:** `tests/test_term_ptyhost.py::TestPtyHost::test_exit_code_reported` failed once in a whole suite under
   load (status `('running', None)` instead of `('exited', 7)`) and passed 5 of 5 alone: a candidate for
   `tests/timing_gate/`. Not fixed in the 5-6 Dec run.

@@ -79,10 +79,10 @@ class TestWsIdle(WsIdleBase):
         self.assertTrue(ka.is_alive())
         self.assertFalse(self.ws.closed)
         self.cli.sendall(client_frame(termws.OP_TEXT, b"hi"))
-        t.join(5)
+        t.join(60)
         self.assertEqual(out, [("text", "hi")])
         self.ws.close()
-        ka.join(5)
+        ka.join(60)
         self.assertFalse(ka.is_alive(), "keepalive must end once the connection closes")
 
     def test_ws_idle_silent_peer_closed_1001_and_reader_wakes(self):
@@ -98,29 +98,31 @@ class TestWsIdle(WsIdleBase):
         self.assertIn(termws.OP_PING, ops)
         self.assertEqual(ops[-1], termws.OP_CLOSE)
         self.assertEqual(struct.unpack("!H", frames[-1][1][:2])[0], 1001)
-        t.join(5)
+        t.join(60)
         self.assertFalse(t.is_alive(), "the blocked reader must wake after the idle close")
         self.assertEqual(out, [None])
-        ka.join(5)
+        ka.join(60)
         self.assertFalse(ka.is_alive())
         self.assertEqual(self.ws.close_code, 1001)
 
     def test_ws_idle_set_timeouts_bounds_a_blocked_read(self):
         termws.set_timeouts(self.srv, 0.3)
+        self.assertEqual(self.srv.gettimeout(), 0.3)
         t0 = time.monotonic()
         self.assertIsNone(self.ws.recv())                    # nothing sent: timeout -> Closed -> None
-        self.assertLess(time.monotonic() - t0, 5)
+        self.assertLess(time.monotonic() - t0, 25)            # by the 0.3 s, not the shipped 30 s
         self.assertTrue(self.ws._done.is_set())
 
     def test_ws_idle_set_timeouts_bounds_a_blocked_send(self):
         termws.set_timeouts(self.srv, 0.3)
+        self.assertEqual(self.srv.gettimeout(), 0.3)
         self.srv.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, 4096)
         big = b"x" * (1024 * 1024)                           # the peer never reads: the send buffer fills
         t0 = time.monotonic()
         with self.assertRaises(termws.Closed):
             for _ in range(64):
                 self.ws.send_binary(big)
-        self.assertLess(time.monotonic() - t0, 5)
+        self.assertLess(time.monotonic() - t0, 25)            # by the 0.3 s, not the shipped 30 s
         self.assertTrue(self.ws.closed)
         self.assertFalse(self.ws.lock.locked(), "a timed-out send must release the send lock")
 

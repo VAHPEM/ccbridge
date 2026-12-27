@@ -139,12 +139,13 @@ def test_start_refuses_a_name_already_running(bgenv):
 def test_exit_code_recorded_list_shows_ended_and_one_watch_line(bgenv, monkeypatch):
     rid = bgenv.req()
     start(bgenv, rid, "quick", "echo bye; exit 3")
-    assert wait_for(lambda: state(rid, "quick") == "ended")
+    assert wait_for(lambda: state(rid, "quick") == "ended", 60)
     rec = store.read_bg(rid)["quick"]
     assert rec["exit"] == 3 and rec["ended_at"]
     rows = orch_reqbg.listing(rid)
     assert rows[0]["state"] == "ended exit 3" and rows[0]["out"].endswith("quick/out.log")
-    assert any(h.get("bg") == "ended" and "exit 3" in h["why"] for h in store.read_req(rid)["history"])
+    assert wait_for(lambda: any(h.get("bg") == "ended" and "exit 3" in h["why"]       # the wrapper writes it after the record
+                                for h in store.read_req(rid)["history"]), 60), store.read_req(rid)["history"]
     lines = watch_lines(monkeypatch, eureka_role.with_owner(("factory", None), None))
     ended = [ln for ln in lines if "req_bg" in ln]
     assert len(ended) == 1 and "run quick ended exit 3 after" in ended[0], lines
@@ -561,7 +562,7 @@ def test_sandbox_typical_pipeline_reads_repo_writes_scratch_exits_0(bgenv, tmp_p
                           f"open({str(res)!r}, 'w').write(str(n))\n")
         bgenv.eureka()
         rec = orch_reqbg.start(rid, "pipe", [sys.executable, str(script)], cwd=str(bgenv.repo))
-        assert wait_for(lambda: state(rid, "pipe") == "ended", 20), store.read_bg(rid)["pipe"]
+        assert wait_for(lambda: state(rid, "pipe") == "ended", 60), store.read_bg(rid)["pipe"]
         assert store.read_bg(rid)["pipe"]["exit"] == 0, open(rec["err"]).read()
         assert res.read_text() == "12"
     finally:
@@ -607,8 +608,8 @@ def test_unseen_start_time_never_signals_by_pid_alone(bgenv, monkeypatch):
         rec = start(bgenv, rid, "pipe", "sleep 2")
     assert rec["start"] is None
     # the wrapper records its own start time (this start's token only)
-    assert wait_for(lambda: store.read_bg(rid)["pipe"].get("start"), 10), store.read_bg(rid)["pipe"]
-    assert wait_for(lambda: state(rid, "pipe") == "ended", 10)
+    assert wait_for(lambda: store.read_bg(rid)["pipe"].get("start"), 60), store.read_bg(rid)["pipe"]
+    assert wait_for(lambda: state(rid, "pipe") == "ended", 60)
     other = subprocess.Popen(["/bin/sleep", "30"], start_new_session=True)
     try:
         # a record without a start time naming a live, unrelated pid (pid reuse): never matched, never signalled

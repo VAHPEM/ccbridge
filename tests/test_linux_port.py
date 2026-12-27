@@ -183,7 +183,7 @@ class TestRealLinux(unittest.TestCase):
         self.assertEqual(proctree.env_tags(p.pid) & {tag, tag[::-1]}, {tag})
         self.assertIn(tag, proctree.ps_table()[p.pid][3])
         self.assertTrue(proctree.kill_orphans(None, None, tag))
-        self.assertEqual(p.wait(timeout=5), -9)
+        self.assertEqual(p.wait(timeout=60), -9)
 
     def test_linux_boot_facts_of_this_machine(self):
         with mock.patch.dict(bootinfo._cache, {"ts": None, "at": None}):

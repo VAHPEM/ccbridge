@@ -9,13 +9,13 @@ only built and checked: `up` owns it.
 What comes from the repository was merged by somebody, but nothing here relies on its being well formed.
 """
 import contextlib
-import hashlib
 import os
 import re
 import shutil
 import signal
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 import cluster
@@ -24,7 +24,7 @@ import release
 import scan
 import sealed
 from ship_base import (BUILD, BUILDS, BUSY, CHECK, HELD, HISTORY, IMAGE_IS_BAD, LONGEST_WAIT, NOTES, OTHER, SCAN, SHARE, USE,
-                       Stop, few, followed, followers, lock, looked, now, paused, plain, read_json, run, write_note)
+                       Stop, few, followed, followers, lock, looked, now, paused, plain, read_json, run, up_lock, write_note)
 from ship_git import Repository, own_file
 from ship_tell import failing, tell
 from ship_timer import install, uninstall
@@ -43,7 +43,7 @@ class Work:
         self.tag = "%s:%s" % (name, commit[:12])
         self.deploys, self.copy = deploys, copy
         self.own = folder.with_name(folder.name + ".own")            # our files, not those of the commit
-        self.digest = self.entry = self.raw = None
+        self.digest = self.entry = self.raw = self.keeps = None
 
     def say(self, text):
         print("%s %s: %s" % (self.name, self.commit[:12], text), flush=True)
@@ -89,29 +89,35 @@ class Work:
     def push(self):                    # step 5
         if not self.repository.comes_after(self.commit, self.repository.main()):
             raise Stop(HISTORY, "history", "main was rewritten during the build")
-        code = subprocess.run(["bash", str(HERE / "products.sh"), "push", self.tag] + ([str(self.holes)] if self.holes else []),
-                              stdin=subprocess.DEVNULL, pass_fds=(self.lock,)).returncode
+        # The digest comes from the scan itself: the tag in the registry is open to every program of this machine.
+        with tempfile.TemporaryFile() as told:
+            code = subprocess.run(["bash", str(HERE / "products.sh"), "push", self.tag] + ([str(self.holes)] if self.holes else []),
+                                  stdin=subprocess.DEVNULL, pass_fds=(self.lock, told.fileno()),
+                                  env=dict(os.environ, PRODUCTS_DIGEST_FD=str(told.fileno()))).returncode
+            told.seek(0)
+            self.digest = told.read().decode("ascii", "replace")
         if code:
             raise Stop(SCAN, "scan", "the image has serious holes, so it was not pushed" if code == scan.HOLES else
                        "the image was not scanned or not pushed", lasting=code in IMAGE_IS_BAD)
-        try:
-            manifest, _ = scan.registry(self.name, self.commit[:12])
-        except scan.Stop as stop:
-            raise Stop(SCAN, "scan", "the registry does not give the image back", stop, lasting=False)
-        self.digest = "sha256:" + hashlib.sha256(manifest).hexdigest()
+        if not re.fullmatch("sha256:[0-9a-f]{64}", self.digest):
+            raise Stop(SCAN, "scan", "the scan does not say which image it pushed", lasting=False)
 
     def check(self):                   # step 6; the secrets file was looked at before the build
         self.helm = release.helm()
         self.complete = release.complete(release.read_values(self.helm, self.values, self.own),
                                          "%s/%s@%s" % (scan.REGISTRY, self.name, self.digest), self.raw)
-        release.render(self.helm, self.name, self.complete, self.own)
+        shown = release.render(self.helm, self.name, self.complete, self.own)
+        self.keeps = cluster.keeping(shown)
+        if self.deploys:
+            cluster.keeps(self.name, {"keeps": self.keeps})
 
     def pack(self):                    # step 7
         if not self.deploys:
             self.say("built, scanned, pushed and checked. NOTHING WAS DEPLOYED: it does not follow main (products.sh follow)")
             return
         pushed, chart = release.pack(self.helm, self.name, self.commit[:12], self.complete, self.raw, self.copy, self.own)
-        self.entry = {"commit": self.commit, "release": pushed, "chart": chart, "image": self.complete["image"]}
+        self.entry = {"commit": self.commit, "release": pushed, "chart": chart, "image": self.complete["image"],
+                      "keeps": self.keeps}
 
 
 def ship(name, path=None, asked=None, again=False, timer=False, copy=True):
@@ -127,10 +133,20 @@ def ship(name, path=None, asked=None, again=False, timer=False, copy=True):
             try:
                 ending = None
                 if note.get("result") == cluster.MOVING and follows:                         # what an earlier run began ends first
-                    cluster.point(name, note["told"]["release"])
+                    with up_lock(name):
+                        cluster.point(name, note["told"]["release"])
                     ending = deploy.finish(name, note, follows, wait=not timer)
                     if note["result"] == cluster.MOVING:
                         return ending
+                if follows and deploy.not_taken(note):     # main must not be the first version Flux gets: it could not go back
+                    ending = deploy.look(name, note, follows) if ending is None else ending
+                    if deploy.not_taken(note):
+                        way = "auto %s off, then the repair, then products.sh auto %s on" % (name, name)
+                        if note.get("live") == deploy.CHANGED:
+                            way = "follow %s %s again compares once more and names the way back" % (name, follows)
+                        print("products: %s: main does not come, because Flux has not taken over the version that runs\n"
+                              "  products.sh %s" % (name, way), file=sys.stderr, flush=True)
+                        return ending or OTHER
                 path = one_repository(name, path, follows)
                 repository = Repository(path)
                 head = repository.main()                                                     # step 1
@@ -154,11 +170,12 @@ def ship(name, path=None, asked=None, again=False, timer=False, copy=True):
                     write_note(name, note)
                     tell(name, note, None, follows)
                     return 0
-                if paused(name):
-                    raise Stop(HELD, "deploy", "its automatic was turned off meanwhile", noted=False)
-                if cluster.owner(name) == "off":
-                    raise Stop(OTHER, "deploy", "Flux is stopped for it", "products.sh auto %s on" % name, lasting=False)
-                deploy.start(name, note, work.entry, **done)
+                with up_lock(name):
+                    if paused(name):
+                        raise Stop(HELD, "deploy", "its automatic was turned off meanwhile", noted=False)
+                    if cluster.owner(name) == "off":
+                        raise Stop(OTHER, "deploy", "Flux is stopped for it", "products.sh auto %s on" % name, lasting=False)
+                    deploy.start(name, note, work.entry, **done)
                 return deploy.finish(name, note, follows, wait=not timer)
             except (OSError, subprocess.SubprocessError, sealed.Stop) as error:              # a full disk, no git: ours, not the product's
                 raise Stop(OTHER, "ship", "ship itself failed", error, lasting=False)

@@ -195,6 +195,28 @@ Going back and first opening were timed just before the last change (going back 
 
 Not measured: Claude Code itself, the real screens, other graphics cards.
 
+### Measured in the tool's test window, 28 Dec 2026
+
+`python3 tests/tools/ui_latency.py` (`--help`; `--old TREE --new TREE`: two trees in turn). **The test window, not the app's**: the
+board's page with made-up data, 3840x2160 at 150 %, 20 samples each, load 6 to 17 on 32 processors, no graphics card. Medians in ms,
+from before the made-up repository rows listed their panes and the machine's line was there, as in the app (new runs: only at load 55 to 100):
+
+| | panes quiet | six panes printing |
+|---|---|---|
+| pointer to a plain GTK box, no page (the floor); hover: the row's new colour | 17; 22 | 28; 38 |
+| plan list opened again: first rows; all fully clear (the names are kept from before) | 168; 307 | 299; 360 |
+| first opening: frames; Claude Code 1; all panes | 148; 744; 1339 | 314; 697; 1423 |
+| back to a kept repository: frames; all panes | 149; 151 | 133; 137 |
+| Plans page; Eureka page: first real row | 497; 98 | 560; 192 |
+| a key to its echo | 40 | 43 |
+
+- **Where a hover's time goes** (medians, quiet / printing): to the window's event 0.7 / 15, waiting for the page's thread and its next
+  frame 0 / 0.1, style and layout 0 / 0, painting 1.8 / 2, on to GTK 0.8 / 1.1, copying to the window 0.3 / 0.3, the compositor 19 / 18
+  (12 to 19 with a graphics card). Assumed, not measured: the wait before the event is the compositor's, busy with the panes' drawings.
+- **The screen's recording loses frames**: mutter records an area at most 60 times a second and leaves out a drawing that comes sooner, for
+  good; that looked like hovers of 0.3 to 0.5 s. The tool makes the compositor draw once more; anything else that reads one must too.
+- `--real` (the app's window) is **not proved**: no run has measured to its end yet.
+
 ## Tested on Linux, 24 Dec 2026
 
 This run is from before the board left its port for the socket. In a private GNOME session on Wayland without a screen

@@ -104,6 +104,10 @@ def cmd_plan_priority(args):
 
 
 def cmd_plan_show(args):
+    if args.models:
+        from . import orch_adopt
+        print("\n".join(orch_adopt.model_lines(args.plan)))
+        return
     print("\n".join(orchestrator.plan_show_lines(args.plan)))
     return 0
 
@@ -202,6 +206,7 @@ def add_plan_parsers(psub):
     p.set_defaults(fn=cmd_plan_priority)
     p = psub.add_parser("show", help="a plan's owner (and how it is known), orphan state, next action, open tasks")
     p.add_argument("plan")
+    p.add_argument("--models", action="store_true", help="instead: model and reason of every task and review (for the final report)")
     p.set_defaults(fn=cmd_plan_show)
     p = psub.add_parser("adopt", help="take over an orphan plan of your repo and its open tasks (README \"Orphan "
                         "plans and adopt\")")

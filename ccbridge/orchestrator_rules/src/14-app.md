@@ -34,6 +34,6 @@ nodes: app
 step: supervise
 Only for a plan you kept.
 - A result is minutes away: repeat `ccbridge tick --wait 110` in the turn. Otherwise `send_later`: 10 to 15 minutes, longer work 20 to 30. Keep exactly one check-in pending.
-- Its message stands alone: plan id, each task id with its state, files to read, next actions in order, promises to workers.
+- Its message stands alone: plan id, task ids and states, files to read, next actions in order, promises.
 - After each `send_later`, confirm with `list_triggers` that it is enabled and bound to the server; if not, schedule it again.
 - On wake-up call `ReadNotifications`, then `ccbridge tick --wait 110`, act, set the next check-in. Delete the pending check-in before the final report, but never a disabled one bound to this chat: deleting that deletes the chat.

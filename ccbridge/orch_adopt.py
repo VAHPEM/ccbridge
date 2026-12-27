@@ -58,6 +58,15 @@ def plan_members(p):
     return out
 
 
+def model_lines(plan_ref):
+    """`plan show <plan> --models`: `<task label> · <model> · <reason>` of every task of the plan, ended and reviews too."""
+    from . import model_table, names
+    p = plan_of(plan_ref)
+    mine = [t for t in tasks.all_tasks() if t.data.get("mode") != "plan" and _own().plan_id_of(t.data) == p.id]
+    return [" · ".join((clean_text(names.label(t.id)), *model_table.columns(t.data))) for t in sorted(mine, key=lambda t: t.id)] \
+        or ["no tasks"]
+
+
 # --- the guard ----------------------------------------------------------------------------------------------------
 def refuse_not_owner(t, me=None):
     """After an adopt (`adopted` on the governing plan): a write op by anyone but the plan's owner is refused, one

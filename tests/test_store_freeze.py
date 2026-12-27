@@ -15,6 +15,7 @@ import pytest
 
 from model_args import GIVEN  # noqa: E402
 import store_both
+import ownclock
 import store_home
 from ccbridge import (apiday, apikey, billing, cli, config, eureka_store, jobs, launchlog, localmodel, logs, merge_marks, mergeq, mergeq_outside, mergeq_run, names_store, orch_adopt,
                       orch_base, orch_comm, orch_finish, orch_ident, orch_plans, orch_problems, orchestrator, proctree, reqbg_proc, resources, runner, small_path, stopall_bg,
@@ -313,11 +314,11 @@ def test_store_freeze_the_api_key_stays_as_it_is(home, monkeypatch, capfd, op):
 
 
 def test_store_freeze_costs_little(home):
-    t = time.perf_counter()
+    t = ownclock.now()                  # its own work and waits, not the machine's load
     for _ in range(2000):
         with store_freeze.write():
             pass
-    assert (time.perf_counter() - t) / 2000 < 0.002
+    assert (ownclock.now() - t) / 2000 < 0.002
 
 
 def test_store_freeze_names_are_free(home):

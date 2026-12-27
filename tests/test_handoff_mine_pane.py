@@ -19,6 +19,8 @@ from ccbridge import cli, orch_comm, orch_handoff, orch_ident, orch_owner, tasks
 CLAUDE = r"""#!%s
 import os, re, shlex, subprocess, sys, time
 tmp, root = %r, %r
+if sys.argv[1:] == ["--help"]:      # asked before a start (ccbridge.autocompact): not a pane
+    sys.exit()
 msg = sys.argv[-1]
 open(tmp + "/m", "w").write(msg)
 os.rename(tmp + "/m", tmp + "/message")

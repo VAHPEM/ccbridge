@@ -838,3 +838,21 @@ def test_askq_rules_name_the_queue():
     assert "nodes: orchestrator, app\nstep: questions" in block
     for words in ("ccbridge ask new", "ccbridge ask take", "does not need the answer", "stays closed until Ve answers"):
         assert words in block
+
+
+def test_askq_compaction_and_restart_keep_question_and_answer(w):
+    """A pane compacts by itself (`pane_autocompact`) or is restarted: nothing of the queue lives in the conversation."""
+    w.plan()
+    w.hook("prompt")
+    assert denied(w.card(question("answered?"))) and denied(w.card(question("waiting?")))
+    w.confirmed()
+    askq.answer("Q1", ["2"], "")
+    before = w.activity(), askq.every()
+    w.hook("start", {"source": "compact"})
+    assert (w.activity(), askq.every()) == before
+    w.hook("start", {"source": "resume"})
+    assert [(e["id"], e["state"]) for e in askq.every()] == [("Q1", "answered"), ("Q2", "open")]
+    w.be(ME)
+    code, out = run("ask", "take", "Q1")
+    assert code == 0 and "Port 2" in out, out
+    assert denied(w.card(question("the next?")))

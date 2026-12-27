@@ -10,7 +10,8 @@ naming the calls (a test that wants a window path passes its own `opener` / patc
 also runs with CCBRIDGE_NO_NOTIFY=1 in os.environ (a runner spawned in-process notified Ve's desktop before).
 
 `claude` has a shim there too: `cli_base.find_claude` takes the first on PATH, so a pane or a job whose test set no fake
-(`CCBRIDGE_CLAUDE`) gets the shim, never the user's Claude Code, and the test fails the same way."""
+(`CCBRIDGE_CLAUDE`) gets the shim, never the user's Claude Code, and the test fails the same way
+(but for a bare `--help`: building a pane's command line asks it, `ccbridge/autocompact.py`)."""
 import os
 import tempfile
 

@@ -112,6 +112,21 @@ def places(argv, p):
     return [real, way if way and _free(mounts, way, real) else spelled]
 
 
+def suite_times():
+    """[the folder where `tests/run_suite.sh` keeps how long each test file took, the same rule], made when it is missing: the one place besides
+    its tree that a merge suite's box writes. []: it cannot be made, or it or `ccbridge` above it is a link (a job may have left it, and it
+    must not open what it points at): the suite then runs without known times."""
+    top = os.path.realpath(os.environ.get("XDG_CACHE_HOME") or os.path.expanduser("~/.cache"))
+    p = os.path.join(top, "ccbridge", "suite-times")
+    try:
+        if os.path.realpath(p) != p:
+            return []
+        os.makedirs(p, exist_ok=True)
+    except OSError:
+        return []
+    return [p]
+
+
 def last_words(p):
     """The last line in the pipe of the ended process `p` (`Popen`): its stderr, else its stdout (both in one). "" without one. Never
     waits: somebody else may hold the pipe open."""

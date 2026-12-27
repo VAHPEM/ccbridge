@@ -63,7 +63,7 @@ class TestStartLockRace(ResBase):
         """Two `ccbridge task new` processes on `dirs`, both inside lock() before either is let past its checks.
         -> [(returncode, output)] per process, and whether the handshake happened."""
         if max_parallel:
-            self.cc("config", f"max_parallel={max_parallel}")
+            self.configure(f"max_parallel={max_parallel}")
         race = self.tmp / "race"
         race.mkdir()
         ready, inside = Fifo(race / "ready"), Fifo(race / "inside")

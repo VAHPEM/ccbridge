@@ -23,6 +23,9 @@ A new lesson goes into the section of the same subject in `docs/LESSONS.md`; a n
 - **Rule:** set extra env inside the base's patch (`os.environ[...] = ...` after `super().setUp()`, as
   `tests/test_repo_delete_scratch.py` `TestScratchReviewR2.nested_home` does) or use a `with` block. Cheap detector: run
   the new test file followed by `tests/test_run_parallel.py`.
+- **Showed up:** a test that starts a stray process was red in every worker and green in the merge suite: a worker lives in its job's systemd unit,
+  so all it starts is in that unit, and the sweep leaves it there. It looked unsteady; it was the place.
+- **Rule:** red in every round is not a load flake: run it alone first. A test about strays sets its own unit aside (`tests/test_board_ratelimit.py`, `NO_UNIT`).
 
 ## Timing tests under CPU load
 - **Rule: `python3 tests/steady.py FILE...` on every test file you add or change that waits, starts processes or counts.** It runs
@@ -2308,3 +2311,16 @@ Beside "A shared /tmp runs out of inodes, not of bytes" (above); the private one
 - **Showed up:** a repository whose `.venv` is a link did not start in the box.
 - **Now:** `ccbridge/box_bind.py` says where a bind lands (`places`) and passes bwrap's last words on (`last_words`); `tests/test_box_venv_link.py`.
 - **Rule:** a path that goes into the box may be a link: take where to bind it from `box_bind.places`.
+
+## A merge suite that started its longest files last (27 Dec 2026)
+- **What happened:** the suite orders its files longest first, by the times of the run before. In the merge queue's box the folder with those times was
+  read-only, so they stayed those of the last run before the box, and a file that was newer had no time and started LAST. No error said so.
+  **Now:** the box shows that one folder writable (`box_bind.suite_times`, `tests/test_box_suite_times.py`), and a file without a known time starts first.
+  **Rule:** what a program keeps from run to run is part of what a new sandbox must let through; "cannot be written costs only the order" needs
+  somebody who looks at the order.
+- **Trap:** a loop over 24 cases in one test, each with a new task in the same home: every look goes over all tasks, so the last case costs many times
+  the first (62 s; the same cases in three tests: 15 s). **Rule:** a loop over cases that each leave something behind gets a fresh home for every few.
+- **Trap:** a set-up helper that saves the config in the test's process instead of `ccbridge config` also dropped what every command leaves
+  (`boot.json`), and a test that compares "before" with "after" turned red. **Rule:** a cheaper way to a state gives the same files; list them.
+- **Trap:** times measured outside the queue's box mislead: `ps` looks at every process of the machine (27 ms among 1,600, 3 ms in the box).
+  **Rule:** measure a test in a pid namespace and a /tmp of its own, as the queue runs it.

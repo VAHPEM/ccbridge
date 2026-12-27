@@ -1953,6 +1953,7 @@ IPC are private too (1 GB; not part of that measurement): the tests' PostgreSQL 
   inside does not: a small process outside (`suite_tmp.cleaner`) waits for the run's end and removes those whose owner label names
   this namespace: the test servers' (`ccbridge.owner`) and those of `ccbridge test` (`ccbridge.test.owner`), which no later `sweep` would judge.
 - **Times files** (longest first): `${XDG_CACHE_HOME:-~/.cache}/ccbridge/suite-times/<part>.json`, in both modes; replaced whole, so several suites may
-  write them; a place that cannot be written costs the order only. The tests have a HOME of their own and never write the real ones.
+  write them; a place that cannot be written, or whatever the code under test left there, costs the order only. A file without a known time starts before the others (it may be the longest). The merge
+  queue's box shows that folder writable, the only place besides the tree (`box_bind.suite_times`: made when missing, never through a link). The tests have a HOME of their own and never write the real ones.
 
 Tests: `tests/test_suite_tmp.py`; in a private /tmp it runs itself again where /tmp looks like a machine's.

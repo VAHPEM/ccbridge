@@ -10,6 +10,9 @@ import tempfile
 import textwrap
 import unittest
 from pathlib import Path
+from unittest import mock
+
+import run_parallel
 
 RUNNER = Path(__file__).resolve().parent / "run_parallel.py"
 
@@ -202,6 +205,45 @@ class TestRunParallel(RunParallelCase):
         self.assertLess(json.loads(self.times.read_text())["tests/test_pass.py::TestA"], 999)
         code, out = self.run_runner("tests")
         self.assertEqual(self.summary(out), ("3 passed, 1 skipped", 2))
+
+    def test_run_parallel_a_bad_times_file_costs_the_order_only(self):
+        """The code under test can write there, and what it leaves meets every later run: none may wait for it or end by it, and the run
+        puts a good file in its place."""
+        self.write("test_pass.py", PASSING)
+
+        def text(s):
+            return lambda: self.times.write_text(s)
+
+        def folder():
+            self.times.mkdir()
+            (self.times / "kept").write_text("x")
+        bad = {"a pipe": lambda: os.mkfifo(self.times), "a number too large for a float": text('{"x": 1' + "0" * 400 + "}"),
+               "too deep": text("[" * 200000), "infinite": text('{"tests/test_pass.py": Infinity}'), "a list": text("[1]"),
+               "not UTF-8": lambda: self.times.write_bytes(b"\xff\xfe{"), "a link to an endless file": lambda: self.times.symlink_to("/dev/zero"),
+               "a folder": folder}
+        for name, make in bad.items():
+            with self.subTest(name):
+                self.times.unlink(missing_ok=True)
+                make()
+                code, out = self.run_runner("--files", "tests")
+                self.assertEqual((code, self.summary(out)[0]), (0, "3 passed, 1 skipped"), out)
+                self.assertFalse(self.times.is_symlink())
+                times = json.loads(self.times.read_text())
+                self.assertIn("tests/test_pass.py", times)
+                self.assertTrue(all(0 <= v < 1000 for v in times.values()), times)
+        self.assertEqual([p.read_text() for p in self.times.parent.glob(self.times.name + ".*.aside/kept")], ["x"])     # moved, not deleted
+
+    def test_run_parallel_too_large_a_times_file_is_not_read(self):
+        self.times.write_text('{"tests/a.py": 1}')
+        self.assertEqual(run_parallel.load_times(self.times), {"tests/a.py": 1.0})
+        with mock.patch.object(run_parallel, "TIMES_LIMIT", 10):
+            self.assertEqual(run_parallel.load_times(self.times), {})
+
+    def test_run_parallel_starts_a_file_without_a_known_time_first(self):
+        """It may be the longest; one that starts last bounds the run. Two of them: the one with more tests first."""
+        ids = ["tests/a.py::t", "tests/b.py::t", "tests/new.py::t", "tests/big.py::t", "tests/big.py::u"]
+        units = run_parallel.plan(ids, {"tests/a.py": 1.0, "tests/b.py": 300.0}, 30, files=True)
+        self.assertEqual([u for u, _ in units], ["tests/big.py", "tests/new.py", "tests/b.py", "tests/a.py"])
 
     def test_run_parallel_pytest_args_pass_through(self):
         self.write("test_pass.py", PASSING)

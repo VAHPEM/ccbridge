@@ -312,7 +312,7 @@ class TestVerdicts(StepBase):
         t = self.with_step()
         self.edit(t, lambda d: d["problems"].append(dict(STEP, id="P3", title="P3: the text is short")))
         rev = self.judged(t, {"P2": {"verdict": "does not hold", "why": "F1: a sentence breaks off"}, "P3": holds()}, [finding("F1")])
-        self.cc("config", 'auto_round={"repo": true}')
+        self.configure('auto_round={"repo": true}')
         self.assertIn(f"auto: applied review {rev.id}", self.cc("tick").stdout)
         self.assertEqual(self.verdict(t)["verdict"], "does not hold")
         self.assertIn("F1 (medium)", self.step(t, "P4")["title"])

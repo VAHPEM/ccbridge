@@ -203,7 +203,7 @@ class TestStoreRoutesCommands(store_both.StoreOn, test_small_path.SmallBase):
         def spawn(job):
             seen.extend(self.routes("chosen, used"))
             raise OSError("no runner today")
-        self.cc("config", "worker_model=opus")
+        self.configure("worker_model=opus")
         with mock.patch.object(orch_tasks.jobs, "spawn_runner", spawn), self.assertRaises(OSError):
             orch_tasks.create_task(config.load(), str(self.repo), "x", "spec", CHECKLIST, worktree_mode="yes", window=False)
         self.assertEqual(seen, [("opus", None)])

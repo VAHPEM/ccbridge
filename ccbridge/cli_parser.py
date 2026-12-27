@@ -2,7 +2,7 @@
 """The argparse parser of every command; each command's handler lives in its group module."""
 import argparse
 
-from . import __version__, apikey, billing, cli_ab, cli_account, cli_ask, cli_log, cli_merge, cli_names, cli_next, cli_orch, cli_parser_overview, cli_people, cli_read, cli_rules, cli_store, cli_test, desk, ext, model_table, orch_vlint, orchestrator, small_path, untrusted
+from . import __version__, apikey, billing, cli_ab, cli_account, cli_ask, cli_find, cli_log, cli_merge, cli_names, cli_next, cli_orch, cli_parser_overview, cli_people, cli_read, cli_rules, cli_store, cli_test, desk, ext, model_table, orch_vlint, orchestrator, small_path, untrusted
 from .cli_admin import cmd_cleanup, cmd_config, cmd_doctor, cmd_window_internal
 from .cli_parser_eureka import add_eureka_parsers, add_task_req_args
 from .cli_app import app_parser
@@ -154,7 +154,7 @@ def build_parser():
     p.add_argument("--why", help="the reason, recorded in the task's decisions")
     p.add_argument("--no-mast", action="store_true", help="add a lab hold to a task without Mast; needs --why (recorded)")
     p.set_defaults(fn=cmd_task_hold)
-    p = tsub.add_parser("ask-ve", help="flag a decision only Ve can make (the run board's \"Needs you\"), or --clear it")
+    p = tsub.add_parser("ask-ve", help="put a decision only Ve can make into Ve's queue (`ccbridge ask list`), or withdraw it with --clear")
     p.add_argument("task")
     p.add_argument("question", nargs="?")
     p.add_argument("--clear", action="store_true", help="Ve decided: remove the flag")
@@ -445,6 +445,6 @@ def build_parser():
     p.set_defaults(fn=cmd_watch)
     cli_parser_overview.add_overview_parsers(sub)    # `overview`, `overview watch` (docs/overview.md)
     cli_account.add_parser(sub), cli_ab.add_parser(sub), cli_ab.add_advise_parser(sub)     # `ab`; `advise`: the coach's `pretask split`
-    apikey.add_parser(sub), cli_log.add_parser(sub), cli_read.add_parser(sub)   # `log`, `read` (workers may run them)
+    apikey.add_parser(sub), cli_log.add_parser(sub), cli_read.add_parser(sub), cli_find.add_parser(sub)   # `log`, `read`, `find` (workers may run them)
     cli_merge.add_parser(sub), cli_names.add_parser(sub), cli_store.add_parser(sub), cli_rules.add_parser(sub), cli_test.add_parser(sub), cli_people.add_parser(sub), cli_ask.add_parser(sub)   # `merge enqueue|dequeue|status`; `rename`, `names show|backfill`; `store`; `rules`; `test`
     return cli_orch.add_parser(sub, ap)    # `orch list|status|msg|inbox|thread`, global `--as`; returns ap

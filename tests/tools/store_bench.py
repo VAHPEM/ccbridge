@@ -55,6 +55,7 @@ PARTS = ("load", "call", "clients", "server", "isolation", "testdb")
 ROLES = ("factory", "factory_read", "dbadmin", "barman")
 SUITE = (5000, 1101.0)         # tests, seconds (merge batch b2, 24 Dec 2026): were every test to make a database
 START_S = 300                  # a server's start ends the wait, and so does its death: this only ends a hang
+IN_USE = b"is still in use"     # PostgreSQL's word when processes of the killed server have not ended yet
 TASKS = 64                     # rows the writers update
 
 
@@ -223,11 +224,20 @@ class Server:
             subprocess.run(["docker", "kill", "-s", "KILL", self.name], check=True, capture_output=True)
 
     def again(self):
-        if self.kind == "local":
-            self._spawn()
-        else:
+        if self.kind == "docker":
             subprocess.run(["docker", "start", self.name], check=True, capture_output=True)
-        self.wait("factory")
+            return self.wait("factory")
+        log, end = os.path.join(self.d, "server.log"), time.monotonic() + START_S
+        while True:
+            said = os.path.getsize(log)
+            self._spawn()
+            try:
+                return self.wait("factory")
+            except CannotRun:           # the killed server's processes notice its end by themselves; until then a new one refuses to start
+                with open(log, "rb") as fh:
+                    fh.seek(said)
+                    if IN_USE not in fh.read() or time.monotonic() > end:
+                        raise
 
     def memory_mb(self):
         if self.kind == "docker":

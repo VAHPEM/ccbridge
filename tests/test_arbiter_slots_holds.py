@@ -41,7 +41,7 @@ class ArbiterBase(ResBase):
 class TestArbiterSlots(ArbiterBase):
     def setUp(self):
         super().setUp()
-        self.cc("config", "max_parallel=1")
+        self.configure("max_parallel=1")
 
     def slot_race(self, fifo):
         if fifo:
@@ -119,7 +119,7 @@ class TestArbiterHolds(ArbiterBase):
         self.release("c")
 
     def test_arbiter_fifo_hold_goes_to_the_older_waiter(self):
-        self.cc("config", "arbiter=fifo")
+        self.configure("arbiter=fifo")
         a = self.holder("a")
         hi = self.plan("high")
         b, _ = self.task("--hold", R)

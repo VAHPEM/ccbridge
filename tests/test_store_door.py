@@ -58,7 +58,7 @@ def test_store_door_a_block_is_one_transaction(door, tmp_path):
     with tasks.together([t]):
         t.update(a=1)
         store_kv.change("ve/x", lambda d: {"n": 1})
-        store_plans.ask(t, "which one?")
+        store_plans.ask(t, {"ve/Q1/" + t.id: "which one?"})
     assert t.data["a"] == 1 and store_kv.read("ve/x") == {"n": 1}
 
 

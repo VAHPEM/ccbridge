@@ -44,6 +44,9 @@ NOT_THROUGH_THE_DOOR = {            # tests that `STORE_TESTS_DOOR=1` leaves out
     "test_person_refuses": _OTHERS,
     "test_author_is_the_person_of_the_plan": _OTHERS,
     "test_an_owners_pane_is_of_the_person_in_its_name": _OTHERS,
+    "test_askq_given_plan_keeps_every_question": _OTHERS,
+    "test_askq_plan_given_back_asks_nothing_twice": _OTHERS,
+    "test_askq_plan_passed_on_twice_asks_nothing_again": _OTHERS,
     "test_store_holds_claim_other_code_cannot_pass_the_capacity_either": _SQL,
 }
 

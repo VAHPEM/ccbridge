@@ -61,7 +61,7 @@ step: always
 ## eureka-economy
 nodes: eureka
 step: always
-Read digests and `ccbridge questions`, not raw logs. Search with `rg -n` and read line ranges. Name `--model` and `--model-why` by the table (`ccbridge rules show models`). Two failed sonnet rounds: opus, with the reason; a doubtful review is opus. What `rg` misses: Explore, `model: haiku` (never untrusted or lab work). Handoff and sleep past about 150,000 tokens (Haiku: 90,000). Never save effort by skipping a check. Log a finished stage, never progress, with `ccbridge log --kind milestone "<one plain sentence>"`, without internal ids or secrets.
+Read digests, `ccbridge questions`, not raw logs. `rg -n`, then line ranges. Name `--model`, `--model-why` by the table (`ccbridge rules show models`). Two failed sonnet rounds: opus, with the reason; also a doubtful review. `rg` misses? `ccbridge find "question"`, only on "not found" Explore, `model: haiku` (not untrusted or lab work). Handoff, sleep past 150,000 tokens (Haiku: 90,000). Never save effort by skipping a check. Log finished stages, never progress: `ccbridge log --kind milestone "<a plain sentence>"`, without internal ids or secrets.
 
 ## lock-rule
 nodes: eureka

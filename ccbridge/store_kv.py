@@ -66,6 +66,13 @@ def under(beginning):
     return {r["key"]: json.loads(r["doc"]) for r in got if r["doc"] != "null"}
 
 
+def questions(plans, but):
+    """The copies of questions for Ve (`askq_mark._mirror`) about `plans` in the queues of everybody `but` this person."""
+    got = store_tasks.rows("SELECT doc::text AS doc FROM kv WHERE split_part(key, '/', 2) = 'askq' AND split_part(key, '/', 1) <> %(me)s "
+                           "AND doc->>'plan' = ANY(%(plans)s) ORDER BY key", {"me": but, "plans": list(plans)})
+    return [json.loads(r["doc"]) for r in got]
+
+
 def change(key, fn):
     """-> the document as it is then (None: there is none)."""
     with store_tasks.transaction() as tx:

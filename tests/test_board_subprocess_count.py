@@ -72,7 +72,7 @@ class TestBoardSubprocessCount(ResBase):
             os.environ["CCBRIDGE_HOME"] = str(self.home)      # for in-process jobs.* calls (as Base.setUp does)
             return
         super().setUp()
-        self.cc("config", "max_parallel=6")
+        self.configure("max_parallel=6")
         for _ in range(2):                                   # finished tasks with ended jobs
             t, _ = self.task()
             self.wait_job(t)

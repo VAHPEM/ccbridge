@@ -125,14 +125,24 @@ def not_for_review(model):
 
 
 # --- the server --------------------------------------------------------------------------------------------------
-def _ask(cfg, method, path, body=None, timeout=CONNECT_S):
-    """(status, bytes) straight from the server: no proxy, no redirect followed."""
+def _send(cfg, method, path, body=None, timeout=CONNECT_S):
+    """The connection with the request sent, straight to the server: no proxy, no redirect followed. The caller closes it."""
     scheme, host, port, base, _ = server(cfg)
     kind = http.client.HTTPSConnection if scheme == "https" else http.client.HTTPConnection
     c = kind(host, port, timeout=timeout)
     try:
         c.request(method, urlsplit(base).path + path, None if body is None else json.dumps(body),
                   {"Content-Type": "application/json", "Authorization": f"Bearer {TOKEN}"})
+    except BaseException:
+        c.close()
+        raise
+    return c
+
+
+def _ask(cfg, method, path, body=None, timeout=CONNECT_S):
+    """(status, bytes) of the server's answer."""
+    c = _send(cfg, method, path, body, timeout)
+    try:
         r = c.getresponse()
         return r.status, r.read(1 << 20)
     finally:

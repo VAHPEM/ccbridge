@@ -54,18 +54,18 @@ class TestWorkerModel(TaskBase):
         self.assertNotIn("--model", self.claude_calls()[-1])
 
     def test_worker_model_config_default_loses_to_the_flag(self):
-        self.cc("config", "worker_model=claude-haiku-5-5")
+        self.configure("worker_model=claude-haiku-5-5")
         self.assertEqual(flag(self.last_argv(self.run_job("--model", "claude-opus-5-5")), "--model"), "claude-opus-5-5")
 
     def test_worker_model_env_and_legacy_model_key(self):
-        self.cc("config", "model=claude-old-name")
+        self.configure("model=claude-old-name")
         self.assertEqual(config.worker_model(config.load()), "claude-old-name")
         with mock.patch.dict(os.environ, {"CCBRIDGE_WORKER_MODEL": "claude-env-model"}):
             self.assertEqual(config.worker_model(config.load()), "claude-env-model")
 
     def test_worker_model_resume_keeps_parent_model(self):
         parent = self.run_job("--model", "claude-sonnet-5-5")
-        self.cc("config", "worker_model=claude-haiku-5-5")      # a later default does not switch a session
+        self.configure("worker_model=claude-haiku-5-5")      # a later default does not switch a session
         child = self.started("resume", parent.id, "--prompt", "more")
         self.assertEqual(child.meta["model"], "claude-sonnet-5-5")
         argv = self.claude_calls()[-1]          # the resumed session: same session id as the parent's
@@ -94,7 +94,7 @@ class TestWorkerModel(TaskBase):
         watch = [json.loads(x) for x in self.beacon_log.read_text().splitlines() if x.startswith('["watch"')]
         self.assertEqual(flag(watch[-1], "--model"), "claude-sonnet-5-5")
         self.assertIn("model claude-sonnet-5-5", self.cc("task", "show", t.id).stdout)
-        self.cc("config", "worker_model=claude-haiku-5-5")
+        self.configure("worker_model=claude-haiku-5-5")
         self.cc("answer", t.id, "1", "Ada", "--why", "spec: Ve answered name = Ada")
         self.cc("task", "continue", t.id, extra_env=env)
         t = tasks.resolve(t.id)
@@ -104,7 +104,7 @@ class TestWorkerModel(TaskBase):
         self.assertEqual(flag(watch[-1], "--model"), "claude-sonnet-5-5")
 
     def test_worker_model_config_default_for_task(self):
-        self.cc("config", "worker_model=claude-haiku-5-5")
+        self.configure("worker_model=claude-haiku-5-5")
         with mock.patch.dict(os.environ, self.env):          # below the CLI: a caller in code names none
             t, _ = orch_tasks.create_task(config.load(), str(self.repo), "x", "# x", "- [ ] P1 x\n", window=False)
         self.assertEqual(t.data["model"], "claude-haiku-5-5")
@@ -153,7 +153,7 @@ class TestBeaconDefaults(TaskBase):
                          ["max_session_context_tokens=99000"])
 
     def test_beacon_defaults_from_config(self):
-        self.cc("config", 'beacon_defaults={"max_session_context_tokens": 120000, "verify_timeout": 200}')
+        self.configure('beacon_defaults={"max_session_context_tokens": 120000, "verify_timeout": 200}')
         self.new_task()
         self.tick()
         sets = self.sets_of(self.inits()[0])
@@ -162,7 +162,7 @@ class TestBeaconDefaults(TaskBase):
         self.assertNotIn(self.default_item(), sets)
 
     def test_beacon_defaults_empty_config_adds_nothing(self):
-        self.cc("config", "beacon_defaults={}")
+        self.configure("beacon_defaults={}")
         self.new_task()
         self.tick()
         self.assertFalse([s for s in self.sets_of(self.inits()[0]) if s.startswith("max_session_context_tokens=")])

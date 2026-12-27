@@ -301,7 +301,7 @@ def _left(t, rec):
 
 def _not_now(cfg, t, key):
     """Something else than the step this process began is due: rules are held or off, it was given to another person, or its work or decisions are other ones."""
-    if next_step.mode(cfg) != ("all" if key.startswith("merge:") else "shadow") or next_step.blocked(cfg) or not orch_person.mine(t):
+    if next_step.mode(cfg) != ("all" if key.startswith("merge:") else "shadow") or next_step.held(cfg, t) or not orch_person.mine(t):
         _later(t, key)
         return True
     if _key(cfg, t, review_need.reviews_of(t.id)) == key:
@@ -324,7 +324,7 @@ def _refused(cfg, t, key, text):
     """It may not merge: over, unless the reason is one of this moment only. A look that failed is tried again, at most
     STARTS times in all."""
     why = text.partition(BY_RULE)[2] or text
-    if why.startswith(MOMENT) or next_step.blocked(cfg) or next_step._wanted([t]):
+    if why.startswith(MOMENT) or next_step.held(cfg, t) or next_step._wanted([t]):
         return _later(t, key)
     if why.startswith((FAILED, merge_checks.FAILED)) and int((next_step.record(t.data, key) or {}).get("n") or 0) < STARTS:
         return ""
@@ -410,7 +410,7 @@ def _said(cfg, t):
             return back
         return "waits for its orchestrator: " + ("it was queued by rule and did not merge (`ccbridge merge status`)" if rec.get("ok")
                                                  else rec["text"])
-    when = "its checks run again now" if running(t) else f"once this ends: {held}" if (held := next_step.blocked(cfg)) else \
+    when = "its checks run again now" if running(t) else f"once this ends: {held}" if (held := next_step.held(cfg, t)) else \
         f"its checks run again first (at most {SLOTS} tasks at a time, none while a job waits for a slot)"
     return f"shadow: a rule would queue it if its checks pass again; {when}; its orchestrator queues it" if shadow \
         else f"goes into the merge queue by rule: {when}"

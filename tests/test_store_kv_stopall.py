@@ -246,7 +246,13 @@ def test_a_req_s_run_stops_without_the_server_and_starts_again_once(bgenv, on, t
     monkeypatch.setattr(store, "_away", {})
     real = store.open_connection
     monkeypatch.setattr(store, "open_connection", lambda role, db=None, wait=0.0: real(role, db, 0.0))
-    rid = bgenv.req()
+    # A fresh store gives every test REQ-1, so a stranger's REQ-1 (home unread) would also be found; give this one a pid-unique name.
+    real_next_id = eureka_store.next_id
+    eureka_store.next_id = lambda kind: f"REQ-9{os.getpid()}"
+    try:
+        rid = bgenv.req()
+    finally:
+        eureka_store.next_id = real_next_id
     rec = bg_start(bgenv, rid, "pipe", "echo up; sleep 30")
     assert wait_for(lambda: open(rec["out"]).read() == "up\n", 60)             # it runs: one that finds no server before that gives up, rightly
     monkeypatch.setattr(stopall_bg, "find", lambda cfg=None: [])

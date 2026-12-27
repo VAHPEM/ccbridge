@@ -119,7 +119,7 @@ def task_events(since):
     for t in tasks.all_tasks():
         d = boardrows.task(t.id)
         ve = d.get("needs_ve") if isinstance(d, dict) else None
-        if not isinstance(ve, dict) or not isinstance(ve.get("since"), str):
+        if not isinstance(ve, dict) or not isinstance(ve.get("since"), str) or ve.get("answered"):
             continue
         ts = f._ts(ve["since"])
         if not ts or ts < since:

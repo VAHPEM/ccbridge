@@ -22,7 +22,7 @@ in decisions.md (`orch_trigger`)."""
 import os
 import time
 
-from . import orch_trigger, review_check, review_steps, tasks
+from . import accountlimit, orch_trigger, review_check, review_steps, tasks
 from .orch_base import WORKER_OPEN, OrchestratorError, ledger_state
 from .orch_board import STALL_WHYS
 
@@ -44,11 +44,11 @@ def auto_round(cfg, window=True):
     if not any(v is True for v in (cfg.get("auto_round") or {}).values()) or stopall.stopped():   # Stop all: none
         return [], []
     from . import orch_board, orch_person        # late, looked up at call time (tests patch orch_board.usage_waits)
-    if orch_board.usage_waits(cfg):     # a live job waits for the usage limit: start none, as tick's queue
+    waits, lines, items = orch_board.usage_waits(cfg), [], []
+    if waits and not accountlimit.second():       # a live job waits for the usage limit: start none, as tick's queue
         return [], []
-    lines, items = [], []
     for t in tasks.all_tasks():
-        if not orch_trigger.repo_on(cfg, t) or t.data.get("mode") == "plan":
+        if not orch_trigger.repo_on(cfg, t) or t.data.get("mode") == "plan" or accountlimit.behind(waits, t.data.get("repo")):
             continue
         try:
             if not orch_person.mine(t):

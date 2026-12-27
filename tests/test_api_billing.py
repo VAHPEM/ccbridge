@@ -135,13 +135,13 @@ class TestApiBillingEnvRun(RunBase):
         self.assertEqual(billing.MISSING, "api requested, key missing: subscription")
 
     def test_api_billing_env_config_switch_turns_it_on(self):
-        self.cc("config", "api_billing=true")
+        self.configure("api_billing=true")
         self.assertIs(json.loads((self.home / "config.json").read_text())["api_billing"], True)
         _p, job, names = self.run_job()
         with mock.patch.dict(os.environ, {billing.TEST_SECURITY: fake_security(self.tmp)}):
             self.assert_helper(names, True)
         self.assertEqual((job.meta["billing"], job.meta["billing_why"]), ("api", "config"))
-        self.cc("config", "api_billing=false")
+        self.configure("api_billing=false")
         _p, job, names = self.run_job()
         self.assert_helper(names, False)
 

@@ -102,6 +102,8 @@ def test_pgstore_off_no_other_module_uses_the_store():
                     found.add(f)
     assert found == {
         "ab_experiment.py",
+        "askq_mark.py",
+        "askq_wait.py",
         "boardpages.py",
         "boardrows.py",
         "box.py",

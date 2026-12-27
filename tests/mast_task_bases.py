@@ -136,7 +136,7 @@ class MastTaskBase(ResBase):
 class AutoBase(MastTaskBase):
     def setUp(self):
         super().setUp()
-        self.cc("config", f"mast_policy={self.policy}")     # never the real ~/mast policy
+        self.configure(f"mast_policy={self.policy}")     # never the real ~/mast policy
 
     def beacon_job(self, *more, env=None, check=True):
         d = self.tmp / f"bj{len(jobs.all_jobs())}"

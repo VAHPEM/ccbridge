@@ -163,7 +163,7 @@ def _events(needs, jid, status, came):
 def waiting_events(dirs):
     """{pane dir: {task id: [events (`_events`)]}} of the panes in `dirs` that own (`orch_aware.owner_of`) a task that has
     ended or waits for its orchestrator, as the board lists them (runs.json `needs`; not what waits for Ve, a plan, a held
-    follow-up, or a task in a merge queue). Panes of two repos with one folder name have one identity: each gets its
+    follow-up, or a task in a merge queue), and {question id: [event]} of its questions in the queue (`askq_wait.events`). Panes of two repos with one folder name have one identity: each gets its
     tasks. May raise."""
     from . import boardrows, orch_ident
     who = {}
@@ -173,8 +173,13 @@ def waiting_events(dirs):
             who.setdefault(hit[0], []).append(d)
     if not who:
         return {}
+    from . import askq_wait
     with boardrows.page(True):
-        return _waiting(who)
+        out = _waiting(who)
+    for ident, found in askq_wait.waiting(who).items():
+        for d in who[ident]:
+            out.setdefault(d, {}).update(askq_wait.events(found))
+    return out
 
 
 def _waiting(who):

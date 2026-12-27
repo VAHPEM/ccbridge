@@ -8,6 +8,10 @@
     cacheHit, tokenParts, liveText, termProject, plansOf, repoPlans, tasksOfPlan, routeHash } = B;
   const NAME_RE = /^(P\d+): ([\s\S]*)$/;
   const WAIT_MS = 400;                  // before it no waiting text: most answers are quicker
+  const AHEAD_MS = 40;                  // the fade's first frame is painted so far on, with rows to read in it
+  const GROUND_MS = 50;                 // its drawing holds up the fade, so the upper rows are nearly clear before it
+  const LATE_MS = 1000;                 // no frame came: the window is hidden
+  const BESIDE = ["pointerdown", "mousedown", "click", "dblclick", "contextmenu", "wheel"];
   const OPENED_MS = 600;                // shell.css's fade is over after 0.27 s; 0.3 s later `.m-list` goes
 
   B.parts.push(function (A) {
@@ -30,13 +34,59 @@
         bk.append(panel);
         doc.body.append(bk);
         D = { bk, panel };
+        if (src.kind === "plans") firstFrame(D);
       }
       S.dirty = true;
       A.render();
       const x = (src.kind === "plans" ? Array.from(D.panel.querySelectorAll(".dplan"))[0] : null) || dlgFocusables()[0];
       if (x) x.focus(); else D.panel.focus();
+      if (D.bk.className !== "dlgbk" && D.panel.getAnimations) {
+        for (const a of D.panel.getAnimations({ subtree: true })) a.currentTime = AHEAD_MS;
+      }
     }
-    function dropDlg() { if (D) { if (D.bk.parentNode) D.bk.parentNode.removeChild(D.bk); D = null; } }
+    /** The plan list opens in three steps, because painting is what takes the time: the first frame has the panel's upper
+     *  part alone (`.first.cut`; the rows below it are still faint to nothing), the next one the whole panel, and
+     *  GROUND_MS later comes the ground, for which the whole window is painted again. Until then a click or a wheel
+     *  beside the panel is caught here, as the ground does it. When the ground comes between a press and its release, the
+     *  browser gives the click to the body: so after a press the listeners stay until the next press or the
+     *  dialog's end, but for the body alone: a layer over the dialog (the finder) gets its own clicks. `d.end` ends the
+     *  steps: after the last one, after LATE_MS in a window that draws no frames, or (`gone`) with the dialog. */
+    function firstFrame(d) {
+      const raf = env.window && env.window.requestAnimationFrame;
+      if (!raf || doc.hidden) return;
+      const beside = (ev) => {
+        if (over && ev.type === "pointerdown") { all("removeEventListener"); return; }    // a new press: the early one is past
+        if (d.bk.contains(ev.target) || (over && ev.target !== doc.body)) return;
+        ev.preventDefault();
+        ev.stopPropagation();
+        if (ev.type === "pointerdown") pressed = true;
+        const r = d.panel.getBoundingClientRect();        // its lower part is not there to be hit in the first frame
+        const on = ev.clientX >= r.left && ev.clientX < r.right && ev.clientY >= r.top && ev.clientY < r.bottom;
+        if (ev.type === "click" && !on) closeDlg(true);
+      };
+      const all = (does) => { for (const type of BESIDE) doc[does](type, beside, { capture: true, passive: false }); };
+      let over = false, pressed = false;
+      d.end = (gone) => {
+        over = true;
+        env.clearTimeout(late);
+        if (gone || !pressed) all("removeEventListener");
+        d.bk.className = "dlgbk";
+      };
+      const late = env.setTimeout(() => d.end(), LATE_MS);
+      d.bk.className = "dlgbk first cut";
+      all("addEventListener");
+      raf.call(env.window, () => raf.call(env.window, () => {
+        if (over) return;
+        d.bk.className = "dlgbk first";
+        env.setTimeout(() => d.end(), GROUND_MS);
+      }));
+    }
+    function dropDlg() {
+      if (!D) return;
+      if (D.bk.parentNode) D.bk.parentNode.removeChild(D.bk);
+      if (D.end) D.end(true);
+      D = null;
+    }
     function closeDlg(refocus) {
       if (!S.dlg) return;
       const btn = S.dlg.btn;

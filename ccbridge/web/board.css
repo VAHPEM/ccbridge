@@ -241,6 +241,13 @@ font-size:10px;font-weight:600;line-height:14px;text-align:center}
 .trepow:has(.tpc) .trepo{padding-right:52px}
 /* the plans dialog, the list and one plan's board, in shell.css's tokens; the shared rules above stay for the other dialogs */
 .dlgbk:has(.dplans){padding-top:6vh}
+/* the opening's first frames (board_dialog.js, firstFrame): as large as the panel, which stands where it stays;
+   .cut: its upper part, with a soft lower end and the panel's border; a panel that is shorter shows its own end */
+.dlgbk.first:has(.dplans){inset:6vh 16px auto;width:78rem;max-width:calc(100% - 32px);margin:0 auto;padding:0;background:none}
+.dlgbk.cut{max-height:24rem;overflow:clip;border-radius:0 0 12px 12px}
+.dlgbk.cut::after{content:"";position:absolute;top:20rem;left:0;right:0;height:4rem;box-sizing:border-box;border:1px solid var(--p-edge);border-top:0;
+border-radius:0 0 12px 12px;background:linear-gradient(transparent,var(--p-bg) 85%)}
+.first .dlg.dplans{box-shadow:none}
 .dlg.dplans{width:78rem;max-width:100%;max-height:86vh;overflow:auto;box-sizing:border-box;padding:0 1.07rem 1.07rem;border-color:var(--p-edge);
 background:var(--p-bg);color:var(--p-fg);font:.93rem/1.4 var(--p-sans);font-variant-numeric:tabular-nums;scroll-padding:4rem 0 1rem}
 .dlg.dplans::-webkit-scrollbar{width:.8rem}.dlg.dplans::-webkit-scrollbar-track{background:none}

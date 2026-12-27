@@ -10,7 +10,7 @@ Wire format both ways: 1 byte type + 4 bytes big-endian length + payload (`send_
 - host -> client: b"o" output bytes (on connect first the replay ring, the last `RING` bytes, then live output);
   b"s" JSON {"type": "pty_size", "cols", "rows"}: on connect before each part of the ring its size (G-16 K), the last
   the size in force; to every client after each b"r" (G-16 J); b"x" JSON {"code": int|null, "state": ...} at the end.
-- client -> host: b"i" bytes written to the PTY as is (typing: `input.json`, `termhook.typed`; ccbridge itself never
+- client -> host: b"i" bytes written to the PTY as is (typing: `input.json`, `termtyped.typed`; ccbridge itself never
   writes into a pane, review F04); b"r" JSON {"cols", "rows"} (TIOCSWINSZ + SIGWINCH to the foreground group, kept
   in `sizes`; `termframe.Redraw`); b"k" stop: kill the child's whole tree (`proctree.kill_tree`, identity-checked).
 
@@ -33,7 +33,7 @@ import sys
 import termios
 import time
 
-from . import billing, procenv, proctree, ptymodes, termframe, termhook, traceon
+from . import billing, procenv, proctree, ptymodes, termframe, termtyped, traceon
 
 RING = 256 * 1024                 # replay buffer: the last 256 KiB of output
 MSG_MAX = 2 * 1024 * 1024         # one wire message, either way
@@ -143,7 +143,7 @@ class Host:
         self.pending_in, self.redraw = bytearray(), termframe.Redraw()
         self.code = self.relay = None      # relay: this session's telemetry (traceon), once started
         self.paused = 0.0                  # accept() failed (EMFILE): listener off until then
-        self.typed = [0.0, False, b""]     # input.json last written: [time, draft, last byte] (termhook.typed)
+        self.typed = [0.0, False, b""]     # input.json last written: [time, draft, last byte] (termtyped.typed)
         self.modes = ptymodes.Modes()      # DEC modes the output turned on: sent before the ring on connect
         self.sizes = termframe.Sizes(spec.get("cols", 80), spec.get("rows", 24))   # the PTY's size over the ring
         self.sel = selectors.DefaultSelector()
@@ -259,7 +259,7 @@ class Host:
             return self.drop(c)
         for kind, payload in msgs:
             if kind == b"i":
-                termhook.typed(self.p("input.json"), payload, self.typed)     # typing and its unsent draft
+                termtyped.typed(self.p("input.json"), payload, self.typed)     # typing and its unsent draft
                 self.write_in(payload)
             elif kind == b"r":
                 self.resize(payload)

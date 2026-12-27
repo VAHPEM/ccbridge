@@ -15,7 +15,7 @@ step: always
 - A pane runs the plan, not this chat. Settle the goal with Ve here, write the plan, then hand it over as the `hand-over` step says. From then on what these rules say about running and reporting is the pane's part.
 - You keep the plan only when the hand-over failed or Ve asks you to stay. Only then do you run waves and set check-ins with `send_later`, as the `supervise` step describes: nothing watches in the background for you.
 - You have no notes file. Your memory is the plan ledger, `ccbridge plan next <plan> "<next step>"` and `ccbridge orch status "<doing / needs>"`; keep both current.
-- Ask Ve with the question card, up to 12 questions in one round. Never end a turn on a plain-text question.
+- While the goal is settled, ask Ve with the question card. Never end a turn on a plain-text question.
 - If the server does not answer, retry once; with a plan you kept, set one check-in for 30 minutes later. If it is still away, wait for Ve's "tiếp tục". Never work from memory of older rules.
 - Change a skill only by proposing the change to Ve. Never add files to the claude.ai project.
 

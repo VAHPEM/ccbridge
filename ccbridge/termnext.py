@@ -5,8 +5,8 @@
   `task finish` / `task abandon` of a pane's plan (`note`), gone once the pane has a plan again (`forget`, `_look`). Every change is under
   the flock `next_plan.lock`. No file: the pane never ended a plan here, its turns cost one failed `open`.
 - **The Stop hook** (`pushed`, called by `termhook`, which loads this file by its path: nothing of ccbridge is imported at the top): a
-  Stop is refused with `REASON` when the pane owns no open plan or task, its last plan ended in this very conversation and there is a
-  candidate (`orch_nextplan.first`). At most once per ended plan and candidate: `told` is written before the refusal, and without it there
+  Stop is refused with `REASON` when the pane owns no open plan or task and no question that waits (`askq.holds`), its last
+  plan ended in this very conversation and there is a candidate (`orch_nextplan.first`). At most once per ended plan and candidate: `told` is written before the refusal, and without it there
   is none, so it can never loop. Hence it may also speak in a turn that a Stop hook keeps going (a plan often ends in one). A forked child
   looks, `LOOK_S` at most; every failure and doubt lets the turn end.
 - **Whose conversation?** A /clear or Ve's new conversation has another session id: Ve's own, never pushed. One that ccbridge began itself with
@@ -163,14 +163,14 @@ def _look(d):
 
 
 def _candidate(d, cfg, me, repo):
-    from ccbridge import orch_nextplan, watch_round
+    from ccbridge import askq, orch_nextplan, watch_round
     try:
         with watch_round.one():                     # one process list and one reading of the records for the whole look
             every = orch_nextplan.records()
             work = orch_nextplan.open_work(me, every)
             if any(t.data.get("mode") == "plan" for t in work):
                 _drop(d)                            # it goes on already: its next turns cost nothing
-            return None if work else orch_nextplan.first(cfg, me, repo, every)
+            return None if work or askq.holds(me) else orch_nextplan.first(cfg, me, repo, every)
     except (orch_nextplan.Unreadable, UnicodeError): # not known to be free: `plan take` names the record
         return None
 

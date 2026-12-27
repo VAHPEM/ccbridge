@@ -8,7 +8,7 @@ import os
 import re
 import time
 
-from . import eureka_store as store, jobs, repoid, repoid_now
+from . import askq_phase, eureka_store as store, jobs, orch_ident, repoid, repoid_now
 from .orch_base import OrchestratorError
 
 BRIEF_SECTIONS = ("Problem", "Users", "Success criteria", "Scope", "Constraints", "Budget",
@@ -147,6 +147,10 @@ def goal_new(cfg, repo, title, supersedes=None):
     if old:
         _supersedable(old, store.read_goal(old), real)
     lines = []
+    try:
+        owner = orch_ident.owner_now()          # its pane settles it with dialogs (`askq_file.phase`)
+    except Exception:  # noqa: BLE001 - `ps` failed: the goal still gets made
+        owner = orch_ident.nobody()
     with store.together():
         gid = store.next_id("goal")
         if old:
@@ -155,10 +159,11 @@ def goal_new(cfg, repo, title, supersedes=None):
                 d.update(state="superseded", superseded_by=gid)
             store.update_goal(old, mark)
             lines.append(f"{old} superseded by {gid}")
-        doc = {"id": gid, "repo": real, "title": title, "state": "drafting", "created": jobs.now_iso(),
+        doc = {"id": gid, "repo": real, "title": title, "owner": owner, "state": "drafting", "created": jobs.now_iso(),
                "created_ts": time.time(), "locked_at": None, "approved_by": None, "approval_words": None, "brief_sha256": None,
                "supersedes": old, "superseded_by": None, "notes": 0, "exit": None}
         store.create_goal(doc)
+    askq_phase.refresh(made=owner)
     return doc, [f"goal {gid} created (drafting) · dir {store.goal_dir(gid)}"] + lines
 
 
@@ -222,6 +227,7 @@ def goal_lock(goal_id, approved_by, words, exit=None) -> dict:
     d = store.update_goal(gid, change)
     if not store.on():
         lock()                  # after the state is written: no write passes `_drafting` now
+    askq_phase.refresh()
     return d
 
 

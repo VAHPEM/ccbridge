@@ -9,7 +9,7 @@ from nextplan_world import HOUR, ME, OTHER, THIRD, seen, w  # noqa: F401 - fixtu
 from test_nextplan_trigger import ends, pane, stop, watch  # noqa: F401 - fixtures
 from store_both import BOTH
 
-from ccbridge import config, eureka_store, jobs, names_store, orch_comm, orch_nextplan, orch_owner, orch_take, tasks, termsess
+from ccbridge import config, eureka_store, jobs, names_store, orch_comm, orch_nextplan, orch_owner, orch_take, store_door_switch, tasks, termsess
 
 GONE = "repoA/p5"
 BAD = ["", "{\"id\": \"t1", "[]", "{}", "null", "\x00\x00"]
@@ -76,7 +76,8 @@ def test_nextplan_garbled_status_makes_no_plan_ownerless(w, doc):  # noqa: F811
     if not tasks.on():
         (orch_comm.root() / "status.json").write_text(doc)
     else:
-        orch_comm._kv().change(orch_comm.STATUS, lambda _d: json.loads(doc))
+        with store_door_switch.core_thread():       # a caller cannot plant it: the store's door refuses such a document
+            orch_comm._kv().change(orch_comm.STATUS, lambda _d: json.loads(doc))
     with pytest.raises(orch_nextplan.Unreadable):
         w.choose()
 

@@ -133,10 +133,11 @@ def test_the_guard_passes_what_is_behind():
 
 
 def test_a_store_transaction_that_writes_is_behind_the_freeze():
-    """`store.py` opens a transaction of the writing role in two places, both behind it."""
-    tree = ast.parse(sources()["store.py"[:-3]])
-    calls = [ast.unparse(n) for n in ast.walk(tree) if isinstance(n, ast.Call) and "_transaction('factory'," in ast.unparse(n).replace('"', "'")
-             and getattr(n.func, "id", "") == "_transaction"]
-    assert len(calls) == 2
-    src = sources()["store"]
-    assert "store_freeze.around(_transaction(" in src and "with store_freeze.write(), _transaction(" in src
+    """A transaction of the writing role is opened in two places, both behind it: `store.py` and the runners' writer."""
+    def calls(text):
+        return [n for n in ast.walk(ast.parse(text)) if isinstance(n, ast.Call) and ast.unparse(n.func).split(".")[-1] == "_transaction"
+                and n.args and ast.unparse(n.args[0]) == "'factory'"]
+    found = {m: len(calls(text)) for m, text in sources().items() if calls(text)}
+    assert found == {"store": 1, "store_jobwriter": 1}
+    assert "store_freeze.around(_transaction(" in sources()["store"]
+    assert "with store_freeze.write(), store._transaction(" in sources()["store_jobwriter"]

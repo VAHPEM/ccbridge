@@ -29,7 +29,7 @@ import secrets
 import stat
 import time
 
-from . import config, store
+from . import config, store, store_door_client
 
 MAX = 16 << 20                  # bytes of one file
 JOB_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,199}")
@@ -396,3 +396,6 @@ def take(w=None, wait=0.0):
     except store.Down as e:
         out["later"] = str(e)
     return out
+
+
+store_door_client.wrap(globals())

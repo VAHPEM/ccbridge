@@ -7,7 +7,7 @@ import time
 
 import pytest
 
-from store_both import BOTH, book, saved, setting
+from store_both import BOTH, book, saved, setting, works_for
 
 from ccbridge import (cli, config, eureka_ids, next_step, orch_adopt, orch_auto, orch_aware, orch_base, orch_board, orch_comm, orch_give,
                       orch_handoff, orch_headsup, orch_ident, orch_merge, orch_owner, orch_person, orch_reqclose, orch_reqtasks, orch_tasks,
@@ -30,7 +30,7 @@ class World:
             cfg = json.loads(p.read_text()) if p.exists() else {}
             p.write_text(json.dumps(dict(cfg, person="" if pid == "ve" else pid)))
         else:
-            self.mp.setattr(store_people, "me", lambda tx: pid)
+            works_for(self.db, pid)
         orch_ident.forget()
 
     def act(self, ident):
@@ -256,8 +256,10 @@ def test_round_acts_on_own_tasks_only(w, monkeypatch):
     from ccbridge import small_path
     _p, mine, my_rev = w.plan("app:a", "review")
     _q, his, his_rev = w.plan("ana:app:a", "review")
-    for t in (mine, my_rev, his, his_rev):
-        t.update(mode="beacon")
+    for who, ts in (("ve", (mine, my_rev)), ("ana", (his, his_rev))):
+        w.act(who)
+        for t in ts:
+            t.update(mode="beacon")
     cfg, seen = dict(config.load(), auto_round={"repoA": True}), []
     monkeypatch.setattr(next_step, "mode", lambda cfg: "on")
     monkeypatch.setattr(next_step, "blocked", lambda cfg: "")

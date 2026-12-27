@@ -22,7 +22,7 @@ INSERT INTO holds (resource, job_id) VALUES ('old', 'over');
 
 
 def at_version(monkeypatch, n):
-    for mod, name, value in ((store_schema, "MIGRATIONS", store_schema.MIGRATIONS[:n]), (store_schema, "LATEST", n), (store, "LATEST", n)):
+    for mod, name, value in ((store_schema, "MIGRATIONS", store_schema.MIGRATIONS[:n]), (store_schema, "LATEST", n), (store, "LATEST", n), (store, "OLDEST", min(n, store.OLDEST))):
         monkeypatch.setattr(mod, name, value)
 
 
@@ -120,8 +120,17 @@ def test_store_holds_migrate_an_end_while_it_runs_gives_the_hold_back(three, mon
     threads = [threading.Thread(target=run, args=(store_migrate.migrate,), daemon=True)]
     if begun == "before":
         end()
+        real, tried = store_migrate._take, []
+
+        def take(k, n):
+            tried.append(n)
+            real(k, n)
+        monkeypatch.setattr(store_migrate, "_take", take)
         threads[0].start()
-        assert until_waiting(three, 1), errors
+        end_by = time.monotonic() + 30
+        while len(tried) < 2 and time.monotonic() < end_by:                     # it asked, let go and asks again: it stands in nobody's way
+            time.sleep(0.01)
+        assert len(tried) >= 2 and not errors, errors
         old.__exit__(None, None, None)
     else:
         monkeypatch.setattr(store_schema, "MIGRATIONS", store_schema.MIGRATIONS[:3] + ((4, slow),))

@@ -17,8 +17,9 @@ import json
 import sys
 import threading
 import time
+import uuid
 
-from . import mergeq, orch_ident, repoid, store, store_kv, store_people, store_tasks, watch_round
+from . import mergeq, orch_ident, repoid, store, store_door_client, store_door_rights, store_kv, store_people, store_tasks, watch_round
 from .mergeq_store import Replaced
 from .store_spool import clean
 
@@ -98,7 +99,7 @@ def _all():
     if kept and "merge" in kept and watch_round.holds(kept["merge"][0], store_tasks.LOOK):
         return kept["merge"][1]
     now = time.monotonic()
-    got = {json.loads(r["doc"])["name"]: r for r in store_tasks.rows(_LOOK)}
+    got = {json.loads(r["doc"])["name"]: r for r in queues()}
     if kept is not None:
         kept["merge"] = (now, got)
     return got
@@ -127,16 +128,30 @@ def states(everyones=False):
     return [(n, _Look(r).state()) for n, r in sorted(_all().items()) if everyones or _shown(r)]
 
 
+def queues():
+    """The rows of `_LOOK`."""
+    return store_tasks.rows(_LOOK)
+
+
+def key_of(name):
+    got = store_tasks.rows(f"SELECT key FROM kv WHERE starts_with(key, '{HEAD}') AND doc ->> 'name' = %(n)s", {"n": name})
+    return got[0]["key"] if got else None
+
+
+def taken(rid, name):
+    """The row of this id is the queue of another name than `name`."""
+    got = store_tasks.rows("SELECT doc ->> 'name' AS name FROM kv WHERE key = %(k)s", {"k": HEAD + rid})
+    return bool(got) and got[0]["name"] not in (None, name)
+
+
 def _id(name):
     """The id of the repository whose queue has the folder `name`: what the rows call it."""
-    got = store_tasks.rows(f"SELECT key FROM kv WHERE starts_with(key, '{HEAD}') AND doc ->> 'name' = %(n)s", {"n": name})
+    got = key_of(name)
     if got:
-        return got[0]["key"][len(HEAD):]
+        return got[len(HEAD):]
     ids = [rid for rid, r in repoid.table().rows.items() if r.get("queue") == name] or [repoid.key(p) for p in repoid.named(name)]
-    if len(ids) == 1:
-        got = store_tasks.rows("SELECT doc ->> 'name' AS name FROM kv WHERE key = %(k)s", {"k": HEAD + ids[0]})
-        if not got or got[0]["name"] in (None, name):       # ours too when another writer made it since the first question
-            return ids[0]
+    if len(ids) == 1 and not taken(ids[0], name):       # ours too when another writer made its row since the first question
+        return ids[0]
     return name                             # no repository of ours has it, or two do, or its row is another queue's: the folder's name alone
 
 
@@ -178,16 +193,19 @@ def update(name, fn):
     rid, me = _id(name), _claims().get(name)
     with store_tasks.transaction() as tx:
         (watch_round.kept() or {}).pop("merge", None)
-        _row, made = store_kv._locked(tx, "INSERT INTO kv (key, doc, version, updated) VALUES (%(k)s, 'null', 0, now()) ON CONFLICT DO NOTHING",
-                                      store_kv._DOC, HEAD + rid)
+        with store_door_rights.core(tx):
+            _row, made = store_kv._locked(tx, "INSERT INTO kv (key, doc, version, updated) VALUES (%(k)s, 'null', 0, now()) ON CONFLICT DO NOTHING",
+                                          store_kv._DOC, HEAD + rid)
         was = _Look(tx.one(f"{_LOOK} AND k.key = %(k)s", {"k": HEAD + rid}))
         if me and was.head.get("runner") != me:
             raise _replaced(name, me)
         st = was.state()
         out = fn(st)
+        store_door_rights.queue(tx, name, rid, was.state(), st)
         actor, tx._actor = tx._actor, "merge queue" if me else tx._actor
         try:
-            _save(tx, rid, name, was, clean(st), made)
+            with store_door_rights.core(tx):
+                _save(tx, rid, name, was, clean(st), made)
         finally:
             tx._actor = actor
         return out
@@ -258,6 +276,8 @@ def _queue(tx, rid, name, was, st):
     want.update({e["task"]: (None, n, e) for e, n in zip(st["queue"], place)})
     gone = [t for t in was.rows if t not in want]
     if gone:
+        for t in gone if store_door_rights.acting() else ():        # the door takes no line of the queue's from a caller (`log`)
+            _event(tx, rid, f"{t} dequeued by {tx._actor}", t)
         tx.run("DELETE FROM merge_queue WHERE repo = %(r)s AND task_id = ANY(%(t)s)", {"r": rid, "t": gone})
     for t, (b, n, e) in sorted(want.items()):
         r = was.rows.get(t)
@@ -276,16 +296,24 @@ def _event(tx, rid, text, task=None, to=None, level="info", ref=None, kind="merg
     tx.event(kind, role, store_tasks.line(text), to_role=to, repo=rid, task_id=task, plan_id=(plan or {}).get("plan_id"), level=level, ref=ref)
 
 
+SAID = "mergeq-line:"             # + an id of its own: the `ref` of a caller's line in a queue's log
+
+
 def log(name, text):
+    """A line of the queue's log; of a caller of the door it is a line of theirs, and says so: the queue speaks for itself."""
     rid = _id(name)
     with store_tasks.transaction() as tx:
-        _event(tx, rid, text)
+        if store_door_rights.acting():
+            _event(tx, rid, text, kind="system", ref=SAID + uuid.uuid4().hex)
+        else:
+            _event(tx, rid, text)
 
 
 def lines(name, most):
     """The newest `most` lines, oldest first."""
-    got = store_tasks.rows("SELECT at, text FROM events "
-                           "WHERE kind = 'merge' AND from_role = 'merge_queue' AND repo = %(r)s ORDER BY id DESC LIMIT %(n)s", {"r": _id(name), "n": most})
+    got = store_tasks.rows("SELECT at, CASE kind WHEN 'merge' THEN text ELSE text || ' (' || actor || ')' END AS text FROM events "
+                           "WHERE (kind = 'merge' AND from_role = 'merge_queue' OR kind = 'system' AND starts_with(ref, %(s)s)) AND repo = %(r)s ORDER BY id DESC LIMIT %(n)s",
+                           {"r": _id(name), "s": SAID, "n": most})
     return [f"{r['at'].astimezone().strftime('%Y-%m-%dT%H:%M:%S%z')} {r['text']}" for r in reversed(got)]
 
 
@@ -320,3 +348,6 @@ def suite_of(name):
     got = store_tasks.rows("SELECT suite_pid AS pid, suite_start AS start FROM merge_batches WHERE repo = %(r)s AND ended IS NULL AND suite_pid IS NOT NULL",
                            {"r": _id(name)})
     return got[0] if got else None
+
+
+store_door_client.wrap(globals())

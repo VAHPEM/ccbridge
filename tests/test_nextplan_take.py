@@ -139,7 +139,11 @@ def test_take_is_refused_in_a_pause(w, monkeypatch):  # noqa: F811
 def race(w, monkeypatch):  # noqa: F811
     """ME and THIRD run `plan take` at the same moment. -> {pane: what it printed}."""
     names, start = {}, threading.Barrier(2)
-    monkeypatch.setattr(orch_ident, "whoami", lambda: (names[threading.get_ident()], w.repo, "pane"))
+
+    def who():
+        at = orch_ident.acts_for()              # the store's core, in a thread of its own: it speaks for whoever called
+        return (at[2], None, "door") if at else (names[threading.get_ident()], w.repo, "pane")
+    monkeypatch.setattr(orch_ident, "whoami", who)
     got, real = {}, orch_nextplan.choose
 
     def slow(*a, **kw):                          # without the lock both would choose before either moves

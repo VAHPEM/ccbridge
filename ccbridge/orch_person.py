@@ -100,9 +100,9 @@ def give(plan_ref, to, why=None, pid=None):
                 store_people.give(tx, p.id, whose, pid)
             _ts, sets = orch_adopt.move([(p, old, new)], why, orch_owner.boot_ts())
             p.update(given={"to": whose, "from": pid, "at": time.time()}, handoff=None)
-        moved = [t.id for t in sets[0][3]]
-        by = pid if me == orch_ident.UNKNOWN else me
-        p.log_decision("give", p.id, f"owner {old} -> {new} (given by {by})\ntasks: " + (", ".join(moved) or "none"), why)
+            moved = [t.id for t in sets[0][3]]
+            by = pid if me == orch_ident.UNKNOWN else me           # in the block: after it the plan is another person's
+            p.log_decision("give", p.id, f"owner {old} -> {new} (given by {by})\ntasks: " + (", ".join(moved) or "none"), why)
     for name in {old, new}:
         try:
             if orch_ident.valid(name):

@@ -22,6 +22,8 @@ import threading
 import time
 from pathlib import Path
 
+from . import store_door_switch
+
 PKG = Path(__file__).resolve().parent
 
 
@@ -294,6 +296,7 @@ def _until_recorded(handler, listening, sel):
 SOCKET_RETRY = 5.0
 
 
+@store_door_switch.as_core
 def serve(root, web_dir=None):
     handler = make_handler(root, web_dir)
 
@@ -302,6 +305,8 @@ def serve(root, web_dir=None):
         if store.enabled():
             from . import store_live
             store_live.start()                    # the spool each second, `LISTEN`, public/*.json: this server's alone, not the terminal server's
+            from . import store_door
+            store_door.start()                    # config `door`: commands, panes and rounds reach the store through this one
         term_start.watch(root, handler.code, boardsock.take_start()["by"])      # the terminal server: panes, their loops and notices
         pause_step.start_loop()                   # a pause whose step stands still goes on
         recover.spawn_boot()                      # after a restart of the machine: the jobs it lost resume, once

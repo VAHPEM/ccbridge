@@ -37,7 +37,7 @@ DEFAULTS = {       # a `~/<repo>` of siblings.REPOS: the folder beside the main 
     "finish_exclude": [".codex/", "AGENTS.md", ".agents/"], "trusted_filters": ["lfs"],     # gitsafe.py: git filters that may run on a worker's tree
     "frozen_source": "~/labhand",       # repo whose beacon/ and labhand/ `ccbridge refresh-frozen` copies
     "term_chrome": True, "pane_fullscreen": True, "pane_scroll_speed": 6,   # Claude panes start with `--chrome` (Claude in Chrome); in the fullscreen renderer (termlaunch.SCREEN); lines per wheel notch there (termscroll)
-    "pane_auto_restart": True,          # a Claude pane whose rules changed restarts by itself once idle (termrestart)
+    "pane_auto_restart": True, "pane_usage_probe": True,   # a Claude pane whose rules changed restarts by itself once idle (termrestart); one at the usage limit: a small probe asks if usage is back (termlimit)
     "term_notify": True,                # a macOS notification when a Claude pane waits for Ve's answer (termnotify)
     "term_notify_idle": True,           # ... and when a repo has gone quiet (termidle); term_notify false: neither
     "pane_resume_max_tokens": 150_000,  # ... resuming its conversation below this context, else a handoff summary
@@ -290,7 +290,7 @@ def validate(cfg):
     if bad is not None:
         raise SystemExit(f"ccbridge: pane_ctx_restart{' key ' + repr(bad) if bad else ''} must be an object: repo or "
                          f"<repo>:<pane> -> tokens >= {CTX_MIN} | false | a non-empty {{\"YYYY-MM-DD\": tokens | false}}")
-    for key in ("term_chrome", "pane_fullscreen", "worker_chrome", "pane_auto_restart", "term_notify", "term_notify_idle", "review_late_rounds",
+    for key in ("term_chrome", "pane_fullscreen", "worker_chrome", "pane_auto_restart", "pane_usage_probe", "term_notify", "term_notify_idle", "review_late_rounds",
                 "worker_mcp_trim", "worker_claudeai_connectors", "log_lint", "helpers_read", "api_billing", "keep_awake", "lab_free_mode", "lean_starts", "pane_next_plan"):
         if not isinstance(cfg[key], bool):
             raise SystemExit(f"ccbridge: {key} must be true or false")

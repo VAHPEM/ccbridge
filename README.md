@@ -32,7 +32,8 @@ orchestrator instead: questions to answer, candidates to verify, and stalls wher
 ## Tasks (the normal path)
 
 ```bash
-ccbridge task new --repo ~/rust-deobf --spec spec.md --checklist ck.md   # start (or queue) under beacon
+ccbridge task new --repo ~/rust-deobf --spec spec.md --checklist ck.md \
+    --model opus --model-why "a parser bug with an unknown cause"   # start (or queue) under beacon
 ccbridge tick --wait 170          # start queued tasks; return when something needs the orchestrator
 ccbridge questions [TASK]         # open questions + candidates waiting for verification
 ccbridge answer TASK 3 "use the arm64 build" --why "spec: Ve chose arm64"
@@ -43,7 +44,8 @@ ccbridge reject TASK P5 --why "out of scope: the spec covers the CLI only"
 ccbridge problem add TASK "blank lines survive the parser" --rationale "review R1 #2" \
     --verify "python3 -m pytest tests -q -k blank_lines" --why "review round 1"   # a new round's finding
 ccbridge problem set-verify TASK P3 "sh check.sh --strict" --why "the old verify passes on round-1 code"
-ccbridge review new TASK --focus "races, lost work" --tests "tests/test_x.py"   # an independent review task
+ccbridge review new TASK --focus "races, lost work" --tests "tests/test_x.py" \
+    --model opus --model-why "the diff touches the start lock"   # an independent review task (the next two need both options too)
 ccbridge review apply TASK --review REVIEW [--skip F2 --why "..."]   # its DEFECT demos -> problems, Round N, continue
 ccbridge review new TASK --base WAVE_START          # one review of a wave's joined change (merged tasks + TASK)
 ccbridge review new TASK --since-review REVIEW      # a fix round: only the delta since REVIEW's pre-review snapshot
@@ -711,6 +713,15 @@ pane shows its earlier output again, above one separator line. Restarts are logg
 started before this feature shows "rules updated: Restart to apply (keeps the conversation)" and is never restarted by
 itself.
 
+**Cut by the usage limit.** A Claude or Eureka pane whose turn the usage limit cut is started again by itself, once per
+failure, when usage is back; until then no restart is spent on it and the board says "waits for usage". Usage counts as
+back when a later turn of another pane ended well, or when a small probe gets an answer: the smallest Claude model says
+one word, on your subscription, at most every 5 minutes and only while a pane stands at the limit
+(`ccbridge config pane_usage_probe=false` turns the probe off, `pane_auto_restart=false` all of it). The reset time in
+the message is not trusted: usage can come back earlier (bought credit). The rules of a restart hold (idle, no unsent
+text, no open question, no pause); a background command of the pane blocks it and is never killed, and the board's line
+says so. By hand: Stop, then Start, in the Terminal tab; an owner's Eureka: `ccbridge eureka restart --repo R --owner O`.
+
 **Restart at a context size (`pane_ctx_restart`, off by default).** For REQ-22's measurement a pane can also restart
 when its conversation gets long, rules unchanged: `ccbridge config 'pane_ctx_restart={"ccbridge": 150000}'` (a repo
 name, or `"ccbridge:2"` for one pane; a number of tokens, at least 50000, or false; `{}` = off everywhere, the default). Panes 1-6 only,
@@ -1082,7 +1093,7 @@ once it is unused for a minute. A model loaded during a pause or after the app w
 
 ## Single jobs (no beacon)
 
-`ccbridge run --cwd DIR --brief FILE` starts `claude -p` with stream-json output, permission mode
+`ccbridge run --cwd DIR --brief FILE --model NAME --model-why TEXT` starts `claude -p` with stream-json output, permission mode
 `auto`, `--permission-prompts none` and a report contract (`## CCBRIDGE REPORT`: STATUS, SUMMARY,
 CHANGES, VERIFICATION, DECISIONS, OPEN, NEXT). `resume JOB` continues the same session. `beacon
 --cwd … --checklist …` is a bare beacon job without a dossier (`--allow-labhand` / `--allow-mac` / `--allow-desktop` as for
@@ -1092,8 +1103,8 @@ a task; with `--allow-mac` the job holds `mac-desktop` and is refused while it i
 
 | command | does |
 |---|---|
-| `task new --repo DIR --spec F --checklist F [--worktree auto\|yes\|no] [--hold R[,R...]] [--link P] [--set K=V] [--allow-labhand] [--allow-mac] [--allow-desktop] [--wait S]` | create + start (or queue) a task; `--allow-mac`: the labhand-mac server (this Mac's mouse, keyboard, screen) + the hold `mac-desktop` |
-| `task new --small --repo DIR --title T --do TEXT --verify CMD [--plan P] [--model M]` | a very small change: the dossier is made for you, the local model first, then `sonnet` once (section "The short path") |
+| `task new --repo DIR --spec F --checklist F --model NAME --model-why TEXT [--worktree auto\|yes\|no] [--hold R[,R...]] [--link P] [--set K=V] [--allow-labhand] [--allow-mac] [--allow-desktop] [--wait S]` | create + start (or queue) a task; `--allow-mac`: the labhand-mac server (this Mac's mouse, keyboard, screen) + the hold `mac-desktop` |
+| `task new --small --repo DIR --title T --do TEXT --verify CMD [--plan P] [--model M [--model-why T]]` | a very small change: the dossier is made for you, the local model first, then `sonnet` once (section "The short path"); it needs no model |
 | `task new ... --allow-passing P<n>[,P<n>]` | the verify lint: every checklist `verify:` runs once on the base before anything is created; one that already passes refuses the task (exit 2, nothing created) unless named here. Every `task continue` is logged in decisions.md as `continue` with its trigger (`trigger=answer #1; mode=manual; job_end_s=..; trigger_s=..; pane=..`) |
 | `task new ... --review-focus TEXT` / `--review-focus-file F` | what the reviewers of a review that starts by itself hunt for (config `next_step`) |
 | `task new ... --hold-merge REASON` / `merge hold TASK --why W`, `--clear` | no rule merges the task: it must not reach main, or waits for another one; `merge enqueue` by hand still works |
@@ -1107,18 +1118,18 @@ a task; with `--allow-mac` the job holds `mac-desktop` and is refused while it i
 | `plan give PLAN PERSON [--why W]` | give your open plan, with its open tasks and reviews, to another person (a person's id, or a name like `ana:app:x`) |
 | `plan handoff --mine PLAN ... [--note-file F] [--dry-run]` / `--mine --back PLAN ...` | hand your own plans of one repo to one new pane / Ve gives them back to the owner before |
 | `task list [--all]` / `task show [TASK]` | tasks / one task's dossier, jobs, questions, what it needs |
-| `task continue TASK [--note] [--model M]` / `task finish TASK [--message\|--message-file] [--trailer] [--no-commit [--in COMMIT]] [--force]` / `task abandon TASK --why` / `task note TASK TEXT` | |
+| `task continue TASK [--note] [--model M --model-why T]` / `task finish TASK [--message\|--message-file] [--trailer] [--no-commit [--in COMMIT]] [--force]` / `task abandon TASK --why` / `task note TASK TEXT` | |
 | `task round TASK --file F [--title T]` | append F (`-`: stdin) as `## Round <n>` to the task's spec, which its worker and its reviewer read; ccbridge counts the number |
 | `task join-main TASK [--note TEXT] [--no-window]` | main moved: the work committed on the task's branch, main merged into its worktree, its worker started only on a conflict |
 | `questions [TASK]` / `answer TASK QID TEXT --why` / `verify TASK P --accept\|--reject R --why` / `pick` / `reopen` / `lead TASK PARENT TITLE` | the orchestrator in the ledger |
 | `problems [TASK]` / `ccbridge accept TASK P --why R` / `ccbridge reject TASK P --why R` | review the problems workers proposed (`reject`: R ≥ 8 characters) |
 | `problem add TASK TITLE --rationale R [--verify CMD] [--allow-passing] --why W` / `problem set-verify TASK P CMD [--allow-passing] --why W` | the orchestrator's own problems (a review round's findings) on a task or plan; CMD must fail on the current code |
-| `review new TASK [--focus T \| --focus-file F] [--tests "A B"] [--model M]` / `review apply TASK --review REV [--skip F<n> --why W]...` | the independent review loop: a review task with the findings contract; its reproduced findings become TASK's problems (verify: the demo prints FIXED + its tests), `## Round N`, TASK continued, the review finished `--no-commit` |
+| `review new TASK --model NAME --model-why TEXT [--focus T \| --focus-file F] [--tests "A B"]` / `review apply TASK --review REV [--skip F<n> --why W]...` | the independent review loop: a review task with the findings contract; its reproduced findings become TASK's problems (verify: the demo prints FIXED + its tests), `## Round N`, TASK continued, the review finished `--no-commit` |
 | `review new TASK --base COMMIT` / `--since-review REV` / `review skip TASK --why W` | the reviewer's diff from COMMIT (an ancestor of TASK's HEAD, e.g. a wave's start) / only the fix round since REV's pre-review snapshot; skip: no review for TASK's current tree (decisions.md). A task needs a review at >= `review_min_lines` changed lines or a `review_risk_paths` glob: `tick` / `watch` / `board`, `task finish` and `merge enqueue` warn, never block |
 | `goal new\|note\|brief\|lock\|show\|list` / `req new\|take\|ask\|reply\|rule\|result\|fail\|reject\|cancel\|ack\|observe\|list\|show` / `eureka open\|close\|analyze` / `idea park\|list\|show\|promote\|drop` | research and experiments (see "Eureka") |
 | `audit run REPO [--days N]` / `audit status [REPO]` / `audit reset REPO` / `audit ack REPO` | token audit (see "Token audit"): step 1 only, prints where it wrote / each repo's audit state / automatic audits back on after auto_off / Ve answered the Ask-Ve items |
 | `board` / `tick [--wait S]` | overview (header warns while a live job waits for the usage limit) / start queued tasks and wait until something new needs you (exit 3 = still running, nothing new) |
-| `run` / `resume` / `beacon` | single jobs |
+| `run` / `beacon` `--model NAME --model-why TEXT` / `resume JOB [--model M --model-why T]` | single jobs; a new one needs the model and the reason (section "Token use") |
 | `wait [JOB]` / `status [JOB]` / `digest [JOB]` / `result [JOB]` / `tail [JOB]` / `view [JOB] [-f]` / `window [JOB]` / `stop [JOB]` / `list` | jobs |
 | `refresh-frozen [--dry-run] [--source DIR]` | copy `beacon/` and `labhand/` of `frozen_source` (default: `labhand` beside the main checkout, else `~/labhand`) into `beacon_home` (`rsync -a --exclude __pycache__`, no `--delete`) and write `<beacon_home>/FROZEN.json` (source, commit, dirty, time); make its `.env` / `.ssh_keys` links when missing or dead; refused inside a worker and while any job is live; `--dry-run` lists what would change |
 | `pause on [--ve-words W] [--dry-run]` / `pause off [--dry-run]` / `pause status` / `pause wait [--max-min N]` | pause all work until `off`, also over a restart (panes, board and VMs stay) / start it again / paused, held by an open app (`pause_apps`) or free / returns at once when free, else waits until the hold is over (exit 3 after `--max-min`); a worker's heavy script calls it between two items |
@@ -1198,19 +1209,26 @@ it is merged: read the change, then run `ccbridge test --repo DIR --env-from-tre
 Every turn re-reads the session's whole context, so a turn at 300k context costs about 3.5 times a turn at 85k.
 Two levers on the worker side:
 
-- **Per-task model.** `ccbridge task new --model NAME` and `ccbridge run --model NAME` store the model in the
-  task (`task.json`) / job (`meta.json`) and pass it to Claude Code as `--model`; `task continue` and `resume`
-  keep it. Without `--model`: config `worker_model` (env `CCBRIDGE_WORKER_MODEL`; the older key `model` still
-  works), unset = Claude Code's own default. `task show`, the board line and a job's start line show it. A name
-  starting with `-` or holding whitespace is refused.
+- **Every hand-out names its model and why.** `run`, `beacon`, `task new` and `review new` need `--model NAME` and
+  `--model-why TEXT` (one line, at least 8 characters). Without them the command is refused (exit 2, nothing created) and
+  prints the model table: which work goes to which model. Not needed: `task new --small`, and a task whose model a running
+  A/B experiment sets. Both are stored (`model`, `model_why` in `task.json` / `meta.json`) and shown by `task show`, the board
+  line, a job's digest and `decisions.md`. A name starting with `-` or holding whitespace is refused.
+- **What the table forbids is refused too:** `local` or haiku for untrusted or lab work (`--untrusted`, Mast, `--allow-labhand`, a
+  lab hold, `--allow-desktop`), for a task that asks for the browser (`--chrome`) and for a review; a task that worked with lab access or a
+  lab hold stays lab work after it gave that back; a review with sonnet when the reviewed diff touches a risk path.
+- **A review that starts by itself** takes opus when the diff touches a risk path, the task is untrusted or lab work or has a review
+  focus, the repository has no `review_risk_paths`, or the files cannot be read; else sonnet. The reason says which.
+- **`task continue` and `resume` keep the model**; another one needs `--model-why`. After two failed rounds on sonnet
+  `task continue` prints a hint to take opus.
+- **haiku** gets a session limit of 90,000 tokens (`max_session_context_tokens`) unless `--set` names one.
 - **This machine's own model.** `--model local` (`task new`, `task continue`, `run`; a review refuses it) starts Claude
-  Code against the model server named by config `support_model_url` (loopback only) and `support_model_name`; either
-  empty: refused. It is never a default. The box, beacon, deny rules and gate are those of every worker; web search and
+  Code against the model server named by config `support_model_url` (loopback only) and `support_model_name`. It is never a default. The box, beacon, deny rules and gate are those of every worker; web search and
   fetch, telemetry and updates are off, and no key or login token reaches it. Auto mode's classifier is then the local
   model too, so it reviews its own actions: a weaker check than with Claude. **Until 16 February 2027 only:** from then on
   Claude Code (its own notice in such a run) refuses in auto mode every action that needs a check unless the server
-  supports Anthropic's server-side one, which this model server does not. A server that is away or asleep: the task is
-  `failed_to_start` at once. It ends after `local_max_minutes` per job, `local_max_turns` per session, or by beacon's own
+  supports Anthropic's server-side one, which this model server does not. A server that is away, asleep or not set up: the
+  job starts on another model (`run`: haiku, a task: sonnet) and the stored reason says why. It ends after `local_max_minutes` per job, `local_max_turns` per session, or by beacon's own
   limits. Its tokens are shown as `local N`, cost 0, never in the plan's. `task continue --model sonnet` goes back.
 - **Session rotation.** beacon starts a fresh session (resuming from the ledger) when the context passes
   `max_session_context_tokens`. Config `beacon_defaults` (a dict of beacon config keys) goes into every new run

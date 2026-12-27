@@ -375,6 +375,18 @@ Gone since 26 Dec 2026: the board on a Mac, its LaunchAgent and the port. The ru
 - **Rule:** the Stop hook refuses such an end once, and a pane that slept in spite of it is restarted once per episode
   (`termasleep`; tests `turn_end_unwatched`, `asleep_restart`).
 
+## A "once" spent while it cannot help is lost
+- **Trap:** a pane asleep over its own work was restarted once per episode, also with no usage left: its first turn failed
+  at once, the episode counted as handled, and nothing started it when usage was back.
+- **Trap:** a list kept by start and stop events alone. No SubagentStop came for four killed or failed subagents, so their
+  pane was "busy" for ever.
+- **Trap:** advice nobody can follow: at the limit Claude Code opens a menu, so there is no input line to type into, and a
+  pane with current rules has no Restart button.
+- **Trap:** a proof kept for ever. A pane held by a draft was started on it an hour later, when usage was gone again (review).
+- **Showed up:** 27 Dec 2026: usage came back at 01:24, before the reset time in the message; nine panes stood on.
+- **Rule:** spend a single try only once its condition is proven by a later success, never by a named time, and until the next failure only; check an event
+  list against the program's own record, in doubt "busy" (`termlimit`, `termagents`; `tests/test_usage_back.py`).
+
 ## A re-armed `ccbridge watch` repeats what was already handled
 - **Trap:** treating each line of a new watch as news.
 - **Showed up:** re-arming it printed task done / job ended events that had already been handled.
@@ -915,7 +927,8 @@ Gone since 26 Dec 2026: the board on a Mac, its LaunchAgent and the port. The ru
 - **Fix:** G-11 I: StopFailure keeps `failed` (+ a short `failed_error`) until the next start / prompt / Stop; a live
   pane idle `termidle.STUCK_AFTER` s after one is an attention item ("last turn cut by an API error"), once per failed
   turn; `ccbridge eureka restart --repo R` restarts the Eureka pane (the page's op, logged as from the CLI). Panes 1-6:
-  Ve types or presses Restart (ccbridge never types). Nothing retries by itself.
+  Ve types, or Stop then Start (ccbridge never types). Nothing retries by itself, but a turn cut by the usage limit
+  (`termlimit`, 27 Dec).
 - **Rule:** a hook event that ends a turn badly needs its own trace in the state file; "idle" alone hides it.
 
 ## Cutting `race` and `refresh-graphs` (2026-12-07)
@@ -2249,3 +2262,9 @@ Beside "A shared /tmp runs out of inodes, not of bytes" (above); the private one
 - **Trap:** the number in `/proc/<pid>/ns/mnt` goes to the next namespace as soon as the old one is gone. "Nobody is in it" met a parallel test's
   new box: 17 of 180 runs red, six at a time, then 0 of 180. **Rule:** hold the namespace's file open for as long as you compare its number.
 - **Trap:** a test file started with `&` in a shell script has SIGINT ignored: a Ctrl-C test is red there, and nowhere else.
+
+## A command that only its inner function's tests knew (27 Dec 2026)
+- **What happened:** the first real `ccbridge store import` stopped with an AttributeError before its first row: `cmd_import` took a constant from the
+  wrong module, and dropped `--take` and `--keep`. Every test and rehearsal had called `store_import.run`.
+- **Now:** `tests/test_store_import_command.py` runs the command with a stand-in `docker`, and checks that every `module.NAME` a store module takes from
+  another exists. **Rule:** a command needs a test through `cli.main`, and a rehearsal types the command a person will type.

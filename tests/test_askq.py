@@ -7,6 +7,8 @@ import fcntl
 import io
 import json
 import os
+import pty
+import select
 import subprocess
 import sys
 import time
@@ -685,17 +687,21 @@ def test_askq_answer_refused_in_eureka(q):
     assert still_open() and "req ask" in refused(askq.add, "Which one?")
 
 
+# a child process that looks like Ve's own shell, also when this suite runs under a job
+PLAIN_SHELL = ("from ccbridge import askq, orch_base, orch_ident\n"
+               "orch_ident.whoami = lambda: (orch_ident.UNKNOWN, None, 'unknown')\n"
+               "orch_ident._workerish = lambda: False\n"
+               "orch_ident.worker_above = lambda *a: False\n"
+               "orch_ident._pane_caller = lambda: None\n"
+               "askq.orch_give.refuse_inside_worker = askq.refuse_inside_worker = lambda: None\n")
+
+
 def test_askq_answer_refused_in_app_chat(q, monkeypatch):
     q.be(APP)
     assert run("ask", "answer", "Q1", "--choice", "1")[0] == 2 and "app:x" in refused(askq.answer, "Q1", ["1"])
     assert "acts for app:x" in refused(askq.record_answer, "Q1", ["1"], "", "ve", "app") and still_open()
     # without its name it looks like Ve's shell: then the terminal is asked, and it has none
-    code = ("from ccbridge import askq, orch_base, orch_ident\n"
-            "orch_ident.whoami = lambda: (orch_ident.UNKNOWN, None, 'unknown')\n"
-            "orch_ident._workerish = lambda: False\n"
-            "orch_ident.worker_above = lambda *a: False\n"
-            "orch_ident._pane_caller = lambda: None\n"
-            "askq.orch_give.refuse_inside_worker = askq.refuse_inside_worker = lambda: None\n"
+    code = (PLAIN_SHELL +
             "try:\n    askq.answer('Q1', ['1'])\nexcept orch_base.OrchestratorError as e:\n    print(e)\n")
     r = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, start_new_session=True, timeout=60,
                        stdin=subprocess.DEVNULL, cwd=str(Path(HOOK).parent.parent))
@@ -706,6 +712,44 @@ def test_askq_answer_refused_in_app_chat(q, monkeypatch):
 def test_askq_unconfirmed_answer_changes_nothing(q):
     q.confirmed(yes=False)
     assert run("ask", "answer", "Q1", "--choice", "1")[0] == 2 and still_open()
+
+
+def test_askq_confirmation_needs_the_id(q):
+    """The real `_confirm`: a child whose controlling terminal is a pseudo-terminal, where a person types."""
+    wrong = ["", "y", "1", "Q12", "Q2", "Q"]
+    code = ("import fcntl, termios\n"
+            "fcntl.ioctl(0, termios.TIOCSCTTY, 0)\n" + PLAIN_SHELL +
+            f"for _ in range({len(wrong) + 1}):\n"
+            "    try:\n        print(askq.answer('Q1', ['2'], 'not on Sunday')['state'], flush=True)\n"
+            "    except orch_base.OrchestratorError as e:\n        print(e, flush=True)\n")
+    master, slave = pty.openpty()
+    child = None
+    try:
+        child = subprocess.Popen([sys.executable, "-c", code], stdin=slave, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                 text=True, start_new_session=True, cwd=str(Path(HOOK).parent.parent))
+
+        def typed(line):
+            """Type `line` once the child asks for the id; what the terminal showed and what the child then said."""
+            shown, end = b"", time.time() + 30
+            while b"to send this answer: " not in shown:
+                assert select.select([master], [], [], max(0, end - time.time()))[0], (shown, child.poll())
+                shown += os.read(master, 4096)
+            os.write(master, line.encode() + b"\n")
+            return shown.decode(), child.stdout.readline().strip()
+
+        for line in wrong:
+            shown, said = typed(line)
+            assert "not confirmed" in said and still_open(), (line, said)
+        assert "Which port?" in shown and "your choice: Port 2" in shown and "your words: not on Sunday" in shown
+        assert typed(" q1 ")[1] == "answered"
+        e = askq.get("Q1")
+        assert (e["state"], e["choice"], e["words"], e["channel"]) == ("answered", ["Port 2"], "not on Sunday", "shell")
+    finally:
+        if child:
+            child.kill()
+            child.communicate()
+        os.close(master)
+        os.close(slave)
 
 
 def test_askq_another_persons_question_is_not_answered(q, monkeypatch):

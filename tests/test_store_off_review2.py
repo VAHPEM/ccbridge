@@ -71,7 +71,7 @@ def test_on_and_off_by_hand_still_closes_the_way_back(home, on):
 
 
 def test_halves_put_aside_twice_are_both_kept(home, on):
-    """The folder of the first run keeps what `store import --keep` reads; the ones made again get a folder of their own."""
+    """The folder of the first run keeps what `store import --keep` reads, and gets a half that has no namesake there; one made again goes into a new folder."""
     (home / "replaced-1").mkdir()
     names = [store_brake._path(store_load_more.spec(p), "private", store_load.WHO).name for p in store_off.BRAKE]
     (home / "replaced-1" / names[1]).write_text("first")
@@ -79,8 +79,36 @@ def test_halves_put_aside_twice_are_both_kept(home, on):
         (home / n).write_text("again")
     store_off._halves("replaced-1")
     assert (home / "replaced-1" / names[1]).read_text() == "first"
-    assert [sorted(f.name for f in home.glob(f"replaced-2*/{n}")) for n in names] == [[n] for n in names]
+    assert (home / "replaced-1" / names[0]).read_text() == "again"
+    assert [f.name for f in home.glob("replaced-2*/*")] == [names[1]]
     assert not any((home / n).exists() for n in names)
+
+
+def test_after_two_kills_keep_still_finds_the_stopped_command(home, on, monkeypatch):
+    """Killed between the two halves, then before the switch: the first half was made again, the second was never moved."""
+    pause, stop = (store_brake._path(store_load_more.spec(p), "private", store_load.WHO) for p in store_off.BRAKE)
+    was = json.loads(stop.read_text())
+    assert was["doc"]["stopped"]["bg"][0]["argv"]
+    aside = store_off._aside
+    with monkeypatch.context() as m:
+        m.setattr(store_off, "_aside", lambda name, p: (aside(name, p), kill() if p == pause.name else None))
+        with pytest.raises(Killed):
+            back()
+    assert not pause.exists() and stop.exists() and not store.enabled()
+    f = store_spool.folder() / "a.txt"
+    f.parent.mkdir(mode=0o700, exist_ok=True)
+    f.write_text("what is this")
+    with monkeypatch.context() as m:
+        m.setattr(config, "save", kill)
+        with pytest.raises(Killed):
+            back()
+    assert pause.exists() and stop.exists()
+    f.unlink()
+    back()
+    p = home / "stopall.json"
+    p.write_text(json.dumps(dict(json.loads(p.read_text()), stopped={"bg": []})))
+    again(keep=["stopall.json"])
+    assert json.loads(stop.read_text())["doc"]["stopped"]["bg"] == was["doc"]["stopped"]["bg"]
 
 
 def test_keep_of_the_same_name_later_has_its_own_event(home, on):

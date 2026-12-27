@@ -1,15 +1,15 @@
 # -*- coding: utf-8 -*-
-"""CLI: `store import [--from DIR] [--leave NAME] [--dry-run] [--abort]` and `store export DIR` (docs/design/STORE.md 4). The work is in `store_import`, which is loaded
+"""CLI: `store import [--from DIR] [--leave NAME] [--take PATH] [--keep PATH] [--dry-run] [--abort]` and `store export DIR` (docs/design/STORE.md 4). The work is in `store_import`, which is loaded
 only for these two commands."""
 from . import store, store_migrate
 
 
 def restore_point(stack):
     """Before the import's first row: a named point the server's archive can go back to."""
-    from . import cli_store
+    from . import cli_store, store_backup       # late, as below
 
     def go():
-        cli_store._run(cli_store._compose(stack, "exec", "-T", *cli_store.SUPER, "postgres", "psql", "-X", "-q", "-h", "/run/superuser", "-c", store_migrate.IMPORT_POINT, "factory"),
+        cli_store._run(cli_store._compose(stack, "exec", "-T", *store_backup.SUPER, "postgres", "psql", "-X", "-q", "-h", "/run/superuser", "-c", store_migrate.IMPORT_POINT, "factory"),
              "the restore point before the import")
     return go
 
@@ -17,10 +17,11 @@ def restore_point(stack):
 def cmd_import(args):
     from . import store_import                  # late: every ccbridge command imports this module
     if args.abort:
-        if args.dry_run or args.source or args.leave:
+        if args.dry_run or args.source or args.leave or args.take or args.keep:
             raise store.StoreError("--abort goes alone: nothing was changed")
         return store_import.abort()
-    return store_import.run(args.source, args.dry_run, None if args.dry_run else restore_point(store.place()["stack"]), leave=args.leave)
+    return store_import.run(args.source, args.dry_run, None if args.dry_run else restore_point(store.place()["stack"]), leave=args.leave,
+                            take=args.take, keep=args.keep)
 
 
 def cmd_export(args):

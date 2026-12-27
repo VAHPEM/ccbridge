@@ -2,7 +2,7 @@
 """The argparse parser of every command; each command's handler lives in its group module."""
 import argparse
 
-from . import __version__, apikey, billing, cli_ab, cli_ask, cli_log, cli_merge, cli_names, cli_next, cli_orch, cli_parser_overview, cli_people, cli_read, cli_rules, cli_store, cli_test, desk, ext, orch_vlint, orchestrator, small_path, untrusted
+from . import __version__, apikey, billing, cli_ab, cli_ask, cli_log, cli_merge, cli_names, cli_next, cli_orch, cli_parser_overview, cli_people, cli_read, cli_rules, cli_store, cli_test, desk, ext, model_table, orch_vlint, orchestrator, small_path, untrusted
 from .cli_admin import cmd_cleanup, cmd_config, cmd_doctor, cmd_window_internal
 from .cli_parser_eureka import add_eureka_parsers, add_task_req_args
 from .cli_app import app_parser
@@ -38,12 +38,12 @@ def build_parser():
     ap.add_argument("--version", action="version", version=f"ccbridge {__version__}")
     sub = ap.add_subparsers(dest="command", required=True)
 
-    def task_args(p):
+    def task_args(p, *model_help):
         g = p.add_mutually_exclusive_group()
         g.add_argument("--brief", help="file with the task brief (- = stdin)")
         g.add_argument("--prompt", help="the task as text")
         p.add_argument("--title")
-        p.add_argument("--model")
+        model_table.add_args(p, *model_help)
         p.add_argument("--permission-mode")
         p.add_argument("--max-budget-usd", type=float)
         p.add_argument("--no-contract", action="store_true", help="do not append the report contract")
@@ -59,7 +59,7 @@ def build_parser():
 
     p = sub.add_parser("resume", help="send a follow-up to a finished job's session (keeps its context)")
     p.add_argument("job")
-    task_args(p)
+    task_args(p, "another model than the job had (then with --model-why); default: the same", "why another model")
     p.set_defaults(fn=cmd_resume)
 
     p = sub.add_parser("beacon", help="a bare beacon job without a task dossier")
@@ -67,7 +67,7 @@ def build_parser():
     p.add_argument("--checklist", help="checklist file for a new run")
     p.add_argument("--run", help="run directory (default: <beacon_runs>/<job id>); an existing run continues")
     p.add_argument("--title")
-    p.add_argument("--model")
+    model_table.add_args(p)
     p.add_argument("--permission-mode")
     p.add_argument("--set", action="append", metavar="KEY=VALUE", help="beacon config for a new run")
     p.add_argument("--no-setup", action="store_true", help="the project is already wired (skip setup-project)")
@@ -90,7 +90,7 @@ def build_parser():
     p.add_argument("--worktree", choices=("auto", "yes", "no"), default="auto",
                    help="auto: a worktree when another task is open on the repo or the checkout is not clean")
     p.add_argument("--link", action="append", help="another untracked path the worktree gets as a symlink")
-    p.add_argument("--model")
+    model_table.add_args(p)
     p.add_argument("--no-ab", action="store_true", help="keep it out of the A/B experiment: "
                    "independent / security reviews, research, docs, REQ work")
     p.add_argument("--permission-mode")
@@ -126,7 +126,7 @@ def build_parser():
     p.add_argument("--no-window", action="store_true")
     p.add_argument("--accept-policy", action="store_true", help="--mast: approve the source policy as it is now")
     billing.add_arg(p, "its next jobs")
-    p.add_argument("--model", help="the model of its next jobs (`local`: this machine's own; a Claude name: back)")
+    model_table.add_args(p, "another model for its next jobs (then with --model-why); default: the same", "why another model")
     p.set_defaults(fn=cmd_task_continue)
     p = tsub.add_parser("finish", help="teardown beacon, commit (as configured), merge a worktree, close")
     p.add_argument("task")

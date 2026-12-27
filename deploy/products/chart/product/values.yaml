@@ -5,6 +5,13 @@ health: ""                     # a path that answers 200 when it is ready, e.g. 
 user: 10001                    # the number the program runs as; never 0
 env: {}                        # NAME: value
 secrets: []                    # - {env: API_KEY, secret: my-secret, key: api-key}   (made with products.sh secret)
+secretsRevision: ""            # a checksum of the product's secrets: another one starts the product anew, with copy and check
+
+startWithin: 180               # seconds a new version has until it is ready, a change of its database included; then the old
+                               # version comes back. With `files.path` the product is down for that time
+check: []                      # a command of the image that asks the running product (its address is in APP_URL) one real
+                               # question and fails when the answer is wrong; then the old version comes back. It has `env`,
+                               # but no `secrets`, and reaches the product only. Two minutes at most. Empty: ready is enough
 
 address:
   host: ""                     # on this machine: http://HOST:8480; empty: NAME.localhost

@@ -227,7 +227,7 @@ async function boot(opts) {
     set body(b) { runs = b; } },
     "/api/run/t1127-085000-plan-run-board.json": { status: 200, body: W.fixture("plan_graph.json") } }, opts.routes || {}));
   ts = makeTermServer({ shell: opts.shell, repos: opts.repos || REPOS, panes: opts.panes, locked: opts.locked, newRepo: opts.newRepo, del: opts.del });
-  const fetch = (p, o) => (p.startsWith("/api/term/") ? ts.handle(p, o) : srv.fetch(p, o));
+  const fetch = (p, o) => (opts.accounts && p.startsWith("/api/term/accounts") ? opts.accounts(p, o) : p.startsWith("/api/term/") ? ts.handle(p, o) : srv.fetch(p, o));
   const timers = W.makeTimers();
   const WS = makeWS();
   const RO = makeRO();

@@ -144,8 +144,8 @@ def run_config(cfg, t, sets=(), why=""):
     return r.get("config") or {}, [k for k, _ in pairs]
 
 
-# --- plan <-> task links (the run board shows a plan's tasks under it) ------------------------------------
-SLOT = re.compile(r"P[1-9][0-9]{0,3}")
+# --- plan <-> task links: `plan_ties` (the run board shows a plan's tasks under it) ----------------------
+from .plan_ties import STEP as SLOT, link_plan  # noqa: E402,F401 - re-exported (orchestrator, tests)
 
 
 def plan_of(ref):
@@ -157,76 +157,6 @@ def plan_of(ref):
     if p.data.get("mode") != "plan":
         raise OrchestratorError(f"--plan {ref}: {p.id} is a task, not a plan")
     return p
-
-
-def _release(p, links, tid):
-    """Unset the `plan` of task `tid`, which just lost a step of plan `p`, when no other step of `p` links it
-    and its `plan` is `p` (caller holds p's flock; takes the task's). -> a note for the log ("" when kept)."""
-    if not tid or tid in links.values():
-        return ""
-    try:
-        t = tasks.resolve(tid)
-    except LookupError:
-        return ""
-    with t.locked():
-        td = t.data
-        if td.get("plan") != p.id:
-            return ""
-        t.put({k: v for k, v in td.items() if k != "plan"})
-    return f"; {t.id} no longer in plan {p.id}"
-
-
-def link_plan(plan_ref, slot, task_ref=None, clear=False, why=""):
-    """`plan link PLAN P<n> TASK` (links[P<n>] = task in the plan's task.json; the task's `plan` set when unset) or
-    `plan link PLAN P<n> --clear`. The task losing the step (cleared or re-pointed) leaves the plan when no other
-    step links it (`_release`). Every task.json changes under its flock (plan's, then one task's at a time), logged
-    in the plan's decisions.md. Store on: all of it is one transaction. -> the line to print."""
-    refuse_inside_worker()
-    p = plan_of(plan_ref)
-    if not SLOT.fullmatch(slot or ""):
-        raise OrchestratorError(f"{slot!r} is not a plan step: expected P<n> (P1, P2, ...)")
-    if clear:
-        if task_ref:
-            raise OrchestratorError("--clear takes no task")
-        with tasks.together([p]):
-            with p.locked():
-                pd = p.data
-                links = dict(pd.get("links") or {})
-                if slot not in links:
-                    raise OrchestratorError(f"plan {p.id} has no link for {slot}")
-                gone = links.pop(slot)
-                p.put(dict(pd, links=links))
-                note = _release(p, links, gone)
-            p.log_decision("plan link", f"{p.id} {slot}", f"cleared {slot} (was {gone}){note}", why)
-        return f"plan {p.id}: {slot} no longer linked (was {gone}){note}"
-    if not task_ref:
-        raise OrchestratorError("plan link needs a task (or --clear)")
-    try:
-        t = tasks.resolve(task_ref)
-    except LookupError as e:
-        raise OrchestratorError(f"task {task_ref}: {e}")
-    if t.data.get("mode") == "plan":
-        raise OrchestratorError(f"{t.id} is a plan: only a task can be linked to a plan step")
-    with tasks.together([p]):
-        with p.locked():          # lock order: the plan's, then one task's at a time (store on: the two tasks' by id)
-            pd = p.data
-            links = dict(pd.get("links") or {})
-            before = links.get(slot)
-            with t.locked(before):
-                td = t.data
-                other = td.get("plan")
-                if other and other != p.id:
-                    raise OrchestratorError(f"task {t.id} already belongs to plan {other}")
-                links[slot] = t.id
-                p.put(dict(pd, links=links))
-                if not other:
-                    t.put(dict(td, plan=p.id))
-            released = _release(p, links, before) if before and before != t.id else ""
-        note = f" (replaces {before}{released})" if before and before != t.id else ""
-        p.log_decision("plan link", f"{p.id} {slot}", f"{slot} -> {t.id}{note}", why)
-    askq_phase.handed(t)
-    names_store.allocate(t, want=("tp", p.id))     # the plan's next T<n> (its old ref keeps resolving)
-    return f"plan {p.id}: {slot} -> {t.id}{note}"
 
 
 # --- plan priority (the arbiter's level for the plan's tasks: resources.arbiter_order) --------------------------

@@ -355,10 +355,10 @@ def _send(h, status, body, ctype, headers, head):
         h.wfile.write(body)
 
 
-def _page(root, address, make):
-    """(status, body, more headers) of a page that asks the store: made on the page thread, kept for an outage (`boardpages`)."""
+def _page(root, address, make, ahead=None):
+    """(status, body, more headers) of a page that asks the store: made on the page thread, kept for an outage; `ahead`: for this person before it asks."""
     key = (str(root), address)
-    return boardpages.answer(key, lambda: boardpages.run(make, key))
+    return boardpages.answer(key, lambda: boardpages.ahead(root, address, ahead, make) if ahead else boardpages.run(make, key))
 
 
 def _closed(root, path, person, rid):
@@ -392,7 +392,7 @@ def _route(h, person, head):
             elif path == "/api/runs.json":
                 st, body, more = _runs_page(root, person, lambda full: full)
             else:
-                st, body, more = _page(root, path, lambda: (200, (eureka_body if path == "/api/eureka.json" else home_body)(root, person)))
+                st, body, more = _page(root, path, lambda: (200, (eureka_body if path == "/api/eureka.json" else home_body)(root, person)), person)
         except Exception as e:  # noqa: BLE001 - never a traceback page: the board shows the error
             body, st, more = json.dumps({"error": f"{path[5:]} failed: {type(e).__name__}"}).encode(), 500, ()
         _send(h, st, body, JSON_TYPE, more, head)
@@ -404,7 +404,7 @@ def _route(h, person, head):
             _send(h, got[0], got[1], JSON_TYPE, got[2], head)
             return True
     if webplans.PATH.fullmatch(path):
-        st, body, more = _page(root, path, lambda: webplans.answer(root, path, person))
+        st, body, more = _page(root, path, lambda: webplans.answer(root, path, person), person if path == "/api/plans.json" else None)
         _send(h, st, body, JSON_TYPE, more, head)
         return True
     if path == "/api/map.json":                    # the Map page (mapfacts)

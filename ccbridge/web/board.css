@@ -194,7 +194,9 @@ background:linear-gradient(currentColor,currentColor) 2px 1px/1px 6px no-repeat,
 .tcan::after{content:"";position:absolute;left:1px;top:-5px;width:6px;height:3px;box-sizing:border-box;border:1.5px solid currentColor;
 border-bottom:0;border-radius:2px 2px 0 0}
 .tdeldlg p{overflow-wrap:anywhere}.tdeldlg .tdt{font-weight:600}.tdeldlg .twarn{color:var(--run)}.tdeldlg .tderr{color:var(--bad)}
-.tconfirm p{margin:0 0 10px}.tconfirm .trow{display:flex;gap:8px;justify-content:flex-end}.tconfirm .tok{border-color:var(--bad);color:var(--bad)}
+.tacctd{width:26rem;max-width:min(92vw,30rem)}.tacctd .tacctb{max-height:min(55vh,28rem);overflow-y:auto}.tacctr+.tacctr{border-top:1px solid var(--bd);padding-top:10px}
+.tacctn{display:flex;gap:8px;align-items:center;margin-bottom:6px;font-weight:600}.tacctd .tacctn~p{margin-left:22px}
+.tconfirm p{margin:0 0 10px}.tconfirm .trow{display:flex;gap:8px;justify-content:flex-end}.tconfirm .tb[disabled]{opacity:.45;cursor:default}.tconfirm .tok{border-color:var(--bad);color:var(--bad)}
 .tcard{display:flex;flex-direction:column;border:1px solid var(--bd);border-radius:8px;background:var(--bg);min-height:0;min-width:0;overflow:hidden}
 .tch{display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:6px 10px;background:var(--sub);border-bottom:1px solid var(--bd);min-width:0}
 .tch .tt{font-weight:600;white-space:nowrap}.tch .tst{color:var(--mu);font-size:12px;white-space:nowrap}
@@ -239,6 +241,13 @@ font-size:10px;font-weight:600;line-height:14px;text-align:center}
 .trepow:has(.tpc) .trepo{padding-right:52px}
 /* the plans dialog, the list and one plan's board, in shell.css's tokens; the shared rules above stay for the other dialogs */
 .dlgbk:has(.dplans){padding-top:6vh}
+/* the opening's first frames (board_dialog.js, firstFrame): as large as the panel, which stands where it stays;
+   .cut: its upper part, with a soft lower end and the panel's border; a panel that is shorter shows its own end */
+.dlgbk.first:has(.dplans){inset:6vh 16px auto;width:78rem;max-width:calc(100% - 32px);margin:0 auto;padding:0;background:none}
+.dlgbk.cut{max-height:24rem;overflow:clip;border-radius:0 0 12px 12px}
+.dlgbk.cut::after{content:"";position:absolute;top:20rem;left:0;right:0;height:4rem;box-sizing:border-box;border:1px solid var(--p-edge);border-top:0;
+border-radius:0 0 12px 12px;background:linear-gradient(transparent,var(--p-bg) 85%)}
+.first .dlg.dplans{box-shadow:none}
 .dlg.dplans{width:78rem;max-width:100%;max-height:86vh;overflow:auto;box-sizing:border-box;padding:0 1.07rem 1.07rem;border-color:var(--p-edge);
 background:var(--p-bg);color:var(--p-fg);font:.93rem/1.4 var(--p-sans);font-variant-numeric:tabular-nums;scroll-padding:4rem 0 1rem}
 .dlg.dplans::-webkit-scrollbar{width:.8rem}.dlg.dplans::-webkit-scrollbar-track{background:none}

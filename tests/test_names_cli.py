@@ -39,7 +39,7 @@ class NamesCliBase(PlanLinkBase):
 class TestNamesCli(NamesCliBase):
     def test_names_cli_every_form_resolves(self):
         p, _ = self.plan("first plan")
-        t, _ = self.new_task(None, None, "--plan", "repo:P1")          # --plan takes a short ref too
+        t, _ = self.new_task(None, None, "--plan", "repo:P1", "--step", "P1")          # --plan takes a short ref too
         self.assertEqual(self.data(t.id)["plan"], p.id)
         for form in ("repo:P1", "repo P1", "REPO:p1", p.id):
             self.assertEqual(self.shown_id(form), p.id, form)
@@ -51,14 +51,14 @@ class TestNamesCli(NamesCliBase):
 
     def test_names_cli_real_commands_take_short_refs(self):
         p, _ = self.plan()
-        t, _ = self.new_task(None, None, "--plan", p.id)
+        t, _ = self.new_task(None, None, "--plan", p.id, "--step", "P1")
         self.cc("task", "note", "repo P1 · T1", "a note through its short name")
         self.assertIn("a note through its short name", t.read("progress.md"))
         self.assertIn(f"task {t.id}", self.cc("task", "show", "repo:P1.T1").stdout)
         self.assertIn(f"plan {p.id}", self.cc("graph", "repo:P1").stdout + self.cc("plan", "show", "repo:P1").stdout)
         out = self.cc_in(self.repo, "plan", "link", "P1", "S2", "P1.T1", "--why", "short names").stdout
         self.assertIn(f"P2 -> {t.id}", out)
-        self.assertEqual(self.data(p.id)["links"], {"P2": t.id})
+        self.assertEqual(self.data(p.id)["links"], {"P1": t.id, "P2": t.id})
 
     def test_names_cli_step_alias_on_plans(self):
         p, _ = self.plan()
@@ -108,7 +108,7 @@ class TestNamesCli(NamesCliBase):
         self.cc("plan", "new", "--title", "other plan", "--checklist", str(self.ck), "--workdir", str(other))
         theirs = [t for t in tasks.all_tasks() if t.data.get("mode") == "plan" and t.id != here.id][0]
         self.cc_in(self.repo, "task", "new", *GIVEN, "--repo", str(other), "--spec", str(self.spec), "--checklist",
-                   str(self.ck), "--plan", "P1")                       # cwd: this repo; --repo: the other one
+                   str(self.ck), "--plan", "P1", "--step", "P1")                       # cwd: this repo; --repo: the other one
         made = [t for t in tasks.all_tasks() if t.data.get("mode") != "plan"]
         self.assertEqual(len(made), 1)
         self.assertEqual(made[0].data["plan"], theirs.id)
@@ -140,7 +140,7 @@ class TestNamesCmd(NamesCliBase):
     def test_names_cmd_plan_new_and_task_new_print_names(self):
         p, out = self.plan("My plan")
         self.assertIn("  name P1 · repo P1: My plan", out)
-        t, out = self.new_task(None, None, "--plan", p.id)
+        t, out = self.new_task(None, None, "--plan", p.id, "--step", "P1")
         self.assertIn("  name P1.T1 · repo P1 · T1: Make work.txt", out)
         t2, out = self.new_task()
         self.assertIn("  name P0.T1 · repo T1 (no plan): Make work.txt", out)

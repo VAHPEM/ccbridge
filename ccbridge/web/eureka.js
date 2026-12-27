@@ -1,4 +1,4 @@
-/* ccbridge board, Eureka page: window.EurekaPage = {mount(el), unmount(), onLive}. Left: Eureka's panes with their terminals;
+/* ccbridge board, Eureka page: window.EurekaPage = {mount(el, feed), unmount(), onLive}. Left: Eureka's panes with their terminals;
    middle: the questions (in work, answered and to be used, done, parked ideas); right: the chosen question: its rule, what was
    measured, runs and cost, the answer, which step gave it and who must use it.
    Reads while mounted and visible only: GET /api/eureka.json (webeureka: a REQ's `detail`) every ASK_MS and GET
@@ -6,12 +6,15 @@
    The panes are the Terminal tab's own parts (term_*.js, `L.parts`) run as a second view, with a pid (7 or `e:<owner>`) instead
    of a pane number: Restart is the POST {op: restart}, Stop the POST {op: close, if_idle: true}: the server keeps a pane that
    has an open question. The page opens no pane (ccbridge does, under its limit and memory checks) and never types into one.
+   What it read last (questions, panes) is kept in memory while the board's page lives: the next visit draws it in the same turn and
+   asks behind it; a first visit draws the shell's own copy of eureka.json (`feed.eurekaAnswer()`). A refresh puts in only what differs
+   (`refill`). After a 403 or 404 nothing of it is kept.
    The repository is the route's (`#/eureka[/<key>]`). Texts from the server go in with textContent only. Styles: eureka.css.
    Under node (`module` defined) `create(env)` and the pure helpers are exported for tests/test_web_eureka_page.py. */
 (function () {
   "use strict";
   const node = typeof module !== "undefined" && module.exports;
-  const PANES_MS = 3000, ASK_MS = 5000;
+  const PANES_MS = 3000, ASK_MS = 5000, LATE_MS = 400, FADE_MS = 300;
   const COLLAPSE_OVER = 2;                         // more live panes than this: terminals closed by default
   const DONE_SHOWN = 8, IDEAS_SHOWN = 6;
   const OPEN = ["submitted", "working", "input_required"];
@@ -212,7 +215,7 @@
       rows.push({ repo, pid: x.pid, owner: isStr(x.owner) ? str(x.owner, 200) : null, label, name: str(x.name, 300).trim() || label,
         state: STATES.includes(x.state) ? x.state : "exited", why: str(x.waiting, 1000), asleep: x.asleep === true, mark: x.state === "waiting" && MARKS.includes(x.mark) ? x.mark : null,
         running: list(x.running).filter(isStr).slice(0, 20).map((n) => str(n, 120)), launched: isNum(x.launched) && x.launched > 0 ? x.launched : null,
-        turn: isNum(x.turn) && x.turn > 0 ? x.turn : null, reqs, current: str(x.current, 40) || null, currentLabel: str(x.current_label, 200) });
+        turn: isNum(x.turn) && x.turn > 0 ? x.turn : null, reqs, current: str(x.current, 40) || null, currentLabel: str(x.current_label, 200), moves: x.moves === true });
     }
     const m = isObj(j) && isObj(j.memory) ? j.memory : {};
     return { max: isObj(j) && Number.isInteger(j.max) && j.max > 0 ? j.max : 6, memory: { ok: typeof m.ok === "boolean" ? m.ok : null, why: str(m.why) },
@@ -252,8 +255,10 @@
     const doc = env.document, win = env.window;
     const api0 = { onLive: null };
     const E = { on: false, el: null, key: null, L: null, A: null, failed: "", panes: null, panesErr: "", live: null, cards: new Map(), wide: null,
-      ask: null, askText: "", askErr: "", etag: null, picked: null, all: new Set(), tP: null, tA: null, busyP: false, busyA: false, repos: [], gen: 0 };
+      ask: null, askText: "", askErr: "", etag: null, askAt: null, panesAt: null, seen: null, late: false, tL: null, faded: new Set(), tF: new Set(), picked: null, all: new Set(), tP: null, tA: null, busyP: false, busyA: false, repos: [], gen: 0 };
     let R = null;                                  // the mounted page's elements
+    const now = () => (env.now ? env.now() : Date.now());
+    const gone = (status) => status === 403 || status === 404;       // closed or deleted: what was known of it is not shown again
 
     function el(tag, cls, text) {
       const e = doc.createElement(tag);
@@ -271,11 +276,35 @@
     const at = (e, css) => { if (e.style) Object.assign(e.style, css); return e; };
     const say = (e, text) => { if (e.textContent !== text) e.textContent = text; e.className = "eu-err" + (text ? "" : " hidden"); };
 
+    /** What a failed refresh says besides: since when what stands here stands. */
+    const since = (at) => (at === null ? "" : ". This page is old: it shows what was known at " + new Date(at).toLocaleTimeString());
+    /** "Loading…", but only after LATE_MS: until then the empty place says enough. */
+    const wait = (text) => (E.late ? [el("p", "eu-none", text)] : []);
+    /** The one motion (shell.css) for what a person sees here for the first time: once, and gone before a poll could add a row to it. */
+    function fade(what, nodes) {
+      if (E.faded.has(what)) return;
+      E.faded.add(what);
+      for (const [e, cls] of nodes) e.className += " " + cls;
+      const t = env.setTimeout(() => { E.tF.delete(t); for (const [e, cls] of nodes) e.className = e.className.split(" ").filter((c) => c !== cls).join(" "); }, FADE_MS);
+      E.tF.add(t);
+    }
+
     // ---- polls: one timer each, none while unmounted or hidden
     function stopTimers() { for (const k of ["tP", "tA"]) if (E[k] !== null) { env.clearTimeout(E[k]); E[k] = null; } }
     function later(k, fn, ms) {
       if (E[k] !== null) env.clearTimeout(E[k]);
       E[k] = !E.on || doc.hidden ? null : env.setTimeout(() => { E[k] = null; fn(); }, ms);
+    }
+    function forgetAsk() { E.ask = null; E.askText = ""; E.etag = null; E.askAt = null; }
+    /** The shell's own answer of eureka.json, when it is newer to this page: read already, so it is there in this turn. */
+    function takeAsk(feed) {
+      const a = feed && feed.eurekaAnswer ? feed.eurekaAnswer() : null;
+      if (!a || a === E.seen) return;
+      E.seen = a;
+      if (gone(a.status)) { forgetAsk(); return; }
+      const d = a.status === 200 ? normalize(a.json) : null, at = d ? Date.parse(a.json.generated) : NaN;
+      if (!d || (E.ask && E.askAt !== null && at <= E.askAt)) return;
+      E.ask = d; E.askText = a.text; E.etag = a.etag; E.askAt = at > 0 ? at : null;
     }
     async function pollAsk() {
       if (!E.on || doc.hidden || E.busyA) return;
@@ -285,6 +314,7 @@
         const headers = E.etag ? { "If-None-Match": E.etag } : {};
         const r = await env.fetch("/api/eureka.json", { headers, cache: "no-store", credentials: "same-origin", redirect: "error" });
         if (r.status !== 304) {
+          if (gone(r.status) && gen === E.gen) { forgetAsk(); renderHead(); renderAsk(); }
           if (r.status !== 200) throw new Error("the board answered " + r.status);
           const text = await r.text(), d = normalize(JSON.parse(text));
           if (!d) throw new Error("an answer of unknown shape");
@@ -294,8 +324,8 @@
             if (changed) { renderHead(); renderAsk(); }
           }
         }
-        if (gen === E.gen) E.askErr = "";
-      } catch (e) { if (gen === E.gen) E.askErr = "Could not read the questions: " + String(e && e.message || e); }
+        if (gen === E.gen) { E.askErr = ""; E.askAt = now(); }
+      } catch (e) { if (gen === E.gen) E.askErr = "Could not read the questions: " + String(e && e.message || e) + since(E.ask ? E.askAt : null); }
       E.busyA = false;
       if (!E.on) return;
       say(R.askErr, E.askErr);
@@ -306,8 +336,13 @@
       E.busyP = true;
       const gen = E.gen;
       let d = null;
-      try { d = normalizePanes(await E.A.api("GET", "/api/term/eurekas")); if (gen === E.gen) E.panesErr = ""; }
-      catch (e) { if (gen === E.gen) E.panesErr = E.A.S.locked ? "" : "Could not read the panes: " + String(e && e.message || e); }
+      try { d = normalizePanes(await E.A.api("GET", "/api/term/eurekas")); if (gen === E.gen) { E.panesErr = ""; E.panesAt = now(); } }
+      catch (e) {
+        if (gen === E.gen) {
+          if (e && gone(e.status)) E.panes = null;
+          E.panesErr = E.A.S.locked ? "" : "Could not read the panes: " + String(e && e.message || e) + since(E.panes ? E.panesAt : null);
+        }
+      }
       E.busyP = false;
       if (!E.on) return;
       if (gen !== E.gen) { pollPanes(); return; }
@@ -357,7 +392,7 @@
     // ---- the panes
     function renderPanes() {
       const A = E.A, box = R.cards;
-      if (!A) { box.replaceChildren(el("p", "eu-none", E.failed || "Loading the panes…")); return; }
+      if (!A) { box.replaceChildren(...(E.failed ? [el("p", "eu-none", E.failed)] : wait("Loading the panes…"))); return; }
       if (A.S.locked) {
         dropCards();
         box.replaceChildren(add(el("div", "eu-card eu-locked"), el("p", null, "The terminal is locked. " + E.L.LOCKED)));
@@ -367,7 +402,8 @@
       for (const [k, c] of E.cards) if (!keys.has(k)) { A.dispose(c.p); E.cards.delete(k); if (E.wide === k) E.wide = null; }
       R.root.className = "eu" + (E.wide ? " eu-wide" : "");
       if (!rows.length) {
-        box.replaceChildren(el("p", "eu-none", !E.panes ? (E.panesErr ? "" : "Loading the panes…") : E.key ? "No Eureka in this repository." : "No Eureka runs. One opens by itself when a question arrives."));
+        if (E.panes) E.faded.add("panes");       // the first answer is what the visit opened: a pane that a poll brings later does not move
+        refill(box, !E.panes ? (E.panesErr ? [] : wait("Loading the panes…")) : [el("p", "eu-none", E.key ? "No Eureka in this repository." : "No Eureka runs. One opens by itself when a question arrives.")]);
         return;
       }
       const els = rows.map((r) => {
@@ -378,6 +414,7 @@
         return c.p.card;
       });
       if (box.childNodes.length !== els.length || els.some((e, i) => box.childNodes[i] !== e)) box.replaceChildren(...els);
+      fade("panes", [[box, "m-list"]]);
     }
     function dropCards() { for (const c of E.cards.values()) E.A.dispose(c.p); E.cards.clear(); E.wide = null; }
     function makeCard(k, r) {
@@ -420,7 +457,7 @@
         kids.push(add(el("div", "eu-mu"), el("div", null, "Next, oldest first:"), ol));
       }
       if (t.times) kids.push(el("div", "eu-mu", t.times));
-      c.info.replaceChildren(...kids.filter(Boolean));
+      refill(c.info, kids.filter(Boolean));
       const live = isLive(r), open = live && expanded(c);
       c.foot.className = "eu-foot" + (live ? "" : " hidden");
       c.toggle.textContent = open ? "Hide terminal" : "Show terminal";
@@ -455,13 +492,34 @@
       try { ok = await E.A.ask(text, word); } finally { p.checking = false; if (E.A.alive(p)) { E.A.paint(p); paintStop(p.cardOf); } }
       return ok && E.A.alive(p) && !p.busy;
     }
+    /** The pane's row read again after a "yes"; null: do not go on (the card says why when it is still there). */
+    async function rowNow(p) {
+      let row = null, why = "it is gone";
+      p.checking = true;
+      E.A.paint(p); paintStop(p.cardOf);
+      try { row = await readRow(p); } catch (e) { why = "its state could not be read: " + String(e && e.message || e); }
+      p.checking = false;
+      if (!E.A.alive(p)) return null;
+      E.A.setMsg(p, row ? "" : "Not restarted: " + why);
+      E.A.paint(p); paintStop(p.cardOf);
+      return p.busy ? null : row;
+    }
     async function onRestart(p) {
       const c = p.cardOf;
       if (!c || p.busy || p.checking || (p.state !== "running" && p.state !== "exited")) return;
-      const r = c.row, cur = r.current ? r.reqs.find((q) => q.id === r.current) : null;
-      const text = "Restart " + r.name + " now? " + (p.state !== "running" ? "It has exited: it starts again with the same conversation."
-        : (cur ? "It works on " + cur.id + ". The restart cuts that off;" : "ccbridge sees no question in work; a turn that runs is cut off;") + " the conversation continues.");
-      if (await sure(p, text, "Restart") && await E.A.restartEureka(p) && p.term) E.A.reattach(p);
+      const textOf = (r) => {
+        const cur = r.current ? r.reqs.find((q) => q.id === r.current) : null;
+        return "Restart " + r.name + " now? " + (p.state !== "running" ? "It has exited and starts again; " + E.L.talkOf(r) + "."
+          : (cur ? "It works on " + cur.id + ". The restart cuts that off;" : "ccbridge sees no question in work; a turn that runs is cut off;") + " " + E.L.talkOf(r) + ".");
+      };
+      for (let r = c.row; ;) {
+        if (!(await sure(p, textOf(r), "Restart"))) return;
+        const now = await rowNow(p);                          // its account may have changed since the question was made
+        if (!now) return;
+        if (r.moves || !now.moves) break;                     // a "yes" to "it continues" is none to a new conversation
+        r = now;
+      }
+      if (await E.A.restartEureka(p) && p.term) E.A.reattach(p);
       if (E.A.alive(p)) paintStop(c);
     }
     async function onStop(p) {
@@ -484,20 +542,33 @@
       A.paint(p); paintStop(c);
       pollPanes();
     }
-    /** A dropped socket's reconnect (term_conn): the pane's row, read again. */
+    /** The pane's row as the server has it now, or undefined. */
+    async function readRow(p) {
+      return normalizePanes(await E.A.api("GET", "/api/term/eurekas?repo=" + encodeURIComponent(p.key))).rows.find((x) => x.pid === p.def.pane);
+    }
+    /** A dropped socket's reconnect (term_conn). */
     async function eurekaState(p) {
-      const r = normalizePanes(await E.A.api("GET", "/api/term/eurekas?repo=" + encodeURIComponent(p.key))).rows.find((x) => x.pid === p.def.pane);
+      const r = await readRow(p);
       return { state: r ? r.state : "stopped", exit_code: null };
     }
 
     // ---- the questions
-    /** New children, with the focus back on the same row (`data-k`). */
+    /** New children; one that says the same stays the same element (selection, focus, scroll), else the focus goes back on the
+     *  same row (`data-k`). Equal elements have equal handlers: each reads its row's id, or what `aria-expanded` says too. */
     function refill(box, kids) {
       const f = doc.activeElement, k = f && f.getAttribute ? f.getAttribute("data-k") : null;
       let inside = false;
       for (let n = f; k && n; n = n.parentNode) if (n === box) inside = true;
-      box.replaceChildren(...kids);
-      if (!inside) return;
+      const old = Array.from(box.childNodes), left = new Set(old), same = (o, n) => left.has(o) && o.isEqualNode(n);
+      const next = kids.map((n, i) => {
+        const was = old[i] && same(old[i], n) ? old[i] : old.find((o) => same(o, n));
+        left.delete(was);
+        return was || n;
+      });
+      for (const o of left) box.removeChild(o);
+      next.forEach((n, i) => { const here = box.childNodes[i] || null; if (here !== n) box.insertBefore(n, here); });
+      const stays = next.some((n) => { for (let x = f; x; x = x.parentNode) if (x === n) return true; return false; });
+      if (!inside || (stays && doc.activeElement === f)) return;
       const walk = (n) => (n.getAttribute && n.getAttribute("data-k") === k ? n : Array.from(n.childNodes || []).reduce((a, x) => a || walk(x), null));
       const again = walk(box);
       if (again && again.focus) again.focus();
@@ -526,7 +597,7 @@
     }
     function renderAsk() {
       const d = E.ask;
-      if (!d) { R.groups.replaceChildren(el("p", "eu-none", E.askErr ? "" : "Loading the questions…")); R.ideas.replaceChildren(); renderDetail(null); return; }
+      if (!d) { refill(R.groups, E.askErr ? [] : wait("Loading the questions…")); R.ideas.replaceChildren(); renderDetail(null); return; }
       const reqs = d.reqs.filter(ofRepo), groups = GROUPS.map(() => []);
       for (const r of reqs) groups[groupOf(r)].push(r);
       if (!reqs.some((r) => r.id === E.picked)) {
@@ -550,6 +621,7 @@
       refill(R.ideas, [el("h2", null, "Parked ideas"), ...(parked.length ? (all ? parked : few).map(line) : [el("p", "eu-none", "None.")]), ...(all ? rest.map(line) : []),
         ...(hidden ? [more("ideas", hidden, all)] : [])]);
       renderDetail(reqs.find((r) => r.id === E.picked) || null);
+      fade("ask", [[R.groups, "m-list"], [R.ideas, "m-in"], [R.detail, "m-in"]]);
     }
     /** The chosen question stands below the list (eureka.css: up to 2000 px). */
     const below = () => !!win.matchMedia && win.matchMedia("(max-width:2000px)").matches;
@@ -662,7 +734,7 @@
         E.A = A;
       }).catch(() => { E.failed = "The panes could not be loaded (/web/term.js)."; });
     }
-    function mount(host) {
+    function mount(host, feed) {
       if (E.on) unmount();
       E.on = true;
       E.gen++;
@@ -672,6 +744,13 @@
       E.el = host;
       doc.addEventListener("visibilitychange", onVisible);
       win.addEventListener("hashchange", onHash);
+      E.late = false;
+      E.tL = env.setTimeout(() => {
+        E.tL = null; E.late = true;
+        if (!E.panes) renderPanes();
+        if (!E.ask) renderAsk();
+      }, LATE_MS);
+      takeAsk(feed);
       renderHead(); renderPanes(); renderAsk();
       pollAsk();
       const gen = E.gen;
@@ -693,10 +772,12 @@
       E.on = false;
       E.gen++;
       stopTimers();
+      if (E.tL !== null) { env.clearTimeout(E.tL); E.tL = null; }
+      for (const t of E.tF) env.clearTimeout(t);
+      E.tF.clear();
       doc.removeEventListener("visibilitychange", onVisible);
       win.removeEventListener("hashchange", onHash);
       if (E.A) { E.A.dropAsk(); dropCards(); }
-      E.panes = null;
       if (R.root.parentNode) R.root.parentNode.removeChild(R.root);
       R = null;
     }

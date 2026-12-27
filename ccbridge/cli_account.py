@@ -305,16 +305,23 @@ def cmd_use(args):
     repo, cfg = _repo(args.repo), config.load()
     seen, said = accountlimit.offer(cfg, repo, name)
     confirm(name, f"{repo} will use the Claude account {name}.{said}")
+    for line in switch(cfg, repo, name, seen):
+        print(line)
+    return 0
+
+
+def switch(cfg, repo, name, seen, ident=None):
+    """The change itself, for this command and the app (`webterm_accounts`), which have asked Ve before: `repo` uses `name`, then the waiting jobs
+    `seen` are freed. Yields what was done; once the first line is there the choice is written. `ident`: the id of the account Ve was shown."""
     rid = repoid.meet(repo)
     with accounts.changing() as st:
         _there(st, name)
+        if ident not in (None, accounts.ident(name)):
+            raise OrchestratorError(f"the account {name} is another one than the one you were shown")
         st["repos"][rid] = name
-    print(f"{repo} uses {name} from its next start on; what runs now ends on the account it has")
-    missing = look(name, accounts.state(), [repo])["missing"]
-    print("\n".join(f"  missing: {m}" for m in missing)) if missing else None
-    for line in accountlimit.free(repo, cfg, seen):
-        print(line)
-    return 0
+    yield f"{repo} uses {name} from its next start on; what runs now ends on the account it has"
+    yield from (f"  missing: {m}" for m in look(name, accounts.state(), [repo])["missing"])
+    yield from accountlimit.free(repo, cfg, seen)
 
 
 def _there(st, name):

@@ -65,10 +65,16 @@ def given(trig, **fields):
 
 def entries(t):
     """[(epoch seconds, "op target")] of the task's decisions.md, in file order."""
-    out = []
-    for m in _HEAD.finditer(t.read("decisions.md")):
+    return [e[:2] for e in entries_text(t)]
+
+
+def entries_text(t):
+    """As `entries`, with each entry's text: [(epoch seconds, "op target", text)]."""
+    book, out = t.read("decisions.md"), []
+    heads = list(_HEAD.finditer(book))
+    for m, end in zip(heads, [n.start() for n in heads[1:]] + [len(book)]):
         try:
-            out.append((datetime.datetime.strptime(m.group(1), "%Y-%m-%dT%H:%M:%S%z").timestamp(), m.group(2)))
+            out.append((datetime.datetime.strptime(m.group(1), "%Y-%m-%dT%H:%M:%S%z").timestamp(), m.group(2), book[m.end():end]))
         except ValueError:
             continue
     return out

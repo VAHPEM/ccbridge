@@ -147,16 +147,20 @@
           can.setAttribute("aria-hidden", "true");
           del.append(can);
           w.append(del, a);                                    // beside the link, not in it: its click never opens the repo
+          const acct = A.accountButton(r);
+          if (acct) w.append(acct);
           if (env.plans) w.append(plansButton(r));
           kids.push(w);
+          if (S.menu && S.menu.acct === r.key) kids.push(S.menu.box);
         }
         if (!shown.length) kids.push(el("div", "tempty", S.repos.length ? "No repository matches." : "No repositories."));
       }
+      if (S.menu && S.menu.acct && !kids.includes(S.menu.box)) A.closeMenu(false);      // its row is filtered out or gone
       const had = doc.activeElement && doc.activeElement.getAttribute ? doc.activeElement.getAttribute("data-k") : null;
       list.replaceChildren(...kids);
       S.plansSig = plansSig();
       S.marksSig = marksSig();
-      if (had && /^t(plans|repo|del):/.test(had)) {       // a badge or a state change re-draws the rows: the focus stays put
+      if (had && /^t(plans|repo|del|acct|acct-m):/.test(had)) {       // a badge or a state change re-draws the rows: the focus stays put
         const b = (list.findAll ? list.findAll((e) => e.tagName === "BUTTON" || e.tagName === "A") : Array.from(list.querySelectorAll("button,a")))
           .find((e) => e.getAttribute("data-k") === had);
         if (b && b.focus) b.focus();

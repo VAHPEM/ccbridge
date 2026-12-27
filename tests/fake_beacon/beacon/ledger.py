@@ -224,6 +224,10 @@ class Ledger:
                 with open(pidfile, "a") as fh:
                     fh.write(f"{child.pid}\n")
             child.wait()
+        cmd = self.problem(pid).get("verify_cmd")
+        if os.environ.get("FAKE_VERIFY") == "run" and cmd:      # the check itself, as beacon runs it; red: the problem is open again
+            got = subprocess.run(["/bin/sh", "-c", cmd], cwd=self.workdir(), capture_output=True, text=True)
+            return self._settle(pid, not got.returncode, actor, (got.stdout + got.stderr).strip() or f"exit {got.returncode}", red=True)
         return self._settle(pid, os.environ.get("FAKE_VERIFY") == "pass", actor)     # the verdict: another one
 
     @_tx
@@ -238,11 +242,12 @@ class Ledger:
         self._save(actor, "propose_done")
 
     @_tx
-    def _settle(self, pid, ok, actor):
+    def _settle(self, pid, ok, actor, detail=None, red=False):
         p = self.problem(pid)
-        p["status"] = "done" if ok else "pending_verification"
+        p["status"] = "done" if ok else "in_progress" if red else "pending_verification"
         self._save(actor, "propose_done")
-        return {"status": p["status"], "verified": True if ok else None, "detail": "fake verify" if ok else ""}
+        return {"status": p["status"], "verified": True if ok else False if red else None,
+                "detail": detail if detail is not None else "fake verify" if ok else ""}
 
     def workdir(self):
         """beacon's: the ledger meta `workdir` (init's --workdir), else the run's own directory."""

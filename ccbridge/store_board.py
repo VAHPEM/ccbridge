@@ -9,7 +9,7 @@
 import json
 import threading
 
-from . import jobs as jobs_, store_eureka, store_holds, store_jobrows, store_jobs, store_merge, store_pagerows, store_spool, store_taskrows, store_tasks, watch_round
+from . import jobs as jobs_, plan_links, store_eureka, store_holds, store_jobrows, store_jobs, store_merge, store_pagerows, store_spool, store_taskrows, store_tasks, watch_round
 
 _books_read = {}            # (server, database, task) -> ((its last note's id, how many, when), the book)
 _looks = threading.local()
@@ -207,7 +207,7 @@ def _far(open_plans):
             docs[i] = _of("task", i, have[1])
     if open_plans:
         links = [d["links"] for d in docs.values() if d.get("mode") == "plan" and d.get("status") not in store_tasks.FINAL and isinstance(d.get("links"), dict)]
-        docs = {i: docs[i] for x in links for i in x.values() if isinstance(i, str) and i in docs}
+        docs = {i: docs[i] for x in links for i in plan_links.ids(x) if i in docs}
     ids = {j for d in docs.values() for j in d.get("jobs") or () if isinstance(j, str)}
     out = {j: have for j in ids if j in seen and (have := store_jobs._docs.get((*base, j))) is not None and have[0] == seen[j]}
     out.update(store_jobs._ask(ids - set(out)))

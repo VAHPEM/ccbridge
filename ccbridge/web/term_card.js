@@ -199,13 +199,28 @@
       if (s ? s.model !== p.model : what === "model") parts.push(p.model || "the default model");
       if (s ? s.effort !== p.effort : what === "effort") parts.push(p.effort ? "effort " + p.effort : "the default effort");
       if (p.hint) p.hint.className = "thint hidden";
-      const asked = p.startSeq;
-      const answer = ask("Restart " + p.def.title + " with " + parts.join(" and ") + "? The conversation continues.", "Restart", p);
-      const ok = await answer;
-      if (!alive(p) || n !== p.choices) return;
-      if (p.state !== "running") { showHint(p, word + " saved: applies at the next start."); return; }   // it ended meanwhile
-      if (!ok || p.busy) { kept(); return; }
-      if (p.startSeq !== asked) return;              // started again meanwhile: it already has the choice
+      const asked = p.startSeq, runsWithIt = () => !!p.started && p.started.model === p.model && p.started.effort === p.effort;
+      const same = () => alive(p) && n === p.choices && !p.busy && p.state === "running" && p.startSeq === asked;
+      for (;;) {
+        const talk = L.talkOf(p.rules), moves = !!(p.rules && p.rules.moves);
+        const ok = await ask("Restart " + p.def.title + " with " + parts.join(" and ") + "? " + talk[0].toUpperCase() + talk.slice(1) + ".", "Restart", p);
+        if (!alive(p) || n !== p.choices) return;
+        if (p.state !== "running") { showHint(p, word + " saved: applies at the next start."); return; }   // it ended meanwhile
+        if (!ok || p.busy) { kept(); return; }
+        if (p.startSeq !== asked) return;            // started again meanwhile: it already has the choice
+        // The page's state is up to POLL_MS old: read it again, a "yes" to "it continues" is none to a new conversation.
+        setMsg(p, "Restarting…");
+        let there = false;
+        try { there = await A.readState(p, same, !!p.rules); } catch (e) {
+          if (alive(p) && n === p.choices) setMsg(p, "Not restarted: its state could not be read: " + String(e && e.message || e));
+          return;
+        }
+        if (!alive(p) || n !== p.choices) return;
+        if (!there || !same()) { setMsg(p, ""); showHint(p, word + " saved: applies at the next start."); return; }
+        if (runsWithIt()) { setMsg(p, ""); showHint(p, word + " saved: " + p.def.title + " already runs with it."); return; }
+        if (moves || !(p.rules && p.rules.moves)) break;
+        setMsg(p, "");
+      }
       if (!(await doStop(p)) || !alive(p) || p.busy) return;
       if (await doStart(p, false)) reattach(p);
     }
@@ -266,7 +281,7 @@
       } else if (def.kind === "eureka") {        // the Eureka tab's card (def.pane: 7 or `e:<owner>`): opened and closed
         p.bStart = p.bStop = p.bNew = null;      // by ccbridge, no Start / Stop / model / close / Maximize, only Restart
         p.bRules = button("tb", "Restart", "restart " + def.title, () => { A.onEurekaRestart(p); });
-        p.bRules.setAttribute("title", "Stops this Eureka and starts it again with the same conversation (asks first)");
+        p.bRules.setAttribute("title", "Stops this Eureka and starts it again (asks first)");
         hd.append(p.bRules);
       } else {
         hd.append(p.bStart, p.bStop);

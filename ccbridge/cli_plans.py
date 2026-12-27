@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
 """CLI: `plan new/start/add/evidence/close/propose`, and `graph`."""
-from . import cli_names, config, orchestrator, tasks
+from . import cli_names, config, orchestrator, plan_own, plan_ties, tasks
+from .plan_ties import add_args as add_step_args  # noqa: F401 - `task new` (cli_parser)
 from .cli_base import UsageError, read_text_arg, title_of
 
 
@@ -17,6 +18,8 @@ def cmd_plan_new(args):
     if text and t.read("checklist.md", None) is not None:       # a new run: the warnings of its steps (never a refusal)
         for line in orchestrator.new_step_lines(t, orchestrator.split_checklist(text)[1]):
             print(line)
+    for line in plan_own.hint(t, plan_ties.rows(cfg, t)):
+        print(line)
     return 0
 
 
@@ -85,6 +88,12 @@ def cmd_graph(args):
 def cmd_plan_link(args):
     print(orchestrator.link_plan(args.plan, args.slot, args.task, clear=args.clear, why=args.why or ""))
     return 0
+
+
+def cmd_plan_done(args):
+    ok, line = orchestrator.plan_done(config.load(), args.plan, args.step, args.why)
+    print(line)
+    return 0 if ok else 1
 
 
 def cmd_plan_decide(args):
@@ -177,15 +186,20 @@ def cmd_plan_handoff(args):
 
 
 def add_plan_parsers(psub):
-    """`plan link`, `decide`, `decisions`, `priority`, `show`, `adopt`, `next`, `orphans`, `handoff`
+    """`plan link`, `done`, `decide`, `decisions`, `priority`, `show`, `adopt`, `next`, `orphans`, `handoff`
     (`cli_parser.build_parser` calls it, in help order)."""
-    p = psub.add_parser("link", help="link a plan step P<n> to its worker task (the run board shows it), or --clear")
+    p = psub.add_parser("link", help="tie one more task to a plan step P<n> (the step closes when all its tasks are finished), or --clear")
     p.add_argument("plan")
     p.add_argument("slot", metavar="P<n>")
     p.add_argument("task", nargs="?")
-    p.add_argument("--clear", action="store_true", help="remove the step's link")
+    p.add_argument("--clear", action="store_true", help="remove the task's link, without TASK all of the step")
     p.add_argument("--why", help="logged in the plan's decisions.md")
     p.set_defaults(fn=cmd_plan_link)
+    p = psub.add_parser("done", help="close a step that no task closes: evidence, proposal (its `verify:` runs) and acceptance in one")
+    p.add_argument("plan")
+    p.add_argument("step", metavar="P<n>")
+    p.add_argument("--why", required=True, help="what was checked (at least 8 characters): the evidence")
+    p.set_defaults(fn=cmd_plan_done)
     p = psub.add_parser("decide", help="set or replace a plan step's decision marker (Eureka REQ, no-req, build)")
     p.add_argument("plan")
     p.add_argument("step", metavar="P<n>")

@@ -77,7 +77,7 @@
      *  state. Nothing known: an empty area, and "Loading…" once it takes long. */
     function drawFrames(key, gen) {
       const words = S.slots.get(key) || {}, named = A.namesOf(key), nums = L.cards(Object.keys(words).map(Number));
-      if (nums.length) { for (const n of nums) A.addFrame(n, words[n], named[n], key, gen); A.playOpening(); return; }
+      if (nums.length) { for (const n of nums) A.addFrame(n, words[n], named[n], key, gen); return; }
       S.lateTimer = env.setTimeout(() => { S.lateTimer = null; S.late = true; paintGrid(); }, LATE_MS);
     }
     /** The opened repo's pane list, then its cards' terminals: what the frames became, nothing of them is started before.
@@ -122,7 +122,9 @@
       };
       go(order.slice(0, 1));
       if (rest.length && order[0][1].state === "running") await A.firstScreen(order[0][0]);
-      if (gen === S.gen) go(rest);                            // else left meanwhile
+      if (gen !== S.gen) return;                              // left meanwhile
+      go(rest);
+      A.parkSoon();
     }
     function placeholder(text) {
       closeRepo();

@@ -22,7 +22,7 @@
       waiting: new Map(), quiet: new Map(), running: new Map(), marksBusy: false, want: null, wantSeen: null,
       slots: new Map(), names: new Map(), marksSig: "", count: null, machBusy: false, machGone: false, machDoc: null, machAt: 0, machOff: null, machSig: "",
       listed: [], paneSeq: 0, readErr: "", retry: null, note: null,   // listed: the Claude panes the server has (poll)
-      late: false, lateTimer: null, fresh: false };            // an opening: its list takes long; its frames fade in
+      late: false, lateTimer: null };                          // an opening whose list takes long
 
     function el(tag, cls, text) {
       const e = doc.createElement(tag);

@@ -1,9 +1,9 @@
 /* ccbridge Terminal tab, opening and leaving a repository. Opening: its cards stand there as frames, named and with still
    bars, before the server's list and their terminals are there; then Claude Code 1's text, then the others' (term.js).
-   The repositories kept alive: leaving one for another takes its cards off the page but keeps its
+   The repositories kept alive: leaving one for another takes its cards out of sight but keeps its
    terminals and sockets (the KEEP last ones), so going back shows them at once instead of building them and replaying each
    pane's buffer again. A kept pane goes on taking its output, in the grid of the PTY's size (term_conn.follow); it never
-   sends a size (its card has none, sendSize) and holds none: a PTY has the size that was sent last, by whichever viewer.
+   sends a size (`kept`, sendSize) and holds none: a PTY has the size that was sent last, by whichever viewer.
    Kept only when nothing is under way in it (a start, an open choice, a reconnect). Dropped: a repository that left the list, the locked tab, leaving the Terminal route.
    A part of the view: `L.parts` in order, each called once with the view's object `A` (env + what the parts before it
    added). What a later part adds is called as `A.name()`. */
@@ -16,6 +16,7 @@
   const { paneDef } = L;
   const FADE_MS = 300, STEP_MS = 20;       // shell.css's fade: over after 0.27 s; --m-step
   const WAIT_MS = 400;                     // bars over a terminal without output
+  const PARK_MS = 3000;                    // a first opening's old output is drawn by then
   const BARS = ["b1", "b2", "b3"];         // their widths: term.css
 
   L.parts.push(function (A) {
@@ -23,7 +24,20 @@
     let kept = [];                         // the last left one at the end
 
     const atRest = (p) => !!p.term && !p.busy && !p.checking && !p.pending && !p.timer;
-    function drop(k) { for (const p of k.panes) { p.kept = false; A.dispose(p); } }
+    function drop(k) {
+      for (const p of k.panes) { p.kept = false; A.dispose(p); }
+      if (k.grid.parentNode) k.grid.parentNode.removeChild(k.grid);
+    }
+    /** The first output for a kept terminal takes its repository out of the layout (term.css, `.fed`): xterm writes its rows
+     *  anew at each scroll, also out of sight, and WebKit then paints the window. -> what ends the watching. */
+    function watch(k, t) {
+      const write = t.write, end = () => { t.write = write; };
+      t.write = (b, done) => {
+        if (b.length) { end(); if (!k.fed) { k.fed = true; k.grid.className += " fed"; } }
+        write.call(t, b, done);
+      };
+      return end;
+    }
     /** Every kept repository, or those `gone` picks by key, for good. */
     function dropKept(gone) {
       const out = kept.filter((k) => !gone || gone(k.key));
@@ -41,8 +55,11 @@
         for (const p of k.panes) { p.kept = true; if (p.fitTimer !== null) { env.clearTimeout(p.fitTimer); p.fitTimer = null; } }
         A.closeMenu(false);                                  // while they are the open one's
         A.dropAsk();
-        k.nodes = Array.from(main.childNodes);
+        k.nodes = Array.from(main.childNodes).filter((n) => !kept.some((x) => x.grid === n));
         S.panes = [];                                        // closeRepo ends what is in it
+        k.grid.className += " away";
+        k.grid.inert = true;                                 // no focus, no key, no click gets to a pane that is not seen
+        k.unwatch = k.panes.map((p) => watch(k, p.term));
         kept.push(k);
         if (kept.length > KEEP) drop(kept.shift());
       }
@@ -57,10 +74,14 @@
       if (!k) return false;
       kept = kept.filter((x) => x !== k);
       if (k.font !== A.fontSize()) { drop(k); return false; }        // another screen: built anew in its font
+      for (const end of k.unwatch) end();
       for (const f of FIELDS) S[f] = k[f];
       S.open = repo.key;
       S.ready = S.woke = true;
-      main.replaceChildren(...k.nodes);
+      const stay = kept.map((x) => x.grid).concat(k.nodes);  // the one just left goes out of sight where it stands
+      for (const n of Array.from(main.childNodes)) if (!stay.includes(n)) main.removeChild(n);
+      let at = main.childNodes[0] || null;
+      for (const n of k.nodes.slice().reverse()) { if (n.parentNode !== main) main.insertBefore(n, at); at = n; }
       for (const p of S.panes) {
         p.kept = false;
         p.gen = S.gen;
@@ -71,12 +92,26 @@
         if (p.waitEl) A.paintWait(p);
       }
       A.paintGrid();
+      const gen = S.gen;
+      onceDrawn(() => { if (gen === S.gen) k.grid.inert = false; });
       for (const p of S.panes) {
         if (p.state !== "running") continue;
         if (!p.ws) A.setMsg(p, "Connection lost; reading its state…"); else if (p.follow) A.takeSize(p);
       }
+      parkSoon();
       A.poll();
       return true;
+    }
+    /** The kept repositories' grids back into the page, laid out but out of sight (term.css, `.away`) and inert, once the
+     *  open one's opening is over: going back then costs no layout of six terminals. A first opening takes them off the
+     *  page (term.js): each new terminal has the style of every element on the page computed anew. */
+    function parkSoon() {
+      if (kept.every((k) => k.grid.parentNode === main)) return;
+      later(covers, () => { for (const k of kept) if (k.grid.parentNode !== main) main.append(k.grid); }, PARK_MS);
+    }
+    /** `fn` right after the page has drawn what stands there now; at once where nothing is drawn. */
+    function onceDrawn(fn) {
+      if (!win.requestAnimationFrame || doc.hidden) fn(); else win.requestAnimationFrame(() => later(covers, fn, 0));
     }
     // ---- a repository's opening: its cards stand there before their terminals do (term.js)
     /** Still bars in a card's body until its terminal comes. */
@@ -177,21 +212,10 @@
       p.body.className = "tbody";
       fading = fading.filter((q) => q !== p);
     }
-    /** The same fade, once, over the frames of the grid. */
-    function playOpening() {
-      S.fresh = true;
-      paintGrid();
-      afterFade(stillFrames);
-    }
-    function stillFrames() {
-      if (!S.fresh) return;
-      S.fresh = false;
-      S.grid.className = S.grid.className.replace(" m-list", "");
-    }
     /** Every fade is over: a class left on would play again for whatever is put on the page later. */
-    function endOpening() { round++; stop(fades); stillFrames(); fading.forEach(still); }
+    function endOpening() { round++; stop(fades); fading.forEach(still); }
     /** The repository is left. */
     function leaveOpening() { stop(covers); endOpening(); }
-    Object.assign(A, { addFrame, framesTo, dropBars, cover, playOpening, endOpening, leaveOpening, leaveRepo, wakeRepo, dropKept });
+    Object.assign(A, { addFrame, framesTo, dropBars, cover, parkSoon, endOpening, leaveOpening, leaveRepo, wakeRepo, dropKept });
   });
 })();

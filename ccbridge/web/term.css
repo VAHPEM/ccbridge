@@ -76,6 +76,8 @@ padding:.53rem .27rem .53rem .8rem;background:none;box-shadow:none;color:var(--t
 .tbars i{display:block;height:.6rem;margin-bottom:.6rem;border-radius:3px;background:var(--t-track)}
 .tbars .b1{width:80%}.tbars .b2{width:55%}.tbars .b3{width:68%}
 .term .tgrid:has(>.tcard):has(>.tempty){grid-template-rows:auto}.tgrid>.tcard~.tempty{grid-area:1/1/auto/-1;padding:.4rem 0}
+/* a repository kept alive: laid out where it stood, but out of sight (term_keep.js); a narrow page is as high as its cards */
+.term .tgrid.away{position:relative;left:-300vw}.term .tgrid.fed{display:none}@media (max-width:900px){.term .tgrid.away{display:none}}
 .term .tcard[data-act="needs"]{border-color:var(--t-needc)}
 .term .tch{gap:.35rem .5rem;padding:.35rem .45rem .35rem .8rem;border-bottom-color:var(--t-line);background:var(--t-panel)}
 /* the name takes the line's whole room and no more than it needs, before anything wraps */
@@ -94,6 +96,7 @@ padding:.53rem .27rem .53rem .8rem;background:none;box-shadow:none;color:var(--t
 .term .trun{color:var(--t-mu)}.term .trun.diff,.term .tctx.amber{color:var(--t-run2,var(--t-run))}.term .tctx.red{color:var(--bad);font-weight:600}
 .tch .tbar{width:2.3rem}.tch .tbar.amber{color:var(--t-run)}.tch .tbar.red{color:var(--bad)}
 .term .tsel{max-width:none;padding:.15rem .2rem;border-color:var(--t-edge);background:var(--bg);color:var(--t-fg);font-size:.87rem}
+.tsel:disabled{contain:paint}/* else WebKitGTK paints each through a layer as large as the window: 10 of them 12 ms */
 .term .tb{font-size:.87rem}
 .term .tbi,.term .tch .tx{display:inline-flex;align-items:center;justify-content:center;width:1.65rem;min-width:1.65rem;height:1.65rem;padding:0;border:0;border-radius:5px;background:none;color:var(--t-mu);font-size:0}
 .term .tbi::before,.term .tch .tx::before{content:"";width:1.07rem;height:1.07rem;background:currentColor;-webkit-mask:var(--i) center/contain no-repeat;mask:var(--i) center/contain no-repeat}

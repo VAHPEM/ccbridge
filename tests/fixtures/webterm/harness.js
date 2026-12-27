@@ -254,7 +254,9 @@ async function boot(opts) {
   const page = () => $("page");
   /** The cards by pane number, the terminal (0) first; on the page it stands last (test_web_term_layout.py). */
   const cardNo = (c) => { const m = /\d+$/.exec(c.getAttribute("data-k") || ""); return m ? Number(m[0]) : 99; };
-  const cards = () => page().byClass("tcard").sort((a, b) => cardNo(a) - cardNo(b));
+  // a repository kept alive stays in the page out of sight (term_keep.js): a person does not see it
+  const seen = (e) => { for (; e; e = e.parentNode) if (e.hasClass && e.hasClass("away")) return false; return true; };
+  const cards = () => page().byClass("tcard").filter(seen).sort((a, b) => cardNo(a) - cardNo(b));
   const btn = (card, label) => card.findAll((e) => e.tagName === "BUTTON" && e.textContent === label)[0];
   const xt = () => made || [];
   const liveX = () => xt().filter((x) => !x.disposed);
@@ -267,7 +269,7 @@ async function boot(opts) {
   /** The split view: one entry per shown card [{c (card), k (data-k), title, cls, close (x button or undefined)}]. */
   const split = () => cards().map((c) => ({ c, k: c.getAttribute("data-k"), title: c.byClass("tt")[0].textContent, cls: c.className,
     close: c.byClass("tx")[0] }));
-  const layout = () => { const g = page().byClass("tgrid")[0]; return g ? g.className : null; };
+  const layout = () => { const g = page().byClass("tgrid").find(seen); return g ? g.className : null; };
   const plus = () => page().byClass("tplus")[0];
   const menuItems = () => page().byClass("tmi");
   /** "+" and its menu's item (default: Claude Code). */

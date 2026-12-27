@@ -274,7 +274,7 @@
     if (!x || typeof x !== "object") return null;
     const l = x.last && typeof x.last === "object" && typeof x.last.at === "number" ? x.last : null;
     return { stale: x.stale === true, auto: x.auto === true, waiting: str200(x.waiting), busy: str200(x.busy),
-      last: l ? { at: l.at, mode: l.mode === "summary" ? "summary" : "resume", reason: str200(l.reason) || "" } : null };
+      last: l ? { at: l.at, mode: l.mode === "summary" || l.mode === "new" ? l.mode : "resume", reason: str200(l.reason) || "" } : null };
   }
   function blankPane(n) { return { pane: n, state: "stopped", exit_code: null, model: null, effort: null, context_tokens: null, tokens_today: 0 }; }
   /** What restarting a pane with these `rules` / this waiting kind would cut off, as far as ccbridge knows, or "". */

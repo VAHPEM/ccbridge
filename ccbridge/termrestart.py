@@ -6,39 +6,36 @@
   `termsess.start` records it in the pane's started.json (with key, repo, pane) before the launcher reads the files. A
   running pane whose fingerprint differs from the current one is **stale**; one recorded before this feature (no
   fingerprint, no hooks) is stale too but never restarts by itself (`auto` false: Ve restarts it).
-- **Idle** (`idle`): the pane's Claude Code hooks (`termhook.py`, in its `--settings`) say its turn ended (Stop after
-  the last UserPromptSubmit; or StopFailure, or Notification idle_prompt: an Esc-interrupted turn runs no Stop) with
-  no prompt waiting for Ve (Notification permission_prompt / elicitation_*) and no subagent running; a SessionStart
-  of an auto-compact (inside a running turn) changes nothing. UserPromptSubmit also fires on turns Claude Code starts
-  by itself (a background task's completion, a queued message): those count as busy too, relied on here. No Bash
-  command of the session still runs (a descendant whose argv names Claude Code's `shell-snapshots`: background work),
-  except its own `ccbridge watch` (`only_watch`: the rules keep it armed, so it would block every restart), and no
-  ccbridge job that the pane's stop would kill runs (`_scan`: one whose runner is still tied to the pane, as before
-  `jobs.spawn_runner` detached it; a job started since outlives the pane and is not waited for);
-  nobody typed into the pane for `QUIET` seconds and nothing typed is unsent (the PTY host's input.json {"at",
-  "draft"}: no restart over a draft, either mode). Nothing here ever kills a turn, types into a pane or answers a
-  prompt: a pane that is not idle is checked again on the next round.
-- **Rounds**: the terminal server runs `check_all` every `EVERY` seconds (`start_loop`, from `term_server`); off
-  with config `pane_auto_restart=false`. A repo whose checkout holds a worker's wiring (or has a checkout-mode task
-  about to wire it) waits: a pane started now would load that wiring.
-- **Context** (`pane_resume_max_tokens`, `termctx.usage` of its conversation): below it, `--resume` (same conversation;
-  Claude Code takes `--append-system-prompt` per start). Above it, mode summary: while the pane idles,
-  a headless Claude Code on a fork of its conversation writes a handoff (`termhandoff`; the pane untouched), then a new
-  conversation starts with it as first message; a prompt meanwhile kills the fork (asked again once idle); a failed,
-  timed out or invalid handoff: `--resume`.
-- **Watch**: it ends with the old session. A pane that had it armed, or owns an open plan or task whatever was seen of
-  its watch (the Eureka pane: always), gets one message at start-up (`rearm`: `tick --wait 0`, arm one watch over what
-  it owns, continue; in a pause: look only), after the handoff in mode summary: no event is lost.
-  The page's Stop / Start and Restart (`page_stop`, `page_start`; New conversation: no message) and a repo rename
-  (`termrename._stop_panes`, `after_rename`) do the same.
-- **Output**: the old host's replay ring is given to the new host (`termsess.start(prelude=)`) followed by one
-  separator line naming the reason, so the pane's screen shows the earlier output again.
+- **Idle** (`idle`): the pane's Claude Code hooks (`termhook.py`, in its `--settings`) say its turn ended (Stop after the last UserPromptSubmit;
+  or StopFailure, or Notification idle_prompt: an Esc-interrupted turn runs no Stop) with no prompt waiting for Ve (Notification permission_prompt
+  / elicitation_*) and no subagent running; a SessionStart of an auto-compact (inside a running turn) changes nothing. UserPromptSubmit also fires
+  on turns Claude Code starts by itself (a background task's completion, a queued message): those count as busy too, relied on here. No Bash
+  command of the session still runs (a descendant whose argv names Claude Code's `shell-snapshots`: background work), except its own `ccbridge
+  watch` (`only_watch`: the rules keep it armed, so it would block every restart), and no ccbridge job that the pane's stop would kill runs
+  (`_scan`: one whose runner is still tied to the pane, as before `jobs.spawn_runner` detached it; a job started since outlives the pane and is
+  not waited for); nobody typed into the pane for `QUIET` seconds and nothing typed is unsent (the PTY host's input.json {"at", "draft"}: no
+  restart over a draft, either mode). Nothing here ever kills a turn, types into a pane or answers a prompt: a pane that is not idle is checked
+  again on the next round.
+- **Rounds**: the terminal server runs `check_all` every `EVERY` seconds (`start_loop`, from `term_server`); off with config
+  `pane_auto_restart=false`. A repo whose checkout holds a worker's wiring (or has a checkout-mode task about to wire it) waits: a pane started
+  now would load that wiring.
+- **Context** (`pane_resume_max_tokens`, `termctx.usage` of its conversation): below it, `--resume` (same conversation; Claude Code takes
+  `--append-system-prompt` per start). Above it, mode summary: while the pane idles, a headless Claude Code on a fork of its conversation writes a
+  handoff (`termhandoff`; the pane untouched), then a new conversation starts with it as first message; a prompt meanwhile kills the fork (asked
+  again once idle); a failed, timed out or invalid handoff: `--resume`.
+- **Watch**: it ends with the old session. A pane that had it armed, or owns an open plan or task whatever was seen of its watch (the Eureka pane:
+  always), gets one message at start-up (`rearm`: `tick --wait 0`, arm one watch over what it owns, continue; in a pause: look only), after the
+  handoff in mode summary: no event is lost. The page's Stop / Start and Restart (`page_stop`, `page_start`; New conversation: no message) and a
+  repo rename (`termrename._stop_panes`, `after_rename`) do the same.
+- **Output**: the old host's replay ring is given to the new host (`termsess.start(prelude=)`) followed by one separator line naming the reason,
+  so the pane's screen shows the earlier output again.
 - **Context trigger** (config `pane_ctx_restart`, off by default): `termctxrestart` (fresh panes too, mode summary).
 - **Asleep over its own work** (`termasleep.slept`: no watch, its task waits): a fresh pane too, once per episode.
-- **Cut by the usage limit** (`termlimit`): no restart until usage is back, then one per failure, a fresh pane too.
-- **Log**: one JSON line per restart in `~/.ccbridge/term/restarts.jsonl` {"at", "repo", "pane", "reason", "old",
-  "new", "mode", "context_tokens", "trigger": rules | context | asleep | usage, "session" (context), "slept", "limited"}; the board's pane entry
-  (`marker`) shows the last one. Standard library only."""
+- **Cut by the usage limit** (`termlimit`): no restart until usage is back, then one per failure, a fresh pane too. Another Claude account
+  (`termaccount`): before it.
+- **Log**: one JSON line per restart in `~/.ccbridge/term/restarts.jsonl` {"at", "repo", "pane", "reason", "old", "new", "mode", "context_tokens",
+  "trigger": rules | context | asleep | usage | account, "session" (context), "slept", "limited"}; the board's pane entry (`marker`) shows the
+  last one. Standard library only."""
 import hashlib
 import json
 import os
@@ -49,8 +46,9 @@ import threading
 import time
 from pathlib import Path
 
-from . import (askq_wait, config, eureka_ids, ptyhost, ptymodes, rulepack, termagents, termasleep, termctxrestart, termhandoff, termlaunch,
-               termlimit, termrecord, termscan, termsess, termwait)
+from . import (askq_wait, config, eureka_ids, ptyhost, ptymodes, rulepack, termaccount, termagents, termasleep, termctxrestart, termhandoff,
+               termlaunch, termlimit, termrecord, termscan, termsess, termwait)
+from .termaccount import _json
 from .termhandoff import handoff_message
 from .termscan import only_watch, scan as _scan  # noqa: F401 - what runs under a pane
 
@@ -81,15 +79,6 @@ def fingerprint(repo, pane):
             data = b"\0missing"
         h.update(f"{label}\0{len(data)}\0".encode() + data)
     return h.hexdigest()[:16]
-
-
-def _json(path):
-    try:
-        with open(path) as fh:
-            doc = json.load(fh)
-        return doc if isinstance(doc, dict) else {}
-    except (OSError, ValueError):
-        return {}
 
 
 def stale(rec):
@@ -219,7 +208,7 @@ def last_restart(repo, pane):
             e = json.loads(line)
         except ValueError:
             continue
-        if isinstance(e, dict) and e.get("repo") == repo and e.get("pane") == pane:
+        if isinstance(e, dict) and e.get("repo") == repo and e.get("pane") == pane and not e.get("kept"):
             return e
     return None
 
@@ -237,11 +226,12 @@ def restart(d, rec, mode, reason, tokens, handoff=None, now=None, cause="rules u
         return why
     _drop_ask(d, _json(Path(d) / "restart.json"))
     asked = _asked(d)
-    note = rearm(pane, cause, asked, d) if note_watch(d, pane) or limited or (extra or {}).get("slept") else None
+    note = rearm(pane, cause, asked, d) if note_watch(d, pane) or limited or (extra or {}).get("slept") \
+        or mode == "summary" and not handoff else None
     termsess.stop(key, pane)
-    how = "new conversation" + (" with a handoff summary" if mode == "summary" else "")
+    how = "new conversation" + (" with a handoff summary" if handoff else "")
     sep = _sep(reason, "same conversation" if mode == "resume" else how)
-    spec = {"mode": "resume"} if mode == "resume" else {"mode": "summary", "handoff": handoff}
+    spec = {"mode": "resume"} if mode == "resume" else {"mode": "summary", "handoff": handoff or ""}
     spec.update({"message": note} if note else {})
     try:
         termrecord.start_owing(Path(d), {"armed": bool(note), "asked": asked} if note else None, lambda: termsess.start(
@@ -249,7 +239,7 @@ def restart(d, rec, mode, reason, tokens, handoff=None, now=None, cause="rules u
     finally:
         new = _json(Path(d) / "started.json").get("rules")
         entry = {"at": time.time(), "repo": repo, "pane": pane, "reason": reason, "old": rec.get("rules"),
-                 "new": new, "mode": mode, "context_tokens": tokens, **(extra or {})}
+                 "new": new, "mode": mode if handoff or mode == "resume" else "new", "context_tokens": tokens, **(extra or {})}
         termasleep.note(key, pane, {**(askq_wait.told(d) if note else {}), **((extra or {}).get("slept") or {})})      # both restarts
         termlimit.spend(d, limited)
         log(entry)
@@ -348,55 +338,61 @@ def check_pane(d, cfg, now=None):
     ask = _json(Path(d) / "restart.json")
     limit = termctxrestart.threshold(cfg, repo, pane)
     waits, limited = termlimit.look(d, key, pane, cfg)
-    slept = {} if waits else termasleep.slept(d, key, pane, cfg, now)
-    why = _blocked(rec, key, pane, repo, cfg, limit is not None or bool(slept or limited or waits)) or waits
+    move, held = termaccount.look(d, rec)
+    at_limit, slept = bool(waits), {} if waits or move else termasleep.slept(d, key, pane, cfg, now)
+    if move:                                       # it does not wait for the old account's usage
+        waits, limited = termaccount.waits(d, cfg), None
+    why = held or _blocked(rec, key, pane, repo, cfg, limit is not None or bool(slept or limited or waits or move)) or waits
     ok = not why
     if ok:
         ok, why = idle(d, now)
     if not ok:
         if ask or str(d) in termhandoff._procs:    # stopped / fresh / off / wired / busy again: no fork outlives it
             _drop_ask(d, ask)                      # (its handoff would miss this turn), review round 3 F03
-        return why
+        return termaccount.due(move, why)
     from . import termctx
     tokens = termctx.usage(repo, pane).get("context_tokens")
     sid = termctx.session_id(repo, pane) if limit else None
-    rules, hit = limit is None and not slept and not limited or stale(rec)[0], termctxrestart.due(limit, tokens, key, pane, sid)
-    if not (rules or hit or slept or limited):      # fresh, below the threshold (or this conversation fell back)
+    rules, hit = limit is None and not (slept or limited or move) or stale(rec)[0], termctxrestart.due(limit, tokens, key, pane, sid)
+    if not (rules or hit or slept or limited or move):      # fresh, below the threshold (or this conversation fell back)
         if ask or str(d) in termhandoff._procs:
             _drop_ask(d, ask)
         return "fresh"
-    reason = "; ".join(x for x in (rules and f"rules updated ({rec['rules']} -> {fingerprint(repo, pane)})",
+    reason = "; ".join(x for x in (move and f"account changed: {move}", rules and f"rules updated ({rec['rules']} -> {fingerprint(repo, pane)})",
                                    hit and f"context >= {limit}", limited and "usage is back", slept and "asleep over its own work") if x)
-    cause, trigger, because = termlimit.WORDS if limited and not rules and not hit else termasleep.words(rules, hit)
+    cause, trigger, because = termaccount.WORDS if move else termlimit.WORDS if limited and not rules and not hit else termasleep.words(rules, hit)
     kw = {"cause": cause, "extra": {"trigger": trigger, **({"session": sid} if hit else {}), **({"slept": slept} if slept else {}),
                                                      **({"limited": limited} if limited else {})}}
 
     def fallback(why):                             # --resume keeps the big context: never again in this conversation
+        if move:                                   # never a resume across accounts
+            return _done(restart(d, rec, "summary", f"{reason}; no handoff ({why})", tokens, now=now, **kw))
         got = restart(d, rec, "resume", f"{reason}; no handoff ({why})", tokens, now=now, **kw)
         if hit and isinstance(got, dict):
             termctxrestart.mark(key, pane, sid)
         return _done(got)
-    if not hit and (not tokens or tokens < int(cfg.get("pane_resume_max_tokens", 150000))):
+    if move and not termaccount.has_talk(termctx.session_id(repo, pane), tokens):
+        return fallback("nothing to hand over")
+    if not move and not hit and (not tokens or tokens < int(cfg.get("pane_resume_max_tokens", 150000))):
         return _done(restart(d, rec, "resume", reason, tokens, now=now, **kw))
     turn = _json(Path(d) / "activity.json").get("turn")
-    if ask.get("rules") != rec["rules"] or ask.get("turn") != turn:   # no fork for this start and turn yet
+
+    def fork(new=False):
         termhandoff.cancel(d, ask)
-        sid = termctx.session_id(repo, pane)
-        try:
-            ask = dict(termhandoff.start(d, repo, sid, now), rules=rec["rules"], turn=turn) if sid else {}
-        except OSError as e:
-            ask = {"error": f"{type(e).__name__}: {e}"}
-        if not ask.get("nonce"):
-            return fallback(ask.get("error") or "no conversation id")
-        ptyhost.write_json(str(Path(d) / "restart.json"), ask)
-        return "handoff being written"
+        got = termaccount.fork(d, rec, termctx.session_id(repo, pane), now, turn, move, at_limit or new)
+        if not got.get("nonce"):
+            return fallback(got.get("error") or "no conversation id")
+        ptyhost.write_json(str(Path(d) / "restart.json"), got)
+        return termaccount.due(move, "handoff being written")
+    if ask.get("rules") != rec["rules"] or ask.get("turn") != turn:   # no fork for this start and turn yet
+        return fork()
     state = termhandoff.poll(d, ask, now)
     if state == "running":
-        return "handoff being written"
+        return termaccount.due(move, "handoff being written")
     text = termhandoff.read(d, ask) if state == "done" else ""
     if not text:
-        return fallback(state)
-    msg = handoff_message(termhandoff.path(d), text, because)
+        return fork(True) if move and state == "done" and termaccount.again(d, ask) else fallback(state)
+    msg = handoff_message(termhandoff.path(d), text, because, **({"new": termaccount.NEW} if move else {}))
     got = restart(d, rec, "summary", reason, tokens, msg, now=now, **kw)
     if hit and isinstance(got, dict):              # its new conversation is checked once (termctxrestart, F1)
         termctxrestart.started(key, pane, sid)
@@ -429,7 +425,9 @@ def marker(key, pane):
     if not rec:
         return None
     is_stale, auto = stale(rec) if rec.get("repo") and rec.get("pane") else (True, False)
-    return {"stale": is_stale, "auto": auto, "waiting": _last.get((key, pane)) if is_stale else None,
+    says = termaccount.says(d, rec, _last.get((key, pane))) if auto else ""
+    is_stale = is_stale or bool(says)
+    return {"stale": is_stale, "auto": auto, "waiting": says or _last.get((key, pane)) if is_stale else None,
             "busy": eureka_busy(d, rec.get("repo"), is_stale, pane) if termsess.kind(pane) == "eureka"
             else busy(d) if is_stale else None,
             "last": last_restart(rec.get("repo"), pane)}

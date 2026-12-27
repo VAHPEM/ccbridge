@@ -62,8 +62,8 @@ def argv(claude, sid, p, nonce):
             "--max-turns", MAX_TURNS, "--setting-sources", "", "--settings", json.dumps(settings, separators=(",", ":")), request(p, nonce)]
 
 
-def start(d, repo, sid, now=None):
-    """Start the fork for the pane in dir `d`. -> {"asked", "nonce", "pid", "tag"}; raises OSError when it cannot."""
+def start(d, repo, sid, now=None, on=None):
+    """Start the fork for the pane in dir `d`, on the account of the record `on` (default: the repository's). -> {"asked", "nonce", "pid", "tag"}; raises OSError when it cannot."""
     from .cli_base import find_claude
     now = time.time() if now is None else now
     cancel(d)
@@ -72,7 +72,7 @@ def start(d, repo, sid, now=None):
         p.unlink()
     except FileNotFoundError:
         pass
-    return dict(spawn(d, argv(find_claude(config.load()), sid, p, nonce), repo, Path(d) / "handoff.log", now, repo=repo), nonce=nonce)
+    return dict(spawn(d, argv(find_claude(config.load()), sid, p, nonce), repo, Path(d) / "handoff.log", now, repo=on or repo), nonce=nonce)
 
 
 def spawn(key, args, cwd, out, now, mode="ab", repo=None):
@@ -138,9 +138,9 @@ def read(d, ask):
     return rest.strip()
 
 
-def handoff_message(path, text, why="its rules changed"):
+def handoff_message(path, text, why="its rules changed", new="The previous conversation was long, so this is a new one"):
     if len(text) > HANDOFF_MAX:
         text = text[:HANDOFF_MAX] + f"\n[handoff cut at {HANDOFF_MAX} characters; the whole file: {path}]"
-    return (f"[ccbridge] This pane was restarted because {why}. The previous conversation was long, so "
-            f"this is a new one; your previous session wrote this handoff ({path}):\n\n{text}\n\n"
+    return (f"[ccbridge] This pane was restarted because {why}. {new}; "
+            f"your previous session wrote this handoff ({path}):\n\n{text}\n\n"
             f"Continue from it under the current rules.")

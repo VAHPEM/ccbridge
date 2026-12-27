@@ -31,15 +31,16 @@ spec.loader.exec_module(renovate)
 NOW = datetime.datetime(2026, 12, 27, 12, tzinfo=datetime.timezone.utc)
 SUM = "ab" * 32
 
-# Left out on purpose. (file, text in the line): why nobody needs to look for a newer one.
+# Left out on purpose. (file, pattern in the line): why nobody needs to look for a newer one. Our own versions with any number.
 LEFT_OUT = {
-    ("hello/values.yaml", "localhost:5000/hello:1"): "built here, from hello/Dockerfile",
-    ("chart/product/Chart.yaml", "version: 0.1.0"): "our own chart",
-    ("scan.py", "So that 3.5.10 comes after 3.5.9"): "an example in a comment",
-    ("scan.py", "may each have a fix (3.8.12, 3.9.5)"): "an example in a comment",
+    ("hello/values.yaml", r"^image: localhost:5000/hello:\d+$"): "built here, from hello/Dockerfile",
+    ("chart/product/Chart.yaml", r"^version: [\d.]+$"): "our own chart; one it depends on stands further in",
+    ("try/versions.sh", r"^BEFORE=[0-9a-f]{40}\b"): "a commit of our own, the last one with the old chart",
+    ("scan.py", r"So that 3\.5\.10 comes after 3\.5\.9"): "an example in a comment",
+    ("scan.py", r"may each have a fix \(3\.8\.12, 3\.9\.5\)"): "an example in a comment",
 }
 if (PLACE / "headlamp").is_dir():
-    LEFT_OUT[("headlamp/headlamp.yaml", "image: ghcr.io/headlamp-k8s/headlamp@sha256:")] = \
+    LEFT_OUT[("headlamp/headlamp.yaml", r"image: ghcr\.io/headlamp-k8s/headlamp@sha256:")] = \
         "the digest of the version in the comment at the top, which is looked for"
 # The sums of our own files in machine/, compared by another test.
 OWN_SUMS = re.compile(r"^[0-9a-f]{64}  [a-z0-9.-]+$")
@@ -80,7 +81,7 @@ def not_found(files, left_out=LEFT_OUT):
                     begin, end = start + match.start(), start + match.end()
                     if any(a < end and begin < b for a, b in covered.get(path, [])) or OWN_SUMS.match(line.rstrip("\n")):
                         continue
-                    why = [one for one in left_out if "deploy/products/" + one[0] == path and one[1] in line]
+                    why = [one for one in left_out if "deploy/products/" + one[0] == path and re.search(one[1], line)]
                     used.update(why)
                     if not why:
                         missing.append("%s: %s" % (path, line.strip()))
@@ -145,6 +146,27 @@ class Pins(unittest.TestCase):
             self.assertIn("(?<currentDigest>", rule["matchStrings"][0])        # without it no new sum is offered
             self.assertIn('"digest": $substringAfter(', CONFIG["customDatasources"][name]["transformTemplates"][0])
 
+    def test_k3d_is_offered_with_its_sum(self):
+        path = "deploy/products/try/versions.sh"
+        text = place_files()[path]
+        self.assertIn("/releases/download/$K3D_VERSION/k3d-linux-amd64", text)
+        (_, name, version, (start, end)), = renovate.pins(CONFIG, {path: text})
+        self.assertEqual("k3d", name)
+        self.assertRegex(text[start:end], r"K3D_VERSION=%s\nK3D_SHA256=[0-9a-f]{64}$" % re.escape(version))
+        rule = next(one for one in CONFIG["customManagers"] if one["depNameTemplate"] == "k3d")
+        self.assertIn("(?<currentDigest>", rule["matchStrings"][0])
+        self.assertIn('name="k3d-linux-amd64"', CONFIG["customDatasources"]["k3d"]["transformTemplates"][0])
+
+    def test_our_own_versions_are_left_out_whatever_their_number_and_nothing_else(self):
+        for name, text, left in (("chart/product/Chart.yaml", "version: 1.12.3\n", True),
+                                 ("chart/product/Chart.yaml", "dependencies:\n  - name: redis\n    version: 1.2.3\n", False),
+                                 ("hello/values.yaml", "image: localhost:5000/hello:17\n", True),
+                                 ("hello/values.yaml", "image: ghcr.io/some/hello:17\n", False),
+                                 ("try/versions.sh", "BEFORE=%s      # the chart (0.3.1)\n" % ("ab" * 20), True),
+                                 ("try/versions.sh", "THING_VERSION=0.3.1\n", False)):
+            with self.subTest(text):
+                self.assertEqual(left, not not_found({"deploy/products/" + name: text})[0])
+
     def test_headlamp_is_found_by_the_version_in_its_comment(self):
         text = ("# Version 0.47.0 of 2026-12-21, https://github.com/kubernetes-sigs/headlamp/releases/tag/v0.47.0 (looked up).\n"
                 "# The digest is that of ghcr.io/headlamp-k8s/headlamp:v0.47.0, all platforms.\n"
@@ -161,7 +183,7 @@ class Pins(unittest.TestCase):
 
     def test_no_entry_is_left_out_without_need(self):
         needed = not_found(place_files())[1]
-        gone = {one for one in LEFT_OUT if not any(one[1] in text for path, text in place_files().items()
+        gone = {one for one in LEFT_OUT if not any(re.search(one[1], text, re.M) for path, text in place_files().items()
                                                    if path == "deploy/products/" + one[0])}
         self.assertEqual((set(), set()), (gone, set(LEFT_OUT) - needed - gone))
 
@@ -433,8 +455,8 @@ class Limit(unittest.TestCase):
 
     def test_the_need_is_one_request_for_each_list_of_releases(self):
         self.assertEqual(0, renovate.github_needs(CONFIG, {"deploy/products/requirements.txt": "thing==1.0\n"}))
-        self.assertEqual(7, renovate.github_needs(CONFIG, place_files()),
-                         "k3s, helm, Grype, sops, age, Headlamp, kube-state-metrics")
+        self.assertEqual(8, renovate.github_needs(CONFIG, place_files()),
+                         "k3s, helm, Grype, sops, age, k3d, Headlamp, kube-state-metrics")
 
 
 DOCKER = r"""#!%s

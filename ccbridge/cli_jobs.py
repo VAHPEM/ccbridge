@@ -7,7 +7,7 @@ import os
 import sys
 import uuid
 
-from . import billing, config, desk, digest, eureka_guard, jobs, localmodel, orchestrator, resources, tasks, untrusted, view
+from . import billing, config, desk, digest, eureka_guard, jobs, localmodel, model_table, orchestrator, resources, tasks, untrusted, view
 from .orchestrator import OperationFailed, OrchestratorError
 from .runner import beacon_command, beacon_env, claude_command, display_command
 from .cli_base import (
@@ -15,14 +15,14 @@ from .cli_base import (
 )
 
 
-def _local_check(cfg, model, bill):
-    """`run` / `resume` on `--model local`: refused before a job exists when it is not set up or its server is away."""
+def _with_fallback(cfg, d, bill):
+    """`run` / `resume`: -> (model, reason) the job `d` starts with. `--model local` with a refused address or `--billing api`
+    is refused before a job exists; its server away or not set up: the fallback (`model_table.instead`)."""
     try:
-        why = localmodel.why_not(cfg) if localmodel.checked(cfg, model, bill) == localmodel.NAME else ""
+        localmodel.checked(cfg, d["model"], bill)
     except localmodel.Refused as e:
-        why = str(e)
-    if why:
-        raise UsageError(f"--model: {why}")
+        raise UsageError(f"--model: {e}")
+    return model_table.instead(cfg, d)
 
 
 def _busy_text(busy, cwd):
@@ -30,10 +30,9 @@ def _busy_text(busy, cwd):
             "use `ccbridge task new --worktree yes` for parallel work in one repo)")
 
 
-def _model(cfg, explicit, kept=None):
-    """--model, else (`resume`) the parent job's model `kept`, else config worker_model; "" = Claude Code's own."""
+def _named(model):
     try:
-        return config.check_model(explicit or kept) if kept is not None else config.worker_model(cfg, explicit)
+        return config.check_model(model)
     except ValueError as e:
         raise UsageError(f"--model: {e}")
 
@@ -73,7 +72,7 @@ def launch(job, cfg, args):
     m = job.meta
     print(f"job {job.id} started (runner pid {pid})")
     print(f"  kind {m['kind']} · cwd {m['cwd']} · mode {m.get('permission_mode') or 'default'}"
-          + f" · model {m.get('model') or 'default'}"
+          + f" · model {model_table.shown(m)}"
           + (f" · session {m['session_id']}" if m.get("session_id") else "")
           + (f" · run {m['beacon_run']}" if m.get("beacon_run") else "")
           + (f" · hidden desktop ({desk.NAME})" if desk.given(m) else ""))
@@ -91,7 +90,8 @@ def launch(job, cfg, args):
 # --- single jobs --------------------------------------------------------------------------------
 def cmd_run(args):
     cfg = config.load()
-    cwd = config.expand(args.cwd)
+    model, why = model_table.new_job(args)
+    model, cwd = _named(model), config.expand(args.cwd)
     if not os.path.isdir(cwd):
         raise UsageError(f"--cwd {cwd} is not a directory")
     prompt = read_brief(args)
@@ -103,9 +103,9 @@ def cmd_run(args):
     mode = check_mode(args.permission_mode or cfg["permission_mode"])
     _refuse_mac_leak(cwd)      # `run` has no --allow-mac: claude would load the directory's labhand-mac
     _billing_check(args, cfg)
-    _local_check(cfg, _model(cfg, args.model), args.billing)
+    model, why = _with_fallback(cfg, {"model": model, "model_why": why}, args.billing)
     job = _new_job(args.title or title_of(prompt, "task"), "claude", cwd=cwd, claude=claude,
-                       permission_mode=mode, model=_model(cfg, args.model), session_id=str(uuid.uuid4()),
+                       permission_mode=mode, model=model, model_why=why, session_id=str(uuid.uuid4()),
                        resume=False, parent=None, max_budget_usd=args.max_budget_usd, billing=args.billing,
                        add_dirs=[config.expand(d) for d in args.add_dir or []], contract=not args.no_contract)
     job.p("brief.md").write_text(prompt, encoding="utf-8")
@@ -144,10 +144,11 @@ def cmd_resume(args):
     mode = check_mode(args.permission_mode or pm.get("permission_mode") or cfg["permission_mode"])
     _refuse_mac_leak(pm["cwd"])
     _billing_check(args, cfg)
-    _local_check(cfg, _model(cfg, args.model, pm.get("model") or ""), args.billing)
+    model, why = model_table.continuing(args, pm)
+    model, why = _with_fallback(cfg, dict(pm, model=_named(model), model_why=why), args.billing)
     job = _new_job(args.title or ("follow-up: " + title_of(prompt, pm.get("title", "task")))[:70], "claude",
                        cwd=pm["cwd"], claude=claude, permission_mode=mode,
-                       model=_model(cfg, args.model, pm.get("model") or ""),
+                       model=model, model_why=why,
                        session_id=sid, resume=True, parent=parent.id, max_budget_usd=args.max_budget_usd,
                        billing=args.billing or (pm.get("billing") if pm.get("billing_why") == "job" else None),
                        add_dirs=pm.get("add_dirs") or [], contract=pm.get("contract", True) and not args.no_contract)
@@ -159,6 +160,9 @@ def cmd_resume(args):
 def cmd_beacon(args):
     """A bare beacon job (no task dossier). Tasks (`ccbridge task new`) are the normal path."""
     cfg = config.load()
+    if args.model == localmodel.NAME:
+        raise UsageError("--model local is for `task new`, `task continue` and `run`, not for a bare beacon job")
+    model, why = model_table.new_job(args)
     project = config.expand(args.cwd)
     if not os.path.isdir(project):
         raise UsageError(f"--cwd {project} is not a directory")
@@ -170,8 +174,6 @@ def cmd_beacon(args):
         raise UsageError("the project contains the beacon copy that would supervise it; run beacon from a frozen "
                          "copy outside the project (see beacon/README.md, 'Running beacon on a repo that "
                          "contains beacon') and point beacon_home / beacon_python at it")
-    if args.model == localmodel.NAME:
-        raise UsageError("--model local is for `task new`, `task continue` and `run`, not for a bare beacon job")
     mode = check_mode(args.permission_mode or cfg["permission_mode"])
     run = config.expand(args.run) if args.run else ""
     existing = bool(run) and os.path.exists(os.path.join(run, "ledger.db"))
@@ -180,7 +182,7 @@ def cmd_beacon(args):
     checklist_text = read_text_arg(args.checklist, "checklist") if args.checklist else ""
     title = args.title or title_of(checklist_text, os.path.basename(project))
     fields = dict(cwd=project, beacon_home=bhome, beacon_python=bpy, beacon_run=run, permission_mode=mode,
-                  model=_model(cfg, args.model), session_id=None, allow_labhand=bool(args.allow_labhand),
+                  model=_named(model), model_why=why, session_id=None, allow_labhand=bool(args.allow_labhand),
                   allow_mac=bool(getattr(args, "allow_mac", False)), allow_desktop=desk.given(vars(args)))
     orchestrator.refuse_mac_access(fields["allow_mac"])
     if why := desk.new_refusal(args, (), cfg):
@@ -210,7 +212,7 @@ def cmd_beacon(args):
     if not existing:
         job.p("checklist.md").write_text(checklist_text, encoding="utf-8")
         _run_steps(job, [orchestrator.init_steps(bpy, run, str(job.p("checklist.md")), project, title, mode,
-                                                 args.set, defaults=config.beacon_default_sets(cfg))], project)
+                                                 model_table.marks(model, args.set), defaults=config.beacon_default_sets(cfg))], project)
     # An Eureka pane must not open between the check and the wiring (`eureka_guard`): one lock over both.
     with eureka_guard.guard_lock() if wires else contextlib.nullcontext():
         if wires:

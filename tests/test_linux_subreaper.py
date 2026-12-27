@@ -16,6 +16,7 @@ from unittest import mock
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+from model_args import GIVEN  # noqa: E402
 from term_helpers import wait_until  # noqa: E402
 from test_ccbridge import Base  # noqa: E402
 from test_linux_real import kill, running, stat_fields  # noqa: E402
@@ -72,7 +73,7 @@ class TestSubreaper(Base):
             env["CCBRIDGE_CLAUDE"] = str(fake)
         self.reaper = subprocess.Popen(
             [*([sys.executable, "-c", OUTER] if nested else []), sys.executable, "-c", SUBREAPER, sys.executable, "-m", "ccbridge", "run", "--cwd", str(self.project),
-             "--prompt", prompt], env=env, cwd=str(self.tmp), stdout=subprocess.PIPE, start_new_session=True, text=True)
+             "--prompt", prompt, *GIVEN], env=env, cwd=str(self.tmp), stdout=subprocess.PIPE, start_new_session=True, text=True)
         self.addCleanup(lambda: (self.reaper.kill(), self.reaper.wait(), self.reaper.stdout.close()))
         self.assertEqual(self.reaper.stdout.readline(), "0\n")
         job, f = jobs.resolve(), self.shed if shed_in else self.orph

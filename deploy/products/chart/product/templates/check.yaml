@@ -1,0 +1,65 @@
+{{- if .Values.check }}
+# Asks the running product one question after each update: `helm test`. It reaches the product and nothing else.
+apiVersion: v1
+kind: Pod
+metadata:
+  name: check
+  {{- include "product.meta" . | nindent 2 }}
+    role: check
+  annotations:
+    helm.sh/hook: test
+    helm.sh/hook-delete-policy: before-hook-creation,hook-succeeded
+spec:
+  restartPolicy: Never
+  activeDeadlineSeconds: 120
+  automountServiceAccountToken: false
+  enableServiceLinks: false
+  securityContext:
+    runAsNonRoot: true
+    runAsUser: {{ .Values.user }}
+    runAsGroup: {{ .Values.user }}
+    seccompProfile: {type: RuntimeDefault}
+  initContainers:
+    # As in the product's own pod: nothing of the product runs before the network rules are there.
+    - name: wait
+      image: {{ .Values.database.image }}
+      command: [sleep, "2"]
+      resources:
+        requests: {cpu: 10m, memory: 16Mi}
+        limits: {cpu: 200m, memory: 64Mi, ephemeral-storage: 64Mi}
+      securityContext:
+        {{- include "product.container" . | nindent 8 }}
+  containers:
+    - name: check
+      image: {{ .Values.image }}
+      command:
+        {{- range .Values.check }}
+        - {{ . | quote }}
+        {{- end }}
+      env:
+        - {name: APP_URL, value: "http://app"}
+        {{- range $name, $value := .Values.env }}
+        - {name: {{ $name | quote }}, value: {{ $value | toString | quote }}}
+        {{- end }}
+      resources:
+        requests: {cpu: 10m, memory: 64Mi}
+        limits: {cpu: "1", memory: 256Mi, ephemeral-storage: 256Mi}
+      securityContext:
+        {{- include "product.container" . | nindent 8 }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: check
+  {{- include "product.meta" . | nindent 2 }}
+spec:
+  podSelector:
+    matchLabels: {role: check}
+  policyTypes: [Ingress, Egress]
+  egress:
+    - to:
+        - podSelector:
+            matchLabels: {role: app}
+      ports:
+        - {port: {{ .Values.port }}}
+{{- end }}

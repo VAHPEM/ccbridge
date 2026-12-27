@@ -129,7 +129,7 @@ def _resume_bare(j, prompt=BARE_PROMPT):
     import contextlib
     import io
     from . import cli_jobs, jobs
-    ns = argparse.Namespace(job=j.id, prompt=prompt, brief=None, title=None, permission_mode=None, model=None,
+    ns = argparse.Namespace(job=j.id, prompt=prompt, brief=None, title=None, permission_mode=None, model=None, model_why=None,
                             max_budget_usd=None, no_contract=False, no_window=True, wait=None, billing=None)
     with contextlib.redirect_stdout(io.StringIO()):
         cli_jobs.cmd_resume(ns)
@@ -208,7 +208,7 @@ def stop_pane(x, own=None):
     from . import termrestart, termsess
     d = termsess.pane_path(x["key"], x["pane"])
     act = termrestart._json(d / "activity.json")
-    mid = bool(act) and bool(termrestart._turn(act))
+    mid = bool(act) and bool(termrestart._turn(act, d))
     try:
         armed = termrestart.note_watch(d, x["pane"])
     except StoreError:                          # what the pane owns cannot be asked: its stop goes on, its watch is armed again

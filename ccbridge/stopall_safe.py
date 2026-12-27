@@ -104,7 +104,7 @@ def job_busy(x):
 def pane_busy(x):
     from . import termrestart, termsess
     act = termrestart._json(termsess.pane_path(x["key"], x["pane"]) / "activity.json")
-    return termrestart._turn(act) if act else ""
+    return termrestart._turn(act, termsess.pane_path(x["key"], x["pane"])) if act else ""
 
 
 def busy(cfg, found):

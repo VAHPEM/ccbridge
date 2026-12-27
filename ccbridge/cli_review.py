@@ -1,15 +1,16 @@
 # -*- coding: utf-8 -*-
 """CLI: `review new` / `apply` / `skip`, the independent review loop (`orch_review`, `review_need`); `task round` (`orch_round`)."""
-from . import billing, config, orchestrator, tasks
+from . import billing, config, model_table, orchestrator, tasks
 from .cli_base import UsageError, read_text_arg
 
 
 def cmd_review_new(args):
     orchestrator.refuse_inside_worker()
+    model, why = model_table.required(args)
     if args.focus and args.focus_file:
         raise UsageError("give --focus or --focus-file, not both")
     try:
-        config.check_model(args.model or "")
+        config.check_model(model)
     except ValueError as e:
         raise UsageError(f"--model: {e}")
     focus = read_text_arg(args.focus_file, "focus") if args.focus_file else (args.focus or "")
@@ -26,7 +27,7 @@ def cmd_review_new(args):
     choice = getattr(args, "billing", None)
     if choice is None and billing.untrusted(d):     # round 4 F1: config api_billing never reaches such a review
         choice = billing.SUB
-    t, lines = orchestrator.review_new(cfg, impl, focus=focus, tests=(args.tests or "").split(), model=args.model,
+    t, lines = orchestrator.review_new(cfg, impl, focus=focus, tests=(args.tests or "").split(), model=model, model_why=why,
                                        window=not args.no_window, base=args.base or "", since_review=since,
                                        billing=choice)
     print("\n".join(lines))
@@ -79,7 +80,7 @@ def add_review_parsers(sub, tsub):
     p.add_argument("--focus", help="what the reviewer hunts for")
     p.add_argument("--focus-file", help="the focus text from a file ('-' = stdin)")
     p.add_argument("--tests", help="related tests, space separated (\"tests/a.py tests/b.py\")")
-    p.add_argument("--model", help="the reviewer's model (default: the configured worker model)")
+    model_table.add_args(p, "the reviewer's model: opus for a risk diff, or in doubt; else sonnet or opus")
     p.add_argument("--no-window", action="store_true", help="no viewer window")
     billing.add_arg(p, "the review's jobs")
     g = p.add_mutually_exclusive_group()

@@ -27,7 +27,7 @@ import os
 import shutil
 import time
 
-from . import harness, jobs, localmodel, orch_trigger, store_freeze, tasks
+from . import harness, jobs, localmodel, model_table, orch_trigger, resources, store_freeze, tasks
 
 NODE, SECOND = "small", "sonnet"
 PATCH = "local-attempt.patch"
@@ -95,12 +95,14 @@ def dossier(cfg, title, do, verify):
     return title, spec, f"# {title}\n- [ ] P1: {title}\n  verify: {verify}\n"
 
 
-def choose(cfg, model=None, billing=None):
-    """-> (model, why it was taken)."""
+def choose(cfg, model=None, billing=None, work=""):
+    """-> (model, why it was taken). `work`: what makes it untrusted or lab work (`model_table.restricted`)."""
     if model:
         return model, "--model"
     if billing == "api":
         return SECOND, "--billing api never goes to the local model"
+    if work:
+        return SECOND, f"untrusted or lab work ({work}): never the local model"
     why = localmodel.why_not(cfg)
     return (SECOND, why) if why else (localmodel.NAME, "the local model server answers")
 
@@ -109,7 +111,8 @@ def prepare(cfg, args):
     """`task new --small`: sets what the start reads from `args`. -> (spec, checklist, extra task.json fields)."""
     args.title, spec, checklist = dossier(cfg, args.title, args.do, args.verify)
     args.worktree, args.chrome = "yes", False
-    args.model, why = choose(cfg, args.model, getattr(args, "billing", None))
+    args.model, why = choose(cfg, args.model, getattr(args, "billing", None),
+                             model_table.restricted({"holds": resources.asked(getattr(args, "hold", None) or ())[0]}))
     return spec, checklist, {"node": NODE, "small": {"model_why": why}}
 
 
@@ -130,7 +133,7 @@ def show(d):
         return None
     f, head = _fallback(d), f"small: one check, model {d.get('model')} "
     if not f:
-        return head + f"({(d.get('small') or {}).get('model_why') or '-'})"
+        return head + f"({d.get('model_why') or (d.get('small') or {}).get('model_why') or '-'})"
     return head + f"(the local attempt ended without passing: {f.get('why')}; its edits: {f.get('patch') or 'none'})"
 
 
@@ -201,7 +204,7 @@ def _claim(t, j, why):
         if _fallback(d) or _claimed(d, j):
             return
         d[orch_trigger.CLAIM] = {"job": j.id, "pid": os.getpid(), "ts": time.time()}
-        d["small"] = dict(d.get("small") or {}, fallback={"job": j.id, "at": jobs.now_iso(), "why": why})
+        d["small"] = dict(d.get("small") or {}, fallback={"job": j.id, "at": jobs.now_iso(), "why": why, "model_why": d.get("model_why")})
         got.append(1)
     t.update(change)
     return bool(got)
@@ -212,6 +215,7 @@ def _give_back(t, j, why):
     def change(d):
         if (_fallback(d) or {}).get("job") != j.id:
             return
+        d["model_why"] = _fallback(d).get("model_why")
         d["small"] = {k: v for k, v in d["small"].items() if k != "fallback"}
         d["model"] = localmodel.NAME                # `continue_task` may have set the second one already
         if (d.get(orch_trigger.CLAIM) or {}).get("job") == j.id:

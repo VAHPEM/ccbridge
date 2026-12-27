@@ -253,6 +253,7 @@ A rename, delete, restart or handoff also writes an `events` row.
 | `term/sessions.owner.json` | termlaunch | the test suite's guard | when either file above is made | - | rewritten | file |
 | `term/intended.json`, `term/intended.lock` | termrecord | termrestore | per pane change | - | rewritten | file |
 | `term/open_work.json` | termasleep | termhook (`termasleep`) | each restart round (15 s) | - | rewritten | file |
+| `term/usage_limit.json`, `term/usage_probe.log` | termlimit | termlimit, termidle | only while a pane stands at the usage limit | - | rewritten | file |
 | `term/renames.json`, `term/rename_status.json` | termalias, termrepos, termdelete | board, names | per rename | - | for ever | file |
 | `term/rename.log`, `term/delete.log` | termrepos, termrename, termdelete, termforget | termalias, logs | per rename / delete | - | for ever | file |
 | `term/restarts.jsonl` | termrestart | termrestart | per restart | - | for ever | file |
@@ -279,6 +280,7 @@ A rename, delete, restart or handoff also writes an `events` row.
 | `<run>/graph.json` | beacon; ledgerio after a write | webread, webapi, overview_feed | each ledger act | - | for ever | file: beacon's export; the board's only view of a run |
 | `<run>/pre/*`, `since-<rev>.patch` | review_snap, review_need | the reviewer, by path | per review | - | for ever | file: a frozen source tree (`diff.patch`, `spec.md`, `review-spec.md`, `BASE`, `TREE`, `TAKEN`) |
 | `<run>/sessions/*.jsonl`, `<run>/decisions.jsonl`, `<run>/watch.jsonl`, `<run>/activity.jsonl` | (beacon) | view, webusage, jobtokens | each turn | - | for ever | file: transcripts |
+| `~/.claude/projects/<folder>/<session>/subagents/agent-<id>.jsonl` | (Claude Code) | termagents | each subagent turn | - | Claude Code's | file: a subagent's transcript |
 | `<frozen beacon>/FROZEN.json` | cli_frozen | doctor | per refresh | - | for ever | file: describes that folder |
 | `~/Library/LaunchAgents/*.plist` | cli_autostart, stopall_bg | launchd | per install | - | for ever | file: launchd's |
 | `~/.config/systemd/user/ccbridge-board.service` | autostart_linux | systemd (user) | per install | - | for ever | file: systemd's |
@@ -1134,7 +1136,7 @@ queue merges in a tree of its own, with hooks off, the suite in the box, the tas
 
 ## 4. Import and the way back
 
-`ccbridge store import [--from DIR] [--leave NAME] [--dry-run] [--abort]` (built, step 8a; nobody has run it on real state yet); `--from ~/mac-factory` for the Mac's records (that folder is still empty today).
+`ccbridge store import [--from DIR] [--leave NAME] [--dry-run] [--abort]` (built, step 8a; run on the real state on 27 Dec 2026: 772 tasks, 1,343 jobs and 3,133 messages in 6 s, `store=on` since then; `store off` has run only on copies of a real home); `--from ~/mac-factory` for the Mac's records (that folder is still empty today).
 
 | step | what |
 |---|---|

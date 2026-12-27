@@ -14,6 +14,7 @@ from pathlib import Path
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+from model_args import job_of  # noqa: E402
 from test_tasks import TaskBase  # noqa: E402
 
 from ccbridge import config, jobs, jobtokens, localmodel, stream, tasks, webusage, worker_sandbox  # noqa: E402
@@ -181,15 +182,16 @@ class TestLocalModelStart(LocalBase):
         self.assertIn("max_session_context_tokens=91750", json.dumps(init))
         self.assertEqual(t.data["model"], "local")
 
-    def test_local_model_not_set_up_is_refused_with_one_sentence(self):
+    def test_local_model_not_set_up_goes_to_the_fallback(self):
         self.setup_model(name="")
-        p = self.run_local(check=False)
-        self.assertEqual(p.returncode, 2, p.stdout + p.stderr)
-        self.assertIn("the model `local` is not set up", p.stderr)
-        t, p = self.local_task(check=False)
-        self.assertEqual(p.returncode, 2, p.stdout + p.stderr)
-        self.assertIsNone(t)
-        self.assertEqual((jobs.all_jobs(), self.calls()), ([], []))
+        run = job_of(self.run_local(extra_env={"CCBRIDGE_CLAUDE": str(self.fake)}))
+        t, _ = self.local_task()
+        self.settle_all()
+        t = tasks.resolve(t.id)
+        self.assertEqual((run.meta["model"], [j.meta["model"] for j in t.jobs], len(jobs.all_jobs())), ("haiku", ["sonnet"], 2))
+        for d in (*[j.meta for j in jobs.all_jobs()], t.data):
+            self.assertIn("the model `local` is not set up", d["model_why"])
+        self.assertEqual((t.data["model"], self.calls()), ("sonnet", []))
 
     def test_local_model_only_a_loopback_address(self):
         for url in ("http://192.0.2.7:8000", "https://api.anthropic.com", "http://0.0.0.0:8000",
@@ -307,25 +309,30 @@ class TestLocalModelStart(LocalBase):
 class TestLocalModelEnds(LocalBase):
     """P2: a server that is away or asleep, a run that does not end, the token count."""
 
-    def test_local_model_server_away_fails_to_start_at_once(self):
+    def test_local_model_server_away_starts_on_the_fallback_at_once(self):
         self.away()
         start = time.monotonic()
-        t, p = self.local_task(check=False)
+        t, p = self.local_task()
         self.assertLess(time.monotonic() - start, 60)
-        self.assertNotEqual(p.returncode, 0)
-        self.assertIn(AWAY, p.stdout + p.stderr)
-        self.assertEqual((t.data["status"], t.data["error"]), ("failed_to_start", AWAY))
-        self.assertEqual(jobs.resolve().result["error"], AWAY)
-        self.assertFalse((Path(t.data["beacon_run"]) / "sessions").exists())
-        p = self.run_local(check=False)
-        self.assertEqual((p.returncode, self.calls()), (2, []))
-        self.assertIn(AWAY, p.stderr)
+        self.assertIn(AWAY, p.stdout)
+        self.settle_all()
+        t = tasks.resolve(t.id)
+        self.assertEqual((t.data["model"], t.last_job.meta["model"]), ("sonnet", "sonnet"))
+        self.assertIn(AWAY, t.data["model_why"])
+        j = job_of(self.run_local(extra_env={"CCBRIDGE_CLAUDE": str(self.fake)}))
+        self.settle_all()
+        m = j.meta
+        self.assertEqual((m["model"], self.calls()), ("haiku", []))
+        self.assertIn(AWAY, m["model_why"])
 
     def test_local_model_server_asleep_or_other_model(self):
         self.server.asleep = True
         self.assertIn("asleep or broken (HTTP 503", localmodel.why_not(self.cfg()))
-        t, p = self.local_task(check=False)
-        self.assertEqual(t.data["status"], "failed_to_start")
+        t, _ = self.local_task()
+        self.settle_all()
+        t = tasks.resolve(t.id)
+        self.assertEqual((t.data["model"], t.last_job.meta["model"]), ("sonnet", "sonnet"))
+        self.assertIn("asleep or broken", t.data["model_why"])
         self.assertIn("does not serve other", localmodel.why_not(dict(self.cfg(), support_model_name="other")))
 
     def test_local_model_server_that_hangs_counts_as_away(self):

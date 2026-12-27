@@ -14,6 +14,7 @@ import unittest
 import uuid
 from unittest import mock
 
+from model_args import GIVEN  # noqa: E402
 from term_helpers import ROOT, alive, wait_until
 from test_term_restart import RestartBase
 
@@ -139,7 +140,7 @@ class TestJobSurvivesPane(RestartBase):
         with mock.patch.object(jobs, "_DETACH", "raise SystemExit(3)"), \
                 mock.patch("ccbridge.cli_jobs.find_claude", lambda cfg: str(fake)), \
                 contextlib.redirect_stderr(err), contextlib.redirect_stdout(io.StringIO()):
-            code = cli.main(["run", "--cwd", str(self.repo), "--brief", str(self.tmp / "b.md"), "--no-window"])
+            code = cli.main(["run", *GIVEN, "--cwd", str(self.repo), "--brief", str(self.tmp / "b.md"), "--no-window"])
         self.assertEqual(code, 1)
         self.assertRegex(err.getvalue(), r"\Accbridge: .*the runner did not start \(exit 3\).*\n\Z")
         self.assertEqual([j.meta["status"] for j in jobs.all_jobs()], ["failed"])

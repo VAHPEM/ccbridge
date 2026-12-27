@@ -28,8 +28,8 @@ can become administrator of the machine, as with the group `docker`: that is you
 
 ## A product
 
-    docker build -t localhost:5000/hello:1 hello
-    ./products.sh push hello:1                    # scans it first; the only way into the registry
+    docker build -t localhost:5000/hello:2 hello
+    ./products.sh push hello:2                    # scans it first; the only way into the registry
     ./products.sh up hello hello/values.yaml      # http://hello.localhost:8480
     ./products.sh status                          # all; with a name: one in detail
     ./products.sh logs hello
@@ -51,7 +51,7 @@ the image. What goes up is what was scanned, also when the tag moves meanwhile; 
   `RUN apt-get update && apt-get -y upgrade`), and `docker build --pull --no-cache` runs it anew.
 - **Once a week, and when a big hole is in the news**: `./products.sh holes`. Holes become known after the push; this looks at
   the images that run now, and names those that need a new build. It does not scan images from elsewhere (the database's) and
-  says so. `./products.sh holes hello:1` shows every serious hole of one local image and pushes nothing.
+  says so. `./products.sh holes hello:2` shows every serious hole of one local image and pushes nothing.
 - **An exception**, when a hole cannot be repaired now: a line in the product's own `holes.txt`, with the last day it holds.
   After that day the push stops again. `push` finds the file in the folder beside this script that has the product's name;
   one from elsewhere, or for a name with a `/` in it, is named: `./products.sh push guard:3 ../guard/holes.txt`. An
@@ -75,6 +75,39 @@ the image. What goes up is what was scanned, also when the tag moves meanwhile; 
 
 Grype and its list lie in `~/.local/share/products` (4 GB, up to 9 while it is renewed). Only the list is downloaded; nothing about
 your images goes out, and Grype does not look for new versions of itself.
+
+**A new version** is the same `up` with another `image`. It first copies the database and the files as they are; without a
+good copy there is no new version. Then it waits until the new version is ready, asks its `check`, and says how it ended:
+
+| What happens | What `up` does | Ends with |
+|---|---|---|
+| the new version runs, and its check is content | nothing more | 0 |
+| no copy could be made (the folder is full, the database is broken), or helm refuses | nothing was changed, the old version runs on | 1 |
+| it is not ready within `startWithin` (180 s), or its check fails | the old version comes back, and is asked its check too | 3 |
+| the old version does not run or answers wrong as well; or there was none that ran | it says so and stops: **a person decides** | 4 |
+| it breaks an hour later, is slow, writes wrong data | **nothing notices** | 0 |
+
+What a product must do for that:
+
+- **Only add to its database.** Going back brings the old program, not the old data. A version that removes or renames
+  something leaves the old one with a database it does not know. Remove one version later.
+- **Be ready only when it works**: `health` is a path that answers 200 then, and a change of the database at the start fits
+  into `startWithin`. With `files.path` a product is down from the start of the update until one version is ready.
+- **Have a `check`**: a command of its image that asks the running product, at `APP_URL`, one real question, compares the
+  answer and fails when it is wrong (`hello/app.py` has one). It gets `env` but no `secrets`, reaches the product and
+  nothing else, and has two minutes. Without it, "ready" is all that counts.
+
+**The copies from before a version** lie beside the nightly ones and end in `-before.dump` and `-before.files`; the newest 5 of
+each stay. The version that runs makes them, with its own image. They never come back by themselves, because what was written
+after them would be lost; below is how to do it by hand. Files without `files.dump` are in no copy, and `up` warns. When a broken
+database cannot be copied and the new version is the repair: `up NAME VALUES.yaml --without-copy`. A product that does not run has
+no version to go back to: `up` only goes forward then. A changed `database.image` is not a new version of the product; going
+back from one may need a person.
+
+A lost connection does not stop an `up` half-way: it still asks the check and goes back; `status` shows whether the product
+runs. Of one product only one `up` runs at a time. When no version ever ran there is nothing to copy, and `up` goes on
+without. `secretsRevision` is a checksum of the product's secrets: another value starts the product anew, with copy and
+check. `try/versions.sh` shows all this in a cluster of its own that it throws away.
 
 **Dumps**: every night at 02:10 UTC into `/backup/postgres/products/NAME`, 14 are kept; the one made at take-away is
 never cleaned up. When that last dump fails, nothing is deleted, and the message says how to go on without one. To bring
@@ -316,7 +349,7 @@ and pull requests, and here changes come in by the merge queue: a pull request w
 ([`--platform=local`](https://docs.renovatebot.com/modules/platform/local/)) it makes no branch, needs no key, and still
 [writes a report](https://docs.renovatebot.com/self-hosted-configuration/#reporttype) with versions, dates and digests.
 Renovate calls this mode experimental; its image is pinned, so it can only change when Renovate itself is updated. Its own
-GitHub sources want a key, so `config.json` reads GitHub's public lists of releases (at most seven requests a run). Read on
+GitHub sources want a key, so `config.json` reads GitHub's public lists of releases (at most eight requests a run). Read on
 27 December 2026.
 
 **GitHub's limit.** Without a key GitHub answers 60 requests an hour for the whole machine, and other programs use them too. The
@@ -348,6 +381,7 @@ it says when that is and ends with 1. If a lookup fails because of the limit all
 | helm, `products.sh` | `curl -fsSL https://get.helm.sh/helm-VERSION-linux-amd64.tar.gz \| sha256sum` | `tests.test_products_place_files` | fetched at the next `products.sh up` |
 | Grype, `scan.py` | `curl -fsSL ADDRESS \| sha256sum`, ADDRESS as `URL` there | `tests.test_products_place_scan` | fetched at the next `push` |
 | sops, age, `sealed.py` | the same, ADDRESS as in `TOOLS` there | `tests.test_products_secrets` | fetched at the next use |
+| k3d, `try/versions.sh` | `curl -fsSL ADDRESS \| sha256sum`, ADDRESS as in the script | `tests.test_products_renovate`, then `try/versions.sh` itself | nothing: only the trial uses it |
 | chart of Langfuse, `watch/versions.env` | `helm pull langfuse --repo URL --version VERSION`, then `sha256sum` | `tests.test_products_watch_files`, `..._scripts` | `watch/backup.sh`, then `watch/install.sh` |
 | images in `watch/` | `docker buildx imagetools inspect IMAGE:TAG` shows the digest | the same | the same |
 | Headlamp, `headlamp/headlamp.yaml` | the same; version and digest in the comment at the top, the digest in both `image:` lines | `tests.test_products_headlamp` | `headlamp/headlamp.sh up` |

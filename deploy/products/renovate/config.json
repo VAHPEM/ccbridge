@@ -50,6 +50,10 @@
       "defaultRegistryUrlTemplate": "https://api.github.com/repos/FiloSottile/age/releases?per_page=100",
       "transformTemplates": ["{\"releases\": [$[draft=false and prerelease=false].{\"version\": tag_name, \"releaseTimestamp\": published_at, \"changelogUrl\": html_url, \"digest\": $substringAfter(assets[digest and $contains(name, /-linux-amd64\\.tar\\.gz$/)].digest, \"sha256:\")}]}"]
     },
+    "k3d": {
+      "defaultRegistryUrlTemplate": "https://api.github.com/repos/k3d-io/k3d/releases?per_page=100",
+      "transformTemplates": ["{\"releases\": [$[draft=false and prerelease=false].{\"version\": tag_name, \"releaseTimestamp\": published_at, \"changelogUrl\": html_url, \"digest\": $substringAfter(assets[digest and name=\"k3d-linux-amd64\"].digest, \"sha256:\")}]}"]
+    },
     "headlamp": {
       "description": "The same list also holds its chart and its plugins, under other names. Its registry gives no dates either.",
       "defaultRegistryUrlTemplate": "https://api.github.com/repos/kubernetes-sigs/headlamp/releases?per_page=100",
@@ -103,6 +107,14 @@
       "matchStrings": ["\\nVERSION = \"(?<currentValue>[^\"]+)\"\\nSHA256 = \"(?<currentDigest>[0-9a-f]{64})\""],
       "depNameTemplate": "grype",
       "datasourceTemplate": "custom.grype"
+    },
+    {
+      "customType": "regex",
+      "description": "k3d, for the cluster of try/ that is thrown away",
+      "managerFilePatterns": ["/^deploy/products/.+\\.sh$/"],
+      "matchStrings": ["(?:^|\\n)K3D_VERSION=(?<currentValue>v\\S+)\\nK3D_SHA256=(?<currentDigest>[0-9a-f]{64})"],
+      "depNameTemplate": "k3d",
+      "datasourceTemplate": "custom.k3d"
     },
     {
       "customType": "regex",

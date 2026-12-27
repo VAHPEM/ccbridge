@@ -122,6 +122,7 @@ def _repos_of(st):
     out, table = {}, repoid.table()
     for rid, name in st["repos"].items() if st else ():
         paths = table.clones(table.rows[rid]) if rid in table.rows else []
+        name = name if isinstance(name, str) else f"(a wrong value: {json.dumps(name)})"
         out.setdefault(name, []).append(paths[0] if paths else f"(a repository not on the list: {_clean(rid, 40)})")
     return {k: sorted(v) for k, v in out.items()}
 

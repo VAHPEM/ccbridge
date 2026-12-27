@@ -1430,7 +1430,13 @@ the package's name, a server's address without its path); everything else is lef
 
 Known limits:
 
-- `use` changes the choice only. An open pane or a running job stays on its account until it ends. Its next start uses the new one.
+- A running job ends on the account it has; the next one uses the new account.
+- The repository's open panes go over by themselves within minutes, not at once: a pane finishes its turn first, and waits while you have typed something, a
+  question to you is open, a command runs in the background or ccbridge is paused. Then it starts a new conversation, with a handoff written from the old one
+  when there is one. A pane that stands at the limit of its old account does not wait for that limit's reset. Its card says "changes account when idle".
+- When the new account is not ready for the repository (sign-in, setup, trust, its folder), the pane stays as it is and its card says "account not changed", with
+  the reason. It goes over once that is repaired. Until then it is not restarted for new rules either. With `pane_auto_restart=false` no pane goes over by itself.
+- A Eureka pane billed to the API takes the new account's folder at its next ordinary start.
 - A conversation is never resumed on another account: the pane starts a new one. A job that continues another account's conversation works on a fork.
 - An account that is removed and added again under the same name counts as another one: its old conversations are not resumed.
 - `CLAUDE_CODE_OAUTH_TOKEN` in the settings signs in every account as the same one; `list` says when it is set. Take it out.

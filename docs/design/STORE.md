@@ -266,6 +266,7 @@ A rename, delete, restart or handoff also writes an `events` row.
 | `term/rename.log`, `term/delete.log` | termrepos, termrename, termdelete, termforget | termalias, logs | per rename / delete | - | for ever | file |
 | `term/restarts.jsonl` | termrestart | termrestart | per restart | - | for ever | file |
 | `term/ctx_marks.json` | termctxrestart | termctxrestart | per context restart | - | newest 20 | file |
+| `term/account_waits.json` | termaccount | termaccount | when a pane is held on its account, or no longer | - | with the pane's folder | file |
 | `term/close-<digest>.lock` | termclose | - | per close | - | for ever | file |
 | `term/overrides/<repo>.md` | (Ve) | termlaunch | - | - | for ever | file: a person edits it |
 | `term/deleted/<stamp>/manifest.json`, `term/deleted/<stamp>/sessions.json`, `term/deleted/<stamp>/manifest.restored.json`, `term/deleted/<stamp>/sessions.restored.json` | termdelete, termforget, termback | `repo restore` | per delete | - | for ever | file |

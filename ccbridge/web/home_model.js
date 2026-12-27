@@ -172,6 +172,11 @@
     if (p.state === "needs_you") return "asked " + dur(now - s) + " ago";
     return p.state === "running" ? "at it for " + dur(now - s) : "since " + clock(s, now);
   }
+  /** A plan's state; one that goes on while questions of it wait says so. */
+  function planWord(p) {
+    const w = PLAN_WORD[p.state] || p.state, n = num(p.asks) || 0;
+    return n && p.state !== "needs_you" ? w + ", " + n_(n, "question", "questions") : w;
+  }
   /** "P3 · repo", and who leads it when that pane does not simply carry this plan's name (it leads others too, an Eureka does). */
   function planSub(p) {
     const own = str(p.owner_name).replace(/^✓ /, "");
@@ -210,7 +215,7 @@
     return out.slice(0, max || 9);
   }
 
-  const M = { RANGES, DASH, STATE_WORD, PLAN_WORD, span, hhmm, clock, today, dur, ticks, pct, machine, tiles, lanes, path, at, row, planWhen, planSub, cellWords,
+  const M = { RANGES, DASH, STATE_WORD, PLAN_WORD, planWord, span, hhmm, clock, today, dur, ticks, pct, machine, tiles, lanes, path, at, row, planWhen, planSub, cellWords,
     summary, lanePlan, startedFirst, find, list, fix };
   if (node) module.exports = M; else window.ccbHomeModel = M;
 })();

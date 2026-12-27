@@ -73,9 +73,13 @@ def open_ref(ref):
 
 
 def dial():
-    """`app dial` (`boarddial`): a worker is refused before anything is opened; every error is exit 1 on stderr."""
+    """`app dial` (`boarddial`): a worker and a pane are refused before anything is opened; every error is exit 1 on stderr."""
+    from . import webask
     try:
         orchestrator.refuse_inside_worker()      # it hands out a login to the Terminal tab
+        why = webask.refusal(os.getpid())        # a pane passes the line above; with a login it could answer for Ve
+        if why:
+            raise orchestrator.OrchestratorError(f"refused: {why}")
     except orchestrator.OrchestratorError as e:
         print(f"ccbridge: {e}", file=sys.stderr)
         return 1

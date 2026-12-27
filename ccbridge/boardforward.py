@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
 """The board's side of `/api/term/*` (docs/design/APP-ONLY.md, "The terminal server"): Stop all, Pause and the machine
-(`webterm.FACTORY`) are answered here, for the administrator alone (403); everything else goes to the terminal server of the
+(`webterm.FACTORY`) are answered here, for the administrator alone (403), and Ve's answer to a question (`webask`), because only here
+the process that sends it is at the other end of the socket; everything else goes to the terminal server of the
 **caller's** person (`boardpeople.terminal`, never an address or a name from the request) and its answer comes back byte for byte,
 also a WebSocket.
 
@@ -11,7 +12,7 @@ sent twice. A terminal server that is away: 503 {"error", "terminal": "down"}, a
 import threading
 from urllib.parse import urlsplit
 
-from . import boardpeople, boardsock, term_server, term_start, termws, webterm
+from . import boardpeople, boardsock, term_server, term_start, termws, webask, webterm
 
 HEADERS = ("Content-Length", "Content-Type", boardsock.LOGIN, "Connection", "Upgrade", "Sec-WebSocket-Key", "Sec-WebSocket-Version",
            "Sec-WebSocket-Protocol", "Sec-WebSocket-Extensions")
@@ -25,6 +26,8 @@ def route(h, method, person, head=False):
     path = urlsplit(h.path).path
     if not path.startswith("/api/term/"):
         return False
+    if path == webask.PATH:
+        return webask.route(h, method, person, head)
     if path in webterm.FACTORY:
         if boardpeople.admin(person):
             return webterm.route(h, method, person, head)

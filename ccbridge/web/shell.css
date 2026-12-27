@@ -7,6 +7,18 @@
 --c-ok:#3fb950;--c-run:#e0a526;--c-need:#a68cff;--t-ok:#7fd48b;--t-run:#f0c05a;--t-need:#c4b3ff;
 --p-sans:"IBM Plex Sans",system-ui,-apple-system,"Segoe UI","Noto Sans",sans-serif;--p-mono:"IBM Plex Mono",ui-monospace,SFMono-Regular,Menlo,"DejaVu Sans Mono",monospace;
 --rail:6.4rem;--gap:.8rem}
+/* ---- the one motion: faint to clear, once, for what a person just opened. A list that opens carries `.m-list` and loses it
+   0.3 s after it is clear, else a row that a poll adds would fade in. Nothing else on the board moves. */
+:root{--m-in:130ms;--m-step:20ms}
+@keyframes m-in{from{opacity:0}to{opacity:1}}
+.m-in,.m-list>*{animation:m-in var(--m-in) ease-out both}
+.m-list>:nth-child(2){animation-delay:var(--m-step)}
+.m-list>:nth-child(3){animation-delay:calc(var(--m-step) * 2)}
+.m-list>:nth-child(4){animation-delay:calc(var(--m-step) * 3)}
+.m-list>:nth-child(5){animation-delay:calc(var(--m-step) * 4)}
+.m-list>:nth-child(6){animation-delay:calc(var(--m-step) * 5)}
+.m-list>:nth-child(7){animation-delay:calc(var(--m-step) * 6)}
+.m-list>:nth-child(n+8){animation-delay:calc(var(--m-step) * 7)}
 html{font-size:15px}
 @media (min-width:3200px){html{font-size:20px}}
 /* ---- rail and header */

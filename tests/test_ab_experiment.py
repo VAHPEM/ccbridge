@@ -17,6 +17,7 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import detach  # noqa: E402
 import store_both  # noqa: E402
+from model_args import named  # noqa: E402
 from test_eureka_tasks import EurekaBase  # noqa: E402
 from test_tasks import ROOT  # noqa: E402
 
@@ -46,6 +47,12 @@ sys.exit(cli.main(["ab", "off"]))
 
 
 class TestAb(EurekaBase):
+    def fill(self, argv):
+        """As typed while an experiment that is on sets the model of this task; else with a model like every other test."""
+        sets = [a for a in argv if a.startswith("max_session_context_tokens=")]
+        on = [x for x in ab_experiment.experiments(config.load()) if x.get("enabled") and ab_experiment.sets_model(x)]
+        return argv if on and not sets and not {"--no-ab", "--req", "--after", "--model"} & set(argv) else named(argv)
+
     def only(self, arm):
         """Switch the experiment on with `arm` as its next draw (a block state whose only draw left is `arm`)."""
         self.ok("ab", "on")
@@ -89,7 +96,7 @@ class TestAb(EurekaBase):
             "arms": {"control": {}, "sonnet": {"model": "sonnet"}, "rot100k": {"sets": [ROT]}}})
         t, out, sets = self.made("--set", "verify_timeout=77")
         self.assertNotIn("ab", t.data)
-        self.assertEqual((t.data["model"], t.data["sets"]), ("", ["verify_timeout=77"]))
+        self.assertEqual((t.data["model"], t.data["sets"]), ("opus", ["verify_timeout=77"]))
         self.assertIn(DEFAULT_ROT, sets)
         self.assertNotIn("A/B", out + self.ok("task", "show", t.id))
         self.assertFalse((self.home / "ab").exists())
@@ -102,7 +109,8 @@ class TestAb(EurekaBase):
         self.assertEqual(set(ab), {"experiment", "arm", "assigned", "applied"})
         self.assertEqual((ab["experiment"], ab["arm"]), ("g4-1", arm))
         self.assertRegex(ab["assigned"], r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$")
-        self.assertEqual(len([ln for ln in out.splitlines() if f"arm {arm}" in ln]), 1, out)
+        self.assertEqual(len([ln for ln in out.splitlines() if f"arm {arm}" in ln and not ln.startswith("  model ")]), 1, out)
+        self.assertIn(f"(A/B experiment g4-1: arm {arm})", out)
         return t, sets
 
     def test_ab_assign_control_keeps_todays_behaviour(self):
@@ -193,8 +201,8 @@ class TestAb(EurekaBase):
         self.only("sonnet")
         before = self.state()
         own = "max_session_context_tokens=90000"
-        for more, model, sets in ((("--model", "claude-opus-5-5"), "claude-opus-5-5", []), (("--set", own), "", [own]),
-                                  (("--no-ab",), "", [])):
+        for more, model, sets in ((("--model", "claude-opus-5-5"), "claude-opus-5-5", []), (("--set", own), "opus", [own]),
+                                  (("--no-ab",), "opus", [])):
             with self.subTest(more=more):
                 t, out, _sets = self.made(*more)
                 self.assertNotIn("ab", t.data)
@@ -210,7 +218,7 @@ class TestAb(EurekaBase):
             t = self.newest()
             self.wait_ended(t)
             self.assertNotIn("ab", t.data, flag)
-            self.assertEqual(t.data["model"], "", flag)
+            self.assertEqual(t.data["model"], "opus", flag)
         self.assertEqual(self.state(), before)
 
     def test_ab_ineligible_unit_rules(self):
@@ -477,8 +485,8 @@ class TestAbMulti(TestAb):
         t, _out, _sets = self.made("--set", "verify_timeout=5")    # the orchestrator chose what g9-3's arms set
         self.assertEqual([a["experiment"] for a in t.data["ab_all"]], ["g4-1", "g9-1"])
         self.assertEqual(t.data["sets"], ["verify_timeout=5"])
-        t, _out, _sets = self.made("--model", "opus")              # a chosen model: no experiment at all
-        self.assertEqual(t.data["ab_all"], [])
+        t, _out, _sets = self.made("--model", "opus")              # a chosen model: out of the one whose arm sets it only
+        self.assertEqual([a["experiment"] for a in t.data["ab_all"]], ["g9-1", "g9-3"])
 
     def test_ab_multi_assign_draws_are_independent(self):
         a, b = dict(P1, name="exp-a", block_size=6), dict(P1, name="exp-b", block_size=4)

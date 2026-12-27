@@ -3,7 +3,7 @@
 import os
 import time
 
-from . import (apiday, boardrows, config, digest, eureka_sleep, eureka_store, ext, helper_quiet, jobs, jobtokens, ledgerio, logs, orch_decisions, orch_quiet,
+from . import (api_rest, apiday, boardrows, config, digest, eureka_sleep, eureka_store, ext, helper_quiet, jobs, jobtokens, ledgerio, logs, orch_decisions, orch_quiet,
                orch_reqclose, orch_reqtasks, names, orch_headsup, pause, pause_step, repoid_now, resources, review_need, small_path, stopall, stream, tasks, tmpspace, watch_round)
 from .orch_base import OrchestratorError, ledger_state
 from .orch_tasks import start_task
@@ -51,7 +51,7 @@ def task_view(cfg, t, held=None, queued=None, st=None, info=None):
         arb = "" if bl else "; ".join(x for x in (f"behind {prev} ({levels[prev]})" if prev in levels else "",
                                                   resources.explain(t.id, [], info, cfg, time.time())) if x)
     v = {"after_req": d.get("after_req"), "req": d.get("req"), "holds": holds, "waiting": waiting, "arb": arb,
-         "prio": resources.task_priority(d) if st not in tasks.FINAL else "normal", "mac": bool(d.get("allow_mac")), "desktop": bool(d.get("allow_desktop")), "mast": bool(d.get("mast")), "model": d.get("model") or "", "small": small_path.mark(d), "id": t.id, "title": d.get("title"), "status": st, "repo": os.path.basename(d.get("repo") or ""),
+         "prio": resources.task_priority(d) if st not in tasks.FINAL else "normal", "mac": bool(d.get("allow_mac")), "desktop": bool(d.get("allow_desktop")), "mast": bool(d.get("mast")), "model": d.get("model") or "", "model_why": d.get("model_why") or "", "small": small_path.mark(d), "id": t.id, "title": d.get("title"), "status": st, "repo": os.path.basename(d.get("repo") or ""),
          "worktree": bool(d.get("worktree")), "job": j.id if j else None, "job_status": j.status() if j else None,
          "elapsed": digest.fmt_dur(j.elapsed()) if j else "", "why": (j.result or {}).get("why") if j else None,
          "questions": [], "pending": [], "proposed": [], "problems": [], "ctx": 0, "error": d.get("finish_error") or d.get("error"),
@@ -177,7 +177,7 @@ def _line(v, indent="  "):
             + (f" · job {v['job_status']} {v['elapsed']}" if v["job"] else "")
             + (f" · ctx {v['ctx'] // 1000}k" if v["ctx"] else "")
             + (f" · {jobtokens.short(v['tokens'])}" if v.get("tokens") else "")
-            + (f" · model {v['model']}" if v.get("model") else "") + (v.get("small") or "")    # model "" = Claude Code's own default
+            + (f" · model {v['model']}" + (f" ({v['model_why'][:60]})" if v.get("model_why") else "") if v.get("model") else "") + (v.get("small") or "")    # model "" = Claude Code's own default
             + (" · mac" if v.get("mac") else "") + (" · desktop" if v.get("desktop") else "") + (" · API" if v.get("billing") == "api" else "")   # mac: labhand-mac
             + (" · mast" if v.get("mast") else "")     # --mast: the lab tools go through the Mast gateway
             + (f" · holds {','.join(v['holds'])}" if v["holds"] else "")
@@ -337,10 +337,10 @@ def usage_warning(views):
             + f"; resets {last['usage']['when']}): new jobs would hit the same limit, start none before then")
 
 
-def usage_waits(cfg):
+def usage_waits(cfg, every=None):
     """[{"id", "usage"}] of every task whose live job waits for the usage limit now (`ccbridge doctor`)."""
     out = []
-    for t in tasks.all_tasks():
+    for t in tasks.all_tasks() if every is None else every:
         j, run = t.last_job, t.data.get("beacon_run")
         if run and j and j.meta.get("kind") == "beacon" and t.status() == "running":
             lim = digest.usage_limit(run)
@@ -389,7 +389,7 @@ def _tick_items(cfg, window, only=None, factory=True):
         started += more
     from . import orch_person
     # a live job waiting for the usage limit: a job started now on the same account would hit the same wall
-    walls = apiday.Walls(cfg, usage_waits(cfg))
+    walls = api_rest.Walls(cfg, usage_waits(cfg))
     for t in [] if held else resources.queued_ordered(cfg=cfg):     # arbiter's order; a start re-checks under the lock
         if t.status() != "queued" or (only is not None and not only(t)) or not orch_person.mine(t):
             continue

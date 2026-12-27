@@ -233,7 +233,7 @@ class TermSplitChrome(ServerBase):
             while not (said := js("(document.getElementById('out') || {}).textContent")) and time.monotonic() < end:
                 time.sleep(0.05)
         self.assertEqual(json.loads(said),
-                         {"errs": [], "repos": 1, "cards": ["repo · pane 1"],     # names.owner_label: no plan yet (P49 · T5)
+                         {"errs": [], "repos": 1, "cards": ["1 · free"],     # termpoll.pane_title: no plan yet
                           "menu": ["Claude Code", "Terminal"]})
 
 

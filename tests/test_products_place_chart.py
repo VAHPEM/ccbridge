@@ -5,6 +5,7 @@ import re
 import shutil
 import subprocess
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 PLACE = Path(__file__).resolve().parent.parent / "deploy" / "products"
@@ -116,6 +117,55 @@ class TestRendered(unittest.TestCase):
         self.assertFalse({"StatefulSet", "CronJob", "Job", "Secret", "PersistentVolume"} & {kind for kind, _ in docs})
         self.assertNotIn("DATABASE_URL", docs["Deployment", "app"])
 
+    def test_products_place_chart_without_files_nothing_changes(self):
+        self.assertNotRegex(self.text, r"files|strategy|Recreate|volumeMounts:\n +- \{name: handover")
+
+    def test_products_place_chart_files_get_one_kept_folder_and_one_pod(self):
+        docs = documents(render("hello", "files.path=/data", "files.storage=3Gi").stdout)
+        claim = docs["PersistentVolumeClaim", "files"]
+        for line in ("helm.sh/resource-policy: keep", "accessModes: [ReadWriteOnce]", "storage: 3Gi"):
+            self.assertIn(line, claim)
+        app = docs["Deployment", "app"]
+        for line in ("strategy: {type: Recreate, rollingUpdate: null}", '{name: files, mountPath: "/data"}', "{claimName: files}"):
+            self.assertIn(line, app)
+        self.assertNotIn(("CronJob", "dump-files"), docs)
+        self.assertIn(("CronJob", "dump"), docs)
+
+    def test_products_place_chart_files_are_copied_beside_the_database_or_alone(self):
+        sets = ("files.path=/data", "files.dump={copy,/data}", "env.A=b", "secrets[0].env=K", "secrets[0].secret=mine",
+                "secrets[0].key=k")
+        for database in ("true", "false"):
+            text = render("hello", "database.enabled=" + database, *sets).stdout
+            docs = documents(text)
+            self.assertEqual(1, text.count("hostPath:"))
+            self.assertEqual(database == "true", ("CronJob", "dump") in docs)
+            for one, kind in ((docs["CronJob", "dump-files"], "nightly"), (docs["Job", "dump-files-final"], "final")):
+                self.assertIn("-%s.files" % kind, one)
+                self.assertRegex(one, r'- "copy"\n +- "/data"\n')
+                self.assertIn('{name: "A", value: "b"}', one)
+                self.assertNotRegex(one, "secretKeyRef|DATABASE_URL|serviceAccountName|role: (app|dump)")
+                self.assertIn("automountServiceAccountToken: false", one)
+                self.assertEqual(3, one.count("drop: [ALL]"))
+                self.assertRegex(one, r"(?s)name: wait.*name: copy.*runAsUser: 10001.*  containers:.*name: store")
+                self.assertNotIn("mountPath: /dumps", one[:one.index("  containers:")])      # not for the product's image
+            self.assertIn("helm.sh/hook: pre-delete", docs["Job", "dump-files-final"])
+            self.assertIn('schedule: "10 2 * * *"', docs["CronJob", "dump-files"])
+
+    def test_products_place_chart_files_refuse_a_wrong_folder(self):
+        wanted = {}
+        for path in ("data", "./data", "/", "//", "/data/", "/a/../etc", "/data/..", "/etc", "/etc/guard", "/usr", "/usr/local/x",
+                     "/bin", "/lib64", "/proc", "/sys/x", "/dev", "/run/x", "/var", "/var/lib", "/var/run/x", "/tmp", "/home",
+                     "/handover", "/da ta"):
+            wanted[path] = True
+        for path in ("/data", "/app/data", "/var/lib/guard", "/home/app/.guard", "/etcetera"):
+            wanted[path] = False
+        with ThreadPoolExecutor(4) as pool:
+            done = pool.map(lambda path: render("hello", "files.path=" + path), wanted)
+            refused = {path: one.returncode != 0 and "/files/path" in one.stderr for path, one in zip(wanted, done)}
+        self.assertEqual(wanted, refused)
+        for wrong in ("files.dump={copy}", "files.dump=copy", "files.folder=/data"):          # the first has no path
+            self.assertNotEqual(0, render("hello", wrong).returncode, wrong)
+
     def test_products_place_chart_refuses_mistakes(self):
         for name, value in (("kube-system", "port=1"), ("hello", "databse.enabled=false"), ("hello", "user=0"),
                             ("hello", "image=")):
@@ -151,13 +201,21 @@ class TestFiles(unittest.TestCase):
 
     def test_products_place_chart_files_dump_before_delete(self):
         self.assertIn("helm.sh/hook: pre-delete", self.files["database.yaml"])
-        self.assertIn("persistentVolumeReclaimPolicy: Retain", self.files["database.yaml"])
+        self.assertIn('include "product.dumpsvolume"', self.files["database.yaml"])
+        self.assertIn("persistentVolumeReclaimPolicy: Retain", self.files["_helpers.tpl"].split('define "product.dumpsvolume"')[1])
 
     def test_products_place_chart_schema_knows_every_value(self):
         schema = json.loads((CHART / "values.schema.json").read_text(encoding="utf-8"))
         values = (CHART / "values.yaml").read_text(encoding="utf-8")
         self.assertEqual(set(re.findall(r"(?m)^(\w+):", values)), set(schema["properties"]) - {"global"})
         self.assertFalse(schema["additionalProperties"])
+
+    def test_products_place_chart_the_restore_pod_uses_the_same_image_and_no_rights(self):
+        pod = (PLACE / "files-pod.yaml").read_text(encoding="utf-8")
+        image = re.search(r"(?m)^ +image: (\S+)", pod).group(1)
+        self.assertIn("  image: %s\n" % image, (CHART / "values.yaml").read_text(encoding="utf-8"))
+        for line in ("runAsNonRoot: true", "allowPrivilegeEscalation: false", "drop: [ALL]", "type: RuntimeDefault", "limits: {"):
+            self.assertIn(line, pod)
 
     def test_products_place_chart_images_are_pinned(self):
         values = (CHART / "values.yaml").read_text(encoding="utf-8")

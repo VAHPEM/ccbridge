@@ -33,13 +33,13 @@
       return out;
     }
     const markEl = (m) => el("i", "tsl" + (m.pane ? "" : " sh") + (m.word ? " s-" + (m.word === "needs you" ? "need" : m.word) : ""));
-    /** Under a repo's name, one line per Claude pane it has: its mark, the plan it works on, its number (small). */
+    /** Under a repo's name, one line per Claude pane it has: its mark, its title (number and plan). */
     function paneLines(marks, named) {
       return marks.filter((m) => m.pane && m.word && named[m.pane]).map((m) => {
         const x = named[m.pane], line = el("span", "tpane"), mark = markEl(m);
         mark.setAttribute("aria-hidden", "true");
         line.setAttribute("title", nameTip(x) + "\npane " + m.pane + ": " + m.word);
-        line.append(mark, el("span", "tpln", x.name), el("small", "tno", String(m.pane)));
+        line.append(mark, el("span", "tpln", x.name));
         return line;
       });
     }

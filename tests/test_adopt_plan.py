@@ -8,6 +8,7 @@ import time
 
 import pytest
 
+from model_args import GIVEN  # noqa: E402
 from store_both import BOTH, book, saved, setting
 
 from ccbridge import cli, orch_base, orch_comm, orch_ident, orch_owner, proctree, tasks
@@ -172,7 +173,7 @@ def test_adopt_plan_old_owner_refused_merge_and_review(home, monkeypatch, capsys
     before, n = snap(p, *members), len(tasks.all_tasks())
     qdir = home / "ccb" / "mergeq"
     want = f"ccbridge: refused: plan {p.id} adopted by repoA/p2 at {p.data['adopted']['ts']} (ccbridge plan show {p.id})\n"
-    for argv in (["merge", "enqueue", members[0].id], ["review", "new", members[0].id, "--no-window"],
+    for argv in (["merge", "enqueue", members[0].id], ["review", "new", *GIVEN, members[0].id, "--no-window"],
                  ["review", "apply", members[0].id, "--review", members[1].id, "--no-window"],
                  ["review", "skip", members[0].id, "--why", "a docs-only change"]):
         code, out, err = run(capsys, "--as", "app:old", *argv)

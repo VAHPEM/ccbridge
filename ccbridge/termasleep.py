@@ -222,6 +222,17 @@ def note(key, pane, work):
         print(f"termasleep: note: {type(e).__name__}: {e}", file=sys.stderr)
 
 
+def forget(key, pane):
+    """The start the pane was marked for reached nobody (the usage limit cut its first turn, `termlimit`): no mark."""
+    from . import termrecord
+    try:
+        rid = termrecord.rid(key, pane) if type(pane) is int else None       # an owner's Eureka has no record
+        if (termrecord.read_record().get(rid) or {}).get("woken"):
+            termrecord._edit(lambda r: r.get(rid, {}).pop("woken", None))
+    except Exception as e:  # noqa: BLE001 - one pane's look
+        print(f"termasleep: forget: {type(e).__name__}: {e}", file=sys.stderr)
+
+
 def marked(rec):
     """{record id: pane dir} of the entries of `rec` with a mark (`note`), {} in a pause or Stop all. May raise."""
     from . import config, termsess

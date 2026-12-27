@@ -9,7 +9,7 @@ import time
 
 import pytest
 
-from ccbridge import config, jobs, jobstray, orch_ident, orch_reqbg, procenv, proctree, ptyhost, reqbg_proc, reqbg_stopall, stopall_bg
+from ccbridge import config, jobs, jobstray, orch_ident, orch_reqbg, pause, procenv, proctree, ptyhost, reqbg_proc, reqbg_stopall, stopall_bg
 from test_stopall import env  # noqa: F401  (a fixture)
 
 pytestmark = pytest.mark.skipif(not sys.platform.startswith("linux"), reason="the look at /proc is Linux's")
@@ -174,6 +174,18 @@ def test_one_without_a_command_line_is_waited_for_and_left_alone(look, monkeypat
     with pytest.raises(RuntimeError, match="only just being started.*try again"):
         reqbg_stopall._known(x)
     assert clock.now - 100 >= reqbg_stopall.SETTLE_S
+
+
+def test_a_pause_does_not_keep_a_process_it_never_stopped(look, monkeypatch, clock):
+    """The store away, a process that stays in the middle of its exec: left running, said as an error, not on the list of what Continue starts."""
+    monkeypatch.setattr(procenv, "between", lambda pid: True, raising=False)
+    look({70: (1, 70, T0, "(python3)")}, {})                                # from here on every look sees it
+    monkeypatch.setattr(stopall_bg, "stop", lambda *a, **k: pytest.fail("signalled"))
+    monkeypatch.setattr(reqbg_stopall, "find", lambda cfg=None: reqbg_stopall._by_ps([]))
+    got = pause.pause("cli")
+    assert [e for e in got["errors"] if "pid 70 was left running" in e] and got["counts"]["bg"] == 0
+    assert pause.read()["stopped"]["bg"] == []
+    assert not [e for e in pause.resume("cli")["errors"] if "70" in e]
 
 
 def test_a_real_child_between_fork_and_exec_is_no_second_run(env, tmp_path, monkeypatch):  # noqa: F811

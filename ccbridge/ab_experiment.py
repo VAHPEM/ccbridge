@@ -38,16 +38,21 @@ def _keys(sets):
     return {str(kv).partition("=")[0].strip() for kv in sets or ()}
 
 
+def sets_model(ab):
+    """One of its arms at least sets the model."""
+    return any(a.get("model") for a in ab["arms"].values())
+
+
 def eligible(cfg, model="", sets=(), req=None, after=None, extra=None, no_ab=False):
     """The enabled experiments, in config order, that a task may join: new implementation work whose orchestrator
-    chose neither the model nor anything the experiment's arms set (its `repos` filter: `in_repos`). `model` / `sets`:
-    as given by the caller, before any default. `extra`: a token-audit follow-up's fields."""
-    if no_ab or model or req or after or set(extra or ()) - {"allow_passing", "hold_merge"}:    # marks every task may have
+    chose nothing that the experiment's arms set: a named model keeps it out of one whose arms set the model, not of the
+    others (its `repos` filter: `in_repos`). `model` / `sets`: as given by the caller, before any default. `extra`: a token-audit follow-up's fields."""
+    if no_ab or req or after or set(extra or ()) - {"allow_passing", "hold_merge"}:    # marks every task may have
         return []
     out = []
     for ab in experiments(cfg):
         ours = {ROTATION_KEY}.union(*(_keys(a.get("sets")) for a in ab["arms"].values()))
-        if ab.get("enabled") and not ours & _keys(sets):
+        if ab.get("enabled") and not (model and sets_model(ab)) and not ours & _keys(sets):
             out.append(ab)
     return out
 

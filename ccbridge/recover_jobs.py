@@ -144,7 +144,8 @@ def collect(bt, cfg=None):
             done.append({"task": t.id, "lost_job": j.id, "result": f"skipped: {why}"})
             continue
         cands.append(dict(resources.waiter(d, _started(m), cache, {}), key=t.id, task=t, job=j, kind="task",
-                          holds=list(d.get("holds") or m.get("holds") or [])))
+                          # []: it holds nothing now (`task hold --clear`), whatever its lost job held
+                          holds=list((m if d.get("holds") is None else d).get("holds") or [])))
     for j, m in ([(j, j.meta) for j in jobs.where("status", "lost")] if tasks.on() else []) + jobs.recorded_live():
         if m.get("kind") != "claude" or m.get("task") or _started(m) >= bt:
             continue
@@ -244,7 +245,7 @@ def resume_bare(c, cfg, bt):
         return "claimed"
     if out["c"]["capped"]:
         return "capped"
-    ns = argparse.Namespace(job=j.id, prompt=SESSION_PROMPT, brief=None, title=None, permission_mode=None, model=None,
+    ns = argparse.Namespace(job=j.id, prompt=SESSION_PROMPT, brief=None, title=None, permission_mode=None, model=None, model_why=None,
                             max_budget_usd=None, no_contract=False, no_window=True, wait=None, billing=None)
     try:
         with contextlib.redirect_stdout(io.StringIO()):

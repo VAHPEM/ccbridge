@@ -28,6 +28,7 @@ import time
 from . import config
 
 MARKER, LOCK = "freeze", "freeze.lock"
+OFF = "ccbridge store off"      # `why` of the way back's marker
 WAIT = 30.0                     # seconds the import waits for the writes under way
 POLL = 0.05
 FREE = ("term", "store", "run", "app", "public", "boot.json", "boot.lock", "clean_stop.json", "graph-server.start.json", "graph-server.kick.json",
@@ -81,7 +82,7 @@ def text(m):
     """The one sentence of a refusal."""
     why, since = m.get("why") or "ccbridge store import", m.get("since")
     return (f"refused, nothing was written: `{why}` has frozen ccbridge's state" + (f" since {since}" if since else "") +
-            "; wait until it is done; if it died, run it again or `ccbridge store import --abort`")
+            "; wait until it is done; if it died, run it again" + ("" if why == OFF else " or `ccbridge store import --abort`"))
 
 
 def _refuse(m):
@@ -268,6 +269,8 @@ def hold(why, start_lock=contextlib.nullcontext, wait=None):
             old = marker()
             if old is not None and not _alone(fd, 1.0):
                 raise store.StoreError(f"another `{old.get('why') or 'ccbridge store import'}` is at work (pid {old.get('pid')}): nothing was changed")
+            if old and old.get("why") not in (None, why):
+                raise store.StoreError(f"`{old['why']}` is not finished: end that one first, with the same command; nothing was changed")
             h = Hold(fd, dict(old or {}, who=os.environ.get("USER") or str(os.getuid()), why=why, pid=os.getpid(),
                               since=(old or {}).get("since") or jobs.now_iso(), stage=(old or {}).get("stage")))
             jobs.write_json(_dir() / MARKER, h.marker)
@@ -286,4 +289,4 @@ def doctor_row(row):
     """`doctor`: a marker is there."""
     m = marker()
     if m is not None:
-        row("FAIL", "store import", text(m).partition(": ")[2])
+        row("FAIL", "store off" if m.get("why") == OFF else "store import", text(m).partition(": ")[2])

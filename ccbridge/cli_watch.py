@@ -20,7 +20,7 @@ acked or canceled. With `--task` / `--plan` their other items print as without i
 A watch ends with its starter (`watch_round.Starter`): its parent died, so nobody reads it: one line, exit 0.
 A round that raises prints one `watch: error: ...` line and the watch goes on (R2 C02); `ERROR_MAX` failing rounds in
 a row end it with exit 1. A store that is down (config `store` "on") is said once, ends nothing, `--once` neither. `--rounds N` stops after N rounds (tests, one-shot checks). Line format:
-`<task id>: <event>: <what to do>` (at most `LINE_MAX` characters, one line). The merge queue's results are items
+`<task id>: <event>: <what to do>` (at most `LINE_MAX` characters, one line; `COMMAND_MAX` with a review's command). The merge queue's results are items
 too (`merge_done` / `merge_failed` / `merge_conflict`); a watched task in a queue ends only after its line. So is
 a live pane idle after a turn an API error cut (`termidle.stuck`, kind "pane": `--task / --plan` by repo, as REQ items).
 
@@ -38,15 +38,17 @@ import sys
 import time
 
 from . import cli_rules, config, eureka_role, eureka_sleep, eureka_store as store, jobtokens, orchestrator, pause, \
-    repoid, repoid_now, stopall, tasks, termsess, watch_cursor as wc, watch_round
+    repoid, repoid_now, stopall, tasks, termnext, termsess, watch_cursor as wc, watch_round
 from .store import Down
 
 LINE_MAX = 240
+COMMAND_MAX = 600                        # a line that ends with a `ccbridge review new` command: cut, it could not be run
 ERROR_MAX = 10                           # failing rounds in a row before watch gives up (exit 1)
 
 
 def _cut(text, n=LINE_MAX):
     text = " ".join(str(text).split())
+    n = COMMAND_MAX if "-> ccbridge review new " in text else n
     return text if len(text) <= n else text[:n - 3] + "..."
 
 
@@ -267,6 +269,10 @@ def _round(cfg, task_ids, plan_ids, state, window, out):
         line = event_line(item, sig)
         steps.extend(cli_rules.steps_of(item, sig) if line else ())
         return line
+    free = termnext.event(cfg, state["me"]) if role == "factory" and not halt else None
+    if free:                                    # this pane ended its last plan, and there is another one to take
+        present.add(wc.sig_key(free[0], "nextplan"))
+        entries.append((wc.sig_key(free[0], "nextplan"), "sig", _cut(free[1])))
     concerns = _eureka_filter(all_t, task_ids, plan_ids, plan_of)
 
     def shown(item):

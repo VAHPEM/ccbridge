@@ -14,7 +14,7 @@ import re
 import sys
 import time
 
-from . import config, jobs, names, webparts
+from . import config, jobs, names, plan_links, webparts
 
 EVERY = 10.0                    # seconds between two looks (the loop ticks every 5 s)
 KEEP = 500                      # told ids kept
@@ -46,7 +46,7 @@ def look(root=None, now=None):
     now = time.time() if now is None else now
     recs = [r for r in webparts.records(boardfacts.board_root(root), webparts.Reals()) if r["run"]]
     plans = {r["id"]: r for r in recs if r["run"]["kind"] == "plan"}
-    linked = {tid: p for p, r in plans.items() for tid in r["run"]["links"].values()}
+    linked = {tid: p for p, r in plans.items() for tid in plan_links.ids(r["run"]["links"])}
     asks = {}
     for r in recs:
         q = webask.question(r["d"]) if r["run"]["open"] else None

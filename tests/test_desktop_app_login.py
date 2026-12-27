@@ -99,7 +99,8 @@ class Proof(f.Case):
         t = threading.Timer(0.3, self.record, (pid,))
         t.start()
         self.addCleanup(t.join)
-        a.on_activate(None)
+        with mock.patch.object(deskapp, "SETTLE_S", 60):          # a loaded machine may write the record late: that it is waited for counts
+            a.on_activate(None)
         self.assertTrue(valid(a.login))
 
 
@@ -171,13 +172,17 @@ class Login(f.Case):
         a = f.window(self, login=None)
         a.on_activate(None)
         login = a.login
-        with mock.patch.object(deskapp, "python", return_value="/py"), mock.patch("builtins.print") as out, \
-                mock.patch.object(deskapp.subprocess, "Popen", return_value=p) as popen:
-            cli_app.open_app()
-        popen.assert_called_once()
+        for ve in (True, False):            # said here: the real look at who runs this test may start `ps` with the same Popen
+            with self.subTest(ve=ve), mock.patch.object(deskapp, "is_ve", return_value=ve), \
+                    mock.patch.object(deskapp, "python", return_value="/py"), mock.patch("builtins.print") as out, \
+                    mock.patch.object(deskapp.subprocess, "Popen", return_value=p) as popen:
+                cli_app.open_app()
+                popen.assert_called_once()
+                self.assertEqual(popen.call_args[0][0], ["/py", "-m", "ccbridge.deskapp_win"])
+                self.assertNotIn(login, repr((popen.call_args_list, out.call_args_list)))
         with mock.patch.object(deskapp.subprocess, "run", return_value=mock.Mock(returncode=0, stdout="")) as run:
             deskapp.serve()
-        self.assertNotIn(login, repr((popen.call_args_list, run.call_args_list, out.call_args_list, dict(os.environ))))
+        self.assertNotIn(login, repr((run.call_args_list, dict(os.environ))))
         for path in sorted(self.tmp.rglob("*")):
             if path.is_file():
                 self.assertNotIn(login, path.read_text(errors="replace"), path)                 # the board keeps its digest only

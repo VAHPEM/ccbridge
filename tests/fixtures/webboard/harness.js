@@ -5,7 +5,7 @@ const fs = require("fs");
 const path = require("path");
 
 const IDS = ["crumb", "phead", "nav", "tools", "ctl", "filter", "banner", "page"];
-const ATTR_OK = /^(class|id|role|title|href|type|value|target|rel|data-k|data-fixed|data-act|data-one|max|aria-label|aria-hidden|aria-expanded|aria-current|aria-selected|aria-haspopup|aria-modal|tabindex|disabled|placeholder|autocomplete|autocapitalize|spellcheck|enterkeyhint|aria-pressed|aria-controls|aria-activedescendant|viewBox|preserveAspectRatio|d)$/;
+const ATTR_OK = /^(class|id|role|title|href|type|value|target|rel|data-k|data-fixed|data-act|data-one|max|aria-label|aria-hidden|aria-expanded|aria-current|aria-selected|aria-haspopup|aria-modal|tabindex|disabled|placeholder|autocomplete|autocapitalize|spellcheck|enterkeyhint|aria-pressed|aria-checked|aria-controls|aria-activedescendant|viewBox|preserveAspectRatio|d)$/;
 
 /** Like the browser's NodeList: indexable, length, forEach, iterable; no map / filter. */
 class NodeList {
@@ -264,7 +264,7 @@ async function boot(opts) {
   const loadTerm = opts.term ? async () => ({ createTerm: (env) => { termEnv = env; return { host: doc.createElement("div"), show() {}, hide() {} }; } })
     : opts.loadTerm;
   const app = board.createApp({ loadTerm, document: doc, window: win, fetch: srv.fetch, setTimeout: timers.setTimeout,
-    clearTimeout: timers.clearTimeout, now: opts.now || (() => NOW), control: opts.control, home: opts.home, copy: opts.copy, loadPlans: opts.loadPlans, loadMachine: opts.loadMachine });
+    clearTimeout: timers.clearTimeout, now: opts.now || (() => NOW), control: opts.control, home: opts.home, copy: opts.copy, accounts: opts.accounts, accountsApi: opts.accountsApi, loadPlans: opts.loadPlans, loadMachine: opts.loadMachine });
   app.start();
   await settle();
   const $ = (id) => doc.getElementById(id);

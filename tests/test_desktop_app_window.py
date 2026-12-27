@@ -413,7 +413,7 @@ class Command(f.Case):
     def test_desktop_app_window_command_starts_a_process_of_its_own(self):
         os.environ.update(WAYLAND_DISPLAY="wayland-0", CLAUDE_X="1")
         p = mock.Mock(**{"wait.side_effect": subprocess.TimeoutExpired("x", 3)})
-        with mock.patch.object(deskapp, "python", return_value="/py"), \
+        with mock.patch.object(deskapp, "python", return_value="/py"), mock.patch.object(deskapp, "is_ve", return_value=True), \
                 mock.patch.object(cli_app.orchestrator, "refuse_inside_worker"), \
                 mock.patch.object(cli_app.subprocess, "Popen", return_value=p) as popen, mock.patch("builtins.print"):
             self.assertEqual(self.app(), 0)
@@ -524,7 +524,8 @@ class Pages(f.Case):
         os.environ["CCBRIDGE_KILL_TAG"] = "t"
         said = "WAYLAND_DISPLAY=wayland-0\nDISPLAY=:0\nSECRET=x\nXAUTHORITY=/run/user/1/.x\n"
         p = mock.Mock(**{"wait.return_value": 0})
-        with mock.patch.object(deskapp, "python", return_value="/py"), mock.patch("ccbridge.termnotify.bus", return_value="unix:path=/b"), \
+        with mock.patch.object(deskapp, "is_ve", return_value=True), \
+                mock.patch.object(deskapp, "python", return_value="/py"), mock.patch("ccbridge.termnotify.bus", return_value="unix:path=/b"), \
                 mock.patch.object(deskapp.subprocess, "run", return_value=mock.Mock(stdout=said)) as asked, \
                 mock.patch.object(deskapp.subprocess, "Popen", return_value=p) as popen, mock.patch("builtins.print"):
             self.assertEqual(cli_app.open_app("#/r/p"), 0)

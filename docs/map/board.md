@@ -368,6 +368,14 @@ the Map page: `map_counts(since, until, root, plan)` (shape: module docstring; N
 - `POST /api/term/machine {"op": "sleep" | "wake"}` behind `webterm.route`'s checks: vLLM's `/sleep?level=1` / `/wake_up` at config `support_model_url`.
 - `state(base)` for the Services block. 409 with the reason: no sleep mode, no model set up, requests under way or their number unknown (sleep), another change running, no effect; 502: no answer
 
+## `ccbridge/webterm_accounts.py` / `ccbridge/web/accounts.js`
+
+- `/api/term/accounts` (shapes: the module docstring; "Claude accounts" in ARCHITECTURE.md): GET for any login, POST (`preview`, `change`) only for the window's (`termauth.may_switch`).
+- The change is `cli_account.switch`, the body of `ccbridge account use`; each repository answers for itself.
+- `accounts.js` (window.ccbAccounts): `ask` (the one question, from the preview), `asker` (the buttons of "Needs you", a tick box per repository), `table` (the Machine page's list).
+- `term_accounts.js`: the account's name on a repository's row and its menu; nothing with one account.
+- Tests `tests/test_web_accounts.py`
+
 ## `ccbridge/web/board*.js`
 
 - the board's scripts, each <= 500 lines: classic deferred `<script>` tags in `index.html`'s order (no ES modules: the node tests `require` the same files, and `term*.js` are classic too), sharing

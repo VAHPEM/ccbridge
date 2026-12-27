@@ -323,7 +323,7 @@ header: model / effort `<select>`s (saved via `/api/term/prefs`, one save at a t
 unknown" when unrecorded, hidden when the pane is not running or the server sends no `started`). The page never sends
 input on its own (review R2 D01: a slash command + Enter can answer a permission dialog). A choice in a stopped pane
 only shows "applies at the next start"; in a running pane that was started with something else, `onChoice` asks in
-the page "Restart <pane> with <model>? The conversation continues." and on yes stops and starts it (`fresh` false: the
+the page "Restart <pane> with <model>? The conversation continues." (`talkOf`: with `rules.moves` a new one begins) and on yes reads the state again (`readState`; asked once more when `moves` became true, as Restart and the Eureka page's do), stops and starts it (`fresh` false: the
 same session is resumed). On no (or a pane mid start / stop) the `.thint` row shows `/model x` / `/effort x` with a
 Copy button (`copyText`: `env.clipboard` or `navigator.clipboard`) and the choice applies at the next start; the row
 hides at the next start. A newer choice, an ended pane or a start made meanwhile cancels the restart (tests
@@ -796,6 +796,19 @@ REQ-16 measured the flow (237 tasks) and cut only waiting, never a check step (C
     left to the orchestrator, never retried.
   - Seen: decisions.md `by rule: <what> (instead of waiting for <command>)`, a board / tick / watch item with the signal
     `auto:next:<task>:<key>` for 60 min, and on the board `by rule, <when>: <what>` before it happens. Tests `test_next_step.py`.
+- **A plan's step closes and opens by rule** (`plan_rule`, `plan_own`), whatever config `next_step` says; a Pause and Stop all hold it
+  (asked again under the lock and before each step).
+  - When: a task of the step is done and none is open (an abandoned one does not count; a dossier that cannot be read counts as open;
+    a commit merged into no branch, from a detached HEAD, keeps the step open: record `unmerged`, said once;
+    a finish run again records the commit that the cut-off one made, `worktree.own_head`).
+    `finished` in the round the task ends, `sweep` at each tick. Actor `orchestrator`, never `human`.
+  - At most once: one process at a time under the plan's `step.lock` (as above: a command by hand goes first), and the record `step_rule`
+    in the plan's task.json: the rule acts only when a tied task is not in the record's `tasks`; `claimed` is a process that died in it,
+    and its step is finished, unless a person opened it since. `plan link --clear` drops the step's record. So what a person closed, reopened (`by_a_person`) or abandoned stays until a new task is tied.
+    A task taken out again does not count as one: `by_a_person` looks only at ties whose task is still in `links`.
+  - A `verify:` runs in a detached process, in the plan's folder, only when that is on the tasks' base branch and holds their commits
+    (`_not_in_main`); else the step waits and says why. A red check is not repeated until another task finishes or the check changes.
+  - Seen: decisions.md `by rule: ...`, a board item `auto:step:<plan>:<step>:<ts>` for 60 min. Tests `test_plan_steps_rule.py`.
 - **Into the queue by rule** (`next_merge`, `next_shadow`, `merge_marks`): for a settled task that no rule above has a step for, with
   `next_step` = `all` or `shadow`.
   - The round (`turn`): the answer of `merge_rule.why_not` is kept in task.json `next_merge` with a digest of all it was made from
@@ -1564,7 +1577,16 @@ The full short form of rules that `.claude/rules/` (or CLAUDE.md) states with le
 - **`use` frees what only waits.** The only stop follows Ve's own `use`, of the jobs named before the typed word: beacon's record says the limit now, the event is
   younger than the job, looked at again under the job's lock. Not in a pause or Stop all, not when the new account could not start.
 
-Tests: `tests/test_accounts.py`, `tests/test_account_panes.py`, `tests/test_account_limits.py`.
+- **The app's change** (`webterm_accounts`, `/api/term/accounts`) is the same function as the command's, `cli_account.switch`. A login may do it only with the mark
+  `accounts` in its record. Only the window asks for it (`deskapp.mint`), and only when the strict check held as its process began (`deskapp.is_ve`: later its starter
+  is gone) and holds still. `start_window` hands on what it saw itself (`NOT_VE`), which can only deny. A login of `app dial`, of `eureka_pane`, with a `ttl`,
+  or without the mark reads and is refused at POST (403).
+- **What the page sends** is what it showed: the account's id (a name used again is refused) and the ids of the waiting jobs. Repositories are keys of the Terminal's list, never paths.
+- **The preview** asks for each pane's own folder whether the account can start there (`held`), as `termaccount.look` does later. A freed task that is only queued is a note, never counted as continued.
+- **What a restart does to the conversation**: before it `termaccount.moves` (the questions of both pages), after it started.json's `talk`, only of a file that this start wrote (`termrecord.stamp`).
+- **The email** is read for the GET's answer alone: in no file, log, event, error or other answer.
+
+Tests: `tests/test_accounts.py`, `tests/test_account_panes.py`, `tests/test_account_limits.py`, `tests/test_web_accounts.py`.
 
 ## API billing: share and limit
 

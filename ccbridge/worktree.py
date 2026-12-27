@@ -302,6 +302,11 @@ def own_commits(repo, branch, base):
         return None
 
 
+def own_head(repo, branch, base):
+    """The newest commit of `branch` when it has commits of its own (`own_commits`), else None."""
+    return git(["rev-parse", "--verify", f"refs/heads/{branch}"], repo).stdout.strip() if own_commits(repo, branch, base) else None
+
+
 def remove_clean(repo, wt_path, branch):
     """Remove a worktree that holds nothing uncommitted and delete its branch. `git worktree remove` without
     --force re-checks that it is clean (refuses on any tracked or untracked change), so work that appeared

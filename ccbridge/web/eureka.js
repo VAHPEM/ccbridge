@@ -215,7 +215,7 @@
       rows.push({ repo, pid: x.pid, owner: isStr(x.owner) ? str(x.owner, 200) : null, label, name: str(x.name, 300).trim() || label,
         state: STATES.includes(x.state) ? x.state : "exited", why: str(x.waiting, 1000), asleep: x.asleep === true, mark: x.state === "waiting" && MARKS.includes(x.mark) ? x.mark : null,
         running: list(x.running).filter(isStr).slice(0, 20).map((n) => str(n, 120)), launched: isNum(x.launched) && x.launched > 0 ? x.launched : null,
-        turn: isNum(x.turn) && x.turn > 0 ? x.turn : null, reqs, current: str(x.current, 40) || null, currentLabel: str(x.current_label, 200) });
+        turn: isNum(x.turn) && x.turn > 0 ? x.turn : null, reqs, current: str(x.current, 40) || null, currentLabel: str(x.current_label, 200), moves: x.moves === true });
     }
     const m = isObj(j) && isObj(j.memory) ? j.memory : {};
     return { max: isObj(j) && Number.isInteger(j.max) && j.max > 0 ? j.max : 6, memory: { ok: typeof m.ok === "boolean" ? m.ok : null, why: str(m.why) },
@@ -492,13 +492,34 @@
       try { ok = await E.A.ask(text, word); } finally { p.checking = false; if (E.A.alive(p)) { E.A.paint(p); paintStop(p.cardOf); } }
       return ok && E.A.alive(p) && !p.busy;
     }
+    /** The pane's row read again after a "yes"; null: do not go on (the card says why when it is still there). */
+    async function rowNow(p) {
+      let row = null, why = "it is gone";
+      p.checking = true;
+      E.A.paint(p); paintStop(p.cardOf);
+      try { row = await readRow(p); } catch (e) { why = "its state could not be read: " + String(e && e.message || e); }
+      p.checking = false;
+      if (!E.A.alive(p)) return null;
+      E.A.setMsg(p, row ? "" : "Not restarted: " + why);
+      E.A.paint(p); paintStop(p.cardOf);
+      return p.busy ? null : row;
+    }
     async function onRestart(p) {
       const c = p.cardOf;
       if (!c || p.busy || p.checking || (p.state !== "running" && p.state !== "exited")) return;
-      const r = c.row, cur = r.current ? r.reqs.find((q) => q.id === r.current) : null;
-      const text = "Restart " + r.name + " now? " + (p.state !== "running" ? "It has exited: it starts again with the same conversation."
-        : (cur ? "It works on " + cur.id + ". The restart cuts that off;" : "ccbridge sees no question in work; a turn that runs is cut off;") + " the conversation continues.");
-      if (await sure(p, text, "Restart") && await E.A.restartEureka(p) && p.term) E.A.reattach(p);
+      const textOf = (r) => {
+        const cur = r.current ? r.reqs.find((q) => q.id === r.current) : null;
+        return "Restart " + r.name + " now? " + (p.state !== "running" ? "It has exited and starts again; " + E.L.talkOf(r) + "."
+          : (cur ? "It works on " + cur.id + ". The restart cuts that off;" : "ccbridge sees no question in work; a turn that runs is cut off;") + " " + E.L.talkOf(r) + ".");
+      };
+      for (let r = c.row; ;) {
+        if (!(await sure(p, textOf(r), "Restart"))) return;
+        const now = await rowNow(p);                          // its account may have changed since the question was made
+        if (!now) return;
+        if (r.moves || !now.moves) break;                     // a "yes" to "it continues" is none to a new conversation
+        r = now;
+      }
+      if (await E.A.restartEureka(p) && p.term) E.A.reattach(p);
       if (E.A.alive(p)) paintStop(c);
     }
     async function onStop(p) {
@@ -521,9 +542,13 @@
       A.paint(p); paintStop(c);
       pollPanes();
     }
-    /** A dropped socket's reconnect (term_conn): the pane's row, read again. */
+    /** The pane's row as the server has it now, or undefined. */
+    async function readRow(p) {
+      return normalizePanes(await E.A.api("GET", "/api/term/eurekas?repo=" + encodeURIComponent(p.key))).rows.find((x) => x.pid === p.def.pane);
+    }
+    /** A dropped socket's reconnect (term_conn). */
     async function eurekaState(p) {
-      const r = normalizePanes(await E.A.api("GET", "/api/term/eurekas?repo=" + encodeURIComponent(p.key))).rows.find((x) => x.pid === p.def.pane);
+      const r = await readRow(p);
       return { state: r ? r.state : "stopped", exit_code: null };
     }
 

@@ -283,12 +283,12 @@ class Facts:
             else:
                 at[t["id"]] = [n["id"]]
                 out.append((t, at[t["id"]], n))
-        self.waves[plan["id"]] = {n["id"]: int(m[1]) for n in webread.problems(g) for m in [WAVE.match(_s(n.get("title")))] if m and not n.get("parent")}
         impl = {tid for tid in self.reviews if tid in self.of_task}
         for t in self.children.get(plan["id"], ()):
             if t["id"] not in at and _s(self.data.get(t["id"], {}).get("review_of")) not in impl:
                 at[t["id"]] = []
                 out.append((t, [], None))
+        self.waves[plan["id"]] = {n["id"]: int(m[1]) for n in webread.problems(g) for m in [WAVE.match(_s(n.get("title")))] if m and not n.get("parent")}
         return out
 
     def step(self, plan, n):

@@ -165,7 +165,7 @@ class Plans(plans_page.PlansBase):
           const o = {}, project = %s, body = R["/api/plan/t-plan.json"].body;
           for (const [k, h] of [["plan", "/plan/t-plan"], ["alone", "/run/t-alone"], ["review", "/run/t-r"]]) {
             visit("#/r/" + project + h); await w.settle();
-            o[k] = {title: h2(), text: w.text(panel()), rows: panel().findAll((e) => e.hasClass("pl-wait")).length};
+            o[k] = {title: h2(), id: panel().findAll((e) => e.tagName === "H2")[0].getAttribute("title"), text: w.text(panel()), rows: panel().findAll((e) => e.hasClass("pl-wait")).length};
           }
           visit("#/r/" + project + "/plan/t-plan"); await w.settle(); o.bars = panel().findAll((e) => e.hasClass("pl-gapbar")).length;
           const x = body.tasks.find((t) => t.id === "t-x"), a = body.tasks.find((t) => t.id === "t-a"), was = a.state; x.state = "needs_you"; x.why = "?";
@@ -174,7 +174,8 @@ class Plans(plans_page.PlansBase):
           return o;""" % json.dumps(project))
         self.assertEqual([out[k]["title"] for k in ("plan", "alone", "review")], ["The <b>first</b> task", "No plan here", "Review t-a"])
         for k, tid in (("plan", "t-a"), ("alone", "t-alone"), ("review", "t-r")):
-            for want in (tid, project, "Criteria", "Worked", "Tokens"):
+            self.assertIn(tid, out[k]["id"], k)
+            for want in ("Criteria", "Worked", "Tokens"):
                 self.assertIn(want, out[k]["text"], k)
             self.assertGreater(out[k]["rows"], 0, k)
         self.assertGreater(out["bars"], 5)
@@ -183,6 +184,38 @@ class Plans(plans_page.PlansBase):
         self.assertIn("it shows the plan", out["full"])
         self.assertEqual(out["moved"], "Another task")
 
+
+    def test_first_visit_an_older_server_without_the_list_leaves_no_bars(self):
+        """Before the answer the numbers have a bar; a server that does not know the address (404) will never fill it: "–" as ever."""
+        out = finder_page("""
+          const bars = () => w.all((e) => e.hasClass("pl-gapbar")).length;
+          const done = {bars: bars(), text: w.text(w.all((e) => e.hasClass("pl-prow") && e.tagName === "A")[0])};
+          w.page.unmount();
+          const v = D.world("#/plans", R); v.host = v.doc.createElement("div"); v.doc.body.append(v.host);
+          const g = v.srv.fetch; v.env.fetch = (p, o) => (p === "/api/plans.json" ? new Promise(() => {}) : g(p, o));
+          P.create(v.env).mount(v.host); await v.settle();
+          return {done, before: v.all((e) => e.hasClass("pl-gapbar")).length};""", "#/plans")
+        self.assertGreater(out["before"], 0)
+        self.assertEqual(out["done"]["bars"], 0)
+        for want in ("no tasks yet", "worked –", "tokens –", "reviews –"):
+            self.assertIn(want, out["done"]["text"])
+
+    def test_first_visit_a_step_with_two_tasks_has_both_rows(self):
+        """`links` names a step's task as text or, from the second on, as a list: before the plan's answer each task is a row, none is "no task yet"."""
+        runs = self.get("/api/runs.json")
+        out = run_js("""
+          const B = (require(%s), require(%s), require(%s)), n = B.normalizeRuns(%s, null), plan = n.runs.find((r) => r.id === "t-plan");
+          const rows = async (links) => {
+            const one = Object.assign({}, n, { runs: n.runs.map((r) => (r === plan ? Object.assign({}, r, { links, steps: {} }) : r)) });
+            const w = D.world("#/r/" + plan.project + "/plan/t-plan", {}), host = w.doc.createElement("div"); w.doc.body.append(host);
+            w.env.fetch = () => new Promise(() => {});
+            P.create(w.env).mount(host, { runs: () => one, eureka: () => null, poll: async () => {} }); await w.settle();
+            return w.all((e) => e.hasClass("pl-row") && e.tagName === "A").map((a) => a.getAttribute("href").split("/").pop());
+          };
+          return { text: await rows({ P1: "t-a", P2: "t-x" }), list: await rows({ P1: ["t-a", "t-x"] }), one: await rows({ P1: ["t-a"], P2: ["t-x"] }) };""" % (
+            *(json.dumps(str(plans_page.HERE.parent / "ccbridge" / "web" / f)) for f in ("board_data.js", "board_model.js", "board_base.js")), json.dumps(runs)))
+        self.assertEqual(out["text"][:2], ["t-a", "t-x"])
+        self.assertEqual((out["list"], out["one"]), (out["text"], out["text"]))
 
     def test_first_visit_waves_stand_in_their_place_before_the_answer(self):
         """From the list to a plan: the list's answer names each step's wave, so the panel is there at once with its columns and boxes, and

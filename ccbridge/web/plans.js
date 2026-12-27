@@ -411,10 +411,12 @@
       const of = new Map(B.tasksOfPlan(S.n.runs, plan).filter((t) => t.kind !== "review").map((t) => [t.id, t])), at = new Map(), tasks = [];
       const steps = [...new Set(Object.keys(plan.steps).concat(Object.keys(plan.links)))].filter((k) => !k.includes("."));
       for (const k of steps) {
-        const t = of.get(plan.links[k]);
-        if (!t) tasks.push(Object.assign({}, BARE, { id: null, steps: [k], ref: plan.steps[k] || k, title: "", repo: plan.project, state: "waiting", why: "" }));
-        else if (at.has(t.id)) at.get(t.id).push(k);
-        else { at.set(t.id, [k]); tasks.push(rowOf(t, at.get(t.id))); }
+        const tied = [].concat(plan.links[k] || []).map((id) => of.get(id)).filter(Boolean);       // one task as text, or a list
+        if (!tied.length) tasks.push(Object.assign({}, BARE, { id: null, steps: [k], ref: plan.steps[k] || k, title: "", repo: plan.project, state: "waiting", why: "" }));
+        for (const t of tied) {
+          if (at.has(t.id)) at.get(t.id).push(k);
+          else { at.set(t.id, [k]); tasks.push(rowOf(t, at.get(t.id))); }
+        }
       }
       for (const t of of.values()) if (!at.has(t.id)) tasks.push(rowOf(t, []));
       return { sketch: true, id: plan.id, tasks };
@@ -683,7 +685,6 @@
       const title = t ? t.title : g.title;
       const review = !!((run && run.kind === "review") || (d && d.review_of));
       const out = [el("div", "pl-sh", t && t.ref ? mono(t.ref, "pl-no") : null, tip(el("h2", "", title), id), review ? el("span", "pl-chip", "review") : null, traceLink(run))];
-      if (run) out.push(el("p", "pl-mu", mono(run.id), " · ", tip(el("span", "", run.project), shortHome(run.repo)), " · " + (run.job || !run.open ? "started " : "created ") + (fmtWhen(run.created, now()) || "–")));
       if (run && run.model) out.push(el("p", "pl-mu", "Model: " + run.model + " · " + run.modelWhy));
       if (t) out.push(el("p", "pl-say", dot(t.state), el("b", "", stateWord(t)), " ", saying(t)));
       if (t && quiet(t)) out.push(el("p", "pl-mu", "Nothing recorded: " + quiet(t) + (t.quiet.step ? ", at: " + t.quiet.step : "")));
@@ -972,7 +973,7 @@
       out.push(attr(el("div", "pl-prow pl-hrow", ...["No.", "Plan", "Tasks", "Worked", "Tokens", "Reviews", title === "Open plans" ? "Started" : "Ended"].map((x) => el("span", "", x))), { "aria-hidden": "true" }));
       const [rows, more] = cut(name, list, ROWS), needs = B.needsByRun(n.needs);
       for (const r of rows) {
-        const s = by.get(r.id), open = !s && !doc_(PLANS), asks = (needs.get(r.id) || 0) + B.tasksOfPlan(n.runs, r).reduce((a, t) => a + (needs.get(t.id) || 0), 0);
+        const s = by.get(r.id), open = !s && !(S.cache.get(PLANS) || {}).status, asks = (needs.get(r.id) || 0) + B.tasksOfPlan(n.runs, r).reduce((a, t) => a + (needs.get(t.id) || 0), 0);
         const a = tip(link(runRoute(r), "pl-prow"), r.id);
         a.append(mono(r.ref || "–", "pl-no"), el("span", "pl-name", el("span", "", stripTitle(r.title)), asks ? (s && s.goes_on ? el("span", "pl-chip need", "running, " + asks + (asks === 1 ? " question" : " questions")) : el("span", "pl-chip need", asks + (asks === 1 ? " needs you" : " need you"))) : null, r.orphan ? tip(el("span", "pl-chip", "no owner"), adoptHint(r)) : null,
           el("small", "", [r.project, r.total !== null ? (r.done || 0) + " of " + r.total + " steps" : "", r.owner ? "run by " + r.owner : "", r.open && r.next ? "next: " + r.next : "", r.open ? "" : words(r.status)].filter(Boolean).join(" · "))),

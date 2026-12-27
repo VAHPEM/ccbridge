@@ -42,10 +42,17 @@ SETUP = """
   };
   const rows = (t) => t.all((e) => e.hasClass("pl-rrow"));
   const row = (t, name) => rows(t).find((r) => r.findAll((e) => e.tagName === "A").some((a) => a.textContent === name));
+  /** The button of the repository whose facts are open: its key is rx:<mode>:<name>:<term_key>:<folder>, one only. */
+  const action = (t, name) => {
+    const own = new RegExp("^rx:(.*:)?" + name + "(:|$)");
+    const l = t.all((e) => own.test(e.getAttribute("data-k") || ""));
+    if (l.length > 1) throw new Error(l.length + " buttons of " + name);
+    return l[0];
+  };
   /** Open the row's facts; its "Delete …" / "Remove from list…" button (undefined: it has none). */
   const control = async (t, name) => {
     await t.press(row(t, name).byClass("pl-fold")[0]);
-    return t.byKey("rx:" + name);
+    return action(t, name);
   };
   const openDlg = async (t, name) => { await t.press(await control(t, name)); };
   const dlg = (t) => t.doc.body.byClass("rdlg")[0] || null;
@@ -78,6 +85,32 @@ class TestBoardRepoDelete(unittest.TestCase):
         self.assertEqual(out["calls"][1], ["delete", {"repo": "0123456789ab", "confirm": "ccbridge"}])
         self.assertFalse(out["open"])
         self.assertEqual(out["hash0"], out["hash"])             # no navigation, the Terminal tab is not opened
+
+    def test_repo_delete_two_folders_of_one_name(self):
+        """Each folder's button asks about its own folder, also after the two changed places in the list."""
+        out = run_js(SETUP + """
+          const {t, calls} = await boot(), body = t.routes["/api/runs.json"].body, one = body.repos[0];
+          const other = Object.assign({}, one, {repo: "/Users/ve/other/ccbridge", term_key: "ba9876543210", runs: 0});
+          const list = async (...first) => {
+            t.routes["/api/runs.json"] = {status: 200, body: Object.assign({}, body, {repos: first.concat(body.repos.slice(1))})};
+            await t.timers.fire(); await t.settle();
+          };
+          await list(one, other);
+          for (const i of [0, 1]) await t.press(rows(t).filter((x) => /^ccbridge/.test(x.textContent))[i].byClass("pl-fold")[0]);
+          const keys = () => t.all((e) => /^rx:/.test(e.getAttribute("data-k") || "")).map((e) => e.getAttribute("data-k"));
+          const ask = async () => {
+            const out = [];
+            for (const k of keys()) { calls.length = 0; await t.press(t.byKey(k)); out.push(calls.map((c) => c[1])); await t.press(btn(t, "Cancel")); }
+            return out;
+          };
+          const first = keys(), before = await ask();
+          await list(other, one);
+          return {first, second: keys(), before, after: await ask()};
+        """)
+        a, b = [{"repo": "0123456789ab"}], [{"repo": "ba9876543210"}]
+        self.assertEqual(len(set(out["first"])), 2, out["first"])
+        self.assertEqual(out["second"], out["first"][::-1])
+        self.assertEqual((out["before"], out["after"]), ([a, b], [b, a]))
 
     def test_repo_delete_refusal_and_no_login(self):
         out = run_js(SETUP + """
@@ -125,7 +158,7 @@ class TestBoardRepoDelete(unittest.TestCase):
           const marks = ["mast", "labhand"].map((n) => row(t, n).byClass("pl-chip").map((c) => c.textContent).filter((s) => /folder/.test(s)));
           const labels = [];
           for (const n of ["ccbridge", "labhand", "mast"]) labels.push((await control(t, n)).textContent);
-          await t.press(t.byKey("rx:mast"));
+          await t.press(action(t, "mast"));
           const shown = ps(t);
           t.routes["/api/runs.json"].body.repos.splice(1, 1);
           await t.press(btn(t, "Remove from list")); await t.timers.fire(); await t.settle();

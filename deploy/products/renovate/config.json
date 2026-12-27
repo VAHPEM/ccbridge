@@ -1,0 +1,191 @@
+{
+  "description": "What Renovate looks for in deploy/products, and where. renovate.py runs it; it can write nowhere but its report.",
+  "platform": "local",
+  "dryRun": "lookup",
+  "onboarding": false,
+  "requireConfig": "ignored",
+  "reportType": "file",
+  "reportPath": "/out/report.json",
+  "enabledManagers": ["custom.regex"],
+  "minimumReleaseAge": "14 days",
+  "minimumReleaseAgeBehaviour": "timestamp-required",
+  "internalChecksFilter": "strict",
+  "separateMajorMinor": true,
+  "pinDigests": true,
+  "fetchChangeLogs": "off",
+  "packageRules": [
+    {
+      "description": "Every minor version is offered apart, so that none is jumped over. +k3s2 is newer than +k3s1.",
+      "matchDepNames": ["k3s"],
+      "versioning": "regex:^v(?<major>\\d+)\\.(?<minor>\\d+)\\.(?<patch>\\d+)\\+k3s(?<build>\\d+)$",
+      "separateMinorPatch": true,
+      "separateMultipleMinor": true
+    },
+    {
+      "description": "Only the lines kept for a year (lts: March and August), as the pinned one: https://clickhouse.com/docs/faq/operations/production",
+      "matchDepNames": ["clickhouse/clickhouse-server"],
+      "allowedVersions": "/^\\d+\\.(3|8)\\./"
+    }
+  ],
+  "customDatasources": {
+    "k3s": {
+      "description": "GitHub's public list of releases, read without a key: Renovate's own github datasources ask for one.",
+      "defaultRegistryUrlTemplate": "https://api.github.com/repos/k3s-io/k3s/releases?per_page=100",
+      "transformTemplates": ["{\"releases\": [$[draft=false and prerelease=false].{\"version\": tag_name, \"releaseTimestamp\": published_at, \"changelogUrl\": html_url, \"digest\": $substringAfter(assets[digest and name=\"k3s\"].digest, \"sha256:\")}]}"]
+    },
+    "helm": {
+      "description": "The programs are not on GitHub, so there is no sum here; renovate.py reads it from get.helm.sh.",
+      "defaultRegistryUrlTemplate": "https://api.github.com/repos/helm/helm/releases?per_page=100",
+      "transformTemplates": ["{\"releases\": [$[draft=false and prerelease=false].{\"version\": tag_name, \"releaseTimestamp\": published_at, \"changelogUrl\": html_url}]}"]
+    },
+    "grype": {
+      "defaultRegistryUrlTemplate": "https://api.github.com/repos/anchore/grype/releases?per_page=100",
+      "transformTemplates": ["{\"releases\": [$[draft=false and prerelease=false].{\"version\": $substringAfter(tag_name, \"v\"), \"releaseTimestamp\": published_at, \"changelogUrl\": html_url, \"digest\": $substringAfter(assets[digest and $contains(name, /_linux_amd64\\.tar\\.gz$/)].digest, \"sha256:\")}]}"]
+    },
+    "sops": {
+      "defaultRegistryUrlTemplate": "https://api.github.com/repos/getsops/sops/releases?per_page=100",
+      "transformTemplates": ["{\"releases\": [$[draft=false and prerelease=false].{\"version\": tag_name, \"releaseTimestamp\": published_at, \"changelogUrl\": html_url, \"digest\": $substringAfter(assets[digest and $contains(name, /\\.linux\\.amd64$/)].digest, \"sha256:\")}]}"]
+    },
+    "age": {
+      "defaultRegistryUrlTemplate": "https://api.github.com/repos/FiloSottile/age/releases?per_page=100",
+      "transformTemplates": ["{\"releases\": [$[draft=false and prerelease=false].{\"version\": tag_name, \"releaseTimestamp\": published_at, \"changelogUrl\": html_url, \"digest\": $substringAfter(assets[digest and $contains(name, /-linux-amd64\\.tar\\.gz$/)].digest, \"sha256:\")}]}"]
+    },
+    "k3d": {
+      "defaultRegistryUrlTemplate": "https://api.github.com/repos/k3d-io/k3d/releases?per_page=100",
+      "transformTemplates": ["{\"releases\": [$[draft=false and prerelease=false].{\"version\": tag_name, \"releaseTimestamp\": published_at, \"changelogUrl\": html_url, \"digest\": $substringAfter(assets[digest and name=\"k3d-linux-amd64\"].digest, \"sha256:\")}]}"]
+    },
+    "headlamp": {
+      "description": "The same list also holds its chart and its plugins, under other names. Its registry gives no dates either.",
+      "defaultRegistryUrlTemplate": "https://api.github.com/repos/kubernetes-sigs/headlamp/releases?per_page=100",
+      "transformTemplates": [
+        "{\"releases\": [$[draft=false and prerelease=false and $contains(tag_name, /^v[0-9]/)].{\"version\": tag_name, \"releaseTimestamp\": published_at, \"changelogUrl\": html_url}]}"
+      ]
+    },
+    "kube-state-metrics": {
+      "description": "Its registry gives no dates, and what has no date is never offered. renovate.py reads the digest there.",
+      "defaultRegistryUrlTemplate": "https://api.github.com/repos/kubernetes/kube-state-metrics/releases?per_page=100",
+      "transformTemplates": ["{\"releases\": [$[draft=false and prerelease=false].{\"version\": tag_name, \"releaseTimestamp\": published_at, \"changelogUrl\": html_url}]}"]
+    }
+  },
+  "customManagers": [
+    {
+      "customType": "regex",
+      "description": "k3s",
+      "managerFilePatterns": ["/^deploy/products/admin\\.sh$/"],
+      "matchStrings": ["(?:^|\\n)VERSION=(?<currentValue>v\\S+)\\nSHA256=(?<currentDigest>[0-9a-f]{64})"],
+      "depNameTemplate": "k3s",
+      "datasourceTemplate": "custom.k3s"
+    },
+    {
+      "customType": "regex",
+      "description": "helm",
+      "managerFilePatterns": ["/^deploy/products/.+\\.sh$/"],
+      "matchStrings": ["(?:^|\\n)HELM_VERSION=(?<currentValue>v\\S+)\\nHELM_SHA256=[0-9a-f]{64}"],
+      "depNameTemplate": "helm",
+      "datasourceTemplate": "custom.helm"
+    },
+    {
+      "customType": "regex",
+      "description": "sops",
+      "managerFilePatterns": ["/^deploy/products/sealed\\.py$/"],
+      "matchStrings": ["\\nSOPS_VERSION, SOPS_SHA256 = \"(?<currentValue>v[^\"]+)\", \"(?<currentDigest>[0-9a-f]{64})\""],
+      "depNameTemplate": "sops",
+      "datasourceTemplate": "custom.sops"
+    },
+    {
+      "customType": "regex",
+      "description": "age, whose archive holds age-keygen",
+      "managerFilePatterns": ["/^deploy/products/sealed\\.py$/"],
+      "matchStrings": ["\\nAGE_VERSION, AGE_SHA256 = \"(?<currentValue>v[^\"]+)\", \"(?<currentDigest>[0-9a-f]{64})\""],
+      "depNameTemplate": "age",
+      "datasourceTemplate": "custom.age"
+    },
+    {
+      "customType": "regex",
+      "description": "Grype",
+      "managerFilePatterns": ["/^deploy/products/scan\\.py$/"],
+      "matchStrings": ["\\nVERSION = \"(?<currentValue>[^\"]+)\"\\nSHA256 = \"(?<currentDigest>[0-9a-f]{64})\""],
+      "depNameTemplate": "grype",
+      "datasourceTemplate": "custom.grype"
+    },
+    {
+      "customType": "regex",
+      "description": "k3d, for the cluster of try/ that is thrown away",
+      "managerFilePatterns": ["/^deploy/products/.+\\.sh$/"],
+      "matchStrings": ["(?:^|\\n)K3D_VERSION=(?<currentValue>v\\S+)\\nK3D_SHA256=(?<currentDigest>[0-9a-f]{64})"],
+      "depNameTemplate": "k3d",
+      "datasourceTemplate": "custom.k3d"
+    },
+    {
+      "customType": "regex",
+      "description": "the chart of Langfuse",
+      "managerFilePatterns": ["/^deploy/products/watch/versions\\.env$/"],
+      "matchStrings": ["\\nLANGFUSE_CHART_VERSION=(?<currentValue>\\S+)\\nLANGFUSE_CHART_URL=(?<registryUrl>\\S+)\\nLANGFUSE_CHART_SHA256=(?<currentDigest>[0-9a-f]{64})"],
+      "depNameTemplate": "langfuse chart",
+      "packageNameTemplate": "langfuse",
+      "datasourceTemplate": "helm"
+    },
+    {
+      "customType": "regex",
+      "description": "images of Docker Hub by their whole name, in manifests, values, scripts and Dockerfiles",
+      "managerFilePatterns": ["/^deploy/products/.+\\.(yaml|yml|sh|env|tpl|py)$/", "/^deploy/products/(.+/)?Dockerfile$/"],
+      "matchStrings": ["(?:\\bimage: *|\\b[A-Z0-9_]*IMAGE *= *|\\bFROM +)[\"']?(?:docker\\.io/)?(?<depName>[a-z0-9_-]+(?:/[a-z0-9_-]+)?):(?<currentValue>[A-Za-z0-9_][A-Za-z0-9._-]*)(?:@(?<currentDigest>sha256:[0-9a-f]{64}))?(?:[\\s\"',}]|$)"],
+      "datasourceTemplate": "docker"
+    },
+    {
+      "customType": "regex",
+      "description": "Headlamp: the image is pinned by its digest alone, the version stands in the comment at the top",
+      "managerFilePatterns": ["/^deploy/products/headlamp/headlamp\\.yaml$/"],
+      "matchStrings": ["# Version .*\\n# The digest is that of ghcr\\.io/headlamp-k8s/headlamp:(?<currentValue>v[^\\s,]+),"],
+      "depNameTemplate": "headlamp",
+      "datasourceTemplate": "custom.headlamp"
+    },
+    {
+      "customType": "regex",
+      "description": "kube-state-metrics",
+      "managerFilePatterns": ["/^deploy/products/.+\\.yaml$/"],
+      "matchStrings": ["\\bimage: *registry\\.k8s\\.io/kube-state-metrics/kube-state-metrics:(?<currentValue>v[^\\s@]+)"],
+      "depNameTemplate": "kube-state-metrics",
+      "datasourceTemplate": "custom.kube-state-metrics"
+    },
+    {
+      "customType": "regex",
+      "description": "Langfuse itself; the chart knows the name of the image",
+      "managerFilePatterns": ["/^deploy/products/watch/langfuse/values\\.yaml$/"],
+      "matchStrings": ["\\nlangfuse:\\n  image: \\{tag: \"(?<currentValue>[^\"]+)\""],
+      "depNameTemplate": "langfuse/langfuse",
+      "datasourceTemplate": "docker"
+    },
+    {
+      "customType": "regex",
+      "description": "the PostgreSQL of Langfuse",
+      "managerFilePatterns": ["/^deploy/products/watch/langfuse/values\\.yaml$/"],
+      "matchStrings": ["\\npostgresql:\\n  image: \\{tag: \"(?<currentValue>[^\"]+)\""],
+      "depNameTemplate": "library/postgres",
+      "datasourceTemplate": "docker"
+    },
+    {
+      "customType": "regex",
+      "description": "Valkey, called redis in the chart",
+      "managerFilePatterns": ["/^deploy/products/watch/langfuse/values\\.yaml$/"],
+      "matchStrings": ["\\nredis:\\n  image: \\{tag: \"(?<currentValue>[^\"]+)\""],
+      "depNameTemplate": "valkey/valkey",
+      "datasourceTemplate": "docker"
+    },
+    {
+      "customType": "regex",
+      "description": "SeaweedFS, called s3 in the chart",
+      "managerFilePatterns": ["/^deploy/products/watch/langfuse/values\\.yaml$/"],
+      "matchStrings": ["\\ns3:\\n(?:  .*\\n)*?  image: \\{tag: \"(?<currentValue>[^\"]+)\""],
+      "depNameTemplate": "chrislusf/seaweedfs",
+      "datasourceTemplate": "docker"
+    },
+    {
+      "customType": "regex",
+      "description": "Python packages pinned with ==",
+      "managerFilePatterns": ["/^deploy/products/(.+/)?requirements\\.txt$/", "/^deploy/products/(.+/)?Dockerfile$/"],
+      "matchStrings": ["(?<depName>[A-Za-z0-9][A-Za-z0-9._-]*)(?:\\[[a-z,]+\\])?==(?<currentValue>[0-9][^\\s\"';]*)"],
+      "datasourceTemplate": "pypi"
+    }
+  ]
+}

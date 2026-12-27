@@ -1,7 +1,8 @@
 # Lessons: traps that cost a run, and what prevents them now
 
 Read before writing tests or verifies, safety or path checks, PTY / Terminal code, board start or macOS privacy work,
-or splitting a run into parallel tasks. One section per trap. Add one only when it changes how the next worker works (a one-off bug belongs in its test).
+or splitting a run into parallel tasks. One section per trap.
+A new lesson goes into the section of the same subject in `docs/LESSONS.md`; a new section only when none fits; old lessons are not rewritten. Add one only when it changes how the next worker works (a one-off bug belongs in its test).
 
 ## Tests must be hermetic
 - **Trap:** a test or demo reaches the real `~/.ccbridge`, `~/.claude` or HOME.

@@ -1113,6 +1113,7 @@ a task; with `--allow-mac` the job holds `mac-desktop` and is refused while it i
 | `task new ... --plan PLAN` / `plan link PLAN P<n> TASK` / `plan link PLAN P<n> --clear` | a task as a plan's step (the run board lists it under the plan) |
 | `plan decide PLAN P<n> (--req REQ-<n> \| --no-req "<reason>" \| --build) --why W` / `plan decisions PLAN [--md]` | a plan step's decision marker / every step's marker, REQ state and warnings |
 | `plan priority PLAN high\|normal\|low --ve-words W` | the plan's priority (Ve's words required): its tasks' order for slots, holds, merges |
+| `plan show PLAN --models` / `rules show models` | model and reason of every task and review of a plan / the model table |
 | `plan show PLAN` / `plan next PLAN "<text>"` / `plan adopt PLAN --why W` | a plan's owner, orphan state and next action / set the next action (300 chars) / take over an orphan plan of your repo |
 | `plan give PLAN PERSON [--why W]` | give your open plan, with its open tasks and reviews, to another person (a person's id, or a name like `ana:app:x`) |
 | `plan handoff --mine PLAN ... [--note-file F] [--dry-run]` / `--mine --back PLAN ...` | hand your own plans of one repo to one new pane / Ve gives them back to the owner before |
@@ -1374,6 +1375,7 @@ run|status|reset|ack`, config `token_audit*`. Without the plugin core keeps work
 | `term_chrome` | `true` | the Terminal tab's Claude Code panes start with `--chrome` (Claude in Chrome); `true` or `false` only |
 | `pane_fullscreen` | `true` | orchestrator and Eureka panes start in Claude Code's fullscreen renderer: the input box stays at the bottom while you scroll (panes started afterwards; a `CLAUDE_CODE_NO_FLICKER` or `CLAUDE_CODE_SCROLL_SPEED` of your own wins); `false`: Claude Code chooses |
 | `pane_scroll_speed` | `6` | lines per notch of the mouse wheel in those panes: a number above 0, at most 20, fractions too. It counts for panes started afterwards. To change the speed now and for ever in one step, type `/scroll-speed` in a pane: Claude Code saves it, and a saved speed wins over this key |
+| `pane_autocompact` | `"183k"` | the `--autocompact` window of orchestrator and Eureka panes started afterwards; Claude Code compacts about 33k below it, so at about 150,000 tokens. A whole number of tokens or `<n>k`, at least 100k; `"auto"`: Claude Code's own; a version without the option starts without it |
 | `lean_starts` | `true` | sessions leave out what their role never uses, panes and Eureka too (see "Lean starts"); `false`: the start as before |
 | `api_billing` | `false` | `true`: worker jobs may bill the Anthropic API instead of the subscription; which ones and how much, the three keys below say. `--billing api` on one task works without it |
 | `api_share` | `100` | the API's part of the new tasks in percent, 0 to 100 (50: every second one); below 100 single jobs and Eureka panes stay on the subscription unless they have their own choice |

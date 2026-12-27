@@ -119,7 +119,7 @@ class TestRuns(WebBase):
         self.assertEqual([r["id"] for r in doc["runs"]], ["t-c", "t-b", "t-a", "t-plan"])     # newest created first
         runs = {r["id"]: r for r in doc["runs"]}
         for r in doc["runs"]:          # a plan also: its owner, next action, orphan flag (`webruns.plan_fields`)
-            self.assertEqual(set(r), self.KEYS | ({"owner", "next", "orphan"} if r["kind"] == "plan" else set()))
+            self.assertEqual(set(r), self.KEYS | ({"owner", "next", "orphan"} if r["kind"] == "plan" else {"model", "model_why"}))
         plan = runs["t-plan"]
         self.assertEqual((plan["kind"], plan["status"], plan["open"], plan["links"]["P1"], plan["labels"]),
                          ("plan", "plan", True, "t-a", []))

@@ -1,5 +1,6 @@
 """deploy/products/headlamp: a page that can only read. The rights are checked as data, the scripts with a fake kubectl."""
 import copy
+import datetime
 import glob
 import json
 import os
@@ -123,6 +124,13 @@ class Page(unittest.TestCase):
         self.assertNotRegex(self.pod, r"hostPath|hostNetwork|hostPort|hostPID|privileged|add:")
         self.assertIn("pod-security.kubernetes.io/enforce: restricted", read("headlamp.yaml"))
 
+    def test_tmp_holds_what_the_page_unpacks(self):
+        unpacked = 33884                    # KiB: the web files of the pinned version, written to /tmp at every start
+        tmp = int(re.search(r"- name: tmp\n\s+emptyDir: \{sizeLimit: (\d+)Mi\}", self.pod).group(1))
+        pod = int(re.findall(r"limits: \{.*ephemeral-storage: (\d+)Mi", self.pod)[-1])
+        self.assertGreaterEqual(tmp * 1024, 2 * unpacked)
+        self.assertGreater(pod, tmp)        # the container's limit counts the volume and the logs together
+
     def test_everything_that_could_do_more_is_switched_off(self):
         args = re.findall(r"(?m)^            - (-\S+)$", self.pod)
         self.assertIn("-in-cluster", args)
@@ -210,6 +218,9 @@ case "$*" in
   "apply -f -") cat >> "$FAKE/stdin" ;;
   *"rollout restart"*) [ -z "${FAKE_NO_RESTART:-}" ] || exit 1 ;;
   *"get deployment headlamp"*) printf 1 ;;
+  *"get pods -l role=page"*".status.reason"*) cat "$FAKE/dead" 2>/dev/null ;;
+  *"get events --field-selector=involvedObject.name="*) cat "$FAKE/events" 2>/dev/null ;;
+  *"get pods -l role=page"*) cat "$FAKE/live" 2>/dev/null || echo "page-1 Running " ;;
 esac
 exit 0
 """
@@ -234,7 +245,7 @@ class SignIn(unittest.TestCase):
 
     def run_it(self, *args, **env):
         full = {"PATH": self.fake + ":/usr/bin:/bin:/usr/local/bin:/opt/homebrew/bin", "FAKE": self.fake, "HOME": self.tmp,
-                "HEADLAMP_TOKENS": self.tokens, "FAKE_TOKEN": self.TOKEN}
+                "HEADLAMP_TOKENS": self.tokens, "FAKE_TOKEN": self.TOKEN, "HEADLAMP_SETTLE": "0"}
         full.update(env)
         done = subprocess.run(["bash", "-c", 'umask 022; exec bash "$0" "$@"', os.path.join(PLACE, "headlamp.sh")] + list(args),
                               env=full, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, universal_newlines=True, timeout=60)
@@ -328,6 +339,100 @@ class SignIn(unittest.TestCase):
             self.assertIn(name, self.read("calls"))
         for bad in ("machine.example.ts.net", "x`) || PathPrefix(`/:1", "a/b:1"):
             self.assertNotEqual(self.run_it("up", HEADLAMP_TAILNET=bad).returncode, 0)
+
+    def dead(self, *pods):
+        """What kubectl prints for the page's pods: (name, minutes ago that it died, message[, phase, deleted at]); each
+        created a day ago. Without a message the status says nothing, as with a pod that ended with 0 (Succeeded)."""
+        now = datetime.datetime.now(datetime.timezone.utc)
+
+        def at(minutes):
+            return (now - datetime.timedelta(minutes=minutes)).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+        def line(name, ago, why, phase="Failed", deleted=""):
+            return "%s %s %s\t%s\t%s\t%s\t%s\n" % (at(1440), at(1440), at(ago), name, phase, deleted,
+                                                   "Evicted: " + why if why else ": ")
+
+        return "".join(line(*pod) for pod in pods)
+
+    def events(self, *events):
+        """What kubectl prints for a pod's events: (second of the minute, type, reason, message)."""
+        return "".join("2026-01-01T00:00:%02dZ 2026-01-01T00:00:%02dZ\t%s\t%s\t%s\n" % (s, s, kind, why, text)
+                       for s, kind, why, text in events)
+
+    def put(self, name, text):
+        path = os.path.join(self.fake, name)
+        with open(path, "w") as f:
+            f.write(text)
+        os.chmod(path, 0o755)
+
+    def slept(self):
+        return [int(s) for s in re.findall(r"(?m)^sleep (\d+)$", self.read("calls"))]
+
+    def test_status_counts_dead_pods_and_is_not_fine_within_the_hour(self):
+        done = self.run_it("status")
+        self.assertIn("Headlamp: up\n", done.stdout)
+        self.assertIn("dead pods:         0\n", done.stdout)
+        self.put("dead", self.dead(("page-b", 5, "tmp is over 32Mi"), ("page-a", 300, "something older")))
+        done = self.run_it("status")
+        self.assertEqual(done.returncode, 0, done.stdout)
+        self.assertIn("Headlamp: NOT FINE", done.stdout)
+        self.assertRegex(done.stdout, r"dead pods: +2, the newest \(\S+Z\): Evicted: tmp is over 32Mi\n")
+        self.put("dead", self.dead(("page-a", 61, "something older")))
+        done = self.run_it("status")
+        self.assertIn("Headlamp: up\n", done.stdout)
+        self.assertRegex(done.stdout, r"dead pods: +1, ")
+
+    def test_status_counts_succeeded_pods_with_the_reason_from_their_events(self):
+        self.put("dead", self.dead(("page-b", 5, "", "Succeeded"), ("page-a", 300, "something older"),
+                                   ("page-1", 0, "", "Running"), ("page-0", 0, "", "Succeeded", "2026-01-01T00:00:00Z")))
+        self.put("events", self.events((1, "Warning", "Evicted", "tmp is over 32Mi"), (2, "Warning", "Unhealthy", "no answer"),
+                                       (3, "Normal", "Killing", "Stopping container headlamp")))
+        done = self.run_it("status")
+        self.assertIn("Headlamp: NOT FINE", done.stdout)
+        self.assertRegex(done.stdout, r"dead pods: +2, the newest \(\S+Z\): Evicted: tmp is over 32Mi\n")
+        self.assertIn("involvedObject.name=page-b ", self.read("calls"))
+        self.put("events", self.events((1, "Normal", "Pulled", "older"), (3, "Normal", "Killing", "Stopping container")))
+        self.assertIn("): Killing: Stopping container\n", self.run_it("status").stdout)
+        self.put("events", "")                                        # events are gone after an hour
+        self.assertIn("): no reason given\n", self.run_it("status").stdout)
+
+    def test_up_fails_when_the_pod_ends_succeeded(self):
+        self.put("later", self.dead(("page-1", 1, "", "Succeeded")))
+        self.put("events", self.events((1, "Warning", "Evicted", "tmp is over 32Mi")))
+        self.put("sleep", '#!/bin/sh\ncp "$FAKE/later" "$FAKE/dead"\nprintf "page-1 Succeeded \\npage-2 Running \\n" > "$FAKE/live"\n')
+        done = self.run_it("up", HEADLAMP_SETTLE="100")
+        self.assertNotEqual(done.returncode, 0, done.stdout)
+        self.assertIn("did not stay up", done.stdout)
+        self.assertIn("Evicted: tmp is over 32Mi", done.stdout)
+
+    def test_up_waits_and_says_up_when_the_pod_stays(self):
+        self.put("sleep", '#!/bin/sh\necho "sleep $*" >> "$FAKE/calls"\n')
+        self.put("live", "page-0 Running 2026-01-01T00:00:00Z\npage-1 Running \n")     # the old one is still on its way out
+        done = self.run_it("up", HEADLAMP_SETTLE="12")
+        self.assertEqual(done.returncode, 0, done.stdout)
+        self.assertIn("Headlamp is up", done.stdout)
+        self.assertEqual(self.slept(), [5, 5, 2])
+        os.remove(os.path.join(self.fake, "calls"))
+        done = self.run_it("up", HEADLAMP_SETTLE="")                                  # nothing said: 100 seconds
+        self.assertEqual(done.returncode, 0, done.stdout)
+        self.assertEqual(sum(self.slept()), 100)
+
+    def test_up_fails_with_the_reason_when_the_pod_is_evicted(self):
+        self.put("later", self.dead(("page-1", 1, "tmp is over 32Mi"), ("page-9", 0, "of another pod")))
+        self.put("sleep", '#!/bin/sh\ncp "$FAKE/later" "$FAKE/dead"\n'
+                          'printf "page-1 Failed \\npage-2 Pending \\n" > "$FAKE/live"\n')
+        done = self.run_it("up", HEADLAMP_SETTLE="100")
+        self.assertNotEqual(done.returncode, 0, done.stdout)
+        self.assertIn("did not stay up", done.stdout)
+        self.assertIn("Evicted: tmp is over 32Mi", done.stdout)
+        self.assertNotIn("Headlamp is up", done.stdout)
+
+    def test_up_does_not_say_up_without_a_pod(self):
+        self.put("live", "")
+        self.put("dead", self.dead(("page-1", 1, "tmp is over 32Mi")))
+        done = self.run_it("up")
+        self.assertNotEqual(done.returncode, 0, done.stdout)
+        self.assertIn("Evicted: tmp is over 32Mi", done.stdout)
 
     def test_a_namespace_of_somebody_else_is_left_alone(self):
         os.remove(os.path.join(self.fake, "up"))

@@ -18,8 +18,8 @@ from test_ccbridge import DETACH  # noqa: E402
 from test_g11c import ASK, AUTO_ON  # noqa: E402
 from test_local_model import AWAY, LocalBase  # noqa: E402
 
-from ccbridge import (ab_experiment, config, jobs, ledgerio, localmodel, model_table, orch_board, orch_tasks, recover_jobs,  # noqa: E402
-                      resources, stopall_parts, tasks)
+from ccbridge import (ab_experiment, config, jobs, ledgerio, localmodel, model_table, orch_board, orch_plans, orch_tasks,  # noqa: E402
+                      recover_jobs, resources, stopall_parts, tasks)
 
 WHY = "a bug with a known cause"
 CTX = "max_session_context_tokens="
@@ -476,6 +476,22 @@ class TestModelTableFallback(TableBase):
         old, t = localmodel.context_of(config.load(), t.data), tasks.resolve(t.id)
         self.assertEqual(sent, [(localmodel.CTX_KEY, str(model_table.CONTEXT)), (localmodel.CTX_KEY, old)])
         self.assertEqual((t.status(), t.data["model"], len(t.jobs)), ("queued", "local", 1))
+
+    def test_model_table_lost_claim_keeps_a_limit_set_by_hand(self):
+        with mock.patch.dict(os.environ, self.env):
+            t, cfg = self.queued_again(), config.load()
+            orch_plans.run_config(cfg, t, [localmodel.CTX_KEY + "=60000"])
+            during = []
+
+            def lost(*a, **kw):
+                during.append(int(orch_plans.run_config(cfg, t)[0][localmodel.CTX_KEY]))
+                raise resources.NotNow("no worker slot is free")
+            with mock.patch.object(jobs, "new_job", side_effect=lost):
+                self.assertIsNone(orch_tasks.start_task(t, cfg, window=False)[0])
+            t = tasks.resolve(t.id)
+            self.assertEqual((t.status(), t.data["model"], len(t.jobs)), ("queued", "local", 1))
+            self.assertEqual(during, [model_table.CONTEXT])     # the fallback's own limit was in the run meanwhile
+            self.assertEqual(int(orch_plans.run_config(cfg, t)[0][localmodel.CTX_KEY]), 60000)
 
     def test_model_table_away_not_set_up_is_not_ready(self):
         self.setup_model(url="", name="")

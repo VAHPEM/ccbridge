@@ -207,6 +207,16 @@ def test_per_repo_pane_and_eureka(w):
     assert termlaunch.describe(w.a, 0)["command"]["env"][VAR] == str(at)
 
 
+def test_per_repo_pane_has_autocompact_too(w):
+    """One command line carries both: the window of the pane's conversation and the folder of its account."""
+    at, program = w.two(), Path(w.claude)
+    program.write_text(program.read_text().replace("    sys.exit()\n", "    sys.exit(print('  --autocompact <tokens>'))\n", 1))
+    for pane in (1, 7):
+        for repo, folder in ((w.a, at), (w.b, w.main)):
+            got, _ = w.pane(repo, pane)
+            assert got["argv"][got["argv"].index("--autocompact") + 1] == "183k" and got["env"][VAR] == str(folder)
+
+
 def test_per_repo_job(w):
     at = w.two()
     for repo, folder, name in ((w.a, at, "work"), (w.b, w.main, "main")):

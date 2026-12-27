@@ -30,7 +30,7 @@ import sys
 import uuid
 from pathlib import Path
 
-from . import accounts, config, desk, eureka_ids, leanstart, proctree, rulepack, termclose, termscroll
+from . import accounts, autocompact, config, desk, eureka_ids, leanstart, proctree, rulepack, termclose, termscroll
 
 RULES_DIR = Path(__file__).resolve().parent / "orchestrator_rules"
 PERMISSION_MODE = "auto"
@@ -433,7 +433,7 @@ def describe(repo_path, pane, *, fresh=False, model=None, effort=None, restart=N
         for d in (config.home() / "briefs", config.home() / "scratch" / "orchestrator", reports_dir(name)):
             d.mkdir(parents=True, exist_ok=True)
         sid, resume = session_for(repo, pane, fresh=fresh)
-        argv = [find_claude(cfg), "--permission-mode", PERMISSION_MODE,
+        argv = [find_claude(cfg), "--permission-mode", PERMISSION_MODE, *autocompact.pane_args(find_claude(cfg), cfg),
                 *leanstart.pane_args("orchestrator", cfg=cfg), *desk.pane_args(),
                 "--settings", json.dumps(accounts.denied(settings(cfg), repo), separators=(",", ":")),
                 "--append-system-prompt", build_prompt(repo, pane, cfg)]

@@ -2,7 +2,7 @@
 """What a Eureka pane runs (the shared pane `termsess.EUREKA_PANE` = 7 of a repo, or the Eureka of one owner, pid
 `e:<owner>`: `eureka_ids`, `owner` below): an interactive CLI session, the Eureka orchestrator (EUREKA.md "Pane plan").
 
-argv = [claude, "--permission-mode", "auto", "--disallowedTools", "AskUserQuestion" (it asks only its orchestrator, with
+argv = [claude, "--permission-mode", "auto", "--autocompact", "183k" (`autocompact.pane_args`), "--disallowedTools", "AskUserQuestion" (it asks only its orchestrator, with
 `req ask`; with `lean_starts` also `leanstart.PANE_TOOLS`, in the same option), "--settings", <settings()>, "--append-system-prompt", build_prompt(repo, cfg), "--session-id", <a fresh uuid: termlaunch.session_for(repo, pid,
 fresh=True)>: one conversation per owner, initial_prompt(repo)]. The initial prompt is the positional argument
 (interactive mode starts with it), so the page never types into the pane. No `--resume` (every open is a new conversation: the state lives in the
@@ -17,7 +17,7 @@ The env is `termlaunch.pane_env()` (no secret, no API key, no job marker) + `CCB
 added by `termlaunch.describe`. Standard library only."""
 import json
 
-from . import accounts, config, eureka_ids, leanstart, rulepack, termlaunch
+from . import accounts, autocompact, config, eureka_ids, leanstart, rulepack, termlaunch
 
 
 def notes_dir(name):
@@ -115,6 +115,7 @@ def command(repo, cfg=None, resume=False, first=None, owner=None):
     notes_dir(termlaunch.files_name(repo)).mkdir(parents=True, exist_ok=True)
     sid, stored = termlaunch.session_for(repo, eureka_ids.of_owner(owner), fresh=not resume)   # its own conversation
     head = [find_claude(cfg), "--permission-mode", termlaunch.PERMISSION_MODE,
+            *autocompact.pane_args(find_claude(cfg), cfg),
             # NO_TOOLS: it asks its orchestrator (`req ask`), never Ve; plus what an orchestrator never uses
             *leanstart.pane_args("eureka", [termlaunch.NO_TOOLS], cfg),
             "--settings", json.dumps(accounts.denied(settings(cfg), repo), separators=(",", ":")),

@@ -125,7 +125,7 @@ class TestSmallStart(SmallBase):
         t = self.ended(extra_env=None)
         self.assertRegex(self.cc("board").stdout, rf"{t.id}.* · model local \(the local model server answers\) · small")
         self.assertIn("small: one check, model local (the local model server answers)", self.cc("task", "show", t.id).stdout)
-        self.assertEqual(webparts.labels(t.data, "task"), ["worktree", "small", "model local"])
+        self.assertEqual(webparts.labels(t.data, "task"), ["worktree", "small"])       # model and reason are fields of their own
         self.assertEqual(webparts.labels({"worktree": True, "model": "opus"}, "task"), ["worktree"])
 
 

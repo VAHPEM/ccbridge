@@ -240,8 +240,10 @@ def fit(t, cfg, model):
     size = context_of(cfg, dict(d, model=model)) or (old and str(model_table.CONTEXT))
     if not size or size == old:
         return lambda: None
+    has = ((ledger_op(cfg, t, "config") or {}).get("config") or {}).get(CTX_KEY)      # `ccbridge config TASK` sets it only there
+    back = str(has) if has is not None else old or str(model_table.CONTEXT)
     ledger_op(cfg, t, "set_config", pairs=[(CTX_KEY, size)])
-    return lambda: ledger_op(cfg, t, "set_config", pairs=[(CTX_KEY, old or str(model_table.CONTEXT))])
+    return lambda: ledger_op(cfg, t, "set_config", pairs=[(CTX_KEY, back)])
 
 
 @store_freeze.whole

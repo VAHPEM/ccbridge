@@ -488,6 +488,33 @@ class Telling(ShipCase):
         self.assertEqual(self.server.alerts[0][0]["labels"], labels)
         self.assertEqual(self.round(), [])
 
+    def test_an_alert_says_when_it_began_and_the_same_again_each_time(self):
+        """Without a start Alertmanager takes the end for it, and that is hours ahead."""
+        def start():
+            one = self.server.alerts[-1][-1]
+            self.assertLessEqual(one["startsAt"], min(one["endsAt"], time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())))
+            return one["startsAt"]
+        path = self.top / "share/ship/shop.json"
+        self.flag("no-build")
+        self.server.away = True
+        self.round()                   # nobody heard of it for an hour
+        path.write_text(json.dumps(dict(self.note(), at=self.note()["at"] - 3600)))
+        began = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(self.note()["at"]))
+        self.server.away = False
+        self.round()
+        self.assertEqual(start(), began)
+        path.write_text(json.dumps(dict(self.note(), at=time.time())))         # the same failure, seen again
+        self.round()
+        self.assertEqual(start(), began)
+        (self.top / "no-build").unlink()
+        self.commit("repair")
+        self.round()
+        self.assertEqual(start(), began, "its end belongs to the same alert")
+        self.flag("no-build")
+        self.commit("another failure")
+        self.round()
+        self.assertGreater(start(), began)
+
     def test_a_repair_by_hand_ends_it_too(self):
         self.flag("no-build")
         self.round()
@@ -542,6 +569,53 @@ class Telling(ShipCase):
         self.ship("--all", code=1)
         self.assertEqual(self.server.alerts[0][0]["labels"]["commit"], "unknown")
         self.assertEqual((self.top / "share/ship/shop.json").read_text(), "{half")
+
+    def test_a_note_that_cannot_be_read_keeps_the_same_start(self):
+        path, mark = self.top / "share/ship/shop.json", self.top / "share/ship/shop.unusable"
+        path.parent.mkdir()
+        path.write_text("{half")
+        self.ship("--all", code=1)
+        began = time.time() - 3600     # an hour of rounds goes by
+        os.utime(str(mark), (began, began))
+        self.ship("--all", code=1)
+        self.assertEqual(self.server.alerts[-1][0]["startsAt"], time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(began)))
+        path.unlink()
+        self.round()
+        self.assertFalse(mark.exists(), "a later trouble has a start of its own")
+
+    def test_a_later_failed_look_does_not_keep_the_start_of_an_old_one(self):
+        path, away = self.top / "share/ship/shop.json", self.top / "repo-away"
+
+        def later(works):              # one look fails, 30 days go by, a look works, then the looks fail again
+            self.repo.rename(away)
+            self.ship("--all")
+            self.assertEqual(self.note()["misses"], 1)
+            path.write_text(json.dumps(dict(self.note(), missed=self.note()["missed"] - 30 * 86400)))
+            away.rename(self.repo)
+            works()
+            self.assertEqual([key for key in ("misses", "missed") if key in self.note()], [])
+            self.repo.rename(away)
+            self.assertEqual(self.round(), [], "the first miss does not ring")
+            self.assertEqual(self.round(), [("unknown", True)])
+            start = self.server.alerts[0][0]["startsAt"]
+            self.assertGreater(start, time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() - 3600)))
+            away.rename(self.repo)
+            self.round()
+
+        def new_commit():
+            self.commit("two")
+            self.round()
+
+        def paused():
+            follows = self.top / "share/follow/shop.json"
+            before = follows.read_text()
+            follows.write_text(json.dumps(dict(json.loads(before), auto="off")))
+            self.round()
+            follows.write_text(before)
+
+        self.round()
+        for works in (new_commit, self.round, paused):
+            later(works)
 
     def test_one_broken_product_does_not_stop_the_others(self):
         (self.top / "share/follow/a.json").write_text('{"repository": "/nowhere"}')

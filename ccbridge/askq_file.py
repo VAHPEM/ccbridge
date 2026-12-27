@@ -188,7 +188,7 @@ def _same(e, new):
     """Is `e` this question, still without an answer that was taken?"""
     whose = ("plan",) if new["plan"] or e.get("plan") else ("repo", "asked_by")
     return (e.get("state") in (OPEN, ANSWERED) and all(e.get(k) == new[k] for k in whose)
-            and " ".join(str(e.get("text")).split()) == " ".join(new["text"].split())
+            and (not new.get("task") or e.get("task") in (None, "", new["task"])) and " ".join(str(e.get("text")).split()) == " ".join(new["text"].split())
             and [o["label"] for o in e.get("options") or []] == [o["label"] for o in new["options"]])
 
 

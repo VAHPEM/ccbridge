@@ -14,7 +14,7 @@ import sys
 import time
 from urllib.parse import urlsplit
 
-from . import accounts, config, orch_ident, proctree, repoid
+from . import accountlimit, accounts, config, orch_ident, proctree, repoid
 from .cli_base import UsageError
 from .orch_base import OrchestratorError, refuse_inside_worker
 
@@ -118,10 +118,11 @@ def token_places():
 
 
 def _repos_of(st):
-    """{account: [first folder of each repository that chose it]}"""
+    """{account: [first folder that is still there (else the first) of each repository that chose it]}"""
     out, table = {}, repoid.table()
     for rid, name in st["repos"].items() if st else ():
         paths = table.clones(table.rows[rid]) if rid in table.rows else []
+        paths = [p for p in paths if os.path.isdir(p)] or paths
         name = name if isinstance(name, str) else f"(a wrong value: {json.dumps(name)})"
         out.setdefault(name, []).append(paths[0] if paths else f"(a repository not on the list: {_clean(rid, 40)})")
     return {k: sorted(v) for k, v in out.items()}
@@ -301,8 +302,9 @@ def cmd_use(args):
             st["default"] = name
         print(f"new repositories use {name}")
         return 0
-    repo = _repo(args.repo)
-    confirm(name, f"{repo} will use the Claude account {name}.")
+    repo, cfg = _repo(args.repo), config.load()
+    seen, said = accountlimit.offer(cfg, repo, name)
+    confirm(name, f"{repo} will use the Claude account {name}.{said}")
     rid = repoid.meet(repo)
     with accounts.changing() as st:
         _there(st, name)
@@ -310,6 +312,8 @@ def cmd_use(args):
     print(f"{repo} uses {name} from its next start on; what runs now ends on the account it has")
     missing = look(name, accounts.state(), [repo])["missing"]
     print("\n".join(f"  missing: {m}" for m in missing)) if missing else None
+    for line in accountlimit.free(repo, cfg, seen):
+        print(line)
     return 0
 
 

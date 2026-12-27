@@ -62,7 +62,7 @@ def ended(name, note, state, why, follows):
         state, why = old_one(name, entry, why)
     if state == RUNS and why == cluster.LATE:                  # Flux gave up before it asked the check
         state, why = (BROKEN, LATE_AND_WRONG) if cluster.answers(name) is False else (RUNS, "")
-    if state == RUNS and not_taken(note) and entry.get("before") and cluster.data(name) != entry["before"]["data"]:
+    if state == RUNS and not_taken(note) and entry.get("before") and not cluster.same_data(entry["before"]["data"], cluster.data(name)):
         state, why = CHANGED, "a volume or the password of the database is another one"      # whoever looks: follow, ship, the timer, auto off
     if state == RUNS:
         same = [number for number, one in enumerate(good) if one["release"] == entry["release"]]

@@ -10,7 +10,7 @@ each task's attention signals (`orch_board.signals`: question, candidate, propos
 usage-limit wait, started after a resource wait) into events. An event is printed once per cursor (keyed by
 item id + signal; no pane: per run); what already needs the orchestrator when `watch` starts is printed in the first round. A watched
 task (`--task`, or a task of a watched `--plan`) that reaches done / abandoned prints one line; when every watched
-task has, `watch` exits 0 (a plan itself never counts: its status stays "plan", review R2 C01).
+task has, and no question for Ve of them waits (`askq_wait.keeps`), `watch` exits 0 (a plan itself never counts: its status stays "plan", review R2 C01).
 
 `--req REQ-<n>` (repeatable): the only REQs whose lines are printed (an unknown id: exit 2 before the first round).
 Alone it prints no task, merge, goal, wiring or audit item, only those REQs' lines and the stuck Eureka pane (7) of a
@@ -37,7 +37,7 @@ only while a REQ of that repo is `working` / `input_required` and the pane has r
 import sys
 import time
 
-from . import cli_rules, config, eureka_role, eureka_sleep, eureka_store as store, jobtokens, orchestrator, pause, \
+from . import askq_mark, askq_wait, cli_rules, config, eureka_role, eureka_sleep, eureka_store as store, jobtokens, orchestrator, pause, \
     repoid, repoid_now, stopall, tasks, termnext, termsess, watch_cursor as wc, watch_round
 from .store import Down
 
@@ -191,6 +191,9 @@ def _guarded(cfg, task_ids, plan_ids, state, window, out, say):
 
 
 def _looked(cfg, task_ids, plan_ids, state, window, out):
+    answers = askq_wait.entries(state.get("me"))        # Ve's answers not taken: once per cursor and conversation
+    if answers:
+        state["cursor"].tell(answers, out)
     try:
         _messages(state, out)
     except Down:
@@ -235,6 +238,7 @@ def _round(cfg, task_ids, plan_ids, state, window, out):
     """One watch round. -> True when everything watched (tasks, `--req` REQs) is over."""
     finished, req_ids, entries, steps = set(state["finished"]), state["reqs"], [], []
     reqs_over, req_repos = _watched_reqs(req_ids)       # before the items: a REQ's end comes after its line
+    askq_mark.settle()                  # before the automatic steps: they stand still while a task's question waits
     who = state.get("role") or ("factory", None)
     if who[0] == eureka_role.UNSURE:        # a failed `ps` at the start must not silence the watch for its life
         who = state["role"] = orchestrator.eureka_caller()
@@ -310,7 +314,7 @@ def _round(cfg, task_ids, plan_ids, state, window, out):
         over.append("every watched task is finished" if tasks_over else None)
     if req_ids:
         over.append("every watched REQ is acked or canceled" if reqs_over else None)
-    over = over if None not in over else []
+    over = over if None not in over and not askq_wait.keeps(state["me"], task_ids, plan_ids, plan_of) else []
     # who asks is not known: neither is what is gone from its board, so the cursor drops nothing
     state["cursor"].tell(entries, out, None if role == eureka_role.UNSURE else present)
     state["finished"] = finished        # only now: a round that broke off before says their lines again

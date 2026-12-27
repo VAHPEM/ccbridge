@@ -302,8 +302,8 @@
       const rows = S.home ? M.list(S.home.needs_you).filter((x) => !(isObj(x.ask) && A.sent.has(x.id))) : [];
       const can = rows.filter((x) => isObj(x.ask) && !x.ask.broken), open = can.find((x) => x.id === A.open) || can.find((x) => A.drafts.has(x.id)) || can[0] || null;
       turned(open && open.id);
-      const n = rows.filter((x) => x.kind === "decision").length, w = rows.length - n;
-      P.needs.note.textContent = [n ? n + (n === 1 ? " question" : " questions") : "", w ? w + (w === 1 ? " pane" : " panes") : ""].filter(Boolean).join(", ");
+      const n = rows.filter((x) => x.kind === "decision").length, a = rows.filter((x) => str(x.kind).startsWith("account_")).length, w = rows.length - n - a;
+      P.needs.note.textContent = [n ? n + (n === 1 ? " question" : " questions") : "", w ? w + (w === 1 ? " pane" : " panes") : "", a ? a + (a === 1 ? " account" : " accounts") : ""].filter(Boolean).join(", ");
       part("needs", P.needs.body, [!S.home, S.homeErr && !S.home, S.copied, A.said, A.sending, open && open.id, rows, rows.map((x) => (num(x.since) === null ? "" : M.dur(now - x.since)))], () => [A.said ? attr(none(A.said), { role: "status" }) : null].concat(!S.home ? [S.homeErr ? none("The board could not read what waits for you. It tries again.") : wait()] : !rows.length ? [none("Nothing waits for you.")]
         : rows.map((x) => {
           const cmd = str(x.command), ago = num(x.since) === null ? "" : ", " + M.dur(now - x.since) + " ago";

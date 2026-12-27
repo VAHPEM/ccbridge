@@ -63,7 +63,7 @@ def _free(me, every=None):
 def listing(cfg, me, repo):
     """`--dry-run`: the candidates in order and what was left out, each with its reason."""
     took, left = orch_nextplan.choose(cfg, me, repo)
-    halt = orch_nextplan.halted(cfg)
+    halt = orch_nextplan.halted(cfg, repo=repo)
     out = [f"nothing is offered now: {halt}"] if halt else []
     out += [f"{len(took)} candidate(s) for {me}, in this order (dry run: nothing changed):"] if took else [f"nothing for {me} to take now"]
     out += [f"  {i}. {orch_nextplan.line(c)}" for i, c in enumerate(took, 1)]
@@ -87,7 +87,7 @@ def take(cfg, dry_run=False):
             with resources.lock():
                 with watch_round.anew():                # nothing seen before the locks counts
                     every = orch_nextplan.records()
-                    halt = orch_nextplan.halted(cfg, every)
+                    halt = orch_nextplan.halted(cfg, every, repo)
                     if halt:
                         raise OrchestratorError(f"refused: nothing is offered now: {halt}")
                     _free(me, every)
@@ -384,7 +384,7 @@ def ended(t, cfg):
         termnext.note(me, repo, t.id)
         with watch_round.one():
             every = orch_nextplan.records() if cfg.get("pane_next_plan") else None
-            if every is None or orch_nextplan.open_work(me, every) or askq.holds(me) or orch_nextplan.halted(cfg, every):
+            if every is None or orch_nextplan.open_work(me, every) or askq.holds(me) or orch_nextplan.halted(cfg, every, repo):
                 return []
         return ["this was this pane's last open plan. Give Ve the final report first; then run `ccbridge plan take` and go on with the plan it "
                 f"gives you. If it has none: {WATCH}"]

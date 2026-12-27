@@ -85,7 +85,7 @@ class TestLabGiveBack(ResBase):
     def test_lab_giveback_next_job_server_list(self):
         """The worker's MCP list, with labhand registered for the user."""
         t = self.lab()
-        with mock.patch.object(worker_sandbox, "user_config", lambda: {"mcpServers": {"labhand": {"command": "x"}}}):
+        with mock.patch.object(worker_sandbox, "user_config", lambda where=None: {"mcpServers": {"labhand": {"command": "x"}}}):
             self.assertIn("labhand", worker_sandbox.worker_mcp_servers(t.last_job.meta))
             self.give(t)
             self.go_on(t)

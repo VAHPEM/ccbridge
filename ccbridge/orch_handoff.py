@@ -116,7 +116,7 @@ def trust(repo):
     it; elsewhere a folder above does, though the question can come again; for the home folder it is never stored."""
     try:
         from . import logs, worker_sandbox
-        rows = worker_sandbox.user_config().get("projects")
+        rows = worker_sandbox.user_config(repo).get("projects")
         if not isinstance(rows, dict):
             return None
         root = logs.resolve_repo(repo)

@@ -4,7 +4,7 @@ second runner of the job before that touches the first one's lab), then the lab 
 One of them missing: nothing is started, what stands is taken down (fail closed)."""
 import os
 
-from . import box, box_login, labside
+from . import accounts, box, box_login, labside
 
 
 class Beside:
@@ -27,8 +27,9 @@ def start(job, cmd, state, **kw):
     up = state["beside"] = Beside()
     try:
         lab = login = None
-        if os.path.exists(os.path.join(box_login.claude_dir(), box_login.NAME)):
-            login = box_login.Login(job.id, meta.get("claude"))
+        account = accounts.of(meta)
+        if os.path.exists(box_login.login_file(account)):
+            login = box_login.Login(job.id, meta.get("claude"), account)
             up.parts.append(login)
             login.start()
         if labside.needed(meta):

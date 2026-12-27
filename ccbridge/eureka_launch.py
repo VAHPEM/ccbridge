@@ -17,7 +17,7 @@ The env is `termlaunch.pane_env()` (no secret, no API key, no job marker) + `CCB
 added by `termlaunch.describe`. Standard library only."""
 import json
 
-from . import config, eureka_ids, leanstart, rulepack, termlaunch
+from . import accounts, config, eureka_ids, leanstart, rulepack, termlaunch
 
 
 def notes_dir(name):
@@ -117,7 +117,7 @@ def command(repo, cfg=None, resume=False, first=None, owner=None):
     head = [find_claude(cfg), "--permission-mode", termlaunch.PERMISSION_MODE,
             # NO_TOOLS: it asks its orchestrator (`req ask`), never Ve; plus what an orchestrator never uses
             *leanstart.pane_args("eureka", [termlaunch.NO_TOOLS], cfg),
-            "--settings", json.dumps(settings(cfg), separators=(",", ":")),
+            "--settings", json.dumps(accounts.denied(settings(cfg), repo), separators=(",", ":")),
             "--append-system-prompt", build_prompt(repo, cfg, owner)]
     if resume and stored:
         return head + ["--resume", sid] + ([first] if first else [])

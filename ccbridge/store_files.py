@@ -2,7 +2,7 @@
 """`ccbridge store import`, the steps "list", "copy" and "look again" (docs/design/STORE.md 4): what lies in a home, and its dated copy.
 
 - `listing(root)`: every file with its fate (`store_fates`), the ones whose fate is `table` or `dropped` with their sha256. A folder that holds nobody's
-  state (`TREES`: worktrees, panes, scratch ...) is one entry and is not walked. What no row of the design names is in `unknown`; a folder at the top
+  state (`TREES`: worktrees, panes, scratch, Claude accounts ...) is one entry and is not walked. What no row of the design names is in `unknown`; a folder at the top
   that `--leave` names is only in `left`, never looked into.
 - `copy(...)`: the files with a sha256 into `H/before-store-<date>/`, folders 0500, files 0400, `MANIFEST.sha256` last: a copy without it is not whole.
   Files that stay where they are are not copied: some hold secrets, and one more place for those is one too many.
@@ -23,7 +23,7 @@ from .store_load import Stop
 File = collections.namedtuple("File", "path fate kind bytes mtime mode ino sha")
 MANIFEST = "MANIFEST.sha256"
 COPY = re.compile(r"before-store-\d{4}-\d\d-\d\d(-\d+)?")
-TREES = re.compile(r"term|worktrees|scratch|reports|briefs|audits|mast-stage|mergeq/[^/]+/(wt|runs)|overview/home|app/web(-cache)?|vlint|testenv|"
+TREES = re.compile(r"term|accounts|worktrees|scratch|reports|briefs|audits|mast-stage|mergeq/[^/]+/(wt|runs)|overview/home|app/web(-cache)?|vlint|testenv|"
                    r"window-requests|lab-quarantine|stopall-bg|jobs/[^/]+/downloads", re.S)
 BLOCK = 1 << 20
 

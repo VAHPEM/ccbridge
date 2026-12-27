@@ -94,7 +94,7 @@ def proc_info(pid, until=None):
     """-> (start time as `ps lstart`, command) of `pid`, or None: a host's identity (pane dir in argv + start)."""
     try:
         r, fix = proctree.steady(lambda: subprocess.run(
-            [proctree.PS, "-ww", "-o", "lstart=,command=", "-p", str(int(pid))], stdin=subprocess.DEVNULL, text=True,
+            [proctree.PS, "-ww", "-o", "lstart=,command=", "-q" if sys.platform.startswith("linux") else "-p", str(int(pid))], stdin=subprocess.DEVNULL, text=True,  # `-q`: this process only (Linux); macOS has no `-q`
             capture_output=True, errors="replace", timeout=proctree.ps_timeout(until), env=dict(proctree.PS_ENV)))
     except (OSError, subprocess.SubprocessError, ValueError):
         return None

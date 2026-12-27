@@ -2273,3 +2273,4 @@ Beside "A shared /tmp runs out of inodes, not of bytes" (above); the private one
   wrong module, and dropped `--take` and `--keep`. Every test and rehearsal had called `store_import.run`.
 - **Now:** `tests/test_store_import_command.py` runs the command with a stand-in `docker`, and checks that every `module.NAME` a store module takes from
   another exists. **Rule:** a command needs a test through `cli.main`, and a rehearsal types the command a person will type.
+- **Rule:** asking `ps` for one pid on Linux, use `-q`, not `-p`: procps reads every process of the machine for `-p` (63 ms CPU vs 2 ms), same columns; macOS has no `-q`, so the flag follows `sys.platform`.

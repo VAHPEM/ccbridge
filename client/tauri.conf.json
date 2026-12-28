@@ -1,0 +1,8 @@
+{
+  "productName": "ccbridge",
+  "version": "1.0.0",
+  "identifier": "com.vahpem.ccbridge.window",
+  "build": { "frontendDist": "./page" },
+  "app": { "windows": [], "security": { "csp": null, "capabilities": [] } },
+  "bundle": { "active": false, "icon": ["icons/icon.png", "icons/icon.ico"] }
+}

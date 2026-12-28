@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta id="token" content="TOKEN">
+<title>ccbridge</title>
+<link rel="stylesheet" href="/start.css">
+<main>
+  <h1 id="head">ccbridge</h1>
+  <p id="text" role="status"></p>
+  <form id="form">
+    <label for="host">The machine where ccbridge runs</label>
+    <input id="host" autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="255" placeholder="user@host">
+    <p class="hint">A name from your ~/.ssh/config, or user@host. Your key has to work there without a password question.</p>
+    <button id="go">Connect</button>
+  </form>
+  <div id="more"><button id="again">Try again</button> <button id="other">Another machine</button></div>
+  <pre id="detail"></pre>
+</main>
+<script src="/start.js"></script>
+</html>

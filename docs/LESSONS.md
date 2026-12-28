@@ -270,6 +270,10 @@ A new lesson goes into the section of the same subject in `docs/LESSONS.md`; a n
   and CSS are never run either.
 - **Rule:** every UI change gets a live look in Chrome by the orchestrator; a new selector or DOM call is checked
   against what the harness really implements.
+- **Trap:** `element.click()` in a test always reaches the handler; a person's click is a press and a release.
+- **Showed up:** lists rebuilt by a poll between the two lost the click in WebKit, for months, with green tests (28 Dec 2026).
+- **Rule:** a part that a timer or the server's news draws asks `hold` of `web/redraw.js` first; test it with the mouse of
+  `tests/fixtures/clicks.js` (press, news, release), and once with `tests/tools/click_trial.py` in the real engine.
 
 ## A resumed Claude Code session keeps its model
 - **Trap:** taking "no `--model`" to mean the default model.

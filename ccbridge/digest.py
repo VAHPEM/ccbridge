@@ -6,7 +6,7 @@ import subprocess
 import time
 from pathlib import Path
 
-from . import jobs, jobtokens, stream
+from . import desk, jobs, jobtokens, stream
 from .runner import beacon_env
 
 
@@ -127,8 +127,8 @@ def status_line(job):
     extra = f" · {d['why']}" if d.get("why") else ""
     head = (f"{d['id']} · {d['status']} · {d['elapsed']} · tools {d['tool_calls']} · "
             f"{fmt_cost(d['cost_usd']) if d['cost_usd'] is not None else 'cost when done'}{extra}")
-    if job.meta.get("allow_desktop"):
-        head += " · desktop"
+    if word := desk.mark(job.meta):
+        head += f" · {word}"
     if d.get("report_status"):
         head += f" · report: {d['report_status']}"
     if d.get("turn_finished"):

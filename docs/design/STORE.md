@@ -310,7 +310,7 @@ A rename, delete, restart or handoff also writes an `events` row.
 | `~/.local/share/ccbridge/client-*/*`, `~/.cache/ccbridge/pg-*/*` | cli_store | store; the test suite | per version | 12M, 82M | for ever | file: programs (6.3, 6.4) |
 | `/run/user/<uid>/ccbridge-box/<job>/.credentials.json`, `<job>.lock`, `renew.lock`, `renew-<account>.lock` | box_login (the job's runner) | the worker in its box | a new login | 4k | the job; the `renew` locks till the next boot | file: in memory, the login's copy without what renews it (section 3) |
 | `/run/user/<uid>/ccbridge-jobs/<job>.<random>` | jobunit (the starter) | the job's unit, which removes it as it starts | per job with `job_units` on | 4k | a moment; after a killed starter until the next start 10 min later | file: a start's environment, 0600, in memory |
-| `H/lab/<job>/mcp.sock`, `jobs/<id>/lab.log`, `jobs/<id>/downloads/*` | labside (the job's runner), the lab side | the worker's relay; a person | per `--mast` / `--allow-labhand` job | - | the socket: the job; else as the job's folder | file: a socket, a log, files from a VM |
+| `H/lab/<job>/mcp.sock`, `jobs/<id>/lab.log`, `jobs/<id>/real.log`, `jobs/<id>/downloads/*` | labside, realscreen (the job's runner), the lab side | the worker's relay; a person | per `--mast` / `--allow-labhand` job, or one with `--allow-desktop --hold desktop` | - | the socket: the job; else as the job's folder | file: a socket, a log, files from a VM |
 | `<Trash>/*` | termdelete, termforget | the desktop | per delete | - | the user's | file: the user's Trash |
 | `<repo>/*` | worktree, harness, termproject | git, Claude Code | per task | - | the repo's | file: the user's checkout |
 
@@ -327,7 +327,7 @@ Names in the code that are no state of ccbridge: `AGENTS.md`, `CLAUDE.md`, `.mcp
 `map.json` (`web/`, the Map's drawing), `requirements-store.txt`, `CLAUDE.local.md`, `addon-fit.js`, `xterm.js`, `xterm.css`, `__init__.py`, `__main__.py`, `system.py` (labhand's), `termask.py`, `termhook.py`, `ext.py`, `jobkill.py`, `jobunit.py`,
 `ledgerio.py`, `mergeq*.py`, `orch_base.py`, `orch_finish.py`, `orch_merge.py`, `orch_trailers.py`, `proctree.py`, `pty*.py`,
 `resources.py`, `tasks.py`, `term*.py`, `termauth.py`, `untrusted.py`, `webterm*.py`, `worker_sandbox.py`, `worktree.py`,
-`launchlog.py`, `_test.py`, `box_seal.py`, `seal.py`, `lab_relay.py`, `keybindings.json` (Claude Code's), `direct_url.json` (pip's), `docker.sock`, `managed-settings.json` (Claude Code's; only read),
+`launchlog.py`, `_test.py`, `box_seal.py`, `seal.py`, `lab_relay.py`, `real_seal.py`, `real.py` and `extension.js` (labhand's; only looked for), `keybindings.json` (Claude Code's), `direct_url.json` (pip's), `docker.sock`, `managed-settings.json` (Claude Code's; only read),
 `cli_ledger.py`, `cli_merge.py`, `cli_tasks.py`, `orch_problems.py`, `orch_trigger.py`, `harness.py`, `env.json` (`<repo>/tests/container/`, a person's; only read). `testenv_files.py`'s patterns of names, for what a snapshot leaves
 out: `*.key`, `*secret*.json`, `credentials*.json`; for the new files that go in: `*.css`, `*.js`, `*.sh`.
 Paths of other repos in `config.py`'s review rules: `mast*.py`, `orch_mast.py`, `policy.py`, `envelope.py`, `remote.py`, `jobs.py`,

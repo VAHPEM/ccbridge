@@ -101,8 +101,8 @@ def create_task(cfg, repo, title, spec_text, checklist_text, worktree_mode="auto
         auto_log(t, mast_auto)
         t.write("spec.md", spec_text)
         t.write("checklist.md", checklist_text)
-        lines = [f"task {t.id} created" + (f" · holds {', '.join(holds)}" if holds else "") + (" · Mac access (labhand-mac)" if allow_mac else "") + (f" · hidden desktop ({desk.NAME})" if desk.given(extra) else "")
-                 + (f" · lab tools through Mast ({mast_info['policy']})" if mast_info else "")] + added
+        lines = [f"task {t.id} created" + (f" · holds {', '.join(holds)}" if holds else "") + (" · Mac access (labhand-mac)" if allow_mac else "") + (f" · {desk.told(dict(extra or {}, holds=holds))}" if desk.given(extra) else "")
+                 + (f" · lab tools through Mast ({mast_info['policy']})" if mast_info else "")] + added + desk.hint(holds, extra)
         if ab_all:
             lines += [ab_experiment.line(a) for a in ab_all] + [f"  {ab_experiment.HINT}"]
         fields = {"beacon_run": os.path.join(config.expand(cfg["beacon_runs"]), t.id), "worktree": use_wt, "worktree_reason": why}

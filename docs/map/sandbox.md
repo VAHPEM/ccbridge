@@ -2,7 +2,7 @@
 
 Rules and texts for each role, the sandbox, the box, plugins.
 
-## `ccbridge/box.py` / `box_bind.py` / `box_check.py` / `box_job.py` / `box_login.py` / `box_seal.py` / `labside.py` / `lab_relay.py`
+## `ccbridge/box.py` / `box_bind.py` / `box_check.py` / `box_job.py` / `box_login.py` / `box_seal.py` / `labside.py` / `lab_relay.py` / `realscreen.py` / `real_seal.py`
 
 - the box (`docs/design/STORE.md`, section 3), unused while config `store` and `box` are both `off`: every process that runs what a worker wrote starts through `box.popen(box, cmd)`, bubblewrap with
   an allow-list;
@@ -23,6 +23,10 @@ Rules and texts for each role, the sandbox, the box, plugins.
 - its folder is made, removed and its `<job>.lock` unlinked only by who holds the lock on the file at that path now, so a sweep takes nothing of a runner that starts, and a second runner of the job is
   refused.
 - `labside`: the lab side of a `--mast` / `--allow-labhand` job in a box of its own, reached by `H/lab/<job>/mcp.sock` through `lab_relay.py`.
+- `realscreen` (`Side`, a `labside.Lab`): the server of the user's real screen for a worker in the box (`desk.real_given`), outside it, by the same socket and relay; a request has at most `MOST`
+  bytes; not started when the worker's box could write its code or a link on the way to it (`exposed`, `steps`); its environment is a short list (`env_of`).
+- `real_seal.py`: its limits: no new privileges, unix sockets only, memory, files, no core, death with the runner. No namespace and no Landlock: under either the kernel refuses `/proc/PID/exe`, by
+  which labhand's guard knows a terminal or a password manager. So the user's files are not hidden from it.
 - `box_check`: `doctor`'s rows, `hidden()` for the Mast plugin's list.
 - Config `box_tools`: more read-only paths, never one the box hides
 

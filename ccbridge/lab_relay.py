@@ -3,7 +3,9 @@
 
     lab_relay.py PATH               in the worker's box, as its MCP server: stdin and stdout <-> the socket at PATH
     lab_relay.py --serve FD CMD...  in the lab box: for each connection on the listening socket FD one CMD (`mast serve`, labhand) with the
-                                    connection as its stdin and stdout; one at a time, the next waits. First says `ready` on stdout."""
+                                    connection as its stdin and stdout; one at a time, the next waits. First says `ready` on stdout.
+    lab_relay.py --serve FD:MOST CMD...  the same (the real screen's side, `realscreen.py`), and a request (a line) of more than MOST bytes
+                                    ends its session."""
 import os
 import select
 import shutil
@@ -60,7 +62,7 @@ def relay(path):
     os._exit(0)             # the lab side ended: Claude Code sees its server end (the thread above may still wait for stdin)
 
 
-def serve(fd, cmd):
+def serve(fd, cmd, most=0):
     if shutil.which(cmd[0]) is None:
         print(f"{cmd[0]}: no such program in the lab box", flush=True)
         return 126
@@ -69,21 +71,43 @@ def serve(fd, cmd):
     while True:
         c, _ = door.accept()
         with c:
-            _one(c, cmd)
+            _one(c, cmd, most)
 
 
-def _one(c, cmd):
-    """One session: it ends when the server does, or GRACE_S after the client went. Then nothing of it is left."""
+def _feed(c, into, most):
+    """What the client says, to the server's stdin `into`, up to a line of more than `most` bytes."""
+    line = 0
     try:
-        p = subprocess.Popen(cmd, stdin=c, stdout=c, start_new_session=True)
+        while data := c.recv(65536):
+            first, *more = data.split(b"\n")
+            if max([line + len(first), *map(len, more)]) > most:
+                print(f"ccbridge: a request of more than {most} bytes: the session ends", file=sys.stderr, flush=True)
+                break
+            line = len(more[-1]) if more else line + len(first)
+            while data:
+                data = data[into.write(data):]
+    except OSError:
+        pass
+    finally:                    # however it ends: the server sees its end, never a session that hangs
+        into.close()
+
+
+def _one(c, cmd, most=0):
+    """One session: it ends when the server does, or GRACE_S after the client went or the server's input was ended (`_feed`: a request too
+    long), whether the server heeds that or not. Then nothing of it is left."""
+    try:
+        p = subprocess.Popen(cmd, stdin=subprocess.PIPE if most else c, stdout=c, bufsize=0, start_new_session=True)
     except OSError as e:
         print(f"ccbridge lab: {cmd[0]}: {e}", file=sys.stderr, flush=True)
         return
+    feeder = threading.Thread(target=_feed, args=(c, p.stdin, most), daemon=True) if most else None
+    if feeder:
+        feeder.start()
     gone = select.poll()
     gone.register(c, select.POLLRDHUP)
     left = GRACE_S
     while p.poll() is None and left > 0:
-        if gone.poll(200):
+        if (feeder and not feeder.is_alive()) or gone.poll(200):
             try:
                 p.wait(0.2)
             except subprocess.TimeoutExpired:
@@ -93,7 +117,22 @@ def _one(c, cmd):
     except (ProcessLookupError, PermissionError):
         pass
     p.wait()
+    if feeder:                  # before the socket's number is another one's
+        try:
+            c.shutdown(socket.SHUT_RDWR)
+        except OSError:
+            pass
+        feeder.join()
+
+
+def _door(word):
+    """(FD, MOST) of `FD` or `FD:MOST`."""
+    fd, _, most = word.partition(":")
+    return int(fd), int(most or 0)
 
 
 if __name__ == "__main__":
-    sys.exit(serve(int(sys.argv[2]), sys.argv[3:]) if sys.argv[1] == "--serve" else relay(sys.argv[1]))
+    if sys.argv[1] == "--serve":
+        door_fd, longest = _door(sys.argv[2])
+        sys.exit(serve(door_fd, sys.argv[3:], longest))
+    sys.exit(relay(sys.argv[1]))

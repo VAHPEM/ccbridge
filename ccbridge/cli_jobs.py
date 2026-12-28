@@ -49,7 +49,7 @@ def _new_job(title, kind, holds=None, **fields):
         if busy:
             raise UsageError(_busy_text(busy, fields["cwd"]))
         if blocked:
-            flag = "--allow-mac" if resources.MAC in {b[0] for b in blocked} else "--allow-labhand"
+            flag = {resources.MAC: "--allow-mac", desk.HOLD: f"--hold {desk.HOLD}"}.get(blocked[0][0], "--allow-labhand")
             raise UsageError(f"{flag}: {resources.reason(blocked)}; try again when it is free")
         me, own = os.getpid(), {"billing": fields.pop("billing", None)}     # its own --billing -> the decision
         try:
@@ -75,7 +75,7 @@ def launch(job, cfg, args):
           + f" · model {model_table.shown(m)}"
           + (f" · session {m['session_id']}" if m.get("session_id") else "")
           + (f" · run {m['beacon_run']}" if m.get("beacon_run") else "")
-          + (f" · hidden desktop ({desk.NAME})" if desk.given(m) else ""))
+          + (f" · {desk.told(m)}" if desk.given(m) else ""))
     print(f"  files {job.dir}")
     if cfg.get("window") and not getattr(args, "no_window", False):
         ok, why = view.open_window(job)
@@ -185,7 +185,8 @@ def cmd_beacon(args):
                   model=_named(model), model_why=why, session_id=None, allow_labhand=bool(args.allow_labhand),
                   allow_mac=bool(getattr(args, "allow_mac", False)), allow_desktop=desk.given(vars(args)))
     orchestrator.refuse_mac_access(fields["allow_mac"])
-    if why := desk.new_refusal(args, (), cfg):
+    screen = [args.hold] if getattr(args, "hold", None) else []
+    if why := desk.new_refusal(args, screen, cfg):
         raise UsageError(why)
     try:        # Mast on by itself for untrusted work (untrusted.auto_decide); every refusal before the job exists
         policy, rec, mast_lines = untrusted.auto_decide(cfg, args.mast, args.no_mast, args.why, args.untrusted,
@@ -205,7 +206,9 @@ def cmd_beacon(args):
     if wires:                     # before any job exists; checked again under the lock that covers the wiring
         with eureka_guard.guard_lock():
             _refuse_eureka_pane(project)
-    job = _new_job(title, "beacon", holds=[resources.MAC] if fields["allow_mac"] else None, **fields)
+    job = _new_job(title, "beacon", holds=screen + ([resources.MAC] if fields["allow_mac"] else []) or None, **fields)
+    for line in desk.hint(screen, fields):
+        print(line)
     if not run:
         run = os.path.join(config.expand(cfg["beacon_runs"]), job.id)
         job.update(beacon_run=run)

@@ -3,6 +3,9 @@
 orchestrator pane (`pane_args`) and the worker of `task new` / `beacon --allow-desktop` (`worker_sandbox.worker_mcp_servers`), nobody else:
 every other worker is denied its tools (`deny`), whatever its project or the user registered under that name.
 
+The user's own screen (labhand's `desktop/real.py`): a pane's server has it by `--real`. A worker gets a second, narrow server for it,
+`labhand-real` (`--real-only`), only with the hold `desktop` as well (`real_given`); in the box that one runs outside (`realscreen.py`).
+
 The command is the Python of the virtual environment in which the user's registered `labhand` server lives; nothing is registered and no
 file of Claude Code is written. Only files are looked at here: nothing is started. In the box the server and its session run INSIDE it
 (`box_paths`): `app_open` starts any program, so a server outside would be a way out of the box."""
@@ -13,8 +16,12 @@ import os
 from . import config, labcheck, proctree, worker_sandbox
 
 NAME = "labhand-desktop"
+REAL = "labhand-real"
+HOLD = "desktop"               # one mouse and keyboard: one job at a time
 FLAG = "--allow-desktop"
 SHELL = "/usr/bin/gnome-shell"
+BLOCK = "LABHAND_REAL_BLOCKED"  # labhand's: set in a test run, nothing of it connects to the user's session
+EXTENSION = "gnome-shell/extensions/real@labhand/extension.js"      # below the user's data folder
 
 
 class Refused(OSError):
@@ -23,6 +30,30 @@ class Refused(OSError):
 
 def given(meta):
     return bool((meta or {}).get("allow_desktop"))
+
+
+def real_given(meta):
+    """The flag and the hold: a task that gave the hold back has it no more at its next start."""
+    return given(meta) and HOLD in (meta.get("holds") or ())
+
+
+def mark(meta):
+    """The board's word for a task or job: "", "desktop", or that with the real screen."""
+    return ("desktop (real screen)" if real_given(meta) else "desktop") if given(meta) else ""
+
+
+def told(meta):
+    """What a start and `task show` say of the servers, "" without them."""
+    return f"hidden desktop ({NAME})" + (f", the user's real screen ({REAL})" if real_given(meta) else "") if given(meta) else ""
+
+
+def hint(holds, meta):
+    """[] or the line for a hold without its flag."""
+    return [f"no desktop tools: --hold {HOLD} alone gives none, {FLAG} is missing"] if HOLD in (holds or ()) and not given(meta) else []
+
+
+def block(env):
+    return {BLOCK: env[BLOCK]} if env.get(BLOCK) else {}
 
 
 def _venv(program):
@@ -66,17 +97,38 @@ def look():
     return python, venv, package, ""
 
 
+def _has(package, name):
+    return bool(package) and os.path.isfile(os.path.join(package, "desktop", name))
+
+
+def no_real():
+    """Why a worker cannot have the real screen, "" when it can."""
+    _python, _venv_dir, package, why = look()
+    return why or ("" if _has(package, "real.py") else "the installed labhand has no real screen (`labhand/desktop/real.py`): update labhand, "
+                   f"or leave out the hold {HOLD} for the hidden desktop alone")
+
+
 def entry(system=False):
     """The server's MCP entry, or None. `-I`: a session's working folder is not on the import path (a `labhand` or `mcp` folder in the
     project would run in the server's place), nor is anything PYTHONPATH names. `system`: with the `sys_*` tools, which act on this
-    machine itself, when the installed labhand has them (an older one refuses the option: no server at all). Only `pane_args` asks."""
+    machine itself, and the user's real screen, each when the installed labhand has it (an older one refuses the option: no server at all).
+    Only `pane_args` asks."""
     python, _venv_dir, package, _why = look()
-    more = ["--system"] if system and os.path.isfile(os.path.join(package, "desktop", "system.py")) else []
-    return {"type": "stdio", "command": python, "args": ["-I", "-m", "labhand.desktop", *more], "env": {}} if python else None
+    more = [o for o, name in (("--system", "system.py"), ("--real", "real.py")) if system and _has(package, name)]
+    return _entry(python, *more) if python else None
+
+
+def _entry(python, *more):
+    return {"type": "stdio", "command": python, "args": ["-I", "-m", "labhand.desktop", *more], "env": block(os.environ) if more else {}}
+
+
+def real_entry():
+    """The entry of the narrow server, or None (`no_real`). Its command comes from `look` alone, never from a task or a project."""
+    return None if no_real() else _entry(look()[0], "--real-only")
 
 
 def pane_args():
-    """An orchestrator pane's option ([] without the server), with the system tools, not strict: the user's own servers stay. An option
+    """An orchestrator pane's option ([] without the server), with the system tools and the real screen, not strict: the user's own servers stay. An option
     must follow it (the flag takes a list)."""
     e = entry(system=True)
     return ["--mcp-config", json.dumps({"mcpServers": {NAME: e}}, separators=(",", ":"))] if e else []
@@ -92,20 +144,38 @@ def pane_env(env, argv):
 
 
 def deny(meta):
-    """Deny rules for the server's tools: every worker without the flag."""
-    return [] if given(meta) else [f"mcp__{NAME}", f"mcp__{NAME}__*"]
+    """Deny rules for the servers' tools: every worker without the flag, and for the real screen without the hold too."""
+    return [rule for name, has in ((NAME, given(meta)), (REAL, real_given(meta))) if not has for rule in (f"mcp__{name}", f"mcp__{name}__*")]
 
 
-def lost(meta, why):
+def lost(meta, why, name=NAME):
     """Raises for a worker that was given the server and would start without it."""
     if given(meta):
-        raise Refused(f"refused: {FLAG}, but the worker would not get the server {NAME}: {why}")
+        raise Refused(f"refused: {FLAG}, but the worker would not get the server {name}: {why}")
+
+
+def servers(meta):
+    """{name: entry} of a worker, by its job's flag and hold alone."""
+    own = {NAME: entry() if given(meta) else None, REAL: real_entry() if real_given(meta) else None}
+    return {n: e for n, e in own.items() if e}
+
+
+def check(meta, have):
+    """`lost` when `have`, the servers a worker starts with, lacks one that it was given."""
+    if given(meta) and NAME not in have:
+        lost(meta, look()[3])
+    if real_given(meta) and REAL not in have:
+        lost(meta, no_real(), REAL)
 
 
 # --- the flag ----------------------------------------------------------------------------------------------------------
-def add_arg(p):
+def add_arg(p, bare=False):
+    if bare:                    # `beacon`: a task has its own --hold
+        p.add_argument("--hold", choices=[HOLD], help=f"with {FLAG}: the user's real screen too ({REAL}); refused while another job holds it")
     p.add_argument(FLAG, action="store_true", help=f"the MCP server {NAME}: a hidden desktop of this machine for its worker "
-                   "(Linux; never with --allow-labhand, --mast, --untrusted, --req)")
+                   "(Linux; never with --allow-labhand, --mast, --untrusted, --req). With --hold desktop also the user's real screen "
+                   f"({REAL}): the worker then sees all that is on it and can use the programs open there, the box does not contain "
+                   "that: only for our own trusted work")
 
 
 def refusal(d, cfg):
@@ -130,7 +200,7 @@ def refusal(d, cfg):
     elif worker_sandbox.mcp_opt_in(d):
         why = "a job with --allow-mac or the hold mac-desktop loads its own servers"
     else:
-        why = look()[3] or (_shown(*look()[1:3], cfg)[1] if box.on(cfg) else "")
+        why = look()[3] or (_shown(*look()[1:3], cfg)[1] if box.on(cfg) else "") or (no_real() if real_given(d) else "")
         return f"refused: {FLAG}: {why}" if why else None
     return f"refused: {FLAG} needs a worker whose MCP servers ccbridge lists: {why}"
 
@@ -208,4 +278,13 @@ def doctor_row():
         return "INFO", NAME, f"{why}. Orchestrator panes start without it and `{FLAG}` is refused"
     if not os.access(SHELL, os.X_OK):
         return "INFO", NAME, f"installed, but {SHELL} is not: no hidden session can start"
-    return "OK", NAME, f"hidden desktop for orchestrator panes and `{FLAG}` · {python} -I -m labhand.desktop"
+    return "OK", NAME, f"hidden desktop for orchestrator panes and `{FLAG}` · {_doctor_real()} · {python} -I -m labhand.desktop"
+
+
+def _doctor_real():
+    """Files only: whether GNOME has the extension switched on, and whether it runs, is `labhand-desktop-real status`."""
+    if no_real():
+        return "no real screen (an older labhand: update it)"
+    there = os.path.exists(os.path.join(os.environ.get("XDG_DATA_HOME") or os.path.expanduser("~/.local/share"), EXTENSION))
+    return f"real screen for panes and `{FLAG} --hold {HOLD}`, labhand's shell extension " + \
+        ("installed" if there else "not installed (no clicks there; the user's `labhand-desktop-real install`)")

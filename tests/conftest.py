@@ -20,6 +20,8 @@ _INHERITED_HOME = os.path.expanduser(os.environ.get("CCBRIDGE_HOME") or "") or N
 _START_HOME = os.path.realpath(os.path.expanduser("~/.ccbridge"))    # by $HOME; `term_guard` knows the password file's
 plugin_checkouts.resolve(os.environ)    # CCBRIDGE_MAST_SRC / CCBRIDGE_TOKAUDIT_SRC: before the scrub, the real HOME
 hermetic_env.scrub(os.environ, sys.path)
+# no labhand server that a test or its child starts connects to the desktop of the user who is logged in (it can only close that way)
+os.environ["LABHAND_REAL_BLOCKED"] = "1"
 # never the real user's units, LaunchAgents or desktop files, in children too: a HOME of the suite's own
 # (all folders of this process are in one, with a record of its owner: a later run removes a killed one's, `tmp_owner`)
 tmp_owner.MARK = os.getpid(), leftovers.RUN

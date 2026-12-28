@@ -205,6 +205,9 @@ reading the message files of `orch_comm` (config `store` off): `files` (oldest f
   installation when one of them lies where the box is empty and is not shown already (pyenv, a Python inside the environment's folder);
 - never labhand's `.env` and `.ssh_keys`.
 - What cannot be shown so is refused with the reason, with the box on also before a task or job exists.
-- `doctor_row`.
+- The real screen: a pane's entry has `--real` when the package has `desktop/real.py`; `real_given` (the flag and the hold `desktop`) gives a worker `labhand-real` (`real_entry`, `--real-only`),
+  `no_real` says why not; `servers` / `check` are a worker's list and its check at each start, `deny` covers both names; `mark` / `told` / `hint` are the board's, `task show`'s and `task new`'s
+  words.
+- `doctor_row` (files only: the hidden desktop, the real screen, the user's shell extension).
 - A flagged task joins no A/B experiment (`ab_experiment.eligible`).
-- Tests `tests/test_allow_desktop.py`
+- Tests `tests/test_allow_desktop.py`, `tests/test_real_screen.py`

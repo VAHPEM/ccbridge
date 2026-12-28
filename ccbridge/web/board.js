@@ -23,7 +23,7 @@
 
     // ---- the header's Stop all / Restart all (control.js), read on the board's poll (board_core's tick)
     const C = env.control && typeof env.control.createControl === "function" && $("ctl")
-      ? env.control.createControl({ document: doc, fetch: env.fetch, host: $("ctl"), now: env.now }) : null;
+      ? env.control.createControl({ document: doc, fetch: env.fetch, setTimeout: env.setTimeout, clearTimeout: env.clearTimeout, host: $("ctl"), now: env.now }) : null;
     A.controlTick = C ? C.tick : null;
 
     // ---- the pages. Each has its own files and draws into a host of its own, which the patcher never looks inside.

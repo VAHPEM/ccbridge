@@ -7,6 +7,7 @@
    tests/test_web_map_page.py and tests/test_web_map_data.py. */
 (function () {
   "use strict";
+  const REDRAW = typeof module !== "undefined" && module.exports ? require("./redraw.js") : window.ccbRedraw;
   const POLL_MS = 10000;
   const SVG = "http://www.w3.org/2000/svg";
   const NONE = "not measured";
@@ -270,7 +271,7 @@
 
   // ---- the page
   function create(env) {
-    const document = env.document;
+    const document = env.document, hold = REDRAW.holdOf(env);
     const S = { host: null, root: null, els: {}, view: "", range: "today", plan: "", sel: "orchestrator", doc: null, text: "", err: "", timer: null, ctl: null, gen: 0, watch: null, size: "", list: false };
 
     function el(tag, cls, text) {
@@ -471,7 +472,7 @@
     }
 
     function draw() {
-      if (!S.root) return;
+      if (!S.root || hold(S.root, draw)) return;
       const focus = document.activeElement && document.activeElement.getAttribute ? document.activeElement.getAttribute("data-k") : null;
       if (S.doc && !views().some((v) => v[0] === S.view)) S.view = views().length ? views()[0][0] : "";
       head();

@@ -30,10 +30,17 @@
         const j = await api("GET", C.PATH + (key ? "?repo=" + encodeURIComponent(key) : ""));
         const same = JSON.stringify(j) === JSON.stringify(T.doc);
         T.doc = j;
-        if (S.shown && !same) { if (S.menu && S.menu.acct && !rowOf(S.menu.acct)) A.closeMenu(false); paintMenu(); A.renderList(); }
+        if (S.shown && !same) news();
       } catch (e) { /* the names stay as they were read; the next poll asks again */ }
       T.busy = false;
       if (T.again) { T.again = false; loadAccounts(true); }
+    }
+
+    function news() {
+      if (!S.shown || A.hold(A.list, news)) return;            // the open menu stands in the list
+      if (S.menu && S.menu.acct && !rowOf(S.menu.acct)) A.closeMenu(false);
+      paintMenu();
+      A.renderList();
     }
 
     /** The button of a repository's row, or null: one account, or a repository that is not in the answer. */

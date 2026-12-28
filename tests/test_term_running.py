@@ -178,12 +178,12 @@ class RunningRow(unittest.TestCase):
           t.ts.running = {ccbridge: {turns: 1, jobs: 3}};
           t.ts.waiting = {};
           await t.timers.fire();
-          const changed = rows(t), redrawn = t.page().byClass("trepo")[0] !== node;
+          const changed = rows(t), kept_row = t.page().byClass("trepo")[0] === node;
           t.ts.running = undefined;                                  // an older server: the markers stay
           await t.timers.fire();
           const kept = rows(t)[0];
           const bad = T.normalizeRunning({a: {jobs: "<b>", turns: -1}, "../x": {jobs: 1}, b: null, c: 3}).size;
-          return {first, same, changed, redrawn, kept, bad, none: T.runningText(undefined)};
+          return {first, same, changed, kept_row, kept, bad, none: T.runningText(undefined)};
         """)
         self.assertEqual(out["first"], [
             ["ccbridge", ["trunning: running: pane working, 2 jobs"]],
@@ -191,7 +191,7 @@ class RunningRow(unittest.TestCase):
                       "trunning: running: 2 panes in background work, 1 job, 3 queued, 1 request"]],
             ["labhand", ["tquiet done: done, nothing left running"]]])
         self.assertTrue(out["same"])
-        self.assertTrue(out["redrawn"])
+        self.assertTrue(out["kept_row"])                       # the same element with another text
         self.assertEqual(out["changed"][:2], [["ccbridge", ["trunning: running: pane working, 3 jobs"]], ["mast", []]])
         self.assertEqual(out["kept"], out["changed"][0])
         self.assertEqual((out["bad"], out["none"]), (0, ""))

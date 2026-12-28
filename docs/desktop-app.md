@@ -220,7 +220,16 @@ from before the made-up repository rows listed their panes and the machine's lin
   (12 to 19 with a graphics card). Assumed, not measured: the wait before the event is the compositor's, busy with the panes' drawings.
 - **The screen's recording loses frames**: mutter records an area at most 60 times a second and leaves out a drawing that comes sooner, for
   good; that looked like hovers of 0.3 to 0.5 s. The tool makes the compositor draw once more; anything else that reads one must too.
-- `--real` (the app's window) is **not proved**: no run has measured to its end yet.
+- `--real` (the app's window; only an orchestrator may start it) is **proved in part**: on 28 Dec 2026 one run of one tree, started
+  from an app chat, and one of two trees in turn, started from a pane of the run board (8 samples each, 15 minutes), measured to their
+  end. Not proved yet: the Eureka page (the first run had no REQs). The table above has no number from the app's window. The floor (a plain GTK box) is only in the test window,
+  so `--real` gives no line for it.
+- **Lost clicks**: the page draws a row anew between press and release, and the click opens nothing. The tool tells it from the pictures: a
+  pane's status line keeps its colour while the pane prints, so what opens over it hides it (or the plan list's ground dims it). After 20 s it clicks again, three times at
+  most; the result counts such clicks for each tree, state and group (JSON: `clicks`), never as a time. A lost click on a repository is a
+  missed sample too.
+- A group that fails does not end the run (JSON: `failed`, exit code 1). `--shots DIR` keeps pictures for a person: the open plan list, a
+  change of repository, the Plans and the Eureka page, and the moment of a failure (`...-failed.png`).
 
 ## Tested on Linux, 24 Dec 2026
 

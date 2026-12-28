@@ -7,6 +7,7 @@
   "use strict";
   const node = typeof module !== "undefined" && module.exports;
   const B = node ? require("./board_base.js") : window.ccbBoard;
+  const R = node ? require("./redraw.js") : window.ccbRedraw;
   const M = node ? require("./home_model.js") : window.ccbHomeModel;
   const { str, num, isObj, fmtTokens, safeHref } = B;
   const HOME_MS = 3000, MACHINE_MS = 10000, MACHINE_SLOW_MS = 30000, MAX_WAIT_MS = 30000;
@@ -38,7 +39,7 @@
     const deco = (cls) => attr(el("span", cls), { "aria-hidden": "true" });
 
     // ---- the frame: built once; each part is redrawn only when what it shows changed
-    const host = el("div", "home");
+    const host = el("div", "home"), hold = R.holdOf(env);
     function panel(name, title) {
       const sec = attr(el("section", "hp hp-" + name), { "aria-label": title });
       const note = el("span", "hnote"), body = el("div", "hbody");
@@ -393,7 +394,7 @@
     const openPlans = () => (S.home ? M.list(S.home.plans).map((p) => Object.assign({}, p, { tasks: M.list(p.tasks) })) : []);
     /** A new reading: only what shows the machine. */
     function paintLive() {
-      if (!S.on) return;
+      if (!S.on || hold(host, paintLive)) return;
       if (live.returns() !== returns) {                // the board is back: what failed meanwhile is asked now, not after its wait
         returns = live.returns();
         for (const k of ["home", "machine"]) if (S.runs[k].errors) again(k);
@@ -402,7 +403,7 @@
       mark.paint(); paintTiles(m, now); paintLanes(m, openPlans(), now);
     }
     function paint() {
-      if (!S.on) return;
+      if (!S.on || hold(host, paint)) return;
       const now = nowS(), m = machineNow(), plans = openPlans();
       if (mark) mark.paint();
       if (time.textContent !== M.today(now)) time.textContent = M.today(now);

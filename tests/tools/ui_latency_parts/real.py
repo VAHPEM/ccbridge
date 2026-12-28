@@ -2,10 +2,13 @@
 """`ui_latency.py --real`: the same measurements in the app's own window, with a board of a scratch home. Only an orchestrator runs it.
 
 Everything goes through ccbridge's ordinary commands (`repo add`, `plan new`, `task new`, `req new`, `app`), which refuse inside a
-worker. `run` asks the same check first, before anything is started or written, and the variables that check reads are handed on to
-every command as they are (`guards`), so each command decides for itself on the same facts.
+worker. Who is asking is decided once, by the same check: `run` asks it in the caller's own home, before anything is started or written.
+A pane is known by its host's record in that home. The scratch home has no such record, so there CLAUDECODE and the pane's kill tag
+would refuse the very orchestrator that just passed. The commands get the session's environment, which is built from nothing and has
+neither; what each still checks for itself is who its ancestors are, and the tool is one of them.
 
-The scratch home lies in the private session's folder: `Session.end` ends the board, the pane hosts and their programs with it. A
+The scratch home lies in the private session's folder: `Session.end` ends the board, the pane hosts and their programs with it, by the
+session's own mark; `Session.outlive` sees to it when the tool is killed (closing the pane finds only what has the pane's tag). A
 stand-in prints in the panes (`real_pane`), never Claude Code. Where things are is learned from a test window of the same tree and
 size, which is closed before the app opens, and set right by where the app shows its panes' coloured status lines; which repository a
 row is, from the same colours."""
@@ -16,19 +19,13 @@ import subprocess
 import sys
 import threading
 import time
+from concurrent import futures
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 PLANS, REQS = 8, 10
 COMMAND_S = 120
-
-
-def guards(root):
-    """The variables `refuse_inside_worker` reads, by their names in this tree, with the values they have here."""
-    sys.path.insert(0, str(root))
-    from ccbridge import orch_base, proctree
-    names = ("BEACON_RUN", "BEACON_WATCHDOG", "CLAUDECODE", proctree.TAG_VAR, orch_base.REQBG_VAR)
-    return {k: os.environ[k] for k in names if k in os.environ}
+AT_ONCE = 6                    # so many commands fill a scratch home side by side, at most
 
 
 def beacon():
@@ -40,6 +37,7 @@ def beacon():
 
 
 def refuse(root):
+    """The guard of the tree `root`, on this process as it is."""
     sys.path.insert(0, str(root))
     from ccbridge import orch_base
     orch_base.refuse_inside_worker()
@@ -56,18 +54,33 @@ class Board:
         self.env = dict(session.env, HOME=str(self.home), CCBRIDGE_HOME=str(self.home / ".ccbridge"), CCBRIDGE_CLAUDE="/bin/false",
                         # never the user's own services: the board is then a process of this session
                         CCBRIDGE_SYSTEMCTL="/bin/false", CCBRIDGE_SYSTEMD_RUN="/bin/false", CCBRIDGE_LOGINCTL="/bin/false",
-                        **guards(tree), **beacon())
+                        **beacon())
         for who in ("AUTHOR", "COMMITTER"):
             self.env.update({"GIT_%s_NAME" % who: "Tester", "GIT_%s_EMAIL" % who: "tester@example.invalid"})
         self.notes = []
+        self.lock, self.running, self.stopped = threading.Lock(), set(), False
 
     def cc(self, *args, needed=True):
         return self.do([str(self.tree / "bin" / "ccbridge")] + [str(a) for a in args], needed)
 
     def do(self, argv, needed=True, cwd=None):
         from .session import Trouble
-        r = subprocess.run(argv, env=self.env, cwd=str(cwd or self.home), stdin=subprocess.DEVNULL, capture_output=True, text=True,
-                           timeout=COMMAND_S, errors="replace")
+        with self.lock:                                 # so `stop` misses none that starts just now
+            if self.stopped:
+                raise Trouble("not started, the run ends: " + " ".join(argv[:4])[-80:])
+            p = subprocess.Popen(argv, env=self.env, cwd=str(cwd or self.home), stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                                 stderr=subprocess.PIPE, text=True, errors="replace", start_new_session=True)
+            self.running.add(p)
+        with p:
+            try:
+                out, err = p.communicate(timeout=COMMAND_S)
+            except BaseException:
+                self.kill(p)
+                raise
+            finally:
+                with self.lock:
+                    self.running.discard(p)
+        r = subprocess.CompletedProcess(argv, p.returncode, out, err)
         if r.returncode:
             why = "`%s` ended with %d: %s" % (" ".join(argv[:4])[-80:], r.returncode, (r.stderr or r.stdout).strip()[-500:])
             if needed:
@@ -75,40 +88,85 @@ class Board:
             self.notes.append(why)
         return r
 
+    def stop(self):
+        """No command starts any more, and those that run are ended (what they started ends with the session)."""
+        with self.lock:
+            self.stopped = True
+            for p in self.running:
+                self.kill(p)
+
+    @staticmethod
+    def kill(p):
+        """With its own children, or one that holds its pipe would keep us waiting."""
+        if p.returncode is None:
+            try:
+                os.killpg(p.pid, signal.SIGKILL)
+            except (ProcessLookupError, PermissionError):
+                pass
+
+    def side_by_side(self, line):
+        """`line(i, repo)` for each repository, at most `AT_ONCE` at a time. A line does one command after the other. The first error
+        ends the other lines too and is raised here; so does a signal."""
+        with futures.ThreadPoolExecutor(AT_ONCE) as pool:
+            try:
+                for f in futures.as_completed([pool.submit(line, i, r) for i, r in enumerate(self.repos)]):
+                    f.result()
+            except BaseException:
+                self.stop()
+                raise
+
     def fill(self):
+        """The repositories are independent of each other, so they are filled side by side; `repo add` takes all of them at once."""
         from . import fixtures
         self.repos = [self.home / "work" / n for n in fixtures.NAMES]
-        for r in self.repos:
-            r.mkdir(parents=True)
-            self.do(["git", "init", "-q", "-b", "main"], cwd=r)
-            self.do(["git", "commit", "-q", "--allow-empty", "-m", "start"], cwd=r)
+        self.side_by_side(self.start)
         self.cc("repo", "add", *self.repos)
-        steps = "".join("- [ ] P%d step %d\n" % (i, i) for i in range(1, 8))
-        for i, r in enumerate(self.repos):
-            self.say("%s: %d plans" % (r.name, PLANS))
-            for n in range(PLANS):
-                title = "Make part %d of %s calm" % (n, r.name)
-                f = self.home / "checklist.md"
-                f.write_text("# %s\n%s" % (title, steps), encoding="utf-8")
-                self.cc("plan", "new", "--title", title, "--checklist", f, "--workdir", r)
-        self.reqs()
+        spec, checklist = self.home / "spec.md", self.home / "checklist.md"
+        spec.write_text("# Read one thing\nRead it.\n", encoding="utf-8")
+        checklist.write_text("# Read one thing\n- [ ] P1 read\n", encoding="utf-8")
+        model = self.model()
 
-    def reqs(self):
-        """For the Eureka page; an experiment needs a task to come from. Without them only that page is not measured."""
-        f, c = self.home / "spec.md", self.home / "checklist.md"
-        f.write_text("# Read one thing\nRead it.\n", encoding="utf-8")
-        c.write_text("# Read one thing\n- [ ] P1 read\n", encoding="utf-8")
-        for n in range(REQS):
-            r = self.repos[n % len(self.repos)]
-            made = self.cc("task", "new", "--repo", r, "--spec", f, "--checklist", c, needed=False)
-            words = [w.strip(".,:;()`") for w in made.stdout.split()]
-            task = next((w for w in words if (self.home / ".ccbridge" / "tasks" / w).is_dir() and w), None)
-            if made.returncode or not task:
+        def line(i, r):
+            self.plans(r)
+            self.reqs(i, r, spec, checklist, model)
+        self.say("%d plans in each of %d repositories, and %d REQs" % (PLANS, len(self.repos), REQS))
+        self.side_by_side(line)
+
+    def start(self, _i, r):
+        r.mkdir(parents=True)
+        self.do(["git", "init", "-q", "-b", "main"], cwd=r)
+        self.do(["git", "commit", "-q", "--allow-empty", "-m", "start"], cwd=r)
+
+    def plans(self, r):
+        steps = "".join("- [ ] P%d step %d\n" % (i, i) for i in range(1, 8))
+        f = self.home / ("checklist-%s.md" % r.name)
+        for n in range(PLANS):
+            title = "Make part %d of %s calm" % (n, r.name)
+            f.write_text("# %s\n%s" % (title, steps), encoding="utf-8")
+            self.cc("plan", "new", "--title", title, "--checklist", f, "--workdir", r)
+
+    def reqs(self, i, r, f, c, model):
+        """The REQs of the repository number `i`, for the Eureka page; an experiment needs a task to come from. Without them only that
+        page is not measured."""
+        for n in range(i, REQS, len(self.repos)):
+            made = self.cc("task", "new", "--repo", r, "--spec", f, "--checklist", c, *model, needed=False)
+            if made.returncode:
+                return
+            names = [os.path.basename(w.strip(".,:;()`")) for w in made.stdout.split()]       # its id, or the path of its folder
+            task = next((w for w in names if w and (self.home / ".ccbridge" / "tasks" / w).is_dir()), None)
+            if not task:
+                self.notes.append("no REQs: `task new` did not name its task: " + made.stdout.strip()[-300:])
                 return
             if self.cc("req", "new", "--repo", r, "--kind", "experiment", "--title", "Way %d" % n, "--question",
                        "Is way %d faster than today's way?" % n, "--decision", "take it or not", "--from-task", task, "--default",
                        "keep today's", needed=False).returncode:
                 return
+
+    def model(self):
+        """What `task new` of this tree wants to know about the model: newer ones refuse a task without it, older ones do not know the
+        option. No model ever runs here (CCBRIDGE_CLAUDE)."""
+        known = "--model-why" in self.cc("task", "new", "--help", needed=False).stdout
+        return ["--model", "sonnet", "--model-why", "made-up task of a speed measurement, no model runs"] if known else []
 
     def panes(self):
         """All panes run before the window opens, so the page starts none (it would start Claude Code 1)."""
@@ -192,7 +250,9 @@ def places(s, tree, o):
     try:
         hands = eyes.Hands(s)
         try:
-            return measure.Places(w, hands)
+            at = measure.Places(w, hands)
+            at.listed(PLANS)                            # the scratch board's list is shorter than the test window's
+            return at
         finally:
             hands.close()
     finally:
@@ -200,12 +260,16 @@ def places(s, tree, o):
 
 
 def run(o, results, states, say):
-    refuse(HERE.parents[2])
-    from . import eyes, measure
     from .session import Session, Trouble
+    try:
+        refuse(HERE.parents[2])
+    except Exception as e:  # noqa: BLE001 - a refusal, or a check that could not be made: nothing starts either way
+        raise Trouble("--real: %s" % (e or type(e).__name__)) from e
+    from . import eyes, measure
     s = Session(o.size[0], o.size[1], o.scale / 100.0)
     try:
         with s:
+            s.outlive()
             boards, at = {}, {}
             for name, path in o.trees:
                 say("%s: learning the places in a test window" % name)
@@ -217,26 +281,39 @@ def run(o, results, states, say):
             for i, count in enumerate(o.shares):
                 for name, _path in o.trees:
                     b = boards[name]
-                    pid, hands = b.window(), eyes.Hands(s)
-                    try:
+                    pids, hands = [b.window()], eyes.Hands(s)
+
+                    def learned(b=b, name=name, number=i + 1, hands=hands):
                         bench = measure.Bench(s, hands, at[name], o.delays)
-                        if o.shots:
-                            time.sleep(5)
-                            eyes.shot(s, Path(o.shots) / ("real-%s-%d.png" % (name, i + 1)))
                         try:
                             bench.learn()
                         except Trouble:
+                            results.notes += bench.notes
                             if o.shots:
-                                eyes.shot(s, Path(o.shots) / ("real-%s-%d-failed.png" % (name, i + 1)))
+                                eyes.shot(s, eyes.shot_file(o, name, number, "failed"))
                             raise
+                        finally:
+                            bench.tell(results, "at the start", name, "learning the places")
                         bench.thread = lambda seconds: Thread(b.pid("WebKitWebProcess")).watch(seconds)
                         results.facts[name] = {"screen": "%dx%d at %g" % s.logical_size(), "compositor": s.compositor(),
                                                "rows": bench.order, "panes off by (px)": bench.off}
-                        states(o, results, name, bench, count, i + 1, b.printing)
+                        return bench
+
+                    def anew(b=b, pids=pids, learned=learned):
+                        b.printing(False)                               # learned as at the start: while the panes are quiet
+                        end_window(pids.pop())
+                        pids.append(b.window())
+                        return learned()
+                    try:
+                        if o.shots:
+                            time.sleep(5)
+                            eyes.shot(s, eyes.shot_file(o, name, i + 1))
+                        states(o, results, name, learned(), count, i + 1, b.printing, anew)
                     finally:
                         b.printing(False)
                         hands.close()
-                        end_window(pid)
+                        for pid in pids:
+                            end_window(pid)
     finally:
         results.left = s.left
 

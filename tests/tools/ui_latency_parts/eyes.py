@@ -139,10 +139,21 @@ class Eyes:
                                      {"GST_REGISTRY": self.s.folder + "/gst-registry"}, name="recorder", out=subprocess.PIPE)
         self.reader = threading.Thread(target=self.read, args=(self.recorder.stdout, names), daemon=True)
         self.reader.start()
+        self.first_pictures(end)
+
+    def first_pictures(self, end):
+        """Wait until each part has a frame. What stands still is recorded only when the compositor draws, and its drawing at the start
+        may have come before the recorder listened: so it is asked for another one, again and again, until all are there."""
+        due, pause = time.monotonic() + 0.25, 0.25
         while not all(self.frames.values()):
             self.s.alive()
-            if time.monotonic() > end:
+            now = time.monotonic()
+            if now > end:
                 raise RuntimeError("no picture of " + ", ".join(k for k, v in self.frames.items() if not v))
+            if now >= due:
+                pause = min(2.0, pause * 2)                 # a slow compositor is not kept busy with it
+                due = now + pause
+                self.s.redraw()
             time.sleep(0.005)
 
     def read(self, pipe, names):
@@ -243,6 +254,21 @@ class Eyes:
             return time.monotonic() - v[same].t > quiet
         return self.until(calm, most)
 
+    def restless(self, name):
+        """Where the part still changes, for an error: the rectangle (logical px) in which its last two different frames differ."""
+        with self.lock:
+            v = list(self.frames[name])
+        was = next((f for f in reversed(v) if f.data != v[-1].data), None)
+        if was is None:
+            return ""
+        now, (x, y, w, h) = v[-1], self.areas[name]
+        left, top, right, bottom = changed(was, now)
+        if not right:                                   # only bytes beside the picture differ
+            return ""
+        x0, y0 = x + left * w // now.width, y + top * h // now.height
+        x1, y1 = x - (-right * w // now.width), y - (-bottom * h // now.height)
+        return ": in the area %r it still changes at x %d, y %d, %d x %d (logical px)" % (name, x0, y0, x1 - x0, y1 - y0)
+
     def close(self):
         p, self.recorder = self.recorder, None
         if p is not None:
@@ -265,11 +291,29 @@ class Eyes:
             self.path = None
 
 
-def shot(session, path):
-    """The whole screen as a PNG file."""
-    w, h, _scale = session.logical_size()
-    with Eyes(session, {"all": (0, 0, w, h)}) as e:
-        f = e.last("all")
+def changed(a, b):
+    """-> (left, top, right, bottom) in pixels of what differs between two frames of one part; right and bottom are outside."""
+    left, top, right, bottom = b.width, b.height, 0, 0
+    for y in range(b.height):
+        one, two = (f.data[y * f.stride:y * f.stride + b.width * 4] for f in (a, b))
+        if one != two:
+            xs = [i // 4 for i in range(0, len(two), 4) if one[i:i + 4] != two[i:i + 4]]
+            left, right, top, bottom = min(left, xs[0]), max(right, xs[-1] + 1), min(top, y), y + 1
+    return left, top, right, bottom
+
+
+def shot_file(o, name, number, *what):
+    """The file of a picture: <real->tree-round, and what it shows."""
+    return Path(o.shots) / ("-".join(["real"] * o.real + [name, str(number)] + list(what)) + ".png")
+
+
+def shot(session, path, f=None):
+    """The whole screen as a PNG file: as the frame `f` shows it, else as it is now."""
+    if f is None:
+        w, h, _scale = session.logical_size()
+        with Eyes(session, {"all": (0, 0, w, h)}) as e:
+            e.clear()                                   # the first frame may be an older one
+            f = e.last("all")
     rows = bytearray()
     for y in range(f.height):
         line = f.data[y * f.stride:y * f.stride + f.width * 4]

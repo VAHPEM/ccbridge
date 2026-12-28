@@ -9,7 +9,7 @@
     routeHash, runRoute, fmtAgo, isRunning, liveText } = B;
 
   B.parts.push(function (A) {
-    const { doc, now, S, $, el, add, anchor, icon, keyed, onClick, morphKids, setClass, navigate } = A;
+    const { doc, now, S, $, el, add, anchor, icon, keyed, onClick, morphKids, hold, setClass, navigate } = A;
 
     // ---- shared pieces
     /** A compact token total as a button: a click (or Enter / Space) opens the token details dialog of `src`
@@ -128,6 +128,7 @@
     function renderTop() {
       if (S.me && !S.me.admin && !S.me.controls) setClass($("ctl"), "ctl hidden");       // Stop all, Pause: not without a terminal server of one's own
       const r = S.route;
+      if (hold([$("nav"), $("crumb")], renderTop)) return;
       const run = r.id ? S.byId.get(r.id) : null;
       const project = run ? run.project : r.project;
       const crumb = el("div");

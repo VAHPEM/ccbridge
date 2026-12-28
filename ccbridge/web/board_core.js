@@ -4,7 +4,9 @@
 (function () {
   "use strict";
   const B = typeof module !== "undefined" && module.exports ? require("./board_base.js") : window.ccbBoard;
-  const { MORPH_ATTRS, POLL_MS, LIVE_QUIET, isStr, validRunId, runApi, safeHref, nextDelay, isRunning, normalizeEureka, normalizeRuns, normalizeGraph,
+  const R = typeof module !== "undefined" && module.exports ? require("./redraw.js") : window.ccbRedraw;
+  const { listen, morphKids } = R;
+  const { POLL_MS, LIVE_QUIET, isStr, validRunId, runApi, safeHref, nextDelay, isRunning, normalizeEureka, normalizeRuns, normalizeGraph,
     applyDelta, parseRoute, refRoute, routeHash } = B;
 
   B.parts.push(function (A) {
@@ -12,6 +14,7 @@
 
     const doc = env.document;
     const win = env.window;
+    const hold = R.holdOf(env);                      // a redraw that waits for the end of a press in its part
     const now = () => (env.now ? env.now() : Date.now());
     const S = {
       route: parseRoute(""), runs: [], byId: new Map(), repos: [], needs: [], handling: [], slots: { running: null, max: null }, termWaiting: null, termQuiet: null, me: null,
@@ -39,74 +42,8 @@
     }
     function icon(cls) { const i = el("span", "ico " + cls); i.setAttribute("aria-hidden", "true"); return i; }
     function keyed(e, k) { e.setAttribute("data-k", k); return e; }
-    /** The handler lives in e._h: the patcher hands a reused element the fresh closure of the latest render (and a
-     *  listener when the reused element was built without one, e.g. a pager button that was disabled). */
-    function listen(e, type) {
-      e._bound = type;
-      e.addEventListener(type, (ev) => {
-        if (type === "click" && ev && ev.stopPropagation) ev.stopPropagation();
-        if (e._h) e._h(type === "change" ? e.value : ev);
-      });
-    }
     function onClick(e, fn) { e._h = fn; listen(e, "click"); return e; }
 
-    // ---- the DOM patcher: every render builds a fresh tree and patches the document to it, so elements that did not
-    // change are kept as they are (focus, text selection, an open <select>, scroll offsets, expanded rows).
-    function keyOf(x) {
-      if (x.nodeType !== 1) return null;
-      const k = x.getAttribute("data-k");
-      if (k !== null) return x.tagName + "|" + k;
-      const h = x.tagName === "A" ? x.getAttribute("href") : null;
-      return h !== null ? "A|" + h : null;
-    }
-    function sameKind(a, b) { return a.nodeType === b.nodeType && (a.nodeType !== 1 || a.tagName === b.tagName); }
-    function morph(o, n) {
-      for (const name of MORPH_ATTRS) {
-        const v = n.getAttribute(name);
-        if (v === null) { if (o.getAttribute(name) !== null) o.removeAttribute(name); }
-        else if (o.getAttribute(name) !== v) o.setAttribute(name, v);
-      }
-      if (o._h !== n._h) o._h = n._h;
-      if (n._bound && !o._bound) listen(o, n._bound);
-      const nv = o.tagName === "SELECT" ? n.value : null;   // before morphKids may move n's options into o
-      morphKids(o, n);
-      if (nv !== null && o.value !== nv) o.value = nv;
-    }
-
-    function morphKids(o, n) {
-      const olds = Array.from(o.childNodes);
-      const news = Array.from(n.childNodes);
-      const byKey = new Map();
-      for (const c of olds) {
-        const k = keyOf(c);
-        if (k !== null) { if (!byKey.has(k)) byKey.set(k, []); byKey.get(k).push(c); }
-      }
-      const used = new Set();
-      let cur = 0;
-      const plan = news.map((nc) => {
-        const k = keyOf(nc);
-        if (k !== null) {
-          const c = (byKey.get(k) || []).find((x) => !used.has(x));
-          if (c) { used.add(c); return c; }
-          return null;
-        }
-        while (cur < olds.length && (used.has(olds[cur]) || keyOf(olds[cur]) !== null)) cur++;
-        if (cur < olds.length && sameKind(olds[cur], nc)) { used.add(olds[cur]); return olds[cur++]; }
-        return null;
-      });
-      for (const c of olds) if (!used.has(c)) o.removeChild(c);       // first, so a kept element never has to move
-      news.forEach((nc, i) => {
-        const m = plan[i];
-        let node = nc;
-        if (m) {
-          node = m;
-          if (m.nodeType === 3) { if (m.nodeValue !== nc.nodeValue) m.nodeValue = nc.nodeValue; }
-          else morph(m, nc);
-        }
-        const at = o.childNodes[i] || null;
-        if (at !== node) o.insertBefore(node, at);
-      });
-    }
     function setText(e, t) { if (e.textContent !== t) e.textContent = t; }
     function setClass(e, c) { if (e.className !== c) e.className = c; }
 
@@ -349,7 +286,7 @@
       if (r.id !== prev.id || r.view !== prev.view) pollSoon();
     }
 
-    Object.assign(A, { doc, win, now, S, $, el, add, anchor, icon, keyed, listen, onClick, morphKids, setClass, tick,
+    Object.assign(A, { doc, win, now, S, $, el, add, anchor, icon, keyed, listen, onClick, morphKids, hold, setClass, tick,
       pollSoon, navigate, onDocClick, onPopState, startHistory, applyRoute });
   });
 })();

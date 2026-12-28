@@ -22,6 +22,7 @@ CGROUP = "/sys/fs/cgroup"
 SYS = "/sys"
 LIMIT = 2.0                     # s for all questions to Prometheus of one document
 OFF = "Prometheus is switched off in the settings (prometheus_url)"
+MIXED = "a disk is partly in a RAID: what went to it cannot be told from the RAID's own copies"
 AWAY = "Prometheus did not answer"
 NO_ACCOUNT = "no Linux account is on record for this person"
 NOT_IN = "not signed in and nothing of theirs runs: the machine has no slice for them now"
@@ -74,32 +75,81 @@ def _device(name):
     return path if os.path.isdir(path) else None
 
 
-def _on(path, seen):
-    """Adds to `seen` the names of all devices (LVM, encryption, RAID) that are stacked on the device at `path` or on a partition of it."""
+def _parts(path):
+    """The partitions of the device at `path`, or itself when it has none."""
     try:
-        parts = [path] + [e.path for e in os.scandir(path) if os.path.isfile(f"{e.path}/partition")]
-        held = {h for p in parts if os.path.isdir(f"{p}/holders") for h in os.listdir(f"{p}/holders")}
+        return [e.path for e in os.scandir(path) if os.path.isfile(f"{e.path}/partition")] or [path]
     except OSError:
-        return seen
-    for h in held - seen:
-        seen.add(h)
-        if up := _device(h):
-            _on(up, seen)
-    return seen
+        return [path]
 
 
-def once(rows):
-    """The sum of {device: bytes} with each byte once. The kernel counts what goes through a stacked device on it and again on the disks below: a device
-    counts only when none stacked on it is in `rows` too; a loop device (a file on another disk) only when nothing else is."""
+def _holders(part):
+    try:
+        return os.listdir(f"{part}/holders")
+    except OSError:
+        return []
+
+
+def _above(path, on):
+    """`on`, {name of a device: the parts it lies on}, with all that is stacked (LVM, encryption, RAID) on the device at `path` or on a partition of it."""
+    for part in {path, *_parts(path)}:
+        for h in _holders(part):
+            new = h not in on
+            on.setdefault(h, set()).add(part)
+            if new and (up := _device(h)):
+                _above(up, on)
+    return on
+
+
+def _only(path, names):
+    """Whether everything on the device at `path` goes through a device of `names`."""
+    return all((held := _holders(part)) and all(h in names or (up := _device(h)) and _only(up, names) for h in held) for part in _parts(path))
+
+
+def _copies(path, members, write):
+    """How often the disks of `members` count a byte that went through the device at `path` above them; None: not known (RAID with parity, RAID 10,
+    RAID of LVM, writes to a mirror with a failed member: it has only the bytes from before). A hot spare is linked as a member but gets no byte."""
+    if os.path.isdir(f"{path}/md"):
+        said = {m: [(_text(f"{path}/md/dev-{os.path.basename(m)}/{k}") or "").strip() for k in ("state", "slot")] for m in members}
+        members = [m for m, (state, slot) in said.items() if not ("spare" in state.split(",") and slot == "none")]   # a spare that is rebuilding has a slot
+        if not members:
+            return 0
+        if write and any("faulty" in said[m][0].split(",") for m in members):
+            return None
+        level = (_text(f"{path}/md/level") or "").strip()
+        return 1 if level in ("raid0", "linear") else (len(members) if write else 1) if level == "raid1" else None
+    return None if any(re.search(r"_[rm]image_\d+$", (_text(f"{m}/dm/name") or "").strip()) for m in members) else 1
+
+
+def once(rows, write=False):
+    """The sum of {device: bytes} (`write`: bytes written) with each byte once, or MIXED. The kernel counts what goes through a stacked device on it and
+    again on the devices below, so only the lowest devices in `rows` count: a disk's row has what went through LVM or encryption and what did not. A
+    loop device (a file on another disk) counts only when nothing else does. A mirror writes a byte once per member (not on a hot spare): the copies are taken off. Where
+    the copies are not known, the RAID's own row stands for its disks if they hold nothing else."""
     at = {d: _device(d) for d in rows}
-    names = {d: os.path.basename(p) for d, p in at.items() if p}
-    listed, loops = set(names.values()), {d for d, n in names.items() if n.startswith("loop")}
-    return sum(v for d, v in rows.items() if not (at[d] and _on(at[d], set()) & listed or d in loops and len(loops) < len(rows)))
+    name = {d: os.path.basename(p) for d, p in at.items() if p}
+    over = {d: _above(at[d], {}) for d in name}
+    covered = [d for d in name if any(name[d] in o for o in over.values())]
+    low = [d for d in rows if d not in covered]
+    low = [d for d in low if not name.get(d, "").startswith("loop")] or low
+    raids = {}
+    for d in covered:
+        members = set().union(*(over[b].get(name[d], ()) for b in low if b in over))
+        if members and (n := _copies(at[d], members, write)) != 1:
+            raids[d] = n
+    total = sum(rows[d] for d in low) - sum((n - 1) * rows[d] for d, n in raids.items() if n is not None)
+    if blind := {name[d]: d for d, n in raids.items() if n is None}:
+        below = [d for d in low if d in over and any(n in over[d] for n in blind)]
+        if any(n in over[d] for n in blind for d in raids) or not all(_only(at[d], blind) for d in below):
+            return MIXED
+        total += sum(rows[d] for d in blind.values()) - sum(rows[d] for d in below)
+    # less than went through one RAID alone: its disks' rows do not have it all (2 %: Prometheus' rows are estimates)
+    return MIXED if raids and total < 0.98 * max(rows[d] for d in raids) else total
 
 
 def cgroup(path):
     """{"cpu": processor seconds since it began, "memory": bytes, "read", "write": bytes since it began} of a control group;
-    a figure its files do not have is None; None: there is no such group."""
+    a figure its files do not have is None, disk traffic that cannot be told is MIXED; None: there is no such group."""
     stat = _text(f"{path}/cpu.stat")
     if stat is None:
         return None
@@ -109,7 +159,7 @@ def cgroup(path):
     out = {"cpu": int(usec[1]) / 1e6 if usec else None, "memory": int(mem) if mem.isdigit() else None, "read": None, "write": None}
     if io is not None:
         for k, key in (("read", "rbytes"), ("write", "wbytes")):
-            out[k] = once({d: int(n[1]) for d, text in re.findall(r"(\d+:\d+)((?: [\w.]+=\S+)+)", io) if (n := re.search(rf" {key}=(\d+)", text))})
+            out[k] = once({d: int(n[1]) for d, text in re.findall(r"(\d+:\d+)((?: [\w.]+=\S+)+)", io) if (n := re.search(rf" {key}=(\d+)", text))}, k == "write")
     return out
 
 
@@ -150,10 +200,10 @@ def queries(uid, person, seconds, cfg):
     return out
 
 
-def _disks(rows):
-    """Prometheus' disk traffic, one row per device, as `once` counts it; None: no reading."""
+def _disks(rows, write):
+    """Prometheus' disk traffic, one row per device, as `once` counts it (or MIXED); None: no reading."""
     got = {str(r["metric"].get("device", "")): v for r in rows if (v := webmachine.number(r["value"][1])) is not None}
-    return once(got) if got else None
+    return once(got, write) if got else None
 
 
 def ask(rows, seconds, cfg):
@@ -165,7 +215,7 @@ def ask(rows, seconds, cfg):
     todo = {(p, k): (lambda q=q: webmachine.query(base, "query", {"query": q}, max(0.05, end - time.monotonic())))
             for p, uid in rows for k, q in queries(uid, p, seconds, cfg).items()}
     got = webmachine.in_time(todo, LIMIT)
-    return {k: v for k, r in got.items() if (v := (_disks if k[1] in ("read", "write") else webmachine.scalar)(r)) is not None}, None if got or not todo else AWAY
+    return {k: v for k, r in got.items() if (v := _disks(r, k[1] == "write") if k[1] in ("read", "write") else webmachine.scalar(r)) is not None}, None if got or not todo else AWAY
 
 
 def use(person, uid, seconds, cfg, prom, why, now, clock=time.monotonic):
@@ -182,7 +232,9 @@ def use(person, uid, seconds, cfg, prom, why, now, clock=time.monotonic):
         since = began(uid) if got and any(got[k] is not None and prom.get((person, k)) is None for k in ("cpu", "read", "write")) else None
         for k in ("cpu", "read", "write"):
             v = prom.get((person, k))
-            if v is not None:
+            if MIXED in (v, got[k] if got and v is None else None):
+                out[k] = unknown(MIXED)
+            elif v is not None:
                 out[k] = known(round(v, 1))
             elif since is not None and since >= now - seconds and got[k] is not None:      # it began inside the window: its own counters are all there is
                 out[k] = dict(known(got[k]), since=since)

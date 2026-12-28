@@ -250,7 +250,7 @@ Rules and numbers in full: docs/design/APP-ONLY.md, "The People page". With one 
 ## `ccbridge/people_machine.py`
 
 - `began`: when the slice became active, from systemd; its folder's times move.
-- `once`: disk traffic of stacked devices (LVM, encryption, RAID, loop) one time, by `/sys`.
+- `once`: disk traffic of stacked devices (LVM, encryption, RAID, loop) one time, by `/sys`: the lowest devices listed, less a mirror's copies (a hot spare has none); `MIXED` where it cannot be told.
 - `cgroup`, `cores` (the difference of two looks), `queries` / `ask` (Prometheus, 2 s for all), `use`, `cards`. Every figure is `{"v"}` or `{"v": null, "why"}`.
 - Tests: `tests/test_people_machine.py`, `tests/test_people_scope.py` (a real unit; outside the box), `tests/test_people_edges.py`.
 

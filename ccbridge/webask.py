@@ -205,7 +205,7 @@ def _said(qid, err):
     return str(err), q["state"]
 
 
-def _body(h):
+def _json(h):
     """-> the request's JSON object, or (status, why)."""
     if (h.headers.get("Content-Type") or "").partition(";")[0].strip().lower() != "application/json":
         return 400, "a JSON body required"
@@ -219,7 +219,15 @@ def _body(h):
         doc = json.loads(h.rfile.read(n).decode("utf-8"))
     except (ValueError, RecursionError):
         return 400, "body is not JSON"
-    ok = isinstance(doc, dict) and isinstance(doc.get("id"), str) and isinstance(doc.get("words", ""), str) and isinstance(
+    return doc if isinstance(doc, dict) else (400, "body is not an object")
+
+
+def _body(h):
+    """-> an answer's JSON object, or (status, why)."""
+    doc = _json(h)
+    if isinstance(doc, tuple):
+        return doc
+    ok = isinstance(doc.get("id"), str) and isinstance(doc.get("words", ""), str) and isinstance(
         doc.get("choice", []), list) and all(isinstance(c, str) for c in doc.get("choice", []))
     return doc if ok else (400, "id (string), choice (list of strings) and words (string) required")
 

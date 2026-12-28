@@ -22,6 +22,7 @@ T, J = {"task": ("t",)}, {"job": ("job",)}
 
 CALLS = {
     "store": {"reader": LOOK},
+    "store_approvals": {"there": READ, "of": READ, "recent": READ},
     "store_tasks": {
         "transaction": BLOCK, "lock": change(task=("ts",)), "read": READ, "exists": READ, "update": change(**T), "put": change(**T),
         "append": change(**T), "write": change(**T), "save": Call("change", {"draft": ("t",)}, True)},
@@ -79,4 +80,5 @@ EXCEPT = {          # reason -> names; `module.*`: all of it
     "the merge queue's own process, one of the core's": "store_merge.claim store_merge.release store_merge.suite store_merge.suite_runs",
     "the core's side of a job's runner, for its line alone (`RUNNER`)": "store_door.start store_door_runner.fields store_door_runner.record store_door_runner.greeted",
     "the board server's own thread": "store_live.*",
+    "the administrator's click, in the board's own server (`webapproval`)": "store_approvals.put",
 }

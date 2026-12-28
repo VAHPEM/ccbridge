@@ -7,7 +7,7 @@ the page), the command line for a Eureka pane (`eureka_pane`) and `ccbridge app 
 when the kernel names the caller's account: a worker outside the box runs under the same one.
 
 The record (`logins.json`, 0600, in the 0700 `term/`, under its flock `logins.lock`): sha256(value) -> {expiry, and
-`fixed` for a one-shot `ttl` login, `accounts` for one that may change Claude accounts}, so reading that file gives no login. A value is valid before its expiry and while its
+`fixed` for a one-shot `ttl` login, `accounts` for one that may change Claude accounts, `window` [pid, start] for one that may approve}, so reading that file gives no login. A value is valid before its expiry and while its
 record exists. `revoke` drops one, `revoke_all` (`ccbridge term logout`) every one: the board closes every open terminal
 WebSocket at its next check (`webterm.bridge`, R2 A05). Sliding renewal (`renew`): a login that is used gets its record's
 expiry moved to now + MAX_AGE, at most once per RENEW_EVERY; never a `fixed` (one-shot), expired or revoked one. A record
@@ -22,7 +22,7 @@ import re
 import secrets
 import time
 
-from . import config
+from . import config, store_door_worker
 
 MAX_AGE = 30 * 24 * 3600
 RENEW_EVERY = 24 * 3600             # a login's record is extended at most this often
@@ -88,15 +88,18 @@ def revoke_all():
     _logins(lambda doc: {})
 
 
-def new_login(ttl=None, accounts=False):
+def new_login(ttl=None, accounts=False, window=None):
     """A fresh login, recorded (expired records pruned, at most MAX_LOGINS kept). `ttl` (seconds): a one-shot login
     (`eureka_pane`, `app dial`) that lives that long and drops no other record; its record is marked `fixed`: `renew`
-    never extends it. `accounts`: it may change Claude accounts (`may_switch`): the app's window alone asks for it (`deskapp.mint`)."""
+    never extends it. `accounts`: it may change Claude accounts (`may_switch`): the app's window alone asks for it (`deskapp.mint`).
+    `window`: the pid of the administrator's own window; its login may approve, from that very process alone (`may_approve`)."""
     value, now = secrets.token_hex(32), time.time()
 
     def add(doc):
         live = {k: v for k, v in doc.items() if _exp(v) > now}
         live[_digest(value)] = {"exp": now + (MAX_AGE if ttl is None else float(ttl)), **({"accounts": True} if accounts and ttl is None else {})}
+        if window and accounts and ttl is None and (start := store_door_worker.started(window)):
+            live[_digest(value)]["window"] = [window, start]
         if ttl is not None:
             live[_digest(value)]["fixed"] = True
             return live
@@ -135,6 +138,15 @@ def may_switch(value):
     """May the login `value` change which Claude account a repository uses? A login without the mark, also an older one, may not."""
     rec = _find(_logins(), value)[1] if _is_value(value) else {}
     return _exp(rec) > time.time() and rec.get("accounts") is True and "fixed" not in rec
+
+
+def may_approve(value, pid):
+    """May the login `value`, sent by the process `pid` (the kernel's word), approve? Only the login that the administrator's own window made for
+    itself, and only from that window's process while it lives: a copy in any other process is worth nothing, nor is a login without the mark."""
+    rec = _find(_logins(), value)[1] if _is_value(value) else {}
+    own = rec.get("window")
+    return (_exp(rec) > time.time() and "fixed" not in rec and rec.get("accounts") is True and isinstance(own, list) and len(own) == 2
+            and own[0] == pid and own[1] is not None and own[1] == store_door_worker.started(pid))
 
 
 def _due(doc, value, now):

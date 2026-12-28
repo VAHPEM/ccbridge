@@ -11,7 +11,7 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import test_merge_rule as base  # noqa: E402
-from test_merge_queue import log_text  # noqa: E402
+from test_merge_queue import git, log_text  # noqa: E402
 from test_next_merge import SITE, Died, NextBase  # noqa: E402
 
 from ccbridge import (jobs, merge_checks, mergeq, mergeq_run, next_back, next_merge, next_step, orch_board, orch_owner,  # noqa: E402
@@ -142,6 +142,18 @@ class TestBack(BackBase):
         self.assertNotIn("the tests", note)                     # that commit is not in the conflict's file
         self.assertTrue(review_steps._ours(self.problems(t)[0]))         # the reviewer judges it
         self.assertEqual(self.asked, [])
+
+    def test_queue_sends_back_a_conflict_with_a_rename_on_main(self):
+        """Config `approvals`: main renamed the file that the task edits. For the queue that is a conflict, so for the way back too."""
+        rules = "".join(f"rule {i}\n" for i in range(30))
+        self.main_commit({"old.sh": rules}, "old")
+        t = self.ready("a", {"old.sh": rules + "more\n"})
+        self.write_cfg(approvals={"proj": True})
+        git("mv", "old.sh", "new.sh", cwd=self.repo), git("commit", "-qm", "moved", cwd=self.repo)
+        self.tick()
+        self.assertEqual(self.queued(), [])
+        self.rounds()
+        self.once(t, "conflict in old.sh$")
 
     def test_queue_sends_back_conflict_in_batch(self):
         """Two that only conflict with each other: the later one goes back when the first is in main, not before."""

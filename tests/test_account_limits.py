@@ -242,7 +242,7 @@ def held_merge_gate(w, repo):
     w.mp.setattr(merge_gate, "still_ruled", lambda name, e: True)
     w.mp.setattr(config, "load", lambda: dict(w.cfg, next_step="all"))
     w.mp.setattr(merge_gate, "_leave", lambda run, e, detail, why: said.append(why))
-    merge_gate.last_call(SimpleNamespace(name="q", branch="main"), [{"task": t.id}])
+    merge_gate.last_call(SimpleNamespace(name="q", branch="main", repo=str(t.data["repo"])), [{"task": t.id}])
     return bool(said)
 
 

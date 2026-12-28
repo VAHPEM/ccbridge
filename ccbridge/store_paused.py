@@ -1,7 +1,8 @@
 # -*- coding: utf-8 -*-
 """"Pause this person" (a lost laptop; docs/design/STORE.md 3.2 and "Per person, as built"): the administrator shuts one person out, and lets them in again.
 
-- **The mark** is the key `paused` of `people.doc`, {"at", "by"}. `store_people` alone reads it and says `state` = `paused`; here alone it is written, and only
+- **The mark** is `people.state` = `paused`; on a store below version 6 the key `paused` of `people.doc`, {"at", "by"}, which migration 6 turns into the state.
+  `store_people` alone reads it, both forms, and says `state` = `paused`; here alone it is written, and only
   by a process of the core's own (`put`): never through the door, never in a worker, never by or for anybody but the administrator.
 - **While it stands**: the core's door refuses each line and each message of that person's (`check`; a running job's runner alone goes on, so its end is
   taken in), the board refuses their requests (`boardpeople.paused`), their terminal server hears it at its own line and ends their terminals
@@ -10,9 +11,12 @@
 import threading
 import time
 
-from . import boardsock, config, jobs, orch_base, orch_ident, store, store_door_rights, store_door_switch, store_people
+from . import boardsock, config, jobs, orch_base, orch_ident, store, store_door_rights, store_door_switch, store_people, store_schema_approvals
 
 KEEP = 1.0
+_STATE = "UPDATE people SET version = version + 1, doc = doc - 'paused', state = CASE WHEN %(on)s THEN 'paused' ELSE 'active' END WHERE id = %(id)s"
+_DOC = ("UPDATE people SET version = version + 1, doc = CASE WHEN %(on)s THEN doc || jsonb_build_object('paused', "
+        "jsonb_build_object('at', now(), 'by', %(by)s::text)) ELSE doc - 'paused' END WHERE id = %(id)s")
 _guard = threading.Lock()
 _known = {}                     # home -> (asked at, frozenset of the paused ids)
 
@@ -79,13 +83,13 @@ def put(pid, on):
             raise store.StoreError("only the administrator pauses a person: nothing was changed")
         if pid == orch_ident.FIRST:
             raise store.StoreError(f"{pid} is the only administrator and cannot be paused: nothing was changed")
-        row = tx.one("SELECT name, state, doc -> 'paused' IS NOT NULL AS paused FROM people WHERE id = %(id)s FOR UPDATE", {"id": pid})
-        if row is None or row["state"] != "active":
+        row = tx.one("SELECT name, state, state = 'paused' OR doc -> 'paused' IS NOT NULL AS paused FROM people WHERE id = %(id)s FOR UPDATE", {"id": pid})
+        if row is None or row["state"] == "left":
             store_people.person(tx, pid)                 # says who there is
         done = bool(row["paused"]) != on
         if done:
-            tx.run("UPDATE people SET version = version + 1, doc = CASE WHEN %(on)s THEN doc || jsonb_build_object('paused', "
-                   "jsonb_build_object('at', now(), 'by', %(by)s::text)) ELSE doc - 'paused' END WHERE id = %(id)s", {"id": pid, "on": on, "by": by})
+            new = tx.one("SELECT max(version) AS v FROM migrations")["v"] >= store_schema_approvals.VERSION       # under the row's lock: a migration waits for us
+            tx.run(_STATE if new else _DOC, {"id": pid, "on": on, "by": by})
             store_people._note(tx, by, f"{pid} was {'paused' if on else 'let in again'}")
     now(fresh=True)
     return f"{pid} is {'paused' if on else 'not paused'}" + ("" if done else " already")

@@ -30,7 +30,7 @@ WITH want AS (SELECT j.id, w.name, sum(coalesce(w.amount, 1)) AS amount FROM job
      AND NOT EXISTS (SELECT 1 FROM want w LEFT JOIN pick p USING (id, name) WHERE w.id = j.id AND p.id IS NULL)
      AND NOT EXISTS (SELECT 1 FROM tasks t JOIN repos r ON t.repo IN (r.key, r.path) WHERE t.id = j.task_id AND r.person <> j.person)
      AND NOT EXISTS (SELECT 1 FROM tasks t WHERE t.id = j.task_id AND t.hidden_at IS NOT NULL)
-     AND NOT EXISTS (SELECT 1 FROM people p WHERE p.id = j.person AND p.doc -> 'paused' IS NOT NULL)),
+     AND NOT EXISTS (SELECT 1 FROM people p WHERE p.id = j.person AND (p.state = 'paused' OR p.doc -> 'paused' IS NOT NULL))),
  share AS (
   SELECT p.id, p.slots, (SELECT count(*) FROM jobs j WHERE j.person = p.id AND j.state <> 'queued' AND j.ended IS NULL) AS used,
          (SELECT count(*) FROM free f WHERE f.person = p.id AND p.seen > now() - interval '1 minute') AS waiting FROM people p),

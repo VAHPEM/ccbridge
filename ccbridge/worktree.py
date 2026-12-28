@@ -11,10 +11,11 @@ class GitError(Exception):
     pass
 
 
-def _run(args, cwd, identity=None, **kw):
-    """git with the box's guard (`gitsafe`): a tree that a worker wrote runs nothing here. `identity`: the committer, and the `author` if it has one."""
+def _run(args, cwd, identity=None, pre=(), **kw):
+    """git with the box's guard (`gitsafe`): a tree that a worker wrote runs nothing here. `identity`: the committer, and the `author` if it has one;
+    `pre`: more options before the command."""
     try:
-        return gitsafe.run(args, cwd, _identity_args(identity), text=True, env=author_env((identity or {}).get("author")), **kw)
+        return gitsafe.run(args, cwd, (*_identity_args(identity), *pre), text=True, env=author_env((identity or {}).get("author")), **kw)
     except gitsafe.Unsafe as e:
         raise GitError(f"refused: {e}") from e
 
@@ -247,15 +248,15 @@ def can_merge(repo, base_branch):
     return True, ""
 
 
-def merge_into(repo, branch, base_branch, message, identity=None):
+def merge_into(repo, branch, base_branch, message, identity=None, pre=()):
     """Merge `branch` into the main checkout, which must be on `base_branch` with no tracked changes.
-    Fast-forward when possible, else a merge commit; a conflict is aborted. -> (ok, detail)."""
+    Fast-forward when possible, else a merge commit; a conflict is aborted; `pre`: `approvals.merge_args`. -> (ok, detail)."""
     ok, why = can_merge(repo, base_branch)
     if not ok:
         return False, why
     if git(["merge", "--ff-only", "-q", branch], repo, check=False, filters=True).returncode == 0:
         return True, f"fast-forwarded {base_branch} to {branch}"
-    p = git(["merge", "--no-ff", "-q", "-m", message, branch], repo, check=False, identity=identity, filters=True)
+    p = git(["merge", "--no-ff", "-q", "-m", message, branch], repo, check=False, identity=identity, pre=pre, filters=True)
     if p.returncode != 0:
         git(["merge", "--abort"], repo, check=False, filters=True)
         return False, "merge conflict, aborted: " + (p.stdout + p.stderr).strip()[-800:]

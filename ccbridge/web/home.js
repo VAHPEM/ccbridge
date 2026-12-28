@@ -55,8 +55,8 @@
     const read = attr(el("span", "hread"), { role: "status" });
     P.lanes.sec.childNodes[0].append(read);
     P.lanes.note.textContent = "Move over a chart: every lane shows the same minute.";
-    add(host, tiles, say, add(el("div", "hcols"), add(el("div", "hmain"), P.plans.sec, P.lanes.sec),
-      add(el("aside", "haside"), P.needs.sec, P.done.sec, P.work.sec, P.merges.sec, P.repos.sec)));
+    const side = add(el("aside", "haside"), P.needs.sec, P.done.sec, P.work.sec, P.merges.sec, P.repos.sec), waits = env.approvals ? env.approvals.create(Object.assign({}, env, { changed: () => again("home") })) : null;
+    add(host, tiles, say, add(el("div", "hcols"), add(el("div", "hmain"), P.plans.sec, P.lanes.sec), side));
 
     /** Redraw `box` when `sig` changed; the focus stays on the same item (its data-k), a scrolled list where it was. */
     function part(name, box, sig, build) {
@@ -407,7 +407,7 @@
       if (mark) mark.paint();
       if (time.textContent !== M.today(now)) time.textContent = M.today(now);
       seg.childNodes.forEach((b) => { const on = b.getAttribute("data-k") === S.range; b.className = on ? "on" : ""; b.setAttribute("aria-pressed", on ? "true" : "false"); });
-      paintTiles(m, now); paintPlans(plans, now); paintLanes(m, plans, now); paintNeeds(now); paintDone(now); paintWork(now); paintMerges(); paintRepos();
+      paintTiles(m, now); paintPlans(plans, now); paintLanes(m, plans, now); paintNeeds(now); paintDone(now); paintWork(now); paintMerges(); paintRepos(); if (waits) waits.place(S.home && S.home.approvals === true ? side : null);
       if (S.home && env.onTop) env.onTop(str(S.home.host), M.summary(S.home, now));
     }
 
@@ -455,7 +455,7 @@
     }
     function hide() {
       if (!S.on) return;
-      S.on = false; if (asker) asker.close();
+      S.on = false; if (asker) asker.close(); if (waits) waits.place(null);
       if (unwatch) { unwatch(); unwatch = null; }
       for (const k of ["home", "machine"]) again(k);   // off: only drops the timers and the answers on their way
       if (env.tools) env.tools.replaceChildren();

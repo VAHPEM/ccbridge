@@ -298,6 +298,13 @@ A plan with waves has `waves` ({step: wave}) in plans.json: the page draws the W
   bars (`.pl-gapbar`) for the numbers still to come. A 403 or 404 forgets that address. `patch` puts in only what differs.
 - `eureka.js` keeps the questions and panes it read last; a first visit draws the shell's copy (`feed.eurekaAnswer`). Tests `tests/test_page_last_version.py`
 
+## `ccbridge/webapproval.py`
+
+- `GET /api/term/approvals`: what waits (for others: what and whose), or with `what` and `version` the whole change; `POST`: the administrator's click, the one way to `store_approvals.put`;
+- `_refused`: a pane, job or worker above the sender, another person, a login that is not this very window's (`termauth.may_approve`).
+- `web/approvals.js` (`window.ccbApprovals.create(env)` -> `place(column or null)`): the panel on Home and the dialog with the change, only while home.json says `approvals`.
+- Tests `tests/test_approvals_who.py`, `tests/test_approvals_page.py`
+
 ## `ccbridge/webask.py`
 
 - the queue on the board: `Asks(person)`, the one list behind Home, the Plans page, runs.json's `needs` and every count;

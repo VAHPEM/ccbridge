@@ -4,7 +4,8 @@
 a conflict at once) and by `tests/premerge.py` (`commit_of`, `attempt`).
 
 `conflict` never refuses what the queue would merge: whatever cannot be judged (a git too old, a Mast task, a file whose
-wiring only beacon's own teardown removes, another queued task that changes the same file) counts as no conflict."""
+wiring only beacon's own teardown removes, another queued task that changes the same file) counts as no conflict.
+It follows renames only where the queue does (`approvals.merge_args`)."""
 import os
 import shutil
 import subprocess
@@ -23,10 +24,10 @@ class Unable(Exception):
     """The try itself could not run: no verdict."""
 
 
-def attempt(repo, commit, base):
-    """Merge `commit` into `base` without touching anything. -> (the result's tree, the files in conflict)."""
+def attempt(repo, commit, base, pre=()):
+    """Merge `commit` into `base` without touching anything; `pre`: options of git for it. -> (the result's tree, the files in conflict)."""
     try:
-        p = gitsafe.run(["merge-tree", "--write-tree", "-z", "--name-only", "--no-messages", base, commit], repo,
+        p = gitsafe.run(["merge-tree", "--write-tree", "-z", "--name-only", "--no-messages", base, commit], repo, pre,
                         timeout=review_need.GIT_TIMEOUT)
     except (OSError, subprocess.SubprocessError, gitsafe.Unsafe) as e:
         raise Unable(f"git merge-tree did not run ({e})")
@@ -168,15 +169,16 @@ def conflict(t, cfg, ahead=()):
     """(base commit, the files in conflict) when what finish would commit of task `t` surely does not merge into its
     base branch, the first clone's; None = it merges, or that is not sure. `ahead`: the tasks queued before it. Changes nothing, but fetches
     the first clone's main into another clone of it."""
+    from . import approvals                                 # late: it reads the queue too
     d = t.data
     if orch_finish.has_mast(d):
         return None
     try:
         wd, repo = d["workdir"], d["repo"]
         base = mergeq_clones.main_of(repo, d["base_branch"])                 # what the queue tests it against
-        files = None
+        files, pre = None, approvals.merge_args(cfg, repo)                   # as the queue merges it
         for commit in commits_of(wd, d, cfg):
-            now = [f for f in attempt(repo, commit, base)[1] if not _unsure(wd, f, d)]
+            now = [f for f in attempt(repo, commit, base, pre)[1] if not _unsure(wd, f, d)]
             files = now if files is None else [f for f in files if f in now]
             if not files:
                 return None

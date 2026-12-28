@@ -45,7 +45,8 @@ BOARD_JS = ["transport.js", "board_base.js", "board_data.js", "board_model.js", 
 # the Terminal tab's parts in load order: board.js loads term.js on the tab's first visit, which loads these
 # add-ons among BOARD_JS: listed and small like the board's files, but the board boots without them (board.js uses
 # window.ccbControl only when present): control.js is the header's Stop all / Restart all on every tab
-ADDON_JS = ["accounts.js", "control_people.js", "control.js", "machine_live.js", "home_model.js", "home.js"]
+ADDON_JS = ["accounts.js", "control_people.js", "control.js", "machine_live.js", "home_model.js", "approvals.js", "home.js"]
+BOARD_JS.insert(BOARD_JS.index("home.js"), "approvals.js")
 TERM_PARTS = ["term_base.js", "term_select.js", "term_core.js", "term_menu.js", "term_accounts.js", "term_repos.js", "term_top.js", "term_conn.js", "term_keys.js",
               "term_pace.js", "term_card.js", "term_poll.js", "term_keep.js"]
 TERM_JS = TERM_PARTS + ["term.js"]
@@ -184,8 +185,11 @@ class CspStatic(unittest.TestCase):
     def test_csp_fetch_only_api(self):
         js = code_only(board_src())
         sites = re.findall(r"\bfetch\s*\(([^,)]*)", js)
-        self.assertEqual(sites, ["path", "path", "path", "liveUrl(", '"/api/term/ask"', "job.url("],
-                         "transport.js's own, fetchJSON's env.fetch(path, ...), the live numbers, Ve's answer and Home's two polls")
+        self.assertEqual(sites, ["path", "path", "path", "liveUrl(", "url", '"/api/term/ask"', "job.url("],
+                         "transport.js's own, fetchJSON's env.fetch(path, ...), the live numbers, what waits for an approval, Ve's answer and Home's two polls")
+        mine = code_only(read("approvals.js"))
+        self.assertIn('const URL = "/api/term/approvals"', mine)
+        self.assertEqual(re.findall(r"\bask\((?!url)(.{4})", mine), ["URL)", "URL,", "URL "])      # the list, the click, the whole change
         self.assertIn('const URL_ = "/api/machine-live.json";', js)
         self.assertEqual(re.findall(r"\burl: \(\) => ([^,]+),", js), ['"/api/home.json"', '"/api/machine.json?range=" + S.range'])
         self.assertIn('if (!isStr(path) || !path.startsWith("/api/")) throw', js)

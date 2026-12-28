@@ -263,6 +263,19 @@ class Moving(measure.TestWindow):
         return {"buttons": [[x, 0, 20, 20]] * 2, "rows": [[0, 0, 9, 9]] * self.fit, "rail": {k: [0, 0, 9, 9] for k in ("#/plans", "#/eureka", "#/terminal")}}
 
 
+class Restless(unittest.TestCase):
+    def test_ui_latency_where_it_changes_is_in_logical_px(self):
+        """A screen at 150 %: the frames have more pixels than the area."""
+        e = eyes.Eyes(mock.Mock(), {"a": (10, 20, 4, 4)})
+        still, data = bytes(6 * 6 * 4), bytearray(6 * 6 * 4)
+        data[(3 * 6 + 3) * 4] = 9
+        for d in (still, bytes(data), still):
+            e.frames["a"].append(eyes.Frame(0, 6, 6, 24, d))
+        self.assertIn("x 12, y 22, 1 x 1", e.restless("a"))
+        e.frames["a"] = e.frames["a"][-1:]
+        self.assertEqual(e.restless("a"), "")
+
+
 class Learned(unittest.TestCase):
     def test_ui_latency_places_are_read_once_the_page_stands_still(self):
         clicks, hands = [], mock.Mock()
@@ -738,7 +751,7 @@ class App:
             self.paint()
 
     @contextlib.contextmanager
-    def bench(self):
+    def bench(self, at=None):
         app = self
 
         class Seeing(Played):
@@ -759,7 +772,47 @@ class App:
         with mock.patch.object(eyes, "Eyes", Seeing), mock.patch.object(time, "sleep", self.sleep), \
                 mock.patch.object(time, "monotonic", lambda: self.now):
             yield measure.Bench(mock.Mock(logical_size=lambda: (900, 460, 1.0), found=0), mock.Mock(click=self.click, key=self.key),
-                                mock.Mock(middle=measure.Places.middle, **self.PLACES), dict.fromkeys(("panes", "plans", "eureka"), 0.3))
+                                at or mock.Mock(middle=measure.Places.middle, **self.PLACES), dict.fromkeys(("panes", "plans", "eureka"), 0.3))
+
+
+class Shorter(App):
+    """The places come from a test window whose plan list is longer than this one's: below its last row the printing panes show."""
+    DRAWN, ROW = {}, 20
+
+    def __init__(self, *lost):
+        from ui_latency_parts import real
+        App.__init__(self, *lost)
+        self.end = 100 + self.ROW * real.PLANS
+        self.PLACES = dict(App.PLACES, dialog=[{"name": [420, 100 + self.ROW * i, 60, 12], "steps": [500, 100 + self.ROW * i, 120, 12]}
+                                               for i in range(real.PLANS + 4)])
+
+    def pixel(self, name, x, y):
+        if self.over == "list" and 420 <= x < 620 and y >= self.end:
+            v = 40 * ((x + y + self.n % 4) % 6)
+            return v, v, v
+        return App.pixel(self, name, x, y)
+
+    def learned(self):
+        """The places as `--real` takes them from its test window."""
+        from ui_latency_parts import real
+        at = measure.Places.__new__(measure.Places)
+        at.__dict__.update(self.PLACES)
+        with mock.patch.object(measure, "TestWindow"), mock.patch.object(eyes, "Hands"), \
+                mock.patch.object(measure, "Places", return_value=at):
+            return real.places(None, None, mock.Mock())
+
+
+class Dimmed(App):
+    """A plan list that hides no status line: its ground only dims them all."""
+    DRAWN = {}
+    PLACES = dict(App.PLACES, dialog=[{"name": [800, 100 + 20 * i, 30, 12], "steps": [840, 100 + 20 * i, 40, 12]} for i in range(8)])
+
+    def pixel(self, name, x, y):
+        for i, m in enumerate(self.MARKS):
+            a, b, w, h = m["status"]
+            if self.over == "list" and a <= x < a + w and b <= y < b + h:
+                return tuple(v // 2 for v in ((13, 10, 10) if self.panes[i] is None else fixtures.swatch(self.panes[i], fixtures.PANES[i])))
+        return App.pixel(self, name, x, y)
 
 
 class Opened(unittest.TestCase):
@@ -797,6 +850,33 @@ class Opened(unittest.TestCase):
             b.run_into(results, "printing", "tree", "plans", 3)
         self.assertEqual((app.clicks, results.clicks["printing"]["tree"]["plans"][plans]), (3, {"clicks": 3, "opened nothing": 3}))
         self.assertEqual(sorted(pages), sorted(measure.RAIL.values()))
+
+    def test_ui_latency_real_looks_only_at_the_rows_its_list_has(self):
+        app, (_o, results) = Shorter(), self.results()
+        with app.bench(app.learned()) as b:
+            b.run_into(results, "printing", "tree", "plans", 3)
+        self.assertEqual(b.notes, [])
+        for metric, values in results.samples["printing"]["tree"].items():
+            self.assertEqual(len([v for v in values if v is not None and v < 2000]), 3, metric)
+
+    def test_ui_latency_a_list_with_too_few_rows_is_told(self):
+        at = measure.Places.__new__(measure.Places)
+        at.dialog = ["a row"] * 6
+        with self.assertRaisesRegex(session.Trouble, "showed 6 rows of a plan list, the list to measure has 8"):
+            at.listed(8)
+
+    def test_ui_latency_a_picture_that_does_not_rest_says_where(self):
+        app, (_o, results) = Shorter(), self.results()
+        with app.bench() as b, self.assertRaisesRegex(session.Trouble, "^plan list does not come to rest: in the area 'steps' it still "
+                                                      r"changes at x 496, y 260, 124 x 76 \(logical px\)$"):
+            b.run_into(results, "printing", "tree", "plans", 3)
+
+    def test_ui_latency_real_tells_a_lost_click_by_a_dimmed_status_line(self):
+        app, (_o, results) = Dimmed((1,)), self.results()
+        with app.bench() as b:
+            b.run_into(results, "printing", "tree", "plans", 3)
+        self.assertEqual(results.clicks["printing"]["tree"]["plans"][measure.PLANS_BUTTON], {"clicks": 7, "opened nothing": 1})
+        self.assertEqual(b.notes, [])
 
     def test_ui_latency_a_failed_group_does_not_end_the_run(self):
         for homely in (True, False):

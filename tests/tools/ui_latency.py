@@ -8,8 +8,8 @@
     python3 tests/tools/ui_latency.py --set WEBKIT_SKIA_CPU_PAINTING_THREADS=4 --scale 200
     python3 tests/tools/ui_latency.py --real [...]                 # the app's own window; only for an orchestrator
 
-How far --real is proved: one run, on 28 Dec 2026, of one tree and started from an app chat, measured to its end. Not proved yet: two
-trees in turn, a start from a pane of the run board, and the Eureka page, for which that run had no data.
+How far --real is proved (runs of 28 Dec 2026, measured to their end): one tree started from an app chat, and two trees in turn started
+from a pane of the run board. Not proved yet: the Eureka page, for which the first run had no data.
 The floor is measured in the test window only.
 
 Without --real it is a test window: a small WebKitGTK window with the page files of the tree and made-up data, in a headless GNOME
@@ -132,9 +132,9 @@ def words(allowed):
 def arguments(argv=None):
     p = argparse.ArgumentParser(prog="ui_latency.py", description=__doc__.split("\n\n")[0], epilog="Times are in ms.")
     a = p.add_argument
-    a("--real", action="store_true", help="the app's window with a board of a scratch home; refused inside a worker. One run has "
-                                              "measured to its end (28 Dec 2026, one tree, from an app chat); two trees and a start from a "
-                                              "pane are not proved yet")
+    a("--real", action="store_true", help="the app's window with a board of a scratch home; refused inside a worker. Runs have "
+                                              "measured to their end (28 Dec 2026): one tree from an app chat, and two trees in turn from "
+                                              "a pane; the Eureka page is not proved yet")
     a("--tree", type=tree, help="the tree whose page is measured (default: this one)")
     a("--old", type=tree, help="with --new: two trees in turn, a new window for each round")
     a("--new", type=tree)

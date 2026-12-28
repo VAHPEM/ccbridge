@@ -250,7 +250,9 @@ def places(s, tree, o):
     try:
         hands = eyes.Hands(s)
         try:
-            return measure.Places(w, hands)
+            at = measure.Places(w, hands)
+            at.listed(PLANS)                            # the scratch board's list is shorter than the test window's
+            return at
         finally:
             hands.close()
     finally:

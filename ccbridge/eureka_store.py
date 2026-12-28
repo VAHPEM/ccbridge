@@ -17,7 +17,7 @@ import os
 import re
 from pathlib import Path
 
-from . import config, jobs, store_freeze
+from . import config, corehome, jobs, store_freeze
 from .eureka_rule import METHODS, RULE_KEYS, check_rule, rule_defaults  # noqa: F401 - the pure rule schema
 from .orch_base import OrchestratorError
 
@@ -243,7 +243,7 @@ def read_goal(gid) -> dict:
 
 def create_goal(doc) -> dict:
     if on():
-        return _st().create("goal", doc)
+        return _st().create("goal", corehome.told(doc))
     d = goal_dir(doc["id"])
     d.mkdir(mode=0o700, parents=True, exist_ok=False)
     with jobs.locked(d / "goal.lock"):
@@ -282,7 +282,7 @@ def read_idea(iid) -> dict:
 
 def create_idea(doc) -> dict:
     if on():
-        return _st().create("idea", doc)
+        return _st().create("idea", corehome.told(doc))
     d = idea_dir(doc["id"])
     d.mkdir(mode=0o700, parents=True, exist_ok=False)
     with jobs.locked(d / "idea.lock"):
@@ -351,7 +351,7 @@ def find_by_key(key):
 def create_req(doc) -> dict:
     """Write a new REQ's dir and req.json (doc["id"] from `next_id("req")`). The caller holds `reqs_lock()`."""
     if on():
-        return _st().create("req", doc)
+        return _st().create("req", corehome.told(doc))
     d = req_dir(doc["id"])
     d.mkdir(mode=0o700, parents=True, exist_ok=False)
     with jobs.locked(d / "req.lock"):

@@ -12,6 +12,7 @@ from . import bootinfo, brake_people, config, jobs, tasks
 TRIGGER = "auto: lost-after-restart"
 SESSION_PROMPT = "The computer restarted; go on where you stopped."
 INTERRUPT_WINDOW_S = 600.0     # an `interrupted` end counts when it lies in [boot - this, boot] (config key below)
+TERMINATED = (-15, 143)        # exit codes of a child that SIGTERM ended
 SKIP_STATES = ("queued", "running", "review", "plan", "failed_to_start", "waiting_req", "held", "lost")
 HELD = "a file of its runner waits in the spool and could not be taken in: look at it, then continue the task by hand"
 _now = time.time
@@ -82,12 +83,16 @@ def _stopall_stopped(job_id):
 
 def interrupted_before(j, bt, m=None, window=INTERRUPT_WINDOW_S):
     """Job `j` was cut by the shutdown before boot `bt`: recorded `stopped` with why `interrupted` (its runner was
-    signalled), no `stop.requested` (`ccbridge stop`, Stop all), not in Stop all's list, ended in [bt - window, bt]."""
+    signalled), or `failed` without a why by a SIGTERM (an orderly shutdown ends the box first, so its worker says nothing);
+    no `stop.requested` (`ccbridge stop`, Stop all), not in Stop all's list, ended in [bt - window, bt]."""
     m = j.meta if m is None else m
     end = _num(m.get("ended_ts"))
-    if m.get("status") != "stopped" or end is None or not (bt - float(window) <= end <= bt) or _started(m) >= bt:
+    said = {"stopped": "interrupted", "failed": ""}.get(m.get("status"))
+    if said is None or end is None or not (bt - float(window) <= end <= bt) or _started(m) >= bt:
         return False
-    if j.stop_asked or _why(j) != "interrupted":
+    if said == "" and m.get("exit_code") not in TERMINATED:
+        return False
+    if j.stop_asked or _why(j) != said:
         return False
     return not _stopall_stopped(j.id)
 

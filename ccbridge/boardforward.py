@@ -8,12 +8,13 @@ also a WebSocket.
 
 What goes over: the request line, the headers in `HEADERS` and the body, and `boardsock.PERSON`, which the board writes and never takes
 from a client. The login travels along: the terminal server checks it against the logins of its own home. Nothing is
-sent twice. A terminal server that is away: 503 {"error", "terminal": "down"}, at once unless it is just starting
+sent twice. When the core has an account of its own, the administrator's Stop all, Pause and machine go to their terminal server too: the core
+acts in no home (`boardvouch` has what only the core can do). A terminal server that is away: 503 {"error", "terminal": "down"}, at once unless it is just starting
 (`term_start.starting`). Standard library only."""
 import threading
 from urllib.parse import urlsplit
 
-from . import boardpeople, boardsock, term_server, term_start, termws, webask, webterm
+from . import boardpeople, boardsock, boardvouch, corehome, term_server, term_start, termws, webask, webterm
 
 HEADERS = ("Content-Length", "Content-Type", boardsock.LOGIN, "Connection", "Upgrade", "Sec-WebSocket-Key", "Sec-WebSocket-Version",
            "Sec-WebSocket-Protocol", "Sec-WebSocket-Extensions")
@@ -33,7 +34,11 @@ def route(h, method, person, head=False):
         return False
     if path == webask.PATH:
         return webask.route(h, method, person, head)
-    if path in webterm.FACTORY:
+    if path in webterm.FACTORY and corehome.is_core() and boardpeople.admin(person):
+        if path == webterm.CONTROL and boardvouch.order(h, method, person):      # the rest acts in the administrator's home, as anybody's
+            h.close_connection = True
+            return True
+    elif path in webterm.FACTORY:
         if boardpeople.admin(person):
             return webterm.route(h, method, person, head)
         if path != webterm.CONTROL or not boardpeople.controls(person):
@@ -42,7 +47,7 @@ def route(h, method, person, head=False):
             webterm.send_json(h, 403, {"error": NONE if none else ADMIN}, head, store=True)
             return True
     h.close_connection = True
-    if path == term_server.WAITING:
+    if path in (term_server.WAITING, boardvouch.PATH):
         webterm.send_json(h, 404, {"error": "unknown endpoint"}, head)
         return True
     at = boardpeople.terminal(person)

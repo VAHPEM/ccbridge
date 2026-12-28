@@ -23,7 +23,9 @@ MODULES = {
     "outside CCBRIDGE_HOME: units, desktop files, browser pages, a login in memory": "autostart_linux autostart_timers cli_autostart cli_frozen cli_term deskapp_install box_login",
     "macOS windows: scripts that run and their answers": "macos/windows macos/winstart view",
     "a test run's own folders": "testenv testenv_broker testenv_files testenv_server testenv_setup",
-    "the store's own server, programs and spool (`store/`, `spool/`): they take rows, no old file": "cli_store store_spool store_intake store_brake store_public store_backup store_drill store_older",
+    "the core in an account of its own (STORE.md 5.1): its programs, its pack, git's copies and bundles, `update.json`; `move` and `join` are the freeze's own steps":
+        "factory_core factory_move factory_update factory_repo mergeq_bare mergeq_hand",
+    "the store's own server, programs and spool (`store/`, `spool/`): they take rows, no old file": "cli_store store_spool store_intake store_brake store_public store_backup store_drill store_older store_spoolhand",
 }
 # `module.function`: each writes only a file whose fate is `file` or `dropped` (its names are checked against section 1), or a temporary one.
 FUNCTIONS = {

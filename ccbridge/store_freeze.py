@@ -30,6 +30,8 @@ from . import config, store_door_switch
 
 MARKER, LOCK, LIFE = "freeze", "freeze.lock", "freeze.alive"
 OFF = "ccbridge store off"      # `why` of the way back's marker
+MOVE = "ccbridge factory move"  # `why` of the marker while the core gets its own account (`factory_move`)
+AGAIN = {OFF: "", MOVE: " or `ccbridge factory move --back`"}       # what else ends it, but the same command; else an import's
 WAIT = 30.0                     # seconds the import waits for the writes under way
 POLL = 0.05
 FREE = ("term", "accounts", "accounts.json", "accounts.lock", "store", "run", "app", "public", "boot.json", "boot.lock", "clean_stop.json",
@@ -83,7 +85,7 @@ def text(m):
     """The one sentence of a refusal."""
     why, since = m.get("why") or "ccbridge store import", m.get("since")
     return (f"refused, nothing was written: `{why}` has frozen ccbridge's state" + (f" since {since}" if since else "") +
-            "; wait until it is done; if it died, run it again" + ("" if why == OFF else " or `ccbridge store import --abort`"))
+            "; wait until it is done; if it died, run it again" + AGAIN.get(why, " or `ccbridge store import --abort`"))
 
 
 def _refuse(m):
@@ -309,4 +311,4 @@ def doctor_row(row):
     """`doctor`: a marker is there."""
     m = marker()
     if m is not None:
-        row("FAIL", "store off" if m.get("why") == OFF else "store import", text(m).partition(": ")[2])
+        row("FAIL", {OFF: "store off", MOVE: "factory move"}.get(m.get("why"), "store import"), text(m).partition(": ")[2])

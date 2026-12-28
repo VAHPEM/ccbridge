@@ -21,7 +21,7 @@ import tempfile
 import time
 from pathlib import Path
 
-from . import config, jobs, localmodel, repoid, store_freeze, watch_round
+from . import config, corehome, jobs, localmodel, repoid, store_freeze, watch_round
 from .orch_trailers import tilde
 
 FINAL = ("done", "abandoned")
@@ -314,6 +314,7 @@ def new_task(title, task_id=None, draft=False, **data):
             data["owner"] = orch_ident.nobody()
     base = task_id or new_id_base(title)
     if on():
+        corehome.told(data)
         t = _store().new_task(Task, title, base, bool(task_id), dict(data, status="new", jobs=[], created=jobs.now_iso(), created_ts=time.time()),
                               [(name, f"# {name[:-3]} — {title}") for name in ("decisions.md", "progress.md")])
         if not draft:

@@ -16,7 +16,7 @@ import subprocess
 import sys
 import time
 
-from . import box_bind, config
+from . import box_bind, config, corehome
 from .box_bind import under
 
 BWRAP = "/usr/bin/bwrap"                # by path: PATH is the caller's
@@ -79,6 +79,8 @@ def homes():
 def secret(p):
     """True when a bind of `p` would show something the box hides: `p` is a hidden place, lies in a secret one, or holds one."""
     p = os.path.realpath(p)
+    if any(under(p, x) for x in corehome.for_suites()):
+        return False
     hidden = [os.path.join(u, x) for u in users() for x in SECRET_HOME] + [os.path.join(h, x) for h in homes() for x in SECRET_H]
     hidden = [os.path.realpath(x) for x in hidden]
     return any(under(p, x) or under(x, p) for x in hidden) or any(under(x, p) for x in list(EMPTY) + users() + homes()) \
@@ -125,7 +127,7 @@ def tools(cfg):
     """`{tools}`: the programs, read-only."""
     us = users()
     out = [str(config.repo_root()), config.expand(cfg.get("beacon_home") or "")] + [os.path.join(u, x) for u in us for x in HOME_TOOLS]
-    out += [str(config.home() / "review_check")]
+    out += [str(config.home() / "review_check")] + corehome.for_suites()[:1]
     for p in (sys.prefix, sys.base_prefix, os.path.dirname(os.path.dirname(os.path.realpath(sys.executable)))):
         if any(under(os.path.realpath(p), u) for u in us):
             out.append(p)

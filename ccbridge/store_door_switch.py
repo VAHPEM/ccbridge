@@ -40,9 +40,13 @@ def core():
 
 
 def as_core(main):
-    """Around the `main` of a process of the core's, or an administrator's command."""
+    """Around the `main` of a process of the core's, or an administrator's command. In the home of a person whose core has another account none is: the
+    password is not there, so a background run's wrapper goes through the door as every command."""
     @functools.wraps(main)
     def run(*args, **kw):
+        from . import corehome
+        if corehome.is_person():
+            return main(*args, **kw)
         was = dict(_core)
         core()
         try:

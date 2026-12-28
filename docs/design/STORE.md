@@ -316,6 +316,16 @@ A rename, delete, restart or handoff also writes an `events` row.
 | `H/lab/<job>/mcp.sock`, `jobs/<id>/lab.log`, `jobs/<id>/downloads/*` | labside (the job's runner), the lab side | the worker's relay; a person | per `--mast` / `--allow-labhand` job | - | the socket: the job; else as the job's folder | file: a socket, a log, files from a VM |
 | `<Trash>/*` | termdelete, termforget | the desktop | per delete | - | the user's | file: the user's Trash |
 | `<repo>/*` | worktree, harness, termproject | git, Claude Code | per task | - | the repo's | file: the user's checkout |
+| `/srv/factory/copies.json` | factory_core | mergeq_bare, factory_loops, factory_update (all the core's) | per new copy | 300 | for ever | file: the core's bare copies, their branch and where they are pushed |
+| `/srv/factory/repos/index.json`, `/srv/factory/repos/settings.json` | factory_core | mergeq_hand, factory_repo, cli_factory, `factory join` (each person's) | per new copy | 300 | for ever | file: the same for the people, without addresses and folders; what a further person's settings begin with |
+| `/srv/factory/update.json` | factory_update | cli_factory (each person's) | each step of an update | 400 | rewritten | file: must tell while the door is shut |
+| `/srv/factory/run/people.json` | boardpeople | boardpeople | a new person | 60 | rewritten | file: who may connect, for a core that starts while the store is away |
+| `/srv/factory/app/*`, `/srv/factory/repos/<name>.git/*`, `/srv/factory/keys/<name>`, `keys/known_hosts` | factory_core, mergeq_bare | the core | per version, merge, copy | 300M | as 5.1 | file: programs, git, secrets (0600) |
+| `/srv/factory/mergeq/.<task>.bundle` | mergeq_bare | git | per merge | the branch | a moment | file: the core's own copy of what was handed over |
+| `/srv/factory-in/<account>/<task>.bundle`, `/srv/factory-in/<account>/repo.bundle` | mergeq_hand, factory_repo | mergeq_bare | per merge, per copy | the branch | the task's end | file: a branch on its way to the core |
+| `/srv/factory-in/<account>/update.json`, `/srv/factory-in/<account>/new-copy.json` | cli_factory, factory_repo | factory_update, factory_repo in the core | per order | 100 | rewritten | file: an order for the core |
+| `H/factory-move/*` | factory_move | switch.sh, factory_core | per `factory move` | 300M | `join` or `move --back` | file: the pack; the server's passwords are in it (0700) |
+| `/run/factory/board.sock`, `/run/factory/door.sock`, `/run/factory-people/<account>/term.sock`, and the `.json` and `.lock` beside each | boardsock, corehome | every person; the core | per start | 100 | the process | file: sockets, outside the homes |
 
 Why the ledger stays per run: beacon owns its schema and its worker-facing guard; a run's damage stays in that run; 8 runs never
 wait for one another; a run folder can be moved or deleted whole. The store holds only a copy of what the board needs
@@ -327,7 +337,7 @@ Modules that call a write function but own no row above (helpers used by the own
 `proctree`, `cli_repo`, `store_export` (`store export DIR`: a folder a person names), `untrusted`, `merge_own` (three files in a nameless temporary folder, for `git merge-file`), `testenv_setup` (an image build's input, a tar in testenv's nameless temporary file).
 Names in the code that are no state of ccbridge: `AGENTS.md`, `CLAUDE.md`, `.mcp.json`, `.claude.json`, `settings.json`,
 `settings.local.json`, `SUMMARY.md`, `_demo.sh`, `rules.md`, `tokens.md`, `eureka.md`, `overview.md`, `handoff.md`, `index.html`,
-`map.json` (`web/`, the Map's drawing), `requirements-store.txt`, `CLAUDE.local.md`, `addon-fit.js`, `xterm.js`, `xterm.css`, `__init__.py`, `__main__.py`, `system.py` (labhand's), `termask.py`, `termhook.py`, `ext.py`, `jobkill.py`, `jobunit.py`,
+`map.json` (`web/`, the Map's drawing), `requirements-store.txt`, `requirements-suite.txt`, `CLAUDE.local.md`, `addon-fit.js`, `xterm.js`, `xterm.css`, `__init__.py`, `__main__.py`, `system.py` (labhand's), `termask.py`, `termhook.py`, `ext.py`, `jobkill.py`, `jobunit.py`,
 `ledgerio.py`, `mergeq*.py`, `orch_base.py`, `orch_finish.py`, `orch_merge.py`, `orch_trailers.py`, `proctree.py`, `pty*.py`,
 `resources.py`, `tasks.py`, `term*.py`, `termauth.py`, `untrusted.py`, `webterm*.py`, `worker_sandbox.py`, `worktree.py`,
 `launchlog.py`, `_test.py`, `box_seal.py`, `seal.py`, `lab_relay.py`, `keybindings.json` (Claude Code's), `direct_url.json` (pip's), `docker.sock`, `managed-settings.json` (Claude Code's; only read),
@@ -1465,7 +1475,7 @@ GRANT INSERT ON approvals TO factory;
 
 **The runner**, one per person, a user service (`factory-runner`, `loginctl enable-linger`): asks the core for its person's next job, claims it, starts it in the box as a unit of its own, ends it, spools its end in the person's own `H/spool/`, sends
 the spool through the door and deletes a file once it is taken in. It opens the panes and carries out a `plan give` (2). As the **terminal server** it serves what lies in the home (transcripts, ledgers, the panes' PTYs) on
-`/run/factory/people/<id>.sock` to the core, which checks the uid of the listener: today's board code for these files, moved behind a socket. The board forwards `/api/term/*` to the caller's own runner only. `host` and `person` say which runner a job
+`/run/factory-people/<account>/term.sock` to the core, which checks the uid of the listener: today's board code for these files, moved behind a socket. The board forwards `/api/term/*` to the caller's own runner only. `host` and `person` say which runner a job
 belongs to; `recover` runs in the runner, for its own jobs only.
 
 | per person, not for all | how |
@@ -1880,6 +1890,34 @@ has the dump loaded (what was written since is lost), then `--back`.
 The files are copied and compared by hash, the old ones stay until Ve deletes them. **Back:** stop the services, `switch.sh --back` gives the server's folders to Ve again, start the old board: the database is the same one, nothing is converted. Only
 before the second person's first task (5).
 
+**The switch, as built** (28 Dec 2026, step 11; run in throwaway machines only, `tests/vm/`; on the live machine nothing of it is installed)
+
+Step by step. The first person is `ve`; ACCOUNT is a Linux account.
+
+| # | who | what | the factory |
+|---|---|---|---|
+| 1 | administrator | the accounts are there, homes `0700`, lingering on, in none of `sudo`, `docker`, `libvirt`, `kvm` (`gpasswd -d ACCOUNT docker`); a copy of `deploy/` that is root's, read before use | works |
+| 2 | administrator | `sudo sh deploy/factory/switch.sh --dry-run ve=ACCOUNT ID=ACCOUNT`: each step, nothing changed | works |
+| 3 | first person | ends jobs and panes, then `ccbridge factory move` in a shell outside the board: freezes this home, stops the board, packs. It names a queue whose clone it does not know (`--repo DIR` adds it) | **stands still from here** |
+| 4 | administrator | `sudo sh deploy/factory/switch.sh ve=ACCOUNT ID=ACCOUNT` | |
+| 5 | (by itself) | each person's program starts, `ccbridge factory join` ends the freeze and sets `core`, `door` and the link to the core's version | **works again** |
+| 6 | each person, the first one too | signs in to Claude Code and GitHub; `ccbridge person ID --name --email` (before the first merge: without it `merge enqueue` is refused); clones; `ccbridge factory repo DIR` for a repository of their own | works |
+| 7 | first person | gives each deploy key (`switch.sh` prints those of the first copies, `ccbridge factory repo` that of a later one) write access to its repository; until then merges are made and "not pushed" stands in the queue's log | works |
+
+- **How long it stands still:** from step 3 to step 5. In the throwaway machine, whose processor is emulated, 123 s: `factory move` 16 s, `switch.sh` 94 s, the rest is the start. A larger store and more versions of the repositories
+  take longer. The way back took 31 s there.
+- **Broken off:** `factory move` and `switch.sh` are repeated with the same words. Each says at which step it stopped. Before `switch.sh` gives the server away, `ccbridge factory move --back` is enough.
+- **Back:** `sudo sh deploy/factory/switch.sh --back`, then the first person's `ccbridge factory move --back`. Refused once another person has a task. What the core had goes to `/srv/factory-was-<time>`, for root alone: merges not pushed yet are in there.
+- **A repository that is private to one person** gets no copy at the core: every account can read the copies and their list. `factory move` leaves it out and says so, `factory repo` is refused, and `repo private` is refused for one that has a copy. With its merge queue off it is merged in its owner's clone, as today.
+- **One repository of two people** is one by the address both clones name as `origin` (`repoid`), not by its folder's name.
+- **The core is nobody.** Its account is no person of the store, so "who am I" is refused there. It has no brake of its own and goes by the people whose tasks it handles (`brake_people._me`). Only the processes of the merge queue read the tasks
+  of everybody (`corehome.merger`); a page that did not say for whom it is made gets an error. What it writes about a task is that task's person's, by the actor `ccbridge` or `merge queue`.
+- **Names on a merge:** the author is the task's person, the committer `ccbridge factory`. Without a name and an address on record the task is refused, in the person's program and in the core: another name is never put there instead.
+- **A merge outlives a restart of the core** (`KillMode=process`), so the core's unit has a `/tmp` that lives as long as the processes in it (`TemporaryFileSystem`), not a `PrivateTmp`, which systemd removes at the stop.
+- `/run/factory-people/ACCOUNT/` (`2710 ACCOUNT:factory`) has that person's terminal server; the one folder `/run/factory/people` of 8.1's first design would have let one person remove the other's socket.
+- `public/` stays in each person's home: their own program writes it by the door (`store_public.keep`), the core writes none.
+- The helper `ccb-helper` (`deploy/factory/ccb-helper.py`) reads `/etc/ccb-helper.json` (its first lines say how it looks), which the administrator writes; without it, it refuses all.
+
 **What runs for a person, as built** (28 Dec 2026, step 10 part 2b; nobody installs or starts it yet)
 
 | today | in `python -m ccbridge.person_runner` |
@@ -2100,7 +2138,8 @@ missing or in `sudo`, `docker`, `libvirt` or `kvm`**. It makes the system user `
 
 ```tmpfiles
 d /run/factory 0750 factory people -
-d /run/factory/people 1770 factory people -
+d /run/factory-people 0755 root root -
+d /run/factory-people/ACCOUNT 2710 ACCOUNT factory -
 ```
 
 Before it gives anything away, it fills `/srv/factory/app/` (5.1) and tries each program there as `factory`; if one fails it stops, and the old board starts as before. Then the new person signs in once: to Linux, to Claude Code, to GitHub. Nobody

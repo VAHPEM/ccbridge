@@ -110,7 +110,9 @@ class Live:
                 pass
 
     def _changed(self, everything):
-        from . import store_board
+        from . import corehome, store_board
+        if corehome.is_core():              # no worker runs in this home: each person's program writes the files of theirs (`store_public.keep`)
+            return
         with boardrows.page():              # a server that goes away in the middle: no half list
             revs = store_board.revisions()
             new = {i for i, v in revs.items() if self._revs.get(i) != v} if self._revs is not None else store_public.behind(revs)

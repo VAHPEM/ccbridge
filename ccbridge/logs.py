@@ -28,7 +28,7 @@ import subprocess
 import time
 from pathlib import Path
 
-from . import config, jobs, proctree, repoid, store_freeze
+from . import config, corehome, jobs, proctree, repoid, store_freeze
 
 LEVELS = ("info", "warn", "error")
 KINDS = ("merge", "decision", "problem", "milestone", "needs-ve", "progress")   # progress: taken for old prompts, never kept
@@ -327,7 +327,7 @@ def write(message, repo=None, level="info", source="claude", cfg=None, by=None, 
     cfg = cfg if cfg is not None else config.load()
     if stored(cfg):
         from . import store_intake
-        return store_intake.line(message, None if kind == "progress" else kind, level, resolve_repo(repo), by or writer(),
+        return store_intake.line(message, None if kind == "progress" else kind, level, corehome.told(resolve_repo(repo)), by or writer(),
                                  own=source, wait=1)
     if kind not in READ:
         return None

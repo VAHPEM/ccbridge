@@ -1,7 +1,8 @@
 # -*- coding: utf-8 -*-
 """CLI: `usage [--person ID] [--days N] [--json]` (read only, also in a worker: `usage_people`) and
 `person [ID [--name N --email E | --clear]]` (the author of a person's commits: `commit_author`), and `person ID --pause | --continue`, the
-administrator's: one person is shut out and let in again (`store_paused`), with the store's password, never through the door."""
+administrator's: one person is shut out and let in again (`store_paused`), with the store's password, never through the door
+(the core in an account of its own does it for them: `boardvouch`)."""
 import argparse
 import json
 import time
@@ -44,7 +45,10 @@ def cmd_person(args):
     if args.pause is not None:
         if pid is None or args.clear or new != (None, None):
             raise UsageError("`ccbridge person ID --pause` or `--continue`, and nothing else")
-        from . import store_door_switch, store_paused
+        from . import boardvouch, corehome, store_door_switch, store_paused
+        if corehome.is_person():                    # the password is the core's: it does it, asked through the board
+            print(boardvouch.send(action="person-pause" if args.pause else "person-continue", person=pid))
+            return 0
         print(store_door_switch.as_core(store_paused.put)(pid, args.pause))
         return 0
     if args.clear and new != (None, None):

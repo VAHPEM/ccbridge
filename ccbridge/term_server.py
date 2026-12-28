@@ -13,15 +13,15 @@ import os
 import sys
 from urllib.parse import urlsplit
 
-from . import boardpeople, boardsock, graphserver, orch_ident, webterm
+from . import boardpeople, boardsock, boardvouch, corehome, graphserver, orch_ident, webask, webterm
 
 WAITING = "/api/term/waiting"      # what the board needs for its pages, no page's address: `boardforward` hands it on to nobody
 
 
 def caller(uid):
-    """Whose requests a process of user `uid` may bring: this home's person's, when it is the board's user; else None. The one check
-    that changes when the core has an account of its own: that account's user id takes the place of ours."""
-    return boardpeople.own() if uid == os.getuid() else None
+    """Whose requests a process of user `uid` may bring: this home's person's, when it is the board's user (the core's account, when it
+    has one of its own; not ours then: a program of ours has the board for that); else None."""
+    return boardpeople.own() if uid == corehome.owner("board") else None
 
 
 class Handler(graphserver.Handler):
@@ -38,10 +38,10 @@ class Handler(graphserver.Handler):
         return True
 
     def _unknown(self):
-        """The board answers these itself, but for another person's Stop all and Pause. That the board sends one is its answer to who is the
+        """The board answers these itself, but for another person's Stop all and Pause, and none when the core has an account of its own. That the board sends one is its answer to who is the
         administrator: this process never judges it again (it knows one terminal server, its own, and may take its person for alone)."""
         path = self._path()
-        return path in webterm.FACTORY and (path != webterm.CONTROL or self.person == orch_ident.FIRST)
+        return path in webterm.FACTORY and not corehome.is_person() and (path != webterm.CONTROL or self.person == orch_ident.FIRST)
 
     def answer(self, head):
         if self._refused(head):
@@ -49,6 +49,8 @@ class Handler(graphserver.Handler):
         path = self._path()
         if path == WAITING:
             webterm.send_json(self, 200, boardpeople.here(), head, store=True)
+        elif path == boardvouch.PATH:
+            boardvouch.here(self, self.person, head)
         elif self._unknown() or not webterm.route(self, "HEAD" if head else "GET", self.person, head=head):
             self.not_found(head)
         return None
@@ -56,6 +58,8 @@ class Handler(graphserver.Handler):
     def do_POST(self):
         if self._refused():
             return None
+        if self._path() == webask.PATH and corehome.is_person():
+            return boardvouch.take(self, self.person)
         if self._unknown() or not webterm.route(self, "POST", self.person):
             return self.not_allowed()
         return None

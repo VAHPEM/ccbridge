@@ -25,7 +25,7 @@ import os
 import re
 import secrets
 
-from . import config, orch_base, orch_ident, store, store_kv
+from . import config, corehome, orch_base, orch_ident, store, store_kv
 
 OPEN = ("kind", "pid", "start", "pgid", "tree", "label", "req", "run", "name", "task", "stopping", "by")
 OPEN_ENTRY = ("item", "n", "next_ts", "starting", "told")
@@ -224,7 +224,9 @@ def _from_files(spec):
 
 
 def view(spec, strict=""):
-    """The document, well-formed; an object of the caller's own."""
+    """The document, well-formed; an object of the caller's own. The core in an account of its own is nobody: it has none, and an empty one says so."""
+    if corehome.is_core() and not orch_ident.acts_for():
+        return spec[1]({})
     try:
         pid = orch_ident.person()
         for _ in range(3):                      # a change between the two looks: its private file is there by now

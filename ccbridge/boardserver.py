@@ -140,6 +140,9 @@ def ensure_server(cfg):
     it when no board runs."""
     if not proctree._linux():
         return f"not started: {boardsock.LINUX_ONLY}"
+    from . import factory_move                  # late: it imports the store, whose modules import this one
+    if why := factory_move.no_board():
+        return why
     config.home().mkdir(parents=True, exist_ok=True, mode=0o700)
     lock = config.home() / "graph-server.lock"
     want = graphserver.current_code()     # never this process's own `fingerprint()`: its code may predate the checkout

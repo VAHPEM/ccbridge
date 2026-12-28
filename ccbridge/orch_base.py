@@ -223,6 +223,9 @@ def inside(child, parent):
 
 
 def identity(cfg):
+    from . import corehome
+    if corehome.is_core():                  # its merges: each one's author is its task's person, and nobody else's name stands beside it
+        return {"name": "ccbridge factory", "email": "factory@localhost"}
     return {"name": cfg.get("git_name") or "", "email": cfg.get("git_email") or ""}
 
 

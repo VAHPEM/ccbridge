@@ -503,7 +503,7 @@ def test_store_schema_document_says_round_four():
     for word in ("CLAUDECODE", "job_linked", "pane hosts", "carries out", "`task finish`", "exits 1 and changes nothing"):
         assert word in two, word
     assert "| `/srv/factory/app/` |" in move and "`{tools}`" in move
-    assert "d /run/factory/people 1770 factory people -" in text and "RuntimeDirectory=" not in text
+    assert "d /run/factory-people/ACCOUNT 2710 ACCOUNT factory -" in text and "RuntimeDirectory=" not in text
     ve = text.index("### 8.1")
     assert all(m.start() > ve for m in re.finditer(r"^sudo ", text, re.M)) and "switch.sh" in text[ve:]
     _, st = steps()

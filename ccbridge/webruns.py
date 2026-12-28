@@ -417,6 +417,6 @@ def _runs_doc(root, board, now, person):
     board.counts.end()
     board.steps.end()
     board.forget_gone({f"{jobs}/{n}" for n in names} | {f"{root}/{r['id']}" for r in runs})
-    return webpeople.mark({"schema": "ccbridge.runs/2", "slots": used, "repos": repos, "runs": runs, "needs": needs,
-                           "usage": usage, "terminal_waiting": len(boardpeople.waiting(person)), "terminal_quiet": boardpeople.quiet(person)},
-                          person, {k: t["d"].get("owner") for run, _, t in rows for k in (t["id"], run["id"])})
+    doc = {"schema": "ccbridge.runs/2", "slots": used, "repos": repos, "runs": runs, "needs": needs, "usage": usage,
+           "terminal_waiting": len(boardpeople.waiting(person)), "terminal_quiet": boardpeople.quiet(person)}
+    return webpeople.mark(webpeople.closed(doc, person), person, {k: t["d"].get("owner") for run, _, t in rows for k in (t["id"], run["id"])})

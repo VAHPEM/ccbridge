@@ -66,7 +66,8 @@ def table():
     """The rows now. Broken, or a store that is down: those this process read last; without any it raises, never an empty list. A page of the
     board asks the store by itself, once: it costs the same number of questions whatever the clock says."""
     stored = _stored()
-    where = ("store" if stored else "file", str(config.home()))
+    from . import orch_ident
+    where = ("store" if stored else "file", str(config.home()), orch_ident.acts_for() if stored else None)     # the core: a table for each caller
     try:
         if stored:
             from . import store_repos
@@ -138,7 +139,9 @@ def meet(path):
     if had and real in t.clones(t.rows[rid]) and not t.rows[rid].get("gone"):
         return rid
     if _stored():
-        from . import store_repos
+        from . import corehome, store_repos
+        if corehome.is_person():                # `origin` is read here: the core cannot look into this home
+            return store_repos.change(lambda rows: meet_in(rows, real)[0])
         return store_repos.meet(real)
     return _change(lambda rows: meet_in(rows, real)[0])
 

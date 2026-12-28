@@ -241,9 +241,9 @@ def refuse():
 
 def cut_by():
     """What cut a batch (the runner's event line): "Stop all", "a pause", else "stopped" (it was over by now)."""
-    from . import stopall
+    from . import corehome, stopall
     d = stopall.read()                          # a store that is away holds starts back: that is nobody's Stop all
-    return "Stop all" if stopall.stopped() and (d["state"] in stopall.LOCKED or not d.get("down")) else "a pause" if read()["paused"] else "stopped"
+    return "a brake of all in it" if corehome.is_core() else "Stop all" if stopall.stopped() and (d["state"] in stopall.LOCKED or not d.get("down")) else "a pause" if read()["paused"] else "stopped"
 
 
 def no_merge():

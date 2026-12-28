@@ -17,7 +17,7 @@ import re
 import unicodedata
 from urllib.parse import urlsplit
 
-from . import askq, askq_file, boardsock, config, orch_base, orch_ident, procenv, proctree, repoid, termauth, webparts
+from . import askq, askq_file, boardsock, boardvouch, config, corehome, orch_base, orch_ident, procenv, proctree, repoid, webparts
 from .orch_base import OrchestratorError
 
 PATH = "/api/term/ask"
@@ -64,8 +64,18 @@ def _whole(e, qid):
             and all(isinstance(o, dict) and isinstance(o.get("label"), str) and o["label"].strip() and isinstance(o.get("description") or "", str) for o in opts))
 
 
-def _entries():
+def _copies(person):
+    """The core cannot look into a home: the copies of `person`'s queue in the store (`askq_mark._mirror`). One that is no whole entry is left out."""
+    from . import store_kv
+    got = [(k.rpartition("/")[2], e) for k, e in store_kv.under(f"{person}/askq/").items()]
+    got = [e for qid, e in got if isinstance(e, dict) and askq_file.QID.fullmatch(qid) and _whole(e, qid)]
+    return [dict(e, person=askq.person_of(e)) for e in sorted(got, key=lambda e: int(e["id"][1:]))]
+
+
+def _entries(person):
     """`askq.every()`; one that cannot be read, or is no whole entry, is there as a question that says so, and hides no other."""
+    if corehome.is_core():
+        return _copies(person)
     home, out = config.home(), []
     for qid in askq_file.ids(home):
         try:
@@ -107,7 +117,7 @@ def moves(run, tid, at):
 
 class Asks:
     def __init__(self, person):
-        live = [e for e in _entries() if e.get("state") in (askq_file.OPEN, askq_file.ANSWERED)]
+        live = [e for e in _entries(person) if e.get("state") in (askq_file.OPEN, askq_file.ANSWERED)]
         self.named = {e["task"] for e in live if e.get("task")}      # the queue speaks for these tasks, also for one answered and not taken
         self.rows = [_row(e) for e in live if e["state"] == askq_file.OPEN and (e.get("broken") or e["person"] == person)]
 
@@ -246,23 +256,25 @@ def route(h, method, person, head=False):
     if not _own_page(h):
         return say(403, {"error": "refused: this request comes from another page"})
     login = h.headers.get(boardsock.LOGIN)
-    if not termauth.still_valid(login):
-        return say(401, {"error": "locked"})
     try:
-        why = refusal(boardsock.peer(h.connection)[0])
+        bad = boardvouch.refused(person, login, boardsock.peer(h.connection)[0])
     except OSError:
-        why = UNKNOWN
-    if why:
-        return say(403, {"error": f"refused: {why}"})
+        bad = 403, f"refused: {UNKNOWN}"
+    if bad:
+        return say(bad[0], {"error": bad[1]})
     doc = _body(h)
     if isinstance(doc, tuple):
         return say(doc[0], {"error": doc[1]})
-    termauth.renew(login)
+    return say(*(boardvouch.answer(person, login, doc) if corehome.is_core() else take(person, doc)))
+
+
+def take(person, doc):
+    """Write the answer into the queue of this home. -> (status, JSON)"""
     try:
         e = askq.board_answer(doc["id"], doc.get("choice", []), doc.get("words", ""), person)
     except OrchestratorError as err:
         text, state = _said(doc["id"], err)
-        return say(409, {"error": text, "state": state})
+        return 409, {"error": text, "state": state}
     except (OSError, ValueError) as err:
-        return say(500, {"error": f"the answer was not written: {type(err).__name__}"})
-    return say(200, {"id": e["id"], "state": e["state"]})
+        return 500, {"error": f"the answer was not written: {type(err).__name__}"}
+    return 200, {"id": e["id"], "state": e["state"]}

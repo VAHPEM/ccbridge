@@ -377,7 +377,7 @@ def ensure_runner(name):
     if not needs_runner(st) or not runner_free(name) or brake_people.elsewhere():
         return []
     if pause.no_merge():                        # Stop all, a pause, an open app: the queue keeps its work, no runner
-        return [f"merge queue {name}: no runner: {stopall.line() or pause.line()}"]
+        return [f"merge queue {name}: no runner: {stopall.line() or pause.line() or 'everybody holds their work'}"]
     pid = spawn(name)
     lost = st.get("running")
     ff = (lost or {}).get("ff") or (lost or {}).get("about")
@@ -391,9 +391,9 @@ def ensure_runner(name):
 
 
 def ensure_all():
-    from . import mergeq_outside
+    from . import corehome, mergeq_outside
     out = []
-    for n, st in states():
+    for n, st in states(everyones=corehome.is_core()):          # the core merges for all, also a private repository
         try:
             out += (ensure_runner(n) if needs_runner(st) else []) + mergeq_outside.ensure(n, st)
         except OSError as e:

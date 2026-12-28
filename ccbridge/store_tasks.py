@@ -23,7 +23,7 @@ import os
 import threading
 import time
 
-from . import config, jobs, orch_base, orch_ident, store, store_door_client, store_door_switch, store_door_rights, store_people, watch_round
+from . import config, corehome, jobs, orch_base, orch_ident, store, store_door_client, store_door_switch, store_door_rights, store_people, watch_round
 from .store_spool import clean
 
 BOOKS = {"decisions.md": "decisions", "progress.md": "progress"}        # append only: table `notes`
@@ -66,10 +66,12 @@ def transaction(ts=()):
         yield _now.tx
         return
     w, name, sent = _writer(), orch_ident.identity(), []
+    core = corehome.is_core() and not orch_ident.acts_for()
     try:
         with w.transaction() as tx:
-            who = store_people.me(tx)
-            tx._actor = who if name == orch_ident.UNKNOWN else name
+            # the core in an account of its own, not for a caller: nobody's, so no person's private repository is closed to it
+            who = None if core else store_people.me(tx)
+            tx._actor = orch_ident.SYSTEM if core else who if name == orch_ident.UNKNOWN else name
             was, _now.tx, _now.who = _now.who, tx, who
             try:
                 lock(ts)
@@ -191,7 +193,7 @@ def line(text, most=500):
 
 def event(tx, row, kind, text, from_role=None, **more):
     """An event about the task or plan `row`. A plan's names it as plan and as task, so both ways to look find it."""
-    more.setdefault("person", _now.who)
+    more.setdefault("person", _now.who or row.get("person"))
     role = from_role or ("ve" if tx._actor == _now.who else "orchestrator")
     tx.event(kind, role, line(text), task_id=row["id"], plan_id=row["id"] if row["kind"] == "plan" else row["plan_id"], repo=row["repo"], **more)
 

@@ -2,16 +2,17 @@
 """The people of a run board (docs/design/APP-ONLY.md, "People"): whose this home is, who is the administrator, and in which
 socket each one's terminal server listens. `boardsock.person(uid)` asks `own()`; nothing else decides who calls.
 
-One account today, so one row: the person of this home, whose terminal server is `<home>/run/term.sock`. When each person has an
-account of their own, `terminals()` and `boardsock.person` answer from `people` (docs/design/STORE.md 3.2) and nobody else changes.
+One account: one row, the person of this home, whose terminal server is `<home>/run/term.sock`. When the core has an account of its own
+(`corehome`), `terminals()` and `of_account` answer from `people`; this process is then nobody's (`own()`: `unknown`).
 An address never comes from a request: the board looks the caller's person up here. Standard library only."""
 import contextlib
 import json
 import os
+import pwd
 import threading
 import time
 
-from . import boardsock, jobs, orch_ident, tasks, watch_round
+from . import boardsock, corehome, jobs, orch_ident, tasks, watch_round
 
 RETRY = 5.0                     # s before a store that did not answer is asked again whose home this is
 ASK = 1.0                       # s that a terminal server has for its waiting panes
@@ -19,6 +20,7 @@ KEEP = 2.0                      # s that its answer is good for
 NONE = {"waiting": {}, "quiet": 0}
 _lock = threading.Lock()
 _asked = {}                                          # a terminal server's socket -> (good until, its last answer): the person's own
+_rows = {"until": 0.0, "rows": None, "home": None}   # the core's: {person: account}, asked at most every `KEEP` s
 _own = {"at": None, "id": None, "home": None}        # the last answer that failed to be renewed; when it was tried
 
 
@@ -41,6 +43,8 @@ def own():
     """The id of the person this home works for (`orch_ident.person`). While the store is away: the last known one, kept in
     `run/person.json` too, so that the board and the Terminal go on; never known: `unknown`, who owns nothing, and
     never the first person."""
+    if corehome.is_core():
+        return orch_ident.UNKNOWN
     home = str(boardsock.run_dir())
     with _lock:
         if _own["home"] == home and _own["at"] is not None and time.monotonic() - _own["at"] < RETRY:
@@ -107,8 +111,46 @@ def me(person):
     return {"id": person, "admin": may, **own} if not may or several(person) else None
 
 
+def accounts():
+    """{person: their Linux account} of everybody who has not left, for the core. While the store is away: as last known, kept in
+    `run/people.json` for a core that starts meanwhile; never known: nobody, so nobody is let in."""
+    home, now = str(boardsock.run_dir()), time.monotonic()
+    with _lock:
+        if _rows["home"] == home and now < _rows["until"]:
+            return _rows["rows"]
+        known = _rows["rows"] if _rows["home"] == home else None
+    kept = boardsock.run_dir() / "people.json"
+    try:
+        from . import store, store_people
+        with _brief(), store.reader() as r:
+            rows = {p["id"]: p["account"] for p in store_people.people(r) if p["state"] != "left" and p["account"]}
+        keep = KEEP
+    except (Exception, SystemExit):  # noqa: BLE001 - the store is away
+        d = known if known is not None else jobs.read_json(kept, {})
+        rows = {k: v for k, v in d.items() if orch_ident.valid_person(k) and isinstance(v, str)} if isinstance(d, dict) else {}
+        keep = RETRY
+    else:
+        if rows != known:
+            with contextlib.suppress(OSError):
+                jobs.write_json(kept, rows)
+    with _lock:
+        _rows.update(until=time.monotonic() + keep, rows=rows, home=home)
+    return rows
+
+
+def of_account(uid):
+    """The person whose Linux account the user `uid` is, for the core; None: refused."""
+    try:
+        name = pwd.getpwuid(uid).pw_name
+    except KeyError:
+        return None
+    return next((p for p, account in accounts().items() if account == name), None)
+
+
 def terminals():
     """{person: the socket of their terminal server}."""
+    if corehome.is_core():
+        return {p: corehome.terminal(a) for p, a in accounts().items() if corehome.ACCOUNT.match(a)}
     return {own(): boardsock.path("term")}
 
 

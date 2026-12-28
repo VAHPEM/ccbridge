@@ -24,7 +24,7 @@ import json
 import os
 import shlex
 
-from . import mergeq, orchestrator, orch_ident, proctree, repoid, store_people, termback, termdelete, termforget, termguard, termrepos
+from . import corehome, mergeq, mergeq_hand, orchestrator, orch_ident, proctree, repoid, store_people, termback, termdelete, termforget, termguard, termrepos
 from .cli_base import UsageError
 
 
@@ -207,6 +207,10 @@ def _share(ref, private):
     path = termrepos.resolve(ref)
     if not termrepos.known(path) and not repoid.table().find(path)[1]:       # a further clone may have no task yet
         raise ValueError(f"no repo ccbridge knows is {ref}: nothing was changed")
+    if corehome.is_person():
+        rid = repoid.meet(path)                 # the core cannot look into this home for the folder's `origin`
+        if private and mergeq_hand.has_copy(rid):
+            raise ValueError(f"the core has a copy of {os.path.basename(path)} to merge in, and everybody here can read it: it cannot be private. Nothing was changed")
     with w.transaction() as tx:
         new = (store_people.private_repo if private else store_people.share_repo)(tx, path, me)
         whose = store_people.person(tx, me)["name"]

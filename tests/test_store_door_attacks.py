@@ -321,7 +321,9 @@ def test_repo_change_private(two, tmp_path):
     k = before[0][0]
     with two():
         w = Wire()
-        r = w.change("store_repos.change", [F0], fn=lambda a: [{**a[0], k: dict(a[0][k], clones=[{"machine": None, "path": "/bo"}])}])
+        r = w.change("store_repos.change", [F0], fn=lambda a: [{**a[0], k: dict(a[0].get(k) or {}, clones=[{"machine": None, "path": "/bo"}])}])
+        seen = w.ask({"call": "store_repos.rows", "args": [], "kw": {}})
+        assert "error" not in seen and k not in json.dumps(seen)         # it is not even shown to them
     after = row(two.db, "SELECT key, path, doc::text FROM repos")
     print(r)
     out(before != after, f"{before} -> {after}")

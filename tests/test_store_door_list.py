@@ -140,7 +140,8 @@ def test_store_door_list_every_listed_module_sends():
 
 # the core's own processes and the administrator's commands: they have the password (`store_door_switch`)
 DIRECT = {"store_door", "store_backup", "store_drill", "store_older", "store_quiet", "store_import", "store_load", "store_load_more", "store_foreign",
-          "store_export", "store_migrate", "store_setup", "store_live", "store_jobrun", "store_jobwriter", "store_schema", "store_version"}
+          "store_export", "store_migrate", "store_setup", "store_live", "store_jobrun", "store_jobwriter", "store_schema", "store_version",
+          "store_factory"}
 
 
 def round_the_list(texts):
@@ -171,6 +172,11 @@ def test_store_door_list_nothing_public_asks_the_database_past_the_list():
 OUTSIDE = {"commit_author": "reads and sets one's own git name (`store_people.authors`, `set_author`)", "orch_person": "`plan give`: `store_people.give`",
            "cli_repo": "`repo share`, `repo private`: `store_people.share_repo` and `private_repo`", "names_store": "the names' own reader, no database",
            "cli_store": "`ccbridge store ...`, `ccbridge share`: the administrator's, `store_door_list.DIRECT`",
+           "boardpeople": "the core's: whose account connects (`store_people.people`)",
+           "boardvouch": "the core's: worker slots by the administrator's hand (`store_people.set_slots`)",
+           "factory_core": "the core's own steps: who has which account, whose tasks close the way back (`store_factory`)",
+           "factory_repo": "the core's: may this person hand over that repository (`store_factory.may_hand`)",
+           "mergeq_bare": "the core's: whose address a commit names (`store_people.authors`)",
            "brake_people": "who works here, before a merge runner starts (`store_people.people`)",
            "webterm_control": "whom the administrator may pause, on that person's board (`store_people.people`)"}
 

@@ -379,9 +379,9 @@ def record_answer(qid, choice, words, person, channel):
 
 def board_answer(qid, choice, words, person):
     """The answer of `person` from the app: `webask.route` checked the connection it came on. In the running board alone, whose own
-    environment says who started it, not who answers."""
-    from . import boardsock
-    if boardsock._record("board").get("pid") != os.getpid():
+    environment says who started it, not who answers; when the core has an account of its own, in the running terminal server of this home."""
+    from . import boardsock, corehome
+    if boardsock._record("term" if corehome.is_person() else "board").get("pid") != os.getpid():
         raise OrchestratorError("refused: only the running board takes an answer from the app")
     return _record(qid, choice, words, person, "app")
 

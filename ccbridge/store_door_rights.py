@@ -13,7 +13,7 @@ import re
 import threading
 import time
 
-from . import mergeq, orch_ident, repoid, store, store_people, store_schema_door
+from . import corehome, mergeq, orch_ident, repoid, store, store_people, store_schema_door
 
 EVENT = {"kind", "from_role", "text", "to_role", "trust", "ref", "reply_to", "task_id", "plan_id", "job_id", "req_id", "goal_id", "repo", "model", "person",
          "closed_at", "detail"}
@@ -135,9 +135,10 @@ def queue(tx, name, rid, was, st):
     for t in sorted({*ids, *(e["task"] for e in was["queue"])} - own):
         if next((e for e in st["queue"] if e["task"] == t), None) != next((e for e in was["queue"] if e["task"] == t), None):
             _no(f"{t} in the merge queue", _whose(tx, t), person)
+    may = ENTRY + (HANDED if corehome.account() else ())
     for e in st["queue"]:
         old = before.get(e["task"], {})
-        if e["task"] in own and any(k not in ENTRY and (k not in old or old[k] != v) for k, v in e.items()):
+        if e["task"] in own and any(k not in may and (k not in old or old[k] != v) for k, v in e.items()):
             _never(f"an entry of the merge queue has {', '.join(ENTRY)}")
     back = [e["task"] for e in batch if e["task"] in own]
     old = [e["task"] for e in was["queue"]]
@@ -150,6 +151,7 @@ def queue(tx, name, rid, was, st):
 
 
 ENTRY = ("task", "trailers", "message", "enqueued", "enqueued_ts", "rule")
+HANDED = ("head", "commit", "msg")       # what `mergeq_hand` says of a branch that it handed over; the core believes none of it (`mergeq_bare.take_in`)
 
 
 def _red_main(tx, name, person, was, new):

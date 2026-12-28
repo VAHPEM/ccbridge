@@ -68,13 +68,14 @@ def check(why, person, runner):
         raise store.Paused(text(person))
 
 
-def put(pid, on):
-    """Pause `pid` (`on`) or take it back. -> what was done, in words. For the administrator alone, with the store's password."""
+def put(pid, on, by=None):
+    """Pause `pid` (`on`) or take it back. -> what was done, in words. For the administrator alone, with the store's password. `by`:
+    who asks, when the core does it for them (`boardvouch.order`, which has checked them)."""
     if store_door_rights.acting() is not None or store._local.joined is not None:
         raise store.StoreError("refused: nobody is paused through the door; nothing was changed")
     orch_base.refuse_inside_worker()
-    with store_people.writer("people")[0].transaction() as tx:
-        by = store_people.me(tx)
+    with (store.writer(by) if by else store_people.writer("people")[0]).transaction() as tx:
+        by = by or store_people.me(tx)
         if by != orch_ident.FIRST:
             raise store.StoreError("only the administrator pauses a person: nothing was changed")
         if pid == orch_ident.FIRST:

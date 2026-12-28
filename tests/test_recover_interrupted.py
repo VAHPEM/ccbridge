@@ -74,6 +74,36 @@ def test_interrupted_by_restart_window_edges(env):
     assert [x.data["recover"]["job"] for x in (a, b, c)] == [ja.id, jb.id, jc.id]
 
 
+def terminated(env, t, code=-15, why="", **kw):
+    """The shutdown's SIGTERM ended the box: the runner saw its child die and recorded `failed`; nobody said why."""
+    j = cut(env, t, why=why, **kw)
+    jobs.write_json(j.p("result.json"), {"status": "failed", "exit_code": code, "why": why})
+    j.update(status="failed", exit_code=code)
+    return j
+
+
+def test_interrupted_by_restart_box_ended_by_sigterm(env):
+    a, b = task(env, "bwrap itself"), task(env, "its child")
+    ja, jb = terminated(env, a), terminated(env, b, 143)
+    run(env)
+    assert sorted(x[0] for x in env["starts"]) == sorted([a.id, b.id])
+    assert [x.data["recover"]["job"] for x in (a, b)] == [ja.id, jb.id]
+    run(env)
+    assert len(env["starts"]) == 2
+
+
+def test_not_resumed_failed_for_another_reason(env):
+    ts = [task(env, n) for n in ("crash", "a why", "stopped by hand", "long before", "killed", "no code")]
+    terminated(env, ts[0], 1)
+    terminated(env, ts[1], why="fatal_auth")
+    terminated(env, ts[2], stop_requested=True)
+    terminated(env, ts[3], ended_ago=recover_jobs.INTERRUPT_WINDOW_S + 1)
+    terminated(env, ts[4], -9)
+    terminated(env, ts[5], None)
+    run(env)
+    nothing(env, *ts)
+
+
 def test_interrupted_by_restart_two_passes_claim_once(env, monkeypatch):
     t = task(env)
     j = cut(env, t)

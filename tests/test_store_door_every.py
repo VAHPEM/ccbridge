@@ -135,6 +135,7 @@ TRIES = {           # function -> its tries: (arguments, what the caller's funct
                           (["x", "milestone", "info", None, "repo/p1"],)],
     "store_intake.close": [([1, "bo"],), ([1, "ve"],)],
     "store_spool.take": [([],), (["x"],)],
+    "store_spoolhand.hand_in": [([J, 1, "{}"],), ([J, 1, json.dumps({"body": "{}", "sig": "x"})],), (["x", 1, "{}"],), ([J, "1", None],)],
     "store_starts.turn": [([60.0],), ([-5],), (["x"],)],
     "store_door_rights.change_row": [(["tasks", T, None, F0], says({"title": "bo's"})), (["kv", "ve/pause", None, F0], says({"doc": {}})), (["jobs", J, None, F0], says({"state": "done"})),
                                      (["people", "ve", None, F0], says({"name": "Bo"})), (["reqs", "REQ-1", None, F0], says({"title": "x"}))],
@@ -200,9 +201,25 @@ def test_store_door_every_function_leaves_the_first_persons_rows(two):
     assert set(passed) == HARMLESS
 
 
+def test_store_door_every_entry_of_a_queue_says_what_was_handed_over_only_to_a_core_of_its_own(two, monkeypatch):
+    from ccbridge import corehome
+    two.db.admin(WORLD)
+    with two():
+        wire = Wire()
+        assert "error" not in wire.change("store_tasks.save", [draft("t-own")])
+
+        def put(**more):
+            return attempt(wire, "store_merge.update", "change", ["proj", F0],
+                           lambda a: [{**a[0], "queue": [*a[0]["queue"], {"task": "t-own", "enqueued_ts": 1.0, **more}]}])
+        handed = {"head": "a" * 40, "commit": "a" * 40, "msg": "Merge"}
+        assert "an entry of the merge queue has" in str(put(**handed)["error"])
+        monkeypatch.setattr(corehome, "account", lambda: "factory")
+        assert "an entry of the merge queue has" in str(put(**handed, repo="/srv/ve")["error"])
+        assert "error" not in put(**handed)
+
+
 HARMLESS = {("store_names.uncount", 1),               # the counter goes back to what the rows say
             ("store_repos.change", 2),                # a row the caller leaves out is no row to delete
-            ("store_repos.meet", 1),                  # the folder has its row
             ("store_routes.started", 2),              # Bo's own task, and the job's document was only read
             ("store_starts.turn", 1), ("store_starts.turn", 2)}         # his own start's turn: it holds up nobody whose start is due
 

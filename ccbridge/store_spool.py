@@ -263,8 +263,13 @@ def check(body):
 
 def record(name, job, n, key):
     """The record in a file, checked against its name and its job's key."""
+    return parsed(plain(folder() / name, MAX)[0], job, n, key)
+
+
+def parsed(data, job, n, key):
+    """The record in what a file holds."""
     try:
-        doc = json.loads(plain(folder() / name, MAX)[0])
+        doc = json.loads(data)
         body, sig = doc["body"], doc["sig"]
         if not key or not isinstance(body, str) or not isinstance(sig, str) \
                 or not hmac.compare_digest(sign(key, body).encode(), sig.encode("utf-8", "replace")):

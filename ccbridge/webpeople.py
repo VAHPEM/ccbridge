@@ -108,6 +108,46 @@ def whose(run, owners):
     return orch_ident.person_of(own or owners.get(run["id"]))
 
 
+def closed(doc, person):
+    """`doc` without the name of a repository that is private to somebody else. Its tasks are no rows for `person` already; this is one without a
+    task, known by a conversation or an entry of the Terminal's list alone. What it used still counts in the sums, under "other". StoreError when the
+    store cannot say it: no page, never the name."""
+    if not tasks.on():
+        return doc
+    from . import repoid, store_repos, websums
+    usage, ids = doc["usage"], {}
+    paths = {r.get("repo") or "" for r in (*doc["repos"], *usage["other_repos"])} - {""}
+    asked = {x for p in paths for x in (p, repoid.key(p))} | {r["repo"] for p in usage.get("people") or () for r in p["repos"] if r.get("repo")}
+    shut = set(store_repos.closed_to(sorted(asked), person)) if asked else set()
+    if not shut:
+        return doc
+
+    def hidden(row):
+        path = row.get("repo") or ""
+        if path not in ids:
+            ids[path] = bool(path) and (path in shut or repoid.key(path) in shut)
+        return ids[path]
+    gone = {n for r in (*doc["repos"], *usage["other_repos"]) if hidden(r) for n in (r["project"], repoid.name(r["repo"]), repoid.label(r["repo"]))}
+    repos, others = ([r for r in rows if not hidden(r)] for rows in (doc["repos"], usage["other_repos"]))
+    names = {r["project"] for r in (*repos, *others)}
+    usage = dict(usage, other_repos=others, by_repo=[r for r in usage["by_repo"] if r["project"] in names])
+    if "people" in usage:
+        people = []
+        for row in usage["people"]:
+            stay, rest = [], []
+            for r in row["repos"]:
+                (rest if r["repo"] in shut or not r["repo"] and r["name"] in gone or r["name"] == "other" and not r["repo"] else stay).append(r)
+            if rest:
+                sums = {}
+                for r in rest:
+                    for w in r.keys() - {"repo", "name"}:
+                        websums.merge(sums.setdefault(w, websums.empty()), r[w])
+                stay.append({"repo": "", "name": "other", **sums})
+            people.append(dict(row, repos=stay))
+        usage["people"] = people
+    return dict(doc, repos=repos, usage=usage)
+
+
 def mark(doc, person, owners):
     """`doc` with `me`, each run's `person`, and only this person's own questions in `needs`; unchanged with one person."""
     from . import boardpeople

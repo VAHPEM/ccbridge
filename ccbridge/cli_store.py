@@ -19,7 +19,7 @@ import sys
 import tempfile
 import time
 
-from . import cli_store_move, config, jobs, orch_base, store, store_freeze, store_migrate, store_people, store_schema, store_version
+from . import boardvouch, cli_store_move, config, corehome, jobs, orch_base, store, store_freeze, store_migrate, store_people, store_schema, store_version
 
 STACK = "/srv/stacks/postgres"
 FILES = ("compose.yaml", "postgresql.conf", "pg_hba.conf")
@@ -381,7 +381,11 @@ def cmd_store(args):
 
 
 def cmd_share(args):
-    slots, (w, me) = store_people.parse_slots(args.slots), store_people.writer("shares")
+    slots = store_people.parse_slots(args.slots)
+    if corehome.is_person():             # the password is the core's
+        print(boardvouch.send(action="share", slots=args.slots))
+        return 0
+    w, me = store_people.writer("shares")
     with w.transaction() as tx:
         rows = store_people.set_slots(tx, slots, me)
     print(store_people.slots_text(rows))

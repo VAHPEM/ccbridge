@@ -71,13 +71,13 @@ def drop():
 
 
 def _connect(wait):
-    from . import boardsock, store_door
+    from . import boardsock, corehome, store_door
     end = time.monotonic() + wait
     while True:
         s = None
         try:
             s = boardsock._open(2.0, store_door.NAME)
-            if boardsock.peer(s)[1] != os.getuid():             # step 11: the core's own account
+            if boardsock.peer(s)[1] != corehome.owner(store_door.NAME):
                 raise _down("another account holds its socket")
             return s
         except boardsock.NotOwn as e:

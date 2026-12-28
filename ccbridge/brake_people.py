@@ -19,13 +19,21 @@ _batch = {"who": None, "looked": None}          # of this process: the people of
 
 
 def several():
-    from . import orch_ident, tasks
+    from . import corehome, orch_ident, tasks
     if not tasks.on():
         return False
+    if corehome.is_core():                      # it is nobody itself: also with one person it goes by whose the work is
+        return True
     try:
         return orch_ident.several()
     except Exception:  # noqa: BLE001 - nobody can say: as with one person, in one's own home
         return False
+
+
+def _me():
+    """The person this process works for; None for the core in an account of its own, which is nobody and has no brake."""
+    from . import corehome, orch_ident
+    return None if corehome.is_core() and not orch_ident.acts_for() else orch_ident.person()
 
 
 # --- whose it is ----------------------------------------------------------------------------------------------------------
@@ -69,7 +77,7 @@ def held(pid):
     try:
         if pid != orch_ident.FIRST and pid in store_paused.now():       # shut out by the administrator: their merges wait too
             return True
-        if pid == orch_ident.person():
+        if pid == _me():
             return stopall.stopped() or pause.line() is not None
         s, p = _docs(pid)
     except store.StoreError:
@@ -79,9 +87,9 @@ def held(pid):
 
 def cut(pid):
     """`pid`'s running work is cut now. A store that is away cuts nothing of another person's."""
-    from . import orch_ident, stopall, stopall_safe, store
+    from . import stopall, stopall_safe, store
     try:
-        if pid == orch_ident.person():
+        if pid == _me():
             return stopall.cutting_own()
         s, p = _docs(pid)
     except store.StoreError:
@@ -99,7 +107,7 @@ def view(pid):
     """`pause.board_view` for the reader `pid` of a page."""
     from . import orch_ident, pause, store, tasks
     try:
-        if not tasks.on() or pid in (None, orch_ident.UNKNOWN) or pid == orch_ident.person():
+        if not tasks.on() or pid in (None, orch_ident.UNKNOWN) or pid == _me():
             return pause.board_view()
         s, p = _docs(pid)
     except store.StoreError:
@@ -143,10 +151,10 @@ def ready(entries):
 
 def all_held():
     """Everybody here holds: no merge runner starts."""
-    from . import store, store_people, orch_ident
-    if not held(orch_ident.person()):
-        return False
+    from . import store, store_people
     try:
+        if (me := _me()) and not held(me):
+            return False
         with store.reader() as r:
             ids = [p["id"] for p in store_people.people(r) if p["state"] == "active"]
     except store.StoreError:
@@ -156,20 +164,20 @@ def all_held():
 
 def holds(ids):
     """The tests outside the box of the merged tasks `ids` wait: all their people hold (nobody named: this person)."""
-    from . import orch_ident, pause, store
+    from . import pause, store
     if not several():
         return pause.no_merge()
     try:
-        who = {p for p in _whose(ids or ()).values() if p} or {orch_ident.person()}
+        who = {p for p in _whose(ids or ()).values() if p} or {_me()} - {None}
     except store.StoreError:
         return True
-    return all(held(p) for p in who)
+    return bool(who) and all(held(p) for p in who)
 
 
 def elsewhere():
     """This home has no way to the server but the door: the queue's runners are the core's, started in its home (`merges`)."""
-    from . import config, store_door_switch
-    return store_door_switch.away() and not (config.home() / "store" / "server.json").exists()
+    from . import config, corehome, store_door_switch
+    return corehome.is_person() or store_door_switch.away() and not (config.home() / "store" / "server.json").exists()
 
 
 def merges(every=30.0):
@@ -208,14 +216,16 @@ def still(name, bid):
 
 def cuts():
     """Is the batch of this process cut? None: ask as with one person."""
+    from . import corehome
     who = _batch["who"]
-    return None if who is None else all(cut(p) for p in who)
+    if who is None:
+        return False if corehome.is_core() else None                # nobody named: nobody's brake cuts it
+    return all(cut(p) for p in who)
 
 
 def alone():
     """The batch is this person's alone (or it is not known): a pause that came and went has killed its tests."""
-    from . import orch_ident
-    return _batch["who"] is None or _batch["who"] == {orch_ident.person()}
+    return _batch["who"] is None or _batch["who"] == {_me()}
 
 
 def others_batch(name, pid, note=NAME):

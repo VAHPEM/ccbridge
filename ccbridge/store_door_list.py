@@ -39,7 +39,7 @@ CALLS = {
         "me": READ, "whose": READ, "several": READ, "people": READ, "person": READ, "authors": READ, "place": READ, "sees": READ, "nobody_elses": READ,
         "set_author": change(person=("pid", "by")), "give": change(person=("by",), plan=("plan",)), "share_repo": change(person=("by",)),
         "private_repo": change(person=("by",)), "move_repo": change(person=("by",)), "put_back": change(person=("by",))},
-    "store_repos": {"rows": READ, "change": change(), "meet": change()},
+    "store_repos": {"rows": READ, "closed_to": READ, "change": change(), "meet": change()},
     "store_routes": {"open_attempt": READ, "again": change(**T), "started": change(**T)},
     "store_jobrows": {n: READ for n in ("documents", "listed", "known", "live", "by_meta", "since", "bare", "last_starts", "touched", "linked", "held",
                                         "away", "closed", "resources", "holds_of", "in_the_way", "up")},
@@ -56,6 +56,7 @@ CALLS = {
         "note": change(), "update_runs": change()},
     "store_intake": {"take": ROUND, "line": change(label=("by",)), "close": change(label=("by",))},
     "store_spool": {"take": ROUND, "left_over": READ},
+    "store_spoolhand": {"hand_in": change()},
     "store_starts": {"turn": change()},
     "store_door_rights": {"change_row": change()},
 }
@@ -71,9 +72,9 @@ EXCEPT = {          # reason -> names; `module.*`: all of it
     "runs at the caller and writes only through functions that are listed":
         "store_brake.update store_tasks.together store_people.writer store_people.renamed store_names.assign store_names.retitle store_jobs.again "
         "store_jobs.begin store_jobs.settle store_jobs.all_in store_jobstart.create store_jobstart.begin_row store_messages.mark_read "
-        "store_intake.tick_lines store_intake.take_now store_intake.done store.Writer.change store.Writer.transaction",
+        "store_intake.tick_lines store_intake.take_now store_intake.done store_spoolhand.send store_spoolhand.start store.Writer.change store.Writer.transaction",
     "administration, `ccbridge store ...`: the core's account, with the password":
-        "store_paused.put store_import.* store_off.* store_again.* store_rows.* store_migrate.* store_load_more.* store_people.set_slots store_people.take_authors",
+        "store_paused.put store_import.* store_off.* store_again.* store_rows.* store_migrate.* store_load_more.* store_people.set_slots store_people.take_authors store_factory.*",
     "a job's runner, at the caller: with the door on they send what they write to `store_door_runner`":
         "store_jobwriter.* store_spool.Spool.save store_spool.Spool.store",
     "the merge queue's own process, one of the core's": "store_merge.claim store_merge.release store_merge.suite store_merge.suite_runs",

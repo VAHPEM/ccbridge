@@ -5,8 +5,8 @@ queue holds work and none runs (a batch whose runner died is re-run from the sta
 import os
 import time
 
-from . import (joinmerge, jobs, merge_gate, mergeq, mergeq_clones, mergeq_outside, mergeq_store, mergetry, orch_ident, orch_owner,
-               orch_person, repoid, resources, review_need, tasks)
+from . import (corehome, joinmerge, jobs, merge_gate, mergeq, mergeq_clones, mergeq_outside, mergeq_store, mergetry, orch_ident, orch_owner,
+               orch_person, repoaddr, repoid, resources, review_need, tasks)
 from .orch_base import OrchestratorError, refuse_inside_worker
 from .orch_finish import finish_checks
 
@@ -101,8 +101,12 @@ def enqueue(t, cfg, trailers=None, message=None, rule=BY_HAND):
         if why := merge_rule.why_not(cfg, t, entry):
             raise OrchestratorError(f"refused: {t.id} does not merge by rule: {why}")
 
+    if corehome.is_person():                # the core cannot read this home: the finish commit is made here, the branch handed over
+        from . import mergeq_hand
+        entry.update(mergeq_hand.hand(t, cfg, message, trailers))
+
     def fn(st):
-        if not st.get("repo") or not os.path.isdir(st["repo"]) or repoid.further(st["repo"]):
+        if not st.get("repo") or not repoaddr.there(st["repo"]) or repoid.further(st["repo"]):
             st["repo"] = str(mergeq_clones.first(repo))
         if any(e["task"] == t.id for e in list(st["queue"]) + mergeq.in_batch(st)):   # told: it left its batch
             return False

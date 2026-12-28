@@ -11,7 +11,7 @@ import re
 import shlex
 import time
 
-from . import config
+from . import config, repoaddr
 from .repoaddr import origin, top
 
 FRESH = 5.0                    # seconds an answer about a folder without a row is kept
@@ -211,7 +211,7 @@ def name_in(rows, rid, here=None, back=False):
         return
     marked = [m for m in r.pop("second", None) or () if m != t.here]
     if mine and any(k != rid and not x.get("gone") and t.called(x) == mine and not (back and t.second(x)) and
-                    any(os.path.isdir(p) for p in t.clones(x)) for k, x in rows.items()):
+                    any(repoaddr.there(p) for p in t.clones(x)) for k, x in rows.items()):
         marked.append(t.here)
     if marked:
         r["second"] = marked
@@ -278,7 +278,7 @@ def meet_in(rows, real, here=None, back=False):
                 if other is not r:
                     _without(other, real, t.here)
         # moved by hand: the folder that is gone leaves the list. A restore moves nothing: only a clone that was deleted as well leaves
-        lost = [p for p in mine if not os.path.isdir(p) and (r.get("gone") or not back)]
+        lost = [p for p in mine if not repoaddr.there(p) and (r.get("gone") or not back)]
         name = t.called(r) if back or len(lost) < len(mine) else None            # else it is called after the folder it has now
         r["clones"] = [c for c in r.get("clones") or () if c["path"] not in lost or c.get("machine") not in (None, t.here)] + \
                       [{"machine": t.here, "path": real}]

@@ -12,7 +12,7 @@ import json
 import os
 import pwd
 
-from . import config, orch_base, orch_ident, repoid, store, store_door_client, store_door_rights, store_repos
+from . import config, corehome, orch_base, orch_ident, repoid, store, store_door_client, store_door_rights, store_repos
 
 # take a queued job, if a slot of its person's share or an idle one is free and each thing it wants has room for the amount (2.2)
 CLAIM = r"""
@@ -90,6 +90,8 @@ def viewer():
     (asked once in a round)."""
     from . import store_tasks, watch_round
     kept = watch_round.kept()
+    if corehome.merges() and not orch_ident.acts_for():
+        return store_tasks._now.who                 # None: of everybody
     if store_tasks._now.who or kept is None:
         return store_tasks._now.who or me(store_tasks._Rows())
     if "me" not in kept:

@@ -6,6 +6,9 @@ from before the bind until it ends) and `<name>.json` (the record: pid, code, by
 answers before a byte is sent: the kernel names the peer's user id, which must be ours, and its pid, which must be the
 record's. `person(uid)` is the one place that decides who calls (`graphserver.BoardServer` asks it for each connection).
 
+When the core has an account of its own (`corehome`), the sockets lie outside the homes, each with its lock and its record beside it, the
+group of its folder may connect, and `connect()` wants the user id of the account that this server belongs to, not ours.
+
 A path in the kernel's address holds 107 bytes, a home can be longer: both ends go through `/proc/self/fd/<the folder>`.
 Linux only; elsewhere every call says so (`NotOwn`), and there is no board. Standard library only."""
 import contextlib
@@ -18,7 +21,7 @@ import struct
 import time
 from pathlib import Path
 
-from . import config, jobs, proctree
+from . import config, corehome, jobs, proctree
 
 BY_VAR, WHY_VAR = "CCBRIDGE_BOARD_BY", "CCBRIDGE_BOARD_WHY"      # from the starter to the record, never to a pane
 LOGIN = "X-CCB-Login"                                              # the header that carries a login (`termauth`)
@@ -72,7 +75,17 @@ def run_dir():
 
 def path(name="board"):
     """The socket of the server `name` of this home; a `Path` (`boardpeople.terminals`: maybe another home's) stays as it is."""
-    return name if isinstance(name, Path) else run_dir() / f"{name}.sock"
+    return name if isinstance(name, Path) else corehome.socket(name) or run_dir() / f"{name}.sock"
+
+
+def _shared(name):
+    """Does the socket lie outside the home, for the group of its folder?"""
+    return not isinstance(name, Path) and corehome.socket(name) is not None
+
+
+def _open_up(name, mode, suffix=".sock"):
+    if _shared(name):
+        corehome.open_up(path(name).with_suffix(suffix), mode)
 
 
 @contextlib.contextmanager
@@ -130,6 +143,7 @@ def listen(name="board"):
                 s.bind(at)
             finally:
                 os.umask(mask)
+        _open_up(name, 0o660)
         s.listen(128)
     except BaseException:
         s.close()
@@ -149,6 +163,7 @@ def write_record(code, name="board"):
     """The server, after `listen()` and before it takes a connection."""
     jobs.write_json(path(name).with_suffix(".json"), dict(take_start(), pid=os.getpid(), code=code, ts=time.time()))
     os.chmod(path(name).with_suffix(".json"), 0o600)
+    _open_up(name, 0o640, ".json")
 
 
 def _record(name):
@@ -168,6 +183,8 @@ def peer(sock):
 def person(uid):
     """Who calls: the id of a person (`orch_ident`), or None (refused). The only place that decides it."""
     from . import boardpeople
+    if corehome.is_core():
+        return boardpeople.of_account(uid)
     return boardpeople.own() if uid == os.getuid() else None
 
 
@@ -201,7 +218,7 @@ def _open(timeout, name):
 def _prove(timeout, name):
     """-> (a connection to our own board, its record)."""
     _linux_only()
-    settled = time.monotonic() + SETTLE
+    settled, owner = time.monotonic() + SETTLE, corehome.owner(name)
     while True:
         s = _open(timeout, name)
         try:
@@ -210,11 +227,12 @@ def _prove(timeout, name):
         except BaseException:
             s.close()
             raise
-        if uid == os.getuid() and rec.get("pid") == pid:
+        if uid == owner and rec.get("pid") == pid:
             return s, rec
         s.close()
-        if uid != os.getuid():
-            raise NotOwn(f"The socket {path(name)} is held by another account (uid {uid}), not by your own board.")
+        if uid != owner:
+            raise NotOwn(f"The socket {path(name)} is held by another account (uid {uid}), not by "
+                         + ("your own board." if owner == os.getuid() else "the account it belongs to."))
         if time.monotonic() >= settled:
             raise Unrecorded(f"The process {pid} answers at {path(name)}, but board.json does not name it as your "
                              "board (a full disk?): nothing was sent; run `ccbridge serve`.")

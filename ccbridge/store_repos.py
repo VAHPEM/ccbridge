@@ -9,7 +9,7 @@ import json
 import os
 import threading
 
-from . import repoaddr, repoid, repoid_rows
+from . import repoaddr, repoid, repoid_rows, store
 from . import store_door_client
 
 _count = [0]                      # this process' own changes: `repoid.table` reads the rows again
@@ -34,13 +34,34 @@ def _row(r):
     return doc if "clones" in doc else dict(doc, clones=[{"machine": None, "path": r["path"]}])     # a row from before the list
 
 
+SEEN = "SELECT key, path, doc FROM repos WHERE %(me)s::text IS NULL OR person IS NULL OR person = %(me)s ORDER BY key"
+
+
+def _me():
+    """The caller of the door this thread works for; None: this process itself, which sees every row."""
+    from . import orch_ident
+    who = orch_ident.acts_for()
+    return {"me": who and who[1]}
+
+
 def rows():
+    """For a caller of the door without those that are somebody else's alone: their names and folders are not the caller's to know."""
     from . import store_tasks
-    return {r["key"]: _row(r) for r in store_tasks.rows("SELECT key, path, doc FROM repos ORDER BY key")}
+    return {r["key"]: _row(r) for r in store_tasks.rows(SEEN, _me())}
 
 
-def _read(tx):
-    return {r["key"]: _row(r) for r in tx.all("SELECT key, path, doc FROM repos ORDER BY key")}
+def closed_to(names, person):
+    """Those of `names` (ids and folders) that are repositories of somebody else than `person` alone. Only what was asked is answered, and to a caller of
+    the door only for themselves: a list of the others' would tell what this is there to hide."""
+    from . import store_tasks
+    names = [x for x in names if isinstance(x, str)]
+    return sorted({x for r in store_tasks.rows("SELECT key, path FROM repos WHERE person <> %(me)s AND (key = ANY(%(n)s) OR path = ANY(%(n)s))",
+                                               {"me": _me()["me"] or person, "n": names}) for x in (r["key"], r["path"]) if x in set(names)})
+
+
+def _read(tx, whole=False):
+    """`whole`: every row, for a question whose answer stays here; else what the caller may know: `change` sends them there."""
+    return {r["key"]: _row(r) for r in tx.all(SEEN, {"me": None} if whole else _me())}
 
 
 def _lock(tx):
@@ -63,6 +84,9 @@ def change_in(tx, fn):
         args = {"key": key, "path": first or (key if r.get("gone") else None), "name": named or (first and (os.path.basename(first) or first)), "doc": doc,
                 "keys": list(KEPT)}
         if key not in was:
+            # `now` hides those from a caller of the door: neither their id nor their folder gets a second row
+            if tx.one("SELECT 1 AS x FROM repos WHERE key = %(key)s OR path = %(path)s AND person <> %(me)s", dict(_me(), key=key, path=args["path"])):
+                raise store.StoreError("that repository is somebody else's alone: nothing was changed")
             tx.run("INSERT INTO repos (key, path, name, doc) VALUES (%(key)s, %(path)s, %(name)s, %(doc)s)", args)
         else:                                               # what else is in `doc` stays
             tx.run("UPDATE repos SET path = coalesce(%(path)s, path), name = coalesce(%(name)s, name), doc = (doc - %(keys)s::text[]) || %(doc)s::jsonb "
@@ -75,7 +99,15 @@ def change_in(tx, fn):
 def meet_in(tx, path):
     """`repoid.meet` in the transaction `tx`. -> the id; its row is there."""
     real = repoaddr.top(path)
+    from . import corehome
+    if corehome.program(real):                              # what ccbridge says of itself: its repository, not one more for each version
+        from . import mergeq_bare
+        own = next((k for k, r in mergeq_bare.table().items() if r.get("dir") == "ccbridge.git"), None)
+        if own and tx.one("SELECT 1 AS x FROM repos WHERE key = %(k)s", {"k": own}):
+            return own
     rid, changed = repoid.meet_in(_read(tx), real)
+    if changed and repoaddr.there(real) and not os.path.isdir(real):        # in a home that is closed to the core: whose clone it is cannot be seen here
+        raise store.StoreError(f"the store does not know the folder {real} yet, and the core cannot look into it: `ccbridge repo add {real}` first. Nothing was changed")
     return change_in(tx, lambda now: repoid.meet_in(now, real)[0]) if changed else rid
 
 
@@ -109,8 +141,8 @@ def meet(path):
 
 
 def find(tx, path):
-    """The id of the row that has the folder `path`, or None."""
-    now = _read(tx)
+    """The id of the row that has the folder `path`, or None: also of one that is somebody else's alone, so that `store_people` can refuse it."""
+    now = _read(tx, whole=True)
     rid = repoid.Table(now).find(path)[0]
     return rid if rid in now else None
 

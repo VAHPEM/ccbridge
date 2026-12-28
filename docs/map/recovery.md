@@ -51,7 +51,7 @@ Stop, pause, restart recovery, processes and the machine.
   caller: `recover: running`, exit 3);
 - `boot_ts` None -> nothing decided.
 - `recover_jobs.collect` (lost = last job starting / running, `Job.status()` lost, `started_ts` < `bootinfo.boot_ts()`; or `interrupted_before`: the job's end counts only when recorded `stopped`, why
-  `interrupted` (result.json, else watch.out's summary), no `stop.requested` (`ccbridge stop`; Stop all stops through `jobs.stop` too), not in `stopall.json`'s stopped jobs, `ended_ts` in [boot -
+  `interrupted` (result.json, else watch.out's summary), or `failed` without a why and with the exit code of a SIGTERM (-15, 143: an orderly shutdown ends the box before its worker can say anything), no `stop.requested` (`ccbridge stop`; Stop all stops through `jobs.stop` too), not in `stopall.json`'s stopped jobs, `ended_ts` in [boot -
   `recover_interrupt_window_s` (600 s: shutdown signals land seconds before the boot, 13 s on 14 Dec; a long power-off stays by hand), boot]; every other recorded end (done, failed, ended,
   needs_human, fatal_*) is never resumed; skipped: waiting for Ve, held, plans, FINAL, race losers), `claim_task` (under the task's flock:
   `task.json.recover = {job, boot, ts, pid, n, started, capped, result}`; the same lost job never twice; lost again after its resume: `n + 1`, past `recover_max_in_row` -> `capped`), `resume_task`

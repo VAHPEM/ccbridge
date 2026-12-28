@@ -3,6 +3,7 @@
 of a linked worktree. Read from the files in `.git`: no subprocess, so also inside a transaction of the store."""
 import os
 import re
+import stat
 from urllib.parse import unquote
 
 PORTS = {"http": "80", "https": "443", "ssh": "22", "git+ssh": "22", "ssh+git": "22", "git": "9418"}
@@ -71,6 +72,16 @@ def origin(path):
         return address(url)
     except (OSError, ValueError):
         return None
+
+
+def there(path):
+    """Is the folder `path` there? One in a home that is closed to this account is: nobody here can say that it has gone."""
+    try:
+        return stat.S_ISDIR(os.stat(path).st_mode)
+    except PermissionError:
+        return True
+    except (OSError, ValueError):
+        return False
 
 
 def top(path):

@@ -278,3 +278,13 @@ The PostgreSQL store.
 
 - the plain questions of `store_jobs`, `store_tasks` and `store_board`, by themselves so that a caller of the door keeps its round's looks;
 - `JobWriter`, a runner's own writer
+
+## `ccbridge/corehome.py` / `cli_factory.py` / `factory_move.py` / `factory_core.py` / `factory_loops.py` / `factory_update.py` / `factory_repo.py` / `store_factory.py` / `store_spoolhand.py`
+
+- the core in a Linux account of its own (`docs/design/STORE.md` 5.1 and 8.1; config `core`, "" = one account);
+- `corehome` = am I the core or a person, and which account must hold which socket: **whoever connects compares the user id the kernel says**, never a name;
+- `factory_move` = the first person's half (freeze, pack, `--back`, `join`); `factory_core` = the core's steps, called by `deploy/factory/switch.sh` as `factory`, never as root;
+- `factory_update` = `factory update` and `--back` in the core; `factory_repo` = one more bare copy; `factory_loops` = the core's rounds: the queue's runner, the push;
+- `store_spoolhand` = a person's spool goes through the door, since the core cannot read a home;
+- `deploy/factory/ccb-helper.py` = root's fixed verbs for lab machines and models; it imports nothing of ccbridge's.
+- Tests `tests/test_factory_*.py`; two real accounts: `tests/vm/`

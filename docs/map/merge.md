@@ -139,3 +139,10 @@ begins), `merge_status`, `merge_tick` (tick / watch: `mergeq.ensure_all`, never 
 - The address goes to git by the environment (`worktree.author_env`), never into argv (every git with an `identity` gets it in `worktree._run`), an event or a message;
 - `config` prints it masked.
 - Tests `tests/test_commit_author.py`
+
+## `ccbridge/mergeq_bare.py` / `mergeq_hand.py`
+
+- a merge when the core has an account of its own (`docs/design/STORE.md` 3.2, "Repositories"): `mergeq_hand` makes the finish commit in the person's home and hands a bundle over;
+  `mergeq_bare` takes it in, tests, moves the bare copy's branch and pushes; the person's program closes the task;
+- `mergeq_bare.split` puts the core's functions in the place of `mergeq_run`'s; nothing that was handed over is believed.
+- Tests `tests/test_factory_merge.py`

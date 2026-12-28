@@ -12,7 +12,7 @@ With config `log_lint` (default on) a line naming an internal id (`logs.lint`) i
 import os
 import sys
 
-from . import config, logs, names, orch_base, tasks
+from . import config, corehome, logs, names, orch_base, tasks
 from .cli_base import UsageError
 
 SAID = tuple(k for k in logs.KINDS if k != "progress")
@@ -75,7 +75,7 @@ def _store(args, message):
         raise UsageError(f"--kind: say what the line is, one of {', '.join(SAID)} (progress is not logged)")
     from . import store_intake
     about, repo = _about(args)
-    ident = store_intake.line(message, args.kind, args.level, logs.resolve_repo(repo), by, about=about)
+    ident = store_intake.line(message, args.kind, args.level, corehome.told(logs.resolve_repo(repo)), by, about=about)
     if args.kind == "needs-ve":
         print(f"needs-ve {ident}: when Ve has done it: ccbridge log --done {ident}")
     elif args.verbose:

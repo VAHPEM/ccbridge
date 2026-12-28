@@ -13,6 +13,7 @@ no field of the document beside those, no message between orchestrators. Only th
 hidden, none of another person's private repository; the file of one that left the lists goes."""
 import hashlib
 import os
+import sys
 import time
 
 from . import box, config, jobs
@@ -97,6 +98,27 @@ def _spec(text):
 
 def _put(name, **doc):
     jobs.write_json(_at(name), dict(format=FORMAT, written=time.time(), **doc))
+
+
+def keep(done, every=5.0, whole=30.0):
+    """The core has an account of its own and cannot write in a person's home: their program (`person_runner`) keeps these files, by the door, until
+    `done` is set. Each `every` s it asks what changed; each `whole` s the lists are written anyway."""
+    from . import corehome, store_board
+    seen, last, away = None, 0.0, False
+    while not done.wait(every):
+        if not corehome.is_person():
+            continue
+        try:
+            revs = store_board.revisions()
+            due = time.monotonic() - last >= whole
+            if revs != seen or due:
+                write(None if due else {i for i, v in revs.items() if (seen or {}).get(i) != v}, behind(revs) if due else (), revs)
+                seen, last = revs, time.monotonic() if due else last
+            away = False
+        except (Exception, SystemExit) as e:  # noqa: BLE001 - the thread goes on: the core may be away
+            if not away:
+                print(f"public/*.json: {type(e).__name__}: {' '.join(str(e).split())[:300]}", file=sys.stderr, flush=True)
+            away = True
 
 
 # --- in the box ------------------------------------------------------------------------------------------------------------

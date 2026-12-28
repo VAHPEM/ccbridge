@@ -13,7 +13,7 @@ import pytest
 
 import store_both
 from ccbridge import (bootinfo, cli, cli_jobs, cli_watch, config, jobs, mergeq, mergeq_run, orch_board, orch_merge, orch_reqbg,
-                      orch_tasks, orchestrator, pause, pause_back, pause_step, recover, reqbg_proc, reqbg_stopall, resources, stopall,
+                      orch_tasks, orchestrator, pause, pause_back, pause_step, recover, reqbg_proc, reqbg_stopall, resources, startturn, stopall,
                       stopall_bg, stopall_parts as sp, tasks, webruns)
 from ccbridge.orch_base import OrchestratorError
 from model_args import GIVEN  # noqa: E402
@@ -930,3 +930,29 @@ def test_restart_all_waits_for_a_start_not_yet_marked(w, monkeypatch):
     pause.resume("cli")
     again.done()
     assert len(spawned) == 1 and free(pause.status())
+
+
+@pytest.mark.parametrize("ended", [False, True])
+def test_restart_all_a_stop_all_during_the_wait_for_a_turn_starts_nothing_more(w, monkeypatch, ended):
+    """With more people Restart all waits for its turn without a limit. A Stop all ends that wait, and also counts when the
+    turn came at that very moment (`ended`): the pane that was waiting stays stopped and on the list."""
+    quiet_parts(monkeypatch)
+    began, asked = [], []
+    panes = [{"repo": "/r", "pane": n, "key": "k"} for n in ("1", "2")]
+    stopall._update(lambda d: d["stopped"].update(panes=panes) or d.update(state="stopped"))
+    monkeypatch.setattr(sp, "start", lambda kind, x, *a: began.append(x["pane"]) or ("started", None))
+
+    def turn(gap):
+        if not began:
+            return 0.0
+        asked.append(gap)
+        if len(asked) == 1:
+            stopall.stop_all("board", mode="now")
+        elif len(asked) > 3:
+            pytest.fail("Restart all goes on waiting for its turn after the Stop all")
+        return 0.0 if ended else 2.0
+    monkeypatch.setattr(startturn, "turn", turn)
+    res = stopall.restart_all("cli")
+    assert began == ["1"] and len(asked) == 1
+    assert [x["what"] for x in res["skipped"]] == ["/r pane 2"] and "Stop all" in res["skipped"][0]["why"]
+    assert stopall.stopped() and [x["pane"] for x in stopall.read()["stopped"]["panes"]] == ["2"]

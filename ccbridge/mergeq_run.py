@@ -17,7 +17,7 @@ import sys
 import time
 import traceback
 
-from . import brake_people, commit_author, config, merge_gate, mergeq, mergeq_outside, mergeq_store, mergeq_yield, orchestrator, pause, stopall, store_door_switch, store_freeze, suite_scope, tasks, worktree
+from . import brake_people, commit_author, config, corehome, merge_gate, mergeq, mergeq_bare, mergeq_outside, mergeq_store, mergeq_yield, orchestrator, pause, stopall, store_door_switch, store_freeze, suite_scope, tasks, worktree
 from . import mergeq_clones as clones, mergeq_patch as mp
 from .mergeq import requeue_front
 from .mergeq_take import _arbiter, take  # noqa: F401 - the tests' names for them
@@ -29,7 +29,7 @@ class Run:
     """One batch: its repo, base branch, temp worktree and run counter (each suite output: runs/<batch>-<n>.out)."""
 
     def __init__(self, cfg, name, bid, repo, branch):
-        self.cfg, self.name, self.id, self.repo, self.branch = cfg, name, bid, repo, branch
+        self.cfg, self.name, self.id, self.repo, self.branch, self.known = cfg, name, bid, repo, branch, repo     # `known`: the folder the settings know it by
         self.dir = mergeq.qdir(name)
         self.wt, self.n, self.out, self.order_dep, self.ff = self.dir / "wt", 0, None, None, None
         (self.dir / "runs").mkdir(parents=True, exist_ok=True, mode=0o700)
@@ -56,7 +56,7 @@ class Run:
         if conflicts:
             return None, None, [], conflicts
         tested = {"head": head, "tree": mp.tree_of(self.wt)}        # before the suite can touch the index
-        cmd, limit = mergeq.suite_to_run(self.cfg, self.repo), float(self.cfg.get("merge_timeout") or 3600)
+        cmd, limit = mergeq.suite_to_run(self.cfg, self.known), float(self.cfg.get("merge_timeout") or 3600)
         ok, ids = mp.short_then_suite(self, cmd, limit, base, merged, head)
         tested["out"] = str(self.out)
         if check_flake:
@@ -340,6 +340,7 @@ def recover_ff(name, cfg):
 
 @store_freeze.runner        # its writes wait for the end of an import
 @store_door_switch.as_core
+@corehome.merger
 def main(name):
     with mergeq_store.runner_waits():
         return _main(name)
@@ -447,5 +448,6 @@ def _fail_pending(name, entries, since, why):
         _result(name, e, "failed", why)
 
 
+_prepare, _merge, _close = mergeq_bare.split(_prepare, _merge, _close)       # a core with an account of its own works on bare copies
 if __name__ == "__main__":
     sys.exit(main(sys.argv[1]))

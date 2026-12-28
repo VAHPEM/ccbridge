@@ -65,6 +65,13 @@ The run board's server and page.
 - the rest goes byte for byte, WebSocket too, to the socket of the caller's person, never to one named in a request;
 - away: 503 `{"terminal": "down"}`
 
+## `ccbridge/boardvouch.py`
+
+- for a core with an account of its own: it has no logins and sees no process of a person, so `refused` asks the caller's own terminal server (`/api/term/vouch`, `here`);
+- `order` / `send`: what the core alone can do for the administrator ("pause this person", `ccbridge share`), brought through the board;
+- the administrator's Stop all, Pause and machine go to their terminal server then (`boardforward`).
+- Tests `tests/test_factory_board.py`
+
 ## `ccbridge/boardpeople.py`
 
 the people of a board: `own` (whose home; the last known one while the store is away), `terminals` (person -> socket, one row today), `admin` (while the store is away: the first person only), `me`

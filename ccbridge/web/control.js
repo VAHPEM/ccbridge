@@ -1,22 +1,21 @@
-/* ccbridge board header: "Stop all", "Restart all" and "Pause" / "Continue" at the top right of every tab (Repositories, Terminal, Log),
-   on the tabs' line (index.html's #ctl), fed by GET /api/term/control (`webterm_control`: stopall.status() + the
-   orphan plans). Restart carries the count of panes waiting for a restore ("Restart all (3)"), the list on hover
-   (title). Stopped: Stop all disabled, "Stopped since HH:MM"; stopping / restarting: both disabled, the state said.
-   Read on the board's own poll (board_core's tick calls `tick`, at most once per CONTROL_MS; nothing while the page is
-   hidden: the board's tick does not run then): no timer of its own. Each button opens an in-page modal dialog (never
-   window.confirm / alert / prompt: they block the Claude in Chrome extension): Cancel has the focus, Esc closes, Tab
-   stays inside. Stop: "Do you want to stop all?" with the counts of ?preview=stop, what a safe stop waits for and the
-   detached background work -> "Stop all (safe, up to N min)" POST {"action": "stop"} (the server's default mode safe)
-   or "Stop now" POST {"action": "stop", "mode": "now"}. While a safe stop waits (status "stopping" with
-   stopping.mode "safe"): the header says "Stopping… mm:ss left" (repainted on every board poll) and what still runs
-   (title); Stop all offers only "Stop now", Restart all cancels the stop. Restart:
-   what comes back (?preview=restart) and the orphan plans, a checkbox each (checked when suggested) -> POST
-   {"action": "restart", "adopt": [checked plan ids]}. Results show in the dialog. The calls go through
-   board_repo_dialog.js's makeApi. Every server text goes in with textContent. Under node
-   (`module` defined) the logic is exported for tests/test_web_control.py; in the page it is window.ccbControl. */
+/* ccbridge board header: "Stop all", "Restart all" and "Pause" / "Continue" at the top right of every tab (Repositories, Terminal, Log), on
+   the tabs' line (index.html's #ctl), fed by GET /api/term/control (`webterm_control`: stopall.status() + the orphan plans). Restart
+   carries the count of panes waiting for a restore ("Restart all (3)"), the list on hover (title). Stopped: Stop all disabled,
+   "Stopped since HH:MM"; stopping / restarting: both disabled, the state said.
+   Read on the board's own poll (board_core's tick calls `tick`, at most once per CONTROL_MS; nothing while the page is hidden: the
+   board's tick does not run then): no timer of its own. Each button opens an in-page modal dialog (never window.confirm / alert /
+   prompt: they block the Claude in Chrome extension): Cancel has the focus, Esc closes, Tab stays inside. Stop: "Do you want to
+   stop all?" with the counts of ?preview=stop, what a safe stop waits for and the detached background work -> "Stop all (safe, up to
+   N min)" POST {"action": "stop"} (the server's default mode safe) or "Stop now" POST {"action": "stop", "mode": "now"}. While a safe
+   stop waits (status "stopping" with stopping.mode "safe"): the header says "Stopping… mm:ss left" (repainted on every board poll)
+   and what still runs (title); Stop all offers only "Stop now", Restart all cancels the stop. Restart: what comes back
+   (?preview=restart) and the orphan plans, a checkbox each (checked when suggested) -> POST {"action": "restart", "adopt": [checked
+   plan ids]}. Results show in the dialog. The calls go through board_repo_dialog.js's makeApi. Every server text goes in with
+   textContent. Under node (`module` defined) the logic is exported for tests/test_web_control.py; in the page it is window.ccbControl. */
 (function () {
   "use strict";
   const node = typeof module !== "undefined" && module.exports;
+  const R = node ? require("./redraw.js") : window.ccbRedraw;
   const RD = node ? require("./board_repo_dialog.js") : window.ccbRepoDialog;
   const URL = "/api/term/control";
   const CONTROL_MS = 5000;                 // at most one status read per 5 s, on the board's poll (2.5 s; no own timer)
@@ -179,12 +178,12 @@
   }
   const orphansOf = (st) => arr(st && st.orphans).filter((o) => typeof o === "object" && isStr(o.plan) && o.plan);
 
-  /** env: document, fetch, host (#ctl; null: nothing shown), now() (ms), api (tests; default RD.makeApi(fetch)). */
+  /** env: document, fetch, setTimeout, clearTimeout, host (#ctl; null: nothing shown), now() (ms), api (tests; default RD.makeApi(fetch)). */
   function createControl(env) {
     const doc = env.document;
     const api = env.api || RD.makeApi(env.fetch);
     const now = () => (env.now ? env.now() : Date.now());
-    const S = { st: null, err: "", busy: false, at: -Infinity, dlg: null };
+    const S = { st: null, came: null, err: "", busy: false, at: -Infinity, dlg: null }, hold = R.holdOf(env);
     const el = (tag, cls, text) => {
       const e = doc.createElement(tag);
       if (cls) e.className = cls;
@@ -225,11 +224,14 @@
       if (!host || doc.hidden || S.busy) return Promise.resolve();
       const t = now();
       if (!force && t - S.at < CONTROL_MS) { if (safeOf(S.st)) paint(); return Promise.resolve(); }   // the countdown
-      S.busy = true;
-      S.at = t;
-      return api("GET", URL).then((j) => { S.st = j && typeof j === "object" ? j : null; S.err = ""; },
-        (e) => { S.err = errOf(e); if (S.err === "locked") S.st = null; })
-        .then(() => { S.busy = false; paint(); });
+      Object.assign(S, { busy: true, at: t });
+      return api("GET", URL).then((j) => { S.came = { st: j && typeof j === "object" ? j : null, err: "" }; },
+        (e) => { const err = errOf(e); S.came = { st: err === "locked" ? null : S.st, err }; })
+        .then(() => { S.busy = false; take(); });
+    }
+    /** The state too waits for the end of a press: the click does what the button said when it was pressed. */
+    function take() {
+      if (S.came && !hold(host, take)) { Object.assign(S, S.came, { came: null }); paint(); }
     }
 
     // ---- the dialog

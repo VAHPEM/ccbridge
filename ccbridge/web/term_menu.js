@@ -6,6 +6,7 @@
 (function () {
   "use strict";
   const L = typeof module !== "undefined" && module.exports ? require("./term_base.js") : window.ccbTermParts;
+  const R = typeof module !== "undefined" && module.exports ? require("./redraw.js") : window.ccbRedraw;
   const { LIMIT, PLUS_KINDS, plusLimit, PLUS_FULL, paneDef } = L;
 
   L.parts.push(function (A) {
@@ -106,7 +107,7 @@
       if (full) { closeMenu(false); return; }
       S.menu.items.forEach((x, i) => {
         setDisabled(x.b, !!why[i]);
-        x.note.textContent = why[i];
+        R.setText(x.note, why[i]);
       });
     }
     function openMenu() {

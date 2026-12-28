@@ -7,6 +7,7 @@
    (`module` defined) `create(env)` and the pure helpers are exported for tests/test_web_machine.py. */
 (function () {
   "use strict";
+  const REDRAW = typeof module !== "undefined" && module.exports ? require("./redraw.js") : window.ccbRedraw;
   const ACCOUNTS_MS = 30000, POLL_MS = 5000, SLOW_MS = 15000;           // SLOW_MS: with live numbers, as often as Prometheus reads
   const SVG = "http://www.w3.org/2000/svg";
   const W = 580, H = 100;                          // the charts' own units; the SVG stretches to its box
@@ -126,7 +127,7 @@
 
   // ---- the page
   function create(env) {
-    const doc = env.document;
+    const doc = env.document, hold = REDRAW.holdOf(env);
     // range: the pressed one; of: the one `last` was asked for, which is what is drawn
     const S = { host: null, range: "2h", timer: null, accTimer: null, seq: 0, abort: null, last: null, of: "2h", shown: null, off: null, api: null, acting: "" };
     let R = null;                                  // the mounted page's parts
@@ -371,7 +372,7 @@
     }
 
     function render() {
-      if (!R || !S.last) return;
+      if (!R || !S.last || hold(R.root, render)) return;
       const d = S.shown = env.live ? env.live.merge(S.last, S.of === "today") : S.last, r = RANGES.find((x) => x[0] === S.of);
       if (R.mark) R.mark.paint();
       setText(R.sub, r[2] + ", one reading every " + every(S.last.step) + ".");
@@ -456,7 +457,7 @@
       body.style.display = "contents";
       const svc = el("section", "mach-card mach-svc"), rows = el("div");
       svc.append(el("h2", null, "Services"), rows);
-      const acc = env.accounts ? env.accounts.table({ document: doc, now: () => Date.now() / 1000, copy }) : null;
+      const acc = env.accounts ? env.accounts.table({ document: doc, hold, now: () => Date.now() / 1000, copy }) : null;
       body.append(...[gpus, hostBox, tabs, svc].concat(acc ? [acc.el] : []));
       body.hidden = true;
       root.append(head, err, body);

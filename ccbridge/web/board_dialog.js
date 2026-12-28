@@ -15,7 +15,7 @@
   const OPENED_MS = 600;                // shell.css's fade is over after 0.27 s; 0.3 s later `.m-list` goes
 
   B.parts.push(function (A) {
-    const { env, doc, now, S, $, el, add, anchor, icon, keyed, onClick, morphKids, pollSoon, planBoard } = A;
+    const { env, doc, now, S, $, el, add, anchor, icon, keyed, onClick, morphKids, hold, pollSoon, planBoard } = A;
 
     // ---- the token details dialog: one, over a dimmed backdrop, outside #page (the page's patcher never touches it);
     // S.dlg = {src: {kind: "run"|"plans", key}, btn: the opener's data-k, from: the page it opened on}. Every render patches its
@@ -328,7 +328,7 @@
       return out;
     }
     function renderDlg() {
-      if (!S.dlg || !D) return;
+      if (!S.dlg || !D || hold(D.panel, renderDlg)) return;
       morphKids(D.panel, dlgContent());
     }
 

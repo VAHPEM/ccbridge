@@ -396,13 +396,24 @@ the Map page: `map_counts(since, until, root, plan)` (shape: module docstring; N
 - the board's scripts, each <= 500 lines: classic deferred `<script>` tags in `index.html`'s order (no ES modules: the node tests `require` the same files, and `term*.js` are classic too), sharing
   `window.ccbBoard` (`B`).
 - Pure: `board_base.js` (constants, checks, formats), `board_data.js` (server JSON normalised), `board_model.js` (waves, needs, filters, routes).
-- App parts, `B.parts.push((A) => ...)`, run in order by `createApp`: `board_core.js` (state `S`, elements, patcher, polling, navigation), `board_parts.js` (the plans dialog's rows, top bar),
+- App parts, `B.parts.push((A) => ...)`, run in order by `createApp`: `board_core.js` (state `S`, elements, polling, navigation), `board_parts.js` (the plans dialog's rows, top bar),
   `board_plan.js` (the plans dialog's wave board), `board_dialog.js` (token details of a run, plans dialog).
 - Entry, last: `board.js` (the router of all six pages: a page whose script or `mount` fails shows one sentence with "Try again", `render`, keys, boot).
 - A name from an earlier file is destructured from `B` / `A` at the top and published by `Object.assign` at the end;
 - one from a later part is called as `A.name()`.
 - A new file: `index.html`, `board.js`'s node list, `BOARD_JS` in `tests/test_web_board.py`.
 - Tests `tests/test_board_split.py`
+
+## `ccbridge/web/redraw.js`
+
+- What a redraw must not take from the person. WebKit makes a click only when the pressed node still stands where it was: none after it was replaced, taken out and put back, or got a new `textContent`
+  (its `nodeValue` may change).
+- `holdOf(env)` -> the document's one `hold(boxes, draw)`: true while the main button is down in one of `boxes`; the caller returns, and `draw` runs once right after the press. `draw` is the key: the
+  same function each time. Every part that a poll or a timer draws and that holds something clickable begins with it (`if (hold(box, render)) return;`).
+- A press ends with its click (the click's own drawing is not held), the release, `pointercancel` (touch scroll), `dragstart`, `contextmenu`, a move without a button (released outside), the window's
+  `blur`, a hidden page, and after `MAX_MS` (2 s). It listens to the pointer only while a button is down.
+- `morphKids` / `place` / `setText`: patch a list in place. The board's dialog and the Terminal's repository rows (`term_repos.js` `renderList`) keep their elements, so hover, tooltip and focus stay.
+- Tests `tests/test_click_counts.py` (mouse: `tests/fixtures/clicks.js`); in the real engine `python3 tests/tools/click_trial.py`
 
 ## `ccbridge/web/`
 

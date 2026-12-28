@@ -102,7 +102,8 @@ def _without(d):
 
 
 def since(pending):
-    """What git said after an answer of `soon` that was `pending`, however long ago, else that answer: for a page kept while the store is away."""
+    """What git said after an answer of `soon` that was `pending`, however long ago, else that answer: for a page kept while the store is away.
+    Never a list from before that answer: `soon` let go of it."""
     with _lock:
         hit = _diffs.get((pending.get("task"), pending.get("commit") or ""))
     return hit[1] if hit else pending
@@ -139,7 +140,10 @@ def soon(tid, d):
             threading.Thread(target=ask, name="board-git", daemon=True).start()
         except RuntimeError:                                  # no thread to be had
             ask()
-    got = have(OLD)
+    with _lock:
+        got = have(OLD)
+        if got is None:
+            _diffs.pop(key, None)                             # too old for this answer, so for `since` too
     return got if got is not None else {"pending": True, "task": tid, "commit": commit or None, "branch": _s(d.get("branch")), "base": _s(d.get("base_branch"))}
 
 

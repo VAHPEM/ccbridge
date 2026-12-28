@@ -308,6 +308,37 @@ def test_an_outage_keeps_the_list_of_changes(world, no_diffs):
             go.set()
 
 
+@pytest.mark.filterwarnings("ignore::pytest.PytestUnhandledThreadExceptionWarning")
+@pytest.mark.parametrize("fails", [False, True], ids=["slow", "failed"])
+def test_an_outage_gives_no_list_older_than_its_page(world, no_diffs, tmp_path, fails):
+    """No commit: the list that `soon` refused as too old is not given while the store is away either."""
+    db, root = world
+    db.admin("UPDATE tasks SET version = version + 1, doc = doc || jsonb_build_object('worktree', true, 'workdir', %s::text, "
+             "'base_commit', repeat('b', 40)) WHERE id = 't0001'", (str(tmp_path),))
+    look(root)
+    key, go, listed = ("t0001", ""), threading.Event(), {"commit": None, "files": [], "count": 0}
+    webplans_git._hold(key, time.monotonic() - webplans_git.OLD - 1, dict(listed, count=1))
+    down = store.StoreError("the store is down")
+
+    def git(*_a):
+        go.wait(20)
+        if fails:
+            raise RuntimeError("git broke")
+        return listed
+    with mock.patch.object(webplans_git, "changes", git):
+        try:
+            assert get(root, "task/t0001.json")[1]["changes"].get("pending")
+            with mock.patch.object(store_people, "place", side_effect=down), mock.patch.object(webclicks, "_fresh", side_effect=down):
+                _st, doc, sent = get(root, "task/t0001.json")
+                assert boardpages.AS_OF in sent and doc["changes"].get("pending")     # git is still at work
+                go.set()
+                until(lambda: key in webplans_git._asked, lambda at_work: not at_work)
+                changes = get(root, "task/t0001.json")[1]["changes"]
+                assert changes.get("pending") if fails else changes == listed
+        finally:
+            go.set()
+
+
 # --- the map
 def test_the_map_works_a_job_out_again_when_it_changed(world):
     _db, root = world

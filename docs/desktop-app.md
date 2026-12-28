@@ -150,6 +150,11 @@ under heavy load (load average 35 to 91 on 32 processors). Medians in ms:
 - **What changed:** the font is set once, after the replay; Claude Code 1 comes first, the others together after it; the last
   two repositories left stay alive (`term_keep.js`; going back starts no pane, only a first opening starts Claude Code 1); while much is printed, output is joined (`term_pace.js`); a terminal's
   changes lay out that terminal only.
+- **Tried on 28 Dec 2026 for a key's echo while six panes print, and not kept:** the panes without the focus drawn one after the other,
+  and drawn only once in 0.95 s, all together, while keys are typed or the pointer moves. In turn in one window (180 keys each, load 72 to 136,
+  no graphics card) main took 95 ms (nine of ten under 564), once in 0.95 s 145 (594); never drawing the others at all 80 (255) against
+  92 (247). So how often the other panes are drawn does not decide it. A key's way behind the page (window process, board, terminal
+  server, pane host, program and back) took 2.8 ms; the rest is the wait for the page's thread, its frame and the way to the screen.
 - **What limits the first opening:** with buffers of one size the time for all six fell by about a fifth to a quarter, not
   by half. What is left is building six terminals and drawing their first frames.
 - **What it costs:** two repositories kept alive hold 12 more sockets and up to about 10 MB (within the spread of the runs).
@@ -194,6 +199,28 @@ Going back and first opening were timed just before the last change (going back 
 81 to 90 against 461 to 614 for going back, 327 to 607 against 433 to 2555 for a first opening with buffers of one size.
 
 Not measured: Claude Code itself, the real screens, other graphics cards.
+
+### Measured in the tool's test window, 28 Dec 2026
+
+`python3 tests/tools/ui_latency.py` (`--help`; `--old TREE --new TREE`: two trees in turn). **The test window, not the app's**: the
+board's page with made-up data, 3840x2160 at 150 %, 20 samples each, load 6 to 17 on 32 processors, no graphics card. Medians in ms,
+from before the made-up repository rows listed their panes and the machine's line was there, as in the app (new runs: only at load 55 to 100):
+
+| | panes quiet | six panes printing |
+|---|---|---|
+| pointer to a plain GTK box, no page (the floor); hover: the row's new colour | 17; 22 | 28; 38 |
+| plan list opened again: first rows; all fully clear (the names are kept from before) | 168; 307 | 299; 360 |
+| first opening: frames; Claude Code 1; all panes | 148; 744; 1339 | 314; 697; 1423 |
+| back to a kept repository: frames; all panes | 149; 151 | 133; 137 |
+| Plans page; Eureka page: first real row | 497; 98 | 560; 192 |
+| a key to its echo | 40 | 43 |
+
+- **Where a hover's time goes** (medians, quiet / printing): to the window's event 0.7 / 15, waiting for the page's thread and its next
+  frame 0 / 0.1, style and layout 0 / 0, painting 1.8 / 2, on to GTK 0.8 / 1.1, copying to the window 0.3 / 0.3, the compositor 19 / 18
+  (12 to 19 with a graphics card). Assumed, not measured: the wait before the event is the compositor's, busy with the panes' drawings.
+- **The screen's recording loses frames**: mutter records an area at most 60 times a second and leaves out a drawing that comes sooner, for
+  good; that looked like hovers of 0.3 to 0.5 s. The tool makes the compositor draw once more; anything else that reads one must too.
+- `--real` (the app's window) is **not proved**: no run has measured to its end yet.
 
 ## Tested on Linux, 24 Dec 2026
 

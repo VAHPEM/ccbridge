@@ -282,7 +282,7 @@ the run board's file reads (split from `webruns` for the 450-line rule): `JSON_M
   (`store_people.sight_of`): the ids on their lists and the repositories closed to them (`CLOSED`; the Map counts jobs of no task).
 - Read at the click: the run's graph.json, findings.json, the last writes of a job that died; each by its time and size.
 - git comes after the answer (`webplans_git.soon`): `changes: {pending}`, the page shows its still bars and asks again after 0.3 s.
-  A page kept for an outage gets the list git made since (`since`) and is asked for at the usual pace.
+  A page kept for an outage gets the list git made since (`since`), never one that `soon` had refused as too old, and is asked for at the usual pace.
 - The Map of today is made again behind a look when it is older than `RENEW` (1.4 s) and given under the look's two conditions; other ranges are made at the click.
 
 ## `ccbridge/webplans.py` / `webplans_git.py`

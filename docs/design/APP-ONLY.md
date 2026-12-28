@@ -131,7 +131,7 @@ What depends on the reader has the person in its key. An `ETag` is a hash of the
 | `webeureka.py:47` | `_texts` | same for all: per file |
 | `webmachine.py:374` | `_kept` | same for all: the machine's numbers |
 | `webmachine.py:375` | `_age` | same for all: a counter |
-| `webplans_git.py:17` | `_diffs` | same for all: per task and commit; without a commit for at most 3 s |
+| `webplans_git.py:18` | `_diffs` | same for all: per task and commit; without a commit for at most 3 s |
 | `webterm_machine.py:23` | `_doing` | same for all: the one machine's operation under way |
 | `webclicks.py:28` | `_looks` | per person: key (runs root, person, home): what the Plans page tells, made with their runs.json; replaced about once a second, given for at most 2.8 s and only while the store says that their lists hold the same tasks and the same repositories are closed to them; thrown away 60 s after the last one |
 | `webclicks.py:29` | `_maps` | per person: the same key: the Map of today, under the same conditions |

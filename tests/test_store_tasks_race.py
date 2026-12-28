@@ -59,7 +59,7 @@ def test_store_tasks_race_two_processes_on_one_task(on):
     assert table(on, "tasks", "version") == [(81,)] and len(events(on, t)) == 1 + 3 * 80
 
 
-def opposite(monkeypatch):
+def opposite(monkeypatch, wait=3):
     """Plan a's step has t1 and t2, plan b's t2 and t1; clearing it takes both tasks one after the other. Each has its first before either
     asks for its second, when these are two."""
     a, b = (tasks.new_task(x, mode="plan") for x in ("a", "b"))
@@ -68,12 +68,14 @@ def opposite(monkeypatch):
     b.update(links={"P1": [t2.id, t1.id]}, status="active")
     t1.update(plan=a.id)
     t2.update(plan=b.id)
-    real, meet, mine = store_tasks.lock, threading.Barrier(2, timeout=3), threading.local()
+    real, meet, mine = store_tasks.lock, threading.Barrier(2, timeout=wait), threading.local()
 
     def lock(ts):
         ids = {getattr(t, "id", t) for t in ts if t}
         got = real(ts)
-        if ids <= {t1.id, t2.id} and not getattr(mine, "met", False):
+        # Only a call naming a task may meet: lock() is also called with nothing, and the empty set is
+        # a subset of every set, so an empty call would spend the meeting before either holds a task.
+        if ids and ids <= {t1.id, t2.id} and not getattr(mine, "met", False):
             mine.met = True
             with contextlib.suppress(threading.BrokenBarrierError):     # the other one waits for this task: the one order
                 meet.wait()
@@ -93,7 +95,7 @@ def test_store_tasks_race_two_opposite_links(on, monkeypatch):
 
 def test_store_tasks_race_without_the_one_order_they_would_lock_each_other(on, monkeypatch):
     """The check of the check: the same moment, each task locked as it is named. The server ends one of them; that one changed nothing."""
-    a, b, t1, t2 = opposite(monkeypatch)
+    a, b, t1, t2 = opposite(monkeypatch, wait=60)
     monkeypatch.setattr(plan_ties, "_order", list)
     before = {p.id: (p.data, p.read("decisions.md")) for p in (a, b)}
     got = side_by_side(lambda: orch_plans.link_plan(a.id, "P1", clear=True), lambda: orch_plans.link_plan(b.id, "P1", clear=True))

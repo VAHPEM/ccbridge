@@ -165,6 +165,7 @@ None here yet; layout from `eureka_store.py`.
 | `mergeq/<repo>/state.json` | mergeq | merge, board, watch | each queue step, RMW | 2.3k | newest 40 results | table `merge_queue`, table `merge_batches` |
 | `mergeq/<repo>/state.json.lock` | mergeq | - | each RMW | 0 | for ever | dropped: transaction |
 | `mergeq/<repo>/events.log` | mergeq | `merge status`, orch_merge | each step, append | 294 | for ever | table `events` (`kind='merge'`) |
+| `mergeq/<repo>/people.json` | brake_people (the runner) | brake_people | per batch, with more than one person | 60 | the next batch of one person | file: whose tasks the running batch holds; read by a Stop all without the store |
 | `mergeq/<repo>/runner.lock` | mergeq | mergeq | the runner's life | 0 | for ever | file: a process's life |
 | `mergeq/<repo>/runner.pid` | mergeq | mergeq, stop | per runner | 7 | rewritten | file: written by the detach stub |
 | `mergeq/<repo>/runner.log` | mergeq | a person | append | 0 | for ever | file: must work when the store does not |
@@ -172,6 +173,7 @@ None here yet; layout from `eureka_store.py`.
 | `mergeq/<repo>/suite-scope.json`, `mergeq/<repo>/outside/suite-scope.json` | suite_scope | suite_scope: the next run, stop | per test run with `suite_weight` | 180 | removed at its end | file: a control group of this machine |
 | `mergeq/<repo>/runs/<batch>-<n>.out`, `<batch>-<n>-alone.out`, `<batch>-<n>-together.out`, `<batch>-<n>-short.out`, `<batch>-<n>-culprit.out` | mergeq_run, mergeq_patch | merge status, a person | each suite run | 4.2k | newest 5 batches | file: raw output of a child |
 | `mergeq/<repo>/outside.lock` | mergeq_outside, mergeq | stopall_merge | the life of a run outside the box | 60 | for ever | file: a process's life |
+| `mergeq/<repo>/outside-people.json` | brake_people (the process of the tests outside the box) | brake_people | per run, with more than one person | 60 | the next run of one person | file: whose merged tasks it tests |
 | `mergeq/<repo>/outside.pid`, `mergeq/<repo>/outside.log` | mergeq | a person | per run | 7 | rewritten; for ever | file: as `runner.*` |
 | `mergeq/<repo>/runs/<batch>-0-outside.out` | mergeq_outside | merge status, a person | each run outside the box | 1k | newest 5 batches | file: raw output of a child |
 | `mergeq/<repo>/outside/wt/*` | mergeq_outside | the tests outside the box | each such run | 27M | removed after it | file: a git worktree |
@@ -209,6 +211,7 @@ None here yet; layout from `eureka_store.py`.
 | `run/board.json` | boardsock | boardsock, boardserver, boarddial, proctree | per start | 150 | rewritten | file: a process's identity, read before a byte is sent |
 | `run/term.json` | boardsock | boardsock, term_start, doctor | per start | 150 | rewritten | file: as `run/board.json`, the terminal server's |
 | `run/person.json` | boardpeople | boardpeople | when this home's person changes | 13 | rewritten | file: whose home this is while the store is away |
+| `run/paused.json` | store_paused | store_paused | when somebody is paused or let in again | 20 | rewritten | file: who is shut out while the store is away |
 | `run/<name>.lock` | boardsock | - | held while the server lives | 0 | for ever | file: the kernel frees it with the process |
 | `run/<name>.sock` | boardsock | every client of the board | per start | 0 | for ever | file: a socket, no data |
 | `graph-server.log` | graphserver | a person | **every request** | 349k in 2.5 h | for ever | file, but only errors, cut at 1 MB: request lines are the "silent logging" Ve wants gone |
@@ -810,7 +813,8 @@ WITH want AS (SELECT j.id, w.name, sum(coalesce(w.amount, 1)) AS amount FROM job
  free AS (SELECT * FROM jobs j WHERE state = 'queued'
      AND NOT EXISTS (SELECT 1 FROM want w LEFT JOIN pick p USING (id, name) WHERE w.id = j.id AND p.id IS NULL)
      AND NOT EXISTS (SELECT 1 FROM tasks t JOIN repos r ON t.repo IN (r.key, r.path) WHERE t.id = j.task_id AND r.person <> j.person)
-     AND NOT EXISTS (SELECT 1 FROM tasks t WHERE t.id = j.task_id AND t.hidden_at IS NOT NULL)),
+     AND NOT EXISTS (SELECT 1 FROM tasks t WHERE t.id = j.task_id AND t.hidden_at IS NOT NULL)
+     AND NOT EXISTS (SELECT 1 FROM people p WHERE p.id = j.person AND p.doc -> 'paused' IS NOT NULL)),
  share AS (
   SELECT p.id, p.slots, (SELECT count(*) FROM jobs j WHERE j.person = p.id AND j.state <> 'queued' AND j.ended IS NULL) AS used,
          (SELECT count(*) FROM free f WHERE f.person = p.id AND p.seen > now() - interval '1 minute') AS waiting FROM people p),
@@ -1131,8 +1135,33 @@ are, and a command needs no database client. The door is not in the box.
 - **Tests** with the door: `tests/test_store_door*.py`; with `STORE_TESTS_DOOR=1` every store test whose code is a caller's (commands, panes, rounds) too. `tests/door_case.py` lists with a reason each the files that stay on the direct way (`CORE_FILES`: the core's or the administrator's own work) and the single tests that mean nothing at the door (`NOT_THROUGH_THE_DOOR`). A caller's file that has a database and sends nothing to the door fails that run. The second person there is the one function that asks the kernel, replaced; part 3 repeats it with real accounts.
 - **An older store** (2.3): `ccbridge config door=on` looks at the store's version first and is refused below 5, with nothing written. With the key written by hand the board does not open the socket and says why in its log; commands
   end with one sentence and never go the direct way, `ccbridge doctor` has a fault row. A store that is away when the board starts is looked at when the first caller comes.
-- **Open:** `recover`, pause, `stopall`, the limits and the spacing of starts, "pause this person" per person, the user service (part 2b); the leftover files of a spool in a home that the core cannot read, approvals, two real accounts
+- **Built since:** `recover`, pause, `stopall`, the limits, the spacing of starts and "pause this person" per person, and the program for a user service (part 2b: "Per person, as built").
+- **Open:** the leftover files of a spool in a home that the core cannot read, approvals, two real accounts
   (part 3); the core's own account at both ends (`store_door_client._connect` believes only its own uid until step 11).
+
+**Per person, as built** (step 10, part 2b)
+
+- **The mark of "pause this person"** is the key `paused` of `people.doc` until step 10's `ALTER` below lets `state` hold `paused`; the mark moves there with it (decided 28 Dec 2026: no version 6 for it, versions 4 and 5
+  both run with this code). What keeps it honest: the door's role may write neither `people.doc` nor `people.state`, tried on a store of version 5 directly and through each listed function, `people.seen` included; no write of
+  a runner or a person replaces the whole `doc`; and nothing but `store_people` reads the raw columns for it: everybody else gets `state` = `paused` from there.
+
+- **Setting it:** in the app (Stop all's dialog, the administrator's board alone) or `ccbridge person ID --pause` (taken back: `--continue`) with the store's password; `store_paused.put` refuses the door, a worker, everybody but the administrator, and to pause the administrator. While it stands: the
+  door refuses each new line and each message of an open one (a running job's runner alone goes on, so its end is taken in), the board answers 403 with a plain sentence and cuts open WebSockets, that person's terminal server ends their terminals, shells too,
+  and starts none, no job of theirs is claimed, their merges wait. `store_paused.now` is at most 1 s old and is kept in `run/paused.json`, so a board that begins while the store is away holds to it too. Taken back, all of it works again without a restart.
+- **`recover`** judges the jobs of its own host and person alone, and with the switch on it reaches the store through the door; a core that comes up later is waited for (60 s in one pass; the pass after it looks again). A spool file, also one that cannot be read, beats `lost`.
+- **Whose brake** (`brake_people.py`): a job is its row's person's, a detached process its ccbridge home's. Pause, a game, Stop all and Restart all find and stop the caller's own; a game is looked for among the caller's own processes. While core or store is away the
+  brake finds the processes of its own home by itself, and what it did waits in the 0600 file. The board shows each reader their own state, and sends another person's Stop all and Pause to that person's own terminal server. The board alone judges who the administrator is; the terminal server of anybody but the first person takes what it is sent. Without a terminal server of their own, or with one of an earlier version, that person reads a plain sentence and nothing is stopped.
+- **The merge queue is one for all and the core's.** The entries of a person who holds everything stay in the queue, the others are taken before them; a batch is cut only when everybody who has a task in it cut their work. The tests outside the box after a merge go by the people of the merged tasks in the same way. A home without the server's files starts no merge runner.
+- **Limits:** a job that waits for its person's Claude limit holds back that person's tasks only (`orch_board.usage_waits`).
+- **Spacing of starts** (`startturn.py`, `store_starts.py`): one short transaction under an advisory lock reads anybody's last start (`jobs.claimed`) and the last turn given (`kv`: `starts.<host>`), and gives the turn or says how long to wait; the caller waits outside
+  it and looks at the free memory again after it. A turn counts only while the process that got it lives. Who waits is noted in the same document: first come, first served, as long as they live and ask again within 15 s of the
+  time they were told; one whose own time has not come yet (a longer gap) lets a shorter gap go first, until it has waited 10 min. Restart all waits for its turn as long as it takes (its 120 s limit is for the memory only) and ends that wait on a new Stop all or pause. Starts that ask for no turn hold a waiting one up for 10 min at most (`LIMIT_S`; the gap when that is longer): then only the turns given count, so two that waited so long still do not start together, and the
+  memory check holds as before. One person: nothing is asked.
+- **A job's runner in another home:** who starts it sends its pid along (`store_jobs.name_runner`); the core read the pid file in its own home before, and such a job stayed `starting`.
+- **What runs for a person** is one program, `person_runner.py`: 5.1, "What runs for a person, as built".
+- **Tests:** `tests/test_store_person_*.py`, two people in each. The second one is still the one function that asks the kernel, replaced; part 3 repeats it with real accounts.
+- **Open (part 3):** approvals; `deploy/factory` and the services' installation; two real accounts; `boardpeople.terminals` naming the other persons' sockets, so that the board reaches their terminal servers and `store_door_panes` believes them; the leftover files
+  of a spool in a home that the core cannot read; the mark moving to `people.state`; unloading a model through a helper; `plan give` between two runners.
 
 **The runner at the door, as built (27 Dec 2026, step 10 part 2a; same switch `door`, still off; no new schema version):** `store_door_runner.py` (the core's side), `store_jobwriter.RunnerWriter` (the runner's).
 
@@ -1586,7 +1615,7 @@ today's file code beside its own. A step's number is its name; the order is the 
 | 7b | first half: messages, cursors, `orch.status`, `orch.headsup`; second half: the other single documents (`kv`), Eureka's too | new `store_kv.py`, `store_messages.py`, `orch_files.py`; first half: `orch_comm.py`, `orch_nextplan.py`, `orch_take.py`, `orch_headsup.py`, `orch_aware.py`, `plan_notice.py`, `overview_watch.py`, `overview_relay.py`, `watch_cursor.py`, `cli_rules.py`, `cli_orch.py`, `cli_watch.py`; second half: `store_brake.py`, `stopall_items.py`, `eureka_docs.py`, `pause*.py`, `stopall.py`, `stopall_parts.py`, `reqbg_stopall.py`, `launchlog.py`, `jobstray.py`, `ab_experiment.py`, `eureka_sched.py`, `eureka_release.py`, `eureka_guard.py`, `billing.py` | 1b | C |
 | 8 | Barman on `/backup`, its timer, the first restore drill; the freeze in every write path; import, export, proofs; tests, both directions: a running job or batch refuses and leaves no marker, one that ends meanwhile keeps its end, a waiting spool file is in the export, a bad one stops; import on the Linux workstation, then the Mac; `store=on` | new `store_import.py`, `store_files.py`, `store_fates.py`, `store_quiet.py`, `store_load.py`, `store_load_more.py`, `store_foreign.py`, `store_export.py`, `store_freeze.py`, `cli_store_move.py` (8a, built), `store_off.py`, `store_back.py`, `store_again.py`, `store_rows.py` (8b, built), and for the backup (8c, built) `store_backup.py`, `store_drill.py`, `autostart_timers.py`, `deploy/postgres/barman/*`; `cli_store.py`, and the guard's one line where a file is written | 2-7b | A |
 | 9 | two weeks later: the file code and `store=off` go; request lines out of `graph-server.log` | the modules above | 8 | A |
-| 10 | **the split**, still in **one** account: terminal server and board are two servers and the person is an argument in every request and cache key (both **built** 26 Dec: `term_server.py`, `term_start.py`, `boardforward.py`, `boardpeople.py`, `webpeople.py`; the board starts the terminal server, no unit of its own; "Mine / All" and 403 on the pages); commands, panes and rounds through the door, behind config `door` (**built** 26 Dec: `store_door*.py`, "The door, as built" in 3.2); a job's runner and the list of panes through the door (part 2a, **built** 27 Dec: `store_door_runner.py`, `store_door_panes.py`); open, part 2b: `recover`, pause, limits, spacing of starts and "pause this person" per person, core and runner two services of Ve's; open, part 3: approvals and two real accounts; also open: `plan give` between two runners (the command and the right to change only what is one's own: stage **names**); sign-in per person, approvals (`sql step 10`, the next free schema version); the check for workers in three parts; what 3.2 lists per person; tested with two accounts in a container | `store_door*.py` (built), new `person_runner.py`, `term_server.py`, `deploy/factory/*`; `orch_base.py`, `orch_board.py`, `cli_ledger.py`, `cli_tasks.py`, `cli_merge.py`, `store.py`, `store_people.py`, `store_schema.py`, `runner.py`, `recover.py`, `pause*.py`, `stopall.py`, `graphserver.py`, `webruns.py`, `webterm.py`, `termauth.py`, `termws.py`, `cli_plans.py` | 4, 8 | B |
+| 10 | **the split**, still in **one** account: terminal server and board are two servers and the person is an argument in every request and cache key (both **built** 26 Dec: `term_server.py`, `term_start.py`, `boardforward.py`, `boardpeople.py`, `webpeople.py`; the board starts the terminal server, no unit of its own; "Mine / All" and 403 on the pages); commands, panes and rounds through the door, behind config `door` (**built** 26 Dec: `store_door*.py`, "The door, as built" in 3.2); a job's runner and the list of panes through the door (part 2a, **built** 27 Dec: `store_door_runner.py`, `store_door_panes.py`); `recover`, pause, limits, spacing of starts and "pause this person" per person, and one program per person with a unit's template (part 2b, **built** 28 Dec: `brake_people.py`, `startturn.py`, `store_starts.py`, `store_paused.py`, `person_runner.py`, `deploy/person/`; "Per person, as built" in 3.2); open, part 3: approvals, `deploy/factory` with the services installed, and two real accounts; also open: `plan give` between two runners (the command and the right to change only what is one's own: stage **names**); sign-in per person, approvals (`sql step 10`, the next free schema version); the check for workers in three parts; what 3.2 lists per person; tested with two accounts in a container | `store_door*.py`, `person_runner.py` (built), `term_server.py`, `deploy/factory/*`; `orch_base.py`, `orch_board.py`, `cli_ledger.py`, `cli_tasks.py`, `cli_merge.py`, `store.py`, `store_people.py`, `store_schema.py`, `runner.py`, `recover.py`, `pause*.py`, `stopall.py`, `graphserver.py`, `webruns.py`, `webterm.py`, `termauth.py`, `termws.py`, `cli_plans.py` | 4, 8 | B |
 | 11 | **the core's own account** (5.1): core to `factory` with its programs in `/srv/factory/app/`, `factory update`, shared repositories and their deploy keys, `ccb-helper`, Ve's everyday account out of the administrator groups, schema version 6; an hour with two accounts in a throw-away machine; **then the second person** | new `store_move.py`, `ccb_helper.py`; `box.py`, `cli_store.py`, `cli_parser.py`, `cli_admin.py`, `config.py`, `store_schema.py`, `worktree.py`, `mergeq.py`, `mergeq_patch.py`, `orch_finish.py`, `ntfy.py` | 10 | A |
 
 At once: 1 and 2; then 1b and 3; then 5; then the stages below; then 6, 7a and 7b; then 4. After that 8, 10, 11, one by one; 9 whenever its two weeks are over; Temporal's trial last. Step 1 stays as it is built. Steps side by side share no file, step 4 needs every step that fills a table its queries read, and
@@ -1850,6 +1879,20 @@ has the dump loaded (what was written since is lost), then `--back`.
 
 The files are copied and compared by hash, the old ones stay until Ve deletes them. **Back:** stop the services, `switch.sh --back` gives the server's folders to Ve again, start the old board: the database is the same one, nothing is converted. Only
 before the second person's first task (5).
+
+**What runs for a person, as built** (28 Dec 2026, step 10 part 2b; nobody installs or starts it yet)
+
+| today | in `python -m ccbridge.person_runner` |
+|---|---|
+| the terminal server (`term_server`), a process that the board starts | it **is** this server: the same socket `run/term.sock`, the same lock, the same loops of the panes, the same line to the core |
+| the person's round (`pause_step.start_loop`), a thread of the board's process | a thread of its own |
+| `recover` after a restart, started once by the board | started by it, one pass at a time, again after 60 s and then ever later (10 min at most) until this restart is settled: the core may come up much later |
+| a job's runner, a pane's host | stay processes of their own; a stop or restart of the program leaves them alone (`KillMode=process`) |
+
+- So it takes the place of a process and adds none. Not joined: the merge queue's runner, the spool of the core's home, the door (the core's); `tick` and `watch` (the orchestrator's pane). It opens no connection to the server with the switch on.
+- **For a home whose own board does not run there.** The board goes on starting the terminal server of its own home as before; whoever comes second is refused with exit status 3, which the unit does not start again.
+- The unit's template is `deploy/person/factory-runner.service` (a user unit; `@CCBRIDGE@` is the checkout). After an update of the checkout the unit is restarted by hand; "restarts itself when it meets a newer core" comes with `factory update`.
+- Tests: `tests/test_store_person_service.py` (start, stop, restart, a core that is away, a second start, the terminals stay, the template read by `systemd-analyze verify`).
 
 ## 6. Engine
 

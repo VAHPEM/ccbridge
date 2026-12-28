@@ -237,8 +237,8 @@
       const why = str(d.why), now = JSON.stringify([list(d.accounts), why]);
       note.hidden = !why;
       note.textContent = why;
+      last = d;                                                // first: what waits for a release draws the newest answer
       if (now === sig) return;                                 // the focus and a "Copied." stay
-      last = d;
       if (env.hold && env.hold(rows, again)) return;
       sig = now;
       rows.replaceChildren(...[].concat(...list(d.accounts).filter(isObj).map(draw)),

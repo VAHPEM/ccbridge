@@ -125,12 +125,18 @@ class _Line:
         if old:                                     # of a terminal server that is gone: only one listens at the socket
             old.cut()
         try:
-            while True:
-                self.told(receive(self.sock, None, BYTES))
+            while self.let_in():
+                if select.select([self.sock], [], [], EVERY)[0]:
+                    self.told(receive(self.sock, None, BYTES))
         finally:
             with _cond:                             # its hosts stay: each is a process that was looked up, and a dead one matches nobody
                 if _lines.get(self.person) is self:
                     del _lines[self.person]
+
+    def let_in(self):
+        """The administrator may pause this person while the line is open: then it ends, and the next try to connect says why."""
+        from . import orch_ident, store_paused
+        return self.person == orch_ident.FIRST or self.person not in store_paused.now()
 
     def told(self, m):
         rows, n = m.get("hosts"), m.get("n", 0)
@@ -144,6 +150,32 @@ class _Line:
 
 
 # --- the terminal server ------------------------------------------------------------------------------------------------
+_out = {"why": None}            # the core's sentence while this home's person is paused (`store_paused`): no terminal starts (`termsess.start`)
+
+
+def shut_out():
+    """Why no terminal of this home starts now: the administrator paused its person. None: it may."""
+    return _out["why"]
+
+
+def end_terminals():
+    """End every terminal of this home, shells too. A job is none and goes on. -> what could not be ended; tried again while the pause stands."""
+    from . import termsess
+    left = []
+    for d in sorted(termsess.term_dir().iterdir()):
+        st = termsess.read_state(d)
+        if not st or termsess._lives(termsess._host(st), d) is False:
+            continue
+        try:
+            doc = json.loads((d / "started.json").read_text(encoding="utf-8"))
+            if termsess.pane_path(doc["key"], doc["pane"]) != d:
+                raise ValueError("its record names another folder")
+            termsess.stop(doc["key"], doc["pane"])
+        except (OSError, ValueError, KeyError, TypeError, termsess.TermError) as e:
+            left.append(f"{d.name}: {type(e).__name__}")
+    return left
+
+
 def _here():
     """[[pid, start, folder]] of the hosts that this home's panes name as running. Files alone, no `ps`: the core looks each one up."""
     from . import config, termsess
@@ -164,7 +196,7 @@ def _tell(done):
         m = receive(s, PART)
         if "error" in m:
             raise store_door_client.raised(m["error"])
-        said = None
+        said, _out["why"] = None, None
         while not done.is_set() and store_door_switch.away():
             rows = _here()
             if rows != said:
@@ -186,6 +218,18 @@ def start_loop():
             try:
                 if store_door_switch.away():
                     _tell(done)
+                else:
+                    _out["why"] = None
+            except store.Paused as e:
+                _out["why"], left = str(e), []
+                try:
+                    left = end_terminals()
+                except Exception as x:  # noqa: BLE001 - tried again
+                    left = [type(x).__name__]
+                now = [str(e), *left]
+                if said != now:
+                    said[:] = now
+                    sys.stderr.write(f"{e}: its terminals were ended{'; not yet: ' + ', '.join(left) if left else ''}\n")
             except (Cut, Bad, store.Down):          # the core restarts, or is not there yet: again
                 pass
             except (Exception, SystemExit) as e:  # noqa: BLE001 - a refusal, a broken config: said once, tried again

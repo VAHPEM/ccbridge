@@ -11,7 +11,7 @@ import os
 import threading
 import time
 
-from . import config, stopall_items
+from . import brake_people, config, stopall_items
 from .store import StoreError
 
 RUNNER_WAIT_S = 20.0
@@ -325,19 +325,19 @@ def _stop_merge(x):
     queue's front and exits. No runner: put back here. Main is never touched."""
     from . import mergeq, mergeq_run, suite_scope
     from . import mergeq_patch as mp
-    name = x["name"]
-    st = mergeq.read(name)
+    name, st = x["name"], mergeq.read(x["name"])
     r = st.get("running")
     if not r or r.get("id") != x["batch"] or r.get("ff") or r.get("about"):
         return None
     if mergeq.runner_alive(st):
+        if brake_people.several() and mergeq.runner_free(name):     # the core's own, in another home: it looks at this person's brake itself
+            return x
         end = _now() + RUNNER_WAIT_S
-        while _now() < end and mergeq.runner_alive(mergeq.read(name)):
+        while _now() < end and brake_people.still(name, x["batch"]):
             mp.kill_suite(mergeq.qdir(name) / "wt")     # each look: a suite started just before the lock too
             _sleep(0.5)
-        if mergeq.runner_alive(mergeq.read(name)):
-            raise RuntimeError("its runner is still in a step (prepare / merge); it puts the batch back at the "
-                               "queue's front and exits at its next check")
+        if brake_people.still(name, x["batch"]):
+            raise RuntimeError("its runner is still in a step (prepare / merge); it puts the batch back at the queue's front and exits at its next check")
         return x
     suite_scope.end_left(mergeq.qdir(name) / "wt")
     mergeq_run.requeue_front(name, mergeq.in_batch(st))
@@ -348,7 +348,7 @@ def _stop_merge(x):
 def merge_plan(d):
     from . import mergeq
     repos = {m.get("name"): m.get("repo") for m in d["stopped"]["merge"]}
-    names = list(repos) + [n for n, st in mergeq.states(everyones=True) if mergeq.needs_runner(st)]
+    names = list(repos) + [n for n, st in mergeq.states(everyones=True) if mergeq.needs_runner(st) and brake_people.any_mine(st)]
     sts = {n: mergeq.read(n) for n in dict.fromkeys(x for x in names if x)}
     return [{"name": n, "repo": repos.get(n) or st.get("repo"), "batch": None, "queued": len(st.get("queue") or [])}
             for n, st in sts.items()]
@@ -378,7 +378,7 @@ def find(cfg, only=None):
         if only and kind != only:
             continue
         try:
-            found[kind] = [x for x in fn() if kind not in ("jobs", "bg") or stopall_items.mine(kind, x)]
+            found[kind] = [x for x in fn() if kind != "bg" or stopall_items.mine(kind, x)]     # a job by its row: `live_jobs`
             errors += {x.pop("brake") for x in found[kind] if isinstance(x, dict) and "brake" in x}      # found without the store: said once
         except Automation as e:
             errors.append(str(e))

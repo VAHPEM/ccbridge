@@ -52,6 +52,10 @@ class Unreadable(StoreError):
     """`H/store/server.json` is damaged."""
 
 
+class Paused(StoreError):
+    """The administrator paused the person who asks (`store_paused`)."""
+
+
 class Conflict(StoreError):
     """Somebody changed the row since the caller read it."""
 

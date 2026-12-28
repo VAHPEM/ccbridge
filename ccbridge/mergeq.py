@@ -11,7 +11,7 @@ import subprocess
 import sys
 import time
 
-from . import config, jobs, mergeq_store, repoid, store_freeze
+from . import brake_people, config, jobs, mergeq_store, repoid, store_freeze
 
 RESULTS_KEEP = 40                       # results kept per repo (`merge status`, events)
 FAILING_KEEP = 50                       # failing test ids kept per result (`failing_total`: all of them)
@@ -280,7 +280,7 @@ def runner_alive(st):
 
 
 def needs_runner(st):
-    return bool(st.get("queue") or st.get("running"))
+    return bool(st.get("running") or st.get("queue") and brake_people.ready(st["queue"]))
 
 
 def _own_root():
@@ -374,7 +374,7 @@ def ensure_runner(name):
     held and exits. -> output lines."""
     from . import pause, stopall
     st = read(name)
-    if not needs_runner(st) or not runner_free(name):
+    if not needs_runner(st) or not runner_free(name) or brake_people.elsewhere():
         return []
     if pause.no_merge():                        # Stop all, a pause, an open app: the queue keeps its work, no runner
         return [f"merge queue {name}: no runner: {stopall.line() or pause.line()}"]

@@ -310,5 +310,31 @@ class OnePlace(unittest.TestCase):
                 self.assertIsNone(re.search(r'addEventListener\("(pointerup|pointercancel)"', f.read_text("utf-8")), f.name)
 
 
+@unittest.skipIf(NODE is None, "node not installed")
+def test_press_accounts_table_draws_the_newest_answer():
+    """Two answers during one press, the second one what the table shows already: the first is not drawn at the release."""
+    out = run_node(TERM + """
+      const web = %s, hold = require(web + "/redraw.js").holdOf({document: t.doc, window: t.win, setTimeout: t.win.setTimeout, clearTimeout: t.win.clearTimeout});
+      const any = function (k, v) { this.attrs[k] = String(v); this._m(); };      // `data-state`, as in test_web_machine.py
+      t.doc.body.constructor.prototype.setAttribute = any;
+      const answer = (name) => ({accounts: [{name, state: "ready"}], why: ""});
+      const shown = async (...during) => {
+        const table = require(web + "/accounts.js").table({document: t.doc, hold, now: () => 0, copy() {}});
+        t.doc.body.append(table.el);
+        table.update(answer("first"));
+        m.press(table.el.findAll((e) => e.tagName === "BUTTON")[0]);
+        for (const name of during) table.update(answer(name));
+        const held = txt(table.el);
+        const click = await m.release();
+        return {click, held, after: txt(table.el)};
+      };
+      return {back: await shown("second", "first"), on: await shown("second", "third")};
+    """ % json.dumps(str(WEB)))
+    for name, newest in (("back", "first"), ("on", "third")):
+        assert out[name]["click"], name
+        assert "first" in out[name]["held"], name
+        assert newest in out[name]["after"] and "second" not in out[name]["after"], name
+
+
 if __name__ == "__main__":
     unittest.main()

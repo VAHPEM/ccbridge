@@ -80,6 +80,7 @@ Stop, pause, restart recovery, processes and the machine.
 - errors recorded.
 - `restart_all(by, dry_run)`: lock cleared first;
 - one start at a time `restart_all_spacing_s` (10 s) apart, `bootinfo.memory_ok` before each (waits `restart_all_mem_wait_s`, then skips the rest);
+- with more people each start also waits for its turn (`startturn`), without that limit, until a new Stop all or pause;
 - order VMs, panes (resume + the boot restore's first message), jobs (`task continue --note`, trigger `Restart all` in `decisions.md`; a bare claude job resumes its session), merge runners with work
   (preview: queue, repo, `queued`), then recorded panes not running (`termrestore.start_pane`) and lost jobs (`recover_jobs`);
 - what failed stays listed;
@@ -125,6 +126,13 @@ Stop, pause, restart recovery, processes and the machine.
 - CLI `stop-all --yes [--now] [--dry-run]`;
 - POST `{"action":"stop","mode":"safe"|"now"}`.
 - Tests `test_stopall_safe_*`, `test_stopall_bg_*`, `test_control_dialog_safe_*`
+
+## `ccbridge/brake_people.py` / `ccbridge/startturn.py`
+
+- `brake_people`: whose work a pause, a game or Stop all touches when more than one person works here (`own_job`, `other_home`), what a reader's page shows (`view`),
+  and the merge queue that all share (`ready`, `batch`, `cuts`) with the tests outside the box after it (`holds`, `works`). One person or store off: nobody asks it further.
+- `startturn.turn(gap)`: seconds a spaced start waits for somebody else's; decided in the store (`store_starts`), waited for here.
+- Tests `tests/test_store_person_brake.py`, `tests/test_store_person_starts.py`
 
 ## `ccbridge/launchlog.py`
 

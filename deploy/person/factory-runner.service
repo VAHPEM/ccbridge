@@ -1,0 +1,25 @@
+# A template of a systemd USER unit: what runs for one person (docs/design/STORE.md 5.1). ccbridge neither installs nor starts it.
+# Replace @CCBRIDGE@ by the checkout's folder; the file then belongs in ~/.config/systemd/user/ of that person.
+# Not for a home whose own board runs: that board starts the terminal server itself, and this program is then refused (exit status 3).
+[Unit]
+Description=ccbridge for one person: terminals, rounds, recovery
+StartLimitIntervalSec=0
+
+[Service]
+Type=exec
+WorkingDirectory=@CCBRIDGE@
+Environment="PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin"
+Environment="PYTHONPATH=@CCBRIDGE@"
+Environment=CCBRIDGE_BOARD_BY=systemd
+ExecStart=/usr/bin/python3 -m ccbridge.person_runner
+# a second one for the same home: refused, and refused again
+RestartPreventExitStatus=2 3
+Restart=on-failure
+RestartSec=5
+# panes and jobs have processes of their own: a stop or a restart of this program leaves them alone
+KillMode=process
+OOMPolicy=continue
+ManagedOOMPreference=avoid
+
+[Install]
+WantedBy=default.target

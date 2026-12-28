@@ -135,6 +135,7 @@ TRIES = {           # function -> its tries: (arguments, what the caller's funct
                           (["x", "milestone", "info", None, "repo/p1"],)],
     "store_intake.close": [([1, "bo"],), ([1, "ve"],)],
     "store_spool.take": [([],), (["x"],)],
+    "store_starts.turn": [([60.0],), ([-5],), (["x"],)],
     "store_door_rights.change_row": [(["tasks", T, None, F0], says({"title": "bo's"})), (["kv", "ve/pause", None, F0], says({"doc": {}})), (["jobs", J, None, F0], says({"state": "done"})),
                                      (["people", "ve", None, F0], says({"name": "Bo"})), (["reqs", "REQ-1", None, F0], says({"title": "x"}))],
 }
@@ -202,7 +203,8 @@ def test_store_door_every_function_leaves_the_first_persons_rows(two):
 HARMLESS = {("store_names.uncount", 1),               # the counter goes back to what the rows say
             ("store_repos.change", 2),                # a row the caller leaves out is no row to delete
             ("store_repos.meet", 1),                  # the folder has its row
-            ("store_routes.started", 2)}              # Bo's own task, and the job's document was only read
+            ("store_routes.started", 2),              # Bo's own task, and the job's document was only read
+            ("store_starts.turn", 1), ("store_starts.turn", 2)}         # his own start's turn: it holds up nobody whose start is due
 
 
 @pytest.fixture

@@ -1,21 +1,30 @@
 # -*- coding: utf-8 -*-
 """Two people in one account, for the tests of the board (docs/design/APP-ONLY.md, "People"): Ve's home with the board and everybody's plans,
 Ana's home with a terminal server of her own. Who calls is the peer's user id, of which a table makes a person; the stand-in for a
-second user id is the name that Ana's client binds its end to, which only `boardsock.peer`, replaced here, looks at."""
+second user id is the name that Ana's client binds its end to, which only `boardsock.peer`, replaced here, looks at.
+
+Run as a program (`two_people.py ROOT`) it is Ana's terminal server. All of it is real, but its Stop all and Pause look at no process of this
+machine and tell no model server anything (`person_child.NoProcesses`): they find the jobs of her home and nothing else."""
 import json
 import os
 import socket
 import subprocess
 import sys
+import time
 from pathlib import Path
 from unittest import mock
 
 from term_helpers import ServerBase, key_of, stop_all_hosts, wait_until
 
-from ccbridge import boardpeople, boardsock, termauth
+from ccbridge import boardpeople, boardsock, jobs, termauth
 
 ROOT = Path(__file__).resolve().parent.parent
 ANA = b"\0ccbtest-ana-"
+RUNS = """import os, sys, time
+print(1, flush=True)
+end = time.monotonic() + 300
+while time.monotonic() < end and not os.path.exists(os.path.join(sys.argv[2], "stop.requested")):
+    time.sleep(0.05)"""               # stands for a job's runner: it ends when it is asked to
 
 
 def pid_of(home, name="term"):
@@ -50,7 +59,7 @@ class TwoPeople(ServerBase):
             p.start()
             self.addCleanup(p.stop)
         env = dict(os.environ, CCBRIDGE_HOME=str(self.hers), PYTHONPATH=str(ROOT))
-        p = subprocess.Popen([sys.executable, "-m", "ccbridge.term_server", str(her_runs)], env=env, cwd=str(ROOT),
+        p = subprocess.Popen([sys.executable, __file__, str(her_runs)], env=env, cwd=str(ROOT),
                              stdin=subprocess.DEVNULL, start_new_session=True)
         self.addCleanup(lambda: (p.kill(), p.wait()))
         self.addCleanup(stop_all_hosts, self.hers)
@@ -59,6 +68,19 @@ class TwoPeople(ServerBase):
             self.her_login = termauth.new_login()
         boardpeople._asked.clear()
         self.srv.RequestHandlerClass.web_dir = None                      # the real pages: the Map reads one of their files
+
+    def job_of(self, who):
+        """A running bare job in the home of `who`, its runner a process of this test. -> (its folder, the process)"""
+        d = {"ve": self.home, "ana": self.hers}[who] / "jobs" / f"job-{who}"
+        d.mkdir(parents=True)
+        p = subprocess.Popen([sys.executable, "-c", RUNS, "_runner", str(d)], stdout=subprocess.PIPE, start_new_session=True)
+        self.addCleanup(lambda: (p.kill(), p.wait(), p.stdout.close()))
+        p.stdout.readline()
+        (d / "runner.pid").write_text(f"{p.pid}\n")
+        (d / "runner.lock").write_text(f"{p.pid}\t{jobs.proc_start(p.pid)}\n")
+        (d / "meta.json").write_text(json.dumps({"id": d.name, "kind": "shell", "title": who, "status": "running", "created": jobs.now_iso(),
+                                                 "created_ts": time.time(), "started_ts": time.time(), "runner_pid": p.pid, "cwd": str(self.tmp)}))
+        return d, p
 
     def her_connect(self):
         s = socket.socket(socket.AF_UNIX)
@@ -84,3 +106,18 @@ class TwoPeople(ServerBase):
                                      needs_ve={"question": question, "since": "2026-12-26T10:00:00+0700"})))
         (self.runs / tid / "graph.json").write_text(json.dumps({"run": {"id": tid, "title": tid, "status": "running"}, "nodes": [
             {"id": "P1", "kind": "problem", "title": question, "status": "done", "source": "human"}]}))
+
+
+def _her_server(root):
+    import person_child
+
+    from ccbridge import graphserver, pause_ollama, stopall_bg, stopall_safe, term_server
+    person_child._a_persons()                                            # the suite itself may run below a job
+    stopall_bg.osl = person_child.NoProcesses()
+    pause_ollama.nudge = lambda *a, **k: None
+    stopall_safe.spawn_driver = lambda: None
+    graphserver.run(term_server.make_handler(root), term_server._loops)
+
+
+if __name__ == "__main__":
+    _her_server(sys.argv[1])

@@ -12,7 +12,7 @@ import subprocess
 import sys
 import threading
 
-from . import config, pause, pause_ollama, tasks
+from . import brake_people, config, pause, pause_ollama, tasks
 
 LOCK, HOLD_BY = "pause-step.lock", pause.HOLD_BY
 GAP_S, OWED_GAP_S = 15.0, 60.0          # s between two steps one process starts: a hold to act on / work owed
@@ -41,6 +41,7 @@ def nudge(cfg=None, spawn=None):
         cfg = config.load() if cfg is None else cfg
         if tasks.on():
             _take_in()
+            brake_people.merges()
         app, d = pause.app_hold(cfg), pause.read()
         pause_ollama.nudge(cfg, app, d)         # a process of its own: a hanging Ollama never delays a step
         if app:

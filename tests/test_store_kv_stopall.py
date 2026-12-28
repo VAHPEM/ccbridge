@@ -28,10 +28,11 @@ def on(env, tmp_path, monkeypatch):  # noqa: F811
 import contextlib  # noqa: E402
 import os  # noqa: E402
 import stat  # noqa: E402
+import types  # noqa: E402
 import subprocess  # noqa: E402
 import sys  # noqa: E402
 
-from ccbridge import (config, eureka_store, launchlog, orch_reqbg, pause, pause_step, reqbg_proc, reqbg_stopall, stopall, stopall_bg, stopall_items,  # noqa: E402
+from ccbridge import (config, eureka_store, jobs, launchlog, orch_reqbg, pause, pause_step, reqbg_proc, reqbg_stopall, stopall, stopall_bg, stopall_items,  # noqa: E402
                       stopall_parts as sp, store, store_kv, tasks)
 from ccbridge.orch_base import OrchestratorError  # noqa: E402
 from run_sandbox import run_sandbox  # noqa: E402
@@ -83,7 +84,7 @@ def test_stop_all_without_the_server_forgets_nothing_and_restart_all_needs_it(p)
     with store_both.down(p.home):
         res = stopall.stop_all("cli", mode="now")
         assert sorted(p.stops) == ALL and len(res["stopped"]["jobs"]) == 2
-        assert res["errors"] == [] and ["whose work" in x for x in res["warnings"]] == [True]
+        assert res["errors"] == [] and [store_both.whose() in x for x in res["warnings"]] == [True]
         d = stopall.read()
         assert d["state"] == "stopped" and d["down"] and [len(d["stopped"][k]) for k in ("jobs", "vms", "bg")] == [2, 1, 1]
         [f] = p.waits()
@@ -105,7 +106,7 @@ def test_stop_all_without_the_server_forgets_nothing_and_restart_all_needs_it(p)
 def test_stop_all_the_server_goes_in_the_middle(p):
     away = store_both.down(p.home)
     p.hook = lambda: (setattr(p, "hook", lambda: None), away.__enter__())
-    assert "whose work" in stopall.stop_all("cli", mode="now")["warnings"][0]
+    assert store_both.whose() in stopall.stop_all("cli", mode="now")["warnings"][0]
     assert sorted(p.stops) == ALL and stopall.read()["state"] == "stopped"
     away.__exit__(None, None, None)
     assert stopall.stopped()
@@ -230,11 +231,13 @@ def test_stop_all_leaves_another_person_s_work(p, on, env, monkeypatch):  # noqa
     mine = stopall_items.mine
     assert mine("jobs", {"job": "a", "task": his.id}) and not mine("jobs", {"job": "b", "task": hers.id})
     assert mine("jobs", {"job": "c", "task": None}) and not mine("merge", {"tasks": [his.id, hers.id]}) and mine("merge", {"tasks": [his.id]})
-    monkeypatch.setattr(sp, "live_jobs", lambda: [{"job": "a", "task": his.id}, {"job": "b", "task": hers.id}])
+    runs = [types.SimpleNamespace(id=i, meta={"task": t.id, "person": who}) for i, t, who in (("a", his, "ve"), ("b", hers, "ana"), ("c", his, "ana"))]
+    monkeypatch.setattr(jobs, "active_jobs", lambda: runs)                  # a job is its row's person's, also when its task changed hands
     assert [x["job"] for x in sp.find({}, only="jobs")[0]["jobs"]] == ["a"]
     stopall.stop_all("cli", mode="now")
     store_both.works_for(on, "ana")
     assert not stopall.stopped() and stopall.read()["stopped"]["jobs"] == []
+    monkeypatch.setattr(sp, "live_jobs", lambda: [{"job": "a", "task": his.id}, {"job": "b", "task": hers.id}])
     with store_both.down(p.home):                                           # nobody can say whose it is: the brake stops what runs in this home
         assert len(sp.find({}, only="jobs")[0]["jobs"]) == 2
     orch_ident.forget()

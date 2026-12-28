@@ -1,9 +1,11 @@
 # -*- coding: utf-8 -*-
 """The questions `store_jobs`, `store_holds` and `store_jobstart` ask of the tables: each is one function here, so that behind the door
 (`store_door`) a caller keeps its round's looks and asks the core only for what changed. Nothing here writes."""
-from . import store, store_door_client, store_door_rights, store_people, store_tasks
+from . import orch_ident, store, store_door_client, store_door_rights, store_people, store_tasks
 
-DOC = "j.id, j.version, j.ended IS NOT NULL AS over, (j.doc || jsonb_build_object('status', j.state))::text AS doc, j.result::text AS result"
+# whose a job is says its row: the document of one that went along with a plan (`give`) still names who made it
+DOC = ("j.id, j.version, j.ended IS NOT NULL AS over, (j.doc || jsonb_build_object('status', j.state) || CASE WHEN j.doc ? 'person' "
+       "THEN jsonb_build_object('person', j.person) ELSE '{}' END)::text AS doc, j.result::text AS result")
 # its task is hidden, or its repository is another person's private one
 AWAY = "(t.hidden_at IS NOT NULL OR NOT " + store_people.sees_sql("coalesce(t.repo, j.doc->>'repo_id')") + ")"
 HELD = ("SELECT h.resource, h.job_id, h.amount, coalesce(j.task_id, j.doc->>'task') AS task_id, j.host, " + AWAY + " AS away "
@@ -93,10 +95,10 @@ def holds_of(jid):
 
 
 def in_the_way(cwd, names):
-    """[{id, version}] of those that keep a new job from its tree, its holds or a slot; through the door only the caller's own: whether another
+    """[{id, version}] of those that keep a new job from its tree, its holds or a slot; only the caller's own: whether another
     person's job is dead is for that person to say."""
-    who = store_door_rights.acting()
-    return store_tasks.rows(IN_THE_WAY + ("" if who is None else " AND j.person = %(person)s"),
+    who = store_door_rights.acting() or orch_ident.person()
+    return store_tasks.rows(IN_THE_WAY + " AND j.person = %(person)s",
                             {"host": store.host(), "cwd": cwd, "names": names, "person": who})
 
 

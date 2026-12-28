@@ -2,16 +2,17 @@
 """Which queued tasks become the merge queue's next batch (`mergeq_run`; docs/ARCHITECTURE.md "Merge queue")."""
 import time
 
-from . import config, jobs, mergeq, resources, tasks, watch_round
+from . import brake_people, config, jobs, mergeq, resources, tasks, watch_round
 from . import mergeq_clones as clones
 
 def take(name, n):
     """A running batch whose runner is gone goes back to the front; then up to `n` entries (`_arbiter`; fifo: FIFO;
     one base branch) become the running batch. -> its entries ([] = nothing to do)."""
-    cfg, known = config.load(), None
+    cfg, known, held = config.load(), None, ()
     if tasks.on():                      # read before the queue is locked: two questions for all, not one for each under the lock
         with watch_round.one():
             known = {t.id: t.data for t in tasks.all_tasks()}
+        held = brake_people.waiting([e["task"] for e in _entries(mergeq.read(name))], known)
 
     def fn(st):
         front, datas = set(), {}
@@ -32,6 +33,8 @@ def take(name, n):
         live = _arbiter(live, datas, front, cfg, known)
         batch = []
         for e in live:
+            if e["task"] in held:               # its person holds everything: it keeps its place, the others go on
+                continue
             if len(batch) < max(1, n) and (not batch or (e["base_branch"], e["repo"]) == (batch[0]["base_branch"],
                                                                                          batch[0]["repo"])):
                 batch.append(e)
@@ -45,6 +48,10 @@ def take(name, n):
                 mergeq.log_event(name, f"runs/ pruned: {len(gone)} old suite output(s)")
         return batch, (st["running"] or {}).get("id")
     return mergeq.update(name, fn)
+
+
+def _entries(st):
+    return st["queue"] + mergeq.in_batch(st)
 
 
 def _arbiter(live, datas, front, cfg, known=None):

@@ -6,7 +6,11 @@
     python3 tests/tools/ui_latency.py --only hover --panes printing --samples 40
     python3 tests/tools/ui_latency.py --old TREE --new TREE        # two trees in turn, on the same load
     python3 tests/tools/ui_latency.py --set WEBKIT_SKIA_CPU_PAINTING_THREADS=4 --scale 200
-    python3 tests/tools/ui_latency.py --real [...]                 # the app's own window; only for an orchestrator, not proved yet
+    python3 tests/tools/ui_latency.py --real [...]                 # the app's own window; only for an orchestrator
+
+How far --real is proved: one run, on 28 Dec 2026, of one tree and started from an app chat, measured to its end. Not proved yet: two
+trees in turn, a start from a pane of the run board, and the Eureka page, for which that run had no data.
+The floor is measured in the test window only.
 
 Without --real it is a test window: a small WebKitGTK window with the page files of the tree and made-up data, in a headless GNOME
 session of its own. No board, no pane host and no app is started or asked. All it starts ends with it; `--limit` ends it itself.
@@ -31,7 +35,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 sys.path.insert(0, str(HERE))
-from ui_latency_parts import measure  # noqa: E402
+from ui_latency_parts import eyes, measure  # noqa: E402
 from ui_latency_parts.session import Session, Trouble  # noqa: E402
 
 STATES = ("quiet", "printing")
@@ -128,8 +132,9 @@ def words(allowed):
 def arguments(argv=None):
     p = argparse.ArgumentParser(prog="ui_latency.py", description=__doc__.split("\n\n")[0], epilog="Times are in ms.")
     a = p.add_argument
-    a("--real", action="store_true", help="the app's window with a board of a scratch home; refused inside a worker. Not proved yet: no run has "
-                                              "measured to its end")
+    a("--real", action="store_true", help="the app's window with a board of a scratch home; refused inside a worker. One run has "
+                                              "measured to its end (28 Dec 2026, one tree, from an app chat); two trees and a start from a "
+                                              "pane are not proved yet")
     a("--tree", type=tree, help="the tree whose page is measured (default: this one)")
     a("--old", type=tree, help="with --new: two trees in turn, a new window for each round")
     a("--new", type=tree)
@@ -154,7 +159,9 @@ def arguments(argv=None):
     a("--replay", type=number(0, 5000000, int), default=150000, help="bytes of old output a pane starts with (default 150000)")
     a("--busy-seconds", type=number(1, 600), default=30, help="how long the page's thread is watched (default 30)")
     a("--json", metavar="FILE", help="everything measured, also every sample ('-': on stdout in place of the text)")
-    a("--shots", metavar="DIR", help="a picture of the screen for each window, before the measuring")
+    a("--shots", metavar="DIR", help="pictures for a person: each window before the measuring; for each tree, round and state "
+                                    "of the panes, after the group's samples, the open plan list, a change of repository, the Plans and the "
+                                    "Eureka page; and the moment in which a group failed (...-failed.png)")
     a("--limit", type=number(0.05, 600), default=60, help="minutes after which the tool ends itself (default 60)")
     o = p.parse_args(argv)
     if (o.old is None) != (o.new is None):
@@ -264,6 +271,7 @@ class Results:
     def __init__(self, o):
         self.o, self.samples, self.parts, self.busy = o, {}, {}, {}
         self.rounds, self.facts, self.notes, self.left = [], {}, [], None
+        self.clicks, self.failed = {}, []               # [state][tree][group][what]: clicks, "opened nothing"; the groups that failed
 
     def add(self, state, name, got):
         for metric, values in got.items():
@@ -275,7 +283,8 @@ class Results:
                 "options": {k: getattr(o, k) for k in ("samples", "delays", "echo", "rate", "lines", "redraw_all", "replay", "busy_seconds")},
                 "system": platform.system() + " " + platform.machine(), "facts": self.facts, "rounds": self.rounds, "notes": self.notes,
                 "summary": {s: {t: {m: summary(v) for m, v in ms.items()} for t, ms in ts.items()} for s, ts in self.samples.items()},
-                "samples": self.samples, "hover_parts": self.parts, "part_names": PARTS, "busy": self.busy, "left": self.left}
+                "samples": self.samples, "hover_parts": self.parts, "part_names": PARTS, "busy": self.busy, "clicks": self.clicks, "failed": self.failed,
+                "left": self.left}
 
 
 def say(text):
@@ -285,29 +294,39 @@ def say(text):
 
 def one_round(o, s, results, name, path, count, number_):
     """One window of one tree: open it, learn where things are, measure in each state of the panes, close it."""
-    from ui_latency_parts import eyes
-    w = measure.TestWindow(s, path, o.window_options, o.env)
+    windows = [measure.TestWindow(s, path, o.window_options, o.env)]
     try:
         hands = eyes.Hands(s)
-        try:
+
+        def bench():
+            w = windows[-1]
             places = measure.Places(w, hands)
             facts = w.ask("facts")
             facts.pop("n")
             facts["screen"], facts["compositor"] = "%dx%d at %g" % s.logical_size(), s.compositor()
             results.facts[name] = facts
+            return measure.Bench(s, hands, places, o.delays, w)
+
+        def anew():
+            windows.pop().close()
+            windows.append(measure.TestWindow(s, path, o.window_options, o.env))
+            return bench()
+        try:
+            first = bench()
             if o.shots:
-                eyes.shot(s, Path(o.shots) / ("%s-%d.png" % (name, number_)))
-            bench = measure.Bench(s, hands, places, o.delays, w)
-            states(o, results, name, bench, count, number_, lambda on: w.ask("print", on=on))
+                eyes.shot(s, eyes.shot_file(o, name, number_))
+            states(o, results, name, first, count, number_, lambda on: windows[-1].ask("print", on=on), anew)
         finally:
             hands.close()
     finally:
-        w.close()
+        for w in windows:
+            w.close()
 
 
-def states(o, results, name, bench, count, number_, printing):
+def states(o, results, name, bench, count, number_, printing, anew):
+    """`anew()`: a new window in place of the one that is there -> its bench."""
     try:
-        in_states(o, results, name, bench, count, number_, printing)
+        in_states(o, results, name, bench, count, number_, printing, anew)
     finally:                                       # a run that ends early says too why samples were missed
         results.notes += bench.notes
         if bench.s.found:
@@ -315,20 +334,69 @@ def states(o, results, name, bench, count, number_, printing):
             bench.s.found = 0
 
 
-def in_states(o, results, name, bench, count, number_, printing):
+def in_states(o, results, name, bench, count, number_, printing, anew):
     for state in o.panes:
+        pictured = set()
         printing(state == "printing")
         time.sleep(1.5)
         begin = {"round": number_, "tree": name, "panes": state, "load": os.getloadavg()[0]}
         had = {m: len(v) for m, v in results.samples.get(state, {}).get(name, {}).items()}
         for group in o.only:
             say("round %d of %d, %s, panes %s: %s (load %.0f)" % (number_, o.rounds, name, state, group, os.getloadavg()[0]))
-            bench.run_into(results, state, name, group, o.busy_seconds / o.rounds if group == "busy" else count)
+            try:
+                bench.run_into(results, state, name, group, o.busy_seconds / o.rounds if group == "busy" else count)
+                if o.shots and group.split("_")[0] not in pictured:           # one change of repository is enough
+                    pictured.add(group.split("_")[0])
+                    try:
+                        bench.pictures(group, lambda what, f: eyes.shot(bench.s, eyes.shot_file(o, name, number_, state, what), f))
+                    finally:
+                        bench.tell(results, state, name, group)
+            except Stop:
+                raise
+            except Exception as e:  # noqa: BLE001 - one group's trouble is not the others'
+                failed(o, results, name, number_, state, group, bench, e)
+                bench = back(results, name, bench, anew)
+                printing(state == "printing")
+                time.sleep(1.5)
         begin["medians"] = {m: median([x for x in v[had.get(m, 0):] if x is not None])
                             for m, v in results.samples.get(state, {}).get(name, {}).items()}
         begin["load_after"] = os.getloadavg()[0]
         results.rounds.append(begin)
     printing(False)
+
+
+def failed(o, results, name, number_, state, group, bench, e):
+    """The reason goes into the result, the notes and, with --shots, a picture of the moment."""
+    if not isinstance(e, Trouble):
+        traceback.print_exc()
+    why = str(e) or type(e).__name__
+    results.failed.append({"round": number_, "tree": name, "panes": state, "group": group, "why": why})
+    bench.notes.append("round %d, %s, panes %s: the group %s failed: %s" % (number_, name, state, group, why))
+    say(bench.notes[-1])
+    if o.shots:
+        try:
+            eyes.shot(bench.s, eyes.shot_file(o, name, number_, state, group, "failed"))
+        except Stop:
+            raise
+        except Exception as x:  # noqa: BLE001 - the reason above is worth more than its picture
+            bench.notes.append("no picture of a group that failed: %s" % x)
+
+
+def back(results, name, bench, anew):
+    """After a group that failed -> the bench to go on with: the window as it was before the group, else a new one. Where that fails too
+    the run ends."""
+    try:
+        bench.home()
+        return bench
+    except Stop:
+        raise
+    except Exception as e:  # noqa: BLE001 - a new window is the answer to all of it
+        bench.notes.append("%s: the window was opened anew: %s" % (name, e))
+        say(bench.notes[-1])
+    fresh = anew()
+    bench.notes += fresh.notes
+    fresh.notes = bench.notes
+    return fresh
 
 
 def run(o, results):
@@ -362,8 +430,10 @@ def text(results):
         got = results.samples.get(state, {})
         out += ["", "panes " + state]
         out.append("  %-52s" % "" + "".join("%26s" % n for n in names))
+        empty = {f["group"] for f in results.failed if f["panes"] == state}                  # they have a row too, of 0 samples
         for metric, title in measure.METRICS:
-            if not any(metric in got.get(n, {}) for n in names):
+            group = "pages" if metric.startswith("page_") else metric.split(".")[0]
+            if not any(metric in got.get(n, {}) for n in names) and group not in empty:
                 continue
             row = "  %-52s" % title
             for n in names:
@@ -377,9 +447,25 @@ def text(results):
             out += where(results, state, n) + busy(results, state, n)
     out += ["", "load average at each round's start and end:"]
     out += ["  round %(round)d %(tree)s, panes %(panes)s: %(load).0f, %(load_after).0f" % r for r in results.rounds]
+    out += lost(results)
     if results.notes:
         out += ["", "notes:"] + ["  " + n for n in sorted(set(results.notes))]
     return "\n".join(out)
+
+
+def lost(results):
+    """In words: the clicks that opened nothing. They are no samples of a time."""
+    out, clicks = [], 0
+    for state, trees in results.clicks.items():
+        for name, groups in trees.items():
+            for group, whats in groups.items():
+                for what, c in whats.items():
+                    clicks += c["clicks"]
+                    if c["opened nothing"]:
+                        out.append("  %s, %s, %s: %d of %d clicks on %s opened nothing" % (
+                            name, "panes " + state if state in STATES else state, group, c["opened nothing"], c["clicks"], what))
+    return ["", "clicks that opened nothing (done again, not in the times):"] + out if out else \
+        ["", "each of the %d clicks opened something" % clicks] if clicks else []
 
 
 def rounds(results, state, names):
@@ -422,14 +508,6 @@ def busy(results, state, name):
 
 def main(argv=None):
     o = arguments(argv)
-    if o.real:                                     # before anything is started or written
-        sys.path.insert(0, str(ROOT))
-        from ccbridge import orch_base
-        try:
-            orch_base.refuse_inside_worker()
-        except orch_base.OrchestratorError as e:
-            say("ui_latency --real: %s" % e)
-            return 1
     results, code = Results(o), 0
     try:
         with bounded(o.limit, lambda: leave(o, results)):
@@ -451,7 +529,10 @@ def report(o, results, code):
     if results.left:
         say("LEFT BEHIND: %s" % json.dumps(results.left))
         code = 3
-    if results.samples or results.busy:
+    if results.failed:
+        say("%d failed: see the notes" % len(results.failed))
+        code = code or 1
+    if results.samples or results.busy or results.failed:
         doc = json.dumps(results.doc(), indent=1, default=str)
         if o.json == "-":
             print(doc)

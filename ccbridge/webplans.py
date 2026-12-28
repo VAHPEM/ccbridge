@@ -24,7 +24,7 @@ import stat
 import threading
 import time
 
-from . import boardrows, config, mergeq, orch_ident, webask, webparts, webpeople, webplans_git, webread, webruns
+from . import boardrows, config, mergeq, orch_ident, plan_links, webask, webparts, webpeople, webplans_git, webread, webruns
 from .webparts import parse_ts, ts_of
 
 PATH = re.compile(r"/api/(?:plans|(?:plan|task)/[A-Za-z0-9][A-Za-z0-9._-]{0,127})\.json")
@@ -33,6 +33,7 @@ ENTRY = re.compile(r"^## (\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d[+-]\d{4}) · (.+)$")
 # "P2: REQ-4 (its reason) (was build)": both brackets may be missing; what it was before is no reason
 MARK = re.compile(r"^(P[\d.]+): (no[-_]req|build|REQ-\d+)(?: \((?!was [\w-]+\)$)(.*?)\))?(?: \(was [\w-]+\))?$")
 STEP = re.compile(r"^[PS]\d+(?:\.\d+)?:\s*(?:wave \d+:\s*)?(?=\S)", re.I)
+WAVE = re.compile(r"^\s*P[0-9]+\s*:\s*wave\s+([0-9]{1,9})\s*:", re.I)     # as the page reads it: board_base.js parseWave
 FINDING = re.compile(r"^F\d+ \((\w+)\): (.+)$", re.S)     # a criterion made from a review finding
 BY_VE = re.compile(r"\bVe (?:decided|approved|asked|chose|wants)\b|^Ve[,:]")
 TEXT_MAX, LIST_MAX, FILE_MAX = 1500, 200, 1024 * 1024
@@ -64,19 +65,19 @@ def _keep(cache, key, value, most):
     return value
 
 
-def _doc(root, person):
-    """runs.json as a dict (read-only: shared while its body is the same)."""
+def _doc(root, person, body=None):
+    """runs.json (`body`: this one) as a dict (read-only: shared while its body is the same)."""
     from . import webapi                  # late: it imports this module
-    body = webapi.runs_body(root, person)
+    body = webapi.runs_body(root, person) if body is None else body
     hit = _docs.get((root, person))
     if hit is None or hit[0] is not body:
-        hit = _keep(_docs, (root, person), (body, json.loads(body.raw)), 4)
+        hit = _keep(_docs, (root, person), (body, body.document()), 4)
     return hit[1]
 
 
-def log_of(tid):
+def log_of(tid, read=None):
     """A dossier's decisions.md as [{at, op, target, body}], oldest first; parsed again only when the file changed."""
-    p, got = str(config.tasks_dir() / tid / "decisions.md"), boardrows.log(tid)
+    p, got = str(config.tasks_dir() / tid / "decisions.md"), (read or boardrows.log)(tid)
     if got is None:
         return []
     key, hit = got[0], _logs.get(p)
@@ -129,11 +130,13 @@ def findings_of(p):
 
 class Facts:
     """One look at the files for `person` (default: whose process this is): runs.json, the dossiers behind it, the merge queues."""
+    meta, log, changes = staticmethod(lambda j: boardrows.meta(j)), staticmethod(lambda t: boardrows.log(t)), staticmethod(webplans_git.changes)
+    shown = lambda self, owner: orch_ident.shown(owner, me=self.person)  # noqa: E731
 
-    def __init__(self, root, now=None, person=None):
+    def __init__(self, root, now=None, person=None, body=None):
         self.person = orch_ident.person() if person is None else person
         self.root, self.now = os.path.normpath(config.expand(str(root))), time.time() if now is None else now
-        self.doc = _doc(self.root, self.person)
+        self.doc = _doc(self.root, self.person, body)
         self.runs = {r["id"]: r for r in self.doc["runs"]}
         self.data, self.of_task, self.tid = {}, {}, {}       # run id -> task.json; task id -> run; run id -> task id
         for r in webparts.records(self.root, webparts.Reals()):
@@ -153,13 +156,11 @@ class Facts:
                 plan = self.of_task.get(of) or self.runs.get(of)
                 if plan:
                     self.children.setdefault(plan["id"], []).append(run)
-        self.asks = webask.Asks(self.person)
-        self.finishing = {n["run"] for n in self.doc["needs"] if n["kind"] == "finish"}
+        self.asks, self.finishing = webask.Asks(self.person), {n["run"] for n in self.doc["needs"] if n["kind"] == "finish"}
         self.batch, self.queue = set(), {}
         for _name, st in mergeq.states():
             run = st.get("running") if isinstance(st.get("running"), dict) else {}
-            self.batch.update(t for t in run.get("tasks") or [e.get("task") for e in run.get("entries") or ()
-                                                              if isinstance(e, dict)] if isinstance(t, str))
+            self.batch.update(t for t in run.get("tasks") or [e.get("task") for e in run.get("entries") or () if isinstance(e, dict)] if isinstance(t, str))
             for i, e in enumerate(e for e in st.get("queue") or () if isinstance(e, dict)):
                 self.queue.setdefault(e.get("task"), i + 1)
 
@@ -197,7 +198,7 @@ class Facts:
         out, folder = [], str(config.jobs_dir())
         ids = [j for j in self.data.get(run["id"], {}).get("jobs") or () if isinstance(j, str) and webruns.RUN_ID.fullmatch(j)]
         for j in ids:
-            m = boardrows.meta(j)
+            m = self.meta(j)
             start = (ts_of(m.get("started_ts")) or ts_of(m.get("created_ts"))) if isinstance(m, dict) else None
             if start is None:
                 continue
@@ -273,16 +274,13 @@ class Facts:
         """[(run or None, [steps], problem node or None)]: the plan's steps in its order, then its tasks without a step."""
         g, out, at = webread.read_graph(f"{self.root}/{plan['id']}/graph.json"), [], {}
         for n in webread.problems(g):
-            tid = plan["links"].get(n.get("id"))
-            t = self.of_task.get(tid) or self.runs.get(tid)
-            if t is None:
-                if n.get("status") != "abandoned":
-                    out.append((None, [n["id"]], n))
-            elif t["id"] in at:
+            tied = [t for tid in plan_links.of(plan["links"], n.get("id")) if (t := self.of_task.get(tid) or self.runs.get(tid))]
+            if not tied and n.get("status") != "abandoned":
+                out.append((None, [n["id"]], n))
+            for t in tied:
+                if t["id"] not in at:
+                    out.append((t, at.setdefault(t["id"], []), n))
                 at[t["id"]].append(n["id"])
-            else:
-                at[t["id"]] = [n["id"]]
-                out.append((t, at[t["id"]], n))
         impl = {tid for tid in self.reviews if tid in self.of_task}
         for t in self.children.get(plan["id"], ()):
             if t["id"] not in at and _s(self.data.get(t["id"], {}).get("review_of")) not in impl:
@@ -290,10 +288,13 @@ class Facts:
                 out.append((t, [], None))
         return out
 
+    def waves(self, plan):
+        """{step id: its wave}, from the titles of the plan's steps; the graph is the one `members` read (cached)."""
+        return {n["id"]: int(m[1]) for n in webread.problems(webread.read_graph(f"{self.root}/{plan['id']}/graph.json")) for m in [WAVE.match(_s(n.get("title")))] if m and not n.get("parent")}
+
     def step(self, plan, n):
         st = n.get("status")
-        return {"id": None, "steps": [n["id"]], "ref": plan["steps"].get(n["id"]) or n["id"], "title": STEP.sub("", _s(n.get("title"))),
-                "repo": plan["project"], "state": "done" if st == "done" else "waiting",
+        return {"id": None, "steps": [n["id"]], "ref": plan["steps"].get(n["id"]) or n["id"], "title": STEP.sub("", _s(n.get("title"))), "repo": plan["project"], "state": "done" if st == "done" else "waiting",
                 "why": "finished" if st == "done" else "" if st == "inconclusive" else "a task", "done": 0, "total": None,
                 "worked": 0, "tokens": 0, "live": False, "quiet": None, "reviews": []}
 
@@ -309,7 +310,7 @@ class Facts:
                 worked += self.worked(r)
                 tokens += (r.get("live") or r.get("tokens") or {}).get("total") or 0
                 reviews += r is not t
-        return {"id": plan["id"], "task": self.tid.get(plan["id"]), "counts": counts, "tasks": len(members), "worked": worked, "tokens": tokens, "reviews": reviews, "goes_on": goes_on}
+        return {"id": plan["id"], "task": self.tid.get(plan["id"]), "counts": counts, "tasks": len(members), "worked": worked, "tokens": tokens, "reviews": reviews, "goes_on": goes_on, **{k: v for k, v in [("waves", self.waves(plan))] if v}}
 
     def plans(self):
         return {"plans": [self.sums(r) for r in self.doc["runs"] if r["kind"] == "plan"]}
@@ -342,7 +343,7 @@ class Facts:
             if run["kind"] != "plan":
                 self.checks(run, say)
             count = 0
-            for e in log_of(tid) if tid else ():
+            for e in log_of(tid, self.log) if tid else ():
                 op, target, body, why = e["op"], e["target"], e["body"], e["why"]
                 first = body.split("\n", 1)[0]
                 if op == "review new":
@@ -380,8 +381,7 @@ class Facts:
         """The decisions for Ve in one entry; none when its words say that Ve decided."""
         op, body, why, target = e["op"], e["body"], e["why"], e["target"]
         if op == "plan decide":
-            nodes = {n.get("id"): STEP.sub("", _s(n.get("title"))) for n in
-                     webread.problems(webread.read_graph(f"{self.root}/{run['id']}/graph.json"))}
+            nodes = {n.get("id"): STEP.sub("", _s(n.get("title"))) for n in webread.problems(webread.read_graph(f"{self.root}/{run['id']}/graph.json"))}
             for ln in body.splitlines():
                 m = MARK.match(ln.strip())
                 if m and m.group(2) != "build" and not BY_VE.search(m.group(3) or "") and not BY_VE.search(why):
@@ -408,16 +408,16 @@ class Facts:
         came = {x["criterion"]: f"review {r['n']}" for r in reversed(row["reviews"]) for x in r["items"] if x["criterion"]}
         events, decisions = self.told([(run, "")])
         talk = []
-        for e in log_of(tid) if tid else ():
+        for e in log_of(tid, self.log) if tid else ():
             if e["op"] == "answer":
                 q, _sep, a = e["body"].partition("\nA: ")
                 talk.append({"at": round(e["at"] or 0), "node": e["target"].partition(" ")[2], "q": _cut(re.sub(r"^Q \([a-z_]+\): ", "", q), 6000),
                              "a": _cut(a, 6000), "why": _cut(e["why"])})
         of = run["plan"] or run.get("inferred_plan")
         plan = self.of_task.get(of) or self.runs.get(of)
-        return {"id": run["id"], "plan": {"id": plan["id"], "task": self.tid.get(plan["id"])} if plan else None, "row": row, "from": came, "jobs": self.jobs(run), "talk": talk, "changes": webplans_git.changes(tid, d),
+        return {"id": run["id"], "plan": {"id": plan["id"], "task": self.tid.get(plan["id"])} if plan else None, "row": row, "from": came, "jobs": self.jobs(run), "talk": talk, "changes": self.changes(tid, d),
                 "review_of": self.of_task[d["review_of"]]["id"] if d.get("review_of") in self.of_task else None,
-                "owner": orch_ident.shown(_s(d.get("owner")), me=self.person)[:80], "events": events[:LIST_MAX], "decisions": decisions[:LIST_MAX]}
+                "owner": self.shown(_s(d.get("owner")))[:80], "events": events[:LIST_MAX], "decisions": decisions[:LIST_MAX]}
 
 
 def _full(root, rid):
@@ -426,10 +426,10 @@ def _full(root, rid):
 
 
 # --- HTTP -----------------------------------------------------------------------------------------------------------------
-def body(root, path, person=None):
-    """-> (status, the document) for one of the three paths."""
+def body(root, path, person=None, facts=None):
+    """-> (status, the document) for one of the three paths; `facts`: from these."""
     kind, _, rid = path[len("/api/"):-len(".json")].partition("/")
-    f = Facts(root, person=person)
+    f = facts or Facts(root, person=person)
     if kind == "plans":
         return 200, f.plans()
     run = f.runs.get(rid)
@@ -438,12 +438,12 @@ def body(root, path, person=None):
     return 200, f.plan(run) if kind == "plan" else f.task(run)
 
 
-def answer(root, path, person=None):
+def answer(root, path, person=None, facts=None):
     """(status, body bytes) for `path`, None when it is not one of this module's."""
     if not PATH.fullmatch(path):
         return None
     try:
-        st, doc = body(root, path, person)
+        st, doc = body(root, path, person, facts)
     except Exception as e:  # noqa: BLE001 - never a traceback page: the page shows the error
         st, doc = 500, {"error": f"{path[5:]} failed: {type(e).__name__}"}
     return st, json.dumps(doc, ensure_ascii=False).encode("utf-8")

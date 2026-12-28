@@ -29,8 +29,8 @@ import time
 import urllib.parse
 from pathlib import Path
 
-from . import (boardpages, boardpeople, boardrows, config, eureka_store, orch_decisions, tasks, webcache, webdelta, webeureka, webmachine, webparts,
-               webpeople, webplans, webread, webruns, webwriter)
+from . import (boardpages, boardpeople, boardrows, config, eureka_store, orch_decisions, tasks, webcache, webclicks, webdelta, webeureka, webmachine,
+               webparts, webpeople, webplans, webread, webruns, webwriter)
 from .webruns import RUN_ID, read_json, runs_doc  # noqa: F401 - re-exported for callers and tests
 
 WEB_NAME = re.compile(r"[a-z0-9_-]+\.(html|js|css|svg|png)")
@@ -63,8 +63,8 @@ def _stable_body(name, doc, generated):
         last = _last.get(name)
         if last and last[0] == text:
             return last[1]
-    sep = ", " if doc else ""
-    body = webcache.Encoded(f'{text[:-1]}{sep}"generated": {json.dumps(generated())}}}'.encode("utf-8"))
+    sep, at = ", " if doc else "", generated()
+    body = webcache.Encoded(f'{text[:-1]}{sep}"generated": {json.dumps(at)}}}'.encode("utf-8"), doc=dict(doc, generated=at) if name[0] == "runs" else None)
     with _lock:
         _last[name] = (text, body)
     return body
@@ -84,7 +84,7 @@ def build_runs(root, person):
 def runs_body(root, person):
     """runs.json for `person`, encoded: the runs writer's last build while it is warm, else built now (`webwriter`)."""
     def now():
-        return boardpages.run(lambda: build_runs(root, person), ("runs", str(root), person))
+        return boardpages.run(lambda: webclicks.look_with(root, person, lambda: build_runs(root, person)), ("runs", str(root), person), boardpages.LOOKS)
     if not webwriter.ENABLED:
         return now()
     return webwriter.writer(root, person, now, lambda body: webdelta.prepare(root, person, body)).body()
@@ -133,19 +133,19 @@ def contained(root, *parts):
     return p if p.startswith(base + os.sep) else None
 
 
-def run_graph(root, rid):
-    """-> (status, body bytes) for /api/run/<rid>.json."""
+def run_graph(root, rid, known=None):
+    """-> (status, body bytes) for /api/run/<rid>.json. `known`: its task's document, for a run that this person may see (None: the store is asked)."""
     if not RUN_ID.fullmatch(rid) or rid in (".", ".."):
         return 404, b'{"error": "no such run"}'
     run_dir = contained(config.expand(root), rid)
     if run_dir is None or not os.path.isdir(run_dir):
         return 404, b'{"error": "no such run"}'
-    if boardrows.away(rid):                            # a run of a task on nobody's list here: its graph is a file all the same
+    if known is None and boardrows.away(rid):                            # a run of a task on nobody's list here: its graph is a file all the same
         return 404, b'{"error": "no such run"}'
     p = contained(config.expand(root), rid, "graph.json")
     if p is None or os.path.dirname(p) != run_dir or not os.path.isfile(p):
         return 404, b'{"error": "no graph.json yet"}'
-    plan = plan_graph(rid, config.expand(root), p)     # a plan with markers: graph.json + its badges
+    plan = plan_graph(rid, config.expand(root), p, known)     # a plan with markers: graph.json + its badges
     if plan is not None:
         return 200, plan
     try:
@@ -181,9 +181,9 @@ def _stat_key(p):
     return st.st_mtime_ns, st.st_size, st.st_ino
 
 
-def plan_task(rid, root):
-    """The plan dossier whose beacon run is <root>/<rid> (a plan's run dir is named after its task), else None."""
-    d = boardrows.task(rid)
+def plan_task(rid, root, known=None):
+    """The plan dossier whose beacon run is <root>/<rid> (a plan's run dir is named after its task), else None. `known`: its document."""
+    d = known or boardrows.task(rid)
     if not d or d.get("mode") != "plan" or webparts.run_name(d, root) != rid:
         return None
     return tasks.Task(config.tasks_dir() / rid), webparts.task_status(d, None) not in tasks.FINAL
@@ -250,17 +250,17 @@ def _req_ids(t):
     return tuple(sorted({e["req"] for e in orch_decisions.read(t).values() if e["kind"] == "req" and e.get("req")}))
 
 
-def plan_graph(rid, root, path):
+def plan_graph(rid, root, path, known=None):
     """-> a `webcache.Encoded` for /api/run/<rid>.json when `rid` is a plan with markers, else None (the caller
     serves graph.json as it is, its size cap and errors included)."""
     try:
-        return _plan_graph(rid, root, path)
+        return _plan_graph(rid, root, path, known)
     except Exception:  # noqa: BLE001 - a badge never breaks the plan view
         return None
 
 
-def _plan_graph(rid, root, path):
-    pt = plan_task(rid, root)
+def _plan_graph(rid, root, path, known=None):
+    pt = plan_task(rid, root, known)
     if pt is None:
         return None
     t, is_open = pt
@@ -355,23 +355,10 @@ def _send(h, status, body, ctype, headers, head):
         h.wfile.write(body)
 
 
-def _page(root, address, make):
-    """(status, body, more headers) of a page that asks the store: made on the page thread, kept for an outage (`boardpages`)."""
+def _page(root, address, make, ahead=None):
+    """(status, body, more headers) of a page that asks the store: made on the page thread, kept for an outage; `ahead`: for this person before it asks."""
     key = (str(root), address)
-    return boardpages.answer(key, lambda: boardpages.run(make, key))
-
-
-def _closed(root, path, person, rid):
-    """(status, body, headers) when the page of `rid` is not for `person`, or the store cannot say so (`webpeople.refused`); else None. Asked
-    on the page thread, so a store that is silent costs what a page's limit allows."""
-    try:
-        if boardpages.run(lambda: webpeople.refused(person, rid), page=False):
-            boardpages.drop((person, (str(root), path)))       # the key of `_page`
-            return 403, b'{"error": "in a private repository of somebody else"}', ()
-    except Exception as e:  # noqa: BLE001 - the store is away: nothing is shown that might be private
-        why = f"{path[5:]}: the store cannot say whether this is private, so it stays closed: {type(e).__name__}: {e}"
-        return 503, json.dumps({"error": why, "store": "down"}, ensure_ascii=False).encode("utf-8"), boardpages.down(e)
-    return None
+    return boardpages.answer(key, lambda: boardpages.ahead(root, address, ahead, make) if ahead else boardpages.run(make, key))
 
 
 def route(h, person, head=False):
@@ -392,25 +379,19 @@ def _route(h, person, head):
             elif path == "/api/runs.json":
                 st, body, more = _runs_page(root, person, lambda full: full)
             else:
-                st, body, more = _page(root, path, lambda: (200, (eureka_body if path == "/api/eureka.json" else home_body)(root, person)))
+                st, body, more = _page(root, path, lambda: (200, (eureka_body if path == "/api/eureka.json" else home_body)(root, person)), person)
         except Exception as e:  # noqa: BLE001 - never a traceback page: the board shows the error
             body, st, more = json.dumps({"error": f"{path[5:]} failed: {type(e).__name__}"}).encode(), 500, ()
         _send(h, st, body, JSON_TYPE, more, head)
         return True
     one = ONE.fullmatch(path)
-    if one:                                        # one task's, plan's or run's page: another person's private one says so
-        got = _closed(root, path, person, one.group(1))
-        if got:
-            _send(h, got[0], got[1], JSON_TYPE, got[2], head)
-            return True
-    if webplans.PATH.fullmatch(path):
-        st, body, more = _page(root, path, lambda: webplans.answer(root, path, person))
+    if one or webplans.PATH.fullmatch(path):       # one task's, plan's or run's page: a click
+        st, body, more = webclicks.answer(root, path, person, one.group(1)) if one else _page(root, path, lambda: webplans.answer(root, path, person), person)
         _send(h, st, body, JSON_TYPE, more, head)
         return True
     if path == "/api/map.json":                    # the Map page (mapfacts)
-        from . import mapfacts                    # late: only that page needs it
         try:
-            st, body, more = _page(root, f"{path}?{query}", lambda: mapfacts.body(query, web, root))
+            st, body, more = webclicks.map_page(root, path, query, web, person)
         except (Exception, SystemExit) as e:  # noqa: BLE001 - a broken config too: the page shows the error
             st, body, more = 500, json.dumps({"error": f"map.json failed: {type(e).__name__}"}).encode(), ()
         _send(h, st, body, JSON_TYPE, more, head)
@@ -431,9 +412,8 @@ def _route(h, person, head):
             st, body = 500, json.dumps({"error": f"machine-live.json failed: {type(e).__name__}"}).encode()
         _send(h, st, body, JSON_TYPE, (), head)
         return True
-    if path.startswith("/api/run/") and path.endswith(".json"):
-        st, body, more = _page(root, path, lambda: run_graph(root, path[len("/api/run/"):-len(".json")]))
-        _send(h, st, body, JSON_TYPE, more, head)
+    if path.startswith("/api/run/") and path.endswith(".json"):       # `ONE` has every name a run can have
+        _send(h, 404, b'{"error": "no such run"}', JSON_TYPE, ((boardpages.STATE, "ok"),) if tasks.on() else (), head)
         return True
     if path.startswith("/api/"):
         _send(h, 404, b'{"error": "unknown endpoint"}', JSON_TYPE, (), head)

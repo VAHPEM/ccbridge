@@ -116,11 +116,13 @@ def slim_graph(g):
     """The part of a graph.json dict runs.json uses, same shape: problem nodes (id, kind, status, title; `handed_in`: when
     its last candidate came, None when no event says) and open questions (id, node, question), texts cut to TEXT_MAX;
     `nodes` / `questions` keep "not a list" as None.
-    `last`: `helper_quiet.last_record`."""
+    `last`: `helper_quiet.last_record`. `hand`: [node, when] of what a person opened or decided in beacon itself."""
     nodes = g.get("nodes")
     qs = g.get("questions")
-    came = {}
+    came, hand = {}, []
     for e in _list(g.get("events")):
+        if isinstance(e, dict) and e.get("actor") == "human" and e.get("op") in ("reopen", "verify") and helper_quiet._ts(e.get("ts")):
+            hand.append([_short(e.get("node")), helper_quiet._ts(e["ts"])])
         if isinstance(e, dict) and e.get("op") == "propose_done" and helper_quiet._ts(e.get("ts")):
             node = _str(e.get("node"))
             came[node] = max(came.get(node, 0.0), helper_quiet._ts(e["ts"]))
@@ -130,7 +132,7 @@ def slim_graph(g):
             "questions": [{"id": q.get("id") if isinstance(q.get("id"), (int, str)) else None,
                            "node": _short(q.get("node")), "question": _short(q.get("question"))}
                           for q in qs if isinstance(q, dict)] if isinstance(qs, list) else None,
-            "last": helper_quiet.last_record(g)}
+            "last": helper_quiet.last_record(g), "hand": hand}
 
 
 def read_graph(path):

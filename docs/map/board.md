@@ -114,6 +114,7 @@ thread), `plan_views`, `mark` (`me` and each run's `person` in runs.json, with m
 - how the server makes a page with the store on (off: `make()` and nothing else): `run` on one long-lived thread that keeps connection and rows (`PAGES`; the Terminal's lists `PANES`), `answer` with
   the outage: the last body of that address (`KEPT` = 32) with the headers `X-Ccbridge-Store` and `X-Ccbridge-As-Of`, never a 304;
 - none yet: 503, also when the store closed the page since (403, 404: `drop`).
+- `LANES`: `PAGES` (made by the clock), `PANES`, and `CLICKS`, `LOOKS` and `MAP` of `webclicks`; none waits for another.
 - The lane reads for the person of the request (`webpeople.viewing`), who is in every key.
 - Both servers have their own: the terminal server marks its repository and Eureka lists the same way (its panes are live and stay);
 - the board passes the headers on.
@@ -266,14 +267,35 @@ the run board's file reads (split from `webruns` for the 450-line rule): `JSON_M
 - A build / prepare that raises, a thread that dies or cannot start: no snapshot, requests build themselves (500 only when that fails too, as before);
 - logged once per failing streak to the server's stderr.
 - Freshness: a change waits at most one period + one build, then the next poll.
+- **A page made ahead** (`lead`; eureka.json, home.json, plans.json through `boardpages.ahead`): a request orders one build, `boardpages.AHEAD` s later at the earliest
+  and ready just before the kept version ends: never more builds than when each request built, none by the clock; a version whose build began over 3 s ago is not served.
 - `ENABLED` False in the test suite (`tests/conftest.py`: tests change a file and ask at once).
-- Tests `tests/test_runs_writer.py`
+- Tests `tests/test_runs_writer.py`, `tests/test_page_last_version.py`
+
+## `ccbridge/webclicks.py`
+
+- the answer to a click: `/api/task|plan|run/<id>.json` (`answer`) and `/api/map.json` (`map_page`). Store off: each request makes its page itself.
+- `Look`: `webplans.Facts` with the jobs' records and decisions books they need, one per person, made with that person's runs.json (`look_with`), so about once a second while a
+  window asks. Any thread reads it, no one changes it. Not used when older than `LIMIT` (2.8 s) or when the person's lists hold other tasks now: then one new look for all
+  clicks that wait (`_fresh`), with a runs.json built for it.
+- At each click the store says, in one question (`webpeople.place`), where the id is for this person (403, 404), and a fingerprint
+  (`store_people.sight_of`): the ids on their lists and the repositories closed to them (`CLOSED`; the Map counts jobs of no task).
+- Read at the click: the run's graph.json, findings.json, the last writes of a job that died; each by its time and size.
+- git comes after the answer (`webplans_git.soon`): `changes: {pending}`, the page shows its still bars and asks again after 0.3 s.
+  A page kept for an outage gets the list git made since (`since`) and is asked for at the usual pace.
+- The Map of today is made again behind a look when it is older than `RENEW` (1.4 s) and given under the look's two conditions; other ranges are made at the click.
 
 ## `ccbridge/webplans.py` / `webplans_git.py`
 
 the Plans page's facts, read only: `/api/plans.json`, `/api/plan/<id>.json`, `/api/task/<id>.json` (`plans.js` gets runs.json and eureka.json from the shell, `mount(el, feed)`, never by a second poll;
 its filters live in the address; a running job's tokens are its live figure or "–": `Facts.used`; the "Trace in Langfuse" link stands beside the task's title) / the files a task changed (`git diff`,
 no lock, never a write)
+A plan with waves has `waves` ({step: wave}) in plans.json: the page draws the Waves panel from it before the plan's own answer.
+
+- `plans.js` keeps what its last 20 views read (in memory; `remember`) and draws it in the turn of the next visit; before a plan's answer came it draws what the runs say (`sketch`),
+  the chosen task's panel with it (`rowOf`, `criteriaGap`; it stays on that task until its state changes, `S.first`), and
+  bars (`.pl-gapbar`) for the numbers still to come. A 403 or 404 forgets that address. `patch` puts in only what differs.
+- `eureka.js` keeps the questions and panes it read last; a first visit draws the shell's copy (`feed.eurekaAnswer`). Tests `tests/test_page_last_version.py`
 
 ## `ccbridge/webask.py`
 
@@ -300,6 +322,7 @@ no lock, never a write)
 ## `ccbridge/mapfacts.py` / `ccbridge/mapread.py`
 
 the Map page: `map_counts(since, until, root, plan)` (shape: module docstring; None = not measured, 0 = none) and GET `/api/map.json` (`body`: `web/map.json` plus the counts) / its cached file reads
+- A job is worked out again when its record, its result, its role or a session file changed; the files of one that ended over 10 min ago are looked at once a minute.
 
 ## `ccbridge/webparts.py`
 
@@ -359,6 +382,14 @@ the Map page: `map_counts(since, until, root, plan)` (shape: module docstring; N
 
 - `POST /api/term/machine {"op": "sleep" | "wake"}` behind `webterm.route`'s checks: vLLM's `/sleep?level=1` / `/wake_up` at config `support_model_url`.
 - `state(base)` for the Services block. 409 with the reason: no sleep mode, no model set up, requests under way or their number unknown (sleep), another change running, no effect; 502: no answer
+
+## `ccbridge/webterm_accounts.py` / `ccbridge/web/accounts.js`
+
+- `/api/term/accounts` (shapes: the module docstring; "Claude accounts" in ARCHITECTURE.md): GET for any login, POST (`preview`, `change`) only for the window's (`termauth.may_switch`).
+- The change is `cli_account.switch`, the body of `ccbridge account use`; each repository answers for itself.
+- `accounts.js` (window.ccbAccounts): `ask` (the one question, from the preview), `asker` (the buttons of "Needs you", a tick box per repository), `table` (the Machine page's list).
+- `term_accounts.js`: the account's name on a repository's row and its menu; nothing with one account.
+- Tests `tests/test_web_accounts.py`
 
 ## `ccbridge/web/board*.js`
 

@@ -79,6 +79,11 @@ def away():
     return _viewed(f"SELECT j.id FROM jobs j LEFT JOIN tasks t ON t.id = j.task_id WHERE (j.ended IS NULL OR t.id IS NULL) AND {AWAY}")
 
 
+def closed():
+    """`store_people.CLOSED` for whom this thread reads."""
+    return _viewed(f"SELECT {store_people.CLOSED} AS closed")[0]["closed"]
+
+
 def resources():
     return store_tasks.rows(RESOURCES)
 

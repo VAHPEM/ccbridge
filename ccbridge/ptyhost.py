@@ -33,7 +33,7 @@ import sys
 import termios
 import time
 
-from . import billing, procenv, proctree, ptymodes, termframe, termtyped, traceon
+from . import billing, pane_scope, procenv, proctree, ptymodes, termframe, termtyped, traceon
 
 RING = 256 * 1024                 # replay buffer: the last 256 KiB of output
 MSG_MAX = 2 * 1024 * 1024         # one wire message, either way
@@ -171,9 +171,6 @@ class Host:
                       "child_start": proctree._start(table[self.pid]) if self.pid in table else None,
                       "tag": self.tag, "started": time.time(), "ended": None, **self.billing}
         write_json(self.p("state.json"), self.state)
-        os.write(go[1], b"1")
-        for fd in go:
-            os.close(fd)
         with contextlib.suppress(FileNotFoundError):
             os.unlink(s["sock"])
         self.lsock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
@@ -188,6 +185,9 @@ class Host:
         self.lsock.setblocking(False)
         self.sel.register(self.lsock, selectors.EVENT_READ, "listen")
         self.sel.register(self.master, selectors.EVENT_READ, "master")
+        pane_scope.put(self.pid, lambda: TERM["got"])      # the program and all it starts: a control group of its own
+        os.write(go[1], b"1")
+        os.close(go[0]), os.close(go[1])
 
     # ---- output and clients
     def output(self, data):

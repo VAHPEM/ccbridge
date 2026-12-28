@@ -117,7 +117,7 @@ class TestSmallStart(SmallBase):
         ab = {"enabled": True, "name": "x", "arms": {"a": {"model": "opus"}, "b": {"model": "opus"}}}
         self.configure("ab_experiment=" + json.dumps(ab))
         self.cc("plan", "new", "--title", "p", "--checklist", str(self.ck), "--workdir", str(self.repo))
-        d = self.small("--plan", "repo:P1")[0].data
+        d = self.small("--plan", "repo:P1", "--step", "P1")[0].data
         self.assertNotIn("ab", d)
         self.assertEqual((d["ab_all"], d["model"], bool(d["plan"])), ([], "local", True))
 
@@ -205,6 +205,7 @@ class TestSmallModel(SmallBase):
         self.configure("max_parallel=1")
         t, out = self.small()
         self.assertEqual((t.status(), t.data["model"]), ("queued", "local"))
+        self.wait_text(self.tmp / "go.waiting", "", within=120)  # first job held: it has asked the server
         self.away()
         (self.tmp / "go").write_text("")
         self.settle(tasks.all_tasks()[0])

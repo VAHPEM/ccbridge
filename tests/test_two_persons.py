@@ -15,8 +15,8 @@ from chrome_shell import page as shell_page
 from term_helpers import ServerBase, WSClient, no_machine, sh, wait_until
 from two_people import TwoPeople
 
-from ccbridge import (boardforward, boardpeople, boardsock, config, jobs, orch_ident, pause, stopall, store, store_people, tasks, termsess, termwait,
-                      webmachine, webpeople, webterm)
+from ccbridge import (boardforward, boardpeople, boardsock, config, jobs, orch_ident, pause, stopall, store, store_people, tasks, termauth, termsess,
+                      termwait, webmachine, webpeople, webterm)
 
 HAS = "(s) => { const e = document.querySelector(s); return !!e && e.getClientRects().length > 0; }"
 PLANS = "[...document.querySelectorAll('a.pl-prow')].map((e) => e.getAttribute('href').split('/').pop()).sort()"
@@ -179,12 +179,62 @@ class Two(TwoPeople):
             for path, methods in webterm.ENDPOINTS.items():
                 if path in webterm.FACTORY or path == "/api/term/repos":
                     continue
-                method, body = methods, json.dumps({"repo": key, "pane": 1, "op": "open", "path": "x"}).encode() if methods == "POST" else b""
-                with self.subTest(who=who, path=path):
-                    q = "" if body else f"?repo={key}&pane=1"
-                    self.assertEqual(self.ask(who, path + q, method, body, login)[0], 401)
-                    if path not in ("/api/term/repos/new", "/api/term/repos/forget"):
-                        self.assertEqual(self.ask(who, path + q, method, body)[0], 404)
+                for method in methods.split(", "):
+                    body = json.dumps({"repo": key, "pane": 1, "op": "open", "path": "x"}).encode() if method == "POST" else b""
+                    with self.subTest(who=who, path=path, method=method):
+                        q = "" if body else f"?repo={key}&pane=1"
+                        self.assertEqual(self.ask(who, path + q, method, body, login)[0], 401)
+                        # accounts: GET lists the asker's own and POST names repositories in `repos`: the test below
+                        if path not in ("/api/term/repos/new", "/api/term/repos/forget", "/api/term/accounts"):
+                            self.assertEqual(self.ask(who, path + q, method, body)[0], 404)
+
+    def test_two_the_claude_accounts_of_the_other_are_neither_shown_nor_changed(self):
+        """Every request about accounts that names the other's repository, with no login, an ordinary one and the window's."""
+        path, homes = "/api/term/accounts", {"ve": self.home, "ana": self.hers}
+        mine = {"ve": ("willow", self.key, self.repo), "ana": ("heron", self.her_key, self.her_repo)}
+        private, window = {}, {}
+        for n, (who, (name, key, repo)) in enumerate(mine.items(), 1):
+            main, second = homes[who] / "claude", homes[who] / "accounts" / name        # both folders are this person's own
+            for at, mail in ((main, f"{who}-main@example.invalid"), (second, f"{name}@example.invalid")):
+                at.mkdir(parents=True, mode=0o700)
+                (at / ".credentials.json").write_text("{}")
+                (at / ".claude.json").write_text(json.dumps({
+                    "hasCompletedOnboarding": True, "oauthAccount": {"emailAddress": mail},
+                    "projects": {os.path.realpath(repo): {"hasTrustDialogAccepted": True}}}))
+            (homes[who] / "accounts.json").write_text(json.dumps({
+                "version": 1, "main": {"set": str(main)}, "default": "main", "repos": {key: name}, "talks": {},
+                "accounts": {name: {"id": str(n) * 16}}}))
+            private[who] = [key, name, f"{who}-main@", str(repo), os.path.realpath(repo), f'"{os.path.basename(repo)}"', str(n) * 16]
+            with mock.patch.dict(os.environ, CCBRIDGE_HOME=str(homes[who])):
+                window[who] = termauth.new_login(accounts=True)
+        states = lambda: [(h / "accounts.json").read_bytes() for h in homes.values()]     # noqa: E731
+        before = states()
+        for who, other in (("ve", "ana"), ("ana", "ve")):
+            (name, key, _), (others, theirs, _) = mine[who], mine[other]
+            use = lambda account, repo, **more: json.dumps({"account": account, "repos": [repo], **more}).encode()   # noqa: E731
+            own_id, their_id = private[who][-1], private[other][-1]
+            asked = [("GET", f"{path}?repo={theirs}", b"", 200),                   # 200, not 404: the list of the asker's own accounts
+                     ("POST", path, use(name, theirs), 200),                      # 200: each repository is answered for itself, here refused
+                     ("POST", path, use("main", theirs), 200),
+                     ("POST", path, use(name, theirs, confirm=name, id=own_id, jobs=[]), 200),
+                     ("POST", path, use("main", theirs, confirm="main", id="main", jobs=[]), 200),
+                     ("POST", path, use(others, theirs), 400),                    # the other's account is none
+                     ("POST", path, use(others, theirs, confirm=others, id=their_id, jobs=[]), 400)]
+            for kind, login in (("none", None), ("ordinary", True), ("window", window[who])):
+                for method, at, body, status in asked:
+                    want = 401 if login is None else 403 if login is True and method == "POST" else status
+                    with self.subTest(who=who, login=kind, method=method, body=body):
+                        st, doc = self.ask(who, at, method, body, login)
+                        self.assertEqual(st, want, doc)
+                        text = json.dumps(doc, ensure_ascii=False)
+                        self.assertEqual([x for x in private[other] if x in text], [])
+                        self.assertEqual(states(), before)
+                        if want == 200 and method == "GET":                       # and it is the real list, with this person's own
+                            self.assertEqual([x for x in private[who][:-1] if x not in text], [])
+                        elif want == 200:
+                            self.assertEqual([(r.get("done", False), bool(r["refused"])) for r in doc["repos"]], [(False, True)])
+            st, doc = self.ask(who, path, "POST", use(name, key), window[who])    # the same call about the asker's own is answered in full
+            self.assertEqual((st, doc["repos"][0]["key"], doc["repos"][0]["from"]), (200, key, name))
 
     def test_two_no_terminal_of_the_other_opens(self):
         script = sh("echo of-$PWD; exec /bin/cat")
@@ -280,7 +330,7 @@ class Private(TwoPeople):
         """What the store let a person see a moment ago stays open to them, and to nobody else; all other pages stay closed."""
         def ask(who, name):
             return self.ask(who, f"/api/run/run-{name}.json")
-        down = mock.patch.object(store_people, "shut", side_effect=store.StoreError("the store is down"))
+        down = mock.patch.object(store_people, "place", side_effect=store.StoreError("the store is down"))
         self.assertEqual([ask("ve", "ve")[0], ask("ana", "ve")[0], ask("ana", "all")[0]], [200, 403, 200])
         with down:
             for _ in range(3):                                                    # an open page asks on: it stays open

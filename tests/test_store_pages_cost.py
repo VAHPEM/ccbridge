@@ -124,6 +124,7 @@ def a_world(tmp_path, monkeypatch, up=None):
 
 @pytest.fixture
 def world(tmp_path, monkeypatch):
+    monkeypatch.setattr(orch_ident, "SEVERAL_S", 1e9)       # else asked again after 30 s, whichever page comes then: a slow machine counts one more
     with a_world(tmp_path, monkeypatch) as w:
         yield w
 
@@ -157,6 +158,8 @@ def ask(page, root):
 
 def cost(root, cold):
     out = {}
+    if not cold:
+        ask("runs.json", root)                      # its thread is another one than the last page's: it has its connection now
     for page in PAGES + LISTS:
         webwriter.stop_all()                        # runs.json is built for this request, not taken from the writer
         webruns.forget_plan_views()
@@ -250,6 +253,11 @@ def test_store_pages_cost_of_questions_is_fixed(world, capsys):
     grown = [(when, p, a[p], b[p]) for when, a, b in zip(("first", "again"), few, many) for p in a if b[p] > a[p]]
     assert grown == [], grown
     assert max(many[0].values()) <= MOST
-    there = db.admin("SELECT pid, backend_type, state, now() - backend_start, now() - state_change, left(query, 200) FROM pg_stat_activity "
-                     "WHERE datname = current_database() AND usename = 'factory_read'")
-    assert len(there) <= 3, there               # the two page threads', this one's
+    most, until = len(boardpages.LANES) + 1, time.monotonic() + 20      # the page threads', this one's
+    while True:                                             # one that was closed is listed until its server process has ended
+        there = db.admin("SELECT pid, backend_type, state, now() - backend_start, now() - state_change, left(query, 200) FROM pg_stat_activity "
+                         "WHERE datname = current_database() AND usename = 'factory_read'")
+        if len(there) <= most or time.monotonic() > until:
+            break
+        time.sleep(0.1)
+    assert len(there) <= most, there

@@ -5,7 +5,7 @@ const fs = require("fs");
 const path = require("path");
 
 const IDS = ["crumb", "phead", "nav", "tools", "ctl", "filter", "banner", "page"];
-const ATTR_OK = /^(class|id|role|title|href|type|value|target|rel|data-k|data-fixed|data-act|data-one|max|aria-label|aria-hidden|aria-expanded|aria-current|aria-selected|aria-haspopup|aria-modal|tabindex|disabled|placeholder|autocomplete|autocapitalize|spellcheck|enterkeyhint|aria-pressed|aria-controls|aria-activedescendant|viewBox|preserveAspectRatio|d)$/;
+const ATTR_OK = /^(class|id|role|title|href|type|value|target|rel|data-k|data-fixed|data-act|data-one|max|aria-label|aria-hidden|aria-expanded|aria-current|aria-selected|aria-haspopup|aria-modal|tabindex|disabled|placeholder|autocomplete|autocapitalize|spellcheck|enterkeyhint|aria-pressed|aria-checked|aria-controls|aria-activedescendant|viewBox|preserveAspectRatio|d)$/;
 
 /** Like the browser's NodeList: indexable, length, forEach, iterable; no map / filter. */
 class NodeList {
@@ -26,6 +26,7 @@ class Text {
   get textContent() { return this._v; }
   hasClass() { return false; }
   getAttribute() { return null; }
+  isEqualNode(o) { return o instanceof Text && this._v === o._v; }
 }
 
 class El {
@@ -53,6 +54,12 @@ class El {
   }
   removeAttribute(k) { if (Object.prototype.hasOwnProperty.call(this.attrs, k)) { delete this.attrs[k]; this._m(); } }
   getAttribute(k) { return Object.prototype.hasOwnProperty.call(this.attrs, k) ? this.attrs[k] : null; }
+  getAttributeNames() { return Object.keys(this.attrs); }
+  isEqualNode(o) {
+    const a = Object.keys(this.attrs), css = (e) => JSON.stringify(e.style);
+    return o instanceof El && this.tagName === o.tagName && a.length === Object.keys(o.attrs).length && a.every((k) => this.attrs[k] === o.attrs[k])
+      && css(this) === css(o) && this.childNodes.length === o.childNodes.length && Array.from(this.childNodes).every((c, i) => c.isEqualNode(o.childNodes[i]));
+  }
   get open() { return this._open; }
   set open(v) { const o = !!v; if (o !== this._open) { this._open = o; this.dispatch("toggle"); } }
   _adopt(n) {
@@ -163,7 +170,7 @@ function makeWin(hash) {
   return win;
 }
 
-/** routes: path -> {status, body (object or string), etag}; mutate freely between ticks. */
+/** routes: path -> {status, body (object or string), etag, headers (by their exact names)}; mutate freely between ticks. */
 function makeServer(routes) {
   const srv = { routes, log: [], down: false, handlers: {} };
   srv.fetch = async (p, opts) => {
@@ -179,7 +186,7 @@ function makeServer(routes) {
     const body = typeof r.body === "string" ? r.body : JSON.stringify(r.body);
     const etag = r.etag || '"' + require("crypto").createHash("sha1").update(body).digest("hex") + '"';
     if (r.status === 200 && inm === etag) return { status: 304, headers: { get: () => etag }, text: async () => "" };
-    return { status: r.status, headers: { get: (k) => (k.toLowerCase() === "etag" ? etag : null) }, text: async () => body };
+    return { status: r.status, headers: { get: (k) => (k.toLowerCase() === "etag" ? etag : (r.headers || {})[k] || null) }, text: async () => body };
   };
   /** /api/runs-delta.json made from the runs.json route, as ccbridge/webdelta.py answers it (a route of its own for the
    *  path wins). */
@@ -257,7 +264,7 @@ async function boot(opts) {
   const loadTerm = opts.term ? async () => ({ createTerm: (env) => { termEnv = env; return { host: doc.createElement("div"), show() {}, hide() {} }; } })
     : opts.loadTerm;
   const app = board.createApp({ loadTerm, document: doc, window: win, fetch: srv.fetch, setTimeout: timers.setTimeout,
-    clearTimeout: timers.clearTimeout, now: opts.now || (() => NOW), control: opts.control, home: opts.home, copy: opts.copy, loadPlans: opts.loadPlans, loadMachine: opts.loadMachine });
+    clearTimeout: timers.clearTimeout, now: opts.now || (() => NOW), control: opts.control, home: opts.home, copy: opts.copy, accounts: opts.accounts, accountsApi: opts.accountsApi, loadPlans: opts.loadPlans, loadMachine: opts.loadMachine });
   app.start();
   await settle();
   const $ = (id) => doc.getElementById(id);

@@ -52,8 +52,8 @@ def in_thread(work):
 
 
 class App:
-    def __init__(self, g, route=None, background=in_thread):
-        self.g, self.route, self.background = g, route, background     # `route`: a page asked for and not shown yet
+    def __init__(self, g, route=None, background=in_thread, ve=False):
+        self.g, self.route, self.background, self.ve = g, route, background, ve     # `route`: a page asked for and not shown yet; `ve`: `mint`
         self.state = deskapp.load_state()
         self.win = self.web = self.login = None
         self.busy = self.closing = self.on_link = self.pasting = self.loaded = False
@@ -207,7 +207,7 @@ class App:
         def work():
             try:
                 why = deskapp.ensure_board()
-                login = None if why else deskapp.mint(self.login)
+                login = None if why else deskapp.mint(self.login, self.ve)
             except Exception as e:  # noqa: BLE001 - whatever it is, the window shows it
                 why, login = f"{type(e).__name__}: {e}", None
             self.g.GLib.idle_add(self.started, why, login)
@@ -426,7 +426,7 @@ class App:
 def main(argv=(), g=None):
     """The window's process (`python -m ccbridge.deskapp_win [--route ROUTE]`, `deskapp.start_window`), until it is closed."""
     orchestrator.refuse_inside_worker()
-    route = argv[1] if len(argv) == 2 and argv[0] == "--route" else None
+    ve, route = deskapp.is_ve(), argv[1] if len(argv) == 2 and argv[0] == "--route" else None      # `is_ve`: while its starter is there
     if argv and not deskapp.is_route(route):
         sys.exit("ccbridge: usage: python -m ccbridge.deskapp_win [--route '#/...']")
     token = os.environ.get("XDG_ACTIVATION_TOKEN") or os.environ.get("DESKTOP_STARTUP_ID")
@@ -440,7 +440,7 @@ def main(argv=(), g=None):
         os.environ["DESKTOP_STARTUP_ID"] = token        # open window, which GNOME else does not bring to the front
     g.GLib.set_prgname(deskapp.APP_ID)    # the Wayland app id: GNOME groups the window under the launcher's icon
     g.GLib.set_application_name("ccbridge")
-    return App(g, route).run()
+    return App(g, route, ve=ve).run()
 
 
 if __name__ == "__main__":

@@ -4,7 +4,10 @@
    /api/eureka.json while it is mounted and visible, at no other time; with the shell's `feed` ({runs(), eureka(), poll()}: its own
    copy of the first and the last, `changed()` when they are new) these two are not read a second time. The address says what is shown: `follow` reads it again
    after a click, a history step and every poll. Words, names and links come from board_base / _data / _model.js.
-   Each panel is built again only when what it shows changed (`paint`), so focus, scroll and selection stay. Every text from the
+   Each panel is built again only when what it shows changed (`paint`), and then only what differs is put into it (`patch`): a row
+   that says the same stays the same element, so focus, selection and a half-written text stay. What the last KEEP views read is
+   remembered while the board's page lives (`last`; never on disk): the next visit draws it in the same turn and asks behind it.
+   A first visit draws what the runs say (`sketch`) and still bars for the numbers that are on their way. Every text from the
    data goes in with textContent, every link through safeHref. Styles: plans.css. Under node: `create(env)` for the tests. */
 (function () {
   "use strict";
@@ -13,7 +16,7 @@
   const B = node ? require("./board_base.js") : window.ccbBoard;
   const { runName, nodeName, nodeWord, statusWord, words, stripTitle, fmtTokens, fmtWhen, fmtAgo, fmtCtx, fmtInt, fmtPct, liveDur, shortHome,
     routeHash, runRoute, safeHref, planOf, isRunning, problemsOf, childrenOf, nodeLog, nodeDecisions, timelineItems, hasOwn } = B;
-  const POLL_MS = 2500, MAX_WAIT_MS = 30000, ROWS = 20, EVENTS = 12, DECISIONS = 8, DRAFT_MAX = 2000;
+  const POLL_MS = 2500, SOON_MS = 300, MAX_WAIT_MS = 30000, ROWS = 20, KEEP = 20, LATE_MS = 400, FADE_MS = 300, EVENTS = 12, DECISIONS = 8, DRAFT_MAX = 2000;
   const RUNS = "/api/runs-delta.json", PLANS = "/api/plans.json", EUREKA = "/api/eureka.json";
   const STATE = { working: "working", review: "in review", merging: "merging", merge: "ready", done: "finished", needs_you: "needs you",
     hold: "on hold", waiting: "waiting", dropped: "stopped" };
@@ -69,8 +72,8 @@
     const met = t.total ? (t.done === t.total ? "Every criterion is met." : t.done + " of " + t.total + " criteria are met.") : "";
     const open = t.reviews.reduce((a, r) => a + r.items.filter((x) => x.result === "open").length, 0);
     const say = { working: "Its worker is on it. ", review: "A second Claude reads the change (" + t.why + "). ", merging: "It is being merged now. ",
-      merge: t.why === "its orchestrator" ? "The work is done; its orchestrator merges it next. " : "The work is done, it has " + t.why + ". ",
-      done: t.why === "merged" ? "It is merged. " : "It is finished. ", needs_you: "It waits for your answer: " + t.why + " ",
+      merge: !t.why ? "The work is done. " : t.why === "its orchestrator" ? "The work is done; its orchestrator merges it next. " : "The work is done, it has " + t.why + ". ",
+      done: t.why === "merged" ? "It is merged. " : "It is finished. ", needs_you: t.why ? "It waits for your answer: " + t.why + " " : "It waits for your answer. ",
       hold: "It is on hold until its orchestrator starts it. ", waiting: t.why ? (/^(failed|its job)/.test(t.why) ? "It stands still: " : "It waits for ") + t.why + ". " : "It waits. ",
       dropped: "It was stopped for good. " }[t.state] || "";
     return (say + met + (open ? " " + count(open, "review finding") + " still open." : "")).trim();
@@ -86,7 +89,9 @@
     const doc = env.document, win = env.window;
     const now = () => (env.now ? env.now() : Date.now());
     let S = null, whose = "all";                   // Mine / All of the lists (`whoseSwitch`)
-    const fresh = (host, feed) => ({ host, feed: feed || null, timer: null, busy: false, again: false, errors: 0, route: null, hash: null, frame: "", panels: new Map(), cache: new Map(), held: null, memory: null,
+    let last = {};                                 // what the visit before leaves to the next one (`unmount`)
+    const STAYS = ["cache", "views", "runOf", "copies", "raw", "joined", "held", "memory", "n", "byId", "open", "more", "drafts", "first"];
+    const fresh = (host, feed) => ({ host, feed: feed || null, timer: null, busy: false, again: false, errors: 0, route: null, hash: null, frame: "", panels: new Map(), cache: new Map(), views: new Map(), waits: "", late: false, lateT: null, first: null, held: null, memory: null,
       raw: null, joined: null, copies: new WeakMap(), n: null, runOf: new Map(), byId: new Map(), plans: new Map(), sums: null, eureka: null, open: new Set(), tab: "criteria", pick: null, more: new Map(), text: "", filter: {},
       change: null, drafts: new Map(), said: "", scroll: null, narrow: false, dlg: null, off: [] });
 
@@ -113,6 +118,15 @@
     }
     const dot = (st) => deco("pl-dot pl-s-" + (hasOwn(STATE, st) ? st : "waiting"));
     const none = (text) => el("p", "pl-none", text);
+    /** "Loading…", but only when the view has waited LATE_MS for it: before that the empty place says enough. */
+    function wait() {
+      if (S.late) return none("Loading…");
+      const me = S;
+      if (me.lateT === null) me.lateT = env.setTimeout(() => { me.lateT = null; if (S === me) { me.late = true; render(); } }, LATE_MS);
+      return null;
+    }
+    /** A number that is on its way: a still bar, `w` as wide as what will stand there (plans.css). */
+    const gap = (w) => deco("pl-gapbar w" + w);
     const mono = (text, cls) => el("span", "pl-mono" + (cls ? " " + cls : ""), text);
     function bar(done, total) {
       const i = el("i");
@@ -128,7 +142,7 @@
     function cut(name, rows, first) {
       const n = S.more.get(name) || first;
       const left = rows.length - n;
-      return [rows.slice(0, n), left > 0 ? button("pl-more", "Show " + Math.min(left, 50) + " more of " + left, "more:" + name, () => { S.more.set(name, n + 50); render(); }) : null];
+      return [rows.slice(0, n), left > 0 ? button("pl-more", "Show " + Math.min(left, 50) + " more of " + left, "more:" + name, () => { S.more.set(name, (S.more.get(name) || first) + 50); render(); }) : null];
     }
     function pairs(list) {
       const dl = el("dl", "pl-kv");
@@ -166,21 +180,44 @@
     async function get(path) {
       const was = S.cache.get(path);
       const res = await env.fetch(path, { headers: was && was.etag ? { "If-None-Match": was.etag } : {}, cache: "no-store", credentials: "same-origin", redirect: "error" });
-      if (res.status === 304 && was) return was;
+      if (res.status === 304 && was) { was.at = now(); return was; }
+      const said = [200, 403, 404, 413].includes(res.status);      // another status says nothing about what is known: a failure
+      if (!said && was && was.status === 200) throw new Error("HTTP " + res.status);
       if (res.status !== 200 && !(res.status >= 400 && res.status < 500)) throw new Error("HTTP " + res.status);
       const text = await res.text();
       let json = null, status = res.status;
-      if (status === 200) { try { json = JSON.parse(text); } catch (e) { status = "bad"; } }
-      return { status, json, etag: res.headers && res.headers.get ? res.headers.get("ETag") : null };
+      if (status === 200) { try { json = JSON.parse(text); } catch (e) { if (was && was.status === 200) throw e; status = "bad"; } }
+      const head = (name) => (res.headers && res.headers.get ? res.headers.get(name) : null);
+      return { status, json, at: now(), etag: head("ETag"), kept: !!head("X-Ccbridge-As-Of") };
     }
     /** Read `path` into the cache; what is there keeps its identity while the server says nothing changed. */
     async function read(me, path, make) {
       const r = await get(path);
       const was = me.cache.get(path);
+      if (r.pending) me.soon = true;                           // a 304: git is still at work, as when this answer came
       if (S !== me || r === was || (was && r.status !== 200 && r.status === was.status)) return;       // a refusal has no ETag
       if (r.status === 200) learn(me, path, r.json);
+      const c = r.status === 200 && r.json && r.json.changes, had = was && was.value && was.value.changes;
+      if (c && c.pending) {                                    // git is still at work: the list that is there stays, and the page asks again soon
+        me.soon = r.pending = !r.kept;                         // a page kept for an outage: at the usual pace
+        if (had && !had.pending && (had.commit || null) === c.commit) r.json.changes = had;
+      }
       r.value = r.status === 200 && make ? make(r.json) : r.json;
       me.cache.set(path, r);
+      if (r.status === 403) {                                  // closed to this person: nothing else of it is shown again either
+        const id = decodeURIComponent(path.slice(path.lastIndexOf("/") + 1, -5));
+        for (const p of [planPath(id), taskPath(id), B.runApi(id)]) if (p !== path) me.cache.delete(p);
+      }
+      if (!was || r.status !== 200) render();                  // a first answer shows at once, not when the slowest is there
+    }
+    /** What the last KEEP views read stays in memory, everything else goes. */
+    function remember(me) {
+      const paths = wanted(), key = paths.join(" ");
+      me.views.delete(key);
+      me.views.set(key, paths);
+      while (me.views.size > KEEP) me.views.delete(me.views.keys().next().value);
+      const all = new Set([].concat(...me.views.values()));
+      for (const p of [...me.cache.keys()]) if (!all.has(p)) me.cache.delete(p);
     }
     /** A plan made with `plan new --run` has a run id that is not the task id its tasks name: these documents tell both. */
     function learn(me, path, json) {
@@ -248,10 +285,12 @@
       me.timer = null;
       if (doc.hidden) return;
       if (me.busy) { me.again = true; return; }
-      me.busy = true;
+      me.busy = true; me.soon = false;
       let ok = true;
       try {
+        const first = !me.n;
         await readRuns(me);
+        if (first && S === me && me.n) { resolve(); render(); }
         for (let round = 0, done = new Set(); round < 3 && S === me && me.n; round++) {       // a plan's answer names the task to read
           resolve();
           const paths = wanted().filter((p) => p && !done.has(p));
@@ -260,14 +299,14 @@
           const res = await Promise.allSettled(paths.map((p) => read(me, p, p.startsWith("/api/run/") ? B.normalizeGraph : p === EUREKA ? B.normalizeEureka : null)));
           if (res.some((r) => r.status === "rejected")) ok = false;
         }
-        if (S === me) for (const p of [...me.cache.keys()]) if (!wanted().includes(p)) me.cache.delete(p);
+        if (S === me && me.n) remember(me);
       } catch (e) { ok = false; }
       me.busy = false;
       if (S !== me) return;
       me.errors = ok ? 0 : me.errors + 1;
       follow();
       render();
-      if (!doc.hidden && me.timer === null) me.timer = env.setTimeout(tick, me.again ? 0 : Math.min(MAX_WAIT_MS, POLL_MS * Math.pow(2, me.errors)));
+      if (!doc.hidden && me.timer === null) me.timer = env.setTimeout(tick, me.again ? 0 : me.soon && ok ? SOON_MS : Math.min(MAX_WAIT_MS, POLL_MS * Math.pow(2, me.errors)));
       me.again = false;
     }
 
@@ -346,10 +385,48 @@
     function place() { const v = view(); return v.kind + ":" + (v.plan || v.task || ""); }
     /** The chosen row of a plan: the address's task (a review: the task it read), the clicked step, else the first to look at. */
     function chosen(v) {
-      const d = doc_(planPath(v.plan));
+      const d = planDoc(v.plan);
       if (!d) return null;
       if (v.task) return d.tasks.find((t) => t.id === v.task) || d.tasks.find((t) => t.reviews.some((x) => x.id === v.task)) || null;
-      return (S.pick && d.tasks.find((t) => keyOfRow(t) === S.pick || t.steps.includes(S.pick))) || firstTask(d.tasks);
+      const picked = S.pick && d.tasks.find((t) => keyOfRow(t) === S.pick || t.steps.includes(S.pick));
+      if (picked) return picked;
+      if (d.sketch) { const t = firstTask(d.tasks); S.first = t && { plan: v.plan, key: keyOfRow(t), state: null }; return t; }
+      // The answer may know better what needs a look first (a review that runs): the panel that is being read stays till its task moves on.
+      const f = S.first, held = f && f.plan === v.plan && d.tasks.find((t) => keyOfRow(t) === f.key);
+      if (held && (f.state === null || f.state === held.state)) { f.state = held.state; return held; }
+      if (f && f.plan === v.plan) S.first = null;
+      return firstTask(d.tasks);
+    }
+    /** The plan's answer; until it came, what the runs say of it. */
+    function planDoc(id) {
+      const d = doc_(planPath(id)), plan = S.byId.get(id), st = (S.cache.get(planPath(id)) || {}).status;
+      if (d || !plan || st) return d;
+      if (!S.sketch || S.sketch.of !== S.n || S.sketch.plan !== plan) S.sketch = { of: S.n, plan, d: sketch(plan) };
+      return S.sketch.d;
+    }
+    const BARE = { done: 0, total: null, worked: 0, tokens: 0, live: false, quiet: null, reviews: [], gap: true };
+    const STOOD = { failed_to_start: "failed to start", lost: "its job was lost", needs_orchestrator: "its orchestrator" };
+    const STANDS = { done: "done", abandoned: "dropped", running: "working", held: "hold", review: "merge" };
+    /** One run as a row of a plan. */
+    function rowOf(t, steps) {
+      const st = t.open && B.needsByRun(S.n.needs).has(t.id) ? "needs_you" : hasOwn(STANDS, t.status) ? STANDS[t.status] : "waiting";
+      return Object.assign({}, BARE, { id: t.id, steps, ref: t.ref ? (planOf(t) ? t.ref.slice(t.ref.lastIndexOf(".") + 1) : t.ref) : "", title: t.title, repo: t.project, state: st,
+        why: st === "waiting" ? STOOD[t.status] || t.queued_reason || t.after_req || "a free place" : "", done: t.done || 0, total: t.total, model: t.model, model_why: t.modelWhy });
+    }
+    /** /api/plan/<id>.json as far as runs.json tells it: titles, states, steps, times. `gap`: this row's numbers are not known yet. */
+    function sketch(plan) {
+      const of = new Map(B.tasksOfPlan(S.n.runs, plan).filter((t) => t.kind !== "review").map((t) => [t.id, t])), at = new Map(), tasks = [];
+      const steps = [...new Set(Object.keys(plan.steps).concat(Object.keys(plan.links)))].filter((k) => !k.includes("."));
+      for (const k of steps) {
+        const tied = [].concat(plan.links[k] || []).map((id) => of.get(id)).filter(Boolean);       // one task as text, or a list
+        if (!tied.length) tasks.push(Object.assign({}, BARE, { id: null, steps: [k], ref: plan.steps[k] || k, title: "", repo: plan.project, state: "waiting", why: "" }));
+        for (const t of tied) {
+          if (at.has(t.id)) at.get(t.id).push(k);
+          else { at.set(t.id, [k]); tasks.push(rowOf(t, at.get(t.id))); }
+        }
+      }
+      for (const t of of.values()) if (!at.has(t.id)) tasks.push(rowOf(t, []));
+      return { sketch: true, id: plan.id, tasks };
     }
     const graph = (id) => (id ? S.cache.get(B.runApi(id)) || null : null);
     const okGraph = (id) => { const g = graph(id); return g && g.status === 200 ? g.value : null; };
@@ -363,10 +440,46 @@
       const act = doc.activeElement, key = act && act.getAttribute && within(act, p.node) ? act.getAttribute("data-k") : null;
       const sel = key && act.tagName === "TEXTAREA" ? [act.selectionStart, act.selectionEnd] : null;
       p.deps = deps;
-      p.node.replaceChildren(...[].concat(build()).flat().filter(Boolean));
-      if (key === null) return;
+      patch(p.node, [].concat(build()).flat().filter(Boolean));
+      if (key === null || within(doc.activeElement, p.node)) return;
       const to = find(p.node, key);
       if (to && to.focus) { to.focus({ preventScroll: true }); if (sel && to.setSelectionRange) to.setSelectionRange(sel[0], sel[1]); }
+    }
+    const FORM = ["BUTTON", "SELECT", "TEXTAREA", "INPUT"];
+    const keyOf = (n) => (n.getAttribute ? n.getAttribute("data-k") : null);
+    const css = (n) => (n.style ? [n.style.width, n.style.height].join() : "");
+    /** Do two nodes say the same, what stands in their fields included? */
+    function same(a, b) {
+      if (!a.isEqualNode(b)) return false;
+      if (!a.querySelectorAll) return true;
+      const of = (n) => (FORM.includes(n.tagName) ? [n] : Array.from(n.querySelectorAll("select, textarea, input"))).map((x) => x.value).join("\n");
+      return of(a) === of(b);
+    }
+    /** `was` made to say what `is` says, or `is` itself where that cannot be done in place (another thing, a control with its handler). */
+    function turn(was, is) {
+      if (!was) return is;
+      if (same(was, is)) return was;
+      if (was.nodeType !== 1 || is.nodeType !== 1 || was.tagName !== is.tagName || keyOf(was) !== keyOf(is) || FORM.includes(is.tagName) || css(was) !== css(is)) return is;
+      for (const k of was.getAttributeNames()) if (is.getAttribute(k) === null) was.removeAttribute(k);
+      for (const k of is.getAttributeNames()) if (k !== "style" && was.getAttribute(k) !== is.getAttribute(k)) was.setAttribute(k, is.getAttribute(k));
+      patch(was, Array.from(is.childNodes));
+      return was;
+    }
+    /** Give `box` the children `kids` and touch only what differs: rows are found again by their `data-k`, others by their place. */
+    function patch(box, kids) {
+      const old = Array.from(box.childNodes), next = kids.slice();
+      let a = 0, z = 0;
+      while (a < old.length && a < kids.length && same(old[a], kids[a])) { next[a] = old[a]; a++; }
+      while (z < old.length - a && z < kids.length - a && same(old[old.length - 1 - z], kids[kids.length - 1 - z])) { next[kids.length - 1 - z] = old[old.length - 1 - z]; z++; }
+      const mid = old.slice(a, old.length - z), named = new Map(mid.filter(keyOf).map((n) => [keyOf(n), n])), plain = mid.filter((n) => !keyOf(n));
+      for (let i = a; i < kids.length - z; i++) {
+        const k = keyOf(kids[i]), was = k ? named.get(k) : plain.shift();
+        if (k) named.delete(k);
+        next[i] = turn(was, kids[i]);
+      }
+      const stay = new Set(next);
+      for (const n of old) if (!stay.has(n)) box.removeChild(n);
+      next.forEach((n, i) => { const here = box.childNodes[i] || null; if (here !== n) box.insertBefore(n, here); });
     }
     function within(n, box) { for (let i = 0; n && i < 200; i++, n = n.parentNode) if (n === box) return true; return false; }
     function find(root, key) { return Array.from(root.querySelectorAll(".pl-k, a, button, input, select, textarea")).find((x) => x.getAttribute("data-k") === key) || null; }
@@ -389,11 +502,24 @@
       const slot = headSlot();
       if (slot) slot.replaceChildren();
       S.host.replaceChildren(make());
+      const v = view(), knew = key === "ref" || S.cache.has(v.kind === "list" ? PLANS : v.plan ? planPath(v.plan) : taskPath(v.task));
+      if (!knew) fadeIn();
+    }
+    /** The one motion (shell.css), for a view that is opened for the first time: once, and gone before a poll could add a row to it. */
+    function fadeIn() {
+      const nodes = [...S.panels].filter(([name]) => name !== "head" && name !== "lhead").map(([name, p]) => [p.node, name === "open" || name === "tasks" ? "m-list" : "m-in"]);
+      for (const [e, cls] of nodes) e.className += " " + cls;
+      const timer = env.setTimeout(() => { for (const [e, cls] of nodes) e.className = e.className.split(" ").filter((c) => c !== cls).join(" "); }, FADE_MS);
+      S.off.push(() => env.clearTimeout(timer));
     }
     function render() {
       if (!S) return;
       S.minute = Math.floor(now() / 60000);
-      const v = view(), r = S.route;
+      const v = view(), r = S.route, waits = v.kind + ":" + wanted().join(" ");
+      if (S.waits !== waits) {
+        Object.assign(S, { waits, late: false });
+        if (S.lateT !== null) { env.clearTimeout(S.lateT); S.lateT = null; }
+      }
       const m = S.n && (r.view === "plan" || r.view === "run") && !S.byId.has(r.id) ? B.refMatches(r, S.n.runs, S.byId) : null;
       const page = () => el("div", "plans");
       if (m && m.length !== 1) {
@@ -414,7 +540,12 @@
     /** With more than one person: is this plan or task somebody else's? Then nothing here acts on it. */
     const theirs = (run) => !!(S.n && S.n.me && run && run.person && run.person !== S.n.me.id);
     const mayShow = (run) => whose === "all" || !theirs(run);
-    const trouble = () => (S.errors ? el("p", "pl-warn", "The board's server does not answer. What you see may be old; the next try comes by itself.") : null);
+    /** The server does not answer: since when what stands here stands. */
+    function trouble() {
+      if (!S.errors) return null;
+      const at = wanted().map((p) => S.cache.get(p)).filter((x) => x && x.status === 200 && x.at).map((x) => x.at);
+      return el("p", "pl-warn", "The board's server does not answer. " + (at.length ? "This page is old: it shows what was known at " + new Date(Math.min(...at)).toLocaleTimeString() : "What you see may be old") + "; the next try comes by itself.");
+    }
 
     // ---- one plan (or a task alone)
     function renderPlan(v, page) {
@@ -434,31 +565,32 @@
         return p;
       });
       const plan = S.byId.get(v.plan) || null, run = v.task ? S.byId.get(v.task) || null : null;
-      const d = alone ? null : doc_(planPath(v.plan));
+      const d = alone ? null : planDoc(v.plan);
       const row = alone ? null : chosen(v);
       const id = v.task || (row && row.id);
       const t = id ? doc_(taskPath(id)) : null;
       const top = alone ? run : plan;
-      const facts = alone ? t : d;
-      paint("head", [top, S.errors, S.minute, S.n, alone && graph(v.task)], () => head(top, S.route.project, alone ? v.task : v.plan));
+      const facts = alone ? t : d && !d.sketch ? d : null;
+      paint("head", [top, S.errors, S.minute, S.n, S.late, alone && graph(v.task)], () => head(top, S.route.project, alone ? v.task : v.plan));
       if (!alone) {
         const missing = (S.cache.get(planPath(v.plan)) || {}).status;
-        const wait = () => none(missing && missing !== 200 ? "This plan's facts could not be read (" + missing + ")." : "Loading…");
-        paint("stages", [d], () => (d ? stages(d.tasks).map(stage) : []));
-        paint("tasks", [d, missing, row && keyOfRow(row), S.more.get("tasks")], () => (d ? taskTable(d, row, plan) : wait()));
-        const pg = graph(v.plan);
+        const nothing = () => (missing && missing !== 200 ? none("This plan's facts could not be read (" + missing + ").") : wait());
+        paint("stages", [d], () => (d ? stages(d.tasks).filter((g) => !d.sketch || g.key !== "dropped").map((g) => stage(g, d.sketch)) : []));
+        const pg = graph(v.plan);                               // the waves of the steps come from it
+        paint("tasks", [d, pg, missing, S.late, row && keyOfRow(row), S.more.get("tasks")], () => (d ? taskTable(d, row, plan) : nothing()));
         paint("waves", [d, pg, row && keyOfRow(row)], () => (d ? wavesPart(d, row, plan) : []));
         paint("record", [plan, pg, openKeys("record"), openKeys("n:" + v.plan), openKeys("e:" + v.plan), S.n && S.n.needs, S.minute], () => record(plan, v.plan, pg));
       }
-      const shown = id && t ? (v.task && row && v.task !== row.id ? t.row : Object.assign({}, row || {}, t.row, row ? { ref: row.ref || t.row.ref, steps: row.steps } : {})) : row;
+      const seen = id && S.byId.get(id), quick = seen && !(S.cache.get(taskPath(id)) || {}).status ? rowOf(seen, []) : null;     // the runs know it, its answer is on its way
+      const shown = id && t ? (v.task && row && v.task !== row.id ? t.row : Object.assign({}, row || {}, { gap: false }, t.row, row ? { ref: row.ref || t.row.ref, steps: row.steps } : {})) : row && (!id || row.id === id) ? row : quick;
       const stepOf = row && !alone ? row.steps.join() : "";
-      paint("task", [shown && JSON.stringify([shown.id, shown.state, shown.why]), t, graph(id), stepOf, stepOf && graph(v.plan), S.tab, openKeys("n:"), openKeys("e:"), openKeys("full"), id && S.byId.get(id),
+      paint("task", [shown && JSON.stringify([shown.id, shown.state, shown.why, shown.gap, shown.done, shown.total]), t, graph(id), stepOf, stepOf && graph(v.plan), S.tab, S.late, openKeys("n:"), openKeys("e:"), openKeys("full"), id && S.byId.get(id),
         S.tab === "details" && S.minute, S.n && S.n.needs, (S.cache.get(taskPath(id || "")) || {}).status],
       () => detail(shown, id, t, v));
       const project = top ? top.project : S.route.project;
       paint("others", [S.n && S.n.runs, S.n && S.n.repos, project, v.plan, S.more.get("others")], () => (S.n ? othersPart(project, v.plan) : []));
-      paint("events", [facts, S.more.get("events"), new Date(now()).toDateString()], () => events(facts));
-      paint("decisions", [facts, top && theirs(top), S.change, S.said, S.more.get("decisions"), openKeys("d:")], () => decisions(facts, top));
+      paint("events", [facts, S.late, S.more.get("events"), new Date(now()).toDateString()], () => events(facts));
+      paint("decisions", [facts, S.late, top && theirs(top), S.change, S.said, S.more.get("decisions"), openKeys("d:")], () => decisions(facts, top));
     }
     const openKeys = (pre) => [...S.open].filter((k) => k.startsWith(pre)).sort().join("|");
 
@@ -468,7 +600,7 @@
       const bits = run ? [(run.kind === "plan" ? "Started " : "Created ") + (fmtWhen(run.created, now()) || "–"), run.kind === "plan" && run.owner ? "run by " + run.owner : "",
         run.open ? "" : statusWord(run) + (run.finished ? " " + fmtWhen(run.finished, now()) : "")].filter(Boolean).join(", ") : "";
       const kids = [link("#/plans", "", "Plans"), deco("pl-sep", "/"), tip(link(routeHash({ view: "repo", project: p, tab: "runs" }), "", p), run && run.repo ? shortHome(run.repo) : folder(p)), deco("pl-sep", "/"),
-        tip(el("h1", "", run ? stripTitle(run.title) : g && g.title ? g.title : S.n ? "Not in the records" : "Loading…"), id)];
+        tip(el("h1", "", run ? stripTitle(run.title) : g && g.title ? g.title : S.n ? "Not in the records" : wait() ? "Loading…" : ""), id)];
       if (run && run.ref) kids.push(mono(run.ref.replace(".", " · "), "pl-mu"));
       if (bits) kids.push(el("span", "pl-mu", bits));
       if (run && run.orphan) kids.push(tip(el("span", "pl-chip", "no owner"), adoptHint(run)));
@@ -480,13 +612,14 @@
       return kids.concat(trouble());
     }
     const adoptHint = (r) => "its owner is gone; another orchestrator of this repository takes it over with: ccbridge plan adopt " + r.id + ' --why "..."';
-    function stage(g) {
-      return el("div", "pl-stage", el("div", "", el("b", "", String(g.n)), el("span", "", g.name)), deco("pl-line-" + g.key), tip(el("p", "", g.what), g.what));
+    function stage(g, open) {
+      return el("div", "pl-stage", el("div", "", el("b", "", open ? gap(0) : String(g.n)), el("span", "", g.name)), deco("pl-line-" + g.key), open ? el("p", "", gap(8)) : tip(el("p", "", g.what), g.what));
     }
-    /** (task) -> the wave its step names in the plan's record, else null. */
+    /** (task) -> the wave its step names in the plan's record (before it came: in the list's answer, when that is kept), else null. */
     function waves(plan) {
       const lay = okGraph(plan ? plan.id : "");
-      const wave = new Map(lay ? problemsOf(lay).map((n) => [n.id, B.parseWave(n.title)]) : []);
+      const row = lay || !plan ? null : ((doc_(PLANS) || {}).plans || []).find((p) => p.id === plan.id);
+      const wave = new Map(lay ? problemsOf(lay).map((n) => [n.id, B.parseWave(n.title)]) : Object.entries((row && row.waves) || {}));
       return (t) => { const w = t.steps.map((s) => wave.get(s)).find((x) => x !== null && x !== undefined); return w === undefined ? null : w; };
     }
     /** A link that chooses task `t` of the plan `d` in place. */
@@ -496,7 +629,7 @@
       a.addEventListener("click", (ev) => {
         if (ev.metaKey || ev.ctrlKey || ev.shiftKey || ev.altKey || (ev.button || 0) !== 0) return;       // a new tab: the browser's own way
         ev.preventDefault();
-        pick(t, href);
+        pick(t, a.getAttribute("href"));
       });
       return a;
     }
@@ -510,7 +643,7 @@
       return [el("div", "pl-ph", el("h2", "", "Waves"), el("span", "pl-mu", "one column can run side by side, the next one waits for it")), el("div", "pl-waves", order.map((w) => el("div", "pl-wave",
         el("h3", "", w === null ? "Without a wave" : "Wave " + w), cols.get(w).map((t) => {
           const a = taskLink(d, t, "pl-box", "w:", row === t);
-          a.append(el("span", "pl-name", t.ref ? mono(t.ref + " ") : null, el("span", "", t.title)), el("small", "", dot(t.state), stateWord(t)));
+          a.append(el("span", "pl-name", t.ref ? mono(t.ref + " ") : null, el("span", "", t.title || gap(8))), el("small", "", dot(t.state), stateWord(t)));
           return tip(a, t.title + (t.why ? "\n" + t.why : ""));             // one line each: the whole title in the tooltip and in the table
         }))))];
     }
@@ -526,14 +659,14 @@
       const headRow = attr(el("div", "pl-row pl-hrow", ...["No.", "Task", "Repository", "State", "Criteria met", "Worked", "Tokens", "Reviews"].map((x) => el("span", "", x))), { "aria-hidden": "true" });
       const of = waves(plan);
       const [rows, more] = cut("tasks", d.tasks, 60);
-      const out = [el("div", "pl-ph", el("h2", "", "Tasks"), el("span", "pl-mu", count(d.tasks.length, "task") + " · worked " + worked(d.worked) + " · " + (d.tokens ? fmtTokens(d.tokens) + " tokens · " : "") + count(d.reviews, "review"))), headRow];
+      const out = [el("div", "pl-ph", el("h2", "", "Tasks"), el("span", "pl-mu", count(d.tasks.length, "task") + (d.sketch ? "" : " · worked " + worked(d.worked) + " · " + (d.tokens ? fmtTokens(d.tokens) + " tokens · " : "") + count(d.reviews, "review")))), headRow];
       for (const t of rows) {
         const w = of(t), a = taskLink(d, t, "pl-row", "t:", row === t);
         const st = stateWord(t);
-        a.append(mono(t.ref || "–", "pl-no"), el("span", "pl-name", t.title, w !== null ? el("small", "", "wave " + w) : null, t.model ? tip(el("small", "", t.model), t.model_why) : null), el("span", "pl-repo", t.repo),
+        a.append(mono(t.ref || "–", "pl-no"), el("span", "pl-name", t.title || gap(8), w !== null ? el("small", "", "wave " + w) : null, t.model ? tip(el("small", "", t.model), t.model_why) : null), el("span", "pl-repo", t.repo),
           tip(el("span", "pl-state", dot(t.state), el("span", "", st, quiet(t) ? el("small", "pl-quiet", quiet(t)) : null)), t.why),
-          el("span", "pl-crit", bar(t.done, t.total), mono(t.total ? t.done + "/" + t.total : "–")), el("span", "pl-num", el("em", "", "worked "), mono(worked(t.worked))),
-          el("span", "pl-num", el("em", "", "tokens "), mono(used(t))), el("span", "pl-num", el("em", "", "reviews "), mono(String(t.reviews.length))));
+          el("span", "pl-crit", bar(t.done, t.total), mono(t.total ? t.done + "/" + t.total : "–")), el("span", "pl-num", el("em", "", "worked "), t.gap ? gap(3) : mono(worked(t.worked))),
+          el("span", "pl-num", el("em", "", "tokens "), t.gap ? gap(2) : mono(used(t))), el("span", "pl-num", el("em", "", "reviews "), t.gap ? gap(1) : mono(String(t.reviews.length))));
         out.push(a);
       }
       if (!rows.length) out.push(none("No tasks yet."));
@@ -553,8 +686,8 @@
       const run = id ? S.byId.get(id) || null : null, g = okGraph(id), gs = graph(id);
       if (!t && !g) {
         const st = id && (S.cache.get(taskPath(id)) || {}).status;
-        if (!id && v.kind === "plan") return none(doc_(planPath(v.plan)) ? "This plan has no tasks yet." : "Loading…");
-        return st && st !== 200 && S.n ? [el("h2", "", "Not in the records"), none("No plan or task has the id " + id + ".")] : none("Loading…");
+        if (!id && v.kind === "plan") return planDoc(v.plan) ? none("This plan has no tasks yet.") : wait();
+        return st && st !== 200 && S.n ? [el("h2", "", "Not in the records"), none("No plan or task has the id " + id + ".")] : wait();
       }
       const title = t ? t.title : g.title;
       const review = !!((run && run.kind === "review") || (d && d.review_of));
@@ -566,9 +699,11 @@
       if (!id) return out.concat(stepPart(t, v));
       const open = g ? g.questions.length : 0, n = { criteria: t && t.total !== null ? t.done + "/" + t.total : null, changes: d && d.changes && d.changes.count, talk: d && (d.talk.length + open),
         reviews: t && t.reviews.length };
+      const coming = !d && !(S.cache.get(taskPath(id)) || {}).status;
       const tabs = attr(el("div", "pl-tabs"), { role: "tablist", "aria-label": "Views" });
       TABS.forEach(([k, name], i) => {
         const b = button(k === S.tab ? "on" : "", name + (n[k] ? " " + n[k] : ""), "tab:" + k, () => { S.tab = k; render(); }, { role: "tab", "aria-selected": k === S.tab, tabindex: k === S.tab ? 0 : -1 });
+        if ((coming && (k === "changes" || k === "talk" || k === "reviews")) || (k === "changes" && d && d.changes && d.changes.pending)) b.append(el("span", "", " ", gap(1)));
         b.addEventListener("keydown", (ev) => {
           const j = ev.key === "ArrowRight" ? i + 1 : ev.key === "ArrowLeft" ? i - 1 : ev.key === "Home" ? 0 : ev.key === "End" ? TABS.length - 1 : null;
           if (j === null) return;
@@ -581,20 +716,19 @@
         tabs.append(b);
       });
       const body = attr(el("div", "pl-view"), { role: "tabpanel", "aria-label": TABS.find((x) => x[0] === S.tab)[1] });
-      const wait = none("Loading…");
-      if (S.tab === "criteria") body.append(...(g ? criteria(id, run, g, d ? d.from : {}) : [noGraph(gs)]));
-      else if (S.tab === "changes") body.append(...(d ? changes(d.changes) : [wait]));
-      else if (S.tab === "talk") body.append(...(d ? talk(d, g, run) : [wait]));
-      else if (S.tab === "reviews") body.append(...(t ? reviews(t, run) : [wait]));
+      if (S.tab === "criteria") body.append(...(g ? criteria(id, run, g, d ? d.from : {}) : !gs && t ? criteriaGap(t.total) : [noGraph(gs)].filter(Boolean)));
+      else if (S.tab === "changes") body.append(...(d && !(d.changes && d.changes.pending) ? changes(d.changes) : [wait()].filter(Boolean)));
+      else if (S.tab === "talk") body.append(...(d ? talk(d, g, run) : [wait()].filter(Boolean)));
+      else if (S.tab === "reviews") body.append(...(t ? reviews(t, run) : [wait()].filter(Boolean)));
       else if (S.tab === "timeline") body.append(...timeline(d, g));
       else body.append(...details(t, run, d, id));
       out.push(tabs, body);
       if (t) {
         const found = t.reviews.reduce((a, r) => a + r.findings, 0), fixed = t.reviews.reduce((a, r) => a + r.fixed, 0);
-        const fact = (k, x) => tip(el("div", "", el("span", "", k), el("b", "", x)), x);
-        out.push(el("div", "pl-facts", fact("Worked", worked(t.worked)), fact("Tokens", used(t)),
-          fact("Review findings", !found ? "none" : found === fixed ? fixed + " fixed" : fixed + " of " + found + " fixed"),
-          fact(t.state === "done" || t.state === "dropped" ? "Ended" : "Waits for", t.state === "done" || t.state === "dropped" ? (run && run.finished ? fmtWhen(run.finished, now()) : "–") : t.state === "working" ? "its worker" : t.state === "merging" ? "the merge" : t.why || "–")));
+        const fact = (k, x) => tip(el("div", "", el("span", "", k), el("b", "", x === null ? gap(3) : x)), x);
+        out.push(el("div", "pl-facts", fact("Worked", t.gap ? null : worked(t.worked)), fact("Tokens", t.gap ? null : used(t)),
+          fact("Review findings", t.gap ? null : !found ? "none" : found === fixed ? fixed + " fixed" : fixed + " of " + found + " fixed"),
+          fact(t.state === "done" || t.state === "dropped" ? "Ended" : "Waits for", t.state === "done" || t.state === "dropped" ? (run && run.finished ? fmtWhen(run.finished, now()) : "–") : t.state === "working" ? "its worker" : t.state === "merging" ? "the merge" : t.why || (t.gap ? null : "–"))));
       }
       if (v.kind === "plan" && t && t.steps.length) {
         out.push(fold("pl-fold", t.steps.map((s) => nodeName(S.byId.get(v.plan), s)).join(", ") + " in the plan", "n:step"));
@@ -605,7 +739,7 @@
     /** The plan's own step(s) behind a row: decision marker, warning, note, record. */
     function stepPart(t, v) {
       const g = okGraph(v.plan);
-      if (!g) return [none("Loading…")];
+      if (!g) return [wait()];
       const out = [];
       for (const s of t.steps) {
         const n = g.nodes.find((x) => x.id === s);
@@ -620,7 +754,7 @@
     }
     function noGraph(gs) {
       const st = gs && gs.status;
-      return none(!st ? "Loading…" : st === 404 ? "The criteria appear once its worker has started." : st === 413 ? "Its record is too large to show here." : "Its record could not be read (" + st + "); the next try comes by itself.");
+      return !st ? wait() : none(st === 404 ? "The criteria appear once its worker has started." : st === 413 ? "Its record is too large to show here." : "Its record could not be read (" + st + "); the next try comes by itself.");
     }
     const mark = (st) => ({ done: ["ok", "✓"], verified: ["ok", "✓"], in_progress: ["run", "●"], pending_verification: ["run", "◐"], dead_end: ["bad", "✕"], blocked: ["bad", "!"], inconclusive: ["bad", "?"],
       abandoned: ["mu", "–"], superseded: ["mu", "–"] }[st] || ["mu", "○"]);
@@ -651,6 +785,10 @@
       const dec = nodeDecisions(g, n.id, now());
       if (dec.length) out.push(log(dec));
       return out.length ? out : [none("Nothing recorded yet.")];
+    }
+    /** The criteria before their record came: as many rows as the runs count, each as high as a criterion of one line. */
+    function criteriaGap(total) {
+      return Array.from({ length: Math.min(total || 3, 12) }, () => el("div", "pl-node pl-wait", gap(1), gap(2), gap(8), gap(2)));
     }
     function criteria(id, run, g, from) {
       const list = problemsOf(g), seen = new Set(list.map((p) => p.id)), out = [];
@@ -698,7 +836,7 @@
       });
     }
     function timeline(d, g) {
-      const out = d ? d.events.map((e) => eventRow(e, false)) : [none("Loading…")];
+      const out = d ? d.events.map((e) => eventRow(e, false)) : [wait()].filter(Boolean);
       if (d && !d.events.length) out.push(none("Nothing has happened yet."));
       const n = g ? timelineItems(g).length : 0;
       if (n) { out.push(fold("pl-fold", "Full record, oldest first (" + n + ")", "full")); if (S.open.has("full")) out.push(...fullRecord(g)); }
@@ -723,14 +861,14 @@
     }
     function events(d) {
       const out = [el("div", "pl-ph", el("h2", "", "What happened"), el("span", "pl-mu", "newest first"))];
-      if (!d) return out.concat(none("Loading…"));
+      if (!d) return out.concat(wait());
       const [rows, more] = cut("events", d.events, EVENTS);
       return out.concat(rows.length ? rows.map((e) => eventRow(e, true)) : none("Nothing yet."), more);
     }
     function decisions(d, top) {
       const not = theirs(top);
       const out = [el("div", "pl-ph", el("h2", "", not ? "Decided for " + top.person : "Decided for you"), el("span", "pl-mu", not ? "only " + top.person + " changes them" : "change any of them here"))];
-      if (!d) return out.concat(none("Loading…"));
+      if (!d) return out.concat(wait());
       const [rows, more] = cut("decisions", d.decisions, DECISIONS);
       for (const x of rows) {
         const key = "d:" + x.run + ":" + x.at + ":" + x.kind + ":" + x.text.slice(0, 40), on = S.change === key;
@@ -746,17 +884,19 @@
     }
     /** The board never writes to a session: it makes the message, Ve pastes it to the plan's orchestrator. */
     function changeForm(x, top, key) {
-      const draft = () => S.drafts.get(key) || "";            // kept per decision while the page is mounted
+      const draft = () => S.drafts.get(key) || "";            // kept per decision while the board's page lives
       const a = attr(el("textarea"), { "data-k": "draft", rows: 3, "aria-label": "What should happen instead", placeholder: "What should happen instead" });
       a.value = draft();
       a.addEventListener("input", () => { S.drafts.set(key, a.value.slice(0, DRAFT_MAX)); });
-      const text = () => "Please change a decision in “" + (top ? stripTitle(top.title) : "") + "”" + (x.ref && x.ref !== "Plan" ? " (" + x.ref + ", " + x.run + ")" : " (" + x.run + ")") + ".\nDecided: " + x.text + "\nInstead: " + draft().trim();
+      const plan = () => (top && S.byId.get(top.id)) || top;       // at the click: this form outlives a new title and a new owner
+      const text = () => "Please change a decision in “" + (top ? stripTitle(plan().title) : "") + "”" + (x.ref && x.ref !== "Plan" ? " (" + x.ref + ", " + x.run + ")" : " (" + x.run + ")") + ".\nDecided: " + x.text + "\nInstead: " + draft().trim();
       const done = (t) => { if (S) { S.said = t; render(); } };
       const project = top ? top.project : null;
-      return el("div", "pl-change", a, el("div", "", button("pl-btn", "Copy the message", "copy", () => {
+      return attr(el("div", "pl-change", a, el("div", "", button("pl-btn", "Copy the message", "copy", () => {
         if (!draft().trim()) { done("Write first what should happen instead."); return; }
-        Promise.resolve().then(() => env.copy(text())).then(() => done("Copied. Paste it to the orchestrator" + (top && top.owner ? " (" + top.owner + ")" : "") + "."), () => done("The browser did not allow copying."));
-      }), link(routeHash({ view: "terminal", term: project }), "", "Open the Terminal"), attr(el("span", "pl-mu", S.said), { role: "status" })));
+        const msg = text(), to = plan();
+        Promise.resolve().then(() => env.copy(msg)).then(() => done("Copied. Paste it to the orchestrator" + (to && to.owner ? " (" + to.owner + ")" : "") + "."), () => done("The browser did not allow copying."));
+      }), link(routeHash({ view: "terminal", term: project }), "", "Open the Terminal"), attr(el("span", "pl-mu", S.said), { role: "status" }))), { "data-k": "form:" + key });
     }
 
     // ---- the plan's own record: its facts, steps and full timeline
@@ -801,7 +941,7 @@
       paint("lhead", [v.project, S.errors, folder(v.project), S.n && S.n.me, whose], () => listHead(v));
       const f = find(S.panels.get("lhead").node, "filter");
       if (f && typed(f.value) !== S.text) f.value = S.text;           // the address changed (Back, a link)
-      if (!n) { paint("open", [null], () => none("Loading…")); return; }
+      if (!n) { paint("open", [null, S.late], wait); return; }
       const q = S.text;
       const plans = (v.project ? B.plansOf(n.runs, v.project, n.repos) : n.runs.filter((r) => r.kind === "plan")).filter((r) => mayShow(r) && B.matchText([r.title, r.id, r.ref, r.project, r.owner], q));
       const by = new Map(((sums && sums.value && sums.value.plans) || []).map((x) => [x.id, x]));
@@ -827,7 +967,8 @@
       f.addEventListener("input", () => { S.text = typed(f.value); S.more.clear(); refilter(); });
       return [v.project ? [link("#/plans", "", "Plans"), deco("pl-sep", "/"), tip(el("h1", "", v.project), folder(v.project))] : el("h1", "", "Plans"), el("span", "pl-gap"), S.n && S.n.me ? whoseSwitch() : null, f, trouble()];
     }
-    function strip(sum) {
+    function strip(sum, open) {
+      if (open) return el("span", "pl-strip", deco("pl-cells"), el("small", "", gap(8)));
       const cells = deco("pl-cells");
       if (sum) for (const st of ORDER) for (let i = 0; i < Math.min(sum.counts[st] || 0, 60); i++) cells.append(el("i", "pl-s-" + st));
       const text = sum ? ORDER.filter((st) => sum.counts[st]).map((st) => sum.counts[st] + " " + STATE[st]).join(", ") : "";
@@ -839,12 +980,12 @@
       out.push(attr(el("div", "pl-prow pl-hrow", ...["No.", "Plan", "Tasks", "Worked", "Tokens", "Reviews", title === "Open plans" ? "Started" : "Ended"].map((x) => el("span", "", x))), { "aria-hidden": "true" }));
       const [rows, more] = cut(name, list, ROWS), needs = B.needsByRun(n.needs);
       for (const r of rows) {
-        const s = by.get(r.id), asks = (needs.get(r.id) || 0) + B.tasksOfPlan(n.runs, r).reduce((a, t) => a + (needs.get(t.id) || 0), 0);
+        const s = by.get(r.id), open = !s && !(S.cache.get(PLANS) || {}).status, asks = (needs.get(r.id) || 0) + B.tasksOfPlan(n.runs, r).reduce((a, t) => a + (needs.get(t.id) || 0), 0);
         const a = tip(link(runRoute(r), "pl-prow"), r.id);
         a.append(mono(r.ref || "–", "pl-no"), el("span", "pl-name", el("span", "", stripTitle(r.title)), asks ? (s && s.goes_on ? el("span", "pl-chip need", "running, " + asks + (asks === 1 ? " question" : " questions")) : el("span", "pl-chip need", asks + (asks === 1 ? " needs you" : " need you"))) : null, r.orphan ? tip(el("span", "pl-chip", "no owner"), adoptHint(r)) : null,
           el("small", "", [r.project, r.total !== null ? (r.done || 0) + " of " + r.total + " steps" : "", r.owner ? "run by " + r.owner : "", r.open && r.next ? "next: " + r.next : "", r.open ? "" : words(r.status)].filter(Boolean).join(" · "))),
-        strip(s), el("span", "pl-num", el("em", "", "worked "), mono(s ? worked(s.worked) : "–")), el("span", "pl-num", el("em", "", "tokens "), mono(s && s.tokens ? fmtTokens(s.tokens) : "–")),
-        el("span", "pl-num", el("em", "", "reviews "), mono(s ? String(s.reviews) : "–")), el("span", "pl-num", mono(fmtWhen(r.open ? r.created : r.finished || r.updated, now()))));
+        strip(s, open), el("span", "pl-num", el("em", "", "worked "), open ? gap(3) : mono(s ? worked(s.worked) : "–")), el("span", "pl-num", el("em", "", "tokens "), open ? gap(2) : mono(s && s.tokens ? fmtTokens(s.tokens) : "–")),
+        el("span", "pl-num", el("em", "", "reviews "), open ? gap(1) : mono(s ? String(s.reviews) : "–")), el("span", "pl-num", mono(fmtWhen(r.open ? r.created : r.finished || r.updated, now()))));
         out.push(a);
       }
       return out.concat(more);
@@ -877,6 +1018,8 @@
       for (const lv of B.sparkLevels(x.activity)) { const i = el("i"); i.style.height = Math.max(4, lv * 10) + "%"; e.append(i); }
       return e;
     }
+    /** One repository, not its name alone: two folders may have the same name, and `patch` keeps a control, with its handler, by its key. */
+    const repoKey = (x) => [x.project, x.term_key || "", x.repo || ""].join(":");
     /** What the row's key opens: folder, last run, alerts with their advice, tokens, the audit, the way out of the list. */
     function repoFacts(x) {
       const last = x.last_run && (S.byId.get(x.last_run.id) || x.last_run);
@@ -887,8 +1030,8 @@
       if (x.audit) for (const l of B.auditLines(x.audit)) out.push(el("p", "pl-mu", typeof l === "string" ? l : [].concat(l).join(": ")));
       const mode = x.listable === true && x.term_key ? "delete" : x.listable === false ? "forget" : null;
       if (mode === "forget") out.push(el("p", "pl-mu", x.unlisted === "home" ? "This is the home folder, not a repository." : "Its folder is missing."));
-      if (mode && env.repoDialog && !(S.n && S.n.me && !S.n.me.admin)) out.push(button("pl-btn", mode === "delete" ? "Delete " + x.project + "…" : "Remove from list…", "rx:" + x.project, (b) => dialog(x, mode, b)));
-      return el("div", "pl-in", ...out);
+      if (mode && env.repoDialog && !(S.n && S.n.me && !S.n.me.admin)) out.push(button("pl-btn", mode === "delete" ? "Delete " + x.project + "…" : "Remove from list…", "rx:" + mode + ":" + repoKey(x), (b) => dialog(x, mode, b)));
+      return attr(el("div", "pl-in", ...out), { "data-k": "in:" + repoKey(x) });
     }
     /** The old Repositories page's own dialog (board_repo_dialog.js): it asks, with the Terminal login, before anything moves. */
     function dialog(x, mode, opener) {
@@ -914,9 +1057,9 @@
         const chips = (x.alerts || []).map((a) => tip(el("span", "pl-chip", B.ALERT_CHIP[a.kind]), a.text));
         if (x.listable === false) chips.push(el("span", "pl-chip", x.unlisted === "home" ? "home folder, not a repository" : "folder missing"));
         const eu = asks.get(x.project) || 0;
-        out.push(el("div", "pl-rrow", el("span", "pl-name", link(routeHash({ view: "repo", project: x.project, tab: "runs" }), "", x.project), ...chips, x.needs ? el("span", "pl-chip need", x.needs + (x.needs === 1 ? " needs you" : " need you")) : null,
+        out.push(attr(el("div", "pl-rrow", el("span", "pl-name", link(routeHash({ view: "repo", project: x.project, tab: "runs" }), "", x.project), ...chips, x.needs ? el("span", "pl-chip need", x.needs + (x.needs === 1 ? " needs you" : " need you")) : null,
           el("small", "", [x.running ? x.running + " running" : "idle", x.runs ? count(x.runs, "run") : "", x.tokens_7d ? fmtTokens(x.tokens_7d.total) + " tokens in 7 days" : "", eu ? "Eureka: " + count(eu, "open question") : ""].filter(Boolean).join(" · "))),
-        x.activity ? spark(x) : el("span"), fold("pl-fold", "facts", key)));
+        x.activity ? spark(x) : el("span"), fold("pl-fold", "facts", key)), { "data-k": "row:" + repoKey(x) }));
         if (S.open.has(key)) out.push(repoFacts(x));
       });
       if (!all.length) out.push(none(every.length ? "No repository matches." : "No repositories yet."));
@@ -941,8 +1084,8 @@
       return out;
     }
     function runTable(v, n, q) {
-      const f = Object.assign({ side: v.project ? "all" : "noplan", status: "", kind: "", plan: "" }, S.filter);
-      const set = (k) => (x) => { S.more.delete("runs"); refilter(Object.assign({}, f, { [k]: x })); };
+      const side = v.project ? "all" : "noplan", f = Object.assign({ side, status: "", kind: "", plan: "" }, S.filter);
+      const set = (k) => (x) => { S.more.delete("runs"); refilter(Object.assign({ side }, S.filter, { [k]: x })); };        // the filters of now: a control outlives a refresh
       const base = v.project ? n.runs.filter((r) => r.project === v.project) : n.runs;
       const projects = v.project ? [v.project] : [...new Set(n.runs.map((r) => r.project))];
       const seen = new Set();
@@ -978,7 +1121,8 @@
     function on(target, type, fn) { target.addEventListener(type, fn); S.off.push(() => target.removeEventListener(type, fn)); }
     function mount(host, feed) {
       unmount();
-      S = fresh(host, feed);
+      S = Object.assign(fresh(host, feed), last);
+      if (S.feed) take(S);
       on(win, "hashchange", soon);
       on(win, "popstate", soon);
       on(win, "click", soon);                       // the shell follows links with pushState, which tells nobody
@@ -991,6 +1135,9 @@
     function unmount() {
       if (!S) return;
       if (S.timer !== null) env.clearTimeout(S.timer);
+      if (S.lateT !== null) env.clearTimeout(S.lateT);
+      last = {};
+      for (const k of STAYS) last[k] = S[k];
       if (S.dlg) S.dlg.done();
       for (const f of S.off) f();
       S.host.replaceChildren();

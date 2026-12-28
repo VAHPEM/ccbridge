@@ -190,6 +190,9 @@ def make_handler(root, web_dir=None):
                                   "web_dir": str(web_dir) if web_dir else None})
 
 
+SWITCH = 0.001        # s the board's thread that builds a page may keep the interpreter while a click waits for it (Python's own: 0.005)
+
+
 class BoardServer(http.server.ThreadingHTTPServer):
     """`Handler` on the private socket (`boardsock.listen`). It asks the kernel who connects and is the only
     place that decides who calls: nobody known (`boardsock.person`) is closed unread."""
@@ -299,6 +302,7 @@ SOCKET_RETRY = 5.0
 @store_door_switch.as_core
 def serve(root, web_dir=None):
     handler = make_handler(root, web_dir)
+    sys.setswitchinterval(SWITCH)
 
     def loops():
         from . import boardsock, pause_step, recover, store, term_start

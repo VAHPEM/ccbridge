@@ -1,12 +1,15 @@
 # -*- coding: utf-8 -*-
-"""How the board server makes a page with config `store` on (docs/design/STORE.md row 4, 3.1). Off: every call here is `make()`, nothing else.
+"""How the board server makes a page with config `store` on (docs/design/STORE.md row 4, 3.1). Off: every call here but `ahead` is `make()`, nothing else.
 
 - **Lanes.** The server has a thread per request, and a new thread is a new connection that knows no row. So pages are made on one long-lived
-  thread (`run`), which keeps its connection and the rows it read; the Terminal's lists have a second one, because they wait for `ps`.
+  thread (`run`), which keeps its connection and the rows it read; the Terminal's lists have a second one, because they wait for `ps`, a click's
+  short questions a third (`webclicks`), runs.json with the look for clicks a fourth, the Map a fifth: none of them stands behind the pages that are made by the clock.
   Requests for the same page that came while it was busy share the one build that begins after they came.
 - **An outage** (`answer`): the last page this server gave for the same address, with its time and the store's sentence in the headers `STATE`
   and `AS_OF`; without one, 503 with the sentence. Never an empty list. A page that
   the store closed since (403, 404: hidden, made private) has none (`drop`). `web/transport.js` shows both in the red bar. The next request asks again.
+- **Ahead** (`ahead`): eureka.json, home.json and plans.json are answered from the version that `webwriter` made for this poll, on no lane: a
+  page that is being built holds nobody up. With the store off too.
 - **Whose page.** Requests say for whom they are (`webpeople.viewing`, per thread): the lane reads for the same person, and what is shared or kept
   here has that person in its key.
 - `STATE` says "ok" on every page made from the tables: the bar goes with the first one."""
@@ -17,16 +20,17 @@ import time
 import urllib.parse
 from collections import OrderedDict
 
-from . import boardrows, tasks, watch_round, webpeople
+from . import boardrows, tasks, watch_round, webcache, webpeople, webwriter
 
 STATE, AS_OF = "X-Ccbridge-Store", "X-Ccbridge-As-Of"     # "ok" or the sentence, percent-encoded; the kept page's time (epoch seconds)
+AHEAD = 1.2                     # s from a request to the build for the next one: pages poll every 2.5 to 5 s, a build takes under 1 s
 KEPT = 32                       # pages remembered (a map or a plan each its own)
 _last, _values, _guard = OrderedDict(), {}, threading.Lock()           # address -> (its body, made at); `kept`
 
 
 class _Call:
-    def __init__(self, make, page):
-        self.make, self.page, self.done = make, page, threading.Event()
+    def __init__(self, make, page, then=None):
+        self.make, self.page, self.then, self.done = make, page, then, threading.Event()
         self.value = self.error = None
         self.who = webpeople.viewer()                          # the lane is another thread: it reads for the same person
 
@@ -34,10 +38,12 @@ class _Call:
         try:
             with webpeople.viewing(self.who), boardrows.page() if self.page else watch_round.listing():
                 self.value = self.make()
+            if self.then is not None:
+                self.then(self.value)
         except BaseException as e:  # noqa: BLE001 - raised again where it was asked for (SystemExit: a broken config)
             self.error = e
         finally:
-            self.make = None
+            self.make = self.then = None
             self.done.set()
 
 
@@ -47,28 +53,34 @@ class Lane:
         self._calls, self._thread = queue.SimpleQueue(), None
 
     def run(self, make, key=None, page=True):
-        if threading.current_thread() is self._thread:         # a page that needs another one
+        if getattr(threading.current_thread(), "lane", None):  # a page that needs another one, whatever its lane: a part of this page, and no lane waits for another
             if not page:
                 return make()
             with boardrows.page():
                 return make()
+        call = self.post(make, key, page)
+        call.done.wait()
+        if call.error is not None:
+            raise call.error.with_traceback(None)
+        return call.value
+
+    def post(self, make, key=None, page=True, then=None):
+        """Order it and do not wait: -> its call. `then(value)`: on the lane, once the page is whole (never when the store failed in it)."""
         key = None if key is None else (webpeople.viewer(), key)
         with self._lock:
             call = self._waiting.get(key) if key is not None else None
             if call is None:
-                call = _Call(make, page)
+                call = _Call(make, page, then)
                 if key is not None:
                     self._waiting[key] = call
                 if self._thread is None or not self._thread.is_alive():
                     self._thread = threading.Thread(target=self._loop, name=f"board-{self.name}", daemon=True)
                     self._thread.start()
                 self._calls.put((key, call))
-        call.done.wait()
-        if call.error is not None:
-            raise call.error.with_traceback(None)
-        return call.value
+        return call
 
     def _loop(self):
+        threading.current_thread().lane = self
         while True:
             key, call = self._calls.get()
             if call is None:
@@ -96,7 +108,7 @@ class Lane:
         end.wait(10)
 
 
-PAGES, PANES = Lane("pages"), Lane("panes")
+LANES = PAGES, PANES, CLICKS, LOOKS, MAP = tuple(Lane(n) for n in ("pages", "panes", "clicks", "looks", "map"))
 
 
 def run(make, key=None, lane=PAGES, page=True):
@@ -161,6 +173,30 @@ def answer(address, make, off=None):
     return st, body, ((STATE, "ok"),)
 
 
+class Refused(Exception):
+    """A build that ended with another status than 200: said to the request, never kept."""
+
+
+def ahead(root, address, person, make):
+    """(200, body) of a page that `webwriter` makes ahead of the next poll, for `person`; before that, and without the writer, made now.
+    `make()` -> (status, body). Raises what `make` raises."""
+    key = (str(root), address)
+    if not webwriter.ENABLED:
+        return run(make, key)
+    flight = webcache.Flight()
+
+    def build():                                               # on the writer's thread too: it reads for the same person
+        with webpeople.viewing(person):
+            st, body = run(make, key)
+        if st != 200:
+            raise Refused(st, body)
+        return body if isinstance(body, webcache.Encoded) else webcache.Encoded(body)
+    try:
+        return 200, webwriter.writer(root, person, lambda: flight.get(build), page=address, lead=AHEAD).body()
+    except Refused as e:
+        return e.args
+
+
 def remember(address, body):
     with _guard:
         _last.pop(address, None)
@@ -183,8 +219,10 @@ def last(address):
 
 def forget():
     """Tests: another home."""
+    from . import webclicks              # late: it imports this module
+    webclicks.forget()
     with _guard:
         _last.clear()
         _values.clear()
-    for lane in (PAGES, PANES):
+    for lane in LANES:
         lane.stop()

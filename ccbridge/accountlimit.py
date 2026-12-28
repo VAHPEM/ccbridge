@@ -26,6 +26,7 @@ TOLD_S = 600.0              # s that the round's word on panes and broken accoun
 KNOWN_S = 3600.0            # s that a proof says something about an account on which nothing stands
 END_S = 20.0                # s a stopped job has to write its end down
 UNTIL_UNKNOWN = "reset time not known"
+MOVED = "its task goes on"   # in the line of a job that `free` stopped and whose task has the next one
 SAYS = {True: "at its limit", False: "has usage", None: "not known"}
 
 
@@ -217,7 +218,9 @@ def _move(t, j, repo, name, cfg):
                        "Ve's `ccbridge account use`")
         with orch_trigger.given("account-changed", job=j.id):
             job, lines = orchestrator.continue_task(t, cfg, window=False)
-        return f"job {j.id} ({t.id}) was stopped; its task goes on with {name}: " + (f"job {job.id}" if job else "; ".join(lines))
+        if job is None:                                     # no slot, a resource is taken, a pause began: `tick` starts it
+            return f"job {j.id} ({t.id}) was stopped; its task waits in the queue and starts later with {name}: " + "; ".join(map(str.strip, lines))
+        return f"job {j.id} ({t.id}) was stopped; {MOVED} with {name}: job {job.id}"
     except Exception as e:  # noqa: BLE001 - said on the task: it stays open
         return _failed(t, j, name, _line(e))
 
@@ -228,7 +231,7 @@ def _failed(t, j, name, why):
     try:
         last = t.last_job
         if t.status() == "running" and last.id != j.id:
-            return f"job {j.id} ({t.id}) was stopped; its task goes on already: job {last.id}"
+            return f"job {j.id} ({t.id}) was stopped; {MOVED} already: job {last.id}"
         if t.status() not in tasks.FINAL:
             t.update(error=said)
         t.log_decision("account", t.id, said, "")
@@ -290,6 +293,26 @@ def _jobs(facts, person):
     return out
 
 
+def proved(doc, acc, now):
+    """What the last proof in `termlimit`'s file says of an account on which nothing stands: at its limit, not, or None: not known."""
+    from . import termlimit
+    has = termlimit.of(doc, acc)
+    back, gone = has.get("back", 0), has.get("gone", 0)
+    return gone > back if 0 <= now - max(back, gone) < KNOWN_S else None
+
+
+def limits(cfg, now, person):
+    """{account id: (at its limit: True, False or None (not known), until when or None)}, for the app's list of the accounts."""
+    from . import orch_board, orch_person, tasks, termlimit
+    doc, until = termlimit.read(), {}
+    for w in orch_board.usage_waits(cfg, [t for t in tasks.all_tasks() if orch_person.mine(t, person)]):
+        if w.get("billing") != billing.API:
+            acc = accounts.owner(w)
+            until[acc] = max(until.get(acc, 0), w["usage"]["until"])
+    panes = _told(doc, now)[0]
+    return {i: (True, until.get(i)) if i in until or panes.get(i) else (proved(doc, i, now), None) for i in ids()}
+
+
 def _need(iid, kind, title, why, command, **more):
     return dict({"id": iid, "kind": kind, "title": title, "why": why, "since": None, "link": None, "action": None, "command": command,
                  "plan": None, "ask": None}, **more)
@@ -321,15 +344,9 @@ def _items(facts, person, known, doc, termlimit):
             rows.setdefault(acc, {}).setdefault(at, [0, 0])[1] += 1
             until[acc] = max(until.get(acc, 0), ends)
 
-    def at_limit(acc):
-        if acc in rows:
-            return True
-        has = termlimit.of(doc, acc)
-        back, gone = has.get("back", 0), has.get("gone", 0)
-        return gone > back if 0 <= now - max(back, gone) < KNOWN_S else None
     for acc, held in rows.items():
         name, repos = known[acc], [{"name": os.path.basename(at), "path": at, "panes": p, "jobs": j} for at, (p, j) in sorted(held.items())]
-        others = [{"name": n, "at_limit": at_limit(i)} for i, n in known.items() if i != acc]
+        others = [{"name": n, "at_limit": i in rows or proved(doc, i, now)} for i, n in known.items() if i != acc]
         resets = f"resets {digest._hm(until[acc])}" if acc in until else UNTIL_UNKNOWN
         work = "; ".join(f"{r['name']}: " + ", ".join(f"{r[k]} {w if r[k] == 1 else w + 's'}" for k, w in (("panes", "pane"), ("jobs", "job")) if r[k])
                          for r in repos)

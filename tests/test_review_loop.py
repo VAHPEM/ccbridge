@@ -99,7 +99,7 @@ class TestReviewNew(ReviewBase):
         before = {t.id for t in tasks.all_tasks()}
         self.cc("plan", "new", "--checklist", str(ck), "--workdir", str(self.repo))
         plan = self.only_new_task(before)
-        impl = self.settle(self.new_task(None, None, "--plan", plan.id)[0])
+        impl = self.settle(self.new_task(None, None, "--plan", plan.id, "--step", "P1")[0])
         focus = self.tmp / "focus.md"
         focus.write_text("look at the queue order\n")
         rev, _ = self.review_new(impl, "--focus-file", str(focus), "--model", "claude-opus-5-6")
@@ -134,7 +134,7 @@ class TestReviewNew(ReviewBase):
                 extra_env={"CCBRIDGE_ORCH": "app:planowner"})
         plan = self.only_new_task(before)
         self.assertEqual(plan.data["owner"], "app:planowner")
-        impl = self.settled_task("--plan", plan.id, extra_env={"CCBRIDGE_ORCH": "app:implowner"})
+        impl = self.settled_task("--plan", plan.id, "--step", "P1", extra_env={"CCBRIDGE_ORCH": "app:implowner"})
         rev, _ = self.review_new(impl, extra_env={"CCBRIDGE_ORCH": "app:other"})
         self.assertEqual(rev.data["owner"], "app:planowner")
         impl = self.settled_task(extra_env={"CCBRIDGE_ORCH": "app:implowner"})

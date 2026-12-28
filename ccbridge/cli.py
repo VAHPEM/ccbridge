@@ -34,7 +34,7 @@ from .cli_ledger import (  # noqa: F401
 )
 from .cli_plans import (  # noqa: F401
     cmd_plan_new, _ledger, cmd_plan_start, cmd_plan_add, cmd_plan_evidence, cmd_plan_close, cmd_plan_propose,
-    stream_one_line, cmd_graph, cmd_plan_link, cmd_plan_decide, cmd_plan_decisions
+    stream_one_line, cmd_graph, cmd_plan_link, cmd_plan_done, cmd_plan_decide, cmd_plan_decisions
 )
 from .cli_plans import cmd_plan_priority, cmd_plan_show, cmd_plan_adopt, cmd_plan_next  # noqa: F401
 from .cli_plans import cmd_plan_orphans, cmd_plan_handoff  # noqa: F401

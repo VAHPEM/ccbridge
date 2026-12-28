@@ -45,10 +45,10 @@ def _hash(text):
     return hashlib.blake2b(text, digest_size=16).digest()
 
 
-def _read(raw):
-    """runs.json's bytes -> ({part: its JSON}, {run id: its JSON}) in the document's order, or None when runs cannot be
+def _read(body):
+    """runs.json, encoded -> ({part: its JSON}, {run id: its JSON}) in the document's order, or None when runs cannot be
     told apart."""
-    doc = json.loads(raw)
+    doc = dict(body.document())
     rows = doc.pop("runs", None)
     if not isinstance(rows, list) or not all(isinstance(r, dict) and isinstance(r.get("id"), str) for r in rows):
         return None
@@ -125,7 +125,7 @@ class Versions:
                 self._give(now, version, since)
             live = self._live.get(version)
             if live is None:                  # a new version (or one older than the last two: made again)
-                texts = _read(full.raw)
+                texts = _read(full)
                 hashes = None if texts is None else tuple({k: _hash(t) for k, t in x.items()} for x in texts)
                 live = self._live[version] = (texts, OrderedDict(), hashes)
                 while len(self._live) > LIVE:

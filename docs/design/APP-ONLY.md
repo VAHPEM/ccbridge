@@ -97,10 +97,10 @@ What depends on the reader has the person in its key. An `ETag` is a hash of the
 | where | kept | who may get it |
 |---|---|---|
 | `webapi.py:53` | `_last` | per person: key (endpoint, person); `eureka.json` from files has None: the same for all |
-| `boardpages.py:26` | `_last`, `_values` | per person: key (reader, address): the last pages and lists, for when the store is away; one of each server |
+| `boardpages.py:27` | `_last`, `_values` | per person: key (reader, address): the last pages and lists, for when the store is away; one of each server |
 | `webapi.py:54` | `_runs` | per person: key (runs root, person) |
 | `webdelta.py:37` | `_known` | per person: key (runs root, person): the versions a page holds are its reader's |
-| `webwriter.py:129` | `_writers` | per person: key (runs root, person, home): one writer thread per person whose pages ask, in memory only |
+| `webwriter.py:221` | `_writers` | per person: key (runs root, person, home, page): one writer thread per person and page (runs.json, eureka.json, home.json, plans.json) while somebody asks, in memory only |
 | `boardfacts.py:40` | `_docs` | per person: key (runs root, person) |
 | `webplans.py:39` | `_docs` | per person: key (runs root, person) |
 | `webpeople.py:15` | `_open` | per person: key (home, person, id): the pages the store let them see in the last minute, for when it is away |
@@ -131,8 +131,12 @@ What depends on the reader has the person in its key. An `ETag` is a hash of the
 | `webeureka.py:47` | `_texts` | same for all: per file |
 | `webmachine.py:374` | `_kept` | same for all: the machine's numbers |
 | `webmachine.py:375` | `_age` | same for all: a counter |
-| `webplans_git.py:17` | `_diffs` | same for all: per commit |
+| `webplans_git.py:17` | `_diffs` | same for all: per task and commit; without a commit for at most 3 s |
 | `webterm_machine.py:23` | `_doing` | same for all: the one machine's operation under way |
+| `webclicks.py:28` | `_looks` | per person: key (runs root, person, home): what the Plans page tells, made with their runs.json; replaced about once a second, given for at most 2.8 s and only while the store says that their lists hold the same tasks and the same repositories are closed to them; thrown away 60 s after the last one |
+| `webclicks.py:29` | `_maps` | per person: the same key: the Map of today, under the same conditions |
+| `webplans_git.py:19` | `_asked` | same for all: per task and commit: git is under way, no answer |
+| `mapfacts.py:68` | `_made` | same for all: per job: the sums of one job; asked for only by the ids on the reader's own lists |
 | `mapread.py:17` | `_cache` | same for all: per file |
 | `mapread.py:17` | `_sessions` | same for all: per file |
 | `eureka_names.py:34` | `_reqs` | same for all: per req.json; the name made of it is worded for `me` each time |

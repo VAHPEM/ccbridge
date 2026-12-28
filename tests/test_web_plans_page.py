@@ -347,7 +347,8 @@ class PlansPage(PlansBase):
           await w.go("#/r/other/run/t-in"); await w.timers.fire(); await w.timers.fire();
           const tab = w.byKey("tab:criteria"), o = {{found: tab !== null, plan: w.panel("Tasks")}};
           await change("t-alone", "changed once"); await change("t-alone", "changed twice"); o.kept = tab === w.byKey("tab:criteria");
-          await change("t-in", "Inside, renamed"); o.follows = tab !== w.byKey("tab:criteria");
+          const doc = JSON.parse(JSON.stringify(R["/api/task/t-in.json"].body)); doc.row.title = "Inside, renamed"; R["/api/task/t-in.json"] = {{status: 200, body: doc}};
+          await change("t-in", "Inside, renamed"); o.follows = w.panel("Selected task").includes("Inside, renamed");
           return o;""")
         self.assertIn("Inside", out.pop("plan"))
         self.assertEqual(out, {"found": True, "kept": True, "follows": True})
@@ -387,6 +388,19 @@ class PlansPage(PlansBase):
           return {quiet, left: w.host.childNodes.length, asked: w.srv.log.length - n, timers: w.timers.pending.size,
             listeners: ["hashchange", "popstate", "click"].map((t) => (w.win.listeners[t] || []).length)};""", "#/r/$P/plan/t-plan")
         self.assertEqual(out, {"quiet": 0, "left": 0, "asked": 0, "timers": 0, "listeners": [0, 0, 0]})
+
+    def test_web_plans_page_asks_again_soon_while_git_is_at_work_also_after_a_304(self):
+        out = self.page("""
+          const p = "/api/task/t-alone.json", body = JSON.parse(JSON.stringify(R[p].body)), log = w.srv.log;
+          const wait = () => [...w.timers.pending.values()].map((x) => x.delay).filter((d) => d === 300 || d === 2500);
+          const put = (changes) => { R[p] = {status: 200, body: Object.assign({}, body, {changes})}; };
+          put({pending: true, commit: null, branch: "b", base: "main"}); await w.go(location.hash);
+          const o = {pending: []};
+          for (let i = 0; i < 4; i++) { o.pending.push(wait()); await w.timers.fire(); }
+          put({note: "nothing was committed"}); await w.timers.fire(); o.ready = wait(); await w.timers.fire(); o.later = wait();
+          put({pending: true, commit: null, branch: "b", base: "main", x: 1}); R[p].headers = {"X-Ccbridge-As-Of": "1700000000"}; await w.timers.fire(); o.outage = wait();
+          return o;""".replace("location.hash", json.dumps(f"#/r/{self.get('/api/runs.json')['runs'][0]['project']}/run/t-alone")))
+        self.assertEqual(out, {"pending": [[300]] * 4, "ready": [2500], "later": [2500], "outage": [2500]})
 
     def test_web_plans_page_server_gone_says_so_and_comes_back(self):
         out = self.page("""w.srv.down = true; await w.timers.fire(); const a = w.text(); w.srv.down = false; await w.timers.fire(); return [a, w.text()];""")

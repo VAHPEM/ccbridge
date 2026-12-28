@@ -31,7 +31,8 @@ import statistics
 import threading
 import time
 
-from . import accountlimit, boardrows, config, mergeq, names, pause, webask, webparts, webpeople, webread, webruns
+from . import (accountlimit, boardrows, config, mergeq, names, pause, plan_links, webask, webparts, webpeople, webread,
+               webruns)
 from .webparts import ts_of
 
 DAY = 86400.0
@@ -59,7 +60,7 @@ def _doc(root, person):
     with _lock:
         hit = _docs.get((root, person))
         if hit is None or hit[0] is not body:
-            hit = _docs[root, person] = (body, json.loads(body.raw))
+            hit = _docs[root, person] = (body, body.document())
         return hit[1]
 
 
@@ -212,13 +213,12 @@ class Facts:
         g, links, out, seen = webread.read_graph(f"{self.root}/{run['id']}/graph.json"), run["links"], [], set()
         for n in webread.problems(g):
             nid, st = _s(n.get("id")), n.get("status")
-            tid = links.get(nid)
-            t = self.of_task.get(tid)
-            if t is not None and t["status"] != "abandoned":
+            tied = [tid for tid in plan_links.of(links, nid) if (self.of_task.get(tid) or {"status": "abandoned"})["status"] != "abandoned"]
+            for tid in tied:
                 if tid not in seen:                    # one task may close several steps
                     seen.add(tid)
-                    out.append(self.task(tid, t))
-            elif st != "abandoned":
+                    out.append(self.task(tid, self.of_task[tid]))
+            if not tied and st != "abandoned":
                 out.append({"id": None, "ref": run["steps"].get(nid) or nid, "title": STEP.sub("", _s(n.get("title"))),
                             "state": "done" if st == "done" else "waiting", "why": "finished" if st == "done" else "not started",
                             "link": run["graph"], "started": None, "finished": None, "bars": []})

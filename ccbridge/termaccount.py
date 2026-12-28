@@ -115,6 +115,14 @@ def due(name, why):
     return f"changes account to {name} after its turn: {why}" if name else why
 
 
+def moves(rec):
+    """Would the pane's next start begin a new conversation, as its repository uses another account now? Also for a Eureka billed to the API."""
+    try:
+        return _choice(rec)[1]
+    except accounts.AccountError:
+        return False
+
+
 def says(d, rec, last):
     """For the page's marker: the state of a pane that is due or held, else "". `last`: the last round's word on it."""
     if isinstance(last, str) and last.startswith("stays on its account: "):

@@ -10,7 +10,7 @@ import re
 import threading
 import time
 
-from . import boardrows, config, model_table, names, repoid, repoid_now, small_path, termalias, webcache, webread
+from . import boardrows, config, model_table, names, plan_links, repoid, repoid_now, small_path, termalias, webcache, webread
 from .webread import _list, _str
 
 RUN_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}")
@@ -128,9 +128,7 @@ def _static(d, tid, root):
     name = run_name(d, root) or tid
     kind = kind_of(d)
     repo = _str(d.get("repo"))
-    links = d.get("links") if kind == "plan" else None
-    links = {k: v for k, v in links.items() if isinstance(k, str) and isinstance(v, str)} \
-        if isinstance(links, dict) else {}
+    links = plan_links.clean(d.get("links")) if kind == "plan" else {}
     plan = d.get("plan")
     is_open = task_status(d, None) not in FINAL          # a job's state never makes a run done or abandoned
     created = _created(d)

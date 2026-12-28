@@ -89,7 +89,7 @@
       const shown = cards(S.panes.map((p) => p.def.pane));
       if (S.max !== null && (!paneBy(S.max) || !shown.includes(S.max))) S.max = null;
       if (S.max !== null) A.endOpening();                    // else the cards it hides fade in again at Restore
-      S.grid.className = "tgrid " + layoutClass(shown.length) + (S.max === null ? "" : " max") + (S.fresh ? " m-list" : "");
+      S.grid.className = "tgrid " + layoutClass(shown.length) + (S.max === null ? "" : " max");
       for (const p of S.panes) {
         const on = S.max === p.def.pane;
         p.card.className = "tcard" + (p.def.kind === "shell" ? " tterm" : p.def.kind === "eureka" ? " teureka" : "")

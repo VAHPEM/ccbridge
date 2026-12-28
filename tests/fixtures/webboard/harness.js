@@ -26,6 +26,7 @@ class Text {
   get textContent() { return this._v; }
   hasClass() { return false; }
   getAttribute() { return null; }
+  isEqualNode(o) { return o instanceof Text && this._v === o._v; }
 }
 
 class El {
@@ -53,6 +54,12 @@ class El {
   }
   removeAttribute(k) { if (Object.prototype.hasOwnProperty.call(this.attrs, k)) { delete this.attrs[k]; this._m(); } }
   getAttribute(k) { return Object.prototype.hasOwnProperty.call(this.attrs, k) ? this.attrs[k] : null; }
+  getAttributeNames() { return Object.keys(this.attrs); }
+  isEqualNode(o) {
+    const a = Object.keys(this.attrs), css = (e) => JSON.stringify(e.style);
+    return o instanceof El && this.tagName === o.tagName && a.length === Object.keys(o.attrs).length && a.every((k) => this.attrs[k] === o.attrs[k])
+      && css(this) === css(o) && this.childNodes.length === o.childNodes.length && Array.from(this.childNodes).every((c, i) => c.isEqualNode(o.childNodes[i]));
+  }
   get open() { return this._open; }
   set open(v) { const o = !!v; if (o !== this._open) { this._open = o; this.dispatch("toggle"); } }
   _adopt(n) {

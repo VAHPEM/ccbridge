@@ -15,6 +15,7 @@ A new `ccbridge/*.py` gets a row here and a heading there, one in `macos/` a row
 | `cli_stray.py` `cli_frozen.py` | `stray`; `refresh-frozen` |
 | `accounts.py` `cli_account.py` | which Claude account a repository uses, its folder, `env_for` of each start; `account list/add/use/remove`, doctor's login rows |
 | `cli_app.py` `deskapp.py` `deskapp_win.py` `deskapp_scheme.py` `deskapp_panes.py` `deskapp_route.py` `deskapp_install.py` `cli_autostart.py` `autostart_linux.py` `boarddial.py` | `app`: Linux window, its requests and panes over the socket, `app open`, `app dial`; `serve`, `autostart` |
+| `../client/` | the window for the board of another machine, on Windows, macOS and Linux (Rust, Tauri 2; `client/README.md`); the other end of `app dial` |
 | `orchestrator.py` `orch_base.py` | facade: every `orch_*` name; `refuse_inside_worker`, `ledger_op` |
 | `orch_tasks.py` `orch_labback.py` | lifecycle; a task gives its lab access back |
 | `orch_finish.py` `orch_trailers.py` `orch_incommit.py` | finish, abandon, teardown / trailers / `--in` |

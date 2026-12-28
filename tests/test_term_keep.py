@@ -49,6 +49,57 @@ class Keep(unittest.TestCase):
         self.assertEqual((out["socks"], out["resets"], out["bottom"], out["cards"]), (3, 0, 1, 3))
         self.assertEqual(out["text"], "before while away after")
 
+    def test_a_kept_repository_stays_laid_out_but_nothing_in_it_can_be_reached(self):
+        out = run_node(HEAD + """
+          const frames = [], raf = (f) => { frames.push(f); return frames.length; };
+          const t = await boot({win: {requestAnimationFrame: raf}}); await t.openAll();
+          const draw = async () => { for (const f of frames.splice(0)) f(); await t.settle(); };
+          const whole = async (k, done) => { for (let i = 0; i < 12 && !done(); i++) { socks(t, k)[0].bin("text"); await new Promise((f) => setTimeout(f, 40)); await draw(); await t.timers.fire(9); await t.openAll(); } };
+          await whole("a", () => t.xt().length === 3);
+          const grids = () => t.page().byClass("tgrid").map((g) => [g.byClass("tcard")[0].getAttribute("data-k") && t.xt().findIndex((x) => { for (let e = x.el; e; e = e.parentNode) if (e === g) return true; return false; }), g.className.includes("away"), !!g.inert]);
+          await to(t, "b"); const opening = grids();                  // a first opening: the old one is off the page
+          await whole("b", () => t.page().byClass("tgrid").length === 2);
+          const parked = grids();
+          await t.go("#/terminal/a"); const back = grids();
+          await draw(); await t.timers.fire(); const drawn = grids();
+          await t.go("#/plans");
+          return {opening, parked, back, drawn, left: t.page().byClass("tgrid").length};
+        """)
+        self.assertEqual(out["opening"], [[3, False, False]])
+        self.assertEqual(out["parked"], [[3, False, False], [0, True, True]])
+        self.assertEqual(sorted(out["back"]), [[0, False, True], [3, True, True]])   # free once it is drawn
+        self.assertEqual(sorted(out["drawn"]), [[0, False, False], [3, True, True]])
+        self.assertEqual(out["left"], 0)
+
+    def test_output_for_a_kept_repository_takes_it_out_of_the_layout_until_it_is_back(self):
+        out = run_node(HEAD + """
+          const t = await boot(); await t.openAll();
+          const x = t.xOf(1), w = socks(t, "a")[0], write = x.write;
+          const grid = () => { for (let e = x.el; e; e = e.parentNode) if (e.hasClass("tgrid")) return e; return null; };
+          const fed = () => grid().hasClass("fed"), g = grid();
+          await to(t, "b"); await t.timers.fire(9); await t.settle();
+          const quiet = fed();
+          w.bin("one "); w.bin("two "); await t.timers.fire(); const printed = [fed(), g.className.split("fed").length - 1];
+          await t.go("#/terminal/a"); const back = [fed(), t.cards().length];
+          w.bin("three "); await t.timers.fire(); const seen = fed();
+          await to(t, "b"); const again = fed();
+          await t.go("#/terminal/a"); w.bin("four"); await t.timers.fire();
+          return {quiet, printed, back, seen, again, end: fed(), text: x.text()};
+        """)
+        self.assertEqual(out, {"quiet": False, "printed": [True, 1], "back": [False, 3], "seen": False, "again": False, "end": False,
+                               "text": "one two three four"})
+        self.assertIn(".term .tgrid.fed{display:none}", (WEB / "term.css").read_text(encoding="utf-8"))
+
+    def test_a_pane_connected_while_away_sends_its_size_only_once_it_is_back(self):
+        out = run_node(HEAD + """
+          const t = await boot();                                    // Claude Code 1's socket is not open yet
+          const w = socks(t, "a")[0]; await t.go("#/terminal/b");
+          w.open(); await t.timers.fire(); const away = w.sent.length;       // its card has a width, for it is laid out
+          await t.go("#/terminal/a"); await t.timers.fire();
+          return {away, back: w.sent.map((m) => m.type)};
+        """)
+        self.assertEqual(out, {"away": 0, "back": ["resize"]})
+
     def test_only_the_last_two_are_kept_and_leaving_the_tab_ends_all(self):
         out = run_node(HEAD + """
           const t = await boot(); await t.openAll();
@@ -182,6 +233,18 @@ class Keep(unittest.TestCase):
         self.assertEqual(out, {"during": 0, "sizes": ["100,40", "160,48", "120,30"], "after": [120, 30], "shrunk": True,
                                "text": "onetwothree"})
 
+    def test_a_size_from_elsewhere_while_away_is_fitted_only_once_it_is_back(self):
+        out = run_node(HEAD + """
+          const t = await boot(); await t.openAll(); const x = t.xOf(1); await to(t, "b");
+          const w = socks(t, "a").find((s) => s.url.endsWith("pane=1")), sent = w.sent.length; x.el._size = [80, 24];
+          let fonts = 0, f; Object.defineProperty(x.options, "fontSize", {get: () => f, set(v) { f = v; fonts++; }});
+          w.recv(JSON.stringify({type: "pty_size", cols: 120, rows: 50})); w.bin("text"); await t.timers.fire();
+          const away = [fonts, x.cols, x.rows, w.sent.length - sent];
+          await to(t, "a"); await t.timers.fire();
+          return {away, back: w.sent.slice(sent).map((m) => [m.type, m.cols, m.rows])};
+        """)
+        self.assertEqual(out, {"away": [0, 120, 50, 0], "back": [["resize", 80, 24]]})
+
 
 OPENING = """
   const R = ["a", "b", "c", "d", "e", "f"].map((k) => ({key: k, name: "repo-" + k, path: "/r/" + k}));
@@ -201,7 +264,7 @@ OPENING = """
   };
   const title = (c) => txt(c.byClass("tt")[0]), titles = (t) => t.cards().map(title);
   const acts = (t) => t.ts.log.filter((l) => l.method !== "GET").map((l) => l.path);
-  const fades = (t) => (t.page().byClass("tgrid")[0].className.includes("m-list") ? ["grid"] : [])
+  const fades = (t) => (t.layout().includes("m-list") ? ["grid"] : [])
     .concat(t.cards().filter((c) => c.byClass("tbody")[0].className.includes("m-list")).map((c) => c.getAttribute("data-k")));
   const bars = (t) => t.cards().filter((c) => c.byClass("tbars").length).map((c) => c.getAttribute("data-k"));
 """
@@ -216,7 +279,7 @@ class Opening(unittest.TestCase):
           const t = await start({a: [0, 1, 2]});
           t.ts.waiting = {a: [{pane: 2, kind: "question", at: 1}]};
           t.ts.holdPanes = true; await t.go("#/terminal/a");
-          const early = t.cards(), shot = () => ({grid: t.layout().replace(" m-list", ""), titles: titles(t), count: txt(t.page().byClass("tcount")[0])});
+          const early = t.cards(), shot = () => ({grid: t.layout(), titles: titles(t), count: txt(t.page().byClass("tcount")[0])});
           const r = {before: shot(), words: early.map((c) => c.getAttribute("data-act")), bars: bars(t), on: txt(t.page().findAll((e) => e.className === "trepo on")[0].byClass("tn")[0]),
             head: txt(t.page().byClass("ttitle")[0].findAll((e) => e.tagName === "H1")[0]), loading: t.page().textContent.includes("Loading"),
             hidden: early[0].byClass("tbars")[0].getAttribute("aria-hidden"), socks: t.WS.all.length, terms: t.xt().length, acts: acts(t)};
@@ -309,12 +372,12 @@ class Opening(unittest.TestCase):
           await t.go("#/terminal/b"); r.other = fades(t); await t.go("#/terminal/a"); r.back = [fades(t), bars(t), t.WS.all.filter((w) => w.url.includes("repo=a&")).length];
           return r;
         """)
-        self.assertEqual((out["click"], out["mounted"]), (["grid"], ["pane0", "pane1", "pane2", "pane3"]))
+        self.assertEqual((out["click"], out["mounted"]), ([], ["pane0", "pane1", "pane2", "pane3"]))   # the frames stand there at once
         self.assertEqual(out["first"], [[], ["pane0", "pane2", "pane3"]])
         self.assertEqual((out["rest"], out["early"]), ([4, ["pane0", "pane2", "pane3"]], []))
         self.assertEqual(out["fade"], [["pane0", "pane2", "pane3"], [0, 1, 2]])  # each one step later than the one before
         self.assertEqual(out["over"], [[], [], [0, 0, 0]])
-        self.assertEqual((out["poll"], out["max"], out["restore"], out["other"], out["back"]), ([], [], [], ["grid"], [[], [], 4]))
+        self.assertEqual((out["poll"], out["max"], out["restore"], out["other"], out["back"]), ([], [], [], [], [[], [], 4]))
 
     def test_left_in_the_middle_of_its_opening_nothing_plays_when_it_comes_back(self):
         out = run_node(OPENING + """
@@ -324,7 +387,7 @@ class Opening(unittest.TestCase):
           await t.go("#/terminal/b"); await t.go("#/terminal/a");
           return {before, back: [fades(t), bars(t)], socks: t.WS.all.filter((w) => w.url.includes("repo=a&")).length};
         """)
-        self.assertEqual(out, {"before": [["grid"], ["pane1"]], "back": [[], []], "socks": 1})
+        self.assertEqual(out, {"before": [[], ["pane1"]], "back": [[], []], "socks": 1})
 
     def test_a_terminal_without_output_loses_its_bars(self):
         out = run_node(OPENING + """

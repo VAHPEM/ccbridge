@@ -12,8 +12,8 @@ Ve's decision (25 Dec 2026): the board has no web version any more. Port 8765 cl
 | C | the port, the browser and the phone are gone; `app open`; a notice's click | 05c8602, 60a12d4, f40a749, 85d0377 |
 | D | the texts, and `tests/test_app_only_texts.py`, which keeps them so | the commit that adds this table |
 
-Not built: an app for another machine (`app dial` is the board's end only, tried over a pipe and not over a real SSH line), a
-window on macOS or Windows, and more than one person (`person(uid)` answers one account). Sections 1 to 12 are written as the
+The window for another machine is in `client/` (27 Dec 2026): built and measured on Windows and on Linux (Ubuntu), written but not built
+and not tried for macOS (section 6). Not built: more than one person (`person(uid)` answers one account). Sections 1 to 12 are written as the
 plan was, so "today", "now" and "then" in them mean before step A; the code and `docs/ARCHITECTURE.md` say how it is.
 
 This document is the contract for steps A, B, C and D (section 10). `H` is the ccbridge home (`config.home()`). Measured on Linux x86-64, WebKitGTK 2.52.6, GTK 3, Python 3.14. Section 12 has the numbers and what is untested.
@@ -97,10 +97,10 @@ What depends on the reader has the person in its key. An `ETag` is a hash of the
 | where | kept | who may get it |
 |---|---|---|
 | `webapi.py:53` | `_last` | per person: key (endpoint, person); `eureka.json` from files has None: the same for all |
-| `boardpages.py:26` | `_last`, `_values` | per person: key (reader, address): the last pages and lists, for when the store is away; one of each server |
+| `boardpages.py:27` | `_last`, `_values` | per person: key (reader, address): the last pages and lists, for when the store is away; one of each server |
 | `webapi.py:54` | `_runs` | per person: key (runs root, person) |
 | `webdelta.py:37` | `_known` | per person: key (runs root, person): the versions a page holds are its reader's |
-| `webwriter.py:129` | `_writers` | per person: key (runs root, person, home): one writer thread per person whose pages ask, in memory only |
+| `webwriter.py:221` | `_writers` | per person: key (runs root, person, home, page): one writer thread per person and page (runs.json, eureka.json, home.json, plans.json) while somebody asks, in memory only |
 | `boardfacts.py:40` | `_docs` | per person: key (runs root, person) |
 | `webplans.py:39` | `_docs` | per person: key (runs root, person) |
 | `webpeople.py:15` | `_open` | per person: key (home, person, id): the pages the store let them see in the last minute, for when it is away |
@@ -278,9 +278,38 @@ Three rules, learned from a first version that locked up: the reader never block
 | one connection for all | 4.3 (13.0) ms | 1.0 (3.5) ms | 3.1 (8.8) ms | 101 MB/s |
 | one process per stream | 24.9 (35.0) ms | 0.7 (2.6) ms | 0.8 (5.5) ms | 34 MB/s |
 
-One process per stream costs 25 ms of Python start for every request, and over SSH a login each (OpenSSH on Windows cannot share a connection). **Not measured over SSH:** a login to the same machine needed a new key. The network's round trip comes on top of all three.
+One process per stream costs 25 ms of Python start for every request, and over SSH a login each (OpenSSH on Windows cannot share a connection). The network's round trip comes on top of all three; numbers over SSH are below.
 
 **The login there.** SSH has already proved who it is. `dial` is refused to workers, makes a login, sends it in `hello` and revokes it when the pipe ends. The client treats it as the window treats its own. Nothing but frames goes to standard output; errors go to standard error, exit code 1. A client on Windows has to open both pipes in binary mode. `dial` starts no board: without one it says so.
+
+### The client as built (27 Dec 2026)
+
+`client/`: a Tauri 2 program in Rust, one source for Windows, macOS and Linux; `client/README.md` says how to use and build it. It is the window for the board of ANOTHER machine; the board of the same machine keeps `ccbridge app` (Linux). The rest of ccbridge needs no Rust.
+
+- **The host** is asked for in the window at the first start and can be changed (menu "Connection"): a name from `~/.ssh/config` or `user@host`. A leading `-`, spaces and control characters are refused. One window per host; a second start shows the first.
+- **ssh** is started with a list of arguments, never by a shell: `-T`, no agent, no forwarding, `BatchMode=yes`. ssh checks the host's key as always; the program never accepts an unknown one.
+- **A failure** is a sentence with "Try again", and ssh's last lines as text. **A line that breaks** (no answer for 30 s, or ssh ends): the window says so over the page and tries again after 1, 2, 4, 8, 15 and then every 30 s. Panes attach again. An action whose answer was lost is not sent again.
+- **Calls into the page** go through one thread, in order, with the limits of `ccbridge app` (two calls of 256 KiB in flight, more only for the first bytes of a pane). Without that thread 20 MB came whole but in the wrong order. A call that fails or a window that closes frees its place.
+- **The page** has no more power than in a browser: Tauri's commands, permissions, downloads and new windows are refused, only the board's own origin loads. The program adds its own policy to every answer of the board, so a host that sends none gives its page no more. The web view has no network: on Windows by switches of its browser (WebView2 sends the request for a foreign address before the window can refuse it; WebRTC has a switch of its own), on Linux by a proxy that cannot be reached, as in `ccbridge app`; on macOS the policy stands alone. A web link opens in the person's browser only when a person clicks it. The login stays in the program's memory.
+- **Keys in a pane** are those of `ccbridge app`: Ctrl+Shift+C copies, Ctrl+Shift+V pastes, Ctrl+C goes to the program.
+
+Measured in a lab, the board on Ubuntu, a real SSH line with a round trip of 40 ms, every run counted (range over the runs):
+
+| | Windows 11, 5 of 5 runs | Ubuntu 26.04, 3 of 3 runs | bar |
+|---|---|---|---|
+| key to echo in a pane | 48 to 53 ms | 48 to 51 ms | 70 ms |
+| the same beside 20 MB of output | 49 to 53 ms | 45 to 46 ms | 70 ms |
+| start until the first page is there | 1.4 to 2.7 s | 1.8 to 2.2 s | 5 s |
+| 20 MB of output, whole and in order | 3.5 to 3.7 s | 3.2 to 3.4 s | whole |
+| failed HTTP checks, listening ports | 0, 0 | 0, 0 | 0, 0 |
+| the program's files | 12.8 MB | 7.2 MB | |
+| memory with the web view, first page / after the run | 392 / 511 MB | 732 / 868 MB | |
+
+- **The last build** differs from the measured one by one repair only: the program's script does nothing in a frame of the page, and the program's policy allows no frame.
+- **Tried by hand:** on Windows and on Ubuntu, with a page that tries what a page must not be able to do (`client/tests/probe.py`); which trial ran where: the README.
+- **After a network cut** the `app dial` of the old line stays on the host until its system gives the dead connection up (about a quarter of an hour, unless sshd has a `ClientAliveInterval`); its login lives as long.
+- **ssh on Windows** (OpenSSH 9.5) sometimes hangs without a word when the command on the other side ends at once: 3 of 16 starts. A first try that is silent for 12 s is ended and made once more.
+- **Open:** signing, an installer, updates (the program is unsigned, so Windows may warn of it), a build with Microsoft's compiler, and **macOS: not built, not tried**. The README names the steps for a Mac.
 
 ## 7. Links
 
@@ -306,6 +335,8 @@ One process per stream costs 25 ms of Python start for every request, and over S
 - **Which go:** section 11.
 
 ## 9. macOS
+
+This section is about a Mac as the machine that runs ccbridge. A Mac as the client of another machine is section 6: written, not built, not tried.
 
 There the app does not exist, so there is no board. The command line, jobs, reviews and merges stay. This goes: the LaunchAgent (`autostart install`: "Linux only"; `autostart uninstall` stays, so that an installed agent can be removed), `serve` and `graph` do not start a board, `term open`, `boardserver`'s launchd half, `doctor`'s row about it, and with the board its panes: Terminal, Eureka panes, restore after a restart. `boardsock` raises `NotOwn("Linux only …")` there. `app open` says "Linux only". Callers that print a link print the plan's name and `ccbridge task show ID`. `finish` skips the board's restart.
 

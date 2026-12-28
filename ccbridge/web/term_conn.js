@@ -40,7 +40,7 @@
      *  or the terminal's default would resize the pane on every other screen. Shown (ResizeObserver), it sends its own. */
     function sendSize(p, force) {
       if (!p.term || !p.ws || !p.opened || p.fixed) return;          // a sized replay: never reflowed
-      if (p.body && (p.body.offsetWidth === 0 || p.body.offsetHeight === 0)) {           // display:none
+      if (p.kept || (p.body && (p.body.offsetWidth === 0 || p.body.offsetHeight === 0))) {   // out of sight, display:none
         if (force) p.last = p.px = null;                             // a connect: its size is sent once the card is shown
         return;
       }
@@ -128,7 +128,7 @@
      *  this screen last sent one), else 8 px and the card scrolls. */
     function fitFollow(p) {
       const m = p.follow;
-      if (!m || !p.term || (p.body && p.body.offsetWidth === 0)) return;     // not shown: nothing to measure against
+      if (!m || !p.term || p.kept || (p.body && p.body.offsetWidth === 0)) return;     // not shown: nothing to measure against
       if (p.term.fitGrid) { p.term.fitGrid(m.cols, m.rows); return; }
       const own = p.last;
       if (p.term.zoom) p.term.zoom(own ? Math.min(1, own.cols / m.cols, own.rows / m.rows) : 1);

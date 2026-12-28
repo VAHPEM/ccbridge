@@ -266,14 +266,22 @@ the run board's file reads (split from `webruns` for the 450-line rule): `JSON_M
 - A build / prepare that raises, a thread that dies or cannot start: no snapshot, requests build themselves (500 only when that fails too, as before);
 - logged once per failing streak to the server's stderr.
 - Freshness: a change waits at most one period + one build, then the next poll.
+- **A page made ahead** (`lead`; eureka.json, home.json, plans.json through `boardpages.ahead`): a request orders one build, `boardpages.AHEAD` s later at the earliest
+  and ready just before the kept version ends: never more builds than when each request built, none by the clock; a version whose build began over 3 s ago is not served.
 - `ENABLED` False in the test suite (`tests/conftest.py`: tests change a file and ask at once).
-- Tests `tests/test_runs_writer.py`
+- Tests `tests/test_runs_writer.py`, `tests/test_page_last_version.py`
 
 ## `ccbridge/webplans.py` / `webplans_git.py`
 
 the Plans page's facts, read only: `/api/plans.json`, `/api/plan/<id>.json`, `/api/task/<id>.json` (`plans.js` gets runs.json and eureka.json from the shell, `mount(el, feed)`, never by a second poll;
 its filters live in the address; a running job's tokens are its live figure or "–": `Facts.used`; the "Trace in Langfuse" link stands beside the task's title) / the files a task changed (`git diff`,
 no lock, never a write)
+A plan with waves has `waves` ({step: wave}) in plans.json: the page draws the Waves panel from it before the plan's own answer.
+
+- `plans.js` keeps what its last 20 views read (in memory; `remember`) and draws it in the turn of the next visit; before a plan's answer came it draws what the runs say (`sketch`),
+  the chosen task's panel with it (`rowOf`, `criteriaGap`; it stays on that task until its state changes, `S.first`), and
+  bars (`.pl-gapbar`) for the numbers still to come. A 403 or 404 forgets that address. `patch` puts in only what differs.
+- `eureka.js` keeps the questions and panes it read last; a first visit draws the shell's copy (`feed.eurekaAnswer`). Tests `tests/test_page_last_version.py`
 
 ## `ccbridge/webask.py`
 

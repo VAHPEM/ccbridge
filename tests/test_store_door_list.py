@@ -172,6 +172,8 @@ OUTSIDE = {"commit_author": "reads and sets one's own git name (`store_people.au
            "cli_repo": "`repo share`, `repo private`: `store_people.share_repo` and `private_repo`", "names_store": "the names' own reader, no database",
            "cli_store": "`ccbridge store ...`, `ccbridge share`: the administrator's, `store_door_list.DIRECT`",
            "brake_people": "who works here, before a merge runner starts (`store_people.people`)",
+           "people_act": "the administrator's click for worker slots, on the board: `store_people.set_slots`, as `ccbridge share`",
+           "people_doc": "who works here, for the board's People page (`store_people.people`)",
            "webterm_control": "whom the administrator may pause, on that person's board (`store_people.people`)"}
 
 

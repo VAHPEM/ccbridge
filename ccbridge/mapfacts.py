@@ -318,7 +318,7 @@ class _Facts:
         if keep and self.since < time.time() - keep * DAY:
             return None
         files = [] if tasks.on() else [base / r / n for r in entries(base) for n in entries(base / r) if n.endswith(".jsonl")]
-        said = [(e["at"], e["actor"]) for e in boardrows.said(self.since)] if tasks.on() else [x for p in files for x in kept(p, _needs, ())]
+        said = [(e["at"], e["actor"]) for e in boardrows.said(self.since)] if tasks.on() else [x[:2] for p in files for x in kept(p, _needs, ())]
         return sum(1 for at, by in said if self.within(at) and (not self.plan or by.split("/")[0] in self.ours))
 
     # --- the document
@@ -394,7 +394,7 @@ def _needs(raw):
         except ValueError:
             continue
         if isinstance(d, dict) and d.get("kind") == "needs-ve":
-            out.append((stamp(d.get("at")), string(d.get("by"))))
+            out.append((stamp(d.get("at")), string(d.get("by")), string(d.get("about"))))
     return tuple(out)
 
 

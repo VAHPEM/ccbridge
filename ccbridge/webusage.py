@@ -35,7 +35,7 @@ import os
 import re
 import threading
 
-from . import config, ext, jobscan, localmodel, repoid, termalias, termctx, webcache, webparts, websums
+from . import config, ext, jobscan, localmodel, repoid, termalias, termctx, usage_split, webcache, webparts, websums
 from .websums import DAY, HOUR, KEYS, compact  # noqa: F401 - re-exported
 
 SRC = {"input": "input_tokens", "cache_write": "cache_creation_input_tokens",
@@ -69,10 +69,11 @@ def _counters(u):
 class _Series:
     """An immutable snapshot of one session's usage over time: times (sorted) and running sums of the messages'
     counters, plus the session's own counters (`result`'s, else the sums)."""
-    __slots__ = ("times", "sums", "own", "usd", "every", "count", "shared")
+    __slots__ = ("times", "sums", "own", "usd", "every", "count", "shared", "split")
 
-    def __init__(self, msgs, result=None, usd=0.0, fallback=None):
-        raw = [(ts if ts is not None else fallback, c) for c, ts in msgs]
+    def __init__(self, msgs, result=None, usd=0.0, fallback=None, models=None):
+        self.split = usage_split.Split(msgs := tuple(msgs), result, usd, fallback, models)       # a message: (counters, time, model, its list price)
+        raw = [(m[1] if m[1] is not None else fallback, m[0]) for m in msgs]
         if result is not None and not any(sum(c) for _, c in raw):
             raw = [(fallback, result)]          # nothing to share the result over: all of it at the session's time
         timed = sorted((x for x in raw if x[0] is not None), key=lambda x: x[0])
@@ -110,13 +111,12 @@ class _Series:
 
 class _Sess:
     """One session file's running parse state; `mark`: (end, length, hash) of the last bytes read."""
-    __slots__ = ("size", "mtime", "ino", "offset", "mark", "skip", "msgs", "result", "usd", "ctx", "ts", "series", "sid", "prior")
+    __slots__ = ("size", "mtime", "ino", "offset", "mark", "skip", "msgs", "result", "usd", "ctx", "ts", "series", "sid", "prior", "models")
 
     def __init__(self, ts, offset=0):
         self.size, self.mtime, self.ino, self.mark = 0, 0, 0, None
         self.offset, self.skip = offset, offset > 0          # a read starting mid-file drops its first partial line
-        self.msgs, self.result, self.usd, self.ctx, self.ts, self.sid, self.prior = {}, None, 0.0, [], ts, None, None
-        self.series = _Series(())
+        self.msgs, self.result, self.usd, self.ctx, self.ts, self.sid, self.prior, self.models, self.series = {}, None, 0.0, [], ts, None, None, None, _Series(())
 
     def feed(self, line):
         if b'"usage"' not in line or len(line) > LINE_MAX:
@@ -132,7 +132,7 @@ class _Sess:
             return
         if e.get("type") == "result" and isinstance(e.get("usage"), dict):
             self.result = jobscan.model_usage(e) or _counters(e["usage"])   # `usage` alone: the last turn only
-            c = e.get("total_cost_usd")
+            self.models, c = usage_split.of_result(e), e.get("total_cost_usd")
             self.usd = float(c) if isinstance(c, (int, float)) and not isinstance(c, bool) and c >= 0 else 0.0
         elif e.get("type") == "assistant" and isinstance(e.get("message"), dict):
             m = e["message"]
@@ -143,13 +143,13 @@ class _Sess:
             if mid not in self.msgs:
                 self.ctx.append(None)
             t = termctx.parse_ts(e.get("timestamp"))
-            self.msgs[mid] = (c, t.timestamp() if t else None)
+            self.msgs[mid] = (c, t.timestamp() if t else None, *usage_split.of_message(m, c))
             self.ctx[-1] = c[0] + c[1] + c[2]
             del self.ctx[:-CTX_TURNS]
 
     def snapshot(self):
         r, usd = websums.less(self.result, self.usd, self.prior)     # prior: the session's running total before this file
-        self.series = _Series(self.msgs.values(), r, usd, self.ts)
+        self.series = _Series(self.msgs.values(), r, usd, self.ts, usage_split.less(self.models, self.prior))
 
     def counters(self):
         return self.series.own

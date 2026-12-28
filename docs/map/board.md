@@ -232,6 +232,48 @@ thread), `plan_views`, `mark` (`me` and each run's `person` in runs.json, with m
 - Folders of one name that `webusage` keeps as one have no id.
 - Tests `tests/test_usage_person.py`
 
+## `ccbridge/people_doc.py`
+
+The People page: `GET /api/people.json?days=1|7|30`, `web/people.js` / `people.css` (`#/people`).
+Rules and numbers in full: docs/design/APP-ONLY.md, "The People page". With one person, or config `people_page` off: 404 and no link.
+
+- `build(root, person, days)`: the administrator gets everybody, any other person their own row; made ahead and kept per reader as Home is (`webapi._page`).
+- `_machines`: the slices, cards and Prometheus on a thread of their own (`machine_local.Kept`), `{"why"}` until the first reading is there.
+- Tests: `tests/test_people_who.py` (who, through the socket, store away), `tests/test_people_page.py` (speed, Chrome).
+
+## `ccbridge/people_tokens.py` / `ccbridge/usage_split.py`
+
+- `gather`: `webusage.annotate` and `usage_people.people` with `into`: the parts themselves; `tokens`, `hours` (the alerts' base), `jobs_of`.
+- `usage_split.Split` hangs on each `webusage._Series`: its parts by model are made when first asked for. A model without a list price: None.
+- Tests: `tests/test_people_numbers.py` (against a count of its own).
+
+## `ccbridge/people_machine.py`
+
+- `began`: when the slice became active, from systemd; its folder's times move.
+- `once`: disk traffic of stacked devices (LVM, encryption, RAID, loop) one time, by `/sys`.
+- `cgroup`, `cores` (the difference of two looks), `queries` / `ask` (Prometheus, 2 s for all), `use`, `cards`. Every figure is `{"v"}` or `{"v": null, "why"}`.
+- Tests: `tests/test_people_machine.py`, `tests/test_people_scope.py` (a real unit; outside the box), `tests/test_people_edges.py`.
+
+## `ccbridge/people_events.py` / `ccbridge/people_config.py`
+
+- `names`: whose a name in the file is, accounts before ids.
+- `read`: the host's file of sign-ins and grants, as foreign data. `check_config`: the keys `people_*` and `person_*`; apart, because every command reads the config.
+
+## `ccbridge/people_card.py`
+
+- `cards`: the result card per person, repository and goal; what a change was is kept per task by the documents it was made of.
+- `_book`: `reject`, `reopen` and the questions still standing in a decisions book; `_steps_in`: only questions that the administrator answers.
+- Tests: `tests/test_people_results.py`.
+
+## `ccbridge/people_act.py`
+
+- `POST /api/term/people`: worker slots, pause, continue; the board's alone, the administrator's own window alone (`webapproval._refused`).
+- Tests: `tests/test_people_act.py`.
+
+## `ccbridge/people_alerts.py`
+
+- `spikes`, `limits`, `Cards`, `disks`: the four rules; `fresh`: one notice per occurrence; `Round.round` each 60 s, `met` (from `webpeople.mark`) is the gate. Tests: `tests/test_people_alerts.py`.
+
 ## `ccbridge/webread.py`
 
 the run board's file reads (split from `webruns` for the 450-line rule): `JSON_MAX`, `read_json(path, derive)`, `slim_graph` / `read_graph` (a problem's `handed_in`: when its last candidate came, for

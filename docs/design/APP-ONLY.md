@@ -90,6 +90,57 @@ What is per person: "needs you", waiting and quiet panes, notices (each terminal
 - **Start and restart** (`term_start`). The board starts it, detached and in the board's log, and looks every 2 s: one that has ended is started again, one that ends at once ever later (at most every 30 s). So no command, unit or setting is new, and the first board with this code brings it up. A board that starts leaves a running one alone when its code is the checkout's, and replaces it otherwise, only from the main checkout: a merge replaces both, a restart of the board alone leaves the terminal server and its open terminals' processes running (a window reconnects, because its connection went through the board). The systemd service's board, which takes over a board started by hand, takes over that board's terminal server too (`by` in `run/term.json`), so that new panes live in the service's control group. The panes have hosts of their own and outlive both.
 - **Away.** `/api/term/*` answers 503 `{"error", "terminal": "down"}` at once, or after up to 10 s while it is just starting; the Terminal tab says so, every other page works. `ccbridge doctor` and `autostart status` have a row for it.
 
+### The People page
+
+There only while more than one person is known and config `people_page` is on (default); with one person every page, document and question to the store is what it was, and `GET /api/people.json` answers 404. It adds no exporter, no daemon, no schema version.
+
+**Who sees what.** `people_doc.build` decides it by the person of the connection: the administrator (`boardpeople.admin`) gets everybody, any other person their own row alone, whatever the request says. The answer is kept per reader (`boardpages`), so while the store is away each gets their own last page, or 503. Above the numbers stands what is measured, how long it is kept and that no text of a prompt or an answer is collected. People go by name, repositories and models by the alphabet, days in theirs: no sorting by an amount, no places, no colour that compares people, no table or chart with two people in it.
+
+**The numbers** over 1, 7 or 30 times 24 h; what is not known is `{"v": null, "why"}` and reads "not known: why", never 0:
+
+| figure | from |
+|---|---|
+| tokens, list price by repository, model, day | the sessions `webusage` has parsed; whose each is says `usage_people.people` (its `into`); `usage_split` takes them apart by model with the sessions' own `modelUsage`, a running session by its messages at the list price. A model without a list price is said beside the sum. A day is a calendar day of this machine; a job without a task counts whole at its end, its model is "not recorded" |
+| jobs | the jobs' rows (files: `meta.json`): ended in the window, of them not `done` or `stopped` (failed); running and waiting now. For each reader without those of a hidden task or in a repository that somebody else keeps private: by the task's repository, the job's own `repo_id`, or its folder when it names neither (`store_jobrows.seen_since`) |
+| processor, memory, disk traffic | the person's slice `user-<uid>.slice`, so their sessions, panes and the jobs that are units in it: now from its cgroup files, over the window from Prometheus (cAdvisor's series by the slice's path; config `prometheus_url`), or from the files when the slice began inside the window (the page then says since when). When it began says the system's systemd (`ActiveEnterTimestamp` of the slice); where it does not say, the figure is not known. The times of the slice's folder are no beginning: they move with every session or unit that comes or goes. Disk traffic has each byte once (`people_machine.once`, for the files and for Prometheus' rows per device): the kernel counts what goes through LVM, encryption or RAID on that device and again on the disks below, so a device counts only when none stacked on it or on a partition of it is listed too, and a loop device only when nothing else is. Limit: of a disk with one partition under LVM and one used directly, the direct part is missing |
+| size of the home, disk limit | two gauges that the host measures as root, label `person`: config `person_home_metric` (`person_home_bytes`) and `person_limit_metric` (`""`: not looked for) |
+| graphics memory | `nvidia-smi`'s processes by the owner of each |
+| sign-ins, administrator grants | the host's file, below |
+
+A second person's interactive conversations lie in their own home, which this board cannot read: their row says so.
+
+**Sign-ins and grants.** ccbridge cannot read another person's journal. The host's configuration writes one file, whose whole path is config `people_events`; JSON lines, UTF-8, appended:
+
+    {"at": 1798440000, "person": "account", "kind": "sign-in", "what": "publickey", "from": "192.0.2.7"}
+
+`at`: unix seconds or `YYYY-MM-DDTHH:MM:SS+ZZZZ`; `person`: the Linux account or the person's id, looked for in this order, so a name that is one person's account and another's id belongs to the account (`people_events.names`; the account of this home counts for its person also while none is on record); `kind`: `sign-in`, `grant` (administrator rights begin) or `grant-end`; `what`, `from`: text of at most 200 characters, or left out. The file and its folder belong to root or to the board's account and nobody else can write them (no symbolic link), else nothing of it is shown and the page says why. A line over 4096 bytes, of another type, from the future or about a name that nobody here has is left out and counted; it hides no other. Read are the last 1 MiB, shown the newest 50 of a person. The host rotates the file.
+
+**Acting** (`POST /api/term/people`, `people_act`): the administrator's own window alone, by the checks of an approval (`webapproval._refused`: no other person, pane, worker, copied login or other machine), answered by the board and never forwarded. `{"action": "slots", "person", "slots", "had"}` is `ccbridge share`'s `set_slots`, refused when the number is no longer the one the page showed (compared under the lock of `set_slots`, so a `ccbridge share` at the same moment is never overwritten); `{"action": "pause" | "continue", "person"}` is `store_paused.put`. The page says what will happen and asks once. The disk limit is the host's: the page shows it and, from config `person_limit_command` (`{account}` is filled in), the command to copy.
+
+**Alerts** (`people_alerts`, a thread of the board in the first person's home): one notice per occurrence through `termnotify`, to screen and phone. An alert stops nothing, and no limit is switched on. It looks every 60 s (tokens: every 5 min), from the first time a page has seen a second person.
+
+| alert | rule |
+|---|---|
+| token spike | the tokens of the last hour are at least 5 times the person's usual hour and at least 2,000,000. Usual: the median of their hours with any use in the 7 days before. Silent without a base of 10 such hours on 3 different days |
+| plan limit | the last `rate_limit_event` of a running job's session is `allowed_warning` or says 90 % used, or a job waits for the limit (`digest.usage_limit`, as in `usage_waits`). Once per person, account and reset time |
+| idle card | a job's process holds memory of a card whose load stayed under 5 % for 30 min, seen at every look; a failed look, or one more than 200 s after the last, begins anew. The load is the whole card's, so while somebody else works on it nothing is said |
+| full disk | the system disk or the one of ccbridge's home is more than 90 % used, as `df` counts |
+
+An occurrence is over when its rule has not held for 6 h; that of a plan limit whose reset time is known, when that time has passed, however long no job ran. What was told is in `run/people-alerts.json`, written before the notice goes out, so a restart repeats none.
+
+**The result card** (`people_card`), per person, repository and goal, over the last 90 days, from ccbridge's records alone. A **change** is a task (no plan, no review) that is `done` and `merged`, or committed without a worktree; its goal is its plan's, else its request's.
+
+| number | how it is counted | over |
+|---|---|---|
+| list price per merged change | the sum of all sessions of the task's run and of its reviews' runs at list price, divided by the changes | the changes whose every session has a price; the page says how many of how many |
+| sent back | the changes where a review's finding became a step of the task (not `skipped`, not `not reproduced`), or whose decisions book has a `reject` or `reopen` of the orchestrator | all changes |
+| the administrator stepped in | the sum of questions to them that name the task (in the queue or in the decisions book: the greater number, they are two records of the same), approvals clicked for it, `needs-ve` lines about it (what `--about` names, else the task that wrote the line). A question counts only when the administrator is who answers it: in the queue by `askq.person_of`, in the book when the task is theirs. A withdrawn one counts in neither | all changes |
+| from start to merge | the median from the start of the task's first job to its end | the changes whose start is on record; the page says how many of how many |
+
+Fewer than 5 changes: their number alone. `tests/test_people_numbers.py` and `tests/test_people_results.py` count a run of two people without any of this code and allow 2 %; `tests/test_people_scope.py` does the same with a real process in a unit of its own.
+
+**Speed.** 45 ms for the document with 1000 runs and two people (28 Dec 2026). No transcript is read again; Prometheus, `nvidia-smi` and the slices are asked on a thread of their own, only while a page is open, and the page has them a moment later. With nobody on the page the alerts alone ask the store, and with one person nothing does.
+
 ### Kept answers
 
 What depends on the reader has the person in its key. An `ETag` is a hash of the body, so it needs none; a window keeps its own WebKit cache. A new store in one of these modules needs a row here (`tests/test_board_person.py`); the line numbers are those of 26 Dec 2026.
@@ -149,6 +200,10 @@ What depends on the reader has the person in its key. An `ETag` is a hash of the
 | `termwait.py:29` | `_rec` | same for all: per file |
 | `termwait.py:30` | `_ids` | same for all: per process |
 | `termrepos.py:59` | `_docs` | same for all: per file, in a terminal server |
+| `people_doc.py:26` | `_machine` | per person: key (the people shown with their user ids, days): the machine figures of just those; one who sees themselves alone has a key of their own |
+| `people_card.py:27` | `_done` | same for all: per (home, task): how one change went, by the documents it was made of; whose card it is on is decided at each page |
+| `people_machine.py:27` | `_seen` | same for all: per slice: the last look at its processor time |
+| `people_machine.py:174` | `apps` | same for all: the processes on the graphics cards; handed on only as one person's sums |
 
 **Views from the database.** A view is a function of (person, arguments), so its data may come from files today and from tables later.
 

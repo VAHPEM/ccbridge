@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """What of runs.json depends on who reads it (`webruns.runs_doc`): a plan's owner as this person sees it and which plans are orphans
-to them, whose each run is, and `me`, by which the pages show the filter Mine / All and leave out what this person may not do.
+to them, whose each run is, and `me`, by which the pages show the filter Mine / All and leave out what this person may not do (`people`: false: config `people_page` is off).
 `mark` adds the last two only while there is more than one person: with one, the document is what it was. Also `viewing`: the
 store's reads of a request answer as its person sees them. Standard library only."""
 import contextlib
@@ -114,6 +114,11 @@ def mark(doc, person, owners):
     me = boardpeople.me(person)
     if me is None:
         return doc
+    if not config.load()["people_page"]:
+        me = dict(me, people=False)                             # the page is switched off
+    elif person == orch_ident.FIRST:
+        from . import people_alerts
+        people_alerts.met()
     of = {}
     for run in doc["runs"]:
         of[run["id"]] = run["person"] = whose(run, owners)

@@ -1428,6 +1428,10 @@ run|status|reset|ack`, config `token_audit*`. Without the plugin core keeps work
 | `traces_otlp_url` / `traces_page_url` | `""` / `""` | where traces go (loopback only; `""`: off) / the Langfuse project's pages for the board's links (see "Traces in Langfuse") |
 | `person` | `""` | whose ccbridge this is (without the store): a person's id, `""` the first person (see "Orchestrators talk"); with the store the table `people` says it |
 | `prometheus_url` | `http://127.0.0.1:9090` | where the board's Machine page reads its charts (node, dcgm and smartctl exporters); only `http(s)://host[:port]`; `""`: no charts, the page shows what the machine itself says |
+| `people_page` | `true` | the board's People page, there only while more than one person is known: what each used and got done; the administrator sees everybody, anybody else themselves |
+| `people_events` | `""` | whole path of the file of sign-ins and administrator grants that the host writes for the People page (format: docs/design/APP-ONLY.md, "The People page") |
+| `person_home_metric` / `person_limit_metric` | `person_home_bytes` / `""` | names of the Prometheus gauges, label `person`, for the size of a home and its disk limit |
+| `person_limit_command` | `""` | the command that sets a disk limit on the host, shown to the administrator to copy; `{account}` is filled in |
 | `support_model_url` | `""` | a vLLM server the Machine page shows under Services; "Put to sleep" / "Wake up" appear only when it was started with `--enable-sleep-mode` and `VLLM_SERVER_DEV_MODE=1` (keep such a server on loopback: its development endpoints have no login) |
 | `test_env` | `[]` | names of the repositories whose tests `ccbridge test` may run in a container, e.g. `test_env='["product"]'` (see "Tests in a container") |
 | `log_max_per_min` / `log_max_day_bytes` / `log_keep_days` | `60` / `5000000` / `14` | `ccbridge log` (see "`ccbridge log`"): lines per writer per minute / bytes per day file, and per writer and day over all repos / days kept by `cleanup` |

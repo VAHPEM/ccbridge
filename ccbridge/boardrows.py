@@ -64,7 +64,18 @@ def log(tid):
     if tasks.on():
         got = _rows().log(tid)
         return got and (got[0], lambda: got[1])
-    p = str(config.tasks_dir() / tid / "decisions.md")
+    return _book(str(config.tasks_dir() / tid / "decisions.md"))
+
+
+def log_reader():
+    """`log` for a loop over many, as `task_reader`."""
+    if tasks.on():
+        return log
+    base = str(config.tasks_dir())
+    return lambda tid: _book(f"{base}/{tid}/decisions.md")
+
+
+def _book(p):
     try:
         st = os.stat(p)
     except OSError:

@@ -78,7 +78,7 @@ def resumed(files, lock):
                 s.prior = p
                 s.snapshot()
         if s.sid and s.result is not None and (p is None or (s.usd, sum(s.result)) > (p[1], sum(p[0]))):
-            top[s.sid] = (s.result, s.usd)
+            top[s.sid] = (s.result, s.usd, s.models)
     return files
 
 

@@ -11,6 +11,7 @@ GET /api/home.json       what Home shows: plans, needs you, just finished, lanes
 GET /api/plans.json, /api/plan/<id>.json, /api/task/<id>.json   the Plans page's own facts (`webplans`)
 GET /api/map.json        the Map page: web/map.json and its counts, ?range=today|7d|plan&plan=ID (`mapfacts`)
 GET /api/machine.json    this machine's numbers, ?range=30m|2h|today|7d (`webmachine`)
+GET /api/people.json     per person what they used and got done, ?days=1|7|30 (`people_doc`)
 GET /api/machine-live.json   its numbers of the last second, ?since=T (`machine_live`)
 GET /                  <web_dir>/index.html          GET /web/<name>   <web_dir>/<name> (html / js / css / svg)
 GET /web/vendor/xterm/<f>  <web_dir>/vendor/xterm/<f>, f exactly one of `VENDOR` (the vendored xterm.js build);
@@ -403,6 +404,14 @@ def _route(h, person, head):
         except (Exception, SystemExit) as e:  # noqa: BLE001 - a broken config too: the page shows the error
             st, body = 500, json.dumps({"error": f"machine.json failed: {type(e).__name__}"}).encode()
         _send(h, st, body, JSON_TYPE, (), head)
+        return True
+    if path == "/api/people.json":                 # the People page (people_doc): who sees whom is decided there
+        from . import people_doc
+        try:
+            st, body, more = people_doc.page(root, person, query, _page)
+        except (Exception, SystemExit) as e:  # noqa: BLE001 - as above
+            st, body, more = 500, json.dumps({"error": f"people.json failed: {type(e).__name__}"}).encode(), ()
+        _send(h, st, body, JSON_TYPE, more, head)
         return True
     if path == LIVE:                               # the numbers of the last second (machine_live)
         from . import machine_live                # late: it imports webmachine

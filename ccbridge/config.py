@@ -105,7 +105,7 @@ DEFAULTS = {       # a `~/<repo>` of siblings.REPOS: the folder beside the main 
     "recover_interrupt_window_s": 600, "hold_health": {}, "hold_health_vm": {}, "boot_panes_max": 2, "boot_min_gap_min": 30, "boot_crash_resume_max": 1,
     "boot_swap_free_min_mb": 2048, "boot_mem_free_min_pct": 15, "boot_start_spacing_s": 120, "boot_hold_min": 3, "boot_wake_plan_h": 24,
     "plugins": {"mast": "~/ccbridge-mast", "tokaudit": "~/ccbridge-tokaudit"},   # dirs of ccbridge_<name>/ (ext.py); never env
-    "person": "", "ask_queue": "off", "store": "off", "store_off": "", "door": "off", "box": "off", "job_units": "off", "box_tools": [], "test_env": [], "ntfy_topic": "", "ntfy_server": "https://ntfy.sh", "keep_awake": True, "prometheus_url": "http://127.0.0.1:9090", "support_model_url": "", "metrics_otlp_url": "", "traces_otlp_url": "", "traces_page_url": "",   # webmachine; store.py: on = PostgreSQL, off = files; store_off: written by `ccbridge store off` alone (store_back.last); the last three: `otlp` ("" = off, loopback only), the board's link; G-16 C ntfy ("" = off), Mac kept awake
+    "person": "", "ask_queue": "off", "store": "off", "store_off": "", "door": "off", "box": "off", "job_units": "off", "box_tools": [], "test_env": [], "ntfy_topic": "", "ntfy_server": "https://ntfy.sh", "keep_awake": True, "prometheus_url": "http://127.0.0.1:9090", "people_page": True, "people_events": "", "person_home_metric": "person_home_bytes", "person_limit_metric": "", "person_limit_command": "", "support_model_url": "", "metrics_otlp_url": "", "traces_otlp_url": "", "traces_page_url": "",   # webmachine; store.py: on = PostgreSQL, off = files; store_off: written by `ccbridge store off` alone (store_back.last); the last three: `otlp` ("" = off, loopback only), the board's link; G-16 C ntfy ("" = off), Mac kept awake
 }
 
 USAGE_KEYS = tuple(k for k in DEFAULTS if k.startswith("usage_"))
@@ -326,9 +326,9 @@ def validate(cfg):
     if isinstance(rl, bool) or not isinstance(rl, int) or rl < 1 or not isinstance(rp, dict) or not all(
             isinstance(v, list) and all(isinstance(g, str) and g for g in v) for v in rp.values()):
         raise SystemExit("ccbridge: review_min_lines must be a whole number >= 1, review_risk_paths an object: repo name -> a list of path globs")
-    from . import apiday, askq_phase, autocompact, box, commit_author, ext, helper_quiet, jobunit, localmodel, orch_headsup, overview_watch, pane_scope, resources, small_path, store, store_door_switch, suite_scope, termscroll, traceon, webmachine        # late: they import config
+    from . import apiday, askq_phase, autocompact, box, commit_author, ext, helper_quiet, jobunit, localmodel, orch_headsup, overview_watch, pane_scope, people_config, resources, small_path, store, store_door_switch, suite_scope, termscroll, traceon, webmachine        # late: they import config
     ext.validate_plugins(cfg)
-    for m in (resources, orch_headsup, overview_watch, traceon, store, store_door_switch, box, commit_author, helper_quiet, jobunit, localmodel, small_path, pane_scope, suite_scope, termscroll, webmachine, apiday, autocompact, askq_phase):
+    for m in (people_config, resources, orch_headsup, overview_watch, traceon, store, store_door_switch, box, commit_author, helper_quiet, jobunit, localmodel, small_path, pane_scope, suite_scope, termscroll, webmachine, apiday, autocompact, askq_phase):
         m.check_config(cfg)
     for key in ("worktree_links", "commit_trailers", "finish_exclude", "merge_shortlist", "test_env", "trusted_filters"):
         if not isinstance(cfg[key], list) or not all(isinstance(x, str) for x in cfg[key]):

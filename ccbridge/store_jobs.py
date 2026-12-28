@@ -181,6 +181,13 @@ def since(make, at, billing=None):
     return [(make(i), {k: v for k, v in json.loads(x[2]).items() if k not in HIDDEN}) for i, x in got.items()]
 
 
+def seen_since(make, at):
+    """[(job, its meta, whose it is)] of `since` that the reader's lists may show; one question."""
+    rows = _rows(store_jobrows.seen_since, at)
+    got, whose = _keep(rows), {r["id"]: r["person"] for r in rows}
+    return [(make(i), {k: v for k, v in json.loads(x[2]).items() if k not in HIDDEN}, whose[i]) for i, x in got.items()]
+
+
 def bare(at):
     """(ids of other people's private repositories, [(person, when it ended, folder, beacon run, stored usage, `repo_id`, on this machine)]) of the
     jobs without a task that ended at `at` (seconds) or later; one question. None whose `repo_id` is one of those; the caller judges by the folder too."""

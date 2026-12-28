@@ -241,6 +241,7 @@ def start(key, repo_path, pane, *, fresh=False, cols=80, rows=24, command=None, 
                 fp = termrestart.fingerprint(os.path.realpath(str(repo_path)), eureka_ids.norm(pane))
             cmd = (command or pane_command)(str(repo_path), eureka_ids.norm(pane), fresh=bool(fresh), **choice)
             told = accounts.pane_started(cmd, account)
+            talk, prelude = termrecord.began(cmd["argv"], prelude)
             _drop_fork(d)
             # started.json stays until it is replaced: without state.json it says "not closed" (`termclose.closed`)
             for name in ("state.json", "s", "replay.bin", "role.json", "activity.json", "input.json",
@@ -261,7 +262,7 @@ def start(key, repo_path, pane, *, fresh=False, cols=80, rows=24, command=None, 
                 ptyhost.write_json(str(d / "started.json"), {"model": _flag(cmd["argv"], "--model"),
                                                              "effort": _flag(cmd["argv"], "--effort"), "key": key,
                                                              "repo": real, "pane": eureka_ids.norm(pane),
-                                                             "rules": fp, **told, **extra})
+                                                             "rules": fp, **told, **({"talk": talk} if talk else {}), **extra})
             ptyhost.write_json(str(d / "spec.json"), {"argv": list(cmd["argv"]), "cwd": cmd["cwd"],
                                                       "env": dict(cmd["env"]), "sock": sock,
                                                       "repo": os.path.realpath(str(repo_path)),

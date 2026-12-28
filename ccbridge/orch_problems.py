@@ -6,7 +6,7 @@ import os
 import re
 import shlex
 
-from . import config, contract, handoff_wrap, ledgerio, merge_marks, store_freeze, stream
+from . import config, contract, handoff_wrap, ledgerio, merge_marks, plan_own, store_freeze, stream
 from .orch_base import OperationFailed, OrchestratorError, beacon_paths, ledger_op, ledger_state, refuse_inside_worker
 
 
@@ -259,7 +259,7 @@ def set_verify(cfg, t, problem, cmd, allow_passing=False, why=""):
                                 f"reopen {t.id} {problem} --note '...' --why '...'`) or add the finding as a new problem (`ccbridge "
                                 f"problem add {t.id} TITLE --rationale ... --verify CMD --why ...`); nothing was changed, the verify was not run")
     lines, _ = check_verify_fails(cfg, t, cmd, allow_passing)       # the original, never the handoff wrapper; not under the freeze's lock
-    return _set_now(cfg, t, problem, cmd, allow_passing=allow_passing, why=why, p=p, lines=lines)
+    return plan_own.checked(t, problem, _set_now(cfg, t, problem, cmd, allow_passing=allow_passing, why=why, p=p, lines=lines))
 
 
 @store_freeze.whole

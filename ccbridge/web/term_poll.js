@@ -5,7 +5,7 @@
 (function () {
   "use strict";
   const L = typeof module !== "undefined" && module.exports ? require("./term_base.js") : window.ccbTermParts;
-  const { paneDef, MAX_SHOWN, MAX_CLAUDE, AUTOSTART, paneState, normalizePanes, restartCuts, WAIT_KINDS, normalizeWaiting, waitSig, normalizeQuiet, quietSig, normalizeRunning, runningSig, normalizeSlots, normalizeNames, NOT_SLASH, POLL_MS, isStr } = L;
+  const { paneDef, MAX_SHOWN, MAX_CLAUDE, AUTOSTART, paneState, normalizePanes, restartCuts, WAIT_KINDS, normalizeWaiting, waitSig, normalizeQuiet, quietSig, normalizeRunning, runningSig, normalizeSlots, normalizeNames, NOT_SLASH, POLL_MS, isStr, talkOf } = L;
 
   /** `no_watch` of a Claude pane's entry `x` (termwait.no_watch) -> {noWatch: {since, tasks} or null}. Here for
    *  normalizePanes, which runs only once every part is loaded: term_base.js is at its length limit. */
@@ -26,24 +26,30 @@
       return p.state === "running" ? restartCuts(p.rules, w && w.kind) : "";
     }
     function restartText(p, cuts) {
-      return "Restart " + p.def.title + " now? " + (cuts ? "ccbridge sees: " + cuts + ". The restart cuts that off; the conversation continues."
-        : p.state === "running" && (!p.rules || p.rules.busy === null) ? "ccbridge cannot see what it does: a turn that runs is cut off; the conversation continues."
-          : "ccbridge sees nothing that this would cut off; the conversation continues.")
+      const talk = talkOf(p.rules) + ".";
+      return "Restart " + p.def.title + " now? " + (cuts ? "ccbridge sees: " + cuts + ". The restart cuts that off; " + talk
+        : p.state === "running" && (!p.rules || p.rules.busy === null) ? "ccbridge cannot see what it does: a turn that runs is cut off; " + talk
+          : "ccbridge sees nothing that this would cut off; " + talk)
         + (p.state === "running" ? " Its ccbridge watch, if armed, ends too: the new session is told to arm it again." : "");
     }
     /** The pane's state read again (its `rules`, `started`, the waiting markers). -> true: still the session asked
-     *  about (`same`), and one to restart; false: ended, or restarted meanwhile. Throws when it cannot be read. */
-    async function reread(p, same) {
+     *  about (`same`); false: ended, or restarted meanwhile. Throws when it cannot be read, or has no rules record and
+     *  `need` says that one must be there. */
+    async function readState(p, same, need) {
       const j = await api("GET", "/api/term/panes?repo=" + encodeURIComponent(p.key));
       if (!same()) return false;
       gotWaiting(j);
       const s = normalizePanes(j).find((x) => x.pane === p.def.pane);
       if (!s || s.state !== p.state) return false;          // ended, or ccbridge is restarting it right now
-      if (p.state === "running" && !s.rules) throw new Error("no rules record");
+      if (need && !s.rules) throw new Error("no rules record");
       p.rules = s.rules;
       p.started = s.started;
       paint(p);
-      return s.rules.stale;                                 // else restarted since the last read
+      return true;
+    }
+    /** `readState` for "Restart": true only while the pane is still one to restart for its rules. */
+    async function reread(p, same) {
+      return await readState(p, same, true) && p.rules.stale;    // not stale: restarted since the last read
     }
     /** A pane's "Restart": the question shows at once, from the state the page has, and no request is waited for; the
      *  state is read again behind it and the question's text follows. An answer counts only for what was asked: the
@@ -58,7 +64,8 @@
       paint(p);
       try {
         for (let first = true; ; first = false) {
-          let asked = cutsOf(p);
+          const movesNow = () => !!(p.rules && p.rules.moves);
+          let asked = cutsOf(p), moves = movesNow();
           const answer = ask(restartText(p, asked), "Restart", p);
           const d = S.dlg;
           d.rules = true;                                   // dropped once the session it is about is gone (paintRules)
@@ -67,6 +74,7 @@
               if (S.dlg !== d) return;
               if (!ok) { d.done(false); return; }
               asked = cutsOf(p);
+              moves = movesNow();
               d.say(restartText(p, asked));
             }, () => null);                                 // unreadable now: the read after the answer decides
           }
@@ -80,7 +88,7 @@
           if (!alive(p)) return;
           if (!ok) { setMsg(p, ""); return; }
           const cuts = cutsOf(p);
-          if (!cuts || cuts === asked) break;
+          if ((!cuts || cuts === asked) && (moves || !movesNow())) break;     // a "yes" to "it continues" is none to a new one
           setMsg(p, "");
         }
       } finally {
@@ -126,7 +134,7 @@
       const nw = p.state === "running" && p.noWatch ? p.noWatch : null;
       const acc = r && r.stale && r.auto && /^(changes|stays on its) account/.exec(r.waiting || "");   // termaccount.says
       const own = !r ? "" : acc ? (acc[1] === "changes" ? "changes account when idle" : "account not changed") : r.stale ? (r.auto ? "rules updated: restarts when idle"
-        : p.bRules ? "rules updated: Restart to apply (keeps the conversation)" : "rules updated: restart to apply")
+        : p.bRules ? "rules updated: Restart to apply (" + (r.moves ? "a new conversation)" : "keeps the conversation)") : "rules updated: restart to apply")
         : !recent ? "" : /^rules updated/.test(recent.reason) ? "restarted: rules updated" : /^account changed/.test(recent.reason) ? "restarted: account changed" : "restarted";
       const text = own + (nw ? (own ? " · " : "") + "no watch armed" : "");
       const why = !r ? "" : acc ? "Its repository's Claude account: it " + r.waiting : r.stale ? (r.auto ? "Its rules changed since it started; ccbridge restarts it once its turn has ended and nobody typed for a while" + (r.waiting ? " (now: " + r.waiting + ")" : "")
@@ -142,7 +150,7 @@
       if (S.dlg && S.dlg.rules && S.dlg.owner === p && !show) S.dlg.done(false);   // its question is about a session that is gone
       if (show) {
         p.bRules.setAttribute("title", (!r.auto || r.busy === null ? "Asks first, then stops the pane even in the middle of a turn (no signal from its hooks: ccbridge cannot see what it does)"
-          : "Asks first, then stops the pane") + " and starts it again with " + (acc ? "a new conversation on its repository's account" : "the same conversation"));
+          : "Asks first, then stops the pane") + " and starts it again with " + (acc || r.moves ? "a new conversation on its repository's account" : "the same conversation"));
         if (!p.bRules.parentNode) p.rulesEl.parentNode.insertBefore(p.bRules, p.bCompact);
       } else if (p.bRules.parentNode) p.bRules.parentNode.removeChild(p.bRules);
     }
@@ -205,7 +213,7 @@
       if (S.pollTimer !== null) env.clearTimeout(S.pollTimer);
       const gen = S.gen;
       if (doc.hidden) { S.pollTimer = null; return; }       // nothing runs while the page is hidden (onVisible)
-      S.pollTimer = env.setTimeout(() => { S.pollTimer = null; A.readMachine(); if (gen === S.gen) poll(); }, S.woke ? 2000 : POLL_MS);
+      S.pollTimer = env.setTimeout(() => { S.pollTimer = null; A.readMachine(); A.loadAccounts(); if (gen === S.gen) poll(); }, S.woke ? 2000 : POLL_MS);
     }
     /** One read of the open repo's panes, then the next one is scheduled. One at a time per opened repo (`pollGen`). */
     function poll() {
@@ -274,6 +282,6 @@
     if (doc.addEventListener) doc.addEventListener("visibilitychange", onVisible);
     if (win.addEventListener) win.addEventListener("focus", onVisible);
 
-    Object.assign(A, { setListed, settle, paintRules, onRulesRestart, paintWait, reposVersion, gotWaiting, schedulePoll, poll, pollMarkers });
+    Object.assign(A, { setListed, settle, paintRules, readState, onRulesRestart, paintWait, reposVersion, gotWaiting, schedulePoll, poll, pollMarkers });
   });
 })();

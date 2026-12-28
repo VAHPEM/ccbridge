@@ -323,7 +323,7 @@ header: model / effort `<select>`s (saved via `/api/term/prefs`, one save at a t
 unknown" when unrecorded, hidden when the pane is not running or the server sends no `started`). The page never sends
 input on its own (review R2 D01: a slash command + Enter can answer a permission dialog). A choice in a stopped pane
 only shows "applies at the next start"; in a running pane that was started with something else, `onChoice` asks in
-the page "Restart <pane> with <model>? The conversation continues." and on yes stops and starts it (`fresh` false: the
+the page "Restart <pane> with <model>? The conversation continues." (`talkOf`: with `rules.moves` a new one begins) and on yes reads the state again (`readState`; asked once more when `moves` became true, as Restart and the Eureka page's do), stops and starts it (`fresh` false: the
 same session is resumed). On no (or a pane mid start / stop) the `.thint` row shows `/model x` / `/effort x` with a
 Copy button (`copyText`: `env.clipboard` or `navigator.clipboard`) and the choice applies at the next start; the row
 hides at the next start. A newer choice, an ended pane or a start made meanwhile cancels the restart (tests
@@ -628,6 +628,21 @@ commits' merge (review round 2, F1: no second set of file rules).
     the weight is 0 by then. A restart of the board ends nothing.
   - Tests: `tests/test_suite_weight.py` (stand-in: `tests/scope_stand_in.py`), a real scope: `tests/test_suite_weight_unit.py` (outside the box).
     What it brings: `tests/tools/suite_weight_bench.py` (by hand, from main).
+- **The board and the panes first on the CPU** (`pane_scope`; config `front_weight`, default 1000, 0 = off; Linux with the user's systemd). A priority, no quota:
+
+      user@.service   app.slice 100    ccbridge-board.service front_weight   board, terminal server, pane hosts (and panes from before)
+                                       desktop programs 100
+                      session.slice 100
+                      ccb.slice 100    ccb-panes.slice front_weight          ccb-pane-<pid>-<random>.scope 100 each: a pane's program, all it starts
+                                       ccb-suite-*.scope suite_weight, ccb-jobs.slice 100
+
+  - *Start:* the pane's host has forked the program and holds it back; systemd (`busctl`, `StartTransientUnit` with its pid) moves that process. No
+    answer in 5 s, a refusal: the same process goes on in the board's group, never a second start; `host.log` says why.
+  - *End:* as before, by `proctree`. `KillMode=process`: the scope's stop (a shutdown) kills nothing, so no host writes down an end that the restore after a boot
+    would take for the program's own. `OOMPolicy`, `ManagedOOMPreference` as the board's; systemd-oomd now takes one pane, not the board with all of them.
+  - *Weights* are in the unit files that `autostart install` writes; `doctor` names older ones; without the slice's file a new pane stays in the board's group. A pane that runs is not moved.
+    Not done: a pane's program before its own children (nobody could move them but a poll of the host; niceness is inherited and never comes back, also by a board started there). Known: a
+    pane's test suite in a scope beside its program's cuts 100 ms of work there from 335 to 163 ms (load 150 to 180); it needs whoever starts the suite to put it there.
 - **Skips because of the box** carry one mark (`tests/box_hides.py`); a file that has one and is not on the list fails in the box, also
   one that skips as a whole while it is collected (counted as one). The suite prints "skipped because of the box: N", in a box also for 0;
   `merge status` shows it with the numbers of the last batches, and none when the last suite did not say it.
@@ -796,6 +811,19 @@ REQ-16 measured the flow (237 tasks) and cut only waiting, never a check step (C
     left to the orchestrator, never retried.
   - Seen: decisions.md `by rule: <what> (instead of waiting for <command>)`, a board / tick / watch item with the signal
     `auto:next:<task>:<key>` for 60 min, and on the board `by rule, <when>: <what>` before it happens. Tests `test_next_step.py`.
+- **A plan's step closes and opens by rule** (`plan_rule`, `plan_own`), whatever config `next_step` says; a Pause and Stop all hold it
+  (asked again under the lock and before each step).
+  - When: a task of the step is done and none is open (an abandoned one does not count; a dossier that cannot be read counts as open;
+    a commit merged into no branch, from a detached HEAD, keeps the step open: record `unmerged`, said once;
+    a finish run again records the commit that the cut-off one made, `worktree.own_head`).
+    `finished` in the round the task ends, `sweep` at each tick. Actor `orchestrator`, never `human`.
+  - At most once: one process at a time under the plan's `step.lock` (as above: a command by hand goes first), and the record `step_rule`
+    in the plan's task.json: the rule acts only when a tied task is not in the record's `tasks`; `claimed` is a process that died in it,
+    and its step is finished, unless a person opened it since. `plan link --clear` drops the step's record. So what a person closed, reopened (`by_a_person`) or abandoned stays until a new task is tied.
+    A task taken out again does not count as one: `by_a_person` looks only at ties whose task is still in `links`.
+  - A `verify:` runs in a detached process, in the plan's folder, only when that is on the tasks' base branch and holds their commits
+    (`_not_in_main`); else the step waits and says why. A red check is not repeated until another task finishes or the check changes.
+  - Seen: decisions.md `by rule: ...`, a board item `auto:step:<plan>:<step>:<ts>` for 60 min. Tests `test_plan_steps_rule.py`.
 - **Into the queue by rule** (`next_merge`, `next_shadow`, `merge_marks`): for a settled task that no rule above has a step for, with
   `next_step` = `all` or `shadow`.
   - The round (`turn`): the answer of `merge_rule.why_not` is kept in task.json `next_merge` with a digest of all it was made from
@@ -1564,7 +1592,16 @@ The full short form of rules that `.claude/rules/` (or CLAUDE.md) states with le
 - **`use` frees what only waits.** The only stop follows Ve's own `use`, of the jobs named before the typed word: beacon's record says the limit now, the event is
   younger than the job, looked at again under the job's lock. Not in a pause or Stop all, not when the new account could not start.
 
-Tests: `tests/test_accounts.py`, `tests/test_account_panes.py`, `tests/test_account_limits.py`.
+- **The app's change** (`webterm_accounts`, `/api/term/accounts`) is the same function as the command's, `cli_account.switch`. A login may do it only with the mark
+  `accounts` in its record. Only the window asks for it (`deskapp.mint`), and only when the strict check held as its process began (`deskapp.is_ve`: later its starter
+  is gone) and holds still. `start_window` hands on what it saw itself (`NOT_VE`), which can only deny. A login of `app dial`, of `eureka_pane`, with a `ttl`,
+  or without the mark reads and is refused at POST (403).
+- **What the page sends** is what it showed: the account's id (a name used again is refused) and the ids of the waiting jobs. Repositories are keys of the Terminal's list, never paths.
+- **The preview** asks for each pane's own folder whether the account can start there (`held`), as `termaccount.look` does later. A freed task that is only queued is a note, never counted as continued.
+- **What a restart does to the conversation**: before it `termaccount.moves` (the questions of both pages), after it started.json's `talk`, only of a file that this start wrote (`termrecord.stamp`).
+- **The email** is read for the GET's answer alone: in no file, log, event, error or other answer.
+
+Tests: `tests/test_accounts.py`, `tests/test_account_panes.py`, `tests/test_account_limits.py`, `tests/test_web_accounts.py`.
 
 ## API billing: share and limit
 

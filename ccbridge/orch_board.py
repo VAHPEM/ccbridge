@@ -3,7 +3,7 @@
 import os
 import time
 
-from . import (accountlimit, api_rest, apiday, boardrows, config, digest, eureka_sleep, eureka_store, ext, helper_quiet, jobs, jobtokens, ledgerio, logs, orch_decisions, orch_quiet,
+from . import (accountlimit, api_rest, apiday, boardrows, config, digest, eureka_sleep, eureka_store, ext, helper_quiet, jobs, jobtokens, ledgerio, logs, orch_decisions, orch_quiet, plan_rule,
                orch_reqclose, orch_reqtasks, names, orch_headsup, pause, pause_step, repoid_now, resources, review_need, small_path, stopall, stream, tasks, tmpspace, watch_round)
 from .orch_base import OrchestratorError, ledger_state
 from .orch_tasks import start_task
@@ -288,7 +288,7 @@ def _board_items(cfg, include_done, factory):
     from .orch_owner import board_items as orphans     # `plan:orphan:<plan>`: the caller's repos only
     from .recover import board_items as recovered      # `recover:capped|refused|waits|held:...` after a restart
     for i in (followups + (token_audit_items(cfg) if factory else []) + merge_items() + _stuck_panes() + orphans(cfg)
-              + recovered(ts) + next_step.items(live)):
+              + recovered(ts) + next_step.items(live) + plan_rule.items(live)):
         if not orch_person.item_is_mine(i):
             continue
         todo.append((f"  {i['attention']}", i))
@@ -381,6 +381,7 @@ def _tick_items(cfg, window, only=None, factory=True):
         started += orch_reqclose.abandon_canceled(cfg)     # a canceled REQ's own open tasks
         from .orch_merge import merge_tick
         from . import next_step
+        started += plan_rule.sweep(cfg)     # a plan's steps follow their tasks
         started += next_step.run(cfg, window)       # the only right next step (config next_step), before the automatic round
         started += [] if held else merge_tick()     # a runner for each merge queue with work (a lost batch re-runs)
         from .orch_auto import rounds

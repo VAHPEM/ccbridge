@@ -65,7 +65,7 @@ def live(look):
             continue
         try:
             r = runner(p.parent.name, p.name)
-            if r and p.name == "runner.lock" and brake_people.others_batch(p.parent.name, r["pid"]):
+            if r and brake_people.others_batch(p.parent.name, r["pid"], brake_people.NAME if p.name == "runner.lock" else mergeq_outside.WHOSE):
                 continue
             if r is None and not suite_scope.still(_wt(p.parent.name, p.name == mergeq_outside.LOCK)):
                 continue

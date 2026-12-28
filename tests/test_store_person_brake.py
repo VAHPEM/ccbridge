@@ -1,14 +1,15 @@
 # -*- coding: utf-8 -*-
 """Pause, a game, Stop all and Restart all of each of two people (docs/design/STORE.md 3.2, "Per person, as built"): their own work only, through
 the door, also while the core is away. No test here looks at the machine's real processes (`person_child.NoProcesses`)."""
+import contextlib
 import os
 import subprocess
 
 import pytest
 
 import person_case
-from ccbridge import (brake_people, config, jobbrake, mergeq, mergeq_store, mergeq_take, orch_base, orch_ident, pause, stopall, stopall_bg, stopall_merge,
-                      stopall_parts, store_brake, store_door, store_door_client, store_door_switch)
+from ccbridge import (brake_people, config, jobbrake, mergeq, mergeq_outside, mergeq_store, mergeq_take, orch_base, orch_ident, pause, stopall, stopall_bg, stopall_merge,
+                      stopall_parts, store, store_brake, store_door, store_door_client, store_door_switch)
 from test_store_person_recover import cut
 
 
@@ -226,3 +227,55 @@ def test_store_person_brake_a_person_without_the_servers_files_starts_no_runner(
     queue(two)
     assert two.child("bo", "runner", name="proj")["said"] == [True, 0]
     assert two.child("ve", "runner", name="proj")["said"] == [False, 1]
+
+
+# --- the tests outside the box, after a merge --------------------------------------------------------------------------------
+def outside(two, monkeypatch, holds, whose):
+    """(runs of the command, processes started, the queue's part `outside`) after three looks of the core's round; git and the command are stand-ins."""
+    ran, spawned = [], []
+    monkeypatch.setattr(mergeq_outside, "_on_main", lambda want: True)
+    monkeypatch.setattr(mergeq_outside, "command", lambda cfg, repo: "true")
+    monkeypatch.setattr(mergeq_outside.mp, "drop_worktree", lambda *a: None)
+    monkeypatch.setattr(mergeq_outside.mp, "_git", lambda *a, **k: b"")
+    monkeypatch.setattr(mergeq_outside, "_run", lambda argv, wt, out, what, end: ran.append(list(what)) or [])
+    monkeypatch.setattr(mergeq, "spawn", lambda name, mod, what: spawned.append(mod) or mergeq_outside.main(name) or 1)
+    monkeypatch.setitem(brake_people._batch, "who", None)
+    ids = []
+    for who in whose:
+        with two.as_bo() if who == "bo" else contextlib.nullcontext():
+            ids.append(two.job("t-" + who, 0)[0].id)
+    store_door_switch.as_core(mergeq.update)("proj", lambda st: st.update(outside={"listed": ["tests/a.py"], "want": {
+        "repo": str(two.tmp), "branch": "main", "head": "a" * 40, "batch": "b1", "files": ["tests/a.py"], "all": True, "tasks": ids, "tries": 0}}))
+    for who in holds:
+        with two.as_bo() if who == "bo" else contextlib.nullcontext():
+            pause.update(lambda d: d.update(paused=True))
+    for _ in range(3):
+        monkeypatch.setitem(brake_people._batch, "looked", None)
+        store_door_switch.as_core(brake_people.merges)()
+    return ran, spawned, mergeq.read("proj")["outside"]
+
+
+@pytest.mark.parametrize("holds, whose, runs", [([], ["bo"], True), (["ve"], ["bo"], True), (["ve"], ["ve"], False), (["bo"], ["bo"], False),
+                                                (["bo"], ["ve"], True), (["ve"], ["ve", "bo"], True)])
+def test_store_person_brake_tests_outside_the_box_go_by_whose_they_are(two, monkeypatch, holds, whose, runs):
+    ran, spawned, o = outside(two, monkeypatch, holds, whose)
+    assert (ran, spawned, "want" in o) == (([["tests/a.py"]], ["mergeq_outside"], False) if runs else ([], [], True))
+    assert not runs or o["last"]["ok"]
+
+
+@pytest.mark.parametrize("whose, found", [("bo", False), ("ve", True)])
+def test_store_person_brake_without_the_store_leaves_somebody_elses_tests_outside_the_box(two, monkeypatch, whose, found):
+    with two.as_bo() if whose == "bo" else contextlib.nullcontext():
+        t, _ = two.job("one", 0)
+    store_door_switch.as_core(mergeq.update)("proj", lambda st: st.update(outside={}))
+    fd = mergeq.hold_runner_lock("proj", mergeq_outside.LOCK)
+    try:
+        mergeq_store.sign(fd, True)
+        store_door_switch.as_core(brake_people.works)("proj", [t.id], mergeq_outside.WHOSE)
+
+        def away():
+            raise store.StoreError("away")
+        assert [x["batch"] for x in stopall_merge.live(away)] == ([mergeq_outside.BATCH] if found else [])
+    finally:
+        os.close(fd)
+        brake_people._batch["who"] = None

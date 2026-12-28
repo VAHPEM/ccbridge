@@ -351,17 +351,20 @@ def _stop_now(p, cfg, by, d, forced=False):
 
 
 # --- Restart all --------------------------------------------------------------------------------------------------
-def _memory(cfg):
-    """-> None when a start may go, else why not (after waiting up to MEM_WAIT_S). With more people: also anybody's last start is long enough ago."""
+def _memory(cfg, over=None):
+    """-> None when a start may go, else why not (after waiting up to MEM_WAIT_S for memory). With more people it also waits for its turn after
+    anybody's last start, without that limit, until `over()`: also None, the caller looks at the hold itself (default: `pause.blocked`)."""
     from . import bootinfo, startturn
     end = _now() + float(cfg.get("restart_all_mem_wait_s", MEM_WAIT_S))
     while True:
         ok, why = bootinfo.memory_ok(cfg)
         left = startturn.turn(float(cfg.get("restart_all_spacing_s", SPACING_S))) if ok is True else MEM_POLL_S
-        if not left:
+        if not left or ok is True and (over() if over else pause.blocked(cfg)):
             return None
-        if _now() >= end:
-            return "somebody else's starts go first" if ok is True else f"memory {'low' if ok is False else 'unknown'}: {why}"
+        if ok is True:                                 # memory enough: its limit begins anew when that ends
+            end = _now() + float(cfg.get("restart_all_mem_wait_s", MEM_WAIT_S))
+        elif _now() >= end:
+            return f"memory {'low' if ok is False else 'unknown'}: {why}"
         _sleep(min(left, MEM_POLL_S))
 
 
@@ -403,7 +406,9 @@ def restart_all(by, *, dry_run=False):
             if low is None and last is not None and not held:
                 _sleep(max(0.0, last + spacing - _now()))
             if low is None and not held:
-                low = _memory(cfg)
+                low = _memory(cfg, lambda: stopped() or pause_back.held(kind, cfg))     # noqa: B023 - called at once
+                if low is None and stopped():
+                    low = read().get("down") or "Stop all came in while Restart all ran"
             if low is not None and not held:
                 skipped.append({"what": what, "why": low})
                 continue

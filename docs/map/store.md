@@ -265,7 +265,7 @@ The PostgreSQL store.
 ## `ccbridge/store_paused.py` / `store_starts.py`
 
 - `store_paused`: "pause this person" (`put`, the administrator alone, never through the door), who is paused (`now`, kept in `H/run/paused.json`), the door's `check`;
-- `store_starts.turn`: whose turn a spaced start is, one short transaction under an advisory lock (`kv` `starts.<host>`).
+- `store_starts.turn`: whose turn a spaced start is, one short transaction under an advisory lock (`kv` `starts.<host>`); first come, first served; others' starts hold one up for 10 min at most.
 - Tests `tests/test_store_person_paused.py`, `tests/test_store_person_starts.py`
 
 ## `ccbridge/store_version.py`

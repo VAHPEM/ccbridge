@@ -15,7 +15,7 @@ from .orch_base import OperationFailed, OrchestratorError, WIRED_FILES, beacon_p
 from .orch_trailers import (  # noqa: F401 - re-exported (orchestrator, tests)
     TRAILER_RE, _default_message, _ends_in_trailer_block, _trailer_key, dedupe_trailers, tilde, with_trailers
 )
-from . import store_freeze
+from . import plan_rule, store_freeze
 
 
 def is_wired(path):
@@ -240,6 +240,7 @@ def finish_prepare(t, cfg, commit=True, message=None, trailers=None, force=False
         res["commit"] = _commit(t, wd, msg, ident, out, "beacon wiring removed, linked files unlinked", cfg)
         out.append(f"committed {res['commit'][:10]} on {d['branch']}" if res["commit"] else "nothing to commit")
         if not d.get("base_branch"):
+            res["commit"] = res["commit"] or worktree.own_head(repo, d["branch"], d.get("base_commit"))      # a finish that was cut off made it
             out.append(f"the checkout was on a detached HEAD: branch {d['branch']} is left for Ve to merge")
     elif d.get("mode") == "plan":
         out.append("plan: nothing to commit (the orchestrator commits its own work in each repo as it goes)")
@@ -280,7 +281,7 @@ def finish_close(t, cfg, out, res, queued=False):
         t.update(status="done", finished=jobs.now_iso(), finish_error=None, commit=res["commit"], merged=res["merged"], merged_in=res.get("merged_in"))
         t.note("finished:\n" + "\n".join(out))
     notify(cfg, "ccbridge: task done", d["title"])
-    return out + askq_phase.closed(t)
+    return out + askq_phase.closed(t) + plan_rule.finished(cfg, t)      # its plan's steps
 
 
 def restart_board(cfg, repo):
@@ -429,7 +430,7 @@ def abandon_task(t, cfg, why):
         raise OrchestratorError(mast_refusal(t))
     if st == "running":             # its first step is a write: refused before the signal. Not in `_abandon`: the runner's end is a write too
         jobs.stop(t.last_job)
-    return _abandon(t, cfg, why, st)
+    return _abandon(t, cfg, why, st) + plan_rule.finished(cfg, t)
 
 
 @store_freeze.whole

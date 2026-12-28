@@ -290,7 +290,7 @@
       if (b) b.addEventListener("click", () => { A.open = x.id; A.said = ""; turned(x.id, true); paint(); });
       return add(el("div", "hrow hask"), deco("hdot p-needs_you"), t, b && add(el("div", "hacts"), b));
     }
-    /** Another question is open now. By itself, maybe under a pointer that is about to click: its "Send" waits a moment. By Ve (`own`): it does not. */
+    /** Another question is open now. By itself, maybe under a pointer: its "Send" waits a moment. By Ve (`own`): not. */
     function turned(id, own) {
       if (A.at === id) return;
       const n = A.turn += 1;
@@ -309,7 +309,7 @@
           const cmd = str(x.command), ago = num(x.since) === null ? "" : ", " + M.dur(now - x.since) + " ago";
           if (isObj(x.ask)) return askRow(x, x === open, ago);
           const t = add(el("div", "hmin"), attr(el("div", "hclamp hstrong", x.title), { title: x.title }), el("small", null, x.why + ago), cmd ? attr(el("code", null, cmd), { title: cmd }) : null);
-          const acts = el("div", "hacts");
+          const acts = add(el("div", "hacts"), ...(x.kind === "account_limit" && asker ? M.list(x.accounts) : []).filter((o) => isObj(o) && str(o.name) && o.at_limit !== true).map((o) => useButton(x, o.name)));
           if (cmd) {
             const b = keyed(el("button", "hbtn", S.copied && S.copied.id === x.id ? S.copied.word : "Copy command"), "c:" + x.id);
             b.setAttribute("type", "button");
@@ -320,6 +320,9 @@
           return add(el("div", "hrow hask"), deco("hdot p-needs_you"), t, acts);
         })));
     }
+    /** "Use work" on an account at its limit (accounts.js). Its dialog stands on the body: a poll does not redraw it. */
+    const asker = env.accounts ? env.accounts.asker({ doc, api: env.accountsApi, onDone: () => again("home"), buttons: () => P.needs.body.querySelectorAll(".hbtn") }) : null;
+    const useButton = (x, name) => asker.on(keyed(attr(el("button", "hbtn", "Use " + name), { type: "button", "aria-haspopup": "dialog" }), "u:" + name + ":" + x.id), name, M.list(x.repositories));
     function copy(id, cmd) {
       const done = (word) => {
         S.copied = { id, word };
@@ -452,7 +455,7 @@
     }
     function hide() {
       if (!S.on) return;
-      S.on = false;
+      S.on = false; if (asker) asker.close();
       if (unwatch) { unwatch(); unwatch = null; }
       for (const k of ["home", "machine"]) again(k);   // off: only drops the timers and the answers on their way
       if (env.tools) env.tools.replaceChildren();

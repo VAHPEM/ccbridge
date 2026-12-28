@@ -299,11 +299,12 @@ def cmd_doctor(args):
     row(*labcheck.doctor_row(cfg))
     from . import desk
     row(*desk.doctor_row())
-    from . import autostart_linux
+    from . import autostart_linux, pane_scope
     try:
         if linux:
             for r in autostart_linux.doctor_rows(cfg):
                 row(*r)
+            row(*pane_scope.doctor_row(cfg))
     except Exception as e:  # noqa: BLE001 - a doctor row never breaks doctor
         row("WARN", "board started by systemd", f"could not tell: {e}")
     from . import jobunit

@@ -180,7 +180,7 @@ def _claude(cfg, item, bt):
                            "new conversation with a handoff summary")
     got = termrecord.start_owing(d, what, lambda: termsess.start(
         key, repo, pane, prelude=termsess.replay(key, pane) + sep, restart=spec, asked=what["asked"]))
-    termrestart.log({"at": _now(), "repo": repo, "pane": pane, "reason": "Computer restarted", "mode": spec["mode"],
+    termrestart.log({"at": _now(), "repo": repo, "pane": pane, "reason": "Computer restarted", "mode": termrecord.mode(d, spec["mode"]),
                      "context_tokens": tokens, "result": got})
     return got, how
 

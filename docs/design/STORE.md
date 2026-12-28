@@ -29,6 +29,7 @@ ever held across a subprocess, a network call or a sleep.**
 | `tasks/<id>/review.lock` | orch_review, orch_round | - | held over a review apply (git, copies) | 0 | for ever | file: held across subprocesses |
 | `tasks/<id>/step.want`, `step.lock` | next_step | next_step | each command by hand on the task, each step by rule | 0 | for ever | file: flocks held across subprocesses (a review's start, a verify), the kernel drops them with their process |
 | `tasks/<id>/merge-checks.log` | next_merge | people, after a check run that ended without a word | each check run before a merge by rule, overwritten | 1k | for ever | file: a detached process's output |
+| `tasks/<id>/step-checks.log` | plan_rule | a person | each check of a plan's step by rule, append | 0.2k | for ever | file: a detached process's output |
 | `mergecheck-<n>.lock` | next_merge | next_merge (which task's checks run) | each check run before a merge by rule | 0 | for ever | file: a flock held for the process's life, the kernel drops it with it |
 | `tasks/<id>/local-attempt.patch` | small_path | the orchestrator, by hand | at most once per `task new --small`: the failed local attempt's edits | - | for ever | file: a git patch, binary parts in it |
 | `tasks/<id>/reviews/<rev>/*` | orch_review | verifies, the implementer | once per review | 1.8k / 92k | for ever | file: written by a reviewer worker, holds demos that run |
@@ -172,6 +173,7 @@ None here yet; layout from `eureka_store.py`.
 | `mergeq/<repo>/suite-scope.json`, `mergeq/<repo>/outside/suite-scope.json` | suite_scope | suite_scope: the next run, stop | per test run with `suite_weight` | 180 | removed at its end | file: a control group of this machine |
 | `mergeq/<repo>/runs/<batch>-<n>.out`, `<batch>-<n>-alone.out`, `<batch>-<n>-together.out`, `<batch>-<n>-short.out`, `<batch>-<n>-culprit.out` | mergeq_run, mergeq_patch | merge status, a person | each suite run | 4.2k | newest 5 batches | file: raw output of a child |
 | `mergeq/<repo>/outside.lock` | mergeq_outside, mergeq | stopall_merge | the life of a run outside the box | 60 | for ever | file: a process's life |
+| `mergeq/<repo>/outside-people.json` | brake_people (the process of the tests outside the box) | brake_people | per run, with more than one person | 60 | the next run of one person | file: whose merged tasks it tests |
 | `mergeq/<repo>/outside.pid`, `mergeq/<repo>/outside.log` | mergeq | a person | per run | 7 | rewritten; for ever | file: as `runner.*` |
 | `mergeq/<repo>/runs/<batch>-0-outside.out` | mergeq_outside | merge status, a person | each run outside the box | 1k | newest 5 batches | file: raw output of a child |
 | `mergeq/<repo>/outside/wt/*` | mergeq_outside | the tests outside the box | each such run | 27M | removed after it | file: a git worktree |
@@ -1143,16 +1145,18 @@ are, and a command needs no database client. The door is not in the box.
   both run with this code). What keeps it honest: the door's role may write neither `people.doc` nor `people.state`, tried on a store of version 5 directly and through each listed function, `people.seen` included; no write of
   a runner or a person replaces the whole `doc`; and nothing but `store_people` reads the raw columns for it: everybody else gets `state` = `paused` from there.
 
-- **Setting it:** in the app (Stop all's dialog, the administrator's board alone) or `ccbridge people` with the store's password; `store_paused.put` refuses the door, a worker, everybody but the administrator, and to pause the administrator. While it stands: the
+- **Setting it:** in the app (Stop all's dialog, the administrator's board alone) or `ccbridge person ID --pause` (taken back: `--continue`) with the store's password; `store_paused.put` refuses the door, a worker, everybody but the administrator, and to pause the administrator. While it stands: the
   door refuses each new line and each message of an open one (a running job's runner alone goes on, so its end is taken in), the board answers 403 with a plain sentence and cuts open WebSockets, that person's terminal server ends their terminals, shells too,
   and starts none, no job of theirs is claimed, their merges wait. `store_paused.now` is at most 1 s old and is kept in `run/paused.json`, so a board that begins while the store is away holds to it too. Taken back, all of it works again without a restart.
 - **`recover`** judges the jobs of its own host and person alone, and with the switch on it reaches the store through the door; a core that comes up later is waited for (60 s in one pass; the pass after it looks again). A spool file, also one that cannot be read, beats `lost`.
 - **Whose brake** (`brake_people.py`): a job is its row's person's, a detached process its ccbridge home's. Pause, a game, Stop all and Restart all find and stop the caller's own; a game is looked for among the caller's own processes. While core or store is away the
   brake finds the processes of its own home by itself, and what it did waits in the 0600 file. The board shows each reader their own state, and sends another person's Stop all and Pause to that person's own terminal server.
-- **The merge queue is one for all and the core's.** The entries of a person who holds everything stay in the queue, the others are taken before them; a batch is cut only when everybody who has a task in it cut their work. A home without the server's files starts no merge runner.
+- **The merge queue is one for all and the core's.** The entries of a person who holds everything stay in the queue, the others are taken before them; a batch is cut only when everybody who has a task in it cut their work. The tests outside the box after a merge go by the people of the merged tasks in the same way. A home without the server's files starts no merge runner.
 - **Limits:** a job that waits for its person's Claude limit holds back that person's tasks only (`orch_board.usage_waits`).
 - **Spacing of starts** (`startturn.py`, `store_starts.py`): one short transaction under an advisory lock reads anybody's last start (`jobs.claimed`) and the last turn given (`kv`: `starts.<host>`), and gives the turn or says how long to wait; the caller waits outside
-  it and looks at the free memory again after it. A turn counts only while the process that got it lives. One person: nothing is asked.
+  it and looks at the free memory again after it. A turn counts only while the process that got it lives. Who waits is noted in the same document: first come, first served, as long as they live and ask again within 15 s of the
+  time they were told; one whose own time has not come yet (a longer gap) lets a shorter gap go first, until it has waited 10 min. Restart all waits for its turn as long as it takes (its 120 s limit is for the memory only) and ends that wait on a new Stop all or pause. Starts that ask for no turn hold a waiting one up for 10 min at most (`LIMIT_S`; the gap when that is longer): then only the turns given count, so two that waited so long still do not start together, and the
+  memory check holds as before. One person: nothing is asked.
 - **A job's runner in another home:** who starts it sends its pid along (`store_jobs.name_runner`); the core read the pid file in its own home before, and such a job stayed `starting`.
 - **What runs for a person** is one program, `person_runner.py`: 5.1, "What runs for a person, as built".
 - **Tests:** `tests/test_store_person_*.py`, two people in each. The second one is still the one function that asks the kernel, replaced; part 3 repeats it with real accounts.

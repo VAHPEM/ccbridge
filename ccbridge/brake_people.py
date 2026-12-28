@@ -154,6 +154,18 @@ def all_held():
     return all(held(p) for p in ids)
 
 
+def holds(ids):
+    """The tests outside the box of the merged tasks `ids` wait: all their people hold (nobody named: this person)."""
+    from . import orch_ident, pause, store
+    if not several():
+        return pause.no_merge()
+    try:
+        who = {p for p in _whose(ids or ()).values() if p} or {orch_ident.person()}
+    except store.StoreError:
+        return True
+    return all(held(p) for p in who)
+
+
 def elsewhere():
     """This home has no way to the server but the door: the queue's runners are the core's, started in its home (`merges`)."""
     from . import config, store_door_switch
@@ -171,11 +183,15 @@ def merges(every=30.0):
 
 def batch(name, entries):
     """This process, the runner of queue `name`, runs these entries now."""
+    works(name, [e["task"] for e in entries], NAME)
+
+
+def works(name, ids, note):
+    """This process works for the people of the tasks `ids` now: `cuts` goes by them, and `note`, a file of the queue `name`, names them."""
     from . import jobs, mergeq, store_freeze
-    ids = [e["task"] for e in entries]
     many = bool(ids) and several()
     _batch["who"] = who = {p for p in _whose(ids).values() if p} or None if many else None      # nobody named: as with one person
-    p = mergeq.qdir(name) / NAME
+    p = mergeq.qdir(name) / note
     if who:
         jobs.write_json(p, {"pid": os.getpid(), "people": sorted(who)})
     elif p.exists():
@@ -202,11 +218,11 @@ def alone():
     return _batch["who"] is None or _batch["who"] == {orch_ident.person()}
 
 
-def others_batch(name, pid):
-    """The runner `pid` of queue `name` runs a batch that is not all the caller's (asked without the store): it is left alone."""
+def others_batch(name, pid, note=NAME):
+    """The process `pid` of queue `name` works on what is not all the caller's (asked without the store; `note` as in `works`): it is left alone."""
     from . import mergeq, stopall, store_brake
     try:
-        with open(mergeq.qdir(name) / NAME, encoding="utf-8") as fh:
+        with open(mergeq.qdir(name) / note, encoding="utf-8") as fh:
             d = json.load(fh)
         me = store_brake._here(stopall.SPEC)
         return bool(d["pid"] == pid and me and d["people"] and set(d["people"]) != {me})

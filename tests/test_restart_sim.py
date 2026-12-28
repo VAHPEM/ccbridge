@@ -79,7 +79,7 @@ class TestRestartSim(TaskBase):
     def started(self):
         """A task of plan P started on the fake beacon (its worker sleeps) -> the new task."""
         before = {t.id for t in tasks.all_tasks()}
-        self.new_task(None, SLEEP, "--plan", self.p.id)
+        self.new_task(None, SLEEP, "--plan", self.p.id)        # a plan without steps asks for none
         return next(t for t in tasks.all_tasks() if t.id not in before)
 
     def tearDown(self):

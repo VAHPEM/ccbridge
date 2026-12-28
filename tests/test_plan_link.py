@@ -48,7 +48,7 @@ class TestTaskNewPlan(PlanLinkBase):
     def test_plan_link_task_new_plan_stored_and_urls_printed(self):
         p, out = self.plan()
         self.assertIn(f"run board: {self.link(p.id)}", out)
-        t, out = self.new_task(None, None, "--plan", p.id)
+        t, out = self.new_task(None, None, "--plan", p.id, "--step", "none", "--step-why", "a side job")
         self.assertEqual(self.data(t.id)["plan"], p.id)
         self.assertIn(f"run board: {self.link(t.id)} (plan {p.id})", out)
         show = self.cc("task", "show", t.id).stdout
@@ -91,7 +91,7 @@ class TestPlanLink(PlanLinkBase):
         self.assertIn("cleared P1", p.read("decisions.md"))
         self.assertEqual(self.cc("plan", "link", p.id, "P1", "--clear", check=False).returncode, 2)
 
-    def test_plan_link_clear_and_repoint_release_the_task(self):
+    def test_plan_link_clear_releases_the_task(self):
         """R3 F3: the task losing a step leaves the plan unless another step of it still links the task."""
         p, _ = self.plan("plan one")
         p2, _ = self.plan("plan two")
@@ -101,8 +101,9 @@ class TestPlanLink(PlanLinkBase):
         self.cc("plan", "link", p.id, "P2", t1.id)
         self.cc("plan", "link", p.id, "P1", "--clear")          # P2 still links t1: kept
         self.assertEqual(self.data(t1.id)["plan"], p.id)
-        out = self.cc("plan", "link", p.id, "P2", t2.id).stdout  # re-pointed: t1 has no step left
-        self.assertIn(f"replaces {t1.id}; {t1.id} no longer in plan {p.id}", out)
+        self.assertIn(f"(with {t1.id})", self.cc("plan", "link", p.id, "P2", t2.id).stdout)      # one more, no replacement
+        out = self.cc("plan", "link", p.id, "P2", t1.id, "--clear").stdout       # t1 has no step left
+        self.assertIn(f"{t1.id} no longer in plan {p.id}", out)
         self.assertNotIn("plan", self.data(t1.id))
         self.assertEqual(self.data(t2.id)["plan"], p.id)
         out = self.cc("plan", "link", p.id, "P2", "--clear").stdout
@@ -117,20 +118,20 @@ class TestPlanLink(PlanLinkBase):
     def test_plan_link_task_in_other_plan_refused(self):
         p1, _ = self.plan("plan one")
         p2, _ = self.plan("plan two")
-        t, _ = self.new_task(None, None, "--plan", p1.id)
+        t, _ = self.new_task(None, None, "--plan", p1.id, "--step", "P1")
         before = (self.data(p2.id), self.data(t.id))
         r = self.cc("plan", "link", p2.id, "P1", t.id, check=False)
         self.assertEqual(r.returncode, 2)
         self.assertIn(f"already belongs to plan {p1.id}", r.stderr)
         self.assertEqual((self.data(p2.id), self.data(t.id)), before)
         self.cc("plan", "link", p1.id, "P2", t.id)          # its own plan: fine
-        self.assertEqual(self.data(p1.id)["links"], {"P2": t.id})
+        self.assertEqual(self.data(p1.id)["links"], {"P1": t.id, "P2": t.id})
 
     def test_plan_link_bad_arguments_exit_2(self):
         p, _ = self.plan()
         t, _ = self.new_task()
         for args in ((p.id, "X1", t.id), (p.id, "P0", t.id), (p.id, "P1"), (p.id, "P1", p.id), (t.id, "P1", t.id),
-                     ("nope", "P1", t.id), (p.id, "P1", "nope"), (p.id, "P1", t.id, "--clear")):
+                     ("nope", "P1", t.id), (p.id, "P1", "nope"), (p.id, "P9", t.id), (p.id, "P1", t.id, "--clear")):
             r = self.cc("plan", "link", *args, check=False)
             self.assertEqual(r.returncode, 2, (args, r.stderr))
         self.assertNotIn("links", self.data(p.id))
@@ -151,7 +152,7 @@ class TestPlanLink(PlanLinkBase):
     def test_plan_link_runs_json_lists_tasks_under_plan(self):
         p, _ = self.plan()
         a, _ = self.new_task(None, None, "--worktree", "yes")
-        b, _ = self.new_task(None, None, "--plan", p.id, "--worktree", "yes")
+        b, _ = self.new_task(None, None, "--plan", p.id, "--step", "none", "--step-why", "a side job", "--worktree", "yes")
         other, _ = self.new_task(None, None, "--worktree", "yes")
         self.cc("plan", "link", p.id, "P1", a.id)
         with mock.patch.dict(os.environ, {"CCBRIDGE_HOME": str(self.home)}):

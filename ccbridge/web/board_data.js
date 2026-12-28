@@ -64,7 +64,10 @@
     const kind = KINDS.includes(r.kind) ? r.kind : "task";
     const links = {};
     if (kind === "plan" && isObj(r.links)) {
-      for (const k of Object.keys(r.links)) if (validProblemId(k) && validRunId(r.links[k])) links[k] = r.links[k];
+      for (const k of Object.keys(r.links)) if (validProblemId(k)) {     // one task as text, several as a list
+        const ids = [].concat(r.links[k]).filter(validRunId);
+        if (ids.length) links[k] = ids;
+      }
     }
     const job = isObj(r.job) ? { id: str(r.job.id), state: str(r.job.state), elapsed_s: count(r.job.elapsed_s), billing: str(r.job.billing) } : null;
     const status = str(r.status, "unknown") || "unknown";

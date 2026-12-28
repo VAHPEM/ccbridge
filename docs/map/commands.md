@@ -173,7 +173,9 @@ is one), `orch_plans.create_plan`'s failed beacon init, finish's teardown / comm
 
 ## `ccbridge/cli_people.py`
 
-`usage [--person ID] [--days N] [--json]` (read only, also in a worker) and `person [ID [--name N --email E | --clear]]` (writing is refused in a worker)
+- `usage [--person ID] [--days N] [--json]` (read only, also in a worker);
+- `person [ID [--name N --email E | --clear]]` (writing is refused in a worker);
+- `person ID --pause | --continue`: "pause this person", for the administrator alone.
 
 ## `ccbridge/orch_comm.py`
 

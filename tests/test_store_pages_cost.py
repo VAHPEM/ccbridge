@@ -165,7 +165,8 @@ def cost(root, cold):
             store.close()
             for known in (store_tasks._docs, store_jobs._docs, store_board._made, store_board._books_read):
                 known.clear()
-        with counted() as asked:
+        # "do several people work here" is asked again by the clock (`SEVERAL_S`), on a slow machine in the middle of any page: here it is kept
+        with mock.patch.object(orch_ident, "SEVERAL_S", 1e9), counted() as asked:
             t = time.monotonic()
             page(root) if callable(page) else ask(page, root)
             t = time.monotonic() - t

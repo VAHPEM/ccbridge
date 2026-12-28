@@ -274,7 +274,7 @@ def start_pane(x, cfg, by, when):
         what = {"armed": armed, "asked": asked} if termsess.kind(pane) == "claude" else None
         got = termrecord.start_owing(d, what, lambda: termsess.start(
             key, repo, pane, prelude=termsess.replay(key, pane) + sep, restart=spec, asked=asked))
-    termrestart.log({"at": _now(), "repo": repo, "pane": pane, "reason": "Restart all", "mode": "resume",
+    termrestart.log({"at": _now(), "repo": repo, "pane": pane, "reason": "Restart all", "mode": termrecord.mode(d, "resume"),
                      "context_tokens": None, "result": got})
     return ("started" if got == "running" else "failed"), f"resume: {got}"
 

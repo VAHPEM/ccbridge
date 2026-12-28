@@ -345,7 +345,7 @@ def test_restart_all_under_an_app_hold_starts_no_background_work(g, monkeypatch,
     g.at(1, g.open)
     real = stopall._memory
     if not memory:                              # the game has the memory: still the pause's, not the next Restart all's
-        monkeypatch.setattr(stopall, "_memory", lambda cfg: "memory low")
+        monkeypatch.setattr(stopall, "_memory", lambda cfg, *a: "memory low")
     dry = stopall.restart_all("board", dry_run=True)
     assert dry["started"]["bg"] == [] and "starts by itself" in dry["skipped"][0]["why"] and "train" in dry["skipped"][0]["what"]
     res = stopall.restart_all("board")

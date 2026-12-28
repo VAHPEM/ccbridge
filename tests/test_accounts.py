@@ -87,7 +87,9 @@ class World:
         return at
 
     def starts(self):
-        return [json.loads(ln) for ln in self.seen.read_text().splitlines()] if self.seen.exists() else []
+        # The fake writes a line in pieces; a poll can catch it half-written,
+        # so only parse lines that end in a newline.
+        return [json.loads(ln) for ln in self.seen.read_text().splitlines(True) if ln.endswith("\n")] if self.seen.exists() else []
 
     def pane(self, repo, pane=1, **kw):
         """A real pane with the made-up Claude Code -> (what it got, started.json)."""

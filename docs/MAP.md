@@ -15,6 +15,7 @@ A new `ccbridge/*.py` gets a row here and a heading there, one in `macos/` a row
 | `cli_stray.py` `cli_frozen.py` | `stray`; `refresh-frozen` |
 | `accounts.py` `cli_account.py` | which Claude account a repository uses, its folder, `env_for` of each start; `account list/add/use/remove`, doctor's login rows |
 | `cli_app.py` `deskapp.py` `deskapp_win.py` `deskapp_scheme.py` `deskapp_panes.py` `deskapp_route.py` `deskapp_install.py` `cli_autostart.py` `autostart_linux.py` `boarddial.py` | `app`: Linux window, its requests and panes over the socket, `app open`, `app dial`; `serve`, `autostart` |
+| `../client/` | the window for the board of another machine, on Windows, macOS and Linux (Rust, Tauri 2; `client/README.md`); the other end of `app dial` |
 | `orchestrator.py` `orch_base.py` | facade: every `orch_*` name; `refuse_inside_worker`, `ledger_op` |
 | `orch_tasks.py` `orch_labback.py` | lifecycle; a task gives its lab access back |
 | `orch_finish.py` `orch_trailers.py` `orch_incommit.py` | finish, abandon, teardown / trailers / `--in` |
@@ -30,7 +31,7 @@ A new `ccbridge/*.py` gets a row here and a heading there, one in `macos/` a row
 | `boardserver.py` `boardsock.py` `proctree.py` `procenv.py` | `ensure_server`; private socket; tree kill, env |
 | `tmpspace.py` | the temp folder is nearly full: a line in `board` / `tick`, a row in `doctor` |
 | `bootinfo.py` `health.py` `recover.py` `recover_jobs.py` | boot, memory, holds, lost jobs |
-| `stopall.py` `stopall_items.py` `stopall_parts.py` `stopall_merge.py` `stopall_vms.py` `stopall_bg.py` `stopall_safe.py` `cli_stopall.py` `launchlog.py` `pause.py` `pause_back.py` `pause_step.py` `pause_ollama.py` `cli_pause.py` | stop, pause |
+| `stopall.py` `stopall_items.py` `stopall_parts.py` `stopall_merge.py` `stopall_vms.py` `stopall_bg.py` `stopall_safe.py` `cli_stopall.py` `launchlog.py` `pause.py` `pause_back.py` `pause_step.py` `pause_ollama.py` `cli_pause.py` `brake_people.py` `startturn.py` | stop, pause, whose work it is, spacing between people |
 | `worktree.py` `graphserver.py` | git: commit, merge, backups; board server |
 | `ptyhost.py` `ptymodes.py` `termws.py` `termframe.py` `termtyped.py` | PTY host, DEC modes, WebSocket, last frame, what was typed |
 | `askq.py` `askq_file.py` `askq_text.py` `askq_phase.py` `cli_ask.py` | `ask`: questions for Ve during a run; their files and the hook's part; the end of a turn; the phase |
@@ -40,10 +41,10 @@ A new `ccbridge/*.py` gets a row here and a heading there, one in `macos/` a row
 | `termsess.py` `termctx.py` `termrestart.py` `termasleep.py` `termlimit.py` `termagents.py` `termnext.py` `termctxrestart.py` `ctxsched.py` `termscan.py` `termhook.py` `termask.py` `termhandoff.py` `termwait.py` `termnotify.py` `ntfy.py` `termidle.py` `termpoll.py` | panes, poll |
 | `termrecord.py` `termrestore.py` `termclose.py` | restore; close |
 | `webterm.py` `webterm_control.py` `webterm_accounts.py` | `/api/term/*`, control, the Claude account of each repository |
-| `term_server.py` `term_start.py` `boardforward.py` | terminal server: itself, its start and watch, the board's way to it |
+| `term_server.py` `term_start.py` `boardforward.py` `person_runner.py` | terminal server: itself, its start and watch, the board's way to it, as a user service's program |
 | `boardpeople.py` `webpeople.py` | who the people are and where their terminals; what of the pages is per person |
 | `termauth.py` | logins |
-| `webapi.py` `webruns.py` `webcache.py` `webparts.py` `websums.py` `webread.py` `webusage.py` `usage_people.py` `webeureka.py` `webdelta.py` `webwriter.py` `webplans.py` `webplans_git.py` `mapfacts.py` `mapread.py` `boardrows.py` `boardpages.py` `webmachine.py` `machine_local.py` `machine_live.py` `webterm_machine.py` | board read API, CSP, runs.json parts |
+| `webapi.py` `webruns.py` `webcache.py` `webparts.py` `websums.py` `webread.py` `webusage.py` `usage_people.py` `webeureka.py` `webdelta.py` `webwriter.py` `webclicks.py` `webplans.py` `webplans_git.py` `mapfacts.py` `mapread.py` `boardrows.py` `boardpages.py` `webmachine.py` `machine_local.py` `machine_live.py` `webterm_machine.py` | board read API, CSP, runs.json parts |
 | `jobs.py` `jobtokens.py` `jobscan.py` `jobversion.py` | job dir, meta, spawn, `ps_snapshot`, stop/usage |
 | `traceon.py` `otlp.py` `otlp_metrics.py` `otlp_usage.py` `otlp_traces.py` `otlp_spans.py` `tracetree.py` | metrics, traces out; off |
 | `runner.py` | detached: `claude -p` / `beacon watch` child, `result.json` |
@@ -92,7 +93,7 @@ A new `ccbridge/*.py` gets a row here and a heading there, one in `macos/` a row
 | `overview_feed.py` `overview_logs.py` `overview_watch.py` `cli_overview.py` `cli_parser_overview.py` | Overview |
 | `repoid.py` `repoid_rows.py` `repoid_now.py` `repoaddr.py` `store_repos.py` `mergeq_clones.py` | a repository's fixed id, its clones: rows, rules, whose a document is now, `origin`; in the store; one queue |
 | `store.py` `store_schema.py` `store_migrate.py` `store_people.py` `store_tasks.py` `store_plans.py` `store_names.py` `store_eureka.py` `store_routes.py` `store_jobs.py` `store_jobstart.py` `store_jobrun.py` `store_jobrows.py` `store_jobwriter.py` `store_taskrows.py` `store_pagerows.py` `store_holds.py` `store_usage.py` `store_public.py` `store_board.py` `store_live.py` `store_limit.py` `store_kv.py` `store_merge.py` `store_brake.py` `store_messages.py` `store_spool.py` `store_intake.py` `cli_store.py` | PostgreSQL, off |
-| `store_door.py` `store_door_client.py` `store_door_list.py` `store_door_rights.py` `store_schema_door.py` `store_door_worker.py` `store_door_runner.py` `store_door_panes.py` `store_door_wire.py` `store_door_switch.py` `store_version.py` | the door: commands and jobs' runners reach the store through the board server (config `door`, off); a store older than the code |
+| `store_door.py` `store_door_client.py` `store_door_list.py` `store_door_rights.py` `store_schema_door.py` `store_door_worker.py` `store_door_runner.py` `store_door_panes.py` `store_door_wire.py` `store_door_switch.py` `store_version.py` `store_paused.py` `store_starts.py` | the door: commands and jobs' runners reach the store through the board server (config `door`, off); a store older than the code |
 | `store_import.py` `store_freeze.py` `store_quiet.py` `store_fates.py` `store_files.py` `store_load.py` `store_load_more.py` `store_foreign.py` `store_export.py` `cli_store_move.py` | `store import`, `store export`; the freeze every write asks |
 | `store_backup.py` `store_older.py` `store_drill.py` `autostart_timers.py` | the store's backup: Barman, dump, doctor's rows; a server older than its backup; restore drill; timers |
 | `store_off.py` `store_back.py` `store_again.py` `store_rows.py` | `store off`, the way back; the old layout of a store in use; what the import after it takes in; rows in and out of the tables, for both |

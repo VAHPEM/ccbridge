@@ -199,7 +199,9 @@ def start(key, repo_path, pane, *, fresh=False, cols=80, rows=24, command=None, 
     and `restart` (passed to the launcher), and `asked`: when the old session asked Ve what he has not answered yet
     (started.json `asked_at`: the new session's first hook takes it over, `termhook`). started.json `own_turn`: the
     session begins with a message of ccbridge's own (`restart`): that turn is no news for Ve (`termidle`)."""
-    from . import accounts, stopall, termrepos
+    from . import accounts, stopall, store_door_panes, termrepos
+    if why := store_door_panes.shut_out():                # the administrator paused this person
+        raise TermError(why)
     if kind(pane) != "shell" and (halt := stopall.line()):    # Stop all: no Claude Code / Eureka pane starts
         raise TermError(halt)
     renaming = getattr(termrepos, "renaming", None)       # a stand-in termrepos (tests) may lack it

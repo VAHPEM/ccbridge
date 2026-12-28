@@ -18,6 +18,7 @@
   "use strict";
   const node = typeof module !== "undefined" && module.exports;
   const RD = node ? require("./board_repo_dialog.js") : window.ccbRepoDialog;
+  const PP = node ? require("./control_people.js") : window.ccbControlPeople;       // without it: no "pause this person"
   const URL = "/api/term/control";
   const CONTROL_MS = 5000;                 // at most one status read per 5 s, on the board's poll (2.5 s; no own timer)
   const SHOW_MAX = 30;                     // lines per list in a dialog
@@ -316,6 +317,7 @@
       const pre = j && j.preview && typeof j.preview === "object" ? j.preview : {};
       body.replaceChildren();
       if (pz) fillPause(d, pre); else if (stop) fillStop(d, pre, safeOf(j)); else fillRestart(d, pre, j);
+      if (PP) PP.rows(d, j && j.people, { el, button, api, errOf, url: URL, open: () => S.dlg === d });
       const g = typeof pre.grace_min === "number" && isFinite(pre.grace_min) && pre.grace_min >= 0 ? Math.round(pre.grace_min * 10) / 10 : 5;
       if (stop && !safe) ok.textContent = "Stop all (safe, up to " + g + " min)";
       const blocked = pz ? headView(S.st, "", now()) : null;

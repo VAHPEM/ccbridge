@@ -273,6 +273,8 @@ def _snap(root):
     for dp, _dn, fns in os.walk(root):
         for f in fns:
             p = os.path.join(dp, f)
+            if not os.path.isfile(p):               # the door's socket
+                continue
             with open(p, "rb") as fh:
                 out[p] = (fh.read(), os.stat(p).st_mtime_ns)
     return out

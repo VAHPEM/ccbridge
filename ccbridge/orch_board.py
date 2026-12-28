@@ -337,10 +337,11 @@ def usage_warning(views):
 
 def usage_waits(cfg, every=None):
     """[{"id", "usage", "billing"; with a second Claude account its `account`, `account_id`}] of every task whose live job waits for the usage limit now (`ccbridge doctor`)."""
+    from . import orch_person
     out = []
     for t in tasks.all_tasks() if every is None else every:
         j, run = t.last_job, t.data.get("beacon_run")
-        if run and j and j.meta.get("kind") == "beacon" and t.status() == "running":
+        if run and j and j.meta.get("kind") == "beacon" and t.status() == "running" and orch_person.mine(t):     # another person's limit is on their account
             lim = digest.usage_limit(run)
             if lim:
                 out.append({"id": t.id, "usage": lim, "billing": j.meta.get("billing"), **accountlimit.of_meta(j.meta)})

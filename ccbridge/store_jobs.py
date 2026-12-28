@@ -17,7 +17,7 @@ import os
 import threading
 import time
 
-from . import holdroom, jobs, orch_base, store, store_door_client, store_door_rights, store_holds, store_jobrows, store_spool, store_tasks, store_usage, watch_round
+from . import holdroom, jobs, orch_base, store, store_door_client, store_door_rights, store_door_switch, store_holds, store_jobrows, store_spool, store_tasks, store_usage, watch_round
 
 HIDDEN = ("child_pid", "stop_requested", "repo_id")  # keys of `doc` that are not in the meta
 OVER = ("status", "ended", "ended_ts", "exit_code")  # what an end sets: not taken from a second one
@@ -263,8 +263,16 @@ def _take_in():
 
 def all_in(wait):
     """The whole spool is in the rows, and the server answers. -> None, or why not (`recover` then judges no job)."""
+    end = time.monotonic() + wait
     try:
-        store_jobrows.up(wait)
+        while True:
+            try:
+                store_jobrows.up(max(0.0, end - time.monotonic()))
+                break
+            except store.Down:                              # at the door that is also a core that comes up later than this process
+                if time.monotonic() >= end or not store_door_switch.away():
+                    raise
+            time.sleep(min(1.0, max(0.05, end - time.monotonic())))
         later = store_spool.take()["later"]
     except store.StoreError as e:
         return str(e)
@@ -372,10 +380,12 @@ def ask_stop(job, at):
         _write(tx, row, {"stop_requested": at})
 
 
-def name_runner(job):
+def name_runner(job, pid=None):
     """The row says who the job's runner is; until then the runner waits, and starts nothing if this never comes. Said once: that process
-    gets the job's key at the door, so no other takes its place, and at the door no command names itself."""
-    pid = job.runner_pid
+    gets the job's key at the door, so no other takes its place, and at the door no command names itself. `pid`: as the caller's home has it; the core's home may be another one."""
+    pid = job.runner_pid if pid is None else pid
+    if type(pid) is not int or pid <= 1:
+        raise store.StoreError(f"refused: job {job.id} has no runner to name; nothing was changed")
     start = jobs.proc_start(pid)
     with _row(job.id) as (tx, row):
         if row["ended"] is None:

@@ -61,6 +61,7 @@ The run board's server and page.
 ## `ccbridge/boardforward.py`
 
 - the board's side of `/api/term/*`: `webterm.FACTORY` (Stop all, Pause, the machine) is answered here, for the administrator only (403);
+- another person's Stop all and Pause go to their own terminal server; none known: 403 (`NONE`), one of an earlier version: 503 (`OLD`), each a plain sentence;
 - the rest goes byte for byte, WebSocket too, to the socket of the caller's person, never to one named in a request;
 - away: 503 `{"terminal": "down"}`
 
@@ -114,6 +115,7 @@ thread), `plan_views`, `mark` (`me` and each run's `person` in runs.json, with m
 - how the server makes a page with the store on (off: `make()` and nothing else): `run` on one long-lived thread that keeps connection and rows (`PAGES`; the Terminal's lists `PANES`), `answer` with
   the outage: the last body of that address (`KEPT` = 32) with the headers `X-Ccbridge-Store` and `X-Ccbridge-As-Of`, never a 304;
 - none yet: 503, also when the store closed the page since (403, 404: `drop`).
+- `LANES`: `PAGES` (made by the clock), `PANES`, and `CLICKS`, `LOOKS` and `MAP` of `webclicks`; none waits for another.
 - The lane reads for the person of the request (`webpeople.viewing`), who is in every key.
 - Both servers have their own: the terminal server marks its repository and Eureka lists the same way (its panes are live and stay);
 - the board passes the headers on.
@@ -271,6 +273,19 @@ the run board's file reads (split from `webruns` for the 450-line rule): `JSON_M
 - `ENABLED` False in the test suite (`tests/conftest.py`: tests change a file and ask at once).
 - Tests `tests/test_runs_writer.py`, `tests/test_page_last_version.py`
 
+## `ccbridge/webclicks.py`
+
+- the answer to a click: `/api/task|plan|run/<id>.json` (`answer`) and `/api/map.json` (`map_page`). Store off: each request makes its page itself.
+- `Look`: `webplans.Facts` with the jobs' records and decisions books they need, one per person, made with that person's runs.json (`look_with`), so about once a second while a
+  window asks. Any thread reads it, no one changes it. Not used when older than `LIMIT` (2.8 s) or when the person's lists hold other tasks now: then one new look for all
+  clicks that wait (`_fresh`), with a runs.json built for it.
+- At each click the store says, in one question (`webpeople.place`), where the id is for this person (403, 404), and a fingerprint
+  (`store_people.sight_of`): the ids on their lists and the repositories closed to them (`CLOSED`; the Map counts jobs of no task).
+- Read at the click: the run's graph.json, findings.json, the last writes of a job that died; each by its time and size.
+- git comes after the answer (`webplans_git.soon`): `changes: {pending}`, the page shows its still bars and asks again after 0.3 s.
+  A page kept for an outage gets the list git made since (`since`), never one that `soon` had refused as too old, and is asked for at the usual pace.
+- The Map of today is made again behind a look when it is older than `RENEW` (1.4 s) and given under the look's two conditions; other ranges are made at the click.
+
 ## `ccbridge/webplans.py` / `webplans_git.py`
 
 the Plans page's facts, read only: `/api/plans.json`, `/api/plan/<id>.json`, `/api/task/<id>.json` (`plans.js` gets runs.json and eureka.json from the shell, `mount(el, feed)`, never by a second poll;
@@ -308,6 +323,7 @@ A plan with waves has `waves` ({step: wave}) in plans.json: the page draws the W
 ## `ccbridge/mapfacts.py` / `ccbridge/mapread.py`
 
 the Map page: `map_counts(since, until, root, plan)` (shape: module docstring; None = not measured, 0 = none) and GET `/api/map.json` (`body`: `web/map.json` plus the counts) / its cached file reads
+- A job is worked out again when its record, its result, its role or a session file changed; the files of one that ended over 10 min ago are looked at once a minute.
 
 ## `ccbridge/webparts.py`
 
@@ -337,6 +353,7 @@ the Map page: `map_counts(since, until, root, plan)` (shape: module docstring; N
   `orphans()` does not list (checked first, nothing runs);
 - POST refused inside a worker (`refuse_inside_worker`, 403);
 - `stopall` / `orch_handoff` imported per request (absent: 503).
+- `control_people.js`: the administrator's "pause this person" in those dialogs; without the file the rest works.
 - Page: `control.js` (window.ccbControl, index.html's `#ctl` right of the tabs on every tab): Stop all / Restart all (N waiting, list in the title), "Stopped since HH:MM" / stopping / restarting
   disable them;
 - read on board_core's tick at most every 5 s (no own timer, nothing while hidden);

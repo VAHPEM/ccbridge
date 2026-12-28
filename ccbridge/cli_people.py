@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
 """CLI: `usage [--person ID] [--days N] [--json]` (read only, also in a worker: `usage_people`) and
-`person [ID [--name N --email E | --clear]]` (the author of a person's commits: `commit_author`)."""
+`person [ID [--name N --email E | --clear]]` (the author of a person's commits: `commit_author`), and `person ID --pause | --continue`, the
+administrator's: one person is shut out and let in again (`store_paused`), with the store's password, never through the door."""
 import argparse
 import json
 import time
@@ -40,6 +41,12 @@ def cmd_usage(args):
 
 def cmd_person(args):
     pid, new = args.person, (args.name, args.email)
+    if args.pause is not None:
+        if pid is None or args.clear or new != (None, None):
+            raise UsageError("`ccbridge person ID --pause` or `--continue`, and nothing else")
+        from . import store_door_switch, store_paused
+        print(store_door_switch.as_core(store_paused.put)(pid, args.pause))
+        return 0
     if args.clear and new != (None, None):
         raise UsageError("give --name and --email, or --clear")
     if args.clear or new != (None, None):
@@ -63,4 +70,7 @@ def add_parser(sub):
     p.add_argument("--name")
     p.add_argument("--email", help="never printed again")
     p.add_argument("--clear", action="store_true", help="commits of this person are made as git is set up")
+    shut = p.add_mutually_exclusive_group()
+    shut.add_argument("--pause", action="store_true", default=None, help="the administrator's: shut this person out (a lost laptop); their running jobs end by themselves")
+    shut.add_argument("--continue", dest="pause", action="store_false", help="let them in again")
     p.set_defaults(fn=cmd_person)

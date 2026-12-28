@@ -423,6 +423,13 @@ Terminal panes, ptys, pane restart and sleep, notifications.
 - `doctor_row`.
 - No unit, no command
 
+## `ccbridge/person_runner.py`
+
+- `python -m ccbridge.person_runner`: the terminal server as the one program of a person, with their pause round and `recover`
+  after a restart (docs/design/STORE.md 5.1, "What runs for a person, as built");
+- for a home whose own board does not run there; a second one: exit status 3. The unit's template: `deploy/person/factory-runner.service`; nothing installs it.
+- Tests: `tests/test_store_person_service.py`
+
 ## `ccbridge/termauth.py`
 
 - the Terminal tab's logins.

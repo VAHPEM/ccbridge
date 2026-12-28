@@ -17,7 +17,7 @@ import sys
 import time
 import traceback
 
-from . import commit_author, config, merge_gate, mergeq, mergeq_outside, mergeq_store, mergeq_yield, orchestrator, pause, stopall, store_door_switch, store_freeze, suite_scope, tasks, worktree
+from . import brake_people, commit_author, config, merge_gate, mergeq, mergeq_outside, mergeq_store, mergeq_yield, orchestrator, pause, stopall, store_door_switch, store_freeze, suite_scope, tasks, worktree
 from . import mergeq_clones as clones, mergeq_patch as mp
 from .mergeq import requeue_front
 from .mergeq_take import _arbiter, take  # noqa: F401 - the tests' names for them
@@ -383,7 +383,7 @@ def _work(name, start=None):
             return
         since, run, keep = time.time(), None, False
         try:
-            run = Run(cfg, name, bid, entries[0]["repo"], entries[0]["base_branch"])
+            run = brake_people.batch(name, entries) or Run(cfg, name, bid, entries[0]["repo"], entries[0]["base_branch"])
             run.note(f"started: {', '.join(e['task'] for e in entries)}")
             run_batch(run, entries)
         except stopall.Halt:                # Stop all killed its suite: back to the queue's front, main unchanged

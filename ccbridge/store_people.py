@@ -7,6 +7,7 @@ to be called for that one to work. Every function takes an open transaction `tx`
 `me`, `sees` and the two `check_*` a reader's too), so the caller writes its own rows and events in the same one; a refusal is a
 `StoreError` and rolls all of it back. `person`, `by` and `to` are ids of `people`.
 There is one administrator (3.2); private repositories stay unused for now, and are order, not secrecy."""
+import hashlib
 import json
 import os
 import pwd
@@ -28,7 +29,8 @@ WITH want AS (SELECT j.id, w.name, sum(coalesce(w.amount, 1)) AS amount FROM job
  free AS (SELECT * FROM jobs j WHERE state = 'queued'
      AND NOT EXISTS (SELECT 1 FROM want w LEFT JOIN pick p USING (id, name) WHERE w.id = j.id AND p.id IS NULL)
      AND NOT EXISTS (SELECT 1 FROM tasks t JOIN repos r ON t.repo IN (r.key, r.path) WHERE t.id = j.task_id AND r.person <> j.person)
-     AND NOT EXISTS (SELECT 1 FROM tasks t WHERE t.id = j.task_id AND t.hidden_at IS NOT NULL)),
+     AND NOT EXISTS (SELECT 1 FROM tasks t WHERE t.id = j.task_id AND t.hidden_at IS NOT NULL)
+     AND NOT EXISTS (SELECT 1 FROM people p WHERE p.id = j.person AND p.doc -> 'paused' IS NOT NULL)),
  share AS (
   SELECT p.id, p.slots, (SELECT count(*) FROM jobs j WHERE j.person = p.id AND j.state <> 'queued' AND j.ended IS NULL) AS used,
          (SELECT count(*) FROM free f WHERE f.person = p.id AND p.seen > now() - interval '1 minute') AS waiting FROM people p),
@@ -53,18 +55,21 @@ UPDATE jobs SET person = %(to)s, version = version + 1 FROM mine WHERE jobs.task
 
 # --- who ---------------------------------------------------------------------------------------------------------------
 def people(tx):
-    """The rows of `people` [{"id", "name", "account", "state", "slots", "seen"}], the first one first."""
-    return tx.all("SELECT id, name, account, state, slots, seen FROM people ORDER BY id <> 've', id")
+    """The rows of `people` [{"id", "name", "account", "state", "slots", "seen"}], the first one first. `state`: active, paused (`store_paused`) or left."""
+    return tx.all("SELECT id, name, account, CASE WHEN state = 'active' AND doc -> 'paused' IS NOT NULL THEN 'paused' ELSE state END AS state, slots, seen "
+                  "FROM people ORDER BY id <> 've', id")
 
 
 def me(tx):
     """The id of the person this process works for (in the core: the door's caller): the only one there is, or the one whose Linux account runs it."""
-    return caller(tx, (orch_ident.acts_for() or (os.getuid(),))[0])
+    from . import store_door_runner
+    return caller(tx, (orch_ident.acts_for() or (os.getuid(),))[0], store_door_runner._line.who is not None)
 
 
-def caller(tx, uid):
-    """The id of the person whose Linux account `uid` is; the only one there is may have no account on record, then it is this process's."""
-    active = [p for p in people(tx) if p["state"] == "active"]
+def caller(tx, uid, runner=False):
+    """The id of the person whose Linux account `uid` is; the only one there is may have no account on record, then it is this process's. `store.Paused`
+    for one who is paused; the `runner` of a job of theirs goes on."""
+    active = [p for p in people(tx) if p["state"] != "left"]
     if len(active) == 1 and active[0]["account"] is None and uid == os.getuid():
         return active[0]["id"]
     try:
@@ -73,6 +78,9 @@ def caller(tx, uid):
         login = str(uid)
     for p in active:
         if p["account"] == login:
+            if p["state"] == "paused" and not runner:
+                from . import store_paused
+                raise store.Paused(store_paused.text(p["id"]))
             return p["id"]
     raise store.StoreError(f"the Linux account {login} is no active person of this store: nothing was changed")
 
@@ -96,9 +104,9 @@ def whose():
 
 
 def several():
-    """Is there more than one active person?"""
+    """Is there more than one person? One who is paused counts: their jobs may still run."""
     with store.reader() as r:
-        return sum(p["state"] == "active" for p in people(r)) > 1
+        return sum(p["state"] != "left" for p in people(r)) > 1
 
 
 def person(tx, pid):
@@ -199,11 +207,21 @@ def bare_sql():
             "AND " + sees_sql("j.doc->>'repo_id'"))
 
 
-def shut(tx, person, rid):
-    """Is `rid`, the id of a task or plan or the folder's name of one's run, in a private repository of somebody else than `person`?"""
-    got = tx.all(f"SELECT {sees_sql('tasks.repo')} AS yes FROM tasks "
-                 "WHERE id = %(id)s OR right(beacon_run, length(%(id)s) + 1) = '/' || %(id)s", {"id": rid, "person": person})
-    return not all(r["yes"] for r in got)
+CLOSED = "(SELECT md5(coalesce(string_agg(key || chr(10) || path, chr(10) ORDER BY key COLLATE \"C\"), '')) FROM repos WHERE person <> %(person)s)"
+
+
+def place(tx, person, rid):
+    """(where, sight): where `rid`, the id of a task or plan or the folder's name of one's run, is for `person`: "shut" (in a private
+    repository of somebody else), "away" (hidden), "seen" (on the lists) or "none" (no task is called so); `sight_of` the ids on their
+    lists and the repositories `CLOSED` to them: jobs of no task may be in one of those."""
+    r = tx.all(f"SELECT count(*) AS n, bool_and({sees_sql('tasks.repo')}) AS yes, bool_and(hidden_at IS NOT NULL) AS hidden, "
+               f"(SELECT md5(coalesce(string_agg(id, ',' ORDER BY id COLLATE \"C\"), '')) FROM tasks WHERE hidden_at IS NULL AND {sees_sql('tasks.repo')}) || {CLOSED} AS sight "
+               "FROM tasks WHERE id = %(id)s OR right(beacon_run, length(%(id)s) + 1) = '/' || %(id)s", {"id": rid, "person": person})[0]
+    return "none" if not r["n"] else "shut" if not r["yes"] else "away" if r["hidden"] else "seen", r["sight"]
+
+
+def sight_of(ids, closed):
+    return hashlib.md5(",".join(sorted(ids)).encode("utf-8"), usedforsecurity=False).hexdigest() + closed
 
 
 def owners_sql(*columns):

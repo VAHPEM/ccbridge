@@ -215,7 +215,7 @@ KEPT = ("rule", "begun", "unsure", "pgcode", "names")            # what a caller
 
 def _kinds():
     from . import logs, orch_base, resources, store
-    return {c.__name__: c for c in (logs.LogError, resources.NotNow, store.StoreError, store.Down, store.Held, store.Unreadable, store.Conflict, store.Duplicate, orch_base.OrchestratorError,
+    return {c.__name__: c for c in (logs.LogError, resources.NotNow, store.StoreError, store.Down, store.Held, store.Unreadable, store.Conflict, store.Duplicate, store.Paused, orch_base.OrchestratorError,
                                     orch_base.OperationFailed, LookupError, KeyError, ValueError, TypeError, FileExistsError, FileNotFoundError, OSError, RuntimeError)}
 
 

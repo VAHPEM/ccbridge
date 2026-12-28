@@ -147,8 +147,20 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if not head:
             self.wfile.write(body)
 
+    def shut_out(self, head=False):
+        """The administrator paused who calls: one plain sentence, whatever was asked for. -> answered."""
+        from . import boardpeople
+        if self.socket_name != "board" or not boardpeople.paused(self.person):
+            return False
+        from . import store_paused, webterm
+        self.close_connection = True
+        webterm.send_json(self, 403, {"error": store_paused.text(self.person), "paused": True}, head, store=True)
+        return True
+
     def answer(self, head):
         from . import boardforward, webapi
+        if self.shut_out(head):
+            return None
         if boardforward.route(self, "HEAD" if head else "GET", self.person, head=head):
             return None
         if not webapi.route(self, self.person, head=head):
@@ -163,7 +175,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
 
     def do_POST(self):
         from . import boardforward
-        if boardforward.route(self, "POST", self.person):
+        if self.shut_out() or boardforward.route(self, "POST", self.person):
             return None
         return self.not_allowed()
 
@@ -188,6 +200,9 @@ def make_handler(root, web_dir=None):
     """The handler class of one start."""
     return type("H", (Handler,), {"code": fingerprint(), "directory": str(root),
                                   "web_dir": str(web_dir) if web_dir else None})
+
+
+SWITCH = 0.001        # s the board's thread that builds a page may keep the interpreter while a click waits for it (Python's own: 0.005)
 
 
 class BoardServer(http.server.ThreadingHTTPServer):
@@ -299,6 +314,7 @@ SOCKET_RETRY = 5.0
 @store_door_switch.as_core
 def serve(root, web_dir=None):
     handler = make_handler(root, web_dir)
+    sys.setswitchinterval(SWITCH)
 
     def loops():
         from . import boardsock, pause_step, recover, store, term_start

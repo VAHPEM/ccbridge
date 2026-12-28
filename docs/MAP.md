@@ -44,7 +44,7 @@ A new `ccbridge/*.py` gets a row here and a heading there, one in `macos/` a row
 | `term_server.py` `term_start.py` `boardforward.py` `person_runner.py` | terminal server: itself, its start and watch, the board's way to it, as a user service's program |
 | `boardpeople.py` `webpeople.py` | who the people are and where their terminals; what of the pages is per person |
 | `termauth.py` | logins |
-| `webapi.py` `webruns.py` `webcache.py` `webparts.py` `websums.py` `webread.py` `webusage.py` `usage_people.py` `webeureka.py` `webdelta.py` `webwriter.py` `webplans.py` `webplans_git.py` `mapfacts.py` `mapread.py` `boardrows.py` `boardpages.py` `webmachine.py` `machine_local.py` `machine_live.py` `webterm_machine.py` | board read API, CSP, runs.json parts |
+| `webapi.py` `webruns.py` `webcache.py` `webparts.py` `websums.py` `webread.py` `webusage.py` `usage_people.py` `webeureka.py` `webdelta.py` `webwriter.py` `webclicks.py` `webplans.py` `webplans_git.py` `mapfacts.py` `mapread.py` `boardrows.py` `boardpages.py` `webmachine.py` `machine_local.py` `machine_live.py` `webterm_machine.py` | board read API, CSP, runs.json parts |
 | `jobs.py` `jobtokens.py` `jobscan.py` `jobversion.py` | job dir, meta, spawn, `ps_snapshot`, stop/usage |
 | `traceon.py` `otlp.py` `otlp_metrics.py` `otlp_usage.py` `otlp_traces.py` `otlp_spans.py` `tracetree.py` | metrics, traces out; off |
 | `runner.py` | detached: `claude -p` / `beacon watch` child, `result.json` |

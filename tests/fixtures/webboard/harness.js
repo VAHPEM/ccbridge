@@ -170,7 +170,7 @@ function makeWin(hash) {
   return win;
 }
 
-/** routes: path -> {status, body (object or string), etag}; mutate freely between ticks. */
+/** routes: path -> {status, body (object or string), etag, headers (by their exact names)}; mutate freely between ticks. */
 function makeServer(routes) {
   const srv = { routes, log: [], down: false, handlers: {} };
   srv.fetch = async (p, opts) => {
@@ -186,7 +186,7 @@ function makeServer(routes) {
     const body = typeof r.body === "string" ? r.body : JSON.stringify(r.body);
     const etag = r.etag || '"' + require("crypto").createHash("sha1").update(body).digest("hex") + '"';
     if (r.status === 200 && inm === etag) return { status: 304, headers: { get: () => etag }, text: async () => "" };
-    return { status: r.status, headers: { get: (k) => (k.toLowerCase() === "etag" ? etag : null) }, text: async () => body };
+    return { status: r.status, headers: { get: (k) => (k.toLowerCase() === "etag" ? etag : (r.headers || {})[k] || null) }, text: async () => body };
   };
   /** /api/runs-delta.json made from the runs.json route, as ccbridge/webdelta.py answers it (a route of its own for the
    *  path wins). */

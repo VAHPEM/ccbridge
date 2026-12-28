@@ -20,6 +20,10 @@ HEADERS = ("Content-Length", "Content-Type", boardsock.LOGIN, "Connection", "Upg
 CHUNK = 65536
 DOWN = "The terminal server does not answer. The board starts it again by itself; the panes go on."
 ADMIN = "only the administrator may do this"
+NONE = ("No terminal server of yours is known to this board, so nothing was stopped or paused. In a terminal of your own, "
+        "`ccbridge pause on` and `ccbridge stop-all` stop your work.")
+OLD = ("Your terminal server is older than this board and does not know Stop all and Pause yet: nothing was stopped or paused. "
+       "It has to be started again.")
 
 
 def route(h, method, person, head=False):
@@ -34,7 +38,8 @@ def route(h, method, person, head=False):
             return webterm.route(h, method, person, head)
         if path != webterm.CONTROL or not boardpeople.controls(person):
             h.close_connection = True
-            webterm.send_json(h, 403, {"error": ADMIN}, head, store=True)
+            none = path == webterm.CONTROL and boardpeople.terminal(person) is None
+            webterm.send_json(h, 403, {"error": NONE if none else ADMIN}, head, store=True)
             return True
     h.close_connection = True
     if path == term_server.WAITING:
@@ -46,7 +51,7 @@ def route(h, method, person, head=False):
     except boardsock.NotOwn:
         return _down(h, head)
     try:
-        _splice(h, up, person, path == "/api/term/ws", head)
+        _splice(h, up, person, path == "/api/term/ws", head, control=path == webterm.CONTROL and not head)
     finally:
         up.close()
     return True
@@ -85,8 +90,19 @@ def _request(h, person):
     return "\r\n".join([*lines, "", ""]).encode("latin-1", "replace") + body
 
 
-def _splice(h, up, person, ws, head):
-    """Send the request, then hand the answer back until the terminal server ends it; a WebSocket: both ways until one side ends."""
+def _unknown(up, got):
+    """The first bytes of an answer -> (them up to the end of its status line at least, does it say "no such address"?)."""
+    while got and b"\n" not in got and len(got) < 1024:
+        more = up.recv(CHUNK)
+        if not more:
+            break
+        got += more
+    return got, got.split(None, 2)[1:2] in ([b"404"], [b"405"])
+
+
+def _splice(h, up, person, ws, head, control=False):
+    """Send the request, then hand the answer back until the terminal server ends it; a WebSocket: both ways until one side ends.
+    `control`: Stop all and Pause, which a terminal server of an earlier version does not know: a sentence instead of its 404 or 405."""
     data = _request(h, person)
     if ws:                                             # each side of an open one is heard of at every ping
         termws.set_timeouts(h.connection, webterm.ws_io_timeout())
@@ -105,6 +121,12 @@ def _splice(h, up, person, ws, head):
             got = up.recv(CHUNK)
             if not got or ws and boardpeople.paused(person):
                 break
+            if control and not begun:
+                got, unknown = _unknown(up, got)
+                if unknown:
+                    begun = True
+                    webterm.send_json(h, 503, {"error": OLD, "terminal": "old"}, store=True)
+                    break
             begun = True
             h.wfile.write(got)
     except OSError:                                    # either side has gone, or stalled

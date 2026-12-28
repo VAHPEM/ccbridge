@@ -30,28 +30,28 @@ def viewing(person):
         store_tasks._now.who = was
 
 
-def refused(person, rid):
-    """Is `rid`, a task, a plan or the run of one (its run's folder may have another name), in a private repository of somebody
-    else? Its page then says so (403) instead of "no such". When the store cannot be asked: no for a page it let this person
-    see within the last `OPEN_KEEP` s, and on while that page keeps asking (a repository becomes private only in the store);
-    StoreError for every other one, never "open"."""
+def place(person, rid):
+    """Where the store has `rid`, a task, a plan or the run of one (its run's folder may have another name), for `person` now
+    (`store_people.place`), and what that says of their lists. "shut": in a private repository of somebody else; its page says so (403) instead of "no such". When
+    the store cannot be asked: (None, None) for a page it let this person see within the last `OPEN_KEEP` s, and on while that page keeps
+    asking (a repository becomes private only in the store); StoreError for every other one, never "open". Store off: the same."""
     if not tasks.on():                      # without the store no repository is anybody's own
-        return False
+        return None, None
     from . import store, store_people, store_tasks
     key, at = (str(config.home()), person, rid), time.monotonic()
     try:
-        shut = store_people.shut(store_tasks._Rows(), person, rid)
+        where, sight = store_people.place(store_tasks._Rows(), person, rid)
     except store.StoreError:
         seen = _open.get(key)
         if seen is None or at - seen > OPEN_KEEP:
             raise
-        shut = False
+        where = sight = None
     _open.pop(key, None)                    # the newest last
-    if not shut:
+    if where != "shut":
         _open[key] = time.monotonic()
         for old in list(_open)[:-OPEN_MAX]:
             _open.pop(old, None)
-    return shut
+    return where, sight
 
 
 def viewer():

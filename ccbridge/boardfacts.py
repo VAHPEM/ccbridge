@@ -60,7 +60,7 @@ def _doc(root, person):
     with _lock:
         hit = _docs.get((root, person))
         if hit is None or hit[0] is not body:
-            hit = _docs[root, person] = (body, json.loads(body.raw))
+            hit = _docs[root, person] = (body, body.document())
         return hit[1]
 
 

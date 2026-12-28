@@ -82,7 +82,7 @@ What is per person: "needs you", waiting and quiet panes, notices (each terminal
 
 ### The terminal server
 
-`python -m ccbridge.term_server ROOT`, one per person, on `H/run/term.sock` (0600), on no port. It does all that acts in that person's home: `/api/term/*` (panes, WebSocket, the tab's repositories) and the panes' loops (restart, restore, notices). Pages, read-only JSON, Stop all / Pause (`/api/term/control`) and the model server's sleep (`/api/term/machine`) stay on the board (`webterm.FACTORY`).
+`python -m ccbridge.term_server ROOT`, one per person, on `H/run/term.sock` (0600), on no port. It does all that acts in that person's home: `/api/term/*` (panes, WebSocket, the tab's repositories) and the panes' loops (restart, restore, notices). Pages, read-only JSON, Stop all / Pause (`/api/term/control`) and the model server's sleep (`/api/term/machine`) stay on the board (`webterm.FACTORY`); a second person's Stop all / Pause go to their own terminal server and act on their home alone.
 
 - **Forwarding** (`boardforward`). The board connects to the socket that `boardpeople.terminal(person)` names, never to one from the request, and sends the request line, a fixed list of headers, the body and `X-CCB-Person`, which it writes itself and never takes from a client. The answer goes back byte for byte, a WebSocket both ways until one side ends. Nothing is sent twice.
 - **Whom it believes** (`term_server.caller`). The kernel names the peer's user id: the board's (today our own) counts, any other is closed unread. Then `X-CCB-Person` has to be there once and name this home's person, else 403: a board that mixes two people up opens nothing. The login (`X-CCB-Login`) is checked here against the logins of this home, because a worker has the same user id.
@@ -131,8 +131,12 @@ What depends on the reader has the person in its key. An `ETag` is a hash of the
 | `webeureka.py:47` | `_texts` | same for all: per file |
 | `webmachine.py:374` | `_kept` | same for all: the machine's numbers |
 | `webmachine.py:375` | `_age` | same for all: a counter |
-| `webplans_git.py:17` | `_diffs` | same for all: per commit |
+| `webplans_git.py:18` | `_diffs` | same for all: per task and commit; without a commit for at most 3 s |
 | `webterm_machine.py:23` | `_doing` | same for all: the one machine's operation under way |
+| `webclicks.py:28` | `_looks` | per person: key (runs root, person, home): what the Plans page tells, made with their runs.json; replaced about once a second, given for at most 2.8 s and only while the store says that their lists hold the same tasks and the same repositories are closed to them; thrown away 60 s after the last one |
+| `webclicks.py:29` | `_maps` | per person: the same key: the Map of today, under the same conditions |
+| `webplans_git.py:19` | `_asked` | same for all: per task and commit: git is under way, no answer |
+| `mapfacts.py:68` | `_made` | same for all: per job: the sums of one job; asked for only by the ids on the reader's own lists |
 | `mapread.py:17` | `_cache` | same for all: per file |
 | `mapread.py:17` | `_sessions` | same for all: per file |
 | `eureka_names.py:34` | `_reqs` | same for all: per req.json; the name made of it is worded for `me` each time |

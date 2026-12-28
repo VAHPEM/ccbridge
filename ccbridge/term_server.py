@@ -13,7 +13,7 @@ import os
 import sys
 from urllib.parse import urlsplit
 
-from . import boardpeople, boardsock, graphserver, webterm
+from . import boardpeople, boardsock, graphserver, orch_ident, webterm
 
 WAITING = "/api/term/waiting"      # what the board needs for its pages, no page's address: `boardforward` hands it on to nobody
 
@@ -38,9 +38,10 @@ class Handler(graphserver.Handler):
         return True
 
     def _unknown(self):
-        """The board answers these itself; only who is not the administrator has their Stop all and Pause here."""
+        """The board answers these itself, but for another person's Stop all and Pause. That the board sends one is its answer to who is the
+        administrator: this process never judges it again (it knows one terminal server, its own, and may take its person for alone)."""
         path = self._path()
-        return path in webterm.FACTORY and (path != webterm.CONTROL or boardpeople.admin(self.person))
+        return path in webterm.FACTORY and (path != webterm.CONTROL or self.person == orch_ident.FIRST)
 
     def answer(self, head):
         if self._refused(head):

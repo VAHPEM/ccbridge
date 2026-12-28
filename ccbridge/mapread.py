@@ -5,10 +5,13 @@ these under its own lock (one reader at a time). Not `webread`: its cache keeps 
 board derives another one from the same graph.json. Standard library only."""
 import calendar
 import datetime
+import functools
 import json
 import os
 import re
 import time
+
+from . import jobtokens
 
 LINE_MAX = 32 * 1024 * 1024
 CACHE_MAX = 20000
@@ -61,7 +64,12 @@ def dicts(v):
 
 def stamp(s):
     """An ISO time ("...+0700", "...+07:00", "...Z") as unix seconds, None when it is none."""
-    s = re.sub(r"\.\d+", "", string(s))
+    return _stamp(string(s))
+
+
+@functools.lru_cache(maxsize=CACHE_MAX)
+def _stamp(s):
+    s = re.sub(r"\.\d+", "", s)
     try:
         if s.endswith("Z"):
             return float(calendar.timegm(time.strptime(s, "%Y-%m-%dT%H:%M:%SZ")))
@@ -136,3 +144,29 @@ def _line(s, line):
             m, at = ASKED.search(json.dumps(c.get("content"))), stamp(d.get("timestamp"))
             if m and at is not None:
                 s["asks"][int(m.group(1))] = at
+
+
+def sums(r, m, res):
+    """`r`, a job's row, with its tokens, its price and its models: from its result `res`, shared out by what its session files `r["seen"]` tell."""
+    u, local = jobtokens.clean(res.get("usage")), m.get("model") == "local"
+    if u:
+        r["tokens"], r["usd"] = u["total"], u["usd"]
+        if res.get("why") == "interrupted":            # cut off: its last session has no price
+            r["usd"] = None
+    share, name = {}, "local" if local else family(m.get("model"))
+    for s in r["seen"]:
+        name = name or s["model"]
+        for f, (n, usd) in s["models"].items():
+            a = share.get(f, (0, 0.0))
+            share[f] = (a[0] + n, a[1] + usd)
+    if local or not share:
+        share = {name or "other": (1, 1.0)}
+    r["model"] = max(share, key=lambda f: share[f])
+    for i, k in enumerate(("tokens", "usd")):
+        whole = sum(v[i] for v in share.values())
+        for f, v in share.items():
+            part = v[i] / whole if whole else 1.0 if f == r["model"] else 0.0
+            r["models"].setdefault(f, {})[k] = None if r[k] is None else r[k] * part
+    if local:                                          # the plan did not pay for these
+        r["tokens"], r["usd"] = 0, 0.0
+    return r

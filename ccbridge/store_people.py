@@ -7,6 +7,7 @@ to be called for that one to work. Every function takes an open transaction `tx`
 `me`, `sees` and the two `check_*` a reader's too), so the caller writes its own rows and events in the same one; a refusal is a
 `StoreError` and rolls all of it back. `person`, `by` and `to` are ids of `people`.
 There is one administrator (3.2); private repositories stay unused for now, and are order, not secrecy."""
+import hashlib
 import json
 import os
 import pwd
@@ -206,11 +207,21 @@ def bare_sql():
             "AND " + sees_sql("j.doc->>'repo_id'"))
 
 
-def shut(tx, person, rid):
-    """Is `rid`, the id of a task or plan or the folder's name of one's run, in a private repository of somebody else than `person`?"""
-    got = tx.all(f"SELECT {sees_sql('tasks.repo')} AS yes FROM tasks "
-                 "WHERE id = %(id)s OR right(beacon_run, length(%(id)s) + 1) = '/' || %(id)s", {"id": rid, "person": person})
-    return not all(r["yes"] for r in got)
+CLOSED = "(SELECT md5(coalesce(string_agg(key || chr(10) || path, chr(10) ORDER BY key COLLATE \"C\"), '')) FROM repos WHERE person <> %(person)s)"
+
+
+def place(tx, person, rid):
+    """(where, sight): where `rid`, the id of a task or plan or the folder's name of one's run, is for `person`: "shut" (in a private
+    repository of somebody else), "away" (hidden), "seen" (on the lists) or "none" (no task is called so); `sight_of` the ids on their
+    lists and the repositories `CLOSED` to them: jobs of no task may be in one of those."""
+    r = tx.all(f"SELECT count(*) AS n, bool_and({sees_sql('tasks.repo')}) AS yes, bool_and(hidden_at IS NOT NULL) AS hidden, "
+               f"(SELECT md5(coalesce(string_agg(id, ',' ORDER BY id COLLATE \"C\"), '')) FROM tasks WHERE hidden_at IS NULL AND {sees_sql('tasks.repo')}) || {CLOSED} AS sight "
+               "FROM tasks WHERE id = %(id)s OR right(beacon_run, length(%(id)s) + 1) = '/' || %(id)s", {"id": rid, "person": person})[0]
+    return "none" if not r["n"] else "shut" if not r["yes"] else "away" if r["hidden"] else "seen", r["sight"]
+
+
+def sight_of(ids, closed):
+    return hashlib.md5(",".join(sorted(ids)).encode("utf-8"), usedforsecurity=False).hexdigest() + closed
 
 
 def owners_sql(*columns):

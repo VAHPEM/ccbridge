@@ -14,6 +14,7 @@ inputs changed (`stat` calls only) and derives again just the parts that read on
 Standard library only."""
 import gzip
 import hashlib
+import json
 import os
 import threading
 import time
@@ -105,10 +106,14 @@ class Flight:
 class Encoded:
     """Response bytes; the ETag and the gzip form are made once, when first asked for. Both forms have a strong ETag of
     their own: the same document, other bytes."""
-    __slots__ = ("raw", "_tag", "_gz")
+    __slots__ = ("raw", "_tag", "_gz", "_doc")
 
-    def __init__(self, raw, tag=None):
-        self.raw, self._tag, self._gz = raw, tag, None   # `tag`: the version this body leads to, not its own hash (`webdelta`)
+    def __init__(self, raw, tag=None, doc=None):
+        self.raw, self._tag, self._gz, self._doc = raw, tag, None, doc   # `tag`: the version this body leads to, not its own hash (`webdelta`)
+
+    def document(self):
+        """What the bytes say, read only: the document they were made from (`doc`), so that its readers in this process need not parse it."""
+        return json.loads(self.raw) if self._doc is None else self._doc
 
     @property
     def tag(self):

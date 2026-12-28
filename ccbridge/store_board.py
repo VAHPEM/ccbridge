@@ -88,6 +88,13 @@ def marks(tid):
     return _kept("board.marks", make).get(tid) or {}
 
 
+def sight():
+    """Once in a page: asked before the page's rows are read, it is never newer than they are."""
+    from . import store_people
+    return _kept("board.sight", lambda: store_people.sight_of(
+        (i for i, (_v, hidden) in (store_tasks._seen()[1] or {}).items() if not hidden), store_jobs._rows(store_jobrows.closed)))
+
+
 def need(tid):
     """`store_plans.need`, the same way."""
     return _kept("board.needs", lambda: {r["id"]: r["need"] for r in store_pagerows.needs()}).get(tid) or {}
@@ -155,15 +162,17 @@ def meta(jid):
     return None if have is None else _of("meta", jid, have[2], _meta)
 
 
-def meta_reader(ids):
-    """`meta` for a page's loop over the jobs `ids`: they are asked for together, and the page's look is taken once, not for each."""
+def meta_reader(ids, results=False):
+    """`meta` (`results`: `result`) for a page's loop over the jobs `ids`: they are asked for together, and the page's look is taken once, not for each."""
     ready(ids)
     seen, base = store_jobs._seen() or {}, _base()
 
     def read(jid):
         have = store_jobs._docs.get((*base, jid))
         if have is None or have[0] != seen.get(jid):
-            return meta(jid)                            # not on the lists; or another thread's new connection emptied `_docs` just now
+            return (result if results else meta)(jid)   # not on the lists; or another thread's new connection emptied `_docs` just now
+        if results:
+            return None if have[3] is None else _of("result", jid, have[3], base=base)
         return _of("meta", jid, have[2], _meta, base)
     return read
 
@@ -246,9 +255,9 @@ def job_ids():
     """The jobs on this person's lists, by id: none of a task that is hidden or in somebody else's private repository, also while it
     runs, nor one of no task in such a repository."""
     with watch_round.one():                             # both looks need a round: without one a hidden task would not be known
-        ready()
+        read = meta_reader(None)
         hidden, away = {i for i, (_, x) in store_tasks._seen()[1].items() if x}, store_holds.away()
-        return [i for i in store_jobs._seen() if i not in away and (not isinstance(t := (meta(i) or {}).get("task"), str) or t not in hidden)]
+        return [i for i in store_jobs._seen() if i not in away and (not isinstance(t := (read(i) or {}).get("task"), str) or t not in hidden)]
 
 
 def live_ids():

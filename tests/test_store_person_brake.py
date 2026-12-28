@@ -127,8 +127,10 @@ def test_store_person_brake_a_process_of_another_home_is_not_ones_own(two, monke
 
 def test_store_person_brake_a_game_is_looked_for_among_ones_own_processes(two, monkeypatch):
     assert brake_people.ps(pause.PS)[:3] == [pause.PS[0], "-U", str(os.getuid())]
-    seen = subprocess.run(brake_people.ps(pause.PS), capture_output=True, text=True).stdout.split("\n")
-    assert str(os.getpid()) in {ln.split()[0] for ln in seen if ln.strip()} and "1" not in {ln.split()[0] for ln in seen if ln.strip()}
+    # whose each line is, asked of `ps` itself: process 1 is one's own in a container
+    seen = subprocess.run([*brake_people.ps(pause.PS), "-o", "uid="], capture_output=True, text=True, check=True).stdout.splitlines()
+    assert {ln.split()[-1] for ln in seen if ln.strip()} == {str(os.getuid())}
+    assert str(os.getpid()) in {ln.split()[0] for ln in seen if ln.strip()}
     monkeypatch.setattr(brake_people, "several", lambda: False)
     assert brake_people.ps(pause.PS) is pause.PS
 

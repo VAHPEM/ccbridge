@@ -156,9 +156,9 @@ def _people_get(out, person):
 
 
 def _person_post(h, doc, person):
-    from . import boardpeople, store_paused, webterm
+    from . import orch_ident, store_paused, webterm
     from .orch_base import OrchestratorError
-    if not boardpeople.admin(person):
+    if person != orch_ident.FIRST:                    # by name: another person's own terminal server may take them for alone
         webterm.send_json(h, 403, {"error": "only the administrator may do this"}, store=True)
         return True
     try:

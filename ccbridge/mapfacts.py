@@ -36,8 +36,8 @@ import time
 import urllib.parse
 from pathlib import Path
 
-from . import boardrows, config, jobtokens, mergeq, tasks, webcache
-from .mapread import dicts, entries, family, kept, num, obj, session, stamp, string, text
+from . import boardrows, config, mergeq, tasks, webcache
+from .mapread import dicts, entries, family, kept, num, obj, session, stamp, string, sums, text
 
 DAY = 86400.0
 FIELDS = ("count", "seconds", "median", "longest", "tokens", "usd", "usd_each", "open")
@@ -64,7 +64,8 @@ RESULTS_KEEP = 40                                # mergeq keeps this many result
 SESSION = re.compile(r"(\d{8}-\d{6})-")
 ANSWER = re.compile(r"^## (\S+) · answer #(\d+)", re.M)
 BATCH = re.compile(r"^(\S+) (b\d+): (.*)$")
-_lock = threading.Lock()
+MADE, SETTLED, AGAIN = 20000, 600.0, 60.0      # s after its end a job's session files are looked at once in AGAIN s: nobody writes them any more
+_lock, _made = threading.Lock(), {}              # `_made`: (jobs folder, job) -> what `_run` worked out, from what
 
 
 # --- sums that know what they do not know -----------------------------------------------------------------------------
@@ -101,8 +102,15 @@ class _Facts:
             if (d := boardrows.task(tid)) is not None:
                 self.tasks[tid] = d
         self.ours = {t for t, d in self.tasks.items() if not plan or d.get("plan") == plan}
-        self.runs = [r for r in map(self._run, boardrows.job_ids()) if r]
+        ids, self.jobs = boardrows.job_ids(), str(config.jobs_dir())
+        self.meta, self.result = boardrows.meta_reader(ids, self.jobs), boardrows.result_reader(ids, self.jobs)
+        self.runs = [r for r in map(self._run, ids) if r]
         self.mine = [r for r in self.runs if r["task"] in self.ours or not plan]
+        self.of = {}                             # task id -> its runs; (task id,) -> those of its reviews
+        for r in self.runs:
+            self.of.setdefault(r["task"], []).append(r)
+            if of := string((self.tasks.get(r["task"]) or {}).get("review_of")):
+                self.of.setdefault((of,), []).append(r)
         self.decided = self.tested = False       # the orchestrator gave an answer or a verdict; a merge run began
         self.merges, self.batches, self.red = self._queue()
 
@@ -115,51 +123,38 @@ class _Facts:
 
     # --- jobs
     def _run(self, jid):
-        d = config.jobs_dir() / jid
-        m = boardrows.meta(jid)
+        """One job, worked out again only when its record, its result, its role or one of its session files changed: those are looked at each time,
+        for a job that ended long ago once in `AGAIN` s."""
+        m, res, was, at = self.meta(jid), self.result(jid), _made.get((self.jobs, jid)), time.monotonic()
+        if was and was[0] is m and was[1] is res and at - was[5] < AGAIN and was[4]["end"] and time.time() - was[4]["end"] > SETTLED and was[2] == self.role(was[4]["task"]):
+            return was[4]
         if m is None or num(m.get("started_ts")) is None:
             return None
         r = {"id": jid, "task": string(m.get("task")) or None, "start": num(m["started_ts"]), "end": num(m.get("ended_ts")),
              "alive": m.get("status") in ("starting", "running"), "tokens": None, "usd": None, "models": {}}
-        r["role"], local = self.role(r["task"]), m.get("model") == "local"
-        res = boardrows.result(jid) or {}
-        u = jobtokens.clean(res.get("usage"))
-        r["seen"] = [s for s in map(session, self._files(r, m, d)) if s]
-        if u:
-            r["tokens"], r["usd"] = u["total"], u["usd"]
-            if res.get("why") == "interrupted":            # cut off: its last session has no price
-                r["usd"] = None
-        share, name = {}, "local" if local else family(m.get("model"))
-        for s in r["seen"]:
-            name = name or s["model"]
-            for f, (n, usd) in s["models"].items():
-                a = share.get(f, (0, 0.0))
-                share[f] = (a[0] + n, a[1] + usd)
-        if local or not share:
-            share = {name or "other": (1, 1.0)}
-        r["model"] = max(share, key=lambda f: share[f])
-        for i, k in enumerate(("tokens", "usd")):
-            whole = sum(v[i] for v in share.values())
-            for f, v in share.items():
-                part = v[i] / whole if whole else 1.0 if f == r["model"] else 0.0
-                r["models"].setdefault(f, {})[k] = None if r[k] is None else r[k] * part
-        if local:                                          # the plan did not pay for these
-            r["tokens"], r["usd"] = 0, 0.0
+        r["role"] = self.role(r["task"])
+        r["seen"] = [s for s in map(session, self._files(r, m, f"{self.jobs}/{jid}")) if s]
+        key = [(id(s), s["key"]) for s in r["seen"]]
+        same = was and was[0] is m and was[1] is res and was[2] == r["role"] and was[3] == key
+        if len(_made) > MADE:
+            _made.clear()
+        r = was[4] if same else sums(r, m, res or {})
+        _made[self.jobs, jid] = m, res, r["role"], key, r, at
         return r
 
     def _files(self, r, m, d):
         if m.get("kind") != "beacon":
-            return [str(d / "stream.jsonl")]
-        folder = self.root / os.path.basename(string(m.get("beacon_run")) or "-") / "sessions"
+            return [d + "/stream.jsonl"]
+        folder = f"{self.root}/{os.path.basename(string(m.get('beacon_run')) or '-')}/sessions"
         out, until = [], (r["end"] or time.time()) + 5
-        for n in webcache.listing(str(folder)):
+        for n in webcache.listing(folder):
             hit = SESSION.match(n)
             try:
                 at = time.mktime(time.strptime(hit.group(1), "%Y%m%d-%H%M%S")) if hit else None
             except (ValueError, OverflowError):
                 at = None
             if at is not None and r["start"] - 5 <= at <= until:
-                out.append(str(folder / n))
+                out.append(f"{folder}/{n}")
         return out
 
     def started(self, role):
@@ -193,7 +188,7 @@ class _Facts:
                 fresh = path.stat().st_mtime >= self.since - 5
             except OSError:                                # gone: unknown only for a task that ran in the range
                 fresh = False
-            if not fresh and not any(r["task"] == tid and self.busy(r) for r in self.runs):
+            if not fresh and not any(map(self.busy, self.of.get(tid, ()))):
                 continue
             o, g = out[self.role(tid)], kept(path, lambda raw: dicts(obj(raw).get("events")))
             if g is None:
@@ -219,10 +214,9 @@ class _Facts:
         out = {}
         for tid in self.ours:
             asks = {}
-            for r in self.runs:
-                if r["task"] == tid:
-                    for s in r["seen"]:
-                        asks.update(s["asks"])
+            for r in self.of.get(tid, ()):
+                for s in r["seen"]:
+                    asks.update(s["asks"])
             if not asks:
                 continue
             said = {}
@@ -301,8 +295,7 @@ class _Facts:
         out = []
         for tid, (at, start) in self.merges.items():
             go = at if start is None else start
-            ends = [r["end"] for r in self.runs if r["end"] and r["end"] <= go + 5 and (
-                r["task"] == tid or (self.tasks.get(r["task"]) or {}).get("review_of") == tid)]
+            ends = [r["end"] for k in (tid, (tid,)) for r in self.of.get(k, ()) if r["end"] and r["end"] <= go + 5]
             out.append(max(0.0, go - max(ends)) if ends else None)
         return out
 

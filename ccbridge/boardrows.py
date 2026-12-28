@@ -114,6 +114,18 @@ def meta_reader(ids, folder):
     return lambda jid: read_json(f"{folder}/{jid}/meta.json")
 
 
+def result_reader(ids, folder):
+    """`result` for a loop over many, as `meta_reader`."""
+    if tasks.on():
+        return _rows().meta_reader(ids, results=True)
+    return lambda jid: read_json(f"{folder}/{jid}/result.json")
+
+
+def sight():
+    """`store_people.sight_of` this person's lists in the page's look; None: files."""
+    return _rows().sight() if tasks.on() else None
+
+
 def result(jid):
     return _rows().result(jid) if tasks.on() else read_json(f"{config.jobs_dir()}/{jid}/result.json")
 

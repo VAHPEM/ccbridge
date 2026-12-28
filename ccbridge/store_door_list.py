@@ -36,13 +36,13 @@ CALLS = {
     "store_messages": {
         "put": change(message=("msgs",)), "read_all": READ, "find": READ, "thread": READ, "end": READ, "since": READ, "relayed": READ, "one_marker": BLOCK},
     "store_people": {
-        "me": READ, "whose": READ, "several": READ, "people": READ, "person": READ, "authors": READ, "shut": READ, "sees": READ, "nobody_elses": READ,
+        "me": READ, "whose": READ, "several": READ, "people": READ, "person": READ, "authors": READ, "place": READ, "sees": READ, "nobody_elses": READ,
         "set_author": change(person=("pid", "by")), "give": change(person=("by",), plan=("plan",)), "share_repo": change(person=("by",)),
         "private_repo": change(person=("by",)), "move_repo": change(person=("by",)), "put_back": change(person=("by",))},
     "store_repos": {"rows": READ, "change": change(), "meet": change()},
     "store_routes": {"open_attempt": READ, "again": change(**T), "started": change(**T)},
     "store_jobrows": {n: READ for n in ("documents", "listed", "known", "live", "by_meta", "since", "bare", "last_starts", "touched", "linked", "held",
-                                        "away", "resources", "holds_of", "in_the_way", "up")},
+                                        "away", "closed", "resources", "holds_of", "in_the_way", "up")},
     "store_jobs": {"update": change(**J), "change": change(**J), "end": change(**J), "ask_stop": change(**J), "name_runner": change(**J)},
     "store_jobstart": {"insert": change(new_job=("doc",), dead=("dead",))},
     "store_pagerows": {n: READ for n in ("of_run", "books", "marks", "needs", "whole_books", "newest_texts", "written", "merges", "said", "names",

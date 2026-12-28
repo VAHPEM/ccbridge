@@ -68,7 +68,7 @@ CORE_FILES = {                      # files whose code under test is the core's 
     "test_store_spool": "a runner's spool and how the core takes it in: part 2 of step 10",
     "test_store_migrate": "`store migrate`: the administrator's, with the password",
     "test_store_pages_cost": _PAGES, "test_store_pages_live": _PAGES, "test_store_pages_same": _PAGES, "test_store_pages_same_rows": _PAGES,
-    "test_store_pages_seen": _PAGES,
+    "test_store_pages_seen": _PAGES, "test_web_clicks": _PAGES,
 }
 WENT = {}                           # a caller's test file -> the calls that came to the door from its tests, once one of them has a database
 

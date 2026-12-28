@@ -16,7 +16,7 @@
   const B = node ? require("./board_base.js") : window.ccbBoard;
   const { runName, nodeName, nodeWord, statusWord, words, stripTitle, fmtTokens, fmtWhen, fmtAgo, fmtCtx, fmtInt, fmtPct, liveDur, shortHome,
     routeHash, runRoute, safeHref, planOf, isRunning, problemsOf, childrenOf, nodeLog, nodeDecisions, timelineItems, hasOwn } = B;
-  const POLL_MS = 2500, MAX_WAIT_MS = 30000, ROWS = 20, KEEP = 20, LATE_MS = 400, FADE_MS = 300, EVENTS = 12, DECISIONS = 8, DRAFT_MAX = 2000;
+  const POLL_MS = 2500, SOON_MS = 300, MAX_WAIT_MS = 30000, ROWS = 20, KEEP = 20, LATE_MS = 400, FADE_MS = 300, EVENTS = 12, DECISIONS = 8, DRAFT_MAX = 2000;
   const RUNS = "/api/runs-delta.json", PLANS = "/api/plans.json", EUREKA = "/api/eureka.json";
   const STATE = { working: "working", review: "in review", merging: "merging", merge: "ready", done: "finished", needs_you: "needs you",
     hold: "on hold", waiting: "waiting", dropped: "stopped" };
@@ -187,14 +187,21 @@
       const text = await res.text();
       let json = null, status = res.status;
       if (status === 200) { try { json = JSON.parse(text); } catch (e) { if (was && was.status === 200) throw e; status = "bad"; } }
-      return { status, json, at: now(), etag: res.headers && res.headers.get ? res.headers.get("ETag") : null };
+      const head = (name) => (res.headers && res.headers.get ? res.headers.get(name) : null);
+      return { status, json, at: now(), etag: head("ETag"), kept: !!head("X-Ccbridge-As-Of") };
     }
     /** Read `path` into the cache; what is there keeps its identity while the server says nothing changed. */
     async function read(me, path, make) {
       const r = await get(path);
       const was = me.cache.get(path);
+      if (r.pending) me.soon = true;                           // a 304: git is still at work, as when this answer came
       if (S !== me || r === was || (was && r.status !== 200 && r.status === was.status)) return;       // a refusal has no ETag
       if (r.status === 200) learn(me, path, r.json);
+      const c = r.status === 200 && r.json && r.json.changes, had = was && was.value && was.value.changes;
+      if (c && c.pending) {                                    // git is still at work: the list that is there stays, and the page asks again soon
+        me.soon = r.pending = !r.kept;                         // a page kept for an outage: at the usual pace
+        if (had && !had.pending && (had.commit || null) === c.commit) r.json.changes = had;
+      }
       r.value = r.status === 200 && make ? make(r.json) : r.json;
       me.cache.set(path, r);
       if (r.status === 403) {                                  // closed to this person: nothing else of it is shown again either
@@ -278,7 +285,7 @@
       me.timer = null;
       if (doc.hidden) return;
       if (me.busy) { me.again = true; return; }
-      me.busy = true;
+      me.busy = true; me.soon = false;
       let ok = true;
       try {
         const first = !me.n;
@@ -299,7 +306,7 @@
       me.errors = ok ? 0 : me.errors + 1;
       follow();
       render();
-      if (!doc.hidden && me.timer === null) me.timer = env.setTimeout(tick, me.again ? 0 : Math.min(MAX_WAIT_MS, POLL_MS * Math.pow(2, me.errors)));
+      if (!doc.hidden && me.timer === null) me.timer = env.setTimeout(tick, me.again ? 0 : me.soon && ok ? SOON_MS : Math.min(MAX_WAIT_MS, POLL_MS * Math.pow(2, me.errors)));
       me.again = false;
     }
 
@@ -696,7 +703,7 @@
       const tabs = attr(el("div", "pl-tabs"), { role: "tablist", "aria-label": "Views" });
       TABS.forEach(([k, name], i) => {
         const b = button(k === S.tab ? "on" : "", name + (n[k] ? " " + n[k] : ""), "tab:" + k, () => { S.tab = k; render(); }, { role: "tab", "aria-selected": k === S.tab, tabindex: k === S.tab ? 0 : -1 });
-        if (coming && (k === "changes" || k === "talk" || k === "reviews")) b.append(el("span", "", " ", gap(1)));
+        if ((coming && (k === "changes" || k === "talk" || k === "reviews")) || (k === "changes" && d && d.changes && d.changes.pending)) b.append(el("span", "", " ", gap(1)));
         b.addEventListener("keydown", (ev) => {
           const j = ev.key === "ArrowRight" ? i + 1 : ev.key === "ArrowLeft" ? i - 1 : ev.key === "Home" ? 0 : ev.key === "End" ? TABS.length - 1 : null;
           if (j === null) return;
@@ -710,7 +717,7 @@
       });
       const body = attr(el("div", "pl-view"), { role: "tabpanel", "aria-label": TABS.find((x) => x[0] === S.tab)[1] });
       if (S.tab === "criteria") body.append(...(g ? criteria(id, run, g, d ? d.from : {}) : !gs && t ? criteriaGap(t.total) : [noGraph(gs)].filter(Boolean)));
-      else if (S.tab === "changes") body.append(...(d ? changes(d.changes) : [wait()].filter(Boolean)));
+      else if (S.tab === "changes") body.append(...(d && !(d.changes && d.changes.pending) ? changes(d.changes) : [wait()].filter(Boolean)));
       else if (S.tab === "talk") body.append(...(d ? talk(d, g, run) : [wait()].filter(Boolean)));
       else if (S.tab === "reviews") body.append(...(t ? reviews(t, run) : [wait()].filter(Boolean)));
       else if (S.tab === "timeline") body.append(...timeline(d, g));

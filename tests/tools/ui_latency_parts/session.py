@@ -15,6 +15,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 import tmp_owner  # noqa: E402
+sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
+from ccbridge import procenv  # noqa: E402
 
 MARK = "UI_LATENCY_SESSION"
 PREFIX = "ccbtui-"
@@ -73,12 +75,20 @@ def marked(ident, folder):
     """[(pid, start time)] of the running processes of this session, whoever their parent is by now: they have its mark or name its
     folder (a new one for each session) in their environment or arguments."""
     want, folder, out = ("%s=%s" % (MARK, ident)).encode(), os.fsencode(folder), []
+    envs = {}
     for name in os.listdir("/proc"):
         if not name.isdigit() or int(name) == os.getpid():
             continue
         try:
             with open("/proc/%s/environ" % name, "rb") as f:
-                found = f.read()
+                envs[name] = f.read()
+        except OSError:
+            pass
+    # environ (and cmdline) read empty in the middle of an exec: the empty ones are read again, all together
+    for name, (again, _sure) in procenv._settle([n for n, env in envs.items() if not env]).items():
+        envs[name] = again or b""
+    for name, found in envs.items():
+        try:
             with open("/proc/%s/cmdline" % name, "rb") as f:
                 if want not in found.split(b"\0") and folder not in found and folder not in f.read():
                     continue

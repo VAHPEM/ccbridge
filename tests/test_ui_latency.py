@@ -1062,6 +1062,16 @@ class End(unittest.TestCase):
         self.assertEqual(code, 1, err)
         self.assertIn("made up", err)
 
+    def test_ui_latency_end_finds_a_program_that_calls_exec(self):
+        again = 'exec /bin/sh -c "$0" "$0"'
+        p = subprocess.Popen(["/bin/sh", "-c", again, again], env={session.MARK: "again"})
+        try:
+            with mock.patch.object(session.os, "listdir", return_value=[str(p.pid)]):
+                self.assertEqual([i for i in range(500) if not session.marked("again", "/nowhere")], [])
+        finally:
+            p.kill()
+            p.wait()
+
     def test_ui_latency_end_after_ctrl_c(self):
         code, err = self.run_tool("ctrl-c")
         self.assertEqual(code, 130, err)

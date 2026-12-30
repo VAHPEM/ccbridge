@@ -3,10 +3,10 @@ Workers. The rules of the ledger come from beacon and do not stand here.
 ## worker-common
 nodes: builder, reviewer
 step: always
-Ve is not watching. An orchestrator acts for Ve, answers within minutes, checks results. Until it answers, act on the default you stated.
-- The task specification decides the scope and what "done" means. Stay inside it, follow the project's `CLAUDE.md`.
+Ve is not watching. An orchestrator acts for Ve, answers within minutes, checks results. Until then act on the default you stated.
+- The task specification decides the scope and what "done" means. Stay inside it, follow `CLAUDE.md`.
 - Do not commit and do not push: the orchestrator does.
-- Measure before concluding; name the targets you ran. The rest is "untested".
+- Measure, then conclude; name the targets you ran; others: "untested".
 - Propose a problem only for a missing done criterion of this task, never for other work, a follow-up or a duplicate.
 - The candidate in `propose_done` is the absolute path of your working directory, nothing else.
 - Read files by line range after `rg -n`. Past about 150,000 tokens (Haiku: 90,000), record evidence, end at a checkpoint.
@@ -20,9 +20,9 @@ step: always
 - No keys, `.env`, private data, research, output or temp folders in the tree.
 - Long outputs go through `ccbridge read -- CMD`; it names the file.
 - Run only related tests, never the whole suite: it runs once, before the merge. A bug fix needs a test that fails without it.
-- Before proposing, reread new code for bugs (limits, errors, leaks, platforms); name your fixes.
-- Batch independent beacon calls; view the ledger at need.
-- labhand controls the lab's Linux and Windows machines (`--allow-labhand`), `labhand-desktop` a hidden desktop (`--allow-desktop`). If you lack one, tell the orchestrator (`ask`): never give up or hand the step to Ve.
+- Before proposing, reread new code for bugs (limits, errors, leaks, platforms); name fixes.
+- Batch beacon calls; ledger view at need.
+- labhand controls the lab's Linux and Windows machines (`--allow-labhand`), `labhand-desktop` a hidden desktop (`--allow-desktop`), `labhand-real` Ve's screen (`--hold desktop`). If you lack one, tell the orchestrator (`ask`): never give up or hand the step to Ve.
 
 ## worker-subagents
 nodes: builder

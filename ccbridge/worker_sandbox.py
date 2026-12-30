@@ -275,11 +275,10 @@ def worker_mcp_servers(meta, read=None):
     lab = user.get("mcpServers").get(LABHAND) if isinstance(user.get("mcpServers"), dict) else None
     if meta.get("allow_labhand") and not meta.get("mast") and isinstance(lab, dict):
         out.setdefault(LABHAND, lab)
-    from . import desk          # the hidden desktop: by the job's flag alone, never by the project's own file
+    from . import desk          # the desktops: by the job's flag and hold alone, never by the project's own file
     out.pop(desk.NAME, None)
-    if desk.given(meta) and (own := desk.entry()):
-        out[desk.NAME] = own
-    return out
+    out.pop(desk.REAL, None)
+    return dict(out, **desk.servers(meta))
 
 
 def mcp_args(meta, cfg):
@@ -290,8 +289,7 @@ def mcp_args(meta, cfg):
         desk.lost(meta, "ccbridge does not list this worker's MCP servers (worker_mcp_trim, connectors, mac-desktop)")
         return []
     servers = worker_mcp_servers(meta)
-    if desk.given(meta) and desk.NAME not in servers:
-        desk.lost(meta, desk.look()[3])
+    desk.check(meta, servers)
     conf = json.dumps({"mcpServers": servers}, separators=(",", ":"))
     return ["--strict-mcp-config"] + (["--mcp-config", conf] if servers else [])
 

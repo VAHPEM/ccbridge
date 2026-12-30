@@ -187,7 +187,7 @@ def show_parts(cfg, t):
     say("holds " + (", ".join(f"{h}={many[h]}" if h in many else h for h in holds) if holds else "nothing") + " (exclusive resources, for each new job)")
     access = (["labhand (the lab VMs)"] if d.get("allow_labhand") else []) + \
         (["mac: labhand-mac (this Mac's mouse, keyboard, screen)"] if d.get("allow_mac") else []) + \
-        ([f"desktop: {desk.NAME} (a hidden desktop of this machine)"] if desk.given(d) else [])
+        ([f"desktop: {desk.told(d)}"] if desk.given(d) else [])
     if d.get("mast"):
         access[0:1] = [f"labhand through Mast (policy {d['mast'].get('policy')}"
                        + (f"; audit and taint {d['mast_dir']}/audit" if d.get("mast_dir") else "") + ")"]

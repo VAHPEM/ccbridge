@@ -161,7 +161,9 @@ def lab_box(job, meta, cfg, entry):
 
 
 class Lab:
-    """One job's lab side. `start` returns when its box stands and its server can be started; else BoxError."""
+    """One job's lab side. `start` returns when its box stands and its server can be started; else BoxError. (`realscreen.Side` is the same
+    way to another server.)"""
+    WHAT, LOG = "the lab side", "lab.log"
 
     def __init__(self, job, meta, cfg):
         self.job, self.meta, self.cfg = job, meta, cfg
@@ -170,8 +172,7 @@ class Lab:
     def start(self, env):
         door = socket.socket(socket.AF_UNIX)
         try:
-            entry = real_entry(self.meta)
-            b = lab_box(self.job, self.meta, self.cfg, entry)
+            made = self._made()
             shutil.rmtree(self.folder, ignore_errors=True)
             os.makedirs(self.folder, mode=0o700)
             name, fd = lab_relay.address(os.path.join(self.folder, SOCK))
@@ -181,21 +182,31 @@ class Lab:
                 os.close(fd)
             os.chmod(os.path.join(self.folder, SOCK), 0o600)
             door.listen(8)
-            cmd = [box.PYTHON, "-I", "-S", SERVE_IN, "--serve", str(door.fileno()), os.path.expanduser(entry["command"])]
-            env = dict({"LABHAND_DOWNLOAD_DIR": str(self.job.p("downloads"))}, **dict(env, **_env(entry)))
-            with open(self.job.p("lab.log"), "ab") as err:
-                self.p = box.popen(b, cmd + list(entry.get("args") or []), config.expand(entry.get("cwd") or "") or self.meta["cwd"],
-                                   leader=True, keep=[door.fileno()], env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                                   stderr=err, start_new_session=True)
+            with open(self.job.p(self.LOG), "ab") as err:
+                self.p = self._popen(made, door.fileno(), env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=err,
+                                     start_new_session=True)
             said = self._word()
             if said != "ready":
                 raise box.BoxError(said or "it ended at once")
         except OSError as e:
             self.stop()
-            raise box.BoxError(f"the lab side did not start: {e} (its own words: lab.log in the job's folder)") from e
+            raise box.BoxError(f"{self.WHAT} did not start: {e} (its own words: {self.LOG} in the job's folder)") from e
         finally:
             door.close()
         return self
+
+    def _made(self):
+        """What `_popen` needs, before anything is made."""
+        entry = real_entry(self.meta)
+        return entry, lab_box(self.job, self.meta, self.cfg, entry)
+
+    def _popen(self, made, door, env, **kw):
+        """The relay's end that serves the open socket `door`."""
+        entry, b = made
+        cmd = [box.PYTHON, "-I", "-S", SERVE_IN, "--serve", str(door), os.path.expanduser(entry["command"])]
+        env = dict({"LABHAND_DOWNLOAD_DIR": str(self.job.p("downloads"))}, **dict(env, **_env(entry)))
+        return box.popen(b, cmd + list(entry.get("args") or []), config.expand(entry.get("cwd") or "") or self.meta["cwd"],
+                         leader=True, keep=[door], env=env, **kw)
 
     def _word(self):
         end = time.monotonic() + READY_S
@@ -217,12 +228,13 @@ class Lab:
         shutil.rmtree(self.folder, ignore_errors=True)
 
 
-def with_relay(cmd, meta, job_id):
-    """The worker's argv with its lab server replaced by the relay. Only the strict MCP list is sure to name no other way in."""
+def with_relay(cmd, meta, job_id, name=None):
+    """The worker's argv with its lab server replaced by the relay (or the server `name`: the real screen's). Only the strict MCP list is
+    sure to name no other way in."""
     at = cmd.index("--mcp-config") + 1 if "--mcp-config" in cmd else 0
     if "--strict-mcp-config" not in cmd or not at:
-        raise box.BoxError("a lab job in the box needs its MCP servers listed by ccbridge: config worker_mcp_trim=true, no connectors")
+        raise box.BoxError("such a job in the box needs its MCP servers listed by ccbridge: config worker_mcp_trim=true, no connectors")
     conf = json.loads(cmd[at])
-    servers = {n: e for n, e in conf["mcpServers"].items() if n not in (MAST, worker_sandbox.LABHAND)}
-    servers[server_name(meta)] = relay_entry(job_id)
+    servers = {n: e for n, e in conf["mcpServers"].items() if n not in ((name,) if name else (MAST, worker_sandbox.LABHAND))}
+    servers[name or server_name(meta)] = relay_entry(job_id)
     return cmd[:at] + [json.dumps(dict(conf, mcpServers=servers), separators=(",", ":"))] + cmd[at + 1:]

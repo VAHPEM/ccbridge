@@ -197,7 +197,7 @@ ccbridge board                    # every task and job, and what needs the orche
   `desktop=True`), `utm` (the lab VMs' power control, `labhand.utm`), `kali` (a long job that occupies Kali),
   `ubuntu-desktop` (the Ubuntu machine with its GNOME desktop, labhand host `ubuntu`),
   `mac-desktop` (the Mac's own desktop: mouse, keyboard, screen; labhand-mac tools, implied by
-  `--allow-mac`, below), `desktop` (the user's real screen on this machine; nothing takes it yet); any other name works the same. The lab's machines may be UTM machines on a Mac or libvirt domains on a Linux
+  `--allow-mac`, below), `desktop` (the user's real screen on this machine: with `--allow-desktop`, below); any other name works the same. The lab's machines may be UTM machines on a Mac or libvirt domains on a Linux
   host (`virsh`, labhand's `docs/LIBVIRT.md`); the names of the holds are the same for both, `utm` too.
   Free lab mode needs the holds of all three machines, because they share one network: `--hold kali,windows-desktop` gets
   `ubuntu-desktop` added and says so. While such a task runs, no other task gets a lab machine or `utm`, and
@@ -235,6 +235,41 @@ ccbridge board                    # every task and job, and what needs the orche
   Refused, before anything is made, with `--untrusted`, `--mast`, `--allow-labhand`, a lab hold, `--req`, `--allow-mac`, with
   `worker_mcp_trim=false` or claude.ai connectors, and when labhand is not registered or has no hidden desktop;
   `ccbridge doctor`, row `labhand-desktop`, says which. Tested on x86-64; ARM64 is untested.
+  **Your real screen** (labhand's `docs/DESKTOP-REAL.md`), when the installed labhand has it: panes get it in the same server
+  (`--real`, `screen="real"`). A worker gets it only with `--allow-desktop --hold desktop` (one mouse and keyboard: one job at a
+  time), as a second server, `labhand-real` (`--real-only`: no tool that starts a program or names a file); an older labhand is
+  refused. It loses it at its next start once the hold is given back; the hold without the flag gives nothing, and `task new` says so.
+  Every refusal above holds for it too. It is for work that needs an application or a login open there: the worker sees all that is on
+  your screen and can use the programs open there. The box does not contain what it can click: give it to trusted work only. It stops when you touch mouse or keyboard, and a halt is
+  ended only by you. With the box on this server runs outside the worker's box, which has one socket to it and none of your session's socket files
+  (the box hides neither your process list nor abstract socket names, but refuses a connection to those sockets, see below). It has
+  no box of its own, as labhand could not tell a password manager's window from another there: it has no network and no new privileges
+  and ends with the job, but it runs as you and your files are not hidden from it. The doctor's row also says whether your shell
+  extension is installed (`labhand-desktop-real install` is yours to run).
+  **The shortest job that worked** (a `--allow-desktop` worker, x86-64 Linux; MCP tool calls, no shell):
+
+  ```
+  desktop_start()
+  app_open(argv=["gnome-text-editor", "/full/path/note.txt"])
+  ui_tree()                                   # the text box's ref, here a3
+  ui_set_text(ref="a3", text="Xin chào")
+  ui_key(keys="Ctrl+S")                       # answers "unverified": check the file
+  desktop_stop()
+  ```
+
+  The file holds the text and the editor's final newline, byte for byte. A saved workflow (13 steps: the note, `12*34` in
+  the calculator, a window moved and resized) ran again with another text in 7.9 s. Token costs: `docs/token-costs.md`.
+  An orchestrator pane did the short example too (text saved byte for byte, nothing left behind), checked by the orchestrator on
+  2026-12-30.
+  **What did not work** (measured 2026-12-30):
+  - OCR (`ui_read`) did not run in this job: `tesseract` was missing and the tool refused with "an administrator can install it:
+    `sudo apt install tesseract-ocr tesseract-ocr-eng tesseract-ocr-vie`" (labhand's own tests cover OCR).
+  - `ui_click` by ref was refused on all six calculator buttons tried (the program does not tell their place exactly);
+    `ui_act` pressed them.
+  - A saved step finds a window by its whole title, which held the file name: a run with another file name stopped at
+    that step. Keep the name, change only the text.
+  - With the box on, a worker still sees the host's process list with arguments and the names of abstract sockets, the X
+    server's among them. A connection from the box to such a socket is refused (a Landlock scope, Linux 6.12; `ccbridge/box_seal.py`).
 - **`tick --wait N`** returns when something needs the orchestrator, when nothing runs, or after N
   seconds (exit 3). What already needed the orchestrator before the tick began (a task waiting for
   `task finish`, an undecided proposed problem, an open question or candidate, a job that had ended) is

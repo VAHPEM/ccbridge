@@ -1845,6 +1845,35 @@ LaunchAgent (9); Terminal windows (6); Finder's Locked flag (3); `osascript` (1)
 but missing in the container: a disk that ignores case (22), Google Chrome (3), beacon's checkout (3), a file's birth
 time (1).
 
+## The user's real screen beside the box
+
+`realscreen.py` starts labhand's `--real-only` server outside the worker's box; the worker's box has the folder of its relay's socket and no socket of
+the user's session. What the server is held by is `real_seal.py`: no new privileges, a seccomp filter that leaves unix sockets only, limits on memory,
+open files and core dumps, a short fixed environment, no inherited file, death with the runner, a size for each request (a longer one ends its
+session, after `GRACE_S` also when the server does not end by itself). Its command comes from
+`desk.look()` alone. It does not start without the filter, nor when the worker's box could write its code or its
+socket's folder, or a link on the way to them: each session starts the server anew by the same path, and a link of the worker could then lead elsewhere.
+`exposed` looks for that code where Python does (`code_paths`): each line of the environment's `.pth` files, whether its folder is there yet or not, `..`
+taken as Python and as the kernel take it; the folders in the finder of setuptools' editable installs; in all these folders, also below a linked one, the
+links Python can import by. Any other `import` line in a `.pth` file, but setuptools' and virtualenv's for `distutils`, refuses the start, and the
+reason names the file. What a module of the environment computes when it is loaded is trusted, as the server's own code is: the worker can write neither.
+
+**Known limits.** The worker's box has a `/run` and `/tmp` of its own but shares the host's process and network namespaces: a
+worker reads the process list with arguments and the names of abstract sockets, the X server's among them (measured on x86-64,
+2026-12-30). A connection to such a socket made outside the box is refused by a Landlock scope (Linux 6.12, `box_seal.py`;
+`tests/test_box_wall.py::test_no_socket_outside_accepts` covers every listening socket of the machine). The server is no box,
+because labhand's guard reads `/proc/PID/exe` of the user's programs to know a terminal or a password manager, and the
+kernel refuses that from another user namespace and under Landlock (measured on Linux 7.0, x86-64): every window would be refused.
+
+- **Files are not hidden from the server's process**: the user's home, labhand's settings and keys and the worker's tree are readable to it, and
+  writable as far as the user may.
+- **Any unix socket of the user can be reached by it**, not only the session bus and the accessibility bus. An internet socket cannot be opened, but a
+  program behind such a socket may have the network.
+- **A worker with the flag and the hold is not contained for what can be clicked**: an application open on the screen does what its buttons do.
+
+The worker cannot use the first two by itself: it only sends requests to the tools of `--real-only`, none of which starts a program or names a file,
+and it can change neither the server's code nor a step of a path to it (`exposed`). They matter when that server has a hole. A helper in labhand that names a window's program from outside would allow a real box. ARM64: untested.
+
 ## Tests in a container
 `ccbridge test`: whoever controls Docker has nearly full rights on the machine, so ccbridge calls it and a worker does not.
 - **Who asks**: `cmd_test` first looks for the caller's job (`logs.identity`). First of all it looks for `CCBRIDGE_TEST_SOCK`: there a broker answers

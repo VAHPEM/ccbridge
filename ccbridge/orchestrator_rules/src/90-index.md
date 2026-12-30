@@ -3,7 +3,7 @@ The end of the orchestrator's pack: what will come, one line per step, at most 7
 ## step-index
 nodes: orchestrator, app
 step: always
-Steps (`ccbridge rules step <step>`); load `plan` before you plan, `supervise` before `task new`, `merge` before you merge:
+Steps; load `plan` before you plan, `supervise` before `task new`, `merge` before you merge:
 - brainstorm: from idea to locked goal
 - plan: waves, decisions
 - hand-over: app chat to pane

@@ -178,6 +178,8 @@ OUTSIDE = {"commit_author": "reads and sets one's own git name (`store_people.au
            "factory_repo": "the core's: may this person hand over that repository (`store_factory.may_hand`)",
            "mergeq_bare": "the core's: whose address a commit names (`store_people.authors`)",
            "brake_people": "who works here, before a merge runner starts (`store_people.people`)",
+           "people_act": "the administrator's click for worker slots, on the board: `store_people.set_slots`, as `ccbridge share`",
+           "people_doc": "who works here, for the board's People page (`store_people.people`)",
            "webterm_control": "whom the administrator may pause, on that person's board (`store_people.people`)"}
 
 

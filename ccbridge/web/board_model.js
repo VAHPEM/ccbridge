@@ -167,7 +167,7 @@
     return pre ? "[" + pre + "] " + t : t;
   }
 
-  // ---- routes: #/ (Home)  #/plans (every repo's runs)  #/map  #/machine  #/r/<project>[/plans|/needs]  #/r/<project>/plan/<id>[/checklist|/timeline]
+  // ---- routes: #/ (Home)  #/plans (every repo's runs)  #/map  #/machine  #/people  #/r/<project>[/plans|/needs]  #/r/<project>/plan/<id>[/checklist|/timeline]
   //              #/r/<project>/run/<id>[/timeline]   query: p, status, kind, plan, side, q, page
   //              #/terminal[/<repo key>[/<pane 0-6>]]  (the Terminal tab: term.js, no query; a pane: shown alone)
   //              #/eureka[/<repo key>]  (the Eureka page: eureka.js, no query)
@@ -208,7 +208,7 @@
       r.termPane = r.term && parts.length === 3 ? parseInt(parts[2], 10) : null;   // a notification's deep link (G-16)
       return r;
     }
-    if ((parts[0] === "map" || parts[0] === "machine") && parts.length === 1) { r.view = parts[0]; return r; }
+    if ((parts[0] === "map" || parts[0] === "machine" || parts[0] === "people") && parts.length === 1) { r.view = parts[0]; return r; }
     if (parts[0] === "eureka" && parts.length <= 2) {
       r.view = "eureka";
       r.eureka = validProject(parts[1]) ? parts[1] : null;
@@ -258,7 +258,7 @@
     const e = encodeURIComponent;
     if (r.view === "terminal") return "#/terminal" + (validProject(r.term) ? "/" + e(r.term)
       + (TERM_PANE_RE.test(String(r.termPane)) ? "/" + r.termPane : "") : "");
-    if (r.view === "home" || r.view === "map" || r.view === "machine") return r.view === "home" ? "#/" : "#/" + r.view;
+    if (r.view === "home" || r.view === "map" || r.view === "machine" || r.view === "people") return r.view === "home" ? "#/" : "#/" + r.view;
     if (r.view === "eureka") return "#/eureka" + (validProject(r.eureka) ? "/" + e(r.eureka) : "");
     let path = "#/plans";
     if (r.project && validProject(r.project) && r.view !== "plans") {

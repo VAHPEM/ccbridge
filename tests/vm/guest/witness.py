@@ -5,7 +5,6 @@ import os
 import pwd
 import re
 import sys
-import tempfile
 import time
 
 
@@ -25,7 +24,8 @@ def note(what):
         if d is None:                                          # a job of its own has no run
             continue
         try:
-            fd, tmp = tempfile.mkstemp(dir=d, prefix=".w")
+            tmp = os.path.join(d, f".w{time.time_ns()}-{os.getpid()}")
+            fd = os.open(tmp, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
         except OSError:
             continue
         with os.fdopen(fd, "w", encoding="utf-8") as fh:
@@ -53,3 +53,14 @@ def scene(argv):
         for name, body in (("SUMMARY.md", "no findings; the change was read\n"), ("findings.json", "[]\n")):
             with open(os.path.join("review", name), "w", encoding="utf-8") as fh:
                 fh.write(body)
+
+
+def transcript(sid):
+    """The conversation's file as Claude Code keeps it, with one message that used tokens."""
+    d = os.path.join(os.environ.get("CLAUDE_CONFIG_DIR") or os.path.expanduser("~/.claude"), "projects", re.sub(r"[^A-Za-z0-9]", "-", os.getcwd()))
+    os.makedirs(d, mode=0o700, exist_ok=True)
+    now = time.strftime("%Y-%m-%dT%H:%M:%S", time.gmtime()) + f".{int(time.time() * 1000) % 1000:03d}Z"
+    row = {"type": "assistant", "sessionId": sid, "cwd": os.getcwd(), "timestamp": now, "requestId": "r-" + sid,
+           "message": {"id": "m-" + sid, "role": "assistant", "model": "claude-sonnet-5-6", "content": [], "usage": {"input_tokens": 1000, "output_tokens": 1000}}}
+    with open(os.path.join(d, sid + ".jsonl"), "a", encoding="utf-8") as fh:
+        fh.write(json.dumps(row) + "\n")

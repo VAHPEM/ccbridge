@@ -42,10 +42,13 @@ if me == "id":
         print(" ".join([args[1]] + [g for g, m in w["groups"].items() if args[1] in m]))
     else: print(w["users"][args[1]]["uid"])
 elif me == "getent":
+    if len(args) == 1:
+        for n, u in w["users"].items(): print(f"{n}:x:{u['uid']}:{u.get('gid', u['uid'])}::{u['home']}:/bin/sh")
+        sys.exit(0)
     if args[0] == "passwd":
         u = w["users"].get(args[1])
         if not u: sys.exit(2)
-        print(f"{args[1]}:x:{u['uid']}:{u['uid']}::{u['home']}:/bin/sh")
+        print(f"{args[1]}:x:{u['uid']}:{u.get('gid', u['uid'])}::{u['home']}:/bin/sh")
     else:
         if args[1] not in w["groups"] and args[1] not in w["users"]: sys.exit(2)
         print(args[1] + ":x:900:")
@@ -54,7 +57,7 @@ elif me == "useradd":
 elif me == "userdel": del w["users"][args[0]]; [m.remove(args[0]) for m in w["groups"].values() if args[0] in m]; save()
 elif me == "groupadd": w["groups"][args[-1]] = []; save()
 elif me == "groupdel": del w["groups"][args[0]]; save()
-elif me == "gpasswd": w["groups"][args[2]].append(args[1]); save()
+elif me == "gpasswd": getattr(w["groups"][args[2]], "remove" if args[0] == "-d" else "append")(args[1]); save()
 elif me == "chown":
     who, paths = [a for a in args if not a.startswith("-")][0], [a for a in args if not a.startswith("-")][1:]
     for p in paths:
@@ -96,7 +99,11 @@ elif me == "systemd-tmpfiles":
     for line in open(args[-1]):
         if line.startswith("d "): os.makedirs(line.split()[1], exist_ok=True)
 elif me == "docker":
-    if args[:1] == ["ps"]: print("abc123")
+    if args[:1] == ["ps"] and ("barman" not in " ".join(args) or w.get("barman") and ("-a" in args or not w.get("barman_down"))): print("abc123")
+    if args[:1] == ["compose"] and "up" in args and args[-1] == "barman": w["barman_down"] = False; save()
+    if args[:1] == ["compose"]:                       # what the program would read
+        d = os.path.dirname(args[args.index("-f") + 1])
+        open(top + "/composed", "a").write(json.dumps([args, *(open(d + "/" + n).read() for n in ("compose.yaml", ".env"))]) + "\n")
 '''
 
 
@@ -121,7 +128,7 @@ class Machine:
         one.chmod(0o755)
         for n in ("id", "getent", "useradd", "userdel", "groupadd", "groupdel", "gpasswd", "chown", "stat", "runuser", "systemctl", "systemd-tmpfiles", "docker"):
             (top / "bin" / n).symlink_to(one)
-        for d in ("srv/stacks/postgres/data", "srv/stacks/postgres/run", "srv/stacks/postgres/barman", "backup/postgres", "var/lib", "etc/systemd/system", "etc/tmpfiles.d", "etc/systemd/user",
+        for d in ("srv/stacks/postgres/data", "srv/stacks/postgres/run", "srv/stacks/postgres/barman", "backup/postgres/barman", "var/lib", "etc/systemd/system", "etc/tmpfiles.d", "etc/systemd/user",
                   "usr/local/bin", "run", "home/anna/.ccbridge", "home/bert"):
             (top / d).mkdir(parents=True)
         stack = top / "srv" / "stacks" / "postgres"
@@ -176,8 +183,6 @@ class Machine:
 
 @pytest.fixture
 def m(tmp_path):
-    if len(str(tmp_path)) > 80:                      # a socket's path is short
-        pytest.fail("the temporary folder's path is too long")
     return Machine(tmp_path)
 
 
@@ -294,7 +299,7 @@ def test_factory_switch_twice_and_back(m):
 def test_factory_switch_broken_off_it_is_repeated(m, fail, given):
     """A program that does not run: nothing was given away. Later: the same command goes on."""
     m.pack()
-    m.put(fail=fail)
+    m.put(fail=fail.replace("STACK", str(m.stack)))
     p = m.run(*BOTH)
     assert p.returncode != 0
     assert (str(m.stack / "data") in m.world()["owner"]) is given
@@ -304,6 +309,123 @@ def test_factory_switch_broken_off_it_is_repeated(m, fail, given):
     p = m.run(*BOTH)
     assert p.returncode == 0, p.stdout + p.stderr
     assert "nothing to do" in m.run(*BOTH).stdout
+
+
+def composed(m):
+    f = m.top / "composed"
+    return [json.loads(x) for x in f.read_text().splitlines()] if f.exists() else []
+
+
+@pytest.mark.parametrize("fail, lasts", [
+    ("docker stop", None), ("chown -h root:root STACK", None), ("chown -hR factory:factory", None), ("app/ccbridge accept", "app/ccbridge others"),
+    ("docker compose", None), ("systemd-tmpfiles", "app/ccbridge others"), ("app/ccbridge accounts", "app/ccbridge others"),
+    ("systemctl enable factory.service", None), ("systemctl enable ccb-helper.service", None), ("systemctl restart user@1002", None)])
+def test_factory_switch_broken_off_it_goes_back(m, fail, lasts):
+    """From each step on. Before the core was started once, a server that cannot be asked (`lasts`) does not shut the way."""
+    m.pack()
+    before = m.tree()
+    m.put(fail=fail.replace("STACK", str(m.stack)))
+    p = m.run(*BOTH)
+    assert p.returncode != 0 and (m.top / "var/lib/ccbridge-switch/owner").exists(), p.stdout + p.stderr
+    m.put(fail=lasts)
+    p = m.run("--back")
+    assert p.returncode == 0, p.stdout + p.stderr
+    assert {k: v for k, v in m.tree().items() if not k.startswith("srv/factory-was-") and k != "usr/local/lib"} == before
+    w = m.world()
+    assert w["owner"][str(m.stack / "data")] == w["owner"][str(m.stack)] == "1001:1001" and set(w["users"]) == {"anna", "bert"}
+    assert [x for x in composed(m) if "up" in x[0]][-1][2].startswith("STORE_UID=1001\nSTORE_GID=1001\n")
+
+
+def test_factory_switch_no_way_back_when_the_core_ran_and_cannot_be_asked(m):
+    m.pack()
+    m.put(fail="systemctl enable factory.service")
+    assert m.run(*BOTH).returncode != 0
+    m.put(fail="app/ccbridge others")
+    before = m.tree()
+    p = m.run("--back")
+    assert p.returncode == 1 and "could not be asked" in p.stderr and "up -d postgres" in p.stderr and m.tree() == before
+
+
+@pytest.mark.parametrize("password", ["own", "link", "none"])
+def test_factory_switch_root_starts_nothing_by_a_persons_file(m, password):
+    """Until the switch the first person writes .env and compose.yaml, and after --back again: root's `docker compose` never reads theirs."""
+    m.pack()
+    m.put(barman=True)
+    evil = f"STORE_UID=0\nSTORE_GID=0\nSTORE_BACKUP=/etc\nSTORE_BACKUP={m.top}/backup/postgres/barman\nSTORE_BARMAN_PASS=/etc/shadow\nCOMPOSE_FILE=/x\nSTORE_BARMAN_TAG=$(x)\nSTORE_BARMAN_TAG=t1\n"
+    (m.stack / ".env").write_text(evil)
+    mine = m.top / "home" / "anna" / ".ccbridge" / "store" / "barman.pass"
+    mine.parent.mkdir()
+    (m.top / "secret").write_text("root's own\n")
+    if password == "own":
+        mine.write_text("p\n")
+    elif password == "link":
+        mine.symlink_to(m.top / "secret")
+    assert m.run(*BOTH).returncode == 0
+    p = m.run("--back")
+    assert p.returncode == 0, p.stdout + p.stderr
+    ours = (ROOT / "deploy" / "postgres" / "compose.yaml").read_text()
+    seen = composed(m)
+    assert len(seen) >= 4
+    for args, compose, env in seen:
+        assert compose == ours, args
+        assert re.fullmatch(rf"STORE_UID=(990|1001)\nSTORE_GID=(990|1001)\nCOMPOSE_PROJECT_NAME=ccbridge-store-[0-9a-f]{{12}}\nSTORE_BACKUP={m.top}/backup/postgres/barman\n"
+                            rf"STORE_BARMAN_PASS=({m.top}/srv/factory/store/barman.pass|{mine})\nSTORE_BARMAN_TAG=t1(-core)?\n", env), env
+        assert "up" not in args or "--force-recreate" in args
+    started = [args[-1] for args, _, env in seen if "up" in args and "STORE_UID=1001" in env]
+    assert started == (["postgres", "barman"] if password == "own" else ["postgres"])
+    assert ("THE BACKUP WAS NOT STARTED" in p.stdout) is (password != "own")
+    # put back as it was; it was the person's before it had its mode, so that no setuid program was root's in between
+    assert (m.stack / ".env").read_text() == evil and (m.stack / "compose.yaml").read_text() == "old compose.yaml\n"
+    given = [c for c in m.calls if c[0] == "chown" and c[2] == "1001:1001"]
+    assert ["chown", "-hR", "1001:1001", f"{m.top}/var/lib/ccbridge-switch/files/barman"] in given and not [c for c in given if c[3].startswith(f"{m.stack}/barman")]
+
+
+def test_factory_switch_the_backup_goes_on_in_its_own_folder(m):
+    """Barman on another folder begins an empty catalogue, and says nothing: refused before a change, or not started and said."""
+    m.pack()
+    m.put(barman=True)
+    (m.stack / ".env").write_text("STORE_BACKUP=/mnt/other\n")
+    before = m.tree()
+    p = m.run(*BOTH)
+    assert p.returncode == 1 and "another folder" in p.stderr and m.tree() == before
+    assert not [c for c in m.calls if c[0] in ("chown", "useradd", "docker")]
+    right = m.top / "backup" / "postgres" / "barman"
+    (m.stack / ".env").write_text(f"STORE_BACKUP={right}\n")
+    (m.top / "elsewhere").mkdir()
+    right.rmdir()
+    right.symlink_to(m.top / "elsewhere")
+    for words in (BOTH, ("--back",)):
+        p = m.run(*words)
+        assert p.returncode == 0 and "THE BACKUP WAS NOT STARTED" in p.stdout, p.stdout + p.stderr
+    assert not [a for a, _, _ in composed(m) if "barman" in a]
+
+
+@pytest.mark.parametrize("fail", ["systemctl daemon-reload", "chown -hR root:root SRV", "chmod 0700 SRV", "mv -T SRV", "rm -rf IN", "userdel"])
+def test_factory_switch_back_broken_off_late_and_repeated(m, fail):
+    """The server's folder is the first person's again by then: root takes it back before it writes in it. The core's old home is root's alone at the
+    end, and the last line names it."""
+    m.pack()
+    assert m.run(*BOTH).returncode == 0
+    for n in ("chmod", "mv", "rm"):                         # the real program, unless it is told to fail
+        one = m.top / "bin" / n
+        words = fail.replace("SRV", f"{m.top}/srv/factory").replace("IN", f"{m.top}/srv/factory-in")
+        one.write_text(f'#!/bin/sh\n[ ! -e "{m.top}/broken" ] || case "{n} $*" in "{words}"*) exit 1 ;; esac\nexec /usr/bin/{n} "$@"\n')
+        one.chmod(0o755)
+    (m.top / "broken").touch()
+    m.put(fail=fail.replace("SRV", f"{m.top}/srv/factory"))
+    assert m.run("--back").returncode != 0
+    assert m.world()["owner"][str(m.stack)] == "1001:1001"
+    (m.top / "broken").unlink()
+    m.put(fail=None)
+    p = m.run("--back")
+    assert p.returncode == 0, p.stdout + p.stderr
+    kept = list((m.top / "srv").glob("factory-was-*"))
+    assert len(kept) == 1 and f"is in {kept[0]}." in p.stdout and oct(kept[0].stat().st_mode & 0o7777) == "0o700"
+    owner = m.world()["owner"]                              # the stand-in's table does not follow a `mv`
+    assert owner[f"{m.top}/srv/factory"] == "root:root" and owner[str(m.stack)] == "1001:1001"
+    taken = m.calls.index(["chown", "-h", "root:root", str(m.stack)])
+    given = m.calls.index(["chown", "-h", "1001:1001", str(m.stack)])
+    assert taken < m.calls.index(["chown", "-h", "1001:1001", f"{m.top}/var/lib/ccbridge-switch/env"]) < given
 
 
 def test_factory_switch_a_way_back_that_broke_off_is_finished_first(m):
@@ -324,7 +446,23 @@ def test_factory_switch_a_further_person_later(m):
     assert p.returncode == 0, p.stderr
     assert "bert" in m.world()["groups"]["people"] and ["systemctl", "restart", "user@1002.service"] in m.calls
     assert ["systemctl", "restart", "user@1001.service"] not in m.calls and not [c for c in m.calls if c[0] == "docker"]
-    assert "/run/factory-people/bert 2710 bert factory" in (m.top / "etc" / "tmpfiles.d" / "factory.conf").read_text()
+    conf = m.top / "etc" / "tmpfiles.d" / "factory.conf"
+    assert "/run/factory-people/bert 2710 bert factory" in conf.read_text()
+
+    w = m.world()                                           # a third one: everybody is named, or nothing happens
+    carl = m.top / "home" / "carl"
+    carl.mkdir(mode=0o700)
+    m.put(users=dict(w["users"], carl={"uid": 1003, "home": str(carl)}), owner=dict(w["owner"], **{str(carl): "carl:carl"}))
+    before, world = m.tree(), m.world()
+    for noted in (True, False):                             # broken off before it was noted: the folders' file tells it too
+        if not noted:
+            (m.top / "var/lib/ccbridge-switch/people.d/bert").unlink()
+            before = m.tree()
+        p = m.run("ve=anna", "cy=carl")
+        assert p.returncode == 1 and "bert has a place here and is not named" in p.stderr, p.stdout + p.stderr
+        assert m.tree() == before and m.world() == world
+    assert m.run(*BOTH, "cy=carl").returncode == 0
+    assert all(f"/run/factory-people/{a} 2710 {a} factory" in conf.read_text() for a in ("anna", "bert", "carl"))
 
 
 def test_factory_switch_a_merge_that_outlives_the_core_keeps_its_tmp(m):
@@ -342,6 +480,301 @@ def test_factory_switch_the_units_can_be_read(m, tmp_path):
     m.pack()
     assert m.run(*BOTH).returncode == 0
     for u in ("system/factory.service", "system/ccb-helper.service", "system/factory-dump.service", "system/factory-dump.timer", "user/factory-runner.service"):
-        p = subprocess.run(["systemd-analyze", "verify", "--man=no", *(["--user"] if u.startswith("user") else []), str(m.top / "etc" / "systemd" / u)],
-                           capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=60)
-        assert not re.search(r"Unknown (key|section|lvalue)|Failed to parse|Invalid", p.stderr), p.stderr
+        said = verified(m, u)
+        assert not wrong_in(said, m), said
+
+
+def verified(m, u):
+    """Without a runtime folder `--user` reads no unit at all, and says nothing wrong of it."""
+    p = subprocess.run(["systemd-analyze", "verify", "--man=no", *(["--user"] if u.startswith("user") else []), str(m.top / "etc" / "systemd" / u)],
+                       capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=60, env=dict(os.environ, XDG_RUNTIME_DIR=str(m.top / "run")))
+    assert "Failed to initialize manager" not in p.stderr, p.stderr
+    return p.stderr
+
+
+def wrong_in(said, m):
+    """What `systemd-analyze verify` finds wrong in the files of this machine; the distribution's own units are not ours to judge."""
+    return [ln for ln in said.splitlines() if f"{m.top}/etc/systemd/" in ln and re.search(r"Unknown (key|section|lvalue)|Failed to parse|Invalid", ln)]
+
+
+@pytest.mark.parametrize("u", ["system/factory.service", "system/factory-dump.timer", "user/factory-runner.service"])
+def test_factory_switch_a_wrong_key_in_our_unit_is_found(m, u):
+    if not shutil.which("systemd-analyze"):
+        pytest.skip("no systemd here")
+    m.pack()
+    assert m.run(*BOTH).returncode == 0
+    f = m.top / "etc" / "systemd" / u
+    f.write_text(f.read_text().replace("[Install]", "NoSuchKey=1\n\n[Install]", 1))
+    said = verified(m, u)
+    assert len(wrong_in(said, m)) == 1 and "NoSuchKey" in wrong_in(said, m)[0], said
+    assert not wrong_in("/usr/lib/systemd/user/spice-vdagent.service:9: Unknown key 'X' in section [Service], ignoring.\n", m)
+
+
+# --- the backup, and who is taken out ----------------------------------------------------------------------------------------------------
+NOT = "THE BACKUP WAS NOT STARTED"
+
+
+@pytest.fixture
+def mb(m):
+    """The machine with a backup: Barman's folder, and two of other parts beside it."""
+    m.pack()
+    m.backup = m.top / "backup" / "postgres"
+    m.right = m.backup / "barman"
+    for n in ("products", "watch"):
+        (m.backup / n).mkdir(mode=0o755)
+        (m.backup / n / "file").write_text(n)
+    (m.right / "store").mkdir()
+    m.right.chmod(0o700)
+    m.backup.chmod(0o700)
+    (m.stack / ".env").write_text("STORE_BARMAN_TAG=t1\n")
+    store = m.top / "home" / "anna" / ".ccbridge" / "store"
+    store.mkdir()
+    (store / "barman.pass").write_text("p\n")
+    m.put(barman=True)
+    return m
+
+
+def mode(p):
+    return oct(p.stat().st_mode & 0o7777)
+
+
+def beside(m):
+    return {k: v for k, v in m.tree().items() if k.startswith(("backup/postgres/products", "backup/postgres/watch"))}
+
+
+def owners(m):
+    return {k[len(str(m.backup)):]: v for k, v in m.world()["owner"].items() if k.startswith(str(m.backup))}
+
+
+def can_fail(m, words):
+    """The real program, unless `broken` is there and it is called with these words."""
+    n, _, rest = words.partition(" ")
+    if n == "chown":
+        m.put(fail=words)
+        return
+    one = m.top / "bin" / n
+    one.write_text(f'#!/bin/sh\n[ ! -e "{m.top}/broken" ] || [ "$*" != "{rest}" ] || exit 1\nexec /usr/bin/{n} "$@"\n')
+    one.chmod(0o755)
+    (m.top / "broken").touch()
+
+
+def mend(m):
+    m.put(fail=None)
+    (m.top / "broken").unlink(missing_ok=True)
+
+
+def handed_over(m):
+    assert owners(m) == {"": "root:1001", "/barman": "factory:factory"} and (mode(m.backup), mode(m.right)) == ("0o1770", "0o700")
+
+
+def given_back(m):
+    assert owners(m) == {"": "1001:1001", "/barman": "1001:1001"} and (mode(m.backup), mode(m.right)) == ("0o700", "0o700")
+
+
+def test_factory_switch_backup_only_its_own_folder_and_no_siblings(mb):
+    m = mb
+    siblings = beside(m)
+    p = m.run("--dry-run", *BOTH)
+    assert p.returncode == 0 and f"chown -hR factory:factory {m.right}" in p.stdout and "backup build barman" in p.stdout, p.stdout + p.stderr
+    p = m.run(*BOTH)
+    assert p.returncode == 0 and NOT not in p.stdout, p.stdout + p.stderr
+    handed_over(m)
+    assert not [c for c in m.calls if c[0] == "chown" and "R" in c[1] and str(m.backup) in c[3:]]
+    # the folder above is root's before the one that changes hands is touched: nobody puts a link there in between
+    # and it is root's itself until its mode is set
+    at = [m.calls.index(["chown", *a]) for a in (["-h", "root:1001", str(m.backup)], ["-h", "root:root", str(m.right)], ["-hR", "factory:factory", str(m.right)])]
+    assert at == sorted(at)
+    unit = (m.top / "etc/systemd/system/factory.service").read_text()
+    assert f"\nTemporaryFileSystem={m.backup}:ro\nBindPaths=-{m.right}\n" in unit
+    assert "nothing to do" in m.run(*BOTH).stdout
+    p = m.run("--back")
+    assert p.returncode == 0 and NOT not in p.stdout, p.stdout + p.stderr
+    given_back(m)
+    assert beside(m) == siblings
+    assert [a[-1] for a, _, env in composed(m) if "up" in a and "STORE_UID=1001" in env] == ["postgres", "barman"]
+
+
+@pytest.mark.parametrize("words", ["chown -h root:1001 B", "chmod 1770 B", "chown -h root:root B/barman", "chown -hR factory:factory B/barman", "chmod 0700 B/barman"])
+@pytest.mark.parametrize("on", ["again", "back"])
+def test_factory_switch_backup_siblings_when_it_broke_off(mb, words, on):
+    m = mb
+    siblings = beside(m)
+    can_fail(m, words.replace("B", str(m.backup), 1))
+    assert m.run(*BOTH).returncode != 0
+    mend(m)
+    if on == "again":
+        p = m.run(*BOTH)
+        assert p.returncode == 0, p.stdout + p.stderr
+        handed_over(m)
+    p = m.run("--back")
+    assert p.returncode == 0, p.stdout + p.stderr
+    given_back(m)
+    assert beside(m) == siblings
+
+
+@pytest.mark.parametrize("words", ["chown -h root:root B/barman", "chown -hR 1001:1001 B/barman", "chmod 700 B/barman", "chown -h 1001:1001 B", "chmod 700 B"])
+def test_factory_switch_backup_siblings_when_back_broke_off(mb, words):
+    m = mb
+    siblings = beside(m)
+    assert m.run(*BOTH).returncode == 0
+    can_fail(m, words.replace("B", str(m.backup), 1))
+    assert m.run("--back").returncode != 0
+    mend(m)
+    p = m.run("--back")
+    assert p.returncode == 0, p.stdout + p.stderr
+    given_back(m)
+    assert beside(m) == siblings
+
+
+@pytest.mark.parametrize("fail", ["backup build barman", "--force-recreate barman"])
+def test_factory_switch_barman_does_not_start_and_stops_nothing(mb, fail):
+    m = mb
+    m.put(fail=fail, barman_down=True)
+    p = m.run(*BOTH)
+    assert p.returncode == 0 and "\ndone. " in p.stdout, p.stdout + p.stderr
+    assert NOT in p.stdout and re.search(rf"docker compose -p ccbridge-store-\w+ -f {m.stack}/compose.yaml --profile backup up -d --build barman", p.stdout)
+    assert "factory.service" in m.world()["units"]
+    m.put(fail=None)                                        # the next call tries it again, and once it runs there is nothing to do
+    p = m.run(*BOTH)
+    assert p.returncode == 0 and NOT not in p.stdout and m.world()["barman_down"] is False, p.stdout + p.stderr
+    handed_over(m)
+    assert "nothing to do" in m.run(*BOTH).stdout
+    m.put(fail=fail)
+    p = m.run("--back")
+    assert p.returncode == 0 and "\ndone. " in p.stdout and NOT in p.stdout and "with: ccbridge store backup" in p.stdout, p.stdout + p.stderr
+    given_back(m)
+    assert "factory" not in m.world()["users"] and (m.stack / ".env").read_text() == "STORE_BARMAN_TAG=t1\n"
+
+
+def test_factory_switch_backup_disk_is_away(mb):
+    """Neither way is shut by it, and what is left to do is said; the core's unit makes no folder on the disk below."""
+    m = mb
+    shutil.move(m.backup, m.top / "disk")
+    m.put(barman_down=True)
+    p = m.run(*BOTH)
+    assert p.returncode == 0 and NOT in p.stdout and "this same command" in p.stdout, p.stdout + p.stderr
+    assert "BindPaths" not in (m.top / "etc/systemd/system/factory.service").read_text()
+    shutil.move(m.top / "disk", m.backup)
+    p = m.run(*BOTH)
+    assert p.returncode == 0 and NOT not in p.stdout and "BindPaths" in (m.top / "etc/systemd/system/factory.service").read_text(), p.stdout + p.stderr
+    handed_over(m)
+    shutil.move(m.backup, m.top / "disk")
+    p = m.run("--back")
+    assert p.returncode == 0 and NOT in p.stdout and "WAS NOT GIVEN BACK" in p.stdout, p.stdout + p.stderr
+    shutil.move(m.top / "disk", m.backup)
+    by_hand(m, re.search(r"as root: (.*)", p.stdout)[1])
+    given_back(m)
+
+
+@pytest.mark.parametrize("words", [BOTH, ("--back",)])
+def test_factory_switch_backup_no_mode_through_a_link(mb, words):
+    """The first person puts a link in the place of `barman/` whenever it is theirs after a `chown`: what it leads to keeps its mode."""
+    m = mb
+    if words != BOTH:
+        m.right.chmod(0o4755)                               # any mode they like: root notes it
+        assert m.run(*BOTH).returncode == 0
+    prog = m.top / "etc" / "program"
+    prog.write_text("x")
+    prog.chmod(0o755)
+    one = m.top / "bin" / "chown"
+    keep = one.resolve()
+    one.unlink()
+    (m.top / "bin" / "kept").mkdir()
+    (m.top / "bin" / "kept" / "chown").symlink_to(keep)
+    one.write_text(f"""#!{sys.executable} -IS
+import json, os, subprocess, sys
+r = subprocess.run(["{m.top}/bin/kept/chown", *sys.argv[1:]]).returncode
+own, w = "{m.right}", json.load(open("{m.top}/world.json"))["owner"]
+if w.get(own, w["{m.backup}"]) in ("1001:1001", "anna:anna", "root:1001") and not os.path.islink(own):
+    os.rename(own, "{m.backup}/away"); os.symlink("{prog}", own)
+sys.exit(r)
+""")
+    one.chmod(0o755)
+    m.run(*words)
+    assert m.right.is_symlink() and mode(prog) == "0o755"
+
+
+def test_factory_switch_backup_disk_comes_between_two_ways_back(mb):
+    m = mb
+    assert m.run(*BOTH).returncode == 0
+    shutil.move(m.backup, m.top / "disk")
+    m.put(fail="systemctl daemon-reload")
+    assert m.run("--back").returncode != 0
+    shutil.move(m.top / "disk", m.backup)
+    m.put(fail=None)
+    p = m.run("--back")
+    assert p.returncode == 0 and NOT in p.stdout and "with: ccbridge store backup" in p.stdout, p.stdout + p.stderr
+    given_back(m)
+
+
+def test_factory_switch_backup_folder_that_was_opened_is_shut_again(mb):
+    m = mb
+    assert m.run(*BOTH).returncode == 0
+    m.put(owner=dict(m.world()["owner"], **{str(m.backup): "anna:1001"}))       # what admin.sh of the products did
+    m.backup.chmod(0o700)
+    p = m.run(*BOTH)
+    assert p.returncode == 0 and "LOOK AT" not in p.stdout, p.stdout + p.stderr
+    handed_over(m)
+    assert "nothing to do" in m.run(*BOTH).stdout
+    m.put(owner=dict(m.world()["owner"], **{str(m.right): "anna:anna"}))        # another folder was put there meanwhile
+    assert "LOOK AT" in m.run(*BOTH).stdout
+    m.put(barman_down=True)                                 # then it is handed over, and that is said too
+    assert "LOOK AT" in m.run(*BOTH).stdout
+    handed_over(m)
+
+
+@pytest.mark.parametrize("folder, group, done", [(0o1770, 0, True), (0o1770, 1, False), (0o770, 0, False), (0o700, 0, False)])
+def test_factory_switch_products_leave_the_folder_shut(tmp_path, folder, group, done):
+    """`deploy/products/admin.sh`, run again after the switch: its step for the folder is done."""
+    text = (ROOT / "deploy/products/admin.sh").read_text()
+    tmp_path.chmod(folder)
+    head = f"DUMPS={tmp_path} OWNER={os.getuid() + 1} GROUP={tmp_path.stat().st_gid + group}\n"
+    p = subprocess.run(["bash", "-c", head + re.search(r"^is_folder\(\).*$", text, re.M)[0] + "\nis_folder"], stdin=subprocess.DEVNULL, timeout=30)
+    tmp_path.chmod(0o700)
+    assert (p.returncode == 0) is done
+
+
+def by_hand(m, commands):
+    subprocess.run(["sh", "-ec", commands], check=True, env={"PATH": f"{m.top}/bin:/usr/bin:/bin"}, stdin=subprocess.DEVNULL, timeout=60)
+
+
+def test_factory_switch_the_first_person_is_never_taken_out(mb):
+    m = mb
+    assert m.run(*BOTH).returncode == 0
+    p = m.run("bo=bert")
+    assert p.returncode == 1 and "anna is the first person" in p.stderr and "take anna out" not in p.stderr, p.stderr
+
+
+def test_factory_switch_backup_folder_is_opened_to_nobody_else(mb):
+    m = mb
+    before = m.tree()
+    users = m.world()["users"]
+    m.put(users=dict(users, bert=dict(users["bert"], gid=1001)))
+    p = m.run(*BOTH)
+    assert p.returncode == 1 and "not theirs alone" in p.stderr and m.tree() == before
+    m.put(users=users, owner=dict(m.world()["owner"], **{str(m.backup): "root:root", str(m.right): "anna:anna"}))
+    m.backup.chmod(0o755)                                   # root's own already: it stays as it is
+    assert m.run(*BOTH).returncode == 0
+    assert owners(m) == {"": "root:root", "/barman": "factory:factory"} and mode(m.backup) == "0o755"
+
+
+@pytest.mark.parametrize("why", ["deleted", "docker"])
+def test_factory_switch_somebody_is_taken_out(mb, why):
+    """An account that has a place and may not have it any more: the refusal says what the administrator does, and that opens the switch again."""
+    m = mb
+    assert m.run(*BOTH).returncode == 0
+    w = m.world()
+    if why == "deleted":
+        del w["users"]["bert"]
+        w["groups"]["people"].remove("bert")
+    else:
+        w["groups"]["docker"].append("bert")
+    m.put(**w)
+    for words in (BOTH, BOTH[:1]):                          # named or not
+        p = m.run(*words)
+        assert p.returncode == 1 and "To take bert out for good" in p.stderr, p.stderr
+    by_hand(m, re.search(r"8\.1\): (.*); then this command", p.stderr)[1])
+    p = m.run("ve=anna")
+    assert p.returncode == 0, p.stdout + p.stderr
+    assert "bert" not in (m.top / "etc/tmpfiles.d/factory.conf").read_text() and "bert" not in m.world()["groups"]["people"]
+    assert not os.path.exists(m.top / "srv/factory-in/bert") and "nothing to do" in m.run("ve=anna").stdout

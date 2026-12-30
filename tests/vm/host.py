@@ -240,7 +240,7 @@ def main(argv):
             if m.proc and m.proc.poll() is None:
                 guest = m.read("cat /root/result.json")
                 res.update(json.loads(guest) if guest else {})
-        res["ok"] = "error" not in res and all(res.get(k, {}).get("ok") is True for k in (["counts"] if PARTS[part] else []) + ["attacks"])
+        res["ok"] = "error" not in res and all(res.get(k, {}).get("ok") is True for k in (["counts"] if PARTS[part] else []) + ["backup", "attacks"])
     except SystemExit as e:
         res["error"] = str(e)
     except (OSError, ValueError, subprocess.SubprocessError) as e:

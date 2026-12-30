@@ -55,8 +55,9 @@ def closed_to(names, person):
     the door only for themselves: a list of the others' would tell what this is there to hide."""
     from . import store_tasks
     names = [x for x in names if isinstance(x, str)]
-    return sorted({x for r in store_tasks.rows("SELECT key, path FROM repos WHERE person <> %(me)s AND (key = ANY(%(n)s) OR path = ANY(%(n)s))",
-                                               {"me": _me()["me"] or person, "n": names}) for x in (r["key"], r["path"]) if x in set(names)})
+    return sorted(r["name"] for r in store_tasks.rows(
+        "SELECT DISTINCT n.name FROM unnest(%(n)s::text[]) n(name) JOIN repos r ON r.person <> %(me)s AND (n.name IN (r.key, r.path) OR EXISTS ("
+        "SELECT 1 FROM jsonb_path_query(r.doc, '$.clones[*].path') c WHERE c #>> '{}' = n.name))", {"me": _me()["me"] or person, "n": names}))
 
 
 def _read(tx, whole=False):

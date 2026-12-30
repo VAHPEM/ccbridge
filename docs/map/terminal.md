@@ -420,6 +420,8 @@ Terminal panes, ptys, pane restart and sleep, notifications.
 
 - the board starts and watches it (`watch`, from `graphserver.serve`; a look every 2 s): ended = started again, ever later when it ends at once;
 - replaced at a board's start, from the main checkout only: other code, and by the systemd service's board one that no board of the service started (`by`, handed on from the board).
+- `reach(at)`: a connection to somebody's terminal server for the board, which waits for one that is just coming up; in the core also for another
+  person's within `GONE` s of its last answer or of the core's own start (`BACK_WAIT`): `factory update` replaces those programs too. Nothing was sent.
 - `doctor_row`.
 - No unit, no command
 

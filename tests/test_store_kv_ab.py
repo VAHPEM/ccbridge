@@ -10,7 +10,7 @@ import pytest
 import store_both
 import test_ab_experiment
 import test_stray_noise
-from ccbridge import ab_experiment, jobstray, launchlog, orch_base, orch_ident, store, store_kv, tasks
+from ccbridge import ab_experiment, boardrows, jobstray, launchlog, orch_base, orch_ident, store, store_kv, tasks
 from store_both import StoreOn
 
 AB = {"name": "x-1", "arms": {"a": {}, "b": {}}, "block_size": 4}
@@ -42,7 +42,7 @@ class TestStrayOn(test_stray_noise.TestStrayNoiseAck):
         self.assertIn("malformed", jobstray.acks()[1])
         self.assertEqual(self.cc("stray", "ack", "--all")[0], 0)
         self.assertIsNone(jobstray.summary())
-        with store_both.down(self.tmp):
+        with store_both.down(self.tmp), mock.patch.object(boardrows, "away_jobs", frozenset):       # the jobs here are fakes, so whose they are is too
             acked, problem = jobstray.acks()                    # everything is warned about again: the safe side
             self.assertTrue(acked == {} and "the store is down" in problem)
             self.assertIn("3 process(es)", jobstray.summary())

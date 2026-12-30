@@ -1,7 +1,8 @@
 #!/bin/sh
 # The factory's core gets an account of its own (docs/design/STORE.md 5.1 and 8.1). READ THIS FILE FIRST; it runs as root.
 #
-#   sudo sh switch.sh [--dry-run] ve=ACCOUNT [ID=ACCOUNT ...]    switch; again with one more ID=ACCOUNT for a further person
+#   sudo sh switch.sh [--dry-run] ve=ACCOUNT [ID=ACCOUNT ...]    switch; again for a further person: everybody
+#                                                                is named each time, a call that leaves one out is refused
 #   sudo sh switch.sh [--dry-run] --back                         the state before, while nobody but the first person has a task
 #
 # BEFORE IT: the first person ran `ccbridge factory move`. That froze their state and packed what the core needs into
@@ -14,7 +15,8 @@
 #   1  refuses accounts that are missing or as good as root; nothing is changed until every check has passed
 #   2  the system user `factory`, the group `people`, the folders of /srv/factory and /srv/factory-in
 #   3  AS factory: fills /srv/factory/app/ from the pack and tries each program there. One fails: stop, nothing was given away
-#   4  the server's folders change hands (the server stands still meanwhile), the compose file becomes root's
+#   4  the server's folders change hands (the server stands still meanwhile), the compose file becomes root's. Of the backup only Barman's
+#      own folder: what lies beside it in /backup/postgres stays the first person's, and the core cannot see it
 #   5  units, tmpfiles.d, the helper; starts them
 # A program that lies in /srv/factory is never run by root: it belongs to `factory`, and merge suites run as `factory`.
 # Each step looks first whether it is done, so a run that broke off is repeated with the same command, and a second run changes nothing.
@@ -29,7 +31,7 @@ export LC_ALL
 SRV=/srv/factory                    # the core's home and its ccbridge home
 IN=/srv/factory-in                  # ACCOUNT/: what a person hands to the core (branches to merge); that person writes, the core reads
 STACK=/srv/stacks/postgres          # the server's folder
-BACKUP=/backup/postgres             # the server's backup
+BACKUP=/backup/postgres             # the server's backups; Barman's own folder in it is barman/ (ccbridge/store_backup.py, folder_of)
 STATE=/var/lib/ccbridge-switch      # root's own notes, for --back
 UNITS=/etc/systemd/system
 USERUNITS=/etc/systemd/user
@@ -73,6 +75,97 @@ person() { who=$1; shift; runuser -u "$who" -- env -i HOME="$(home_of "$who")" P
 home_of() { getent passwd "$1" | cut -d: -f6; }
 compose() { docker compose -p "$(project)" -f "$STACK/compose.yaml" "$@"; }
 project() { printf 'ccbridge-store-%s' "$(printf %s "$STACK" | sha256sum | cut -c1-12)"; }
+# The server's containers by their label: until the switch a person can write the compose file and its .env, and root's
+# "docker compose" would read them.
+containers() { docker ps -q "$@" --filter "label=com.docker.compose.project=$(project)"; }
+# The server's files in $STACK, from beside this script. $STACK is root's by now.
+server_files() {
+    for f in compose.yaml postgresql.conf pg_hba.conf; do do_ rm -rf "$STACK/$f"; put 644 "$STACK/$f" <"$HERE/../postgres/$f"; done
+    do_ rm -rf "$STACK/barman"
+    do_ cp -R "$HERE/../postgres/barman" "$STACK/barman"
+}
+# What docker compose is told: user id $1, group id $2, the password's file $3, the backup image's tag $4. Never a person's own file.
+server_env() {
+    do_ rm -rf "$STACK/.env"
+    put 644 "$STACK/.env" <<END
+STORE_UID=$1
+STORE_GID=$2
+COMPOSE_PROJECT_NAME=$(project)
+STORE_BACKUP=$BACKUP/barman
+STORE_BARMAN_PASS=$3
+STORE_BARMAN_TAG=$4
+END
+}
+# The one word that is taken from the person's file: a tag and nothing else, or "none".
+old_tag() {
+    t=$(sed -n 's/^STORE_BARMAN_TAG=\([A-Za-z0-9_][A-Za-z0-9._-]\{0,99\}\)$/\1/p' "$STATE/env" 2>/dev/null | tail -n 1) || t=
+    printf %s "${t:-none}"
+}
+# The backup's password file of $1: a plain file of theirs, below their home, looked up with their rights.
+backup_pass() {
+    top=$(realpath -e "$(home_of "$1")") || return 1
+    p=$(person "$1" realpath -e "$top/.ccbridge/store/barman.pass" 2>/dev/null) || return 1
+    case $p in *[!A-Za-z0-9/._-]*) return 1 ;; "$top"/*) ;; *) return 1 ;; esac
+    [ -f "$p" ] && [ ! -L "$p" ] && [ "$(stat -c %U "$p")" = "$1" ] || return 1
+    printf %s "$p"
+}
+# Barman's own folder changes hands, nothing beside it. The folder above it is root's meanwhile, open to $FIRST's own group: they go on
+# working in the others there, but cannot put another folder in Barman's place (the server's whole log would go into it). The core
+# is let in by its unit alone, which shows it Barman's folder and none of the others.
+backup_shut() {         # $1: whose own group
+    do_ chown -h "root:$(getent passwd "$1" | cut -d: -f4)" "$BACKUP"
+    do_ chmod 1770 "$BACKUP"
+}
+# Barman's own folder goes to $1 (user:group) with mode $2; the folder above is root's by now. It is root's first, so that its owner can no
+# longer put a link in its place: chmod follows one. It is looked at then, and is the new owner's only when nothing is left to do.
+backup_own() {
+    do_ chown -h root:root "$BACKUP/barman"
+    backup_there || die "$BACKUP/barman was replaced just now and is no plain folder. Look at it, then repeat this command"
+    do_ chmod "$2" "$BACKUP/barman"
+    do_ chown -hR "$1" "$BACKUP/barman"
+}
+backup_give() {
+    backup_there || return 0
+    if [ ! -f "$STATE/backup" ]; then
+        CHANGED=$((CHANGED + 1)); say "  note whose $BACKUP was"
+        [ -n "$DRY" ] || { echo "$(stat -c '%u %g %a' "$BACKUP") $(stat -c %a "$BACKUP/barman")" >"$STATE/backup.new"; mv "$STATE/backup.new" "$STATE/backup"; }
+    fi
+    if [ -n "$DRY" ]; then bu=$(stat -c %u "$BACKUP"); else read -r bu _ <"$STATE/backup"; fi
+    [ "$bu" != "$(id -u "$FIRST")" ] || backup_shut "$FIRST"            # root's own folder stays as it is
+    backup_own "$CORE:$CORE" 0700
+}
+# After the switch: the folder above is shut again when something opened it meanwhile (an older deploy/products/admin.sh did).
+backup_still_shut() {
+    [ -f "$STATE/backup" ] && backup_there || return 0
+    read -r bu _ <"$STATE/backup"
+    [ "$bu" = "$(id -u "$FIRST")" ] || return 0
+    [ "$(stat -c '%u %g %a' "$BACKUP")" = "0 $(getent passwd "$FIRST" | cut -d: -f4) 1770" ] || backup_shut "$FIRST"
+    case $(stat -c %U "$BACKUP/barman") in "$CORE"|root) ;; *)       # root's: a hand-over that broke off
+        say "  LOOK AT $BACKUP/barman: it is not $CORE's. While the folder above was open, another one may have been put in its place" ;; esac
+}
+# The group of $1 is theirs alone: nobody else has it, as their first group or as a further one.
+own_group() {
+    g=$(getent passwd "$1" | cut -d: -f4)
+    [ "$(getent passwd | cut -d: -f4 | grep -cx "$g")" -le 1 ] || return 1
+    case $(getent group "$g" | cut -d: -f4) in ""|"$1") ;; *) return 1 ;; esac
+}
+# Barman's image and container. It never stops the rest: 1 when it did not start.
+backup_start() { do_ compose --profile backup build barman && do_ compose --profile backup up -d --force-recreate barman; }
+# Barman starts only on the folder that has its catalogue: on another one it would begin an empty one, and nobody would notice.
+backup_there() { [ ! -L "$BACKUP" ] && [ ! -L "$BACKUP/barman" ] && [ -d "$BACKUP/barman" ]; }
+server_is_there() {
+    for f in compose.yaml postgresql.conf pg_hba.conf barman; do
+        [ -e "$HERE/../postgres/$f" ] || die "$HERE/../postgres/$f is missing: copy the whole folder deploy/"
+    done
+}
+# Who has a place here; and how the administrator takes one of them out.
+places() { { ls "$STATE/people.d" || :; sed -n "s,^d /run/factory-people/\([^ ]*\) .*,\1,p" "$TMPFILES" || :; } 2>/dev/null | sort -u; }
+way_out() {
+    if [ "$1" = "$(cut -d" " -f1 "$STATE/owner" 2>/dev/null)" ]; then printf %s "$1 is the first person, who is named first and stays"; return 0; fi
+    u=$(id -u "$1" 2>/dev/null) || u=
+    printf '%s' "To take $1 out for good (STORE.md 8.1): ${u:+systemctl stop user@$u.service; gpasswd -d $1 $GROUP; }rm -rf $STATE/people.d/$1 $IN/$1 /run/factory-people/$1;" \
+        " sed -i '\,^d /run/factory-people/$1 ,d' $TMPFILES; then this command again without $1"
+}
 have_unit() { systemctl is-active --quiet "$1" && systemctl is-enabled --quiet "$1"; }
 
 # --- 1. the words and the checks: nothing is changed here -------------------------------------------------------------
@@ -94,11 +187,12 @@ for p in getent runuser systemctl systemd-tmpfiles sha256sum git python3 docker;
 done
 
 check_account() {
-    line=$(getent passwd "$1") || die "there is no account $1: this script makes none for a person"
+    out=; [ "$1" = "$FIRST" ] || ! places | grep -qxF "$1" || out=". $(way_out "$1")"
+    line=$(getent passwd "$1") || die "there is no account $1: this script makes none for a person$out"
     [ "$1" != "$CORE" ] || die "$CORE is the core's account, not a person's"
     [ "$(printf %s "$line" | cut -d: -f3)" -ge 1000 ] || die "$1 is a system account"
     for g in $(id -nG "$1"); do
-        case " $FORBIDDEN " in *" $g "*) die "$1 is in the group $g, which is as good as root: take it out first (gpasswd -d $1 $g)" ;; esac
+        case " $FORBIDDEN " in *" $g "*) die "$1 is in the group $g, which is as good as root: take it out first (gpasswd -d $1 $g)$out" ;; esac
     done
     h=$(home_of "$1")
     [ -d "$h" ] || die "$1 has no home $h"
@@ -119,8 +213,11 @@ back() {
     [ -f "$STATE/owner" ] || die "there is nothing to take back: $STATE/owner is not there"
     read -r first uid gid mode <"$STATE/owner"
     getent passwd "$first" >/dev/null || die "the account $first is gone"
-    if [ -z "$DRY" ] && [ ! -f "$STATE/going-back" ]; then
-        steps others || die "refused, nothing was changed: somebody else has a task, or the server could not be asked"
+    server_is_there
+    # Before the core was started for the first time nobody but $first can have a task, and there may be no server to ask.
+    if [ -z "$DRY" ] && [ -f "$STATE/served" ] && [ ! -f "$STATE/going-back" ]; then
+        steps others || die "refused, nothing was changed: somebody else has a task, or the server could not be asked. If it does not run (docker ps -a):" \
+            "docker compose -p $(project) -f $STACK/compose.yaml up -d postgres, then --back again"
     fi
     say "back to the account $first:"
     [ -n "$DRY" ] || : >"$STATE/going-back"             # from here on it is repeated until it is through
@@ -130,29 +227,69 @@ back() {
     for u in $(cd "$STATE" && ls people.d 2>/dev/null); do
         do_ systemctl --user -M "$u@" stop factory-runner.service || say "  (the program of $u was not running)"
     done
+    # Each time, also when the folder was $first's again before it broke off: from here on nobody else writes in it.
+    do_ chown -h root:root "$STACK"
+    do_ chmod 755 "$STACK"
+    handed=
     if [ ! -f "$STATE/returned" ]; then
-    do_ compose --profile backup stop
+    ids=$([ -n "$DRY" ] || containers)
+    [ -z "$ids" ] || do_ docker stop -t 60 $ids
+    for d in data run dump; do [ ! -L "$STACK/$d" ] || die "$STACK/$d is a link: nothing goes through it"; done
     do_ chown -hR "$uid:$gid" "$STACK/data" "$STACK/run"
     [ ! -d "$STACK/dump" ] || [ -n "$(ls -A "$STACK/dump")" ] || do_ rmdir "$STACK/dump"
     [ ! -d "$STACK/dump" ] || do_ chown -hR "$uid:$gid" "$STACK/dump"
-    [ ! -d "$BACKUP" ] || do_ chown -hR "$uid:$gid" "$BACKUP"
-    do_ rm -f "$STACK/.env"
-    do_ cp -P --preserve=mode,timestamps "$STATE/env" "$STACK/.env"
-    # started by the files that are root's; only then the ones from before come back, which $first may write
-    do_ compose up -d postgres
-    [ ! -f "$STATE/barman" ] || { do_ compose --profile backup build barman; do_ compose --profile backup up -d barman; }
+    if [ -f "$STATE/backup" ] && backup_there; then
+        read -r bu _ _ bmode <"$STATE/backup"
+        [ "$bu" != "$uid" ] || backup_shut "$first"
+        backup_own "$uid:$gid" "$bmode"
+        handed=1
+    fi
+    # started by files that root writes here; only then the ones from before come back, which $first may write
+    server_files
+    pass=$(backup_pass "$first") || pass=
+    server_env "$uid" "$gid" "${pass:-$(home_of "$first")/.ccbridge/store/barman.pass}" "$(old_tag)"
+    do_ compose up -d --force-recreate postgres || die "the server does not start. Repeat --back when Docker's message above is dealt with"
+    if [ -f "$STATE/barman" ]; then
+        why=
+        if ! backup_there; then why="$BACKUP/barman is not there as a plain folder"
+        elif [ -z "$pass" ]; then why="$first's own .ccbridge/store/barman.pass is not there as a plain file"
+        else backup_start || why="Docker's message is above"; fi
+        [ -z "$why" ] || say "  THE BACKUP WAS NOT STARTED: $why. $first starts it, after \`ccbridge factory move --back\`, with: ccbridge store backup"
+    fi
     [ -n "$DRY" ] || : >"$STATE/returned"
     fi
+    # The folder above Barman's as it was, once root has nothing to do in it any more
+    if [ -f "$STATE/backup" ]; then
+        read -r bu bg bmode bown <"$STATE/backup"
+        if backup_there; then
+            if [ -z "$handed" ] && [ "$(stat -c %u "$BACKUP/barman")" != "$uid" ]; then     # the disk was away when the server went back
+                [ "$bu" != "$uid" ] || backup_shut "$first"
+                backup_own "$uid:$gid" "$bown"
+                [ ! -f "$STATE/barman" ] || say "  THE BACKUP WAS NOT STARTED: its folder came back only now." \
+                    "$first starts it, after \`ccbridge factory move --back\`, with: ccbridge store backup"
+            fi
+            do_ chown -h "$bu:$bg" "$BACKUP"
+            do_ chmod "$bmode" "$BACKUP"
+        else
+            say "  $BACKUP/barman WAS NOT GIVEN BACK, it is not there (is the disk mounted?). When it is, as root: chown -h root:root $BACKUP/barman &&" \
+                "[ -d $BACKUP/barman ] && [ ! -L $BACKUP/barman ] && chmod $bown $BACKUP/barman && chown -hR $uid:$gid $BACKUP/barman &&" \
+                "chown -h $bu:$bg $BACKUP && chmod $bmode $BACKUP"
+        fi
+    fi
+    # The owner comes before the mode: else a program with the setuid bit would be root's for a moment. chown takes that bit away.
+    do_ chown -h "$uid:$gid" "$STATE/env"
+    do_ rm -f "$STACK/.env"
+    do_ cp -P --preserve=mode,ownership,timestamps "$STATE/env" "$STACK/.env"
     for f in $(cd "$STATE/files" 2>/dev/null && ls); do
         [ "$f" != ccbridge ] || continue
+        do_ chown -hR "$uid:$gid" "$STATE/files/$f"
         do_ rm -rf "$STACK/$f"
-        do_ cp -R --preserve=mode,timestamps "$STATE/files/$f" "$STACK/$f"
-        do_ chown -hR "$uid:$gid" "$STACK/$f"
+        do_ cp -R --preserve=mode,ownership,timestamps "$STATE/files/$f" "$STACK/$f"
     done
     for f in compose.yaml postgresql.conf pg_hba.conf barman; do        # what this script brought and was not there
         [ ! -d "$STATE/files" ] || [ -e "$STATE/files/$f" ] || [ ! -e "$STACK/$f" ] || do_ rm -rf "$STACK/$f"
     done
-    do_ chown -h "$uid:$gid" "$STACK/.env" "$STACK"
+    do_ chown -h "$uid:$gid" "$STACK"
     do_ chmod "$mode" "$STACK"
     for f in "$UNITS/factory.service" "$UNITS/ccb-helper.service" "$UNITS/factory-dump.service" "$UNITS/factory-dump.timer" \
              "$USERUNITS/factory-runner.service" "$USERUNITS/default.target.wants/factory-runner.service" "$TMPFILES" "$BIN" "$HELPERBIN" "$HELPER"; do
@@ -161,12 +298,19 @@ back() {
     for d in "$(dirname "$HELPER")" "$USERUNITS/default.target.wants"; do       # when nothing else is in it
         [ ! -d "$d" ] || [ -n "$(ls -A "$d")" ] || do_ rmdir "$d"
     done
-    [ ! -f "$STATE/files/ccbridge" ] || do_ cp -p "$STATE/files/ccbridge" "$BIN"
+    [ ! -e "$STATE/files/ccbridge" ] && [ ! -L "$STATE/files/ccbridge" ] || do_ cp -dp "$STATE/files/ccbridge" "$BIN"
     do_ systemctl daemon-reload
     do_ rm -rf /run/factory /run/factory-people /run/ccb-helper
-    # what the core made since (merges that may not be pushed yet) is kept, for root alone
-    keep=$SRV-was-$(date +%Y%m%d-%H%M%S)
-    [ ! -d "$SRV" ] || { do_ mv "$SRV" "$keep"; do_ chown -hR root:root "$keep"; do_ chmod 0700 "$keep"; }
+    # What the core made since (merges that may not be pushed yet) is kept, for root alone. It moves last: a repeat still finds what is not closed yet.
+    if [ -d "$SRV" ]; then
+        keep=$SRV-was-$(date +%Y%m%d-%H%M%S)
+        do_ chown -hR root:root "$SRV"
+        do_ chmod 0700 "$SRV"
+        [ -n "$DRY" ] || printf '%s\n' "$keep" >"$STATE/kept"
+        do_ mv -T "$SRV" "$keep"
+    else
+        keep=$(cat "$STATE/kept" 2>/dev/null) || keep="$SRV-was-*"
+    fi
     [ ! -d "$IN" ] || do_ rm -rf "$IN"
     if getent passwd "$CORE" >/dev/null; then do_ userdel "$CORE"; fi
     if getent group "$CORE" >/dev/null; then do_ groupdel "$CORE"; fi
@@ -185,9 +329,12 @@ FIRST=${PAIRS%% *} FIRST=${FIRST#*=}
 for x in $PAIRS; do check_account "${x#*=}"; done
 check_core
 [ ! -f "$STATE/going-back" ] || die "a way back is under way: finish it with --back"
-for f in ccb-helper.py ../postgres/compose.yaml ../postgres/postgresql.conf ../postgres/pg_hba.conf; do
-    [ -f "$HERE/$f" ] || die "$HERE/$f is missing: copy the whole folder deploy/"
+# who has a place here already is named again: the folders of /run are made at boot from the accounts of this call
+for a in $(places); do
+    case " $PAIRS " in *"=$a "*) ;; *) die "$a has a place here and is not named: name everybody each time ($PAIRS ID=$a). $(way_out "$a")" ;; esac
 done
+[ -f "$HERE/ccb-helper.py" ] || die "$HERE/ccb-helper.py is missing: copy the whole folder deploy/"
+server_is_there
 [ -d "$STACK/data" ] && [ ! -L "$STACK" ] || die "$STACK holds no server"
 if [ -f "$STATE/owner" ]; then
     read -r was _ _ <"$STATE/owner"
@@ -195,9 +342,16 @@ if [ -f "$STATE/owner" ]; then
 else
     [ "$(stat -c %U "$STACK/data")" = "$FIRST" ] || die "$STACK/data does not belong to $FIRST"
     [ -f "$STACK/.env" ] && [ ! -L "$STACK/.env" ] || die "$STACK/.env is no file of its own: root copies nothing through a link"
+    to=$(sed -n 's/^STORE_BACKUP=//p' "$STACK/.env" | tail -n 1)
+    case $to in ""|"$BACKUP/barman"|"$(realpath -m "$BACKUP/barman")") ;; *) die "the backup goes to another folder than $BACKUP/barman ($STACK/.env, STORE_BACKUP):" \
+        "here it would begin anew, without the old base backups. $FIRST goes back first (ccbridge factory move --back), moves that folder there," \
+        "runs ccbridge store backup --to $BACKUP/barman, and then ccbridge factory move again" ;; esac
+fi
+if backup_there && [ "$(stat -c %U "$BACKUP")" = "$FIRST" ]; then
+    own_group "$FIRST" || die "the first group of $FIRST is not theirs alone, and $BACKUP would be opened to it: give them a group of their own (usermod -g)"
 fi
 PACK=$(home_of "$FIRST")/.ccbridge/factory-move
-READY=
+READY= WITH_BACKUP=
 [ ! -f "$STATE/given" ] || READY=1
 [ -n "$READY" ] || [ -n "$DRY" ] || person "$FIRST" test -f "$PACK/MANIFEST.sha256" \
     || die "$FIRST has packed nothing: they run \`ccbridge factory move\` first"
@@ -248,15 +402,14 @@ if [ -z "$READY" ]; then
         do_ rm -rf "$STATE/files"                       # as they are now, for --back
         do_ mkdir "$STATE/files"
         for f in compose.yaml postgresql.conf pg_hba.conf barman; do [ ! -e "$STACK/$f" ] || do_ cp -R --preserve=mode,timestamps "$STACK/$f" "$STATE/files/$f"; done
-        [ ! -f "$BIN" ] || do_ cp -p "$BIN" "$STATE/files/ccbridge"
+        [ ! -f "$BIN" ] || do_ cp -dp "$BIN" "$STATE/files/ccbridge"         # a link stays a link
         CHANGED=$((CHANGED + 1)); say "  note whose it was"
         [ -n "$DRY" ] || { printf '%s %s\n' "$FIRST" "$(stat -c '%u %g' "$STACK/data") $(stat -c %a "$STACK")" >"$STATE/owner.new"; mv "$STATE/owner.new" "$STATE/owner"; }
     fi
-    WITH_BACKUP=
-    [ -n "$DRY" ] || [ -z "$(compose --profile backup ps -aq barman 2>/dev/null)" ] || : >"$STATE/barman"
-    [ ! -f "$STATE/barman" ] || WITH_BACKUP=1
-    # by the containers' label, not by the compose file that is there: until now a person could write it
-    ids=$([ -n "$DRY" ] || docker ps -q --filter "label=com.docker.compose.project=$(project)")
+    if [ -n "$(containers -a --filter label=com.docker.compose.service=barman)" ]; then
+        WITH_BACKUP=1; [ -n "$DRY" ] || : >"$STATE/barman"
+    fi
+    ids=$([ -n "$DRY" ] || containers)
     [ -z "$ids" ] || do_ docker stop -t 60 $ids
     do_ chown -h root:root "$STACK"
     do_ chmod 755 "$STACK"
@@ -264,25 +417,23 @@ if [ -z "$READY" ]; then
         [ ! -L "$STACK/$d" ] || die "$STACK/$d is a link: nothing goes through it"
         [ ! -d "$STACK/$d" ] || do_ chown -hR "$CORE:$CORE" "$STACK/$d"
     done
-    [ -L "$BACKUP" ] || [ ! -d "$BACKUP" ] || do_ chown -hR "$CORE:$CORE" "$BACKUP"
-    for f in compose.yaml postgresql.conf pg_hba.conf; do do_ rm -f "$STACK/$f"; put 644 "$STACK/$f" <"$HERE/../postgres/$f"; done
-    do_ rm -rf "$STACK/barman"
-    do_ cp -R "$HERE/../postgres/barman" "$STACK/barman"
+    backup_give
+    server_files
     [ -n "$DRY" ] || { u=$(id -u "$CORE") g=$(id -g "$CORE"); }
-    tag=$(sed -n 's/^STORE_BARMAN_TAG=\([A-Za-z0-9._-]*\)$/\1/p' "$STATE/env" 2>/dev/null || :)
-    do_ rm -f "$STACK/.env"
-    put 644 "$STACK/.env" <<END
-STORE_UID=${u:-0}
-STORE_GID=${g:-0}
-COMPOSE_PROJECT_NAME=$(project)
-STORE_BACKUP=$BACKUP
-STORE_BARMAN_PASS=$SRV/store/barman.pass
-STORE_BARMAN_TAG=${tag:-none}-core
-END
+    server_env "${u:-0}" "${g:-0}" "$SRV/store/barman.pass" "$(old_tag)-core"
     [ -n "$DRY" ] || steps accept "$SRV/incoming" || die "the core could not take over the settings. Repeat this command, or --back"
-    do_ compose up -d --force-recreate postgres
-    [ -z "$WITH_BACKUP" ] || { do_ compose --profile backup build barman; do_ compose --profile backup up -d barman; }
+    do_ compose up -d --force-recreate postgres || die "the server does not start. Repeat this command, or --back"
     [ -n "$DRY" ] || : >"$STATE/given"
+fi
+# Barman is not needed for anything else: what keeps it from starting is said, and tried again by the next call.
+if [ -f "$STATE/barman" ] && [ -z "$(containers --filter label=com.docker.compose.service=barman)" ]; then WITH_BACKUP=1; fi
+[ -z "$READY" ] || backup_still_shut
+if [ -n "$WITH_BACKUP" ] && ! backup_there; then
+    say "  THE BACKUP WAS NOT STARTED: $BACKUP/barman is not there as a plain folder. When it is, this same command hands it over and starts it"
+elif [ -n "$WITH_BACKUP" ]; then
+    [ -z "$READY" ] || backup_give
+    backup_start || say "  THE BACKUP WAS NOT STARTED, Docker's message is above. This starts it:" \
+        "docker compose -p $(project) -f $STACK/compose.yaml --profile backup up -d --build barman"
 fi
 
 # --- 5. units, tmpfiles.d, the helper ----------------------------------------------------------------------------------
@@ -301,6 +452,10 @@ d /run/factory 0750 $CORE $GROUP -
 d /run/factory-people 0755 root root -
 $(for x in $PAIRS; do echo "d /run/factory-people/${x#*=} 2710 ${x#*=} $CORE -"; done)
 END
+VIEW=                               # of all that lies in $BACKUP the core sees its own folder, at its own place
+if backup_there || grep -qs "^BindPaths=" "$UNITS/factory.service"; then VIEW="
+TemporaryFileSystem=$BACKUP:ro
+BindPaths=-$BACKUP/barman"; fi
 put 644 "$UNITS/factory.service" <<END
 [Unit]
 Description=ccbridge: the factory's core (board, door, merge queue)
@@ -322,7 +477,7 @@ NoNewPrivileges=yes
 ProtectSystem=strict
 ReadWritePaths=$SRV $STACK/dump /run/factory
 ProtectHome=yes
-TemporaryFileSystem=/tmp:mode=1777 /var/tmp:mode=1777
+TemporaryFileSystem=/tmp:mode=1777 /var/tmp:mode=1777$VIEW
 
 [Install]
 WantedBy=multi-user.target
@@ -398,9 +553,10 @@ if [ "$(cat "$STATE/units" 2>/dev/null)" != "$(cat "$TMPFILES" "$UNITS"/factory*
 fi
 [ -n "$DRY" ] || [ -d "$STACK/dump" ] || { do_ mkdir "$STACK/dump"; do_ chown "$CORE:$CORE" "$STACK/dump"; do_ chmod 700 "$STACK/dump"; }
 if [ -n "$DRY" ]; then say "  write who has which account: $PAIRS"; else
-    said=$(steps accounts $PAIRS) || die "the accounts could not be written into the store: repeat this command"
+    said=$(steps accounts $PAIRS) || die "the accounts could not be written into the store (does the server run? docker ps -a). Repeat this command, or --back"
     [ -z "$said" ] || { CHANGED=$((CHANGED + 1)); say "$said"; }
 fi
+[ -n "$DRY" ] || [ -f "$STATE/served" ] || : >"$STATE/served"        # from here on others can have tasks: --back asks first
 for u in factory.service ccb-helper.service factory-dump.timer; do
     if [ -z "$FRESH" ] && have_unit "$u"; then continue; fi
     do_ systemctl enable "$u"

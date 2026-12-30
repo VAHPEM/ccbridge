@@ -5,19 +5,28 @@ import subprocess
 import sys
 import time
 
-from . import config, jobs, proctree, tasks
+from . import boardrows, config, jobs, proctree, tasks
+
+
+def shown():
+    """The jobs on this person's lists, by id: `jobs.all_jobs` without those the board leaves out too (`boardrows.away_jobs`): of somebody
+    else's private repository, also one of no task."""
+    found = jobs.all_jobs()
+    away = boardrows.away_jobs() if found else ()
+    return [j for j in found if j.id not in away]
 
 
 def resolve(ref=None):
     """A job by id, unique id prefix, unique substring, or the newest one (ref None / 'last')."""
-    found = jobs.all_jobs()
+    if ref and ref not in ("last", "latest"):       # a whole id: whoever's; everything else picks from this person's lists
+        exact = next((j for j in jobs.all_jobs() if j.id == ref), None)
+        if exact:
+            return exact
+    found = shown()
     if not found:
         raise LookupError("no jobs yet")
     if not ref or ref in ("last", "latest"):
         return found[-1]
-    for j in found:
-        if j.id == ref:
-            return j
     for test in (lambda j: j.id.startswith(ref), lambda j: ref in j.id):
         hits = [j for j in found if test(j)]
         if len(hits) == 1:

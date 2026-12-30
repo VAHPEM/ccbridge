@@ -379,6 +379,18 @@ def statuses():
     return {k: v for k, v in doc.items() if isinstance(v, dict)} if isinstance(doc, dict) else {}
 
 
+def shown_statuses():
+    """`statuses` as this person may read them: of a pane or chat that works in somebody else's private repository only when it was last seen
+    (a plan in a shared one may be its). Its name, its repository and what it says of itself name that repository."""
+    got = statuses()
+    paths = {v["repo"] for k, v in got.items() if isinstance(v.get("repo"), str)} if _db() else ()
+    if paths:
+        from . import store_people, store_repos
+        shut = store_repos.closed_to(sorted(paths), store_people.viewer())
+        got = {k: {"last_seen": v.get("last_seen"), "closed": True} if v.get("repo") in shut else v for k, v in got.items()}
+    return got
+
+
 def _update_status(me, **fields):
     if _db():
         return _kv().change(STATUS, lambda doc: dict(doc or {}, **{me: dict((doc or {}).get(me) or {}, **fields)}))[me]

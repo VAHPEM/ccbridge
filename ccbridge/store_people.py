@@ -274,12 +274,15 @@ def claim(tx, job_id, person, keep=None):
     return bool(tx.run(CLAIM, {"id": job_id, "person": person, "keep": json.dumps(keep or {})}))
 
 
-def set_slots(tx, slots, by):
-    """Set worker slots {person: number}, the others keep theirs. -> `people` as it is then. The total is their sum."""
+def set_slots(tx, slots, by, had=None):
+    """Set worker slots {person: number}, the others keep theirs. -> `people` as it is then. The total is their sum. `had` {person: number}: what the
+    caller saw; StoreError when it is no longer so, looked at under the lock."""
     tx.run("SELECT pg_advisory_xact_lock(hashtextextended('slots', 0))")            # no claim counts half of it
     changed = 0
     for pid, n in slots.items():
-        person(tx, pid)
+        now = person(tx, pid)["slots"]
+        if had is not None and now != had[pid]:
+            raise store.StoreError("the worker slots changed since this page was drawn: nothing was changed")
         changed += tx.run("UPDATE people SET slots = %(n)s, version = version + 1 WHERE id = %(id)s AND slots <> %(n)s", {"id": pid, "n": n})
     rows = people(tx)
     if not sum(p["slots"] for p in rows):

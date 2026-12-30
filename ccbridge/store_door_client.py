@@ -45,8 +45,9 @@ _runner = {}                    # {"pid", "job"}: this process is that job's run
 
 # --- the line ----------------------------------------------------------------------------------------------------------
 def _down(why="", **more):
-    from . import store, watch_round
-    e = store.Down("the core is down" + (f" ({why})" if why else "") + ". Start it: `ccbridge serve`")
+    from . import corehome, store, watch_round
+    e = store.Down("the core is down" + (f" ({why})" if why else "") + (". `ccbridge factory status` says more, and the administrator starts it"
+                                                                        if corehome.is_person() else ". Start it: `ccbridge serve`"))
     for k, v in more.items():
         setattr(e, k, v)
     return watch_round.noted(e)

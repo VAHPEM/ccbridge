@@ -42,6 +42,7 @@ FUNCTIONS = {
         next_back._start next_merge._start orch_finish.teardown orch_vlint._drop review_need._rebuild review_need.tree_of
         small_path.keep_and_reset small_path._open_nested worktree.link worktree.unlink_links tasks.as_file""",
     "an API job's own folder with its relay's socket and token (fate `file`), gone with the job": "api_relay.sweep api_relay.stop api_relay_server.main",
+    "a server's own socket, taken away when it is told to end": "graphserver.finish",
     "a hook's own record":"launchlog._before launchlog._after launchlog.prune launchlog.append",
     "a worker's inbox file, moved into place after a write behind the freeze": "logs.set_now",
     "its own temporary file, after a write that failed": "eureka_store.write_file",

@@ -215,7 +215,7 @@ class Round:
 
     def status_line(self, owner):
         if self._statuses is None:
-            self._statuses = orch_comm.statuses()
+            self._statuses = orch_comm.shown_statuses()
         text = (self._statuses.get(owner) or {}).get("text") if owner != "?" else None
         return f'status "{text}"' if text else "no status set"
 

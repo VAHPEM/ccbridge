@@ -7,7 +7,8 @@ import shutil
 import stat
 import time
 
-from common import MAIL, PEOPLE, SRV, TRIAL, WITNESS, Fault, ccb, core, home, main, result, run, say, wait
+import backup
+from common import MAIL, PEOPLE, SOCKETS, SRV, TRIAL, WITNESS, Fault, ccb, core, home, main, result, run, say, sockets, wait
 
 STACK, LIB = "/srv/stacks/postgres", "/usr/local/lib/trial"
 SWITCH = ["sh", "/root/admin/deploy/factory/switch.sh"]
@@ -15,7 +16,7 @@ WHO = [f"{p}={a}" for p, a in PEOPLE.items()]
 CHECK = "import pathlib, sys, time\ntime.sleep(1)\nsys.exit(any('BROKEN' in p.read_text() for p in pathlib.Path('.').glob('*.txt')))\n"
 SUITES = {"shared": "python3 check.py", "ccbridge": "python3 -c pass", "notes": "python3 check.py"}
 SHARED = "git@example.invalid:trial/shared.git"             # where both clones say they come from; nothing answers there
-LOOK = "getent passwd; getent group; find /srv /etc/systemd /etc/tmpfiles.d /usr/local -printf '%p %u %m %l\\n' | sort"
+LOOK = "getent passwd; getent group; find /backup -path /backup/postgres/barman/\\* -prune -o -printf '%p %u %g %m\\n'; find /srv /etc/systemd /etc/tmpfiles.d /usr/local -printf '%p %u %m %l\\n' | sort"
 
 
 def stand_ins():
@@ -83,6 +84,7 @@ def one_account():
     ccb("ve", "store", "setup", limit=900, check=True)
     ccb("ve", "store", "start", limit=300, check=True)
     ccb("ve", "store", "import", limit=300, check=True)
+    backup.before()
     ccb("ve", "config", "door=on", check=True)
 
 
@@ -105,14 +107,17 @@ def different(before):
 
 
 def there_and_back(before):
-    """`--back` leaves the machine as it was but for what it says it keeps, the first person works in one account again, and packs again."""
+    """`--back` leaves the machine as it was but for what it says it keeps, the first person works in one account again, and packs again. -> its seconds"""
+    began = time.monotonic()
     run([*SWITCH, "--back"], limit=600, check=True)
     odd = [ln for ln in different(before) if "/srv/factory-was-" not in ln]
     result(back_left_different=odd[:20])
     if odd:
         raise Fault(f"--back left something else than there was: {odd[:6]}")
     ccb("ve", "factory", "move", "--back", limit=300, check=True)
+    took = round(time.monotonic() - began)                  # the backup's own proof is not part of it
     one_account_again()
+    return took
 
 
 def one_account_again():
@@ -121,6 +126,7 @@ def one_account_again():
     run(["gpasswd", "-a", a, "docker"], check=True)
     ccb("ve", "serve", limit=180, check=True)
     wait("the board of one account", lambda: ccb("ve", "task", "list").returncode == 0, 90, 2)
+    backup.after_back()
     ccb("ve", "factory", "move", "--repo", home("ve") / "software/shared", limit=900, check=True)
     run(["gpasswd", "-d", PEOPLE["ve"], "docker"], check=True)
 
@@ -150,11 +156,12 @@ def switch():
     t["stands_still"] = round(time.monotonic() - began)
     if "nothing to do" not in run([*SWITCH, *WHO], limit=300, check=True).stdout:
         raise Fault("the second run of switch.sh changed something")
-    at = time.monotonic()
-    there_and_back(before)
-    t["back"] = round(time.monotonic() - at)
+    backup.after_switch()
+    t["back"] = there_and_back(before)
     run([*SWITCH, *WHO], limit=1500, check=True)
     people_are_up()
+    backup.switched_again()
+    backup.folder_away(lambda: run([*SWITCH, *WHO], limit=300, check=True))
     result(switch_seconds=t, refuses_docker=True, dry_run_changed_nothing=True, second_run_changed_nothing=True)
 
 
@@ -180,6 +187,7 @@ print(json.dumps(sorted(r["dir"] for r in t.values())))"""))
 
 
 def go(_argv):
+    SOCKETS.write_text(json.dumps(sorted(sockets())))       # before anything of ccbridge's: `attacks.listens` holds the distribution's against it
     for what, fn in (("the stand-ins", stand_ins), ("two accounts", accounts), ("the first person's factory, in one account", one_account),
                      ("the switch", switch), ("names, slots, the other repositories", after)):
         say(what)

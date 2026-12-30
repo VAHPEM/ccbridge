@@ -121,7 +121,8 @@ def update():
             raise Failed("the copy of ccbridge has no main")
         if new == was:
             return _done(f"nothing to do: {new[:10]} runs already", new)
-        _put(step="try", to=new, was=was, dump=None, lsn=None, error=None)
+        # `then` is what holds once the link has moved: until that the version before, and its dump, stay as they are
+        _put(step="try", to=new, then={"was": was, "dump": None, "lsn": None}, error=None)
         _make(new, copy)
         _python(new, "-m", "ccbridge.factory_core", "ready")
     _, newest = _schema(new)
@@ -135,28 +136,40 @@ def update():
             lsn = store_factory.wal_position()
             path = factory_core.dump_folder() / f"before-update-v{have}-{time.strftime('%Y%m%d-%H%M%S')}.dump"
             factory_core.pg_dump(str(path))
-            _put(dump=str(path), lsn=lsn)
+            _put(then={"was": was, "dump": str(path), "lsn": lsn})
         _put(step="migrate")
         _python(new, "-m", "ccbridge.factory_core", "migrate")
     _put(step="read")
     _python(new, "-m", "ccbridge.factory_core", "look")
     _link(new)
-    _put(step="link")
+    _moved()
     return f"{new[:10]} runs from now on" + (f"; dump before it: {state().get('dump')}" if have < newest else "")
+
+
+def _moved():
+    """The link has moved, there or back: only now the version before it, and the dump, are those of this move."""
+    _put(**dict(state().get("then") or {}, step="link", then=None))
 
 
 def back():
     """The link back to the version before, when that one knows the store as it is now."""
-    was, now = state().get("was"), running()
+    st, now = state(), running()
+    was = st.get("was")
+    if st.get("step") in SAVED:                             # `was` and `dump` are still those of the update before it
+        raise Failed(f"refused, nothing was moved: {st.get('error') or 'an update stopped after its migration was saved; `ccbridge factory update` goes on'}")
     if not was or was == now or not _folder(was).is_dir():
         raise Failed("there is no version before this one here")
     old, newest = _schema(was)
     have = store_factory.version()
     if not old <= have <= newest:
         raise Failed(f"refused, nothing was moved: the store is version {have}, the ccbridge before knows {newest}. The dump from before: "
-                     f"{state().get('dump') or 'none'}. The way out is a newer version that repairs the fault, or that dump loaded by the administrator")
-    _link(was)
-    _put(step="link", to=was, was=now, error=None)
+                     f"{st.get('dump') or 'none'}. The way out is a newer version that repairs the fault, or that dump loaded by the administrator")
+    _put(step="back", to=was, then={"was": now}, error=None)        # before the link moves: `settle` ends it when the core dies here
+    try:
+        _link(was)
+    except OSError as e:
+        raise Failed(_failed(f"{type(e).__name__}: {e}")) from None
+    _moved()
     return f"{was[:10]} runs again"
 
 
@@ -168,6 +181,7 @@ def _done(text, commit):
 def _failed(why):
     """After a failure: open again when the store is as it was, else shut until `factory update` is through. -> the sentence"""
     st = state()
+    then = st.get("then") or {}
     saved = False
     if st.get("step") in SAVED:
         try:
@@ -176,12 +190,12 @@ def _failed(why):
             saved = True                                    # it cannot be told: shut is the safe side
     if saved:
         text = (f"the update stopped after its migration was saved: {why}. The door stays shut; `ccbridge factory update` goes on. "
-                f"Dump from before: {st.get('dump')} (log position {st.get('lsn')})")
+                f"Dump from before: {then.get('dump')} (log position {then.get('lsn')})")
         store_door.shut(text)
         _put(error=text)
     else:
-        text = f"the update stopped, nothing was changed: {why}"
-        _put(step="failed", error=text)
+        text = f"the {'way back' if st.get('step') == 'back' else 'update'} stopped, nothing was changed: {why}"
+        _put(step="failed", then=None, error=text)
         store_door.shut(None)
     return text
 
@@ -189,10 +203,13 @@ def _failed(why):
 def settle():
     """At the start of the core: what an update left that ended with the core."""
     st = state()
+    if st.get("step") in ("read", "back") and st.get("to") and st["to"] == running():      # it ended between the link and its note
+        _moved()
+        st = state()
     if st.get("step") == "link":
         _done(f"{str(st.get('to'))[:10]} runs", st.get("to"))
         _tidy(st)
-    elif st.get("step") in ("try", "dump") + SAVED:
+    elif st.get("step") in ("try", "dump", "back") + SAVED:
         _failed("the core ended in the middle")
 
 

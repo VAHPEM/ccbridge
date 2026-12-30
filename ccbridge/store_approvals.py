@@ -7,7 +7,7 @@
 import os
 import re
 
-from . import boardsock, orch_ident, store, store_door_client, store_door_rights, store_door_switch
+from . import boardsock, orch_ident, store, store_door_client, store_door_rights, store_door_switch, store_people
 from .store_schema_approvals import VERSION
 
 COMMIT = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
@@ -53,7 +53,9 @@ def of(what):
 
 
 def recent(most=20):
-    return _read("SELECT what, version, person, at::text AS at FROM approvals ORDER BY approvals.at DESC, what LIMIT %(most)s", {"most": most})
+    """The newest rows, without the merges in another person's private repository: `what` has the task's id."""
+    return _read("SELECT what, version, person, at::text AS at FROM approvals WHERE NOT EXISTS (SELECT 1 FROM tasks t WHERE approvals.what = 'merge:' || t.id "
+                 f"AND NOT {store_people.sees_sql('t.repo')}) ORDER BY approvals.at DESC, what LIMIT %(most)s", {"most": most, "person": store_people.viewer()})
 
 
 def put(what, version, person):

@@ -16,11 +16,14 @@ import sys
 import threading
 import time
 
-from . import boardserver, boardsock, config, graphserver
+from . import boardserver, boardsock, config, corehome, graphserver
 
 EVERY = 2.0                      # s between looks
 START_WAIT = 10.0                # s that a request waits for one that is just starting
 SLOWEST = 30.0                   # s between starts of one that ends right away
+BACK_WAIT = 20.0                 # s that the core waits for another person's, which its unit starts again (up to 10 s, `RestartSec` among them)
+GONE = 30.0                      # s after its last connection, or after the core's own start, that another person's terminal server counts as being replaced, not as away
+_began, _met = time.monotonic(), {}     # when this process began; socket -> when it last took a connection of the core's
 _since = {"at": None}            # when the start under way began; None: it runs, or it does not come up
 
 
@@ -28,6 +31,28 @@ def starting():
     """Is it just coming up, so that a request had better wait a moment?"""
     at = _since["at"]
     return at is not None and time.monotonic() - at < START_WAIT
+
+
+def _back_soon(at):
+    from . import boardpeople
+    if boardpeople.is_own(at):
+        return starting()
+    return corehome.is_core() and time.monotonic() - max(_began, _met.get(at, 0.0)) < GONE
+
+
+def reach(at, timeout=30.0):
+    """-> a connection to the terminal server at the socket `at`; `boardsock.NotOwn`: none, and nothing was sent. One that is just coming up is waited
+    for: the board's own, and in the core, which starts none, one that answered a moment ago or any
+    when the core has just begun itself: after `factory update` each person's program starts anew, too."""
+    try:
+        s = boardsock.connect(timeout, at)
+    except (boardsock.Stopped, boardsock.Unrecorded):
+        if not _back_soon(at):
+            raise
+        boardsock.wait(BACK_WAIT if corehome.is_core() else START_WAIT, at)
+        s = boardsock.connect(timeout, at)
+    _met[at] = time.monotonic()
+    return s
 
 
 def _spawn(root, by="direct"):

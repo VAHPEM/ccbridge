@@ -10,11 +10,11 @@ What goes over: the request line, the headers in `HEADERS` and the body, and `bo
 from a client. The login travels along: the terminal server checks it against the logins of its own home. Nothing is
 sent twice. When the core has an account of its own, the administrator's Stop all, Pause and machine go to their terminal server too: the core
 acts in no home (`boardvouch` has what only the core can do). A terminal server that is away: 503 {"error", "terminal": "down"}, at once unless it is just starting
-(`term_start.starting`). Standard library only."""
+(`term_start.reach`). Standard library only."""
 import threading
 from urllib.parse import urlsplit
 
-from . import boardpeople, boardsock, boardvouch, corehome, term_server, term_start, termws, webapproval, webask, webterm
+from . import boardpeople, boardsock, boardvouch, corehome, people_act, term_server, term_start, termws, webapproval, webask, webterm
 
 HEADERS = ("Content-Length", "Content-Type", boardsock.LOGIN, "Connection", "Upgrade", "Sec-WebSocket-Key", "Sec-WebSocket-Version",
            "Sec-WebSocket-Protocol", "Sec-WebSocket-Extensions")
@@ -36,6 +36,8 @@ def route(h, method, person, head=False):
         return webask.route(h, method, person, head)
     if path == webapproval.PATH:
         return webapproval.route(h, method, person, head)
+    if path == people_act.PATH:
+        return people_act.route(h, method, person, head)
     if path in webterm.FACTORY and corehome.is_core() and boardpeople.admin(person):
         if path == webterm.CONTROL and boardvouch.order(h, method, person):      # the rest acts in the administrator's home, as anybody's
             h.close_connection = True
@@ -67,13 +69,7 @@ def route(h, method, person, head=False):
 def _connect(at):
     if at is None:
         raise boardsock.Stopped("no terminal server is known for this person")
-    try:
-        return boardsock.connect(name=at)
-    except boardsock.Stopped:
-        if not boardpeople.is_own(at) or not term_start.starting():
-            raise
-    boardsock.wait(term_start.START_WAIT, at)
-    return boardsock.connect(name=at)
+    return term_start.reach(at)
 
 
 def _down(h, head):

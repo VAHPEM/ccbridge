@@ -5,7 +5,7 @@ import json
 
 import pytest
 
-from ccbridge import orch_base, orch_ident, repoid, store, store_repos, webpeople, webruns, websums
+from ccbridge import cli, jobfind, orch_base, orch_ident, repoid, store, store_people, store_repos, webpeople, webruns, websums
 
 
 @pytest.fixture
@@ -112,3 +112,23 @@ def test_factory_private_what_the_core_has_a_copy_of_can_not_become_private(tmp_
     (tmp_path / "index.json").write_text(json.dumps({"0123456789ab": {"dir": "x.git", "branch": "main"}}))
     with pytest.raises(ValueError, match="cannot be private. Nothing was changed"):
         cli_repo._share("x", True)
+
+
+def test_factory_private_a_job_of_no_task_is_on_its_persons_list_alone(on, tmp_path, monkeypatch, capsys):
+    """The trial found it: `ccbridge list` named the folder, `ccbridge status` without an id its title."""
+    free, secret = tmp_path / "free-one", tmp_path / "listed-secret"
+    for p in (free, secret):
+        p.mkdir()
+        repoid.meet(str(p))
+    on.admin("UPDATE repos SET person = 've' WHERE path LIKE '%%secret'")
+    on.admin("INSERT INTO people (id, name, slots) VALUES ('bo', 'Bo', 2)")
+    for i, p, state in (("j1-free", free, "done"), ("j2-over", secret, "done"), ("j3-runs", secret, "running")):
+        doc = json.dumps({"kind": "claude", "title": i, "cwd": str(p), "repo_id": repoid.key(str(p)), "status": state})
+        on.admin("INSERT INTO jobs (id, kind, state, host, cwd, doc, person, created, ended) VALUES (%s, 'claude', %s, 'h', %s, %s, 've', now(), "
+                 "CASE WHEN %s = 'done' THEN now() END)", (i, state, str(p), doc, state))
+    for who, ids in (("bo", ["j1-free"]), ("ve", ["j1-free", "j2-over", "j3-runs"])):
+        monkeypatch.setattr(store_people, "viewer", lambda who=who: who)
+        assert [j.id for j in jobfind.shown()] == ids and jobfind.resolve().id == ids[-1]
+        assert cli.main(["list"]) == 0
+        out = capsys.readouterr().out
+        assert "free-one" in out and ("secret" in out) is (who == "ve")

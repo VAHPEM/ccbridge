@@ -37,13 +37,14 @@ def refused(person, login, pid=None, approves=False):
     """May the holder of `login` act for `person`; `pid`: and this process, too; `approves`: and is it the window that approves? None: yes; else (status, why)."""
     if not corehome.is_core():
         return _look(login, pid, approves)
+    from . import term_start
     at = boardpeople.terminal(person)
     try:
         if at is None:
             return 503, AWAY
         ask = "" if pid is None else f"?pid={pid:d}" + ("&approves=1" if approves else "")
         st, _, body = boardsock.request("GET", PATH + ask, headers={boardsock.PERSON: person}, login=login,
-                                        timeout=LIMIT, connect=lambda: boardsock.connect(LIMIT, at))
+                                        timeout=LIMIT, connect=lambda: term_start.reach(at, LIMIT))
         doc = json.loads(body)
         if st == 200 and doc == ({"good": person, "approves": True} if approves else {"good": person}):       # an earlier version does not know the question
             return None
@@ -54,13 +55,13 @@ def refused(person, login, pid=None, approves=False):
 
 def answer(person, login, doc):
     """In the core: an answer to a question, whose sender `refused` let through, goes to `person`'s terminal server, which has the queue. -> (status, JSON)"""
-    from . import webask
+    from . import term_start, webask
     at = boardpeople.terminal(person)
     try:
         if at is None:
             return 503, {"error": AWAY}
         st, _, body = boardsock.request("POST", webask.PATH, headers={boardsock.PERSON: person, "Content-Type": "application/json"}, login=login,
-                                        body=json.dumps(doc).encode(), timeout=LIMIT, connect=lambda: boardsock.connect(LIMIT, at))
+                                        body=json.dumps(doc).encode(), timeout=LIMIT, connect=lambda: term_start.reach(at, LIMIT))
         said = json.loads(body)
         return (st, said) if isinstance(said, dict) and st in (200, 400, 401, 409, 413, 500) else (503, {"error": AWAY})
     except (OSError, ValueError, boardsock.NotOwn):

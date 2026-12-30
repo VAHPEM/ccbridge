@@ -9,7 +9,10 @@ The run board's server and page.
 - `write_record`;
 - `connect` proves the board before a byte is sent (the peer's uid is ours, its pid is the record's), else `Stopped` / `NotOwn`;
 - `state`, `wait`;
-- `request`: one HTTP request, never sent twice, no time limit unless named;
+- `request`: one HTTP request, never sent twice, no time limit unless named; when the core has its own account, a person's waits up to `CORE_WAIT` (30 s)
+  while nobody listens (`_reach`: nothing was sent yet); `connect`, `state` and `wait` stay as quick as they were;
+- `graphserver._serve` / `BoardServer.finish`: told to end (SIGTERM) while the core has its own account, a server takes its socket away, answers what it has
+  taken (`LAST`, 10 s; a WebSocket holds nobody up) and ends; with one account it ends at once, as ever;
 - `Stopped` / `NotOwn` = nothing was sent (also when `connect` itself fails with an `OSError`: a dial line that is down), `ConnectionError` / `TimeoutError` = it may have been done;
 - `person(uid)`: the one place that decides who calls.
 - A worker gains nothing: `run` is in `box.SECRET_H` and `worker_sandbox.CCB_NAMES`, `/api/term/*` asks for the login.
@@ -63,7 +66,7 @@ The run board's server and page.
 - the board's side of `/api/term/*`: `webterm.FACTORY` (Stop all, Pause, the machine) is answered here, for the administrator only (403);
 - another person's Stop all and Pause go to their own terminal server; none known: 403 (`NONE`), one of an earlier version: 503 (`OLD`), each a plain sentence;
 - the rest goes byte for byte, WebSocket too, to the socket of the caller's person, never to one named in a request;
-- away: 503 `{"terminal": "down"}`
+- away: 503 `{"terminal": "down"}`, at once unless it is just starting or being replaced (`term_start.reach`)
 
 ## `ccbridge/boardvouch.py`
 
@@ -239,6 +242,48 @@ thread), `plan_views`, `mark` (`me` and each run's `person` in runs.json, with m
 - Folders of one name that `webusage` keeps as one have no id.
 - Tests `tests/test_usage_person.py`
 
+## `ccbridge/people_doc.py`
+
+The People page: `GET /api/people.json?days=1|7|30`, `web/people.js` / `people.css` (`#/people`).
+Rules and numbers in full: docs/design/APP-ONLY.md, "The People page". With one person, or config `people_page` off: 404 and no link.
+
+- `build(root, person, days)`: the administrator gets everybody, any other person their own row; made ahead and kept per reader as Home is (`webapi._page`).
+- `_machines`: the slices, cards and Prometheus on a thread of their own (`machine_local.Kept`), `{"why"}` until the first reading is there.
+- Tests: `tests/test_people_who.py` (who, through the socket, store away), `tests/test_people_page.py` (speed, Chrome).
+
+## `ccbridge/people_tokens.py` / `ccbridge/usage_split.py`
+
+- `gather`: `webusage.annotate` and `usage_people.people` with `into`: the parts themselves; `tokens`, `hours` (the alerts' base), `jobs_of`.
+- `usage_split.Split` hangs on each `webusage._Series`: its parts by model are made when first asked for. A model without a list price: None.
+- Tests: `tests/test_people_numbers.py` (against a count of its own).
+
+## `ccbridge/people_machine.py`
+
+- `began`: when the slice became active, from systemd; its folder's times move.
+- `once`: disk traffic of stacked devices (LVM, encryption, RAID, loop) one time, by `/sys`: the lowest devices listed, less a mirror's copies (a hot spare has none); `MIXED` where it cannot be told.
+- `cgroup`, `cores` (the difference of two looks), `queries` / `ask` (Prometheus, 2 s for all), `use`, `cards`. Every figure is `{"v"}` or `{"v": null, "why"}`.
+- Tests: `tests/test_people_machine.py`, `tests/test_people_scope.py` (a real unit; outside the box), `tests/test_people_edges.py`.
+
+## `ccbridge/people_events.py` / `ccbridge/people_config.py`
+
+- `names`: whose a name in the file is, accounts before ids.
+- `read`: the host's file of sign-ins and grants, as foreign data. `check_config`: the keys `people_*` and `person_*`; apart, because every command reads the config.
+
+## `ccbridge/people_card.py`
+
+- `cards`: the result card per person, repository and goal; what a change was is kept per task by the documents it was made of.
+- `_book`: `reject`, `reopen` and the questions still standing in a decisions book; `_steps_in`: only questions that the administrator answers.
+- Tests: `tests/test_people_results.py`.
+
+## `ccbridge/people_act.py`
+
+- `POST /api/term/people`: worker slots, pause, continue; the board's alone, the administrator's own window alone (`webapproval._refused`).
+- Tests: `tests/test_people_act.py`.
+
+## `ccbridge/people_alerts.py`
+
+- `spikes`, `limits`, `Cards`, `disks`: the four rules; `fresh`: one notice per occurrence; `Round.round` each 60 s, `met` (from `webpeople.mark`) is the gate. Tests: `tests/test_people_alerts.py`.
+
 ## `ccbridge/webread.py`
 
 the run board's file reads (split from `webruns` for the 450-line rule): `JSON_MAX`, `read_json(path, derive)`, `slim_graph` / `read_graph` (a problem's `handed_in`: when its last candidate came, for
@@ -317,7 +362,8 @@ A plan with waves has `waves` ({step: wave}) in plans.json: the page draws the W
 
 - the queue on the board: `Asks(person)`, the one list behind Home, the Plans page, runs.json's `needs` and every count;
 - `goes_on`: does anything of a plan with an open question still go on?
-- `POST /api/term/ask`, answered by the board itself;
+- `POST /api/term/ask`, answered by the board itself; where the core has its own account, by the caller's own terminal server, in the caller's queue alone
+  (each person's questions have their own numbers: a number never reaches another person's question);
 - `refusal(pid)`: may this process act for Ve (also `app dial`)?
 - Section "Questions during a run" in `docs/ARCHITECTURE.md`. Tests `tests/test_askq_ui.py`
 

@@ -211,6 +211,7 @@ None here yet; layout from `eureka_store.py`.
 | `run/board.json` | boardsock | boardsock, boardserver, boarddial, proctree | per start | 150 | rewritten | file: a process's identity, read before a byte is sent |
 | `run/term.json` | boardsock | boardsock, term_start, doctor | per start | 150 | rewritten | file: as `run/board.json`, the terminal server's |
 | `run/person.json` | boardpeople | boardpeople | when this home's person changes | 13 | rewritten | file: whose home this is while the store is away |
+| `run/people-alerts.json` | people_alerts | people_alerts | when an alert of the People page begins or still holds | 200 | rewritten | file: what the administrator was already told (APP-ONLY.md, "The People page"); there from the first time a page saw a second person |
 | `run/paused.json` | store_paused | store_paused | when somebody is paused or let in again | 20 | rewritten | file: who is shut out while the store is away |
 | `run/<name>.lock` | boardsock | - | held while the server lives | 0 | for ever | file: the kernel frees it with the process |
 | `run/<name>.sock` | boardsock | every client of the board | per start | 0 | for ever | file: a socket, no data |
@@ -1158,6 +1159,7 @@ are, and a command needs no database client. The door is not in the box.
 - **Setting it:** in the app (Stop all's dialog, the administrator's board alone) or `ccbridge person ID --pause` (taken back: `--continue`) with the store's password; `store_paused.put` refuses the door, a worker, everybody but the administrator, and to pause the administrator. While it stands: the
   door refuses each new line and each message of an open one (a running job's runner alone goes on, so its end is taken in), the board answers 403 with a plain sentence and cuts open WebSockets, that person's terminal server ends their terminals, shells too,
   and starts none, no job of theirs is claimed, their merges wait. `store_paused.now` is at most 1 s old and is kept in `run/paused.json`, so a board that begins while the store is away holds to it too. Taken back, all of it works again without a restart.
+- **The People page** (APP-ONLY.md, "The People page") reads tasks, jobs, approvals and `ccbridge log` lines as every page does, for its reader; it needs no table, no right and no schema version of its own, and changes slots and the pause through the functions above.
 - **`recover`** judges the jobs of its own host and person alone, and with the switch on it reaches the store through the door; a core that comes up later is waited for (60 s in one pass; the pass after it looks again). A spool file, also one that cannot be read, beats `lost`.
 - **Whose brake** (`brake_people.py`): a job is its row's person's, a detached process its ccbridge home's. Pause, a game, Stop all and Restart all find and stop the caller's own; a game is looked for among the caller's own processes. While core or store is away the
   brake finds the processes of its own home by itself, and what it did waits in the 0600 file. The board shows each reader their own state, and sends another person's Stop all and Pause to that person's own terminal server. The board alone judges who the administrator is; the terminal server of anybody but the first person takes what it is sent. Without a terminal server of their own, or with one of an earlier version, that person reads a plain sentence and nothing is stopped.
@@ -1884,7 +1886,7 @@ The second half (built) does otherwise, or decided:
 |---|---|---|
 | `~/.ccbridge/store/`, `public/`, `mergeq/`, the board's own files and log, the shared part of `config.json` | `/srv/factory/` | `factory`; `public/` readable for all |
 | Ve's checkouts, as the source of the bare copies (the checkouts stay) | `/srv/factory/repos/` | `factory:people` |
-| `/srv/stacks/postgres/data`, `run/`, `dump/`, `/backup/postgres`; the containers' user id | same place | `factory`; `compose.yaml` and the `.conf` files `root`: `store start` is run by the administrator |
+| `/srv/stacks/postgres/data`, `run/`, `dump/`, `/backup/postgres/barman`; the containers' user id | same place | `factory`; `compose.yaml` and the `.conf` files `root`: `store start` is run by the administrator |
 | (new) one deploy key per repository | `/srv/factory/keys/` | `factory`, `0600` |
 | the core's programs: all in Ve's home today, closed to `factory` from now on | `/srv/factory/app/` (below) | `factory`, `0755`: readable for all, writable for no person |
 | his choices, where his notices go | `people.doc` | - |
@@ -1913,7 +1915,7 @@ is not left out: the suite does not start, the batch waits, and the sentence and
 A failure before a migration is saved: the old core opens the door again, nothing changed. After one: the link stays, the door stays shut except for `factory update`, which goes on where it stopped, and the message names the dump. A runner that meets
 a newer core restarts itself; its unit has `KillMode=process`, so jobs and panes go on.
 
-**`factory update --back`** moves the link back only when the old code knows the store's schema version; else it is refused, nothing moves, and the message names both versions and the dump. The way out is a newer version that repairs the fault, or Ve
+**`factory update --back`** moves the link back, to the version that ran before the last update that went through (one that failed does not count), only when the old code knows the store's schema version; else it is refused, nothing moves, and the message names both versions and the dump. After an update that stopped behind its saved migration it is refused with that update's own message and dump. The way out is a newer version that repairs the fault, or Ve
 has the dump loaded (what was written since is lost), then `--back`.
 
 The files are copied and compared by hash, the old ones stay until Ve deletes them. **Back:** stop the services, `switch.sh --back` gives the server's folders to Ve again, start the old board: the database is the same one, nothing is converted. Only
@@ -1934,10 +1936,30 @@ Step by step. The first person is `ve`; ACCOUNT is a Linux account.
 | 7 | first person | gives each deploy key (`switch.sh` prints those of the first copies, `ccbridge factory repo` that of a later one) write access to its repository; until then merges are made and "not pushed" stands in the queue's log | works |
 
 - **How long it stands still:** from step 3 to step 5. In the throwaway machine, whose processor is emulated, 123 s: `factory move` 16 s, `switch.sh` 94 s, the rest is the start. A larger store and more versions of the repositories
-  take longer. The way back took 31 s there.
+  take longer. The way back took 31 s there. With KVM (30 Dec 2026, the quick round): 10 s, of which `switch.sh` 8 s; the way back 3 s.
+- **Counted in an hour of both at work** (30 Dec 2026, KVM, with a restart of the core, an update and its way back, a reboot, work after it): 661 jobs, 0 under the other's login, 0 ends lost, 369 merges, 0 with a wrong
+  author. That hour ran on the tree before its last repairs, and one click in it met a terminal server that was just being replaced (next line). It is run again on the tree that is merged.
+- **While the core starts anew** (3 to 10 s, at each `factory update`) nobody listens, so nothing was sent: a person's command or click waits for it up to 30 s (`boardsock.request`), and the core waits up to 20 s for a person's program, which the
+  update replaces, too (`term_start.reach`). A request that was written is never sent again: "may have been done" is said then.
+  A core or a person's program that is told to end first answers the clicks it has taken, for up to 10 s (`graphserver._serve`); only one that takes longer, or a server that is killed, leaves "may have been done".
 - **Broken off:** `factory move` and `switch.sh` are repeated with the same words. Each says at which step it stopped. Before `switch.sh` gives the server away, `ccbridge factory move --back` is enough.
-- **Back:** `sudo sh deploy/factory/switch.sh --back`, then the first person's `ccbridge factory move --back`. Refused once another person has a task. What the core had goes to `/srv/factory-was-<time>`, for root alone: merges not pushed yet are in there.
+- **Back:** `sudo sh deploy/factory/switch.sh --back`, then the first person's `ccbridge factory move --back`. Refused once another person has a task; before the core was started for the first time nobody else can have one, so a switch that broke off
+  goes back even when the server does not run. Root starts the server with a `.env` and a compose file of its own (user ids, `/backup/postgres/barman`, the first person's `barman.pass` when it is a plain file of theirs) and puts the person's files
+  back only afterwards. What the core had goes to `/srv/factory-was-<time>`, for root alone: merges not pushed yet are in there.
+- **The backup** goes on in `/backup/postgres/barman`. `switch.sh` is refused when the first person's `.env` names another folder: Barman would begin an empty catalogue there. Is that folder missing or a link, Barman is not started, and the script says so.
+  Only `barman/` changes hands; what other parts keep beside it (`products/`, `watch/`) stays the first person's, who goes on writing there. `/backup/postgres` itself is `root`'s meanwhile, `1770` with the first person's own group: they reach the
+  siblings, but cannot put another folder in the place of `barman/`, into which the whole log of the server goes. So that group must be theirs alone, or the switch is refused. The core is given no way through that folder: its unit shows it an
+  empty `/backup/postgres` with `barman/` in it (`TemporaryFileSystem`, `BindPaths`), so it neither lists nor reads the siblings. `--back` puts owner and mode back as `switch.sh` noted them.
+  Something opened that folder again (an older `deploy/products/admin.sh` did, when it was run once more)? `switch.sh` with the same words shuts it, and says so when `barman/` is not the core's any more.
+  **The disk is not mounted:** the core and its daily dump do without it. Barman must not be started then. When the disk was mounted only after the core started, `systemctl restart factory` gives the core its view of `barman/`; nothing in the
+  core needs it today. `--back` without the disk goes through and prints the commands that hand `barman/` over later; a `--back` that broke off and finds the disk on its repeat hands it over itself.
+  A Barman whose image cannot be built or whose container does not start stops neither way: the script says "THE BACKUP WAS NOT STARTED" and the command that starts it; `switch.sh` with the same words tries it again, after `--back` it is
+  the first person's `ccbridge store backup`.
+  **Open:** with the core in its own account nobody takes the daily base backup and the monthly drill by themselves: `store backup` and `store drill` need Docker, which neither the core nor a person has. The log goes on arriving and the daily dump
+  is made, so nothing is lost, but a restore replays ever more log. Until it is built the administrator takes one, and the first person removes the old timers (`ccbridge store timers uninstall`):
+  `sudo docker exec "$(sudo docker ps -q --filter label=com.docker.compose.service=barman)" barman backup --wait store`.
 - **A repository that is private to one person** gets no copy at the core: every account can read the copies and their list. `factory move` leaves it out and says so, `factory repo` is refused, and `repo private` is refused for one that has a copy. With its merge queue off it is merged in its owner's clone, as today.
+  No page, list or "newest job" of another person names it, nor a job in it that has no task (`jobfind.shown`). This is order, not secrecy: who knows a job's id can ask for that job by it.
 - **How a repository is tested** (config `merge_suite`) goes to the core with it: `factory move` takes the first person's settings over, `factory repo` sends that person's command for this one repository, and is refused without one. The core
   keeps it under the repository's id and runs it in the box. `factory repo DIR` again changes it, for the person who handed the repository over; for one that came with `factory move` the administrator changes `/srv/factory/config.json`.
 - **One repository of two people** is one by the address both clones name as `origin` (`repoid`), not by its folder's name.
@@ -1947,6 +1969,10 @@ Step by step. The first person is `ve`; ACCOUNT is a Linux account.
 - **A merge outlives a restart of the core** (`KillMode=process`), so the core's unit has a `/tmp` that lives as long as the processes in it (`TemporaryFileSystem`), not a `PrivateTmp`, which systemd removes at the stop.
 - `/run/factory-people/ACCOUNT/` (`2710 ACCOUNT:factory`) has that person's terminal server; the one folder `/run/factory/people` of 8.1's first design would have let one person remove the other's socket.
 - `public/` stays in each person's home: their own program writes it by the door (`store_public.keep`), the core writes none.
+- **Questions have their own numbers in each home:** the board hands an answer to the terminal server of who sends it, and the number is looked up in that person's queue alone.
+  So it never reaches the question of another person, also when both have one of that number (`tests/test_factory_board.py`; both cases are lines of the trial's attacks).
+- **The People page of the core:** its clicks are judged by the administrator's own terminal server, as an approval is, and written in the administrator's name. Slots, jobs, processor, memory and disk are shown. **Open:** tokens, prices and
+  results of changes are not known there, because the sessions lie in closed homes (the page says so for each person), and its four alerts do not run.
 - The helper `ccb-helper` (`deploy/factory/ccb-helper.py`) reads `/etc/ccb-helper.json` (its first lines say how it looks), which the administrator writes; without it, it refuses all.
 
 **What runs for a person, as built** (28 Dec 2026, step 10 part 2b; nobody installs or starts it yet)
@@ -2157,11 +2183,23 @@ echo /srv/stacks/postgres/data | sudo tee -a /etc/restic-excludes     # keeps th
 
 `/etc/restic-excludes` is the list `/usr/local/sbin/restic-backup` reads; the dump folder beside `data/` stays in the run. `doctor` shows a row while either is missing.
 
-Step 11, from the administrator account, once, and again for each further person (`ID` as in `people`; the script is part of step 10, to be read first):
+Step 11, from the administrator account, once, and again for each further person (`ID` as in `people`; the script is part of step 10, to be read first). **Everybody is named each time**, the first person first; a call that leaves out
+an account that has a place here is refused and names it, because `factory.conf` is written from the accounts of the call:
 
 ```sh
-sudo sh deploy/factory/switch.sh ve=ACCOUNT ID=ACCOUNT
+sudo sh deploy/factory/switch.sh ve=ACCOUNT ID=ACCOUNT [ID=ACCOUNT ...]
 ```
+
+**To take a person out** (not the first one), also when their account is deleted already or came into a forbidden group; until then the script refuses every call, and says these same commands:
+
+```sh
+sudo systemctl stop user@UID.service; sudo gpasswd -d ACCOUNT people      # while the account is there
+sudo rm -rf /var/lib/ccbridge-switch/people.d/ACCOUNT /srv/factory-in/ACCOUNT /run/factory-people/ACCOUNT
+sudo sed -i '\,^d /run/factory-people/ACCOUNT ,d' /etc/tmpfiles.d/factory.conf
+sudo sh deploy/factory/switch.sh ve=ACCOUNT [ID=ACCOUNT ...]              # everybody else
+```
+
+What they handed over and was not merged yet goes with it; their tasks stay in the store.
 
 The accounts are there before: the host's configuration (a repository of its own) makes them, with home `0700`, lingering, sub-ids, a rootless Docker each, the firewall and `ve-admin`. The script makes no account and **refuses one that is
 missing or in `sudo`, `docker`, `libvirt` or `kvm`**. It makes the system user `factory` and the group `people`, puts the accounts in that group only; makes `/srv/factory`; gives away the server's folders as in 5.1; writes `factory.service`

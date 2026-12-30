@@ -331,10 +331,10 @@ def _there(st, name):
 
 def _running(name):
     """What runs on the account now: a job, a pane by its own word, or a pane that is just starting (on which account is not known yet)."""
-    from . import jobs, termsess
+    from . import boardrows, jobs, termsess
     for j in jobs.all_jobs():
         if j.meta.get("account") == name and j.status() in jobs.ACTIVE:
-            return f"job {j.id} runs on {name}"
+            return f"{'a job' if j.id in boardrows.away_jobs() else f'job {j.id}'} runs on {name}"
     for p in sorted(termsess.term_dir().glob("*/lock")):    # held through a whole start; before the look at what runs: a start may end now
         try:
             with open(p, "rb") as fh:

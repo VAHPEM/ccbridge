@@ -2,10 +2,16 @@
 """The seams between the core's account and a person's (docs/design/STORE.md 5.1), as far as one account can show them: which account must hold which
 socket, who the core lets in, where the sockets lie and with which rights, and the spool that a person's program hands in through the door.
 A second account is a user id that `corehome.uid_of` or `boardsock.peer`, replaced here, names; two real ones are in `tests/vm/`."""
+import contextlib
 import json
 import os
 import pwd
+import signal
 import stat
+import subprocess
+import sys
+import threading
+import time
 from pathlib import Path
 
 import pytest
@@ -98,6 +104,186 @@ def test_factory_seams_a_socket_of_the_wrong_account_is_not_believed(home):
             store_door_client._connect(0.0)
     finally:
         s.close()
+
+
+def answering(home, took, late):
+    """The core that listens after `late` seconds, takes each request once and answers it."""
+    def serve():
+        time.sleep(late)
+        s = boardsock.listen("board")
+        try:
+            boardsock.write_record("c", "board")
+            s.settimeout(10)
+            while not took:
+                c, _ = s.accept()
+                with c:
+                    c.settimeout(5)
+                    if got := c.recv(9000):             # `connect` before the record was there sends nothing
+                        took.append(got)
+                        c.sendall(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\n{}")
+        finally:
+            s.close()
+    t = threading.Thread(target=serve)
+    t.start()
+    return t
+
+
+@pytest.fixture
+def person(home, monkeypatch):
+    """This account is a person's, and what listens as the core is believed."""
+    switch(home, MINE)
+    monkeypatch.setattr(corehome, "is_core", lambda: False)
+    return home
+
+
+@pytest.mark.parametrize("left", [False, True])
+def test_factory_seams_a_request_waits_for_the_core_that_starts_anew(person, left):
+    """No socket, or a dead core's: nothing was sent, so the click arrives when the core is back, and once."""
+    if left:
+        boardsock.listen("board").close()
+        assert (person / "run" / "board.sock").exists()
+    took = []
+    t = answering(person, took, 0.6)
+    try:
+        assert boardsock.request("POST", "/api/term/stop", body=b"x", timeout=5)[0] == 200
+    finally:
+        t.join(15)
+    assert len(took) == 1 and took[0].startswith(b"POST /api/term/stop")
+
+
+def test_factory_seams_a_core_that_stays_away_is_named_and_the_quick_ones_stay_quick(person, monkeypatch):
+    monkeypatch.setattr(boardsock, "CORE_WAIT", 0.5)
+    began = time.monotonic()
+    with pytest.raises(boardsock.Stopped, match="core is not running.*ccbridge factory status") as e:
+        boardsock.request("POST", "/x")
+    assert time.monotonic() - began >= 0.5 and "ccbridge serve" not in str(e.value)
+    monkeypatch.setattr(boardsock, "CORE_WAIT", 60.0)
+    began = time.monotonic()
+    assert boardsock.state() is None
+    with pytest.raises(boardsock.Stopped):
+        boardsock.connect()
+    assert time.monotonic() - began < 20
+    with pytest.raises(store.Down, match="ccbridge factory status"):
+        store_door_client._connect(0.0)
+
+
+def test_factory_seams_the_instant_before_the_socket_is_opened_up_counts_from_itself(person, monkeypatch):
+    """The core is away longer than SETTLE, then its socket is there but not yet for the group, then it answers. One that stays shut is told soon."""
+    monkeypatch.setattr(boardsock, "SETTLE", 0.3)
+    began, line = time.monotonic(), object()
+
+    def connect():
+        gone = time.monotonic() - began
+        if gone < 0.6:
+            raise boardsock.Stopped("away")
+        if gone < 0.75:
+            raise boardsock.Barred("shut")
+        return line
+    monkeypatch.setattr(boardsock, "connect", connect)
+    assert boardsock._reach() is line
+
+    def shut():
+        raise boardsock.Barred("shut")
+    monkeypatch.setattr(boardsock, "connect", shut)
+    began = time.monotonic()
+    with pytest.raises(boardsock.Barred):
+        boardsock._reach()
+    assert 0.3 <= time.monotonic() - began < 10
+
+
+SLOW_SERVER = """import sys, time
+from ccbridge import graphserver
+
+class S(graphserver.BoardServer):
+    def caller(self, uid):
+        return "ve"
+
+class H(graphserver.Handler):
+    code, server_class = "c", S
+    def do_POST(self):
+        print("in", flush=True)
+        time.sleep(float(self.path[1:]))
+        self.send_response(200)
+        self.send_header("Content-Length", "2")
+        self.end_headers()
+        self.wfile.write(b"{}")
+
+graphserver.LAST = float(sys.argv[1])
+graphserver.run(H, lambda: None)
+"""
+
+
+@pytest.mark.parametrize("core, last, right", [(MINE, 30.0, True), (MINE, 0.2, False), ("", 30.0, False)])
+def test_factory_seams_a_server_that_is_told_to_end_answers_what_it_has_taken(home, core, last, right):
+    """`factory update` and a restart of the core meet people's clicks: one under way gets its answer, a stream holds nobody up, a new one is not taken in.
+    A click that takes too long is cut off, and with one account everything is as it was."""
+    if core:
+        switch(home, core)
+    p = subprocess.Popen([sys.executable, "-c", SLOW_SERVER, str(last)], stdout=subprocess.PIPE, text=True, cwd=str(config.repo_root()),
+                         env=dict(os.environ, PYTHONPATH=str(config.repo_root())))
+    got, stream = [], None
+
+    def click():
+        try:
+            got.append(boardsock.request("POST", "/2", timeout=30)[0])
+        except ConnectionError as e:
+            got.append(str(e))
+    t = threading.Thread(target=click)
+    try:
+        boardsock.wait(30)
+        stream = boardsock.connect()
+        stream.sendall(b"POST /60 HTTP/1.1\r\nHost: x\r\nUpgrade: websocket\r\nContent-Length: 0\r\n\r\n")
+        assert p.stdout.readline() == "in\n"
+        t.start()
+        assert p.stdout.readline() == "in\n"
+        p.send_signal(signal.SIGTERM)
+        if right:
+            end = time.monotonic() + 10
+            while boardsock.path().exists() and time.monotonic() < end:
+                time.sleep(0.02)
+            assert p.poll() is None and not got
+            with pytest.raises(boardsock.Stopped):                      # nothing was sent: whoever clicks now waits for the next one
+                boardsock.connect()
+        t.join(30)
+        assert p.wait(20) == -signal.SIGTERM
+        assert got == [200] if right else "may have been done" in got[0]
+    finally:
+        if stream:
+            stream.close()
+        p.kill()
+        p.wait()
+        p.stdout.close()
+
+
+def test_factory_seams_a_home_with_its_own_board_does_not_wait(home):
+    began = time.monotonic()
+    with pytest.raises(boardsock.Stopped, match="ccbridge serve"):
+        boardsock.request("GET", "/x")
+    assert time.monotonic() - began < 20
+
+
+def test_factory_seams_a_request_that_was_written_is_never_sent_again(person):
+    """The core ends after it read the request: it may have done it."""
+    s, took = boardsock.listen("board"), []
+    boardsock.write_record("c", "board")
+
+    def serve():
+        s.settimeout(5)
+        with contextlib.suppress(OSError):
+            while True:
+                c, _ = s.accept()
+                with c:
+                    took.append(c.recv(9000))
+                s.settimeout(1)
+    t = threading.Thread(target=serve)
+    t.start()
+    try:
+        with pytest.raises(ConnectionError, match="may have been done"):
+            boardsock.request("POST", "/x", timeout=5)
+    finally:
+        t.join(15)
+        s.close()
+    assert len(took) == 1
 
 
 def test_factory_seams_a_terminal_server_believes_the_core_alone(home, monkeypatch):

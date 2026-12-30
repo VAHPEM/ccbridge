@@ -13,6 +13,7 @@ from pathlib import Path
 PEOPLE = {"ve": "anna", "bo": "bert"}                   # person -> Linux account
 MAIL = {"ve": "anna@example.invalid", "bo": "bert@example.invalid"}
 TRIAL, RESULT, WITNESS = Path("/root/trial"), Path("/root/result.json"), Path("/var/trial")
+SOCKETS = Path("/root/sockets-before.json")             # what could be connected to before anything of ccbridge's was in the machine
 SRV, SLOW = Path("/srv/factory"), int(os.environ.get("SLOW") or 1)
 
 
@@ -70,6 +71,14 @@ def core(code, *args):
 def rows(sql):
     """Rows of the store, read as the core."""
     return core("import json,sys\nfrom ccbridge import store, store_door_switch\nwith store_door_switch.core_thread(), store.reader() as r:\n    print(json.dumps(r.all(sys.argv[1]), default=str))", sql)
+
+
+def sockets():
+    """Every Unix socket that has a file, and every one without that listens (`@name`)."""
+    with open("/proc/net/unix", encoding="utf-8") as fh:
+        rows_ = [ln.split() for ln in fh]
+    found = {r[-1] for r in rows_ if r[-1].startswith("@") and r[3] == "00010000"}
+    return found | set(run(["find", "/", "-path", "/proc", "-prune", "-o", "-type", "s", "-print"]).stdout.splitlines())
 
 
 def result(**more):

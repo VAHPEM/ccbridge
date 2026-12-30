@@ -11,11 +11,13 @@ code differs from the checkout's).
 Request log (review R1 F2): `log_message` never writes a query string (every `?...` is cut), and the log file
 `ensure_server` opens is 0600 (`open_log`, which also fixes the mode of an existing file).
 Standard library only."""
+import contextlib
 import hashlib
 import http.server
 import os
 import re
 import selectors
+import signal
 import socket
 import sys
 import threading
@@ -127,6 +129,12 @@ class Handler(http.server.BaseHTTPRequestHandler):
         self.person = person
         super().__init__(request, client_address, server)         # answers the whole connection
 
+    def parse_request(self):
+        good = super().parse_request()
+        if good and self.headers.get("Upgrade"):
+            self.server.answered(self.connection)                 # a WebSocket lasts as long as its page
+        return good
+
     def log_message(self, format, *args):  # noqa: A002 - BaseHTTPRequestHandler's signature
         # never a query string (it may hold a secret): the request line, an error's text, anything
         sys.stderr.write(scrub("%s - - [%s] %s" % (self.address_string(), self.log_date_time_string(),
@@ -217,6 +225,47 @@ class BoardServer(http.server.ThreadingHTTPServer):
         self.socket.close()
         self.socket = listening
         self.server_name, self.server_port = "local", 0
+        self._open, self._changed = set(), threading.Condition()       # connections whose one request is not answered yet
+
+    def process_request(self, request, client_address):
+        with self._changed:
+            self._open.add(request)
+        try:
+            super().process_request(request, client_address)
+        except BaseException:
+            self.answered(request)
+            raise
+
+    def process_request_thread(self, request, client_address):
+        try:
+            super().process_request_thread(request, client_address)
+        finally:
+            self.answered(request)
+
+    def answered(self, request):
+        """Nobody waits for the end of `request` any more: it is over, or it is a stream."""
+        with self._changed:
+            self._open.discard(request)
+            self._changed.notify_all()
+
+    def finish(self, name, seconds):
+        """The last act of a server that is told to end: no new connection gets in, and each one that did gets its answer, for at most `seconds`.
+        Its lock is held until the process ends, so the socket's path is still its own."""
+        from . import boardsock
+        with contextlib.suppress(OSError):
+            os.unlink(boardsock.path(name))
+        self.socket.setblocking(False)
+        while True:
+            try:
+                request, address = self.get_request()
+            except OSError:                                             # the queue is empty
+                break
+            try:
+                self.process_request(request, address)
+            except Exception:                                           # no thread to be had: as `socketserver`, it costs this one alone
+                self.shutdown_request(request)
+        with self._changed:
+            self._changed.wait_for(lambda: not self._open, seconds)
 
     def server_bind(self):
         """Bound by `boardsock.listen`; the inherited one looks up a host name."""
@@ -286,7 +335,7 @@ def _socket_loop(handler, listening):
             srv.handle_error(c, ("local", 0))
             srv.shutdown_request(c)
     if srv:
-        srv.serve_forever()
+        _serve(srv, handler.socket_name)
 
 
 def _until_recorded(handler, listening, sel):
@@ -309,6 +358,23 @@ def _until_recorded(handler, listening, sel):
 
 
 SOCKET_RETRY = 5.0
+LAST = 10.0           # s that a server which is told to end gives the requests it has taken
+
+
+def _serve(srv, name):
+    """Until the process ends. Where the core has its own account, a unit starts it and each person's program anew while people click
+    (`factory update`): SIGTERM lets the requests under way end first, and then ends the process as it always does."""
+    from . import corehome
+    if not corehome.account() or threading.current_thread() is not threading.main_thread():
+        return srv.serve_forever()
+
+    def told(*_):
+        threading.Thread(target=srv.shutdown, daemon=True).start()      # it waits for the loop, which this thread runs
+    signal.signal(signal.SIGTERM, told)
+    srv.serve_forever()
+    srv.finish(name, LAST)
+    signal.signal(signal.SIGTERM, signal.SIG_DFL)
+    os.kill(os.getpid(), signal.SIGTERM)
 
 
 @store_door_switch.as_core
@@ -317,7 +383,7 @@ def serve(root, web_dir=None):
     sys.setswitchinterval(SWITCH)
 
     def loops():
-        from . import boardsock, corehome, pause_step, recover, store, term_start
+        from . import boardsock, corehome, pause_step, people_alerts, recover, store, term_start
         if store.enabled():
             from . import store_live
             store_live.start()                    # the spool each second, `LISTEN`, public/*.json: this server's alone, not the terminal server's
@@ -327,6 +393,7 @@ def serve(root, web_dir=None):
             return
         term_start.watch(root, handler.code, boardsock.take_start()["by"])      # the terminal server: panes, their loops and notices
         pause_step.start_loop()                   # a pause whose step stands still goes on
+        people_alerts.start_loop()                # more than one person: the administrator's four alerts
         recover.spawn_boot()                      # after a restart of the machine: the jobs it lost resume, once
     run(handler, loops)
 
@@ -341,7 +408,7 @@ def run(handler, loops):
         raise SystemExit(f"not started: {e}") from None
     loops()
     if local:
-        local.serve_forever()
+        _serve(local, handler.socket_name)
     else:
         _socket_loop(handler, listening)
 

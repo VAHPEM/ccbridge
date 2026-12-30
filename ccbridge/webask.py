@@ -202,12 +202,14 @@ def refusal(pid):
 
 
 # --- the answer -----------------------------------------------------------------------------------------------------
-def _said(qid, err):
-    """(why the question `qid` takes no answer, its state): in the page's words when it is not open any more, else `err`'s own."""
+def _said(qid, err, person):
+    """(why the question `qid` takes no answer, its state): in the page's words when it is not open any more, else `err`'s own. With an account for
+    each person a number is looked up in `person`'s own queue alone, and one that is not there is not theirs."""
     try:
         q = askq.get(qid)
     except (OrchestratorError, OSError, ValueError):
-        return str(err), None
+        own = corehome.is_person() and "there is no question" in str(err)
+        return f"{err} of {person}'s: a question of another person is theirs alone to answer" if own else str(err), None
     if q["state"] == askq_file.WITHDRAWN:
         return f"{q['id']} was withdrawn" + (f": {q['why']}" if q.get("why") else "") + ". Nothing was sent.", q["state"]
     if q["state"] != askq_file.OPEN:
@@ -281,7 +283,7 @@ def take(person, doc):
     try:
         e = askq.board_answer(doc["id"], doc.get("choice", []), doc.get("words", ""), person)
     except OrchestratorError as err:
-        text, state = _said(doc["id"], err)
+        text, state = _said(doc["id"], err, person)
         return 409, {"error": text, "state": state}
     except (OSError, ValueError) as err:
         return 500, {"error": f"the answer was not written: {type(err).__name__}"}

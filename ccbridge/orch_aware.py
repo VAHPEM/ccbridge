@@ -45,7 +45,7 @@ def gather(now=None, keep=None):
     """-> [entry dict], alive ones first, then by identity. `keep` (a dict) gets this call's tasks by id (`tasks`),
     holders (`held`) and queued tasks (`queued`), for a caller that needs more of them (`who`)."""
     now = time.time() if now is None else now
-    st = orch_comm.statuses()
+    st = orch_comm.shown_statuses()
     live = orch_ident.live_panes()
     with jobs.ps_snapshot():
         ts = tasks.all_tasks()
@@ -63,7 +63,7 @@ def gather(now=None, keep=None):
         keep.update(tasks={t.id: t for t in ts}, held=held, queued=queued)
     merging = _merge_entries()
     orphan = _orphans(now)
-    names = {k for k, v in st.items() if now - float(v.get("last_seen") or 0) <= SEEN_WINDOW} | set(owned)
+    names = {k for k, v in st.items() if now - float(v.get("last_seen") or 0) <= SEEN_WINDOW and not v.get("closed")} | set(owned)
     names.discard(orch_ident.UNKNOWN)
     out = []
     for me in names:
@@ -181,8 +181,8 @@ def text(entries, me=None, now=None):
 def summary(me=None, now=None):
     """The board's one line: `orchestrators: A, B (alive) ...; you: X, N unread`."""
     now = time.time() if now is None else now
-    st, live = orch_comm.statuses(), orch_ident.live_panes()
-    active = sorted(k for k, v in st.items() if k != orch_ident.UNKNOWN and (
+    st, live = orch_comm.shown_statuses(), orch_ident.live_panes()
+    active = sorted(k for k, v in st.items() if k != orch_ident.UNKNOWN and not v.get("closed") and (
         k in live if not orch_ident.is_app(k) else now - float(v.get("last_seen") or 0) <= APP_ALIVE))
     active += sorted(k for k in live if k not in active)
     line = "orchestrators: " + (", ".join(active) if active else "none active")

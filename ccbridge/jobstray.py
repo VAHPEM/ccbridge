@@ -250,9 +250,9 @@ def leftovers(last=50, starts=None):
     process (pid AND start), ONE entry per process with every job that listed it (a daemon started while two jobs
     ran is listed by both: one entry, jobs [A, B]). `starts`: {pid: start text} (default: the board's snapshot or
     one `ps`). A job still running is skipped (its sweep has not decided yet)."""
-    from . import jobs
+    from . import jobfind, jobs
     found = {}
-    for j in jobs.all_jobs()[-last:]:
+    for j in jobfind.shown()[-last:]:
         meta = j.meta
         stray = meta.get("stray")
         if not stray or meta.get("status") in ("running", "starting"):
@@ -293,8 +293,8 @@ def attribute(entries, envs=None, tags=None):
     if envs is None:
         envs = environments()
     if tags is None:
-        from . import jobs
-        tags = {j.meta.get("kill_tag"): j.id for j in jobs.all_jobs() if j.meta.get("kill_tag")}
+        from . import jobfind
+        tags = {j.meta.get("kill_tag"): j.id for j in jobfind.shown() if j.meta.get("kill_tag")}
     for e in entries:
         st, env = (envs or {}).get(e["pid"], (None, None))
         if envs is None or st != e["start"] or env is None:

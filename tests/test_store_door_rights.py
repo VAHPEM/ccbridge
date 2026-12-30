@@ -102,6 +102,16 @@ def give(plan, to, by):
         return store_people.give(tx, plan, to, by)
 
 
+def test_store_door_rights_each_name_in_the_one_status_document_is_its_persons(two):
+    """What the chats and panes of everybody say of themselves is one document: an entry belongs to whose name it has."""
+    store_kv.change("orch.status", lambda d: {"app:trial": {"text": "first"}})
+    with two():
+        with pytest.raises(store.StoreError, match="is ve's, this caller works for bo"):
+            store_kv.change("orch.status", lambda d: dict(d, **{"app:trial": {"text": "mine"}}))
+        store_kv.change("orch.status", lambda d: dict(d, **{"bo:app:trial": {"text": "mine"}}))
+    assert {k: v["text"] for k, v in store_kv.read("orch.status").items()} == {"app:trial": "first", "bo:app:trial": "mine"}
+
+
 def test_store_door_rights_what_the_client_checked_does_not_matter(two, tmp_path, monkeypatch):
     """The refusal is the core's: a client that names itself another, says it checked, or sends the call by hand gets the same."""
     t = tasks.new_task("task", repo=str(tmp_path))

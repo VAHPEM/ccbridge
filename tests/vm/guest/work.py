@@ -9,13 +9,14 @@ import threading
 import time
 import traceback
 
-from common import MAIL, PEOPLE, SRV, WITNESS, Fault, ccb, home, main, result, rows, run, say, wait
+from common import MAIL, PEOPLE, SLOW, SRV, WITNESS, Fault, ccb, home, main, result, rows, run, say, wait
 
 GIVEN = ["--model", "sonnet", "--model-why", "the trial's stand-in answers"]
 ENDED = ("done", "abandoned")
 BOARD = """import json, sys
 from ccbridge import boardsock, termauth
 login = termauth.new_login(ttl=600)
+boardsock.CORE_WAIT *= int(sys.argv[4])              # an emulated machine starts the core as many times slower
 st, _, body = boardsock.request(sys.argv[1], sys.argv[2], body=sys.argv[3].encode(), login=login, timeout=120, headers={"Content-Type": "application/json"})
 print(json.dumps([st, json.loads(body)]))"""
 free = {p: threading.Event() for p in PEOPLE}           # clear: this person is stopped or paused, nothing new is asked
@@ -30,8 +31,8 @@ def note(text):
 
 
 def board(person, method, path, **doc):
-    """A request to the board as that person's app sends it. -> (status, JSON)"""
-    got = run(["/usr/bin/python3", "-c", BOARD, method, path, json.dumps(doc) if doc else ""], PEOPLE[person], SRV / "app/ccbridge", check=True, limit=180)
+    """A request to the board as that person's app sends it, once. -> (status, JSON). While the core starts anew it is `boardsock.request` that waits."""
+    got = run(["/usr/bin/python3", "-c", BOARD, method, path, json.dumps(doc) if doc else "", str(SLOW)], PEOPLE[person], SRV / "app/ccbridge", check=True, limit=180)
     return tuple(json.loads(got.stdout))
 
 
@@ -126,6 +127,8 @@ def question(person, n):
 
 def pane(person):
     st, doc = board(person, "GET", "/api/term/repos")
+    if st != 200:
+        raise Fault(f"{person}'s page has no list of repositories: {st} {doc}")
     key = next(r["key"] for r in doc["repos"] if r["name"] == "shared")
     st, doc = board(person, "POST", "/api/term/start", repo=key, pane=1)
     if st != 200:

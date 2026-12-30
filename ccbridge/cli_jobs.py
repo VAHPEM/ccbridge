@@ -7,7 +7,7 @@ import os
 import sys
 import uuid
 
-from . import billing, config, desk, digest, eureka_guard, jobs, localmodel, model_table, orchestrator, resources, tasks, untrusted, view
+from . import billing, config, desk, digest, eureka_guard, jobfind, jobs, localmodel, model_table, orchestrator, resources, tasks, untrusted, view
 from .orchestrator import OperationFailed, OrchestratorError
 from .runner import beacon_command, beacon_env, claude_command, display_command
 from .cli_base import (
@@ -369,7 +369,7 @@ def cmd_stop(args):
 
 
 def cmd_list(args):
-    rows = jobs.all_jobs()[-args.n:]
+    rows = jobfind.shown()[-args.n:]
     if not rows:
         print("no jobs yet")
         return 0

@@ -301,7 +301,8 @@ status line and digest / live viewer and the Terminal window (`window_script`: v
 
 ## `ccbridge/jobfind.py` / `ccbridge/jobstop.py`
 
-- behind `jobs`: `resolve`, `spawn_runner` (`jobs.spawn_runner`), `state(jid)` (`webruns.job_state`, from the row when config `store` is on), `changed(since)` for the news;
+- behind `jobs`: `resolve`, `shown` (the jobs on this person's lists: every command that lists or picks jobs uses it),
+  `spawn_runner` (`jobs.spawn_runner`), `state(jid)` (`webruns.job_state`, from the row when config `store` is on), `changed(since)` for the news;
 - `give_up` (store on: a start that broke while the server was away; the file `start.failed`, which ends `starter_alive`), `chain` (the jobs a resumed one goes on from);
 - `jobstop.stop` (`jobs.stop`): the request in the job's record first, then the signals
 

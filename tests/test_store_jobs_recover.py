@@ -43,12 +43,22 @@ def cut(env, t, ended_ago=13.0, why="interrupted", where="result", stop_requeste
     return j
 
 
+def terminated(env, t, code=-15, why="", ended_ago=13.0, stop_requested=False):
+    """`test_recover_interrupted.terminated`, through `Job`: the runner records one end, and an end is never changed."""
+    j = lost(env, t)
+    if stop_requested:
+        j.ask_stop()
+    j.end("failed", {"status": "failed", "exit_code": code, "why": why}, exit_code=code, ended_ts=env["boot"] - ended_ago)
+    return j
+
+
 @pytest.fixture
 def env(files_env, monkeypatch):  # noqa: F811
     db = store_both.turn_on(str(config.home()))
     monkeypatch.setattr(orch_base, "refuse_inside_worker", lambda: None)
     monkeypatch.setattr(box, "on", lambda cfg=None: False)
     monkeypatch.setattr(interrupted, "cut", cut)
+    monkeypatch.setattr(interrupted, "terminated", terminated)
     store_tasks._passed.clear()
     files_env.update(db=db, cfg=dict(files_env["cfg"], store="on"))
     yield files_env

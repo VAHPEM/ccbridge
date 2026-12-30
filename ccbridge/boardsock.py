@@ -28,6 +28,7 @@ LOGIN = "X-CCB-Login"                                              # the header 
 PERSON = "X-CCB-Person"            # from the board to a terminal server alone: whose request it hands on (`boardforward`)
 LINUX_ONLY = "Linux only: the run board and its app do not exist on this system."
 SETTLE = 0.5            # s that `connect` gives a board which listens but is not recorded yet
+CORE_WAIT = 30.0        # s that a person's `request` waits for the core while it starts anew (3 to 10 s, measured)
 STATE_WAIT = 2.0        # s that `state` waits for a board that takes no connection
 LOCK_WAIT = 1.0         # s that `listen` tries: `let_go` of another process holds the lock for an instant
 _started = {}           # what the starter said, taken out of the environment once
@@ -43,6 +44,10 @@ class Stopped(NotOwn):
 
 class Unrecorded(NotOwn):
     """Our account's process listens, but the record does not name it (it just starts, or the disk is full)."""
+
+
+class Barred(NotOwn):
+    """The socket is there, but not for this account: for good, or for the instant between the core's bind and `_open_up`."""
 
 
 class Busy(Exception):
@@ -76,6 +81,12 @@ def run_dir():
 def path(name="board"):
     """The socket of the server `name` of this home; a `Path` (`boardpeople.terminals`: maybe another home's) stays as it is."""
     return name if isinstance(name, Path) else corehome.socket(name) or run_dir() / f"{name}.sock"
+
+
+def _stopped(name="board"):
+    if corehome.account() and not isinstance(name, Path) and name in corehome.SHARED:
+        return Stopped("The core is not running: `ccbridge factory status` says more, and the administrator starts it.")
+    return Stopped("No ccbridge board runs: start it with `ccbridge serve`.")
 
 
 def _shared(name):
@@ -200,7 +211,7 @@ def _open(timeout, name):
             return s
         except (FileNotFoundError, ConnectionRefusedError):
             s.close()
-            raise Stopped("No ccbridge board runs: start it with `ccbridge serve`.") from None
+            raise _stopped(name) from None
         except (BlockingIOError, InterruptedError, TimeoutError, socket.timeout):
             s.close()
             if end is not None and time.monotonic() >= end:
@@ -209,7 +220,7 @@ def _open(timeout, name):
             time.sleep(0.02)
         except OSError as e:
             s.close()
-            raise NotOwn(f"The board's socket {path(name)} cannot be opened: {e.strerror or e}.") from None
+            raise (Barred if isinstance(e, PermissionError) else NotOwn)(f"The board's socket {path(name)} cannot be opened: {e.strerror or e}.") from None
         except BaseException:
             s.close()
             raise
@@ -244,6 +255,23 @@ def connect(timeout=30.0, name="board"):
     return _prove(timeout, name)[0]
 
 
+def _reach():
+    """`connect()` for `request`. When the core has its own account, a person cannot start it: while nobody listens there (an update, a
+    restart) nothing was sent, so it is asked again for `CORE_WAIT`."""
+    if not corehome.is_person():
+        return connect()
+    began, barred = time.monotonic(), None               # `barred`: since when the socket is there and shut, which the instant before may not have been
+    while True:
+        try:
+            return connect()
+        except (Stopped, Unrecorded, Barred) as e:
+            now = time.monotonic()
+            barred = (barred or now) if isinstance(e, Barred) else None
+            if now - began >= CORE_WAIT or barred and now - barred >= SETTLE:
+                raise
+        time.sleep(0.1)
+
+
 def state(name="board"):
     """-> the record of the proven, running board; None: stopped. NotOwn: something else, or not recorded."""
     try:
@@ -262,7 +290,7 @@ def wait(seconds=10.0, name="board"):
             rec = state(name)
             if rec is not None:
                 return rec
-            why = Stopped("No ccbridge board runs: start it with `ccbridge serve`.")
+            why = _stopped(name)
         except Unrecorded as e:
             why = e
         if time.monotonic() >= end:
@@ -279,14 +307,14 @@ class _Connection(http.client.HTTPConnection):
         raise ConnectionError("the connection to the board ended")
 
 
-def request(method, path, headers=None, body=b"", login=None, timeout=None, connect=connect):
+def request(method, path, headers=None, body=b"", login=None, timeout=None, connect=None):
     """One HTTP request on one new connection, never sent twice -> (status, [(name, value)], body).
-    `timeout`: seconds without a byte of the answer, then TimeoutError; None: no limit (`connect` keeps its own).
+    `timeout`: seconds without a byte of the answer, then TimeoutError; None: no limit (`connect` keeps its own; None: `_reach`).
     Stopped / NotOwn: nothing was sent. ConnectionError: it was sent, and the connection ended before the whole answer,
     so the board may have done it. `login`: a value of `termauth.new_login`."""
     given = dict(headers or {}, **({LOGIN: login} if login else {}))
     try:
-        sock = connect()
+        sock = (connect or _reach)()
     except OSError as e:                             # `boarddial.Client.connect`: its line is down, too many streams
         raise NotOwn(f"No connection to the board ({e}): nothing was sent.") from e
     try:

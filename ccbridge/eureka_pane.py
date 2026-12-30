@@ -248,9 +248,9 @@ def _http(method, path, login, body=None):
 
 def _prove(what):
     """Own board, or PaneError: asked before a login is made. `ensure_server` has waited for the start already."""
-    from . import boardsock
+    from . import boardsock, corehome
     try:
-        boardsock.wait(2.0)
+        boardsock.wait(boardsock.CORE_WAIT if corehome.is_person() else 2.0)
     except boardsock.NotOwn as e:
         raise PaneError(str(e) + (f" ({what})" if what and what != "already running" else "")) from e
 

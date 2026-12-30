@@ -170,6 +170,89 @@ def test_factory_update_back(w):
     assert fu.running() == newer and shut() is None
 
 
+@pytest.mark.parametrize("fail", ["ready", "migrate"])
+def test_factory_update_a_failed_one_leaves_the_way_back(w, fail):
+    first, second = w.commits[0], w.merge(6)
+    assert w.order("update")["ok"] and w.schema == 6
+    dump = fu.state()["dump"]
+    w.merge(7)
+    w.fail = fail
+    assert "nothing was changed" in w.order("update")["text"]
+    assert (fu.state()["was"], fu.state()["dump"], fu.running()) == (first, dump, second)
+    assert dump in w.order("back")["text"]                  # refused, and it names the dump that fits the version before
+    w.knows[first] = (5, 6)
+    assert w.order("back")["ok"] and fu.running() == first
+
+
+def test_factory_update_the_core_dies_after_the_link_moved(w, monkeypatch):
+    first, second = w.commits[0], w.merge(5)
+    assert w.order("update")["ok"]
+    third = w.merge(5)
+
+    def dies():
+        raise Ended()
+    with monkeypatch.context() as c:
+        c.setattr(fu, "_moved", dies)
+        w.n += 1
+        (w.top / "in" / "anna" / "update.json").write_text(json.dumps({"op": "update", "n": str(w.n)}))
+        with pytest.raises(Ended):
+            fu.look()
+    assert fu.running() == third and fu.state()["was"] == first
+    fu.settle()
+    assert fu.state()["step"] == "done" and fu.state()["was"] == second and shut() is None
+    assert w.order("back")["ok"] and fu.running() == second
+
+
+def test_factory_update_back_names_the_dump_of_the_update_that_is_open(w):
+    w.merge(6)
+    assert w.order("update")["ok"]
+    older = fu.state()["dump"]
+    third = w.merge(7)
+    w.fail = "look"
+    said = w.order("update")["text"]
+    newest = str(next(w.home.glob("before-update-v6-*.dump")))
+    a = w.order("back")
+    assert not a["ok"] and newest in said and newest in a["text"] and older not in a["text"] and "factory update" in shut()
+    w.fail = None
+    assert w.order("update")["ok"] and fu.running() == third
+
+
+@pytest.mark.parametrize("moved", [True, False])
+def test_factory_update_the_core_dies_in_the_way_back(w, monkeypatch, moved):
+    first, second = w.commits[0], w.merge(5)
+    assert w.order("update")["ok"]
+    real = fu._link
+
+    def dies(commit):
+        if moved:
+            real(commit)
+        raise Ended()
+    with monkeypatch.context() as c:
+        c.setattr(fu, "_link", dies)
+        w.order("back")                                     # with the core's start after it
+    st = fu.state()
+    if moved:
+        assert (st["step"], st["to"], st["was"], fu.running()) == ("done", first, second, first)
+        assert w.order("back")["ok"] and fu.running() == second
+    else:
+        assert (st["step"], st["was"], fu.running()) == ("failed", first, second) and "way back stopped, nothing was changed" in st["error"]
+        assert w.order("back")["ok"] and fu.running() == first
+    assert shut() is None
+
+
+def test_factory_update_a_link_that_cannot_move_on_the_way_back(w, monkeypatch):
+    first, second = w.commits[0], w.merge(5)
+    assert w.order("update")["ok"]
+
+    def full(commit):
+        raise OSError(28, "No space left on device")
+    with monkeypatch.context() as c:
+        c.setattr(fu, "_link", full)
+        a = w.order("back")
+    assert not a["ok"] and "nothing was changed" in a["text"] and fu.running() == second and fu.state()["step"] == "failed"
+    assert w.order("back")["ok"] and fu.running() == first
+
+
 def test_factory_update_only_the_first_person_and_each_order_once(w):
     w.merge(5)
     w.order("update", who="bert")

@@ -1,7 +1,7 @@
 #!/usr/bin/python3
 # -*- coding: utf-8 -*-
 """The trial's stand-in for Claude Code (installed under its name in the machine): writes down who runs it, then is `tests/fake_claude.py`. Without a
-prompt it is a pane's: it stays until it is ended. `--help` (does this version know a flag? `autocompact`) opens no session: it answers and ends."""
+prompt it is a pane's: it stays until it is ended. A prompt with TOKENS: the session has a transcript that says what it used, as the real one's. `--help` (does this version know a flag? `autocompact`) opens no session: it answers and ends."""
 import runpy
 import sys
 import time
@@ -19,5 +19,7 @@ if "-p" not in sys.argv:
     print("stand-in: ready", flush=True)
     while True:
         time.sleep(1)
+if "TOKENS" in sys.argv[sys.argv.index("-p") + 1] and "--session-id" in sys.argv:
+    witness.transcript(sys.argv[sys.argv.index("--session-id") + 1])
 sys.argv[0] = f"{LIB}/fake_claude.py"
 runpy.run_path(sys.argv[0], run_name="__main__")

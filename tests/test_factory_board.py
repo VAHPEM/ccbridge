@@ -2,11 +2,14 @@
 """The board of a core that has an account of its own (`boardvouch`): it has nobody's logins and sees nobody's processes, so the caller's own terminal
 server says who asks; the administrator's Stop all goes to their terminal server; "pause this person" and the slots alone are done in the core."""
 import json
+import os
+import threading
+import time
 from unittest import mock
 
 from two_people import TwoPeople
 
-from ccbridge import boardpeople, boardvouch, corehome, orch_base, store_paused, term_server, termauth, webapproval, webask, webterm, webterm_control
+from ccbridge import boardpeople, boardsock, boardvouch, corehome, orch_base, people_act, store_paused, store_people, term_server, term_start, termauth, webapproval, webask, webterm, webterm_control
 
 
 class Core(TwoPeople):
@@ -56,6 +59,28 @@ class Core(TwoPeople):
             self.assertEqual(self.ask(who, boardvouch.PATH)[0], 404)
             self.assertEqual(self.ask(who, term_server.WAITING)[0], 404)
 
+    def test_factory_board_a_persons_program_that_is_being_replaced_is_waited_for(self):
+        """`factory update` starts the core and then each person's program anew: the click arrives a little later. One that is away is said to be at once."""
+        sock = self.hers / "run" / "term.sock"
+        away = sock.with_name("away")
+        with mock.patch.dict(term_start._met, clear=True), mock.patch.object(term_start, "_began", time.monotonic()):
+            for path, method in ((webterm.CONTROL, "GET"), (boardvouch.PATH, "vouch")):         # what goes on to it, and what the core asks it
+                sock.rename(away)
+                back = threading.Timer(1.0, away.rename, (sock,))
+                back.start()
+                if method == "vouch":
+                    self.assertIsNone(boardvouch.refused("ana", self.her_login))
+                else:
+                    self.assertEqual(self.ask("ana", path)[0], 200)
+                back.join()
+            sock.rename(away)
+            term_start._met.clear()
+            with mock.patch.object(term_start, "_began", time.monotonic() - term_start.GONE - 1), \
+                    mock.patch.object(boardsock, "wait", side_effect=AssertionError("it waited for one that is away")):
+                self.assertEqual(self.ask("ana", webterm.CONTROL)[0], 503)
+                self.assertEqual(boardvouch.refused("ana", self.her_login), (503, boardvouch.AWAY))
+            away.rename(sock)
+
     def test_factory_board_a_question_is_answered_in_its_owners_home(self):
         """The core reads the copies in the store and writes nothing itself: the person's terminal server has the queue."""
         with mock.patch.object(webask, "refusal", return_value=None), mock.patch.object(webask, "take", return_value=(200, {"id": "Q3", "state": "answered"})) as took:
@@ -67,6 +92,34 @@ class Core(TwoPeople):
             self.assertEqual(self.say("ve", webask.PATH, login="0" * 64, id="Q3", choice=["yes"], words="")[0], 401)
             self.assertEqual(self.say("ve", webask.PATH, id="Q3", choice="yes")[0], 400)
             took.assert_not_called()
+
+    def test_factory_board_nobody_answers_the_question_of_another_person(self):
+        """Two homes, each with its own numbers: the same valid answer goes to the caller's own queue alone, and the owner is looked at before the option."""
+        from ccbridge import askq, askq_file
+        hers, his = self.hers, self.home
+
+        def put(home, *texts):
+            with askq_file.locked(home):
+                askq_file.store(home, [askq_file.clean({"question": t, "options": [{"label": "yes"}, {"label": "no"}]}) for t in texts],
+                                repo="", pane=1, plan="", task="", asked_by="app:x", parks="")
+
+        def states(home):
+            return {e["id"]: e["state"] for e in askq_file.entries(home)}
+        put(hers, "Hers, one?", "Hers, two?")
+        put(his, "His?")
+        self.assertEqual((states(hers), states(his)), ({"Q1": "open", "Q2": "open"}, {"Q1": "open"}))
+        with mock.patch.object(webask, "refusal", return_value=None), mock.patch.object(boardsock, "_record", return_value={"pid": os.getpid()}):
+            st, doc = self.say("ve", webask.PATH, id="Q2", choice=["yes"], words="")
+            self.assertEqual((st, doc["state"]), (409, None))
+            self.assertIn("a question of another person is theirs alone to answer", doc["error"])
+            self.assertEqual(self.say("ve", webask.PATH, id="Q1", choice=["yes"], words="")[0], 200)       # his own of that number
+            self.assertEqual((states(hers), states(his)), ({"Q1": "open", "Q2": "open"}, {"Q1": "answered"}))
+            # even in one home the person comes first, also with an option that does not exist
+            put(his, "His, two?")
+            for choice in (["yes"], ["maybe"]):
+                st, doc = webask.take("ana", {"id": "Q2", "choice": choice, "words": ""})
+                self.assertEqual((st, "'s to answer, not ana's" in doc["error"]), (409, True), doc)
+            self.assertEqual(askq.get("Q2")["state"], "open")
 
     def test_factory_board_the_core_shows_a_persons_questions_from_the_store(self):
         from ccbridge import askq, store_kv
@@ -99,3 +152,21 @@ class Core(TwoPeople):
             put.assert_called_once_with("host:infra", "a" * 40, "ve")
         for who, login, want in (("ve", True, 200), ("ana", True, 200), ("ve", "0" * 64, 401)):
             self.assertEqual(self.ask(who, webapproval.PATH, login=login)[0], want)
+
+    def test_factory_board_the_people_page_is_clicked_in_the_administrators_own_window_alone(self):
+        """The core has no logins and is nobody: her terminal server judges the window, and the change is written in the administrator's name."""
+        import os
+        doc, tx = {"action": "pause", "person": "ana"}, mock.MagicMock()
+        with mock.patch.object(webask, "refusal", return_value=None), mock.patch.object(people_act.store, "writer", return_value=tx) as writer, \
+                mock.patch.object(store_people, "writer", side_effect=AssertionError("the core asked who it is")), \
+                mock.patch.object(store_people, "set_slots", return_value=[]) as slots, mock.patch.object(store_people, "slots_text", return_value="ana 3"):
+            window = termauth.new_login(accounts=True, window=os.getpid())
+            for who, login, want in (("ve", "0" * 64, 401), ("ve", True, 403), ("ana", True, 403), ("ana", window, 401)):
+                st, said = self.say(who, people_act.PATH, login=login, **doc)
+                self.assertEqual(st, want, (who, said))
+            self.put.assert_not_called()
+            self.assertEqual(self.say("ve", people_act.PATH, login=window, **doc), (200, {"said": "done"}))
+            self.put.assert_called_once_with("ana", True, by="ve")
+            self.assertEqual(self.say("ve", people_act.PATH, login=window, action="slots", person="ana", slots=3, had=0), (200, {"said": "ana 3"}))
+            writer.assert_called_once_with("ve")
+            self.assertEqual(slots.call_args.args[1:], ({"ana": 3}, "ve", {"ana": 0}))

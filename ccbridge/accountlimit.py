@@ -168,7 +168,7 @@ def kept(cfg, repo, name):
     from . import pause, stopall, termaccount
     if stopall.stopped():
         return stopall.line() or "Stop all is on"
-    return pause.line(cfg) or termaccount.unready(name, repo)
+    return pause.line(cfg) or termaccount.unready(name, repo, headless=True)
 
 
 def offer(cfg, repo, name):
@@ -400,6 +400,7 @@ def items(facts, person):
 
 
 def _items(facts, person, known, doc, termlimit):
+    from . import cli_account
     (panes, broken, lost), now, rows, until, out = _told(doc, facts.now), facts.now, {}, {}, []
     for acc, repos in panes.items() if len(known) > 1 else ():
         for at, n in repos.items() if acc in known and isinstance(repos, dict) else ():
@@ -431,8 +432,9 @@ def _items(facts, person, known, doc, termlimit):
     for acc, b in broken.items():
         if acc in known and isinstance(b, dict) and isinstance(b.get("why"), str) and isinstance(b.get("repos"), list):
             used = [str(r) for r in b["repos"]]
+            step = (cli_account.chrome if b["why"].startswith(cli_account.NOTICE) else accounts.sign_in)(known[acc])
             out.append(_need(f"account_broken:{acc}", "account_broken", f"The Claude account {known[acc]} cannot start",
-                             f"{b['why']} · used by {', '.join(os.path.basename(r) for r in used)}", accounts.sign_in(known[acc]),
+                             f"{b['why']} · used by {', '.join(os.path.basename(r) for r in used)}", step,
                              account=known[acc], repositories=used))
     for at, name in lost.items():
         if isinstance(name, str) and name not in known.values():

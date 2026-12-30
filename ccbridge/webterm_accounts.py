@@ -74,13 +74,15 @@ def _wrong(doc):
 # --- what is shown -------------------------------------------------------------------------------------------------------------
 def _steps(name, missing):
     """`cli_account.look`'s words -> [{"what", "command" (to copy) or None}]"""
-    from .cli_account import _start
+    from .cli_account import NOTICE, _start, chrome
     out = []
     for m in missing:
         if m.startswith("sign-in: "):
             out.append({"what": "not signed in", "command": m[len("sign-in: "):]})
         elif m.startswith("setup: "):
             out.append({"what": "not set up yet: start claude once", "command": _start(name)})
+        elif m.startswith(NOTICE):
+            out.append({"what": "Claude Code's notice about Chrome was not seen yet: start claude once and press Enter at it", "command": chrome(name)})
         else:
             out.append({"what": m, "command": None})
     return out

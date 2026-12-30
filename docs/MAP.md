@@ -37,6 +37,7 @@ A new `ccbridge/*.py` gets a row here and a heading there, one in `macos/` a row
 | `askq.py` `askq_file.py` `askq_text.py` `askq_phase.py` `cli_ask.py` | `ask`: questions for Ve during a run; their files and the hook's part; the end of a turn; the phase |
 | `askq_wait.py` `askq_hook.py` `askq_mark.py` | Ve's answer on its way to the pane: watch, tick, board, restarts; a turn that begins; `needs_ve`, `task ask-ve` and the store's copy |
 | `termaccount.py` | a live pane goes over to the account its repository uses now |
+| `termsilent.py` | a pane that started and gave no hook signal: it goes over with its account, Ve is told |
 | `accountlimit.py` | the usage limit of each Claude account: what it holds back, the jobs `account use` frees, the "Needs you" items |
 | `accountended.py` | a job that ended at its account's usage limit: how long it counts, whose task goes on after the switch, the board's words |
 | `termsess.py` `termctx.py` `termrestart.py` `termasleep.py` `termlimit.py` `termagents.py` `termnext.py` `termctxrestart.py` `ctxsched.py` `termscan.py` `termhook.py` `termask.py` `termhandoff.py` `termwait.py` `termnotify.py` `ntfy.py` `termidle.py` `termpoll.py` | panes, poll |

@@ -21,6 +21,7 @@ from .orch_base import OrchestratorError, refuse_inside_worker
 SECRET_WORD = re.compile(r"key|token|secret|pass|auth|credential|header", re.I)
 OPTION = re.compile(r"-[A-Za-z]|--[a-z]{1,16}(?:-[a-z]{1,16}){0,4}")
 PACKAGE = re.compile(r"(?:@[a-z0-9][a-z0-9._-]{0,40}/)?[a-z0-9][a-z0-9._-]{0,60}(?:@[a-z0-9^~.-]{1,20})?")
+NOTICE = "Chrome notice: "
 RUNNERS = ("npx", "bunx", "pnpx", "uvx")
 BEFORE_PACKAGE = ("-y", "--yes", "-q", "--quiet", "--package", "--from")
 
@@ -90,6 +91,8 @@ def look(name, st, repos, email=False):
         own = {}
     if own.get("hasCompletedOnboarding") is not True:
         out["missing"].append(f"setup: start claude once ({_start(name)})")
+    elif name != accounts.MAIN and config.load()["term_chrome"] and own.get("hasCompletedClaudeInChromeOnboarding") is not True:
+        out["missing"].append(f"{NOTICE}start claude once and press Enter at it ({chrome(name)})")
     rows = own.get("projects") if isinstance(own.get("projects"), dict) else {}
     out["missing"] += [f"trust of {r}: start claude there once" for r in repos
                        if not (isinstance(rows.get(r), dict) and rows[r].get("hasTrustDialogAccepted") is True)]
@@ -101,6 +104,11 @@ def look(name, st, repos, email=False):
 
 def _start(name):
     return accounts.sign_in(name).replace(" auth login", "")
+
+
+def chrome(name):
+    """The command that shows Claude Code's one-time notice about Chrome: a pane, which starts with `--chrome`, would stand at it unseen."""
+    return f"{_start(name)} --chrome"
 
 
 def token_places():
@@ -267,8 +275,10 @@ def cmd_add(args):
         _make(name)
         st["accounts"][name] = {"added": int(time.time()), "id": secrets.token_hex(8)}
     accounts.ready(name)
+    notice = f"  3. once more for its notice about Chrome, press Enter at it: {chrome(name)}\n" if config.load()["term_chrome"] else ""
     print(f"account {name}: {accounts.folder(name)}\nYour steps, once:\n  1. sign in: {accounts.sign_in(name)}\n"
-          f"  2. setup: {_start(name)}\n  3. in each repository that is to use it: start claude the same way and answer whether you trust the folder")
+          f"  2. setup: {_start(name)}\n{notice}  {4 if notice else 3}. in each repository "
+          "that is to use it: start claude the same way and answer whether you trust the folder")
     lines = mcp_lines(name)
     if lines:
         print("Your MCP servers are registered per account. For the same ones:\n" + "\n".join(lines))

@@ -1528,7 +1528,7 @@ missing with the command to copy. Only the app's own window can change an accoun
 its icon. Adding and removing an account and the default are commands:
 
 ```
-ccbridge account add work                     # makes the folder and prints your steps: sign in, set up, trust each repository
+ccbridge account add work                     # makes the folder and prints your steps: sign in, set up, the Chrome notice, trust each repository
 ccbridge account use work --repo ~/project    # this repository, its worktrees and its clones, from the next start on
 ccbridge account use work --default           # repositories ccbridge has not seen yet; the others keep theirs
 ccbridge account list                         # accounts, the repositories that use them, and what is still missing
@@ -1559,7 +1559,13 @@ Known limits:
 - The repository's open panes go over by themselves within minutes, not at once: a pane finishes its turn first, and waits while you have typed something, a
   question to you is open, a command runs in the background or ccbridge is paused. Then it starts a new conversation, with a handoff written from the old one
   when there is one. A pane that stands at the limit of its old account does not wait for that limit's reset. Its card says "changes account when idle".
-- When the new account is not ready for the repository (sign-in, setup, trust, its folder), the pane stays as it is and its card says "account not changed", with
+- An open pane that has not begun at all, as it stands at a question or notice of Claude Code itself, goes over too, about 3 minutes after its start, when
+  nothing was typed in it. The new conversation gets the handoff that the old one never read.
+- A pane that ccbridge started with a message and that has not begun after 5 minutes is in "Needs you", also with one account: open the pane and answer
+  what Claude Code asks there. ccbridge never answers it.
+- Claude Code shows a notice about Chrome once per account. While `term_chrome` is on, an account that has not seen it is not ready: `account add` and
+  `account list` print the command to run once. Press Enter at the notice.
+- When the new account is not ready for the repository (sign-in, setup, the Chrome notice, trust, its folder), the pane stays as it is and its card says "account not changed", with
   the reason. It goes over once that is repaired. Until then it is not restarted for new rules either. With `pane_auto_restart=false` no pane goes over by itself.
 - A Eureka pane billed to the API takes the new account's folder at its next ordinary start.
 - A conversation is never resumed on another account: the pane starts a new one. A job that continues another account's conversation works on a fork.

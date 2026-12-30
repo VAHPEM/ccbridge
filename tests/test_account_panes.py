@@ -53,7 +53,7 @@ class Panes(World):
         (at / ".credentials.json").write_text("{}")
         p = at / ".claude.json"
         doc = json.loads(p.read_text()) if p.exists() else {}
-        p.write_text(json.dumps({**doc, "hasCompletedOnboarding": True, "oauthAccount": {"emailAddress": "person@example.invalid"},
+        p.write_text(json.dumps({**doc, "hasCompletedOnboarding": True, "hasCompletedClaudeInChromeOnboarding": True, "oauthAccount": {"emailAddress": "person@example.invalid"},
                                  "projects": {os.path.realpath(r): {"hasTrustDialogAccepted": True} for r in (self.a, self.b)}}))
 
     def d(self, repo=None, pane=1):

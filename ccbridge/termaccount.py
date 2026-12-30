@@ -51,12 +51,14 @@ def _choice(rec):
     return name, accounts.owner(rec) != accounts.ident(name)
 
 
-def unready(name, repo):
-    """Why Claude Code would not work on the account `name` in `repo`, else "". Nothing is started, and no login is read."""
-    from .cli_account import look
+def unready(name, repo, headless=False):
+    """Why Claude Code would not work on the account `name` in `repo`, else "". Nothing is started, and no login is read. `headless`: for a
+    headless run (a handoff's fork, a job), which has no screen to stand at the Chrome notice on: that alone does not hold it."""
+    from .cli_account import NOTICE, look
     try:
         accounts.ready(name)
         missing = look(name, accounts.state(), [])["missing"]
+        missing = [m for m in missing if not (headless and m.startswith(NOTICE))]
         rows = _json(accounts.user_file(name)).get("projects")
     except accounts.AccountError as e:
         return str(e)
@@ -151,7 +153,7 @@ def fork_on(rec, sid, limited):
     st = accounts.state()
     try:
         name = next(n for n in accounts.names(st) if accounts.ident(n) == was)
-        return None if unready(name, rec["repo"]) else accounts.fields(name)
+        return None if unready(name, rec["repo"], headless=True) else accounts.fields(name)
     except (StopIteration, accounts.AccountError):
         return None
 

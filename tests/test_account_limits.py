@@ -362,10 +362,10 @@ def test_untouched_when_it_works_again_right_before_the_stop(w, capsys):
     """Between the list and the stop its limit ended: looked at again under the job's lock."""
     t, real = w.at_limit(w.task(w.a)), termaccount.unready
 
-    def late(name, repo):                                       # the last thing asked before the stop
+    def late(name, repo, **kw):                                       # the last thing asked before the stop
         if accounts.for_repo(w.a) == "work":
             w.event(t, event="session")
-        return real(name, repo)
+        return real(name, repo, **kw)
     w.mp.setattr(termaccount, "unready", late)
     out = w.switch("work", w.a, capsys)
     assert not ended(t.last_job) and "no longer waits: it was left alone" in out
@@ -380,6 +380,17 @@ def test_cannot_start_stops_nothing(w, capsys):
     assert f"job {t.last_job.id} ({t.id}) was not stopped: the Claude account 'work' is not ready" in out
     w.ready(w.work)
     assert "its task goes on with work" in w.switch("work", w.a, capsys)
+
+
+def test_chrome_notice_does_not_hold_a_job(w, capsys):
+    """A job has no screen: the notice, which holds a pane, does not keep its task from going on."""
+    p = w.work / ".claude.json"
+    doc = json.loads(p.read_text())
+    p.write_text(json.dumps({k: v for k, v in doc.items() if k != "hasCompletedClaudeInChromeOnboarding"}))
+    assert "Chrome notice" in termaccount.unready("work", w.a)
+    old = w.at_limit(w.task(w.a)).last_job
+    out = w.switch("work", w.a, capsys)
+    assert "its task goes on with work" in out and ended(old), out
 
 
 @pytest.mark.parametrize("by", ["pause", "stopall"])

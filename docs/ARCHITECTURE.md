@@ -1591,6 +1591,13 @@ The full short form of rules that `.claude/rules/` (or CLAUDE.md) states with le
 - **Live panes follow a `use`** (`termaccount`, in `termrestart`'s round): the account in started.json differs from the choice, by id, so the pane is due, before
   "waits for usage" and behind every guard of a restart, Pause and an open question too. It always gets a new conversation; the handoff's fork runs on the old
   account as `talks` names it, on the new one at the limit. An account that could not start the pane holds it: no restart for any reason, logged once (`kept`).
+- **The Chrome notice** (`cli_account.look`): panes start with `--chrome`, and Claude Code shows each account one notice about it before the first message is sent. While
+  `term_chrome` is on, an account other than `main` whose `.claude.json` has no true `hasCompletedClaudeInChromeOnboarding` is not ready for a pane; a headless run
+  (the handoff's fork, a job) has no screen for it and is not held (`unready(headless=True)`). ccbridge never sets the flag.
+- **A pane that never began** (`termsilent`): no hook signal since its host's start. A due account move, and nothing else, restarts it after `BEGAN_S`, when it is certain
+  that its host runs, nothing was typed, no older question is open and no transcript is stored; what cannot be read holds it. Its handoff.md is given again only when the
+  message made from it has the digest in this start's started.json (`first`). `TOLD_S` after a start with ccbridge's own message (`own_turn`) it is an item of
+  `termidle.stuck` and of Home's "Needs you", of the panes in the reader's own home; nothing is stored, so the item ends with the first signal, the pane or its restart.
 - **A usage limit is one account's** (`accountlimit`). A pane counts for the account its started.json names only while that is its repository's choice, else for
   nobody. A waiting job holds back starts on its own account (its meta; none: `main`); a start counts for the account its repository has now.
 - **`use` frees what only waits.** The only stop follows Ve's own `use`, of the jobs named before the typed word: beacon's record says the limit now, the event is
@@ -1608,7 +1615,7 @@ The full short form of rules that `.claude/rules/` (or CLAUDE.md) states with le
 - **What a restart does to the conversation**: before it `termaccount.moves` (the questions of both pages), after it started.json's `talk`, only of a file that this start wrote (`termrecord.stamp`).
 - **The email** is read for the GET's answer alone: in no file, log, event, error or other answer.
 
-Tests: `tests/test_accounts.py`, `tests/test_account_panes.py`, `tests/test_account_limits.py`, `tests/test_web_accounts.py`.
+Tests: `tests/test_accounts.py`, `tests/test_account_panes.py`, `tests/test_account_notice.py`, `tests/test_account_limits.py`, `tests/test_web_accounts.py`.
 
 ## API billing: share and limit
 

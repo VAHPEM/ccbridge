@@ -140,17 +140,30 @@ task shrinks it). First request: **50,937 tokens**.
 
 A real pane's first request after this change: measured by the orchestrator.
 
-## The hidden desktop in an orchestrator pane
+## The desktop tools
 
-`labhand-desktop` adds about **120 tokens** to a pane's first request, and to a worker's with `--allow-desktop`; nothing to any other.
-Computed 2026-12-26 without a model call: the server lists 8 tools and no instructions, and a deferred tool is its name alone. The probe
-above measured 478 tokens for the 33 deferred tools of `labhand` (26,571 - 26,093), 14.5 per tool; 8 tools make 116 (their names have 261
-characters, about 100 tokens at 2.7). Not deferred it would be 3,185 characters of descriptions and schemas, about 1,200 tokens in every
-turn: so the pane gets `ENABLE_TOOL_SEARCH=true` like every worker, unless the user set that variable. A real pane's first request was not measured.
+Measured 2026-12-30 in one worker job (`--allow-desktop --hold desktop`, Sonnet 5.6) from its transcript's usage records: a
+note saved, `12*34` in the calculator, a window moved and resized, the run saved as a workflow and run again.
 
-With a labhand that has the system tools (`--system`, orchestrator panes only) six names more are listed on demand: `sys_notify`,
-`sys_audio`, `sys_services`, `sys_processes`, `sys_journal`, `sys_settings`. Computed the same way, not measured: 6 x 14.5 = about
-**90 tokens** more in a pane's first request, nothing in a worker's.
+| what | tokens | how |
+|---|---|---|
+| deferred names: 20 of `labhand-desktop`, 12 of `labhand-real` | ~370 (~240 the first 20) | computed: 996 characters at 2.7 |
+| schemas of 18 tools loaded by `ToolSearch` (17 and 1) | ~4,000 | the next request grew 5,851, less two other results computed at 2.7 |
+| all 32 in every request, were they not deferred | ~7,000 | extrapolated from the 18 |
+| 40 results: 15,435 characters and 3 pictures | ~9,900 | counts measured; 1.7 characters per token from requests that added only these |
+| of them the 3 pictures (360x616 twice, 640x400) | ~930 | computed, width x height / 750; one measured request agrees |
+
+| largest five results | characters | tokens, computed |
+|---|---|---|
+| `labhand-real` `desktop_status` (13 windows of the real screen) | 1,978 | ~1,150 |
+| `workflow_run`, all 13 steps | 1,326 | ~780 |
+| `ui_tree`, the calculator | 1,076 | ~630 |
+| `ui_tree`, the calculator before any input | 1,014 | ~600 |
+| `workflow_run`, stopped at step 3 | 918 | ~540 |
+
+Not separated: the output tokens of the calls themselves. A pane's first request was not measured: its cost is the names
+of the tools it lists (a pane with `--system` lists six `sys_*` names more, about 90 tokens, computed). A server whose
+tools are deferred adds only names, so every pane and worker gets `ENABLE_TOOL_SEARCH=true` unless the user set that variable.
 
 ## Characters per token of the rule texts
 

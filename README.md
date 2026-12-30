@@ -241,10 +241,35 @@ ccbridge board                    # every task and job, and what needs the orche
   refused. It loses it at its next start once the hold is given back; the hold without the flag gives nothing, and `task new` says so.
   Every refusal above holds for it too. It is for work that needs an application or a login open there: the worker sees all that is on
   your screen and can use the programs open there. The box does not contain what it can click: give it to trusted work only. It stops when you touch mouse or keyboard, and a halt is
-  ended only by you. With the box on this server runs outside the worker's box, which has one socket to it and none of your session. It has
+  ended only by you. With the box on this server runs outside the worker's box, which has one socket to it and none of your session's socket files
+  (the box hides neither your process list nor abstract socket names, but refuses a connection to those sockets, see below). It has
   no box of its own, as labhand could not tell a password manager's window from another there: it has no network and no new privileges
   and ends with the job, but it runs as you and your files are not hidden from it. The doctor's row also says whether your shell
   extension is installed (`labhand-desktop-real install` is yours to run).
+  **The shortest job that worked** (a `--allow-desktop` worker, x86-64 Linux; MCP tool calls, no shell):
+
+  ```
+  desktop_start()
+  app_open(argv=["gnome-text-editor", "/full/path/note.txt"])
+  ui_tree()                                   # the text box's ref, here a3
+  ui_set_text(ref="a3", text="Xin chào")
+  ui_key(keys="Ctrl+S")                       # answers "unverified": check the file
+  desktop_stop()
+  ```
+
+  The file holds the text and the editor's final newline, byte for byte. A saved workflow (13 steps: the note, `12*34` in
+  the calculator, a window moved and resized) ran again with another text in 7.9 s. Token costs: `docs/token-costs.md`.
+  An orchestrator pane did the short example too (text saved byte for byte, nothing left behind), checked by the orchestrator on
+  2026-12-30.
+  **What did not work** (measured 2026-12-30):
+  - OCR (`ui_read`) did not run in this job: `tesseract` was missing and the tool refused with "an administrator can install it:
+    `sudo apt install tesseract-ocr tesseract-ocr-eng tesseract-ocr-vie`" (labhand's own tests cover OCR).
+  - `ui_click` by ref was refused on all six calculator buttons tried (the program does not tell their place exactly);
+    `ui_act` pressed them.
+  - A saved step finds a window by its whole title, which held the file name: a run with another file name stopped at
+    that step. Keep the name, change only the text.
+  - With the box on, a worker still sees the host's process list with arguments and the names of abstract sockets, the X
+    server's among them. A connection from the box to such a socket is refused (a Landlock scope, Linux 6.12; `ccbridge/box_seal.py`).
 - **`tick --wait N`** returns when something needs the orchestrator, when nothing runs, or after N
   seconds (exit 3). What already needed the orchestrator before the tick began (a task waiting for
   `task finish`, an undecided proposed problem, an open question or candidate, a job that had ended) is
@@ -1496,7 +1521,7 @@ nothing changes. Linux only.
 
 In the app: the **Terminal** tab shows the account's name beside each repository's name. Click it, choose another account, and the app asks once, with what will
 happen: idle panes go over within minutes and busy ones after their turn, each with a new conversation; a job that works ends on the old account; a job that only
-waits at the limit is stopped and its task goes on with the new account. At a usage limit **Needs you** has a button for each other account that is not known to
+waits at the limit is stopped and its task goes on with the new account, and so does a task whose last job ended at the limit. At a usage limit **Needs you** has a button for each other account that is not known to
 be at its limit too, with a tick box per repository. The **Machine** page lists the accounts: email, state, when the limit resets, the repositories, and what is still
 missing with the command to copy. Only the app's own window can change an account; when a pane, a job or a chat opened that window, close it and open it from
 its icon. Adding and removing an account and the default are commands:
@@ -1520,7 +1545,9 @@ the package's name, a server's address without its path); everything else is lef
 At a usage limit only the work on that account waits; repositories on another account go on. "Needs you" on the board then names the account, the
 repositories with work that waits, when the limit resets if that is known, what is known of the other accounts, and the command to copy. ccbridge does not switch by
 itself. `account use` lists the jobs of that repository that only wait at the limit of the account it leaves; once you have typed the name they are stopped, and
-their tasks go on with the new account. A job that works is not touched. Nothing is stopped while ccbridge is paused, or while the new account cannot start: the same
+their tasks go on with the new account. A task whose job has already ended at that limit (a weekly limit: the reset is too far away to wait for) is on the same
+list and goes on too; nothing is stopped for it. Such an end counts as "at its limit" until the reset it names, for a day when it names none, and no longer once
+a pane or a later job works on that account again. A job that works is not touched. Nothing is stopped or continued while ccbridge is paused, or while the new account cannot start: the same
 command again does it later. If a task does not go on after its job was stopped, it stays open and names the reason and the command that continues it. An account that
 cannot start (not signed in, its folder not as it should be) is named in "Needs you" too, with the command that signs in;
 so is a repository whose chosen account is not there, with the command that gives it another one.

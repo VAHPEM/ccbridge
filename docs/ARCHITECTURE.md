@@ -783,7 +783,8 @@ REQ-16 measured the flow (237 tasks) and cut only waiting, never a check step (C
   between an answer and a spec edit) -> `orchestrator.continue_task`. Each is claimed once in task.json under its flock
   (`auto_review` on the review task; `auto_continue` = the ended job's id on the implementer) before acting, so two
   panes' ticks and a manual `review apply` (its `review.lock`, idempotent per finding) / `task continue` (refused once
-  the job runs; a manual continue also sets `auto_continue` for the job end it continues) give one result (LESSONS
+  the job runs; a manual continue also sets `auto_continue` for the job end it continues, over a claim that no living
+  process holds; `auto` in it: the round had its one try) give one result (LESSONS
   "Automatic actions race with manual ones"). A ledger that says "not yet" is asked again for that job end only after
   `orch_auto.RECHECK` s (a watch ticks every few seconds); any error of one task is its watch line, never the end of the
   tick. A failed action is not retried: its
@@ -1594,6 +1595,9 @@ The full short form of rules that `.claude/rules/` (or CLAUDE.md) states with le
   nobody. A waiting job holds back starts on its own account (its meta; none: `main`); a start counts for the account its repository has now.
 - **`use` frees what only waits.** The only stop follows Ve's own `use`, of the jobs named before the typed word: beacon's record says the limit now, the event is
   younger than the job, looked at again under the job's lock. Not in a pause or Stop all, not when the new account could not start.
+- **A wait that ended** (`accountended`): beacon ends a job whose reset is more than 6 hours away. Its task goes on by the same `use`, with nothing stopped, looked at
+  once more right before the start and claimed on the task, so two presses start one job. It counts until the reset named, else a day, and never after a later proof
+  (a good turn, a probe, a later job that worked to its end, `done` or `needs_human`).
 
 - **The app's change** (`webterm_accounts`, `/api/term/accounts`) is the same function as the command's, `cli_account.switch`. A login may do it only with the mark
   `accounts` in its record. Only the window asks for it (`deskapp.mint`), and only when the strict check held as its process began (`deskapp.is_ve`: later its starter
@@ -1858,7 +1862,11 @@ taken as Python and as the kernel take it; the folders in the finder of setuptoo
 links Python can import by. Any other `import` line in a `.pth` file, but setuptools' and virtualenv's for `distutils`, refuses the start, and the
 reason names the file. What a module of the environment computes when it is loaded is trusted, as the server's own code is: the worker can write neither.
 
-**Known limits.** It is no box, because labhand's guard reads `/proc/PID/exe` of the user's programs to know a terminal or a password manager, and the
+**Known limits.** The worker's box has a `/run` and `/tmp` of its own but shares the host's process and network namespaces: a
+worker reads the process list with arguments and the names of abstract sockets, the X server's among them (measured on x86-64,
+2026-12-30). A connection to such a socket made outside the box is refused by a Landlock scope (Linux 6.12, `box_seal.py`;
+`tests/test_box_wall.py::test_no_socket_outside_accepts` covers every listening socket of the machine). The server is no box,
+because labhand's guard reads `/proc/PID/exe` of the user's programs to know a terminal or a password manager, and the
 kernel refuses that from another user namespace and under Landlock (measured on Linux 7.0, x86-64): every window would be refused.
 
 - **Files are not hidden from the server's process**: the user's home, labhand's settings and keys and the worker's tree are readable to it, and

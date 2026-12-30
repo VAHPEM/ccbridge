@@ -5,6 +5,7 @@ import time
 
 from . import (accountlimit, api_rest, apiday, boardrows, config, desk, digest, eureka_sleep, eureka_store, ext, helper_quiet, jobs, jobtokens, ledgerio, logs, orch_decisions, orch_quiet, plan_rule,
                orch_reqclose, orch_reqtasks, names, orch_headsup, pause, pause_step, repoid_now, resources, review_need, small_path, stopall, stream, tasks, tmpspace, watch_round)
+from .accountended import on_now
 from .orch_base import OrchestratorError, ledger_state
 from .orch_tasks import start_task
 
@@ -65,7 +66,7 @@ def task_view(cfg, t, held=None, queued=None, st=None, info=None):
             v.update(accountlimit.of_meta(j.meta), usage=digest.usage_limit(run))     # a live job waiting for the usage limit's reset
             v["quiet"] = helper_quiet.mark(cfg, j.dir, j.meta, run)      # shown on its row, never an item or a signal
         elif st == "needs_orchestrator" and (v["why"] or "").endswith("usage_limit"):
-            v["usage_ended"] = digest.usage_limit(run, ended=True)
+            v["usage_ended"] = on_now(d.get("repo"), j.meta, digest.usage_limit(run, ended=True))
     if d.get("beacon_run") and os.path.exists(os.path.join(d["beacon_run"], "ledger.db")) and st not in tasks.FINAL:
         try:
             s = ledger_state(cfg, t)

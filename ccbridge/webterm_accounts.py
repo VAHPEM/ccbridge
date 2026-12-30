@@ -7,7 +7,7 @@ GET  /api/term/accounts -> {"several", "why"?, "accounts": [{"name", "default", 
      With `?repo=KEY` that repository has "cannot" {account: what it misses there} too.
      Any login. The email is read for this answer alone and goes nowhere else. `changing`: how many panes still run on another account.
 POST {"account", "repos": [key]} -> the preview {"preview": true, "account", "id", "repos": [{"key", "name", "path", "from", "refused", "also": [name],
-     "panes": {"idle", "busy", "api"}, "held": [{"name", "panes", "why"}], "waiting": [{"id", "title"}], "stay", "working": [{"title"}]}]}. `also`: other folders of the same repository,
+     "panes": {"idle", "busy", "api"}, "held": [{"name", "panes", "why"}], "waiting": [{"id", "title"; "ended": its job ended at the limit}], "stay", "working": [{"title"}]}]}. `also`: other folders of the same repository,
      which change with it. `api`: Eureka panes billed to the API, which take the new account at their next ordinary start.
      `held`: panes of a folder where the account cannot start, by folder: they stay on their account and are not in `panes`.
 POST {"account", "repos", "confirm": the account's name, "id", "jobs": [id]} (what the preview showed) -> {"account", "repos": [{"key", "name", "done",
@@ -186,7 +186,7 @@ def _facts(cfg, r, name, new, live, listed, person):
                     panes={"idle": sum(not p["busy"] and not p["api"] for p in go), "busy": sum(p["busy"] and not p["api"] for p in go),
                            "api": sum(p["api"] for p in go)},
                     held=[{"name": called.get(f) or os.path.basename(f), "panes": sum(p["path"] == f for p in due), "why": why} for f, why in no.items()],
-                    waiting=[{"id": j.id, "title": t.data.get("title") or ""} for t, j in waiting],
+                    waiting=[{"id": j.id, "title": t.data.get("title") or "", **({"ended": True} if accountlimit.is_over(j) else {})} for t, j in waiting],
                     stay=accountlimit.kept(cfg, r["path"], name) if waiting else "",
                     working=_working(rid, new, {j.id for _t, j in waiting}, person))
     except accounts.AccountError as e:

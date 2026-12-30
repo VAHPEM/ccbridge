@@ -25,7 +25,7 @@ TRIGGERS = ("answer #", "verify", "reject", "accept problem", "reject problem", 
             "review apply")
 NO_TRIGGER = "manual (no logged trigger)"
 IN_FLIGHT = 900     # s: an automatic claim older than this (or of a dead pid) no longer holds a manual continue off
-CLAIM = "auto_continue"     # task.json: {"job", "pid", "ts", "result"|"manual"}: this job end was continued once
+CLAIM = "auto_continue"     # task.json: {"job", "pid", "ts", "result"|"manual"[, "auto"]}: this job end was continued once
 _HEAD = re.compile(r"^## (\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d[+-]\d{4}) · (.+?)\s*$", re.M)
 UNSURE = "(not known)"      # after the op: the ledger call broke off, it may or may not have been made
 _BREAK = r"\r\n|[\n\r\v\f\x1c-\x1e\x85\u2028\u2029]"        # all that some reader of the book takes for a line's end
@@ -190,10 +190,14 @@ def capture(t, auto=False, trigger=None):
 
         def change(d):
             cur = d.get(CLAIM)
-            if not (isinstance(cur, dict) and cur.get("job") == j.id):
-                d[CLAIM] = {"job": j.id, "manual": True, "pid": os.getpid(), "ts": time.time()}
-            elif in_flight(cur):
+            cur = cur if isinstance(cur, dict) and cur.get("job") == j.id else None
+            if cur and in_flight(cur):
                 busy.append(1)
+            elif not cur or cur.get("pid") == os.getpid() or not in_flight(dict(cur, manual=False)):
+                # no other continue is at work: one that was refused leaves its claim, and this one needs its own
+                d[CLAIM] = {"job": j.id, "manual": True, "pid": os.getpid(), "ts": time.time()}
+                if cur and (cur.get("auto") or not cur.get("manual")):
+                    d[CLAIM]["auto"] = True         # the automatic round had its one try at this job end: never `void`
         t.update(change)
         if busy:        # else the automatic start fills max_parallel and this one queues a second continue
             from .orch_base import OrchestratorError
@@ -220,7 +224,7 @@ def in_flight(claim, now=None):
 def void(claim):
     """A manual claim whose `task continue` process has exited while the task still sits at that job end: that
     continue was refused (a started or queued one moves the task off it), so it no longer holds the round off."""
-    if not claim.get("manual"):
+    if not claim.get("manual") or claim.get("auto"):
         return False
     try:
         proctree.probe(int(claim.get("pid") or 0))

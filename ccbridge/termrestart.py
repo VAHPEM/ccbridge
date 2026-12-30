@@ -32,7 +32,7 @@
 - **Context trigger** (config `pane_ctx_restart`, off by default): `termctxrestart` (fresh panes too, mode summary).
 - **Asleep over its own work** (`termasleep.slept`: no watch, its task waits): a fresh pane too, once per episode.
 - **Cut by the usage limit** (`termlimit`): no restart until usage is back, then one per failure, a fresh pane too. Another Claude account
-  (`termaccount`): before it.
+  (`termaccount`): before it, also a pane that never gave a signal (`termsilent`).
 - **Log**: one JSON line per restart in `~/.ccbridge/term/restarts.jsonl` {"at", "repo", "pane", "reason", "old", "new", "mode", "context_tokens",
   "trigger": rules | context | asleep | usage | account, "session" (context), "slept", "limited"}; the board's pane entry (`marker`) shows the
   last one. Standard library only."""
@@ -47,7 +47,7 @@ import time
 from pathlib import Path
 
 from . import (askq_wait, config, eureka_ids, ptyhost, ptymodes, rulepack, termaccount, termagents, termasleep, termctxrestart, termhandoff,
-               termlaunch, termlimit, termrecord, termscan, termsess, termwait)
+               termlaunch, termlimit, termrecord, termscan, termsess, termsilent, termwait)
 from .termaccount import _json
 from .termhandoff import handoff_message
 from .termscan import only_watch, scan as _scan  # noqa: F401 - what runs under a pane
@@ -221,13 +221,13 @@ def restart(d, rec, mode, reason, tokens, handoff=None, now=None, cause="rules u
         termlimit.apart()
     termscan.renew()
     from . import stopall                      # Stop all: no stop that its start would leave stopped
-    ok, why = (False, stopall.line() or "Stop all") if stopall.stopped() else idle(d, now)   # idle again: may be stale
+    ok, why = (False, stopall.line() or "Stop all") if stopall.stopped() else termsilent.idle(d, rec, (extra or {}).get("trigger") == "account", now)   # again
     if not ok:
         return why
     _drop_ask(d, _json(Path(d) / "restart.json"))
     asked = _asked(d)
     note = rearm(pane, cause, asked, d) if note_watch(d, pane) or limited or (extra or {}).get("slept") \
-        or mode == "summary" and not handoff else None
+        or mode == "summary" and (not handoff or termsilent.unheard(d)) else None
     termsess.stop(key, pane)
     how = "new conversation" + (" with a handoff summary" if handoff else "")
     sep = _sep(reason, "same conversation" if mode == "resume" else how)
@@ -347,7 +347,7 @@ def check_pane(d, cfg, now=None):
     why = held or _blocked(rec, key, pane, repo, cfg, limit is not None or bool(slept or limited or waits or move)) or waits
     ok = not why
     if ok:
-        ok, why = idle(d, now)
+        ok, why = termsilent.idle(d, rec, move, now)
     if not ok:
         if ask or str(d) in termhandoff._procs:    # stopped / fresh / off / wired / busy again: no fork outlives it
             _drop_ask(d, ask)                      # (its handoff would miss this turn), review round 3 F03
@@ -368,7 +368,8 @@ def check_pane(d, cfg, now=None):
 
     def fallback(why):                             # --resume keeps the big context: never again in this conversation
         if move:                                   # never a resume across accounts
-            return _done(restart(d, rec, "summary", f"{reason}; no handoff ({why})", tokens, now=now, **kw))
+            late, why = termsilent.instead(d, rec, why)
+            return _done(restart(d, rec, "summary", f"{reason}; {why}", tokens, late, now=now, **kw))
         got = restart(d, rec, "resume", f"{reason}; no handoff ({why})", tokens, now=now, **kw)
         if hit and isinstance(got, dict):
             termctxrestart.mark(key, pane, sid)

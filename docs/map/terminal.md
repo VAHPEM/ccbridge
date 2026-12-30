@@ -266,6 +266,14 @@ Terminal panes, ptys, pane restart and sleep, notifications.
 - `fork` (the handoff on the old account, `fork_on`; on the new one at the limit), `again` (once more on the new one when the limit cut it), `has_talk`.
 - Tests `tests/test_account_panes.py`
 
+## `ccbridge/termsilent.py`
+
+- a pane without a hook signal since its host's start: it stands at a question or notice of Claude Code itself;
+- `idle` (`termrestart.idle`, and for a due account move alone also a pane whose conversation certainly never began, `_holds`), `handoff` / `instead` (the handoff of exactly
+  that start, by started.json `first`);
+- `items` (with `termidle.stuck`: board, tick, watch) and `needs` (Home's "Needs you", `boardfacts.needs_you`) from `standing`, `TOLD_S` after a start with `own_turn`.
+- Tests `tests/test_account_notice.py`
+
 ## `ccbridge/termhandoff.py`
 
 - the handoff of a long pane conversation: a headless `-p --resume <sid> --fork-session` run in the pane's cwd (only Write, one `Edit(//file)` allow rule, `dontAsk`, no MCP / hooks / skills),

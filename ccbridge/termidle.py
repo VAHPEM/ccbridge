@@ -41,7 +41,7 @@ import sys
 import time
 
 from . import (config, eureka_ids, eureka_store, jobfind, jobs, repoid_now, tasks, termagents, termlimit, termnotify, termrestart,
-               termsess, termwait, webread, webruns)
+               termsess, termsilent, termwait, webread, webruns)
 
 QUIET_FOR = 120.0               # seconds without any activity before a repo counts as quiet
 EVERY = 15.0                    # seconds between two looks
@@ -122,7 +122,7 @@ def stuck(now=None):
     `termhook`) and that have sat idle, no newer prompt, for STUCK_AFTER s (cut by the usage limit: at once): one per
     (pane, failed turn), signal `pane:stuck:...`. Nothing here restarts or types: the item names the next step
     (`_next`). The text holds the folder's name / path (printable), never the error text (the pane can write its own
-    dir). `ps` only for such a pane; no term dir: none (none made)."""
+    dir). `ps` only for such a pane; no term dir: none (none made). Then the panes that never began (`termsilent.items`)."""
     now, out = time.time() if now is None else now, []
     if not (config.home() / "term").is_dir():
         return out
@@ -147,7 +147,7 @@ def stuck(now=None):
                 f"{time.strftime('%H:%M', time.localtime(at))}, idle since; {_next(e.path, repo, pane, act, at, limited)}")
         out.append({"id": f"pane:{key}:{pane}", "kind": "pane", "status": "stuck", "repo": repo, "attention": line,
                     "waits_for_finish": False, "signals": [sig], "lines": {sig: line}})
-    return out
+    return out + termsilent.items(now)
 
 
 def _next(d, repo, pane, act, at, limited):

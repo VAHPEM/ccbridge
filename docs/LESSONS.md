@@ -502,6 +502,12 @@ Gone since 26 Dec 2026: the board on a Mac, its LaunchAgent and the port. The ru
 - **Rule:** ccbridge warns, never answers (`req_untaken` after 5 min; `req_wiring`); a task on a repo whose Eureka
   pane runs gets a worktree (`eureka_guard`), so the pane never sees worker wiring.
 
+### A session that started is not a session that runs
+- **Trap:** taking a pane for working because its host lives and its first message was on the command line.
+- **Showed up:** a pane went over to a new account and stood at Claude Code's one-time notice about Chrome. The handoff was never sent and no hook ran; nobody was
+  told, and the pane did not go back with its repository for hours, as each check waited for "no hook signal yet" to end.
+- **Rule:** only a hook signal proves that a session runs. A wait for the first one needs an end and a word to Ve (`termsilent`; `tests/test_account_notice.py`).
+
 ## A warning must know the other work of the one it watches
 - **Trap:** judging a REQ alone: `submitted` for 5 min with a live pane was taken as "the pane waits on a prompt".
 - **Showed up:** `req_untaken` for REQ-21 / REQ-22 for a day while Eureka, which takes REQs one at a time and oldest

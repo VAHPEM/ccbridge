@@ -79,7 +79,7 @@ A new `ccbridge/*.py` gets a row here and a heading there, one in `macos/` a row
 | `model_table.py` | which model gets which work: `--model` / `--model-why`, refusals, a review's model, the fallback |
 | `small_path.py` | `task new --small` |
 | `untrusted.py` | who needs Mast; fail-closed gates |
-| `worker_sandbox.py` `leanstart.py` `labcheck.py` `desk.py` | worker settings; deny; what a role leaves out; labhand; the hidden desktop (`--allow-desktop`) |
+| `worker_sandbox.py` `leanstart.py` `labcheck.py` `desk.py` | worker settings; deny; what a role leaves out; labhand; the hidden desktop (`--allow-desktop`), the real screen |
 | `ext.py` | plugin loader (`mast()` `tokaudit()`), config `plugins` |
 | `harness.py` | wired files, test snapshots |
 | `testenv.py` `testenv_setup.py` `testenv_files.py` `cli_test.py` | `ccbridge test`: image, run; env.json; snapshot filter |
@@ -103,7 +103,7 @@ A new `ccbridge/*.py` gets a row here and a heading there, one in `macos/` a row
 | `boardfacts.py` `plan_notice.py` | Home's facts; notices |
 | `webask.py` | Ve's questions on the board: the one list, the answer, who may send it |
 | `approvals.py` `store_approvals.py` `store_schema_approvals.py` `webapproval.py` `cli_approval.py` `web/approvals.js` | approvals: the queue's stop, the rows, schema 6, the click, `approval`, the panel |
-| `box.py` `box_bind.py` `box_check.py` `box_job.py` `box_login.py` `box_seal.py` `labside.py` `lab_relay.py` | the box: workers, verifies, suites; lab beside it; off |
+| `box.py` `box_bind.py` `box_check.py` `box_job.py` `box_login.py` `box_seal.py` `labside.py` `lab_relay.py` `realscreen.py` `real_seal.py` | the box: workers, verifies, suites; lab, real screen beside it; off |
 | `ccbridge/web/` | board; pages `home.js` `plans.js` `term.js` `eureka.js` `map.js` `machine.js` `people.js`; Ctrl K `finder.js` |
 | `ccbridge/web/redraw.js` | a click under way outlives a redraw; lists patched in place |
 | `ccbridge/web/term_select.js` | drag to select and the copy key in a pane |

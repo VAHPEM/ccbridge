@@ -1,10 +1,11 @@
 # -*- coding: utf-8 -*-
 """A job's child in its box (`runner.spawn_child`, only when the box is on): the login's copy first (`box_login`: it refuses a
-second runner of the job before that touches the first one's lab), then the lab side (`labside`), then the worker (`box.worker`).
+second runner of the job before that touches the first one's lab), then the lab side (`labside`) or the server of the real screen
+(`realscreen`), then the worker (`box.worker`).
 One of them missing: nothing is started, what stands is taken down (fail closed)."""
 import os
 
-from . import accounts, box, box_login, labside
+from . import accounts, box, box_login, desk, labside
 
 
 class Beside:
@@ -37,7 +38,16 @@ def start(job, cmd, state, **kw):
             up.parts.append(lab)
             lab.start(kw["env"])
             cmd = labside.with_relay(cmd, meta, job.id)
-        b = box.worker(job, meta, cfg, login, lab)
+        real = None
+        if desk.real_given(meta):           # never with a lab side: `desk.refusal`
+            from . import realscreen
+            real = realscreen.Side(job, meta, cfg)
+        b = box.worker(job, meta, cfg, login, lab or real)
+        if real:
+            real.worker = b
+            up.parts.append(real)
+            real.start(kw["env"])
+            cmd = labside.with_relay(cmd, meta, job.id, desk.REAL)
         if state.get("broker"):
             b.read.append(os.path.dirname(state["broker"].sock))        # `ccbridge test`: a mount of its own, so nobody replaces it
         if state.get("api"):

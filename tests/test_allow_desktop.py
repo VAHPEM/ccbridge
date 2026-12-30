@@ -35,7 +35,7 @@ def make_labhand(top, desktop=True, at_root=False, base=os.path.realpath(sys.exe
     info = site / "labhand-1.dist-info"
     info.mkdir(parents=True)
     (venv / "bin").mkdir()
-    (venv / "pyvenv.cfg").write_text(f"home = {os.path.dirname(base)}\n")
+    (venv / "pyvenv.cfg").write_text(f"home = {os.path.dirname(base)}\ninclude-system-site-packages = false\n")
     (venv / "bin" / "python").symlink_to(base)
     (src / "labhand" / "desktop").mkdir(parents=True)
     (src / "labhand" / "__init__.py").write_text("")

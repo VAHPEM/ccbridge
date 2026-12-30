@@ -197,7 +197,7 @@ ccbridge board                    # every task and job, and what needs the orche
   `desktop=True`), `utm` (the lab VMs' power control, `labhand.utm`), `kali` (a long job that occupies Kali),
   `ubuntu-desktop` (the Ubuntu machine with its GNOME desktop, labhand host `ubuntu`),
   `mac-desktop` (the Mac's own desktop: mouse, keyboard, screen; labhand-mac tools, implied by
-  `--allow-mac`, below), `desktop` (the user's real screen on this machine; nothing takes it yet); any other name works the same. The lab's machines may be UTM machines on a Mac or libvirt domains on a Linux
+  `--allow-mac`, below), `desktop` (the user's real screen on this machine: with `--allow-desktop`, below); any other name works the same. The lab's machines may be UTM machines on a Mac or libvirt domains on a Linux
   host (`virsh`, labhand's `docs/LIBVIRT.md`); the names of the holds are the same for both, `utm` too.
   Free lab mode needs the holds of all three machines, because they share one network: `--hold kali,windows-desktop` gets
   `ubuntu-desktop` added and says so. While such a task runs, no other task gets a lab machine or `utm`, and
@@ -235,6 +235,16 @@ ccbridge board                    # every task and job, and what needs the orche
   Refused, before anything is made, with `--untrusted`, `--mast`, `--allow-labhand`, a lab hold, `--req`, `--allow-mac`, with
   `worker_mcp_trim=false` or claude.ai connectors, and when labhand is not registered or has no hidden desktop;
   `ccbridge doctor`, row `labhand-desktop`, says which. Tested on x86-64; ARM64 is untested.
+  **Your real screen** (labhand's `docs/DESKTOP-REAL.md`), when the installed labhand has it: panes get it in the same server
+  (`--real`, `screen="real"`). A worker gets it only with `--allow-desktop --hold desktop` (one mouse and keyboard: one job at a
+  time), as a second server, `labhand-real` (`--real-only`: no tool that starts a program or names a file); an older labhand is
+  refused. It loses it at its next start once the hold is given back; the hold without the flag gives nothing, and `task new` says so.
+  Every refusal above holds for it too. It is for work that needs an application or a login open there: the worker sees all that is on
+  your screen and can use the programs open there. The box does not contain what it can click: give it to trusted work only. It stops when you touch mouse or keyboard, and a halt is
+  ended only by you. With the box on this server runs outside the worker's box, which has one socket to it and none of your session. It has
+  no box of its own, as labhand could not tell a password manager's window from another there: it has no network and no new privileges
+  and ends with the job, but it runs as you and your files are not hidden from it. The doctor's row also says whether your shell
+  extension is installed (`labhand-desktop-real install` is yours to run).
 - **`tick --wait N`** returns when something needs the orchestrator, when nothing runs, or after N
   seconds (exit 3). What already needed the orchestrator before the tick began (a task waiting for
   `task finish`, an undecided proposed problem, an open question or candidate, a job that had ended) is

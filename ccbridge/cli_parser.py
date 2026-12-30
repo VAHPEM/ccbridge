@@ -75,7 +75,7 @@ def build_parser():
     untrusted.auto_args(p, bare=True)
     p.add_argument("--allow-mac", action="store_true", help="setup-project --allow-mac: the labhand-mac MCP server (this Mac's "
                    "mouse, keyboard, screen); the job holds mac-desktop (refused while another live job holds it)")
-    desk.add_arg(p)
+    desk.add_arg(p, bare=True)
     p.add_argument("--no-window", action="store_true")
     p.add_argument("--wait", type=float, metavar="SECONDS")
     p.set_defaults(fn=cmd_beacon)

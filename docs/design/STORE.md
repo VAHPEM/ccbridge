@@ -314,7 +314,7 @@ A rename, delete, restart or handoff also writes an `events` row.
 | `~/.local/share/ccbridge/client-*/*`, `~/.cache/ccbridge/pg-*/*` | cli_store | store; the test suite | per version | 12M, 82M | for ever | file: programs (6.3, 6.4) |
 | `/run/user/<uid>/ccbridge-box/<job>/.credentials.json`, `<job>.lock`, `renew.lock`, `renew-<account>.lock` | box_login (the job's runner) | the worker in its box | a new login | 4k | the job; the `renew` locks till the next boot | file: in memory, the login's copy without what renews it (section 3) |
 | `/run/user/<uid>/ccbridge-jobs/<job>.<random>` | jobunit (the starter) | the job's unit, which removes it as it starts | per job with `job_units` on | 4k | a moment; after a killed starter until the next start 10 min later | file: a start's environment, 0600, in memory |
-| `H/lab/<job>/mcp.sock`, `jobs/<id>/lab.log`, `jobs/<id>/downloads/*` | labside (the job's runner), the lab side | the worker's relay; a person | per `--mast` / `--allow-labhand` job | - | the socket: the job; else as the job's folder | file: a socket, a log, files from a VM |
+| `H/lab/<job>/mcp.sock`, `jobs/<id>/lab.log`, `jobs/<id>/real.log`, `jobs/<id>/downloads/*` | labside, realscreen (the job's runner), the lab side | the worker's relay; a person | per `--mast` / `--allow-labhand` job, or one with `--allow-desktop --hold desktop` | - | the socket: the job; else as the job's folder | file: a socket, a log, files from a VM |
 | `<Trash>/*` | termdelete, termforget | the desktop | per delete | - | the user's | file: the user's Trash |
 | `<repo>/*` | worktree, harness, termproject | git, Claude Code | per task | - | the repo's | file: the user's checkout |
 | `/srv/factory/copies.json` | factory_core | mergeq_bare, factory_loops, factory_update (all the core's) | per new copy | 300 | for ever | file: the core's bare copies, their branch and where they are pushed |
@@ -341,7 +341,7 @@ Names in the code that are no state of ccbridge: `AGENTS.md`, `CLAUDE.md`, `.mcp
 `map.json` (`web/`, the Map's drawing), `requirements-store.txt`, `requirements-suite.txt`, `CLAUDE.local.md`, `addon-fit.js`, `xterm.js`, `xterm.css`, `__init__.py`, `__main__.py`, `system.py` (labhand's), `termask.py`, `termhook.py`, `ext.py`, `jobkill.py`, `jobunit.py`,
 `ledgerio.py`, `mergeq*.py`, `orch_base.py`, `orch_finish.py`, `orch_merge.py`, `orch_trailers.py`, `proctree.py`, `pty*.py`,
 `resources.py`, `tasks.py`, `term*.py`, `termauth.py`, `untrusted.py`, `webterm*.py`, `worker_sandbox.py`, `worktree.py`,
-`launchlog.py`, `_test.py`, `box_seal.py`, `seal.py`, `lab_relay.py`, `keybindings.json` (Claude Code's), `direct_url.json` (pip's), `docker.sock`, `managed-settings.json` (Claude Code's; only read),
+`launchlog.py`, `_test.py`, `box_seal.py`, `seal.py`, `lab_relay.py`, `real_seal.py`, `real.py` and `extension.js` (labhand's; only looked for), `keybindings.json` (Claude Code's), `direct_url.json` (pip's), `docker.sock`, `managed-settings.json` (Claude Code's; only read),
 `cli_ledger.py`, `cli_merge.py`, `cli_tasks.py`, `orch_problems.py`, `orch_trigger.py`, `harness.py`, `env.json` (`<repo>/tests/container/`, a person's; only read). `testenv_files.py`'s patterns of names, for what a snapshot leaves
 out: `*.key`, `*secret*.json`, `credentials*.json`; for the new files that go in: `*.css`, `*.js`, `*.sh`.
 Paths of other repos in `config.py`'s review rules: `mast*.py`, `orch_mast.py`, `policy.py`, `envelope.py`, `remote.py`, `jobs.py`,
@@ -1935,11 +1935,12 @@ Step by step. The first person is `ve`; ACCOUNT is a Linux account.
 | 6 | each person, the first one too | signs in to Claude Code and GitHub; `ccbridge person ID --name --email` (before the first merge: without it `merge enqueue` is refused); clones; `ccbridge factory repo DIR` for a repository of their own | works |
 | 7 | first person | gives each deploy key (`switch.sh` prints those of the first copies, `ccbridge factory repo` that of a later one) write access to its repository; until then merges are made and "not pushed" stands in the queue's log | works |
 
-- **How long it stands still:** from step 3 to step 5. In the throwaway machine, whose processor is emulated, 123 s: `factory move` 16 s, `switch.sh` 94 s, the rest is the start. A larger store and more versions of the repositories
-  take longer. The way back took 31 s there. With KVM (30 Dec 2026, the quick round): 10 s, of which `switch.sh` 8 s; the way back 3 s.
-- **Counted in an hour of both at work** (30 Dec 2026, KVM, with a restart of the core, an update and its way back, a reboot, work after it): 661 jobs, 0 under the other's login, 0 ends lost, 369 merges, 0 with a wrong
-  author. That hour ran on the tree before its last repairs, and one click in it met a terminal server that was just being replaced (next line). It is run again on the tree that is merged.
-- **While the core starts anew** (3 to 10 s, at each `factory update`) nobody listens, so nothing was sent: a person's command or click waits for it up to 30 s (`boardsock.request`), and the core waits up to 20 s for a person's program, which the
+- **How long it stands still:** from step 3 to step 5. In the throwaway machine (30 Dec 2026, KVM, 4 processors) 14 s, of which `switch.sh` 12 s; the way back 4 s. A larger store and more versions of the repositories take longer.
+- **Counted in an hour of both at work** on the final tree (the same machine and day; a pause, two Stop all, "pause this person", 2 restarts of the core, 4 updates and 4 ways back, a reboot): 593 jobs, 0 under the other's
+  login, 0 ends lost, 330 merges, 0 with a wrong author, 0 questions unanswered, no click or change cut. Attacks from the second account: 256, 0 not refused.
+- **The real screen** (`--allow-desktop --hold desktop`, `realscreen.py`): its server is started by the job's runner, so in the account of the person whose task it is, and its socket lies in that home. The core starts none and only shows
+  the word. The hold `desktop` is one for the whole factory: while one person's job has it, the other's waits, also when each has a screen of their own. Not part of the trial: the machine there has no screen.
+- **While the core starts anew** (3 to 10 s, at each `factory update`) nobody listens, so nothing was sent: a person's command or click waits for it up to 30 s each time it asks (`boardsock.request`), and the core waits up to 20 s for a person's program, which the
   update replaces, too (`term_start.reach`). A request that was written is never sent again: "may have been done" is said then.
   A core or a person's program that is told to end, also by its own `factory update`, first answers the clicks it has taken, for up to 10 s (`graphserver._serve`); only one that takes longer, or a server that is killed, leaves "may have been done".
 - **When the core is replaced**, by `factory update`, its way back or `systemctl restart`: 10 s in all, for the board and then the door. The door goes on while the board still owes answers, because a person's program needs it to
@@ -1947,9 +1948,9 @@ Step by step. The first person is `ve`; ACCOUNT is a Linux account.
 
   | way | what happens at the replacement | test |
   |---|---|---|
-  | a click or command to the board (`boardsock.request`) | taken before: answered. After: it waits up to 30 s for the next core. Written, and the core was killed: never sent again, "may have been done" | `test_factory_seams` (told to end, update) |
+  | a click or command to the board (`boardsock.request`) | taken before: answered. After: it waits for the next core, up to 30 s per wait, not for a whole command: one that asks several times can wait several times. Written, and the core was killed: never sent again, "may have been done" | `test_factory_seams` (told to end, update) |
   | a click the board hands to a person's program (`boardforward`) | the same; the core waits up to 20 s for a program that is being replaced, and the door serves that program until the answer is out | `test_factory_seams`, `test_factory_replaced` (needs the door) |
-  | a call or change at the door (`store_door_client`) | begun: it goes on to its end. Not begun: its line is closed, and it goes to the next core, for which a person's command waits up to 30 s, a page not at all | `test_factory_replaced` (20 times), `test_store_door_failures` (cut before anything began) |
+  | a call or change at the door (`store_door_client`) | begun: it goes on to its end. Not begun: its line is closed, and it goes to the next core, for which a person's command waits up to 30 s per wait (again not for the whole command), a page not at all | `test_factory_replaced` (20 times), `test_store_door_failures` (cut before anything began) |
   | a change longer than the time there is | undone whole, "nothing was changed"; the command fails and is repeated by hand | `test_factory_replaced` (hangs) |
   | the answer to `commit` is lost (a kill) | the next core is asked by the transaction's id; nothing is sent again | `test_store_door_failures` (lost answer) |
   | anything while an update migrates the store | refused at the door with "an update is under way": not waited for, nothing changed | `test_store_door_failures` (an update shuts the door) |

@@ -394,7 +394,7 @@ def run_tree(run):
 
 
 def worker(job, meta, cfg, login=None, lab=None):
-    """A worker with beacon's watch, its tools and every verify they start. `login`: `box_login.Login`; `lab`: `labside.Lab` or None."""
+    """A worker with beacon's watch, its tools and every verify they start. `login`: `box_login.Login`; `lab`: `labside.Lab`, `realscreen.Side` or None."""
     from . import box_login, desk
     H, cwd, run = config.home(), tree_ok(meta["cwd"]), meta.get("beacon_run")
     now = H / "logs" / "inbox" / job.id

@@ -32,7 +32,8 @@ put = store_door_switch.as_core(store_paused.put)
 
 
 def mark(two):
-    return {i: m for i, m in two.db.admin("SELECT id, doc -> 'paused' FROM people")}
+    """Who is paused; on a store below version 6 the mark is in `doc`."""
+    return {i: m or None for i, m in two.db.admin("SELECT id, state = 'paused' OR doc -> 'paused' IS NOT NULL FROM people")}
 
 
 def shut(call):
@@ -43,7 +44,7 @@ def shut(call):
 # --- who may --------------------------------------------------------------------------------------------------------------
 def test_store_person_paused_the_command_sets_it_and_takes_it_back(two, capsys):
     assert cli.main(["person", "bo", "--pause"]) == 0
-    assert "bo is paused" in capsys.readouterr().out and mark(two)["bo"]["by"] == "ve" and mark(two)["ve"] is None
+    assert "bo is paused" in capsys.readouterr().out and mark(two)["bo"] and mark(two)["ve"] is None
     assert put("bo", True) == "bo is paused already"
     assert two.db.admin("SELECT count(*) FROM events WHERE text LIKE '%was paused%'")[0][0] == 1
     assert cli.main(["person", "bo", "--continue"]) == 0

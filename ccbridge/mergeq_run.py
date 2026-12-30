@@ -1,23 +1,20 @@
 # -*- coding: utf-8 -*-
-"""The merge queue's runner (`python -m ccbridge.mergeq_run <repo name>`; docs/ARCHITECTURE.md "Merge queue"): a plain
-detached process, one per repo (`runner.lock`), no model. It takes up to `merge_batch` queued tasks FIFO and runs each
-through `orchestrator.finish_prepare` (every refusal check, teardown, the finish commit: finish's own code), merges
-those commits onto main in ONE temp worktree exactly as finish merges, runs the repo's full suite there once (first the
-short list, config `merge_shortlist`: red there = red, no full suite), and only
-then moves main, once, by fast-forwarding it to that tested commit; `finish_close` ends each task. Main is never moved
-for part of a batch: a refusal or error leaves main as it was, that task leaves the batch, the rest are re-tested. Red:
-the failing tests alone, then (passing) with the batch's changed test files in one session (pass / no changed test
-file: a flake, counted, re-run once; fail: order-dependent, red); one task fails, of several the one at fault is named
-by the failed tests alone on main + each task (`mergeq_patch.culprits`), unclear: they are bisected; innocent ones
-merge after a passing run of exactly what is merged. Main moved, or a task changed since its test: re-test first. A
-prepared task not merged stays in review (worktree and branch kept). Stop all (`stopall`): no batch starts; one whose
-suite it killed goes back to the queue's front (`stopall.halting`) and the runner exits."""
+"""The merge queue's runner (`python -m ccbridge.mergeq_run <repo name>`; docs/ARCHITECTURE.md "Merge queue"): a plain detached process, one per repo
+(`runner.lock`), no model. It takes up to `merge_batch` queued tasks FIFO and runs each through `orchestrator.finish_prepare` (every refusal check,
+teardown, the finish commit: finish's own code), merges those commits onto main in ONE temp worktree exactly as finish merges, runs the repo's full
+suite there once (first the short list, config `merge_shortlist`: red there = red, no full suite), and only then moves main, once, by fast-forwarding
+it to that tested commit; `finish_close` ends each task. Main is never moved for part of a batch: a refusal or error leaves main as it was, that task
+leaves the batch, the rest are re-tested. Red: the failing tests alone, then (passing) with the batch's changed test files in one session (pass / no
+changed test file: a flake, counted, re-run once; fail: order-dependent, red); one task fails, of several the one at fault is named by the failed
+tests alone on main + each task (`mergeq_patch.culprits`), unclear: they are bisected; innocent ones merge after a passing run of exactly what is
+merged. Main moved, or a task changed since its test: re-test first. A prepared task not merged stays in review (worktree and branch kept). Stop all
+(`stopall`): no batch starts; one whose suite it killed goes back to the queue's front (`stopall.halting`) and the runner exits."""
 import os
 import sys
 import time
 import traceback
 
-from . import brake_people, commit_author, config, corehome, merge_gate, mergeq, mergeq_bare, mergeq_outside, mergeq_store, mergeq_yield, orchestrator, pause, stopall, store_door_switch, store_freeze, suite_scope, tasks, worktree
+from . import approvals, brake_people, commit_author, config, corehome, merge_gate, mergeq, mergeq_bare, mergeq_outside, mergeq_store, mergeq_yield, orchestrator, pause, stopall, store_door_switch, store_freeze, suite_scope, tasks, worktree
 from . import mergeq_clones as clones, mergeq_patch as mp
 from .mergeq import requeue_front
 from .mergeq_take import _arbiter, take  # noqa: F401 - the tests' names for them
@@ -115,7 +112,7 @@ def _result(name, e, state, detail, **extra):
 
 def run_batch(run, entries):
     for _ in range(RETESTS):
-        entries = _prepare(run, entries)
+        entries = approvals.hold(run, _prepare(run, entries))
         if not entries:
             return
         base = mp.rev(run.repo, run.branch)

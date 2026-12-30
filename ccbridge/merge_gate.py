@@ -55,8 +55,9 @@ def locking(merge):
 def last_call(run, entries):
     """Right before main moves: the entries still to merge. A rule's entry on which a command by hand waits by now is out,
     and every one of them when a Pause, Stop all or a usage limit began, or `next_step` was set back, after its own look."""
+    from . import approvals                                 # late: it reads the queue too
     stay, held = [], None
-    for e in entries:
+    for e in approvals.hold(run, entries):                  # the approval of exactly this commit, looked at once more
         if not still_ruled(run.name, e):
             stay.append(e)
             continue

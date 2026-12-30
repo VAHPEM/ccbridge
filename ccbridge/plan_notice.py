@@ -6,6 +6,8 @@ reload of the page, a restart of the board or a second look never repeats one. C
 - **Begins to need Ve**: a plan, or an open task of it, carries a question flagged with `ccbridge task ask-ve`
   (`webask.question`). A second question while an earlier told one is still open is not a new beginning;
   one asked after the earlier ones were cleared is. A waiting pane has its own notice (`termnotify.Notifier`).
+- **A change of a host waits for the administrator's approval** (`approvals.hosts_new`): once per commit. A task's notice comes from the merge queue;
+  from here (`merges_new`) when the core has an account of its own.
 - **Finishes**: a plan's dossier is done, within the last day. An abandoned plan says nothing.
 - The first round ever, and every round while `term_notify` is off, only marks what is there: it is never told later.
 The text goes to the phone too, so it holds the repository's folder name, the plan's short name and a fixed phrase, no
@@ -14,7 +16,7 @@ import re
 import sys
 import time
 
-from . import config, jobs, names, plan_links, webparts
+from . import approvals, config, jobs, names, plan_links, webparts
 
 EVERY = 10.0                    # seconds between two looks (the loop ticks every 5 s)
 KEEP = 500                      # told ids kept
@@ -84,6 +86,9 @@ def notify_round(root=None, now=None, post=None, on=True):
     st = _read(p)
     told = set(st["told"]) if st else set()
     new, ids = texts(look(root, now), told)
+    hosts = approvals.hosts_new()
+    merges = approvals.merges_new()
+    ids += [i for i, *_ in (*hosts, *merges)]
     if st is None or set(ids) - told:
         # what is there now goes last: KEEP cuts the oldest, never an open question
         doc = {"v": 1, "told": ([i for i in (st["told"] if st else []) if i not in set(ids)] + ids)[-max(KEEP, len(ids)):]}
@@ -95,6 +100,12 @@ def notify_round(root=None, now=None, post=None, on=True):
         msg = f"{termnotify.clean(run['project'])}: {text}"
         (post or termnotify.post)(termnotify.osascript, msg, webparts.route_of(run["project"], "plan", run["id"]))
         sent.append(msg)
+    for name in [n for i, n in hosts if i not in told]:
+        sent.append(f"{termnotify.clean(name)}: a change of the host waits for your approval")
+        (post or termnotify.post)(termnotify.osascript, sent[-1], "#/")
+    for name, task in [m[1:] for m in merges if m[0] not in told]:
+        sent.append(f"{termnotify.clean(name)}: {task} waits for your approval")
+        (post or termnotify.post)(termnotify.osascript, sent[-1], "#/")
     return sent
 
 

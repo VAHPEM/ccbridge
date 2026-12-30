@@ -203,7 +203,10 @@ def trial(part, m, res):
         say("the machine starts anew")
         m.ssh("systemctl reboot", 60)
         m.wait(900 * slow, boot)
-        step("after the reboot", "python3 -u work.py after", 1800)
+        try:
+            step("after the reboot", "python3 -u work.py after", 1800)
+        except SystemExit as e:                                 # the attacks are tried all the same; `ok` needs both
+            res["error"] = str(e)
     step("attacks", "python3 -u attacks.py", 1200)
 
 
@@ -237,7 +240,7 @@ def main(argv):
             if m.proc and m.proc.poll() is None:
                 guest = m.read("cat /root/result.json")
                 res.update(json.loads(guest) if guest else {})
-        res["ok"] = all(res.get(k, {}).get("ok") is True for k in (["counts"] if PARTS[part] else []) + ["attacks"])
+        res["ok"] = "error" not in res and all(res.get(k, {}).get("ok") is True for k in (["counts"] if PARTS[part] else []) + ["attacks"])
     except SystemExit as e:
         res["error"] = str(e)
     except (OSError, ValueError, subprocess.SubprocessError) as e:

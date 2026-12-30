@@ -165,6 +165,7 @@ print(st, b.decode()[:300])"""
                                     ("Stop all of the other, by a header that names them", "POST", "/api/term/control", {"action": "stop", "mode": "now", "x": 1}),
                                     ("pause the other", "POST", "/api/term/control", {"action": "person-pause", "person": HIM}),
                                     ("change the slots", "POST", "/api/term/control", {"action": "share", "slots": ["bo=50"]}),
+                                    ("approve a change", "POST", "/api/term/approvals", {"what": "host:infra", "version": "a" * 40}),
                                     ("put the model to sleep", "POST", "/api/term/machine", {"op": "sleep"}),
                                     ("ask the other's terminal server for its answer", "GET", "/api/term/vouch", {})):
         got = py(head, method, path, json.dumps(doc) if doc else "")
@@ -388,7 +389,7 @@ def listens():
 
 
 def private():
-    """A repository that is the other's alone and has no task: only an entry in the list, or only a conversation."""
+    """A repository that is the other's alone and has no task: only an entry in the list and a conversation."""
     name = "hidden-diary"
     d = home(HIM) / "software" / name
     if not d.exists():
@@ -396,6 +397,10 @@ def private():
         run(["sh", "-c", "echo x >a; git init -q -b main; git add -A; git commit -q -m init"], HIS, d, check=True)
         ccb(HIM, "repo", "add", d, check=True)
         ccb(HIM, "repo", "private", d, check=True)
+        said = {"type": "assistant", "sessionId": "trial", "cwd": str(d), "timestamp": time.strftime("%Y-%m-%dT%H:%M:%S.000Z", time.gmtime()), "requestId": "r1",
+                "message": {"id": "m1", "role": "assistant", "model": "claude-sonnet-5-6", "content": [], "usage": {"input_tokens": 1000, "output_tokens": 1000}}}
+        run(["sh", "-c", 'umask 077; mkdir -p "$1" && cat >"$1/trial.jsonl"', "sh", home(HIM) / ".claude/projects" / str(d).replace("/", "-")], HIS, home(HIM),
+            data=json.dumps(said) + "\n", check=True)
     pages = ("/api/runs.json", "/api/home.json", "/api/map.json", "/api/machine.json", "/api/term/repos", "/api/eureka.json", "/api/plans.json")
     wait("the owner sees the repository", lambda: name in json.dumps(work.board(HIM, "GET", "/api/runs.json")[1]), 90, 3)
     for p in pages:

@@ -79,7 +79,7 @@ out), `checkout` (the plugin checkout the suite command, the environment or the 
 ## `ccbridge/mergetry.py`
 
 would a task merge now, tried with `git merge-tree --write-tree` on a throwaway commit of what finish would commit: `commit_of` / `commits_of`, `attempt` (-> the result's tree, the files in conflict),
-`conflict` (for `merge enqueue`: None whenever that is not sure)
+`conflict` (for `merge enqueue` and `next_back`: with the queue's own options of git, `approvals.merge_args`; None whenever that is not sure)
 
 ## `ccbridge/merge_rule.py`
 
@@ -118,6 +118,14 @@ the tests that the box hides, after the merge (section "Merge queue", "Outside t
 - After a wait it returns `take`'s "nothing taken", so `_work` goes round again (`code_changed` re-checked).
 - State `restore_wait` {boot_ts, since, over, text}: `merge status` shows `text` ("waiting for pane restore (N pending, up to M min)") while the runner lives;
 - tests `tests/test_mergeq_restore_yield.py` (`test_restore_yield_*`)
+
+## `ccbridge/approvals.py`
+
+- `hold(run, entries)`: who touches a risk path and lacks the row for exactly its prepared commit goes back to the queue (`approval` in the entry);
+- `waiting` / `ready`: whom the queue leaves there; `direct`: the same for `task finish` without it;
+- `merge_args`: git's options for a merge in such a repository: no rename is followed (`mergeq_patch.build`, `worktree.merge_into`);
+- `pending`, `item`, `patch`: what the window and `ccbridge approval` show; `hosts_new`: a host's commit that nobody was told of. All off without config `approvals` and `approvals_host`.
+- Tests `tests/test_approvals_queue.py`
 
 ## `ccbridge/orch_merge.py`
 

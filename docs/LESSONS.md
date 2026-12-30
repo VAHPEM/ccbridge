@@ -86,6 +86,27 @@ A new lesson goes into the section of the same subject in `docs/LESSONS.md`; a n
   mux.done.wait(1)`; `tests/test_boarddial.py` makes the case certain with `signal.pthread_sigmask`, not by hoping for the race.
 - **Trap: more test files at a time is not faster.** **Showed up:** 24 instead of 16 (`CCBRIDGE_SUITE_JOBS`) took 1387 s
   against 617 s, on a machine under other load (not a strict comparison), and turned timing tests red. **Now:** the default stays at most 16.
+- **Trap: a process in the middle of its exec shows an empty `/proc/<pid>/environ` and `cmdline` (27/28 Dec).** Who looks
+  for a mark at that moment misses it (`tests/tools/ui_latency_parts/session.py` `marked`).
+  **Rule:** an empty `environ` is no answer until it has settled: `procenv.environ` / `_settle`; a process that truly has
+  none is still judged by its arguments.
+- **Trap: a fake writes its log while the test reads it (27/28 Dec).** The last line may be a half-written line
+  (`tests/test_accounts.py` `World.starts`).
+  **Rule:** count only lines that end in a newline.
+- **Trap: a meeting point for two threads on "ids <= {..}" is also met by an empty set (27/28 Dec).** An unrelated
+  `lock([])` used it up and the race was never run (`tests/test_store_tasks_race.py` `opposite`).
+  **Rule:** name what must meet, and demand it is not empty.
+- **Trap: two rounds that are compared must share every clock (27/28 Dec).** `jobs.now_iso` and `time.time` were frozen,
+  but `ask_ve` reads `ccbridge.askq_file.now_iso` (`tests/test_store_tasks_core.py`).
+  **Rule:** freeze each clock the compared rounds use, not just the first ones found.
+- **Common rule:** do not repeat an unsteady test until it is red; make the suspected moment certain (hold the fake
+  back, move the clock at each call, look only at the moment of exec), see it red on main and green after the repair.
+
+- **Trap: places learned in one window hold only for a window with the same content.** **Showed up:** `ui_latency.py --real`
+  learned a plan list of 14 rows in the test window; the app's board had 8, so it also read the dimmed, printing panes below the
+  list. It reported a list that took seconds to become clear or never came to rest, while the saved frames showed all 8 rows
+  whole at once. **Now:** only the rows the measured list has are looked at, and a picture that does not rest says where it
+  still changes. Look at saved frames before you blame the page.
 
 ## A faked environment can hide that the real path never works
 - **Trap:** testing an identity or permission rule with a hand-made environment.
@@ -270,6 +291,10 @@ A new lesson goes into the section of the same subject in `docs/LESSONS.md`; a n
   and CSS are never run either.
 - **Rule:** every UI change gets a live look in Chrome by the orchestrator; a new selector or DOM call is checked
   against what the harness really implements.
+- **Trap:** `element.click()` in a test always reaches the handler; a person's click is a press and a release.
+- **Showed up:** lists rebuilt by a poll between the two lost the click in WebKit, for months, with green tests (28 Dec 2026).
+- **Rule:** a part that a timer or the server's news draws asks `hold` of `web/redraw.js` first; test it with the mouse of
+  `tests/fixtures/clicks.js` (press, news, release), and once with `tests/tools/click_trial.py` in the real engine.
 
 ## A resumed Claude Code session keeps its model
 - **Trap:** taking "no `--model`" to mean the default model.

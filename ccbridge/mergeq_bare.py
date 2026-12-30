@@ -14,7 +14,7 @@ import stat
 import time
 from pathlib import Path
 
-from . import (boardpeople, commit_author, config, corehome, factory_core, jobs, mergeq, mergeq_store, orch_person, store, store_people, tasks)
+from . import (approvals, boardpeople, commit_author, config, corehome, factory_core, jobs, mergeq, mergeq_store, orch_person, store, store_people, tasks)
 
 IN = "/srv/factory-in"
 HAND = "refs/factory-hand/"        # + the task: the one name in a bundle that is handed over
@@ -155,6 +155,9 @@ def _merge(run, base, entries, tested):
     ff = {"head": tested["head"], "tree": tested["tree"], "ts": time.time(), "repo": str(run.repo), "branch": run.branch, "out": tested["out"],
           "commits": {e["task"]: e.get("commit") for e in entries}}
     mergeq_store.about_to(run.name, ff)                     # before the branch moves, so a merge is never repeated
+    if len(stay := approvals.hold(run, entries)) < len(entries):        # the approval of exactly these commits, looked at once more
+        mergeq_store.about_to(run.name)
+        return stay
     try:
         git(["update-ref", "-m", f"batch {run.id}", f"refs/heads/{run.branch}", tested["head"], base], run.repo)
     except store.StoreError:                                # it is no longer at `base`

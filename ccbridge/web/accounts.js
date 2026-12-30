@@ -200,7 +200,7 @@
   }
 
   const DOT = { ready: "ok", unknown: "unknown", limit: "warn", missing: "down" };
-  /** The Machine page's accounts. env: document, now(), copy(text, code, msg). -> {el, update(answer), fail(text)} */
+  /** The Machine page's accounts. env: document, now(), copy(text, code, msg), hold (redraw.js). -> {el, update(answer), fail(text)} */
   function table(env) {
     const doc = env.document;
     const el = (tag, cls, text) => { const e = doc.createElement(tag); if (cls) e.className = cls; if (text !== undefined && text !== null) e.textContent = text; return e; };
@@ -231,15 +231,20 @@
         [str(a.email), names.length ? "used by " + names.join(", ") : "no repository uses it"].filter(Boolean).join(" · "));
       return [head].concat(missing.map((m) => line("", "", "missing", str(m.what), str(m.command) ? command(str(m.command), str(a.name) + ", " + str(m.what)) : null)));
     }
-    return { el: box, fail(text) { note.hidden = !text; note.textContent = text; }, update(d) {
+    let last = null;
+    const again = () => out.update(last);
+    const out = { el: box, fail(text) { note.hidden = !text; note.textContent = text; }, update(d) {
       const why = str(d.why), now = JSON.stringify([list(d.accounts), why]);
       note.hidden = !why;
       note.textContent = why;
+      last = d;                                                // first: what waits for a release draws the newest answer
       if (now === sig) return;                                 // the focus and a "Copied." stay
+      if (env.hold && env.hold(rows, again)) return;
       sig = now;
       rows.replaceChildren(...[].concat(...list(d.accounts).filter(isObj).map(draw)),
         line("", "Add account", "", "Run it in your own shell, with a name you choose.", command("ccbridge account add NAME", "Add account")));
     } };
+    return out;
   }
 
   const api = { PATH, ask, asker, table, stateText, facts, outcome, clock, LOCKED };

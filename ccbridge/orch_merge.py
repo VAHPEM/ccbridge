@@ -217,7 +217,7 @@ def status_of(n, st, log=False):
     out = [f"merge queue {n} ({st.get('repo') or '?'}): {len(st['queue'])} queued; runner "
            + (f"{r.get('pid')} since {r.get('since')}" if alive else "none") + f"; flakes {st.get('flakes', 0)}"]
     for i, e in enumerate(st["queue"], 1):
-        out.append(f"  {i}. {e['task']} (enqueued {e.get('enqueued')})")
+        out.append(f"  {i}. {e['task']} (enqueued {e.get('enqueued')})" + (f": waits for approval of {e['approval']['version'][:12]} ({orch_ident.FIRST}'s)" if "approval" in e else ""))
     if alive and (st.get("restore_wait") or {}).get("text"):         # mergeq_yield: before a batch starts
         out.append(f"  {st['restore_wait']['text']}")
     b = st.get("running")

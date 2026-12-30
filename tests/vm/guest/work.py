@@ -3,6 +3,7 @@
 orchestrator and its person do: tasks with questions, reviews, merges, panes, a bare job. Between them, at set times: a pause of one, a Stop all of one, "pause this
 person", a restart of the core. At the end all is counted from what the stand-ins wrote down, the store's rows and the core's git copies; no count is
 taken from a program's own word that it worked."""
+import itertools
 import json
 import threading
 import time
@@ -83,7 +84,17 @@ def merge(person, tid):
     def ask():
         return free[person].wait(1) and ccb(person, "merge", "enqueue", tid, limit=300).returncode == 0 or task(tid)["state"] in ENDED
     wait(f"{tid} is queued", ask, 240, 3)
-    wait(f"{tid} is merged and closed", lambda: task(tid)["state"] in ENDED, 600, 2)
+    looks = itertools.count(1)
+
+    def closed():
+        if task(tid)["state"] in ENDED:
+            return True
+        if next(looks) % 10 == 0:                           # refused for good: said now, not when the time is up
+            told = [x for x in ccb(person, "merge", "status").stdout.splitlines() if f" {tid}: merge_" in x]
+            if told and "merge_done" not in told[-1]:
+                raise Fault(told[-1].strip()[-400:])
+        return False
+    wait(f"{tid} is merged and closed", closed, 600, 2)
 
 
 def review(person, tid):
@@ -133,18 +144,37 @@ def bare(person, n):
         raise Fault(f"the bare job of {person} did not end well: {got}")
 
 
+def pick_up(person, tid):
+    """The task of a round that was cut: merged when its work is done, else given up."""
+    try:
+        if task(tid)["state"] in ENDED:
+            return
+        if task(tid)["state"] in ("review", "queued"):
+            merge(person, tid)
+        else:
+            ccb(person, "task", "abandon", tid, "--why", "its round was cut", limit=300, check=True)
+        say(f"{person}: {tid} of the round that was cut is {task(tid)['state']}")
+    except Exception as e:  # noqa: BLE001 - judged at the end
+        with lock:
+            faults.append(f"{person}, the round that was cut: {type(e).__name__}: {e}"[:600])
+
+
 def person_works(person, end):
     own = {"ve": "ccbridge", "bo": "notes"}[person]
     kinds = [("shared", ""), ("shared", "[ask]"), ("shared", "[sleep 20]"), (own, "")]
-    n = 0
-    while time.monotonic() < end:
+    n, left = 0, None
+    while time.monotonic() < end or left:
         if not free[person].is_set():
             idle[person].set()
             free[person].wait()
             idle[person].clear()
+        if left:
+            pick_up(person, left)
+            left = None
         n += 1
         repo, scene = kinds[(n - 1) % len(kinds)]
         t = time.monotonic()
+        tid = None
         try:
             tid = new(person, repo, scene, n)
             job_over(person, tid)
@@ -163,6 +193,7 @@ def person_works(person, end):
         except Exception as e:  # noqa: BLE001 - kept and judged at the end; the person goes on
             if not free[person].is_set():
                 say(f"{person}: round {n} was cut by what was asked for: {e}")
+                left = tid
                 continue
             with lock:
                 faults.append(f"{person} round {n}: {type(e).__name__}: {e}"[:600])
@@ -286,13 +317,14 @@ def witnesses():
 
 
 def wrong_logins(found, owners):
-    """The stand-ins that ran under another account, home or login than those of the person whose task it was."""
+    """The stand-ins that ran under another account, home or login than those of the person whose task it was. A `--help` is
+    asked by the person's program from the program's folder: there the folder says nothing, the rest is judged the same."""
     bad = []
     for w in found:
         a = w["account"]
         h = f"/home/{a}/"
         mine = next((p for p, x in PEOPLE.items() if x == a), None)
-        if mine is None or w["home"] + "/" != h or not w["login"].startswith(h) or w["login_says"] != f"login of {a}" or not (w["cwd"] + "/").startswith(h) \
+        if mine is None or w["home"] + "/" != h or not w["login"].startswith(h) or w["login_says"] != f"login of {a}" or w["what"] != "help" and not (w["cwd"] + "/").startswith(h) \
                 or w.get("run") in owners and who(owners[w["run"]]) != mine:
             bad.append(w)
     return bad

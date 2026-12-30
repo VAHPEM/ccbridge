@@ -262,6 +262,12 @@ The PostgreSQL store.
 - the core looks each one up in `/proc`, and asks for the list before it refuses a caller below an agent's session.
 - Tests `tests/test_store_door_runner_*.py`, `tests/test_store_door_panes.py`
 
+## `ccbridge/store_approvals.py` / `store_schema_approvals.py`
+
+- `put` (the board's own server alone) writes the administrator's yes to one whole commit; `approved`, `of`, `recent` read, also through the door; off, away or older than version 6: StoreError.
+- `store_schema_approvals`: schema version 6, the table `approvals` and `people.state` `paused`.
+- Tests `tests/test_approvals_schema.py`, `tests/test_approvals_who.py`
+
 ## `ccbridge/store_paused.py` / `store_starts.py`
 
 - `store_paused`: "pause this person" (`put`, the administrator alone, never through the door), who is paused (`now`, kept in `H/run/paused.json`), the door's `check`;
@@ -284,7 +290,7 @@ The PostgreSQL store.
 - the core in a Linux account of its own (`docs/design/STORE.md` 5.1 and 8.1; config `core`, "" = one account);
 - `corehome` = am I the core or a person, and which account must hold which socket: **whoever connects compares the user id the kernel says**, never a name;
 - `factory_move` = the first person's half (freeze, pack, `--back`, `join`); `factory_core` = the core's steps, called by `deploy/factory/switch.sh` as `factory`, never as root;
-- `factory_update` = `factory update` and `--back` in the core; `factory_repo` = one more bare copy; `factory_loops` = the core's rounds: the queue's runner, the push;
+- `factory_update` = `factory update` and `--back` in the core; `factory_repo` = one more bare copy, with the command that tests it; `factory_loops` = the core's rounds: the queue's runner, the push;
 - `store_spoolhand` = a person's spool goes through the door, since the core cannot read a home;
 - `deploy/factory/ccb-helper.py` = root's fixed verbs for lab machines and models; it imports nothing of ccbridge's.
 - Tests `tests/test_factory_*.py`; two real accounts: `tests/vm/`

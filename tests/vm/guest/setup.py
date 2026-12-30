@@ -98,12 +98,16 @@ def people_are_up():
         wait(f"{p}'s terminal server", lambda account=account: stat.S_ISSOCK(_mode(f"/run/factory-people/{account}/term.sock")), 180)
 
 
+def different(before):
+    """What is not as in `before`, but for the files that the running server makes and removes in its own two folders."""
+    odd = sorted(set(run(["sh", "-c", LOOK]).stdout.splitlines()) ^ set(before.splitlines()))
+    return [ln for ln in odd if not ln.startswith((f"{STACK}/data/", f"{STACK}/run/"))]
+
+
 def there_and_back(before):
     """`--back` leaves the machine as it was but for what it says it keeps, the first person works in one account again, and packs again."""
     run([*SWITCH, "--back"], limit=600, check=True)
-    keep = [ln for ln in run(["sh", "-c", LOOK]).stdout.splitlines() if "/srv/factory-was-" not in ln]
-    odd = sorted(set(keep) ^ set(before.splitlines()))
-    odd = [ln for ln in odd if "/srv/stacks/postgres/data" not in ln and "/srv/stacks/postgres/run" not in ln]       # the server's own files, which come and go
+    odd = [ln for ln in different(before) if "/srv/factory-was-" not in ln]
     result(back_left_different=odd[:20])
     if odd:
         raise Fault(f"--back left something else than there was: {odd[:6]}")
@@ -137,8 +141,8 @@ def switch():
     run(["gpasswd", "-d", a, "docker"], check=True)
     before = run(["sh", "-c", LOOK]).stdout
     run([*SWITCH, "--dry-run", *WHO], check=True)
-    if before != run(["sh", "-c", LOOK]).stdout:
-        raise Fault("--dry-run changed something")
+    if odd := different(before):
+        raise Fault(f"--dry-run changed something: {odd[:6]}")
     at = time.monotonic()
     run([*SWITCH, *WHO], limit=1500, check=True)
     t["switch"] = round(time.monotonic() - at)

@@ -68,6 +68,7 @@ def test_store_tasks_core_same_document_as_the_files(on, tmp_path, monkeypatch):
         (home / "config.json").write_text('{"store": "%s"}' % setting, encoding="utf-8")
         with monkeypatch.context() as m:
             m.setattr("ccbridge.jobs.now_iso", lambda: "2026-12-25T10:00:00+0100")
+            m.setattr("ccbridge.askq_file.now_iso", lambda: "2026-12-25T10:00:00+0100")
             m.setattr("time.time", lambda: 1.0e9)
             m.setattr("ccbridge.orch_trigger.attribution", lambda: "pane=-")
             t = tasks.new_task("Ünïcode · one", task_id=f"same-{setting}", repo=str(tmp_path), n=1.5, deep={"b": [1, None], "a": True})

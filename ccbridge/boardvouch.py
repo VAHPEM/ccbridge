@@ -15,33 +15,37 @@ from . import boardpeople, boardsock, corehome, orch_base, orch_ident, termauth
 PATH = "/api/term/vouch"            # the board's question to a terminal server; no page's address
 ORDERS = ("person-pause", "person-continue", "share")
 LIMIT = 20.0                        # s for one answer
+NOT_WINDOW = "only the window that the administrator opened themselves approves (not one from a pane, another machine or a copied login)"
 AWAY = "Your terminal server does not answer, and it alone knows whether this login is yours: nothing was changed."
 
 
 # --- is it them? ----------------------------------------------------------------------------------------------------------
-def _look(login, pid):
-    """None: good; else (status, why)."""
+def _look(login, pid, approves=False):
+    """None: good; else (status, why). `approves`: is it also the administrator's own window (`termauth.may_approve`)?"""
     from . import webask
     if not termauth.still_valid(login):
         return 401, "locked"
     if pid is not None and (why := webask.refusal(pid)):
         return 403, f"refused: {why}"
+    if approves and not termauth.may_approve(login, pid):
+        return 403, f"refused: {NOT_WINDOW}"
     termauth.renew(login)
     return None
 
 
-def refused(person, login, pid=None):
-    """May the holder of `login` act for `person`; `pid`: and this process, too? None: yes; else (status, why)."""
+def refused(person, login, pid=None, approves=False):
+    """May the holder of `login` act for `person`; `pid`: and this process, too; `approves`: and is it the window that approves? None: yes; else (status, why)."""
     if not corehome.is_core():
-        return _look(login, pid)
+        return _look(login, pid, approves)
     at = boardpeople.terminal(person)
     try:
         if at is None:
             return 503, AWAY
-        st, _, body = boardsock.request("GET", PATH + (f"?pid={pid:d}" if pid is not None else ""), headers={boardsock.PERSON: person}, login=login,
+        ask = "" if pid is None else f"?pid={pid:d}" + ("&approves=1" if approves else "")
+        st, _, body = boardsock.request("GET", PATH + ask, headers={boardsock.PERSON: person}, login=login,
                                         timeout=LIMIT, connect=lambda: boardsock.connect(LIMIT, at))
         doc = json.loads(body)
-        if st == 200 and doc == {"good": person}:
+        if st == 200 and doc == ({"good": person, "approves": True} if approves else {"good": person}):       # an earlier version does not know the question
             return None
         return (st, str(doc["error"])[:300]) if st in (401, 403) else (503, AWAY)
     except (OSError, ValueError, KeyError, TypeError, boardsock.NotOwn):
@@ -75,12 +79,14 @@ def take(h, person):
 def here(h, person, head=False):
     """The terminal server's answer; it has checked that the board asks, and for its own person."""
     from . import webterm
-    pid = (parse_qs(urlsplit(h.path).query).get("pid") or [None])[-1]
+    q = parse_qs(urlsplit(h.path).query)
+    pid, approves = (q.get("pid") or [None])[-1], "approves" in q
     if pid is not None and not (pid.isascii() and pid.isdigit() and len(pid) < 12):
         bad = 403, "refused: no process"
     else:
-        bad = _look(h.headers.get(boardsock.LOGIN), None if pid is None else int(pid))
-    webterm.send_json(h, bad[0] if bad else 200, {"error": bad[1]} if bad else {"good": person}, head, store=True)
+        bad = _look(h.headers.get(boardsock.LOGIN), None if pid is None else int(pid), approves)
+    good = {"good": person, **({"approves": True} if approves else {})}
+    webterm.send_json(h, bad[0] if bad else 200, {"error": bad[1]} if bad else good, head, store=True)
 
 
 # --- the administrator's orders ----------------------------------------------------------------------------------------------

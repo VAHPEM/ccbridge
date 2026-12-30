@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""docs/design/STORE.md 2.3, "The order for a new version": with config `door` off this code runs on a store at version 4 and at 5, and over the
+"""docs/design/STORE.md 2.3, "The order for a new version": with config `door` off this code runs on a store at version 4, 5 and 6, and over the
 migration between them without a restart. The door needs version 5 and says so. The migration never makes others wait for it."""
 import argparse
 import json
@@ -34,6 +34,9 @@ def old(tmp_path, monkeypatch):
     db.drop()
 
 
+UP = (4, list(range(5, store.LATEST + 1)))                # what one `store migrate` does with the store of `old`
+
+
 def version(db):
     return db.admin("SELECT max(version) FROM migrations")[0][0]
 
@@ -54,10 +57,12 @@ def test_store_door_version_what_check_version_takes():
         store.check_version(store.LATEST + 1)
 
 
-@pytest.mark.parametrize("have", [4, 5])
+@pytest.mark.parametrize("have", [4, 5, 6])
 def test_store_door_version_the_commands_work_on_both(old, tmp_path, have):
     if have == 5:
-        assert store_migrate.migrate() == (4, [5])
+        store_cluster.migrated(old.home, 5)
+    if have == 6:
+        assert store_migrate.migrate() == UP
     subprocess.run(["git", "init", "-q", str(tmp_path / "repo")], check=True, timeout=60)
     t = tasks.new_task("One", repo=str(tmp_path / "repo"))
     said, text = commands(*of(t.id, str(tmp_path / "repo")))
@@ -101,7 +106,7 @@ def test_store_door_version_held_connections_go_on_over_the_migration(old, tmp_p
     over.set()
     for th in threads:
         th.join(30)
-    assert not errors and done == (4, [5]) and version(old) == 5 and not any(th.is_alive() for th in threads)
+    assert not errors and done == UP and version(old) == store.LATEST and not any(th.is_alive() for th in threads)
     assert [len(c) for c in conns] == [2, 2, 2]                                  # `factory` and `factory_read`, never opened again
     assert max(slow) < 5, slow
 
@@ -120,7 +125,7 @@ def test_store_door_version_the_boards_listener_goes_on_over_the_migration(old):
         with mock.patch.object(store_live, "GAP", 0.0):
             live.step(0)
             conn = live._conn
-            assert conn is not None and store_migrate.migrate() == (4, [5])
+            assert conn is not None and store_migrate.migrate() == UP
             old.admin("INSERT INTO events (kind, from_role, actor, trust, text) VALUES ('milestone', 'ccbridge', 'x', 'ccbridge', 'x')")
             live.step(30)
         assert seen == [True, False] and live._conn is conn
@@ -171,7 +176,7 @@ def test_store_door_version_the_switch_is_refused_on_an_older_store(old, capsys)
     with pytest.raises(store.StoreError, match=f"^{re.escape(NEEDS)}$"):
         switch("door=on")
     assert p.read_bytes() == before and not store_door_switch.away()
-    assert store_migrate.migrate() == (4, [5])
+    assert store_migrate.migrate() == UP
     assert switch("door=on") == 0 and config.load()["door"] == "on"
     assert switch("door=off") == 0
 
@@ -207,7 +212,7 @@ def test_store_door_version_a_store_that_was_away_is_looked_at_with_the_first_ca
         with pytest.raises(store.StoreError, match=re.escape(NEEDS)):
             store_kv.read("ve/x")
         with store_door_switch.core_thread():
-            assert store_migrate.migrate() == (4, [5])
+            assert store_migrate.migrate() == UP
         assert store_kv.read("ve/x") is None
     finally:
         store_door_client.drop()
@@ -254,18 +259,27 @@ def test_store_door_version_a_table_that_is_held_fails_the_migration_soon(old, m
         assert len(got) == 1 and "migration 5 was not begun, the store stays at version 4" in got[0] and "\n" not in got[0], got
         assert version(old) == 4 and old.admin("SELECT count(*) FROM pg_trigger WHERE tgname = 'door'") == [(0,)]
         holder.commit()
-        assert store_migrate.migrate() == (4, [5])
+        assert store_migrate.migrate() == UP
     finally:
         holder.close()
         other.close()
 
 
-def test_store_door_version_readers_go_on_during_the_migration(old):
-    """A page's or a dump's open look does not stop version 5, and is not stopped by it."""
+def test_store_door_version_readers_go_on_during_the_migration(old, monkeypatch):
+    """A page's or a dump's open look does not stop version 5, and is not stopped by it. Version 6 changes `people`: it needs the tables for itself, gives up
+    soon while somebody looks, and is made by the next `store migrate`."""
+    monkeypatch.setattr(store_migrate, "PATIENCE", 1.0)
     with store.reader() as r:
         r.one("SELECT count(*) AS n FROM tasks")
-        done = []
-        th = threading.Thread(target=lambda: done.append(store_migrate.migrate()), daemon=True)
+        said = []
+
+        def go():
+            with pytest.raises(store.StoreError) as e:
+                store_migrate.migrate()
+            said.append(str(e.value))
+        th = threading.Thread(target=go, daemon=True)
         th.start()
         th.join(20)
-        assert done == [(4, [5])] and r.one("SELECT count(*) AS n FROM jobs") == {"n": 0}
+        assert len(said) == 1 and "migration 6 was not begun, the store stays at version 5" in said[0]
+        assert version(old) == 5 and r.one("SELECT count(*) AS n FROM jobs") == {"n": 0}
+    assert store_migrate.migrate() == (5, [6])

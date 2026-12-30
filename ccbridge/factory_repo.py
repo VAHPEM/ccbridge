@@ -4,27 +4,38 @@
 The person's (`hand`): a bundle of the branch and an order, in their folder of /srv/factory-in; then it waits for the core's answer. The core's (`look`, in
 `factory_loops`): the order is the account's whose file it is, and counts when the store knows the repository and it is nobody's private one.
 **Where the core pushes to** comes from the person too, so it must be a host reached by ssh: a path or another protocol would be opened as the core.
-The key that it pushes with is made for this one copy; its public half is in `repos/index.json`. Standard library only."""
+The key that it pushes with is made for this one copy; its public half is in `repos/index.json`.
+**The suite** (config `merge_suite` of that person) comes with the order, for the core cannot read their settings and merges nothing untested. It runs in the box, as the
+tests of that repository do, which are the same person's. The same command again changes it: for who handed the repository over, for nobody else. Standard library only."""
 import contextlib
 import json
 import os
 import re
+import shlex
 import stat
 import time
 from pathlib import Path
 
-from . import boardpeople, config, corehome, factory_core, jobs, mergeq_bare, mergeq_hand, repoaddr, repoid, store, store_factory
+from . import boardpeople, config, corehome, factory_core, jobs, mergeq, mergeq_bare, mergeq_hand, repoaddr, repoid, store, store_factory
 
 ORDER = "new-copy.json"
 NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,79}\Z")
 KEY = re.compile(r"[0-9a-f]{12}\Z")
 SSH = re.compile(r"(?:ssh://[A-Za-z0-9_.][A-Za-z0-9_.@:-]*/|[A-Za-z0-9_][A-Za-z0-9_.-]*@[A-Za-z0-9][A-Za-z0-9.-]*:)[A-Za-z0-9_~./-]+\Z")
+SUITE_MAX = 900                 # characters of a suite command
 WAIT = 120.0
 _seen = {}                      # account -> the last order looked at
 
 
 class Refused(Exception):
     """Why the core takes no copy."""
+
+
+def _suite_ok(text):
+    try:
+        return len(text) <= SUITE_MAX and text.isprintable() and bool(shlex.split(text))
+    except ValueError:
+        return False
 
 
 # --- the person's half ----------------------------------------------------------------------------------------------------
@@ -37,9 +48,10 @@ def hand(path, say=print):
         raise store.StoreError(f"{path} is no main checkout of a repository")
     rid = repoid.meet(real)
     index = Path(mergeq_hand.COPIES) / "index.json"
-    if rid in jobs.read_json(index, {}):
-        say(f"the core has a copy of {repoid.name(real)} already")
-        return 0
+    suite = mergeq.suite_command(config.load(), real)
+    if not isinstance(suite, str) or not _suite_ok(suite):
+        raise store.StoreError(f"{repoid.name(real)} has no suite command that can be used (config merge_suite; one line, at most {SUITE_MAX} characters): the core merges nothing "
+                               "untested, nothing was handed over")
     branch, head = factory_move._branch(real)
     origin, name = factory_move.origin_of(real), repoid.name(real)
     if not NAME.match(name):
@@ -48,9 +60,10 @@ def hand(path, say=print):
         say(f"the core will not push it: {origin} is no address that is reached by ssh")
         origin = ""
     n = f"{time.time_ns()}"
-    mergeq_hand.bundle(real, head, mergeq_hand.folder() / "repo.bundle", mergeq_bare.HAND + "repo")
+    if rid not in jobs.read_json(index, {}):
+        mergeq_hand.bundle(real, head, mergeq_hand.folder() / "repo.bundle", mergeq_bare.HAND + "repo")
     p = mergeq_hand.folder() / ORDER
-    corehome.write_open(p, {"n": n, "key": rid, "name": name, "branch": branch, "head": head, "origin": origin}, 0o640)
+    corehome.write_open(p, {"n": n, "key": rid, "name": name, "branch": branch, "head": head, "origin": origin, "suite": suite}, 0o640)
     end = time.monotonic() + WAIT
     while time.monotonic() < end:
         d = jobs.read_json(index, {})
@@ -77,9 +90,14 @@ def _order(account):
             return None
         try:
             d = json.loads(fh.read(5000))
-            return {k: str(d[k])[:1000] for k in ("n", "key", "name", "branch", "head", "origin")}
+            return {k: str(d[k])[:1000] for k in ("n", "key", "name", "branch", "head", "origin", "suite")}
         except (ValueError, KeyError, TypeError):
             return None
+
+
+def _settings(key, suite):
+    """The core's own settings say how this repository is tested, under its id: a name could be another repository's too."""
+    config.save(lambda cur: {k: dict(cur.get(k) or {}, **{key: v}) for k, v in (("merge_queue", True), ("merge_suite", suite))}, defaults=False)
 
 
 def take(person, account, d):
@@ -88,9 +106,14 @@ def take(person, account, d):
         raise Refused("that is no order for a copy")
     if d["origin"] and not SSH.match(d["origin"]):
         raise Refused(f"{d['origin']!r} is no address that is reached by ssh")
+    if not _suite_ok(d["suite"]):
+        raise Refused("it has no suite command that can be used, and nothing is merged untested")
     table = mergeq_bare.table()
     if d["key"] in table:
-        return "the core has a copy of it already"
+        if table[d["key"]].get("by") != person or (config.load().get("merge_suite") or {}).get(d["key"]) == d["suite"]:
+            return "the core has a copy of it already"
+        _settings(d["key"], d["suite"])
+        return f"the core has a copy of it already; its suite is now: {d['suite']}"
     with store.reader() as r:
         if not store_factory.may_hand(r, d["key"]):
             raise Refused("the store does not know that repository, or it is private to one person: everybody here can read the core's copies. A private one is merged in "
@@ -105,7 +128,8 @@ def take(person, account, d):
         with contextlib.suppress(FileNotFoundError):
             os.unlink(p)
     key = factory_core.deploy_key(name) if d["origin"] else ""
-    factory_core.write_table(dict(table, **{d["key"]: {"dir": name, "branch": d["branch"], "origin": d["origin"], "path": ""}}))
+    _settings(d["key"], d["suite"])
+    factory_core.write_table(dict(table, **{d["key"]: {"dir": name, "branch": d["branch"], "origin": d["origin"], "path": "", "by": person}}))
     return f"the core has a copy: {name}" + (f". It pushes to {d['origin']} with this key, which must have write access there: {key}" if key else "; it is pushed nowhere")
 
 

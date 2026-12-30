@@ -14,7 +14,7 @@ acts in no home (`boardvouch` has what only the core can do). A terminal server 
 import threading
 from urllib.parse import urlsplit
 
-from . import boardpeople, boardsock, boardvouch, corehome, term_server, term_start, termws, webask, webterm
+from . import boardpeople, boardsock, boardvouch, corehome, term_server, term_start, termws, webapproval, webask, webterm
 
 HEADERS = ("Content-Length", "Content-Type", boardsock.LOGIN, "Connection", "Upgrade", "Sec-WebSocket-Key", "Sec-WebSocket-Version",
            "Sec-WebSocket-Protocol", "Sec-WebSocket-Extensions")
@@ -34,6 +34,8 @@ def route(h, method, person, head=False):
         return False
     if path == webask.PATH:
         return webask.route(h, method, person, head)
+    if path == webapproval.PATH:
+        return webapproval.route(h, method, person, head)
     if path in webterm.FACTORY and corehome.is_core() and boardpeople.admin(person):
         if path == webterm.CONTROL and boardvouch.order(h, method, person):      # the rest acts in the administrator's home, as anybody's
             h.close_connection = True

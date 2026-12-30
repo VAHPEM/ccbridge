@@ -28,7 +28,7 @@ CORE, HOME = "factory", "/srv/factory"
 # what the core takes over of the first person's settings: what tests and merges need. Not `merge_outside`, `test_env`: they need Docker, which it has not
 SHARED = ("merge_queue", "merge_suite", "merge_timeout", "merge_shortlist", "merge_batch", "mergeq_restore_wait_max_min", "suite_weight", "front_weight",
           "stopall_grace_min", "max_parallel", "arbiter", "arbiter_aging_min", "resources", "box", "commit_trailers", "trusted_filters",
-          "log_max_per_min", "log_max_day_bytes", "log_keep_days", "log_lint", "review_min_lines", "review_risk_paths", "small_max_lines", "small_max_files")
+          "log_max_per_min", "log_max_day_bytes", "log_keep_days", "log_lint", "review_min_lines", "review_risk_paths", "approvals", "approvals_host", "small_max_lines", "small_max_files")
 FOR_ALL = ("merge_queue", "merge_suite", "box")          # what a further person's settings begin with
 FIXED = {"store": "on", "door": "on", "core": CORE, "core_run": corehome.RUN, "beacon_home": f"{HOME}/app/beacon", "beacon_python": "",
          "beacon_runs": f"{HOME}/beacon-runs", "worktrees_dir": f"{HOME}/worktrees", "window": False, "notify": False, "term_notify": False,

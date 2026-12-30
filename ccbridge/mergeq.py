@@ -225,9 +225,15 @@ def in_batch(st):
     return [e for e in b.get("entries") or [] if e["task"] not in told]
 
 
+def unprepared(e):
+    """The entry `e` without what a batch's prepare step added. The core prepares nothing: there its owner's program wrote it (`mergeq_hand.hand`)."""
+    from . import corehome
+    return dict(e) if corehome.is_core() else {k: v for k, v in e.items() if k not in ("head", "msg", "status", "commit")}
+
+
 def requeue_front(name, entries):
-    """`entries` back to the queue's front, without what a batch's prepare step added."""
-    keep = [{k: v for k, v in e.items() if k not in ("head", "msg", "status", "commit")} for e in entries]
+    """`entries` back to the queue's front, `unprepared`."""
+    keep = [unprepared(e) for e in entries]
 
     def fn(st):
         ids = {e["task"] for e in keep}
@@ -280,7 +286,8 @@ def runner_alive(st):
 
 
 def needs_runner(st):
-    return bool(st.get("running") or st.get("queue") and brake_people.ready(st["queue"]))
+    from . import approvals             # late: it reads the queues
+    return bool(st.get("running") or st.get("queue") and approvals.ready(brake_people.ready(st["queue"])))
 
 
 def _own_root():

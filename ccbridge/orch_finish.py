@@ -15,7 +15,7 @@ from .orch_base import OperationFailed, OrchestratorError, WIRED_FILES, beacon_p
 from .orch_trailers import (  # noqa: F401 - re-exported (orchestrator, tests)
     TRAILER_RE, _default_message, _ends_in_trailer_block, _trailer_key, dedupe_trailers, tilde, with_trailers
 )
-from . import plan_rule, store_freeze
+from . import approvals, plan_rule, store_freeze
 
 
 def is_wired(path):
@@ -191,10 +191,9 @@ def finish_task(t, cfg, commit=True, message=None, trailers=None, force=False, n
     rn = review_need.warning(cfg, t, fresh=True) if commit else None      # printed, never a refusal
     out, res = finish_prepare(t, cfg, commit, message, trailers, force, no_queue_why, into=into)
     out[:0] = [f"WARNING (not blocking): {rn['line']}"] if rn and rn["kind"] != "none" else []
-    d = t.data
-    if commit and d.get("worktree") and d.get("base_branch"):
-        ok, detail = worktree.merge_into(d["repo"], d["branch"], d["base_branch"], merge_message(t, res["trailers"]),
-                                         commit_author.identity(cfg, t))
+    if commit and (d := t.data).get("worktree") and d.get("base_branch"):
+        ok, detail = worktree.merge_into(d["repo"], approvals.direct(cfg, t) or d["branch"], d["base_branch"], merge_message(t, res["trailers"]),
+                                         commit_author.identity(cfg, t), approvals.merge_args(cfg, d["repo"]))
         out.append(detail)
         if not ok:
             t.update(finish_error=detail)

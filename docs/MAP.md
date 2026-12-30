@@ -101,8 +101,10 @@ A new `ccbridge/*.py` gets a row here and a heading there, one in `macos/` a row
 | `store_off.py` `store_back.py` `store_again.py` `store_rows.py` | `store off`, the way back; the old layout of a store in use; what the import after it takes in; rows in and out of the tables, for both |
 | `boardfacts.py` `plan_notice.py` | Home's facts; notices |
 | `webask.py` | Ve's questions on the board: the one list, the answer, who may send it |
+| `approvals.py` `store_approvals.py` `store_schema_approvals.py` `webapproval.py` `cli_approval.py` `web/approvals.js` | approvals: the queue's stop, the rows, schema 6, the click, `approval`, the panel |
 | `box.py` `box_bind.py` `box_check.py` `box_job.py` `box_login.py` `box_seal.py` `labside.py` `lab_relay.py` | the box: workers, verifies, suites; lab beside it; off |
 | `ccbridge/web/` | board; pages `home.js` `plans.js` `term.js` `eureka.js` `map.js` `machine.js`; Ctrl K `finder.js` |
+| `ccbridge/web/redraw.js` | a click under way outlives a redraw; lists patched in place |
 | `ccbridge/web/term_select.js` | drag to select and the copy key in a pane |
 | `tests/` | fakes, tests |
 | `docs/LESSONS.md` | traps: read before tests |

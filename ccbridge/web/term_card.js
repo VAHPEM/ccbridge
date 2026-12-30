@@ -7,6 +7,7 @@
 (function () {
   "use strict";
   const L = typeof module !== "undefined" && module.exports ? require("./term_base.js") : window.ccbTermParts;
+  const R = typeof module !== "undefined" && module.exports ? require("./redraw.js") : window.ccbRedraw;
   const { stateWord, paneState, normalizePanes, ctxLevel, fmtTokens, CTX_TIP, CTX_RED, cards, layoutClass, MODELS, EFFORTS,
     NOT_INSTALLED, isStr, closable, nameTip, spoken, countText } = L;
 
@@ -94,7 +95,7 @@
         const on = S.max === p.def.pane;
         p.card.className = "tcard" + (p.def.kind === "shell" ? " tterm" : p.def.kind === "eureka" ? " teureka" : "")
           + (on ? " tmax" : "") + (shown.includes(p.def.pane) ? "" : " hidden");
-        p.bMax.textContent = on ? "Restore" : "Maximize";
+        R.setText(p.bMax, on ? "Restore" : "Maximize");
         p.bMax.setAttribute("aria-label", (on ? "restore " : "maximize ") + p.def.title);
         p.bMax.setAttribute("title", on ? "Restore: show every pane" : "Maximize");
       }

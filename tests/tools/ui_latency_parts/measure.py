@@ -20,6 +20,9 @@ ROWS_LEAST = 4                 # the page keeps the last two left: with fewer ro
 ASIDE = 900                    # x of a place without text and buttons, on the bar and right below it
 HOVER_MS, REST = 700, 0.35     # how long a hover is watched; s between two samples
 WHOLE = (0, 0, 1, 1)
+PLANS_BUTTON = "the plans button"
+RAIL = {"#/terminal": "Terminal in the rail", "#/plans": "Plans in the rail", "#/eureka": "Eureka in the rail"}
+CLICKS, LOST_S = 3, 20         # so often at most is a click done that opened nothing; s until it counts as one
 DIALOGS = 3                    # the plan lists of so many repositories take turns: each one's picture is learned first
 ESCAPE = 0xFF1B
 METRICS = (("floor", "pointer -> a plain GTK box, no page (the floor)"), ("hover", "pointer on another row -> its colour"),
@@ -202,6 +205,14 @@ class Places:
         # assumed: the plan list stands in the middle of the page, so a page that begins lower moves it by half of that
         self.dialog = [{k: by(b, dy / 2) for k, b in r.items()} for r in self.dialog]
 
+    def listed(self, rows):
+        """The window that is measured has a plan list of `rows` rows. Below them it shows other things than the test window the
+        places are from (in the app: the dimmed panes, which move), so those places are dropped."""
+        if len(self.dialog) < rows:
+            raise Trouble("the test window showed %d rows of a plan list, the list to measure has %d: the screen is too small for it"
+                          % (len(self.dialog), rows))
+        del self.dialog[rows:]
+
     @staticmethod
     def middle(b):
         return b[0] + b[2] / 2, b[1] + b[3] / 2
@@ -215,10 +226,32 @@ class Bench:
         self.s, self.h, self.at, self.delays, self.w = session, hands, places, delays, window
         self.parts, self.busy, self.watched, self.open, self.notes, self.off = [], [], 0, 0, [], None
         self.order = list(range(len(places.rows)))      # which repository of the fixtures each row is
+        self.clicks = {}                                # {what was clicked: [clicks, those that opened nothing]}, until `tell`
         self.thread = None                              # the busy page from outside, for a window whose page is not asked
 
     def run_into(self, results, state, tree, group, n):
         """`n`: samples, for the busy page seconds. For missed ones it goes again, up to `n` more in all: a miss stays counted."""
+        try:
+            self._run_into(results, state, tree, group, n)
+        finally:                                        # nothing of a group that failed is taken for the next one's
+            self.parts, self.busy, self.watched = [], [], 0
+            self.tell(results, state, tree, group)
+
+    def tell(self, results, state, tree, group):
+        """The clicks since the last time go into the result."""
+        into = results.clicks.setdefault(state, {}).setdefault(tree, {}).setdefault(group, {}) if self.clicks else {}
+        for what, (clicks, lost) in self.clicks.items():
+            c = into.setdefault(what, {"clicks": 0, "opened nothing": 0})
+            c["clicks"] += clicks
+            c["opened nothing"] += lost
+        self.clicks = {}
+
+    def clicked(self, what, opened):
+        c = self.clicks.setdefault(what, [0, 0])
+        c[0] += 1
+        c[1] += not opened
+
+    def _run_into(self, results, state, tree, group, n):
         got = getattr(self, "_" + group)(n)
         results.add(state, tree, got)
         spare = n
@@ -235,24 +268,58 @@ class Bench:
             b = results.busy.setdefault(state, {}).setdefault(tree, {"seconds": 0, "stretches": []})
             b["seconds"] += self.watched
             b["stretches"] += self.busy
-        self.parts, self.busy, self.watched = [], [], 0
 
-    def picture(self, e, names, script, what, late, opens):
-        """{name: the finished picture} of the parts that `opens()`, a click, opens; `late`: how late the data comes (s). A click is lost
-        when the page draws its row anew between press and release: then it is done again."""
-        for left in (2, 1, 0):
-            opens()
+    def pane_sign(self, i):
+        """-> (a small area in pane i's status line, whether a frame of it shows the open repository's pane). The line keeps its
+        colour while the pane prints, so what lies over it is told from it in both states of the panes."""
+        x, y, w, h = self.at.marks[i]["status"]
+        return (x + w / 4, y + h / 4, 8, 8), lambda f: eyes.near(f.rgb(4, 4), fixtures.swatch(self.order[self.open], fixtures.PANES[i]), 12)
+
+    def below_list(self):
+        """Which pane's status line tells that the plan list is open: one the list hides. If it hides none: None in the test window, whose
+        page can be asked; in the app's window any pane, as the list's ground dims them all: the brightest one changes the most."""
+        x, y, w, h = around([r[k] for r in self.at.dialog for k in ("steps", "name")])
+        for i in range(len(self.at.marks)):
+            a = self.pane_sign(i)[0]
+            if x <= a[0] and a[0] + a[2] <= x + w and y <= a[1] and a[1] + a[3] <= y + h:
+                return i
+        if self.w:
+            return None
+        return max(range(len(self.at.marks)), key=lambda i: sum(fixtures.swatch(self.order[self.open], fixtures.PANES[i])))
+
+    def hit(self, e, opens, sign, what):
+        """`opens()`, a click on `what`, until the screen shows by `sign()` that it opened something -> the time of that click. A click is
+        lost when the page draws its row anew between press and release: it is counted and done again."""
+        if not e.until(lambda: not sign(), 10):
+            raise Trouble("before a click on %s the screen already looks as if it had opened" % what)
+        for k in range(CLICKS):
+            if k:
+                e.clear()
+            t = opens()
+            opened = e.until(sign, LOST_S)
+            self.clicked(what, opened)
+            if opened:
+                return t
+        raise Trouble("%d clicks on %s opened nothing" % (CLICKS, what))
+
+    def picture(self, e, names, script, what, late, opens, sign=None, button=None):
+        """{name: the finished picture} of the parts that `opens()`, a click on `button`, opens; `late`: how late the data comes (s).
+        `sign`: see `hit`; without one the test window's page is asked."""
+        if sign:
+            self.hit(e, opens, sign, button)
+        for left in (2, 1, 0) if self.w else ():
+            if not sign:
+                opens()
             try:
-                if self.w:
-                    self.w.wait(script, what, 20, 0.1)
+                self.w.wait(script, what, 20, 0.1)
                 break
             except Trouble:
-                if not left:
+                if sign or not left:
                     raise
         time.sleep(late + 2)                            # a busy compositor is behind the page
         for name in names:
             if not e.still(name, 1.0, 20):
-                raise Trouble("%s does not come to rest" % what)
+                raise Trouble("%s does not come to rest%s" % (what, e.restless(name)))
         return {name: e.last(name) for name in names}
 
     def came(self, e, pictures, t, what):
@@ -275,12 +342,13 @@ class Bench:
 
     # ---- hover, and the floor below it
     def _hover(self, n):
-        rows, out = self.at.rows, {"floor": [], "hover": []}
+        """The floor is the test window's: its bar is a plain GTK box that takes a colour below the pointer. The app's window has none."""
+        rows, out = self.at.rows, dict({"floor": []} if self.w else {}, hover=[])
         spots = [(r[0] + 110, r[1] + r[3] - 14) for r in rows]               # without text, and below the tooltip of the row above
         area = (spots[0][0], rows[0][1], 8, rows[-1][1] + rows[-1][3] - rows[0][1])
         free = [i for i in range(len(rows)) if i != self.open]               # the open one has another colour
-        with eyes.Eyes(self.s, {"rows": area, "bar": (700, 8, 8, 8)}) as e:
-            for k in range(n):
+        with eyes.Eyes(self.s, dict({"rows": area}, **({"bar": (700, 8, 8, 8)} if self.w else {}))) as e:
+            for k in range(n if self.w else 0):
                 self.h.move(ASIDE, 12 if k % 2 else 60)                          # beside the rows; every other time on the bar
                 time.sleep(REST)
                 e.clear()
@@ -290,6 +358,9 @@ class Bench:
                 if e.until(lambda: e.last("bar").rgb(4, 4) != was, 3):
                     ms = eyes.first(e.frames["bar"], t, lambda f: f.rgb(4, 4) != was)
                 out["floor"].append(ms)
+            if not self.w:                                                       # `lit` needs a pointer that is on no row yet
+                self.h.move(ASIDE, 60)
+                time.sleep(REST)
             ys = [inside((x, y, 1, 1), area)[1] for x, y in spots]
             i, lit = self.lit(e, rows, ys, free)
             time.sleep(1)
@@ -369,7 +440,14 @@ class Bench:
         boxes = [inside(r["steps"], area) for r in rows]
         out = {"plans.rows": [], "plans.clear": [], "plans.names": []}
         buttons = [(b[0] + 5, b[1] + b[3] / 2) for b in self.at.buttons[1:1 + min(n, DIALOGS)]]
+        i, parts, sign = self.below_list(), tuple(areas), None
+        if i is not None:
+            areas["pane"], free = self.pane_sign(i)
         with eyes.Eyes(self.s, areas) as e:
+            if i is not None:
+                def sign():
+                    return not free(e.last("pane"))
+
             def close(want):
                 """Until it is off the screen: a busy compositor shows it for a while after the key."""
                 self.h.key(ESCAPE)
@@ -377,14 +455,15 @@ class Bench:
                 e.until(lambda: not eyes.shown(e.last("steps"), want["steps"], WHOLE, 0.5), 10)
             pictures = []
             for b in buttons:
-                pictures.append(self.picture(e, areas, JS_DIALOG, "plan list", self.delays["panes"], functools.partial(self.h.click, *b)))
+                pictures.append(self.picture(e, parts, JS_DIALOG, "plan list", self.delays["panes"], functools.partial(self.h.click, *b),
+                                             sign, PLANS_BUTTON))
                 close(pictures[-1])
             for k in range(n):
                 b, want = buttons[k % len(buttons)], pictures[k % len(buttons)]
                 self.h.move(*b)
                 time.sleep(REST)
                 e.clear()
-                t = self.h.click(*b)
+                t = self.hit(e, functools.partial(self.h.click, *b), sign, PLANS_BUTTON) if sign else self.h.click(*b)
                 def clear(f, want=want):
                     return all(eyes.shown(f, want["steps"], x, 0.97) for x in boxes)
                 ok = self.came(e, want, t, "plan list")
@@ -408,9 +487,13 @@ class Bench:
         with eyes.Eyes(self.s, areas) as e:
             for row, r in enumerate(self.at.rows):
                 was = self.order[:row]
+                already = self.showing(e) not in [None] + was               # `find` opened it: this click cannot tell anything
                 for _ in range(3):                      # a click is lost when the page draws the row anew between press and release
                     self.h.click(r[0] + 60, r[1] + 20)
-                    if e.until(lambda: self.showing(e) not in [None] + was, 15):
+                    came = e.until(lambda: self.showing(e) not in [None] + was, 15)
+                    if not already:
+                        self.clicked("a repository", came or self.showing(e) is None)
+                    if came:
                         break
                 else:
                     raise Trouble("row %d did not show six panes of a new repository" % (row + 1))
@@ -433,6 +516,7 @@ class Bench:
             for _ in range(5):                          # the page may still start
                 self.h.click(r[0] + 60, r[1] + r[3] * 0.4)               # without an open repository the rows stand a little higher
                 got = self.at_rest(lambda: status_lines(e.last("all"), w, wide), 15)
+                self.clicked("the first repository (the page may still start)", bool(got))
                 if got:
                     break
         if not got:
@@ -488,7 +572,9 @@ class Bench:
             return missed
         had = self.w.ask("facts")["connections"] if self.w else 0
         t = self.h.click(r[0] + 60, r[1] + 20)
-        if not e.until(lambda: all(there()), 20):
+        came = e.until(lambda: all(there()), LOST_S)
+        self.clicked("a repository", came or self.showing(e) != self.order[self.open])
+        if not came:
             self.notes.append("a click on a repository did not bring its six panes within 20 s")
             self.settle(e)
             return missed
@@ -547,27 +633,106 @@ class Bench:
     # ---- the pages behind the rail
     def _pages(self, n):
         out = {}
-        back, m = self.at.rail["#/terminal"], self.at.marks[0]["status"]
+        back, (area, free) = self.at.middle(self.at.rail["#/terminal"]), self.pane_sign(0)
         for name, (link, find, delay) in PAGES.items():
             x, y, w, h = self.at.pages[name]
             out[name] = []
-            with eyes.Eyes(self.s, {"row": (x, y, min(w, 320), h), "pane": (m[0] + m[2] / 4, m[1] + m[3] / 4, 8, 8)}) as e:
-                want = fixtures.swatch(self.order[self.open], 1)
+            with eyes.Eyes(self.s, {"row": (x, y, min(w, 320), h), "pane": area}) as e:
+                opens, button = functools.partial(self.h.click, *self.at.middle(self.at.rail[link])), RAIL[link]
+                def sign(e=e):
+                    return not free(e.last("pane"))
+
                 for k in range(-1, n):                 # the first visit is not timed: it gives the picture
-                    a = self.at.middle(self.at.rail[link])
-                    self.h.move(*a)
+                    self.h.move(*self.at.middle(self.at.rail[link]))
                     time.sleep(REST)
                     e.clear()
                     if k < 0:
-                        end = self.picture(e, ("row",), JS_PAGE % find, "row on " + link, self.delays[delay], lambda: self.h.click(*a))
+                        end = self.picture(e, ("row",), JS_PAGE % find, "row on " + link, self.delays[delay], opens, sign, button)
                     else:
-                        t = self.h.click(*a)
+                        t = self.hit(e, opens, sign, button)
                         ok = self.came(e, end, t, "row on " + link)
                         out[name].append(eyes.first(e.frames["row"], t, lambda f: eyes.shown(f, end["row"], WHOLE)) if ok else None)
-                    self.h.click(*self.at.middle(back))
-                    e.until(lambda: eyes.near(e.last("pane").rgb(4, 4), want, 12), 20)
+                    self.hit(e, functools.partial(self.h.click, *back), lambda e=e: free(e.last("pane")), RAIL["#/terminal"])
                     time.sleep(0.5)
         return out
+
+    # ---- after a group: the way back, and pictures for a person
+    def home(self):
+        """Back to the Terminal page with nothing open, after a group that failed anywhere. Trouble: the panes do not come."""
+        areas = {k: a for k, a in self.pane_areas()[0].items() if k != "head"}
+        self.h.move(ASIDE, 60)
+        x, y = self.at.rows[self.open][:2]
+        steps = (functools.partial(self.h.key, ESCAPE), functools.partial(self.h.click, *self.at.middle(self.at.rail["#/terminal"])),
+                 functools.partial(self.h.key, ESCAPE), functools.partial(self.h.click, x + 60, y + 20))
+        with eyes.Eyes(self.s, areas) as e:
+            for step in steps:
+                step()
+                time.sleep(1)                           # what still closes hides them for a moment more
+                e.clear()
+                if e.until(lambda: self.showing(e) is not None, 10):
+                    self.settle(e)
+                    return
+        raise Trouble("the window did not come back to the panes")
+
+    def pictures(self, group, keep):
+        """What the group opened, once more and without a sample; `keep(what, frame)` keeps a picture (None: the screen as it is)."""
+        if group == "plans":
+            i = self.below_list()
+            area, free = self.pane_sign(i or 0)
+            b = self.at.buttons[1]
+            steps = around([r["steps"] for r in self.at.dialog], 4)
+            with eyes.Eyes(self.s, {"pane": area, "steps": steps}) as e:
+                opens = functools.partial(self.h.click, b[0] + 5, b[1] + b[3] / 2)
+                if i is None:
+                    opens()
+                else:
+                    self.hit(e, opens, lambda: not free(e.last("pane")), PLANS_BUTTON)
+                time.sleep(self.delays["panes"] + 2)
+                e.still("steps", 1.0, 20)
+            keep("plans", None)
+            self.h.key(ESCAPE)
+            time.sleep(REST + 0.2)
+        elif group in ("repo_new", "repo_kept"):
+            keep("repo", self.changing((self.open + 1) % len(self.at.rows)))
+        elif group == "pages":
+            area, free = self.pane_sign(0)
+            for name, (link, _find, delay) in PAGES.items():
+                x, y, w, h = self.at.pages[name]
+                with eyes.Eyes(self.s, {"pane": area, "row": (x, y, min(w, 320), h)}) as e:
+                    self.hit(e, functools.partial(self.h.click, *self.at.middle(self.at.rail[link])), lambda: not free(e.last("pane")), RAIL[link])
+                    time.sleep(self.delays[delay] + 2)
+                    e.still("row", 1.0, 20)
+                keep(name, None)
+                with eyes.Eyes(self.s, {"pane": area}) as e:
+                    self.hit(e, functools.partial(self.h.click, *self.at.middle(self.at.rail["#/terminal"])), lambda: free(e.last("pane")),
+                             RAIL["#/terminal"])
+                time.sleep(0.5)
+
+    def changing(self, repo):
+        """Opens a repository -> the frame of the whole screen in which the old panes are gone and the new ones not all there: the last
+        one before the first of them has its text, else the last one at all; when there is none, the finished screen."""
+        w, h, _scale = self.s.logical_size()
+        spots = [(m["status"][0] + m["status"][2] / 4 + 4, m["status"][1] + m["status"][3] / 4 + 4) for m in self.at.marks]
+        old, new = ([fixtures.swatch(self.order[r], p) for p in fixtures.PANES] for r in (self.open, repo))
+        best, r = {}, self.at.rows[repo]
+        self.h.move(r[0] + 60, r[1] + 20)
+        time.sleep(REST)
+        with eyes.Eyes(self.s, {"all": (0, 0, w, h)}) as e:
+            def done():
+                with e.lock:                            # a whole screen is big: only the last frame is kept
+                    f = e.frames["all"][-1]
+                    e.frames["all"] = [f]
+                k = f.width / float(w)
+                seen = [f.rgb(int(x * k), int(y * k)) for x, y in spots]
+                there = [eyes.near(a, b, 12) for a, b in zip(seen, new)]
+                if not any(eyes.near(a, b, 12) for a, b in zip(seen, old)) and not all(there):
+                    best["some" if any(there) else "none"] = f
+                return all(there)
+            self.hit(e, functools.partial(self.h.click, r[0] + 60, r[1] + 20), lambda: done() or bool(best), "a repository")
+            if not e.until(done, LOST_S):
+                raise Trouble("a change of repository for its picture did not bring the six panes within %d s" % LOST_S)
+            self.open = repo
+            return best.get("none") or best.get("some") or e.last("all")
 
     # ---- a key in a pane
     def _key(self, n):

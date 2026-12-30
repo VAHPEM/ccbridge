@@ -67,6 +67,11 @@ CORE_FILES = {                      # files whose code under test is the core's 
     **{f"test_store_off_{n}": _OFF for n in ("again", "crash", "flow", "refuse", "review", "review2")},
     "test_store_spool": "a runner's spool and how the core takes it in: part 2 of step 10",
     "test_store_migrate": "`store migrate`: the administrator's, with the password",
+    "test_approvals_schema": "`store migrate`: the administrator's, with the password",
+    "test_approvals_queue": "the queue's own process and the core's rows",
+    "test_approvals_command": "the command as a process of its own",
+    "test_approvals_page": "the page and the board's click, in its own server",
+    "test_approvals_who": "the board's click, in its own server; the door has tests of its own there",
     "test_store_pages_cost": _PAGES, "test_store_pages_live": _PAGES, "test_store_pages_same": _PAGES, "test_store_pages_same_rows": _PAGES,
     "test_store_pages_seen": _PAGES, "test_web_clicks": _PAGES,
 }

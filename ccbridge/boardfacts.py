@@ -31,7 +31,7 @@ import statistics
 import threading
 import time
 
-from . import (accountlimit, boardrows, brake_people, config, mergeq, names, plan_links, webask, webparts, webpeople, webread,
+from . import (accountlimit, approvals, boardrows, brake_people, config, mergeq, names, plan_links, webask, webparts, webpeople, webread,
                webruns)
 from .webparts import ts_of
 
@@ -126,7 +126,7 @@ class Facts:
                 self.reviews.setdefault(d["review_of"], []).append(self.runs[rid])
         boardrows.ready([j for d in self.data.values() for j in d.get("jobs") or () if isinstance(j, str)])
         self.held = brake_people.view(self.person)[0]
-        self.batch, self.queue = {}, {}                           # task id -> since / place in its queue
+        self.batch, self.queue, self.unapproved = {}, {}, set()   # task id -> since / place in its queue; stopped for an approval
         self._queues()
         self._median, self._who = {}, {}
         self.tid = {run["id"]: tid for tid, run in self.of_task.items()}
@@ -136,6 +136,7 @@ class Facts:
         for _name, st in mergeq.states():
             batch, queue = queues(st)
             self.batch.update(batch)
+            self.unapproved.update(e.get("task") for e in st.get("queue") or () if isinstance(e, dict) and "approval" in e)
             for tid, place in queue.items():
                 self.queue.setdefault(tid, place)
 
@@ -401,7 +402,7 @@ class Facts:
             if tid in self.batch:
                 k = (0, 0, "merging now")
             elif tid in self.queue:
-                k = (1, self.queue[tid], "next batch")
+                k = (1, self.queue[tid], "waits for approval" if tid in self.unapproved else "next batch")
             elif self.state(tid, run)[0] == "merge":
                 k = (2, 0, "waits for its orchestrator")
             else:
@@ -422,7 +423,7 @@ class Facts:
                 "repos": sorted(repos, key=lambda r: -r["tokens"]), "slots": d["slots"],
                 "open_tasks": sum(r["open"] and r["kind"] != "plan" for r in d["runs"]),
                 "tokens": {"hour": total(u.get("total_1h")), "day": total(u.get("total_24h")), "api": u.get("api")},
-                "generated": self.now}
+                "generated": self.now, **({"approvals": True} if approvals.used(config.load()) else {})}
 
 
 def plans(root=None, now=None):

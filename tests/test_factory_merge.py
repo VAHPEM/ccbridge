@@ -247,10 +247,39 @@ class TestFactoryMerge(MQBase):
                 self.assertEqual(factory_repo.hand(str(self.repo), said.append), 0)
         self.assertEqual(self.head(), self.head(where=self.repo))
         self.assertIn("pushed nowhere", said[-1])
+        # its suite came with it: the core, whose settings never named this repository, tests and merges there
+        cfg = json.loads((self.home / "config.json").read_text())
+        suite = cfg["merge_suite"].pop("proj")
+        self.assertEqual((cfg["merge_suite"][self.key], cfg["merge_queue"][self.key]), (suite, True))
+        t = self.task("later", {"later.txt": "x\n"})
+        with self.person():
+            self.enqueue(t)
+        (self.home / "config.json").write_text(json.dumps(cfg))
+        self.by_core()
+        self.assertEqual(self.results()[t.id]["state"], "done", self.results())
+
+    def test_factory_merge_a_suite_is_changed_by_who_handed_the_repository_over(self):
+        d = {"n": "2", "key": self.key, "name": "proj", "branch": "main", "head": "0" * 40, "origin": "", "suite": "python3 other.py"}
+
+        def suite():
+            return json.loads((self.home / "config.json").read_text())["merge_suite"].get(self.key)
+        factory_repo.take("ve", self.me, d)                 # came with `factory move`: nobody's to change this way
+        self.assertIsNone(suite())
+        factory_core.write_table({self.key: dict(mergeq_bare.table()[self.key], by="ve")})
+        factory_repo.take("bo", "nobody", d)
+        self.assertIsNone(suite())
+        self.assertIn("python3 other.py", factory_repo.take("ve", self.me, d))
+        self.assertEqual(suite(), "python3 other.py")
+
+    def test_factory_merge_no_repository_is_handed_over_without_a_suite(self):
+        self.write_cfg(merge_suite={})
+        with self.person(), self.assertRaisesRegex(store.StoreError, "merge_suite"):
+            factory_repo.hand(str(self.repo))
+        self.assertFalse((self.inbox / self.me / factory_repo.ORDER).exists())
 
     def test_factory_merge_an_order_for_a_copy_is_believed_in_nothing(self):
-        good = {"n": "1", "key": "0" * 12, "name": "x", "branch": "main", "head": "0" * 40, "origin": ""}
-        for change in ({"origin": "ext::sh -c id"}, {"origin": "/srv/factory/keys"}, {"origin": "file:///etc"}, {"origin": "git@-oProxyCommand=id:x"}, {"name": "../x"},
+        good = {"n": "1", "key": "0" * 12, "name": "x", "branch": "main", "head": "0" * 40, "origin": "", "suite": "true"}
+        for change in ({"suite": ""}, {"suite": "a 'b"}, {"suite": "a\nb"}, {"suite": "a" * 901}, {"origin": "ext::sh -c id"}, {"origin": "/srv/factory/keys"}, {"origin": "file:///etc"}, {"origin": "git@-oProxyCommand=id:x"}, {"name": "../x"},
                        {"branch": "a/../b"}, {"branch": "-x"}, {"key": "../"}, {"head": "HEAD"}):
             with self.subTest(change), self.assertRaises(factory_repo.Refused):
                 factory_repo.take("ve", self.me, dict(good, **change))

@@ -167,6 +167,11 @@ In A and B clients send what the port's rules ask for: `Host: 127.0.0.1:<graph_p
 
 A job may run under Ve's user id. So the user id proves nothing about a worker, and the socket alone is no lock.
 
+**An approval** (`webapproval`, 28 Dec; STORE.md 3.2, "Approvals, as built") asks for more than a login. The login must carry the mark `window` = [pid, start time], which `deskapp.mint` gives only to a window that the administrator opened, and the kernel must name that same
+process as the sender of the request. So the login is worth nothing in another process, from a pane or through `app dial`.
+This keeps order, it is no wall: until the core has its own account (STORE.md, step 11), a program of the same account that is under no pane or job can write a login record of its own into `term/logins.json`, or do the INSERT into `approvals` with the
+store's password. Step 11 ends both; taking over the window's process itself stays possible for a program of that person.
+
 | who | today | then |
 |---|---|---|
 | a worker in the box | shares the network: reads `/`, `/api/*.json`, the repo list over TCP | cannot see `H`, so no socket: less. `run` is in `box.SECRET_H`, so no setting (`box_tools`) can bind it either |

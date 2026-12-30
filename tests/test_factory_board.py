@@ -6,7 +6,7 @@ from unittest import mock
 
 from two_people import TwoPeople
 
-from ccbridge import boardpeople, boardvouch, corehome, orch_base, store_paused, term_server, webask, webterm, webterm_control
+from ccbridge import boardpeople, boardvouch, corehome, orch_base, store_paused, term_server, termauth, webapproval, webask, webterm, webterm_control
 
 
 class Core(TwoPeople):
@@ -77,3 +77,25 @@ class Core(TwoPeople):
                 mock.patch.object(askq, "every", side_effect=AssertionError("the core looked into a home")):
             self.assertEqual([r["id"] for r in webask.Asks("ana").rows], ["Q3", "Q12"])
             self.assertEqual(webask.Asks("ve").rows, [])
+
+    def test_factory_board_an_approval_is_believed_from_the_administrators_own_window_alone(self):
+        """The core has no logins: the administrator's terminal server says whether login and process are that window."""
+        import os
+        doc = {"what": "host:infra", "version": "a" * 40}
+        put = mock.Mock(return_value=True)
+        with mock.patch.object(webask, "refusal", return_value=None), mock.patch.object(webapproval.store_approvals, "put", put), \
+                mock.patch.object(webapproval.approvals, "item", return_value={"at": None}), mock.patch.object(webapproval.approvals, "patch", return_value=("", False)), \
+                mock.patch.object(webapproval, "_go_on"):
+            window = termauth.new_login(accounts=True, window=os.getpid())
+            for who, login, want in (("ve", "0" * 64, 401), ("ve", True, 403), ("ana", True, 403), ("ana", window, 401),
+                                     ("ve", termauth.new_login(accounts=True, window=os.getppid()), 403)):
+                self.assertEqual(self.say(who, webapproval.PATH, login=login, **doc)[0], want, (who, want))
+            real = boardvouch.here
+            with mock.patch.object(boardvouch, "here", lambda h, person, head=False: webterm.send_json(h, 200, {"good": person}, head, store=True)):
+                self.assertEqual(self.say("ve", webapproval.PATH, login=window, **doc)[0], 503)       # a terminal server that does not know the question
+            self.assertIs(boardvouch.here, real)
+            put.assert_not_called()
+            self.assertEqual(self.say("ve", webapproval.PATH, login=window, **doc)[0], 200)
+            put.assert_called_once_with("host:infra", "a" * 40, "ve")
+        for who, login, want in (("ve", True, 200), ("ana", True, 200), ("ve", "0" * 64, 401)):
+            self.assertEqual(self.ask(who, webapproval.PATH, login=login)[0], want)

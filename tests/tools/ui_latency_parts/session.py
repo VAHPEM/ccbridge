@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """A private headless GNOME session of the tool's own: buses, PipeWire, compositor, a home folder; one monitor of a given size and
 scale. Everything in it is a child of this process, carries `MARK` in its environment and ends with this process, also when that is
-killed (PR_SET_PDEATHSIG); `end` ends the rest by that mark and removes the folder. Nothing of the caller's desktop is used:
+killed (PR_SET_PDEATHSIG); `end` ends the rest by that mark and removes the folder; `outlive` is for programs that detach. Nothing of the caller's desktop is used:
 the environment is built from nothing. Linux only (GNOME Shell 47 or newer; tried with 50)."""
 import ctypes
 import functools
@@ -110,6 +110,7 @@ class Session:
     def __init__(self, width, height, scale):
         self.width, self.height, self.scale = width, height, scale
         self.folder = self.con = None
+        self.watcher = self.watching = None                       # the pipe's end here; (pid, start time) of the process that watches
         self.procs, self.left, self.found = [], None, 0           # found: lost drawings a second look brought (`eyes`)
         self.ident = "%d-%s" % (os.getpid(), os.urandom(4).hex())
 
@@ -214,6 +215,18 @@ class Session:
         self.procs.append(p)
         return p
 
+    def outlive(self):
+        """For programs that detach, which PR_SET_PDEATHSIG does not reach: a process that ends the session when this one is gone without
+        `end`, or in the middle of it. It is no child of this process and has no tag of a pane, so what kills this one with all below
+        it spares it. `end` ends it last."""
+        self.watcher = subprocess.Popen([sys.executable, "-B", os.path.abspath(__file__), self.ident, self.folder], env={"PATH": self.env["PATH"]},
+                                        cwd="/", stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+        ready = self.watcher.stdout.read()                        # its first process ends once the second is on its own
+        self.watcher.stdout.close()
+        self.watching = next((p for p in marked(self.ident, self.folder) if b"%d" % p[0] == ready), None)
+        if self.watcher.wait() or not self.watching:
+            raise Trouble("the watcher of the session did not start")
+
     def tail(self, name, most=600):
         try:
             return Path(self.folder, name + ".log").read_text("utf-8", "replace")[-most:].strip()
@@ -284,6 +297,22 @@ class Session:
         return "the processor" if "renderer without GPU" in log else "a graphics card" if "renderer for " in log else "unknown"
 
     # ---- the end
+    def others(self, folder):
+        """The session's running processes without its watcher."""
+        return [p for p in marked(self.ident, folder) if p != self.watching]
+
+    def unwatch(self, folder):
+        """The watcher ends, and has ended on return."""
+        end = time.monotonic() + 5
+        while self.watching in marked(self.ident, folder) and time.monotonic() < end:
+            try:
+                os.kill(self.watching[0], signal.SIGKILL)
+            except OSError:
+                pass
+            time.sleep(0.02)
+        if self.watcher:
+            self.watcher.stdin.close()
+
     def end(self):
         """Nothing stays: processes, mounts, files. Sets `left`. The guard may call it while the main thread is in it."""
         folder, con, self.con = self.folder, self.con, None
@@ -300,23 +329,24 @@ class Session:
             for p in reversed(self.procs):
                 if p.poll() is None:
                     p.send_signal(sig)
-            for pid, _start in marked(self.ident, folder):
+            for pid, _start in self.others(folder):
                 try:
                     os.kill(pid, sig)
                 except OSError:
                     pass
             end = time.monotonic() + seconds
-            while time.monotonic() < end and (any(p.poll() is None for p in self.procs) or marked(self.ident, folder)):
+            while time.monotonic() < end and (any(p.poll() is None for p in self.procs) or self.others(folder)):
                 time.sleep(0.02)
-            if not marked(self.ident, folder):
+            if not self.others(folder):
                 break
         for p in self.procs:
             for f in (p.stdin, p.stdout):
                 if f:
                     f.close()
-        left = {"processes": marked(self.ident, folder), "mounts": mounts_below(folder)}
+        left = {"processes": self.others(folder), "mounts": mounts_below(folder)}
         if not left["mounts"]:
             tmp_owner.remove(folder)
+        self.unwatch(folder)                                      # last: until here a kill of this process leaves the rest to it
         left["folder"] = [folder] if os.path.lexists(folder) else []
         self.left = {k: v for k, v in left.items() if v}
         self.folder = None
@@ -325,3 +355,21 @@ class Session:
     def off(self):
         if self in Session.running:
             Session.running.remove(self)
+
+
+def watch(ident, folder):
+    """The process of `Session.outlive`: waits until the tool's end of the pipe is closed, however the tool ended."""
+    if os.fork():
+        os._exit(0)
+    os.setsid()
+    os.write(1, b"%d" % os.getpid())
+    os.dup2(2, 1)
+    while os.read(0, 4096):
+        pass
+    s = Session(0, 0, 1)
+    s.ident, s.folder = ident, folder
+    s.end()
+
+
+if __name__ == "__main__":
+    watch(*sys.argv[1:])

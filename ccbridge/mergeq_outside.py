@@ -23,11 +23,12 @@ import subprocess
 import sys
 import time
 
-from . import box, config, jobs, jobstop, mergeq, mergeq_store, pause, proctree, repoid, stopall, store_door_switch, store_freeze, suite_scope
+from . import box, brake_people, config, jobs, jobstop, mergeq, mergeq_store, proctree, repoid, stopall, store_door_switch, store_freeze, suite_scope
 from . import mergeq_patch as mp
 
 LIST = "tests/OUTSIDE_BOX"
 LOCK = "outside.lock"                   # held by the process for its life, as `runner.lock`
+WHOSE = "outside-people.json"           # whose tests this process runs, as the runner's `people.json` (`brake_people.works`)
 BATCH = "outside"                       # what Stop all calls such a run in place of a batch's id
 DAY = 86400
 LIMIT_S = 1800                          # both runs together; less when `merge_timeout` is less
@@ -147,7 +148,8 @@ def _want(st):
 
 def ensure(name, st=None):
     """A process for what waits, when none runs. -> output lines"""
-    if not _want(st or mergeq.read(name)) or not mergeq.runner_free(name, LOCK) or pause.no_merge():
+    want = _want(st or mergeq.read(name))
+    if not want or not mergeq.runner_free(name, LOCK) or brake_people.elsewhere() or brake_people.holds(want.get("tasks")):
         return []
     return [f"merge queue {name}: tests outside the box started (process {mergeq.spawn(name, 'mergeq_outside', 'outside')})"]
 
@@ -163,12 +165,13 @@ def main(name):
         try:
             suite_scope.end_left(mergeq.qdir(name) / "outside" / "wt")      # of a process that was killed
             mergeq_store.sign(fd, True)         # for Stop all, which freezes and kills this process with all it started
-            while (want := _want(_read(name))) and not pause.no_merge():
+            while (want := _want(_read(name))) and not brake_people.holds(want.get("tasks")):
                 if not _one(name, want):
                     return 0                    # cut: `want` stays, a tick starts it again
         finally:
             os.close(fd)
-        if pause.no_merge() or not _want(_read(name)):      # noted while the lock was let go: once more
+        want = _want(_read(name))
+        if not want or brake_people.holds(want.get("tasks")):       # noted while the lock was let go: once more
             return 0
 
 
@@ -198,6 +201,8 @@ def _one(name, want):
     cfg, began = config.load(), time.time()
     cmd, wt = command(cfg, want["repo"]), mergeq.qdir(name) / "outside" / "wt"
     out = mergeq.qdir(name) / "runs" / f"{want['batch']}-0-outside.out"
+    with mergeq_store.runner_waits():           # whose pause or Stop all cuts it
+        mergeq_store.steady(lambda: brake_people.works(name, want.get("tasks") or [], WHOSE))
     if not cmd:                                 # switched off meanwhile
         _change(name, lambda o: (_taken(o, want), o.update(listed=[]), _unlisted(o)))
         return True

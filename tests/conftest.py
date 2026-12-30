@@ -204,6 +204,16 @@ def _no_noting_left():
 
 
 @pytest.fixture(autouse=True)
+def _no_runner_left():
+    """A test that made this process a job's runner (`store_jobrun.begin`): the next one's lines to the door are a command's again."""
+    yield
+    client = sys.modules.get("ccbridge.store_door_client")
+    if client is not None and client._runner:
+        client._runner.clear()
+        client.drop()
+
+
+@pytest.fixture(autouse=True)
 def _no_real_ollama(monkeypatch):
     """A connection to Ollama's port is refused, and the test that tried it fails (also when its code swallowed that)."""
     guard = ollama_guard.Guard(monkeypatch)

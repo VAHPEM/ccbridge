@@ -85,11 +85,26 @@ def admin(person):
         return False
 
 
+def paused(person):
+    """Has the administrator shut `person` out ("pause this person", `store_paused`)? Never the administrator, who is not asked about."""
+    if person == orch_ident.FIRST or not tasks.on():
+        return False
+    from . import store_paused
+    return person in store_paused.now()
+
+
+def controls(person):
+    """Has `person`, who is not the administrator, a terminal server of their own that answers for their Stop all and Pause?"""
+    at = terminal(person)
+    return at is not None and not is_own(at)
+
+
 def me(person):
     """What a page has to know of its reader, None while there is one person (the pages are then as they were). Who may not act on
     the factory is told so also while the store is away."""
     may = admin(person)
-    return {"id": person, "admin": may} if not may or several(person) else None
+    own = {} if may or not controls(person) else {"controls": True}
+    return {"id": person, "admin": may, **own} if not may or several(person) else None
 
 
 def terminals():

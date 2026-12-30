@@ -1850,6 +1850,10 @@ open files and core dumps, a short fixed environment, no inherited file, death w
 session, after `GRACE_S` also when the server does not end by itself). Its command comes from
 `desk.look()` alone. It does not start without the filter, nor when the worker's box could write its code or its
 socket's folder, or a link on the way to them: each session starts the server anew by the same path, and a link of the worker could then lead elsewhere.
+`exposed` looks for that code where Python does (`code_paths`): each line of the environment's `.pth` files, whether its folder is there yet or not, `..`
+taken as Python and as the kernel take it; the folders in the finder of setuptools' editable installs; in all these folders, also below a linked one, the
+links Python can import by. Any other `import` line in a `.pth` file, but setuptools' and virtualenv's for `distutils`, refuses the start, and the
+reason names the file. What a module of the environment computes when it is loaded is trusted, as the server's own code is: the worker can write neither.
 
 **Known limits.** It is no box, because labhand's guard reads `/proc/PID/exe` of the user's programs to know a terminal or a password manager, and the
 kernel refuses that from another user namespace and under Landlock (measured on Linux 7.0, x86-64): every window would be refused.

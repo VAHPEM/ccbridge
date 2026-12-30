@@ -42,5 +42,6 @@ def test_store_door_flows_what_stays_direct_is_there_and_has_a_reason():
     there = {p.stem: p for p in TESTS.glob("test_*.py")}
     assert not set(door_case.CORE_FILES) - set(there)
     names = {n.name for p in there.values() for n in ast.walk(ast.parse(p.read_text(encoding="utf-8"))) if isinstance(n, ast.FunctionDef)}
+    names |= {f"test_store_jobs_recover_{n[5:]}" for n in names}       # that file takes over the tests of others under names of its own
     assert not set(door_case.NOT_THROUGH_THE_DOOR) - names
     assert all(len(why) > 20 for why in (*door_case.CORE_FILES.values(), *door_case.NOT_THROUGH_THE_DOOR.values()))

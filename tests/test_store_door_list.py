@@ -170,7 +170,9 @@ def test_store_door_list_nothing_public_asks_the_database_past_the_list():
 # who opens the store outside `store*.py`: each only runs listed functions in what it opens
 OUTSIDE = {"commit_author": "reads and sets one's own git name (`store_people.authors`, `set_author`)", "orch_person": "`plan give`: `store_people.give`",
            "cli_repo": "`repo share`, `repo private`: `store_people.share_repo` and `private_repo`", "names_store": "the names' own reader, no database",
-           "cli_store": "`ccbridge store ...`, `ccbridge share`: the administrator's, `store_door_list.DIRECT`"}
+           "cli_store": "`ccbridge store ...`, `ccbridge share`: the administrator's, `store_door_list.DIRECT`",
+           "brake_people": "who works here, before a merge runner starts (`store_people.people`)",
+           "webterm_control": "whom the administrator may pause, on that person's board (`store_people.people`)"}
 
 
 def test_store_door_list_who_opens_the_store_outside_its_modules():

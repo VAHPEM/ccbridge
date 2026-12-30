@@ -35,7 +35,7 @@ def spawn_runner(job):
     pid = _spawn(job)
     if tasks.on():
         from . import store_jobs
-        store_jobs.name_runner(job)
+        store_jobs.name_runner(job, job.runner_pid)
     return pid
 
 

@@ -24,7 +24,8 @@ Rules and texts for each role, the sandbox, the box, plugins.
   refused.
 - `labside`: the lab side of a `--mast` / `--allow-labhand` job in a box of its own, reached by `H/lab/<job>/mcp.sock` through `lab_relay.py`.
 - `realscreen` (`Side`, a `labside.Lab`): the server of the user's real screen for a worker in the box (`desk.real_given`), outside it, by the same socket and relay; a request has at most `MOST`
-  bytes; not started when the worker's box could write its code or a link on the way to it (`exposed`, `steps`); its environment is a short list (`env_of`).
+  bytes; not started when the worker's box could write its code or a link on the way to it (`exposed`, `steps`); that code is found as Python
+  finds it: `.pth` lines, setuptools' finder, links (`code_paths`); its environment is a short list (`env_of`).
 - `real_seal.py`: its limits: no new privileges, unix sockets only, memory, files, no core, death with the runner. No namespace and no Landlock: under either the kernel refuses `/proc/PID/exe`, by
   which labhand's guard knows a terminal or a password manager. So the user's files are not hidden from it.
 - `box_check`: `doctor`'s rows, `hidden()` for the Mast plugin's list.

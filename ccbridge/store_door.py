@@ -23,7 +23,7 @@ import sys
 import threading
 import time
 
-from . import boardsock, orch_ident, store, store_door_client, store_door_switch, store_door_list, store_door_panes, store_door_rights, store_door_runner, store_door_wire, store_door_worker, store_freeze, store_people, store_repos, store_tasks, store_version
+from . import boardsock, orch_ident, store, store_door_client, store_door_switch, store_door_list, store_door_panes, store_door_rights, store_door_runner, store_door_wire, store_door_worker, store_freeze, store_paused, store_people, store_repos, store_tasks, store_version
 from .store_door_wire import Bad, Cut, pack, receive, send, unpack
 
 NAME = "door"
@@ -194,8 +194,7 @@ class _Line:
         while True:
             m = self.next()
             try:
-                if _shut["why"]:
-                    raise store.StoreError(_shut["why"])
+                store_paused.check(_shut["why"], self.person, self.runner)
                 with _acting(self.uid, self.person, _named(m, self.person)), _connections(self.person):
                     answer = self.one(m)
             except _Ask as e:
@@ -334,11 +333,11 @@ def _freeze(held):
 
 
 # --- the socket --------------------------------------------------------------------------------------------------------
-def _person(uid):
+def _person(uid, runner=False):
     """The person whose account called; StoreError: nobody's."""
     store_version.known()
     with _connections(None), store.reader() as r:
-        return store_people.caller(r, uid)
+        return store_people.caller(r, uid, runner)
 
 
 def _greet(sock):
@@ -351,7 +350,7 @@ def _greet(sock):
                 raise store.StoreError(store_door_client.OTHER)
             if _shut["why"]:
                 raise store.StoreError(_shut["why"])
-            person = _person(uid)
+            person = _person(uid, "runner" in m)
             line = (store_door_panes.greeted(sock, pid, uid, person, _connections) if "panes" in m
                     else _Line(sock, uid, person, store_door_runner.greeted(m, pid, person, _connections)))
         except store_door_worker.Refused as e:

@@ -82,7 +82,7 @@ What is per person: "needs you", waiting and quiet panes, notices (each terminal
 
 ### The terminal server
 
-`python -m ccbridge.term_server ROOT`, one per person, on `H/run/term.sock` (0600), on no port. It does all that acts in that person's home: `/api/term/*` (panes, WebSocket, the tab's repositories) and the panes' loops (restart, restore, notices). Pages, read-only JSON, Stop all / Pause (`/api/term/control`) and the model server's sleep (`/api/term/machine`) stay on the board (`webterm.FACTORY`).
+`python -m ccbridge.term_server ROOT`, one per person, on `H/run/term.sock` (0600), on no port. It does all that acts in that person's home: `/api/term/*` (panes, WebSocket, the tab's repositories) and the panes' loops (restart, restore, notices). Pages, read-only JSON, Stop all / Pause (`/api/term/control`) and the model server's sleep (`/api/term/machine`) stay on the board (`webterm.FACTORY`); a second person's Stop all / Pause go to their own terminal server and act on their home alone.
 
 - **Forwarding** (`boardforward`). The board connects to the socket that `boardpeople.terminal(person)` names, never to one from the request, and sends the request line, a fixed list of headers, the body and `X-CCB-Person`, which it writes itself and never takes from a client. The answer goes back byte for byte, a WebSocket both ways until one side ends. Nothing is sent twice.
 - **Whom it believes** (`term_server.caller`). The kernel names the peer's user id: the board's (today our own) counts, any other is closed unread. Then `X-CCB-Person` has to be there once and name this home's person, else 403: a board that mixes two people up opens nothing. The login (`X-CCB-Login`) is checked here against the logins of this home, because a worker has the same user id.

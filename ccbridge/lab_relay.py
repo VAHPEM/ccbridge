@@ -74,10 +74,13 @@ def serve(fd, cmd, most=0):
             _one(c, cmd, most)
 
 
-def _feed(c, into, most):
-    """What the client says, to the server's stdin `into`, up to a line of more than `most` bytes."""
-    line = 0
+def _feed(c, into, most, over):
+    """What the client says, to the server's stdin `into`, up to a line of more than `most` bytes. It never waits in the write: who else
+    has that pipe may keep it full, and the session is `over`."""
+    line, room = 0, select.poll()
     try:
+        os.set_blocking(into.fileno(), False)
+        room.register(into, select.POLLOUT)
         while data := c.recv(65536):
             first, *more = data.split(b"\n")
             if max([line + len(first), *map(len, more)]) > most:
@@ -85,7 +88,10 @@ def _feed(c, into, most):
                 break
             line = len(more[-1]) if more else line + len(first)
             while data:
-                data = data[into.write(data):]
+                if over.is_set():
+                    return
+                if room.poll(200):
+                    data = data[into.write(data) or 0:]
     except OSError:
         pass
     finally:                    # however it ends: the server sees its end, never a session that hangs
@@ -94,13 +100,15 @@ def _feed(c, into, most):
 
 def _one(c, cmd, most=0):
     """One session: it ends when the server does, or GRACE_S after the client went or the server's input was ended (`_feed`: a request too
-    long), whether the server heeds that or not. Then nothing of it is left."""
+    long), whether the server heeds that or not. Then its process group is killed; a child that left the group does not hold up the next
+    session."""
     try:
         p = subprocess.Popen(cmd, stdin=subprocess.PIPE if most else c, stdout=c, bufsize=0, start_new_session=True)
     except OSError as e:
         print(f"ccbridge lab: {cmd[0]}: {e}", file=sys.stderr, flush=True)
         return
-    feeder = threading.Thread(target=_feed, args=(c, p.stdin, most), daemon=True) if most else None
+    over = threading.Event()
+    feeder = threading.Thread(target=_feed, args=(c, p.stdin, most, over), daemon=True) if most else None
     if feeder:
         feeder.start()
     gone = select.poll()
@@ -117,12 +125,13 @@ def _one(c, cmd, most=0):
     except (ProcessLookupError, PermissionError):
         pass
     p.wait()
+    over.set()
     if feeder:                  # before the socket's number is another one's
         try:
             c.shutdown(socket.SHUT_RDWR)
         except OSError:
             pass
-        feeder.join()
+        feeder.join(GRACE_S)
 
 
 def _door(word):

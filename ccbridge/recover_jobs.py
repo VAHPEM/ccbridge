@@ -7,7 +7,7 @@ import datetime
 import os
 import time
 
-from . import bootinfo, config, jobs, tasks
+from . import bootinfo, brake_people, config, jobs, tasks
 
 TRIGGER = "auto: lost-after-restart"
 SESSION_PROMPT = "The computer restarted; go on where you stopped."
@@ -47,8 +47,7 @@ def _ours(m):
     """A job of this machine and this person: another machine's pids say nothing here, another person's jobs go on in that person's runner."""
     if not tasks.on():
         return True
-    from . import orch_ident
-    return not jobs._store().elsewhere(m) and m.get("person") in (None, orch_ident.person())
+    return not jobs._store().elsewhere(m) and brake_people.own_job(m)
 
 
 def lost_before(j, bt, m=None):
@@ -123,7 +122,7 @@ def collect(bt, cfg=None):
     held = ()
     if tasks.on():
         from . import store_spool
-        held = store_spool.jobs_waiting()   # its runner said something nobody could read: never started again
+        held = store_spool.jobs_waiting() | set(store_spool.left_over())    # its runner said something nobody could read: never started again
     for t in tasks.all_tasks():
         d = t.data
         cache[t.id] = d
@@ -161,6 +160,19 @@ def collect(bt, cfg=None):
         cands.append({"since": _started(m), "prio": "normal", "owner": "?", "owner_last": 0.0, "key": f"job:{j.id}",
                       "task": None, "job": j, "kind": "claude", "holds": list(m.get("holds") or [])})
     return cands, done
+
+
+def let_go(done):
+    """Two people or more: a lost job that this pass starts no more keeps its holds and its slot from others, who may not call it lost: its own
+    person does (`store_jobstart` does it only for who starts there next). Not one whose file waits in the spool."""
+    from . import orch_ident
+    if not tasks.on() or not orch_ident.several():
+        return
+    for e in done:
+        j = jobs.Job(config.jobs_dir() / e["lost_job"])
+        m = j.meta
+        if HELD not in e["result"] and m.get("status") in jobs.ACTIVE and _ours(m) and j.status(m) == "lost":
+            j.update(status="lost")
 
 
 # --- one claim, one resume -----------------------------------------------------------------------------------------

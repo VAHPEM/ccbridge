@@ -21,6 +21,7 @@ TOOL = ROOT / "tests" / "tools" / "ui_latency.py"
 sys.path[:0] = [str(ROOT), str(TOOL.parent)]
 
 import ui_latency as ui  # noqa: E402
+from ccbridge import orch_base, proctree  # noqa: E402
 from ui_latency_parts import eyes, fixtures, measure, session  # noqa: E402
 
 LINUX = sys.platform.startswith("linux")
@@ -49,6 +50,136 @@ def measured(o, s, *_a):
 session.Session._start, ui.one_round = start, measured
 sys.exit(ui.main(%r))
 """
+
+
+# `--real` that only notes that it would start ("tool"), or a command of the scratch home, started as the tool does ("command")
+ASK = """
+import json, subprocess, sys
+root, outside, mode, note = sys.argv[1:]
+sys.path[:0] = [root, root + "/tests/tools"]
+from ccbridge import orch_base
+orch_base.OUTSIDE = frozenset(json.loads(outside))
+if mode == "command":
+    sys.exit(subprocess.run([sys.executable, __file__, root, outside, "guard", note], env={"PATH": "/usr/bin:/bin", "HOME": "/nonexistent",
+                             "CCBRIDGE_HOME": "/nonexistent/.ccbridge", "PYTHONDONTWRITEBYTECODE": "1"}).returncode)
+if mode == "guard":
+    orch_base.refuse_inside_worker()
+    open(note, "w").close()
+    sys.exit(0)
+import ui_latency as ui
+from ui_latency_parts import session
+def start(self):
+    open(note, "w").close()
+    raise ui.Trouble("it would start")
+session.Session._start = start
+sys.exit(ui.main(["--real"]))
+"""
+# ccbridge of a stand-in tree: refuses on the marks, as the real one does where it knows no pane
+COMMAND = """#!%s
+import json, os, sys
+args, new = sys.argv[1:], %r
+if args[:2] == ["task", "new"] and "--help" in args:
+    print("usage: ccbridge task new [--model MODEL]" + " [--model-why TEXT]" * new)
+    sys.exit(0)
+for name in ("BEACON_RUN", "BEACON_WATCHDOG", "CLAUDECODE", "CCBRIDGE_KILL_TAG", "CCBRIDGE_REQBG_RUN"):
+    if os.environ.get(name):
+        sys.exit("refused: %%s is set" %% name)
+if args[:2] == ["task", "new"]:
+    if new and not ("--model" in args and "--model-why" in args):
+        sys.exit("--model and --model-why are missing")
+    if not new and "--model-why" in args:
+        sys.exit("unrecognized arguments: --model-why")
+    tasks = os.path.join(os.environ["CCBRIDGE_HOME"], "tasks")
+    os.makedirs(tasks, exist_ok=True)
+    for n in range(1000):
+        made = os.path.join(tasks, "t%%d" %% n)
+        try:
+            os.mkdir(made)
+            break
+        except FileExistsError:
+            pass
+    print("  dossier " + made)
+with open(%r, "a") as f:
+    print(json.dumps([args, dict(os.environ)]), file=f)
+"""
+# ccbridge of a stand-in tree that takes its time and notes when it ran, with the first line of a plan's checklist
+SLOW = """#!%s
+import json, os, sys, time
+began, args, log = time.monotonic(), sys.argv[1:], %r
+seconds, fails = %r, %r
+if "--help" in args:
+    sys.exit(0)
+if fails and fails in args:
+    sys.exit("made up")
+if args[:2] == ["plan", "new"]:
+    with open(args[args.index("--checklist") + 1]) as f:
+        args.append(f.readline().strip())
+if args[:2] == ["task", "new"]:
+    made = os.path.join(os.environ["CCBRIDGE_HOME"], "tasks", "t%%d" %% os.getpid())
+    os.makedirs(made)
+    print("  dossier " + made)
+time.sleep(seconds)
+if args[:2] == ["plan", "new"]:
+    with open(args[args.index("--checklist") + 1]) as f:
+        args[-1] = f.readline().strip()
+with open(os.path.join(log, str(os.getpid())), "w") as f:
+    json.dump([began, time.monotonic(), args], f)
+"""
+PANES_GUARD = """import os
+def refuse_inside_worker():
+    if os.environ.get("CLAUDECODE") or os.environ.get("CCBRIDGE_KILL_TAG"):
+        raise SystemExit("refused")
+"""
+PANES_START = """import json, os
+def start(key, repo, pane, command):
+    with open(%r, "a") as f:
+        print(json.dumps([["pane", repo, pane], dict(os.environ)]), file=f)
+"""
+# a session with one program that detached, as the scratch home's board does; prints its mark and folder
+DETACHED = """
+import sys, time
+sys.path[:0] = [%r, %r]
+from ui_latency_parts import session
+s = session.Session(100, 100, 1)
+s.folder = session.tmp_owner.folder(session.PREFIX, dir=%r)
+s.env = {"PATH": "/usr/bin:/bin", "HOME": s.folder, session.MARK: s.ident}
+session.subprocess.run(["/bin/sh", "-c", "setsid sleep 300 >/dev/null 2>&1 &"], env=s.env)
+if %r:
+    s.outlive()
+print(s.ident, s.folder, flush=True)
+if %r:
+    s.end()
+    print(s.left, flush=True)
+time.sleep(300)
+"""
+# a session whose `end` says "now" and stands still: after SIGTERM (a program that detached ignores it), or before the folder goes
+IN_END = """
+import subprocess, sys, time
+sys.path[:0] = [%r, %r]
+from ui_latency_parts import session
+s = session.Session(100, 100, 1)
+s.folder = session.tmp_owner.folder(session.PREFIX, dir=%r)
+s.env = {"PATH": "/usr/bin:/bin"}
+s.outlive()
+print(s.ident, s.folder, flush=True)
+if %r == "waits":
+    code = ("import signal, time; signal.signal(15, lambda *_: (signal.signal(15, signal.SIG_IGN), print('now', flush=True)));"
+            "print('up', flush=True); time.sleep(300)")
+    p = subprocess.Popen([sys.executable, "-c", code], env={session.MARK: s.ident}, start_new_session=True, stdout=subprocess.PIPE)
+    p.stdout.readline()
+    session.threading.Thread(target=lambda: print(p.stdout.readline().decode(), flush=True), daemon=True).start()
+else:
+    session.tmp_owner.remove = lambda _folder: (print("now", flush=True), time.sleep(300))
+s.end()
+"""
+
+
+def gone(ident, folder, seconds):
+    """Whether nothing of the session is left, within `seconds`."""
+    end = time.monotonic() + seconds
+    while (session.marked(ident, folder) or os.path.exists(folder)) and time.monotonic() < end:
+        time.sleep(0.05)
+    return not session.marked(ident, folder) and not os.path.exists(folder)
 
 
 def frame(t, pixels, width=4):
@@ -288,6 +419,28 @@ class Lost(unittest.TestCase):
         self.assertEqual(e.show(5, 10.029).t, 10.029)
         self.assertEqual((e.asked, e.found), ({"row"}, 0))
 
+    def test_ui_latency_a_still_part_without_a_first_picture_is_drawn_once_more(self):
+        """Nothing changes there, so no frame comes by itself; a run of the app's window ended with "no picture of bar"."""
+        e = Screen()
+        now, asked = [10.0], []
+
+        def redraw():
+            asked.append(now[0])
+            if len(asked) == 2:                                               # the recorder does not listen yet at the first one
+                e.show(3, now[0])
+        e.s.redraw = redraw
+        with mock.patch.object(eyes.time, "monotonic", lambda: now[0]), \
+                mock.patch.object(eyes.time, "sleep", lambda s: now.__setitem__(0, now[0] + s)):
+            e.first_pictures(40.0)
+            self.assertEqual(len(asked), 2)
+            self.assertLess(now[0], 12)
+            e.first_pictures(40.0)
+            self.assertEqual(len(asked), 2, "with a picture there is nothing to ask for")
+            e.frames["row"], e.s.redraw = [], mock.Mock()
+            with self.assertRaisesRegex(RuntimeError, "no picture of row"):   # a recording that is dead is still told
+                e.first_pictures(40.0)
+            self.assertLess(e.s.redraw.call_count, 20)
+
     def test_ui_latency_no_second_look_when_told_so(self):
         e = Screen()
         e.again = False
@@ -522,6 +675,249 @@ class Changes(unittest.TestCase):
                 self.assertEqual(self.ended, 1)
 
 
+class App:
+    """The app's window with six printing panes, whose page is never asked. The clicks numbered in `lost` do nothing; the others open the
+    plan list, a page of the rail or a repository. A pane has its text some time after its frame, one after the other."""
+    ROWS = [[0, 100 + 60 * i, 200, 60] for i in range(6)]
+    MARKS = [{"status": [300 + 200 * (i % 3), 180 + 200 * (i // 3), 80, 16]} for i in range(6)]
+    RAIL = {"#/plans": [0, 0, 40, 20], "#/terminal": [0, 30, 40, 20], "#/eureka": [0, 60, 40, 20]}
+    DRAWN = {}                                                             # the pictures so far: drawing them is what takes time
+    PLACES = dict(rows=ROWS, marks=MARKS, rail=RAIL, title=[300, 0, 60, 20], buttons=[[170, r[1], 20, 20] for r in ROWS],
+                  cards=[[300 + 200 * i, 40, 190, 200] for i in range(6)], dialog=[{"name": [420, 100 + 30 * i, 60, 12], "steps": [500, 100 + 30 * i, 120, 12]}
+                                                                                 for i in range(5)],
+                  pages={"page_plans": [250, 60, 60, 12], "page_eureka": [250, 90, 60, 12]})
+
+    def __init__(self, lost=()):
+        self.lost, self.clicks, self.now, self.n = lost, 0, 1000.0, 0
+        self.over, self.panes, self.due, self.eyes, self.wrong = None, [0] * 6, [], None, []
+
+    def click(self, x, y):
+        self.clicks += 1
+        t = self.now
+        if self.clicks in self.lost:
+            return t
+        over = next((k for k, (a, b, w, h) in self.RAIL.items() if a <= x < a + w and b <= y < b + h), None)
+        if over:
+            self.due.append((t + 0.1, "over", None if over == "#/terminal" else over))
+        elif x >= 170:
+            self.due.append((t + 0.1, "over", "list"))
+        else:
+            self.due += [(t + 0.2 + 0.2 * k, "panes", [int(y - 100) // 60] * k + [None] * (6 - k)) for k in range(7)]
+        return t
+
+    def key(self, _key):
+        self.due.append((self.now + 0.1, "over", None))
+        return self.now
+
+    def pixel(self, name, x, y):
+        """What the screen shows at a place: noise where a pane prints."""
+        for i, m in enumerate(self.MARKS):
+            a, b, w, h = m["status"]
+            if a <= x < a + w and b <= y < b + h and not (self.over in self.RAIL or self.over == "list" and i == 1):
+                return (13, 10, 10) if self.panes[i] is None else fixtures.swatch(self.panes[i], fixtures.PANES[i])
+        if name == "all":
+            return 0, 0, 0
+        seed = sum(map(ord, self.over)) if self.over else self.n % 4        # what is open stands still
+        v = 40 * ((x * 7 + y * 13 + x * y * seed) % 6)
+        return v, v, v
+
+    def paint(self):
+        self.n += 1
+        for name, (x, y, w, h) in self.eyes.areas.items() if self.eyes else ():
+            state = name == "all", x, y, w, h, self.over, tuple(self.panes), self.n % 4
+            if state not in self.DRAWN:
+                self.DRAWN[state] = b"".join(bytes(self.pixel(name, x + i, y + j)[::-1]) + b"\0" for j in range(h) for i in range(w))
+            self.eyes.add(name, eyes.Frame(self.now, w, h, w * 4, self.DRAWN[state]))
+
+    def sleep(self, seconds):
+        for _ in range(max(1, int(seconds * 10 + 0.5))):
+            self.now += 0.1
+            for event in [d for d in self.due if d[0] <= self.now]:
+                self.due.remove(event)
+                setattr(self, *event[1:])
+            self.paint()
+
+    @contextlib.contextmanager
+    def bench(self):
+        app = self
+
+        class Seeing(Played):
+            def _start(self):
+                app.eyes = self
+                app.paint()
+
+            def until(self, test, seconds):
+                end = app.now + seconds
+                while not test():
+                    if app.now > end:
+                        return False
+                    app.sleep(0.1)
+                return True
+
+            def close(self):
+                app.eyes = None
+        with mock.patch.object(eyes, "Eyes", Seeing), mock.patch.object(time, "sleep", self.sleep), \
+                mock.patch.object(time, "monotonic", lambda: self.now):
+            yield measure.Bench(mock.Mock(logical_size=lambda: (900, 460, 1.0), found=0), mock.Mock(click=self.click, key=self.key),
+                                mock.Mock(middle=measure.Places.middle, **self.PLACES), dict.fromkeys(("panes", "plans", "eureka"), 0.3))
+
+
+class Opened(unittest.TestCase):
+    """`--real`: what a click opened is told from the pictures alone, while the panes print."""
+
+    def results(self, *more):
+        o = ui.arguments(["--samples", "3", "--panes", "printing"] + list(more))
+        o.real = True
+        return o, ui.Results(o)
+
+    def test_ui_latency_real_clicks_again_when_nothing_opened(self):
+        plans, pages = "the plans button", {"Plans in the rail": 0, "Eureka in the rail": 0, "Terminal in the rail": 0}
+        for group, lost, want in (("plans", (), {plans: (6, 0)}), ("plans", (1, 5, 6), {plans: (9, 3)}),
+                                  ("pages", (2, 3, 5), {"Plans in the rail": (5, 1), "Terminal in the rail": (10, 2)}),
+                                  ("repo_new", (2,), {"a repository": (4, 1)})):
+            with self.subTest(group, lost=lost):
+                app, (o, results) = App(lost), self.results()
+                with app.bench() as b:
+                    b.run_into(results, "printing", "tree", group, 3)
+                got = results.clicks["printing"]["tree"][group]
+                for what, (clicks, nothing) in want.items():
+                    self.assertEqual(got[what], {"clicks": clicks, "opened nothing": nothing}, what)
+                self.assertEqual(sum(c["clicks"] for c in got.values()), app.clicks)
+                self.assertEqual(sum(c["opened nothing"] for c in got.values()), len(lost))
+                for metric, values in results.samples["printing"]["tree"].items():
+                    seen = [v for v in values if v is not None]
+                    self.assertEqual(len(seen), 3, metric)
+                    self.assertLess(max(seen), 2000, "the time runs from the click that opened it")
+                text = ui.text(results)
+                for what, (clicks, nothing) in want.items():
+                    self.assertEqual("%s: %d of %d clicks on %s opened nothing" % (group, nothing, clicks, what) in text, bool(nothing))
+                self.assertEqual(json.loads(json.dumps(results.doc(), default=str))["clicks"], results.clicks)
+        app = App(range(1, 99))
+        with app.bench() as b, self.assertRaisesRegex(session.Trouble, "3 clicks on the plans button opened nothing"):
+            b.run_into(results, "printing", "tree", "plans", 3)
+        self.assertEqual((app.clicks, results.clicks["printing"]["tree"]["plans"][plans]), (3, {"clicks": 3, "opened nothing": 3}))
+        self.assertEqual(sorted(pages), sorted(measure.RAIL.values()))
+
+    def test_ui_latency_a_failed_group_does_not_end_the_run(self):
+        for homely in (True, False):
+            app, (o, results) = App(), self.results("--only", "plans,repo_new,key")
+            o.panes, switched = ["quiet", "printing"], []
+            with self.subTest(homely), app.bench() as b, app.bench() as fresh:
+                for one in (b, fresh):
+                    one._key = lambda _n: {"key": [5.0] * 3}
+                fresh.notes.append("of the new window")
+
+                def bad(_n):
+                    app.over = "list"                                       # it fails with the plan list open
+                    b.parts.append([1.0])
+                    raise session.Trouble("made up")
+                b._plans = bad
+                if not homely:
+                    b.home = mock.Mock(side_effect=session.Trouble("no panes"))
+                anew = mock.Mock(side_effect=lambda: setattr(app, "over", None) or fresh)
+                with mock.patch.object(ui, "say"):
+                    ui.states(o, results, "tree", b, 3, 1, switched.append, anew)
+                    out = io.StringIO()
+                    with contextlib.redirect_stdout(out):
+                        self.assertEqual(ui.report(o, results, 0), 1)
+                want = [{"round": 1, "tree": "tree", "panes": p, "group": "plans", "why": "made up"} for p in o.panes]
+                self.assertEqual(results.doc()["failed"], want if homely else want[:1])
+                self.assertEqual(anew.call_count, 0 if homely else 1)
+                self.assertEqual(results.parts, {}, "what a failed group left is not the next one's")
+                for p in o.panes:
+                    got = results.samples[p]["tree"]
+                    self.assertEqual((len(got["key"]), len(got["repo_new.all"])), (3, 3))
+                self.assertIn("round 1, tree, panes quiet: the group plans failed: made up", out.getvalue())
+                self.assertRegex(out.getvalue(), r"plans button -> first rows +- / - / - \(0\)")
+                self.assertEqual("of the new window" in results.notes, not homely)
+                self.assertEqual(switched, [False, False, True, True, False] if homely else [False, False, True, False])
+        app, (o, results) = App(), self.results()
+        with app.bench() as b, self.assertRaises(ui.Stop):
+            b._hover = mock.Mock(side_effect=ui.Stop("the time limit"))
+            ui.states(o, results, "tree", b, 3, 1, lambda _on: None, None)
+        self.assertEqual(results.failed, [])
+
+    def test_ui_latency_shots_show_what_was_opened(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            app, (o, results) = App((2,)), self.results("--shots", tmp, "--only", "plans,repo_new,repo_kept,pages,key")
+            kept, counted = {}, []
+
+            def shot(_s, path, f=None):
+                where = [(m["status"][0] + 5, m["status"][1] + 5) for m in App.MARKS]
+                kept[path.name] = app.over if f is None else [f.rgb(*p) for p in where]
+                counted.append(sum(len(v) for v in results.samples["printing"]["tree"].values()))
+            with app.bench() as b, mock.patch.object(eyes, "shot", shot), mock.patch.object(ui, "say"):
+                b._key = mock.Mock(side_effect=session.Trouble("made up"))
+                ui.states(o, results, "tree", b, 3, 2, lambda _on: None, None)
+            self.assertEqual(sorted(kept), ["real-tree-2-printing-%s.png" % k for k in
+                                            ("key-failed", "page_eureka", "page_plans", "plans", "repo")])
+            got = {k[len("real-tree-2-printing-"):-4]: v for k, v in kept.items()}
+            self.assertEqual((got["plans"], got["page_plans"], got["page_eureka"]), ("list", "#/plans", "#/eureka"))
+            self.assertEqual(got["repo"], [(13, 10, 10)] * 6, "the frames are there and no pane has its text yet")
+            self.assertEqual(counted, [9, 18, 33, 33, 33], "each group's samples come first")
+            self.assertEqual([f["group"] for f in results.failed], ["key"])
+
+
+class Hovers(unittest.TestCase):
+    """The hover group on a screen of six rows; the row below the pointer has another colour, and so has the test window's bar."""
+    ROWS = [[0, 100 + 60 * i, 200, 60] for i in range(6)]
+
+    def hover(self, window, lost=(), n=4):
+        """-> (what `run_into` counted, the recorded areas, where the pointer went, the notes). `lost`: hovers that colour nothing."""
+        now, pointer, went, areas, rows = [1000.0], [0, 0], [], [], self.ROWS
+
+        class Rows(Played):
+            def _start(self):
+                areas.append(dict(self.areas))
+                self.paint(now[0])
+
+            def paint(self, t):
+                x, y = pointer
+                for name, (_x, top, w, h) in self.areas.items():
+                    on = [y < 40] * h if name == "bar" else [any(x < 200 and r[1] <= v < r[1] + 60 and r[1] <= y < r[1] + 60 for r in rows)
+                                                             for v in range(top, top + h)]
+                    self.add(name, eyes.Frame(t, w, h, w * 4, b"".join(bytes((9, 200 if v else 10, 9, 0)) * w for v in on)))
+
+        def move(x, y):
+            now[0] += 1
+            went.append((x, y))
+            if len(went) not in lost:
+                pointer[:] = x, y
+                screens[-1].paint(now[0] + 0.02)
+            return now[0]
+        screens = []
+
+        def opened(s, wanted):
+            screens.append(Rows(s, wanted))
+            return screens[-1]
+        results = ui.Results(ui.arguments([]))
+        with mock.patch.object(eyes, "Eyes", opened), mock.patch.object(measure.time, "sleep"), \
+                mock.patch.object(time, "monotonic", lambda: now[0]):
+            b = measure.Bench(mock.Mock(), mock.Mock(move=move), mock.Mock(rows=rows), {}, window)
+            b.part = lambda *_a: None
+            b.run_into(results, "quiet", "tree", "hover", n)
+        return results, areas, went, b.notes
+
+    def test_ui_latency_real_has_no_floor(self):
+        """The app's window has no bar that takes a colour: nothing of it is recorded, counted as missed or a reason to go again."""
+        results, areas, went, notes = self.hover(None)
+        got = results.samples["quiet"]["tree"]
+        self.assertEqual({k: [round(v) for v in x] for k, x in got.items()}, {"hover": [20] * 4})
+        self.assertEqual([sorted(a) for a in areas], [["rows"]], "one recording, of the rows alone")
+        self.assertEqual((went[0], notes), ((measure.ASIDE, 60), []), "the pointer comes from beside the rows")
+        self.assertNotIn("the floor", ui.text(results))
+
+        results, areas, _went, notes = self.hover(None, lost=(4,))           # 1 aside, 2 and 3 learn the colour, 4 to 7 are timed
+        got = ui.summary(results.samples["quiet"]["tree"]["hover"])
+        self.assertEqual((got["n"], got["missed"], len(areas), len(notes)), (4, 1, 2, 1), "a hover that is missed is taken again")
+
+        results, areas, _went, _notes = self.hover(mock.Mock())
+        got = results.samples["quiet"]["tree"]
+        self.assertEqual({k: ui.summary(v)["n"] for k, v in got.items()}, {"floor": 4, "hover": 4}, "the test window keeps it")
+        self.assertEqual([sorted(a) for a in areas], [["bar", "rows"]])
+        self.assertIn("the floor", ui.text(results))
+
+
 class Arguments(unittest.TestCase):
     def test_ui_latency_arguments_defaults_are_the_4k_screen_at_150(self):
         o = ui.arguments([])
@@ -696,15 +1092,234 @@ class Real(unittest.TestCase):
     def test_ui_latency_real_each_part_asks_the_check_itself(self):
         from ccbridge import orch_base
         from ui_latency_parts import real
-        with mock.patch.dict(os.environ, BEACON_RUN="test"), mock.patch.object(real.subprocess, "run") as started, \
+        with mock.patch.dict(os.environ, BEACON_RUN="test"), mock.patch.object(real.subprocess, "Popen") as started, \
                 mock.patch.object(session.Session, "_start") as opened:
-            with self.assertRaises(orch_base.OrchestratorError):
+            with self.assertRaisesRegex(session.Trouble, "refused: BEACON_RUN is set"):
                 real.run(None, None, None, None)
             with self.assertRaises(orch_base.OrchestratorError):
                 real.start_panes({"tree": str(ROOT)})
             started.assert_not_called()
             opened.assert_not_called()
-            self.assertEqual(real.guards(ROOT)["BEACON_RUN"], "test")      # each command is told the same
+
+    # ---- who is asking
+    def ask(self, tmp, more=None, above=(), mode="tool"):
+        """`--real` in a process of its own that only notes that it would start -> (its result, whether it would have started). `above`:
+        the words of a process between the test and the tool. What is above the test itself is left out, so it says the same in a worker."""
+        table, mine, pid = proctree._ps(proctree.PS_NOENV), [], os.getpid()
+        while pid in table and pid > 1:
+            mine.append(pid)
+            pid = table[pid][0]
+        Path(tmp, "ask.py").write_text(ASK)
+        env = {"PATH": "/usr/bin:/bin", "HOME": tmp, "TMPDIR": tmp, "CCBRIDGE_HOME": tmp + "/ccb", "PYTHONDONTWRITEBYTECODE": "1"}
+        argv = [sys.executable, tmp + "/ask.py", str(ROOT), json.dumps(mine), mode, tmp + "/started"]
+        if above:
+            Path(tmp, "above.py").write_text("import subprocess, sys\nsys.exit(subprocess.run(%r).returncode)\n" % (argv,))
+            argv = [sys.executable, tmp + "/above.py", *above]
+        r = subprocess.run(argv, env=dict(env, **(more or {})), capture_output=True, text=True, timeout=120, start_new_session=True)
+        wrote = {os.path.relpath(os.path.join(d, f), tmp) for d, _dirs, files in os.walk(tmp) for f in files}
+        self.assertLessEqual(wrote, {"ask.py", "above.py", "started", "ccb/boot.json", "ccb/boot.lock"})    # boot: the guard's own `ps`
+        return r, os.path.exists(tmp + "/started")
+
+    def test_ui_latency_real_refuses_whoever_is_no_orchestrator_before_it_starts(self):
+        runner, reqbg = ("-m", "ccbridge", "_runner", "/x/jobs/j1"), ("-m", "ccbridge.reqbg_proc", "REQ-1")
+        for name, more, above, why in (
+                ("a worker in a home of its choice", {"CLAUDECODE": "1"}, (), "CLAUDECODE is set"),
+                ("a verify", {proctree.TAG_VAR: "ab12"}, (), proctree.TAG_VAR + " is set"),
+                ("a beacon run", {"BEACON_RUN": "r"}, (), "BEACON_RUN is set"),
+                ("a watchdog", {"BEACON_WATCHDOG": "1"}, (), "BEACON_WATCHDOG is set"),
+                ("a REQ background run", {orch_base.REQBG_VAR: "1"}, (), orch_base.REQBG_VAR + " is set"),
+                ("a job's child, scrubbed", {}, runner, "descends from a ccbridge job's runner"),
+                ("a REQ background run's child, scrubbed", {}, reqbg, "runs under a REQ background run")):
+            with self.subTest(name), tempfile.TemporaryDirectory() as tmp:
+                r, started = self.ask(tmp, more, above)
+                self.assertFalse(started, r.stderr)
+                self.assertEqual((r.returncode, r.stdout), (1, ""), r.stderr)
+                self.assertIn(why, r.stderr)
+        with tempfile.TemporaryDirectory() as tmp:                     # nobody of those: it would start, so the cases above say something
+            r, started = self.ask(tmp)
+            self.assertTrue(started, r.stderr)
+
+    def test_ui_latency_real_a_command_without_the_marks_still_knows_the_job_above_the_tool(self):
+        """The commands' environment has no mark any more; the guard of the product finds the job by the tool's own ancestors."""
+        for above, why in ((("-m", "ccbridge", "_runner", "/x/jobs/j1"), "descends from a ccbridge job's runner"),
+                           (("-m", "ccbridge.reqbg_proc", "REQ-1"), "runs under a REQ background run")):
+            with self.subTest(why), tempfile.TemporaryDirectory() as tmp:
+                r, passed = self.ask(tmp, above=above, mode="command")
+                self.assertFalse(passed)
+                self.assertIn(why, r.stderr)
+        with tempfile.TemporaryDirectory() as tmp:
+            r, passed = self.ask(tmp, mode="command")
+            self.assertTrue(passed, r.stderr)
+
+    # ---- the scratch home's commands
+    def scratch(self, tmp, knows_model):
+        """`real.run` from a pane, with a stand-in tree whose commands refuse on the marks as ccbridge does -> (their calls, notes, asked)."""
+        from ui_latency_parts import real
+        tree, log = Path(tmp, "tree"), Path(tmp, "calls")
+        for d in ("bin", "ccbridge"):
+            (tree / d).mkdir(parents=True)
+        (tree / "bin" / "ccbridge").write_text(COMMAND % (sys.executable, knows_model, str(log)))
+        (tree / "bin" / "ccbridge").chmod(0o755)
+        for name, body in (("__init__", ""), ("orch_base", PANES_GUARD), ("webterm", "def repo_key(r):\n    return r\n"),
+                           ("termsess", PANES_START % str(log))):
+            (tree / "ccbridge" / (name + ".py")).write_text(body)
+
+        def start(s):
+            s.folder = session.tmp_owner.folder(session.PREFIX, dir=tmp)
+            s.env = {"PATH": "/usr/bin:/bin", "HOME": s.folder, session.MARK: s.ident}
+        o = mock.Mock(size=(100, 100), scale=100, trees=[("new", tree)], shares=[1], rate=1, lines=1, replay=1, echo=0, redraw_all=False, env={})
+        results, asked, guard = mock.Mock(notes=[]), [], orch_base.refuse_inside_worker
+        with mock.patch.dict(os.environ, {"CLAUDECODE": "1", proctree.TAG_VAR: "ab12"}), \
+                mock.patch.object(orch_base, "pane_host_ancestor", return_value="ab12"), \
+                mock.patch.object(orch_base, "_linked", return_value=False), \
+                mock.patch.object(orch_base, "refuse_inside_worker", side_effect=lambda: asked.append(dict(os.environ)) or guard()), \
+                mock.patch.object(session.Session, "_start", start), mock.patch.object(real, "places"), \
+                mock.patch.object(real.Board, "window", side_effect=session.Trouble("the window would open")):
+            for name in ("BEACON_RUN", "BEACON_WATCHDOG", orch_base.REQBG_VAR):
+                os.environ.pop(name, None)
+            with self.assertRaisesRegex(session.Trouble, "the window would open"):
+                real.run(o, results, None, lambda _text: None)
+        self.assertEqual(results.left, {})
+        return [json.loads(x) for x in log.read_text().splitlines()], results.notes, asked
+
+    @unittest.skipUnless(LINUX, "the session is Linux only")
+    def test_ui_latency_real_from_a_pane_asks_once_and_the_scratch_commands_run(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            calls, notes, asked = self.scratch(tmp, True)
+        self.assertEqual((len(asked), asked[0]["CLAUDECODE"], notes), (1, "1", []))
+        self.assertNotIn("home-new", asked[0].get("CCBRIDGE_HOME", ""))
+        self.assertEqual([c[:2] for c, _ in calls][:2], [["repo", "add"], ["plan", "new"]])
+        self.assertEqual(sum(c[0] == "pane" for c, _ in calls), len(fixtures.NAMES) * len(fixtures.PANES))
+        for call, env in calls:
+            self.assertFalse({"CLAUDECODE", proctree.TAG_VAR} & set(env), call)
+            self.assertTrue(env["CCBRIDGE_HOME"].endswith("/home-new/.ccbridge"), call)
+
+    @unittest.skipUnless(LINUX, "the session is Linux only")
+    def test_ui_latency_real_makes_tasks_and_reqs_on_new_and_old_trees(self):
+        from ccbridge import cli, model_table
+        from ui_latency_parts import real
+        for new in (True, False):
+            with self.subTest(new=new), tempfile.TemporaryDirectory() as tmp:
+                calls, notes, _asked = self.scratch(tmp, new)
+                tasks = [c for c, _ in calls if c[:2] == ["task", "new"]]
+                reqs = [c for c, _ in calls if c[:2] == ["req", "new"]]
+                self.assertEqual((len(tasks), len(reqs), notes), (real.REQS, real.REQS, []))
+                self.assertEqual({c[c.index("--from-task") + 1] for c in reqs}, {"t%d" % i for i in range(real.REQS)})
+                self.assertEqual({w in c for c in tasks for w in ("--model", "--model-why")}, {new})
+                if new:                                                    # and this tree's own rules take what is given
+                    args = cli.build_parser().parse_args(tasks[0])
+                    self.assertEqual(model_table.new_task({}, args, [], {}), args.model_why)
+                    cli.build_parser().parse_args(reqs[0])
+
+    def filled(self, tmp, seconds, fails=""):
+        """A scratch home filled by commands that take `seconds` each -> (board, [(start, end, words)], s it took, the error)."""
+        from ui_latency_parts import real
+        tree, log = Path(tmp, "tree"), Path(tmp, "log")
+        (tree / "bin").mkdir(parents=True)
+        log.mkdir()
+        (tree / "bin" / "ccbridge").write_text(SLOW % (sys.executable, str(log), seconds, fails))
+        (tree / "bin" / "ccbridge").chmod(0o755)
+        b = real.Board(mock.Mock(folder=tmp, env={"PATH": os.environ["PATH"]}), tree, "x", None, lambda _t: None)
+        began, error = time.monotonic(), None
+        try:
+            b.fill()
+        except session.Trouble as e:
+            error = str(e)
+        took = time.monotonic() - began
+        return b, sorted(json.loads(f.read_text()) for f in log.iterdir()), took, error
+
+    def test_ui_latency_real_fills_the_repositories_side_by_side(self):
+        from ui_latency_parts import real
+        with tempfile.TemporaryDirectory() as tmp:
+            b, calls, took, error = self.filled(tmp, 0.3)
+        self.assertEqual((error, b.notes, b.running), (None, [], set()))
+        at_once = [sum(s <= start < end for s, end, _w in calls) for start, _e, _w in calls]
+        self.assertGreater(max(at_once), 1)
+        self.assertLessEqual(max(at_once), real.AT_ONCE)
+        self.assertEqual(real.AT_ONCE, 6)
+        self.assertEqual(calls[0][2][:2], ["repo", "add"])
+        self.assertTrue(all(start >= calls[0][1] for start, _e, _w in calls[1:]), "nothing before the repositories are known")
+        for i, r in enumerate(b.repos):
+            mine = [c for c in calls[1:] if str(r) in c[2]]
+            self.assertTrue(all(a[1] <= z[0] for a, z in zip(mine, mine[1:])), "one after the other inside a repository")
+            reqs = len(range(i, real.REQS, len(b.repos)))
+            self.assertEqual([w[0] for _s, _e, w in mine], ["plan"] * real.PLANS + ["task", "req"] * reqs)
+            self.assertEqual([w[w.index("--title") + 1] for _s, _e, w in mine[:real.PLANS]],
+                             ["Make part %d of %s calm" % (n, r.name) for n in range(real.PLANS)])
+            self.assertEqual({w[-1] for _s, _e, w in mine[:real.PLANS]}, {"# Make part %d of %s calm" % (n, r.name) for n in range(real.PLANS)},
+                             "each plan has its own checklist")
+        self.assertLess(took, 0.6 * sum(end - start for start, end, _w in calls))
+
+    def test_ui_latency_real_a_command_that_fails_ends_the_filling(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            b, calls, took, error = self.filled(tmp, 0.1, "Make part 2 of cedar calm")
+            self.assertIn("ended with 1: made up", error)
+            self.assertLess(len(calls), 40, "the others stop too")
+            self.assertEqual(b.running, set())
+            with self.assertRaisesRegex(session.Trouble, "not started"):
+                b.cc("plan", "new")
+        with tempfile.TemporaryDirectory() as tmp:
+            _b, _calls, took, error = self.filled(tmp, 60, "add")                 # a failure does not wait for long commands
+        self.assertIn("made up", error)
+        self.assertLess(took, 40)
+
+    def test_ui_latency_real_a_signal_ends_the_commands_that_run(self):
+        from ui_latency_parts import real
+        with tempfile.TemporaryDirectory() as tmp:
+            b = real.Board(mock.Mock(folder=tmp, env={"PATH": os.environ["PATH"]}), ROOT, "x", None, None)
+            b.repos, began = [1, 2, 3], time.monotonic()
+
+            def ended(_futures):
+                while len(b.running) < 3:
+                    time.sleep(0.01)
+                raise ui.Stop("SIGTERM")
+            with mock.patch.object(real.futures, "as_completed", ended), self.assertRaises(ui.Stop):
+                b.side_by_side(lambda _i, _r: b.do(["/bin/sh", "-c", "sleep 60 & wait"]))       # the child holds the pipe
+        self.assertLess(time.monotonic() - began, 40)
+        self.assertEqual(b.running, set())
+
+    @unittest.skipUnless(LINUX, "the session is Linux only")
+    def test_ui_latency_what_detached_ends_also_when_the_tool_is_killed_with_its_pane(self):
+        """The pane's end kills the tool, all below it and all with the pane's tag. What detached in the session is none of these."""
+        for how, watched in (("killed", True), ("killed", False), ("ended", True)):
+            with self.subTest(how, watched=watched), tempfile.TemporaryDirectory() as tmp:
+                argv = [sys.executable, "-B", "-c", DETACHED % (str(ROOT / "tests"), str(TOOL.parent), tmp, watched, how == "ended")]
+                p = subprocess.Popen(argv, env=proctree.tagged_env(dict(os.environ), "ab12cd"), stdout=subprocess.PIPE, text=True,
+                                     start_new_session=True)
+                ident, folder = p.stdout.readline().split()
+                try:
+                    if how == "ended":
+                        self.assertEqual(p.stdout.readline().strip(), "{}")
+                        self.assertTrue(gone(ident, folder, 0))
+                    proctree.kill_tree(p, "ab12cd")
+                    p.wait(30)
+                    self.assertEqual(gone(ident, folder, 30 if watched else 1), watched)
+                finally:
+                    p.kill()
+                    p.wait(30)
+                    p.stdout.close()
+                    for pid, _start in session.marked(ident, folder):
+                        os.kill(pid, signal.SIGKILL)
+
+
+@unittest.skipUnless(LINUX, "the session is Linux only")
+def test_ui_latency_a_kill_during_end_leaves_nothing():
+    for where in ("waits", "removes"):
+        with tempfile.TemporaryDirectory() as tmp:
+            argv = [sys.executable, "-B", "-c", IN_END % (str(ROOT / "tests"), str(TOOL.parent), tmp, where)]
+            p = subprocess.Popen(argv, stdout=subprocess.PIPE, text=True)
+            ident, folder = p.stdout.readline().split()
+            try:
+                assert p.stdout.readline().strip() == "now", where
+                p.kill()
+                p.wait(30)
+                assert gone(ident, folder, 30), where
+            finally:
+                p.kill()
+                p.wait(30)
+                p.stdout.close()
+                for pid, _start in session.marked(ident, folder):
+                    os.kill(pid, signal.SIGKILL)
 
 
 if __name__ == "__main__":

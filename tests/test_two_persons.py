@@ -6,6 +6,9 @@ import contextlib
 import json
 import os
 import pwd
+import socket
+import threading
+import time
 import unittest
 from unittest import mock
 
@@ -15,8 +18,8 @@ from chrome_shell import page as shell_page
 from term_helpers import ServerBase, WSClient, no_machine, sh, wait_until
 from two_people import TwoPeople
 
-from ccbridge import (boardforward, boardpeople, boardsock, config, jobs, orch_ident, pause, stopall, store, store_people, tasks, termauth, termsess,
-                      termwait, webmachine, webpeople, webterm)
+from ccbridge import (boardforward, boardpeople, boardsock, config, jobs, orch_ident, pause, stopall, store, store_paused, store_people, tasks, termauth, termsess,
+                      termwait, webmachine, webpeople, webterm, webterm_control)
 
 HAS = "(s) => { const e = document.querySelector(s); return !!e && e.getClientRects().length > 0; }"
 PLANS = "[...document.querySelectorAll('a.pl-prow')].map((e) => e.getAttribute('href').split('/').pop()).sort()"
@@ -86,7 +89,7 @@ class Pages(TwoPeople):
                 with self.subTest(who=who), page(self.login if who == "ve" else self.her_login, "/#/plans",
                                                  self.her_connect if who == "ana" else None) as (js, until):
                     until(f"{PLANS}.length === 2")
-                    self.assertEqual(js(f"({HAS})('#ctl button')"), who == "ve")
+                    self.assertEqual(js(f"({HAS})('#ctl button')"), True)                      # each for their own work
                     self.assertEqual(js("document.querySelectorAll('.pl-chip.need').length > 0"), True)
                     self.assertEqual(js("[...document.querySelectorAll('a.pl-prow')].filter((e) => e.querySelector('.pl-chip.need')).map((e) => "
                                         "e.getAttribute('href').split('/').pop())"), [f"p-{who}"])
@@ -99,6 +102,12 @@ class Pages(TwoPeople):
                         until(f"document.body.textContent.includes('Dark for {of}.')")
                         self.assertEqual(js("[...document.querySelectorAll('.pl-dec button')].some((b) => b.textContent === 'Change')"), of == who)
                     self.assertEqual(js("window.ccbErrors"), [])
+
+    def test_people_without_a_terminal_server_of_ones_own_the_header_has_no_buttons(self):
+        with mock.patch.object(boardpeople, "terminals", lambda: {"ve": boardsock.path("term")}), \
+                mock.patch.object(orch_ident, "several", return_value=True), page(self.her_login, "/#/plans", self.her_connect) as (js, until):
+            until(f"{PLANS}.length === 2")
+            self.assertEqual(js(f"({HAS})('#ctl button')"), False)
 
 
 @unittest.skipUnless(CHROME, "Google Chrome is not installed")
@@ -150,7 +159,7 @@ class Two(TwoPeople):
             for who in ("ve", "ana", "ve"):                              # the third time: from what is kept
                 with self.subTest(who=who):
                     st, doc = self.ask(who, "/api/runs.json")
-                    self.assertEqual((st, doc["me"]), (200, {"id": who, "admin": who == "ve"}))
+                    self.assertEqual((st, doc["me"]), (200, {"id": who, "admin": who == "ve", **({"controls": True} if who == "ana" else {})}))
                     self.assertEqual({r["id"]: r["person"] for r in doc["runs"]}, {"t-a": "ve", "p-ve": "ve", "p-ana": "ana"})
                     asked = {n["run"] for n in doc["needs"] if n["who"] == "ve"}
                     self.assertEqual(asked, {f"p-{who}"})
@@ -254,31 +263,120 @@ class Two(TwoPeople):
         self.assertEqual(self.ask("ana", "/api/term/close", "POST", json.dumps({"repo": self.key, "pane": 1}).encode())[0], 404)
         self.assertEqual(termsess.status(self.key, 1)["state"], "running")
 
-    def test_two_the_factory_is_the_administrators(self):
-        with mock.patch.object(stopall, "stop_all") as stop, mock.patch.object(pause, "pause") as hold, \
-                mock.patch.object(stopall, "status", return_value={"state": "running"}):
-            for path, body in (("/api/term/control", b'{"action": "stop"}'), ("/api/term/control", b'{"action": "pause"}'),
-                               ("/api/term/machine", b'{"op": "sleep"}')):
-                self.assertEqual(self.ask("ana", path, "POST", body), (403, {"error": boardforward.ADMIN}))
-                self.assertEqual(self.ask("ana", path, "POST", body, self.login)[0], 403)      # also with Ve's login
-            self.assertEqual(self.ask("ana", "/api/term/control")[0], 403)
-            self.assertFalse(stop.called or hold.called)
-            self.assertEqual(self.ask("ve", "/api/term/control")[0], 200)
+    def hers_alone(self, act):
+        """`act()` is Ana's Stop all or Pause: her job ends, Ve's runs on, and nothing in Ve's home says that anything stopped."""
+        (his, his_p), (her, her_p) = self.job_of("ve"), self.job_of("ana")
+        act()
+        self.assertIsNotNone(her_p.wait(20))
+        self.assertEqual(her.parent, self.hers / "jobs")
+        self.assertIsNone(his_p.poll())
+        self.assertEqual(json.loads((his / "meta.json").read_text())["status"], "running")
+        self.assertFalse([n for n in ("pause.json", "stopall.json") if (self.home / n).exists()])
 
-    def test_two_the_factory_stays_the_administrators_while_the_store_is_away(self):
-        """One row of terminal servers, as today: only the store knows that there are two people, and it does not answer."""
+    def control(self, who, **doc):
+        return self.ask(who, webterm.CONTROL, *(("POST", json.dumps(doc).encode()) if doc else ()))
+
+    @contextlib.contextmanager
+    def ves_brake(self):
+        """Nothing that Ana asks may reach the brake of the board's own process, which is Ve's."""
+        with mock.patch.object(stopall, "stop_all") as stop, mock.patch.object(stopall, "restart_all") as again, mock.patch.object(pause, "pause") as hold, \
+                mock.patch.object(pause, "resume") as go, mock.patch.object(stopall, "status", return_value={"state": "running"}), \
+                mock.patch.object(store_paused, "put") as put:
+            yield
+            self.assertFalse([m for m in (stop, again, hold, go, put) if m.called])
+
+    def refused(self):
+        """What acts on more than Ana's own work: the machine, and "pause this person"."""
+        no = (403, {"error": boardforward.ADMIN})
+        for method, body in (("GET", b""), ("POST", b'{"op": "sleep"}'), ("POST", b'{"op": "wake"}')):
+            for login in (True, self.login):                             # also with Ve's login
+                self.assertEqual(self.ask("ana", "/api/term/machine", method, body, login), no)
+        for action in webterm_control.PERSON_ACTIONS:
+            for of in ("ve", "ana", "bo"):
+                self.assertEqual(self.control("ana", action=action, person=of), no)
+
+    def test_two_the_factory_is_the_administrators_but_for_ones_own_brake(self):
+        self.assertEqual(set(webterm.FACTORY), {"/api/term/machine", webterm.CONTROL})      # a new address: say here what she may do there
+        with self.ves_brake():
+            self.refused()
+            for body in (b'{"action": "stop"}', b'{"action": "pause"}'):                    # Ve's login is none in her home
+                self.assertEqual(self.ask("ana", webterm.CONTROL, "POST", body, self.login)[0], 401)
+            self.assertFalse((self.hers / "pause.json").exists() or (self.hers / "stopall.json").exists())
+            self.assertEqual(self.ask("ve", webterm.CONTROL)[0], 200)
+
+    def test_two_pause_of_the_second_person_is_for_her_own_work(self):
+        def act():
+            st, doc = self.control("ana", action="pause")
+            self.assertEqual((st, doc["counts"]["jobs"], doc["pause"]["paused"]), (200, 1, True))
+        with self.ves_brake():
+            self.hers_alone(act)
+            st, doc = self.control("ana")
+            self.assertEqual((st, doc["pause"]["paused"], "people" in doc), (200, True, False))
+        self.assertFalse(self.control("ve")[1]["pause"]["paused"])
+        with self.ves_brake():
+            st, doc = self.control("ana", action="continue")
+            self.assertEqual((st, doc["pause"]["paused"]), (200, False))
+
+    def test_two_stop_all_of_the_second_person_is_for_her_own_work(self):
+        def act():
+            st, doc = self.control("ana", action="stop", mode="now")
+            self.assertEqual((st, [x["job"] for x in doc["stopped"]["jobs"]]), (200, ["job-ana"]))
+        with self.ves_brake():
+            self.hers_alone(act)
+            self.assertTrue((self.hers / "stopall.json").exists())
+            self.assertEqual(self.ask("ana", webterm.CONTROL + "?preview=restart")[0], 200)
+
+    def test_two_the_second_person_while_the_store_is_away(self):
+        """Only the store knows that there are two people, and it does not answer: neither here nor to her own terminal server."""
         rows = {"ana": self.hers / "run" / "term.sock"}
-        with mock.patch.object(boardpeople, "terminals", lambda: rows), mock.patch.object(stopall, "stop_all") as stop, \
-                mock.patch.object(pause, "pause") as hold, mock.patch.object(stopall, "status", return_value={"state": "running"}), \
-                mock.patch.object(orch_ident, "several", side_effect=store.Down("away")) as several:
-            for path, body in (("/api/term/control", b'{"action": "stop"}'), ("/api/term/control", b'{"action": "pause"}'),
-                               ("/api/term/machine", b'{"op": "sleep"}')):
-                self.assertEqual(self.ask("ana", path, "POST", body), (403, {"error": boardforward.ADMIN}))
-            self.assertFalse(stop.called or hold.called)
-            self.assertEqual(self.ask("ve", "/api/term/control")[0], 200)
-            self.assertEqual((boardpeople.me("ana"), boardpeople.me("ve")), ({"id": "ana", "admin": False}, None))
+        with mock.patch.object(boardpeople, "terminals", lambda: rows), mock.patch.object(orch_ident, "several", side_effect=store.Down("away")) as several:
+            with self.ves_brake():
+                self.refused()
+                self.hers_alone(lambda: self.assertEqual(self.control("ana", action="pause")[0], 200))
+                self.assertEqual(self.ask("ve", webterm.CONTROL)[0], 200)
+            self.assertEqual((boardpeople.me("ana"), boardpeople.me("ve")), ({"id": "ana", "admin": False, "controls": True}, None))
             several.side_effect, several.return_value = None, False      # the store is back, and she is alone
             self.assertEqual((boardpeople.admin("ana"), boardpeople.me("ana")), (True, None))
+
+    def test_two_without_a_terminal_server_of_ones_own_a_sentence_says_so(self):
+        """None known, one that is away, one of an earlier version: nothing is stopped, and never a bare 404 or 405."""
+        own = boardsock.path("term")
+        posts = ({}, {"action": "stop"}, {"action": "pause"})
+        with self.ves_brake(), mock.patch.object(orch_ident, "several", return_value=True):
+            for rows, error in (({"ve": own}, boardforward.NONE), ({"ve": own, "ana": own}, boardforward.ADMIN)):
+                with self.subTest(error=error), mock.patch.object(boardpeople, "terminals", lambda rows=rows: rows):
+                    for doc in posts:
+                        self.assertEqual(self.control("ana", **doc), (403, {"error": error}))
+                    self.assertEqual(boardpeople.me("ana"), {"id": "ana", "admin": False})          # her page has no buttons for it
+            with mock.patch.object(boardpeople, "terminals", lambda: {"ve": own, "ana": self.tmp / "none.sock"}):
+                for doc in posts:
+                    self.assertEqual(self.control("ana", **doc), (503, {"error": boardforward.DOWN, "terminal": "down"}))
+            for status in (b"404 Not Found", b"405 Method Not Allowed"):
+                at = self.tmp / f"o{status[:3].decode()}.sock"
+                self.old_server(at, b"HTTP/1.0 " + status + b"\r\nContent-Length: 4\r\n\r\nold\n")
+                with mock.patch.object(boardpeople, "terminals", lambda at=at: {"ve": own, "ana": at}):
+                    for doc in posts:
+                        self.assertEqual(self.control("ana", **doc), (503, {"error": boardforward.OLD, "terminal": "old"}))
+                    self.assertEqual(self.ask("ana", "/api/term/panes?repo=x")[0], int(status[:3]))   # any other address: byte for byte
+
+    def old_server(self, at, answer):
+        """A terminal server that says `answer` to everything, in pieces, as a socket may give it."""
+        s = socket.socket(socket.AF_UNIX)
+        s.bind(str(at))
+        s.listen(8)
+        self.addCleanup(s.close)
+        boardsock.write_record("c" * 16, at)
+
+        def serve():
+            with contextlib.suppress(OSError):
+                while True:
+                    c = s.accept()[0]
+                    with c:
+                        c.recv(65536)
+                        for part in (answer[:5], answer[5:]):
+                            c.sendall(part)
+                            time.sleep(0.05)
+        threading.Thread(target=serve, daemon=True).start()
 
 
 class Private(TwoPeople):

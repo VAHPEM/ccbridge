@@ -8,7 +8,6 @@ import signal
 import socket
 import subprocess
 import sys
-import tempfile
 import threading
 import time
 from pathlib import Path
@@ -18,6 +17,7 @@ import pytest
 
 import door_case
 import store_both
+import tmp_owner
 from board_http import ALLOW
 from ccbridge import (boardpeople, boardsock, jobs, store, store_door, store_door_client, store_door_panes, store_door_switch, store_door_wire, store_door_worker,
                       termsess)
@@ -52,7 +52,7 @@ def detached(*argv, cwd, **env):
 
 @pytest.fixture
 def home(store_db, tmp_path, monkeypatch):
-    short = tempfile.TemporaryDirectory()                   # a pane's socket has a path of 103 bytes at most, and a runner of tests nests deep
+    short = tmp_owner.TemporaryDirectory()                  # a pane's socket has a path of 103 bytes at most, and a runner of tests nests deep
     h = Path(short.name) / "h"
     h.symlink_to(tmp_path / "store-home")
     monkeypatch.setenv("CCBRIDGE_HOME", str(h))

@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
 """The board's side of `/api/term/*` (docs/design/APP-ONLY.md, "The terminal server"): Stop all, Pause and the machine
-(`webterm.FACTORY`) are answered here, for the administrator alone (403), and Ve's answer to a question (`webask`), because only here
+(`webterm.FACTORY`) are answered here, for the administrator alone (403; another person's Stop all and Pause go to
+their own terminal server, whose home is theirs: it stops their work and nobody else's), and Ve's answer to a question (`webask`), because only here
 the process that sends it is at the other end of the socket; everything else goes to the terminal server of the
 **caller's** person (`boardpeople.terminal`, never an address or a name from the request) and its answer comes back byte for byte,
 also a WebSocket.
@@ -19,6 +20,10 @@ HEADERS = ("Content-Length", "Content-Type", boardsock.LOGIN, "Connection", "Upg
 CHUNK = 65536
 DOWN = "The terminal server does not answer. The board starts it again by itself; the panes go on."
 ADMIN = "only the administrator may do this"
+NONE = ("No terminal server of yours is known to this board, so nothing was stopped or paused. In a terminal of your own, "
+        "`ccbridge pause on` and `ccbridge stop-all` stop your work.")
+OLD = ("Your terminal server is older than this board and does not know Stop all and Pause yet: nothing was stopped or paused. "
+       "It has to be started again.")
 
 
 def route(h, method, person, head=False):
@@ -31,9 +36,11 @@ def route(h, method, person, head=False):
     if path in webterm.FACTORY:
         if boardpeople.admin(person):
             return webterm.route(h, method, person, head)
-        h.close_connection = True
-        webterm.send_json(h, 403, {"error": ADMIN}, head, store=True)
-        return True
+        if path != webterm.CONTROL or not boardpeople.controls(person):
+            h.close_connection = True
+            none = path == webterm.CONTROL and boardpeople.terminal(person) is None
+            webterm.send_json(h, 403, {"error": NONE if none else ADMIN}, head, store=True)
+            return True
     h.close_connection = True
     if path == term_server.WAITING:
         webterm.send_json(h, 404, {"error": "unknown endpoint"}, head)
@@ -44,7 +51,7 @@ def route(h, method, person, head=False):
     except boardsock.NotOwn:
         return _down(h, head)
     try:
-        _splice(h, up, person, path == "/api/term/ws", head)
+        _splice(h, up, person, path == "/api/term/ws", head, control=path == webterm.CONTROL and not head)
     finally:
         up.close()
     return True
@@ -83,8 +90,19 @@ def _request(h, person):
     return "\r\n".join([*lines, "", ""]).encode("latin-1", "replace") + body
 
 
-def _splice(h, up, person, ws, head):
-    """Send the request, then hand the answer back until the terminal server ends it; a WebSocket: both ways until one side ends."""
+def _unknown(up, got):
+    """The first bytes of an answer -> (them up to the end of its status line at least, does it say "no such address"?)."""
+    while got and b"\n" not in got and len(got) < 1024:
+        more = up.recv(CHUNK)
+        if not more:
+            break
+        got += more
+    return got, got.split(None, 2)[1:2] in ([b"404"], [b"405"])
+
+
+def _splice(h, up, person, ws, head, control=False):
+    """Send the request, then hand the answer back until the terminal server ends it; a WebSocket: both ways until one side ends.
+    `control`: Stop all and Pause, which a terminal server of an earlier version does not know: a sentence instead of its 404 or 405."""
     data = _request(h, person)
     if ws:                                             # each side of an open one is heard of at every ping
         termws.set_timeouts(h.connection, webterm.ws_io_timeout())
@@ -98,11 +116,17 @@ def _splice(h, up, person, ws, head):
         except (BrokenPipeError, ConnectionResetError):
             pass                                       # refused before it read all: its answer may be there
         if ws:
-            threading.Thread(target=_up, args=(h, up), daemon=True).start()
+            threading.Thread(target=_up, args=(h, up, person), daemon=True).start()
         while True:
             got = up.recv(CHUNK)
-            if not got:
+            if not got or ws and boardpeople.paused(person):
                 break
+            if control and not begun:
+                got, unknown = _unknown(up, got)
+                if unknown:
+                    begun = True
+                    webterm.send_json(h, 503, {"error": OLD, "terminal": "old"}, store=True)
+                    break
             begun = True
             h.wfile.write(got)
     except OSError:                                    # either side has gone, or stalled
@@ -116,11 +140,11 @@ def _splice(h, up, person, ws, head):
         termws._shutdown(h.connection)                 # wakes `_up`
 
 
-def _up(h, up):
+def _up(h, up, person):
     try:
         while True:
             got = h.rfile.read1(CHUNK)
-            if not got:
+            if not got or boardpeople.paused(person):
                 break
             up.sendall(got)
     except (OSError, ValueError):                      # ValueError: the handler closed its file

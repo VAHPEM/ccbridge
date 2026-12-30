@@ -437,7 +437,7 @@ def test_refused_when_the_worker_could_write_its_code(screen):
     """By the real path: labhand's checkout as the task's tree, an environment behind a link, a `.pth` file, the socket's folder."""
     assert realscreen.exposed(Side(screen).box, str(screen.H / "lab" / "x")) == ""
     site = next((screen.top / "venv" / "lib").glob("python*/site-packages"))
-    (site / "more.pth").write_text(f"# x\nimport os\n{screen.wt}\n")
+    (site / "more.pth").write_text(f"# x\n\n{screen.wt}\n")
     s = Side(screen)
     with pytest.raises(box.BoxError, match="this worker can write"):
         s.side.start(s.env)
@@ -494,6 +494,166 @@ def test_refused_when_a_link_on_the_way_is_the_workers(screen):
     python.unlink()
     python.symlink_to(screen.wt / "python")
     assert "this worker can write" in realscreen.exposed(made, outside)
+
+
+def _site(w):
+    return next((w.top / "venv" / "lib").glob("python*/site-packages"))
+
+
+def _why(w):
+    return realscreen.exposed(Side(w).box, str(w.H / "lab" / "x"))
+
+
+def _refused(w, match="this worker can write"):
+    """The job does not start, and no server was started for it."""
+    s = Side(w)
+    with pytest.raises(box.BoxError, match=match):
+        s.side.start(s.env)
+    assert s.side.p is None
+
+
+@boxed
+def test_refused_when_a_pth_line_names_a_missing_folder_of_the_worker(screen):
+    """Each session starts Python anew: the worker could make the folder in between."""
+    assert _why(screen) == ""
+    (_site(screen) / "dep.pth").write_text(f"{screen.top}/not-there\n")      # missing, not the worker's
+    assert _why(screen) == ""
+    (_site(screen) / "dep.pth").write_text(f"{screen.wt}/dep\n")
+    assert not (screen.wt / "dep").exists()
+    _refused(screen)
+
+
+@boxed
+def test_refused_when_a_pth_line_with_dots_ends_in_the_workers_tree(screen):
+    """Python takes `..` off the spelling of the environment's path, the kernel off the place a link leads to: here they differ."""
+    via = screen.user / "links" / "deep" / "lab"                            # to <user>/somewhere: one level less
+    via.parent.mkdir(parents=True)
+    via.symlink_to(screen.top)
+    register(screen.user / ".claude", str(via / "venv" / "bin" / "labhand-mcp"))
+    assert _why(screen) == ""
+    site = via / _site(screen).relative_to(screen.top)
+    line = os.path.relpath(screen.wt, site)                                 # by the spelling alone
+    assert os.path.realpath(site / line) != os.path.realpath(screen.wt)
+    (_site(screen) / "dep.pth").write_text(line + "\n")
+    _refused(screen)
+
+
+@boxed
+def test_refused_when_a_link_beside_the_package_is_the_workers(screen):
+    src = screen.top / "labsrc"
+    (screen.wt / "helper").mkdir()
+    (src / ".git").mkdir()
+    for name in (".git/helper", "a-note", "notes.txt"):                     # nothing Python can import by
+        (src / name).symlink_to(screen.wt / "helper")
+    assert _why(screen) == ""
+    for name in ("helper", "helper.py", "sub/helper"):
+        (src / name).parent.mkdir(exist_ok=True)
+        (src / name).symlink_to(screen.wt / "helper")
+        _refused(screen)
+        (src / name).unlink()
+    assert _why(screen) == ""
+
+
+@boxed
+def test_refused_when_a_link_in_a_linked_folder_is_the_workers(screen):
+    far = screen.user / "far"
+    (far / "sub").mkdir(parents=True)
+    (_site(screen) / "vendor").symlink_to(far)
+    (far / "sub" / "round").symlink_to(far)                                 # a ring of folders ends
+    assert _why(screen) == ""
+    (far / "sub" / "helper").symlink_to(screen.wt)
+    _refused(screen)
+
+
+@boxed
+def test_refused_when_an_import_line_of_a_pth_file_adds_the_workers_tree(screen):
+    site, hook = _site(screen), "import __editable___x_finder; __editable___x_finder.install()"
+    line = site / "a.pth"
+    for text in (f"import sys; sys.path.insert(0, {str(screen.wt)!r})", "import sys; exec('1')", "import os", "import os, (",
+                 f"import os\x0c{screen.wt}"):                               # a newer Python ends the line at the form feed
+        line.write_text(text + "\n")
+        _refused(screen, "is not known")
+    finder = site / "__editable___x_finder.py"
+    line.write_text(hook + "\n")                                            # an editable install: its hook has the folders
+    for to, ok in ((screen.top / "labsrc", True), (screen.wt / "src" / "x", False)):
+        finder.write_text(f"MAPPING: dict[str, str] = {{'x': {str(to)!r}}}\ndef install(): pass\n")
+        if ok:
+            assert _why(screen) == ""
+        else:
+            _refused(screen)
+
+
+@boxed
+def test_a_normal_editable_install_starts(screen):
+    """As `python3 -m venv` and `pip install -e` leave it: `lib64`, a chain of links for the Python, setuptools' finder in place of a path."""
+    venv, site, src = screen.top / "venv", _site(screen), screen.top / "labsrc"
+    (venv / "lib64").symlink_to("lib")
+    base = os.path.realpath(venv / "bin" / "python")
+    (venv / "bin" / "python").unlink()
+    (venv / "bin" / "python3").symlink_to(base)
+    for name in ("python", os.path.basename(base)):
+        if not os.path.lexists(venv / "bin" / name):
+            (venv / "bin" / name).symlink_to("python3")
+    (site / "distutils-precedence.pth").write_text(
+        "import os; var = 'SETUPTOOLS_USE_DISTUTILS'; enabled = os.environ.get(var, 'local') == 'local'; "
+        "enabled and __import__('_distutils_hack').add_shim(); \n")
+    (site / "_distutils_hack.py").write_text("def add_shim(): pass\n")
+    (site / "labhand.pth").unlink()
+    (site / "__editable__.labhand-1.pth").write_text("import __editable___labhand_1_finder; __editable___labhand_1_finder.install()\n")
+    (site / "__editable___labhand_1_finder.py").write_text(
+        "import sys\nfrom importlib.util import spec_from_file_location\n"
+        f"MAPPING: dict[str, str] = {{'labhand': {str(src / 'labhand')!r}}}\nNAMESPACES: dict[str, list[str]] = {{}}\n"
+        "class Finder:\n    @classmethod\n    def find_spec(cls, name, path=None, target=None):\n        if name in MAPPING:\n"
+        "            return spec_from_file_location(name, MAPPING[name] + '/__init__.py')\n"
+        "def install(): sys.meta_path.append(Finder)\n")
+    assert str(src / "labhand") in set(realscreen.code_paths())
+    with Side(screen) as s:
+        p = s.client()
+        assert say(p, do="see", paths=["/"]) == ["/"]
+        bye(p)
+
+
+@boxed
+def test_an_environment_made_by_virtualenv_starts(screen):
+    """virtualenv (and older uvs) put a patch for distutils beside a `.pth` line that loads it. That line alone is known, not one like it."""
+    site = _site(screen)
+    (site / "_virtualenv.py").write_text("VIRTUALENV_PATCH_FILE = __file__\n")
+    (site / "_virtualenv.pth").write_text("import _virtualenv")         # without a line end, as virtualenv writes it
+    with Side(screen) as s:
+        p = s.client()
+        assert say(p, do="see", paths=["/"]) == ["/"]
+        bye(p)
+    (site / "_virtualenv.pth").write_text("import _virtualenv, other\n")
+    _refused(screen, "is not known")
+
+
+@boxed
+def test_refused_when_the_systems_packages_name_the_workers_tree(screen):
+    """An environment that lets the system's packages in reads their `.pth` files as well."""
+    base, cfgfile = screen.user / "base", screen.top / "venv" / "pyvenv.cfg"
+    site = base / "lib" / "python3" / "dist-packages"
+    site.mkdir(parents=True)
+    (base / "bin").mkdir()
+    (site / "dep.pth").write_text(f"{screen.wt}/dep\n")
+    cfgfile.write_text(f"home = {base}/bin\ninclude-system-site-packages = false\n")
+    assert _why(screen) == ""
+    cfgfile.write_text(f"home = {base}/bin\ninclude-system-site-packages = true\n")
+    _refused(screen)
+
+
+@boxed
+def test_refused_when_the_key_for_the_systems_packages_is_missing(screen):
+    """Python takes a missing key as "true", and passes over a line without `=`."""
+    base, cfgfile = screen.user / "base", screen.top / "venv" / "pyvenv.cfg"
+    site = base / "lib" / "python3" / "dist-packages"
+    site.mkdir(parents=True)
+    (base / "bin").mkdir()
+    cfgfile.write_text(f"home = {base}/bin\n")
+    assert _why(screen) == ""
+    (site / "dep.pth").write_text(f"{screen.wt}/dep\n")
+    _refused(screen)
+    cfgfile.write_text(f"home = {base}/bin\ninclude-system-site-packages\n")
+    _refused(screen)
 
 
 def test_steps(tmp_path):
@@ -565,6 +725,43 @@ class TestRelayEnds(unittest.TestCase):
             self.assertEqual(ours.recv(10), b"up\n")
             ours.sendall(b"x" * 1001)                       # and this client stays
         self.assertEqual(ours.recv(10), b"")                # it is told
+
+    def test_a_child_with_the_servers_input_does_not_hold_the_session(self):
+        """It has a session of its own and reads nothing, so the pipe to the server is full and stays open after the server's end."""
+        code = ("import subprocess, sys, time\nq = subprocess.DEVNULL\n"
+                "p = subprocess.Popen(['sleep', '60'], stdout=q, stderr=q, start_new_session=True)\nprint(p.pid, flush=True)\ntime.sleep(1)")
+        for ours, _t in self.session(code):
+            self.addCleanup(os.kill, int(ours.recv(20)), signal.SIGKILL)
+            with self.assertRaises(OSError):                # full, then closed
+                for _ in range(10000):
+                    ours.sendall(b"x" * 999 + b"\n")
+
+    def test_many_such_sessions_leave_nothing_behind(self):
+        def open_fds():
+            return len(os.listdir("/proc/self/fd"))
+        fds, threads = open_fds(), threading.active_count()
+        code = ("import subprocess\nq = subprocess.DEVNULL\n"
+                "print(subprocess.Popen(['sleep', '60'], stdout=q, stderr=q, start_new_session=True).pid, flush=True)")
+        for _ in range(8):
+            ours, its = socket.socketpair()
+            with ours, its:
+                ours.settimeout(20)
+                t = threading.Thread(target=lab_relay._one, args=(its, [sys.executable, "-c", code], 1000), daemon=True)
+                t.start()
+                self.addCleanup(os.kill, int(ours.recv(20)), signal.SIGKILL)
+                with self.assertRaises(OSError):
+                    for _ in range(10000):
+                        ours.sendall(b"x" * 999 + b"\n")
+                t.join(20)
+                self.assertFalse(t.is_alive())
+        self.assertEqual((open_fds(), threading.active_count()), (fds, threads))
+
+    def test_a_slow_server_gets_every_byte(self):
+        code = "import sys, time\ntime.sleep(1)\nprint(sum(map(len, sys.stdin)), flush=True)"
+        for ours, _t in self.session(code):
+            ours.sendall((b"x" * 999 + b"\n") * 400)
+            ours.shutdown(socket.SHUT_WR)
+            self.assertEqual(ours.recv(20), b"400000\n")
 
     def test_a_quiet_client_keeps_its_session(self):
         for ours, t in self.session(self.ECHO):

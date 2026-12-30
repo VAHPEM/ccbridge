@@ -7,8 +7,10 @@ It has no box of its own: labhand's guard must read `/proc/PID/exe` of the user'
 instead is `real_seal.py`, and this: only `--real-only` starts here (no tool that starts a program or names a file), its command
 comes from `desk.look()` alone, its environment is a short list, and it does not start when the worker's box could write its code
 (`exposed`). Whatever is missing: BoxError, and the job does not start."""
+import ast
 import glob
 import os
+import re
 import subprocess
 import time
 
@@ -18,6 +20,11 @@ SEAL = os.path.join(os.path.dirname(os.path.abspath(__file__)), "real_seal.py")
 MOST = 2 ** 20              # bytes of one request; the longest text of `ui_type` is far below
 UNIX = 1                    # AF_UNIX, the one family its filter leaves
 LET_GO_S = 5.0              # what labhand's helper gets to release keys and buttons once its server is gone
+# setuptools' other line, in every environment that has it and in the system's packages: it adds no folder
+DISTUTILS = re.compile(r"import os; var = 'SETUPTOOLS_USE_DISTUTILS'; enabled = os\.environ\.get\(var, '(local|stdlib)'\) == 'local'; "
+                       r"enabled and __import__\('_distutils_hack'\)\.add_shim\(\);?")
+VIRTUALENV = "import _virtualenv"    # virtualenv's and older uvs' line: a patch for distutils' settings beside it, it adds no folder
+FINDER = re.compile(r"import (__editable___\w+_finder); \1\.install\(\);?")     # an editable install's `.pth` line, as setuptools writes it
 
 
 def env_of(env):
@@ -42,23 +49,118 @@ def command(door, parent):
             *limits, "0", "-", code, entry["command"], *entry["args"]]
 
 
+def _importable(name):
+    """Whether Python can import by an entry of this name in a folder of its path (a checkout has much else: `.git`, notes, data)."""
+    stem, dot, _ = name.partition(".")
+    return stem.isidentifier() and (not dot or name.endswith((".py", ".pyc", ".so")))
+
+
+def _links(top, seen, every=False):
+    """Each link below the folder `top`, and below the folders those lead to: the ones Python can import by, or `every`. `seen`: the real
+    folders done. A link is given out before it is followed, so `exposed` refuses one to `/` or the home before that is read."""
+    todo = [os.path.realpath(top)]
+    while todo:
+        at = todo.pop()
+        if at in seen:
+            continue
+        seen.add(at)
+        try:
+            with os.scandir(at) as it:
+                found = [e for e in it if every or _importable(e.name)]
+        except OSError:                     # no folder, or closed to the server too
+            continue
+        for e in found:
+            link = e.is_symlink()
+            if link:
+                yield e.path
+            try:
+                if e.is_dir():
+                    todo.append(os.path.realpath(e.path) if link else e.path)
+            except OSError:                 # a loop: `steps` refused it
+                pass
+
+
+def _sites(venv):
+    """The folders whose `.pth` files the environment's Python reads: its own, and the system's when `pyvenv.cfg` lets them in."""
+    def under(top, *ways):
+        return [d for w in ways for d in sorted(glob.glob(os.path.join(glob.escape(top), w)))]
+    out = under(venv, "lib*/python*/site-packages")
+    try:
+        with open(os.path.join(venv, "pyvenv.cfg"), encoding="utf-8", errors="surrogateescape") as fh:
+            keys = {k.strip().lower(): v.strip().lower() for k, _, v in (line.partition("=") for line in fh if "=" in line)}
+    except OSError:
+        keys = {}
+    if keys.get("include-system-site-packages", "true") == "true":       # missing: Python lets them in
+        for p in desk._bases(venv):
+            out += under(os.path.dirname(os.path.dirname(p)), "lib*/python*/site-packages", "lib/python*/dist-packages",
+                         "local/lib/python*/*-packages")
+    return list(dict.fromkeys(out))
+
+
+def _pth(site):
+    """[(file, line)] of the `.pth` files in `site`, without comments. Newer Pythons end a line at more characters than older ones: both ways."""
+    out = []
+    try:
+        files = sorted(os.path.join(site, n) for n in os.listdir(site) if n.endswith(".pth"))
+    except OSError:
+        return out
+    for f in files:
+        try:
+            with open(f, encoding="utf-8-sig", errors="surrogateescape") as fh:
+                text = fh.read()
+        except OSError:                     # Python passes over it as well
+            text = ""
+        out += [(f, x.rstrip()) for x in dict.fromkeys([*text.split("\n"), *text.splitlines()]) if x.strip() and not x.startswith("#")]
+        out.append((f, ""))
+    return out
+
+
+def _hooked(f, line, tops):
+    """What the `import` line of the `.pth` file `f` adds: the absolute paths in the text of setuptools' finder (its MAPPING, its NAMESPACES),
+    there or not. What any other such line adds cannot be told from its text: BoxError."""
+    m = FINDER.fullmatch(line)
+    if not m:
+        raise box.BoxError(f"{f} runs a line at each start of the real screen's server, and what it adds to its code is not known: {line[:200]}")
+    for t in tops:
+        try:
+            with open(os.path.join(t, m[1] + ".py"), "rb") as fh:
+                tree = ast.parse(fh.read())
+        except (OSError, SyntaxError, ValueError):      # Python passes over it as well
+            continue
+        for n in ast.walk(tree):
+            if isinstance(n, ast.Constant) and isinstance(n.value, str) and n.value.startswith("/") and "\0" not in n.value:
+                yield n.value
+
+
 def code_paths():
     """Everything the server's code comes from, as it is spelled: the registered program (it names the environment), the environment, that
-    one's Python, what `.pth` files and checkouts add, labhand, the links inside of both, ours."""
+    one's Python, labhand, ours; what `.pth` files, an editable install's finder and checkouts add, there or not yet; the links inside of all."""
     python, venv, package, why = desk.look()
     if why:
         raise box.BoxError(why)
-    out = [labcheck.program((labcheck.registered() or {}).get("command")) or venv, venv, python, package, SEAL, labside.RELAY, box.PYTHON, *labside.checkouts(venv)]
+    yield from (labcheck.program((labcheck.registered() or {}).get("command")) or venv, venv, python, package, SEAL, labside.RELAY, box.PYTHON)
+    sites, seen = _sites(venv), set()
+    tops, added, imports = labside.checkouts(venv), list(sites), []
     for p in desk._bases(venv):
         top = os.path.dirname(os.path.dirname(p))
-        out += [p] + (desk._parts(top) if os.path.basename(os.path.dirname(p)) == "bin" else [])
-    for f in glob.glob(os.path.join(glob.escape(venv), "lib", "python*", "site-packages", "*.pth")):
-        with open(f, encoding="utf-8", errors="surrogateescape") as fh:
-            lines = [os.path.join(os.path.dirname(f), x.strip()) for x in fh if x.strip() and not x.startswith(("#", "import ", "import\t"))]
-        out += [x for x in lines if os.path.exists(x)]
+        yield p
+        if os.path.basename(os.path.dirname(p)) == "bin":
+            yield from desk._parts(top)
+            tops += [d for w in ("", "/lib-dynload") for d in glob.glob(os.path.join(glob.escape(top), "lib*", "python*") + w)]
+    for site in sites:
+        for f, line in _pth(site):
+            if not line:
+                yield f
+            elif line.startswith(("import ", "import\t")):
+                imports += [] if line == VIRTUALENV or DISTUTILS.fullmatch(line) else [(f, line)]
+            elif "\0" not in line:          # as Python's `site` reads it, `..` taken off the spelling, and as the kernel does, after the links
+                added += [os.path.abspath(os.path.join(site, line)), os.path.join(site, line)]
+    tops += added + [p for f, line in imports for p in _hooked(f, line, added)]
     for top in (venv, package):
-        out += [e for at, dirs, files in os.walk(top) for e in (os.path.join(at, n) for n in dirs + files) if os.path.islink(e)]
-    return list(dict.fromkeys(out))
+        yield from _links(top, seen, every=True)
+    for top in dict.fromkeys(tops):
+        yield top
+        yield from _links(top, seen)
 
 
 def steps(path):

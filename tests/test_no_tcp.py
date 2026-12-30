@@ -28,6 +28,8 @@ ALLOWED = {
     ("graphserver.py", "ThreadingHTTPServer"): "the board's own class: `address_family` is AF_UNIX, nothing is bound by it",
     ("reqbg_bwrap.py", "AF_INET"): "a comment: the socket families that a sandboxed run may use",
     ("reqbg_bwrap.py", "AF_INET6"): "the same comment",
+    ("real_seal.py", "AF_INET"): "a try whether the socket filter refuses it: a socket is made and closed, never bound",
+    ("real_seal.py", "AF_INET6"): "the same try",
 }
 OPEN = re.compile(r"/(?:tcp|udp|udplite|raw|dccp|sctp)6?$")
 

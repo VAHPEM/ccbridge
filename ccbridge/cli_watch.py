@@ -4,7 +4,8 @@
 Each printed line wakes the orchestrator once, silence costs nothing. A pane runs `watch --once` with the Bash tool's
 `run_in_background` (no 30-minute cap, unlike Monitor; app chats may keep Monitor): it exits 0 after the first round
 that printed and the pane starts it again; its cursor (`watch_cursor`: per pane, per conversation, on disk) keeps a
-line from printing twice, so a re-arm prints only new events. Every
+line from printing twice, so a re-arm prints only new events. Without `--task` / `--plan` / `--req` a factory pane's
+watch prints only what that pane can act on (`watch_own`; `--all`: every item); other callers see every item. Every
 round (`--interval` seconds) runs `orchestrator.tick_items` (so queued tasks start, exactly like `tick`) and turns
 each task's attention signals (`orch_board.signals`: question, candidate, proposed problem, the task's state,
 usage-limit wait, started after a resource wait) into events. An event is printed once per cursor (keyed by
@@ -38,7 +39,7 @@ import sys
 import time
 
 from . import askq_mark, askq_wait, cli_rules, config, eureka_role, eureka_sleep, eureka_store as store, jobtokens, orchestrator, pause, \
-    repoid, repoid_now, stopall, tasks, termnext, termsess, watch_cursor as wc, watch_round
+    repoid, repoid_now, stopall, tasks, termnext, termsess, watch_cursor as wc, watch_own, watch_round
 from .store import Down
 
 LINE_MAX = 240
@@ -143,10 +144,10 @@ def _eureka_pane_in(item, repos):
 
 
 def watch(cfg, task_ids=(), plan_ids=(), *, req_ids=(), interval=10.0, rounds=None, window=True, out=None,
-          sleep=time.sleep, once=False, cursor=None, starter=None):
+          sleep=time.sleep, once=False, cursor=None, starter=None, every=False):
     """The watch loop. -> exit code (0: everything watched is over, the rounds ran out, or `once` and a round printed).
     `cursor`: what was printed (`watch_cursor`; None: this process only). `starter` (`watch_round.Starter`): the watch
-    ends, exit 0, before the next round once it is gone; None: not looked at."""
+    ends, exit 0, before the next round once it is gone; None: not looked at. `every` (`--all`): no `watch_own`."""
     say = out or (lambda line: (print(line), sys.stdout.flush()))
     printed = []
 
@@ -157,7 +158,7 @@ def watch(cfg, task_ids=(), plan_ids=(), *, req_ids=(), interval=10.0, rounds=No
     with watch_round.one():
         state = {"cursor": cursor if cursor is not None else wc.Memory(), "finished": set(), "errors": 0,
                  "role": orchestrator.eureka_caller(), "reqs": set(req_ids), "me": orchestrator.orch_identity(),
-                 "msg_mark": None, "said": set()}
+                 "msg_mark": None, "said": set(), "every": every}
     n = 0
     while True:
         n += 1
@@ -278,6 +279,8 @@ def _round(cfg, task_ids, plan_ids, state, window, out):
         present.add(wc.sig_key(free[0], "nextplan"))
         entries.append((wc.sig_key(free[0], "nextplan"), "sig", _cut(free[1])))
     concerns = _eureka_filter(all_t, task_ids, plan_ids, plan_of)
+    bare = role == "factory" and not (task_ids or plan_ids or req_ids or state["every"])
+    own = watch_own.filter_for(state["me"], cfg, all_t) if bare else None
 
     def shown(item):
         if req_ids:
@@ -296,7 +299,7 @@ def _round(cfg, task_ids, plan_ids, state, window, out):
             return concerns(item)
         return watched(item["id"], task_ids, plan_ids, plan_of)
     for item in items:
-        if not shown(item):
+        if not (shown(item) and (own is None or own(item))):
             continue
         for sig in item.get("signals") or ():
             entries.append((wc.item_key(item, sig), wc.cls_of_sig(sig),
@@ -341,6 +344,6 @@ def cmd_watch(args):
     try:
         return watch(config.load(), task_ids, plan_ids, req_ids=req_ids, interval=max(0.5, float(args.interval)),
                      rounds=args.rounds, window=not args.no_window, once=bool(getattr(args, "once", False)),
-                     cursor=cursor, starter=watch_round.Starter())
+                     cursor=cursor, starter=watch_round.Starter(), every=bool(getattr(args, "all", False)))
     except KeyboardInterrupt:
         return 0

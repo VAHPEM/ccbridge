@@ -62,7 +62,7 @@ def is_merge_done(item):
     return item.get("kind") == "merge" and bool(signals) and all(str(s).startswith("merge:done:") for s in signals)
 
 
-class _Owners:
+class Owners:
     """Who owns an item's task, and is that another live orchestrator? Lazy: pane hosts / statuses read once."""
 
     def __init__(self, me, cfg):
@@ -72,14 +72,21 @@ class _Owners:
         if item.get("kind") not in TASK_KINDS:
             return False
         try:
-            o = orch_owner.effective_owner(tasks.resolve(item["id"]))
-            if orch_ident.person_of(o) != orch_ident.person_of(self.me):
-                return True
-            if str(o).endswith("/eureka"):  # review F1: a --req task's item that reached NEEDS YOU is the reader's
-                return False                # (orch_board already gated it by its REQ), never "another orchestrator"
-            return bool(o) and o != self.me and orch_ident.valid(o) and self._alive(o)
+            return self.whose(tasks.resolve(item["id"])) == "other"
         except Exception:  # noqa: BLE001 - an owner we cannot read: show the item
             return False
+
+    def whose(self, t):
+        """Task `t`'s owner as the caller sees it: "mine", "other" (another person's, or another live orchestrator's)
+        or "free" (unknown, none, not known alive, `/eureka`). Raises what it cannot read."""
+        o = orch_owner.effective_owner(t)
+        if orch_ident.person_of(o) != orch_ident.person_of(self.me):
+            return "other"
+        if str(o).endswith("/eureka"):  # review F1: a --req task's item that reached NEEDS YOU is the reader's
+            return "free"               # (orch_board already gated it by its REQ), never "another orchestrator"
+        if o == self.me:
+            return "mine"
+        return "other" if o and orch_ident.valid(o) and self._alive(o) else "free"
 
     def _alive(self, o):
         if orch_ident.is_app(o):
@@ -95,7 +102,7 @@ class _Owners:
 def acted_on(items, cfg):
     """The items whose line the quiet text shows (`needs_you`), for the caller."""
     me = orch_ident.identity()
-    owners = _Owners(me, cfg) if orch_ident.valid(me) else None
+    owners = Owners(me, cfg) if orch_ident.valid(me) else None
     return [i for i in items if not is_merge_done(i) and not (owners and owners.other(i))]
 
 
@@ -106,7 +113,7 @@ def needs_you(pairs, cfg=None, me=None):
             me = orch_ident.identity()
         except Exception:  # noqa: BLE001 - who we are unknown: fail open
             me = orch_ident.UNKNOWN
-    owners = _Owners(me, cfg if cfg is not None else config.load()) if orch_ident.valid(me) else None
+    owners = Owners(me, cfg if cfg is not None else config.load()) if orch_ident.valid(me) else None
     out, others = [], 0
     for line, item in pairs:
         if is_merge_done(item):

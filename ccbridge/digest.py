@@ -51,11 +51,20 @@ def usage_limit(run, ended=False, now=None):
     """The run's usage-limit state from beacon's watch.jsonl, or None: {"until" (epoch s or None), "reset" (beacon's
     reset text), "when" ("HH:MM" local, + the reset text; "" when unknown)}.
     Not `ended`: only while the last session / wait / end event is a `rate_limit` wait whose `until` (older
-    beacons: the event's ts + seconds) is still ahead. `ended` (the job ended with `usage_limit`): the reset named
-    by the end event, else by a rate_limit wait right before it, else an empty `when`."""
+    beacons: the event's ts + seconds) is still ahead. `ended` (the job ended with `usage_limit`): the reset of
+    `accountended.reset_of` (end event, wait or session right before it), else what the end or wait says, else an
+    empty `when`."""
     path = Path(run or "") / "watch.jsonl"
     evs = [e for e in _jsonl_tail(path, 40) if isinstance(e, dict) and e.get("event") in ("session", "wait", "end")]
     if ended:
+        if evs and evs[-1].get("event") == "end":
+            from . import accountended
+            try:
+                got = accountended.reset_of(evs, path, accountended.end_time(evs[-1], path))
+            except OSError:
+                got = None
+            if got:
+                return _limit_of(got, path)
         for ev in reversed(evs[-2:]):
             if ev.get("until") or ev.get("reset") or (ev.get("event") == "wait" and ev.get("kind") == "rate_limit"):
                 return _limit_of(ev, path)

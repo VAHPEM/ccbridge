@@ -2385,3 +2385,4 @@ Beside "A shared /tmp runs out of inodes, not of bytes" (above); the private one
 - **What happened:** a task at a Claude account's weekly limit had no "Needs you" item, and changing the account did not let it go on. beacon waits only for a reset
   within 6 hours; otherwise it ends the job. The code and its fakes knew only the job that stands and waits.
 - **Rule:** a wait stands, or it ended. Test both (`tests/test_account_ended.py`; the fake beacon's scenario `usage_limit` ends by itself).
+- The fake named the reset in the `end` event; the real beacon does not, it is in the `session` event right before.

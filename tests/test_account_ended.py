@@ -48,6 +48,13 @@ def rewrite_end(t, **ev):
     log_of(t).write_text("".join(json.dumps(r) + "\n" for r in rows))
 
 
+def rewrite_session(t, **result):
+    """The `result` of the session right before the end with other fields; None: without that one."""
+    rows = [json.loads(x) for x in log_of(t).read_text().splitlines()]
+    rows[-2]["result"] = {k: v for k, v in {**rows[-2]["result"], **result}.items() if v is not None}
+    log_of(t).write_text("".join(json.dumps(r) + "\n" for r in rows))
+
+
 def limits(w, now=None):  # noqa: F811
     return accountlimit.limits(w.cfg, now or time.time(), None)
 
@@ -134,6 +141,7 @@ def test_shown_a_later_job_that_waits_for_a_check_ends_the_evidence(two):  # noq
 def test_shown_without_a_usable_reset_for_a_day(two):  # noqa: F811
     w = two
     t = over(w, w.b)
+    rewrite_session(t, reset_at=None)
     for until in (None, "soon", float("nan"), 1e300, time.time() + 30 * DAY):
         rewrite_end(t, until=until)
         n, = w.items()
@@ -146,7 +154,6 @@ def test_shown_the_reset_of_the_wait_right_before_the_end(two):  # noqa: F811
     w = two
     t = over(w, w.b)
     until, rows = time.time() + 2 * DAY, log_of(t).read_text().splitlines()
-    rewrite_end(t, until=None, reset=None)
     end = log_of(t).read_text().splitlines()[-1]
     log_of(t).write_text("\n".join([*rows[:-1], json.dumps({"event": "wait", "kind": "rate_limit", "until": until, "ts": time.time() - 1}), end]) + "\n")
     assert w.items()[0]["until"] == pytest.approx(until)
@@ -163,6 +170,60 @@ def test_shown_the_account_a_task_left_is_still_at_its_limit(two, capsys):  # no
     w.at_limit(tasks.resolve(t.id))
     n, = w.items()
     assert (n["account"], n["accounts"]) == ("work", [{"name": "main", "at_limit": True}])
+
+
+# --- the reset where the real beacon writes it: in the session event, not in the end -----------------------------------------
+def test_real_end_shows_the_reset_of_the_session(two):  # noqa: F811
+    w = two
+    with w.mp.context() as mp:
+        mp.setenv("FAKE_BEACON_RESET", "resets Dec 31, 10pm (Area/City)")
+        t = over(w, w.b)
+    end = json.loads(log_of(t).read_text().splitlines()[-1])
+    assert end["why"] == "usage_limit" and "until" not in end and "reset" not in end
+    n, = w.items()
+    assert (n["until"], n["resets"]) == (pytest.approx(w.until), f"resets {accountended.clock(w.until, time.time())}")
+    assert limits(w)["main"] == (True, pytest.approx(w.until))
+    assert w.items(now=w.until + 1) == [] and w.items(now=time.time() + accountended.UNNAMED_S + 5), "counts until the reset, not for a day"
+    want = f"(resets {time.strftime('%H:%M', time.localtime(w.until))} (resets Dec 31, 10pm (Area/City)))"
+    assert want in words(w, t) and want in digest.digest_beacon(t.last_job)
+
+
+@pytest.mark.parametrize("bad", [None, "soon", "1798729200", True, float("nan"), float("inf"), 1e300, 10 ** 400, 0.0, -DAY, 30 * DAY])
+def test_real_end_an_unusable_reset_is_not_named(two, bad):  # noqa: F811
+    w = two
+    t = over(w, w.b)
+    if bad in (-DAY, 30 * DAY):                                 # before the end; further away than any limit
+        bad += time.time()
+    rewrite_session(t, reset_at=bad, reset_text="")
+    n, = w.items()
+    assert (n["until"], n["resets"]) == (None, "reset time not known")
+    assert digest.usage_limit(t.data["beacon_run"], ended=True)["when"] == ""
+
+
+def test_real_end_only_the_rate_limited_session_right_before_it(two):  # noqa: F811
+    w = two
+    t = over(w, w.b)
+    rows = log_of(t).read_text().splitlines()
+    rewrite_session(t, error_kind="api_error")                  # an ordinary error
+    assert w.items()[0]["until"] is None and digest.usage_limit(t.data["beacon_run"], ended=True)["when"] == ""
+    later = {"event": "session", "n": 2, "result": {"error_kind": "", "reset_at": 0.0}, "ts": time.time()}
+    log_of(t).write_text("\n".join([*rows[:-1], json.dumps(later), rows[-1]]) + "\n")      # the reset is an earlier session's
+    assert w.items()[0]["until"] is None and digest.usage_limit(t.data["beacon_run"], ended=True)["when"] == ""
+
+
+@pytest.mark.parametrize("by", ["end", "wait"])
+def test_real_end_what_the_end_or_the_wait_names_goes_first(two, by):  # noqa: F811
+    w = two
+    t = over(w, w.b)
+    until = time.time() + 2 * DAY
+    if by == "end":
+        rewrite_end(t, until=until)
+    else:
+        rows = log_of(t).read_text().splitlines()
+        wait_ev = {"event": "wait", "kind": "rate_limit", "until": until, "ts": time.time()}
+        log_of(t).write_text("\n".join([*rows[:-1], json.dumps(wait_ev), rows[-1]]) + "\n")
+    assert w.items()[0]["until"] == pytest.approx(until)
+    assert digest.usage_limit(t.data["beacon_run"], ended=True)["until"] == pytest.approx(until)
 
 
 # --- P2: the switch ---------------------------------------------------------------------------------------------------------

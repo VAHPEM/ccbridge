@@ -26,7 +26,7 @@ A new `ccbridge/*.py` gets a row here and a heading there, one in `macos/` a row
 | `orch_board.py` `orch_quiet.py` | board, signals, tick, quiet |
 | `orch_problems.py` `orch_review.py` `orch_round.py` `cli_review.py` `review_check.py` `review_snap.py` `review_need.py` `review_delta.py` `review_steps.py` | ledger review, `problem`; `review`; steps the reviewer judges |
 | `orch_auto.py` `orch_trigger.py` `orch_vlint.py` `next_step.py` `cli_next.py` | auto round, `continue` log, verify lint; next step by rule |
-| `resources.py` `arbiter.py` `holdroom.py` | `--hold`, THE start lock `lock()`; `arbiter_order`; amounts and room (store on) |
+| `resources.py` `arbiter.py` `holdroom.py` `card_slot.py` `store_slots.py` | `--hold`, THE start lock `lock()`; `arbiter_order`; amounts and room, a card's time slot (store on) |
 | `tasks.py` `ledgerio.py` | task dossier; channel into beacon's ledger |
 | `boardserver.py` `boardsock.py` `proctree.py` `procenv.py` | `ensure_server`; private socket; tree kill, env |
 | `tmpspace.py` | the temp folder is nearly full: a line in `board` / `tick`, a row in `doctor` |

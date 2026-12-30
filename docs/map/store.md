@@ -219,6 +219,15 @@ The PostgreSQL store.
 - `once`: one question a page.
 - Tests `tests/test_store_holds_{claim,start,read,lab,migrate}.py`
 
+## `ccbridge/card_slot.py` / `ccbridge/store_slots.py`
+
+- a card's time slot (`docs/design/STORE.md` 2.2, config `card_models`, empty by default): a card's model stops for one job and comes back.
+- `card_slot`: `enter` / `leave` (the job's runner), `step` (one step back, for all of them), `items` (NEEDS YOU), `command` (docker or `ccb-helper`).
+- `card_slot`, the rounds: `tick` / `wait` (`recover`), `start_loop` (`person_runner`), `judged` (is the job over: only its person's account sees).
+- `store_slots`: the note `kv` `cardslot/<card>` that the model is owed: `owe` in the claim, `put` / `move` by change number, `closed` cards for the claim.
+- `holdroom.slots` / `slot_on`: which amount is a slot. The resource `local model`: one for each job on it, all for a slot.
+- Tests `tests/test_card_slot.py`
+
 ## `ccbridge/store_usage.py`
 
 - what a job used, as `usage` events in the transaction of its end: one per job, session and model (`ref` `usage:<job>:<session>:<model>`), from `usage.models` that `jobtokens.measure` adds with the

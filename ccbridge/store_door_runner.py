@@ -7,6 +7,7 @@ with the row locked, for every change. Such a line gets the functions of `OWN` a
 
 - `begin`: the job's key for the spool, and whether the job is over. The key goes to this process alone.
 - `fields`: fields of the job's document.
+- `slot`: the note of a card whose model stopped for this job (`store_slots`), also after its end.
 - `record`: one signed record of the spool, whose events are the core's words. Its number is looked for when the row is locked: sent twice, it counts once.
 
 The job's row and its holds are written in the door's own role, so `store_schema_door` judges them. In `store_door_rights.core` stand the events (they
@@ -17,7 +18,7 @@ import threading
 
 from . import jobs, store, store_door_rights, store_door_worker, store_spool
 
-OWN = ("begin", "fields", "record")
+OWN = ("begin", "fields", "record", "slot")
 READS = {"store_jobrows": ("documents", "listed", "known", "live", "by_meta", "since", "last_starts", "touched", "held", "resources", "holds_of", "up"),
          "store_taskrows": ("versions", "documents", "document", "shown_ids"), "store_tasks": ("read", "exists"),
          "store_routes": ("open_attempt",), "store_repos": ("rows",), "store_kv": ("read", "under"),
@@ -110,6 +111,16 @@ def fields(new):
     if not isinstance(new, dict) or "status" in new:
         raise store.StoreError("refused: these are no fields of a job; nothing was changed")
     _write(tx, row, {"doc": dict(row["doc"], **store_spool.clean(new))})
+
+
+def slot(card, n, new):
+    """`store_slots.put` for the note that this job left."""
+    from . import store_slots
+    tx, row = _mine()
+    if not isinstance(card, str) or type(n) is not int or not (new is None or isinstance(new, dict)):
+        raise store.StoreError("refused: that is no change of a card's note; nothing was changed")
+    with store_door_rights.core(tx):
+        return store_slots.put(tx, card, row["id"], n, new)
 
 
 def record(text, sig):

@@ -41,10 +41,14 @@ def _new_job(title, kind, holds=None, **fields):
     """A single job's meta.json, written under the start lock (`resources.lock()`, the one every job start takes:
     task jobs in `orch_tasks._new_task_job`) right after its checks: one job per working tree, and for what
     it holds or may use (`resources.claims`) no live job and no queued task in its way. Records its starter (pid + start
-    time), so the job counts as starting for as long as this process lives (beacon's first steps can be slow)."""
+    time), so the job counts as starting for as long as this process lives (beacon's first steps can be slow).
+    The local model kept for a card's time slot: the fallback, as when its server is away (`_with_fallback`)."""
     with resources.lock():
         busy = jobs.active_job_in(fields["cwd"])
-        blocked = [] if busy else resources.blockers(_NO_TASK, resources.claims(dict(fields, holds=holds)))
+        cfg, blocked = config.load(), [] if busy else resources.blockers(_NO_TASK, resources.claims(dict(fields, holds=holds)))
+        if slot := [b for b in blocked if b[0] == resources.MODEL]:
+            fields["model"], fields["model_why"] = model_table.instead(cfg, dict(fields, holds=holds), resources.reason(slot))
+            blocked = [b for b in blocked if b not in slot]
         resources._race_hook("checked")
         if busy:
             raise UsageError(_busy_text(busy, fields["cwd"]))
@@ -54,7 +58,7 @@ def _new_job(title, kind, holds=None, **fields):
         me, own = os.getpid(), {"billing": fields.pop("billing", None)}     # its own --billing -> the decision
         try:
             return jobs.new_job(title, kind, starter_pid=me, starter_start=jobs.proc_start(me), **({"holds": holds} if holds
-                                else {}), **fields, **billing.for_job(config.load(), dict(fields, **own)))
+                                else {}), **fields, **billing.for_job(cfg, dict(fields, **own)))
         except resources.NotNow as e:       # store on: the claim
             raise UsageError(f"no job was started: {e}; try again when it is free")
 

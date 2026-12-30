@@ -15,7 +15,7 @@ import os
 import re
 import time
 
-from . import box, config, holdroom, jobs, store_freeze, tasks
+from . import box, config, holdroom, jobs, localmodel, store_freeze, tasks
 from .arbiter import ARBITERS, LEVELS, arbiter_order, effective_level, is_fifo, is_rr, lift  # noqa: F401 - `resources.X`
 from .holdroom import Hold, amounts, given, shown  # noqa: F401 - `resources.X`
 
@@ -37,6 +37,8 @@ FREE_PAIR = frozenset(("kali", "windows-desktop"))      # how free mode was aske
 # machine (LOOSE), a job that may run in free mode allows none of those beside it (WHOLE). Each waits for the other only.
 LOOSE, WHOLE = holdroom.SHARED, "whole lab"
 OPPOSITE = {LOOSE: WHOLE, WHOLE: LOOSE}
+MODEL = holdroom.MODEL      # what each job on the local model has one of, where that model can step aside (`holdroom.slots`)
+BACK = "its model, which is coming back after a time slot"
 AWAY = "work that is not on your lists"      # who holds it, when it is hidden or in another person's private repository (store on)
 
 
@@ -81,7 +83,7 @@ def parse(values):
                 out.append(name)
             elif out[out.index(name)].amount != name.amount:
                 raise ResourceError(f"{name} is named twice, with two amounts")
-    if tasks.on() and (why := holdroom.refusal(holdroom.need(out, amounts(out)), holdroom.table(config.load()))):
+    if tasks.on() and (why := holdroom.refusal(holdroom.need(out, amounts(out)), holdroom.table(cfg := config.load()), holdroom.slots(cfg))):
         raise ResourceError(why)
     return sorted(out)
 
@@ -90,15 +92,18 @@ def asked(values):
     """The holds a task is given (`parse`) -> (names, lines to print): who names `FREE_PAIR` asks for free mode, so the
     machines that miss are added. Only when a task is created or its holds are changed, never to a task as it waits."""
     names = parse(values)
+    from .card_slot import said
     more = sorted(LAB_MACHINES - set(names)) if FREE_PAIR <= set(names) else []
     return sorted(names + more), [f"hold {', '.join(more)} added: {' and '.join(sorted(FREE_PAIR))} ask for free lab mode, "
-                                  "which needs every machine of the lab's network"] if more else []
+                                  "which needs every machine of the lab's network"] * bool(more) + said(names, amounts(names))
 
 
 def claims(d):
     """What a task (task.json) or job (meta.json) `d` counts with: its holds, and `LOOSE` for the lab tools without a hold
     of the lab. (The board gives it files as they are: a bad `holds` counts as none.)"""
     holds = [h for h in d["holds"] if isinstance(h, str)] if isinstance(d.get("holds"), (list, tuple)) else []
+    if d.get("model") == localmodel.NAME and tasks.on() and any(c["local"] for c in holdroom.slots(config.load()).values()):
+        holds.append(MODEL)
     return holds + [LOOSE] if d.get("allow_labhand") and not (LAB_MACHINES | {"utm"}) & set(holds) else holds
 
 
@@ -121,7 +126,7 @@ def needs(holds, given=None):
     names = reach(holds)
     if WHOLE in names:              # the whole of each machine, whatever amount it was given: nobody beside it
         given = {n: a for n, a in (given or {}).items() if n not in LAB_MACHINES | {"utm"}}
-    out = holdroom.need([n for n in names if n not in OPPOSITE], given)
+    out = holdroom.need([n for n in names if n not in OPPOSITE], dict(given or {}, **{MODEL: 1}))
     return dict(out, **{LOOSE: 1 if LOOSE in names else None}) if set(OPPOSITE) & set(names) else out
 
 
@@ -171,7 +176,7 @@ def _race_hook(stage):
 
 class Held(dict):
     """`holders` with the store on: also what is set up and how much each one holds."""
-    want, have, rows, away = {}, {}, (), frozenset()       # away: the jobs whose ids nobody is told (`store_holds.rows`)
+    want, have, cards, notes, rows, away = {}, {}, {}, {}, (), frozenset()       # away: the jobs whose ids nobody is told (`store_holds.rows`)
 
 
 def holders():
@@ -180,7 +185,12 @@ def holders():
         from . import store_holds           # the store does not answer: raises, nothing counts as free
         out, rows = Held(), store_holds.rows()
         with jobs.ps_snapshot():            # one `ps` for all of them, not two for each
-            live = {j.id: j for j, m in jobs.recorded_live() if any(r["job_id"] == j.id for r in rows) and jobs.lives_here(j, m)} if rows else {}
+            out.cards = store_holds.cards()
+            seen = jobs.recorded_live() if rows or out.cards else ()
+            live = {j.id: j for j, m in seen if any(r["job_id"] == j.id for r in rows) and jobs.lives_here(j, m)}
+            if out.cards:
+                from . import card_slot, store_slots
+                rows, out.notes = card_slot.uncounted(out.cards, seen, rows, live), store_slots.notes()
         rows = [r for r in rows if r["job_id"] in live]
         for r in rows:
             name = WHOLE if r["resource"] == LOOSE and r["amount"] > 1 else r["resource"]      # `needs`
@@ -208,7 +218,8 @@ def _needs(t):
 
 def _room(task_id, held, queued):
     """What is left for this task: without the live holds of others, and without what the tasks ahead of it need (`room.ahead`: those that can start)."""
-    room = holdroom.Room(held.have, [(r["resource"], r["amount"]) for r in held.rows if r["task_id"] != task_id or task_id is None], held.want)
+    room = holdroom.Room(held.have, [(r["resource"], r["amount"]) for r in held.rows if r["task_id"] != task_id or task_id is None], held.want, held.cards)
+    room.kept.update(holdroom.closed(held.notes, held.have, held.cards))
     room.ahead = [t for t in _ahead(task_id, queued) if room.keep(_needs(t))]
     return room
 
@@ -221,13 +232,13 @@ def kept(task_id):
 def _short(task_id, holds, held, queued, given):
     """`blockers` with amounts: for each want without room who has it, else who is ahead."""
     room, bare, out = _room(task_id, held, queued), _room(task_id, held, []), []
-    if given is None:
-        given = next((t.data.get("hold_amounts") for t in queued if t.id == task_id), None) or {}
-    for name, n in needs(holds, given).items():
-        if room.fits(name, n) and not holdroom.refusal({name: n}, held.want):      # else the claim would refuse it as an error
+    given = next((t.data.get("hold_amounts") for t in queued if t.id == task_id), None) or {} if given is None else given
+    own = () if holdroom.refusal(wants := needs(holds, given), held.want, held.cards) else wants       # refused: the claim says why
+    for name, n in wants.items():
+        if room.fits(name, n, own) and not holdroom.refusal({name: n}, held.want, held.cards):      # else the claim would refuse it as an error
             continue
-        ms, said = holdroom.members(name, held.have), name
-        ahead = [t.id for t in room.ahead if any(set(ms) & set(holdroom.members(x, held.have)) for x in _needs(t))]
+        ms, said = holdroom.touches(name, n, held.have, held.cards, own), name
+        ahead = [t.id for t in room.ahead if any(set(ms) & set(holdroom.touches(x, a, held.have, held.cards, _needs(t))) for x, a in _needs(t).items())]
         if name == LOOSE:       # as with files: it waits for its opposite only, never for one of its own kind
             said = WHOLE if n else LOOSE
             ms, ahead = [said], [t.id for t in room.ahead if said in reach(task_holds(t))]
@@ -235,8 +246,8 @@ def _short(task_id, holds, held, queued, given):
                 continue        # taken by its own kind: the machines say who has them
         first = ahead[0] if ahead else None
         live = [(tid, j.id) for m in ms for j, tid in held.get(m, []) if tid != task_id or tid is None]
-        by = (AWAY, AWAY) if live and live[0][1] in held.away else live[0] if live else None
-        out.append((said, *by) if by and (first is None or bare.fits(name, n) is None) else (said, first, None))
+        by = (AWAY, AWAY) if live and live[0][1] in held.away else live[0] if live else (BACK, BACK) if set(ms) & set(holdroom.closed(held.notes, held.have, held.cards)) else None
+        out.append((said, *by) if by and (first is None or bare.fits(name, n, own) is None) else (said, first, None))
     return out
 
 
@@ -256,7 +267,7 @@ def blockers(task_id, holds, held=None, queued=None, given=None):
         return _short(task_id, holds, held, queued, given)
     older = _ahead(task_id, queued)
     out = []
-    for r in sought(holds):
+    for r in (r for r in sought(holds) if r != MODEL):      # one of many (a page's look: the start asks the store)
         live = [(tid, j.id) for j, tid in held.get(r, []) if tid != task_id]
         if live:
             out.append((r, *live[0]))
@@ -275,7 +286,7 @@ def reason(blocked, levels=None):
             return f"waiting for {r}: there is less of it than the job wants"
         return f"waiting for {r}: behind {tid} ({levels[tid]})" if levels and tid in levels \
             else f"waiting for {r}: {tid} queued earlier"
-    return "; ".join(f"waiting for {r} (held by {tid})" if jid is AWAY else f"waiting for {r} (held by {tid or 'no task'}, job {jid})" if jid
+    return "; ".join(f"waiting for {r} (held by {tid})" if jid in (AWAY, BACK) else f"waiting for {r} (held by {tid or 'no task'}, job {jid})" if jid
                      else ahead(r, tid) for r, tid, jid in blocked)
 
 
@@ -285,8 +296,10 @@ def told(m):
     have, held, mine = holdroom.table(config.load()), m.get("held"), list(m.get("holds") or [])
     if not isinstance(held, dict):
         return mine
-    out = {LOOSE, *reach(claims(m))} - set(mine)
-    return [f"{r} ({n} {have[r]['unit']})" if r in have and n != 1 else r for r, n in held.items() if r not in out]
+    out = {LOOSE, MODEL, *reach(claims(m))} - set(mine)
+    if slot := m.get("slot") or ():
+        held = dict(held, **{r: "a time slot: the whole card, its model is stopped for this job" for r in slot})
+    return [f"{r} ({n})" if r in slot else f"{r} ({n} {have[r]['unit']})" if r in have and n != 1 else r for r, n in held.items() if r not in out]
 
 
 def task_holds(t):
@@ -327,7 +340,9 @@ def _report():
             m, away = j.meta, j.id in getattr(held, "away", ())
             lines.append("  held by " + (AWAY if away else f"{tid or '(no task)'} · job {j.id}") + (f" · {used[j.id]} {h['unit']}" if r in have else "") + f" · {j.status()} · since "
                          f"{m.get('started') or m.get('created') or '?'}")
-        if r not in held and ms == [r]:
+        if r in getattr(held, "notes", {}) and r not in held:
+            lines.append(f"  held by {BACK}")
+        elif r not in held and ms == [r]:
             lines.append("  free")
         for t in waiting.get(r, []):
             d = t.data

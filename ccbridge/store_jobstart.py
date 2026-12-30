@@ -5,7 +5,7 @@ its process comes later (`store_jobs.name_runner`). Dead jobs that are in its wa
 import contextlib
 import os
 
-from . import config, holdroom, jobfind, jobs, jobtokens, repoid, resources, store, store_door_client, store_door_rights, store_holds, store_jobrows, store_spool, store_tasks, store_usage
+from . import config, holdroom, jobfind, jobs, jobtokens, repoid, resources, store, store_door_client, store_door_rights, store_holds, store_jobrows, store_slots, store_spool, store_tasks, store_usage
 from .store_jobs import LOCKED, _cwd, _event, _forget_look, _rows, _title
 
 
@@ -62,7 +62,8 @@ def insert(job, state, doc, cwd, needs, keep, dead):
                "%(person)s, now())", row)
         with store_door_rights.core(tx):                                    # who gets a slot and a hold is the core's to say, for the row just made
             held = store_holds.claim(tx, job.id, doc["person"], needs, keep)
-        row["doc"] = dict(doc, held=held) if held else doc
+            slot = sorted(c for c, d in store_slots._of(tx).items() if d["job"] == job.id) if store_holds.cards() else []
+        row["doc"] = dict(doc, held=held, **({"slot": slot} if slot else {})) if held else doc
         tx.run("UPDATE jobs SET state = %(state)s, doc = %(doc)s WHERE id = %(id)s", row)
         task = tx.one("SELECT task_id FROM jobs WHERE id = %(id)s", row)["task_id"]
         _event(tx, {"id": job.id, "task_id": task, "doc": doc}, f"job starting: {doc.get('title') or job.id}")

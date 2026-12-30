@@ -3,7 +3,7 @@
 import os
 import time
 
-from . import (accountlimit, api_rest, apiday, boardrows, config, desk, digest, eureka_sleep, eureka_store, ext, helper_quiet, jobs, jobtokens, ledgerio, logs, orch_decisions, orch_quiet, plan_rule,
+from . import (accountlimit, api_rest, apiday, boardrows, card_slot, config, desk, digest, eureka_sleep, eureka_store, ext, helper_quiet, jobs, jobtokens, ledgerio, logs, orch_decisions, orch_quiet, plan_rule,
                orch_reqclose, orch_reqtasks, names, orch_headsup, pause, pause_step, repoid_now, resources, review_need, small_path, stopall, stream, tasks, tmpspace, watch_round)
 from .accountended import on_now
 from .orch_base import OrchestratorError, ledger_state
@@ -39,7 +39,7 @@ def task_view(cfg, t, held=None, queued=None, st=None, info=None):
     """`held`/`queued`/`info`/`st`: holders(), queued_view()'s two parts, status, once per board (None: here)."""
     d, st = t.data, (t.status() if st is None else st)
     j = t.last_job
-    holds = list(d.get("holds") or [])
+    holds = card_slot.marked(d)
     waiting = arb = ""
     if st == "queued":
         if queued is None:
@@ -367,12 +367,12 @@ def tick_items(cfg, window=True, only=None):
                 factory, only = False, orch_reqtasks.req_task_filter(repo if role == "eureka" else None, owner)
         if halt := stopall.line(expire=True):   # Stop all: nothing starts (no recover, merge, round); deadline acted on
             text, items = board_items(cfg, factory=factory)
-            return halt + "\n\n" + text, items
+            return "\n".join([halt, *card_slot.tick(cfg)]) + "\n\n" + text, items
         return _tick_items(cfg, window, only, factory)
 
 
 def _tick_items(cfg, window, only=None, factory=True):
-    started, extra, held = logs.intake(cfg), [], pause.line(cfg)       # store=on: the spool, the workers' lines
+    started, extra, held = logs.intake(cfg) + card_slot.tick(cfg), [], pause.line(cfg)       # store=on: the spool, the workers' lines
     pause_step.nudge(cfg)
     started += apiday.look()            # API jobs whose runner died, or that reached their ceiling: before any rule looks at their tasks
     if factory:

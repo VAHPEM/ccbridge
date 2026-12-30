@@ -897,6 +897,26 @@ waits; "any card" takes the fullest with room; two wants, one without room: noth
   resource somebody holds stays as it was until it is free: raised under a job that holds the whole, a second would join it. A name that left the config has capacity 1 again, by the same rule.
 - **Without an amount a job takes the whole**, written out in the claim (of a group: the whole of one free member), so a hold without a number is exclusive as ever.
   `--hold card=8000` asks for a part. Refused in one sentence: an amount with `store=off`, or above every capacity.
+- **A time slot** (`card_slot.py`, notes: `store_slots.py`; config `card_models`, empty by default: `{"card0": {"container": NAME}}` or `{"helper": NAME}`, with `"local": false` when `--model local`
+  runs elsewhere). An amount above the room beside a card's model, but within the card's full capacity, is a time slot on that card: its model stops for this one job and comes back. A group takes a card with
+  room first; a slot only if none of its cards could ever have the room. A hold without an amount is the room beside the model, as before. Nobody ends a job for it, and there is no time limit.
+  - **The order**: the claim takes the whole card and writes the note `kv` `cardslot/<card>` in the same transaction; the job's runner stops the model, sees that it has stopped, starts the job (`enter`). Once the
+    job has its result: start the model, see that it answers, strike the note (`leave`). While the note is there each claim leaves the card alone, so the card is free only then, also after the hold itself is gone.
+  - **The note decides**, not the container's restart policy: a container stopped by hand stays down after a reboot. (The container wants `unless-stopped`: `always` starts it again with Docker's daemon, under the job.)
+    A killed runner, board or machine leaves a running model or a note. `card_slot.tick`, in each round of the Factory, also in a pause and after Stop all, and `recover` take one step for each note whose job is gone:
+    no living runner, no process of the job left (a `ps` that fails, or cannot read the tags, is "not known": the next round looks again). The recovery after a boot stays until the model answers, at most 30 minutes.
+  - **What cannot be judged counts as alive.** No account can read what a killed runner of another one left, the core with an account of its own neither. So others bring the model back only when the job's end is on
+    record (`lost` is none: that is somebody's guess), or when the machine began anew since the claim (the note keeps the kernel's `boot_id`; the dead job's hold then goes with the first step). Otherwise the person's own
+    rounds do it: their `tick` and, each minute, `person_runner` (`card_slot.start_loop`). Until then NEEDS YOU says in one line whose ccbridge has to look. The core's own process runs no such round.
+  - **Once**: a change of the note names the change it saw (`n`) and does nothing when there was another. Before a program runs, the note says what it does and until when nobody else acts (`next`).
+  - **It does not come back**: tries after 5, 10, 20, 40, then every 60 minutes; one line under NEEDS YOU, once for each slot; the card stays closed. A model that runs but does not answer yet is not started again.
+    The job keeps its result. While a note is there, leave the card's row in `card_models`: without it nobody knows how to start the model.
+  - **The model's own users**: each job on `--model local` holds one of the resource `local model`, a slot on that model's card holds all of it. So neither runs while the other does, and the older one goes first.
+    While that card has a note, `local model` is closed too (`holdroom.closed`): the model may still run then, and the way back may stop it once more. A job on the local model never gets the slot on that
+    model's own card, only one on another card of its group. A bare `run --model local` cannot wait: it takes the fallback, as when the model is away, and `model_why` says so. Work
+    that asks the model without being a job (`ccbridge find`) is no user: it does what it does when the model is away.
+  - **Two roads**, fixed argument lists, no shell: `docker stop -t 60 | start | inspect NAME`, or `ccb-helper model stop | start | state NAME` when the core has its own account. The helper is unchanged.
+  - Tests `tests/test_card_slot.py`: a runner killed at each step, two recoverers at once, both orders of arrival, both roads (stand-in programs, no real container).
 - **What a name stands for** (`resources.reach`) is asked before `wants` is written, by files and rows alike. The lab's two marks that no `--hold` can name (`lab tools`: may use any machine; `whole lab`: free
   mode, nobody beside it) are one resource in the table, `lab tools`: the first takes one of it, the second the whole (`resources.needs`). A lab job that began at version 3 has in `wants` only the names it was
   given: what it shuts out, or that it is a bare lab job, is not in the table until it ends, so migrate while no lab job runs.
@@ -1514,7 +1534,7 @@ belongs to; `recover` runs in the runner, for its own jobs only.
 | usage limit | a job that waits for its person's Claude limit holds back that person's queue only |
 | pause, a game, Stop all, Restart all | the caller's own jobs and panes (`kv`: `<person>/pause`) |
 | memory check, spacing of starts | by each runner for its own starts, from the whole machine's free memory and anybody's last start (`jobs.claimed`), so that two runners do not start at one moment |
-| unloading a model | `ccb-helper model stop`; refused while somebody else's job uses it |
+| unloading a model | for a job's time slot (2.2): `ccb-helper model stop`, only once no job uses it (the slot waits, nobody's job is stopped); it comes back by itself, brought back by whoever looks next |
 | worker slots | `people.slots` (2.2): all 24 are Ve's until Ve gives some |
 | "pause this person" (a lost laptop) | `people.state = 'paused'`: door and board refuse, open terminals are ended, nothing new is claimed; running jobs end by themselves |
 | a person who leaves | gives the plans away; then `left`, slots 0; the host's configuration ends sessions, services, lingering, the rootless Docker, SSH key and sign-ins. The home is kept, id and uid are never used again, shared secrets are changed |
@@ -2000,6 +2020,7 @@ Step by step. The first person is `ve`; ACCOUNT is a Linux account.
 |---|---|
 | the terminal server (`term_server`), a process that the board starts | it **is** this server: the same socket `run/term.sock`, the same lock, the same loops of the panes, the same line to the core |
 | the person's round (`pause_step.start_loop`), a thread of the board's process | a thread of its own |
+| (new) a card's model that a killed runner of theirs left stopped (`card_slot.start_loop`, 2.2) | a thread of its own, each minute |
 | `recover` after a restart, started once by the board | started by it, one pass at a time, again after 60 s and then ever later (10 min at most) until this restart is settled: the core may come up much later |
 | a job's runner, a pane's host | stay processes of their own; a stop or restart of the program leaves them alone (`KillMode=process`) |
 

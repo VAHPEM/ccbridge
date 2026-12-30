@@ -103,6 +103,14 @@ class RunnerWriter:
         else:
             self._direct().job(lambda tx, row: {"doc": dict(row["doc"], **new)})
 
+    def slot(self, card, n, new):
+        """`store_slots.put` for a note of this job."""
+        if away():
+            return self._send("slot", card, n, new)
+        from . import store_slots
+        with self._direct()._open() as tx:
+            return store_slots.put(tx, card, self.job_id, n, new)
+
     def record(self, rec, ref):
         if away():
             text = json.dumps(rec)

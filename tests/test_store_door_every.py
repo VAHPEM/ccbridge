@@ -38,6 +38,7 @@ INSERT INTO messages (id, at, sender, recipients, kind, doc, person) VALUES ('m-
 INSERT INTO events (kind, from_role, to_role, actor, trust, task_id, text, person) VALUES ('needs-ve', 'orchestrator', 've', 'repo/p1', 'orchestrator', 't-ve-task', 'look', 've');
 INSERT INTO cursors (reader, doc, at) VALUES ('ve/inbox/ve', '{}', now() - interval '9 days');
 INSERT INTO kv (key, doc, updated) VALUES ('ve/pause', '{"on": true}', now()), ('billing.eureka', '{"ve/r|7": "plan"}', now()), ('orch.status', '{"repo/p1": {"text": "x"}}', now()),
+  ('cardslot/gpu', '{"job": "j-ve", "person": "ve", "host": "h", "n": 1, "step": "owed", "next": 0, "tries": 0}', now()),
   ('eureka.pane_wait.r', '{"person": "ve", "repo": "r"}', now()),
   ('mergeq/k-ve', '{"name": "proj", "repo": "/srv/ve", "seq": 1, "kept": []}', now());
 INSERT INTO merge_queue (repo, task_id, doc, enqueued) VALUES ('k-ve', 't-ve-task', '{"task": "t-ve-task"}', now());
@@ -134,6 +135,7 @@ TRIES = {           # function -> its tries: (arguments, what the caller's funct
     "store_intake.line": [(["merged", "merge", "info", None, "merge queue", "mergeq"], None, {"about": T}), (["x", "needs-ve", "info", PRIVATE, "ve"],),
                           (["x", "milestone", "info", None, "repo/p1"],)],
     "store_intake.close": [([1, "bo"],), ([1, "ve"],)],
+    "store_slots.move": [(["gpu", J, 1, None],), (["gpu", J, 1, {"step": "stopped"}],), (["gpu", "j-1", 1, None],), (["x", J, 1, None],)],
     "store_spool.take": [([],), (["x"],)],
     "store_spoolhand.hand_in": [([J, 1, "{}"],), ([J, 1, json.dumps({"body": "{}", "sig": "x"})],), (["x", 1, "{}"],), ([J, "1", None],)],
     "store_starts.turn": [([60.0],), ([-5],), (["x"],)],
@@ -221,7 +223,8 @@ def test_store_door_every_entry_of_a_queue_says_what_was_handed_over_only_to_a_c
 HARMLESS = {("store_names.uncount", 1),               # the counter goes back to what the rows say
             ("store_repos.change", 2),                # a row the caller leaves out is no row to delete
             ("store_routes.started", 2),              # Bo's own task, and the job's document was only read
-            ("store_starts.turn", 1), ("store_starts.turn", 2)}         # his own start's turn: it holds up nobody whose start is due
+            ("store_starts.turn", 1), ("store_starts.turn", 2),         # his own start's turn: it holds up nobody whose start is due
+            ("store_slots.move", 3)}                  # the note is another job's: nothing is changed
 
 
 @pytest.fixture

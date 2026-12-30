@@ -48,6 +48,11 @@ def _rows(ask, *args):
     return store_jobs._rows(ask, *args)
 
 
+def cards():
+    """`holdroom.slots` as it is set up."""
+    return holdroom.slots(config.load())
+
+
 def tables(held):
     """`holdroom.table` as it is set up, and as it counts now; `held`: the names with a hold."""
     want = holdroom.table(config.load())
@@ -65,8 +70,8 @@ def claim(tx, job_id, person, needs, keep):
     """Take the `queued` row of a new job, with its holds; `needs` {name: amount, None for the whole}, `keep` {name: amount}. -> {resource: amount} it holds now. `resources.NotNow`: no slot,
     or no room; let it out, the transaction goes back."""
     tx.run("SELECT pg_advisory_xact_lock(hashtextextended('slots', 0))")            # no other claim counts between these lines
-    want = holdroom.table(config.load())
-    if why := holdroom.refusal(needs, want):
+    want, slots = holdroom.table(config.load()), cards()
+    if why := holdroom.refusal(needs, want, slots):
         raise store.StoreError(f"{why}: no job was started")
     was = tx.all(store_jobrows.RESOURCES + " FOR UPDATE")                            # nor does a hold come from anywhere else (`holds_fit`)
     live = [(r["resource"], r["amount"]) for r in tx.all("SELECT resource, amount FROM holds")]
@@ -75,17 +80,25 @@ def claim(tx, job_id, person, needs, keep):
         old, new = {"capacity": r["capacity"], "unit": r["unit"], "group": r["grp"]}, have.get(r["name"], holdroom.unset(r["name"]))
         if old != new:
             tx.run(SET, dict(new, name=r["name"]))
-    for n in sorted((set(have) | {holdroom.SHARED} & set(needs)) - {r["name"] for r in was}):
+    for n in sorted((set(have) | {holdroom.SHARED} & set(needs) | ({holdroom.MODEL} if slots else set())) - {r["name"] for r in was}):
         tx.run(SET, dict(have.get(n, holdroom.unset(n)), name=n))
-    room = holdroom.Room(have, live)
+    if slots:                       # a card whose model is owed back is nobody's, whoever asks
+        from . import store_slots
+        keep = dict(keep, **holdroom.closed(store_slots._of(tx), have, slots))
+    room = holdroom.Room(have, live, cards=slots)
     room.kept = dict(keep)
-    if full := sorted(n for n, a in needs.items() if room.fits(n, a) is None):
+    if full := sorted(n for n, a in needs.items() if room.fits(n, a, needs) is None):
         raise resources.NotNow(f"waiting for {', '.join(full)}: taken meanwhile", full)
-    take = {n if a else room.fits(n, a): a or holdroom.capacity(room.fits(n, a), have) for n, a in sorted(needs.items())}      # the whole: said in full
+    on = {n: room.fits(n, a, needs) for n, a in needs.items() if holdroom.slot_on(n, a, have, slots)}      # time slots: the whole card, and all of its model
+    take = {n if a else room.fits(n, a): a or holdroom.capacity(room.fits(n, a), have) for n, a in sorted(needs.items()) if n not in on}      # the whole: said in full
+    for card in on.values():
+        take.update({card: holdroom.capacity(card, have)}, **{holdroom.MODEL: holdroom.MANY["capacity"]} if slots[card]["local"] else {})
     tx.run("UPDATE jobs SET wants = %(wants)s, amounts = %(amounts)s::int[] WHERE id = %(id)s",
            {"id": job_id, "wants": list(take), "amounts": list(take.values())})
     if not store_people.claim(tx, job_id, person, keep):
         raise resources.NotNow("no worker slot is free (`ccbridge share`)")
+    for card in on.values():
+        store_slots.owe(tx, card, job_id, person)       # before anybody can stop the model
     return {r["resource"]: r["amount"] for r in tx.all("SELECT resource, amount FROM holds WHERE job_id = %(id)s ORDER BY 1", {"id": job_id})}
 
 

@@ -56,19 +56,20 @@ CALLS = {
         "bg_runs": READ, "transaction": BLOCK, "reqs_lock": BLOCK, "next_id": change(), "create": change(), "update": change(), "put_text": change(),
         "note": change(), "update_runs": change()},
     "store_intake": {"take": ROUND, "line": change(label=("by",)), "close": change(label=("by",))},
+    "store_slots": {"move": change()},
     "store_spool": {"take": ROUND, "left_over": READ},
     "store_spoolhand": {"hand_in": change()},
     "store_starts": {"turn": change()},
     "store_door_rights": {"change_row": change()},
 }
 
-RUNNER = {"store_door_runner": {n: Call("runner") for n in ("begin", "fields", "record")}}          # on a job's runner's line alone (`store_door_runner.may`)
+RUNNER = {"store_door_runner": {n: Call("runner") for n in ("begin", "fields", "record", "slot")}}          # on a job's runner's line alone (`store_door_runner.may`)
 
 DIRECT = ("store", "share", "doctor")          # commands that are the core's or the administrator's: the direct way (`cli.main`)
 
 EXCEPT = {          # reason -> names; `module.*`: all of it
     "takes the transaction of a listed function, in the core":
-        "store.Tx.event store_tasks.event store_holds.claim store_holds.release store_people.authors_seen store_plans.put_marks "
+        "store.Tx.event store_tasks.event store_holds.claim store_holds.release store_slots.owe store_slots.put store_people.authors_seen store_plans.put_marks "
         "store_repos.change_in store_repos.meet_in store_routes.end store_routes.first store_usage.write store_spool.apply store_eureka.moved store_door_rights.event",
     "runs at the caller and writes only through functions that are listed":
         "store_brake.update store_tasks.together store_people.writer store_people.renamed store_names.assign store_names.retitle store_jobs.again "
@@ -79,7 +80,7 @@ EXCEPT = {          # reason -> names; `module.*`: all of it
     "a job's runner, at the caller: with the door on they send what they write to `store_door_runner`":
         "store_jobwriter.* store_spool.Spool.save store_spool.Spool.store",
     "the merge queue's own process, one of the core's": "store_merge.claim store_merge.release store_merge.suite store_merge.suite_runs",
-    "the core's side of a job's runner, for its line alone (`RUNNER`)": "store_door.start store_door_runner.fields store_door_runner.record store_door_runner.greeted",
+    "the core's side of a job's runner, for its line alone (`RUNNER`)": "store_door.start store_door_runner.fields store_door_runner.record store_door_runner.slot store_door_runner.greeted",
     "the board server's own thread": "store_live.*",
     "the administrator's click, in the board's own server (`webapproval`)": "store_approvals.put",
 }

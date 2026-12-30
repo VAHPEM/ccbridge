@@ -31,7 +31,7 @@ import subprocess
 import sys
 import time
 
-from . import bootinfo, config, jobs, jobtokens, pause, recover_jobs, startturn, stopall, tasks
+from . import bootinfo, card_slot, config, jobs, jobtokens, pause, recover_jobs, startturn, stopall, tasks
 from .recover_jobs import collect, iso as _iso, resume_bare, resume_task, health_wait as _health, unread
 
 TICK_GAP_S = 60.0          # tick / watch: at most one pass per process this often
@@ -120,11 +120,13 @@ def _locked():
 def run(cfg=None, source="cli", dry_run=False):
     """One pass. -> lines (empty when there is nothing to say). `dry_run`: no file is written."""
     with bootinfo.writes_nothing() if dry_run else contextlib.nullcontext():
-        return _run(cfg, source, dry_run)
+        cfg = config.load() if cfg is None else cfg
+        out = [] if dry_run or source in ("tick", "watch") else card_slot.tick(cfg)        # not `recover_after_boot`'s, nor a pause's: a model is owed
+        out += _run(cfg, source, dry_run)
+        return out + card_slot.wait(cfg) if source == "boot" and not dry_run else out
 
 
 def _run(cfg, source, dry_run):
-    cfg = config.load() if cfg is None else cfg
     if not cfg.get("recover_after_boot", True):
         return ["recover: off (config recover_after_boot)"] if source == "cli" else []
     if not dry_run and stopall.read()["state"] in stopall.LOCKED:     # Stop all: nothing resumes until Restart all; a store that is away: `_pass` waits
@@ -350,10 +352,10 @@ def _item(kind, task, sig, line):
 
 
 def board_items(ts=None):
-    """NEEDS YOU items: `recover:capped:<task>`, `recover:refused:<task>`, `recover:waits:<task>:<hold>` and one
+    """NEEDS YOU items: `cardslot:<card>` (`card_slot.items`), `recover:capped:<task>`, `recover:refused:<task>`, `recover:waits:<task>:<hold>` and one
     `recover:held:<boot>` while the boot's hold / guards keep jobs waiting. Never fails the board."""
     try:
-        out, ts = [], tasks.all_tasks() if ts is None else ts
+        out, ts = card_slot.items(config.load()), tasks.all_tasks() if ts is None else ts
         for t in ts:
             c = t.data.get("recover")
             if not isinstance(c, dict) or not (c.get("capped") or str(c.get("result", "")).startswith("refused")):

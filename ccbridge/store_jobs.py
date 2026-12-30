@@ -217,8 +217,8 @@ def elsewhere(m):
 
 
 def holds(job):
-    """The names of its rows in `holds`, but for the one that no `--hold` can name (`resources.needs`)."""
-    return [r for r in store_holds.of(job.id) if r != holdroom.SHARED]
+    """The names of its rows in `holds`, but for those that no `--hold` can name (`resources.needs`)."""
+    return [r for r in store_holds.of(job.id) if r not in (holdroom.SHARED, holdroom.MODEL)]
 
 
 def begin(job, m):

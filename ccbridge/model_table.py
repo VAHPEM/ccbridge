@@ -289,9 +289,9 @@ def both(why, gone):
     return "; ".join(x for x in (why, f"local not ready: {gone}") if x)
 
 
-def instead(cfg, d):
-    """A job without a task: (model, reason), `d`'s own or, `local` not ready, the fallback's."""
-    gone = away(d, cfg)
+def instead(cfg, d, gone=""):
+    """A job without a task: (model, reason), `d`'s own or, `local` not ready, the fallback's. `gone`: why not, where the caller knows it already."""
+    gone = gone or away(d, cfg)
     if not gone:
         return d.get("model") or "", d.get("model_why") or ""
     return TASK_FALLBACK if restricted(d) else RUN_FALLBACK, both(d.get("model_why"), gone)

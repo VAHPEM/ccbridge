@@ -5,6 +5,7 @@ Started by the CLI in a new session (so it outlives the CLI, Desktop Commander a
 it starts the child (claude -p / beacon watch) in its own process group, copies the output to the
 job directory as it arrives, and writes result.json and the final status when the child exits.
 """
+import contextlib
 import json
 import os
 import signal
@@ -12,7 +13,7 @@ import subprocess
 import sys
 import time
 
-from . import (accounts, apiday, billing, box, config, desk, find, jobkill, jobs, jobtokens, jobunit, jobversion, leanstart, localmodel, proctree,
+from . import (accounts, apiday, billing, box, card_slot, config, desk, find, jobkill, jobs, jobtokens, jobunit, jobversion, leanstart, localmodel, proctree,
                store_freeze, stream, tasks, testenv_broker, traceon, worker_sandbox)
 from .contract import CONTRACT, job_contract
 from .ledgerio import PANE_VARS
@@ -289,10 +290,8 @@ def spawn_child(job, cmd, cwd, err, state, extra_env=None):
     state["noting"] = jobversion.Noting(job)    # version and model now: this runner may not live to the end
     state["noting"].start()
     if stop_requested(job) or state.get("stop"):
-        try:
+        with contextlib.suppress(ProcessLookupError, PermissionError):
             os.killpg(pid, signal.SIGKILL)
-        except (ProcessLookupError, PermissionError):
-            pass
     return child
 
 
@@ -401,10 +400,8 @@ def main(job_dir):
         state["stop"] = True    # before the child exists: spawn_child kills it, or main never starts it
         child = state.get("child")
         if child and child.poll() is None:
-            try:
+            with contextlib.suppress(ProcessLookupError):
                 os.kill(box.pid(child), signal.SIGINT if signum == signal.SIGINT else signal.SIGTERM)
-            except ProcessLookupError:
-                pass
 
     signal.signal(signal.SIGHUP, signal.SIG_IGN)
     signal.signal(signal.SIGTERM, forward)
@@ -417,6 +414,7 @@ def main(job_dir):
                kill_tag=state["tag"], **jobkill.adopter(), **jobkill.began(), **jobunit.fields(job.id))
     try:
         meta = localmodel.prepare(cfg, meta)    # `--model local`: refused here, before any child
+        card_slot.enter(job, cfg, lambda: stop_requested(job) or state.get("stop"))     # a time slot: the card's model stops for it
         if stop_requested(job) or state.get("stop"):     # stopped before its child started: never start it
             status, result = "stopped", {"status": "stopped", "exit_code": None, "stopped_before_start": True,
                                          "why": "stopped before the child started"}
@@ -442,7 +440,8 @@ def main(job_dir):
     apiday.go_on(job, result)       # at its API ceiling: the task goes on with the subscription
     cost = result.get("cost_usd")
     notify(cfg, f"ccbridge: {status}", f"{meta.get('title', job.id)}" + (f" (${cost:.2f})" if isinstance(cost, (int, float)) else ""))
-    traceon.end_job(state.get("relay"), job, status)       # last: nothing waits for Prometheus or Langfuse
+    traceon.end_job(state.get("relay"), job, status)       # nothing waits for Prometheus or Langfuse
+    card_slot.leave(job, cfg)       # last: the job has its result, the card's model comes back
     return 0
 
 

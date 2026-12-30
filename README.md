@@ -204,7 +204,7 @@ ccbridge board                    # every task and job, and what needs the orche
   no task or `ccbridge beacon` job with `--allow-labhand` that names no lab hold starts; one that already runs is waited for
   ("waiting for lab tools"). A task with one or
   two of them (any but that pair) gets strict mode, with the reason in `task show`. With config `store` on, a
-  resource set up in config `resources` can be shared: `--hold card=8000` takes that much of it, without a number the job takes the whole. The holds are stored in `task.json` and shown by `task show` and `board`.
+  resource set up in config `resources` can be shared: `--hold card=8000` takes that much of it, without a number the job takes the whole. More than there is beside a card's model, but not more than the card has, is a time slot if config `card_models` names that model: the job waits until nobody uses the card or its model, the model stops for this job and comes back by itself. Until it is back, a task on `--model local` waits, and a `run --model local` takes the fallback model. The holds are stored in `task.json` and shown by `task show` and `board`.
   A resource is held by a **live job** of a task that holds it (its runner alive, or a job still
   starting), never by a lock file: a job that ended however it ended (done, failed, stopped, lost, a
   killed runner, a reboot) holds nothing, and a job that ended needing the orchestrator holds nothing
@@ -1457,6 +1457,7 @@ run|status|reset|ack`, config `token_audit*`. Without the plugin core keeps work
 | `max_parallel` | `3` | |
 | `support_model_url` / `support_model_name` / `support_model_context` | `""` / `""` / `131072` | `--model local`: the model server's loopback address, the model name it serves, its context in tokens; address or name empty: `local` is refused |
 | `resources` / `support_model_keeps` | `{}` / `{}` | store on: what jobs can share, `{"card0": {"capacity": 16000, "unit": "MiB", "group": "card"}}` (`--hold card=8000`: any of the group), and what the local model always keeps of one, `{"card0": 9000}`; a change counts once nobody holds the resource; any other name has capacity 1 |
+| `card_models` | `{}` | store on: how the model of a card stops and starts for a job's time slot, `{"card0": {"container": "NAME"}}` (Docker, restart policy `unless-stopped`) or `{"helper": "NAME"}` (`ccb-helper model`); `"local": false` when `--model local` runs on another card. The card must be in `support_model_keeps`. Do not remove a row while its card is in a slot |
 | `local_max_turns` / `local_max_minutes` | `40` / `30` | a `--model local` run: turns per session / minutes per job |
 | `arbiter` / `arbiter_aging_min` | `priority` / `30` | queued work's order: level, then FIFO (`priority_rr`: round-robin across owners inside a level; `fifo`: first come first served); minutes per level of aging (0: none) |
 | `worktrees_dir` / `worktree_links` | `~/.ccbridge/worktrees` / `.env .ssh_keys .venv venv node_modules` | |

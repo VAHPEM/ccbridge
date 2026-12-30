@@ -37,7 +37,7 @@
       .concat(run.length ? run : ["Nothing runs there now."], also.length ? ["Another folder of the same repository changes with it: " + also.join(", ") + "."] : []);
   }
   function moving(r, name) {
-    const p = isObj(r.panes) ? r.panes : {}, wait = list(r.waiting), work = list(r.working), out = [];
+    const p = isObj(r.panes) ? r.panes : {}, stand = list(r.waiting), over = stand.filter((x) => isObj(x) && x.ended === true), wait = stand.filter((x) => !over.includes(x)), work = list(r.working), out = [];
     if (num(p.idle)) out.push(many(p.idle, "idle pane goes", "idle panes go") + " over within minutes, with a new conversation.");
     if (num(p.busy)) out.push(many(p.busy, "busy pane goes", "busy panes go") + " over after " + (p.busy === 1 ? "its" : "their") + " turn, with a new conversation.");
     if (num(p.api)) out.push("Eureka is billed to the API: it takes " + name + " at its next start.");
@@ -45,6 +45,8 @@
     if (work.length) out.push(many(work.length, "working job ends", "working jobs end") + " on the old account" + titles(work) + ".");
     if (wait.length && str(r.stay)) out.push(many(wait.length, "job waits", "jobs wait") + " at the limit and cannot be stopped now (" + str(r.stay) + ")" + titles(wait) + ".");
     else if (wait.length) out.push(many(wait.length, "waiting job is stopped and its task", "waiting jobs are stopped and their tasks") + " continued on " + name + titles(wait) + ".");
+    if (over.length && str(r.stay)) out.push(many(over.length, "task", "tasks") + " whose last job ended at the limit cannot go on now (" + str(r.stay) + ")" + titles(over) + ".");
+    else if (over.length) out.push(many(over.length, "task that ended at the limit goes", "tasks that ended at the limit go") + " on with " + name + titles(over) + ".");
     return out;
   }
   /** One line per repository of the change's answer. */

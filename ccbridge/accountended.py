@@ -35,6 +35,29 @@ def _on_account(meta):
     return meta.get("billing") not in (billing.API, billing.LOCAL)
 
 
+def reset_of(evs, path, at):
+    """{"until", "reset": beacon's text} of the end `evs[-1]` (of the time `at`), or None: no usable reset is named. The end names it, else the
+    wait right before, else the session right before: beacon writes neither of the two for a reset that is more than 6 hours away."""
+    def usable(x):
+        return x is not None and at < x <= at + LONGEST_S
+    for e in reversed(evs[-2:]):
+        if e is evs[-1] or e.get("event") == "wait" and e.get("kind") == "rate_limit":
+            until = digest.limit_until(e, path)
+            if usable(until):
+                return {"until": until, "reset": str(e.get("reset") or "")}
+    got = evs[-2].get("result") if len(evs) > 1 and evs[-2].get("event") == "session" else None
+    if isinstance(got, dict) and got.get("error_kind") == "rate_limit":
+        until = got.get("reset_at")
+        if type(until) in (int, float) and usable(until):
+            return {"until": until, "reset": str(got.get("reset_text") or "")}
+    return None
+
+
+def end_time(end, path):
+    """When the `end` event was written: its `ts`, else the file's time. OSError: not known."""
+    return end["ts"] if type(end.get("ts")) in (int, float) else os.stat(path).st_mtime
+
+
 def _said(meta, why, run, before, now):
     """(when it ended, the reset named or None) of a job that ended at the limit, else None. `before`: when the task's next job began."""
     began = _began(meta)
@@ -48,17 +71,13 @@ def _said(meta, why, run, before, now):
     if not evs or evs[-1]["event"] != "end" or evs[-1].get("why") != WHY:
         return None
     try:
-        at = evs[-1]["ts"] if type(evs[-1].get("ts")) in (int, float) else os.stat(path).st_mtime
+        at = end_time(evs[-1], path)
     except OSError:
         return None
     if not began <= at <= now + 60:
         return None
-    for e in reversed(evs[-2:]):                                # the end names it, else the wait right before
-        if e is evs[-1] or e["event"] == "wait" and e.get("kind") == "rate_limit":
-            until = digest.limit_until(e, path)
-            if until and at < until <= at + LONGEST_S:
-                return at, until
-    return at, None
+    got = reset_of(evs, path, at)
+    return at, got["until"] if got else None
 
 
 def over(meta, why, run, now, doc, before=None):

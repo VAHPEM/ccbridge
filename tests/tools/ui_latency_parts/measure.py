@@ -24,6 +24,7 @@ PLANS_BUTTON = "the plans button"
 RAIL = {"#/terminal": "Terminal in the rail", "#/plans": "Plans in the rail", "#/eureka": "Eureka in the rail"}
 CLICKS, LOST_S = 3, 20         # so often at most is a click done that opened nothing; s until it counts as one
 DIALOGS = 3                    # the plan lists of so many repositories take turns: each one's picture is learned first
+FIT_S = 30                     # how long the start waits for panes that stand off by different ways
 ESCAPE = 0xFF1B
 METRICS = (("floor", "pointer -> a plain GTK box, no page (the floor)"), ("hover", "pointer on another row -> its colour"),
            ("plans.rows", "plans button -> first rows"), ("plans.clear", "plans button -> all fully clear"),
@@ -216,6 +217,11 @@ class Places:
     @staticmethod
     def middle(b):
         return b[0] + b[2] / 2, b[1] + b[3] / 2
+
+
+def in_turn(trees, number_):
+    """The trees in the order of round `number_` (from 1): every second round backwards, so that a load that changes favours neither."""
+    return list(trees) if number_ % 2 else list(reversed(trees))
 
 
 class Bench:
@@ -519,12 +525,21 @@ class Bench:
                 self.clicked("the first repository (the page may still start)", bool(got))
                 if got:
                     break
-        if not got:
-            raise Trouble("a click on the first row did not show the status lines of a repository's six panes anywhere on the screen")
-        off = [(x - m["status"][0], y - m["status"][1]) for (x, y), m in zip(got, self.at.marks)]
-        dx, dy = (sorted(o[i] for o in off)[len(off) // 2] for i in (0, 1))
+            if not got:
+                raise Trouble("a click on the first row did not show the status lines of a repository's six panes anywhere on the screen")
+            end = time.monotonic() + FIT_S                  # under load a pane may be fitted to the window late
+            while True:
+                off = [(x - m["status"][0], y - m["status"][1]) for (x, y), m in zip(got, self.at.marks)]
+                dx, dy = (sorted(o[i] for o in off)[len(off) // 2] for i in (0, 1))
+                uneven = any(abs(x - dx) > 3 or abs(y - dy) > 3 for x, y in off)
+                left = end - time.monotonic()
+                if not uneven or left <= 0:
+                    break
+                time.sleep(0.5)
+                e.look()                                # the recording may have left out the drawing of the fit
+                got = self.at_rest(lambda: status_lines(e.last("all"), w, wide), left) or got
         self.off = [[round(v, 1) for v in o] for o in off]
-        if any(abs(x - dx) > 3 or abs(y - dy) > 3 for x, y in off):
+        if uneven:
             raise Trouble("the panes stand otherwise than in the test window, each by another way (px right, down): %s" % self.off)
         if abs(dx) > 1 or abs(dy) > 1:                  # less is the reading of the picture
             self.at.move(dx, dy)

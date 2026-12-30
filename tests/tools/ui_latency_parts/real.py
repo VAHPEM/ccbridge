@@ -279,7 +279,7 @@ def run(o, results, states, say):
                 b.panes()
                 results.notes += b.notes
             for i, count in enumerate(o.shares):
-                for name, _path in o.trees:
+                for name, _path in measure.in_turn(o.trees, i + 1):
                     b = boards[name]
                     pids, hands = [b.window()], eyes.Hands(s)
 

@@ -51,7 +51,14 @@ def one(*words, namespace=RELEASES, fields=False):
 
 
 def flux_there():
-    return bool(one("crd", RELEASE))
+    try:
+        found = json.loads(kubectl("get", "--raw", "/apis").decode("utf-8"))
+    except ValueError:
+        raise Stop(OTHER, "cluster", "the cluster gives no clear answer", lasting=False)
+    if not isinstance(found, dict) or not isinstance(found.get("groups"), list) or not all(
+            isinstance(group, dict) and isinstance(group.get("name"), str) for group in found["groups"]):
+        raise Stop(OTHER, "cluster", "the cluster gives no clear answer", lasting=False)
+    return any(group["name"] == "helm.toolkit.fluxcd.io" for group in found["groups"])
 
 
 def parts(name):

@@ -300,7 +300,7 @@ def owns_open(d):
 
 def watch_args(d):
     """The arguments " --plan ID --task ID ..." for what the pane in dir `d` owns open (a task of an own plan comes with the plan),
-    "" when nothing, more than `IDS_MAX`, or an id not of ccbridge's own form (`ID`): the watch then covers all."""
+    "" when nothing, more than `IDS_MAX`, or an id not of ccbridge's own form (`ID`): the bare watch then covers all the pane's own work (`watch_own`)."""
     from . import askq_wait
     return args_of(open_work(d), askq_wait.plans_of(d)) if d else ""
 

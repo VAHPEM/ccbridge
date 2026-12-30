@@ -302,6 +302,7 @@ class TestHello(unittest.TestCase):
 
 KUBECTL = r"""
 case "$*" in
+    *--raw*) echo '{"groups":[]}' ;;
     *observedGeneration*) [ ! -e "$T/ready" ] || echo "2=2 1=1 1=1 1=1"; [ -e "$T/ready" ] || echo "2=2 1=1 1=1 1=" ;;
     *"jsonpath={.spec.template}"*) cat "$T/shape" ;;
     *Progressing*) cat "$T/reason" ;;

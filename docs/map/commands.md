@@ -171,6 +171,11 @@ is one), `orch_plans.create_plan`'s failed beacon init, finish's teardown / comm
 - Each takes `pid`, default `orch_ident.person()`.
 - Tests `tests/test_orch_person.py`
 
+## `ccbridge/cli_approval.py`
+
+- `approval list | show | check`: reads only, there is no command that approves; `check` is 0 for exactly the approved commit, 1 for no, 2 when it cannot be told.
+- Tests `tests/test_approvals_command.py`
+
 ## `ccbridge/cli_people.py`
 
 - `usage [--person ID] [--days N] [--json]` (read only, also in a worker);

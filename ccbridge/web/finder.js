@@ -9,6 +9,7 @@
   const node = typeof module !== "undefined" && module.exports;
   if (node) { require("./board_data.js"); require("./board_model.js"); }
   const B = node ? require("./board_base.js") : window.ccbBoard;
+  const R = node ? require("./redraw.js") : window.ccbRedraw;
   const { stripTitle, statusWord, routeHash, runRoute, safeHref } = B;
   const RUNS = "/api/runs-delta.json", SHOWN = 50, QUERY_MAX = 200;
   const PAGES = [["Home", "#/"], ["Plans", "#/plans"], ["Terminal", "#/terminal"], ["Eureka", "#/eureka"], ["Map", "#/map"], ["Machine", "#/machine"]];
@@ -85,7 +86,7 @@
   }
 
   function create(env) {
-    const doc = env.document;
+    const doc = env.document, hold = R.holdOf(env);
     let held = null, memory = null, index = indexOf(null), known = false;      // kept from one opening to the next
     let F = null, reading = false;
 
@@ -109,9 +110,10 @@
       let bad = false;
       try { await get(false); known = true; } catch (e) { bad = true; }
       reading = false;
-      if (F) { F.bad = bad; find(true); }
+      if (F) { F.bad = bad; news(); }
     }
 
+    function news() { if (F && !hold(F.list, news)) find(true); }
     function find(keep) {
       const was = keep && F.rows[F.at] ? F.rows[F.at].key : null;
       const got = search(index, F.input.value.slice(0, QUERY_MAX), SHOWN);
@@ -191,7 +193,8 @@
   }
 
   if (node) { module.exports = { create, indexOf, search, tokens }; return; }
-  const finder = create({ document, fetch: window.ccbTransport.request, setTimeout: window.setTimeout.bind(window) });
+  const finder = create({ document, fetch: window.ccbTransport.request, setTimeout: window.setTimeout.bind(window),
+    clearTimeout: window.clearTimeout.bind(window) });
   document.addEventListener("keydown", finder.onKey, true);           // before every other handler
   window.Finder = { open: finder.open, close: finder.close };
 })();

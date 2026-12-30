@@ -262,6 +262,12 @@ The PostgreSQL store.
 - the core looks each one up in `/proc`, and asks for the list before it refuses a caller below an agent's session.
 - Tests `tests/test_store_door_runner_*.py`, `tests/test_store_door_panes.py`
 
+## `ccbridge/store_approvals.py` / `store_schema_approvals.py`
+
+- `put` (the board's own server alone) writes the administrator's yes to one whole commit; `approved`, `of`, `recent` read, also through the door; off, away or older than version 6: StoreError.
+- `store_schema_approvals`: schema version 6, the table `approvals` and `people.state` `paused`.
+- Tests `tests/test_approvals_schema.py`, `tests/test_approvals_who.py`
+
 ## `ccbridge/store_paused.py` / `store_starts.py`
 
 - `store_paused`: "pause this person" (`put`, the administrator alone, never through the door), who is paused (`now`, kept in `H/run/paused.json`), the door's `check`;

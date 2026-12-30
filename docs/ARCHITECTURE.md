@@ -1524,6 +1524,9 @@ Once moved here word for word to keep CLAUDE.md small; each is now also in the `
 - **A running Eureka pane never sees worker wiring** (tasks get a worktree, bare `beacon` refused; wired: it waits,
   `req_wiring`); only Ve answers Claude Code's prompts.
 - **A Factory warning goes to `tick` and `watch`**; `--req` items hide only while its REQ is open with a pane.
+- **A bare `watch` of a factory pane covers that pane's work, not all** (`watch_own`; `--all`: every item): an event
+  wakes only the pane it concerns, since each wake is a paid turn. Whatever cannot be read is shown, and a hidden item
+  stays on the board and untold, so it prints once it becomes the pane's (`tests/test_watch_own.py`).
 - **Repo delete / forget only move to the Trash** (never `rm`; `termforget`: task history too); refusals compare
   (st_dev, st_ino); the folder rechecked before the move.
 - **Plugins**: stdlib, Python 3.9, loaded only from config `plugins`; a core API change bumps `API_VERSION`.

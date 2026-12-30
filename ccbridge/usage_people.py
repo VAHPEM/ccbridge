@@ -164,9 +164,9 @@ def _bare_files(home, oldest):
             yield home, end, m.get("cwd"), m.get("beacon_run"), r.get("usage") if r else None, None, True
 
 
-def people(root, recs, shown, others, home, now, windows=WINDOWS):
+def people(root, recs, shown, others, home, now, windows=WINDOWS, into=None):
     """`_Sums.rows` right after `webusage.annotate(root, ...)`. `recs`: every task's record; `shown`: those whose runs it was given, with
-    `repo` (real path); `others`: its `other_repos`."""
+    `repo` (real path); `others`: its `other_repos`. `into` (`people_tokens.Into`): gets the parts themselves too, whose each is said once, here."""
     global _folded
     sums, whose, folders, groups = _Sums(windows, now), _Whose(recs), {}, {}        # groups: (person, repository id) -> [websums.Run]
     for t in shown:
@@ -187,6 +187,8 @@ def people(root, recs, shown, others, home, now, windows=WINDOWS):
         groups.setdefault((home, rid), []).append(part)
     kept = {}
     for (pid, rid), parts in groups.items():
+        if into is not None:
+            into.parts.append((pid, rid, sums.names[rid], [s for p in parts for s in p.series]))
         had = _folded.get((root, pid, rid)) if windows is WINDOWS else None
         if had is None or len(had[0]) != len(parts) or any(a is not b for a, b in zip(had[0], parts)):
             had = (parts, sums.fold(parts))
@@ -207,6 +209,8 @@ def people(root, recs, shown, others, home, now, windows=WINDOWS):
             if had not in repoid.table().rows:
                 continue
             rid = sums.repo("")                         # its row knows better, and names none of these: it counts, without that name
+        if into is not None:
+            into.bare.append((pid, rid, sums.names[rid], end, u))
         for w, age in windows:
             if end > now - age:
                 websums.add(sums.row(pid, rid)[w], [u[k] for k in websums.KEYS], u["usd"] or 0.0, u["sessions"])

@@ -24,6 +24,7 @@ PLANS_BUTTON = "the plans button"
 RAIL = {"#/terminal": "Terminal in the rail", "#/plans": "Plans in the rail", "#/eureka": "Eureka in the rail"}
 CLICKS, LOST_S = 3, 20         # so often at most is a click done that opened nothing; s until it counts as one
 DIALOGS = 3                    # the plan lists of so many repositories take turns: each one's picture is learned first
+FIT_S = 30                     # how long the start waits for panes that stand off by different ways
 ESCAPE = 0xFF1B
 METRICS = (("floor", "pointer -> a plain GTK box, no page (the floor)"), ("hover", "pointer on another row -> its colour"),
            ("plans.rows", "plans button -> first rows"), ("plans.clear", "plans button -> all fully clear"),
@@ -205,9 +206,22 @@ class Places:
         # assumed: the plan list stands in the middle of the page, so a page that begins lower moves it by half of that
         self.dialog = [{k: by(b, dy / 2) for k, b in r.items()} for r in self.dialog]
 
+    def listed(self, rows):
+        """The window that is measured has a plan list of `rows` rows. Below them it shows other things than the test window the
+        places are from (in the app: the dimmed panes, which move), so those places are dropped."""
+        if len(self.dialog) < rows:
+            raise Trouble("the test window showed %d rows of a plan list, the list to measure has %d: the screen is too small for it"
+                          % (len(self.dialog), rows))
+        del self.dialog[rows:]
+
     @staticmethod
     def middle(b):
         return b[0] + b[2] / 2, b[1] + b[3] / 2
+
+
+def in_turn(trees, number_):
+    """The trees in the order of round `number_` (from 1): every second round backwards, so that a load that changes favours neither."""
+    return list(trees) if number_ % 2 else list(reversed(trees))
 
 
 class Bench:
@@ -268,13 +282,16 @@ class Bench:
         return (x + w / 4, y + h / 4, 8, 8), lambda f: eyes.near(f.rgb(4, 4), fixtures.swatch(self.order[self.open], fixtures.PANES[i]), 12)
 
     def below_list(self):
-        """Which pane's status line the open plan list hides; None: none does on this screen."""
+        """Which pane's status line tells that the plan list is open: one the list hides. If it hides none: None in the test window, whose
+        page can be asked; in the app's window any pane, as the list's ground dims them all: the brightest one changes the most."""
         x, y, w, h = around([r[k] for r in self.at.dialog for k in ("steps", "name")])
         for i in range(len(self.at.marks)):
             a = self.pane_sign(i)[0]
             if x <= a[0] and a[0] + a[2] <= x + w and y <= a[1] and a[1] + a[3] <= y + h:
                 return i
-        return None
+        if self.w:
+            return None
+        return max(range(len(self.at.marks)), key=lambda i: sum(fixtures.swatch(self.order[self.open], fixtures.PANES[i])))
 
     def hit(self, e, opens, sign, what):
         """`opens()`, a click on `what`, until the screen shows by `sign()` that it opened something -> the time of that click. A click is
@@ -308,7 +325,7 @@ class Bench:
         time.sleep(late + 2)                            # a busy compositor is behind the page
         for name in names:
             if not e.still(name, 1.0, 20):
-                raise Trouble("%s does not come to rest" % what)
+                raise Trouble("%s does not come to rest%s" % (what, e.restless(name)))
         return {name: e.last(name) for name in names}
 
     def came(self, e, pictures, t, what):
@@ -432,8 +449,6 @@ class Bench:
         i, parts, sign = self.below_list(), tuple(areas), None
         if i is not None:
             areas["pane"], free = self.pane_sign(i)
-        elif not self.w:
-            raise Trouble("on this screen the plan list hides no pane's status line: a click that opened nothing could not be told")
         with eyes.Eyes(self.s, areas) as e:
             if i is not None:
                 def sign():
@@ -510,12 +525,21 @@ class Bench:
                 self.clicked("the first repository (the page may still start)", bool(got))
                 if got:
                     break
-        if not got:
-            raise Trouble("a click on the first row did not show the status lines of a repository's six panes anywhere on the screen")
-        off = [(x - m["status"][0], y - m["status"][1]) for (x, y), m in zip(got, self.at.marks)]
-        dx, dy = (sorted(o[i] for o in off)[len(off) // 2] for i in (0, 1))
+            if not got:
+                raise Trouble("a click on the first row did not show the status lines of a repository's six panes anywhere on the screen")
+            end = time.monotonic() + FIT_S                  # under load a pane may be fitted to the window late
+            while True:
+                off = [(x - m["status"][0], y - m["status"][1]) for (x, y), m in zip(got, self.at.marks)]
+                dx, dy = (sorted(o[i] for o in off)[len(off) // 2] for i in (0, 1))
+                uneven = any(abs(x - dx) > 3 or abs(y - dy) > 3 for x, y in off)
+                left = end - time.monotonic()
+                if not uneven or left <= 0:
+                    break
+                time.sleep(0.5)
+                e.look()                                # the recording may have left out the drawing of the fit
+                got = self.at_rest(lambda: status_lines(e.last("all"), w, wide), left) or got
         self.off = [[round(v, 1) for v in o] for o in off]
-        if any(abs(x - dx) > 3 or abs(y - dy) > 3 for x, y in off):
+        if uneven:
             raise Trouble("the panes stand otherwise than in the test window, each by another way (px right, down): %s" % self.off)
         if abs(dx) > 1 or abs(dy) > 1:                  # less is the reading of the picture
             self.at.move(dx, dy)

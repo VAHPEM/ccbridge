@@ -9,7 +9,7 @@
     routeHash, runRoute, fmtAgo, isRunning, liveText } = B;
 
   B.parts.push(function (A) {
-    const { doc, now, S, $, el, add, anchor, icon, keyed, onClick, morphKids, setClass, navigate } = A;
+    const { doc, now, S, $, el, add, anchor, icon, keyed, onClick, morphKids, hold, setClass, navigate } = A;
 
     // ---- shared pieces
     /** A compact token total as a button: a click (or Enter / Space) opens the token details dialog of `src`
@@ -105,7 +105,7 @@
     /** A repo with runs, or one only the Token usage box knows (usage, no runs). */
     function usageRepo(project) { return S.repos.concat(S.usage.others || []).find((y) => y.project === project) || null; }
     /** The rail: one link per page, in this order; a repo's, plan's and task's pages belong to Plans. */
-    const RAIL = [["home", "Home"], ["plans", "Plans"], ["terminal", "Terminal"], ["eureka", "Eureka"], ["map", "Map"], ["machine", "Machine"]];
+    const RAIL = [["home", "Home"], ["plans", "Plans"], ["terminal", "Terminal"], ["eureka", "Eureka"], ["map", "Map"], ["machine", "Machine"], ["people", "People"]];
     function railOf(view) { return RAIL.some((x) => x[0] === view) ? view : "plans"; }
     function renderRail(r) {
       const on = railOf(r.view);
@@ -115,6 +115,7 @@
       const words = { plans: "need you", terminal: "wait for you", eureka: "run" };
       const to = { terminal: { view: "terminal", term: S.lastTerm }, eureka: { view: "eureka", eureka: on === "eureka" ? r.eureka : S.lastEureka } };
       for (const [view, label] of RAIL) {
+        if (view === "people" && !(S.me && S.me.people)) continue;              // one person is known, or config `people_page` is off
         const a = anchor(routeHash(to[view] || { view }), "rl" + (view === on ? " on" : ""));
         const n = counts[view];
         add(a, add(el("span", "ri ri-" + view)), el("span", null, label), n > 0 ? el("span", "c" + (view === "eureka" ? "" : " need"), String(n)) : null);
@@ -128,6 +129,7 @@
     function renderTop() {
       if (S.me && !S.me.admin && !S.me.controls) setClass($("ctl"), "ctl hidden");       // Stop all, Pause: not without a terminal server of one's own
       const r = S.route;
+      if (hold([$("nav"), $("crumb")], renderTop)) return;
       const run = r.id ? S.byId.get(r.id) : null;
       const project = run ? run.project : r.project;
       const crumb = el("div");

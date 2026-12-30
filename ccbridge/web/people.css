@@ -1,0 +1,25 @@
+/* ccbridge board, People page (people.js). Every rule is under .ppl; the colours are the shell's. No colour compares people. */
+.ppl{box-sizing:border-box;display:flex;flex-direction:column;gap:12px;min-width:0;padding:0 0 20px;color:var(--p-fg);line-height:1.45}
+.ppl h1{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+.ppl h2,.ppl h3,.ppl h4,.ppl p,.ppl dl,.ppl dd{margin:0}
+.ppl h2{font-size:1.2em}.ppl h3{font-size:1em}.ppl h4{font-size:.95em;font-weight:600;overflow-wrap:anywhere}
+.ppl :focus-visible{outline:2px solid var(--p-hi);outline-offset:2px;border-radius:4px}
+.ppl-top,.ppl-acts,.ppl-ask,.ppl-cmd{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
+.ppl-ask p{flex:1 0 100%}
+.ppl-n{min-width:2.5em;text-align:center}
+.ppl-b{font:inherit;color:var(--p-hi);background:var(--p-btn);border:1px solid var(--p-edge);border-radius:6px;padding:4px 12px;cursor:pointer}
+.ppl-b.on{text-decoration:underline;text-underline-offset:4px}.ppl-b.off{color:var(--p-mu);background:transparent;cursor:default}
+.ppl-note,.ppl-s,.ppl .nk{color:var(--p-mu)}
+.ppl-err{color:var(--t-need)}.ppl-ok{color:var(--p-hi)}
+.ppl-c{display:flex;flex-direction:column;gap:14px;min-width:0;background:var(--p-panel);border:1px solid var(--p-line);border-radius:8px;padding:16px 20px}
+.ppl-h{display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 12px}
+.ppl-p{display:flex;flex-direction:column;gap:8px;min-width:0}
+.ppl-tw{overflow-x:auto}
+.ppl-t{border-collapse:collapse;min-width:min(100%,32em)}
+.ppl-t caption{text-align:left;color:var(--p-mu);padding:2px 0}
+.ppl-t th,.ppl-t td{text-align:left;padding:3px 24px 3px 0;border-bottom:1px solid var(--p-row);vertical-align:top;overflow-wrap:anywhere}
+.ppl-t th{font-weight:500;color:var(--p-mu)}
+.ppl-f{display:grid;grid-template-columns:minmax(9em,max-content) minmax(0,1fr);gap:3px 20px}
+.ppl-f dt{color:var(--p-mu)}.ppl-f dd{overflow-wrap:anywhere}
+.ppl-r{display:flex;flex-direction:column;gap:4px;padding-left:12px;border-left:2px solid var(--p-line)}
+.ppl-cmd code{overflow-wrap:anywhere;user-select:all}

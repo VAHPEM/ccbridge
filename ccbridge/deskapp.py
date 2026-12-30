@@ -238,12 +238,12 @@ def is_ve():
 
 def mint(old=None, ve=False):
     """-> a valid login: `old` while it still counts, else a new one. A worker must not get one. `ve`: `is_ve` when the window's process began;
-    its login may change Claude accounts, if the strict check still holds now."""
+    its login may change Claude accounts and approve (`webapproval`), if the strict check still holds now."""
     orchestrator.refuse_inside_worker()
     if old and termauth.still_valid(old):
         return old
     from . import cli_account
-    return termauth.new_login(accounts=ve is True and cli_account._is_ve())
+    return termauth.new_login(accounts=(own := ve is True and cli_account._is_ve()), window=os.getpid() if own else None)
 
 
 def headers(login):

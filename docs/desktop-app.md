@@ -220,16 +220,40 @@ from before the made-up repository rows listed their panes and the machine's lin
   (12 to 19 with a graphics card). Assumed, not measured: the wait before the event is the compositor's, busy with the panes' drawings.
 - **The screen's recording loses frames**: mutter records an area at most 60 times a second and leaves out a drawing that comes sooner, for
   good; that looked like hovers of 0.3 to 0.5 s. The tool makes the compositor draw once more; anything else that reads one must too.
-- `--real` (the app's window; only an orchestrator may start it) is **proved in part**: one run, on 28 Dec 2026, of one tree and started
-  from an app chat, measured to its end. Not proved yet: two trees in turn, a start from a pane of the run board, and the Eureka page
-  (that run had no REQs). The table above has no number from the app's window. The floor (a plain GTK box) is only in the test window,
-  so `--real` gives no line for it.
+- `--real` (the app's window; only an orchestrator may start it) is proved, the Eureka page too: its numbers are below. The floor
+  (a plain GTK box) is only in the test window, so `--real` gives no line for it.
 - **Lost clicks**: the page draws a row anew between press and release, and the click opens nothing. The tool tells it from the pictures: a
-  pane's status line keeps its colour while the pane prints, so what opens over it hides it. After 20 s it clicks again, three times at
+  pane's status line keeps its colour while the pane prints, so what opens over it hides it (or the plan list's ground dims it). After 20 s it clicks again, three times at
   most; the result counts such clicks for each tree, state and group (JSON: `clicks`), never as a time. A lost click on a repository is a
   missed sample too.
 - A group that fails does not end the run (JSON: `failed`, exit code 1). `--shots DIR` keeps pictures for a person: the open plan list, a
   change of repository, the Plans and the Eureka page, and the moment of a failure (`...-failed.png`).
+
+### Measured in the app's window, 28 Dec 2026
+
+`--real`, 3840x2160 at 150 %, load 7 to 55 on 32 processors with other work running, the order of the trees swapped every run.
+Old: before the plan "The board answers at once" (d7b772b5); new: 8ef7fb4f. Milliseconds, median / p90 / maximum:
+
+| | old | new | samples each |
+|---|---|---|---|
+| six panes printing: hover, the row's new colour | 39 / 150 / 229 | 23 / 115 / 199 | 64 |
+| printing: plan list, first rows | 176 / 286 / 382 | 55 / 148 / 231 | 64 |
+| printing: plan list, all fully clear | 176 / 286 / 382 | 73 / 194 / 252 | 64 |
+| printing: a key to its echo | 54 / 172 / 329 | 55 / 192 / 456 | 240 |
+| printing: first opening of a repository, frames | 254 / 429 / 463 | 237 / 358 / 492 | 36 |
+| printing: back to a kept repository, frames | 183 / 296 / 449 | 201 / 372 / 473 | 36 |
+| printing: Plans page; Eureka page | 299 / 462 / 506; 218 / 370 / 407 | 244 / 422 / 575; 245 / 408 / 500 | 36 |
+| quiet: first opening of a repository, frames | 206 / 263 / 289 | 111 / 220 / 568 | 36 |
+| quiet: back to a kept repository, frames | 172 / 212 / 225 | 142 / 215 / 376 | 36 |
+| quiet: Plans page; Eureka page | 479 / 623 / 1007; 135 / 505 / 699 | 149 / 619 / 693; 103 / 642 / 704 | 36 |
+
+- **The aims:** plan list under 100 ms (median: met); hover median under 50 ms (met) and p90 under 100 ms (**missed**, 115);
+  change of repository under 100 ms (**missed**: 111 quiet, 237 printing); a key not slower (met).
+- **No difference is shown** while printing for going back to a kept repository, the Eureka page and the first opening (95 % range
+  of the difference of the medians, runs drawn again: -29 to 90, -14 to 72, -156 to 19 ms).
+- What remains of a change of repository is mostly the processor painting nearly the whole window (the app paints without the
+  graphics card).
+- Not measured: macOS, ARM64, other graphics cards, a real Claude Code in the panes.
 
 ## Tested on Linux, 24 Dec 2026
 

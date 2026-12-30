@@ -14,6 +14,7 @@
   const node = typeof module !== "undefined" && module.exports;
   if (node) { require("./board_data.js"); require("./board_model.js"); }
   const B = node ? require("./board_base.js") : window.ccbBoard;
+  const R = node ? require("./redraw.js") : window.ccbRedraw;
   const { runName, nodeName, nodeWord, statusWord, words, stripTitle, fmtTokens, fmtWhen, fmtAgo, fmtCtx, fmtInt, fmtPct, liveDur, shortHome,
     routeHash, runRoute, safeHref, planOf, isRunning, problemsOf, childrenOf, nodeLog, nodeDecisions, timelineItems, hasOwn } = B;
   const POLL_MS = 2500, SOON_MS = 300, MAX_WAIT_MS = 30000, ROWS = 20, KEEP = 20, LATE_MS = 400, FADE_MS = 300, EVENTS = 12, DECISIONS = 8, DRAFT_MAX = 2000;
@@ -87,7 +88,7 @@
 
   function create(env) {
     const doc = env.document, win = env.window;
-    const now = () => (env.now ? env.now() : Date.now());
+    const now = () => (env.now ? env.now() : Date.now()), hold = R.holdOf(env);
     let S = null, whose = "all";                   // Mine / All of the lists (`whoseSwitch`)
     let last = {};                                 // what the visit before leaves to the next one (`unmount`)
     const STAYS = ["cache", "views", "runOf", "copies", "raw", "joined", "held", "memory", "n", "byId", "open", "more", "drafts", "first"];
@@ -513,7 +514,7 @@
       S.off.push(() => env.clearTimeout(timer));
     }
     function render() {
-      if (!S) return;
+      if (!S || hold([S.host, headSlot()], render)) return;
       S.minute = Math.floor(now() / 60000);
       const v = view(), r = S.route, waits = v.kind + ":" + wanted().join(" ");
       if (S.waits !== waits) {

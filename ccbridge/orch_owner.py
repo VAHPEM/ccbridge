@@ -153,8 +153,26 @@ def last_seen(o, t=None, seen=None):
 def pane_hosts():
     """{pane identity: True (a live PTY host) | False (gone) | None (`ps` failed, state.json garbled: could not look)} over every pane
     dir under `<home>/term` naming its repo. A slot with no pane dir is absent: gone."""
-    from . import termsess
     out = {}
+    for name, _repo, alive in _pane_dirs():
+        cur = out.get(name, False)
+        out[name] = True if True in (cur, alive) else (None if None in (cur, alive) else False)
+    return out
+
+
+def pane_repos():
+    """{pane identity: the repositories (first clone, `repoid.main`) where a PTY host of that name is live}. Two
+    repositories of one folder name share the identity (`pane_hosts`): this tells which of them it runs in."""
+    out = {}
+    for name, repo, alive in _pane_dirs():
+        if alive:
+            out.setdefault(name, set()).add(repoid.main(repo))
+    return out
+
+
+def _pane_dirs():
+    """(identity, repo realpath, alive as `pane_hosts`) of each pane dir under `<home>/term` naming its repo."""
+    from . import termsess
     for st_path in (config.home() / "term").glob("*/state.json"):
         d, hit = st_path.parent, None
         try:
@@ -167,9 +185,7 @@ def pane_hosts():
             if not hit:
                 continue
             alive = None
-        cur = out.get(hit[0], False)
-        out[hit[0]] = True if True in (cur, alive) else (None if None in (cur, alive) else False)
-    return out
+        yield hit[0], hit[1], alive
 
 
 def boot_ts():

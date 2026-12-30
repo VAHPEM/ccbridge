@@ -23,7 +23,7 @@
 
     // ---- the header's Stop all / Restart all (control.js), read on the board's poll (board_core's tick)
     const C = env.control && typeof env.control.createControl === "function" && $("ctl")
-      ? env.control.createControl({ document: doc, fetch: env.fetch, host: $("ctl"), now: env.now }) : null;
+      ? env.control.createControl({ document: doc, fetch: env.fetch, setTimeout: env.setTimeout, clearTimeout: env.clearTimeout, host: $("ctl"), now: env.now }) : null;
     A.controlTick = C ? C.tick : null;
 
     // ---- the pages. Each has its own files and draws into a host of its own, which the patcher never looks inside.
@@ -62,7 +62,7 @@
         open(mod) {
           needs(mod, "createHome");
           const H = mod.createHome({ document: doc, fetch: env.fetch, setTimeout: env.setTimeout, clearTimeout: env.clearTimeout,
-            now: env.now, live: env.live, keep: env.keep, tools: $("tools"), copy: env.copy, accounts: env.accounts, accountsApi: env.accountsApi, runs: () => S.runs, repos: () => S.repos, go: (hash) => navigate(parseRoute(hash), true),
+            now: env.now, live: env.live, keep: env.keep, approvals: env.approvals, tools: $("tools"), copy: env.copy, accounts: env.accounts, accountsApi: env.accountsApi, runs: () => S.runs, repos: () => S.repos, go: (hash) => navigate(parseRoute(hash), true),
             onTop: (name, sum) => {
               if (S.homeName === name && S.homeSum === sum) return;
               S.homeName = name; S.homeSum = sum; S.dirty = true; render();
@@ -91,6 +91,7 @@
         } },
       map: { title: "Map", wait: "Loading the map…", load: env.loadMap, open: (mod) => ownView(mod, "hpage") },
       machine: { title: "Machine", wait: "Loading the machine page…", load: env.loadMachine, open: (mod) => ownView(mod, "mpage") },
+      people: { title: "People", wait: "Loading the people page…", load: env.loadPeople, open: (mod) => ownView(mod, "ppage") },
     };
     for (const [name, p] of Object.entries(PG)) Object.assign(p, { name, mod: null, view: null, on: false, state: "", error: null });
     if (env.home) Object.assign(PG.home, { mod: env.home, state: "ready" });     // its script tag: there at once
@@ -256,7 +257,7 @@
   // the pages' files, loaded on their first visit (fixed same-origin paths only; a missing one rejects and may be asked again).
   // The one loader and list of the whole board: a page that needs another's file (eureka.js: the terminal) asks `ccbLoadAsset`
   const ASSETS = ["/web/term.js", "/web/vendor/xterm/xterm.js", "/web/vendor/xterm/addon-fit.js", "/web/vendor/xterm/xterm.css", "/web/home_model.js", "/web/home.js",
-    "/web/plans.css", "/web/plans.js", "/web/eureka.css", "/web/eureka.js", "/web/map.css", "/web/map.js", "/web/machine.css", "/web/machine.js",
+    "/web/plans.css", "/web/plans.js", "/web/eureka.css", "/web/eureka.js", "/web/map.css", "/web/map.js", "/web/machine.css", "/web/machine.js", "/web/people.css", "/web/people.js",
     "/web/finder.css", "/web/finder.js"];
   const assets = new Map();
   function loadAsset(url) {
@@ -287,9 +288,9 @@
     loadHome: () => { assets.delete("/web/home_model.js"); assets.delete("/web/home.js");     // only after a failure
       return loadAsset("/web/home_model.js").then(() => loadAsset("/web/home.js")).then(() => window.ccbHome); },
     loadPlans: () => own("plans", "PlansPage"), loadEurekaPage: () => own("eureka", "EurekaPage"),
-    loadMap: () => own("map", "MapPage"), loadMachine: () => own("machine", "MachinePage"),
+    loadMap: () => own("map", "MapPage"), loadMachine: () => own("machine", "MachinePage"), loadPeople: () => own("people", "PeoplePage"),
     copy: (t) => (window.navigator.clipboard ? window.navigator.clipboard.writeText(t) : Promise.reject(new Error("no clipboard"))),
-    accounts: window.ccbAccounts, accountsApi: window.ccbRepoDialog.makeApi(window.ccbTransport.request), home: window.ccbHome, live: window.ccbLive, keep: (() => { try { return window.sessionStorage || null; } catch (e) { return null; } })(), control: window.ccbControl,
+    accounts: window.ccbAccounts, accountsApi: window.ccbRepoDialog.makeApi(window.ccbTransport.request), home: window.ccbHome, approvals: window.ccbApprovals, live: window.ccbLive, keep: (() => { try { return window.sessionStorage || null; } catch (e) { return null; } })(), control: window.ccbControl,
     termEnv: { loadAsset, live: window.ccbLive, openPane: window.ccbTransport.openPane, ResizeObserver: window.ResizeObserver,
       getComputedStyle: (e) => window.getComputedStyle(e),
     },

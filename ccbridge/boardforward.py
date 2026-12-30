@@ -13,7 +13,7 @@ sent twice. A terminal server that is away: 503 {"error", "terminal": "down"}, a
 import threading
 from urllib.parse import urlsplit
 
-from . import boardpeople, boardsock, term_server, term_start, termws, webask, webterm
+from . import boardpeople, boardsock, people_act, term_server, term_start, termws, webapproval, webask, webterm
 
 HEADERS = ("Content-Length", "Content-Type", boardsock.LOGIN, "Connection", "Upgrade", "Sec-WebSocket-Key", "Sec-WebSocket-Version",
            "Sec-WebSocket-Protocol", "Sec-WebSocket-Extensions")
@@ -33,6 +33,10 @@ def route(h, method, person, head=False):
         return False
     if path == webask.PATH:
         return webask.route(h, method, person, head)
+    if path == webapproval.PATH:
+        return webapproval.route(h, method, person, head)
+    if path == people_act.PATH:
+        return people_act.route(h, method, person, head)
     if path in webterm.FACTORY:
         if boardpeople.admin(person):
             return webterm.route(h, method, person, head)

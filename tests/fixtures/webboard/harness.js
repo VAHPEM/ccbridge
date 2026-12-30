@@ -132,7 +132,9 @@ function makeDoc() {
     for (const e of doc.body.walk()) if (e.attrs.id === id) return e;
     return null;
   };
-  doc.addEventListener = (t, fn) => { (doc.listeners[t] = doc.listeners[t] || []).push(fn); };
+  doc.captures = new Set();                                // the listeners that hear it before the target does (clicks.js)
+  doc.addEventListener = (t, fn, o) => { (doc.listeners[t] = doc.listeners[t] || []).push(fn); if (o === true || (o && o.capture)) doc.captures.add(fn); };
+  doc.removeEventListener = (t, fn) => { doc.listeners[t] = (doc.listeners[t] || []).filter((f) => f !== fn); };
   doc.dispatch = (t, ev) => {
     ev = Object.assign({ target: doc.body, stopPropagation() {}, preventDefault() { this.defaultPrevented = true; } }, ev || {});
     for (const fn of doc.listeners[t] || []) fn(ev);

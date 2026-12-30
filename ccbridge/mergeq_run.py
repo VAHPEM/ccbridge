@@ -17,7 +17,7 @@ import sys
 import time
 import traceback
 
-from . import brake_people, commit_author, config, merge_gate, mergeq, mergeq_outside, mergeq_store, mergeq_yield, orchestrator, pause, stopall, store_door_switch, store_freeze, suite_scope, tasks, worktree
+from . import approvals, brake_people, commit_author, config, merge_gate, mergeq, mergeq_outside, mergeq_store, mergeq_yield, orchestrator, pause, stopall, store_door_switch, store_freeze, suite_scope, tasks, worktree
 from . import mergeq_clones as clones, mergeq_patch as mp
 from .mergeq import requeue_front
 from .mergeq_take import _arbiter, take  # noqa: F401 - the tests' names for them
@@ -115,7 +115,7 @@ def _result(name, e, state, detail, **extra):
 
 def run_batch(run, entries):
     for _ in range(RETESTS):
-        entries = _prepare(run, entries)
+        entries = approvals.hold(run, _prepare(run, entries))
         if not entries:
             return
         base = mp.rev(run.repo, run.branch)

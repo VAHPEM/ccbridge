@@ -30,7 +30,7 @@ WITH want AS (SELECT j.id, w.name, sum(coalesce(w.amount, 1)) AS amount FROM job
      AND NOT EXISTS (SELECT 1 FROM want w LEFT JOIN pick p USING (id, name) WHERE w.id = j.id AND p.id IS NULL)
      AND NOT EXISTS (SELECT 1 FROM tasks t JOIN repos r ON t.repo IN (r.key, r.path) WHERE t.id = j.task_id AND r.person <> j.person)
      AND NOT EXISTS (SELECT 1 FROM tasks t WHERE t.id = j.task_id AND t.hidden_at IS NOT NULL)
-     AND NOT EXISTS (SELECT 1 FROM people p WHERE p.id = j.person AND p.doc -> 'paused' IS NOT NULL)),
+     AND NOT EXISTS (SELECT 1 FROM people p WHERE p.id = j.person AND (p.state = 'paused' OR p.doc -> 'paused' IS NOT NULL))),
  share AS (
   SELECT p.id, p.slots, (SELECT count(*) FROM jobs j WHERE j.person = p.id AND j.state <> 'queued' AND j.ended IS NULL) AS used,
          (SELECT count(*) FROM free f WHERE f.person = p.id AND p.seen > now() - interval '1 minute') AS waiting FROM people p),
@@ -272,12 +272,15 @@ def claim(tx, job_id, person, keep=None):
     return bool(tx.run(CLAIM, {"id": job_id, "person": person, "keep": json.dumps(keep or {})}))
 
 
-def set_slots(tx, slots, by):
-    """Set worker slots {person: number}, the others keep theirs. -> `people` as it is then. The total is their sum."""
+def set_slots(tx, slots, by, had=None):
+    """Set worker slots {person: number}, the others keep theirs. -> `people` as it is then. The total is their sum. `had` {person: number}: what the
+    caller saw; StoreError when it is no longer so, looked at under the lock."""
     tx.run("SELECT pg_advisory_xact_lock(hashtextextended('slots', 0))")            # no claim counts half of it
     changed = 0
     for pid, n in slots.items():
-        person(tx, pid)
+        now = person(tx, pid)["slots"]
+        if had is not None and now != had[pid]:
+            raise store.StoreError("the worker slots changed since this page was drawn: nothing was changed")
         changed += tx.run("UPDATE people SET slots = %(n)s, version = version + 1 WHERE id = %(id)s AND slots <> %(n)s", {"id": pid, "n": n})
     rows = people(tx)
     if not sum(p["slots"] for p in rows):

@@ -42,6 +42,7 @@ A new `ccbridge/*.py` gets a row here and a heading there, one in `macos/` a row
 | `termrecord.py` `termrestore.py` `termclose.py` | restore; close |
 | `webterm.py` `webterm_control.py` `webterm_accounts.py` | `/api/term/*`, control, the Claude account of each repository |
 | `term_server.py` `term_start.py` `boardforward.py` `person_runner.py` | terminal server: itself, its start and watch, the board's way to it, as a user service's program |
+| `people_doc.py` `people_tokens.py` `usage_split.py` `people_machine.py` `people_events.py` `people_card.py` `people_act.py` `people_alerts.py` `people_config.py` `web/people.js` | the People page: document, tokens, machine, sign-ins, result card, clicks, alerts |
 | `boardpeople.py` `webpeople.py` | who the people are and where their terminals; what of the pages is per person |
 | `termauth.py` | logins |
 | `webapi.py` `webruns.py` `webcache.py` `webparts.py` `websums.py` `webread.py` `webusage.py` `usage_people.py` `webeureka.py` `webdelta.py` `webwriter.py` `webclicks.py` `webplans.py` `webplans_git.py` `mapfacts.py` `mapread.py` `boardrows.py` `boardpages.py` `webmachine.py` `machine_local.py` `machine_live.py` `webterm_machine.py` | board read API, CSP, runs.json parts |
@@ -59,7 +60,7 @@ A new `ccbridge/*.py` gets a row here and a heading there, one in `macos/` a row
 | `contract.py` `rulepack.py` `cli_rules.py` | worker text; rules per role (`orchestrator_rules/src/`) |
 | `termlaunch.py` `termnotes.py` `termscroll.py` `autocompact.py` | `pane_command`: 0 shell, 1-6 claude, 7 Eureka; Ve's repo notes in its prompt; wheel speed; `--autocompact` |
 | `termrepos.py` `termrename.py` `termalias.py` `termproject.py` `termdelete.py` `termguard.py` `termforget.py` `termback.py` `cli_repo.py` | repos, pane data |
-| `cli_watch.py` `watch_cursor.py` `watch_round.py` `cli_orch.py` `orch_ident.py` `orch_comm.py` `orch_files.py` `orch_aware.py` `orch_headsup.py` `overview_relay.py` | talk |
+| `cli_watch.py` `watch_own.py` `watch_cursor.py` `watch_round.py` `cli_orch.py` `orch_ident.py` `orch_comm.py` `orch_files.py` `orch_aware.py` `orch_headsup.py` `overview_relay.py` | talk |
 | `mergeq.py` `mergeq_store.py` `mergeq_patch.py` `mergeq_run.py` `mergeq_take.py` `mergeq_yield.py` `orch_merge.py` `cli_merge.py` | queue: files or rows, git, run, next batch, yield |
 | `merge_rule.py` `merge_own.py` `merge_checks.py` `merge_gate.py` | may a task merge by rule? its own patch, its checks again, the queue's looks |
 | `next_back.py` | what a rule queued and did not merge goes back to its worker |
@@ -99,8 +100,10 @@ A new `ccbridge/*.py` gets a row here and a heading there, one in `macos/` a row
 | `store_off.py` `store_back.py` `store_again.py` `store_rows.py` | `store off`, the way back; the old layout of a store in use; what the import after it takes in; rows in and out of the tables, for both |
 | `boardfacts.py` `plan_notice.py` | Home's facts; notices |
 | `webask.py` | Ve's questions on the board: the one list, the answer, who may send it |
+| `approvals.py` `store_approvals.py` `store_schema_approvals.py` `webapproval.py` `cli_approval.py` `web/approvals.js` | approvals: the queue's stop, the rows, schema 6, the click, `approval`, the panel |
 | `box.py` `box_bind.py` `box_check.py` `box_job.py` `box_login.py` `box_seal.py` `labside.py` `lab_relay.py` `realscreen.py` `real_seal.py` | the box: workers, verifies, suites; lab, real screen beside it; off |
-| `ccbridge/web/` | board; pages `home.js` `plans.js` `term.js` `eureka.js` `map.js` `machine.js`; Ctrl K `finder.js` |
+| `ccbridge/web/` | board; pages `home.js` `plans.js` `term.js` `eureka.js` `map.js` `machine.js` `people.js`; Ctrl K `finder.js` |
+| `ccbridge/web/redraw.js` | a click under way outlives a redraw; lists patched in place |
 | `ccbridge/web/term_select.js` | drag to select and the copy key in a pane |
 | `tests/` | fakes, tests |
 | `docs/LESSONS.md` | traps: read before tests |

@@ -2,17 +2,19 @@
 """Which queued tasks become the merge queue's next batch (`mergeq_run`; docs/ARCHITECTURE.md "Merge queue")."""
 import time
 
-from . import brake_people, config, jobs, mergeq, resources, tasks, watch_round
+from . import approvals, brake_people, config, jobs, mergeq, resources, tasks, watch_round
 from . import mergeq_clones as clones
 
 def take(name, n):
     """A running batch whose runner is gone goes back to the front; then up to `n` entries (`_arbiter`; fifo: FIFO;
     one base branch) become the running batch. -> its entries ([] = nothing to do)."""
     cfg, known, held = config.load(), None, ()
+    queued = _entries(mergeq.read(name))
     if tasks.on():                      # read before the queue is locked: two questions for all, not one for each under the lock
         with watch_round.one():
             known = {t.id: t.data for t in tasks.all_tasks()}
-        held = brake_people.waiting([e["task"] for e in _entries(mergeq.read(name))], known)
+        held = brake_people.waiting([e["task"] for e in queued], known)
+    held = {*held, *approvals.waiting(queued, known)}      # they keep their place, the others go on
 
     def fn(st):
         front, datas = set(), {}

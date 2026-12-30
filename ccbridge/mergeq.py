@@ -280,7 +280,8 @@ def runner_alive(st):
 
 
 def needs_runner(st):
-    return bool(st.get("running") or st.get("queue") and brake_people.ready(st["queue"]))
+    from . import approvals             # late: it reads the queues
+    return bool(st.get("running") or st.get("queue") and approvals.ready(brake_people.ready(st["queue"])))
 
 
 def _own_root():

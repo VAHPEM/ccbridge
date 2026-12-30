@@ -232,6 +232,48 @@ thread), `plan_views`, `mark` (`me` and each run's `person` in runs.json, with m
 - Folders of one name that `webusage` keeps as one have no id.
 - Tests `tests/test_usage_person.py`
 
+## `ccbridge/people_doc.py`
+
+The People page: `GET /api/people.json?days=1|7|30`, `web/people.js` / `people.css` (`#/people`).
+Rules and numbers in full: docs/design/APP-ONLY.md, "The People page". With one person, or config `people_page` off: 404 and no link.
+
+- `build(root, person, days)`: the administrator gets everybody, any other person their own row; made ahead and kept per reader as Home is (`webapi._page`).
+- `_machines`: the slices, cards and Prometheus on a thread of their own (`machine_local.Kept`), `{"why"}` until the first reading is there.
+- Tests: `tests/test_people_who.py` (who, through the socket, store away), `tests/test_people_page.py` (speed, Chrome).
+
+## `ccbridge/people_tokens.py` / `ccbridge/usage_split.py`
+
+- `gather`: `webusage.annotate` and `usage_people.people` with `into`: the parts themselves; `tokens`, `hours` (the alerts' base), `jobs_of`.
+- `usage_split.Split` hangs on each `webusage._Series`: its parts by model are made when first asked for. A model without a list price: None.
+- Tests: `tests/test_people_numbers.py` (against a count of its own).
+
+## `ccbridge/people_machine.py`
+
+- `began`: when the slice became active, from systemd; its folder's times move.
+- `once`: disk traffic of stacked devices (LVM, encryption, RAID, loop) one time, by `/sys`: the lowest devices listed, less a mirror's copies (a hot spare has none); `MIXED` where it cannot be told.
+- `cgroup`, `cores` (the difference of two looks), `queries` / `ask` (Prometheus, 2 s for all), `use`, `cards`. Every figure is `{"v"}` or `{"v": null, "why"}`.
+- Tests: `tests/test_people_machine.py`, `tests/test_people_scope.py` (a real unit; outside the box), `tests/test_people_edges.py`.
+
+## `ccbridge/people_events.py` / `ccbridge/people_config.py`
+
+- `names`: whose a name in the file is, accounts before ids.
+- `read`: the host's file of sign-ins and grants, as foreign data. `check_config`: the keys `people_*` and `person_*`; apart, because every command reads the config.
+
+## `ccbridge/people_card.py`
+
+- `cards`: the result card per person, repository and goal; what a change was is kept per task by the documents it was made of.
+- `_book`: `reject`, `reopen` and the questions still standing in a decisions book; `_steps_in`: only questions that the administrator answers.
+- Tests: `tests/test_people_results.py`.
+
+## `ccbridge/people_act.py`
+
+- `POST /api/term/people`: worker slots, pause, continue; the board's alone, the administrator's own window alone (`webapproval._refused`).
+- Tests: `tests/test_people_act.py`.
+
+## `ccbridge/people_alerts.py`
+
+- `spikes`, `limits`, `Cards`, `disks`: the four rules; `fresh`: one notice per occurrence; `Round.round` each 60 s, `met` (from `webpeople.mark`) is the gate. Tests: `tests/test_people_alerts.py`.
+
 ## `ccbridge/webread.py`
 
 the run board's file reads (split from `webruns` for the 450-line rule): `JSON_MAX`, `read_json(path, derive)`, `slim_graph` / `read_graph` (a problem's `handed_in`: when its last candidate came, for
@@ -297,6 +339,13 @@ A plan with waves has `waves` ({step: wave}) in plans.json: the page draws the W
   the chosen task's panel with it (`rowOf`, `criteriaGap`; it stays on that task until its state changes, `S.first`), and
   bars (`.pl-gapbar`) for the numbers still to come. A 403 or 404 forgets that address. `patch` puts in only what differs.
 - `eureka.js` keeps the questions and panes it read last; a first visit draws the shell's copy (`feed.eurekaAnswer`). Tests `tests/test_page_last_version.py`
+
+## `ccbridge/webapproval.py`
+
+- `GET /api/term/approvals`: what waits (for others: what and whose), or with `what` and `version` the whole change; `POST`: the administrator's click, the one way to `store_approvals.put`;
+- `_refused`: a pane, job or worker above the sender, another person, a login that is not this very window's (`termauth.may_approve`).
+- `web/approvals.js` (`window.ccbApprovals.create(env)` -> `place(column or null)`): the panel on Home and the dialog with the change, only while home.json says `approvals`.
+- Tests `tests/test_approvals_who.py`, `tests/test_approvals_page.py`
 
 ## `ccbridge/webask.py`
 
@@ -398,13 +447,24 @@ the Map page: `map_counts(since, until, root, plan)` (shape: module docstring; N
 - the board's scripts, each <= 500 lines: classic deferred `<script>` tags in `index.html`'s order (no ES modules: the node tests `require` the same files, and `term*.js` are classic too), sharing
   `window.ccbBoard` (`B`).
 - Pure: `board_base.js` (constants, checks, formats), `board_data.js` (server JSON normalised), `board_model.js` (waves, needs, filters, routes).
-- App parts, `B.parts.push((A) => ...)`, run in order by `createApp`: `board_core.js` (state `S`, elements, patcher, polling, navigation), `board_parts.js` (the plans dialog's rows, top bar),
+- App parts, `B.parts.push((A) => ...)`, run in order by `createApp`: `board_core.js` (state `S`, elements, polling, navigation), `board_parts.js` (the plans dialog's rows, top bar),
   `board_plan.js` (the plans dialog's wave board), `board_dialog.js` (token details of a run, plans dialog).
 - Entry, last: `board.js` (the router of all six pages: a page whose script or `mount` fails shows one sentence with "Try again", `render`, keys, boot).
 - A name from an earlier file is destructured from `B` / `A` at the top and published by `Object.assign` at the end;
 - one from a later part is called as `A.name()`.
 - A new file: `index.html`, `board.js`'s node list, `BOARD_JS` in `tests/test_web_board.py`.
 - Tests `tests/test_board_split.py`
+
+## `ccbridge/web/redraw.js`
+
+- What a redraw must not take from the person. WebKit makes a click only when the pressed node still stands where it was: none after it was replaced, taken out and put back, or got a new `textContent`
+  (its `nodeValue` may change).
+- `holdOf(env)` -> the document's one `hold(boxes, draw)`: true while the main button is down in one of `boxes`; the caller returns, and `draw` runs once right after the press. `draw` is the key: the
+  same function each time. Every part that a poll or a timer draws and that holds something clickable begins with it (`if (hold(box, render)) return;`).
+- A press ends with its click (the click's own drawing is not held), the release, `pointercancel` (touch scroll), `dragstart`, `contextmenu`, a move without a button (released outside), the window's
+  `blur`, a hidden page, and after `MAX_MS` (2 s). It listens to the pointer only while a button is down.
+- `morphKids` / `place` / `setText`: patch a list in place. The board's dialog and the Terminal's repository rows (`term_repos.js` `renderList`) keep their elements, so hover, tooltip and focus stay.
+- Tests `tests/test_click_counts.py` (mouse: `tests/fixtures/clicks.js`); in the real engine `python3 tests/tools/click_trial.py`
 
 ## `ccbridge/web/`
 

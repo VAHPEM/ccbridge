@@ -164,6 +164,9 @@ def main(words):
             file.write(" ".join([verb] + rest + ([options["-p"][:60]] if "-p" in options else [])) + "\n")
     if verb == "get" and rest and rest[0] == "ingressroute" and (TOP / "no-traefik").exists():
         sys.exit('error: the server doesn\'t have a resource type "ingressroute"')          # also with --ignore-not-found
+    if verb == "get" and rest == ["/apis"]:
+        groups = [{"name": "apps", "versions": []}] + ([] if (TOP / "no-flux").exists() else [{"name": "helm.toolkit.fluxcd.io", "versions": []}])
+        return print(json.dumps({"kind": "APIVersions", "apiVersion": "v1", "groups": groups}))
     if verb == "get" and "-f" in options:
         sys.stdin.read()
         found = [item for item in world.all.values() if item["metadata"].get("managedFields")]

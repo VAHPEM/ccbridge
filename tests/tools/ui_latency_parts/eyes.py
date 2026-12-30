@@ -254,6 +254,21 @@ class Eyes:
             return time.monotonic() - v[same].t > quiet
         return self.until(calm, most)
 
+    def restless(self, name):
+        """Where the part still changes, for an error: the rectangle (logical px) in which its last two different frames differ."""
+        with self.lock:
+            v = list(self.frames[name])
+        was = next((f for f in reversed(v) if f.data != v[-1].data), None)
+        if was is None:
+            return ""
+        now, (x, y, w, h) = v[-1], self.areas[name]
+        left, top, right, bottom = changed(was, now)
+        if not right:                                   # only bytes beside the picture differ
+            return ""
+        x0, y0 = x + left * w // now.width, y + top * h // now.height
+        x1, y1 = x - (-right * w // now.width), y - (-bottom * h // now.height)
+        return ": in the area %r it still changes at x %d, y %d, %d x %d (logical px)" % (name, x0, y0, x1 - x0, y1 - y0)
+
     def close(self):
         p, self.recorder = self.recorder, None
         if p is not None:
@@ -274,6 +289,17 @@ class Eyes:
             except Exception:  # noqa: BLE001 - the shell may be gone already
                 pass
             self.path = None
+
+
+def changed(a, b):
+    """-> (left, top, right, bottom) in pixels of what differs between two frames of one part; right and bottom are outside."""
+    left, top, right, bottom = b.width, b.height, 0, 0
+    for y in range(b.height):
+        one, two = (f.data[y * f.stride:y * f.stride + b.width * 4] for f in (a, b))
+        if one != two:
+            xs = [i // 4 for i in range(0, len(two), 4) if one[i:i + 4] != two[i:i + 4]]
+            left, right, top, bottom = min(left, xs[0]), max(right, xs[-1] + 1), min(top, y), y + 1
+    return left, top, right, bottom
 
 
 def shot_file(o, name, number, *what):

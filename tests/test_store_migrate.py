@@ -10,7 +10,7 @@ import sys
 import pytest
 
 import store_cluster
-from ccbridge import orch_base, store, store_migrate, store_people, store_schema
+from ccbridge import orch_base, store, store_migrate, store_people, store_schema, store_schema_approvals
 
 NOW = store_schema.LATEST            # what this ccbridge has, before a test adds more
 MORE = "CREATE TABLE extra (a int);\nGRANT SELECT ON extra TO factory_read;"
@@ -123,6 +123,7 @@ def test_store_migrate_schema_is_the_documents():
     assert text("sql v2") == " ".join(store_schema.V2.split())
     assert text("sql v3") == " ".join(store_schema.V3.split())
     assert text("sql v4") == " ".join(store_schema.V4.split())
+    assert text("sql v6") == " ".join(store_schema_approvals.V6.split())
     assert text("sql v5") == " ".join(store_schema.V5.split())
     assert text("sql claim") == " ".join(store_people.CLAIM.split()) and text("sql give") == " ".join(store_people.GIVE.split())
     assert text("sql roles") == " ".join(store_schema.ROLES.split())

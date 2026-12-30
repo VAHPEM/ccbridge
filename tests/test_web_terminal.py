@@ -65,7 +65,7 @@ class TermStatic(unittest.TestCase):
         m = re.search(r"const ASSETS = (\[[^\]]*\]);", js)
         self.assertEqual(json.loads(m.group(1)), ["/web/term.js", "/web/vendor/xterm/xterm.js",
                                                   "/web/vendor/xterm/addon-fit.js", "/web/vendor/xterm/xterm.css",
-                                                  "/web/home_model.js", "/web/home.js"] + ["/web/%s.%s" % (n, x) for n in ("plans", "eureka", "map", "machine", "finder")
+                                                  "/web/home_model.js", "/web/home.js"] + ["/web/%s.%s" % (n, x) for n in ("plans", "eureka", "map", "machine", "people", "finder")
                                                                               for x in ("css", "js")])
         self.assertIn('if (!ASSETS.includes(url)) return Promise.reject(new Error("refused asset"));', js)
         for name in TERM_JS:

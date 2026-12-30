@@ -6,6 +6,7 @@
 (function () {
   "use strict";
   const L = typeof module !== "undefined" && module.exports ? require("./term_base.js") : window.ccbTermParts;
+  const R = typeof module !== "undefined" && module.exports ? require("./redraw.js") : window.ccbRedraw;
   const { isStr, makeAdapter, VENDOR_CSS, VENDOR_JS, themeFrom, str } = L;
 
   L.parts.push(function (A) {
@@ -13,6 +14,7 @@
 
     const doc = env.document;
     const win = env.window || {};
+    const hold = R.holdOf(env);                      // a redraw that waits for the end of a press in its part
     const openPane = env.openPane;                  // a pane's stream (transport.js)
     const RO = env.ResizeObserver || win.ResizeObserver || null;
     const S = { made: {}, repos: null, reposErr: "", reposBusy: false, reposTimer: null, q: "", key: null, open: null, shown: false,
@@ -139,6 +141,6 @@
 
     const onLocked = () => {};
     Object.assign(A, { onLocked, setLocked, S, doc, setDisabled, bNewRepo, api, el, button, main, list, mach, alive, paneBy, copyText, openPane,
-      win, ensureAdapter, theme, font, RO, host });
+      win, ensureAdapter, theme, font, RO, host, hold });
   });
 })();

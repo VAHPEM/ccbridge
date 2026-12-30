@@ -13,6 +13,7 @@
    Under node (`module` defined) `create(env)` and the pure helpers are exported for tests/test_web_eureka_page.py. */
 (function () {
   "use strict";
+  const REDRAW = typeof module !== "undefined" && module.exports ? require("./redraw.js") : window.ccbRedraw;
   const node = typeof module !== "undefined" && module.exports;
   const PANES_MS = 3000, ASK_MS = 5000, LATE_MS = 400, FADE_MS = 300;
   const COLLAPSE_OVER = 2;                         // more live panes than this: terminals closed by default
@@ -252,7 +253,7 @@
   }
 
   function create(env) {
-    const doc = env.document, win = env.window;
+    const doc = env.document, win = env.window, hold = REDRAW.holdOf(env);
     const api0 = { onLive: null };
     const E = { on: false, el: null, key: null, L: null, A: null, failed: "", panes: null, panesErr: "", live: null, cards: new Map(), wide: null,
       ask: null, askText: "", askErr: "", etag: null, askAt: null, panesAt: null, seen: null, late: false, tL: null, faded: new Set(), tF: new Set(), picked: null, all: new Set(), tP: null, tA: null, busyP: false, busyA: false, repos: [], gen: 0 };
@@ -375,6 +376,7 @@
       renderHead(); renderPanes(); renderAsk();
     }
     function renderHead() {
+      if (hold(R.sel, renderHead)) return;
       const keys = E.repos.map((r) => r.key), paths = new Set(E.repos.map((r) => r.path));
       for (const r of E.panes ? E.panes.rows : []) if (!keys.includes(r.repo)) keys.push(r.repo);
       for (const r of E.ask ? E.ask.reqs.concat(E.ask.ideas) : []) if (r.project && !paths.has(r.repo) && !keys.includes(r.project)) keys.push(r.project);
@@ -392,6 +394,7 @@
     // ---- the panes
     function renderPanes() {
       const A = E.A, box = R.cards;
+      if (hold(box, renderPanes)) return;
       if (!A) { box.replaceChildren(...(E.failed ? [el("p", "eu-none", E.failed)] : wait("Loading the panes…"))); return; }
       if (A.S.locked) {
         dropCards();
@@ -596,6 +599,7 @@
       return b;
     }
     function renderAsk() {
+      if (hold([R.groups, R.ideas, R.detail], renderAsk)) return;
       const d = E.ask;
       if (!d) { refill(R.groups, E.askErr ? [] : wait("Loading the questions…")); R.ideas.replaceChildren(); renderDetail(null); return; }
       const reqs = d.reqs.filter(ofRepo), groups = GROUPS.map(() => []);

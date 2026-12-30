@@ -2,7 +2,7 @@
 """The argparse parser of every command; each command's handler lives in its group module."""
 import argparse
 
-from . import __version__, apikey, billing, cli_ab, cli_account, cli_ask, cli_find, cli_log, cli_merge, cli_names, cli_next, cli_orch, cli_parser_overview, cli_people, cli_read, cli_rules, cli_store, cli_test, desk, ext, model_table, orch_vlint, orchestrator, small_path, untrusted
+from . import __version__, apikey, billing, cli_ab, cli_account, cli_approval, cli_ask, cli_find, cli_log, cli_merge, cli_names, cli_next, cli_orch, cli_parser_overview, cli_people, cli_read, cli_rules, cli_store, cli_test, desk, ext, model_table, orch_vlint, orchestrator, small_path, untrusted
 from .cli_admin import cmd_cleanup, cmd_config, cmd_doctor, cmd_window_internal
 from .cli_parser_eureka import add_eureka_parsers, add_task_req_args
 from .cli_app import app_parser
@@ -433,6 +433,7 @@ def build_parser():
 
     p = sub.add_parser("watch", help="one line per event that needs the orchestrator, silent otherwise, "
                        "never twice; starts queued tasks like tick; exits when everything watched is over")
+    p.add_argument("--all", action="store_true", help="every item; else a pane's bare watch prints only what concerns it")
     p.add_argument("--task", action="append", help="watch only this task (repeatable)")
     p.add_argument("--plan", action="append", help="watch this plan and its tasks (repeatable)")
     p.add_argument("--req", action="append", metavar="REQ-<n>", help="print no other REQ's lines (repeatable); alone: "
@@ -441,10 +442,9 @@ def build_parser():
     p.add_argument("--once", action="store_true", help="exit 0 after the first round that prints (a pane: Bash "
                    "run_in_background, started again after each wake; its cursor: no line twice per conversation)")
     p.add_argument("--rounds", type=int, default=None, help=argparse.SUPPRESS)
-    p.add_argument("--no-window", action="store_true")
-    p.set_defaults(fn=cmd_watch)
+    p.add_argument("--no-window", action="store_true"), p.set_defaults(fn=cmd_watch)
     cli_parser_overview.add_overview_parsers(sub)    # `overview`, `overview watch` (docs/overview.md)
     cli_account.add_parser(sub), cli_ab.add_parser(sub), cli_ab.add_advise_parser(sub)     # `ab`; `advise`: the coach's `pretask split`
     apikey.add_parser(sub), cli_log.add_parser(sub), cli_read.add_parser(sub), cli_find.add_parser(sub)   # `log`, `read`, `find` (workers may run them)
-    cli_merge.add_parser(sub), cli_names.add_parser(sub), cli_store.add_parser(sub), cli_rules.add_parser(sub), cli_test.add_parser(sub), cli_people.add_parser(sub), cli_ask.add_parser(sub)   # `merge enqueue|dequeue|status`; `rename`, `names show|backfill`; `store`; `rules`; `test`
+    cli_merge.add_parser(sub), cli_approval.add_parser(sub), cli_names.add_parser(sub), cli_store.add_parser(sub), cli_rules.add_parser(sub), cli_test.add_parser(sub), cli_people.add_parser(sub), cli_ask.add_parser(sub)   # `merge enqueue|dequeue|status`; `rename`, `names show|backfill`; `store`; `rules`; `test`
     return cli_orch.add_parser(sub, ap)    # `orch list|status|msg|inbox|thread`, global `--as`; returns ap

@@ -80,7 +80,7 @@ DEFAULTS = {       # a `~/<repo>` of siblings.REPOS: the folder beside the main 
     "token_audit_model": "sonnet",      # the worker's and the follow-up task's --model
     # the factory's log (`ccbridge log`, logs.py): lines / writer / min, bytes / day file and writer-day, days kept; lint (logs.lint)
     "log_max_per_min": 60, "log_max_day_bytes": 5_000_000, "log_keep_days": 14, "log_lint": True, "helpers_read": True,   # `ccbridge read` (cli_read.py)
-    "merge_queue": {},  # the merge queue (`merge enqueue`, docs/ARCHITECTURE.md "Merge queue"), per repo: off unless true
+    "approvals": {}, "approvals_host": [], "merge_queue": {},  # approvals*: `approvals`; the merge queue (`merge enqueue`, docs/ARCHITECTURE.md "Merge queue"), per repo: off unless true
     "merge_outside": {}, "merge_suite": {"ccbridge": "tests/run_suite.sh --"},   # merge_outside: mergeq_outside; repo name -> suite command (`--`: rerun_argv keeps the script)
     "merge_timeout": 3600, "suite_weight": 0, "front_weight": 1000, "stopall_grace_min": 5,  # s per suite run (group killed after); suite_scope: CPU weight of the queue's test runs, 1..10000 (0 = off); pane_scope: of the board and of the panes; safe Stop all's limit, min
     "pause_apps": [], "pause_app_quiet_min": 10, "pause_unload_models": True,   # pause.py: [{"name", "path"}]: no new work while one is open + min; pause_ollama.py
@@ -105,7 +105,7 @@ DEFAULTS = {       # a `~/<repo>` of siblings.REPOS: the folder beside the main 
     "recover_interrupt_window_s": 600, "hold_health": {}, "hold_health_vm": {}, "boot_panes_max": 2, "boot_min_gap_min": 30, "boot_crash_resume_max": 1,
     "boot_swap_free_min_mb": 2048, "boot_mem_free_min_pct": 15, "boot_start_spacing_s": 120, "boot_hold_min": 3, "boot_wake_plan_h": 24,
     "plugins": {"mast": "~/ccbridge-mast", "tokaudit": "~/ccbridge-tokaudit"},   # dirs of ccbridge_<name>/ (ext.py); never env
-    "person": "", "ask_queue": "off", "store": "off", "store_off": "", "door": "off", "box": "off", "job_units": "off", "box_tools": [], "test_env": [], "ntfy_topic": "", "ntfy_server": "https://ntfy.sh", "keep_awake": True, "prometheus_url": "http://127.0.0.1:9090", "support_model_url": "", "metrics_otlp_url": "", "traces_otlp_url": "", "traces_page_url": "",   # webmachine; store.py: on = PostgreSQL, off = files; store_off: written by `ccbridge store off` alone (store_back.last); the last three: `otlp` ("" = off, loopback only), the board's link; G-16 C ntfy ("" = off), Mac kept awake
+    "person": "", "ask_queue": "off", "store": "off", "store_off": "", "door": "off", "box": "off", "job_units": "off", "box_tools": [], "test_env": [], "ntfy_topic": "", "ntfy_server": "https://ntfy.sh", "keep_awake": True, "prometheus_url": "http://127.0.0.1:9090", "people_page": True, "people_events": "", "person_home_metric": "person_home_bytes", "person_limit_metric": "", "person_limit_command": "", "support_model_url": "", "metrics_otlp_url": "", "traces_otlp_url": "", "traces_page_url": "",   # webmachine; store.py: on = PostgreSQL, off = files; store_off: written by `ccbridge store off` alone (store_back.last); the last three: `otlp` ("" = off, loopback only), the board's link; G-16 C ntfy ("" = off), Mac kept awake
 }
 
 USAGE_KEYS = tuple(k for k in DEFAULTS if k.startswith("usage_"))
@@ -311,13 +311,13 @@ def validate(cfg):
     except ValueError as e:
         raise SystemExit(f"ccbridge: ab_experiments: {e}")
     bd = cfg["beacon_defaults"]
-    if not isinstance(bd, dict) or not all(isinstance(k, str) and k and "=" not in k for k in bd):
-        raise SystemExit("ccbridge: beacon_defaults must be an object of beacon config keys")
-    for key in ("merge_queue", "merge_suite", "merge_outside", "auto_round"):
+    if not isinstance(bd, dict) or not all(isinstance(k, str) and k and "=" not in k for k in bd): raise SystemExit("ccbridge: beacon_defaults must be an object of beacon config keys")
+    for key in ("merge_queue", "merge_suite", "merge_outside", "auto_round", "approvals"):
         if not isinstance(cfg[key], dict) or not all(isinstance(v, (bool, str)) for v in cfg[key].values()):
             raise SystemExit(f"ccbridge: {key} must be an object: repo name -> true / false (or a command)")
-    if not isinstance(bm := cfg["worker_bash_max_output"], dict) or any(type(v) is not int or not 4000 <= v <= 128000 for v in bm.values()):
-        raise SystemExit("ccbridge: worker_bash_max_output must be an object: repo name -> 4000..128000")
+    if not isinstance(bm := cfg["worker_bash_max_output"], dict) or any(type(v) is not int or not 4000 <= v <= 128000 for v in bm.values()): raise SystemExit("ccbridge: worker_bash_max_output must be an object: repo name -> 4000..128000")
+    if not all(isinstance(v, bool) for v in cfg["approvals"].values()): raise SystemExit("ccbridge: approvals must be an object: repo name -> true / false")      # "yes" is no silent off
+    if not isinstance(ah := cfg["approvals_host"], list) or not all(isinstance(x, str) and x for x in ah): raise SystemExit("ccbridge: approvals_host must be a list of repo names")
     if cfg["next_step"] not in ("off", "review", "shadow", "all"): raise SystemExit("ccbridge: next_step must be off, review, shadow or all")
     if isinstance(g := cfg["auto_round_grace"], bool) or not isinstance(g, (int, float)) or g < 0: raise SystemExit("ccbridge: auto_round_grace must be a number of seconds >= 0")
     if isinstance(cfg["merge_batch"], bool) or not isinstance(cfg["merge_batch"], int) or cfg["merge_batch"] < 1:
@@ -326,9 +326,9 @@ def validate(cfg):
     if isinstance(rl, bool) or not isinstance(rl, int) or rl < 1 or not isinstance(rp, dict) or not all(
             isinstance(v, list) and all(isinstance(g, str) and g for g in v) for v in rp.values()):
         raise SystemExit("ccbridge: review_min_lines must be a whole number >= 1, review_risk_paths an object: repo name -> a list of path globs")
-    from . import apiday, askq_phase, autocompact, box, commit_author, ext, helper_quiet, jobunit, localmodel, orch_headsup, overview_watch, pane_scope, resources, small_path, store, store_door_switch, suite_scope, termscroll, traceon, webmachine        # late: they import config
+    from . import apiday, askq_phase, autocompact, box, commit_author, ext, helper_quiet, jobunit, localmodel, orch_headsup, overview_watch, pane_scope, people_config, resources, small_path, store, store_door_switch, suite_scope, termscroll, traceon, webmachine        # late: they import config
     ext.validate_plugins(cfg)
-    for m in (resources, orch_headsup, overview_watch, traceon, store, store_door_switch, box, commit_author, helper_quiet, jobunit, localmodel, small_path, pane_scope, suite_scope, termscroll, webmachine, apiday, autocompact, askq_phase):
+    for m in (people_config, resources, orch_headsup, overview_watch, traceon, store, store_door_switch, box, commit_author, helper_quiet, jobunit, localmodel, small_path, pane_scope, suite_scope, termscroll, webmachine, apiday, autocompact, askq_phase):
         m.check_config(cfg)
     for key in ("worktree_links", "commit_trailers", "finish_exclude", "merge_shortlist", "test_env", "trusted_filters"):
         if not isinstance(cfg[key], list) or not all(isinstance(x, str) for x in cfg[key]):

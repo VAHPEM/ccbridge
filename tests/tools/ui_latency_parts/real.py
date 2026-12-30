@@ -250,7 +250,9 @@ def places(s, tree, o):
     try:
         hands = eyes.Hands(s)
         try:
-            return measure.Places(w, hands)
+            at = measure.Places(w, hands)
+            at.listed(PLANS)                            # the scratch board's list is shorter than the test window's
+            return at
         finally:
             hands.close()
     finally:
@@ -277,7 +279,7 @@ def run(o, results, states, say):
                 b.panes()
                 results.notes += b.notes
             for i, count in enumerate(o.shares):
-                for name, _path in o.trees:
+                for name, _path in measure.in_turn(o.trees, i + 1):
                     b = boards[name]
                     pids, hands = [b.window()], eyes.Hands(s)
 

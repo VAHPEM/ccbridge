@@ -369,7 +369,7 @@ class TestScripts(unittest.TestCase):
         with tempfile.TemporaryDirectory() as scratch:
             top = Path(scratch)
             (top / "bin").mkdir()
-            self.fake(top, "kubectl", 'case "$*" in\n*"get namespace"*jsonpath*) echo true ;;\n*observedGeneration*) echo "1=1 1=1 1=1 1=1" ;;\n'
+            self.fake(top, "kubectl", 'case "$*" in\n*--raw*) echo "{\\"groups\\":[]}" ;;\n*"get namespace"*jsonpath*) echo true ;;\n*observedGeneration*) echo "1=1 1=1 1=1 1=1" ;;\n'
                       '*"get pvc files"*jsonpath*) echo 1Gi ;;\n*"get deployment"*mountPath*) echo /data ;;\n'
                       '*"get pvc files"*) echo "%s" ;;\n*"get cronjob dump-files"*) echo "%s" ;;\n*"get cronjob dump "*) echo "%s" ;;\n'
                       '*"get pvc data-db-0"*) echo "%s" ;;\n*"get statefulset db"*) echo "%s" ;;\n'

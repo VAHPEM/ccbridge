@@ -5,13 +5,14 @@
   "use strict";
   const L = typeof module !== "undefined" && module.exports ? require("./term_base.js") : window.ccbTermParts;
   const RD = typeof module !== "undefined" && module.exports ? require("./board_repo_dialog.js") : window.ccbRepoDialog;
+  const R = typeof module !== "undefined" && module.exports ? require("./redraw.js") : window.ccbRedraw;
   const { REPOS_RETRY_MS, orderRepos, normalizeRepos, GONE_TRIES, validKey, isStr, str, filterRepos, termHash,
     shortPath, renameSeenKey, renameLine, waitText, quietText, runningText, planLabels } = L;
   const NAMES_MS = 10000;              // a plan's name that has not come by then: its place is given to the title
 
   L.parts.push(function (A) {
     const { env } = A;
-    const { S, doc, setDisabled, bNewRepo, api, dropAsk, el, button, main, list } = A;
+    const { S, doc, hold, setDisabled, bNewRepo, api, dropAsk, el, button, main, list } = A;
 
     function retryRepos() {
       if (!S.shown || doc.hidden) return;
@@ -100,77 +101,83 @@
     }
 
     // ---- sidebar
+    let rows = new Map();                                      // repo key -> its row in the list: the same element while it is listed
+    /** The repo as the list has it now: a row outlives the answer it was made from. */
+    const current = (r) => (S.repos || []).find((x) => x.key === r.key) || r;
+    /** A row as it has to look now, made anew; `renderList` patches the one in the list to it. */
+    function rowOf(r, twice) {
+      const on = r.key === S.key;
+      const a = el("a", on ? "trepo on" : "trepo");
+      a.setAttribute("href", termHash(r.key));
+      a.setAttribute("title", r.path || r.name);
+      if (on) a.setAttribute("aria-current", "page");
+      a.setAttribute("data-k", "trepo:" + r.key);
+      const marks = A.marksOf(r.key), named = A.namesOf(r.key);
+      a.append(el("span", "tn", r.name), A.marksEl(marks, named), el("span", twice ? "tp same" : "tp", shortPath(r.path)));
+      const rl = S.renameSeen.has(renameSeenKey(r)) ? null : renameLine(r.rename);
+      const line = (cls, text, tip) => { const x = el("span", cls, text); x.setAttribute("title", tip); a.append(x); };   // the column may cut it: whole on hover
+      if (rl) line(rl[1] ? "trst " + rl[1] : "trst", rl[0], rl[2]);
+      const wt = waitText(S.waiting.get(r.key), named);
+      const qt = quietText(S.quiet.get(r.key));
+      const rt = runningText(S.running.get(r.key));
+      if (wt) line("twait", wt, wt);                             // first
+      if (rt) line("trunning", rt, rt);
+      else if (!wt && qt) line("tquiet " + S.quiet.get(r.key).kind, qt, qt);
+      else if (!wt && !rl) {
+        const any = marks.some((m) => m.word), up = marks.some((m) => m.word && m.word !== "stopped");
+        a.append(el("span", "tidle", !any ? "closed" : up ? "idle" : "stopped"));
+      }
+      a.append(...A.paneLines(marks, named));
+      const w = el("div", "trepow" + (on ? " on" : ""));
+      const del = button("tdel", "", "Move " + r.name + " to the Trash", () => { onDelete(current(r), del); });
+      del.setAttribute("title", "Move to the Trash\u2026");
+      del.setAttribute("data-k", "tdel:" + r.key);
+      const can = el("span", "tcan");                    // the trash can, drawn by board.css
+      can.setAttribute("aria-hidden", "true");
+      del.append(can);
+      w.append(del, a);                                    // beside the link, not in it: its click never opens the repo
+      const acct = A.accountButton(r);
+      if (acct) w.append(acct);
+      if (env.plans) w.append(plansButton(r));
+      return w;
+    }
+    const news = () => { if (S.shown) renderList(); };
+    /** The list as it has to be now. A row that is there already stays the same element, so its hover, tooltip and focus
+     *  stay; during a press in the list all of it waits for the release (redraw.js). */
     function renderList() {
-      const kids = [];
+      if (hold(list, news)) return;
+      const kids = [], next = new Map();
       if (S.newErr) kids.push(el("div", "tempty terr", S.newErr));
       if (S.repos === null) kids.push(el("div", "tempty", S.reposErr || "Loading…"));
       else {
         if (S.reposErr) kids.push(el("div", "tempty terr", S.reposErr));
-        const shown = filterRepos(S.repos, S.q), twice = (r) => S.repos.some((x) => x !== r && x.name === r.name);
+        const shown = filterRepos(S.repos, S.q);
         for (const r of shown) {
-          const on = r.key === S.key;
-          const a = el("a", on ? "trepo on" : "trepo");
-          a.setAttribute("href", termHash(r.key));
-          a.setAttribute("title", r.path || r.name);
-          if (on) a.setAttribute("aria-current", "page");
-          a.setAttribute("data-k", "trepo:" + r.key);
-          const marks = A.marksOf(r.key), named = A.namesOf(r.key);
-          a.append(el("span", "tn", r.name), A.marksEl(marks, named), el("span", twice(r) ? "tp same" : "tp", shortPath(r.path)));
-          const rl = S.renameSeen.has(renameSeenKey(r)) ? null : renameLine(r.rename);
-          if (rl) {
-            const st = el("span", rl[1] ? "trst " + rl[1] : "trst", rl[0]);
-            st.setAttribute("title", rl[2]);
-            a.append(st);
-          }
-          const wt = waitText(S.waiting.get(r.key), named);
-          const qt = quietText(S.quiet.get(r.key));
-          const rt = runningText(S.running.get(r.key));
-          if (wt) { const w = el("span", "twait", wt); w.setAttribute("title", wt); a.append(w); }   // first; cut: whole on hover
-          if (rt) {
-            const run = el("span", "trunning", rt);
-            run.setAttribute("title", rt);                     // the column may cut it
-            a.append(run);
-          } else if (!wt && qt) {
-            const q = el("span", "tquiet " + S.quiet.get(r.key).kind, qt);
-            q.setAttribute("title", qt);                       // the column may cut it
-            a.append(q);
-          } else if (!wt && !rl) {
-            const any = marks.some((m) => m.word), up = marks.some((m) => m.word && m.word !== "stopped");
-            a.append(el("span", "tidle", !any ? "closed" : up ? "idle" : "stopped"));
-          }
-          a.append(...A.paneLines(marks, named));
-          const w = el("div", "trepow" + (on ? " on" : ""));
-          const del = button("tdel", "", "Move " + r.name + " to the Trash", () => { onDelete(r, del); });
-          del.setAttribute("title", "Move to the Trash\u2026");
-          del.setAttribute("data-k", "tdel:" + r.key);
-          const can = el("span", "tcan");                    // the trash can, drawn by board.css
-          can.setAttribute("aria-hidden", "true");
-          del.append(can);
-          w.append(del, a);                                    // beside the link, not in it: its click never opens the repo
-          const acct = A.accountButton(r);
-          if (acct) w.append(acct);
-          if (env.plans) w.append(plansButton(r));
-          kids.push(w);
+          const is = rowOf(r, S.repos.some((x) => x !== r && x.name === r.name)), was = rows.get(r.key);
+          if (was) R.morph(was, is);
+          next.set(r.key, was || is);
+          kids.push(was || is);
           if (S.menu && S.menu.acct === r.key) kids.push(S.menu.box);
         }
         if (!shown.length) kids.push(el("div", "tempty", S.repos.length ? "No repository matches." : "No repositories."));
       }
       if (S.menu && S.menu.acct && !kids.includes(S.menu.box)) A.closeMenu(false);      // its row is filtered out or gone
-      const had = doc.activeElement && doc.activeElement.getAttribute ? doc.activeElement.getAttribute("data-k") : null;
-      list.replaceChildren(...kids);
+      const f = doc.activeElement, had = f && f.getAttribute ? f.getAttribute("data-k") : null;
+      R.place(list, kids);
+      rows = next;
       S.plansSig = plansSig();
       S.marksSig = marksSig();
-      if (had && /^t(plans|repo|del|acct|acct-m):/.test(had)) {       // a badge or a state change re-draws the rows: the focus stays put
+      if (had && /^t(plans|repo|del|acct|acct-m):/.test(had)) {       // a row that had to move lost the focus: it gets it back
         const b = (list.findAll ? list.findAll((e) => e.tagName === "BUTTON" || e.tagName === "A") : Array.from(list.querySelectorAll("button,a")))
           .find((e) => e.getAttribute("data-k") === had);
-        if (b && b.focus) b.focus();
+        if (b && b.focus && doc.activeElement !== b) b.focus();
       }
     }
     /** A repo row's plans button (right edge): the board's plans dialog for that repo (env.plans, board.js), a
      *  badge with its open / running plans. Beside the link: its click never selects the repo nor starts panes. */
     function plansButton(r) {
       const n = plansCount(r);
-      const b = button("tplans", "", "Plans of " + r.name, () => { openPlans(r); });
+      const b = button("tplans", "", "Plans of " + r.name, () => { openPlans(current(r)); });
       b.setAttribute("data-k", "tplans:" + r.key);
       b.setAttribute("title", n ? n + (n === 1 ? " open plan" : " open plans") : "Plans");
       b.setAttribute("aria-haspopup", "dialog");

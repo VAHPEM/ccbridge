@@ -4,7 +4,10 @@ Ana's home with a terminal server of her own. Who calls is the peer's user id, o
 second user id is the name that Ana's client binds its end to, which only `boardsock.peer`, replaced here, looks at.
 
 Run as a program (`two_people.py ROOT`) it is Ana's terminal server. All of it is real, but its Stop all and Pause look at no process of this
-machine and tell no model server anything (`person_child.NoProcesses`): they find the jobs of her home and nothing else."""
+machine and tell no model server anything (`person_child.NoProcesses`): they find the jobs of her home and nothing else.
+
+`two_people.py ROOT core` (`TwoPeople.beside_core`): her server knows that the core has another account, as `corehome.is_person` says it there. What
+is above the process that asks is then the test's to say (`above`), never the place where the suite runs: a session, a job or the merge queue."""
 import json
 import os
 import socket
@@ -20,6 +23,7 @@ from ccbridge import boardpeople, boardsock, jobs, termauth
 
 ROOT = Path(__file__).resolve().parent.parent
 ANA = b"\0ccbtest-ana-"
+ABOVE = "above.txt"                       # in her home: `TwoPeople.above`
 RUNS = """import os, sys, time
 print(1, flush=True)
 end = time.monotonic() + 300
@@ -36,6 +40,7 @@ def pid_of(home, name="term"):
 
 class TwoPeople(ServerBase):
     """Ve's home has the board and everybody's plans, Ana's home her own terminal server, panes, repository and logins."""
+    beside_core = False                                                  # is hers a person's server beside a core with an account of its own?
 
     def setUp(self):
         super().setUp()
@@ -59,7 +64,7 @@ class TwoPeople(ServerBase):
             p.start()
             self.addCleanup(p.stop)
         env = dict(os.environ, CCBRIDGE_HOME=str(self.hers), PYTHONPATH=str(ROOT))
-        p = subprocess.Popen([sys.executable, __file__, str(her_runs)], env=env, cwd=str(ROOT),
+        p = subprocess.Popen([sys.executable, __file__, str(her_runs), *(["core"] if self.beside_core else [])], env=env, cwd=str(ROOT),
                              stdin=subprocess.DEVNULL, start_new_session=True)
         self.addCleanup(lambda: (p.kill(), p.wait()))
         self.addCleanup(stop_all_hosts, self.hers)
@@ -81,6 +86,10 @@ class TwoPeople(ServerBase):
         (d / "meta.json").write_text(json.dumps({"id": d.name, "kind": "shell", "title": who, "status": "running", "created": jobs.now_iso(),
                                                  "created_ts": time.time(), "started_ts": time.time(), "runner_pid": p.pid, "cwd": str(self.tmp)}))
         return d, p
+
+    def above(self, why):
+        """From now on her server (`beside_core`) finds `why` against the process that asks; None: nothing is above it."""
+        (self.hers / ABOVE).write_text(why or "")
 
     def her_connect(self):
         s = socket.socket(socket.AF_UNIX)
@@ -108,16 +117,26 @@ class TwoPeople(ServerBase):
             {"id": "P1", "kind": "problem", "title": question, "status": "done", "source": "human"}]}))
 
 
-def _her_server(root):
+def _above(pid):
+    """In place of `webask.refusal` in her server beside a core."""
+    try:
+        return (Path(os.environ["CCBRIDGE_HOME"]) / ABOVE).read_text() or None
+    except FileNotFoundError:
+        return None
+
+
+def _her_server(root, beside=""):
     import person_child
 
-    from ccbridge import graphserver, pause_ollama, stopall_bg, stopall_safe, term_server
+    from ccbridge import corehome, graphserver, pause_ollama, stopall_bg, stopall_safe, term_server, webask
     person_child._a_persons()                                            # the suite itself may run below a job
     stopall_bg.osl = person_child.NoProcesses()
     pause_ollama.nudge = lambda *a, **k: None
     stopall_safe.spawn_driver = lambda: None
+    if beside:
+        corehome.is_person, webask.refusal = lambda: True, _above
     graphserver.run(term_server.make_handler(root), term_server._loops)
 
 
 if __name__ == "__main__":
-    _her_server(sys.argv[1])
+    _her_server(*sys.argv[1:])

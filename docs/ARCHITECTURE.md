@@ -783,7 +783,8 @@ REQ-16 measured the flow (237 tasks) and cut only waiting, never a check step (C
   between an answer and a spec edit) -> `orchestrator.continue_task`. Each is claimed once in task.json under its flock
   (`auto_review` on the review task; `auto_continue` = the ended job's id on the implementer) before acting, so two
   panes' ticks and a manual `review apply` (its `review.lock`, idempotent per finding) / `task continue` (refused once
-  the job runs; a manual continue also sets `auto_continue` for the job end it continues) give one result (LESSONS
+  the job runs; a manual continue also sets `auto_continue` for the job end it continues, over a claim that no living
+  process holds; `auto` in it: the round had its one try) give one result (LESSONS
   "Automatic actions race with manual ones"). A ledger that says "not yet" is asked again for that job end only after
   `orch_auto.RECHECK` s (a watch ticks every few seconds); any error of one task is its watch line, never the end of the
   tick. A failed action is not retried: its
@@ -1594,6 +1595,9 @@ The full short form of rules that `.claude/rules/` (or CLAUDE.md) states with le
   nobody. A waiting job holds back starts on its own account (its meta; none: `main`); a start counts for the account its repository has now.
 - **`use` frees what only waits.** The only stop follows Ve's own `use`, of the jobs named before the typed word: beacon's record says the limit now, the event is
   younger than the job, looked at again under the job's lock. Not in a pause or Stop all, not when the new account could not start.
+- **A wait that ended** (`accountended`): beacon ends a job whose reset is more than 6 hours away. Its task goes on by the same `use`, with nothing stopped, looked at
+  once more right before the start and claimed on the task, so two presses start one job. It counts until the reset named, else a day, and never after a later proof
+  (a good turn, a probe, a later job that worked to its end, `done` or `needs_human`).
 
 - **The app's change** (`webterm_accounts`, `/api/term/accounts`) is the same function as the command's, `cli_account.switch`. A login may do it only with the mark
   `accounts` in its record. Only the window asks for it (`deskapp.mint`), and only when the strict check held as its process began (`deskapp.is_ve`: later its starter

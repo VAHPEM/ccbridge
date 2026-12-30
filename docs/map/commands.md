@@ -353,6 +353,15 @@ the flock `config.lock` from the read to the replace), `CCBRIDGE_*` env
 - `lost` in what `tell` says: the repositories whose chosen account is not there; an `account_broken` each.
 - Tests `tests/test_account_limits.py`
 
+## `ccbridge/accountended.py`
+
+- a job that ended at its account's usage limit (`usage_limit`, a weekly one) counts for `accountlimit` like one that waits there, until the reset it names, for a day
+  when it names none, and no longer after a later proof (`over`, `last`, `refused`;
+  `proven`: a later job that worked to its end, `done` or `needs_human`); it holds back no start.
+- `claimed`: one press at a time continues its task, none beside a `task continue` at work (the mark `auto_continue` on the task);
+  `on_now`: the board says that the task can go on now, with which account.
+- Tests `tests/test_account_ended.py`
+
 ## `ccbridge/cli_account.py`
 
 - `account list`, `add`, `use`, `remove`;

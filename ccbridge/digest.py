@@ -70,12 +70,14 @@ def usage_limit(run, ended=False, now=None):
     return lim
 
 
-def _limit_of(ev, path):
+def limit_until(ev, path):
+    """The reset (epoch s) that a wait or end event names, or None."""
     def num(x):
         try:
-            return float(x)
-        except (TypeError, ValueError):
+            x = float(x)
+        except (TypeError, ValueError, OverflowError):
             return None
+        return x if abs(x) < 1e11 else None         # nan, inf: no time
     until, secs, ts = num(ev.get("until")), num(ev.get("seconds")), num(ev.get("ts"))
     if until is None and secs is not None:
         if ts is None:
@@ -84,16 +86,24 @@ def _limit_of(ev, path):
             except OSError:
                 ts = None
         until = ts + secs if ts is not None else None
+    return until
+
+
+def _limit_of(ev, path):
+    until = limit_until(ev, path)
     reset = str(ev.get("reset") or "")
     when = " ".join(x for x in (_hm(until) if until else "", f"({reset})" if reset and until else reset) if x)
     return {"until": until, "reset": reset, "when": when}
 
 
 def usage_text(lim, ended=False, task=None):
-    """The board's words for a usage-limit wait (or a run that ended at the limit)."""
+    """The board's words for a usage-limit wait (or a run that ended at the limit; `now_on`: `accountended.on_now`)."""
     when = lim.get("when") if lim else ""
     if not ended:
         return "waiting for the usage limit" + (f", resets {when}" if when else "")
+    if lim and lim.get("now_on"):
+        return ("ended at the usage limit of another Claude account" + (f" (resets {when})" if when else "") + f"; its repository uses {lim['now_on']} now: "
+                f"`ccbridge task continue {task or '<task>'}` lets it go on now with {lim['now_on']}")
     return ("ended at the usage limit" + (f" (resets {when})" if when else "") + f": `ccbridge task continue "
             f"{task or '<task>'}` after the reset resumes it")
 
@@ -212,7 +222,8 @@ def digest_beacon(job, full=False, max_chars=16000):
     if st in jobs.ACTIVE and usage_limit(run):
         out.append("USAGE LIMIT: " + usage_text(usage_limit(run)) + "; new jobs would hit the same limit")
     elif st not in jobs.ACTIVE and (r.get("why") or "").endswith("usage_limit"):
-        out.append("USAGE LIMIT: " + usage_text(usage_limit(run, ended=True), ended=True, task=m.get("task")))
+        from . import accountended
+        out.append("USAGE LIMIT: " + usage_text(accountended.on_now(m.get("repo"), m, usage_limit(run, ended=True)), ended=True, task=m.get("task")))
     for ev in _jsonl_tail(Path(run) / "watch.jsonl", 8):
         if ev.get("event") == "session":
             res, gate = ev.get("result") or {}, ev.get("gate") or {}

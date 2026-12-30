@@ -292,11 +292,51 @@ class Learned(unittest.TestCase):
             measure.Places(w, mock.Mock())
 
 
+class Turns(unittest.TestCase):
+    """Two trees: the load of a machine changes, so neither tree may always be measured first."""
+
+    def options(self, *more):
+        return ui.arguments(["--old", str(ROOT), "--new", str(ROOT), "--panes", "quiet", "--only", "hover", *more])
+
+    def test_ui_latency_order_two_trees_take_turns_in_going_first(self):
+        o, seen = self.options("--rounds", "3", "--samples", "3"), []
+        with mock.patch.object(ui, "Session"), mock.patch.object(ui, "one_round", lambda _o, _s, _r, name, _p, _c, n: seen.append((n, name))):
+            ui.run(o, ui.Results(o))
+        self.assertEqual(seen, [(1, "old"), (1, "new"), (2, "new"), (2, "old"), (3, "old"), (3, "new")])
+
+    def test_ui_latency_order_real_mode_takes_turns_too(self):
+        from ui_latency_parts import real
+        o, seen = self.options("--rounds", "2", "--samples", "2"), []
+        screen = mock.MagicMock()
+        screen.return_value.logical_size.return_value = (2560, 1440, 1.5)
+        with mock.patch.object(real, "refuse"), mock.patch.object(session, "Session", screen), mock.patch.object(real, "places"), \
+                mock.patch.object(real, "Board"), mock.patch.object(real, "end_window"), mock.patch.object(eyes, "Hands"), \
+                mock.patch.object(measure, "Bench"):
+            real.run(o, ui.Results(o), lambda _o, _r, name, _b, _c, n, *_a: seen.append((n, name)), lambda _text: None)
+        self.assertEqual(seen, [(1, "old"), (1, "new"), (2, "new"), (2, "old")])
+
+    def test_ui_latency_order_is_told_in_the_text_and_the_json(self):
+        o = self.options("--rounds", "2", "--samples", "2")
+        r, bench = ui.Results(o), mock.Mock()
+        with mock.patch.object(ui.time, "sleep"), mock.patch.object(ui, "say"):
+            for n, name in ((1, "old"), (1, "new"), (2, "new"), (2, "old")):
+                ui.in_states(o, r, name, bench, 1, n, lambda _on: None, None)
+        self.assertEqual([x["order"] for x in r.doc()["rounds"]], [["old", "new"]] * 2 + [["new", "old"]] * 2)
+        self.assertIn("order of the trees: round 1 old, new; round 2 new, old", ui.text(r))
+        self.assertNotIn("cannot balance", ui.text(r))
+
+    def test_ui_latency_order_one_round_says_it_cannot_balance(self):
+        r = ui.Results(self.options("--rounds", "1"))
+        self.assertIn("one round cannot balance the order", ui.text(r))
+        self.assertNotIn("cannot balance", ui.text(ui.Results(ui.arguments([]))))
+
+
 class Drawn:
     """`eyes.Eyes` of a window whose six panes stand `off` = (right, down) px from where the test window has them; `odd`: how much lower
     the last one is. No status line is there before the click."""
     shown = False
-    off, odd = (0, 0), 0
+    off, odd, fits_at, clock = (0, 0), 0, None, None
+    lost, looked = False, -1.0      # `lost`: the drawing of the fit is not recorded, only a look brings it
 
     def __init__(self, _session, _areas):
         pass
@@ -307,12 +347,17 @@ class Drawn:
     def __exit__(self, *_exc):
         pass
 
+    def look(self):
+        self.looked = self.clock.now
+
     def last(self, _name):
         k = 1.5
         data = bytearray(bytes((13, 10, 10, 255)) * (900 * 450))
         for i, (x, y) in enumerate(MARKS if self.shown else ()):
             r, g, b = fixtures.swatch(3, fixtures.PANES[i])
-            x, y = x + self.off[0], y + self.off[1] + (self.odd if i == 5 else 0)
+            seen = self.looked if self.lost else self.clock and self.clock.now
+            late = i == 5 and not (self.fits_at is not None and seen >= self.fits_at)
+            x, y = x + self.off[0], y + self.off[1] + (self.odd if late else 0)
             for line in range(int(y * k), int((y + 18) * k)):
                 at = (line * 900 + int(x * k)) * 4
                 data[at:at + 150 * 4] = bytes((b, g, r, 255)) * 150
@@ -320,6 +365,20 @@ class Drawn:
 
 
 MARKS = [(20 + 200 * (i % 3), 40 + 120 * (i // 3)) for i in range(6)]
+
+
+class Clock:
+    """Made-up time: a sleep only moves it on."""
+    now = 0.0
+
+    def monotonic(self):
+        return self.now
+
+    def time(self):
+        return self.now
+
+    def sleep(self, seconds):
+        self.now += seconds
 
 
 class Found(unittest.TestCase):
@@ -330,9 +389,10 @@ class Found(unittest.TestCase):
         at.rows = at.buttons = at.cards = [[0, 100, 50, 40]]
         at.title, at.rail, at.pages, at.dialog = [0, 80, 9, 9], {"r": [0, 0, 9, 9]}, {}, [{"name": [0, 100, 9, 9]}]
         at.marks = [{"status": [x, y, 100, 18], "cell": 8} for x, y in MARKS]
-        drawn, hands = type("One", (Drawn,), how), mock.Mock()
+        self.clock = Clock()
+        drawn, hands = type("One", (Drawn,), dict(how, clock=self.clock)), mock.Mock()
         hands.click = lambda *_a: setattr(drawn, "shown", True)
-        with mock.patch.object(eyes, "Eyes", drawn), mock.patch.object(measure.time, "sleep"):
+        with mock.patch.object(eyes, "Eyes", drawn), mock.patch.object(measure, "time", self.clock):
             b = measure.Bench(mock.Mock(logical_size=lambda: (600, 300, 1.5)), hands, at, {})
             b.find()
         return b
@@ -352,6 +412,21 @@ class Found(unittest.TestCase):
     def test_ui_latency_panes_in_another_order_are_told(self):
         with self.assertRaisesRegex(session.Trouble, "otherwise than in the test window"):
             self.bench(odd=12)
+        self.assertGreaterEqual(self.clock.now, 30, "it gave up before it had looked for 30 s")
+        self.assertLess(self.clock.now, 40)
+
+    def test_ui_latency_a_pane_that_is_fitted_late_is_waited_for(self):
+        b = self.bench(off=(4, 20), odd=12, fits_at=12)
+        self.assertEqual({tuple(o) for o in b.off}, {(4.0, 20.0)})
+        self.assertAlmostEqual(b.at.marks[5]["status"][1], MARKS[5][1] + 20, delta=1)
+        self.assertLess(self.clock.now, 20)
+
+
+def test_ui_latency_a_late_fit_whose_drawing_was_lost_is_looked_for():
+    found = Found()
+    b = found.bench(odd=12, fits_at=5, lost=True)
+    assert {tuple(o) for o in b.off} == {(0.0, 0.0)}
+    assert found.clock.now < 10
 
 
 class Screen(eyes.Eyes):

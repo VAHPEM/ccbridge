@@ -35,8 +35,12 @@ def rows():
 
 
 def away():
-    """The ids of the jobs that are `away` (`rows`), whatever they hold: those that run, and those of no task. In one question."""
-    return once("holds.away", lambda: frozenset(r["id"] for r in _rows(store_jobrows.away)))
+    """The ids of the jobs that are `away` (`rows`), whatever they hold: those that run, and those of no task. The jobs' look says it."""
+    from . import store_jobs
+    got = store_jobs.looked()
+    if got and "away" not in got[0]:                    # a core of the version before
+        return once("holds.away", lambda: frozenset(r["id"] for r in _rows(store_jobrows.away)))
+    return frozenset(r["id"] for r in got if r["away"])
 
 
 def _rows(ask, *args):

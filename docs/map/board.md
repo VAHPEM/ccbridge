@@ -11,8 +11,8 @@ The run board's server and page.
 - `state`, `wait`;
 - `request`: one HTTP request, never sent twice, no time limit unless named; when the core has its own account, a person's waits up to `CORE_WAIT` (30 s)
   while nobody listens (`_reach`: nothing was sent yet); `connect`, `state` and `wait` stay as quick as they were;
-- `graphserver._serve` / `BoardServer.finish`: told to end (SIGTERM) while the core has its own account, a server takes its socket away, answers what it has
-  taken (`LAST`, 10 s; a WebSocket holds nobody up) and ends; with one account it ends at once, as ever;
+- `graphserver._heed` / `_serve` / `BoardServer.finish`: told to end (SIGTERM, from before its record is written; `factory update` sends it too)
+  while the core has its own account, a server takes its socket away, answers what it has taken (`LAST`, 10 s; a WebSocket holds nobody up) and ends; with one account it ends at once, as ever;
 - `Stopped` / `NotOwn` = nothing was sent (also when `connect` itself fails with an `OSError`: a dial line that is down), `ConnectionError` / `TimeoutError` = it may have been done;
 - `person(uid)`: the one place that decides who calls.
 - A worker gains nothing: `run` is in `box.SECRET_H` and `worker_sandbox.CCB_NAMES`, `/api/term/*` asks for the login.

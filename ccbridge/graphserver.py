@@ -219,6 +219,7 @@ class BoardServer(http.server.ThreadingHTTPServer):
     address_family = getattr(socket, "AF_UNIX", None)
     request_queue_size = 128
     daemon_threads = True
+    heeds = told = False                          # does SIGTERM let it answer first (`_heed`)? Has it come?
 
     def __init__(self, listening, handler):
         super().__init__(("local", 0), handler, bind_and_activate=False)
@@ -264,8 +265,11 @@ class BoardServer(http.server.ThreadingHTTPServer):
                 self.process_request(request, address)
             except Exception:                                           # no thread to be had: as `socketserver`, it costs this one alone
                 self.shutdown_request(request)
+        self.rest(seconds)
+
+    def rest(self, seconds):
         with self._changed:
-            self._changed.wait_for(lambda: not self._open, seconds)
+            self._changed.wait_for(lambda: not self._open, max(0.0, seconds))
 
     def server_bind(self):
         """Bound by `boardsock.listen`; the inherited one looks up a host name."""
@@ -296,11 +300,18 @@ def _open_socket(handler, listening=None):
     """-> (a `BoardServer` whose record is written, None) or (None, the listening socket so far): the disk is full.
     `boardsock.Busy`: another process serves this home. `boardsock.NotOwn`: this system has no such socket."""
     from . import boardsock
+    srv = None
     try:
         listening = listening or boardsock.listen(handler.socket_name)
+        srv = (handler.server_class or BoardServer)(listening, handler)
+        _heed(srv)                                # before the record: from then on clients send, and the first round of `_serve` may be far
         boardsock.write_record(handler.code, handler.socket_name)
-        return (handler.server_class or BoardServer)(listening, handler), None
+        return srv, None
     except OSError as e:
+        if srv and srv.heeds:
+            signal.signal(signal.SIGTERM, signal.SIG_DFL)
+            if srv.told:                          # this `srv` never serves, so nothing else would end the process
+                os.kill(os.getpid(), signal.SIGTERM)
         _say(f"the {handler.socket_name} server cannot answer yet: {type(e).__name__}: {e}")
         return None, listening
 
@@ -358,21 +369,33 @@ def _until_recorded(handler, listening, sel):
 
 
 SOCKET_RETRY = 5.0
-LAST = 10.0           # s that a server which is told to end gives the requests it has taken
+LAST = 10.0           # s that a server which is told to end gives the requests and changes it has taken
+
+
+def _heed(srv):
+    """SIGTERM ends `srv`'s loop, also one that has not begun, and `_serve` does the rest."""
+    from . import corehome, store_door_end        # noqa: F401 - loaded now: when `_serve` needs it, the checkout may be another version's
+    if not corehome.account() or threading.current_thread() is not threading.main_thread():
+        return
+
+    def told(*_):
+        srv.told = True
+        threading.Thread(target=srv.shutdown, daemon=True).start()      # it waits for the loop, which this thread runs
+    signal.signal(signal.SIGTERM, told)
+    srv.heeds = True
 
 
 def _serve(srv, name):
     """Until the process ends. Where the core has its own account, a unit starts it and each person's program anew while people click
-    (`factory update`): SIGTERM lets the requests under way end first, and then ends the process as it always does."""
-    from . import corehome
-    if not corehome.account() or threading.current_thread() is not threading.main_thread():
-        return srv.serve_forever()
-
-    def told(*_):
-        threading.Thread(target=srv.shutdown, daemon=True).start()      # it waits for the loop, which this thread runs
-    signal.signal(signal.SIGTERM, told)
+    (`factory update`): SIGTERM lets the requests under way end, then the store's door, by which persons' programs answer them, then the process."""
     srv.serve_forever()
-    srv.finish(name, LAST)
+    if not srv.heeds:
+        return
+    from . import store_door_end
+    end = time.monotonic() + LAST
+    srv.finish(name, LAST - store_door_end.share())
+    store_door_end.finish(end - time.monotonic())
+    srv.rest(end - time.monotonic())
     signal.signal(signal.SIGTERM, signal.SIG_DFL)
     os.kill(os.getpid(), signal.SIGTERM)
 

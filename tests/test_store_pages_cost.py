@@ -16,7 +16,7 @@ import store_cluster
 import store_files
 
 from ccbridge import (boardpages, cli_board, orch_base, orch_ident, overview_feed, store, store_board, store_eureka, store_jobs, store_live, store_names,
-                      store_tasks, termpoll, webapi,
+                      store_repos, store_tasks, termpoll, webapi,
                       webruns, webterm, webwriter)
 
 PAGES = ("runs.json", "home.json", "plans.json", "plan/t0000.json", "task/t0001.json", "run/t0000.json", "eureka.json", "map.json?range=today",
@@ -24,7 +24,7 @@ PAGES = ("runs.json", "home.json", "plans.json", "plan/t0000.json", "task/t0001.
 MOST = 25                                   # questions of any page, also the first after a start
 
 
-REPOS = "SELECT key, path, doc FROM repos ORDER BY key"         # asked again by the clock (`repoid.table`), whichever page comes then
+REPOS = store_repos.SEEN                      # asked again by the clock (`repoid.table`), whichever page comes then
 
 
 def board(_root):

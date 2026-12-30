@@ -27,10 +27,10 @@ def documents(ids):
 
 
 def listed():
-    """[{id, version, over, near}] of the jobs on the caller's lists, and of each that runs, whoever's: it takes its slot and its holds.
-    `near`: a round will ask for it."""
+    """[{id, version, over, near, away}] of the jobs on the caller's lists, and of each that runs, whoever's: it takes its slot and its holds.
+    `near`: a round will ask for it. `away`: on none of the caller's lists all the same (`store_holds.away`)."""
     return _viewed("SELECT j.id, j.version, j.ended IS NOT NULL AS over, (j.ended IS NULL OR t.id IS NOT NULL AND t.ended IS NULL OR "
-                   "j.ended > now() - interval '2 days') AS near FROM jobs j LEFT JOIN tasks t ON t.id = j.task_id "
+                   f"j.ended > now() - interval '2 days') AS near, (j.ended IS NULL OR t.id IS NULL) AND {AWAY} AS away FROM jobs j LEFT JOIN tasks t ON t.id = j.task_id "
                    f"WHERE (j.ended IS NULL OR t.id IS NULL OR t.hidden_at IS NULL AND {store_people.sees_sql('t.repo')}) ORDER BY j.id COLLATE \"C\"")
 
 
@@ -88,6 +88,7 @@ def held():
 
 
 def away():
+    """For a caller or a core of the version before, whose `listed` does not say it."""
     return _viewed(f"SELECT j.id FROM jobs j LEFT JOIN tasks t ON t.id = j.task_id WHERE (j.ended IS NULL OR t.id IS NULL) AND {AWAY}")
 
 

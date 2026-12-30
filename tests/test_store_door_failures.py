@@ -1,7 +1,9 @@
 # -*- coding: utf-8 -*-
 """When the door fails (docs/design/STORE.md 3.1 and 3.2): no board, one of another version, a line cut in the middle, a call that hangs, garbage.
 Each gives a plain sentence, and no change is saved twice or by half."""
+import argparse
 import json
+import os
 import socket
 import struct
 import threading
@@ -10,7 +12,8 @@ import time
 import pytest
 
 import door_case
-from ccbridge import boardsock, store, store_door, store_door_client, store_door_switch, store_freeze, store_kv, store_tasks, tasks
+from ccbridge import (boardsock, cli_stopall, corehome, orchestrator, stopall, stopall_safe, store, store_door, store_door_client, store_door_end,
+                      store_door_switch, store_door_wire, store_freeze, store_kv, store_tasks, tasks, watch_round)
 from test_store_door import door                                                # noqa: F401 - a fixture
 
 HELLO = {"door": store_door_client.PROTOCOL, "schema": store.LATEST}
@@ -151,6 +154,105 @@ def test_store_door_failures_a_read_is_asked_again_when_the_core_was_restarted(d
     store_kv.change("ve/n", bump)
     shut(store_door_client._here.sock)
     assert store_kv.read("ve/n") == {"n": 1}
+
+
+@pytest.mark.parametrize("where", ["greeting", "first message"])
+def test_store_door_failures_a_line_cut_before_anything_began_is_opened_again(door, monkeypatch, where):    # noqa: F811
+    """A core that ends closes new lines too (`store_door_end`): nothing was begun, so the change goes to the next one, once."""
+    cut = []
+
+    def cuts(real):
+        def run(*a):
+            if len(cut) < 3:
+                cut.append(1)
+                raise store_door_wire.Cut("the core ends")
+            return real(*a)
+        return run
+    store_kv.change("ve/n", bump)
+    if where == "greeting":
+        store_door_client.drop()
+        monkeypatch.setattr(store_door, "_greet", cuts(store_door._greet))
+    else:
+        monkeypatch.setattr(store_door_end, "first", cuts(store_door_end.first))
+        store_door_client.drop()
+    assert store_kv.change("ve/n", bump) == {"n": 2} and len(cut) == 3 and in_core("ve/n") == {"n": 2}
+    del cut[:]
+    store_door_client.drop()
+    with monkeypatch.context() as c, pytest.raises(store.Down, match="the line was cut"):       # who is in a hurry does not wait
+        c.setattr(store_door_client, "_patience", lambda: 0.0)
+        store_kv.change("ve/n", bump)
+    assert in_core("ve/n") == {"n": 2}
+
+
+def test_store_door_failures_how_long_each_waits_for_the_next_core(monkeypatch):
+    """A person cannot start the core: a command waits as long as a click. A runner has its spool, and a page is in a hurry."""
+    monkeypatch.setattr(corehome, "is_person", lambda: False)
+    assert store_door_client._patience() == store_door_client.WAIT
+    monkeypatch.setattr(corehome, "is_person", lambda: True)
+    assert store_door_client._patience() == boardsock.CORE_WAIT
+    with monkeypatch.context() as c:
+        c.setitem(store_door_client._runner, "pid", os.getpid())
+        assert store_door_client._patience() == store_door_client.WAIT
+    monkeypatch.setattr(watch_round, "hurried", lambda: True)
+    assert store_door_client._patience() == 0.0
+
+
+def test_store_door_failures_a_brake_waits_shortly_and_once(monkeypatch):
+    """Stop all asks many questions, in threads too: a core that is away costs it one short wait. Outside a brake a thread waits its whole time, then only tries."""
+    monkeypatch.setattr(corehome, "is_person", lambda: True)
+    monkeypatch.setattr(store_door_client, "WAIT", 0.3)
+    monkeypatch.setattr(boardsock, "CORE_WAIT", 1.0)
+
+    def ask():
+        began = time.monotonic()
+        with pytest.raises(store.Down):
+            store_door_client._line()
+        return time.monotonic() - began
+
+    def in_a_thread():
+        got = []
+        t = threading.Thread(target=lambda: got.append(ask()))
+        t.start()
+        t.join(20)
+        return got[0]
+    with store_door_switch.brake():
+        assert store_door_client._patience() == 0.3
+        assert ask() >= 0.3 and store_door_client._patience() == 0.0
+        with store_door_switch.brake():
+            pass
+        assert in_a_thread() < 0.3
+    time.sleep(0.35)
+    assert in_a_thread() >= 1.0 and store_door_client._patience() == 1.0               # the other thread's wait is its own
+    assert ask() >= 1.0 and store_door_client._patience() == 0.0
+    time.sleep(0.35)
+    assert store_door_client._patience() == 1.0
+
+
+def test_store_door_failures_the_last_question_of_a_stop_all_waits_no_more(monkeypatch):
+    """The command and the safe stop's driver ask once more when all is stopped, perhaps long after the one short wait: they only try then."""
+    monkeypatch.setattr(corehome, "is_person", lambda: True)
+    monkeypatch.setattr(orchestrator, "refuse_inside_worker", lambda: None)
+    monkeypatch.setattr(store_door_client, "WAIT", 0.2)
+    left = []
+
+    def stops(*a, **k):
+        with store_door_switch.brake(), pytest.raises(store.Down):
+            store_door_client._line()
+        time.sleep(0.3)                                                             # longer than the note of a wait in vain lasts
+        return {"stopped": {}, "errors": []}
+
+    def last(answer):
+        left.append(store_door_client._patience())
+        return answer
+    monkeypatch.setattr(stopall, "stop_all", stops)
+    monkeypatch.setattr(stopall, "line", lambda: last(""))
+    assert cli_stopall.cmd_stop_all(argparse.Namespace(yes=True, now=True, dry_run=False)) == 0
+    monkeypatch.setattr(stopall_safe, "step", stops)
+    monkeypatch.setattr(stopall, "read", lambda: last({"state": "stopped"}))
+    assert stopall_safe.drive() == 0
+    assert left == [0.0, 0.0]
+    time.sleep(0.25)
+    assert store_door_client._patience() == boardsock.CORE_WAIT                     # and the brake has ended
 
 
 # --- a call that hangs ---------------------------------------------------------------------------------------------------------

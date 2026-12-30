@@ -73,6 +73,11 @@ def _seen():
     return kept["jobs"][2]
 
 
+def looked():
+    """The rows of `store_jobrows.listed`: those of the round's look, or asked now."""
+    return _list() if _seen() is None else watch_round.kept()["jobs"][1]
+
+
 def _forget_look():
     (watch_round.kept() or {}).pop("jobs", None)
 

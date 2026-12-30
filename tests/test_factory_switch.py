@@ -717,20 +717,81 @@ def test_factory_switch_backup_folder_that_was_opened_is_shut_again(mb):
     handed_over(m)
     assert "nothing to do" in m.run(*BOTH).stdout
     m.put(owner=dict(m.world()["owner"], **{str(m.right): "anna:anna"}))        # another folder was put there meanwhile
-    assert "LOOK AT" in m.run(*BOTH).stdout
+    p = m.run(*BOTH)
+    assert "LOOK AT" in p.stdout and "as it should be: see" in p.stdout and "nothing to do" not in p.stdout, p.stdout
     m.put(barman_down=True)                                 # then it is handed over, and that is said too
     assert "LOOK AT" in m.run(*BOTH).stdout
     handed_over(m)
 
 
-@pytest.mark.parametrize("folder, group, done", [(0o1770, 0, True), (0o1770, 1, False), (0o770, 0, False), (0o700, 0, False)])
-def test_factory_switch_products_leave_the_folder_shut(tmp_path, folder, group, done):
-    """`deploy/products/admin.sh`, run again after the switch: its step for the folder is done."""
+def test_factory_switch_backup_folder_with_the_setgid_bit_is_shut_for_good(mb):
+    """`chmod 1770` keeps the bit on a folder. Then each run changed it again, and admin.sh, which looks for 1770, did not know it."""
+    m = mb
+    m.backup.chmod(0o2700)
+    assert mode(m.backup) == "0o2700"
+    assert m.run(*BOTH).returncode == 0
+    assert mode(m.backup) == "0o1770"
+    assert "nothing to do" in m.run(*BOTH).stdout
+    assert m.run("--back").returncode == 0
+    assert mode(m.backup) == "0o2700"                       # and it is as it was before
+
+
+def opened(m):
+    m.put(owner=dict(m.world()["owner"], **{str(m.backup): "anna:1001"}))
+    m.backup.chmod(0o700)
+
+
+@pytest.mark.parametrize("what", ["link", "nothing"])
+def test_factory_switch_backup_folder_is_shut_whatever_lies_in_it_round7(mb, what):
+    m = mb
+    assert m.run(*BOTH).returncode == 0
+    opened(m)
+    m.right.rename(m.backup / "away")
+    if what == "link":
+        m.right.symlink_to(m.top / "home" / "anna")
+    for _ in range(2):                                      # the second run finds it shut, and still does not say that all is well
+        p = m.run(*BOTH)
+        assert p.returncode == 0 and "LOOK AT" in p.stdout and "disk" in p.stdout and "nothing to do" not in p.stdout, p.stdout + p.stderr
+        assert owners(m)[""] == "root:1001" and mode(m.backup) == "0o1770"
+    assert "something is not as it should be" in p.stdout
+
+
+def test_factory_switch_backup_folder_that_was_roots_is_put_back_round7(mb):
+    m = mb
+    m.put(owner=dict(m.world()["owner"], **{str(m.backup): "root:root", str(m.right): "anna:anna"}))
+    m.backup.chmod(0o755)
+    assert m.run(*BOTH).returncode == 0
+    opened(m)
+    p = m.run(*BOTH)
+    assert p.returncode == 0 and "LOOK AT" not in p.stdout, p.stdout + p.stderr
+    assert owners(m) == {"": "root:0", "/barman": "factory:factory"} and mode(m.backup) == "0o755"
+    assert "nothing to do" in m.run(*BOTH).stdout
+
+
+def test_factory_switch_backup_late_way_back_breaks_off_inside_chown_round7(mb):
+    """A `chown -R` that does the folder first and then breaks off: the next --back does all of it again."""
+    m = mb
+    assert m.run(*BOTH).returncode == 0
+    shutil.move(m.backup, m.top / "disk")
+    m.put(fail="systemctl daemon-reload")
+    assert m.run("--back").returncode != 0
+    shutil.move(m.top / "disk", m.backup)
+    m.put(fail=f"chown -hR 1001:1001 {m.right}")
+    assert m.run("--back").returncode != 0
+    m.put(fail=None, owner=dict(m.world()["owner"], **{str(m.right): "1001:1001", str(m.right / "store"): "factory:factory"}))
+    p = m.run("--back")
+    assert p.returncode == 0, p.stdout + p.stderr
+    given_back(m)                                           # nothing in it is somebody else's
+
+
+@pytest.mark.parametrize("folder, done", [("1770 0 1001", True), ("1770 1001 1001", False), ("770 0 1001", False), ("755 0 0", False), ("700 1005 1005", True)])
+def test_factory_switch_products_leave_the_folder_shut_round7(tmp_path, folder, done):
+    """`deploy/products/admin.sh`, run again after the switch by the administrator (1005), who is not the first person (1001)."""
     text = (ROOT / "deploy/products/admin.sh").read_text()
-    tmp_path.chmod(folder)
-    head = f"DUMPS={tmp_path} OWNER={os.getuid() + 1} GROUP={tmp_path.stat().st_gid + group}\n"
+    a, u, g = folder.split()
+    stat = f"""stat() {{ local f=${{2//%a/{a}}}; f=${{f//%u/{u}}}; echo "${{f//%g/{g}}}"; }}\n"""
+    head = f"DUMPS={tmp_path} OWNER=1005 GROUP=1005\n" + stat
     p = subprocess.run(["bash", "-c", head + re.search(r"^is_folder\(\).*$", text, re.M)[0] + "\nis_folder"], stdin=subprocess.DEVNULL, timeout=30)
-    tmp_path.chmod(0o700)
     assert (p.returncode == 0) is done
 
 

@@ -43,7 +43,7 @@ CORE=factory
 GROUP=people
 FORBIDDEN="root sudo wheel admin docker libvirt libvirt-qemu kvm lxd incus incus-admin disk shadow"   # who is in one of them is as good as root
 
-DRY= BACK= PAIRS= CHANGED=0
+DRY= BACK= PAIRS= LOOK= CHANGED=0
 HERE=$(cd "$(dirname "$0")" && pwd -P)
 cd /                                # whom we act for may not read the folder we were started in
 
@@ -112,12 +112,19 @@ backup_pass() {
 # Barman's own folder changes hands, nothing beside it. The folder above it is root's meanwhile, open to $FIRST's own group: they go on
 # working in the others there, but cannot put another folder in Barman's place (the server's whole log would go into it). The core
 # is let in by its unit alone, which shows it Barman's folder and none of the others.
-backup_shut() {         # $1: whose own group
-    do_ chown -h "root:$(getent passwd "$1" | cut -d: -f4)" "$BACKUP"
-    do_ chmod 1770 "$BACKUP"
+# A folder that was not $FIRST's before the switch stays as it was then. Every run puts that back when something changed it meanwhile.
+backup_shut() {         # sets its own words: owner, group and mode that $BACKUP must have
+    if [ -f "$STATE/backup" ]; then set -- $(cat "$STATE/backup"); else set -- $(stat -c '%u %g %a' "$BACKUP"); fi      # none yet: a dry run
+    [ "$1" != "$(id -u "$FIRST")" ] || set -- 0 "$(getent passwd "$FIRST" | cut -d: -f4)" 1770
+    [ "$(stat -c '%u %g %a' "$BACKUP")" != "$1 $2 $3" ] || return 0
+    [ "$1" != 0 ] || set -- root "$2" "$3"
+    do_ chown -h "$1:$2" "$BACKUP"
+    do_ chmod ug-s "$BACKUP"            # a mode of digits leaves these bits on a folder: it would never be the one that is asked for
+    do_ chmod "$3" "$BACKUP"
 }
 # Barman's own folder goes to $1 (user:group) with mode $2; the folder above is root's by now. It is root's first, so that its owner can no
-# longer put a link in its place: chmod follows one. It is looked at then, and is the new owner's only when nothing is left to do.
+# longer put a link in its place: chmod follows one. It is looked at then, and goes to the new owner last. Some chown -R do the folder before
+# what is in it (Ubuntu 26.04's), so its owner does not tell whether a hand-over was finished.
 backup_own() {
     do_ chown -h root:root "$BACKUP/barman"
     backup_there || die "$BACKUP/barman was replaced just now and is no plain folder. Look at it, then repeat this command"
@@ -130,18 +137,22 @@ backup_give() {
         CHANGED=$((CHANGED + 1)); say "  note whose $BACKUP was"
         [ -n "$DRY" ] || { echo "$(stat -c '%u %g %a' "$BACKUP") $(stat -c %a "$BACKUP/barman")" >"$STATE/backup.new"; mv "$STATE/backup.new" "$STATE/backup"; }
     fi
-    if [ -n "$DRY" ]; then bu=$(stat -c %u "$BACKUP"); else read -r bu _ <"$STATE/backup"; fi
-    [ "$bu" != "$(id -u "$FIRST")" ] || backup_shut "$FIRST"            # root's own folder stays as it is
+    backup_shut
     backup_own "$CORE:$CORE" 0700
 }
-# After the switch: the folder above is shut again when something opened it meanwhile (an older deploy/products/admin.sh did).
+# In --back: Barman's folder is $1's (user:group) again, with mode $2. The note is written when all that is in it is theirs too.
+backup_return() {
+    backup_shut
+    backup_own "$1" "$2"
+    handed=1; [ -n "$DRY" ] || : >"$STATE/handed"
+}
+# After the switch: the folder above is shut again, whatever lies in it, when something opened it (an older deploy/products/admin.sh did).
 backup_still_shut() {
-    [ -f "$STATE/backup" ] && backup_there || return 0
-    read -r bu _ <"$STATE/backup"
-    [ "$bu" = "$(id -u "$FIRST")" ] || return 0
-    [ "$(stat -c '%u %g %a' "$BACKUP")" = "0 $(getent passwd "$FIRST" | cut -d: -f4) 1770" ] || backup_shut "$FIRST"
+    [ -f "$STATE/backup" ] && [ -d "$BACKUP" ] && [ ! -L "$BACKUP" ] || return 0
+    backup_shut
+    backup_there || return 0                                # said below
     case $(stat -c %U "$BACKUP/barman") in "$CORE"|root) ;; *)       # root's: a hand-over that broke off
-        say "  LOOK AT $BACKUP/barman: it is not $CORE's. While the folder above was open, another one may have been put in its place" ;; esac
+        LOOK=1; say "  LOOK AT $BACKUP/barman: it is not $CORE's. While the folder above was open, another one may have been put in its place" ;; esac
 }
 # The group of $1 is theirs alone: nobody else has it, as their first group or as a further one.
 own_group() {
@@ -212,6 +223,7 @@ check_core() {          # an account `factory` that is there must be the one thi
 back() {
     [ -f "$STATE/owner" ] || die "there is nothing to take back: $STATE/owner is not there"
     read -r first uid gid mode <"$STATE/owner"
+    FIRST=$first
     getent passwd "$first" >/dev/null || die "the account $first is gone"
     server_is_there
     # Before the core was started for the first time nobody but $first can have a task, and there may be no server to ask.
@@ -230,7 +242,7 @@ back() {
     # Each time, also when the folder was $first's again before it broke off: from here on nobody else writes in it.
     do_ chown -h root:root "$STACK"
     do_ chmod 755 "$STACK"
-    handed=
+    handed=; [ ! -f "$STATE/handed" ] || handed=1
     if [ ! -f "$STATE/returned" ]; then
     ids=$([ -n "$DRY" ] || containers)
     [ -z "$ids" ] || do_ docker stop -t 60 $ids
@@ -238,11 +250,9 @@ back() {
     do_ chown -hR "$uid:$gid" "$STACK/data" "$STACK/run"
     [ ! -d "$STACK/dump" ] || [ -n "$(ls -A "$STACK/dump")" ] || do_ rmdir "$STACK/dump"
     [ ! -d "$STACK/dump" ] || do_ chown -hR "$uid:$gid" "$STACK/dump"
-    if [ -f "$STATE/backup" ] && backup_there; then
-        read -r bu _ _ bmode <"$STATE/backup"
-        [ "$bu" != "$uid" ] || backup_shut "$first"
-        backup_own "$uid:$gid" "$bmode"
-        handed=1
+    if [ -z "$handed" ] && [ -f "$STATE/backup" ] && backup_there; then
+        read -r _ _ _ bown <"$STATE/backup"
+        backup_return "$uid:$gid" "$bown"
     fi
     # started by files that root writes here; only then the ones from before come back, which $first may write
     server_files
@@ -262,9 +272,8 @@ back() {
     if [ -f "$STATE/backup" ]; then
         read -r bu bg bmode bown <"$STATE/backup"
         if backup_there; then
-            if [ -z "$handed" ] && [ "$(stat -c %u "$BACKUP/barman")" != "$uid" ]; then     # the disk was away when the server went back
-                [ "$bu" != "$uid" ] || backup_shut "$first"
-                backup_own "$uid:$gid" "$bown"
+            if [ -z "$handed" ]; then                       # the disk was away when the server went back
+                backup_return "$uid:$gid" "$bown"
                 [ ! -f "$STATE/barman" ] || say "  THE BACKUP WAS NOT STARTED: its folder came back only now." \
                     "$first starts it, after \`ccbridge factory move --back\`, with: ccbridge store backup"
             fi
@@ -428,8 +437,9 @@ fi
 # Barman is not needed for anything else: what keeps it from starting is said, and tried again by the next call.
 if [ -f "$STATE/barman" ] && [ -z "$(containers --filter label=com.docker.compose.service=barman)" ]; then WITH_BACKUP=1; fi
 [ -z "$READY" ] || backup_still_shut
-if [ -n "$WITH_BACKUP" ] && ! backup_there; then
-    say "  THE BACKUP WAS NOT STARTED: $BACKUP/barman is not there as a plain folder. When it is, this same command hands it over and starts it"
+if ! backup_there && { [ -n "$WITH_BACKUP" ] || [ -f "$STATE/barman" ] || [ -f "$STATE/backup" ]; }; then
+    LOOK=1; say "  LOOK AT $BACKUP/barman: it is not there as a plain folder. Is the disk not mounted, or was the folder replaced? When it is there, repeat this same command"
+    [ -z "$WITH_BACKUP" ] || say "  THE BACKUP WAS NOT STARTED: that command hands the folder over and starts it"
 elif [ -n "$WITH_BACKUP" ]; then
     [ -z "$READY" ] || backup_give
     backup_start || say "  THE BACKUP WAS NOT STARTED, Docker's message is above. This starts it:" \
@@ -578,6 +588,7 @@ for x in $PAIRS; do
     do_ systemctl restart "user@$(id -u "$a").service"
     [ -n "$DRY" ] || : >"$STATE/people.d/$a"
 done
-if [ "$CHANGED" = 0 ]; then say "nothing to do: all of it is as it should be"
+if [ "$CHANGED$LOOK" = 01 ]; then say "nothing was changed, but something is not as it should be: see LOOK AT above"
+elif [ "$CHANGED" = 0 ]; then say "nothing to do: all of it is as it should be"
 elif [ -n "$DRY" ]; then say "dry run: nothing was changed"
 else say "done. $FIRST looks with: ccbridge factory status"; fi

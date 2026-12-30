@@ -7,9 +7,11 @@ import functools
 import json
 import os
 import threading
+import time
 
-_thread = type("_Thread", (threading.local,), {"core": False})()            # this thread works for the core
+_thread = type("_Thread", (threading.local,), {"core": False, "away": ("", 0.0)})()     # it works for the core; (door, until when it only tries)
 _core, _seen = {}, {"sig": None, "on": False}
+_guard, _brakes = threading.Lock(), {"n": 0, "away": False}
 
 
 def check_config(cfg):
@@ -96,3 +98,43 @@ def refuse_direct():
         from . import store
         raise store.StoreError("with config door=on this process reaches the store only through the core, and here is no function of the door for it: "
                                "nothing was changed")
+
+
+# --- how long a caller waits for a core that is away -------------------------------------------------------------------
+@contextlib.contextmanager
+def brake():
+    """Stop all or pause runs in this process (it stops with threads): it does not wait for the core as a command does, but shortly, and once in all."""
+    with _guard:
+        _brakes["n"] += 1
+    try:
+        yield
+    finally:
+        with _guard:
+            _brakes["n"] -= 1
+            _brakes["away"] = _brakes["away"] and _brakes["n"] > 0
+
+
+def patience(most, short):
+    """`most`, or less for who is in a brake (`short`) or has just waited in vain (0: it only tries), so that many questions do not wait one by one."""
+    from . import boardsock
+    door, until = _thread.away
+    if _brakes["away"] or time.monotonic() < until and door == boardsock.path("door"):
+        return 0.0
+    return min(most, short) if _brakes["n"] else most
+
+
+@contextlib.contextmanager
+def waiting(seconds, short):
+    """-> when the wait for the core ends. One that ended in vain is noted for `short` s, one that did not take any time is not."""
+    from . import boardsock, store
+    end = time.monotonic() + seconds
+    try:
+        yield end
+    except store.Down:
+        if seconds and time.monotonic() >= end:
+            _thread.away = boardsock.path("door"), time.monotonic() + short
+            with _guard:
+                _brakes["away"] = _brakes["n"] > 0
+        raise
+    _thread.away = "", 0.0
+    _brakes["away"] = False

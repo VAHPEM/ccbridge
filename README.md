@@ -1006,6 +1006,13 @@ change, a finding about the other's repo). Workers never send; Ve does not send.
   reads this at its next turn"; with `--from-ve` also that Ve has to type in that pane, unless another background command there wakes it). The message is sent anyway.
 - Delivery: `watch` prints one `msg <from> -> you: ...` line per message, `tick` the unread count (urgent ones in
   full) before the board, `board` an `orchestrators:` line. Store: `~/.ccbridge/orch/` (`orch_comm.py` docstring).
+- **A bare watch wakes a pane only for its own work** (`ccbridge watch` without `--task`, `--plan` or `--req`): the
+  task and merge lines of the tasks it owns; those of a task with no live owner, and other items (requests, goals, stuck
+  panes, recovery) that name no task, only in panes of that task's or item's repository; an item naming a task follows
+  that task. A request or goal that names no task also reaches the pane that opened it. A pane of another repository with
+  the same folder name is not taken for a task's owner while the task's repository has a pane open. Messages, Ve's answers, the next plan to take, orphan plans, pause and error lines still come, and what
+  cannot be read is shown. A line hidden now comes later if its task becomes the pane's. `--all`: every item. App chats,
+  Eureka's pane and the Overview pane see what they saw before.
 - **Heads-ups**: ccbridge itself tells the orchestrators concerned when their work collides, by a system message
   (from `ccbridge`), each once: a queued task waiting for a hold another owner's live job holds (to the waiter: the
   holder, since when, its status line, the waiter's place and when aging lifts it; to the holder too when the waiter

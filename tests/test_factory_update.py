@@ -3,6 +3,7 @@
 stand-ins: what they answer to the core's questions; the store's version is a number here."""
 import json
 import os
+import signal
 
 import pytest
 
@@ -77,7 +78,7 @@ def w(tmp_path, monkeypatch):
     fu._make(first, w.copy)
     fu._link(first)
     monkeypatch.setattr(fu, "_python", w.python)
-    monkeypatch.setattr(fu.os, "_exit", w.end)
+    monkeypatch.setattr(fu.os, "kill", lambda pid, sig: w.end(sig if pid == os.getpid() else None))
     monkeypatch.setattr(store_factory, "version", lambda: w.schema)
     monkeypatch.setattr(store_factory, "wal_position", lambda: "0/16B3748")
     monkeypatch.setattr(factory_core, "dump_folder", lambda: w.home)
@@ -96,7 +97,7 @@ def shut():
 def test_factory_update_without_a_migration(w):
     new = w.merge(5)
     a = w.order("update")
-    assert a["ok"] and fu.running() == new and w.ended == [0] and fu.state()["step"] == "done"
+    assert a["ok"] and fu.running() == new and w.ended == [signal.SIGTERM] and fu.state()["step"] == "done"
     assert (new, "migrate") not in w.ran and not list(w.home.glob("*.dump")) and shut() is None
     a = w.order("update")
     assert a["ok"] and "nothing to do" in a["text"] and len(w.ended) == 1

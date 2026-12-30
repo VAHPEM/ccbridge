@@ -23,7 +23,7 @@ import sys
 import threading
 import time
 
-from . import boardsock, orch_ident, store, store_door_client, store_door_switch, store_door_list, store_door_panes, store_door_rights, store_door_runner, store_door_wire, store_door_worker, store_freeze, store_paused, store_people, store_repos, store_tasks, store_version
+from . import boardsock, orch_ident, store, store_door_client, store_door_switch, store_door_end, store_door_list, store_door_panes, store_door_rights, store_door_runner, store_door_wire, store_door_worker, store_freeze, store_paused, store_people, store_repos, store_tasks, store_version
 from .store_door_wire import Bad, Cut, pack, receive, send, unpack
 
 NAME = "door"
@@ -192,7 +192,7 @@ class _Line:
 
     def serve(self):
         while True:
-            m = self.next()
+            m = store_door_end.first(self.sock, self.next)
             try:
                 store_paused.check(_shut["why"], self.person, self.runner)
                 with _acting(self.uid, self.person, _named(m, self.person)), _connections(self.person):
@@ -382,6 +382,7 @@ def _one_line(sock, uid):
         except Cut:
             pass
         finally:
+            store_door_end.gone(sock)
             sock.close()
             with _guard:
                 _lines[uid] -= 1
@@ -392,6 +393,7 @@ class Door:
 
     def __init__(self):
         self.listening, self.stopped = boardsock.listen(NAME), False
+        store_door_end.begins(self)
         self.thread = threading.Thread(target=self._accept, name="door", daemon=True)
         self.thread.start()
 

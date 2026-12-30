@@ -191,7 +191,7 @@ def test_factory_seams_the_instant_before_the_socket_is_opened_up_counts_from_it
     assert 0.3 <= time.monotonic() - began < 10
 
 
-SLOW_SERVER = """import sys, time
+SLOW_SERVER = """import sys, threading, time
 from ccbridge import graphserver
 
 class S(graphserver.BoardServer):
@@ -208,9 +208,98 @@ class H(graphserver.Handler):
         self.end_headers()
         self.wfile.write(b"{}")
 
+def ended_by_an_update():
+    from ccbridge import factory_update as fu
+    fu.asked, fu.update, fu._put, fu.state = lambda: "update", lambda: "v2 runs", lambda **k: None, lambda: {"step": "link", "n": "1"}
+    sys.stdin.readline()
+    fu.look()
+
+def loops():
+    how = sys.argv[2:]
+    if how == ["slow"]:
+        print("begun", flush=True)
+        time.sleep(3)
+    if how == ["update"]:
+        threading.Thread(target=ended_by_an_update, daemon=True).start()
+
 graphserver.LAST = float(sys.argv[1])
+graphserver.run(H, loops)
+"""
+
+
+@pytest.mark.parametrize("how", ["update", "slow"])
+def test_factory_seams_no_request_is_cut_at_update_or_in_a_start(home, how):
+    """`factory update` ends the core from inside; and a core is told to end when its record is written but it does not serve yet."""
+    switch(home, MINE)
+    p = subprocess.Popen([sys.executable, "-c", SLOW_SERVER, "30", how], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, cwd=str(config.repo_root()),
+                         env=dict(os.environ, PYTHONPATH=str(config.repo_root())))
+    got = []
+
+    def click():
+        try:
+            got.append(boardsock.request("POST", "/1", timeout=30)[0])
+        except ConnectionError as e:
+            got.append(str(e))
+    t = threading.Thread(target=click)
+    try:
+        if how == "slow":
+            assert p.stdout.readline() == "begun\n"
+            with boardsock.connect() as s:                              # it is in the queue: nobody serves yet
+                s.sendall(b"POST /0 HTTP/1.1\r\nHost: x\r\nContent-Length: 0\r\n\r\n")
+                p.send_signal(signal.SIGTERM)
+                s.settimeout(30)
+                got.append(int(s.recv(100).split()[1]))
+        else:
+            boardsock.wait(30)
+            t.start()
+            assert p.stdout.readline() == "in\n"
+            p.stdin.write("\n")
+            p.stdin.flush()
+            t.join(30)
+        assert got == [200] and p.wait(20) == -signal.SIGTERM
+    finally:
+        p.kill()
+        p.wait()
+        p.stdout.close()
+        p.stdin.close()
+
+
+FULL_DISK = """import os, signal, sys
+from ccbridge import boardsock, graphserver
+real, calls = boardsock.write_record, []
+
+def write(*a):
+    calls.append(1)
+    if len(calls) == 1:
+        if sys.argv[1] == "told":
+            os.kill(os.getpid(), signal.SIGTERM)
+        raise OSError(28, "No space left on device")
+    real(*a)
+    print("serves", flush=True)
+
+class H(graphserver.Handler):
+    code = "c"
+
+boardsock.write_record, graphserver.SOCKET_RETRY = write, 0.2
 graphserver.run(H, lambda: None)
 """
+
+
+@pytest.mark.parametrize("how, says", [("told", ""), ("later", "serves\n")])
+def test_factory_seams_a_server_told_to_end_while_its_start_fails_ends(home, how, says):
+    """The disk is full just then: the server that was told is thrown away, and the next try must not serve as if nothing had been said."""
+    switch(home, MINE)
+    p = subprocess.Popen([sys.executable, "-c", FULL_DISK, how], stdout=subprocess.PIPE, text=True, cwd=str(config.repo_root()),
+                         env=dict(os.environ, PYTHONPATH=str(config.repo_root())))
+    try:
+        assert p.stdout.readline() == says
+        if says:
+            p.send_signal(signal.SIGTERM)
+        assert p.wait(20) == -signal.SIGTERM
+    finally:
+        p.kill()
+        p.wait()
+        p.stdout.close()
 
 
 @pytest.mark.parametrize("core, last, right", [(MINE, 30.0, True), (MINE, 0.2, False), ("", 30.0, False)])
@@ -283,7 +372,7 @@ def test_factory_seams_a_request_that_was_written_is_never_sent_again(person):
     finally:
         t.join(15)
         s.close()
-    assert len(took) == 1
+    assert len([x for x in took if x]) == 1                     # "": a connection that asks nothing, as a probe makes
 
 
 def test_factory_seams_a_terminal_server_believes_the_core_alone(home, monkeypatch):

@@ -4,12 +4,11 @@
 
     python3 tests/tools/ui_latency.py                              # everything, panes quiet and printing, 3840x2160 at 150 %
     python3 tests/tools/ui_latency.py --only hover --panes printing --samples 40
-    python3 tests/tools/ui_latency.py --old TREE --new TREE        # two trees in turn, on the same load
+    python3 tests/tools/ui_latency.py --old TREE --new TREE        # two trees in turn; even rounds take new first
     python3 tests/tools/ui_latency.py --set WEBKIT_SKIA_CPU_PAINTING_THREADS=4 --scale 200
     python3 tests/tools/ui_latency.py --real [...]                 # the app's own window; only for an orchestrator
 
-How far --real is proved (runs of 28 Dec 2026, measured to their end): one tree started from an app chat, and two trees in turn started
-from a pane of the run board. Not proved yet: the Eureka page, for which the first run had no data.
+--real is proved, the Eureka page too: measured in many runs on 28 Dec 2026, started from an app chat and from a pane of the run board.
 The floor is measured in the test window only.
 
 Without --real it is a test window: a small WebKitGTK window with the page files of the tree and made-up data, in a headless GNOME
@@ -132,14 +131,15 @@ def words(allowed):
 def arguments(argv=None):
     p = argparse.ArgumentParser(prog="ui_latency.py", description=__doc__.split("\n\n")[0], epilog="Times are in ms.")
     a = p.add_argument
-    a("--real", action="store_true", help="the app's window with a board of a scratch home; refused inside a worker. Runs have "
-                                              "measured to their end (28 Dec 2026): one tree from an app chat, and two trees in turn from "
-                                              "a pane; the Eureka page is not proved yet")
+    a("--real", action="store_true", help="the app's window with a board of a scratch home; refused inside a worker. Proved, "
+                                              "the Eureka page too, in many runs on 28 Dec 2026")
     a("--tree", type=tree, help="the tree whose page is measured (default: this one)")
-    a("--old", type=tree, help="with --new: two trees in turn, a new window for each round")
+    a("--old", type=tree, help="with --new: two trees in turn, a new window for each round; odd rounds measure old "
+                                             "first, even rounds new first")
     a("--new", type=tree)
     a("--samples", type=number(1, 1000, int), default=20, help="of each number, tree and state of the panes (default 20)")
-    a("--rounds", type=number(1, 100, int), help="spread the samples over so many windows (default 1, for two trees 4)")
+    a("--rounds", type=number(1, 100, int), help="spread the samples over so many windows (default 1, for two trees 4; one round "
+                                                      "cannot balance the order of two trees)")
     a("--only", type=words(measure.GROUPS), default=list(measure.GROUPS), metavar="GROUPS", help=",".join(measure.GROUPS))
     a("--panes", type=words(STATES), default=list(STATES), metavar="STATES", help="quiet,printing (default: both)")
     a("--size", type=size, default=(3840, 2160), help="of the screen in its own pixels (default 3840x2160)")
@@ -272,6 +272,8 @@ class Results:
         self.o, self.samples, self.parts, self.busy = o, {}, {}, {}
         self.rounds, self.facts, self.notes, self.left = [], {}, [], None
         self.clicks, self.failed = {}, []               # [state][tree][group][what]: clicks, "opened nothing"; the groups that failed
+        if o.old and o.rounds == 1:
+            self.notes.append("one round cannot balance the order of the trees: old was measured first; --rounds 2 or more does")
 
     def add(self, state, name, got):
         for metric, values in got.items():
@@ -339,7 +341,8 @@ def in_states(o, results, name, bench, count, number_, printing, anew):
         pictured = set()
         printing(state == "printing")
         time.sleep(1.5)
-        begin = {"round": number_, "tree": name, "panes": state, "load": os.getloadavg()[0]}
+        begin = {"round": number_, "order": [n for n, _ in measure.in_turn(o.trees, number_)], "tree": name, "panes": state,
+                 "load": os.getloadavg()[0]}
         had = {m: len(v) for m, v in results.samples.get(state, {}).get(name, {}).items()}
         for group in o.only:
             say("round %d of %d, %s, panes %s: %s (load %.0f)" % (number_, o.rounds, name, state, group, os.getloadavg()[0]))
@@ -407,7 +410,7 @@ def run(o, results):
     try:
         with s:
             for i, count in enumerate(o.shares):
-                for name, path in o.trees:
+                for name, path in measure.in_turn(o.trees, i + 1):
                     one_round(o, s, results, name, path, count, i + 1)
     finally:
         results.left = s.left
@@ -445,6 +448,9 @@ def text(results):
             out += rounds(results, state, names)
         for n in names:
             out += where(results, state, n) + busy(results, state, n)
+    if len(names) > 1 and results.rounds:
+        order = {r["round"]: ", ".join(r["order"]) for r in results.rounds}
+        out += ["", "order of the trees: " + "; ".join("round %d %s" % x for x in sorted(order.items()))]
     out += ["", "load average at each round's start and end:"]
     out += ["  round %(round)d %(tree)s, panes %(panes)s: %(load).0f, %(load_after).0f" % r for r in results.rounds]
     out += lost(results)

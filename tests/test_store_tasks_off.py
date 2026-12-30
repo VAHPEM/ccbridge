@@ -12,7 +12,7 @@ import time
 import pytest
 
 import store_cluster
-from ccbridge import cli, config, repoid, store, store_plans, store_tasks, tasks, watch_round
+from ccbridge import cli, config, repoid, store, store_plans, store_repos, store_tasks, tasks, watch_round
 from test_store_tasks_core import on  # noqa: F401  (`on` is a fixture)
 
 FLOW = """
@@ -171,7 +171,7 @@ def test_store_tasks_off_on_a_poll_costs_the_same_with_more_tasks(asked, tmp_pat
         assert "24 open task(s)" in text
 
 
-@pytest.mark.parametrize("cmd, more", [(("board",), []), (("tick", "--wait", "0", "--no-window"), ["SELECT key, path, doc FROM repos ORDER BY key"])])
+@pytest.mark.parametrize("cmd, more", [(("board",), []), (("tick", "--wait", "0", "--no-window"), [store_repos.SEEN])])
 def test_store_tasks_off_on_the_clock_costs_a_poll_the_list_of_repositories(asked, tmp_path, monkeypatch, cmd, more):
     """Why the test above stops the clock: at each step of `repoid.FRESH` the repositories are read again, one question more in whichever `tick` it
     falls. A page of the board reads them once by itself, whatever the clock says."""

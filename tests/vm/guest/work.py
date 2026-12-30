@@ -255,20 +255,24 @@ def core_again():
         raise Fault("the core did not start anew")
 
 
-def new_version():
-    """A task of the first person changed ccbridge itself: the core takes that version, everybody's commands run from it, and it goes back again."""
+def new_version(until, most=4):
+    """A task of the first person changed ccbridge itself: the core takes that version, everybody's commands run from it, and it goes back again. That
+    once, and up to `most` times while there is time: what is cut when the core is replaced shows only now and then."""
     app = SRV / "app/ccbridge"
     was = app.resolve()
     tid = new("ve", "ccbridge", "", "a new version")
     job_over("ve", tid)
     merge("ve", tid)
-    for word, what in ((["update"], "a new version of ccbridge"), (["update", "--back"], "the version before")):
-        note(what)
-        ccb("ve", "factory", *word, limit=600, check=True)
-        if (app.resolve() == was) != (len(word) == 2):
-            raise Fault(f"{what}: {app} is {app.resolve().name}")
-        for p in PEOPLE:
-            wait(f"{p} works with {what}", lambda p=p: ccb(p, "task", "list").returncode == 0, 90, 2)
+    for n in range(1, most + 1):
+        for word, what in ((["update"], "a new version of ccbridge"), (["update", "--back"], "the version before")):
+            note(f"{what}, time {n}")
+            ccb("ve", "factory", *word, limit=600, check=True)
+            if (app.resolve() == was) != (len(word) == 2):
+                raise Fault(f"{what}: {app} is {app.resolve().name}")
+            for p in PEOPLE:
+                wait(f"{p} works with {what}", lambda p=p: ccb(p, "task", "list").returncode == 0, 90, 2)
+        if time.monotonic() >= until:
+            break
 
 
 def steps(end, seconds):
@@ -282,7 +286,7 @@ def steps(end, seconds):
             (0.5, "the core", None, core_again, None),
             (0.55, "Stop all", "ve", lambda: control("ve", action="stop", mode="now"), lambda: control("ve", action="restart")),
             (0.75, "pause this person", "bo", shut_out, lambda: ccb("ve", "person", "bo", "--continue", check=True)),
-            (0.85, "a new version", None, new_version, None),
+            (0.8, "a new version", None, lambda: new_version(end - 0.1 * seconds), None),
             (0.95, "the core", None, core_again, None)]
     began = end - seconds
     for share, what, person, stop, go in plan:

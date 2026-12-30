@@ -1941,7 +1941,23 @@ Step by step. The first person is `ve`; ACCOUNT is a Linux account.
   author. That hour ran on the tree before its last repairs, and one click in it met a terminal server that was just being replaced (next line). It is run again on the tree that is merged.
 - **While the core starts anew** (3 to 10 s, at each `factory update`) nobody listens, so nothing was sent: a person's command or click waits for it up to 30 s (`boardsock.request`), and the core waits up to 20 s for a person's program, which the
   update replaces, too (`term_start.reach`). A request that was written is never sent again: "may have been done" is said then.
-  A core or a person's program that is told to end first answers the clicks it has taken, for up to 10 s (`graphserver._serve`); only one that takes longer, or a server that is killed, leaves "may have been done".
+  A core or a person's program that is told to end, also by its own `factory update`, first answers the clicks it has taken, for up to 10 s (`graphserver._serve`); only one that takes longer, or a server that is killed, leaves "may have been done".
+- **When the core is replaced**, by `factory update`, its way back or `systemctl restart`: 10 s in all, for the board and then the door. The door goes on while the board still owes answers, because a person's program needs it to
+  give them; its last 3 s are its own. Only a kill, a power cut or work that takes longer than that is cut.
+
+  | way | what happens at the replacement | test |
+  |---|---|---|
+  | a click or command to the board (`boardsock.request`) | taken before: answered. After: it waits up to 30 s for the next core. Written, and the core was killed: never sent again, "may have been done" | `test_factory_seams` (told to end, update) |
+  | a click the board hands to a person's program (`boardforward`) | the same; the core waits up to 20 s for a program that is being replaced, and the door serves that program until the answer is out | `test_factory_seams`, `test_factory_replaced` (needs the door) |
+  | a call or change at the door (`store_door_client`) | begun: it goes on to its end. Not begun: its line is closed, and it goes to the next core, for which a person's command waits up to 30 s, a page not at all | `test_factory_replaced` (20 times), `test_store_door_failures` (cut before anything began) |
+  | a change longer than the time there is | undone whole, "nothing was changed"; the command fails and is repeated by hand | `test_factory_replaced` (hangs) |
+  | the answer to `commit` is lost (a kill) | the next core is asked by the transaction's id; nothing is sent again | `test_store_door_failures` (lost answer) |
+  | anything while an update migrates the store | refused at the door with "an update is under way": not waited for, nothing changed | `test_store_door_failures` (an update shuts the door) |
+  | Stop all and pause (`store_door_switch.brake`) | they do not wait like a command, but 5 s at most, once for all their questions, the last one after the stop too; then they stop everything all the same, and what the store must know waits in a file of the home | `test_store_person_brake` (while the core is away), `test_store_door_failures` (a brake waits shortly; the last question of a Stop all waits no more) |
+  | a job's runner (`store_jobwriter`) | as a change, but it waits 5 s; then the record lies in its spool and is taken in later, once | `test_store_door_runner_*` |
+  | a stream: a pane's WebSocket | closed; the page connects again by itself. The pane has a process of its own and goes on | `test_factory_seams` (a stream holds nobody up) |
+  | the terminal server's line that names its panes (`store_door_panes`) | closed; it connects again each second, and a command from a pane waits up to 3 s for that | `test_store_door_panes` |
+  | the merge queue: its runner, the push, the hand-over of a repository | the runner is a process of its own and goes on. A push that was cut is made again by the next core's loop. So is a hand-over (`factory repo`); was its bundle taken already, the core refuses it and the command is repeated | `test_factory_merge` for the merge and the push; the cut itself: no test |
 - **Broken off:** `factory move` and `switch.sh` are repeated with the same words. Each says at which step it stopped. Before `switch.sh` gives the server away, `ccbridge factory move --back` is enough.
 - **Back:** `sudo sh deploy/factory/switch.sh --back`, then the first person's `ccbridge factory move --back`. Refused once another person has a task; before the core was started for the first time nobody else can have one, so a switch that broke off
   goes back even when the server does not run. Root starts the server with a `.env` and a compose file of its own (user ids, `/backup/postgres/barman`, the first person's `barman.pass` when it is a plain file of theirs) and puts the person's files
@@ -1950,7 +1966,9 @@ Step by step. The first person is `ve`; ACCOUNT is a Linux account.
   Only `barman/` changes hands; what other parts keep beside it (`products/`, `watch/`) stays the first person's, who goes on writing there. `/backup/postgres` itself is `root`'s meanwhile, `1770` with the first person's own group: they reach the
   siblings, but cannot put another folder in the place of `barman/`, into which the whole log of the server goes. So that group must be theirs alone, or the switch is refused. The core is given no way through that folder: its unit shows it an
   empty `/backup/postgres` with `barman/` in it (`TemporaryFileSystem`, `BindPaths`), so it neither lists nor reads the siblings. `--back` puts owner and mode back as `switch.sh` noted them.
-  Something opened that folder again (an older `deploy/products/admin.sh` did, when it was run once more)? `switch.sh` with the same words shuts it, and says so when `barman/` is not the core's any more.
+  A `/backup/postgres` that was not the first person's before the switch stays as it was. `deploy/products/admin.sh` leaves the shut folder alone, whoever runs it.
+  Something opened that folder again (an older `admin.sh` did, when it was run once more)? `switch.sh` with the same words puts owner, group and mode back, whatever lies in it. It says `LOOK AT` when `barman/` is not the core's any more, is missing
+  or is a link (or the disk is not mounted), and does not say then that all is as it should be.
   **The disk is not mounted:** the core and its daily dump do without it. Barman must not be started then. When the disk was mounted only after the core started, `systemctl restart factory` gives the core its view of `barman/`; nothing in the
   core needs it today. `--back` without the disk goes through and prints the commands that hand `barman/` over later; a `--back` that broke off and finds the disk on its repeat hands it over itself.
   A Barman whose image cannot be built or whose container does not start stops neither way: the script says "THE BACKUP WAS NOT STARTED" and the command that starts it; `switch.sh` with the same words tries it again, after `--back` it is

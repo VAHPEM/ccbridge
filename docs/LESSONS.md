@@ -2371,3 +2371,12 @@ Beside "A shared /tmp runs out of inodes, not of bytes" (above); the private one
   (`boot.json`), and a test that compares "before" with "after" turned red. **Rule:** a cheaper way to a state gives the same files; list them.
 - **Trap:** times measured outside the queue's box mislead: `ps` looks at every process of the machine (27 ms among 1,600, 3 ms in the box).
   **Rule:** measure a test in a pid namespace and a /tmp of its own, as the queue runs it.
+
+## Two versions measured always in the same order (28 Dec 2026)
+- **What happened:** the latency tool measured the old tree first and the new one second in every round. On a busy machine the new tree looked four
+  times slower at a hover (101 against 26 ms, 24 samples each); with the order swapped every second run it was faster (23 against 39 ms, 64 each).
+  And one long run that fails at its start or its end loses everything.
+- **Now:** `tests/tools/ui_latency.py` takes old first in odd rounds and new first in even ones; `tests/test_ui_latency.py` (`Turns`). At the start it
+  waits up to 30 s for a pane that is not yet fitted to the window.
+- **Rule:** swap the order; make many short runs and pool their samples; show median, p90 and maximum; measure again before you believe a surprise,
+  in either direction.

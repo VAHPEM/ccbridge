@@ -6,15 +6,15 @@ database connection and read no password: a listed function of a store module (`
   call (`store_door_switch.away`).
 - A task that is a draft is not in the store: its functions run here.
 - What is not listed and still asks for the database fails (`store.open_connection`), it does not go round the door.
-- One line per thread, never kept over a fork. A read is asked once more on a new line when the core was restarted; a change is not
-  (`store_door`: one whose answer was lost is settled by its transaction's id)."""
+- One line per thread, never kept over a fork. What was asked when the core ended is asked again of the next one, but never once
+  `commit` was said: whether that is saved, the transaction's id tells (`store_door`)."""
 import contextlib
 import functools
 import os
 import threading
 import time
 
-from . import store_door_list, store_door_wire
+from . import store_door_list, store_door_switch, store_door_wire
 from .store_door_switch import away
 from .store_door_wire import Bad, Cut, Records, pack, raised, receive, send, unpack
 
@@ -98,8 +98,11 @@ def _connect(wait):
 
 
 def _patience():
-    from . import store, watch_round
-    return 0.0 if watch_round.hurried() else float("inf") if store._local.patience() else WAIT
+    """s to wait for a core that starts anew. A person cannot start it: as long as a click does. A runner has its spool."""
+    from . import boardsock, corehome, store, watch_round
+    if watch_round.hurried() or store._local.patience():
+        return 0.0 if watch_round.hurried() else float("inf")
+    return store_door_switch.patience(boardsock.CORE_WAIT if corehome.is_person() and _runner.get("pid") != os.getpid() else WAIT, WAIT)
 
 
 def _line(fresh=False, wait=None):
@@ -110,8 +113,16 @@ def _line(fresh=False, wait=None):
         drop()
     if _here.sock is not None:
         return _here.sock, False
+    with store_door_switch.waiting(_patience() if wait is None else wait, WAIT) as end:
+        while (got := _greeted(end)) is None:       # it was cut off by a core that just ended: the next one
+            time.sleep(0.05)
+    return got, True
+
+
+def _greeted(end):
+    """A new line whose greeting is done; None: it was cut meanwhile, and `end` is not reached."""
     from . import store
-    s = _connect(_patience() if wait is None else wait)
+    s = _connect(max(0.0, end - time.monotonic()))
     try:
         hello = {"door": PROTOCOL, "schema": store.LATEST}
         send(s, dict(hello, runner=_runner["job"]) if _runner.get("pid") == os.getpid() else hello)
@@ -120,12 +131,14 @@ def _line(fresh=False, wait=None):
             raise raised(m["error"])
     except (Cut, Bad) as e:
         s.close()
+        if isinstance(e, Cut) and not e.slow and time.monotonic() < end:
+            return None
         raise _down(str(e)) from None
     except BaseException:
         s.close()
         raise
     _here.sock, _here.person = s, m.get("person")
-    return s, True
+    return s
 
 
 def _wait():
@@ -135,11 +148,12 @@ def _wait():
 
 def _ask(message):
     """Send one message, return its answer; the error it says is raised. A first one (no block is open) is sent again on a new line when
-    this one was dead: nothing can have been saved without a `commit`."""
+    this one was dead or is cut: nothing can have been saved without a `commit`, and a core that ends begins nothing more (`store_door_end`)."""
     if _here.depth and (_here.lost or _here.pid != os.getpid()):
         raise _down("it ended this change, nothing was changed")
-    for again in (False, True):
-        s, new = _line(fresh=again)
+    end = time.monotonic() + _patience()
+    while True:
+        s, new = _line()
         try:
             send(s, message, most=store_door_wire.ASK)
             m = receive(s, _wait())
@@ -148,8 +162,9 @@ def _ask(message):
             if _here.depth:
                 _here.lost = True
                 raise _down(f"{e} in the middle of a change: nothing was changed", begun=True) from None
-            if new or e.slow:
+            if e.slow or new and time.monotonic() >= end:
                 raise _down(f"{e}, nothing was changed") from None
+            time.sleep(0.05 * new)
             continue
         except TypeError:
             raise
@@ -164,7 +179,6 @@ def _ask(message):
         if "error" in m:
             raise raised(m["error"])
         return m
-    raise AssertionError
 
 
 def _heard(m):
@@ -255,7 +269,7 @@ def _commit(xid):
         if "error" in m:
             raise raised(m["error"])
         return
-    end = time.monotonic() + (WAIT if not store._local.patience() else float("inf"))
+    end = time.monotonic() + max(WAIT, _patience())
     while True:
         try:
             if saved(xid):

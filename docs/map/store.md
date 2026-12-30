@@ -254,13 +254,15 @@ The PostgreSQL store.
 - a change is saved only on the caller's `commit`; a lost answer is settled by the transaction's id, never by sending again.
 - Tests `tests/test_store_door*.py`, on `tests/door_case.py`; `STORE_TESTS_DOOR=1` sends the callers' other store tests through the door
 
-## `ccbridge/store_door_runner.py` / `store_door_panes.py`
+## `ccbridge/store_door_runner.py` / `store_door_panes.py` / `store_door_end.py`
 
 - `store_door_runner`: a job's runner has a line for the one job it runs (pid and start from the kernel) and three functions of its own, `begin`, `fields`, `record`;
 - its other side is `store_jobwriter.RunnerWriter`, which goes the way that the switch says at each step.
+- `store_door_switch.brake`: Stop all and pause wait for a core that is away 5 s at most and once, not 30 s for each question (`patience`, `waiting`);
 - `store_door_panes`: the terminal server tells the core the person's pane hosts on a line that it holds open (`start_loop`);
 - the core looks each one up in `/proc`, and asks for the list before it refuses a caller below an agent's session.
-- Tests `tests/test_store_door_runner_*.py`, `tests/test_store_door_panes.py`
+- `store_door_end`: a core that is told to end lets changes that have begun end, closes the other lines, and callers go on at the next core (STORE.md 5.1, "When the core is replaced").
+- Tests `tests/test_store_door_runner_*.py`, `tests/test_store_door_panes.py`, `tests/test_factory_replaced.py`
 
 ## `ccbridge/store_approvals.py` / `store_schema_approvals.py`
 

@@ -14,6 +14,7 @@ import json
 import os
 import re
 import shutil
+import signal
 import stat
 import subprocess
 import sys
@@ -263,4 +264,5 @@ def look():
         _put(answer={"n": state()["n"], "ok": True, "text": text})
         if state().get("step") == "link":
             print(f"update: {text}; the core starts again", file=sys.stderr, flush=True)
-            os._exit(0)                                     # systemd starts the version that the link names; runners and suites go on
+            os.kill(os.getpid(), signal.SIGTERM)            # the clicks under way get their answer first (`graphserver._serve`); then systemd
+            # starts the version that the link names. Runners and suites go on

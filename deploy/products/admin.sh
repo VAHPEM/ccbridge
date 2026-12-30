@@ -77,8 +77,9 @@ put_file() { not_applied; install -D -m 644 "$1" "$2"; }
 is_text() { [ "$(cat "$2" 2>/dev/null)" = "$3" ]; }            # put_text TO TEXT
 put_text() { not_applied; mkdir -p "$(dirname "$1")"; printf '%s\n' "$2" > "$1"; chmod 644 "$1"; }
 
-# Theirs, or as deploy/factory/switch.sh leaves it: 1770 with their group, so that they work in it and cannot replace the core's backup.
-is_folder() { [ -d "$DUMPS" ] && { [ "$(stat -c %u "$DUMPS")" = "$OWNER" ] || [ "$(stat -c '%a %g' "$DUMPS")" = "1770 $GROUP" ]; }; }
+# The caller's, or as deploy/factory/switch.sh leaves it: root's, 1770 with the first person's group, who works in it and cannot replace the core's
+# backup. The caller is another account then, the administrator's.
+is_folder() { [ -d "$DUMPS" ] && { [ "$(stat -c %u "$DUMPS")" = "$OWNER" ] || [ "$(stat -c '%a %u' "$DUMPS")" = "1770 0" ]; }; }
 put_folder() { install -d -m 700 -o "$OWNER" -g "$GROUP" "$DUMPS"; }
 
 is_line() { grep -qxF -- "$2" "$EXCLUDES"; }                   # put_line LINE

@@ -21,7 +21,7 @@ import subprocess
 import sys
 import time
 
-from . import brake_people, config, tasks
+from . import brake_people, config, store_door_switch, tasks
 
 NAME, LOCK, ON = "pause.json", "pause.lock", "pause-on.lock"
 KINDS = ("jobs", "bg", "merge")                 # in `pause_back`'s order
@@ -350,7 +350,7 @@ def pause(by, words=None, dry_run=False):
     if dry_run:
         found, errors = _find(p, cfg)
         return {"counts": {k: len(found[k]) for k in ("jobs", "merge", "bg")}, "errors": errors, "pause": status()}
-    with stopall._flock(ON):
+    with store_door_switch.brake(), stopall._flock(ON):
         return _pause(p, cfg, by, words)
 
 

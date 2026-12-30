@@ -31,7 +31,7 @@ import os
 import sys
 import time
 
-from . import brake_people, config, launchlog, pause, tasks
+from . import brake_people, config, launchlog, pause, store_door_switch, tasks
 from .stopall_items import KINDS, _add, _count, _empty, _ident, _iso, _key, _kinds, _seq
 
 NAME, LOCK, BUSY = "stopall.json", "stopall.lock", "restartall.lock"
@@ -214,6 +214,7 @@ def _out(p, got, errors, warns, **more):          # notrec: launchd jobs found, 
                  "warnings": warns, "notrec": launchlog.notrec(config.home())}, **more)
 
 
+@store_door_switch.brake()
 def stop_all(by, *, dry_run=False, mode="safe"):
     """-> {"stopped": {jobs, panes, merge, vms, bg}, "errors": [str], "warnings"} (+ "stopping": `stopall_safe.info`
     while a safe stop waits). `mode` "safe" (the default, `stopall_safe`): the lock at once, what is at rest stops now,

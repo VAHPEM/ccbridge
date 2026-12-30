@@ -3,7 +3,7 @@
 Both are the orchestrator's (refused inside a worker); `stop-all` without `--yes` refuses, nothing stopped. Exit 0,
 1 when something failed (each error listed), 2 when an `--adopt` plan was refused (not an orphan). A VM look macOS
 refused (Automation) is a `warning:` line, never a failure."""
-from . import orchestrator, stopall
+from . import orchestrator, stopall, store_door_switch
 from .cli_base import UsageError
 
 
@@ -41,6 +41,7 @@ def _lines(head, got):
     return out
 
 
+@store_door_switch.brake()         # also around the last question, `stopall.line`
 def cmd_stop_all(args):
     orchestrator.refuse_inside_worker()
     if not args.yes:

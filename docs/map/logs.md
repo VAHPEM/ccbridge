@@ -35,6 +35,16 @@
 - asked at the start, and again each round while it is `eureka?` (a failed `ps`).
 - `--once`: exit 0 after the first round that printed (a pane runs it with Bash `run_in_background`, no 30-min Monitor cap, and starts it again per wake).
 
+## `ccbridge/watch_own.py`
+
+- `filter_for(me, cfg, all_t)`: what a factory pane's bare `watch` prints, None for a caller that is no pane;
+- used by `cli_watch._round`, not with `--all` or `--task` / `--plan` / `--req`;
+- task and merge items by `orch_quiet.Owners.whose` (mine / other / free; free: the task's repository);
+- others by the tasks they name, else their `repo` (a REQ or goal also its opener); orphan plans and whatever cannot be read: shown;
+- an owner that runs only in another repository of the same folder name (`orch_owner.pane_repos`): free
+  (the caller's own only while a pane of the task's repository is live).
+- Tests `tests/test_watch_own.py`.
+
 ## `ccbridge/watch_cursor.py`
 
 - what a watch printed: `Memory` (per process: app chats, no pane) or `File` per pane identity (ancestry, never env; an owner's Eureka has no address, so its identity here is real repo path +

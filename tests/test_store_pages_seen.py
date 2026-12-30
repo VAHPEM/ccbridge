@@ -14,7 +14,7 @@ import store_cluster
 from test_store_pages_cost import Asked
 from test_store_pages_same import differ, everything, fill, into_tables, world  # noqa: F401  (world: a fixture)
 
-from ccbridge import boardpages, boardrows, jobs, orch_ident, overview_feed, resources, store, store_live, store_public, tasks, webapi, webwriter
+from ccbridge import boardpages, boardrows, jobs, orch_ident, overview_feed, resources, store, store_holds, store_jobrows, store_live, store_public, tasks, webapi, webwriter
 
 SECRET = "GEHEIM"
 
@@ -220,6 +220,18 @@ def test_store_pages_seen_run_pages_say_why_one_waits(two, more, run):
     if run:
         with mock.patch.object(boardrows, "away_jobs", frozenset):
             assert why() == [True]
+
+
+def test_store_pages_seen_a_core_of_the_version_before_says_what_is_away(two):
+    """Its `listed` has no word `away`: the answer is the same, by a question of its own."""
+    w = two
+    w.shared = None
+    private(w)
+    now = store_holds.away()
+    assert now and all("t-ana" in i for i in now)
+    real = store_jobrows.listed
+    with mock.patch.object(store_jobrows, "listed", lambda: [{k: v for k, v in r.items() if k != "away"} for r in real()]):
+        assert store_holds.away() == now
 
 
 # --- jobs without a task: whose repository each ran in -------------------------------------------------------------------

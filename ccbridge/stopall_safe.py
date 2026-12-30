@@ -24,7 +24,7 @@ import subprocess
 import sys
 import time
 
-from . import config, stopall
+from . import config, stopall, store_door_switch
 
 DRIVE, STEP_S, GIVE_UP_S, TAIL = "stopall.drive.lock", 3.0, 600.0, 4 << 20
 _sleep = time.sleep                             # the clock: `stopall._now` (one clock for deadline and checks)
@@ -144,7 +144,7 @@ def expired(d):
 def step(by=None, *, block=False):
     """One look of the safe stop (module doc). -> "done" (no longer stopping), "waiting", or None (another stepper
     holds the drive lock)."""
-    with driving(block) as mine:
+    with store_door_switch.brake(), driving(block) as mine:
         if not mine:
             return None
         return stopall.safe_step(by)
@@ -164,12 +164,13 @@ def drive():
     """The detached driver's loop: step every STEP_S until no longer stopping (gives up GIVE_UP_S past the deadline:
     the next status read or tick acts then)."""
     while True:
-        try:
-            if step() == "done":
-                return 0
-        except Exception as e:  # noqa: BLE001 - logged; the next step tries again
-            print(f"stopall driver: {type(e).__name__}: {e}", file=sys.stderr, flush=True)
-        d = stopall.read()
+        with store_door_switch.brake():         # one short wait for a core that is away: the step's and the read's
+            try:
+                if step() == "done":
+                    return 0
+            except Exception as e:  # noqa: BLE001 - logged; the next step tries again
+                print(f"stopall driver: {type(e).__name__}: {e}", file=sys.stderr, flush=True)
+            d = stopall.read()
         if d["state"] != "stopping":
             return 0
         ts = (d.get("safe") or {}).get("deadline_ts") if isinstance(d.get("safe"), dict) else None

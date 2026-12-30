@@ -262,8 +262,7 @@ def job_ids():
 
 def live_ids():
     """The jobs without an end, everybody's: each takes a place of the machine."""
-    store_jobs._seen()
-    return [r["id"] for r in (watch_round.kept() or {"jobs": (0, store_jobs._list())})["jobs"][1] if not r["over"]]
+    return [r["id"] for r in store_jobs.looked() if not r["over"]]
 
 
 def away_jobs():

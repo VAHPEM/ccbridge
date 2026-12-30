@@ -215,7 +215,7 @@ Signals on `eureka_items` (keyed by item id + signal, printed once per watch pro
 | `goal:locked` | `G-2: goal_locked: "<title>" (<repo name>): discovery REQs may be created` (research, until a REQ names it) or `...: exit build: plan the Factory tasks directly (no discovery REQ)`; only within 1 day of the lock | Factory |
 
 `event_line` maps kinds `req` / `goal`; `state:waiting_req` returns None (no event, like `state:queued`).
-`watch --task` / `--plan` prints REQ and goal items only for the watched tasks' repos and related REQs.
+`watch --task` / `--plan` prints REQ and goal items only for the watched tasks' repos and related REQs. A factory pane's bare `watch` prints those of the tasks they name, else of its repository, and a REQ or goal naming no task also in its opener's (`watch_own`; `--all`: every one).
 `watch --req REQ-<n>` (repeatable; `3` and `req-3` too; an unknown id: exit 2 before the first round) prints no other
 REQ's lines. Alone: only those REQs' lines and the stuck Eureka pane (7) of a watched open REQ's repo (no task, merge,
 goal, wiring or audit item); exit 0 with one line once every watched REQ is acked or canceled (a failed or rejected one

@@ -195,7 +195,7 @@ def eureka_items(cfg, role="factory", repo=None) -> list:
         if lines:
             items.append({"id": rid, "status": st, "attention": "; ".join(lines.values()), "signals": sorted(lines),
                           "waits_for_finish": False, "lines": lines, "kind": "req", "repo": repoid_now.of(r) or None,
-                          "from_task": r.get("from_task"), "blocks": list(r.get("blocks") or [])})
+                          "from_task": r.get("from_task"), "blocks": list(r.get("blocks") or []), "owner": r.get("owner")})
     return items + (_goal_items() + eureka_pane.wiring_items() if role == "factory" else [])
 
 
@@ -223,5 +223,6 @@ def _goal_items():
             what = "discovery REQs may be created"
         line = f"{gid}: goal_locked: \"{_q(g.get('title'), 50)}\" ({os.path.basename(repoid_now.of(g))}): {what}"
         out.append({"id": gid, "status": "locked", "attention": line, "signals": ["goal:locked"],
-                    "waits_for_finish": False, "lines": {"goal:locked": line}, "kind": "goal", "repo": repoid_now.of(g) or None})
+                    "waits_for_finish": False, "lines": {"goal:locked": line}, "kind": "goal", "repo": repoid_now.of(g) or None,
+                    "owner": g.get("owner")})
     return out

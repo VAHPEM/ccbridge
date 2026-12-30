@@ -142,14 +142,16 @@ def main(argv):
                 fh.write(f"{os.getpid()}\n")
         while after and not os.path.exists(after) and not stop["v"]:
             time.sleep(0.05)
+        result = {"subtype": "success", "cost_usd": 0.5}
+        if why == "usage_limit":        # as the real beacon: the reset is in the session's result, the end does not name it
+            result.update(is_error=True, error_kind="rate_limit", text="You've hit your weekly limit",
+                          reset_at=float(os.environ.get("FAKE_BEACON_UNTIL") or time.time() + 7 * 3600),
+                          reset_text=os.environ.get("FAKE_BEACON_RESET", ""))
         with open(os.path.join(run, "watch.jsonl"), "a") as fh:
-            fh.write(json.dumps({"event": "session", "n": n, "result": {"subtype": "success", "cost_usd": 0.5},
-                                 "gate": {"action": "allow", "why": why}}) + "\n")
+            fh.write(json.dumps({"event": "session", "n": n, "result": result, "gate": {"action": "allow", "why": why},
+                                 "ts": time.time()}) + "\n")
             if why == "usage_limit":
-                until = float(os.environ.get("FAKE_BEACON_UNTIL") or time.time() + 7 * 3600)
-                fh.write(json.dumps({"event": "end", "why": why, "detail": "rate_limit: next attempt in 7.0 h",
-                                     "until": until, "reset": os.environ.get("FAKE_BEACON_RESET", ""),
-                                     "ts": time.time()}) + "\n")
+                fh.write(json.dumps({"event": "end", "why": why, "detail": "Usage limit reached", "ts": time.time()}) + "\n")
         with open(os.path.join(run, "REPORT.md"), "w") as fh:
             fh.write(f"# Report\n{why}\n")
         print(f"[beacon watch] stopped: {why} after 1 session(s). Report: {run}/REPORT.md")

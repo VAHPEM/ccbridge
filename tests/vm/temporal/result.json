@@ -1,0 +1,1028 @@
+{
+ "cases": {
+  "database": {
+   "verdict": "pass",
+   "numbers": {
+    "runs": 1,
+    "passed": 1
+   },
+   "runs": [
+    {
+     "run": "PostgreSQL 18 over the socket",
+     "ok": true,
+     "numbers": {
+      "jobs": 5,
+      "interrupted": 0,
+      "starts": 5,
+      "ended": 5,
+      "lost": 0,
+      "doubled": 0,
+      "wrong_attempts": 0,
+      "workflows_not_completed": 0,
+      "postgres": "18.7 (Debian 18.7-1.pgdg13+5)",
+      "temporal": "1.33.0",
+      "tcp_sockets_of_postgres": 0,
+      "connections_over_the_socket": 41,
+      "tables": 40,
+      "schema": {
+       "temporal": "1.19",
+       "visibility": "1.15"
+      },
+      "folder_as_address_exit": 1,
+      "btree_gin": true
+     },
+     "evidence": "starts.log and ends.log: every attempt once, one end for each job; container without a network, listen_addresses empty; the socket's folder as `connectAttributes.host`. The folder as the address: fails: 2026-12-30T23:45:02.358Z\t\u001b[31mERROR\u001b[0m\tUnable to update SQL schema.\t{\"error\": \"error reading current schema version:no usable database connection found\", \"logging-call-at\": \"/home/runner/work/temporal/temporal/tools/sql/handler.go:53\"}",
+     "recorded": "2026-12-31 06:45"
+    }
+   ],
+   "evidence": "1 of 1 runs passed"
+  },
+  "runner": {
+   "verdict": "pass",
+   "numbers": {
+    "runs": 4,
+    "passed": 4
+   },
+   "runs": [
+    {
+     "run": "24 jobs of 45 s, each runner killed once, 0 to 41 s after its start",
+     "ok": true,
+     "numbers": {
+      "jobs": 24,
+      "interrupted": 24,
+      "starts": 48,
+      "ended": 24,
+      "lost": 0,
+      "doubled": 0,
+      "wrong_attempts": 0,
+      "workflows_not_completed": 0,
+      "noticed_after_s": {
+       "min": 0.1,
+       "median": 1.0,
+       "max": 2.0
+      },
+      "continued_after_s": {
+       "min": 0.3,
+       "median": 1.1,
+       "max": 2.1
+      }
+     },
+     "evidence": "starts.log and ends.log: every attempt once, one end for each job",
+     "recorded": "2026-12-31 06:49"
+    },
+    {
+     "run": "8 jobs, the runner killed in two attempts one after the other",
+     "ok": true,
+     "numbers": {
+      "jobs": 8,
+      "interrupted": 16,
+      "starts": 24,
+      "ended": 8,
+      "lost": 0,
+      "doubled": 0,
+      "wrong_attempts": 0,
+      "workflows_not_completed": 0,
+      "noticed_after_s": {
+       "min": 0.2,
+       "median": 0.7,
+       "max": 1.9
+      },
+      "continued_after_s": {
+       "min": 0.2,
+       "median": 0.7,
+       "max": 1.9
+      }
+     },
+     "evidence": "starts.log and ends.log: every attempt once, one end for each job",
+     "recorded": "2026-12-31 06:49"
+    },
+    {
+     "run": "6 runners killed while Temporal's worker was off for 60 s",
+     "ok": true,
+     "numbers": {
+      "jobs": 6,
+      "interrupted": 6,
+      "starts": 12,
+      "ended": 6,
+      "lost": 0,
+      "doubled": 0,
+      "wrong_attempts": 0,
+      "workflows_not_completed": 0,
+      "noticed_after_s": {
+       "min": 60.3,
+       "median": 60.3,
+       "max": 60.3
+      },
+      "continued_after_s": {
+       "min": 60.3,
+       "median": 60.3,
+       "max": 60.3
+      }
+     },
+     "evidence": "starts.log and ends.log: every attempt once, one end for each job",
+     "recorded": "2026-12-31 06:49"
+    },
+    {
+     "run": "our claim alone: 10 jobs, attempt 1 of each started by 5 callers at once",
+     "ok": true,
+     "numbers": {
+      "jobs": 10,
+      "interrupted": 0,
+      "starts": 10,
+      "ended": 10,
+      "lost": 0,
+      "doubled": 0,
+      "wrong_attempts": 0,
+      "calls": 50
+     },
+     "evidence": "one start each",
+     "recorded": "2026-12-31 06:49"
+    }
+   ],
+   "evidence": "4 of 4 runs passed"
+  },
+  "servers": {
+   "verdict": "pass",
+   "numbers": {
+    "runs": 8,
+    "passed": 8
+   },
+   "runs": [
+    {
+     "run": "kill -9 of temporal, at second 12, restarted by the machine",
+     "ok": true,
+     "numbers": {
+      "jobs": 26,
+      "interrupted": 0,
+      "starts": 26,
+      "ended": 26,
+      "lost": 0,
+      "doubled": 0,
+      "wrong_attempts": 0,
+      "workflows_not_completed": 0,
+      "away_s": 0,
+      "answers_again_after_s": 3.0,
+      "submissions_repeated": 0,
+      "running_at_the_kill": 7,
+      "ended_before": 1,
+      "whole_run_s": 105
+     },
+     "evidence": "starts.log and ends.log: every attempt once, one end for each job",
+     "recorded": "2026-12-31 07:14"
+    },
+    {
+     "run": "kill -9 of postgres, at second 12, restarted by the machine",
+     "ok": true,
+     "numbers": {
+      "jobs": 26,
+      "interrupted": 0,
+      "starts": 26,
+      "ended": 26,
+      "lost": 0,
+      "doubled": 0,
+      "wrong_attempts": 0,
+      "workflows_not_completed": 0,
+      "away_s": 0,
+      "answers_again_after_s": 1.1,
+      "submissions_repeated": 0,
+      "running_at_the_kill": 8,
+      "ended_before": 0,
+      "whole_run_s": 109
+     },
+     "evidence": "starts.log and ends.log: every attempt once, one end for each job",
+     "recorded": "2026-12-31 07:14"
+    },
+    {
+     "run": "kill -9 of temporal, at second 16, restarted by the machine",
+     "ok": true,
+     "numbers": {
+      "jobs": 26,
+      "interrupted": 0,
+      "starts": 26,
+      "ended": 26,
+      "lost": 0,
+      "doubled": 0,
+      "wrong_attempts": 0,
+      "workflows_not_completed": 0,
+      "away_s": 0,
+      "answers_again_after_s": 2.5,
+      "submissions_repeated": 0,
+      "running_at_the_kill": 10,
+      "ended_before": 1,
+      "whole_run_s": 107
+     },
+     "evidence": "starts.log and ends.log: every attempt once, one end for each job",
+     "recorded": "2026-12-31 07:14"
+    },
+    {
+     "run": "kill -9 of postgres, at second 16, restarted by the machine",
+     "ok": true,
+     "numbers": {
+      "jobs": 26,
+      "interrupted": 0,
+      "starts": 26,
+      "ended": 26,
+      "lost": 0,
+      "doubled": 0,
+      "wrong_attempts": 0,
+      "workflows_not_completed": 0,
+      "away_s": 0,
+      "answers_again_after_s": 1.1,
+      "submissions_repeated": 0,
+      "running_at_the_kill": 10,
+      "ended_before": 1,
+      "whole_run_s": 114
+     },
+     "evidence": "starts.log and ends.log: every attempt once, one end for each job",
+     "recorded": "2026-12-31 07:14"
+    },
+    {
+     "run": "kill -9 of temporal, at second 20, restarted by the machine",
+     "ok": true,
+     "numbers": {
+      "jobs": 26,
+      "interrupted": 0,
+      "starts": 26,
+      "ended": 26,
+      "lost": 0,
+      "doubled": 0,
+      "wrong_attempts": 0,
+      "workflows_not_completed": 0,
+      "away_s": 0,
+      "answers_again_after_s": 2.5,
+      "submissions_repeated": 0,
+      "running_at_the_kill": 12,
+      "ended_before": 2,
+      "whole_run_s": 95
+     },
+     "evidence": "starts.log and ends.log: every attempt once, one end for each job",
+     "recorded": "2026-12-31 07:14"
+    },
+    {
+     "run": "kill -9 of postgres, at second 20, restarted by the machine",
+     "ok": true,
+     "numbers": {
+      "jobs": 26,
+      "interrupted": 0,
+      "starts": 26,
+      "ended": 26,
+      "lost": 0,
+      "doubled": 0,
+      "wrong_attempts": 0,
+      "workflows_not_completed": 0,
+      "away_s": 0,
+      "answers_again_after_s": 1.2,
+      "submissions_repeated": 0,
+      "running_at_the_kill": 13,
+      "ended_before": 1,
+      "whole_run_s": 109
+     },
+     "evidence": "starts.log and ends.log: every attempt once, one end for each job",
+     "recorded": "2026-12-31 07:14"
+    },
+    {
+     "run": "kill -9 of temporal, away for 300 s, four runners killed meanwhile",
+     "ok": true,
+     "numbers": {
+      "jobs": 26,
+      "interrupted": 4,
+      "starts": 30,
+      "ended": 26,
+      "lost": 0,
+      "doubled": 0,
+      "wrong_attempts": 0,
+      "workflows_not_completed": 0,
+      "noticed_after_s": {
+       "min": 0.0,
+       "median": 0.8,
+       "max": 1.5
+      },
+      "continued_after_s": {
+       "min": 307.7,
+       "median": 307.7,
+       "max": 307.7
+      },
+      "away_s": 300,
+      "answers_again_after_s": 0.5,
+      "submissions_repeated": 10,
+      "running_at_the_kill": 12,
+      "ended_before": 4,
+      "whole_run_s": 407
+     },
+     "evidence": "starts.log and ends.log: every attempt once, one end for each job",
+     "recorded": "2026-12-31 07:14"
+    },
+    {
+     "run": "kill -9 of postgres, away for 300 s, four runners killed meanwhile",
+     "ok": true,
+     "numbers": {
+      "jobs": 26,
+      "interrupted": 4,
+      "starts": 30,
+      "ended": 26,
+      "lost": 0,
+      "doubled": 0,
+      "wrong_attempts": 0,
+      "workflows_not_completed": 0,
+      "noticed_after_s": {
+       "min": 0.1,
+       "median": 0.8,
+       "max": 1.5
+      },
+      "continued_after_s": {
+       "min": 302.0,
+       "median": 302.5,
+       "max": 303.3
+      },
+      "away_s": 300,
+      "answers_again_after_s": 1.1,
+      "submissions_repeated": 10,
+      "running_at_the_kill": 13,
+      "ended_before": 3,
+      "whole_run_s": 400
+     },
+     "evidence": "starts.log and ends.log: every attempt once, one end for each job",
+     "recorded": "2026-12-31 07:14"
+    }
+   ],
+   "evidence": "8 of 8 runs passed"
+  },
+  "worker": {
+   "verdict": "pass",
+   "numbers": {
+    "runs": 7,
+    "passed": 7
+   },
+   "runs": [
+    {
+     "run": "restart of the worker while 6 jobs run",
+     "ok": true,
+     "numbers": {
+      "jobs": 6,
+      "interrupted": 0,
+      "starts": 6,
+      "ended": 6,
+      "lost": 0,
+      "doubled": 0,
+      "wrong_attempts": 0,
+      "workflows_not_completed": 0,
+      "same_runner": true
+     },
+     "evidence": "starts.log and ends.log: every attempt once, one end for each job",
+     "recorded": "2026-12-31 07:40"
+    },
+    {
+     "run": "restart of the worker while 6 jobs run",
+     "ok": true,
+     "numbers": {
+      "jobs": 6,
+      "interrupted": 0,
+      "starts": 6,
+      "ended": 6,
+      "lost": 0,
+      "doubled": 0,
+      "wrong_attempts": 0,
+      "workflows_not_completed": 0,
+      "same_runner": true
+     },
+     "evidence": "starts.log and ends.log: every attempt once, one end for each job",
+     "recorded": "2026-12-31 07:40"
+    },
+    {
+     "run": "kill -9 of the worker while 6 jobs run",
+     "ok": true,
+     "numbers": {
+      "jobs": 6,
+      "interrupted": 0,
+      "starts": 6,
+      "ended": 6,
+      "lost": 0,
+      "doubled": 0,
+      "wrong_attempts": 0,
+      "workflows_not_completed": 0,
+      "same_runner": true
+     },
+     "evidence": "starts.log and ends.log: every attempt once, one end for each job",
+     "recorded": "2026-12-31 07:40"
+    },
+    {
+     "run": "frozen for 2 minutes, 8 jobs run, no other worker",
+     "ok": true,
+     "numbers": {
+      "jobs": 8,
+      "interrupted": 0,
+      "starts": 8,
+      "ended": 8,
+      "lost": 0,
+      "doubled": 0,
+      "wrong_attempts": 0,
+      "workflows_not_completed": 0,
+      "frozen_s": 120,
+      "activity_attempts_timed_out": 8,
+      "started_at_the_freeze": 8
+     },
+     "evidence": "starts.log and ends.log: every attempt once, one end for each job",
+     "recorded": "2026-12-31 07:40"
+    },
+    {
+     "run": "frozen for 2 minutes, 8 jobs run, a second worker takes over, three runners killed meanwhile",
+     "ok": true,
+     "numbers": {
+      "jobs": 8,
+      "interrupted": 3,
+      "starts": 11,
+      "ended": 8,
+      "lost": 0,
+      "doubled": 0,
+      "wrong_attempts": 0,
+      "workflows_not_completed": 0,
+      "noticed_after_s": {
+       "min": 0.5,
+       "median": 0.5,
+       "max": 8.4
+      },
+      "continued_after_s": {
+       "min": 0.5,
+       "median": 8.5,
+       "max": 10.5
+      },
+      "frozen_s": 120,
+      "activity_attempts_timed_out": 5,
+      "started_at_the_freeze": 8
+     },
+     "evidence": "starts.log and ends.log: every attempt once, one end for each job",
+     "recorded": "2026-12-31 07:40"
+    },
+    {
+     "run": "frozen for 2 minutes, in the middle of 20 starts, a second worker takes over",
+     "ok": true,
+     "numbers": {
+      "jobs": 20,
+      "interrupted": 0,
+      "starts": 20,
+      "ended": 20,
+      "lost": 0,
+      "doubled": 0,
+      "wrong_attempts": 0,
+      "workflows_not_completed": 0,
+      "frozen_s": 120,
+      "activity_attempts_timed_out": 15,
+      "started_at_the_freeze": 7
+     },
+     "evidence": "starts.log and ends.log: every attempt once, one end for each job",
+     "recorded": "2026-12-31 07:40"
+    },
+    {
+     "run": "frozen for 2 minutes, in the middle of 20 starts, no other worker",
+     "ok": true,
+     "numbers": {
+      "jobs": 20,
+      "interrupted": 0,
+      "starts": 20,
+      "ended": 20,
+      "lost": 0,
+      "doubled": 0,
+      "wrong_attempts": 0,
+      "workflows_not_completed": 0,
+      "frozen_s": 120,
+      "activity_attempts_timed_out": 16,
+      "started_at_the_freeze": 10
+     },
+     "evidence": "starts.log and ends.log: every attempt once, one end for each job",
+     "recorded": "2026-12-31 07:40"
+    }
+   ],
+   "evidence": "7 of 7 runs passed"
+  },
+  "reboot": {
+   "verdict": "pass",
+   "numbers": {
+    "runs": 3,
+    "passed": 3
+   },
+   "runs": [
+    {
+     "run": "hard reset 1: running, waiting for a limit, not yet due, just submitted",
+     "ok": true,
+     "numbers": {
+      "jobs": 25,
+      "interrupted": 20,
+      "starts": 45,
+      "ended": 25,
+      "lost": 0,
+      "doubled": 0,
+      "wrong_attempts": 0,
+      "workflows_not_completed": 0,
+      "running_at_the_reset": 10,
+      "waiting_at_the_reset": 10,
+      "just_submitted": 5,
+      "claimed_but_not_started": 0,
+      "continued_after_boot_s": {
+       "min": 30.5,
+       "median": 30.6,
+       "max": 30.6
+      },
+      "login_after_boot_s": 177,
+      "continued_before_any_login": 10
+     },
+     "evidence": "starts.log and ends.log: every attempt once, one end for each job",
+     "recorded": "2026-12-31 08:13"
+    },
+    {
+     "run": "hard reset 2: running, waiting for a limit, not yet due, just submitted",
+     "ok": true,
+     "numbers": {
+      "jobs": 25,
+      "interrupted": 20,
+      "starts": 45,
+      "ended": 25,
+      "lost": 0,
+      "doubled": 0,
+      "wrong_attempts": 0,
+      "workflows_not_completed": 0,
+      "running_at_the_reset": 10,
+      "waiting_at_the_reset": 10,
+      "just_submitted": 5,
+      "claimed_but_not_started": 0,
+      "continued_after_boot_s": {
+       "min": 30.1,
+       "median": 30.1,
+       "max": 30.2
+      },
+      "login_after_boot_s": 178,
+      "continued_before_any_login": 10
+     },
+     "evidence": "starts.log and ends.log: every attempt once, one end for each job",
+     "recorded": "2026-12-31 08:13"
+    },
+    {
+     "run": "hard reset 3: running, waiting for a limit, not yet due, just submitted",
+     "ok": true,
+     "numbers": {
+      "jobs": 25,
+      "interrupted": 20,
+      "starts": 45,
+      "ended": 25,
+      "lost": 0,
+      "doubled": 0,
+      "wrong_attempts": 0,
+      "workflows_not_completed": 0,
+      "running_at_the_reset": 10,
+      "waiting_at_the_reset": 10,
+      "just_submitted": 5,
+      "claimed_but_not_started": 0,
+      "continued_after_boot_s": {
+       "min": 31.6,
+       "median": 31.8,
+       "max": 31.9
+      },
+      "login_after_boot_s": 177,
+      "continued_before_any_login": 10
+     },
+     "evidence": "starts.log and ends.log: every attempt once, one end for each job",
+     "recorded": "2026-12-31 08:13"
+    }
+   ],
+   "evidence": "3 of 3 runs passed"
+  },
+  "limit": {
+   "verdict": "pass",
+   "numbers": {
+    "runs": 3,
+    "passed": 3
+   },
+   "runs": [
+    {
+     "run": "10 jobs, the machine stays on",
+     "ok": true,
+     "numbers": {
+      "jobs": 10,
+      "interrupted": 10,
+      "starts": 20,
+      "ended": 10,
+      "lost": 0,
+      "doubled": 0,
+      "wrong_attempts": 0,
+      "workflows_not_completed": 0,
+      "started_before_T": 0,
+      "continued_after_T_s": {
+       "min": 1.0,
+       "median": 1.1,
+       "max": 1.3
+      }
+     },
+     "evidence": "starts.log and ends.log: every attempt once, one end for each job",
+     "recorded": "2026-12-31 08:55"
+    },
+    {
+     "run": "off 1: 11 jobs, the machine is off when 8 of the limits end",
+     "ok": true,
+     "numbers": {
+      "jobs": 11,
+      "interrupted": 11,
+      "starts": 22,
+      "ended": 11,
+      "lost": 0,
+      "doubled": 0,
+      "wrong_attempts": 0,
+      "workflows_not_completed": 0,
+      "started_before_T": 0,
+      "continued_after_T_s": {
+       "min": 1.0,
+       "median": 43.7,
+       "max": 63.7
+      },
+      "over_while_off": 8,
+      "off_for_s": 229
+     },
+     "evidence": "starts.log and ends.log: every attempt once, one end for each job",
+     "recorded": "2026-12-31 08:55"
+    },
+    {
+     "run": "off 2: 11 jobs, the machine is off when 8 of the limits end",
+     "ok": true,
+     "numbers": {
+      "jobs": 11,
+      "interrupted": 11,
+      "starts": 22,
+      "ended": 11,
+      "lost": 0,
+      "doubled": 0,
+      "wrong_attempts": 0,
+      "workflows_not_completed": 0,
+      "started_before_T": 0,
+      "continued_after_T_s": {
+       "min": 1.0,
+       "median": 43.6,
+       "max": 63.7
+      },
+      "over_while_off": 8,
+      "off_for_s": 229
+     },
+     "evidence": "starts.log and ends.log: every attempt once, one end for each job",
+     "recorded": "2026-12-31 08:55"
+    }
+   ],
+   "evidence": "3 of 3 runs passed"
+  },
+  "access": {
+   "verdict": "pass",
+   "numbers": {
+    "runs": 6,
+    "passed": 6
+   },
+   "runs": [
+    {
+     "run": "the second account, no TLS at all",
+     "ok": true,
+     "numbers": {
+      "operations": 5,
+      "answered": 0
+     },
+     "evidence": "list: RuntimeError: Failed client connect: `get_system_info` call error after connection: Status { code: Unknown, message: \"transport error\"; history: RuntimeError: Failed client connect: `get_system_info` call error after connection: Status { code: Unknown, message: \"transport error\"; start: RuntimeError: Failed client connect: `get_system_info` call error after connection: Status { code: Unknown, message: \"transport error\"; signal: RuntimeError: Failed client connect: `get_system_info` call error after connection: Status { code: Unknown, message: \"transport error\"; stop: RuntimeError: Failed client connect: `get_system_info` call error after connection: Status { code: Unknown, message: \"transport error\"",
+     "recorded": "2026-12-31 08:55"
+    },
+    {
+     "run": "the second account, TLS without a certificate",
+     "ok": true,
+     "numbers": {
+      "operations": 5,
+      "answered": 0
+     },
+     "evidence": "list: RuntimeError: Failed client connect: `get_system_info` call error after connection: Status { code: Cancelled, message: \"operation was ; history: RuntimeError: Failed client connect: `get_system_info` call error after connection: Status { code: Unknown, message: \"transport error\"; start: RuntimeError: Failed client connect: `get_system_info` call error after connection: Status { code: Unknown, message: \"transport error\"; signal: RuntimeError: Failed client connect: `get_system_info` call error after connection: Status { code: Unknown, message: \"transport error\"; stop: RuntimeError: Failed client connect: `get_system_info` call error after connection: Status { code: Unknown, message: \"transport error\"",
+     "recorded": "2026-12-31 08:55"
+    },
+    {
+     "run": "the second account, a certificate of another authority",
+     "ok": true,
+     "numbers": {
+      "operations": 5,
+      "answered": 0
+     },
+     "evidence": "list: RuntimeError: Failed client connect: `get_system_info` call error after connection: Status { code: Cancelled, message: \"operation was ; history: RuntimeError: Failed client connect: `get_system_info` call error after connection: Status { code: Unknown, message: \"transport error\"; start: RuntimeError: Failed client connect: `get_system_info` call error after connection: Status { code: Unknown, message: \"transport error\"; signal: RuntimeError: Failed client connect: `get_system_info` call error after connection: Status { code: Unknown, message: \"transport error\"; stop: RuntimeError: Failed client connect: `get_system_info` call error after connection: Status { code: Unknown, message: \"transport error\"",
+     "recorded": "2026-12-31 08:55"
+    },
+    {
+     "run": "the second account, past Temporal",
+     "ok": true,
+     "numbers": {
+      "tried": 8,
+      "succeeded": 0
+     },
+     "evidence": "read the worker's key: cat: /srv/trial/keys/worker.key: Permission denied; read the server's key: cat: /etc/temporal/keys/front.key: Permission denied; read the server's configuration: cat: /etc/temporal/config/s4.yaml: Permission denied; list the jobs' folders: ls: cannot open file '/srv/trial/jobs': Permission denied; reach the database's socket: PermissionError: [Errno 13] Permission denied; use the container's daemon: permission denied while trying to connect to the docker API at unix:///var/run/docker.sock; kill the runner: kill: (2251): Operation not permitted; stop the service: See system logs and 'systemctl status temporal.service' for details.",
+     "recorded": "2026-12-31 08:55"
+    },
+    {
+     "run": "every port of Temporal, without a certificate",
+     "ok": true,
+     "numbers": {
+      "ports_that_listen": [
+       {
+        "proto": "udp",
+        "port": 323,
+        "for": "this machine only",
+        "process": "chronyd"
+       },
+       {
+        "proto": "udp",
+        "port": 323,
+        "for": "this machine only",
+        "process": "chronyd"
+       },
+       {
+        "proto": "tcp",
+        "port": 42343,
+        "for": "this machine only",
+        "process": "containerd"
+       },
+       {
+        "proto": "tcp",
+        "port": 22,
+        "for": "every address",
+        "process": "sshd"
+       },
+       {
+        "proto": "tcp",
+        "port": 22,
+        "for": "every address",
+        "process": "sshd"
+       },
+       {
+        "proto": "udp",
+        "port": 68,
+        "for": "the network",
+        "process": "systemd-network"
+       },
+       {
+        "proto": "udp",
+        "port": 53,
+        "for": "this machine only",
+        "process": "systemd-resolve"
+       },
+       {
+        "proto": "udp",
+        "port": 53,
+        "for": "this machine only",
+        "process": "systemd-resolve"
+       },
+       {
+        "proto": "tcp",
+        "port": 53,
+        "for": "this machine only",
+        "process": "systemd-resolve"
+       },
+       {
+        "proto": "tcp",
+        "port": 53,
+        "for": "this machine only",
+        "process": "systemd-resolve"
+       },
+       {
+        "proto": "tcp",
+        "port": 6933,
+        "for": "this machine only",
+        "process": "temporal-server"
+       },
+       {
+        "proto": "tcp",
+        "port": 6934,
+        "for": "this machine only",
+        "process": "temporal-server"
+       },
+       {
+        "proto": "tcp",
+        "port": 6935,
+        "for": "this machine only",
+        "process": "temporal-server"
+       },
+       {
+        "proto": "tcp",
+        "port": 6939,
+        "for": "this machine only",
+        "process": "temporal-server"
+       },
+       {
+        "proto": "tcp",
+        "port": 7233,
+        "for": "this machine only",
+        "process": "temporal-server"
+       },
+       {
+        "proto": "tcp",
+        "port": 7234,
+        "for": "this machine only",
+        "process": "temporal-server"
+       },
+       {
+        "proto": "tcp",
+        "port": 7235,
+        "for": "this machine only",
+        "process": "temporal-server"
+       },
+       {
+        "proto": "tcp",
+        "port": 7239,
+        "for": "this machine only",
+        "process": "temporal-server"
+       }
+      ],
+      "temporal_ports": 8,
+      "answered": 0,
+      "asked_for_no_certificate": 0,
+      "beyond_this_machine": 0
+     },
+     "evidence": "no web page, no HTTP port and no metrics port is configured; 6933: {'tls': 'ssl.SSLError: [SSL: TLSV13_ALERT_CERTIFICATE_REQUIRED] tlsv13 alert certificate ', 'plain': 'closed'}; 6934: {'tls': 'ssl.SSLError: [SSL: TLSV13_ALERT_CERTIFICATE_REQUIRED] tlsv13 alert certificate ', 'plain': 'closed'}; 6935: {'tls': 'ssl.SSLError: [SSL: TLSV13_ALERT_CERTIFICATE_REQUIRED] tlsv13 alert certificate ', 'plain': 'closed'}; 6939: {'tls': 'ssl.SSLError: [SSL: TLSV13_ALERT_CERTIFICATE_REQUIRED] tlsv13 alert certificate ', 'plain': 'closed'}; 7233: {'tls': 'ssl.SSLError: [SSL: TLSV13_ALERT_CERTIFICATE_REQUIRED] tlsv13 alert certificate ', 'plain': 'closed'}; 7234: {'tls': 'ssl.SSLError: [SSL: TLSV13_ALERT_CERTIFICATE_REQUIRED] tlsv13 alert certificate ', 'plain': 'closed'}; 7235: {'tls': 'ssl.SSLError: [SSL: TLSV13_ALERT_CERTIFICATE_REQUIRED] tlsv13 alert certificate ', 'plain': 'closed'}; 7239: {'tls': 'ssl.SSLError: [SSL: TLSV13_ALERT_CERTIFICATE_REQUIRED] tlsv13 alert certificate ', 'plain': 'closed'}",
+     "recorded": "2026-12-31 08:55"
+    },
+    {
+     "run": "the control: the worker's own certificate",
+     "ok": true,
+     "numbers": {
+      "operations": 5,
+      "answered": 5,
+      "job_untouched": true
+     },
+     "evidence": "without an authorizer this one certificate may do everything, also stop: {\"list\": \"answered\", \"history\": \"answered\", \"start\": \"answered\", \"signal\": \"answered\", \"stop\": \"answered\"}",
+     "recorded": "2026-12-31 08:55"
+    }
+   ],
+   "evidence": "6 of 6 runs passed"
+  },
+  "cost": {
+   "verdict": "pass",
+   "numbers": {
+    "runs": 4,
+    "passed": 4,
+    "worker_code_lines": 56,
+    "claim_and_runner_code_lines": 96,
+    "new_services": 2,
+    "new_databases": 2,
+    "host_loop_s": 0.162,
+    "certificates_to_renew": 3,
+    "authorities_to_renew": 2
+   },
+   "runs": [
+    {
+     "run": "PostgreSQL alone, for comparison",
+     "ok": true,
+     "numbers": {
+      "minutes": 10.0,
+      "calls_per_s": 0.0,
+      "wal_mb_per_day_extrapolated": 1,
+      "postgres_cpu_s_per_day_extrapolated": 31,
+      "postgres_memory_mb": 6,
+      "postgres_memory_peak_mb": 6,
+      "postgres_memory_with_files_mb": 131,
+      "loop_s": 0.076
+     },
+     "evidence": "Temporal and its worker are off",
+     "recorded": "2026-12-31 10:22"
+    },
+    {
+     "run": "idle with 4 shards",
+     "ok": true,
+     "numbers": {
+      "shards": 4,
+      "minutes": 30.1,
+      "calls_per_s": 3.8,
+      "wal_mb_per_day_extrapolated": 49,
+      "temporal_cpu_s_per_day_extrapolated": 2021,
+      "worker_cpu_s_per_day_extrapolated": 18,
+      "postgres_cpu_s_per_day_extrapolated": 186,
+      "temporal_memory_mb": 114,
+      "worker_memory_mb": 42,
+      "postgres_memory_mb": 90,
+      "temporal_memory_peak_mb": 114,
+      "worker_memory_peak_mb": 42,
+      "postgres_memory_peak_mb": 90,
+      "temporal_memory_with_files_mb": 115,
+      "worker_memory_with_files_mb": 42,
+      "postgres_memory_with_files_mb": 216
+     },
+     "evidence": "one server process, one worker, no job; processor time from the control groups, calls from pg_stat_statements",
+     "recorded": "2026-12-31 10:22"
+    },
+    {
+     "run": "1,000 finished jobs",
+     "ok": true,
+     "numbers": {
+      "jobs": 1000,
+      "interrupted": 0,
+      "starts": 1000,
+      "ended": 1000,
+      "lost": 0,
+      "doubled": 0,
+      "wrong_attempts": 0,
+      "workflows_not_completed": 0,
+      "disk_before_mb": 45.5,
+      "disk_after_mb": 114.7,
+      "disk_after_vacuum_full_mb": 43.6,
+      "wal_mb": 118,
+      "calls": 89490,
+      "seconds": 75
+     },
+     "evidence": "starts.log and ends.log: every attempt once, one end for each job",
+     "recorded": "2026-12-31 10:22"
+    },
+    {
+     "run": "idle with 512 shards",
+     "ok": true,
+     "numbers": {
+      "shards": 512,
+      "minutes": 30.1,
+      "calls_per_s": 15.6,
+      "wal_mb_per_day_extrapolated": 131,
+      "temporal_cpu_s_per_day_extrapolated": 5129,
+      "worker_cpu_s_per_day_extrapolated": 25,
+      "postgres_cpu_s_per_day_extrapolated": 870,
+      "temporal_memory_mb": 258,
+      "worker_memory_mb": 41,
+      "postgres_memory_mb": 97,
+      "temporal_memory_peak_mb": 259,
+      "worker_memory_peak_mb": 41,
+      "postgres_memory_peak_mb": 97,
+      "temporal_memory_with_files_mb": 258,
+      "worker_memory_with_files_mb": 41,
+      "postgres_memory_with_files_mb": 498
+     },
+     "evidence": "one server process, one worker, no job; processor time from the control groups, calls from pg_stat_statements",
+     "recorded": "2026-12-31 10:22"
+    }
+   ],
+   "evidence": "4 of 4 runs passed"
+  },
+  "alternative": {
+   "verdict": "pass",
+   "numbers": {
+    "runs": 5,
+    "passed": 5
+   },
+   "runs": [
+    {
+     "run": "runner: a runner dies, the machine stays on",
+     "ok": true,
+     "numbers": {
+      "covered": "needs lines",
+      "lines_needed": 90
+     },
+     "evidence": "`lost_before` and `interrupted_before` both compare with the boot, so a job lost without a restart keeps an attention line only. Needed: the same test without the boot (status lost, its process gone, a grace time after the start), a cap that is not counted per boot, and a timer that calls the pass without an open orchestrator. The claim per lost job and the logged continue are there. ccbridge/recover.py:10, ccbridge/recover_jobs.py:58, ccbridge/recover_jobs.py:201, ccbridge/recover.py:147",
+     "recorded": "2026-12-31 10:22"
+    },
+    {
+     "run": "servers: the database is away, or the pass itself is killed",
+     "ok": true,
+     "numbers": {
+      "covered": "needs lines",
+      "lines_needed": 25
+     },
+     "evidence": "No server of its own can die. Without an answer from the store no job is judged and the next pass looks again: covered today. Not covered: a pass killed after its claim and before the new job exists; the next pass finds the claim and calls the job `claimed` for good, so it is lost, never doubled. Needed: a claim without a result whose pid is gone, and no newer job of that task, is taken again. ccbridge/recover.py:177, ccbridge/recover_jobs.py:144, ccbridge/recover_jobs.py:206",
+     "recorded": "2026-12-31 10:22"
+    },
+    {
+     "run": "worker: the supervisor is restarted or frozen while a job runs",
+     "ok": true,
+     "numbers": {
+      "covered": "today",
+      "lines_needed": 0
+     },
+     "evidence": "The runner is detached and no supervisor holds it. A pass holds `recover.lock`, which the kernel frees when it dies; a frozen pass keeps the lock, so nothing else starts and nothing doubles, but recovery stands still until it wakes. Before the start the claim and the task's last job are looked at again. ccbridge/jobs.py:334, ccbridge/recover.py:109, ccbridge/recover_jobs.py:229",
+     "recorded": "2026-12-31 10:22"
+    },
+    {
+     "run": "reboot: a hard reset with jobs running and waiting",
+     "ok": true,
+     "numbers": {
+      "covered": "needs lines",
+      "lines_needed": 15
+     },
+     "evidence": "Running jobs: covered today, claimed once, also without a sign-in when lingering is on (the board starts the pass). A second loss in a row is capped on purpose. Queued tasks start only in a round of `tick` or `watch`, which needs an open orchestrator: the same timer has to run that round. ccbridge/graphserver.py:420, ccbridge/person_runner.py:42, ccbridge/autostart_linux.py:98, ccbridge/config.py:104, ccbridge/cli_watch.py:9",
+     "recorded": "2026-12-31 10:22"
+    },
+    {
+     "run": "limit: a job ended at the usage limit, over at T, also with the machine off at T",
+     "ok": true,
+     "numbers": {
+      "covered": "needs lines",
+      "lines_needed": 70
+     },
+     "evidence": "A short limit is waited for by the live job itself, and a reboot in that time is the case above. A job that ENDED at a limit is continued only after `account use`; nothing looks at T. The reset time is already read from the job's record. Needed: the timer takes such a last job once T is past, with the same claim; T is compared with the clock, so a machine that was off at T changes nothing. ccbridge/accountended.py:13, ccbridge/accountended.py:60, ccbridge/accountlimit.py:10",
+     "recorded": "2026-12-31 10:22"
+    }
+   ],
+   "evidence": "5 of 5 runs passed"
+  }
+ },
+ "sha256": "0f68395633b2f8fee039e678cc591333ab9b1ba90481be1deef0fe03dc66e0d5",
+ "date": "2026-12-31",
+ "releases": {
+  "temporal": "1.33.0",
+  "temporalio (Python)": "1.38.0",
+  "postgres": "18.7 (image postgres:18.7-trixie)",
+  "machine": "ubuntu-26.04-server-cloudimg-amd64.img"
+ },
+ "machine": {
+  "cpus": 8,
+  "memory_mb": 12288,
+  "kvm": true
+ }
+}

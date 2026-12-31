@@ -26,6 +26,10 @@ A new lesson goes into the section of the same subject in `docs/LESSONS.md`; a n
 - **Showed up:** a test that starts a stray process was red in every worker and green in the merge suite: a worker lives in its job's systemd unit,
   so all it starts is in that unit, and the sweep leaves it there. It looked unsteady; it was the place.
 - **Rule:** red in every round is not a load flake: run it alone first. A test about strays sets its own unit aside (`tests/test_board_ratelimit.py`, `NO_UNIT`).
+- **Trap:** a test that listens on a fixed port inside the kernel's range for outgoing connections
+  (`net.ipv4.ip_local_port_range`) fails by chance with "Address already in use".
+- **Rule:** reserve the port in the test machine (`net.ipv4.ip_local_reserved_ports`) or let the kernel choose (port 0).
+  Do not repeat the case until it passes.
 
 ## Timing tests under CPU load
 - **Rule: `python3 tests/steady.py FILE...` on every test file you add or change that waits, starts processes or counts.** It runs
@@ -488,6 +492,11 @@ Gone since 26 Dec 2026: the board on a Mac, its LaunchAgent and the port. The ru
 - **Trap:** answering a question and then `task continue`, expecting the worker to act on the answer.
 - **Showed up:** `task continue` refused with "nothing left for the worker".
 - **Rule:** add a problem (`ccbridge problem add`) to give the worker the work.
+- **Trap:** remaining problems that are all `blocked` (not `todo`): `task continue` starts a job that ends at once with
+  `no_open_problems`, and the digest line says "all problems settled; check the work, then `ccbridge task finish`"
+  although a problem is blocked.
+- **Rule:** `ccbridge reopen <task> <node> --why ...`, then `task continue`; a new defect: `ccbridge problem add` first.
+  Nothing prevents the trap yet.
 
 ## Whoever reads a plan's links knows that a step may have several tasks
 - **Trap:** reading `links[step]` as one task id; it is text for one task and a list for several.

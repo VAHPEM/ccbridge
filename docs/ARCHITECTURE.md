@@ -565,7 +565,7 @@ commits' merge (review round 2, F1: no second set of file rules).
   None or the reason a task waits for its orchestrator; an error or something unreadable is a reason. All must hold: the last job
   ended by itself, every problem done, nothing open, not waiting for Ve; no check accepted by hand or allowed to pass before the work
   (task.json `allow_passing`, a list; absent: it waits); an independent review is closed and saw the own patch as it is now
-  (`merge_own.unseen`: file by file, lines in order; main merged in is not the task's, a side branch is), at most 3 rounds; no
+  (`merge_own.unseen`: file by file, lines in order; main merged in is not the task's, a side branch is), at most 3 rounds (or `review_rounds_max` of its WORKFLOW.md); no
   finding above low without a problem or a skip, over all rounds; no file on a risk path (`review_risk_paths` and `MERGE_RISK`,
   `*.md` and `.claude/` too) in what finish would commit against the own base; a queue, a suite and a risk list; no `hold_merge`,
   untrusted, lab, token-audit, short-path or REQ task; no Pause, Stop all or usage block, no command by hand since; a problem
@@ -686,6 +686,24 @@ commits' merge (review round 2, F1: no second set of file rules).
 - **Skips because of the box** carry one mark (`tests/box_hides.py`); a file that has one and is not on the list fails in the box, also
   one that skips as a whole while it is collected (counted as one). The suite prints "skipped because of the box: N", in a box also for 0;
   `merge status` shows it with the numbers of the last batches, and none when the last suite did not say it.
+
+## WORKFLOW.md (a repository's own settings)
+
+`workflow_file` reads the front matter of the `WORKFLOW.md` at a repository's top. README "WORKFLOW.md" has the keys; the invariants:
+- **Only the commit at HEAD of the first clone counts** (`git cat-file`, kept per commit): a worker's edit, in its worktree or in the checkout,
+  cannot loosen the review of that same work. The file is in `MERGE_RISK` and in `approval_paths.GUARDS`, and `review_need.measure` counts it as
+  a risk path although it is `*.md`.
+- **Order**: a `false` in the configuration (`merge_queue`, `auto_round`), the file's key, the configuration, the key's default.
+- **Refused whole**: an unknown key, a wrong value, anything the reader does not know for certain. Then the configuration counts, and
+  `board_items` has one line per repository. Nothing in the module raises.
+- **Never outside the box**: `suite` is empty while the box is off, and the command is a `Boxed` string, which `mergeq_patch._suite` refuses to start
+  when the box was switched off after the command was chosen.
+- **Untrusted and lab work** is decided before the file is asked (`model_table.restricted` in `pick`); Mast and billing never ask it.
+- **Rounds**: `rounds_over` counts as `merge_rule` does (trees of closed reviews). Past the limit `next_step._ask` puts one question per number of
+  rounds through `Task.ask_ve`; its mark `needs_ve` holds every rule until it is settled.
+- **An answer that is kept** holds `stamp(repo)` among its inputs (`next_merge._inputs`, `review_need`, `model_table`).
+- **A core with an account of its own** has bare copies and reads no such file: `factory_move._by_file` writes the queue and suite into its
+  settings at the move, `factory repo DIR` sends the suite.
 
 ## Review loop (`review new` / `review apply` / `review skip`)
 The orchestrator's independent review of a task in two commands. Owner orchestrator only: both call
@@ -869,7 +887,7 @@ REQ-16 measured the flow (237 tasks) and cut only waiting, never a check step (C
   `next_step` = `all` or `shadow`.
   - The round (`turn`): the answer of `merge_rule.why_not` is kept in task.json `next_merge` with a digest of all it was made from
     (`_inputs`: the deciding code (`CODE`), task.json, job, ledger, reviews, tree, the repository's id and name (its settings are found by the one, then by the other: `repo join` may change the id alone), the paths that tree leaves out and a finish commits
-    (`_wiring`: `.claude/`, `AGENTS.md`, `finish_exclude`, ...), own base, config) and asked again only when that changed; a reason of a moment
+    (`_wiring`: `.claude/`, `AGENTS.md`, `finish_exclude`, ...), own base, config, the repository's WORKFLOW.md, box on or off) and asked again only when that changed; a reason of a moment
     (`MOMENT`) or a failed look is not kept. At most `LOOKS` new answers a round, the task looked at longest ago first (`looked`):
     tasks asked again every time (a look that fails; an old watch beside new code, each with its own `CODE`) never take the looks of the others. Measured with 40 open tasks on a busy machine (load 32 on 32
     threads, faked ledger): a round 0.12 to 0.24 s with `review`, before and after this change; with `shadow` / `all` 0.25 to 0.40 s (the look at `.claude/` is 0.03 s of it), and

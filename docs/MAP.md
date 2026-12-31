@@ -83,6 +83,7 @@ A new `ccbridge/*.py` gets a row here and a heading there, one in `macos/` a row
 | `localmodel.py` | `--model local`: loopback only |
 | `model_table.py` | which model gets which work: `--model` / `--model-why`, refusals, a review's model, the fallback |
 | `small_path.py` | `task new --small` |
+| `workflow_file.py` | a repository's own settings: the front matter of its `WORKFLOW.md`, before the config |
 | `untrusted.py` | who needs Mast; fail-closed gates |
 | `worker_sandbox.py` `leanstart.py` `labcheck.py` `desk.py` | worker settings; deny; what a role leaves out; labhand; the hidden desktop (`--allow-desktop`), the real screen |
 | `ext.py` | plugin loader (`mast()` `tokaudit()`), config `plugins` |

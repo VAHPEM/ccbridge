@@ -22,7 +22,7 @@ _MODULES = (
     # the page: the click is judged by the window's process, so any script in it could send one
     "web/index.html web/**/*.js",
     # what is a risk path, and the settings
-    "review_need.py config.py people_config.py repoid*.py repoaddr.py",
+    "review_need.py workflow_file.py config.py people_config.py repoid*.py repoaddr.py",
     # who is asking: accounts, people, sockets
     "accounts.py boardsock.py boardvouch.py boardpeople.py orch_ident.py orch_person.py webpeople.py store_people.py termauth.py proctree.py "
     "procenv.py bootinfo.py cli_account.py orchestrator.py people_act.py store_paused.py term_server.py term_start.py boardserver.py",
@@ -36,7 +36,7 @@ _MODULES = (
     "mergeq*.py merge_*.py cli_merge.py orch_merge.py orch_finish.py orch_base.py next_back.py tasks.py worktree.py")
 FILES = (*(f"ccbridge/{x}" for x in " ".join(_MODULES).split()),
           # root's helper, the switch, the server's own settings; the program that starts all of it; the tests that hold this list
-          "deploy/**", "bin/**", "tests/test_approval*.py")
+          "deploy/**", "bin/**", "tests/test_approval*.py", "WORKFLOW.md")
 # X (a link to a folder), X/ (a package) and X.<any end> beside each module X.py; the same in the root for every name; bytecode that Python may take unchecked
 SHADOWS = (*(g[:-3] + end for g in FILES if g.startswith("ccbridge/") and g.endswith(".py") for end in ("", "/**", ".*")),
            "*.py", "*.pyc", "*.so", "*/__init__.*", "**/__pycache__/**")

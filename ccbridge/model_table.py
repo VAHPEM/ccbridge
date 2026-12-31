@@ -356,29 +356,38 @@ def scope(cfg, impl, base="", since=""):
 
 
 def _risk(cfg, impl, base, since):
-    """-> (why the reviewed diff needs opus or "", how many files it has)."""
+    """-> (why the reviewed diff needs opus or "", its files)."""
     from . import merge_rule
     try:
         paths = scope(cfg, impl, base, since)
         hit = merge_rule.risky(cfg, impl.data.get("repo") or impl.data["workdir"], paths)
     except Exception as e:  # noqa: BLE001 - in doubt: opus
-        return f"the changed files cannot be read ({_clip(e) or type(e).__name__})", 0
+        return f"the changed files cannot be read ({_clip(e) or type(e).__name__})", []
     if hit:
-        return f"risk path {_clip(hit[0])}" + (f" and {len(hit) - 1} more" if len(hit) > 1 else ""), len(paths)
-    return "", len(paths)
+        return f"risk path {_clip(hit[0])}" + (f" and {len(hit) - 1} more" if len(hit) > 1 else ""), paths
+    return "", paths
 
 
 def pick(cfg, impl, base="", since="", focus=""):
     """The model of a review nobody named one for: -> (model, which rule it was)."""
-    from . import review_need
+    from . import review_need, workflow_file
     d = impl.data
     if what := restricted(d):
         return "opus", f"the reviewed task is untrusted or lab work ({what})"
+    repo = d.get("repo") or d.get("workdir") or ""
+    said = workflow_file.get(repo, "review_model")          # None: the repository has no WORKFLOW.md that counts
+    why, paths = _risk(cfg, impl, base, since) if said else ("", [])
+    if not why and (eye := workflow_file.by_eye(cfg, repo, paths)) and all(p in eye or p.endswith(".md") for p in paths):
+        return "sonnet", "every changed file is judged by eye (WORKFLOW.md)"
     if (focus or d.get("review_focus") or "").strip():
         return "opus", "the review has a focus of its own"
-    if not review_need.risk_globs(cfg, d.get("repo") or d.get("workdir") or ""):
-        return "opus", "the repository has no list of risk paths (config review_risk_paths)"
-    why, n = _risk(cfg, impl, base, since)
+    if said == "opus":
+        return "opus", "the repository's WORKFLOW.md says so (review_model)"
+    if not said:
+        if not review_need.risk_globs(cfg, repo):
+            return "opus", "the repository has no list of risk paths (config review_risk_paths)"
+        why, paths = _risk(cfg, impl, base, since)
+    n = len(paths)
     why = why or ("" if n else "no changed file was found")
     return ("opus", why) if why else ("sonnet", f"no risk path in the {n} changed file{'s' if n != 1 else ''}")
 
@@ -416,9 +425,9 @@ def review_cmd(cfg, t, since=""):
     """The `review new` command that ccbridge itself prints, with the model the table picks. The pick is kept beside
     `review_need`'s measure of the same tree: a tick asks for the diff only once per state of the task. That tree leaves out
     the wiring and `finish_exclude`, `scope` does not: the signature of the whole working tree is part of the key."""
-    from . import review_need
+    from . import review_need, workflow_file
     d = t.data
-    asks = [since, review_need.risk_globs(cfg, d.get("repo") or d.get("workdir") or ""), bool(d.get("review_focus")), restricted(d)]
+    asks = [since, workflow_file.stamp(d.get("repo") or d.get("workdir") or ""), review_need.risk_globs(cfg, d.get("repo") or d.get("workdir") or ""), bool(d.get("review_focus")), restricted(d)]
     try:
         asks.append(review_need.wt_sig(d["workdir"], wiring=()))
     except review_need.GitError:        # no answer from git: a new pick (it says opus), nothing kept

@@ -69,6 +69,7 @@ A new `ccbridge/*.py` gets a row here and a heading there, one in `macos/` a row
 | `cli_watch.py` `watch_own.py` `watch_cursor.py` `watch_round.py` `watch_sort.py` `watch_digest.py` `cli_orch.py` `orch_ident.py` `orch_comm.py` `orch_files.py` `orch_aware.py` `orch_headsup.py` `overview_relay.py` | talk |
 | `mergeq.py` `mergeq_store.py` `mergeq_patch.py` `mergeq_run.py` `mergeq_take.py` `mergeq_yield.py` `orch_merge.py` `cli_merge.py` | queue: files or rows, git, run, next batch, yield |
 | `merge_rule.py` `merge_own.py` `merge_checks.py` `merge_gate.py` | may a task merge by rule? its own patch, its checks again, the queue's looks |
+| `verify_all.py` | `ccbridge verify-all`: the record of the checks run again, what is left to read |
 | `next_back.py` | what a rule queued and did not merge goes back to its worker |
 | `next_merge.py` `next_shadow.py` `merge_marks.py` | into the queue by rule; `merge shadow`; `--hold-merge`, `allow_passing` |
 | `joinmerge.py` `gitsafe.py` | `task join-main`: main into a worktree, conflicts staged; git on a worker's tree runs nothing of it |

@@ -562,6 +562,15 @@ commits' merge (review round 2, F1: no second set of file rules).
   cannot run it, a Mast task, a conflict in a file whose wiring only beacon's teardown removes, or in a file that a task
   queued before it changes too. The batch's own conflict handling below stays.
 
+- **Checks run again** (`verify_all`, `merge_checks.run_all`; `ccbridge verify-all <task> [--show]`). Before a merge the check of every
+  done problem runs once more as beacon ran it (folder, environment, candidate, time limit, box), also after a red one. The task's
+  `verify-all.json` holds one result each, for exactly the tree finish would commit and exactly those commands and candidates. Red,
+  missing, older than the last change, or a tree the checks changed: `merge_rule` refuses the rule's entry and `merge enqueue` one by hand.
+  Only by hand, a problem the orchestrator accepted itself may be red, unless the same check passed before (row `passed`):
+  a later edit broke it, and only an acceptance after it was first seen red (row `broke`) covers that. A task without any check command needs no record. Not covered:
+  `task finish` (queue off, `--no-queue`) and an entry by hand once it is queued. The output's `read these` list (`to_read`) is what the
+  orchestrator opens itself: failed checks with their files and what changed since the last pass, findings not reproduced or not settled (`merge_rule.unsettled`, low ones too), steps without a
+  check nobody judged, risk paths, work no review saw; what cannot be told means the whole diff. Tests `test_verify_all*.py`.
 - **Merge by rule** (`merge_rule`; its caller: "Into the queue by rule" in "Automatic round"). `why_not` gives
   None or the reason a task waits for its orchestrator; an error or something unreadable is a reason. All must hold: the last job
   ended by itself, every problem done, nothing open, not waiting for Ve; no check accepted by hand or allowed to pass before the work

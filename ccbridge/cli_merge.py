@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """CLI: `merge enqueue <task> [--trailer T ...] [--message M]`, `merge dequeue <task> [--why W]`,
 `merge hold <task> --why W | --clear`, `merge status [--repo R] [--log]` (the merge queue) and `merge shadow` (`next_step` = `shadow`);
-`task join-main <task>` (`joinmerge`)."""
+`task join-main <task>` (`joinmerge`); `verify-all <task> [--show]` (`merge_checks`)."""
 from . import brief, config, orchestrator, store_public, tasks
 from .cli_base import read_text_arg
 
@@ -35,6 +35,12 @@ def cmd_merge_shadow(_args):
     return 0
 
 
+def cmd_verify_all(args):
+    lines, ok = orchestrator.verify_all(config.load(), tasks.resolve(args.task), run=not args.show)
+    print("\n".join(lines))
+    return 0 if ok else 1
+
+
 def cmd_task_join_main(args):
     print("\n".join(orchestrator.join_main(tasks.resolve(args.task), config.load(), note=args.note, window=not args.no_window)))
     return 0
@@ -50,6 +56,11 @@ def add_join(tsub):
 
 
 def add_parser(sub):
+    p = sub.add_parser("verify-all", help="before a merge: run every check of the task again in its worktree, one result each, and say what "
+                       "is left to read yourself; `merge enqueue` needs it green for the work as it is (exit 1: it blocks the merge)")
+    p.add_argument("task")
+    p.add_argument("--show", action="store_true", help="run nothing: the last results, and whether they still count")
+    p.set_defaults(fn=cmd_verify_all)
     p = sub.add_parser("merge", help="the merge queue: one full suite per batch, then each task's finish")
     msub = p.add_subparsers(dest="merge_cmd", required=True)
     q = msub.add_parser("enqueue", help="queue a verified task: its repo's runner makes its finish commit, tests "

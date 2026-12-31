@@ -22,6 +22,7 @@ nodes: orchestrator, app
 step: merge
 - Run merge commands from your home folder. Merge when every problem is verified and the needed review is applied. Do not wait for Ve.
 - Bring current main into the task right before the merge, with a real `git merge`: `ccbridge task join-main <task>`; copied files do not count.
+- Then run `ccbridge verify-all <task>` and read only what it lists. A check that is red, did not run or ran before the last change blocks the merge: `merge enqueue` refuses. Queue off: do not finish the task until it is green.
 - With the merge queue on, run `ccbridge merge enqueue <task>`. It tests the whole suite on main plus the change and moves main only to a tested tree. Wait for `merge_done`; never search `git log` for the task.
 - Who enqueues: you, also with config `next_step` = `review` or `shadow`. Only with `all` a task with a clean review goes in by rule; for every other one the board says why it waits for you. `ccbridge merge hold <task> --why "..."` keeps a task from that rule, `--clear` ends it.
 - With the queue off, run the whole suite once yourself on the merged result, in the background and serially, and note the commit before and after; if main moved, the run does not count. Then run `ccbridge task finish <task>`, one task at a time.

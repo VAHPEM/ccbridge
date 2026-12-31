@@ -14,7 +14,7 @@ import os
 import re
 
 from . import (jobs, merge_own, mergeq, next_step, orch_auto, orch_review, orch_trigger, review_delta, review_need, small_path, tasks,
-               watch_round, workflow_file)
+               verify_all, watch_round, workflow_file)
 from .orch_base import ledger_state
 
 MAX_ROUNDS = 3          # a WORKFLOW.md may say another number (`review_rounds_max`)
@@ -22,7 +22,7 @@ MAX_ROUNDS = 3          # a WORKFLOW.md may say another number (`review_rounds_m
 MERGE_RISK = tuple(f"ccbridge/{x}" for x in (
     "next_*.py", "cli_next.py", "review_*.py", "orch_auto.py", "orch_review.py", "orch_merge.py", "orch_finish.py", "merge*.py",
     "config.py", "worktree.py", "repoid*.py", "repoaddr.py", "harness.py", "cli_merge.py", "ledgerio.py", "orch_problems.py",
-    "orch_trigger.py", "cli_tasks.py", "cli_ledger.py", "workflow_file.py", "orchestrator_rules/**")) + (
+    "orch_trigger.py", "cli_tasks.py", "cli_ledger.py", "verify_all.py", "workflow_file.py", "orchestrator_rules/**")) + (
     workflow_file.NAME, "**/.claude/**", "**/CLAUDE.md", "tests/run_suite.sh", "tests/suite_tmp.py", "tests/premerge.py", "tests/run_parallel.py",
     "tests/conftest.py")
 _DECIDED = re.compile(rf"(verify|reject|reopen)( {re.escape(orch_trigger.UNSURE)})? (P\d+)\b")     # a heading of decisions.md
@@ -60,7 +60,7 @@ def _parts(cfg, t, entry):
     work = merge_own.look(cfg, t)
     yield _risk(cfg, d, work)
     yield _covered(t, last, reviews, work)
-    yield _entry(d, entry, last, work)
+    yield _entry(t, entry, last, work, state)
 
 
 # --- 8, 6: the switch, what holds everything, the repository -------------------------------------------------------------
@@ -162,18 +162,18 @@ def _hand(cfg, t, entry, log):
 # --- 2, 9: who settled each step -----------------------------------------------------------------------------------------------
 def accepted(log):
     """-> (every problem ever accepted by hand, also where the ledger's answer did not come; those whose acceptance is known
-    and was not taken back since)."""
-    ever, stands = set(), set()
-    for _ts, head in log:
+    and was not taken back since: {problem: epoch of the last one})."""
+    ever, stands = set(), {}
+    for ts, head in log:
         if not (m := _DECIDED.match(head)):
             continue
         op, unsure, pid = m.groups()
         if op == "verify":
             ever.add(pid)
         if op == "verify" and not unsure:
-            stands.add(pid)
+            stands[pid] = ts
         elif op != "verify":
-            stands.discard(pid)
+            stands.pop(pid, None)
     return ever, stands
 
 
@@ -228,7 +228,14 @@ def _reviews(t, d, reviews, last):
 
 
 def _findings(t, d, reviews, state):
-    """Every round, also an earlier or an abandoned one: a clean later review settles no finding."""
+    for severity, _became, text in unsettled(t, d, reviews, state):
+        if severity != "low":
+            yield text
+
+
+def unsettled(t, d, reviews, state):
+    """(severity, what was recorded, one sentence) of each finding that is neither a problem nor a skip; severity None: a review whose
+    findings are not known. Every round, also an earlier or an abandoned one: a clean later review settles no finding."""
     known, told = {p["id"] for p in state["problems"]}, d.get("reviews") or {}
     byid, closed = {r.id: r for r in reviews}, {r.id for r in reviews if r.status() == "done"}
     for rid in sorted({r.id for r in reviews} | set(told)):
@@ -237,25 +244,26 @@ def _findings(t, d, reviews, state):
             r = byid[rid]
             if not os.path.isdir(r.data.get("workdir") or ""):
                 if r.last_job:
-                    yield f"review {rid} was abandoned and its folder is gone: what it found is not known"
+                    yield None, "", f"review {rid} was abandoned and its folder is gone: what it found is not known"
                 continue                # it never ran
             at = os.path.join(orch_review._source(r), "findings.json")
             if not os.path.lexists(at):
                 continue                # abandoned before it said anything
         found = jobs.read_json(at, None)
         if not isinstance(found, list) or not all(isinstance(f, dict) and isinstance(f.get("id"), str) for f in found):
-            yield f"the findings of review {rid} cannot be read"
+            yield None, "", f"the findings of review {rid} cannot be read"
+            continue
         became = (told.get(rid) or {}).get("findings") or {}
         for f in found:
-            if f.get("severity") == "low":
-                continue
-            m = _SETTLED.match(str(became.get(f["id"]) or ""))
+            res = str(became.get(f["id"]) or "")
+            m = _SETTLED.match(res)
             if not m or (m.group(1) and m.group(1) not in known):
-                yield (f"finding {f['id']} ({f.get('severity')}) of review {rid} is not settled: neither a problem nor a skip "
-                       f"({_line(became.get(f['id']) or 'nothing recorded')})")
+                yield f.get("severity"), res, (f"finding {f['id']} ({f.get('severity')}) of review {rid} is not settled: "
+                                               f"neither a problem nor a skip ({_line(res or 'nothing recorded')})")
 
 
-def _covered(t, last, reviews, work):
+def chain(t, last, reviews):
+    """What the reviews up to `last` were not shown of the work they are about, whatever changed since."""
     byid, r, seen, newer = {x.id: x for x in reviews}, last, set(), None
     while r is not None:                # a review of a fix round leans on the one before it
         if r.id in seen or r.status() != "done" or not _taken(t, r.id):
@@ -274,6 +282,10 @@ def _covered(t, last, reviews, work):
         if since and since not in byid:
             yield f"the review {since}, on which {r.id} builds, cannot be found"
         newer, r = r.id, byid.get(since) if since else None
+
+
+def _covered(t, last, reviews, work):
+    yield from chain(t, last, reviews)
     if new := merge_own.unseen(t, last.id, work):
         yield f"its work is not what review {last.id} saw: {', '.join(new[:5])}" + (" and more" if len(new) > 5 else "")
 
@@ -297,7 +309,8 @@ def rule_of(work, review_id, since):
     return {"tree": work.tree, "patch": merge_own.fingerprint(work), "review": review_id, "since": since}
 
 
-def _entry(d, entry, last, work):
+def _entry(t, entry, last, work, state):
+    d = t.data
     if entry is None:
         return
     rule = entry.get("rule")
@@ -308,3 +321,4 @@ def _entry(d, entry, last, work):
         yield "its work changed since its checks ran for the merge queue"
     if rule["review"] != last.id:
         yield f"another review than {rule['review']} is the last one now"
+    yield verify_all.why(t, state, work.tree)

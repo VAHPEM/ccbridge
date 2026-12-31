@@ -92,8 +92,16 @@ the task's own patch as finish would commit it: `look` -> `Work`, `fingerprint`,
 
 ## `ccbridge/merge_checks.py`
 
-- `run_again` (the check of every done problem once more on this tree -> the entry's `rule`, or why not), `whose_red` (named tests alone: red with the task and green on main? yes / no / not clear);
+- `run_all` (the check of every done problem once more on this tree -> the record), `verify_all_text` (that for the command);
+- `run_again` (that for a rule -> the entry's `rule`, or why not);
+- `whose_red` (named tests alone: red with the task and green on main? yes / no / not clear);
 - minutes long, never inside a lock
+
+## `ccbridge/verify_all.py`
+
+- the record of the checks run again (section "Checks run again"): `row` / `read`;
+- `why` (red, missing or old: no merge), `by_hand` (`merge enqueue`);
+- `to_read` / `report` (what the orchestrator opens itself)
 
 ## `ccbridge/merge_gate.py`
 

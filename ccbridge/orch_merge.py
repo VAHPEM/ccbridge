@@ -6,7 +6,7 @@ import os
 import time
 
 from . import (corehome, joinmerge, jobs, merge_gate, mergeq, mergeq_clones, mergeq_outside, mergeq_store, mergetry, orch_ident, orch_owner,
-               orch_person, repoaddr, repoid, resources, review_need, tasks)
+               orch_person, repoaddr, repoid, resources, review_need, tasks, verify_all)
 from .orch_base import OrchestratorError, refuse_inside_worker
 from .orch_finish import finish_checks
 
@@ -72,6 +72,8 @@ def enqueue(t, cfg, trailers=None, message=None, rule=BY_HAND):
     why = merge_refusal(t, cfg)
     if why:
         raise OrchestratorError(f"refused: {why}")
+    if not rule and (why := verify_all.by_hand(cfg, t)):        # a rule's entry: `merge_rule.why_not` asks the same below
+        raise OrchestratorError(f"refused: {t.id} is not queued: {why}")
     name = mergeq.folder_of(repo, record=True)
 
     def warned():

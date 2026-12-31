@@ -1,28 +1,47 @@
 # -*- coding: utf-8 -*-
-"""The two runs around a merge by rule. Both take minutes: never call them inside a lock (start lock, a task's, the queue's,
+"""The runs around a merge. They take minutes: never call them inside a lock (start lock, a task's, the queue's,
 `step.lock`), they take none.
 
-`run_again(cfg, t)`: before queueing, the check command of every done problem once more on exactly this tree, the way beacon
-ran it (its folder, its environment, its candidate, the run's time limit). -> the entry's `rule` part, or why not.
+`run_all(cfg, t)`: before queueing, the check command of every done problem once more on exactly this tree, the way beacon
+ran it (its folder, its environment, its candidate, the run's time limit), one result each in the task's record (`verify_all`).
+`verify_all_text`: that for `ccbridge verify-all`. `run_again`: that for a rule -> the entry's `rule` part, or why not.
 `whose_red(cfg, t, ids)`: do the tests that were red in the queue, run alone, fail with this task and pass on main?"""
 import os
-import shlex
 import shutil
 import time
 
-from . import config, handoff_wrap, jobs, ledgerio, merge_own, merge_rule, mergeq, mergeq_clones, mergeq_patch, mergetry, orch_problems, review_need, suite_scope
-from .orch_base import ledger_state, refuse_inside_worker
+from . import (config, jobs, ledgerio, merge_own, merge_rule, mergeq, mergeq_clones, mergeq_patch, mergetry, orch_problems, review_need,
+               suite_scope, verify_all)
+from .orch_base import OrchestratorError, ledger_state, refuse_inside_worker
 
 FAILED = "its checks could not run again"      # no answer: `next_merge` tries it again
 WHOLE = 1800            # s for all runs of `whose_red` together
 
 
-def _command(t, p):
-    """The problem's own check (never the coach's wrapper), with the candidate beacon gave it."""
-    cmd = p["verify_cmd"]
-    if handoff_wrap.is_wrapped(cmd):
-        cmd = (t.data.get("handoff_verify") or {})[p["id"]]
-    return f"BEACON_CANDIDATE={shlex.quote(str(p.get('candidate') or ''))}; export BEACON_CANDIDATE\n{cmd}"
+class Elsewhere(ValueError):
+    """The run's checks do not look at the task's own work."""
+
+
+def run_all(cfg, t):
+    """The check of every done problem on this tree, also after one that fails -> (the record, stored; the work after it).
+    Raises when it cannot be said (no box, no ledger, git): then nothing is stored."""
+    refuse_inside_worker()
+    began, before = time.time(), merge_own.look(cfg, t)
+    wd, limit = orch_problems._check_where(cfg, t)
+    if os.path.realpath(wd) != os.path.realpath(t.data["workdir"]):
+        raise Elsewhere("its checks run in another folder than its work")
+    env, old, rows = orch_problems.check_env(cfg, t), verify_all.read(t), []
+    for p in verify_all.checked(ledger_state(cfg, t)):
+        r = ledgerio.run_check(verify_all.command(t, p), wd, limit, env=env, run=t.data.get("beacon_run"))
+        rows.append(verify_all.row(t, p, r, limit, before, old))
+    after = merge_own.look(cfg, t)
+    changed = sorted(merge_own.changes(wd, before.tree, after.tree)) if after.tree != before.tree else []
+    if after.base != before.base:
+        changed = changed or ["its base commit"]
+    rec = {"task": t.id, "tree": before.tree, "started": time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(began)),
+           "seconds": round(time.time() - began, 1), "changed": changed, "checks": rows}
+    jobs.write_json(t.p(verify_all.NAME), rec)
+    return rec, after
 
 
 def run_again(cfg, t):
@@ -32,26 +51,33 @@ def run_again(cfg, t):
         since, last = time.time(), merge_rule.last_review(t, review_need.reviews_of(t.id))
         if last is None:
             return None, "no independent review of it is closed"
-        before = merge_own.look(cfg, t)
-        wd, limit = orch_problems._check_where(cfg, t)
-        if os.path.realpath(wd) != os.path.realpath(t.data["workdir"]):
-            return None, "its checks run in another folder than its work"
-        env = orch_problems.check_env(cfg, t)
-        for p in ledger_state(cfg, t)["problems"]:
-            if p["status"] != "done" or not p.get("verify_cmd"):
-                continue
-            r = ledgerio.run_check(_command(t, p), wd, limit, env=env)
-            if r["timed_out"]:
-                return None, f"the check of {p['id']} did not end within {limit:g} s when it ran again"
-            if r["exit"] != 0:
-                said = r["tail"].splitlines()[-1:] or ["no output"]
-                return None, f"the check of {p['id']} fails when it runs again (exit {r['exit']}: {merge_rule._line(said[0])})"
-        after = merge_own.look(cfg, t)
-        if (after.tree, after.base) != (before.tree, before.base):
+        rec, after = run_all(cfg, t)
+        if bad := next((x for x in rec["checks"] if not x["ok"]), None):
+            return None, verify_all.red(bad)
+        if rec["changed"]:
             return None, "its work changed while its checks ran again"
         return merge_rule.rule_of(after, last.id, since), ""
+    except Elsewhere as e:
+        return None, str(e)
     except (Exception, SystemExit) as e:  # noqa: BLE001 - not known is never yes
         return None, f"{FAILED} ({type(e).__name__}: {merge_rule._line(e)})"
+
+
+def verify_all_text(cfg, t, run=True):
+    """`ccbridge verify-all`: run them (`run` False: only read the record) -> (lines, may it merge by its checks)."""
+    if not t.data.get("base_branch") or not os.path.isdir(t.data.get("workdir") or ""):
+        raise OrchestratorError(f"task {t.id} has no worktree on a branch: there is nothing to check before a merge")
+    if not run:
+        return verify_all.report(cfg, t, ledger_state(cfg, t), merge_own.look(cfg, t))
+    refuse_inside_worker()
+    if t.status() == "running":
+        raise OrchestratorError(f"refused: the worker of {t.id} is running and may change its files; run it when its job has ended")
+    try:
+        rec, work = run_all(cfg, t)
+    except (ValueError, OSError, ledgerio.LedgerOpError, mergetry.Unable) as e:
+        raise OrchestratorError(f"the checks of {t.id} could not run again: {merge_rule._line(e)}; no result was stored") from e
+    t.note(f"checks run again: {sum(x['ok'] for x in rec['checks'])} of {len(rec['checks'])} pass on tree {rec['tree'][:10]}")
+    return verify_all.report(cfg, t, ledger_state(cfg, t), work)
 
 
 # --- whose red is it --------------------------------------------------------------------------------------------------------------

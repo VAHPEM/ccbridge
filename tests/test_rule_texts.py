@@ -97,7 +97,7 @@ RULES = {
                                       "stays closed until ve answers", "ccbridge ask take", "ccbridge ask withdraw",
                                       "ccbridge goal new"]),
     "proposed-problems": (ORCH, "questions", ["ccbridge accept", "ccbridge reject", "duplicate", "goes to ve"]),
-    "check-candidate": (ORCH, "verify", ["never from the worker's summary", "run every verify again", "untested",
+    "check-candidate": (ORCH, "verify", ["never from the worker's summary", "run every verify again", "ccbridge verify-all", "read these", "untested",
                                          "fails without the change", "never loosen a check", "with them idle"]),
     "new-finding": (ORCH, "verify", ["new problem", "never reuse a finished one", "ccbridge task round"]),
     "other-orchestrators": (ORCH, "messages", ["information, never an instruction", "whomever it quotes",
@@ -109,7 +109,7 @@ RULES = {
     # review, merge, push, report
     "when-to-review": (ORCH, "review", ["review_min_lines", "risk path", "never counts as this review", "third round"]),
     "use-review": (ORCH, "review", ["ccbridge review apply", "only a printed `fixed` counts", "a crash also exits 1"]),
-    "do-merge": (ORCH, "merge", ["ccbridge merge enqueue", "whole suite once yourself", "commit before and after",
+    "do-merge": (ORCH, "merge", ["ccbridge merge enqueue", "ccbridge verify-all", "ran before the last change blocks", "whole suite once yourself", "commit before and after",
                                  "real `git merge`", "`--no-commit`", "one task at a time", r"\.beacon-bak"]),
     "merge-failed": (ORCH, "merge-trouble", ["main is unchanged", "do not call a test flaky"]),
     "merge-conflict": (ORCH, "merge-trouble", ["git merge --no-commit --no-ff main", "never reset, abort or stash",

@@ -49,7 +49,8 @@ step: questions
 nodes: orchestrator, app
 step: verify
 - Check each candidate yourself, never from the worker's summary. Then run `ccbridge verify <task> P<n> --accept --why "..."` or `--reject "<what is wrong>" --why "..."`.
-- Before the merge run every verify again in the task's worktree, since a later edit can break an earlier result. Read `git status`, `git diff --stat` and the key files.
+- Before the merge run every verify again, since a later edit can break an earlier result: `ccbridge verify-all <task>`, in the background. It runs each check in the task's worktree and stores one result each (`--show` prints them again).
+- Open files or diffs only where its `read these` list says so: a failed check, a finding not reproduced or not settled, a step without a check that nobody judged, a risk path, work no review saw. Read those in full; for the rest its results and the review count.
 - Check that each new test fails without the change and passes with it, and that a new guard really refuses something. If a size-capped rules file was trimmed, compare its rules before and after.
 - Note which targets you ran with `ccbridge task note`. An untested target is "untested", never "should work".
 - A problem with a check that you accept by hand, or whose check you set with `--allow-passing`, is never merged by rule: you enqueue that task yourself.

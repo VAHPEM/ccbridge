@@ -94,6 +94,8 @@ def event_line(item, sig):
                 + f": `ccbridge task show {tid}`"
         else:
             what = f"{st}: {_state_part(att) or 'needs the orchestrator'}"
+        if more := item.get("ideas"):       # with the job's end, no line of their own (`jobsays.told`)
+            return _cut(f"{orchestrator.orch_named(tid)}: {what}", LINE_MAX - len(more)) + more
     else:
         what = f"{sig}: {att}"
     return _cut(f"{orchestrator.orch_named(tid)}: {what}")

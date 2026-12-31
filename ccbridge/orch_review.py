@@ -11,7 +11,7 @@ import re
 import shlex
 import shutil
 
-from . import box, config, jobs, ledgerio, localmodel, model_table, orch_owner, review_check, review_need, review_snap, review_steps, tasks, testenv_broker
+from . import box, config, jobhand, jobs, ledgerio, localmodel, model_table, orch_owner, review_check, review_need, review_snap, review_steps, tasks, testenv_broker
 from .orch_base import OperationFailed, OrchestratorError, refuse_inside_worker
 from .orch_finish import droppings_in, finish_task
 from .orch_problems import _norm, _state, add_problem, set_verify
@@ -134,6 +134,7 @@ def review_new(cfg, impl, focus="", tests=(), model="", window=True, base="", si
     if since:
         since["path"] = impl.p("reviews") / rid / "pre" / f"since-{since['rev']}.patch"
     text, ids, rec, said = review_steps.ask(cfg, impl)
+    text = "\n\n".join(x for x in (text, jobhand.section(impl, jobhand.last_ended(impl.jobs))) if x)
     spec = review_spec(impl, focus, tests, base, since and dict(since, patch=since["path"]),
                        spec=impl.p("reviews") / rid / "pre" / "spec.md" if box.on(cfg) or tasks.on() else None, steps=text)     # no path to it: the box, the store
     try:        # REQ-20: the implementer's pre-review state, before the review job starts

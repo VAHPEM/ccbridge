@@ -112,6 +112,8 @@ ccbridge board                    # every task and job, and what needs the orche
   `ccbridge problem set-verify TASK P<n> CMD --why WHY` replaces one problem's verify with the same
   check (an unknown problem, and a done or abandoned one, which beacon would refuse ("reopen it first"),
   are refused before CMD runs; beacon's own refusals are shown). Both are logged in `decisions.md` and refused inside a worker.
+- A checklist item with `check: worker` instead of `verify:` leaves the command to the worker: it proposes one as a question that starts with `CHECK:`.
+  It counts once you take it (`ccbridge problem set-verify TASK P<n> <question id> --proposed --why WHY`) or set another; your own check is never replaced.
 - **The orchestrator's answers** go into beacon's ledger as actor `orchestrator` (beacon's
   `HUMAN_ACTORS`): allowed what the human may do, recorded under its own name in the hash chain.
   The orchestrator's commands refuse to run when `BEACON_RUN`, `BEACON_WATCHDOG` or `CLAUDECODE` is
@@ -908,6 +910,16 @@ for a Terminal pane (a verify run from a pane is worker code: `worker`), `shell`
 What to log (workers are told this in their contract, orchestrators in their rules): a stage that is done, or what only
 you can do. Decisions and problems go into the task's evidence and notes; never secrets or raw sample text.
 
+**A worker's ideas and its handoff.** Two kinds are for a worker inside a job only, with `store` off or on:
+
+- `ccbridge log --kind idea [--file PATH] TEXT`: something worth doing outside its task, at most 400 characters, 5 a job. The task's orchestrator
+  sees the number with the job's end (also when its runner died) and the texts, quoted, in `ccbridge digest` and `ccbridge task show`. An idea starts, changes and closes nothing;
+  an orchestrator keeps one with `ccbridge idea park`.
+- `ccbridge log --kind handoff < form.json`: how the session ends: `done` (by problem id), `measured` (what, on which target), `untested`, `decided`,
+  `next`. `--show` prints what the job's sessions left: a session begins with it, since one job can hold several. The task's next job and the reviewer get the newest ones,
+  at most 6 KB (`ccbridge task show` has them whole), as the worker's claim: no review and no
+  verify may rest on it. A session that left none is named as such; in a box with `store` on `--show` cannot know of it and says that.
+
 Workers may run `ccbridge log` although they may run no orchestrator command (their others are `ccbridge read` and `ccbridge find`): it writes only under
 `~/.ccbridge/logs/`, and nothing in ccbridge reads these lines as instructions.
 A `--mast` worker is the exception: its sandbox denies writes to `~/.ccbridge/logs/`, so the command is refused there
@@ -1227,6 +1239,21 @@ CHANGES, VERIFICATION, DECISIONS, OPEN, NEXT). `resume JOB` continues the same s
 --cwd … --checklist …` is a bare beacon job without a dossier (`--allow-labhand` / `--allow-mac` / `--allow-desktop` as for
 a task; with `--allow-mac` the job holds `mac-desktop` and is refused while it is taken).
 
+## Short output in panes
+
+In an orchestrator or Eureka pane (known by process ancestry) `task show`, `board`, `tick`, `questions`, `digest`,
+`orch inbox`, `merge status`, `req show` and `rules step` print about 800 characters, what needs action first, task ids
+cut to their time stamp (whole where two tasks share one). Lines that need action are never cut for length. A short output that leaves something out says
+so and names the command that shows it: `--full` (today's output), `--all` for `board`, `ccbridge orch thread ID` for a
+message far longer than `orch msg` accepts (every shorter one is shown whole). Ve's shell, an app chat, the Overview
+pane, `--json` and the run board see the whole output, as before.
+
+- `board` lists the rows of your own tasks (and of tasks nobody owns) and counts the others. It leaves out the API billing
+  line (`board --full`), but still says when the API refuses the key or has no credit.
+- `task show` leaves out the spec unless `--spec-lines` asks for it.
+- A rule card prints once per conversation; after a compaction only its pointer line.
+- The text of a task or job with the Mast mark is not shortened in `questions` and `digest`.
+
 ## All commands
 
 | command | does |
@@ -1253,7 +1280,7 @@ a task; with `--allow-mac` the job holds `mac-desktop` and is refused while it i
 | `task join-main TASK [--note TEXT] [--no-window]` | main moved: the work committed on the task's branch, main merged into its worktree, its worker started only on a conflict |
 | `questions [TASK]` / `answer TASK QID TEXT --why` / `verify TASK P --accept\|--reject R --why` / `pick` / `reopen` / `lead TASK PARENT TITLE` | the orchestrator in the ledger |
 | `problems [TASK]` / `ccbridge accept TASK P --why R` / `ccbridge reject TASK P --why R` | review the problems workers proposed (`reject`: R ≥ 8 characters) |
-| `problem add TASK TITLE --rationale R [--verify CMD] [--allow-passing] --why W` / `problem set-verify TASK P CMD [--allow-passing] --why W` | the orchestrator's own problems (a review round's findings) on a task or plan; CMD must fail on the current code |
+| `problem add TASK TITLE --rationale R [--verify CMD] [--allow-passing] --why W` / `problem set-verify TASK P CMD [--proposed] [--allow-passing] --why W` | the orchestrator's own problems (a review round's findings) on a task or plan; CMD must fail on the current code |
 | `review new TASK --model NAME --model-why TEXT [--focus T \| --focus-file F] [--tests "A B"]` / `review apply TASK --review REV [--skip F<n> --why W]...` | the independent review loop: a review task with the findings contract; its reproduced findings become TASK's problems (verify: the demo prints FIXED + its tests), `## Round N`, TASK continued, the review finished `--no-commit` |
 | `review new TASK --base COMMIT` / `--since-review REV` / `review skip TASK --why W` | the reviewer's diff from COMMIT (an ancestor of TASK's HEAD, e.g. a wave's start) / only the fix round since REV's pre-review snapshot; skip: no review for TASK's current tree (decisions.md). A task needs a review at >= `review_min_lines` changed lines or a `review_risk_paths` glob: `tick` / `watch` / `board`, `task finish` and `merge enqueue` warn, never block |
 | `goal new\|note\|brief\|lock\|show\|list` / `req new\|take\|ask\|reply\|rule\|result\|fail\|reject\|cancel\|ack\|observe\|list\|show` / `eureka open\|close\|analyze` / `idea park\|list\|show\|promote\|drop` | research and experiments (see "Eureka") |

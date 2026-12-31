@@ -171,6 +171,39 @@ About 2.7, not 4. Measured 2026-12-25 in a sonnet session: the usage of the requ
 the request before and its output. `80-eureka.md` (9,045 characters) added 3,539 tokens (2.6), `30-supervise.md` (6,634)
 added 2,421 (2.7). Both sums hold the message framing, and the first a path rule of about 500 characters (2.7 with it).
 
+## Short command outputs in panes
+
+A pane's conversation keeps every output, so `ccbridge/brief.py` shortens what an orchestrator reads. Measured
+31 December 2026 by passing outputs recorded in a worker's box through the same filters (one call each, not a week's
+average):
+
+| command | characters before | after |
+|---|---:|---:|
+| `task show` (running task, one open question) | 6,573 | 768 |
+| `merge status` (one repository's queue) | 2,688 | 914 |
+| `board` (nothing open) | 290 | 160 |
+
+The same nine commands by replay: each runs once with `--full` and once as a pane gets it, on made-up boards of three
+sizes (`python3 -m pytest tests/test_brief.py -k replayed -s`; the script is `tests/tools/brief_replay.py`). `rules
+step` is the second call in a conversation, after the card was printed. The replay makes its tasks within seconds, so
+some share a time stamp and keep their whole id.
+
+| command | 3 tasks: `--full` → short | 12 tasks | 40 tasks |
+|---|---:|---:|---:|
+| `task show` | 4,683 → 793 | 6,303 → 793 | 8,643 → 794 |
+| `board` | 629 → 415 | 1,797 → 938 | 5,288 → 1,986 |
+| `tick` | 283 → 282 | 2,145 → 737 | 3,312 → 1,904 |
+| `questions` | 2,704 → 383 | 4,067 → 1,174 | 8,127 → 3,295 |
+| `orch inbox` | 1,382 → 277 | 3,420 → 2,315 | 8,225 → 7,120 |
+| `merge status` | 576 → 121 | 2,073 → 319 | 6,821 → 711 |
+| `req show` | 1,124 → 467 | 1,124 → 467 | 1,124 → 467 |
+| `digest` | 1,110 → 820 | 1,759 → 821 | 3,777 → 823 |
+| `rules step` | 1,460 → 83 | 1,460 → 83 | 1,460 → 83 |
+
+`orch inbox` shows every message that `orch msg` accepts whole (a cut one cost a second call), so it saves mostly the
+rule card and grows with the unread messages. Lines that need action are never cut, so an output with many failures, questions or messages stays above 800. The
+week's average per call from the panes' own transcripts after the change is not measured yet.
+
 ## Wakes of the orchestrator panes
 
 Each wake of a pane re-reads its whole conversation. Measured in the 7 days to 31 December 2026: about 1,440 USD, 20,400 model

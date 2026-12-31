@@ -3,7 +3,7 @@
 import argparse
 import os
 
-from . import ab_experiment, billing, cli_names, cli_next, config, desk, digest, jobs, jobtokens, localmodel, next_merge, next_step, orch_take, orch_vlint, orchestrator, plan_links, plan_ties, resources, review_steps, small_path, store_public, task_kinds, tasks, untrusted
+from . import ab_experiment, billing, brief, cli_names, cli_next, config, desk, digest, jobhand, jobs, jobsays, jobtokens, localmodel, next_merge, next_step, orch_take, orch_vlint, orchestrator, plan_links, plan_ties, resources, review_steps, small_path, store_public, task_kinds, tasks, untrusted, workercheck
 from .cli_base import UsageError, check_mode, read_text_arg, title_of
 from .cli_board import cmd_tick
 from .runner import chrome_fields
@@ -68,6 +68,8 @@ def cmd_task_new(args):
         mast_lines = mast_lines + [f"small: model {args.model} ({model_why or more['small']['model_why']})"]
     else:
         spec, checklist = read_text_arg(args.spec, "spec"), read_text_arg(args.checklist, "checklist")
+        checklist, left = workercheck.split(checklist)      # `check: worker`: the worker proposes the command
+        extra.update({"worker_checks": left} if left else {})
     # read by the merge by rule: a task without the list always waits for its orchestrator
     extra["allow_passing"] = sorted(orch_vlint.allowed(getattr(args, "allow_passing", None), orch_vlint.parse(checklist)))
     title = args.title or title_of(spec, "task")
@@ -140,10 +142,15 @@ def cmd_task_show(args):
     else:
         t = tasks.resolve(args.task)
         doc = dict(show_parts(config.load(), t), **{k: t.read(k + ".md") for k in store_public.TEXTS})
+    spec, tail = getattr(args, "spec_lines", None), getattr(args, "tail", None)
+    if brief.on(args):
+        print(brief.task_show(doc, args.task or "last", spec, tail))
+        return 0
+    spec, tail = 40 if spec is None else spec, 25 if tail is None else tail
     print(doc["head"])
-    print("\nSPEC (head):\n" + "\n".join(doc["spec"].splitlines()[:args.spec_lines]))
-    print("\nDECISIONS (tail):\n" + _tail(doc["decisions"], args.tail))
-    print("\nPROGRESS (tail):\n" + _tail(doc["progress"], args.tail))
+    print("\nSPEC (head):\n" + "\n".join(doc["spec"].splitlines()[:spec]))
+    print("\nDECISIONS (tail):\n" + _tail(doc["decisions"], tail))
+    print("\nPROGRESS (tail):\n" + _tail(doc["progress"], tail))
     if doc["end"]:
         print(doc["end"])
     return 0
@@ -220,9 +227,13 @@ def show_parts(cfg, t):
         say(f"  job {j.id} · {st} · {digest.fmt_dur(j.elapsed())}" + (f" · {r['why']}" if r.get("why") else "")
               + (f" · {short}" if short else "") + (f" · holds {', '.join(held)}" if held else "")
               + (f" · billing {billing.label(j.meta)}" if j.meta.get("billing") else ""))
+        for ln in jobsays.quoted(jobsays.left(j)):
+            say("    " + ln)
+    for ln in jobhand.lines(t, jobhand.last_ended(t.jobs)):
+        last(ln)
     if t.status() not in tasks.FINAL:
         try:
-            last("\n" + untrusted.withheld(t, orchestrator.questions_text(cfg, t)))      # plugin absent: withheld
+            last("\n" + untrusted.withheld(t, "\n".join([orchestrator.questions_text(cfg, t), *workercheck.waiting(cfg, t)])))      # plugin absent: withheld
         except Exception as e:  # noqa: BLE001 - the run may not exist yet
             last(f"\n(ledger not readable: {e})")
         a = orchestrator.attention(orchestrator.task_view(cfg, t))

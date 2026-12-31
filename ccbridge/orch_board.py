@@ -3,7 +3,7 @@
 import os
 import time
 
-from . import (accountlimit, api_rest, apiday, boardrows, card_slot, config, desk, digest, eureka_sleep, eureka_store, ext, helper_quiet, jobs, jobtokens, ledgerio, logs, orch_decisions, orch_quiet, plan_rule,
+from . import (accountlimit, api_rest, apiday, boardrows, card_slot, config, desk, digest, eureka_sleep, eureka_store, ext, helper_quiet, jobs, jobsays, jobtokens, ledgerio, logs, orch_decisions, orch_quiet, plan_rule,
                orch_reqclose, orch_reqtasks, names, orch_headsup, pause, pause_step, queue_round, repoid_now, resources, review_need, small_path, task_kinds, stopall, stream, tasks, tmpspace, watch_round)
 from .accountended import on_now
 from .orch_base import OrchestratorError, ledger_state
@@ -281,7 +281,7 @@ def _board_items(cfg, include_done, factory):
                 a = None
         if a:
             items.append({"id": v["id"], "status": v["status"], "attention": a, "waits_for_finish": waits_for_finish(v),
-                          "signals": sig, "asked": watch_sort.asked(v), "decisions": dict(dw), "lines": dict({rn["sig"]: rn["line"]} if rn else {}, **wait),
+                          "signals": sig, "ideas": jobsays.told(t.last_job), "asked": watch_sort.asked(v), "decisions": dict(dw), "lines": dict({rn["sig"]: rn["line"]} if rn else {}, **wait),
                           "pending": [{"id": p["id"], "pending_ts": p.get("pending_ts")} for p in v["pending"]]})
             todo.append((f"  {named(v['id'])}: {a}", items[-1]))
     from .orch_merge import merge_items     # merge queue results (24 h); next: held follow-ups (their repo's orchestrator; auto_off / Ask-Ve: per repo)

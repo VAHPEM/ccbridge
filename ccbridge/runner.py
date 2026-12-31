@@ -13,8 +13,8 @@ import subprocess
 import sys
 import time
 
-from . import (accounts, apiday, billing, box, card_slot, config, desk, find, jobkill, jobs, jobtokens, jobunit, jobversion, leanstart, localmodel, proctree,
-               rustpath, store_freeze, stream, tasks, testenv_broker, traceon, worker_sandbox)
+from . import (accounts, apiday, billing, box, card_slot, config, desk, find, jobkill, jobhand, jobs, jobsays, jobtokens, jobunit, jobversion, leanstart, localmodel,
+               proctree, rustpath, store_freeze, stream, tasks, testenv_broker, traceon, worker_sandbox)
 from .contract import CONTRACT, job_contract
 from .ledgerio import PANE_VARS
 from .termlaunch import API_KEYS, SESSION_MARKERS, no_screen
@@ -429,6 +429,7 @@ def main(job_dir):
     except Exception as e:  # noqa: BLE001 - always record an end, whatever went wrong
         status, result = "failed", {"status": "failed", "error": f"{type(e).__name__}: {e}"}
     _end_sweep(job, state, status)
+    jobsays.take(job, meta, result), jobhand.take(job, job.meta, result)     # before `job.end`: store on, an ended job's inbox is cleared
     try:                        # the job's token usage, kept with it (`task show`, the board, the token alert)
         result.update(jobtokens.stored(job))
     except Exception as e:   # noqa: BLE001 - a usage never costs the job its end

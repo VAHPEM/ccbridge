@@ -566,7 +566,8 @@ class TestUnchanged(FeatureBase):
         self.assertEqual(t.last_job.p("append_prompt.txt").read_text(), contract.beacon_prompt(t.id, t.read("spec.md")))
         self.assertEqual(ops, [])
         self.assertNotIn("A/B feature", out + self.show(t))
-        self.cont(t, "n")
+        with mock.patch("ccbridge.jobhand.before", return_value=""):      # the session before's own handoff is in every arm (test_jobhand.py)
+            self.cont(t, "n")
         self.assertEqual(t.last_job.p("append_prompt.txt").read_text(),
                          contract.beacon_prompt(t.id, t.read("spec.md"), note="n"))
         cfg = config.load()

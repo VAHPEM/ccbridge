@@ -248,6 +248,7 @@ The PostgreSQL store.
 
 - with store=on only: `take()` = the spool, then each worker's `logs/inbox/<job>/now.json` -> `jobs.now_text` / `now_at` (the folder names the job, the kernel's change time the moment, nothing else in
   the file counts; a plain file of at most 1 kB; an ended job's inbox goes with its folders, `ENTRIES` things per round), called by `tick` / `watch` (`logs.intake`) and `ccbridge log`;
+- a lost job's ideas are saved in its doc (`ideas_saved`) before its inbox goes; later ones of a worker that outlived the runner are added (`jobsays.merged`);
 - `line` = an orchestrator's line as an event;
 - `done` = `log --done`.
 - Tests `tests/test_store_intake.py`

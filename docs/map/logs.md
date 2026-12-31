@@ -140,6 +140,28 @@
 - The rest of the role's code (`overview_ids`, `overview_relay`, `overview_watch`) is removed later;
 - `overview_feed` serves Home.
 
+## `ccbridge/jobsays.py`
+
+- a worker's ideas: `ccbridge log --kind idea [--file PATH] TEXT` -> `logs/inbox/<job>/idea-<k>.json` (at most 400 characters, 5 a job; more is refused);
+- the runner reads them once the job's processes are gone, checks and cuts them again, and keeps them in `result.json`; the orchestrator gets a count on the line of the job's end,
+  the texts, quoted, are in `ccbridge digest` and `task show`. `left`: of a `lost` job, whose runner took nothing, from the inbox;
+  `boxed`: whose inbox it is in a box with the store on, where no job record can be read;
+  store on, `store_intake` saves them in the job's meta (`ideas_saved`) before it clears the inbox. No own wake; nothing is started, changed or closed by one. Untrusted or lab work is marked.
+- Tests `tests/test_jobsays.py`
+
+## `ccbridge/jobhand.py`
+
+- the handoff, how a worker's session ends: `ccbridge log --kind handoff` (JSON on standard input: `done`, `measured`, `untested`, `decided`, `next`; a wrong form prints the right one), one per
+  Claude session, a later one replaces it;
+- `take` (the runner, at every end it lives to see) -> `<task>/worker-handoff.json` (`version`, the last 10 sessions);
+- a session without one is an entry that says so, and a runner that died is said by `lines` (`last_ended`: never of a job that still runs);
+- in a prompt at most `MOST` bytes, the newest session first, and a line says what was cut; `task show` has it whole; a session begins with `--show` (`so_far`: one job, several sessions; one
+  that left none is named; where the job's list of sessions cannot be read, as in a box with the store on, a line says that);
+- shown are the newest `SHOWN` with a form and as many silent ones between or after them (`_pick`),
+  so silent sessions push no handoff out; a last line counts the sessions left out and says where they are;
+- read by the next job's prompt, the digest of a job without a task, the reviewer's spec and `task show`, always under `CLAIM`: no evidence, no instructions.
+- Tests `tests/test_jobhand.py`
+
 ## `ccbridge/logs.py`
 
 - the `ccbridge log` writer.

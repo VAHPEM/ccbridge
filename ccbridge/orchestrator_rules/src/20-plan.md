@@ -38,24 +38,24 @@ Use this when Ve names a new product or feature, or changes a goal, and no locke
 ## write-spec
 nodes: orchestrator, app
 step: spec
-- The spec stands alone: the worker sees nothing of your chat. Save it under a new file name; a reused name has started a task with an old spec. Sections: Ve's request and answers in their words, goal, done criteria, scope in and out, constraints, context with ruled-out approaches.
-- Point to files, never paste them. State the targets (system, architecture), files not to touch, related tests and any capped file's size limit. A load test must stop its load even when it fails.
-- For another repository's tools, copy in what the worker needs from its notes (`~/.ccbridge/term/overrides/<repo>.md`) and `CLAUDE.md`: it cannot read the notes.
-- Lab work: first `ccbridge rules step lab`. Bug fix: tell the worker to run `ccbridge rules step bugfix` first.
+- The spec stands alone: the worker sees nothing of your chat. State the outcome and the limits, no steps; the worker proposes the checks that prove it. Use a new file name: a reused name has started a task with an old spec. Sections: Ve's own words, goal, done criteria, scope in and out, constraints, ruled-out approaches.
+- Point to files, never paste them. State targets (system, architecture), files not to touch, related tests, capped files' limits. A load test must stop its load even on failure.
+- For another repository's tools, copy in what the worker needs from its `CLAUDE.md` and notes (`~/.ccbridge/term/overrides/<repo>.md`): it cannot read the notes.
+- Lab work: first `ccbridge rules step lab`. Bug fix: the worker first runs `ccbridge rules step bugfix`.
 
 ## write-checklist
 nodes: orchestrator, app, eureka
 step: spec
-- Write `- [ ] P<n>: <what must be true>` with `verify: <command>` and `note:` lines, one per done criterion that can be checked alone, at least two unless a probe. No `verify:`: it waits for your check.
-- A verify exits 0 when right and prints why not. It must fail on today's code for the right reason: a crash or missing file is no signal. Ask for a test the worker must add; run only targeted tests. An empty test list must fail, or pytest runs the whole suite.
-- `$BEACON_CANDIDATE` starts empty: write `${BEACON_CANDIDATE:-$PWD}`. Never pipe pytest into `tail`: it hides the exit code. Use `grep`, not `rg`, and check behaviour or an anchored line, no broad pattern. Keep check scripts in `~/.ccbridge/briefs/checks/`; a verify that runs a worker's tests uses a temporary `HOME`.
-- Make a repository's pre-merge check the last verify.
-- In a `test_env` repository verifies use `ccbridge test -- ...`, a subset fitting `verify_timeout`.
+- Write `- [ ] P<n>: <what must be true>` with `verify: <command>` and `note:` lines, one per criterion checkable alone, at least two unless a probe. No `verify:`: it waits for your check. `check: worker`: the worker proposes one, which counts once you accept (`ccbridge problem set-verify <task> P<n> --proposed <id>`) or change it; never over yours.
+- A verify exits 0 when right, else prints why. It must fail on today's code for the right reason, no crash or missing file. Ask for a test the worker must add; run only targeted tests. An empty test list must fail, or the whole suite runs.
+- `$BEACON_CANDIDATE` starts empty: write `${BEACON_CANDIDATE:-$PWD}`. Never pipe pytest (hides the exit code). `grep`, not `rg`; check behaviour or an anchored line, no broad pattern. Check scripts: `~/.ccbridge/briefs/checks/`; one that runs a worker's tests uses a temporary `HOME`.
+- Last verify: the repo's pre-merge check.
+- `test_env` repository: verifies use `ccbridge test -- ...`, a subset fitting `verify_timeout`.
 - Limit 100 s; raise: `ccbridge config <full task id> verify_timeout=<s> --why "..."`.
 
 ## short-path
 nodes: orchestrator, app
 step: spec
-- A very small change (one clear spot, one check) goes by `ccbridge task new --small --title "<title>" --do "<what to change>" --verify "<command>"`; the check must fail on today's code.
-- By itself it takes the local model first, else sonnet, and retries once with sonnet. You check the result; no separate review, unless it outgrows `small_max_lines` or `small_max_files` or touches a risk path.
-- Lab work, untrusted files and REQs take the normal path. There name `--model`, `--model-why` by the table (`ccbridge rules show models`). Opus: `--opus-for`; 2 failed sonnet rounds take it alone; a review in doubt is opus. In an A/B experiment give reviews, docs, research, design and security work `--no-ab`.
+- A very small change (one spot, one check): `ccbridge task new --small --title "<title>" --do "<what to change>" --verify "<command>"`; it must fail on today's code.
+- Local model first, else sonnet; retries once with sonnet. You check the result; no separate review unless over `small_max_lines`/`small_max_files` or on a risk path.
+- Lab work, untrusted files, REQs: the normal path, with `--model`, `--model-why` by the table (`ccbridge rules show models`). Opus: `--opus-for`, alone after 2 failed rounds; a review in doubt is opus. In an A/B experiment reviews, docs, research, design, security work: `--no-ab`.

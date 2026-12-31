@@ -1,6 +1,7 @@
 import json
 import os
 import signal
+import subprocess
 import sys
 import time
 
@@ -67,6 +68,14 @@ def main(argv):
         stop = {"v": False}
         signal.signal(signal.SIGINT, lambda *_: stop.__setitem__("v", True))
         os.makedirs(os.path.join(run, "sessions"), exist_ok=True)
+        # FAKE_BEACON_SESSIONS: a JSON list of shell commands, each one run by a Claude session of its own before the last session (a
+        # context rotation); "" = a session that runs nothing
+        for cmd in json.loads(os.environ.get("FAKE_BEACON_SESSIONS") or "[]"):
+            n = len(os.listdir(os.path.join(run, "sessions"))) + 1
+            with open(os.path.join(run, "sessions", f"20260101-00000{n}-1-001.jsonl"), "w") as fh:
+                fh.write(json.dumps({"type": "system", "subtype": "init", "session_id": f"sess-{n}"}) + "\n")
+            subprocess.run(["/bin/sh", "-c", cmd or ":"], stdout=sys.stderr, stdin=subprocess.DEVNULL,
+                           env=dict(os.environ, CLAUDE_CODE_SESSION_ID=f"sess-{n}"))
         n = len(os.listdir(os.path.join(run, "sessions"))) + 1
         with open(os.path.join(run, "sessions", f"20260101-00000{n}-1-001.jsonl"), "w") as fh:
             fh.write(json.dumps({"type": "user", "beacon": "prompt", "message": {"role": "user", "content": "go"}}) + "\n")
@@ -112,7 +121,7 @@ def main(argv):
             if stop["v"]:
                 why = "interrupted"
             elif scenario == "ask" and not answered and not data["questions"]:
-                data["questions"].append({"id": 1, "node_id": "P1", "kind": "need_info", "question": "Which name?",
+                data["questions"].append({"id": 1, "node_id": "P1", "kind": "need_info", "question": os.environ.get("FAKE_BEACON_QUESTION", "Which name?"),
                                           "options": "[]", "status": "open", "answer": ""})
                 p1["status"] = "blocked"
                 why = "gate_awaiting_human"

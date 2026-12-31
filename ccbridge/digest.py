@@ -6,7 +6,7 @@ import subprocess
 import time
 from pathlib import Path
 
-from . import desk, jobs, jobtokens, stream
+from . import desk, jobhand, jobs, jobsays, jobtokens, stream
 from .runner import beacon_env
 
 
@@ -173,6 +173,8 @@ def digest_claude(job, full=False, max_chars=16000):
         head.append(tok)
     if m.get("parent"):
         head.append(f"resumes job {m['parent']}")
+    head += jobsays.quoted(jobsays.left(job))
+    head += _handoffs(job, r, full)
     try:
         brief = job.p("brief.md").read_text(encoding="utf-8")
     except OSError:
@@ -218,13 +220,18 @@ def digest_claude(job, full=False, max_chars=16000):
     return "\n".join(head + ["", "TIMELINE:"] + tl + tail)
 
 
+def _handoffs(job, r, full):
+    """The handoffs of a job without a task, which have no other place than its result."""
+    return jobhand.shown(r["handoffs"], None if full else f"`ccbridge digest {job.id} --full`", "result.json in the job's folder") if r.get("handoffs") else []
+
+
 def digest_beacon(job, full=False, max_chars=16000):
     m, r = job.meta, job.result or {}
     st = job.status()
     run = m.get("beacon_run") or ""
     out = [f"BEACON JOB {job.id} · {st} · {fmt_dur(job.elapsed())} · {fmt_cost(r.get('cost_usd'))}"
            + (f" · ended: {r['why']}" if r.get("why") else ""),
-           f"project {m.get('cwd')} · run {run} · mode {m.get('permission_mode')}"]
+           f"project {m.get('cwd')} · run {run} · mode {m.get('permission_mode')}"] + jobsays.quoted(jobsays.left(job)) + _handoffs(job, r, full)
     tok = jobtokens.line(jobtokens.of_job(job, st))
     if tok:
         out.append(tok)

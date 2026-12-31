@@ -7,7 +7,7 @@ import os
 import sys
 import uuid
 
-from . import billing, config, desk, digest, eureka_guard, jobfind, jobs, localmodel, model_table, orchestrator, resources, tasks, untrusted, view
+from . import billing, brief, config, desk, digest, eureka_guard, jobfind, jobs, localmodel, model_table, orchestrator, resources, tasks, untrusted, view
 from .orchestrator import OperationFailed, OrchestratorError
 from .runner import beacon_command, beacon_env, claude_command, display_command
 from .cli_base import (
@@ -303,7 +303,11 @@ def cmd_wait(args):
 def cmd_digest(args):
     job = jobs.resolve(args.job)
     # a --mast task: sample-derived spans marked, a header line first (the Mast plugin); refused when it cannot be
-    text = _marked(job, untrusted.job_text, digest.digest(job, full=args.full, max_chars=args.max_chars))
+    asked = getattr(args, "max_chars", None)
+    whole = digest.digest(job, full=args.full, max_chars=16000 if asked is None else asked)
+    text = _marked(job, untrusted.job_text, whole)
+    if asked is None and text == whole and brief.on(args):   # a marked text is the plugin's: left whole
+        text = brief.digest(text, job.id)
     print(text)
     return 0
 

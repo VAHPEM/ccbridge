@@ -117,8 +117,8 @@ def build_parser():
     p.set_defaults(fn=cmd_task_list)
     p = tsub.add_parser("show")
     p.add_argument("task", nargs="?")
-    p.add_argument("--tail", type=int, default=25)
-    p.add_argument("--spec-lines", type=int, default=40)
+    p.add_argument("--tail", type=int), p.add_argument("--spec-lines", type=int)
+    p.add_argument("--full", action="store_true", help="the whole output")
     p.set_defaults(fn=cmd_task_show)
     p = tsub.add_parser("continue", help="relaunch the task's beacon run after answering")
     p.add_argument("task")
@@ -166,6 +166,7 @@ def build_parser():
 
     p = sub.add_parser("questions", help="open questions and candidates to verify (all open tasks by default)")
     p.add_argument("task", nargs="?")
+    p.add_argument("--full", action="store_true", help="the whole output")
     p.set_defaults(fn=cmd_questions)
     p = sub.add_parser("answer", help="answer a run's question as the orchestrator")
     p.add_argument("task")
@@ -210,7 +211,7 @@ def build_parser():
     p = prsub.add_parser("set-verify", help="replace a problem's verify command (it must fail on the current code)")
     p.add_argument("task", help="task or plan id")
     p.add_argument("problem")
-    p.add_argument("cmd", metavar="CMD")
+    p.add_argument("cmd", metavar="CMD"), p.add_argument("--proposed", action="store_true", help="CMD is the number of the question in which the worker proposed the command (`check: worker`)")
     p.add_argument("--allow-passing", action="store_true", help="accept a verify that already passes today")
     p.add_argument("--why", required=True)
     p.set_defaults(fn=cmd_problem_set_verify)
@@ -314,8 +315,7 @@ def build_parser():
 
     p = sub.add_parser("digest", help="summary + timeline + final message, for the orchestrator")
     p.add_argument("job", nargs="?")
-    p.add_argument("--full", action="store_true")
-    p.add_argument("--max-chars", type=int, default=16000)
+    p.add_argument("--full", action="store_true"), p.add_argument("--max-chars", type=int)
     p.set_defaults(fn=cmd_digest)
 
     p = sub.add_parser("tail", help="the last N timeline lines")

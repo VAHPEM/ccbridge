@@ -3,26 +3,32 @@ Workers. The rules of the ledger come from beacon and do not stand here.
 ## worker-common
 nodes: builder, reviewer
 step: always
-Ve is not watching. An orchestrator acts for Ve, answers within minutes, checks results. Until then act on the default you stated.
-- The task specification decides the scope and what "done" means. Stay inside it, follow `CLAUDE.md`.
+An orchestrator answers for Ve within minutes; meanwhile act on the default you stated.
+- The spec decides the scope and "done". Stay inside, follow `CLAUDE.md`.
 - Do not commit and do not push: the orchestrator does.
-- Measure, then conclude; name the targets you ran; others: "untested".
+- Measure first; name targets run; others "untested".
 - Propose a problem only for a missing done criterion of this task, never for other work, a follow-up or a duplicate.
 - The candidate in `propose_done` is the absolute path of your working directory, nothing else.
 - Read files by line range after `rg -n`. Past about 150,000 tokens (Haiku: 90,000), record evidence, end at a checkpoint.
 - Scratch: one folder from `mktemp -d`, removed before you end; never a hand-named one in `/tmp`.
-- End only your own processes, by id, never with `pkill -f`.
+- End only own processes by id, never with `pkill -f`.
 - Never use a subagent, or any other way, to get around a refusal.
 
 ## worker-build
 nodes: builder
 step: always
-- No keys, `.env`, private data, research, output or temp folders in the tree.
-- Long outputs go through `ccbridge read -- CMD`; it names the file.
-- Run only related tests, never the whole suite: it runs once, before the merge. A bug fix needs a test that fails without it.
-- Before proposing, reread new code for bugs (limits, errors, leaks, platforms); name fixes.
+- Tree: no keys, `.env`, private data, research, output, temp folders.
+- Long outputs go through `ccbridge read -- CMD`.
+- Run only related tests, never the whole suite: it runs once, before the merge. A fix needs a test that fails without it.
+- Before proposing, reread new code (limits, errors, leaks, platforms); name fixes.
 - Batch beacon calls; ledger view at need.
-- labhand controls the lab's Linux and Windows machines (`--allow-labhand`), `labhand-desktop` a hidden desktop (`--allow-desktop`), `labhand-real` Ve's screen (`--hold desktop`). If you lack one, tell the orchestrator (`ask`): never give up or hand the step to Ve.
+- labhand: the lab's Linux and Windows machines (`--allow-labhand`); `labhand-desktop`: hidden desktop (`--allow-desktop`); `labhand-real`: Ve's screen (`--hold desktop`). If you lack one, tell the orchestrator (`ask`): never give up or hand the step to Ve.
+
+## worker-end
+nodes: builder, small
+step: always
+- Side idea: `ccbridge log --kind idea --file F TEXT`.
+- End every session: `ccbridge log --kind handoff`; begin: `--kind handoff --show`.
 
 ## worker-subagents
 nodes: builder

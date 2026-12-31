@@ -5,7 +5,7 @@ import json
 import re
 import sys
 
-from . import orchestrator
+from . import brief, orchestrator
 
 GUIDE = ("Orchestrators of different repos know each other and talk. Who you are: a run board pane (1-6: "
          "<repo>/p<N>, 7: <repo>/eureka) by its pane; an app chat by `ccbridge --as app:<name>` or env "
@@ -50,13 +50,16 @@ def _when(m):
     return (m.get("ts") or "")[:19].replace("T", " ")
 
 
-def _show(m):
+def _show(m, short=False):
     to = ", ".join(t for t in m.get("to") or () if isinstance(t, str))
     ve = "Ve via Overview: " if orchestrator.orch_ve_marked(m) else ""     # recomputed: a stored flag is never trusted
     head = (f"{ve}{m['id']} {_when(m)} {m.get('from')} -> {to}" + (" URGENT" if m.get("urgent") else "")
             + (f" re {m['re']}" if m.get("re") else "") + (" [system]" if m.get("kind") == "system" and orchestrator.orch_system_marked(m) else ""))
     subj = [f"subject: {orchestrator.orch_named_text(m['subject'])}"] if m.get("subject") else []
-    return head + "\n  " + "\n  ".join(subj + (orchestrator.orch_named_text(m.get("text", "")).splitlines() or [""]))
+    body = orchestrator.orch_named_text(m.get("text", ""))
+    if short and not (ve or m.get("urgent")):       # Ve's and urgent messages stay whole
+        return brief.message("\n  ".join([head] + subj), body, m["id"])
+    return head + "\n  " + "\n  ".join(subj + (body.splitlines() or [""]))
 
 
 def cmd_orch_list(args):
@@ -123,7 +126,8 @@ def cmd_orch_inbox(args):
         if args.json:
             print(json.dumps(msgs, indent=2, ensure_ascii=False))
         elif me != "unknown":
-            print("\n".join(_show(m) for m in msgs) or f"{me}: no {'messages' if args.all else 'unread messages'}")
+            short = brief.on(args)
+            print("\n".join(_show(m, short) for m in msgs) or f"{me}: no {'messages' if args.all else 'unread messages'}")
         sys.stdout.flush()
     msgs = orchestrator.orch_inbox(me, peek=args.peek, every=args.all, stats=stats, show=show)
     args.rule_steps = ("messages",) if (unread if args.all else msgs) else ()
@@ -185,6 +189,7 @@ def add_parser(sub, ap):
     q.add_argument("--peek", action="store_true", help="do not mark them read")
     q.add_argument("--all", action="store_true", help="every message ever addressed to you")
     q.add_argument("--json", action="store_true")
+    q.add_argument("--full", action="store_true", help="the whole output")
     q.set_defaults(fn=cmd_orch_inbox)
     q = osub.add_parser("thread", help="a message and every answer in its thread", description=GUIDE)
     q.add_argument("msgid")

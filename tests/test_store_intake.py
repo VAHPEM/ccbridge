@@ -10,7 +10,7 @@ import subprocess
 
 import pytest
 
-from ccbridge import cli, config, contract, logs, orch_board, store, store_door_client, store_intake
+from ccbridge import cli, config, contract, jobs, jobsays, logs, orch_board, store, store_door_client, store_intake
 
 TASK = "INSERT INTO tasks (id, kind, title, state, doc, created, updated) VALUES ('a', 'task', 't', 'open', '{}', now(), now())"
 JOB = "INSERT INTO jobs (id, task_id, kind, state, host, doc, created) VALUES (%(id)s, 'a', 'claude', 'running', 'h', '{}', now())"
@@ -303,3 +303,28 @@ def test_store_log_quiet_a_line_belongs_to_the_person_who_runs_it(w, who, repo, 
     assert "is no active person" in capsys.readouterr().err
     assert [(r["text"], r["person"]) for r in rows("SELECT text, person FROM events WHERE kind = 'needs-ve' ORDER BY id")] == [
         ("one person", "ve"), ("the second person", "bo")]
+
+
+def test_store_intake_a_lost_jobs_ideas_are_kept_before_its_inbox_goes(w):
+    for j in ("j1", "j2"):
+        jobsays.put_idea(j, "the lexer leaks", "a.py")
+    with w.transaction() as tx:
+        tx.run("UPDATE jobs SET state = 'lost', ended = now() WHERE id = 'j1'")
+        tx.run("UPDATE jobs SET state = 'done', ended = now() WHERE id = 'j2'")       # its runner took them
+    store_intake.take()
+    store_intake.take()
+    assert not (logs.inbox() / "j1").exists() and not (logs.inbox() / "j2").exists()
+    a, b = (jobs.Job(config.jobs_dir() / j) for j in ("j1", "j2"))
+    assert jobsays.left(a)["ideas"] == [{"text": "the lexer leaks", "file": "a.py"}] and jobsays.told(a).startswith("; 1 idea(s)")
+    assert jobsays.SAVED not in b.meta and jobsays.told(b) == ""
+    # its worker outlived the runner and sends more: added, equal ones once, at most IDEAS, and the rest is said
+    jobsays.put_idea("j1", "the lexer leaks", "a.py")
+    for n in range(4):
+        jobsays.put_idea("j1", f"late {n}")
+    store_intake.take()
+    assert [x["text"] for x in jobsays.left(a)["ideas"]] == ["the lexer leaks", "late 0", "late 1", "late 2", "late 3"]
+    assert "ideas_left_out" not in jobsays.left(a)
+    jobsays.put_idea("j1", "one too many")
+    store_intake.take()
+    assert len(jobsays.left(a)["ideas"]) == 5 and "over 5" in jobsays.left(a)["ideas_left_out"][0]
+    assert not (logs.inbox() / "j1").exists()

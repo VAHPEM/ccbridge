@@ -15,7 +15,7 @@ SHA256=ad6b0a993104a25431e33689048daa021c446e0dbe084da22ab3efe4cea65107
 
 # The files in machine/ as they were reviewed. Anything else is not installed.
 SUMS="
-28d4d953c0889f29dd5d6c57f0cce93f7a91ba04e96ecee88b323cf630356423  cluster.yaml
+d72eae67b03b7af8a9546fe1e62412a3ccb4f7dfeeebfa7ddfd9a7eef040ac58  cluster.yaml
 1d2eb038e7710a05696048c067e2535a131b488fe916762f5e97ee1b383a44ae  config.yaml
 125935a9071735848d7b4380a76f3df8f08d7fc66017f521146bea9171561584  guard.nft
 adbf18e2784968943b838f8a6f32a0d7c585dffdcfb66bf13cf68f4e2cddcead  k3s.service

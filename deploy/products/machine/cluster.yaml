@@ -25,6 +25,10 @@ kind: Service
 metadata:
   name: products-ingress
   namespace: kube-system
+  labels:
+    # k3s applies this file at each start and prunes the EndpointSlices it makes for this
+    # Service; without this the slice is sometimes lost until the next start.
+    objectset.rio.cattle.io/prune: "false"
 spec:
   clusterIP: 10.43.0.80
   selector:
@@ -134,6 +138,10 @@ kind: Service
 metadata:
   name: registry
   namespace: machine
+  labels:
+    # k3s applies this file at each start and prunes the EndpointSlices it makes for this
+    # Service; without this the slice is sometimes lost until the next start.
+    objectset.rio.cattle.io/prune: "false"
 spec:
   clusterIP: 10.43.0.50
   selector:

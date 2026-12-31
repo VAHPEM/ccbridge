@@ -67,6 +67,18 @@ class TestClosedByDefault(unittest.TestCase):
         self.assertRegex(cluster, r"service:\n +spec:\n +type: ClusterIP\n")
         self.assertNotRegex(cluster, r"LoadBalancer|NodePort|hostPort|hostNetwork|externalIPs")
 
+    def test_products_place_services_with_a_selector_are_not_pruned(self):
+        # k3s applies cluster.yaml at each start and prunes every object of a kind in the file that is not
+        # in it; the EndpointSlices Kubernetes makes for a Service with a selector carry the file's hash
+        # label, so they go too, and not always come back until the next start.
+        docs = bare(read("machine", "cluster.yaml")).split("\n---\n")
+        selected = [doc for doc in docs if re.search(r"(?m)^kind: Service$", doc)
+                    and re.search(r"(?m)^  selector:", doc)]
+        self.assertTrue(selected)  # products-ingress and registry, else this test says nothing
+        for doc in selected:
+            name = re.search(r"(?m)^  name: (\S+)$", doc).group(1)
+            self.assertRegex(doc, r'(?m)^    objectset\.rio\.cattle\.io/prune: "false"$', msg=name)
+
     def test_products_place_guard_covers_every_cluster_address(self):
         guard = bare(read("machine", "guard.nft"))
         ranges = {"10.41.0.0/24"} | set(re.findall(r"-cidr: (\S+)", self.config))

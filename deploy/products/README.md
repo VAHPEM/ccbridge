@@ -26,6 +26,8 @@ Kubernetes is here, or when nothing of this script is.
 It installs one checked program (k3s), the files in `machine/` and three small forwarders. Whoever may use `kubectl`
 can become administrator of the machine, as with the group `docker`: that is you and nobody else.
 
+Until the `objectset.rio.cattle.io/prune: "false"` label on the two Services in `machine/cluster.yaml` is applied, `k3s` may lose the two targets (the page at 127.0.0.1:8480 and the registry) at a start, and another start of k3s brings them back.
+
 ## A product
 
     docker build -t localhost:5000/hello:2 hello

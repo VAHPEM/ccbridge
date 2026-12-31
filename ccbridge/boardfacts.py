@@ -8,8 +8,9 @@ shapes below are the contract. Every time is a unix time in seconds or None; eve
                    total, link, asks (its open questions, `webask`), tasks: [TASK]}: "needs_you" only when nothing else of it can go on
   TASK             {id (None: a step nobody started), ref ("T2" / "S5"), title, state (`STATES`), why, link, started,
                    finished, bars: [[start, end or None (runs), "work" / "review"]] of the last 7 days}, in the plan's order
-`needs_you()`      [{id, kind ("decision" / "pane": also one of `termsilent.needs`), title, why, since, link, action, command (to copy) or None, plan,
+`needs_you()`      [{id, kind ("decision" / "pane": also one of `termsilent.needs` / `termrefused.needs`), title, why, since, link, action, command (to copy) or None, plan, a "decision" also term_key (`webask.term_key`),
                    ask: a question of the queue, answered in place (`webask`): {id, header, options, multi, parks, broken}, else None}]
+                   A call that Claude Code refused in a pane (`termrefused`) also has `refused` (the call) and `dismiss` (the POST's body)
                    With a second Claude account also (`accountlimit.items`), each with `account` (its name) and `repositories`:
                    kind "account_limit": [{name, path, panes, jobs}] that wait on it, `until` (None: `resets` says "reset time not
                    known"), `accounts`: the others [{name, at_limit: True, False, None ("not known")}]; kind "account_broken": [path]
@@ -330,7 +331,7 @@ class Facts:
             plan = self.of_task.get(q["plan"]) or run and self.of_task.get(run["plan"])
             out.append({"id": q["id"], "kind": "decision", "title": q["text"], "why": " · ".join(x for x in (
                         f"{short(plan)}: {plan['title']}" if plan else "", self.asks.project(q, run)) if x), "since": q["since"] and round(q["since"]),
-                        "link": None, "action": None, "command": None, "plan": plan and plan["id"],
+                        "link": None, "action": None, "command": None, "plan": plan and plan["id"], "term_key": webask.term_key(self.asks.repo(q, run), self.doc["repos"]),
                         "ask": {k: q[k] for k in ("id", "header", "options", "multi", "parks", "broken")}})
         for run in self.doc["runs"]:
             q = None if self.tid.get(run["id"]) in self.asks.named else self.ve_question(run)
@@ -341,7 +342,7 @@ class Facts:
             plan = run if run["kind"] == "plan" else self.of_task.get(run["plan"])
             out.append({"id": f"{run['id']}:{round(q[1] or 0)}", "kind": "decision", "title": q[0], "why":
                         f"{run['label_repo'] or run['title']} waits for you", "since": q[1] and round(q[1]), "link": link,
-                        "action": action, "command": cmd.group(1).strip() if cmd else None, "plan": plan and plan["id"], "ask": None})
+                        "action": action, "command": cmd.group(1).strip() if cmd else None, "plan": plan and plan["id"], "term_key": webask.term_key(run["repo"], self.doc["repos"]), "ask": None})
         out.sort(key=lambda x: x["since"] or 0)                    # the oldest question first; then the panes' dialogs
         if self.doc.get("terminal_waiting"):
             from . import boardpeople, termpoll
@@ -356,8 +357,8 @@ class Facts:
                                 + ("it asks for a permission" if w["kind"] == "permission" else "it asked a question"),
                                 "since": ts_of(w["at"]), "link": f"#/terminal/{key}/{n}" if own else f"#/eureka/{key}",
                                 "action": "Answer", "command": None, "plan": None, "ask": None})
-        from . import termsilent
-        return out + termsilent.needs(person) + accountlimit.items(self, person)
+        from . import termrefused, termsilent
+        return out + termsilent.needs(person) + termrefused.needs(person) + accountlimit.items(self, person)
 
     def just_finished(self):
         out = []

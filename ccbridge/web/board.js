@@ -4,19 +4,19 @@
    names: workers may have read hostile samples. Under node (`module` defined) createApp and the pure logic are
    exported for tests/test_web_board.py instead of booting.
    This file is the entry, loaded last: the router of the pages (Home, Plans, Terminal, Eureka, Map, Machine), render(),
-   keys, start, boot. The rest is in board_*.js (classic scripts sharing `B`, in index.html's order: base, data, model,
+   keys, start, boot. The rest is in board_*.js (classic scripts sharing `B`, in index.html's order: base, data, model, ask,
    then the app's parts core, parts, plan, dialog). */
 (function () {
   "use strict";
   const node = typeof module !== "undefined" && module.exports;
   if (node) {
-    for (const f of ["data", "model", "core", "parts", "plan", "dialog"]) require("./board_" + f + ".js");
+    for (const f of ["data", "model", "ask", "core", "parts", "plan", "dialog"]) require("./board_" + f + ".js");
   }
   const B = node ? require("./board_base.js") : window.ccbBoard;
   const { parseRoute, runRoute } = B;
 
   function createApp(env) {
-    const A = { env };
+    const A = { env, asks: B.createAsks(env) };         // Ve's questions: one form, one set of drafts for Home and the plans dialog
     for (const part of B.parts) part(A);
     const { doc, win, S, $, el, keyed, onClick, morphKids, setClass, tick, pollSoon, navigate, onDocClick, onPopState,
       startHistory, applyRoute, empty, renderTop, closeDlg, trapTab, openPlanCount, openPlans, planNames, renderDlg } = A;
@@ -62,7 +62,7 @@
         open(mod) {
           needs(mod, "createHome");
           const H = mod.createHome({ document: doc, fetch: env.fetch, setTimeout: env.setTimeout, clearTimeout: env.clearTimeout,
-            now: env.now, live: env.live, keep: env.keep, approvals: env.approvals, tools: $("tools"), copy: env.copy, accounts: env.accounts, accountsApi: env.accountsApi, runs: () => S.runs, repos: () => S.repos, go: (hash) => navigate(parseRoute(hash), true),
+            now: env.now, live: env.live, keep: env.keep, asks: A.asks, approvals: env.approvals, tools: $("tools"), copy: env.copy, accounts: env.accounts, accountsApi: env.accountsApi, runs: () => S.runs, repos: () => S.repos, go: (hash) => navigate(parseRoute(hash), true),
             onTop: (name, sum) => {
               if (S.homeName === name && S.homeSum === sum) return;
               S.homeName = name; S.homeSum = sum; S.dirty = true; render();
@@ -76,11 +76,12 @@
           const T = mod.createTerm(Object.assign({}, env.termEnv || {}, { document: doc, window: win, fetch: env.fetch,
             setTimeout: env.setTimeout, clearTimeout: env.clearTimeout, onChange: () => { S.dirty = true; render(); },
             go: (key) => navigate({ view: "terminal", term: key }, true),
-            plans: { count: openPlanCount, open: (repo, extra) => openPlans(repo, extra), names: planNames } }));
+            plans: { count: openPlanCount, open: (repo, extra) => openPlans(repo, extra), names: planNames, asks: A.asksOf } }));
           return { host: T.host, cls: "tpage", it: T,
             show(r) {
               T.show(r.term, r.termPane);
               if (T.plansChanged) T.plansChanged();          // the repo rows' plans badges follow the runs
+              if (S.askFor !== null) { const key = S.askFor; S.askFor = null; if (T.openPlansOf) T.openPlansOf(key); }    // a notice's click
             },
             close: () => T.hide() };
         } },
@@ -191,6 +192,8 @@
       renderDlg();
     }
 
+    A.asks.changed(() => { S.dirty = true; render(); });    // an answer went out: every count at once
+
     // ---- wiring
     const OWNKEYS = ["terminal", "eureka"];
     function onKey(e) {
@@ -198,6 +201,7 @@
       const t = e.target;
       const f = $("filter");
       if (S.dlg) {                                   // modal: Esc closes, Tab stays inside, nothing else reaches the page
+        if (e.isComposing || e.keyCode === 229) return;                    // the input method's own key: Escape ends the syllable
         if (e.key === "Escape") { if (e.preventDefault) e.preventDefault(); closeDlg(true); }
         else if (e.key === "Tab") trapTab(e);
         return;

@@ -20,7 +20,8 @@ import subprocess
 import time
 from pathlib import Path
 
-from . import autostart_linux, boardsock, cli_store, config, corehome, ext, factory_core, jobs, repoaddr, repoid, resources, store, store_factory, store_freeze, store_quiet
+from . import autostart_linux, boardsock, cli_store, config, corehome, ext, factory_core, jobs, mergeq, repoaddr, repoid, resources, store, store_factory, store_freeze, store_quiet, \
+    workflow_file
 
 WHY = store_freeze.MOVE
 PACK = "factory-move"
@@ -97,15 +98,20 @@ def origin_of(path):
         return ""
 
 
+def _queues(cfg):
+    """{id: folder} of each repository with a clone here whose merge queue is on, by the configuration or by its WORKFLOW.md."""
+    t, out = repoid.table(), {}
+    for rid, r in t.rows.items():
+        first = next((p for p in t.clones(r) if os.path.isdir(os.path.join(p, ".git"))), None)
+        if first and not r.get("gone") and mergeq.queue_on(cfg, first):
+            out[rid] = first
+    return out
+
+
 def repositories(cfg, also=()):
     """{id: folder} of what the core gets a copy of: each repository whose merge queue is on, ccbridge itself, and `also`."""
-    t, out, private = repoid.table(), {}, store_factory.private()
-    for rid, r in t.rows.items():
-        if rid in private:                  # every account can read the core's copies: these stay in their owner's home
-            continue
-        first = next((p for p in t.clones(r) if os.path.isdir(os.path.join(p, ".git"))), None)
-        if first and not r.get("gone") and repoid.setting(cfg.get("merge_queue"), first) is True:
-            out[rid] = first
+    private = store_factory.private()       # every account can read the core's copies: these stay in their owner's home
+    out = {rid: path for rid, path in _queues(cfg).items() if rid not in private}
     for p in (str(siblings_main()), *also):
         real = repoaddr.top(p)
         if not os.path.isdir(os.path.join(real, ".git")):
@@ -118,9 +124,27 @@ def repositories(cfg, also=()):
 
 
 def left_out(cfg, repos):
-    """The names in `merge_queue` that are on and that none of `repos` answers to: the core would have no copy to merge in."""
+    """The names in `merge_queue` that are on and that none of `repos` answers to, and the repositories here whose WORKFLOW.md turns the queue on
+    and that are not among `repos`: the core would have no copy to merge in."""
     known = {x for rid, path in repos.items() for x in (rid, repoid.name(path))}
-    return sorted(n for n, on in (cfg.get("merge_queue") or {}).items() if on is True and n not in known)
+    said = {n for n, on in (cfg.get("merge_queue") or {}).items() if on is True}
+    by_file = {repoid.name(path) for rid, path in _queues(cfg).items() if rid not in repos and not said & {rid, repoid.name(path)}}
+    return sorted(said - known | by_file)
+
+
+def _by_file(cfg, repos, core):
+    """Into the core's settings `core`, under the repository's id: the queue and suite that a WORKFLOW.md gives. The core has bare copies and
+    reads no such file; what stands here is the file as it was at the move (a later change: docs/design/STORE.md, "How a repository is tested").
+    The configuration's suite stays when it is used here and `core` has it: `core_config` leaves out one that names a place in a home."""
+    for rid, path in repos.items():
+        said = workflow_file.suite(cfg, path)
+        if not said or not mergeq.queue_on(cfg, path):
+            continue
+        new = {"merge_queue": True}
+        if repoid.setting(core.get("merge_suite", config.DEFAULTS["merge_suite"]), path) != mergeq.suite_command(cfg, path):
+            new["merge_suite"] = str(said)
+        for k, v in new.items():
+            core[k] = dict(core.get(k, config.DEFAULTS[k]), **{rid: v})
 
 
 def siblings_main():
@@ -164,6 +188,7 @@ def make_pack(cfg, repos, say):
     jobs.write_json(tmp / "repos.json", table)
     _at("repos")
     core, left = core_config(cfg)
+    _by_file(cfg, repos, core)
     jobs.write_json(tmp / "config.json", core)
     if left:
         say(f"  not taken over, they name a place in this home: {', '.join(left)}")
@@ -258,6 +283,7 @@ def move(also=(), say=print):
     repos = repositories(cfg, also)
     for path in repos.values():
         _branch(path)
+    _by_file(cfg, repos, core_config(cfg)[0])       # a name that two repositories have is refused here, before anything is stopped
     for n in left_out(cfg, repos):
         say(f"left out: {n} has a merge queue in the settings, but it is private to one person (then switch its queue off: it is merged in its owner's clone) or ccbridge knows no clone of it. With it: `{WHY} --repo DIR`; later: `ccbridge factory repo DIR`")
     with store_freeze.hold(WHY, resources.lock) as h:
@@ -277,7 +303,7 @@ def move(also=(), say=print):
             if fresh and h.marker.get("stage") is None:
                 h.lift()                                # nothing has happened yet
                 raise
-            if isinstance(e, (store.StoreError, OSError, subprocess.SubprocessError)):
+            if isinstance(e, (store.StoreError, repoid.Ambiguous, OSError, subprocess.SubprocessError)):
                 raise store.StoreError(f"broken off at the step \"{h.marker.get('stage')}\": {e}. This home's state stays frozen, the server is as it was: repeat "
                                        f"`{WHY}`, or leave all as it was with `{WHY} --back`") from None
             raise

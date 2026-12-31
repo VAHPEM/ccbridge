@@ -45,6 +45,7 @@
         S.reposBusy = false;
       }
       if (S.shown) { renderList(); A.sync(); }
+      if (!S.reposErr) wantedPlans(true);
     }
     /** "+ New": POST /api/term/repos/new, then the list again and the new repository opened (panes 0 and 1 start). */
     async function onNewRepo() {
@@ -120,9 +121,11 @@
       const wt = waitText(S.waiting.get(r.key), named);
       const qt = quietText(S.quiet.get(r.key));
       const rt = runningText(S.running.get(r.key));
-      if (wt) line("twait", wt, wt);                             // first
+      const asked = asksOf(r), at = asked ? askedText(asked.n) : "";
+      if (at) line("twait tasks", at, at);                       // first: Ve's questions, answered in the plans dialog
+      if (wt) line("twait", wt, wt);
       if (rt) line("trunning", rt, rt);
-      else if (!wt && qt) line("tquiet " + S.quiet.get(r.key).kind, qt, qt);
+      else if (!wt && qt && !(asked && S.quiet.get(r.key).asks)) line("tquiet " + S.quiet.get(r.key).kind, qt, qt);
       else if (!wt && !rl) {
         const any = marks.some((m) => m.word), up = marks.some((m) => m.word && m.word !== "stopped");
         a.append(el("span", "tidle", !any ? "closed" : up ? "idle" : "stopped"));
@@ -142,6 +145,29 @@
       return w;
     }
     const news = () => { if (S.shown) renderList(); };
+    // ---- the order: who asks Ve comes first, the oldest question before the others; the rest as the list has them. No row
+    // moves under Ve's hand (the pointer over the list, a press in it, the focus in it): the order waits until it left
+    let order = null, over = false;                    // the keys as they stand
+    const inHand = () => (over && !(list.matches && !list.matches(":hover"))) || !!(doc.activeElement && doc.activeElement !== list && list.contains(doc.activeElement));
+    function ordered() {
+      const at = new Map(S.repos.map((r, i) => [r.key, i])), asks = new Map(S.repos.map((r) => [r.key, asksOf(r)]));
+      if (order && inHand()) {
+        const was = new Map(order.map((k, i) => [k, i])), place = (r) => (was.has(r.key) ? was.get(r.key) : order.length + at.get(r.key));
+        return S.repos.slice().sort((a, b) => place(a) - place(b));
+      }
+      const first = S.repos.filter((r) => asks.get(r.key)).sort((a, b) => {
+        const x = asks.get(a.key).since, y = asks.get(b.key).since;
+        return x === y ? at.get(a.key) - at.get(b.key) : x < y ? -1 : 1;
+      });
+      return first.concat(S.repos.filter((r) => !asks.get(r.key)));
+    }
+    /** The hand may have left: the order that waited, and only that, is drawn. */
+    function letGo() { if (S.shown && S.repos && order && !inHand() && ordered().map((r) => r.key).join() !== order.join()) renderList(); }
+    if (list.addEventListener) {
+      for (const type of ["pointerenter", "pointerover"]) list.addEventListener(type, () => { over = true; });
+      for (const type of ["pointerleave", "pointercancel"]) list.addEventListener(type, () => { over = false; letGo(); });
+      list.addEventListener("focusout", () => { env.setTimeout(letGo, 0); });      // the next element has the focus only then
+    }
     /** The list as it has to be now. A row that is there already stays the same element, so its hover, tooltip and focus
      *  stay; during a press in the list all of it waits for the release (redraw.js). */
     function renderList() {
@@ -151,7 +177,8 @@
       if (S.repos === null) kids.push(el("div", "tempty", S.reposErr || "Loading…"));
       else {
         if (S.reposErr) kids.push(el("div", "tempty terr", S.reposErr));
-        const shown = filterRepos(S.repos, S.q);
+        const all = ordered(), shown = filterRepos(all, S.q);
+        order = all.map((r) => r.key);
         for (const r of shown) {
           const is = rowOf(r, S.repos.some((x) => x !== r && x.name === r.name)), was = rows.get(r.key);
           if (was) R.morph(was, is);
@@ -163,7 +190,9 @@
       }
       if (S.menu && S.menu.acct && !kids.includes(S.menu.box)) A.closeMenu(false);      // its row is filtered out or gone
       const f = doc.activeElement, had = f && f.getAttribute ? f.getAttribute("data-k") : null;
+      const top = list.scrollTop;
       R.place(list, kids);
+      if (top !== undefined && list.scrollTop !== top) list.scrollTop = top;
       rows = next;
       S.plansSig = plansSig();
       S.marksSig = marksSig();
@@ -174,17 +203,18 @@
       }
     }
     /** A repo row's plans button (right edge): the board's plans dialog for that repo (env.plans, board.js), a
-     *  badge with its open / running plans. Beside the link: its click never selects the repo nor starts panes. */
+     *  badge with its open / running plans, or, in the "need" colour, with the number of its questions for Ve. Beside the link: its click never selects the repo nor starts panes. */
     function plansButton(r) {
-      const n = plansCount(r);
-      const b = button("tplans", "", "Plans of " + r.name, () => { openPlans(current(r)); });
+      const n = plansCount(r), asked = asksOf(r), plans = n ? n + (n === 1 ? " open plan" : " open plans") : "";
+      const words = asked ? askedText(asked.n) + (plans ? ", " + plans : "") : plans;
+      const b = button(asked ? "tplans need" : "tplans", "", asked ? r.name + ": " + words : "Plans of " + r.name, () => { openPlans(current(r)); });
       b.setAttribute("data-k", "tplans:" + r.key);
-      b.setAttribute("title", n ? n + (n === 1 ? " open plan" : " open plans") : "Plans");
+      b.setAttribute("title", words || "Plans");
       b.setAttribute("aria-haspopup", "dialog");
       const ic = el("span", "tpl");                         // the plan icon, drawn by board.css
       ic.setAttribute("aria-hidden", "true");
       b.append(ic);
-      if (n) b.append(el("span", "tpc", String(n)));
+      if (asked || n) b.append(el("span", "tpc", String(asked ? asked.n : n)));
       return b;
     }
     const planNamed = new Map();                       // repo key -> {labels, at}: its last names, of which question
@@ -215,7 +245,24 @@
       try { n = env.plans.count(r); } catch (e) { n = 0; }
       return Number.isInteger(n) && n > 0 ? n : 0;
     }
-    function plansSig() { return env.plans && S.repos ? S.repos.map((r) => plansCount(r)).join(",") : ""; }
+    /** {n, since} of the questions for Ve about a repo, or null. */
+    function asksOf(r) { return (env.plans && env.plans.asks && env.plans.asks(r)) || null; }
+    const askedText = (n) => n + (n === 1 ? " question" : " questions") + " for you";
+    let wanted = null;                                 // the repo whose dialog a notice's click asks for
+    /** Only its dialog: no repo is selected, so no pane opens. A key that the list does not have: the page as it is. */
+    function openPlansOf(key) {
+      wanted = validKey(key) ? key : null;
+      if (wanted && S.repos && !wantedPlans(false)) loadRepos();        // else the first read of the list, which is on its way
+    }
+    function wantedPlans(last) {
+      const r = wanted && S.shown && env.plans ? (S.repos || []).find((x) => x.key === wanted) : null;
+      if (r || last) wanted = null;
+      if (r) openPlans(r);
+      return !!r;
+    }
+    function plansSig() {
+      return env.plans && S.repos ? S.repos.map((r) => { const q = asksOf(r); return plansCount(r) + (q ? ":" + q.n + ":" + q.since : ""); }).join(",") : "";
+    }
     /** The board's runs changed: re-draw the rows when a plans badge moved (board.js calls it on every render). */
     function plansChanged() { if (S.shown && env.plans && plansSig() !== S.plansSig) renderList(); }
 
@@ -223,6 +270,6 @@
     /** A pane's state changed (here or in the poll): the rows again when a mark moved. */
     function marksChanged() { if (S.shown && S.repos && marksSig() !== S.marksSig) renderList(); }
 
-    Object.assign(A, { onNewRepo, renderList, loadRepos, plansChanged, marksChanged });
+    Object.assign(A, { onNewRepo, renderList, loadRepos, openPlansOf, plansChanged, marksChanged });
   });
 })();

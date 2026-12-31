@@ -10,10 +10,11 @@ import shlex
 import shutil
 import signal
 import subprocess
-import tempfile
 import time
 import unittest
 from pathlib import Path
+
+import tmp_owner
 
 ROOT = Path(__file__).resolve().parent.parent
 SCRIPT = ROOT / "tests" / "run_suite.sh"
@@ -37,7 +38,7 @@ PYTEST = ["-m", "pytest", "-q", "-p", "no:cacheprovider"]
 
 class RunSuiteBase(unittest.TestCase):
     def setUp(self):
-        tmp = tempfile.TemporaryDirectory(prefix="ccb-runsuite-")
+        tmp = tmp_owner.TemporaryDirectory(prefix="ccbt-runsuite-")
         self.addCleanup(tmp.cleanup)
         self.tmp = Path(os.path.realpath(tmp.name))
         self.bin = self.tmp / "bin"

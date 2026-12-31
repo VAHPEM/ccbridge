@@ -92,7 +92,9 @@
     return h !== null ? "A|" + h : null;
   }
   function sameKind(a, b) { return a.nodeType === b.nodeType && (a.nodeType !== 1 || a.tagName === b.tagName); }
+  /** An element whose `_own` is set is somebody else's: the old one stays as it is, whatever the new one (a stand-in) holds. */
   function morph(o, n) {
+    if (o._own && n._own) return;
     for (const name of MORPH_ATTRS) {
       const v = n.getAttribute(name);
       if (v === null) { if (o.getAttribute(name) !== null) o.removeAttribute(name); }

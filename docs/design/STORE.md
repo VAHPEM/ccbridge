@@ -284,6 +284,7 @@ A rename, delete, restart or handoff also writes an `events` row.
 | `term/<pane>/input.json` | ptyhost, termtyped | termidle, termrestart | each keystroke burst | - | pane | file |
 | `term/<pane>/spec.json`, `term/<pane>/owner.json`, `term/<pane>/started.json`, `term/<pane>/prefs.json`, `term/<pane>/role.json` | termsess, termrename, termhook | board, roles | per start | - | pane | file |
 | `term/<pane>/activity.json`, `term/<pane>/activity.lock` | termhook | termwait, board | each hook event | - | pane | file |
+| `term/<pane>/refused.json`, `term/<pane>/refused.lock` | termrefused | termrefused, board | when Claude Code refuses a call, that call succeeds or Ve dismisses it | - | pane | file |
 | `term/<pane>/askq-why.json` | askq_file | a person | when a dialog opened though the queue is on | 100 | rewritten | file: why the hook could not queue |
 | `term/<pane>/next_plan.json`, `term/<pane>/next_plan.lock` | termnext | termhook (`termnext`), watch | per ended plan | - | pane | file |
 | `term/<pane>/restart.json`, `term/<pane>/rearm.json` | termrestart, termrecord | the next session | per restart | - | pane | file |
@@ -339,7 +340,7 @@ wait for one another; a run folder can be moved or deleted whole. The store hold
 
 Modules that call a write function but own no row above (helpers used by the owners, or writers outside `H`):
 `proctree`, `cli_repo`, `store_export` (`store export DIR`: a folder a person names), `cli_reader` (`--out`: a new file the caller names), `reader` (nameless temporary files beside the session's empty folder), `untrusted`, `merge_own` (three files in a nameless temporary folder, for `git merge-file`), `testenv_setup` (an image build's input, a tar in testenv's nameless temporary file).
-Names in the code that are no state of ccbridge: `AGENTS.md`, `CLAUDE.md`, `.mcp.json`, `.claude.json`, `settings.json`,
+Names in the code that are no state of ccbridge: `AGENTS.md`, `CLAUDE.md`, `WORKFLOW.md` (a repository's own settings, only read), `.mcp.json`, `.claude.json`, `settings.json`,
 `settings.local.json`, `SUMMARY.md`, `_demo.sh`, `rules.md`, `tokens.md`, `eureka.md`, `overview.md`, `handoff.md`, `index.html`,
 `map.json` (`web/`, the Map's drawing), `requirements-store.txt`, `requirements-suite.txt`, `CLAUDE.local.md`, `addon-fit.js`, `xterm.js`, `xterm.css`, `__init__.py`, `__main__.py`, `system.py` (labhand's), `termask.py`, `termhook.py`, `ext.py`, `jobkill.py`, `jobunit.py`,
 `ledgerio.py`, `mergeq*.py`, `orch_base.py`, `orch_finish.py`, `orch_merge.py`, `orch_trailers.py`, `proctree.py`, `pty*.py`,
@@ -350,7 +351,7 @@ out: `*.key`, `*secret*.json`, `credentials*.json`; for the new files that go in
 Paths of other repos in `config.py`'s review rules: `mast*.py`, `orch_mast.py`, `policy.py`, `envelope.py`, `remote.py`, `jobs.py`,
 `safety.py`, `output.py`, `gate*.py`, `hooks.py`. URL paths and hosts: `runs.json`, `runs-delta.json`, `eureka.json`, `overview.json`,
 `home.json`, `plans.json`, `machine.json`, `machine-live.json`, `pair.js`, `ntfy.sh`. `Node.js` is a label on the Machine page. `run_parallel.py` is matched in a command line. `merge_rule.py`'s
-risk paths: `next_*.py`, `cli_next.py`, `review_*.py`, `orch_auto.py`, `orch_review.py`, `merge*.py`, `repoid*.py`, `repoaddr.py`, `conftest.py`, `premerge.py`, `suite_tmp.py`.
+risk paths: `next_*.py`, `workflow_file.py`, `cli_next.py`, `review_*.py`, `orch_auto.py`, `orch_review.py`, `merge*.py`, `repoid*.py`, `repoaddr.py`, `conftest.py`, `premerge.py`, `suite_tmp.py`.
 `test_*.py` and `run_suite.sh` in `mergeq_guards.py` are the merge queue's short list (config `merge_shortlist`) and the suite that takes it. A checkout's wiring folder is part of the row `<repo>/*`. A name
 that is all variable but its suffix (`*.py`, `*.log`, `*.pid`: `pause_step`'s two stems) is listed here because the scan cannot
 see more. A `.tmp` beside a file is that file's atomic write.
@@ -2051,7 +2052,7 @@ Step by step. The first person is `ve`; ACCOUNT is a Linux account.
   task, so start the backup before the switch.
 - **A repository that is private to one person** gets no copy at the core: every account can read the copies and their list. `factory move` leaves it out and says so, `factory repo` is refused, and `repo private` is refused for one that has a copy. With its merge queue off it is merged in its owner's clone, as today.
   No page, list or "newest job" of another person names it, nor a job in it that has no task (`jobfind.shown`). This is order, not secrecy: who knows a job's id can ask for that job by it.
-- **How a repository is tested** (config `merge_suite`) goes to the core with it: `factory move` takes the first person's settings over, `factory repo` sends that person's command for this one repository, and is refused without one. The core
+- **How a repository is tested** (config `merge_suite`) goes to the core with it: `factory move` takes the first person's settings over, with the queue and suite that a repository's `WORKFLOW.md` gives (as they are then: the core has bare copies and does not read the file), `factory repo` sends that person's command for this one repository, and is refused without one. The core
   keeps it under the repository's id and runs it in the box. `factory repo DIR` again changes it, for the person who handed the repository over; for one that came with `factory move` the administrator changes `/srv/factory/config.json`.
 - **One repository of two people** is one by the address both clones name as `origin` (`repoid`), not by its folder's name.
 - **The core is nobody.** Its account is no person of the store, so "who am I" is refused there. It has no brake of its own and goes by the people whose tasks it handles (`brake_people._me`). Only the processes of the merge queue read the tasks

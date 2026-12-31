@@ -274,6 +274,13 @@ Terminal panes, ptys, pane restart and sleep, notifications.
 - `items` (with `termidle.stuck`: board, tick, watch) and `needs` (Home's "Needs you", `boardfacts.needs_you`) from `standing`, `TOLD_S` after a start with `own_turn`.
 - Tests `tests/test_account_notice.py`
 
+## `ccbridge/termrefused.py`
+
+- a tool call that auto mode, a deny rule or a hook refused in a pane (ARCHITECTURE "A refused call of a pane");
+- `hooks` (added by `termlaunch.hooks`), `note` (the script's side: `denied` / `batch` / `ran` into `refused.json`), `refusal` (known by its text), `masked` (no secret kept);
+- `needs` (Home's "Needs you", `boardfacts.needs_you`), `dismiss` / `web` (`POST /api/term/refused`).
+- Tests `tests/test_pane_refused.py`, `tests/test_pane_refused_clears.py`
+
 ## `ccbridge/termhandoff.py`
 
 - the handoff of a long pane conversation: a headless `-p --resume <sid> --fork-session` run in the pane's cwd (only Write, one `Edit(//file)` allow rule, `dontAsk`, no MCP / hooks / skills),
@@ -336,6 +343,7 @@ Terminal panes, ptys, pane restart and sleep, notifications.
   while a told one is open is no new beginning) and one when it finishes, through `termnotify.post` (the desktop, whose click opens the app there, and `ntfy`).
 - Told ids in `~/.ccbridge/plan-notices.json`, written before the post, so no reload, restart or crash repeats one;
 - the first round ever and rounds while `term_notify` is off only mark.
+- A click on the first opens the plans dialog of the question's repository (`question_route`; Home when the Terminal does not list it), on the second the plan;
 - Text: repository, short plan name, a fixed phrase;
 - no task text.
 - Tests `tests/test_plan_notice.py`

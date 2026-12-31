@@ -246,6 +246,46 @@ parent-session markers and adds `CCBRIDGE_TERM_PANE` (a label: no secret goes in
 exemption in `refuse_inside_worker` is by process ancestry, see the invariants). `ccbridge term prompt REPO [--pane N]` prints the generated instructions;
 `term argv REPO PANE [--fresh]` the argv / cwd and env key names (never values). Details: the file map row.
 
+### A refused call of a pane (`termrefused`)
+A tool call that Claude Code refuses in a pane 1-6 or a Eureka (auto mode, a deny rule, a hook) is one item of Home's "Needs you".
+
+**Measured** with Claude Code 2.1.358 on 31 Dec 2026, in **print mode** (`-p`, scratch repositories, every hook event logged). A deny rule and a hook
+were **not measured in an interactive pane**; of auto mode one entry of a real pane's transcript was read, with the same `toolDenialKind`.
+
+| refused by | hook events with the call's `tool_use_id` | `toolDenialKind` in the transcript |
+|---|---|---|
+| auto mode (a `hard_deny` rule) | PreToolUse, PermissionDenied (0.05 s after the refusal), PostToolBatch (0.08 s) | `automode-blocked` |
+| a `permissions.deny` rule | PreToolUse, PostToolBatch (9.4 s: at the end of the message's batch) | `permission-rule` |
+| a deny rule on an agent type (`Agent(Explore)`) | PreToolUse, PostToolUseFailure, PostToolBatch | none |
+| a PreToolUse hook (JSON `deny`, or exit 2) | PreToolUse, PostToolBatch | `permission-rule` too |
+
+- None of them fires PermissionRequest, and only the agent-type rule fires PostToolUseFailure. Otherwise that event is a call that ran and failed; it has
+  no `toolDenialKind` either.
+- PermissionDenied: `tool_name`, `tool_input`, `tool_use_id`, `reason`. PostToolBatch: `tool_calls`, each `tool_name`, `tool_input`, `tool_use_id` and
+  `tool_response`. No field there says "refused", only the text: `Permission for this action was denied by the Claude Code auto mode classifier. Reason: ...`,
+  `Permission to use Bash with command ... has been denied.`, `PreToolUse:Bash hook error: ...`.
+- A deny rule on an agent type answers exactly `Agent type 'Explore' has been denied by permission rule 'Agent(Explore)' from flagSettings.`; the last
+  word names the settings source. PostToolUseFailure has it as `error`, PostToolBatch as `tool_response`. The transcript does not mark it as a refusal,
+  so for the tools Agent and Task the text alone decides.
+- A deny rule on Bash repeats the whole command in its answer: one of about 3,000 characters stood there uncut, before ` has been denied.`. Longer
+  commands (the test has one of 250,000) were not measured.
+- An auto mode `soft_deny` rule refused nothing in the measurement: the command ran.
+
+**What is built on it**
+- Three hooks in the pane's `--settings`: PermissionDenied (at once), PostToolBatch (refusals by a rule or a hook), PostToolUse (a success). The shell in front
+  starts Python for a batch only when it holds a refusal's words, for a success only while something is recorded: about 3 ms and 0.5 ms instead of 17.
+- A command can print the words of a refusal. When the transcript has the call's result as a success, it is no refusal; when it has no result yet, it counts.
+- `refused.json` in the pane's dir keeps the call and the reason masked (`masked`: named secrets, keys, tokens, logins in a URL, `mysql -pX`,
+  `docker login -p X`) and cut. The masking knows shapes, not every secret; in doubt it hides more: an unquoted value goes to the next blank or quote. The text is shown (`textContent`), never run, and the row offers no "Copy command".
+- One item per tool and call (the command; a file tool: the path; else the whole input); a repeat is counted. It goes when that very call succeeds in the same
+  pane or with "Dismiss" (`POST /api/term/refused`). Another call of the tool does not clear it: a pane runs Bash all the time. It outlives the pane's
+  restart and shows while the pane runs.
+- A worker job has none of these hooks. An AskUserQuestion that the queue took (ccbridge's own refusal) gives no item.
+- **Limits**: a rule's or a hook's refusal is known when its batch ends, so beside a long call in the same message it can take longer than 60 s; auto mode's
+  does not wait. A pane has the hooks from its next start on. Another person's refusals show on the board only when it reads their home itself
+  (`boardpeople.is_here`).
+- Tests: `tests/test_pane_refused.py`, `tests/test_pane_refused_clears.py`.
+
 ### `orchestrator_rules/` (single source of the orchestrators' instructions)
 Plain files, read at every launch by plain code (no model call): `src/` (every rule once, see the next section),
 `repos.json` (known repos by basename: standard check, notes), `roles/templates/` (the answer templates of a reading
@@ -525,7 +565,7 @@ commits' merge (review round 2, F1: no second set of file rules).
   None or the reason a task waits for its orchestrator; an error or something unreadable is a reason. All must hold: the last job
   ended by itself, every problem done, nothing open, not waiting for Ve; no check accepted by hand or allowed to pass before the work
   (task.json `allow_passing`, a list; absent: it waits); an independent review is closed and saw the own patch as it is now
-  (`merge_own.unseen`: file by file, lines in order; main merged in is not the task's, a side branch is), at most 3 rounds; no
+  (`merge_own.unseen`: file by file, lines in order; main merged in is not the task's, a side branch is), at most 3 rounds (or `review_rounds_max` of its WORKFLOW.md); no
   finding above low without a problem or a skip, over all rounds; no file on a risk path (`review_risk_paths` and `MERGE_RISK`,
   `*.md` and `.claude/` too) in what finish would commit against the own base; a queue, a suite and a risk list; no `hold_merge`,
   untrusted, lab, token-audit, short-path or REQ task; no Pause, Stop all or usage block, no command by hand since; a problem
@@ -646,6 +686,24 @@ commits' merge (review round 2, F1: no second set of file rules).
 - **Skips because of the box** carry one mark (`tests/box_hides.py`); a file that has one and is not on the list fails in the box, also
   one that skips as a whole while it is collected (counted as one). The suite prints "skipped because of the box: N", in a box also for 0;
   `merge status` shows it with the numbers of the last batches, and none when the last suite did not say it.
+
+## WORKFLOW.md (a repository's own settings)
+
+`workflow_file` reads the front matter of the `WORKFLOW.md` at a repository's top. README "WORKFLOW.md" has the keys; the invariants:
+- **Only the commit at HEAD of the first clone counts** (`git cat-file`, kept per commit): a worker's edit, in its worktree or in the checkout,
+  cannot loosen the review of that same work. The file is in `MERGE_RISK` and in `approval_paths.GUARDS`, and `review_need.measure` counts it as
+  a risk path although it is `*.md`.
+- **Order**: a `false` in the configuration (`merge_queue`, `auto_round`), the file's key, the configuration, the key's default.
+- **Refused whole**: an unknown key, a wrong value, anything the reader does not know for certain. Then the configuration counts, and
+  `board_items` has one line per repository. Nothing in the module raises.
+- **Never outside the box**: `suite` is empty while the box is off, and the command is a `Boxed` string, which `mergeq_patch._suite` refuses to start
+  when the box was switched off after the command was chosen.
+- **Untrusted and lab work** is decided before the file is asked (`model_table.restricted` in `pick`); Mast and billing never ask it.
+- **Rounds**: `rounds_over` counts as `merge_rule` does (trees of closed reviews). Past the limit `next_step._ask` puts one question per number of
+  rounds through `Task.ask_ve`; its mark `needs_ve` holds every rule until it is settled.
+- **An answer that is kept** holds `stamp(repo)` among its inputs (`next_merge._inputs`, `review_need`, `model_table`).
+- **A core with an account of its own** has bare copies and reads no such file: `factory_move._by_file` writes the queue and suite into its
+  settings at the move, `factory repo DIR` sends the suite.
 
 ## Review loop (`review new` / `review apply` / `review skip`)
 The orchestrator's independent review of a task in two commands. Owner orchestrator only: both call
@@ -829,7 +887,7 @@ REQ-16 measured the flow (237 tasks) and cut only waiting, never a check step (C
   `next_step` = `all` or `shadow`.
   - The round (`turn`): the answer of `merge_rule.why_not` is kept in task.json `next_merge` with a digest of all it was made from
     (`_inputs`: the deciding code (`CODE`), task.json, job, ledger, reviews, tree, the repository's id and name (its settings are found by the one, then by the other: `repo join` may change the id alone), the paths that tree leaves out and a finish commits
-    (`_wiring`: `.claude/`, `AGENTS.md`, `finish_exclude`, ...), own base, config) and asked again only when that changed; a reason of a moment
+    (`_wiring`: `.claude/`, `AGENTS.md`, `finish_exclude`, ...), own base, config, the repository's WORKFLOW.md, box on or off) and asked again only when that changed; a reason of a moment
     (`MOMENT`) or a failed look is not kept. At most `LOOKS` new answers a round, the task looked at longest ago first (`looked`):
     tasks asked again every time (a look that fails; an old watch beside new code, each with its own `CODE`) never take the looks of the others. Measured with 40 open tasks on a busy machine (load 32 on 32
     threads, faked ledger): a round 0.12 to 0.24 s with `review`, before and after this change; with `shadow` / `all` 0.25 to 0.40 s (the look at `.claude/` is 0.03 s of it), and
@@ -993,7 +1051,7 @@ an app chat, and refuses a worker job, a Eureka pane, the Overview and a caller 
   copy is not there yet is not asked again: the task goes on waiting, and `tick` says whose round brings it.
 - **Store on**: the files stay the source. Each entry is copied to `kv` (`<person>/askq/Q12`); each open question that names a task has one row
   `needs-ve` in `events` (ref `ask:<person>/Q12/<task>`). A server that was away gets both at the next `tick` or `watch`.
-- **In the app** (`webask`, `web/home.js`): "Needs you" on Home lists the open questions, the oldest first; one is open at a time and only its
+- **In the app** (`webask`, `web/board_ask.js`, `web/home.js`): "Needs you" on Home lists the open questions, the oldest first; one is open at a time and only its
   "Send" sends. What is half written is kept per question in the page's `sessionStorage` until the question is gone, and an older question
   that comes in does not push away the one Ve is at. When another question opens by itself, its "Send" waits a second, so a double click answers one only.
   In texts and labels each unseen or direction character is named, as `<U+200B>` (`webask.shown`); labels that would still look the same are spelled out
@@ -1004,6 +1062,15 @@ an app chat, and refuses a worker job, a Eureka pane, the Overview and a caller 
   unless another account's process started it (root's `sshd`). The board looks itself, before `boardforward`, behind which only the
   board would be seen. `app dial` refuses the same processes; one that Ve starts over SSH passes. `askq.board_answer` writes it, in the process that the board's
   record names alone. An answer to a question that is not open any more is a 409 that says so, and nothing is written.
+- **In the Terminal tab** (`web/term_repos.js`, `web/board_dialog.js`): the same form (`board_ask.js`: one set of drafts, one "sent" for both places) stands above
+  the plans in a repository's plans dialog. Which repository asks is data, `term_key` (`webask.term_key`), never read out of `why`; one that the Terminal does not list gives null:
+  its question is on Home alone, and in the counts. The signs (purple box, number, line, order, rail) come from runs.json's `needs`, which every page polls anyway: two more
+  small fields, no request more. home.json, with the options, is read at Home's pace and with its ETag only while the dialog of a repository that asks is open. A
+  server without the field: no signs. The order of the rows waits while the pointer is over the list, a press is held or the focus is in it.
+  When the board refuses an answer sent there, the section stays with its words until that dialog closes. A link to a pane closes the dialog; Escape
+  while an input method composes does not.
+- **The notice's click** (`plan_notice.question_route`): `#/terminal/<key>/plans` opens the Terminal page with that dialog. It selects no repository, so no pane
+  starts; an unknown key shows the page alone.
 - **A plan with an open question** shows as running, with the number of its questions, while anything of it goes on (`webask.goes_on`: a task
   that runs, is queued, in review, in the merge queue or waits for its orchestrator, or a step nobody started); else it "needs you".
 - **Known limit**: all of this runs under one account. A process that edits the files under `askq/`, or leaves its ancestors behind, is not
@@ -1953,7 +2020,7 @@ Two ways, the same tests (fake claude/beacon, needs git):
   `python3 -m pytest` per unit with its own TMPDIR and no shared `.pytest_cache`; it exits 1 on any failure, error,
   crashed unit or test missing from a unit's report. Every test is parallel-safe (scratch homes, free ports, per-test
   temp dirs); a unit that could not be would go into `SERIAL` / `--serial` and run alone at the end (none today).
-- **Serial (the standard check):** `tests/run_suite.sh` (no arguments: core `tests`, then the tests of each plugin
+- **Serial (the standard check):** `tests/run_suite.sh` (no arguments: first `cargo test` of `core/`, then core `tests`, then the tests of each plugin
   checkout, env `CCBRIDGE_MAST_SRC` / `CCBRIDGE_TOKAUDIT_SRC`, default beside the main checkout, else `~/ccbridge-mast` / `~/ccbridge-tokaudit`,
   with `CCBRIDGE_SRC` = this tree; arguments = test ids, a checkout's printed absolute, re-run where they belong).
   The core suite loads the plugins from those checkouts, children too (`tests/plugin_checkouts.py`, a user site via

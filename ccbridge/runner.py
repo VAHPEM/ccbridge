@@ -14,7 +14,7 @@ import sys
 import time
 
 from . import (accounts, apiday, billing, box, card_slot, config, desk, find, jobkill, jobs, jobtokens, jobunit, jobversion, leanstart, localmodel, proctree,
-               store_freeze, stream, tasks, testenv_broker, traceon, worker_sandbox)
+               rustpath, store_freeze, stream, tasks, testenv_broker, traceon, worker_sandbox)
 from .contract import CONTRACT, job_contract
 from .ledgerio import PANE_VARS
 from .termlaunch import API_KEYS, SESSION_MARKERS, no_screen
@@ -166,7 +166,7 @@ def child_env():
     used, no model calls are billed), minus the markers of a Claude Code session we run in (an orchestrator pane:
     `beacon watch` refuses to start with CLAUDECODE set, and a worker must not get the pane's messaging socket) and
     minus ccbridge's own checkout on PYTHONPATH (put there by bin/ccbridge and spawn_runner)."""
-    env = no_screen(traceon.clean(os.environ))     # telemetry: only what traceon.start sets
+    env = rustpath.add(no_screen(traceon.clean(os.environ)))     # telemetry: only what traceon.start sets
     for key in API_KEYS + SESSION_MARKERS + PANE_VARS:      # nothing of a pane's reaches a worker
         env.pop(key, None)
     root = os.path.realpath(str(config.repo_root()))

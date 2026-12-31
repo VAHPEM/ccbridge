@@ -147,7 +147,8 @@
   function normalizeNeed(x) {
     const ask = isObj(x) && /^Q[1-9]\d{0,8}$/.test(str(x.ask)) ? x.ask : null;      // a question of the queue may be about no run
     if (!isObj(x) || !(validRunId(x.run) || (ask && x.run === null))) return null;
-    return { run: x.run, ask, project: validProject(x.project) ? x.project : "other",
+    const key = x.term_key === undefined ? undefined : validProject(x.term_key) ? x.term_key : null;     // undefined: an older server
+    return { run: x.run, ask, key, since: num(x.since), project: validProject(x.project) ? x.project : "other",
       kind: hasOwn(NEED_KINDS, x.kind) ? x.kind : "question", node: validProblemId(x.node) ? x.node : null,
       text: str(x.text) || "needs you", who: x.who === "ve" ? "ve" : "orchestrator" };   // no `who`: never an alarm
   }

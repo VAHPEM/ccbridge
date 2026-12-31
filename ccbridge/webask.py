@@ -3,6 +3,7 @@
 
 `Asks(person)`    the open questions of the queue (`askq`), the oldest first. A task's `needs_ve` that the queue also holds is no second
                   question (`named`).
+`term_key`        the Terminal's key of the repository a question is about: data of its own (`term_key`), never read out of a text.
 `goes_on`         is this task (or step) something of its plan that goes on while a question waits?
 `POST /api/term/ask` {"id", "choice": [labels], "words"} -> 200 {"id", "state"}; 409 {"error", "state"}: withdrawn, answered before or not
                   valid, and nothing was written. Answered by the board alone (`boardforward`), never by the terminal server.
@@ -139,6 +140,18 @@ class Asks:
         return of_task.get(q["task"]) or of_task.get(q["plan"])
 
     @staticmethod
+    def repo(q, run):
+        """The folder a question is about: its run's, else the one it was asked in."""
+        return run["repo"] if run else q["repo"]
+
+    def place(self, needs, runs, repos):
+        """Give Ve's questions in runs.json's `needs` their `term_key`."""
+        of, mine = {r["id"]: r for r in runs}, {q["id"]: q for q in self.rows}
+        for n in needs:
+            if n["who"] == "ve":
+                n["term_key"] = term_key(self.repo(mine.get(n.get("ask"), {"repo": ""}), of.get(n["run"])), repos)
+
+    @staticmethod
     def project(q, run):
         return run["project"] if run else repoid.label(q["repo"]) if q["repo"] else ""
 
@@ -149,8 +162,19 @@ class Asks:
         for q in self.rows:
             run, text = self.about(q, of_task), " ".join(q["text"].split())
             out.append({"run": run and run["id"], "project": self.project(q, run), "kind": "decision", "node": None,
-                        "text": text if len(text) <= 300 else text[:299] + "…", "who": "ve", "ask": q["id"]})
+                        "text": text if len(text) <= 300 else text[:299] + "…", "who": "ve", "ask": q["id"], "since": q["since"] and round(q["since"])})
         return out + [n for n in needs if n["who"] != "ve" or n["run"] not in marked]
+
+
+def term_key(path, repos):
+    """The Terminal's key of the repository in the folder `path`, among `repos` (runs.json's rows); None: unknown, or the Terminal does not list it."""
+    if not path:
+        return None
+    keys = {x["repo"]: x["term_key"] for x in repos if x.get("term_key")}
+    if path in keys:
+        return keys[path]
+    k = repoid.key(path)                                               # another way to write the folder, or one that was moved
+    return k if k in keys.values() else None
 
 
 def goes_on(state, status):

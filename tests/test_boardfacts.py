@@ -9,11 +9,11 @@ import pytest
 
 from test_webapi import WebBase
 
-from ccbridge import boardfacts, mapfacts, names, names_store, termwait, webparts
+from ccbridge import boardfacts, mapfacts, names, names_store, termguard, termwait, webparts
 
 PLAN = {"id", "short", "title", "repo", "owner", "owner_name", "state", "now", "since", "eta", "done", "total", "link", "asks", "tasks"}
 TASK = {"id", "ref", "title", "state", "why", "link", "started", "finished", "bars"}
-NEED = {"id", "kind", "title", "why", "since", "link", "action", "command", "plan", "ask"}
+NEED = {"id", "kind", "title", "why", "since", "link", "action", "command", "plan", "ask", "term_key"}
 FINISHED = {"id", "kind", "short", "title", "repo", "at", "result", "link"}
 
 
@@ -130,6 +130,21 @@ class BoardFacts(FactsBase):
         # an orchestrator's own queue is never Ve's: a question of a worker, a finish
         self.task("t-a", plan="t-plan", status="active")
         self.assertEqual((self.facts().needs_you(), self.facts().plans()[0]["state"]), ([], "waiting"))
+
+    def test_boardfacts_each_question_names_its_repository(self):
+        """By the Terminal's key, in runs.json and home.json: two folders of one name stay apart, an unknown one gives none."""
+        want = {}
+        for i, folder in enumerate(("one/shop", "two/shop")):
+            d = self.home / "code" / folder
+            (d / ".git").mkdir(parents=True)
+            self.task(f"t-{i}", status="active", repo=str(d), needs_ve={"question": f"Question {i}?", "since": self.iso(60 - i)})
+            want[f"Question {i}?"] = termguard.repo_key(str(d))
+        self.task("t-gone", status="active", repo=str(self.home / "code" / "gone"), needs_ve={"question": "Where?", "since": self.iso(5)})
+        want["Where?"] = None
+        f = self.facts()
+        self.assertEqual(len(set(want.values())), 3)
+        self.assertEqual({n["title"]: n["term_key"] for n in f.needs_you()}, want)
+        self.assertEqual({n["text"]: n["term_key"] for n in f.doc["needs"] if n["who"] == "ve"}, want)
 
     def test_boardfacts_answer_leads_to_the_orchestrators_pane(self):
         self.task("t-a", status="active", owner="repo/p2", needs_ve={"question": "A or B?", "since": self.iso(5)})

@@ -39,7 +39,7 @@ def node_bin():
 
 NODE = node_bin()
 # the board's scripts in load order: index.html lists exactly these
-BOARD_JS = ["transport.js", "board_base.js", "board_data.js", "board_model.js", "board_core.js", "board_parts.js", "board_repo_dialog.js", "accounts.js", "control_people.js",
+BOARD_JS = ["transport.js", "board_base.js", "board_data.js", "board_model.js", "board_ask.js", "board_core.js", "board_parts.js", "board_repo_dialog.js", "accounts.js", "control_people.js",
             "control.js",
             "board_plan.js", "board_dialog.js", "machine_live.js", "home_model.js", "home.js", "board.js"]
 BOARD_JS.insert(1, "redraw.js")        # before every file that draws
@@ -145,10 +145,11 @@ class CspStatic(unittest.TestCase):
         for n in names:
             self.assertRegex(n, r"^[a-z-]+$")
             self.assertFalse(n.startswith("on") or n in ("style", "srcdoc", "src", "id"), n)
-        # and Home's `attr(element, {literal names})`: every name in the literals is a harmless one
-        self.assertEqual([c for c in calls if c.strip() == "k"], ["k"])
+        # and `attr(element, {literal names})` of Home and of the questions' form: every name in the literals is a harmless one
+        self.assertEqual([c for c in calls if c.strip() == "k"], ["k", "k"])
         self.assertIn("for (const k of Object.keys(o)) if (o[k] !== null) e.setAttribute(k, o[k]);", read("home.js"))
-        used = set(re.findall(r'[{,]\s*"?([a-zA-Z-]+)"?: ', " ".join(re.findall(r"(?:attr|svg)\(.*", code_only(read("home.js"))))))
+        self.assertIn("for (const k of Object.keys(o)) e.setAttribute(k, o[k]);", read("board_ask.js"))
+        used = set(re.findall(r'[{,]\s*"?([a-zA-Z-]+)"?: ', " ".join(re.findall(r"(?:attr|svg)\(.*", code_only(read("home.js") + read("board_ask.js"))))))
         self.assertIn("aria-label", used)
         self.assertEqual([n for n in used if n.lower().startswith("on") or n in ("style", "src", "srcdoc", "href")], [])
         calls = [c for c in calls if c.strip() not in ("name", "k")]
@@ -156,8 +157,9 @@ class CspStatic(unittest.TestCase):
             m = re.fullmatch(r'"([a-z-]+)"', arg.strip())
             self.assertIsNotNone(m, "setAttribute with a non-literal name: " + arg)
             self.assertFalse(m.group(1).startswith("on") or m.group(1) in ("style", "srcdoc", "src"), m.group(1))
-        # href is set in one place of the board and one of Home, behind safeHref (fixed shape: "#/..." routes only)
-        self.assertEqual(re.findall(r'setAttribute\("href",\s*([^)]+)\)', js), ["href", "href"])
+        # href is set in one place each of the questions' form, the board and Home, behind safeHref (fixed shape: "#/..." routes only)
+        self.assertEqual(re.findall(r'setAttribute\("href",\s*([^)]+)\)', js), ["x.link", "href", "href"])
+        self.assertRegex(read("board_ask.js"), r'if \(safeHref\(x\.link\)\) \{\n[^\n]*\n\s*a\.setAttribute\("href", x\.link\);')
         self.assertIn('if (safeHref(href)) a.setAttribute("href", href);', code_only(read("home.js")))
         self.assertIn('if (safeHref(href)) a.setAttribute("href", href);', js)
 
@@ -186,8 +188,8 @@ class CspStatic(unittest.TestCase):
     def test_csp_fetch_only_api(self):
         js = code_only(board_src())
         sites = re.findall(r"\bfetch\s*\(([^,)]*)", js)
-        self.assertEqual(sites, ["path", "path", "path", "liveUrl(", "url", '"/api/term/ask"', "job.url("],
-                         "transport.js's own, fetchJSON's env.fetch(path, ...), the live numbers, what waits for an approval, Ve's answer and Home's two polls")
+        self.assertEqual(sites, ["path", "path", '"/api/term/ask"', "path", '"/api/home.json"', "liveUrl(", "url", "job.url("],
+                         "transport.js's own, fetchJSON's env.fetch(path, ...), Ve's answer, the open dialog's questions, the live numbers, what waits for an approval and Home's two polls")
         mine = code_only(read("approvals.js"))
         self.assertIn('const URL = "/api/term/approvals"', mine)
         self.assertEqual(re.findall(r"\bask\((?!url)(.{4})", mine), ["URL)", "URL,", "URL "])      # the list, the click, the whole change

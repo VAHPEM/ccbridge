@@ -161,6 +161,7 @@
   /** The browser tab's title: "(N) ccbridge" for the runs that need Ve, prefixed by "[W waiting, Q quiet]" for the
    *  Terminal repos whose Claude pane waits for his answer and the other ones where nothing runs any more (runs.json
    *  `terminal_waiting`, `terminal_quiet`: current on every tab); a count of 0 is left out. */
+  const askWords = (n) => n + (n === 1 ? " question" : " questions") + " for you";
   function tabTitle(needs, waiting, quiet) {
     const t = needs.length > 0 ? "(" + needs.length + ") ccbridge" : "ccbridge";
     const pre = [waiting > 0 ? waiting + " waiting" : "", quiet > 0 ? quiet + " quiet" : ""].filter(Boolean).join(", ");
@@ -170,9 +171,10 @@
   // ---- routes: #/ (Home)  #/plans (every repo's runs)  #/map  #/machine  #/people  #/r/<project>[/plans|/needs]  #/r/<project>/plan/<id>[/checklist|/timeline]
   //              #/r/<project>/run/<id>[/timeline]   query: p, status, kind, plan, side, q, page
   //              #/terminal[/<repo key>[/<pane 0-6>]]  (the Terminal tab: term.js, no query; a pane: shown alone)
+  //              #/terminal/<repo key>/plans  (only that repo's plans dialog, over the Terminal page as it is: a notice's click)
   //              #/eureka[/<repo key>]  (the Eureka page: eureka.js, no query)
   const ROUTE_DEFAULTS = { view: "home", project: null, id: null, tab: "", p: null, status: "", kind: "", plan: "",
-    side: "all", q: "", page: 1, term: null, termPane: null, eureka: null };
+    side: "all", q: "", page: 1, term: null, termPane: null, termPlans: null, eureka: null };
   const TERM_PANE_RE = /^[0-6]$/;                  // the Terminal tab's cards: the shell, Claude Code 1-5 (6: from before the limit)
   const PLAN_TABS = ["summary", "tasks", "checklist", "timeline"];
   const RUN_TABS = ["steps", "timeline"];
@@ -202,6 +204,11 @@
       return r;
     }
     const parts = path.split("/").filter(Boolean).map(safeDecode);
+    if (parts[0] === "terminal" && parts.length === 3 && parts[2] === "plans") {      // it selects no repo, so it starts no pane
+      r.view = "terminal";
+      r.termPlans = validProject(parts[1]) ? parts[1] : "";
+      return r;
+    }
     if (parts[0] === "terminal" && (parts.length <= 2 || (parts.length === 3 && TERM_PANE_RE.test(str(parts[2]))))) {
       r.view = "terminal";
       r.term = validProject(parts[1]) ? parts[1] : null;
@@ -349,6 +356,6 @@
 
   Object.assign(B, { decisionBadge, decisionWarn, tasksOfPlan, problemsOf, childrenOf, waveColumns, planLayout, chunk, unlinkedTasks, DONE_PLANS,
     termProject, plansOf, repoPlans, needsByRun, matchText, runMatches, repoRuns, sideCounts, needSentence, handlingSentence,
-    handlingChip, isCliHint, pageOf, tabTitle, parseRoute, refMatches, refRoute, routeHash, runRoute, splitLines,
+    handlingChip, isCliHint, pageOf, tabTitle, askWords, parseRoute, refMatches, refRoute, routeHash, runRoute, splitLines,
     nodeLog, fmtTs, nodeDecisions, timelineItems });
 })();

@@ -9,6 +9,7 @@
   const B = node ? require("./board_base.js") : window.ccbBoard;
   const R = node ? require("./redraw.js") : window.ccbRedraw;
   const M = node ? require("./home_model.js") : window.ccbHomeModel;
+  if (node) require("./board_ask.js");
   const { str, num, isObj, fmtTokens, safeHref } = B;
   const HOME_MS = 3000, MACHINE_MS = 10000, MACHINE_SLOW_MS = 30000, MAX_WAIT_MS = 30000;
   const SVG = "http://www.w3.org/2000/svg";
@@ -19,8 +20,7 @@
     const nowS = () => (env.now ? env.now() : Date.now()) / 1000;
     const S = { on: false, range: "2h", home: null, homeText: "", homeErr: "", machine: null, machineErr: "", plan: null, cross: null,
       runs: { home: { timer: null, gen: 0, errors: 0, etag: null }, machine: { timer: null, gen: 0, errors: 0, etag: null } },
-      sigs: new Map(), hits: [], hit: -1, copied: null,
-      ask: { open: null, drafts: new Map(), forms: new Map(), sent: new Set(), sending: null, said: "", composing: false, at: null, turn: 0, fresh: false, hold: false } };
+      sigs: new Map(), hits: [], hit: -1 };
 
     const live = env.live || null, mark = live ? live.mark() : null;
     let unwatch = null, returns = 0;
@@ -206,132 +206,19 @@
     });
 
     // ---- the right column
-    // Ve's questions (`ask`: one of the queue): one is open at a time, first the oldest; only its "Send" sends. What is chosen or
-    // half written lies in S.ask.drafts, and the form's own elements are kept, so a redraw takes nothing away.
-    const A = S.ask, KEEP = "ccbAskDrafts", HOLD = 1000;      // ms, longer than a double click
-    const draft = (id) => A.drafts.get(id) || { choice: [], words: "" };
-    function readDrafts() {
-      try {
-        const d = JSON.parse(env.keep.getItem(KEEP));
-        for (const id of Object.keys(d)) A.drafts.set(id, { choice: (Array.isArray(d[id].choice) ? d[id].choice : []).filter((c) => str(c)), words: str(d[id].words) });
-      } catch (e) { /* nothing kept, or no store: the drafts live as long as the page */ }
-    }
-    if (env.keep) readDrafts();
-    function setDraft(id, d) {
-      if (d && (d.choice.length || d.words)) A.drafts.set(id, d); else A.drafts.delete(id);
-      try { if (env.keep) env.keep.setItem(KEEP, JSON.stringify(Object.fromEntries(A.drafts))); } catch (e) { /* as above */ }
-    }
-    /** The questions as they are now: what was sent is hidden until the board leaves it out itself; drafts of gone ones go. */
-    function heard(rows) {
-      const ids = new Set(rows.filter((x) => isObj(x.ask)).map((x) => x.id));
-      for (const id of A.sent) if (!ids.has(id)) A.sent.delete(id);
-      for (const id of Array.from(A.drafts.keys())) if (!ids.has(id)) setDraft(id, null);
-      for (const id of Array.from(A.forms.keys())) if (!ids.has(id)) A.forms.delete(id);
-    }
-    function askForm(x) {
-      const q = x.ask, key = JSON.stringify(q), had = A.forms.get(x.id);
-      if (had && had.key === key) { had.state(); return had.node; }
-      const node = el("div", "hqa"), many = q.multi === true, opts = M.list(q.options).filter((o) => isObj(o) && str(o.label));
-      const known = opts.map((o) => o.label), picked = () => draft(x.id).choice.filter((c) => known.includes(c));
-      if (many) node.append(el("small", null, "Several may be chosen."));
-      const buttons = opts.map((o, i) => {
-        const rec = o.recommended === true, name = str(o.shown) || o.label, b = keyed(el("button", "hbtn hopt"), "o" + i + ":" + x.id);
-        add(b, el("span", null, name), rec ? el("em", null, "recommended") : null, str(o.description) ? el("small", null, o.description) : null);
-        b.setAttribute("type", "button");
-        b.addEventListener("click", (ev) => {
-          if (A.fresh && ev.detail > 1) return;          // the rest of a double click that opened this question
-          const on = picked(), was = on.includes(o.label);
-          A.open = x.id;                                 // Ve is at this one: an older question that comes in does not push it away
-          setDraft(x.id, { choice: was ? on.filter((c) => c !== o.label) : many ? known.filter((c) => c === o.label || on.includes(c)) : [o.label], words: draft(x.id).words });
-          state();
-        });
-        node.append(b);
-        return b;
-      });
-      const words = keyed(attr(el("textarea"), { rows: "2", maxlength: "8000", "aria-label": "Your own words", placeholder: opts.length ? "Your own words, alone or with an option" : "Your answer" }), "w:" + x.id);
-      words.value = draft(x.id).words;
-      words.addEventListener("input", () => { A.open = x.id; setDraft(x.id, { choice: picked(), words: words.value }); state(); });
-      words.addEventListener("compositionstart", () => { A.composing = true; });
-      words.addEventListener("compositionend", () => { A.composing = false; env.setTimeout(paint, 0); });
-      words.addEventListener("blur", () => { A.composing = false; });
-      const go = keyed(attr(el("button", "hbtn", "Send"), { type: "button" }), "s:" + x.id);
-      go.addEventListener("click", (ev) => { if (!(A.fresh && ev.detail > 1)) send(x.id, picked(), words.value); });
-      add(node, words, go);
-      function state() {
-        const on = picked(), busy = A.sending !== null;
-        buttons.forEach((b, i) => b.setAttribute("aria-pressed", on.includes(known[i]) ? "true" : "false"));
-        go.disabled = busy || A.hold || (!on.length && !words.value.trim());
-        put(go, A.sending === x.id ? "Sending…" : "Send");
-      }
-      state();
-      A.forms.set(x.id, { key, node, state });
-      return node;
-    }
-    async function send(id, choice, words) {
-      if (A.sending !== null || A.hold || (!choice.length && !words.trim())) return;
-      A.sending = id; A.said = ""; paint();
-      let said = "The answer did not reach the board. Try again.";
-      try {
-        const r = await env.fetch("/api/term/ask", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id, choice, words }),
-          cache: "no-store", credentials: "same-origin", redirect: "error" });
-        let j = null;
-        try { j = JSON.parse(await r.text()); } catch (e) { /* the status says enough */ }
-        const gone = r.status === 409 && isObj(j) && str(j.state) && j.state !== "open";
-        said = r.status === 200 ? "" : r.status === 401 ? "This window's login has ended. Reload the window, then send again." : (isObj(j) && str(j.error)) || said;
-        if (r.status === 200 || gone) { A.sent.add(id); A.open = null; setDraft(id, null); }
-      } catch (e) { /* no answer: the question stays, with what was written */ }
-      A.sending = null; A.said = said;
-      paint(); again("home");
-    }
-    function askRow(x, open, ago) {
-      const parks = str(x.ask.parks), t = add(el("div", "hmin"), str(x.ask.header) ? el("small", null, x.ask.header) : null, attr(el("div", open ? "hstrong hqt" : "hclamp hstrong", x.title), { title: x.title }),
-        el("small", null, [x.why + ago, parks && !open ? "waits for it: " + parks : ""].filter(Boolean).join(" · ")), parks && open ? el("small", "hqt", "Waits for it: " + parks) : null);
-      if (open) return add(el("div", "hrow hask hopen"), deco("hdot p-needs_you"), t, askForm(x));
-      const b = x.ask.broken ? null : keyed(attr(el("button", "hbtn", "Answer"), { type: "button" }), "a:" + x.id);
-      if (b) b.addEventListener("click", () => { A.open = x.id; A.said = ""; turned(x.id, true); paint(); });
-      return add(el("div", "hrow hask"), deco("hdot p-needs_you"), t, b && add(el("div", "hacts"), b));
-    }
-    /** Another question is open now. By itself, maybe under a pointer: its "Send" waits a moment. By Ve (`own`): not. */
-    function turned(id, own) {
-      if (A.at === id) return;
-      const n = A.turn += 1;
-      A.at = id; A.fresh = id !== null; A.hold = A.fresh && !own;
-      if (A.fresh) env.setTimeout(() => { if (n === A.turn) { A.fresh = A.hold = false; for (const f of A.forms.values()) f.state(); } }, HOLD);
-    }
+    // Ve's questions: the form, the drafts and what was sent are common with the plans dialog (board_ask.js)
+    const asks = env.asks || B.createAsks(env), Q = asks.view({ document: doc, paint, again: () => { if (S.on) again("home"); } });
     function paintNeeds(now) {
-      if (A.composing) return;                         // a syllable is being typed: its field stays where it is
-      const rows = S.home ? M.list(S.home.needs_you).filter((x) => !(isObj(x.ask) && A.sent.has(x.id))) : [];
-      const can = rows.filter((x) => isObj(x.ask) && !x.ask.broken), open = can.find((x) => x.id === A.open) || can.find((x) => A.drafts.has(x.id)) || can[0] || null;
-      turned(open && open.id);
+      if (Q.composing()) return;                       // a syllable is being typed: its field stays where it is
+      const rows = S.home ? Q.left(S.home.needs_you) : [], open = Q.pick(rows);
       const n = rows.filter((x) => x.kind === "decision").length, a = rows.filter((x) => str(x.kind).startsWith("account_")).length, w = rows.length - n - a;
       P.needs.note.textContent = [n ? n + (n === 1 ? " question" : " questions") : "", w ? w + (w === 1 ? " pane" : " panes") : "", a ? a + (a === 1 ? " account" : " accounts") : ""].filter(Boolean).join(", ");
-      part("needs", P.needs.body, [!S.home, S.homeErr && !S.home, S.copied, A.said, A.sending, open && open.id, rows, rows.map((x) => (num(x.since) === null ? "" : M.dur(now - x.since)))], () => [A.said ? attr(none(A.said), { role: "status" }) : null].concat(!S.home ? [S.homeErr ? none("The board could not read what waits for you. It tries again.") : wait()] : !rows.length ? [none("Nothing waits for you.")]
-        : rows.map((x) => {
-          const cmd = str(x.command), ago = num(x.since) === null ? "" : ", " + M.dur(now - x.since) + " ago";
-          if (isObj(x.ask)) return askRow(x, x === open, ago);
-          const t = add(el("div", "hmin"), attr(el("div", "hclamp hstrong", x.title), { title: x.title }), el("small", null, x.why + ago), cmd ? attr(el("code", null, cmd), { title: cmd }) : null);
-          const acts = add(el("div", "hacts"), ...(x.kind === "account_limit" && asker ? M.list(x.accounts) : []).filter((o) => isObj(o) && str(o.name) && o.at_limit !== true).map((o) => useButton(x, o.name)));
-          if (cmd) {
-            const b = keyed(el("button", "hbtn", S.copied && S.copied.id === x.id ? S.copied.word : "Copy command"), "c:" + x.id);
-            b.setAttribute("type", "button");
-            b.addEventListener("click", () => copy(x.id, cmd));
-            acts.append(b);
-          }
-          if (safeHref(x.link)) { const a = keyed(link(x.link, "hbtn"), "n:" + x.id); a.textContent = str(x.action) || "Open"; acts.append(a); }
-          return add(el("div", "hrow hask"), deco("hdot p-needs_you"), t, acts);
-        })));
+      part("needs", P.needs.body, [!S.home, S.homeErr && !S.home, rows, Q.sig(rows, open, now)], () => [Q.said()].concat(!S.home ? [S.homeErr ? none("The board could not read what waits for you. It tries again.") : wait()] : !rows.length ? [none("Nothing waits for you.")]
+        : rows.map((x) => Q.row(x, open, now, (x.kind === "account_limit" && asker ? M.list(x.accounts) : []).filter((o) => isObj(o) && str(o.name) && o.at_limit !== true).map((o) => useButton(x, o.name))))));
     }
     /** "Use work" on an account at its limit (accounts.js). Its dialog stands on the body: a poll does not redraw it. */
     const asker = env.accounts ? env.accounts.asker({ doc, api: env.accountsApi, onDone: () => again("home"), buttons: () => P.needs.body.querySelectorAll(".hbtn") }) : null;
     const useButton = (x, name) => asker.on(keyed(attr(el("button", "hbtn", "Use " + name), { type: "button", "aria-haspopup": "dialog" }), "u:" + name + ":" + x.id), name, M.list(x.repositories));
-    function copy(id, cmd) {
-      const done = (word) => {
-        S.copied = { id, word };
-        paint();
-        env.setTimeout(() => { if (S.copied && S.copied.id === id) { S.copied = null; paint(); } }, 2500);
-      };
-      Promise.resolve().then(() => env.copy(cmd)).then(() => done("Copied"), () => done("Copy failed"));
-    }
     function paintDone(now) {
       const rows = S.home ? M.list(S.home.just_finished) : [];
       P.done.note.textContent = rows.length ? rows.length + " in 24 h" : "";
@@ -415,7 +302,7 @@
     // ---- polls: one request at a time each; a late answer of an earlier range or visit is dropped (gen)
     const JOBS = {
       home: { url: () => "/api/home.json", every: () => HOME_MS,
-        got: (j) => { S.home = isObj(j) ? j : S.home; S.homeErr = ""; if (isObj(j)) heard(M.list(j.needs_you)); }, failed: () => { S.homeErr = "The board could not read the plans. It tries again."; } },
+        got: (j) => { S.home = isObj(j) ? j : S.home; S.homeErr = ""; if (isObj(j)) asks.heard(M.list(j.needs_you)); }, failed: () => { S.homeErr = "The board could not read the plans. It tries again."; } },
       machine: { url: () => "/api/machine.json?range=" + S.range, every: () => (S.range === "30m" || S.range === "2h" ? MACHINE_MS : MACHINE_SLOW_MS),
         got: (j) => { S.machine = j; S.machineErr = ""; },
         failed: (st) => { S.machineErr = st === 404 ? "The machine numbers are not here yet." : "The machine numbers could not be read. The board tries again."; } },

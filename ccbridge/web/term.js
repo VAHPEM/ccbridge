@@ -30,7 +30,7 @@
     const A = { env };
     for (const part of L.parts) part(A);
     const { S, closeMenu, dropAsk, dispose, renderList, el, button, openMenu, main, paintGrid,
-      api, reposVersion, gotWaiting, ensureAdapter, paneBy, mount, setListed, settle, schedulePoll, loadRepos, host, plansChanged } = A;
+      api, reposVersion, gotWaiting, ensureAdapter, paneBy, mount, setListed, settle, schedulePoll, loadRepos, host, plansChanged, openPlansOf } = A;
 
     function closeRepo() {
       S.gen++;
@@ -188,7 +188,7 @@
       main.replaceChildren();
     }
     Object.assign(A, { closeRepo, sync, show });
-    return { host, show, hide, plansChanged, state: S };
+    return { host, show, hide, plansChanged, openPlansOf, state: S };
   }
 
   /** The module, once term_base.js and every part ran; throws when one did not (a script that fails while it runs still

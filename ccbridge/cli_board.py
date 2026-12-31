@@ -3,7 +3,7 @@
 import argparse
 import time
 
-from . import askq_mark, askq_wait, boardrows, config, jobs, orch_quiet, orchestrator, resources, store_public, watch_round
+from . import askq_mark, askq_wait, boardrows, brief, config, jobs, orch_quiet, orchestrator, resources, store_public, tasks, watch_round
 from .cli_base import EXIT_RUNNING
 
 
@@ -19,6 +19,7 @@ def add_board_parsers(sub):
                    f"last {orch_quiet.DONE_RECENT_MIN} min, at most {orch_quiet.DONE_MAX})")
     p.add_argument("--all", action="store_true", help="the full board: merge_done items, other orchestrators' items, "
                    "every finished row asked for")
+    p.add_argument("--full", action="store_true", help="the whole output")
     p.set_defaults(fn=cmd_board)
     p = sub.add_parser("tick", help="start queued tasks; wait until something needs the orchestrator")
     p.add_argument("--wait", type=float, default=0, metavar="SECONDS")
@@ -26,6 +27,7 @@ def add_board_parsers(sub):
     p.add_argument("--no-window", action="store_true")
     p.add_argument("--rows", "--all", dest="rows", action="store_true",
                    help="the old full output: task rows (`board` has them) and every NEEDS YOU item")
+    p.add_argument("--full", action="store_true", help="the whole output")
     p.set_defaults(fn=cmd_tick)
 
 
@@ -38,7 +40,13 @@ def _board(args):
     from . import cli_pause, stopall
     with orch_quiet.view(quiet=not getattr(args, "all", False)):
         text, _ = orchestrator.board(config.load(), include_done=args.done)
+    short = not getattr(args, "all", False) and brief.on(args)
+    if short:
+        text = _short(config.load(), text)
     halt = stopall.line() or cli_pause.line_with_count()               # Stop all / a pause: one line first
+    if short:                                   # a refused or used-up API key: only a person can mend it
+        from . import api_rest
+        halt = "\n".join(filter(None, (halt, api_rest.line())))
     print(halt + "\n\n" + text if halt else text)
     print(_orch_line())
     for line in askq_wait.lines(orchestrator.orch_identity()):
@@ -47,12 +55,33 @@ def _board(args):
     for line in termwait.no_watch_lines():      # a pane nothing wakes: said at the pane, no item of anybody's
         print(line)
     _handed_lines()
+    if short:
+        print("(API billing left out: `ccbridge board --full`)")
+        return 0
     try:                                # API spend (`billing`): today and 7 days, never the key
         from . import billing
         print(billing.line(config.load()))
     except Exception as e:  # noqa: BLE001 - the board itself was printed
         print(f"API billing: could not read ({type(e).__name__}: {e})")
     return 0
+
+
+def _short(cfg, text):
+    """The board's text in short: rows of the caller's own tasks and plans (and of nobody's)."""
+    try:
+        owners = orch_quiet.Owners(orchestrator.orch_identity(), cfg)
+        ts = tasks.all_tasks()
+    except Exception:  # noqa: BLE001 - who is calling is unknown: today's text
+        return text
+    own = set()
+    for t in ts:
+        try:
+            if owners.whose(t) == "other":
+                continue
+        except Exception:  # noqa: BLE001 - an owner we cannot read: show the row
+            pass
+        own.add(t.id)
+    return brief.board(text, own, [t.id for t in ts])
 
 
 def _orch_line():
@@ -100,6 +129,7 @@ def cmd_tick(args):
     cfg = config.load()
     window = not getattr(args, "no_window", False)
     deadline = time.time() + float(args.wait or 0)
+    short = not getattr(args, "rows", False) and brief.on(args)
     full = getattr(args, "rows", False)         # default: no task rows, NEEDS YOU as `board` (`orch_quiet`)
     with watch_round.one():
         old = _tick_baseline(cfg)
@@ -116,6 +146,8 @@ def cmd_tick(args):
             args.rule_items = items         # `cli_rules.after`: the rules of the steps they call for
             block, n_now = _msg_block(me)           # a new message ends the wait too
         fresh = [i for i in items if set(i.get("signals") or ()) - old.get(i["id"], set())]
+        if short:
+            text = _short(cfg, text)
         if block:
             text = block + "\n" + text
         if fresh or not was_running or n_now > n_msgs:
@@ -127,6 +159,7 @@ def cmd_tick(args):
                     with orch_quiet.view(quiet=not full, rows=full):
                         text, args.rule_items = orchestrator.tick_items(cfg, window=window)
                     block = _msg_block(me)[0]
+                    text = _short(cfg, text) if short else text
                     print(block + "\n" + text if block else text)
                     return 0
             print(text)

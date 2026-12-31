@@ -3,7 +3,7 @@
 (docs/design/EUREKA.md). Who may run which is `eureka_role.gate`'s (run by `cli.main` before these handlers)."""
 import json
 
-from . import billing, config, eureka_release, eureka_sleep, eureka_store, orch_ident, orch_reqs, orchestrator, repoid_now, req_plan, req_titles
+from . import billing, brief, config, eureka_release, eureka_sleep, eureka_store, orch_ident, orch_reqs, orchestrator, repoid_now, req_plan, req_titles
 from .cli_base import UsageError, read_text_arg
 
 
@@ -156,6 +156,11 @@ def cmd_req_show(args):
         print(json.dumps(d, indent=2, ensure_ascii=False))
         return
     b = d.get("budget") or {}
+    used = (f"budget {b.get('sessions')} sessions, {b.get('usd')} USD · used: sessions "
+            f"{d['usage']['sessions']}/{b.get('sessions')} usd {d['usage']['usd']:.2f}/{float(b.get('usd') or 0):.2f}")
+    if brief.on(args):
+        print(brief.req_show(d, req_plan.label(d), eureka_sleep.text(d) if eureka_sleep.waits(d) else "", used))
+        return
     print(f"{d['id']} {d['state']} · {d['kind']}{' (fast)' if d.get('fast') else ''} · {d['repo']}")
     if eureka_sleep.waits(d):
         print(eureka_sleep.text(d))
@@ -165,8 +170,7 @@ def cmd_req_show(args):
     for k in ("owner", "goal", "from_task", "default", "verdict", "rule_sha256", "analysis_sha256"):
         if d.get(k):
             print(f"{k.replace('_', ' ')}: {d[k]}")
-    print(f"base {d['base']} · budget {b.get('sessions')} sessions, {b.get('usd')} USD · used: "
-          f"sessions {d['usage']['sessions']}/{b.get('sessions')} usd {d['usage']['usd']:.2f}/{float(b.get('usd') or 0):.2f}")
+    print(f"base {d['base']} · {used}")
     if d.get("blocks"):
         print("blocks: " + ", ".join(d["blocks"]))
     if d.get("tasks"):

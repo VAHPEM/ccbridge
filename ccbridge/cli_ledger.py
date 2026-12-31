@@ -3,7 +3,7 @@
 `reject`, `problem add|set-verify`, `pick`, `reopen`, `lead`)."""
 import re
 
-from . import config, orch_problems, orchestrator, store_freeze, tasks, untrusted, workercheck   # orch_problems: reject_note (not re-exported)
+from . import brief, config, orch_problems, orchestrator, store_freeze, tasks, untrusted, workercheck   # orch_problems: reject_note (not re-exported)
 from .cli_base import UsageError
 from .orch_base import OperationFailed, OrchestratorError
 
@@ -25,7 +25,7 @@ def _print_marked(args, read):
     ts = [tasks.resolve(args.task)] if args.task else [t for t in tasks.all_tasks() if t.status() not in tasks.FINAL]
     if not ts:
         print("no open tasks")
-    refused = []
+    refused, idle, short = [], 0, getattr(args, "short", False)
     for t in ts:
         try:
             text = read(cfg, t)
@@ -33,9 +33,17 @@ def _print_marked(args, read):
             print(f"task {t.id}: ledger not readable ({e})")
             continue
         try:
-            print(untrusted.task_text(t, text))   # --mast: marked
+            shown = untrusted.task_text(t, text)   # --mast: marked
         except untrusted.MastRefused as e:
             refused.append(f"task {t.id}: {e}")
+            continue
+        if short and not args.task and brief.quiet(text):
+            idle += 1
+            continue
+        # ids are cut in an unmarked text only: a marked one is the plugin's
+        print(brief.ids(shown, brief.known_ids()) if short and shown == text else shown)
+    if idle:
+        print(f"{idle} task(s) with no open question and nothing to verify (`ccbridge questions --full`)")
     if refused:
         raise UsageError("\n".join(refused))
     return 0
@@ -47,6 +55,7 @@ def cmd_questions(args):
         if "\n  #" in text:                       # an open question's line
             args.rule_steps = ("questions",)
         return text
+    args.short = brief.on(args)
     return _print_marked(args, read)
 
 

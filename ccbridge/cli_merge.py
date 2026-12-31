@@ -2,7 +2,7 @@
 """CLI: `merge enqueue <task> [--trailer T ...] [--message M]`, `merge dequeue <task> [--why W]`,
 `merge hold <task> --why W | --clear`, `merge status [--repo R] [--log]` (the merge queue) and `merge shadow` (`next_step` = `shadow`);
 `task join-main <task>` (`joinmerge`)."""
-from . import config, orchestrator, store_public, tasks
+from . import brief, config, orchestrator, store_public, tasks
 from .cli_base import read_text_arg
 
 
@@ -20,7 +20,8 @@ def cmd_merge_dequeue(args):
 
 
 def cmd_merge_status(args):
-    print(store_public.merges(args.repo, args.log) or orchestrator.merge_status(args.repo, args.log))
+    text = store_public.merges(args.repo, args.log) or orchestrator.merge_status(args.repo, args.log)
+    print(brief.merge_status(text) if not args.log and brief.on(args) else text)
     return 0
 
 
@@ -74,4 +75,5 @@ def add_parser(sub):
     q = msub.add_parser("status", help="each queue, its running batch (tasks, base, since, suite output), results")
     q.add_argument("--repo", help="only this repo (path or name)")
     q.add_argument("--log", action="store_true", help="the newest 200 lines of its log")
+    q.add_argument("--full", action="store_true", help="the whole output")
     q.set_defaults(fn=cmd_merge_status)

@@ -28,6 +28,13 @@ shared CLI helpers: `UsageError`, `EXIT_RUNNING`, `find_claude`, `read_text_arg`
 - the baseline, each round and the timeout's re-check each under one `watch_round.one()`;
 - calls the orchestrator as `orchestrator.X` (the names `tests/test_review.py` patches)
 
+## `ccbridge/brief.py`
+
+- `on(args)`: a pane caller (`cli_rules.caller`), no `--full` / `--json`; in doubt the whole output;
+- pure text filters over today's output, one per command; a line a filter does not know is kept (`merge status`,
+  `questions`) and what needs action is never cut by the budget (`fit`'s `must`);
+- a new line that needs action in one of those outputs: check its filter keeps it (`tests/test_brief.py`)
+
 ## `ccbridge/cli_admin.py`
 
 `config` (ccbridge's file, its writes refused inside a worker; with a task id first `cmd_run_config`: that run's beacon config, shown or set), `doctor` (`_mac_row`: OK / INFO only, never FAIL:

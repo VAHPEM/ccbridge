@@ -1239,6 +1239,21 @@ CHANGES, VERIFICATION, DECISIONS, OPEN, NEXT). `resume JOB` continues the same s
 --cwd … --checklist …` is a bare beacon job without a dossier (`--allow-labhand` / `--allow-mac` / `--allow-desktop` as for
 a task; with `--allow-mac` the job holds `mac-desktop` and is refused while it is taken).
 
+## Short output in panes
+
+In an orchestrator or Eureka pane (known by process ancestry) `task show`, `board`, `tick`, `questions`, `digest`,
+`orch inbox`, `merge status`, `req show` and `rules step` print about 800 characters, what needs action first, task ids
+cut to their time stamp (whole where two tasks share one). Lines that need action are never cut for length. A short output that leaves something out says
+so and names the command that shows it: `--full` (today's output), `--all` for `board`, `ccbridge orch thread ID` for a
+message far longer than `orch msg` accepts (every shorter one is shown whole). Ve's shell, an app chat, the Overview
+pane, `--json` and the run board see the whole output, as before.
+
+- `board` lists the rows of your own tasks (and of tasks nobody owns) and counts the others. It leaves out the API billing
+  line (`board --full`), but still says when the API refuses the key or has no credit.
+- `task show` leaves out the spec unless `--spec-lines` asks for it.
+- A rule card prints once per conversation; after a compaction only its pointer line.
+- The text of a task or job with the Mast mark is not shortened in `questions` and `digest`.
+
 ## All commands
 
 | command | does |

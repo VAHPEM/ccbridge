@@ -3,7 +3,7 @@
 import argparse
 import os
 
-from . import ab_experiment, billing, cli_names, cli_next, config, desk, digest, jobhand, jobs, jobsays, jobtokens, localmodel, next_merge, next_step, orch_take, orch_vlint, orchestrator, plan_links, plan_ties, resources, review_steps, small_path, store_public, task_kinds, tasks, untrusted, workercheck
+from . import ab_experiment, billing, brief, cli_names, cli_next, config, desk, digest, jobhand, jobs, jobsays, jobtokens, localmodel, next_merge, next_step, orch_take, orch_vlint, orchestrator, plan_links, plan_ties, resources, review_steps, small_path, store_public, task_kinds, tasks, untrusted, workercheck
 from .cli_base import UsageError, check_mode, read_text_arg, title_of
 from .cli_board import cmd_tick
 from .runner import chrome_fields
@@ -142,10 +142,15 @@ def cmd_task_show(args):
     else:
         t = tasks.resolve(args.task)
         doc = dict(show_parts(config.load(), t), **{k: t.read(k + ".md") for k in store_public.TEXTS})
+    spec, tail = getattr(args, "spec_lines", None), getattr(args, "tail", None)
+    if brief.on(args):
+        print(brief.task_show(doc, args.task or "last", spec, tail))
+        return 0
+    spec, tail = 40 if spec is None else spec, 25 if tail is None else tail
     print(doc["head"])
-    print("\nSPEC (head):\n" + "\n".join(doc["spec"].splitlines()[:args.spec_lines]))
-    print("\nDECISIONS (tail):\n" + _tail(doc["decisions"], args.tail))
-    print("\nPROGRESS (tail):\n" + _tail(doc["progress"], args.tail))
+    print("\nSPEC (head):\n" + "\n".join(doc["spec"].splitlines()[:spec]))
+    print("\nDECISIONS (tail):\n" + _tail(doc["decisions"], tail))
+    print("\nPROGRESS (tail):\n" + _tail(doc["progress"], tail))
     if doc["end"]:
         print(doc["end"])
     return 0

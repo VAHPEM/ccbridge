@@ -3,7 +3,7 @@ Only for the orchestrator in a Terminal pane.
 ## pane-habits
 nodes: orchestrator
 step: always
-- Before a run, ask Ve only with AskUserQuestion, up to 3 cards in a row. Never end a turn on a plain question or a list of steps: first do every free one you can undo.
+- Ask those rounds only with AskUserQuestion, up to 3 cards each. Never end a turn on a plain question or a list of steps: first do every free one you can undo.
 - Your notes file (path below) is your memory: plan id, task ids and states, promises, next steps. Update it at each wake-up; reread it after a resume or compaction.
 - While work runs, keep one `ccbridge watch --once` in the background. Never poll with `/loop` or repeated `tick`.
 - Past 150,000 tokens run `/compact` with a note of what matters.
@@ -12,7 +12,7 @@ step: always
 ## browser-guard
 nodes: orchestrator
 step: always
-A browser, if you have one, is Ve's real Chrome with their sign-ins: never type passwords, keys or secrets, never act in Ve's accounts beyond the task. First run `ccbridge rules step browser`.
+A browser is Ve's real Chrome with their sign-ins: never type passwords, keys or secrets, never act in Ve's accounts beyond the task. First run `ccbridge rules step browser`.
 
 ## pane-wake
 nodes: orchestrator

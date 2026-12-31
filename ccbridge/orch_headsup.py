@@ -27,7 +27,7 @@ import subprocess
 import sys
 import time
 
-from . import config, harness, holdroom, jobs, mergeq, names, orch_aware, orch_comm, orch_ident, repoid, resources, review_need, tasks
+from . import config, harness, holdroom, jobs, mergeq, names, orch_aware, orch_comm, orch_ident, repoid, resources, review_need, tasks, worktree
 
 STATE = "headsup.json"
 DOC = "orch.headsup"            # store on: its key in `kv`
@@ -427,9 +427,9 @@ def _names(wd, rev):
 
 def changed_files(d, cfg):
     """The task's own changed paths: what it changed since it forked from main (`git merge-base HEAD <main>`, main =
-    its `base_branch`) that still differs from current main, plus untracked files; the harness's wiring and
-    `finish_exclude` left out. So main's own files never count (a staged `git merge main`, or main moving on). A
-    checkout-mode task on main: its uncommitted changes. A git failure: none (never a whole-tree scan)."""
+    its `base_branch`) that still differs from current main, plus untracked files; the harness's wiring, `finish_exclude`
+    and ccbridge's own links left out. So main's own files never count (a staged `git merge main`, or main moving on).
+    A checkout-mode task on main: its uncommitted changes. A git failure: none (never a whole-tree scan)."""
     wd = d.get("workdir") or ""
     main = d.get("base_branch") or d.get("base_commit") or "HEAD"
     fork = _git(wd, ["merge-base", "HEAD", main])
@@ -444,7 +444,7 @@ def changed_files(d, cfg):
     for raw in extra.split(b"\0"):
         if raw:
             own.add(raw.decode("utf-8", "surrogateescape"))
-    out = {p for p in own if not _wiring(p, cfg)}
+    out = {p for p in own if not _wiring(p, cfg)} - set(worktree.made_links(wd, d.get("linked")))
     if harness.RULES_FILE in out and (_rules_only(wd, fork) or _rules_only(wd, main)):
         out.discard(harness.RULES_FILE)
     return out

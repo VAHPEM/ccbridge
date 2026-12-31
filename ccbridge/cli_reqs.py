@@ -21,10 +21,10 @@ def cmd_req_new(args):
     orchestrator.refuse_inside_worker()
     title = req_titles.check_title(getattr(args, "title", None))     # a person always gives one (exit 2 otherwise)
     _req, _created, lines = orchestrator.req_new(
-        config.load(), args.repo, args.kind, args.question, args.decision, goal=args.goal, from_task=args.from_task,
+        config.load(), args.repo, args.kind or ("experiment" if args.fast else None), args.question, args.decision, goal=args.goal, from_task=args.from_task,
         base=args.base, budget_sessions=args.budget_sessions, budget_usd=args.budget_usd, default=args.default,
         blocks=args.blocks or (), follow_up=args.follow_up, approved_by=args.approved_by, words=args.words,
-        claimed=getattr(args, "as_name", None), title=title, plan=getattr(args, "plan", None))   # `--owner` / `--as`: refused under a pane
+        claimed=getattr(args, "as_name", None), title=title, plan=getattr(args, "plan", None), fast=args.fast)   # `--owner` / `--as`: refused under a pane
     print("\n".join(x for x in lines if x))
 
 
@@ -161,7 +161,7 @@ def cmd_req_show(args):
     if brief.on(args):
         print(brief.req_show(d, req_plan.label(d), eureka_sleep.text(d) if eureka_sleep.waits(d) else "", used))
         return
-    print(f"{d['id']} {d['state']} · {d['kind']} · {d['repo']}")
+    print(f"{d['id']} {d['state']} · {d['kind']}{' (fast)' if d.get('fast') else ''} · {d['repo']}")
     if eureka_sleep.waits(d):
         print(eureka_sleep.text(d))
     print(req_plan.label(d))

@@ -7,6 +7,7 @@ NEW = (("run",), ("beacon",), ("task", "new"), ("review", "new"))
 MORE = (("resume",), ("task", "continue"))              # keep their model; another one needs a reason
 MODEL, WHY = ("--model", "opus"), ("--model-why", "a test that needs a job")
 GIVEN = MODEL + WHY
+KIND = ("--kind", "build")          # `task new` alone takes it (`ccbridge/task_kinds.py`)
 
 
 def named(argv):
@@ -15,6 +16,8 @@ def named(argv):
     argv = list(argv)
     has = {str(a).split("=")[0] for a in argv}
     n = next((len(c) for c in NEW + MORE if tuple(argv[:len(c)]) == c), 0)
+    if tuple(argv[:n]) == ("task", "new") and not has & {"--kind", "--small", "--req"}:
+        argv[n:n] = KIND
     if not n or "--model-why" in has or "--small" in has:
         return argv
     more = WHY if "--model" in has else GIVEN if tuple(argv[:n]) in NEW else ()

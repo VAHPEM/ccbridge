@@ -2003,9 +2003,13 @@ Step by step. The first person is `ve`; ACCOUNT is a Linux account.
 | 6 | each person, the first one too | signs in to Claude Code and GitHub; `ccbridge person ID --name --email` (before the first merge: without it `merge enqueue` is refused); clones; `ccbridge factory repo DIR` for a repository of their own | works |
 | 7 | first person | gives each deploy key (`switch.sh` prints those of the first copies, `ccbridge factory repo` that of a later one) write access to its repository; until then merges are made and "not pushed" stands in the queue's log | works |
 
-- **How long it stands still:** from step 3 to step 5. In the throwaway machine (30 Dec 2026, KVM, 4 processors) 14 s, of which `switch.sh` 12 s; the way back 4 s. A larger store and more versions of the repositories take longer.
-- **Counted in an hour of both at work** on the final tree (the same machine and day; a pause, two Stop all, "pause this person", 2 restarts of the core, 4 updates and 4 ways back, a reboot): 593 jobs, 0 under the other's
+- **How long it stands still:** from step 3 to step 5. In the throwaway machine (31 Dec 2026, KVM, 4 processors) 18 s and 19 s in two runs, of which `switch.sh` 16 s and 17 s; the way back 6 s. A larger store and more versions of the repositories take longer.
+- **Counted in an hour of both at work** (30 Dec 2026, the same machine; a pause, two Stop all, "pause this person", 2 restarts of the core, 4 updates and 4 ways back, a reboot): 593 jobs, 0 under the other's
   login, 0 ends lost, 330 merges, 0 with a wrong author, 0 questions unanswered, no click or change cut. Attacks from the second account: 256, 0 not refused.
+- **The final trial** (31 Dec 2026, commit 64c9f222, `tests/vm/run.sh quick` and `hour` side by side, KVM, 4 processors, both exit 0). `quick`, 300 s of work: 82 jobs, 34 merges (16 and
+  18). `hour`, 3600 s of work: 618 jobs, 344 merges (172 each). In both, also after the restart of the machine: no job under the other person's sign-in, no lost end, no merge with a wrong
+  author, nothing unpushed, unfinished or unanswered, no fault. The attacks were all refused, the way back left no difference, a second switch changed nothing. The AI programs here are
+  stand-ins (`tests/vm/guest/standin.py` in Claude Code's place, which runs `tests/fake_claude.py`; beacon is `tests/fake_beacon`): it tested the factory, not the models.
 - **The real screen** (`--allow-desktop --hold desktop`, `realscreen.py`): its server is started by the job's runner, so in the account of the person whose task it is, and its socket lies in that home. The core starts none and only shows
   the word. The hold `desktop` is one for the whole factory: while one person's job has it, the other's waits, also when each has a screen of their own. Not part of the trial: the machine there has no screen.
 - **While the core starts anew** (3 to 10 s, at each `factory update`) nobody listens, so nothing was sent: a person's command or click waits for it up to 30 s each time it asks (`boardsock.request`), and the core waits up to 20 s for a person's program, which the

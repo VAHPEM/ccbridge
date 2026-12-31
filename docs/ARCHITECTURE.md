@@ -999,8 +999,10 @@ an app chat, and refuses a worker job, a Eureka pane, the Overview and a caller 
 
 - **Phase** (`askq_file.phase`, from `askq/phase.json`). *goal*: a drafting goal brief that this pane opened (`goal new` records its owner; one
   without an owner counts only while the pane has no plan with a task): the dialog, no cap. *upfront*: no task was handed out under an open
-  plan of the pane: the dialog up to the 12th question (`CAP`; questions, not cards; a card that would cross it is queued whole). *running*:
-  the rest, also between two waves and in a pause: the queue. The count is the pane's; a new plan or goal of its own sets it to 0.
+  plan of the pane: the dialog, in rounds of 12 (`CAP`; questions, not cards; a card that would cross it is queued whole). The pane's
+  file keeps the texts of the questions still `unanswered`: one asked again counts once, one that Ve answers in its dialog (`opened`) or through
+  the queue (`askq._leaves_round`) leaves, a file that has only the older `count` keeps that number of places, a new plan or goal of the pane's own empties the list. So the next round opens; only 12 without an answer send the next
+  into the queue. *running*: the rest, also between two waves and in a pause: the queue.
 - **Where the phase comes from**: `askq_phase.refresh` writes phase.json when a plan or goal is made or closed, an owner moves, or a task is
   handed out, and by `ccbridge ask new` and `list` (so after the setting is turned on, one of these events has to come first), because the hook
   cannot pay for an import of ccbridge. If it cannot be renewed it is marked `stale`; the hook then uses the

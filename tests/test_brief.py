@@ -107,6 +107,8 @@ class Brief(unittest.TestCase):
             self.assertIn(want, out)
         for gone in ("ffff", "old one"):
             self.assertNotIn(gone, out)
+        self.assertNotIn("(fast)", out)
+        self.assertIn("(fast)", brief.req_show(dict(d, fast=True), "plan: none", "", "").splitlines()[0])
 
     def test_digest_keeps_how_it_failed_and_the_final_message(self):
         text = "\n".join(["BEACON JOB j1 · failed · 2m", "project /p · run /r", "USAGE LIMIT: resets at 5",

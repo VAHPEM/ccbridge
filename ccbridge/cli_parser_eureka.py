@@ -60,7 +60,9 @@ def _req(rsub):
     p = rsub.add_parser("new", help="ask Eureka a question (discovery: needs a locked goal; experiment: an anchor "
                                     "and a default)")
     p.add_argument("--repo", required=True)
-    p.add_argument("--kind", required=True, choices=("discovery", "experiment"))
+    p.add_argument("--kind", choices=("discovery", "experiment"), help="REQUIRED without --fast")
+    p.add_argument("--fast", action="store_true", help="a small question that one run can answer: an experiment with a small budget "
+                   "(config eureka_fast_sessions, eureka_fast_usd: also its limit), no anchor, default or locked rule, a short result")
     p.add_argument("--title", metavar="TEXT", help="REQUIRED: a short name, 1-60 characters (panes and lists show it)")
     p.add_argument("--question", required=True)
     p.add_argument("--decision", required=True, help="the decision the answer feeds")

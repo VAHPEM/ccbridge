@@ -5,6 +5,7 @@ nodes: orchestrator, app
 step: req
 Eureka answers a question with evidence; you decide what follows from it.
 - File a discovery REQ after a goal was locked with exit `research`. File an experiment REQ when a decision is costly to undo and a test costs less than being wrong; it needs `--default`, what you do if the answer is inconclusive.
+- A small question that one run can answer: `ccbridge req new --fast --repo <repo> --title "..." --question "..." --decision "..."`. It has a small budget and needs no kind, anchor or `--default`. When it ends `inconclusive` because it was larger, file the normal request its result names.
 - Ask one narrow question and name the decision it informs, the base commit, a budget and the tasks it blocks. Name Ve as the decider only if they said so, and quote them.
 - The question may be looked up on the web, so it holds no secret, host or private path.
 - For a threshold, size, timeout or count, choose test values on both sides of the target.

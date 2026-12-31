@@ -134,7 +134,7 @@ def message(head, text, msgid):
 
 def req_show(d, label, sleep, used):
     """`req show` from its document: the question, what was decided, what is open and where it stands."""
-    out = [f"{d['id']} {d['state']} · {d['kind']} · {d['repo']}"] + ([sleep] if sleep else [])
+    out = [f"{d['id']} {d['state']} · {d['kind']}{' (fast)' if d.get('fast') else ''} · {d['repo']}"] + ([sleep] if sleep else [])
     out += [f"{k}: {d[k]}" for k in ("question", "decision", "verdict", "default", "owner") if d.get(k)]
     out.append(used)
     out += [f"{k}: " + ", ".join(d[k]) for k in ("blocks", "tasks") if d.get(k)]

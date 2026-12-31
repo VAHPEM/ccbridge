@@ -353,7 +353,7 @@ def _detail(rid, d, waiting):
     folder = config.home() / "eureka" / "reqs" / rid
     rule = _rule(d, boardrows.req_json(rid, "rule.json"))
     said = (boardrows.req_json(rid, "result.json") or {}).get("answered_by")
-    way = said if said in WAYS else "reading" if not _text(d.get("rule_sha256")) else "both" if d.get("kind") == "discovery" else "test"
+    way = said if said in WAYS else ("test" if d.get("fast") and d.get("tasks") else "reading") if not _text(d.get("rule_sha256")) else "both" if d.get("kind") == "discovery" else "test"
     asks = [i for i in _dicts(d.get("input"), 200) if i.get("answer") is None]
     try:
         names = sorted(n for n in os.listdir(folder / "evidence") if not n.startswith("."))[:20]

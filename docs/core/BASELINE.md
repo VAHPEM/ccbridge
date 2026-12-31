@@ -154,5 +154,7 @@ spec holds one of these words as a whole word: measure, measures, measured, meas
 compare, compares, compared, comparing, comparison, comparisons, benchmark, benchmarks, benchmarking, bake-off, bakeoff,
 versus, vs, a/b, trial, evaluate, evaluation, đo, so sánh.
 
+- `tasks_per_kind` counts the same window by the kind each task names (`task new --kind`), reviews included; `none`: made
+  before tasks had a kind. The words below stay the measure for comparing with the numbers above.
 - A word list, not a judgement: a spec that only says "measure, then conclude" counts, and one that compares without
   these words does not. The count by title alone (`measuring_in_title_no_req`) is the narrow reading of the same thing.

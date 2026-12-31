@@ -163,10 +163,11 @@ class Board:
                 return
 
     def model(self):
-        """What `task new` of this tree wants to know about the model: newer ones refuse a task without it, older ones do not know the
-        option. No model ever runs here (CCBRIDGE_CLAUDE)."""
-        known = "--model-why" in self.cc("task", "new", "--help", needed=False).stdout
-        return ["--model", "sonnet", "--model-why", "made-up task of a speed measurement, no model runs"] if known else []
+        """What `task new` of this tree wants to know about the model and the kind: newer ones refuse a task without them, older ones do
+        not know the options. No model ever runs here (CCBRIDGE_CLAUDE)."""
+        known = self.cc("task", "new", "--help", needed=False).stdout
+        return ((["--model", "sonnet", "--model-why", "made-up task of a speed measurement, no model runs"] if "--model-why" in known else [])
+                + (["--kind", "build"] if "--kind" in known else []))
 
     def panes(self):
         """All panes run before the window opens, so the page starts none (it would start Claude Code 1)."""

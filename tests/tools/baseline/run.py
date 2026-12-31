@@ -23,16 +23,13 @@ ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.a
 sys.path.insert(0, ROOT)
 
 from ccbridge import (config, eureka_store, jobs, jobscan, jobtokens, plan_links, rulepack,  # noqa: E402
-                      tasks, termctx, termlaunch, webusage)
+                      task_kinds, tasks, termctx, termlaunch, webusage)
+from ccbridge.task_kinds import MEASURE, MEASURE_WORDS  # noqa: E402
 
 EUREKA_FIRST = "You are the Eureka orchestrator"      # eureka_launch.initial_prompt
 OWN_REPOS = ("ccbridge", "ccbridge-mast", "ccbridge-tokaudit", "beacon")   # the factory's own; public by name
 OTHERS = "product repositories"                        # all the other ones together, in the `--public` view
 CTX_HIGH, CTX_HIGH_HAIKU, CTX_VERY_HIGH = 150000, 90000, 200000
-MEASURE_WORDS = ("measure", "measures", "measured", "measuring", "measurement", "measurements", "compare", "compares",
-                 "compared", "comparing", "comparison", "comparisons", "benchmark", "benchmarks", "benchmarking",
-                 "bake-off", "bakeoff", "versus", "vs", "a/b", "trial", "evaluate", "evaluation", "đo", "so sánh")
-MEASURE = re.compile(r"(?<![\w/-])(?:%s)(?![\w/-])" % "|".join(map(re.escape, MEASURE_WORDS)), re.IGNORECASE)
 HOOK_ERROR = re.compile(r"^(?:Error: )?PreToolUse:[\w-]+ hook error:\s*(?:\[[^\]]*\]:\s*)?")
 GUARD_NOTICE = re.compile(r"beacon guard \S+ blocked [\w-]+: (.*)", re.DOTALL)
 REASONS_SHOWN = 8
@@ -381,6 +378,16 @@ def measuring(found, spec, lo, hi, label=str):
             for r, c in sorted(by.items())}
 
 
+def kinds(found, lo, hi, label=str):
+    """Tasks made in the window per kind (`task new --kind`), reviews too; "none": made before tasks had one."""
+    by = collections.defaultdict(collections.Counter)
+    for d in found.values():
+        at = num(d.get("created_ts")) or when(d.get("created"))
+        if d.get("mode") != "plan" and repo_of(d) and at is not None and lo <= at <= hi:
+            by[label(repo_of(d))][task_kinds.of(d) or "none"] += 1
+    return {r: dict(sorted(c.items())) for r, c in sorted(by.items())}
+
+
 # --- all ----------------------------------------------------------------------------------------------
 def numbers(lo, hi, public=False):
     label = public_name if public else str
@@ -402,7 +409,7 @@ def numbers(lo, hi, public=False):
             "reqs": {"product_plans": plan_counts(plans) if public else plans,
                      "measuring_tasks": measuring(found, lambda i: tasks.Task(config.tasks_dir() / i).read("spec.md"),
                                                   lo, hi, label),
-                     "words": list(MEASURE_WORDS)}}
+                     "words": list(MEASURE_WORDS), "tasks_per_kind": kinds(found, lo, hi, label)}}
 
 
 def iso(ts):

@@ -215,6 +215,14 @@ class BaselineNumbers(unittest.TestCase):
         self.assertEqual(n["measuring_tasks"]["alpha"],
                          {"tasks": 4, "measuring": 3, "measuring_no_req": 2, "measuring_in_title_no_req": 1})
 
+    def test_tasks_per_kind(self):
+        r = self.r
+        r.task("p1", mode="plan", links={})
+        r.task("w1", kind="build")
+        r.task("w2")                                            # made before tasks had a kind
+        r.task("rv", review_of="w1", kind="review")
+        self.assertEqual(r.numbers()["reqs"]["tasks_per_kind"], {"alpha": {"build": 1, "none": 1, "review": 1}})
+
     def test_public_view_pools_the_other_repositories(self):
         r, now = self.r, END_TS - 7200
         r.done("a1", 10, repo="ccbridge")

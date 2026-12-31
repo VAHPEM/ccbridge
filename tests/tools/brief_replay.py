@@ -11,13 +11,13 @@ text and the REQ's document are stand-ins. No transcript and no real record is r
 import contextlib
 import io
 import os
-import shutil
 import sys
-import tempfile
 from unittest import mock
 
-sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
+TESTS = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path[:0] = [os.path.dirname(TESTS), TESTS]
 
+import tmp_owner  # noqa: E402
 from ccbridge import (cli, cli_rules, config, jobs, orch_base, orch_ident, orch_owner, orch_problems, orchestrator,  # noqa: E402
                       proctree, store_public, tasks)
 
@@ -90,7 +90,8 @@ def run(argv):
 
 def measure(n):
     """-> {command: (characters with --full, characters short)}."""
-    root = tempfile.mkdtemp(prefix="ccb-replay-")
+    scratch = tmp_owner.TemporaryDirectory()
+    root = scratch.name
     seen = set()
 
     def claim(conv, steps, now=None):
@@ -125,7 +126,7 @@ def measure(n):
             return out
     finally:
         orch_ident.forget()
-        shutil.rmtree(root, ignore_errors=True)
+        scratch.cleanup()
 
 
 def main():

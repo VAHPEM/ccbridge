@@ -57,7 +57,7 @@ A new `ccbridge/*.py` gets a row here and a heading there, one in `macos/` a row
 | `stream.py` `digest.py` `view.py` | stream-json, digest, viewer |
 | `helper_quiet.py` | mark "quiet for n min": a job without a record |
 | `macos/__init__.py` `macos/windows.py` `macos/winstart.py` `macos/winprofile.py` `macos/keepawake.py` `macos/sandbox.py` | Mac only: closes, opens, checks Terminal windows; keep awake; `req bg`'s sandbox. `rg` skips `macos/`: name the folder |
-| `eureka_store.py` `eureka_rule.py` `eureka_role.py` `eureka_analyze.py` `eureka_owner.py` `eureka_names.py` `req_titles.py` `req_plan.py` `req_live.py` | role gate, owner, names; REQ plan, sleeping worker |
+| `eureka_store.py` `eureka_rule.py` `eureka_role.py` `eureka_analyze.py` `eureka_owner.py` `eureka_names.py` `req_titles.py` `req_plan.py` `req_live.py` `req_fast.py` | role gate, owner, names; REQ plan, sleeping worker, `req new --fast` |
 | `orch_goals.py` `orch_reqs.py` `orch_reqchain.py` `orch_ideas.py` `orch_reqtasks.py` `orch_reqitems.py` `orch_reqclose.py` `orch_reqbg.py` `reqbg_proc.py` `reqbg_bwrap.py` `reqbg_stopall.py` | goals, REQs, ideas, `req bg` |
 | `cli_goals.py` `cli_reqs.py` `cli_ideas.py` `cli_reqbg.py` `cli_parser_eureka.py` | CLI |
 | `eureka_pane.py` `eureka_guard.py` `eureka_launch.py` `webterm_eureka.py` `webterm_eurekas.py` `eureka_ids.py` `eureka_sched.py` `eureka_docs.py` `eureka_release.py` `eureka_sleep.py` | API |
@@ -84,6 +84,7 @@ A new `ccbridge/*.py` gets a row here and a heading there, one in `macos/` a row
 | `localmodel.py` | `--model local`: loopback only |
 | `model_table.py` | which model gets which work: `--model` / `--model-why`, refusals, a review's model, the fallback |
 | `small_path.py` | `task new --small` |
+| `task_kinds.py` | `task new --kind`, `--no-req` |
 | `workflow_file.py` | a repository's own settings: the front matter of its `WORKFLOW.md`, before the config |
 | `untrusted.py` | who needs Mast; fail-closed gates |
 | `worker_sandbox.py` `leanstart.py` `labcheck.py` `desk.py` | worker settings; deny; what a role leaves out; labhand; the hidden desktop (`--allow-desktop`), the real screen |

@@ -11,7 +11,7 @@ import time
 
 import pytest
 
-from ccbridge import config, jobs, names, names_store, orch_base, orch_headsup, orch_ident, proctree, resources, tasks
+from ccbridge import config, jobs, names, names_store, orch_base, orch_headsup, orch_ident, proctree, resources, tasks, worktree
 
 A, B, C = "app:alpha", "app:beta", "app:gamma"
 JARGON = ("Information only: the arbiter", "arbiter", "file(s)", "heads-up:", "on repo ")
@@ -225,6 +225,52 @@ def test_headsup_v2_main_moving_on_is_not_the_tasks_change(repo):
     git(repo.parent / "ta", "commit", "-qm", "own")
     git(repo.parent / "ta", "merge", "-q", "--no-edit", "main")        # main brought in, committed
     assert orch_headsup.changed_files(a.data, cfg()) == {"f1.py"}
+
+
+# --- links ccbridge made (`linked`) --------------------------------------------------------------------------------
+def venv_tasks(repo, linked=".venv"):
+    """Two tasks of different owners, each with ccbridge's link to the main checkout's `.venv`; `.venv/` is ignored with
+    a slash, so git shows the link as untracked."""
+    (repo / ".gitignore").write_text(".venv/\n")
+    git(repo, "add", ".gitignore")
+    git(repo, "commit", "-qm", "ignore")
+    (repo / ".venv").mkdir()
+    out = []
+    for name, owner in (("ta", A), ("tb", B)):
+        t = wt_task(repo, name, owner)
+        t.update(linked=worktree.link(str(repo), t.data["workdir"], [linked]))
+        assert git(t.data["workdir"], "status", "--porcelain") == "?? .venv"
+        out.append(t)
+    return out
+
+
+@pytest.mark.parametrize("linked", [".venv", "./.venv"])
+def test_headsup_v2_made_link_in_two_tasks_gives_no_message(repo, linked):
+    a, b = venv_tasks(repo, linked)
+    assert a.data["linked"] == [linked]
+    assert orch_headsup.changed_files(a.data, cfg()) == orch_headsup.changed_files(b.data, cfg()) == set()
+    orch_headsup.step(cfg())
+    assert msgs() == []
+
+
+def test_headsup_v2_made_link_replaced_by_a_real_file_counts(repo):
+    for t in venv_tasks(repo):
+        wt = repo.parent / t.data["branch"]
+        (wt / ".venv").unlink()
+        (wt / ".venv").write_text("mine\n")
+        assert orch_headsup.changed_files(t.data, cfg()) == {".venv"}
+    orch_headsup.step(cfg())
+    (m,) = msgs()
+    assert "both change .venv." in m["text"]
+
+
+def test_headsup_v2_made_link_is_not_the_tasks_own_link_which_counts(repo):
+    for t in venv_tasks(repo):
+        (repo.parent / t.data["branch"] / "own").symlink_to("f1.py")
+        assert orch_headsup.changed_files(t.data, cfg()) == {"own"}
+    orch_headsup.step(cfg())
+    (m,) = msgs()
+    assert "both change own." in m["text"]
 
 
 # --- hold waits and slot waits -------------------------------------------------------------------------------------

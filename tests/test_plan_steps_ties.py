@@ -33,6 +33,14 @@ class TestPlanStepsHandOut(World):
         self.assertNotIn("step_wanted", t.data)
         self.assertIn(f"plan {p.id} · P1, P3", self.cc("task", "show", t.id).stdout)
 
+    def test_a_decided_step_takes_a_measuring_task(self):
+        p = self.plan(3)
+        said = self.refused(p, "--step", "P1", "--kind", "measure")
+        self.assertIn("Eureka's work", said)
+        self.cc("plan", "decide", p.id, "P1", "--no-req", "Ve chose the value, this only confirms it", "--why", "Ve said so")
+        self.new("--plan", p.id, "--step", "P1", "--kind", "measure")
+        self.assertIn("P1", p.data["links"])
+
     def test_plan_step_missing_step_is_refused_and_lists_the_open_ones(self):
         p = self.plan(3)
         self.cc("plan", "done", p.id, "P2", "--why", "it was measured")

@@ -86,6 +86,9 @@ def backup_text():
 
 def state_text():
     """`store setup` and `store status`: one line."""
+    from . import corehome
+    if corehome.account():
+        return "root's timers take it: ccbridge store check"
     return backup_text() or (f"in {folder_of()}: ccbridge store check" if settings() else f"not started: {AGAIN}")
 
 
@@ -384,7 +387,10 @@ def _server_rows(stack, to):
 def rows():
     """[(level, name, text)]: Barman, its place in the server's log, the ages of backup, dump and drill, the disk, the timers. A bad row
     names its one command."""
-    from . import store_older
+    from . import corehome, store_older, store_rootcopy
+    if corehome.account():                      # root's timers take them then, and no person has Docker
+        yield from store_rootcopy.rows()
+        return
     stack, to, cfg = store.place()["stack"], folder_of(), settings()
     yield from _server_rows(stack, to)
     last = (store_older.catalogue(to, lenient=True) or [None])[-1]
@@ -416,11 +422,12 @@ def rows():
 
 def doctor_rows(cfg, row):
     """Rows of `doctor`. With the store off and no backup begun: none."""
-    if not settings():
+    from . import corehome
+    if not corehome.account() and not settings():
         if store.enabled(cfg):
             row("WARN", "store backup", state_text())
         return
-    if missing := backup_text():
+    if settings() and (missing := backup_text()):
         row("WARN", "store backup", missing)
     try:
         for level, name, text in rows():
@@ -430,7 +437,8 @@ def doctor_rows(cfg, row):
 
 
 def cmd_check(args):
-    if not settings():
+    from . import corehome
+    if not corehome.account() and not settings():
         raise store.StoreError(state_text())
     bad = 0
     for level, name, text in rows():

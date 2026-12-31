@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """What waits for the administrator's approval, and the merge queue's stop for it (docs/design/STORE.md 3.2, "Approvals, as built").
 
-Config `approvals` {repository: true} (off by default): a queued task that touches a risk path of its repository (`review_risk_paths`, `*.md` too) merges only
+Config `approvals` {repository: true} (off by default): a queued task that touches a risk path of its repository (`review_risk_paths`, `*.md` too, and always `approval_paths.GUARDS`) merges only
 when `store_approvals` has the row (`merge:<task>`, its commit). Config `approvals_host` [repository]: the commit its checkout is on waits as `host:<repository>`.
 
 - **The version of a merge is the task's prepared commit**, the one the queue merges. A commit fixes its files and its whole history, so nothing can be put in
@@ -19,7 +19,7 @@ import contextlib
 import os
 import time
 
-from . import config, corehome, mergeq, orch_ident, repoid, review_need, tasks, worktree
+from . import approval_paths, config, corehome, mergeq, orch_ident, repoid, review_need, tasks, worktree
 from . import mergeq_clones as clones, mergeq_patch as mp
 
 FILES = 60                              # changed risk files kept in the queue's entry and shown (`more`: how many there are besides)
@@ -73,9 +73,10 @@ def _names(repo, *args):
 
 
 def risk_files(cfg, repo, branch, head):
-    """The files on a risk path that `head` changes on `branch`; its own change alone, a main it took in does not count."""
-    rx = [review_need.glob_re(g) for g in review_need.risk_globs(cfg, _named(repo)[0])]
-    return [f for f in _names(repo, f"{branch}...{head}") if any(r.match(f.replace("\n", " ")) for r in rx)] if rx else []     # `**` stops at a line's end
+    """The files on a risk path that `head` changes on `branch`; its own change alone, a main it took in does not count.
+    What guards the approval itself is always one (`approval_paths.GUARDS`), whatever the setting says."""
+    rx = [review_need.glob_re(g) for g in (*review_need.risk_globs(cfg, _named(repo)[0]), *approval_paths.GUARDS)] + [approval_paths.ROOT_NAME]
+    return [f for f in _names(repo, f"{branch}...{head}") if any(r.match(f.replace("\n", " ")) for r in rx)]     # `**` stops at a line's end
 
 
 def _line(ex):

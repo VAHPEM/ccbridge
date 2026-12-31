@@ -1,10 +1,10 @@
 # -*- coding: utf-8 -*-
-"""CLI: `ab status | on | off | define`: the A/B experiment switches (`ab_experiment`, `ab_experiments`,
+"""CLI: `ab status | report | on | off | define`: the A/B experiment switches (`ab_experiment`, `ab_experiments`,
 docs/ab-experiment.md); `advise`: the coach's `pretask split` (the coach of the A/B feature `advice`)."""
 import re
 import sys
 
-from . import ab_experiment, config, orchestrator
+from . import ab_experiment, ab_report, config, orchestrator
 
 _FIELD = re.compile(r":(?=(?:model|sets|features)=)")
 
@@ -76,6 +76,12 @@ def header(ab):
 
 def cmd_ab(args):
     name = getattr(args, "name", None)
+    if args.op == "report":
+        ab = ab_experiment.find(config.load(), name)
+        if ab is None:
+            raise orchestrator.OrchestratorError(f"no experiment {name} (`ccbridge ab status` lists them)")
+        print("\n".join([header(ab)] + ab_report.lines(ab)))
+        return 0
     if args.op != "status":
         orchestrator.refuse_inside_worker()
         first = ab_experiment.settings(config.load())
@@ -104,6 +110,8 @@ def add_parser(sub):
     p = sub.add_parser("ab", help="the A/B experiments on new tasks (off by default; docs/ab-experiment.md)")
     ops = p.add_subparsers(dest="op", required=True)
     ops.add_parser("status", help="each experiment: the switch, repos, the arms, assigned / finished / never-run tasks")
+    r = ops.add_parser("report", help="what each arm's tasks cost: rounds to the merge, review findings above low, time to the merge, USD")
+    r.add_argument("--name", help="an experiment of ab_experiments (default: the experiment of ab_experiment)")
     for op, text in (("on", "assign eligible new tasks of every pane to an arm (needs Ve's approval)"),
                      ("off", "stop assigning; tasks that have an arm keep it")):
         o = ops.add_parser(op, help=text)

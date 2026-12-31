@@ -25,7 +25,7 @@ panes that create tasks at once draw from the same block. A refused `task new` u
 New implementation tasks whose orchestrator chose nothing that the experiment's arms set. No arm (no `ab` key, the
 task is created exactly as without the experiment) for:
 
-- `task new --model ...`, when an arm sets a model. Without both, `--model` and `--model-why` are not needed: the arm is the reason.
+- `task new --model ...`, when an arm sets a model, except opus without `--opus-for` (section "The model of a builder task"). Without both, `--model` and `--model-why` are not needed: the arm is the reason.
   When no arm sets a model both are needed, and the task still gets its arm
 - `task new --set max_session_context_tokens=...` (or a `--set` of any other key that an arm sets)
 - `--req` tasks (all of Eureka's), `--after` and token-audit follow-ups
@@ -39,6 +39,7 @@ default, not a choice for this task: such a task is eligible.
 
 ```
 ccbridge ab status               # per experiment: name, ON/OFF, repos, arms (model / sets / features), counts
+ccbridge ab report [--name NAME] # per arm: rounds, findings above low, hours to the merge, USD (reads only)
 ccbridge ab on [--name NAME]     # assign from now on (Ve's approval required); no name: ab_experiment
 ccbridge ab off [--name NAME]    # stop: new tasks get no arm; tasks that have one keep it
 ccbridge ab define NAME --arm SPEC ... [--repos a,b] [--block-size N]   # add to ab_experiments, OFF
@@ -70,6 +71,22 @@ status` says it too); `task show` prints one line per experiment the task is in.
 To stop the experiment: `ccbridge ab off`. Nothing else has to be undone. To go back to a ccbridge version without
 the experiment, also delete the key `ab_experiment` from config.json (an older version refuses an unknown key), and
 `ab_experiments` to go back to a version without several experiments. `ab off --name NAME` stops a listed one.
+
+## The model of a builder task
+
+A task gets opus only with an entry of the closed list (`--opus-for`). The question: do the tasks without one come out as well on sonnet?
+
+```
+ccbridge ab define g9-model --arm control --arm sonnet:model=sonnet
+ccbridge ab on --name g9-model          # after a week: ccbridge ab report --name g9-model, then ab off
+```
+
+While it is on, `task new --kind build|fix --model opus --model-why ...` without `--opus-for` draws an arm: `control` keeps opus, `sonnet`
+runs on sonnet; `model_why` says which and what was asked. A listed reason, a named sonnet, reviews and every other kind stay out;
+off, opus without an entry is refused. An experiment on `rot100k` (`ab_experiment`) sets a model too: only one of them can be on.
+
+`ab report` counts a task for the arm it drew, also when two failed rounds took it from sonnet to opus. Rounds = 1 + rejected candidates +
+reviews of which a finding became a problem. USD holds the task's reviews; a task with a job of unknown cost is left out of that mean.
 
 ## Several experiments at once: `ab_experiments`
 

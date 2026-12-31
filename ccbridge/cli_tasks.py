@@ -7,7 +7,7 @@ from . import ab_experiment, billing, cli_names, cli_next, config, desk, digest,
 from .cli_base import UsageError, check_mode, read_text_arg, title_of
 from .cli_board import cmd_tick
 from .runner import chrome_fields
-from . import model_table
+from . import model_route, model_table
 
 
 # --- tasks --------------------------------------------------------------------------------------
@@ -81,7 +81,7 @@ def cmd_task_new(args):
         model=args.model or "", model_why=model_why, mode=check_mode(args.permission_mode) if args.permission_mode else None,
         sets=args.set or [], allow_labhand=args.allow_labhand, allow_mac=allow_mac, window=not args.no_window,
         holds=args.hold, mast_policy=mast_policy, mast_auto=mast_rec, plan=plan, chrome=args.chrome,
-        no_ab=bool(getattr(args, "no_ab", False)), extra=extra or None, **kind, **rq)
+        no_ab=bool(getattr(args, "no_ab", False)), open_model=model_route.open_model(args), extra=extra or None, **kind, **rq)
     print("\n".join(mast_lines + lines + (plan_ties.tie_new(cfg, t) if step.get("step_wanted") else [])))
     print(f"  dossier {t.dir}")
     print(cli_names.line(t))
@@ -237,8 +237,14 @@ def cmd_task_continue(args):
     if model or choice:
         orchestrator.refuse_inside_worker()
     _, why = model_table.continuing(args, t.data)
+    rule = None
+    if not t.data.get("review_of"):         # a review's model: `model_table.on_review`
+        if (model and model != t.data.get("model")) or getattr(args, "opus_for", None):
+            why = model_route.checked(cfg, args, t.data.get("repo") or t.data["workdir"], why, t)
+        elif not model and (rule := model_route.escalated(t) or None):
+            model = "opus"
     try:
-        write = localmodel.change(t, cfg, model, choice, why=why)      # checked here, written once nothing refuses the continue
+        write = localmodel.change(t, cfg, model, choice, rule=rule, why=why)     # checked here, written once nothing refuses the continue
     except billing.Refused as e:
         raise UsageError(str(e))
     except ValueError as e:
@@ -246,7 +252,7 @@ def cmd_task_continue(args):
     job, lines = orchestrator.continue_task(t, cfg, note=args.note, window=not args.no_window,
                                             accept_policy=getattr(args, "accept_policy", False),
                                             apply=lambda: pre.extend(write()))
-    print("\n".join(pre + lines + [f"model {model_table.shown(t.data)}"] + [x for x in [model_table.stronger(t)] if x]))
+    print("\n".join(pre + lines + [f"model {model_table.shown(t.data)}"]))
     return 0
 
 

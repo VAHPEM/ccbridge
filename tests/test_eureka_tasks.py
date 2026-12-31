@@ -742,7 +742,7 @@ class KindTests(EurekaBase):
         return argv                 # as typed: `named` would add a kind
 
     def new(self, *more, check=True):
-        return super().new("--model", "opus", "--model-why", "a test that needs a job", *more, check=check)
+        return super().new("--model", "opus", "--model-why", "a test that needs a job", "--opus-for", "design", *more, check=check)
 
     def everything(self):
         """Every file a refusal could leave behind: folders, worktrees, plan links, the queue."""

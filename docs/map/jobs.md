@@ -281,9 +281,14 @@ status line and digest / live viewer and the Terminal window (`window_script`: v
 ## `ccbridge/model_table.py`
 
 - every hand-out names its model and why (section "The model table"): `ROWS` / `text()`, `required` / `new_job` / `new_task` (before anything exists and before an A/B draw), `family` / `restricted` /
-  `forbidden` / `hold` / `gave_back`, `stored` (`create_task`), `continuing`, `failed_rounds` / `stronger` (a hint), `away` / `instead` / `fallen` / `fitted` / `fall_back` (`local` not ready), `marks`
+  `forbidden` / `hold` / `gave_back`, `stored` (`create_task`), `continuing`, `OPUS_FOR` (the closed list), `away` / `instead` / `fallen` / `fitted` / `fall_back` (`local` not ready), `marks`
   (haiku's session limit), `scope` / `pick` / `for_review` / `on_review` / `review_cmd` (a review's model);
 - tests `tests/test_model_table.py`, `tests/test_model_table_review.py`
+
+## `ccbridge/model_route.py`
+
+- opus for a task: `checked` (`--opus-for`), `open_model` (an experiment may take it), `failed` / `escalated` / `by_itself` (two failed rounds on sonnet)
+- tests `tests/test_model_routing.py`, `tests/test_model_routing_ab.py`
 
 ## `ccbridge/testenv.py` / `ccbridge/testenv_setup.py` / `ccbridge/testenv_files.py` / `ccbridge/cli_test.py`
 

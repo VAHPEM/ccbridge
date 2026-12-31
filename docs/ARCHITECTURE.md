@@ -785,6 +785,11 @@ Every job that is handed out names its model and the reason (`--model`, `--model
 - **Forbidden**, by the model's family: `local` / haiku for untrusted or lab work (`restricted`: the one function that sees all of
   `--untrusted`, Mast, labhand, a lab hold (both also given back), the desktop, a browser asked for with `--chrome`: `want_chrome` True) and for a review; below opus, or of no known family, for a review of a risk
   diff. It holds for `task continue`, `resume` and `task hold` too.
+- **Opus for a task** (`model_route`; not a review): `checked` refuses a model outside the families local, haiku and sonnet without an entry of
+  `OPUS_FOR` (so a dearer model is no way around it). `open_model`: opus without an entry joins an enabled experiment whose arms set the model
+  (`ab_experiment.eligible`, kinds `build` / `fix`) instead of the refusal. `failed` counts rejections (graph.json, decisions.md) and jobs `ended`
+  with the problem open, since the last job that was not sonnet; `escalated` is the change, made by `task continue` and, for a continue
+  without a change of its own, by `continue_task` (`by_itself`).
 - **A lab hold given back**: `task hold` sets `had_lab_hold` (`gave_back`, under the start lock) once a job of the task ran with a lab hold, and
   nothing takes it away. Not `had_labhand`, which also bars the API and the browser.
 - **A review nobody named a model for** (`pick`): opus whenever in doubt. `scope` = the files a finish would commit now (`merge_own.look`), with

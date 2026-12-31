@@ -11,7 +11,7 @@ from pathlib import Path
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from model_args import GIVEN  # noqa: E402
+from model_args import TASK  # noqa: E402
 import test_merge_rule as base  # noqa: E402
 import test_merge_rule_queue as queue_base  # noqa: E402
 
@@ -568,7 +568,7 @@ class TestMarks(NextBase):
 
     def test_clean_review_merges_hold_merge_at_task_new(self):
         p = cli_parser.build_parser()
-        new = ["task", "new", *GIVEN, "--repo", ".", "--spec", "s", "--checklist", "c"]
+        new = ["task", "new", *TASK, "--repo", ".", "--spec", "s", "--checklist", "c"]
         self.assertEqual(cli_next.fields(p.parse_args(new + ["--hold-merge", "after  the\nother"])), {"hold_merge": "after the other"})
         self.assertEqual(cli_next.fields(p.parse_args(new)), {})
         with self.assertRaises(cli_next.UsageError):

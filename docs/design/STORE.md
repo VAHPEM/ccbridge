@@ -31,6 +31,7 @@ ever held across a subprocess, a network call or a sleep.**
 | `tasks/<id>/merge-checks.log` | next_merge | people, after a check run that ended without a word | each check run before a merge by rule, overwritten | 1k | for ever | file: a detached process's output |
 | `tasks/<id>/step-checks.log` | plan_rule | a person | each check of a plan's step by rule, append | 0.2k | for ever | file: a detached process's output |
 | `mergecheck-<n>.lock` | next_merge | next_merge (which task's checks run) | each check run before a merge by rule | 0 | for ever | file: a flock held for the process's life, the kernel drops it with it |
+| `tasks/<id>/worker-handoff.json` | jobhand | the runner | at a job's end | the next session's prompt, the reviewer's spec | for ever | file: a worker's claims, the last 10 sessions |
 | `tasks/<id>/local-attempt.patch` | small_path | the orchestrator, by hand | at most once per `task new --small`: the failed local attempt's edits | - | for ever | file: a git patch, binary parts in it |
 | `tasks/<id>/reviews/<rev>/*` | orch_review | verifies, the implementer | once per review | 1.8k / 92k | for ever | file: written by a reviewer worker, holds demos that run |
 | `tasks/<id>/reviews/<rev>/findings.json` | orch_review | orch_auto, review_check, orch_review | once per review | 1.8k | for ever | file: verifies read this copy by path; its rows copied to table `findings` |
@@ -72,6 +73,8 @@ ever held across a subprocess, a network call or a sleep.**
 | path under H | writer | readers | how often | size | kept | fate |
 |---|---|---|---|---|---|---|
 | `logs/<repo>/<day>.jsonl` | logs | logread, overview_logs | each `ccbridge log`, append | 2.4k / 4.6k | 14 days | table `events`; a worker's line: table `jobs` (`now_text`) |
+| `logs/inbox/<job>/idea-*.json` | jobsays | jobsays | each `ccbridge log --kind idea` of a worker, at most 5 | - | the job's life | file: read by the runner at the job's end, into the job's result; of a lost job by the intake, into `ideas_saved` of its doc |
+| `logs/inbox/<job>/handoff-*.json` | jobhand | jobhand | each `ccbridge log --kind handoff`, one per Claude session | - | the job's life | file: read by the runner at the job's end |
 | `logs/inbox/<job>/now.json` | (new: logs) | store_intake | each `ccbridge log` of a worker, replaces the last | - | the job's life | file: the one place a worker may write (section 3) |
 | `spool/<job>-<n>.json` | store_spool (the job's runner, from step 6 on) | store_spool, store_intake | each record of a runner; gone once its row is there | - | seconds; while the server is down | file: what waits for the server (3.1) |
 | `logs/<repo>/repo.json` | logs | logread | once per repo | 87 / 117 | for ever | table `repos` |

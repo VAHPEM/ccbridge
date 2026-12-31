@@ -26,7 +26,7 @@ A new `ccbridge/*.py` gets a row here and a heading there, one in `macos/` a row
 | `orch_person.py` `commit_author.py` `cli_people.py` | whose a plan or task is; `plan give`; the author of its commits, `person`; `usage` |
 | `names.py` `names_store.py` `cli_names.py` | short names (P3 · T2), `rename` |
 | `orch_board.py` `orch_quiet.py` | board, signals, tick, quiet |
-| `orch_problems.py` `orch_review.py` `orch_round.py` `cli_review.py` `review_check.py` `review_snap.py` `review_need.py` `review_delta.py` `review_steps.py` | ledger review, `problem`; `review`; steps the reviewer judges |
+| `orch_problems.py` `workercheck.py` `orch_review.py` `orch_round.py` `cli_review.py` `review_check.py` `review_snap.py` `review_need.py` `review_delta.py` `review_steps.py` | ledger review, `problem`; `review`; steps the reviewer judges |
 | `orch_auto.py` `orch_trigger.py` `orch_vlint.py` `next_step.py` `cli_next.py` | auto round, `continue` log, verify lint; next step by rule |
 | `resources.py` `arbiter.py` `holdroom.py` `card_slot.py` `store_slots.py` | `--hold`, THE start lock `lock()`; `arbiter_order`; amounts and room, a card's time slot (store on) |
 | `tasks.py` `ledgerio.py` | task dossier; channel into beacon's ledger |
@@ -94,7 +94,7 @@ A new `ccbridge/*.py` gets a row here and a heading there, one in `macos/` a row
 | `jobbrake.py` | Stop all and pause end the jobs while the store is away |
 | `jobkill.py` `jobstray.py` | job kill at stop/end; strays |
 | `jobunit.py` | a job in its own systemd unit, config `job_units`; off |
-| `logs.py` `cli_log.py` `logread.py` `logfile.py` `logrow.py` `logwho.py` | `ccbridge log` |
+| `logs.py` `cli_log.py` `jobsays.py` `jobhand.py` `logread.py` `logfile.py` `logrow.py` `logwho.py` | `ccbridge log`; a worker's ideas; its handoff |
 | `cli_find.py` `find.py` `find_rank.py` `find_tree.py` | `ccbridge find`: the command and its 20 s; who calls, at most 4 at once, the model, the check of its quotes; the passages; which files may be read |
 | `cli_reader.py` `reader.py` `reader_text.py` | `ccbridge reader`: the command; the session that only reads the web, its arguments, environment, limits; what a ticket must not hold, the answer's form |
 | `cli_read.py` `helper_stop.py` `helper_read.py` `helper_judge.py` | `ccbridge read`: run; signals; the short, its patterns, the file; what is refused |

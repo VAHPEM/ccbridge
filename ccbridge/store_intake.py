@@ -17,7 +17,7 @@ import os
 import secrets
 import unicodedata
 
-from . import logs, store, store_door_client, store_people, store_repos, store_spool
+from . import config, jobs, jobsays, logs, store, store_door_client, store_people, store_repos, store_spool
 
 MAX_NOW = 1024
 ENTRIES = 100                   # files and folders removed from an ended job's inbox per round
@@ -98,6 +98,21 @@ def _clear(job):
         os.rmdir(job, dir_fd=up)
 
 
+def _save(w, jid, wait):
+    """A lost job's ideas from its inbox into its meta, with those saved before (`jobsays.left` reads them there)."""
+    job, got = jobs.Job(config.jobs_dir() / jid), {}
+    if any(jobsays.ideas(jid)):
+        jobsays.take(job, job.meta, got)
+    if got:
+        with w.transaction(wait) as tx:
+            row = tx.one("SELECT doc -> %(key)s AS saved FROM jobs WHERE id = %(id)s AND state = 'lost' FOR UPDATE", {"id": jid, "key": jobsays.SAVED})
+            old = row["saved"] if row and isinstance(row["saved"], dict) else {}
+            new = jobsays.merged(old, got)
+            if row and new != old:
+                tx.run("UPDATE jobs SET doc = doc || %(d)s::jsonb, version = version + 1 WHERE id = %(id)s",
+                       {"id": jid, "d": json.dumps({jobsays.SAVED: new})})
+
+
 def _entries(fd, most):
     """[(name, is it a folder)] of at most `most` things in an open folder."""
     with os.scandir(fd) as it:
@@ -138,6 +153,14 @@ def take_now(w=None, wait=0.0):
         rows = tx.all("SELECT id, state, now_text, now_at, ended FROM jobs WHERE id = ANY(%(ids)s) ORDER BY id", {"ids": names})
     for r in rows:
         if r["ended"] is not None:
+            if r["state"] == "lost":        # its runner took nothing out of it: the ideas are kept first
+                try:
+                    _save(w, r["id"], wait)
+                except store.Down:
+                    raise
+                except store.StoreError as e:       # the next round
+                    out["refused"].append((r["id"], str(e)))
+                    continue
             _clear(r["id"])
             continue
         try:

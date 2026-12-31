@@ -19,7 +19,7 @@ table    decisions    tasks/ID/decisions\.json
 table    review_need  tasks/ID/review_need\.json
 dropped  -            tasks/ID/(task|decisions)\.lock
 file     findings     tasks/ID/reviews/ID/findings\.json
-file     -            tasks/ID/(review\.lock|step\.want|step\.lock|merge-checks\.log|local-attempt\.patch|handoff-[^/]+\.sh)
+file     -            tasks/ID/(review\.lock|step\.want|step\.lock|merge-checks\.log|local-attempt\.patch|worker-handoff\.json|handoff-[^/]+\.sh)
 file     -            tasks/ID/(reviews/ID|join)/.+
 file     other        tasks/ID/.+
 
@@ -32,7 +32,7 @@ file     -            jobs/ID/(start\.failed|runner\.(lock|pid|log)|stream\.json
 file     -            jobs/ID/(brief\.md|checklist\.md|append_prompt\.txt|worker_settings\.json|view\.command|REPORT\.md|lab\.log|downloads/.+)
 file     other        jobs/ID/.+
 
-file     -            logs/inbox/ID/now\.json
+file     -            logs/inbox/ID/(now|(idea|handoff)-[^/]+)\.json
 table    log          logs/ID/\d{4}-\d\d-\d\d\.jsonl
 table    log_repo     logs/ID/repo\.json
 dropped  -            logs/\.(rate\.json|day\.json|lock)

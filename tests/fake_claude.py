@@ -6,7 +6,8 @@ Prompt keywords: SLEEP<n> sleeps n seconds mid-session (SIGINT ends it as an int
 FAIL ends with an error result and exit 1, NOREPORT leaves out the report block. ORPHANS (with
 $FAKE_CLAUDE_ORPHANS) leaves a background shell like Claude Code's `run_in_background`: `/bin/zsh -c` (no zsh: bash) in a session
 and group of its own running `/bin/sleep` and a python sleeper (ORPHANS_PLATFORM: /bin/sleep only, no process with a
-visible environment); the shell writes "<shell pid> <child pids>" to $FAKE_CLAUDE_ORPHANS.
+visible environment); the shell writes "<shell pid> <child pids>" to $FAKE_CLAUDE_ORPHANS. $FAKE_CLAUDE_RUN: a shell command
+the session runs, like its Bash tool.
 """
 import json
 import os
@@ -58,6 +59,8 @@ def main():
     emit({"type": "user", "session_id": sid,
           "message": {"content": [{"type": "tool_result", "tool_use_id": "t2", "is_error": True,
                                    "content": "old_string not found"}]}})
+    if os.environ.get("FAKE_CLAUDE_RUN"):
+        subprocess.run(["/bin/sh", "-c", os.environ["FAKE_CLAUDE_RUN"]], stdin=subprocess.DEVNULL, stdout=sys.stderr)
     if "ORPHANS" in prompt and os.environ.get("FAKE_CLAUDE_ORPHANS"):
         py = "" if "ORPHANS_PLATFORM" in prompt else f"'{sys.executable}' -c 'import time; time.sleep(600)' & b=$!; "
         script = (f"/bin/sleep 600 & a=$!; {py}echo \"$$ $a{' $b' if py else ''}\" > "

@@ -65,6 +65,7 @@ BLOCKS = (
     ("builder reviewer", "always", "worker-common"),
     ("builder", "always", "worker-build worker-subagents worker-browser"),
     ("builder", "bugfix", "fix-bug"),
+    ("builder small", "always", "worker-end"),
     ("small", "always", "small-job small-never"),
     ("reviewer", "always", "reviewer-stance code-review findings-contract spec-review acceptance-review"),
     ("eureka", "always",

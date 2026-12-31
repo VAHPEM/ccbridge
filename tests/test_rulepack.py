@@ -652,8 +652,10 @@ class LostRules(unittest.TestCase):
             with mock.patch.object(contract.config, "load", return_value={"store": store}):
                 for text in (contract.beacon_prompt("t1", "SPEC"), self.show("builder")[1]):
                     self.assertEqual((text.count(fits), text.count(other)), (1, 0), store)
-                self.assertNotIn("ccbridge log", contract.beacon_prompt("t1", "SPEC", node="small"))
-        self.assertNotIn("ccbridge log", rulepack.pack("builder"))
+                small = contract.beacon_prompt("t1", "SPEC", node="small")
+                self.assertEqual((small.count(fits), small.count(other)), (0, 0), store)
+        for node in ("builder", "small"):       # only the block `worker-end` names the command, for an idea and the handoff
+            self.assertEqual(sorted(re.findall(r"ccbridge log( --kind \w+)?", rulepack.pack(node))), [" --kind handoff", " --kind idea"])
 
     def test_rulepack_a_small_task_gets_the_small_pack(self):
         """`task new --small` writes the node (`small_path.NODE`), its worker's prompt is the `small` pack."""

@@ -45,7 +45,7 @@ FUNCTIONS = {
     "`--out`: a new file the caller names, never one that is there (mode `x`)": "cli_reader.cmd_reader",
     "a server's own socket, taken away when it is told to end": "graphserver.finish",
     "a hook's own record":"launchlog._before launchlog._after launchlog.prune launchlog.append",
-    "a worker's inbox file, moved into place after a write behind the freeze": "logs.set_now",
+    "a worker's inbox file, moved into place after a write behind the freeze": "logs.set_now jobsays.put_idea jobhand.put",
     "its own temporary file, after a write that failed": "eureka_store.write_file",
     "a link in the folder of a Claude account, which goes on during a freeze": "accounts._link",
     "called only behind the freeze (`askq_file.unfrozen` in a pane's hook, which cannot import ccbridge; `store_freeze.write` elsewhere)": """askq_file.write

@@ -111,6 +111,7 @@ Task {task_id}, started by ccbridge for Ve.
 
 NOTE_HEADING = "# Note from the orchestrator for this session"
 HANDOFF_HEADING = "# Handoff from the last review"
+LEFT_HEADING = "## Handoff of the sessions before"      # `jobhand.section`
 
 
 LOGFILTER_HEADING = "# Log filter (A/B arm)"
@@ -164,10 +165,10 @@ def spec_text(spec, limit=16000):
         spec[:limit] + f"\n… (cut at {limit} characters; the rest: `ccbridge task show <this task> --spec-lines 9999`)"
 
 
-def beacon_prompt(task_id, spec, limit=16000, note="", handoff="", logfilter=False, advice="", mast="", holds=(), node="builder", testenv=False, boxed=False):
+def beacon_prompt(task_id, spec, limit=16000, note="", handoff="", left="", logfilter=False, advice="", mast="", holds=(), node="builder", testenv=False, boxed=False):
     """`node`'s rules (`worker_rules`) + spec appended to a task session; then `BOX_GIT_RULE` (`boxed`), `TEST_ENV_RULE` (`testenv`), `mast` (the --repo-test rules,
     `orch_mast.repo_test_paragraph`), the log filter section (`logfilter`: A/B feature applied to this job), `advice` (the coach's `pretask advise`, A/B feature advice), `handoff` (the coach's `handoff
-    status`, A/B feature handoff) and `note` (from `task continue --note`) go last; empty ones add nothing."""
+    status`, A/B feature handoff), `left` (`jobhand.section`) and `note` (from `task continue --note`) go last; empty ones add nothing."""
     out = PACKED.format(pack=worker_rules(node), task_id=task_id, spec=spec_text(spec, limit))
     if got := [h for h in holds or () if " (" in h]:
         out = out.rstrip("\n") + f"\n\nThis job holds {', '.join(got)}: use that one, and no more of it than that.\n"
@@ -188,6 +189,8 @@ def beacon_prompt(task_id, spec, limit=16000, note="", handoff="", logfilter=Fal
     handoff = (handoff or "").strip()
     if handoff:
         out = out.rstrip("\n") + f"\n\n{HANDOFF_HEADING}\n{handoff}\n"
+    if left:        # how the task's sessions before ended (`jobhand`)
+        out = out.rstrip("\n") + f"\n\n{left}\n"
     note = (note or "").strip()
     if note:
         out = out.rstrip("\n") + f"\n\n{NOTE_HEADING}\n{note}\n"

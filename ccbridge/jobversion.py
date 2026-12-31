@@ -18,7 +18,7 @@ IMPORTS_MAX = 5                         # Claude Code follows `@path` in a CLAUD
 _IMPORT = re.compile(r"(?:^|(?<=\s))@((?:~/|\.{0,2}/)?[\w./-]*\w)")
 NOTE_S = 0.5                            # how often `Noting` looks until the model is known
 AGAIN_S = 3                             # and from then on: a session can change its model
-OWN = ("ADVICE_HEADING", "HANDOFF_HEADING", "NOTE_HEADING")       # `contract.beacon_prompt` puts these last
+OWN = ("ADVICE_HEADING", "HANDOFF_HEADING", "LEFT_HEADING", "NOTE_HEADING")       # `contract.beacon_prompt` puts these last
 
 
 def template(append, task_id, spec):

@@ -6,7 +6,7 @@ import json
 import os
 import time
 
-from . import ab_experiment, apiday, billing, box, config, ext, gitsafe, jobs, leanstart, ledgerio, model_table, pause, resources, stopall, tasks, untrusted, view
+from . import ab_experiment, apiday, billing, box, config, ext, gitsafe, jobhand, jobs, leanstart, ledgerio, model_table, pause, resources, stopall, tasks, untrusted, view
 from .contract import beacon_prompt, task_node
 from .runner import beacon_command, beacon_env, display_command
 from .orch_base import (
@@ -229,11 +229,11 @@ def start_task(t, cfg, window=True):
             if relinked := worktree.link(d["repo"], wd, d.get("linked") or []):
                 t.note(f"relinked {', '.join(relinked)} into the worktree")
         note = d.get("pending_note") or ""     # `task continue --note`: for this session, then cleared
-        hand = orch_problems.handoff_status(cfg, t)
+        hand, left = orch_problems.handoff_status(cfg, t), jobhand.before(t)
         adv = ab_experiment.pretask_advice(cfg, t, job, wd)     # A/B feature advice: the coach's `pretask advise`
         rt = _mast_hook(f"task {t.id} runs with --repo-test", "repo_test_paragraph", t) \
             if untrusted.gate_options(t) else ""                  # --repo-test: its rules, once
-        append = beacon_prompt(t.id, t.read("spec.md"), note=note, handoff=hand, advice=adv, mast=rt, holds=resources.told(job.meta), node=task_node(d), testenv=testenv_broker.told(cfg, d), boxed=box.on(cfg))
+        append = beacon_prompt(t.id, t.read("spec.md"), note=note, handoff=hand, left=left, advice=adv, mast=rt, holds=resources.told(job.meta), node=task_node(d), testenv=testenv_broker.told(cfg, d), boxed=box.on(cfg))
         job.p("append_prompt.txt").write_text(append, encoding="utf-8")
         steps, first = [], not os.path.exists(os.path.join(run, "ledger.db"))
         wires = not orch_labback.unwire(cfg, t)
@@ -260,7 +260,7 @@ def start_task(t, cfg, window=True):
         orch_labback.refuse_leak(t, job, wd)
         out += orch_problems.features_start(cfg, t, job, first)     # A/B features logfilter / handoff
         if "logfilter" in (d.get("features") or []) and job.meta.get("settings_hook"):     # the hook is in place
-            append = beacon_prompt(t.id, t.read("spec.md"), note=note, handoff=hand, logfilter=True, advice=adv, mast=rt, holds=resources.told(job.meta), node=task_node(d), testenv=testenv_broker.told(cfg, d), boxed=box.on(cfg))
+            append = beacon_prompt(t.id, t.read("spec.md"), note=note, handoff=hand, left=left, logfilter=True, advice=adv, mast=rt, holds=resources.told(job.meta), node=task_node(d), testenv=testenv_broker.told(cfg, d), boxed=box.on(cfg))
             job.p("append_prompt.txt").write_text(append, encoding="utf-8")
         if d.get("mast"):
             out += _wire_mast(t, job, wd, run)

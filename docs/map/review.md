@@ -12,6 +12,14 @@ the ledger review: `questions_text`, `problems_text` / `review_problem` (`MIN_RE
 the run's workdir + verify_timeout (`ledgerio.check_context`), `check_env` = the environment beacon's verify gets (task: worker + MCP env block; plan: helper), `_norm` = beacon's `_norm_title`,
 set-verify refuses done / abandoned first; partial failure -> what exists + `_finish_hint`)
 
+## `ccbridge/workercheck.py`
+
+- a checklist line `check: worker`: `split` turns it into a note for the worker and an id in task.json `worker_checks`;
+- the worker proposes with `ask(kind="need_info", node_id="P<n>", question="CHECK: <command>")`;
+- `problem set-verify TASK P<n> QID --proposed --why WHY` takes that exact question's command through the normal gate (one that passes on the unchanged code is refused); an own CMD changes it.
+  Refused: a problem that has a check, one not left to the worker, untrusted or lab work.
+- Tests `tests/test_workercheck.py`
+
 ## `ccbridge/orch_review.py`
 
 - the independent review loop (section "Review loop"): `review_new` (`review_spec` / `review_checklist`, `create_task(worktree_mode="yes", no_ab=True, plan=, extra={"review_of": ...})`),

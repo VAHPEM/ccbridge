@@ -1,7 +1,9 @@
 # -*- coding: utf-8 -*-
 """CLI: the orchestrator's ledger commands (`questions`, `answer`, `verify`, `problems`, `accept`,
 `reject`, `problem add|set-verify`, `pick`, `reopen`, `lead`)."""
-from . import config, orch_problems, orchestrator, store_freeze, tasks, untrusted   # orch_problems: reject_note (not re-exported)
+import re
+
+from . import config, orch_problems, orchestrator, store_freeze, tasks, untrusted, workercheck   # orch_problems: reject_note (not re-exported)
 from .cli_base import UsageError
 from .orch_base import OperationFailed, OrchestratorError
 
@@ -150,8 +152,12 @@ def cmd_problem_add(args):
 def cmd_problem_set_verify(args):
     cfg = config.load()
     t = tasks.resolve(args.task)
-    print("\n".join(orchestrator.set_verify(cfg, t, args.problem, args.cmd, allow_passing=args.allow_passing,
-                                            why=args.why)))
+    if args.proposed and not re.fullmatch(r"[0-9]{1,9}", args.cmd):
+        raise UsageError("--proposed takes the number of the worker's question, not a command")
+    cmd = workercheck.proposed(cfg, t, args.problem, int(args.cmd)) if args.proposed else args.cmd
+    print("\n".join(orchestrator.set_verify(cfg, t, args.problem, cmd, allow_passing=args.allow_passing, why=args.why)))
+    if args.proposed:
+        print(f"now tell the worker: `ccbridge answer {t.id} {args.cmd} 'accepted as the check of {args.problem}' --why ...`")
     return 0
 
 

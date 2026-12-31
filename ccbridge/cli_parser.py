@@ -210,7 +210,7 @@ def build_parser():
     p = prsub.add_parser("set-verify", help="replace a problem's verify command (it must fail on the current code)")
     p.add_argument("task", help="task or plan id")
     p.add_argument("problem")
-    p.add_argument("cmd", metavar="CMD")
+    p.add_argument("cmd", metavar="CMD"), p.add_argument("--proposed", action="store_true", help="CMD is the number of the question in which the worker proposed the command (`check: worker`)")
     p.add_argument("--allow-passing", action="store_true", help="accept a verify that already passes today")
     p.add_argument("--why", required=True)
     p.set_defaults(fn=cmd_problem_set_verify)

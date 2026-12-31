@@ -1,0 +1,119 @@
+[
+ {
+  "case": "runner",
+  "what": "a runner dies, the machine stays on",
+  "covered": "needs lines",
+  "lines": 90,
+  "why": "`lost_before` and `interrupted_before` both compare with the boot, so a job lost without a restart keeps an attention line only. Needed: the same test without the boot (status lost, its process gone, a grace time after the start), a cap that is not counted per boot, and a timer that calls the pass without an open orchestrator. The claim per lost job and the logged continue are there.",
+  "cites": [
+   [
+    "ccbridge/recover.py",
+    "A job lost without a"
+   ],
+   [
+    "ccbridge/recover_jobs.py",
+    "_started(m) < bt and j.status(m) == \"lost\""
+   ],
+   [
+    "ccbridge/recover_jobs.py",
+    "if prev.get(\"job\") == lost.id:"
+   ],
+   [
+    "ccbridge/recover.py",
+    "def tick_run(cfg"
+   ]
+  ]
+ },
+ {
+  "case": "servers",
+  "what": "the database is away, or the pass itself is killed",
+  "covered": "needs lines",
+  "lines": 25,
+  "why": "No server of its own can die. Without an answer from the store no job is judged and the next pass looks again: covered today. Not covered: a pass killed after its claim and before the new job exists; the next pass finds the claim and calls the job `claimed` for good, so it is lost, never doubled. Needed: a claim without a result whose pid is gone, and no newer job of that task, is taken again.",
+  "cites": [
+   [
+    "ccbridge/recover.py",
+    "no job judged, the next pass looks again"
+   ],
+   [
+    "ccbridge/recover_jobs.py",
+    "\"result\": claim.get(\"result\") or \"claimed\""
+   ],
+   [
+    "ccbridge/recover_jobs.py",
+    "\"started\": None, \"capped\": capped"
+   ]
+  ]
+ },
+ {
+  "case": "worker",
+  "what": "the supervisor is restarted or frozen while a job runs",
+  "covered": "today",
+  "lines": 0,
+  "why": "The runner is detached and no supervisor holds it. A pass holds `recover.lock`, which the kernel frees when it dies; a frozen pass keeps the lock, so nothing else starts and nothing doubles, but recovery stands still until it wakes. Before the start the claim and the task's last job are looked at again.",
+  "cites": [
+   [
+    "ccbridge/jobs.py",
+    "start_new_session=True"
+   ],
+   [
+    "ccbridge/recover.py",
+    "fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)"
+   ],
+   [
+    "ccbridge/recover_jobs.py",
+    "if lj is None or lj.id != lost.id or t.status() != \"needs_orchestrator\":"
+   ]
+  ]
+ },
+ {
+  "case": "reboot",
+  "what": "a hard reset with jobs running and waiting",
+  "covered": "needs lines",
+  "lines": 15,
+  "why": "Running jobs: covered today, claimed once, also without a sign-in when lingering is on (the board starts the pass). A second loss in a row is capped on purpose. Queued tasks start only in a round of `tick` or `watch`, which needs an open orchestrator: the same timer has to run that round.",
+  "cites": [
+   [
+    "ccbridge/graphserver.py",
+    "recover.spawn_boot()"
+   ],
+   [
+    "ccbridge/person_runner.py",
+    "child = recover.spawn_boot()"
+   ],
+   [
+    "ccbridge/autostart_linux.py",
+    "WantedBy=default.target"
+   ],
+   [
+    "ccbridge/config.py",
+    "\"recover_max_in_row\": 1"
+   ],
+   [
+    "ccbridge/cli_watch.py",
+    "so queued tasks start, exactly like `tick`"
+   ]
+  ]
+ },
+ {
+  "case": "limit",
+  "what": "a job ended at the usage limit, over at T, also with the machine off at T",
+  "covered": "needs lines",
+  "lines": 70,
+  "why": "A short limit is waited for by the live job itself, and a reboot in that time is the case above. A job that ENDED at a limit is continued only after `account use`; nothing looks at T. The reset time is already read from the job's record. Needed: the timer takes such a last job once T is past, with the same claim; T is compared with the clock, so a machine that was off at T changes nothing.",
+  "cites": [
+   [
+    "ccbridge/accountended.py",
+    "and starts nothing. Reads files"
+   ],
+   [
+    "ccbridge/accountended.py",
+    "return at, until"
+   ],
+   [
+    "ccbridge/accountlimit.py",
+    "**The switch frees waiting jobs**"
+   ]
+  ]
+ }
+]

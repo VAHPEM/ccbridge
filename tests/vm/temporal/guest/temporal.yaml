@@ -1,0 +1,53 @@
+log: {stdout: true, level: warn}
+persistence:
+  numHistoryShards: @SHARDS@
+  defaultStore: default
+  visibilityStore: visibility
+  datastores:
+    # v1.33.0 makes the folder in connectAddr a part of the database's name; the folder in `host` is the way round
+    default:
+      sql: &sql
+        pluginName: postgres12_pgx
+        databaseName: t@SHARDS@_temporal
+        connectAddr: "127.0.0.1:5432"
+        connectProtocol: unix
+        connectAttributes: {host: /run/pgtrial}
+        user: temporal
+        password: "@PASS@"
+        maxConns: 20
+        maxIdleConns: 20
+        maxConnLifetime: 1h
+    visibility:
+      sql:
+        <<: *sql
+        databaseName: t@SHARDS@_visibility
+        maxConns: 10
+        maxIdleConns: 10
+global:
+  membership: {maxJoinDuration: 30s, broadcastAddress: 127.0.0.1}
+  tls:
+    internode:
+      server: {certFile: /etc/temporal/keys/node.pem, keyFile: /etc/temporal/keys/node.key, requireClientAuth: true, clientCaFiles: [/etc/temporal/keys/inside.pem]}
+      client: {serverName: temporal, rootCaFiles: [/etc/temporal/keys/inside.pem]}
+    frontend:
+      server: {certFile: /etc/temporal/keys/front.pem, keyFile: /etc/temporal/keys/front.key, requireClientAuth: true, clientCaFiles: [/etc/temporal/keys/callers.pem]}
+      client: {serverName: temporal, rootCaFiles: [/etc/temporal/keys/callers.pem]}
+    systemWorker:
+      certFile: /etc/temporal/keys/front.pem
+      keyFile: /etc/temporal/keys/front.key
+      client: {serverName: temporal, rootCaFiles: [/etc/temporal/keys/callers.pem]}
+services:                               # no httpPort, no pprof, no metrics, no web page
+  frontend: {rpc: {grpcPort: 7233, membershipPort: 6933, bindOnIP: 127.0.0.1}}
+  history: {rpc: {grpcPort: 7234, membershipPort: 6934, bindOnIP: 127.0.0.1}}
+  matching: {rpc: {grpcPort: 7235, membershipPort: 6935, bindOnIP: 127.0.0.1}}
+  worker: {rpc: {grpcPort: 7239, membershipPort: 6939, bindOnIP: 127.0.0.1}}
+clusterMetadata:
+  enableGlobalNamespace: false
+  failoverVersionIncrement: 10
+  masterClusterName: active
+  currentClusterName: active
+  clusterInformation:
+    active: {enabled: true, initialFailoverVersion: 1, rpcName: frontend, rpcAddress: "127.0.0.1:7233"}
+dcRedirectionPolicy: {policy: noop}
+publicClient: {hostPort: "127.0.0.1:7233"}
+dynamicConfigClient: {filepath: /etc/temporal/dynamic.yaml, pollInterval: 60s}

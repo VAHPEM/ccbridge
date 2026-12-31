@@ -310,3 +310,4 @@ The PostgreSQL store.
 - `store_spoolhand` = a person's spool goes through the door, since the core cannot read a home;
 - `deploy/factory/ccb-helper.py` = root's fixed verbs for lab machines and models; it imports nothing of ccbridge's.
 - Tests `tests/test_factory_*.py`; two real accounts: `tests/vm/`
+- `tests/vm/temporal/`, `tests/test_temporal_trial.py` = the trial of Temporal: passed, it is built, on after a week in shadow (`docs/design/TEMPORAL-TRIAL.md`)

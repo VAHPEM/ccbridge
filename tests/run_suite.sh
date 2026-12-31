@@ -13,6 +13,7 @@
 #   --outside [FILE or test id ...]: what the box hides from the merge suite (the user's systemd, Docker), run outside the
 #     box after the merge (config `merge_outside`); no FILE: all of `tests/OUTSIDE_BOX`. Core tests only, two files at a time.
 #     SIGTERM ends every process of the run (tests/run_parallel.py).
+# A whole run (no arguments) first runs `cargo test` of `core/`; no cargo: a failure. A run of test ids and `--outside` do not.
 # Exit non-zero if any part fails or a needed checkout is missing (one line naming its variable).
 #
 # Private /tmp (Linux), only on request: the script starts itself again, once, under bwrap with an empty tmpfs of 4 GB on
@@ -22,7 +23,7 @@
 #   tree, a plugin checkout or TMPDIR below /tmp: the shared one, and one line on stderr says why.
 # A stop (INT, TERM, HUP) to the whole process group (Ctrl-C) ends the run at any moment, nothing of it stays; whole mode with files
 #   side by side: exit code 130, and a stop to the script alone does the same. One pytest after the other, or ids: a stop to the
-#   script alone does not reach the pytest that runs.
+#   script alone does not reach the pytest (or cargo) that runs.
 # Times files (longest first): ${XDG_CACHE_HOME:-~/.cache}/ccbridge/suite-times/, one per part, kept from run to run.
 
 # --- a stop. The first thing here: without a trap bash forgets an INT that comes while it waits for a program that ends by itself
@@ -35,12 +36,14 @@
 STOPPED=""      # the first stop signal's name
 PARTS=()        # the parallel parts that run, or have ended and are not printed yet
 POOL=""
+CORE=""         # cargo's pid while it runs in the background (files side by side)
 SIDE=""         # not empty: whole mode, files side by side
 [ "${1-}" = "--" ] && shift
 [ $# -eq 0 ] && [ "${CCBRIDGE_SUITE_JOBS-}" != 1 ] && SIDE=1
 on_stop() {
     STOPPED=${STOPPED:-$1}
     [ ${#PARTS[@]} -gt 0 ] && kill -TERM "${PARTS[@]}" 2>/dev/null
+    [ -n "$CORE" ] && end_core
 }
 for sig in INT TERM HUP; do trap "on_stop $sig" "$sig"; done
 
@@ -52,6 +55,21 @@ running() {     # pid: does this part still run? The job table alone keeps one w
     esac
 }
 
+family() {      # pid: it and every process below it, one pid a line; each is halted first, so that it starts no further one
+    local child
+    kill -STOP "$1" 2>/dev/null
+    echo "$1"
+    while read -r child; do family "$child"; done < <(pgrep -P "$1" 2>/dev/null)
+}
+
+end_core() {    # cargo and the test programs it started, by TERM: cargo does not pass a stop on, and in the background all of
+    running "$CORE" || return 0                 # them ignore INT. All are listed first: a child of an ended one is nobody's
+    local pid all=()
+    while read -r pid; do all+=("$pid"); done < <(family "$CORE")
+    kill -TERM "${all[@]}" 2>/dev/null
+    kill -CONT "${all[@]}" 2>/dev/null          # a halted process ends only when it runs again
+}
+
 halt() {        # goes on when no stop came; else ends the run: each run_parallel.py ends every process of its own
     [ -n "$STOPPED" ] || return 0
     if [ -z "$SIDE" ] && [ "$STOPPED" != INT ]; then
@@ -60,6 +78,10 @@ halt() {        # goes on when no stop came; else ends the run: each run_paralle
     fi
     trap '' INT TERM HUP
     local pid
+    while [ -n "$CORE" ] && running "$CORE"; do
+        end_core
+        sleep 0.1
+    done
     for pid in ${PARTS[@]+"${PARTS[@]}"}; do
         while running "$pid"; do        # again and again: one that has only just been forked can lose a signal
             kill -TERM "$pid" 2>/dev/null
@@ -196,11 +218,42 @@ make_pool() {   # a new folder, its name in POOL. The name is chosen here, befor
     return 1
 }
 
+core_tests() {  # the Rust core (core/README.md): the pinned toolchain's own cargo, else the PATH's; none: a failure, never a skip
+    [ -f "$TREE/core/Cargo.toml" ] || return 0      # a tree without the core
+    local channel dir cargo=""
+    IFS= read -r channel < <(sed -n 's/^channel *= *"\([^"]*\)".*/\1/p' "$TREE/core/rust-toolchain.toml" 2>/dev/null)
+    for dir in "${RUSTUP_HOME:-${HOME-}/.rustup}/toolchains/${channel:-stable}"{,-*}/bin; do
+        [ -x "$dir/cargo" ] && cargo=$dir/cargo && break
+    done
+    [ -n "$cargo" ] || IFS= read -r cargo < <(command -v cargo)
+    if [ -z "$cargo" ]; then
+        echo "run_suite: no cargo for core/: no rustup toolchain '${channel:-stable}' and none on PATH (core/README.md)" >&2
+        return 1
+    fi
+    echo "== run_suite: cargo test of $TREE/core"
+    # from inside core/: rustup's proxy, if that is what was found, reads the toolchain file of the folder it starts in.
+    # Not by `step`: a program in a process substitution does not get an INT, and this one runs long
+    if [ -z "$SIDE" ]; then     # in the foreground, as the pytest lines: Ctrl-C reaches it itself
+        (cd "$TREE/core" && PATH="${cargo%/*}:$PATH" exec "$cargo" test --locked --offline)
+        return
+    fi
+    (cd "$TREE/core" && PATH="${cargo%/*}:$PATH" exec "$cargo" test --locked --offline) &
+    CORE=$!
+    halt                        # a stop before that line did not reach cargo
+    wait "$CORE"
+    local code=$?
+    halt                        # it cut the `wait` short
+    CORE=""
+    return $code
+}
+
 rc=0
 if [ -n "$SIDE" ]; then
     IFS= read -r mast < <(checkout mast CCBRIDGE_MAST_SRC "$CCBRIDGE_MAST_SRC") || quit 2
     IFS= read -r tok < <(checkout tokaudit CCBRIDGE_TOKAUDIT_SRC "$CCBRIDGE_TOKAUDIT_SRC") || quit 2
     own_tmp
+    core_tests || rc=1
+    halt
     step mkdir -p "$TIMES" 2>/dev/null       # cannot be made: a run without known times
     halt
     make_pool || quit 2
@@ -228,6 +281,8 @@ if [ $# -eq 0 ]; then
     IFS= read -r tok < <(checkout tokaudit CCBRIDGE_TOKAUDIT_SRC "$CCBRIDGE_TOKAUDIT_SRC") || quit 2
     own_tmp
     one_by_one
+    core_tests || rc=1
+    halt
     echo "== run_suite: core tests of $TREE"
     "${PYTEST[@]}" tests || rc=1
     plugin_tests "$mast" tests || rc=1

@@ -812,10 +812,13 @@ class TestWhoseAndWhichRepository(NextBase):
         self.inline = False
         self.tick()
         self.assertIn("no list of risk paths", self.board(t))
-        inputs = lambda **more: next_merge._inputs(dict(self.cfg, **more), tasks.resolve(t.id), [], self.states[t.id])
+        inputs = lambda: next_merge._inputs(self.cfg, tasks.resolve(t.id), [], self.states[t.id])
         was = inputs()
         self.assertEqual(inputs(), was)
-        self.assertNotEqual(inputs(box="on", store="off"), inputs(box="off", store="off"))
+        with mock.patch.object(next_merge.box, "on", return_value=True):
+            boxed = inputs()
+        with mock.patch.object(next_merge.box, "on", return_value=False):
+            self.assertNotEqual(inputs(), boxed)
         self.main_commit({"WORKFLOW.md": '---\nreview_risk_paths: ["risky/**"]\n---\n'})
         self.assertNotEqual(inputs(), was)
         self.tick()

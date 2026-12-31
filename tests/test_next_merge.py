@@ -17,7 +17,7 @@ import test_merge_rule_queue as queue_base  # noqa: E402
 
 from ccbridge import (cli_next, cli_parser, jobs, merge_checks, merge_gate, merge_marks, merge_rule, mergeq,  # noqa: E402
                       next_merge, next_step, orch_board, orch_merge, orch_problems, orchestrator, pause, repoid, reqbg_stopall, stopall,
-                      stopall_bg, stopall_parts, stopall_safe, tasks, watch_round)
+                      stopall_bg, stopall_parts, stopall_safe, tasks, watch_round, workflow_file)
 from ccbridge.orch_base import OperationFailed, OrchestratorError  # noqa: E402
 
 # the detached process loads this before anything else: the ledger and the runner's start are the test's fakes there too
@@ -804,6 +804,23 @@ class TestWhoseAndWhichRepository(NextBase):
         self.assertNotEqual(inputs(), was)
         self.tick()
         self.assertNotIn("no merge queue with a suite", self.board(t))
+
+    def test_clean_review_merges_a_changed_workflow_file_is_asked_again(self):
+        """What the repository's WORKFLOW.md says, and whether the box is on (its suite counts only then), are part of the kept answer."""
+        self.write_cfg(review_risk_paths={})
+        t = self.ready("a")
+        self.inline = False
+        self.tick()
+        self.assertIn("no list of risk paths", self.board(t))
+        inputs = lambda **more: next_merge._inputs(dict(self.cfg, **more), tasks.resolve(t.id), [], self.states[t.id])
+        was = inputs()
+        self.assertEqual(inputs(), was)
+        self.assertNotEqual(inputs(box="on", store="off"), inputs(box="off", store="off"))
+        self.main_commit({"WORKFLOW.md": '---\nreview_risk_paths: ["risky/**"]\n---\n'})
+        self.assertNotEqual(inputs(), was)
+        self.tick()
+        self.assertNotIn("no list of risk paths", self.board(t))
+        self.assertIn(workflow_file, next_merge._DECIDES)
 
     def test_clean_review_merges_a_joined_clone_of_the_same_name_is_asked_again(self):
         """The settings stand under the other clone's id: the join changes the id alone, the name stays."""

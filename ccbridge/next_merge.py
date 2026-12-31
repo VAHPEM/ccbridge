@@ -20,8 +20,8 @@ import subprocess
 import sys
 import time
 
-from . import config, harness, jobs, merge_checks, merge_own, merge_rule, mergeq, mergetry, next_back, next_step, orch_auto, orch_person, \
-    orch_review, orch_trigger, repoid, review_delta, review_need, small_path, tasks, watch_round
+from . import box, config, harness, jobs, merge_checks, merge_own, merge_rule, mergeq, mergetry, next_back, next_step, orch_auto, orch_person, \
+    orch_review, orch_trigger, repoid, review_delta, review_need, small_path, tasks, watch_round, workflow_file
 from .orch_base import OrchestratorError, refuse_inside_worker
 
 ASKED = ("shadow", "all")       # the values of `next_step` for which this module does anything
@@ -37,7 +37,7 @@ _OWN = (ANSWER, next_step.KEY, "rule_shadow", "updated")        # what this modu
 _DETACH = ("import subprocess, sys; p = subprocess.Popen(sys.argv[2:], start_new_session=True, pass_fds=[int(sys.argv[1])]); "
            "p.returncode = 0")
 _DECIDES = (merge_rule, merge_own, mergeq, mergetry, next_step, orch_auto, orch_review, orch_trigger, review_delta, review_need,
-            small_path, harness, repoid, next_back)
+            small_path, harness, repoid, next_back, workflow_file)
 FAILED = "it could not be checked"      # `merge_rule.why_not`: git or the ledger failed at that moment
 BY_RULE = "does not merge by rule: "    # `orch_merge.enqueue` / `would_refuse`: `why_not`'s sentence follows
 
@@ -101,7 +101,7 @@ def _inputs(cfg, t, reviews, s):
     return _sha(CODE, _now_for(t), {k: v for k, v in d.items() if k not in _OWN}, t.last_job.status(), s,
                 sorted((r.id, r.status(), r.data.get("review_base"), r.data.get("review_since")) for r in reviews),
                 review_need.now_tree(cfg, t), _wiring(cfg, d["workdir"]), review_delta.own_base(d), repoid.key(d["repo"]), repoid.name(d["repo"]),
-                [cfg.get(k) for k in ("next_step", "merge_queue", "merge_suite", "review_risk_paths")])
+                workflow_file.stamp(d["repo"]), box.on(cfg), [cfg.get(k) for k in ("next_step", "merge_queue", "merge_suite", "review_risk_paths")])
 
 
 def _key(cfg, t, reviews):

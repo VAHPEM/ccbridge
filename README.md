@@ -1323,7 +1323,8 @@ Two levers on the worker side:
   lab hold, `--allow-desktop`), for a task that asks for the browser (`--chrome`) and for a review; a task that worked with lab access or a
   lab hold stays lab work after it gave that back; a review with sonnet when the reviewed diff touches a risk path.
 - **A review that starts by itself** takes opus when the diff touches a risk path, the task is untrusted or lab work or has a review
-  focus, the repository has no `review_risk_paths`, or the files cannot be read; else sonnet. The reason says which.
+  focus, the repository has no `review_risk_paths`, or the files cannot be read; else sonnet. The reason says which. A repository with
+  a `WORKFLOW.md` gets sonnet without a list of risk paths too (see "WORKFLOW.md").
 - **`task continue` and `resume` keep the model**; another one needs `--model-why`. After two failed rounds on sonnet
   `task continue` prints a hint to take opus.
 - **haiku** gets a session limit of 90,000 tokens (`max_session_context_tokens`) unless `--set` names one.
@@ -1505,6 +1506,44 @@ Environment overrides: `CCBRIDGE_HOME`, `CCBRIDGE_CLAUDE`, `CCBRIDGE_PERMISSION_
 `CCBRIDGE_BEACON_HOME`, `CCBRIDGE_BEACON_PYTHON`, `CCBRIDGE_BEACON_RUNS`, `CCBRIDGE_WORKTREES_DIR`,
 `CCBRIDGE_MAX_PARALLEL`, `CCBRIDGE_NO_WINDOW`, `CCBRIDGE_NO_NOTIFY`, `CCBRIDGE_MAST_BIN`,
 `CCBRIDGE_MAST_TIMEOUT`.
+
+## WORKFLOW.md: a repository's own settings
+
+A repository can carry its review and merge settings in a `WORKFLOW.md` at its top: YAML front matter, then any text. The settings
+are versioned with the code, and no entry in `config.json` is needed.
+
+```yaml
+---
+merge_suite: "tests/run.sh"       # turns the merge queue on; the suite runs in the box
+auto_round: true
+review_risk_paths:
+  - "src/pay/**"
+  - "deploy/**"
+review_model: sonnet
+review_rounds_max: 3
+judged_by_eye: ["film/**", "assets/**"]
+---
+```
+
+| key | when the file does not say | what it does |
+|---|---|---|
+| `merge_suite` | config | the command that tests a merge; with it the merge queue is on for the repository. A `merge_suite` in `config.json` that ends in the same command (`env PATH=... tests/run.sh`) is kept: what only this machine needs stays there |
+| `auto_round` | config, else `true` | the automatic round: settled reviews are applied, a task whose only next step is `continue` goes on |
+| `review_risk_paths` | config | path globs (`**/` any folders, `*` never crosses `/`): a change there always needs a review, on opus |
+| `review_model` | `sonnet` | `sonnet` or `opus`, for a review nobody named a model for. Risk paths, untrusted or lab work, a review focus and files that cannot be read get opus anyway |
+| `review_rounds_max` | `3` | after that many closed review rounds no further review starts by rule: Ve gets one question in the queue (`ccbridge ask`), and the task waits. By hand `review new` still works. It is also the most rounds a merge by rule accepts. `0`: no limit for reviews, 3 for a merge by rule |
+| `judged_by_eye` | none | path globs of work that is judged by pictures or a film: its lines ask for no code review, the board asks for evidence instead, and a review of nothing else never takes opus by itself. A file that is on a risk path too stays code |
+
+- **Which file counts:** the one in the commit that is checked out in the repository's main checkout. An edit that is not committed, and a
+  worker's edit in its worktree, change nothing until they are merged. A change of `WORKFLOW.md` itself always needs a review, on opus, and
+  never merges by rule.
+- **The configuration** counts for each key the file leaves out, and for a repository without the file (or without front matter in it) all
+  is as before. A `false` for the repository under `merge_queue` or `auto_round` in `config.json` always wins: that is the switch to
+  turn off what a file turns on.
+- **What it cannot do:** there are no other keys. The file cannot name a command that runs outside the box (with the box off, its
+  `merge_suite` is not used), turn off Mast, choose a model for untrusted work or change billing.
+- **An error or an unknown key** refuses the whole front matter: one line on the board says why, and the configuration counts until it is
+  repaired. The reader knows `key: value`, lists as `[a, b]` or as `- item` lines, quotes and comments; a glob that begins with `*` needs quotes.
 
 ## Mast in front of the lab tools
 

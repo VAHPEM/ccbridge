@@ -409,7 +409,8 @@ ccbridge plan priority PLAN high --ve-words "<Ve's words>"   # high|normal|low: 
     run, each with `run`, `project`, `kind`, `node`, a short `text` and `who`: `"orchestrator"` for
     `question`, `verify`, `proposal`, `finish` (all problems settled) and `job_ended` (the orchestrator
     answers, verifies and merges all of these) and for a `held` token-audit follow-up (kind `audit_followup`), `"ve"` only
-    for the `decision` flagged by `ccbridge task ask-ve` (below). A client that finds no `who` treats the item as the orchestrator's.
+    for the `decision` flagged by `ccbridge task ask-ve` (below) or asked with `ccbridge ask`; these also have `since` and `term_key` (the
+    Terminal tab's key of the question's repository, null when that tab does not list it). A client that finds no `who` treats the item as the orchestrator's.
   - `GET /api/runs-delta.json[?since=<version>]` (what the page polls): only what changed in `runs.json` since a
     version the caller holds. The version is also the ETag (send it as `If-None-Match`; 304: still current). A delta is
     `{"version", "since", "runs" (new or changed runs, whole), "parts" (new or changed top-level parts, whole),
@@ -860,6 +861,9 @@ default: then the dialog opens as always.
   replaced.
 - **Answer in the app:** "Needs you" on Home lists the open questions, the oldest first. One is open at a time: pick an
   option, write your own words, or both, and press "Send".
+  The **Terminal** tab has the same form: a repository with questions moves to the top of the list, its plans box turns purple and shows how many
+  there are, and a click on the box opens them above the plans. The number beside **Terminal** in the rail counts them on every page, and a
+  click on the desktop notice opens that repository's questions (it starts no pane). Rows stay where they are while the pointer or the keyboard is in the list.
 - **Answer in a plain shell** (not in a pane, a job or a Claude Code session):
 
 ```sh

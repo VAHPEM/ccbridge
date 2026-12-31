@@ -372,7 +372,8 @@ A plan with waves has `waves` ({step: wave}) in plans.json: the page draws the W
 - `POST /api/term/ask`, answered by the board itself; where the core has its own account, by the caller's own terminal server, in the caller's queue alone
   (each person's questions have their own numbers: a number never reaches another person's question);
 - `refusal(pid)`: may this process act for Ve (also `app dial`)?
-- Section "Questions during a run" in `docs/ARCHITECTURE.md`. Tests `tests/test_askq_ui.py`
+- `term_key(path, repos)`: the Terminal's key of a question's repository, a field of runs.json's `needs` (`Asks.place`, only `who` "ve") and of `needs_you`;
+- Section "Questions during a run" in `docs/ARCHITECTURE.md`. Tests `tests/test_askq_ui.py`, `tests/test_ask_repo.py`
 
 ## `ccbridge/webcache.py`
 
@@ -466,6 +467,8 @@ the Map page: `map_counts(since, until, root, plan)` (shape: module docstring; N
 - the board's scripts, each <= 500 lines: classic deferred `<script>` tags in `index.html`'s order (no ES modules: the node tests `require` the same files, and `term*.js` are classic too), sharing
   `window.ccbBoard` (`B`).
 - Pure: `board_base.js` (constants, checks, formats), `board_data.js` (server JSON normalised), `board_model.js` (waves, needs, filters, routes).
+- `board_ask.js`: Ve's questions (`createAsks(env)` -> `A.asks`): the one answer form, its drafts, sending and "sent",
+  for Home and the plans dialog (`view(v)`), and the counts per repository (`byRepo`).
 - App parts, `B.parts.push((A) => ...)`, run in order by `createApp`: `board_core.js` (state `S`, elements, polling, navigation), `board_parts.js` (the plans dialog's rows, top bar),
   `board_plan.js` (the plans dialog's wave board), `board_dialog.js` (token details of a run, plans dialog).
 - Entry, last: `board.js` (the router of all six pages: a page whose script or `mount` fails shows one sentence with "Try again", `render`, keys, boot).
@@ -513,6 +516,10 @@ the Map page: `map_counts(since, until, root, plan)` (shape: module docstring; N
 - a click opens it in the same turn from `S.runs` (`openPlans`); the names "P<n>: title" come with the panes answer (`planNames`), on the same rows. The order is that of
   the last answer for the repo, kept in `term_repos.js`, and stands until the next opening; a number still to come is a still bar (`.dph`), ended by the newest answer, an error or 10 s;
 - the one motion is in `shell.css` (`m-in`, `.m-list`): a section carries `.m-list` for 0.6 s from the opening, and loses it at once when a poll changes the rows;
+- a repository with questions (`env.plans.asks`, from runs.json's `needs`): the box is `.tplans.need` with their number, the row has a line and comes first
+  (`ordered`; not while `inHand`);
+- its dialog has the section `askSection`, whose rows are home.json's, polled only while it is open;
+- the route `#/terminal/<key>/plans` opens that dialog alone (`S.askFor`, `openPlansOf`). Tests `tests/test_ask_repo.py`;
 - `S.dlg` kind "plans" reuses the token dialog's machinery (`openDlg` / `closeDlg` / `trapTab`);
 - `termProject` (a Terminal repo -> board project) and `repoPlans` (open / running, then `DONE_PLANS` = 10 finished) are pure;
 - `planBoard(plan, g)` draws the dialog's board;

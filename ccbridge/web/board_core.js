@@ -18,7 +18,7 @@
     const now = () => (env.now ? env.now() : Date.now());
     const S = {
       route: parseRoute(""), runs: [], byId: new Map(), repos: [], needs: [], handling: [], slots: { running: null, max: null }, termWaiting: null, termQuiet: null, me: null,
-      usage: { total_7d: null }, dlg: null, lastTerm: null, homeName: "", homeSum: "", eurekaLive: 0, lastEureka: null,
+      usage: { total_7d: null }, dlg: null, lastTerm: null, askFor: null, homeName: "", homeSum: "", eurekaLive: 0, lastEureka: null,
       eureka: null, eurekaSig: "null",                // null: no endpoint (an older server) or no answer yet
       norm: null, held: null,                               // runs.json as the page holds it: {version, doc}
       quiet: 0, slowAt: -Infinity, slowGap: 0,        // runs polls unchanged in a row; eureka / graphs last asked: when,
@@ -241,6 +241,7 @@
       applyRoute();
     }
     function follow(h) {
+      if (S.dlg && parseRoute(h).term) { S.dlg = null; A.dropDlg(); }      // a link to a pane: nothing stays over it, also when the page is there already
       if (h === win.location.hash) { scrollTop(); return; }
       pushEntry(h);
       applyRoute();
@@ -276,6 +277,12 @@
       let r = parseRoute(win.location.hash);
       const byRef = refRoute(r, S.runs, S.byId);          // `#/r/<repo>/plan/P3`: the page of its id, whose URL shows it
       if (byRef) { win.history.replaceState({ k: entryKey }, "", routeHash(byRef)); r = parseRoute(routeHash(byRef)); }
+      if (r.termPlans !== null) {                         // no page of its own: the Terminal as it was, and the dialog once
+        S.askFor = r.termPlans || null;
+        const to = prev.view === "terminal" ? prev : { view: "terminal" };
+        win.history.replaceState({ k: entryKey }, "", routeHash(to));
+        r = parseRoute(routeHash(to));
+      }
       S.route = r;
       if (S.dlg && S.dlg.from !== A.pageOfRoute(r)) { S.dlg = null; A.dropDlg(); }
       const f = $("filter");

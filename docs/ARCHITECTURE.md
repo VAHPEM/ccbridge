@@ -1033,7 +1033,7 @@ an app chat, and refuses a worker job, a Eureka pane, the Overview and a caller 
   copy is not there yet is not asked again: the task goes on waiting, and `tick` says whose round brings it.
 - **Store on**: the files stay the source. Each entry is copied to `kv` (`<person>/askq/Q12`); each open question that names a task has one row
   `needs-ve` in `events` (ref `ask:<person>/Q12/<task>`). A server that was away gets both at the next `tick` or `watch`.
-- **In the app** (`webask`, `web/home.js`): "Needs you" on Home lists the open questions, the oldest first; one is open at a time and only its
+- **In the app** (`webask`, `web/board_ask.js`, `web/home.js`): "Needs you" on Home lists the open questions, the oldest first; one is open at a time and only its
   "Send" sends. What is half written is kept per question in the page's `sessionStorage` until the question is gone, and an older question
   that comes in does not push away the one Ve is at. When another question opens by itself, its "Send" waits a second, so a double click answers one only.
   In texts and labels each unseen or direction character is named, as `<U+200B>` (`webask.shown`); labels that would still look the same are spelled out
@@ -1044,6 +1044,15 @@ an app chat, and refuses a worker job, a Eureka pane, the Overview and a caller 
   unless another account's process started it (root's `sshd`). The board looks itself, before `boardforward`, behind which only the
   board would be seen. `app dial` refuses the same processes; one that Ve starts over SSH passes. `askq.board_answer` writes it, in the process that the board's
   record names alone. An answer to a question that is not open any more is a 409 that says so, and nothing is written.
+- **In the Terminal tab** (`web/term_repos.js`, `web/board_dialog.js`): the same form (`board_ask.js`: one set of drafts, one "sent" for both places) stands above
+  the plans in a repository's plans dialog. Which repository asks is data, `term_key` (`webask.term_key`), never read out of `why`; one that the Terminal does not list gives null:
+  its question is on Home alone, and in the counts. The signs (purple box, number, line, order, rail) come from runs.json's `needs`, which every page polls anyway: two more
+  small fields, no request more. home.json, with the options, is read at Home's pace and with its ETag only while the dialog of a repository that asks is open. A
+  server without the field: no signs. The order of the rows waits while the pointer is over the list, a press is held or the focus is in it.
+  When the board refuses an answer sent there, the section stays with its words until that dialog closes. A link to a pane closes the dialog; Escape
+  while an input method composes does not.
+- **The notice's click** (`plan_notice.question_route`): `#/terminal/<key>/plans` opens the Terminal page with that dialog. It selects no repository, so no pane
+  starts; an unknown key shows the page alone.
 - **A plan with an open question** shows as running, with the number of its questions, while anything of it goes on (`webask.goes_on`: a task
   that runs, is queued, in review, in the merge queue or waits for its orchestrator, or a step nobody started); else it "needs you".
 - **Known limit**: all of this runs under one account. A process that edits the files under `askq/`, or leaves its ancestors behind, is not

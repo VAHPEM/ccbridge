@@ -315,7 +315,7 @@ class TestRuns(WebBase):
         self.assertEqual(got, [("t-end", "job_ended", None), ("t-plan", "finish", None), ("t-q", "proposal", "P2"),
                                ("t-q", "question", "P1"), ("t-q", "verify", "P1"), ("t-rev", "finish", None)])
         for n in needs:
-            self.assertEqual(set(n), {"run", "project", "kind", "node", "text", "who"})
+            self.assertEqual(set(n), {"run", "project", "kind", "node", "text", "who"} | ({"since", "term_key"} if n["who"] == "ve" else set()))
             self.assertEqual(n["project"], "repo")
             self.assertTrue(0 < len(n["text"]) <= 200)
         self.assertIn("max_turns", next(n["text"] for n in needs if n["kind"] == "job_ended"))

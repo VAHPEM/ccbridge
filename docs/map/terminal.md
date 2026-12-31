@@ -343,6 +343,7 @@ Terminal panes, ptys, pane restart and sleep, notifications.
   while a told one is open is no new beginning) and one when it finishes, through `termnotify.post` (the desktop, whose click opens the app there, and `ntfy`).
 - Told ids in `~/.ccbridge/plan-notices.json`, written before the post, so no reload, restart or crash repeats one;
 - the first round ever and rounds while `term_notify` is off only mark.
+- A click on the first opens the plans dialog of the question's repository (`question_route`; Home when the Terminal does not list it), on the second the plan;
 - Text: repository, short plan name, a fixed phrase;
 - no task text.
 - Tests `tests/test_plan_notice.py`

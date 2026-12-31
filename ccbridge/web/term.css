@@ -47,6 +47,7 @@ padding:.53rem .27rem .53rem .8rem;background:none;box-shadow:none;color:var(--t
 .term .trst,.term .twait,.term .tquiet,.term .trunning,.tidle{font-size:.87rem}
 .term .tquiet,.tidle{color:var(--t-mu)}.term .trunning{color:var(--t-mu)}.term .trunning::before{color:var(--t-run)}
 .term .twait,.term .tquiet.waiting{color:var(--t-needt)}.term .twait::before{color:var(--t-needc)}
+.term .tplans.need{color:var(--t-needt);background:color-mix(in srgb,var(--t-needc) 18%,transparent);border-radius:7px}.term .tplans.need .tpc{border-color:var(--t-needc);color:var(--t-needt);font-weight:700}
 .tpane{grid-column:1/-1;display:flex;align-items:center;gap:.5rem;min-width:0;font-size:.93rem;color:var(--t-fg)}
 .tpln{flex:0 1 auto;min-width:0;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:6;overflow:hidden;overflow-wrap:anywhere;line-height:1.3}
 .tslots{display:flex;gap:3px;align-items:center}

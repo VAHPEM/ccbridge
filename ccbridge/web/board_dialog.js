@@ -12,6 +12,7 @@
   const GROUND_MS = 50;                 // its drawing holds up the fade, so the upper rows are nearly clear before it
   const LATE_MS = 1000;                 // no frame came: the window is hidden
   const BESIDE = ["pointerdown", "mousedown", "click", "dblclick", "contextmenu", "wheel"];
+  const HOME_MS = 3000, HOME_WAIT_MS = 30000;      // home.json for the open dialog's questions: Home's own pace
   const OPENED_MS = 600;                // shell.css's fade is over after 0.27 s; 0.3 s later `.m-list` goes
 
   B.parts.push(function (A) {
@@ -38,7 +39,8 @@
       }
       S.dirty = true;
       A.render();
-      const x = (src.kind === "plans" ? Array.from(D.panel.querySelectorAll(".dplan"))[0] : null) || dlgFocusables()[0];
+      const asked = src.kind === "plans" && askedOf(src.repo) > 0;       // then its top is what Ve came for, not the first plan
+      const x = asked ? null : (src.kind === "plans" ? Array.from(D.panel.querySelectorAll(".dplan"))[0] : null) || dlgFocusables()[0];
       if (x) x.focus(); else D.panel.focus();
       if (D.bk.className !== "dlgbk" && D.panel.getAnimations) {
         for (const a of D.panel.getAnimations({ subtree: true })) a.currentTime = AHEAD_MS;
@@ -85,6 +87,7 @@
       if (!D) return;
       if (D.bk.parentNode) D.bk.parentNode.removeChild(D.bk);
       if (D.end) D.end(true);
+      askOff();
       D = null;
     }
     function closeDlg(refocus) {
@@ -99,7 +102,7 @@
       const b = Array.from($("page").querySelectorAll(opener)).find((e) => e.getAttribute("data-k") === btn);
       if (b) b.focus();
     }
-    function dlgFocusables() { return D ? Array.from(D.panel.querySelectorAll(".dfoc")) : []; }
+    function dlgFocusables() { return D ? Array.from(D.panel.querySelectorAll(".dfoc")).filter((e) => !e.disabled) : []; }
     /** Tab / Shift+Tab wrap inside the dialog. */
     function trapTab(e) {
       const f = dlgFocusables();
@@ -151,6 +154,72 @@
       add(out, add(el("div", "dtot"), el("span", "dbig", fmtTokens(t.total) + " tokens"),
         el("span", "dmu", fmtInt(t.total) + " in total")), dlgCounters(t), dlgFacts(t));
       return out;
+    }
+    // ---- the questions of the dialog's repository, above its plans. The rows are home.json's, read as Home reads them (its ETag, 3 s)
+    // but only while the dialog is open and runs.json, which every page polls, names a question of this repository
+    let signs = { needs: null, sent: 0, m: new Map() };
+    function askSigns() {
+      if (signs.needs !== S.needs || signs.sent !== A.asks.state.sent.size) signs = { needs: S.needs, sent: A.asks.state.sent.size, m: A.asks.byRepo(S.needs) };
+      return signs.m;
+    }
+    /** {n, since} of a repo's questions for the reader, or null (term_repos.js draws them). */
+    function asksOf(repo) { return (isObj(repo) && askSigns().get(repo.key)) || null; }
+    const askedOf = (key) => (askSigns().get(key) || { n: 0 }).n;
+    const ask = { host: null, rows: null, err: false, etag: null, errors: 0, gen: 0, timer: null, on: false };
+    const Q = A.asks.view({ document: doc, cls: "dfoc", holds: (e) => !!ask.host && ask.host.contains(e), paint: () => renderDlg(), place: () => S.dlg, again: () => { if (ask.on) { askPoll(); pollSoon(); } } });
+    function askOff() {
+      ask.gen++;
+      if (ask.timer !== null) env.clearTimeout(ask.timer);
+      Object.assign(ask, { host: null, rows: null, err: false, etag: null, errors: 0, timer: null, on: false });
+    }
+    async function askPoll() {
+      const gen = ++ask.gen;
+      if (ask.timer !== null) env.clearTimeout(ask.timer);
+      ask.timer = null;
+      await null;                                      // never inside the drawing that began it
+      if (gen !== ask.gen) return;
+      if (!doc.hidden) {
+        try {
+          const r = await env.fetch("/api/home.json", { headers: ask.etag ? { "If-None-Match": ask.etag } : {}, cache: "no-store", credentials: "same-origin", redirect: "error" });
+          if (r.status !== 304) {
+            if (r.status !== 200) throw new Error("HTTP " + r.status);
+            const j = JSON.parse(await r.text());
+            if (gen !== ask.gen) return;
+            if (!isObj(j) || !Array.isArray(j.needs_you)) throw new Error("no list");
+            ask.etag = r.headers && r.headers.get ? r.headers.get("ETag") : null;
+            ask.rows = j.needs_you.filter((x) => isObj(x) && isStr(x.id) && x.kind === "decision");
+            A.asks.heard(j.needs_you);
+          }
+          if (gen !== ask.gen) return;
+          ask.err = false; ask.errors = 0;
+        } catch (e) {
+          if (gen !== ask.gen) return;
+          ask.err = true; ask.errors += 1; ask.etag = null;
+        }
+      }
+      ask.timer = env.setTimeout(askPoll, Math.min(HOME_WAIT_MS, HOME_MS * Math.pow(2, Math.min(4, ask.errors))));
+      renderDlg();
+    }
+    /** The section, or null: this repository asks nothing (any more). Its element stays the same while it is shown, and is
+     *  patched here: the open form's field keeps its text, focus, cursor and scroll. */
+    function askSection(src) {
+      const rows = Q.left(ask.rows).filter((x) => x.term_key === src.repo), named = askedOf(src.repo);
+      const told = !!A.asks.state.said && A.asks.state.from === S.dlg;      // the board refused what was sent in this dialog: it stays to be read
+      if (!named && !rows.length && !Q.composing() && !told) { if (ask.on) askOff(); return null; }
+      if (!ask.on) { ask.on = true; askPoll(); }
+      if (ask.rows && !rows.length && !Q.composing() && !told) return null;           // answered elsewhere, runs.json is a poll behind
+      if (!ask.host) { ask.host = keyed(el("div", "dask"), "dask"); ask.host._own = true; }
+      if (!Q.composing()) {                                                // a syllable is being typed: all stays where it is
+        const open = Q.pick(rows), at = now() / 1000, out = el("div");
+        add(out, add(el("div", "dsh"), el("span", null, "Needs you"), rows.length || !ask.rows ? el("span", "c", String(rows.length || named)) : null), told ? Q.said() : null);
+        if (!ask.rows) out.append(el("div", "hnone", ask.err ? "The board could not read the questions. It tries again." : "Loading…"));
+        for (const x of rows) out.append(keyed(Q.row(x, open, at), "q:" + x.id));
+        morphKids(ask.host, out);
+      }
+      if (!ask.host.parentNode) return ask.host;
+      const stay = keyed(el("div", "dask"), "dask");
+      stay._own = true;
+      return stay;
     }
     // ---- the Terminal tab's plans dialog (S.dlg.src = {kind: "plans", key: project, name: the repo's name, plan: the
     // plan whose wave board shows, or null: the list}; S.dlg.fresh: it was just opened, order: its rows'); term_repos.js draws the opener (a repo row's plans button)
@@ -301,6 +370,7 @@
       if (src.plan) return planContent(src, out);
       D.panel.setAttribute("aria-label", src.name + " · Plans");
       add(out, add(el("div", "dhead"), add(el("div", "dht"), el("div", "dtitle", src.name + " · Plans")), closeButton()));
+      add(out, askSection(src));
       if (!S.loaded) { out.append(keyed(el("div", "dsec dmu", S.dlg.slow ? "Loading…" : ""), "dload")); return out; }
       const pl = repoPlans(S.runs, src.key, S.repos);
       if (!pl.open.length && !pl.done.length) {
@@ -329,9 +399,11 @@
     }
     function renderDlg() {
       if (!S.dlg || !D || hold(D.panel, renderDlg)) return;
+      const f = doc.activeElement, had = !f || f === doc.body || D.panel.contains(f);      // the body: "Send" was disabled under it
       morphKids(D.panel, dlgContent());
+      if (had && !D.panel.contains(doc.activeElement)) D.panel.focus();      // the control that had it went, as "Send" with its question
     }
 
-    Object.assign(A, { pageOfRoute, openDlg, dropDlg, closeDlg, trapTab, openPlanCount, openPlans, planNames, renderDlg });
+    Object.assign(A, { pageOfRoute, openDlg, dropDlg, closeDlg, trapTab, openPlanCount, asksOf, openPlans, planNames, renderDlg });
   });
 })();

@@ -4,7 +4,8 @@
 Each printed line wakes the orchestrator once, silence costs nothing. A pane runs `watch --once` with the Bash tool's
 `run_in_background` (no 30-minute cap, unlike Monitor; app chats may keep Monitor): it exits 0 after the first round
 that printed and the pane starts it again; its cursor (`watch_cursor`: per pane, per conversation, on disk) keeps a
-line from printing twice, so a re-arm prints only new events. Without `--task` / `--plan` / `--req` a factory pane's
+line from printing twice, so a re-arm prints only new events. What needs nobody now (`watch_sort`) does not end it: it is kept
+on disk and comes in one digest (`watch_digest`) with the next line that does, or after 30 minutes. Without `--task` / `--plan` / `--req` a factory pane's
 watch prints only what that pane can act on (`watch_own`; `--all`: every item); other callers see every item. Every
 round (`--interval` seconds) runs `orchestrator.tick_items` (so queued tasks start, exactly like `tick`) and turns
 each task's attention signals (`orch_board.signals`: question, candidate, proposed problem, the task's state,
@@ -39,7 +40,7 @@ import sys
 import time
 
 from . import askq_mark, askq_wait, cli_rules, config, eureka_role, eureka_sleep, eureka_store as store, jobtokens, orchestrator, pause, \
-    repoid, repoid_now, stopall, tasks, termnext, termsess, watch_cursor as wc, watch_own, watch_round
+    repoid, repoid_now, stopall, tasks, termnext, termsess, watch_cursor as wc, watch_digest, watch_own, watch_round, watch_sort
 from .store import Down
 
 LINE_MAX = 240
@@ -64,7 +65,8 @@ def event_line(item, sig):
         line = (item.get("decisions") or {}).get(sig)
         return _cut(line) if line else None
     if kind == "q":
-        what = f"open question {rest}: `ccbridge questions {tid}`"
+        mark = watch_sort.MARKS.get((item.get("asked") or {}).get(rest), "")
+        what = f"open question {rest}{mark}: `ccbridge questions {tid}`"
     elif kind == "v":
         what = f"candidate {rest} to verify: `ccbridge verify {tid} {rest} --accept|--reject`"
     elif kind == "p":
@@ -159,6 +161,7 @@ def watch(cfg, task_ids=(), plan_ids=(), *, req_ids=(), interval=10.0, rounds=No
         state = {"cursor": cursor if cursor is not None else wc.Memory(), "finished": set(), "errors": 0,
                  "role": orchestrator.eureka_caller(), "reqs": set(req_ids), "me": orchestrator.orch_identity(),
                  "msg_mark": None, "said": set(), "every": every}
+        held = state["held"] = watch_digest.of(state["cursor"], state["me"])
     n = 0
     while True:
         n += 1
@@ -167,6 +170,9 @@ def watch(cfg, task_ids=(), plan_ids=(), *, req_ids=(), interval=10.0, rounds=No
         del printed[:]
         with watch_round.one():         # one `ps` and one read of each file for the whole round
             done = _guarded(cfg, task_ids, plan_ids, state, window, out, say)
+            if held:                    # what needed nobody comes with a line that does, or once it has waited long enough
+                acts = len(printed)
+                held.count(acts, held.show(out) if acts or held.due() else 0)
         if state["errors"] >= ERROR_MAX:
             out(f"watch: {ERROR_MAX} failing rounds in a row, giving up")
             return 1
@@ -244,7 +250,8 @@ def _round(cfg, task_ids, plan_ids, state, window, out):
     if who[0] == eureka_role.UNSURE:        # a failed `ps` at the start must not silence the watch for its life
         who = state["role"] = orchestrator.eureka_caller()
     (role, repo), owner = who, getattr(who, "owner", None)       # `eureka_role.Owned`: the caller Eureka's owner
-    merging = orchestrator.merge_pending()      # before the items: a queued task's end waits for its merge_* line
+    landing = watch_sort.landing()              # a batch's results come together: one wake
+    merging = orchestrator.merge_pending() | landing        # before the items: a queued task's end waits for its merge_* line
     if role != "factory":       # a Eureka: its owner's REQs and --req tasks only; "eureka?" (owner unknown): none
         repo = repo if role == "eureka" else None
         only = orchestrator.req_task_filter(repo, owner)
@@ -260,7 +267,12 @@ def _round(cfg, task_ids, plan_ids, state, window, out):
         items += [i for i in orchestrator.eureka_items(cfg, "eureka", repo) if i["id"] in mine] if repo else []
     else:       # `tick_items` left out the --req tasks' items that are Eureka's
         items += orchestrator.eureka_items(cfg, "factory")
-    present = {wc.item_key(i, s) for i in items for s in i.get("signals") or ()}   # on the board now
+    held, quiet = state.get("held"), []
+    look = watch_sort.Look(cfg, all_t, merging, lambda item, sig: held.first(watch_sort.quiet_key(wc.item_key(item, sig))))
+
+    def key_of(item, sig):
+        return watch_sort.key_of(look, item, sig) if held else wc.item_key(item, sig)
+    present = {key_of(i, s) for i in items for s in i.get("signals") or ()}     # on the board now
     halt = stopall.line() or pause.line(cfg)    # Stop all / a pause: one line, once for each (nothing was started)
     if halt:
         present.add(wc.sig_key("stopall", halt))
@@ -278,6 +290,14 @@ def _round(cfg, task_ids, plan_ids, state, window, out):
     if free:                                    # this pane ended its last plan, and there is another one to take
         present.add(wc.sig_key(free[0], "nextplan"))
         entries.append((wc.sig_key(free[0], "nextplan"), "sig", _cut(free[1])))
+
+    def add(sig, item, key, cls, line, plain=None):     # `watch_sort.TABLE` says whether the line wakes this pane
+        told_act = key in state["cursor"].keys
+        if held and not told_act and watch_sort.sort(look, item, sig) == watch_sort.INFORM:
+            quiet.append((key, cls, plain or line))      # no rules card for what needs nobody
+        else:
+            entries.append((key, cls, line))
+    present |= {watch_sort.quiet_key(k) for k in present}
     concerns = _eureka_filter(all_t, task_ids, plan_ids, plan_of)
     bare = role == "factory" and not (task_ids or plan_ids or req_ids or state["every"])
     own = watch_own.filter_for(state["me"], cfg, all_t) if bare else None
@@ -302,8 +322,10 @@ def _round(cfg, task_ids, plan_ids, state, window, out):
         if not (shown(item) and (own is None or own(item))):
             continue
         for sig in item.get("signals") or ():
-            entries.append((wc.item_key(item, sig), wc.cls_of_sig(sig),
-                            lambda item=item, sig=sig: told(item, sig)))
+            if sig.startswith("merge:done:") and item["id"] in landing:
+                continue                        # not told yet: it comes with its batch's last result
+            add(sig, item, key_of(item, sig), wc.cls_of_sig(sig), lambda item=item, sig=sig: told(item, sig),
+                lambda item=item, sig=sig: event_line(item, sig))
     over = []                                          # what is watched and has ended
     if task_ids or plan_ids:
         mine = [t for t in all_t.values() if watched(t.id, task_ids, plan_ids, plan_of)
@@ -312,13 +334,15 @@ def _round(cfg, task_ids, plan_ids, state, window, out):
             st = t.status()
             if st in tasks.FINAL and t.id not in finished and t.id not in merging:
                 finished.add(t.id)          # its line: once per caller (a cursor's "hist" key)
-                entries.append((f"d\t{t.id}\t{st}", "hist", _cut(f"{orchestrator.orch_named(t.id)}: task {st}")))
+                add(f"end:{st}", {"id": t.id}, f"d\t{t.id}\t{st}", "hist", _cut(f"{orchestrator.orch_named(t.id)}: task {st}"))
         tasks_over = mine and all(t.id in finished for t in mine) and all(i in all_t for i in task_ids)
         over.append("every watched task is finished" if tasks_over else None)
     if req_ids:
         over.append("every watched REQ is acked or canceled" if reqs_over else None)
     over = over if None not in over and not askq_wait.keeps(state["me"], task_ids, plan_ids, plan_of) else []
     # who asks is not known: neither is what is gone from its board, so the cursor drops nothing
+    if quiet:
+        entries += held.keep(quiet)
     state["cursor"].tell(entries, out, None if role == eureka_role.UNSURE else present)
     state["finished"] = finished        # only now: a round that broke off before says their lines again
     rules = cli_rules.deliver(steps, state.setdefault("said", set())) if steps else ""

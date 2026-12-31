@@ -18,6 +18,7 @@ A browser, if you have one, is Ve's real Chrome with their sign-ins: never type 
 nodes: orchestrator
 step: supervise
 - Start `ccbridge watch --once --task <id> --plan <plan>` with the Bash tool's `run_in_background`, naming only your own ids and without a pipe behind it. It prints one line when something needs you, then exits, and that wakes you. To wait only for an answer from Eureka use `watch --req <REQ>`.
+- A `digest` under it, or alone after 30 minutes, lists what rules did or carry on: no action, no look-up.
 - Act on the line, start the watch again and end the turn. Stop it before the final report.
 
 ## next-plan

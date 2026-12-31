@@ -13,6 +13,7 @@ import test_overview_wake
 import test_overview_watch
 import test_rulepack
 import test_watch_cursor
+import test_watch_digest
 from ccbridge import (cli_rules, cli_watch, config, orch_base, orch_comm, orch_ident, orchestrator, overview_watch, plan_notice, proctree, store, store_kv,
                       store_messages, store_tasks, tasks, watch_cursor as wc, watch_round)
 from store_both import side_by_side
@@ -39,7 +40,7 @@ class WatchOn:
         turn_on(self, str(self.home))
 
     def tearDown(self):
-        left = list((self.home / "watch").glob("*.json"))
+        left = [p for p in (self.home / "watch").glob("*.json") if not p.name.endswith(".held.json")]
         self.doCleanups()
         super().tearDown()
         self.assertEqual(left, [], "files whose place is a table")
@@ -61,6 +62,15 @@ class TestRestartOn(WatchOn, test_watch_cursor.TestRestart):
     def setUp(self):
         super().setUp()
         p = mock.patch.object(wc, "File", wc.Row)               # the kind of cursor that `for_caller` gives
+        p.start()
+        self.addCleanup(p.stop)
+
+
+class TestDigestOn(WatchOn, test_watch_digest.TestDigest):
+    """The digest stays a file of this machine beside a cursor that is a row."""
+    def setUp(self):
+        super().setUp()
+        p = mock.patch.object(wc, "File", wc.Row)
         p.start()
         self.addCleanup(p.stop)
 

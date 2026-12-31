@@ -127,7 +127,10 @@ def _review(cfg, rev, window):
     try:
         with orch_trigger.auto_mode():
             out = orchestrator.review_apply(cfg, impl, rev, window=window)
-        line = f"auto: applied review {rev.id} to {impl.id}: " + "; ".join(out[-2:])
+        got = ((tasks.resolve(impl.id).data.get("reviews") or {}).get(rev.id) or {}).get("findings") or {}
+        lost = [fid for fid, res in got.items() if str(res).startswith("not reproduced")]
+        line = f"auto: applied review {rev.id} to {impl.id}: " + "; ".join(
+            ([f"{', '.join(lost)} not reproduced, no problem made of it: is the demo or the finding wrong?"] if lost else []) + out[-2:])
     except OrchestratorError as e:      # OperationFailed included: its text names the next step
         line = f"auto: review apply {impl.id} --review {rev.id} did not finish: {' '.join(str(e).split())[-300:]}"
     except Exception as e:  # noqa: BLE001 - the claim says what happened, then auto_round's watch line

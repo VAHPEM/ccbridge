@@ -243,7 +243,7 @@ def board_items(cfg, include_done=3, factory=None):
 
 
 def _board_items(cfg, include_done, factory):
-    from . import next_merge, next_step, orch_person
+    from . import next_merge, next_step, orch_person, watch_sort
     quiet, show_rows = orch_quiet.current()
     ts = tasks.all_tasks()
     sts = {t.id: t.status() for t in ts}
@@ -281,7 +281,7 @@ def _board_items(cfg, include_done, factory):
                 a = None
         if a:
             items.append({"id": v["id"], "status": v["status"], "attention": a, "waits_for_finish": waits_for_finish(v),
-                          "signals": sig, "decisions": dict(dw), "lines": dict({rn["sig"]: rn["line"]} if rn else {}, **wait),
+                          "signals": sig, "asked": watch_sort.asked(v), "decisions": dict(dw), "lines": dict({rn["sig"]: rn["line"]} if rn else {}, **wait),
                           "pending": [{"id": p["id"], "pending_ts": p.get("pending_ts")} for p in v["pending"]]})
             todo.append((f"  {named(v['id'])}: {a}", items[-1]))
     from .orch_merge import merge_items     # merge queue results (24 h); next: held follow-ups (their repo's orchestrator; auto_off / Ask-Ve: per repo)

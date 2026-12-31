@@ -22,6 +22,7 @@ step: supervise
 ## answer-worker
 nodes: orchestrator, app
 step: questions
+- A question marked "the check, not the work": repair the check first (`ccbridge problem set-verify`), then answer. "Words for Ve": see whether it is a stop condition. One that waits for nothing reaches a pane in the digest, and as a line of its own within 30 minutes.
 - Answer from the spec, Ve's answers, the evidence and the repository. On a judgment call decide, and say why: `ccbridge answer <task> <question> "<answer>" --why "<reason>"`.
 - If the answer changes the spec, also add it to the spec as a `## Round <n>` note with `ccbridge task round <task> --file <file>`, because a reviewer sees only the spec and the diff.
 - An answer given while a job ends may go unread. Check that the next job saw it.

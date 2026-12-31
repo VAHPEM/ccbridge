@@ -78,6 +78,13 @@ class File(Memory):
         self.path, self.lock, self.conv = d / f"{name}.json", d / f"{name}.lock", conv
         self.unsaved = set()                # printed by this process while the file could not be written
 
+    def known(self):
+        """Every key told so far, looked up now."""
+        return set(self._place()) | set(self.unsaved)
+
+    def _place(self):
+        return self._load()
+
     def _load(self):
         return self._keys_of(jobs.read_json(self.path, None))
 

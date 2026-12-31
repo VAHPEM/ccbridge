@@ -105,6 +105,9 @@ ever held across a subprocess, a network call or a sleep.**
 | `overview/home/*` | overview_ids | the Overview pane's working folder | - | 0 | for ever | file: a working folder |
 | `watch/<conversation>.json` | watch_cursor | `ccbridge watch` | each watch round | - | newest keys | table `cursors` |
 | `watch/<conversation>.lock` | watch_cursor | - | held while new lines are printed | - | for ever | file: held from the look to the move |
+| `watch/<conversation>.held.json` | watch_digest (lines that need nobody, until they are shown) | `ccbridge watch` | a new such line, a digest | - | shown lines go, first times 7 days | file: of one pane, which runs on this machine |
+| `watch/<conversation>.held.lock` | watch_digest | - | each RMW, held while the digest is printed | - | for ever | file: held from the look to the write |
+| `watch/wakes.jsonl`, `watch/wakes.old.jsonl` | watch_digest (append: one line per round with a line) | `tests/tools/pane_wakes.py` | such a round | - | 4 MB, then the older half | file: a measure of this machine's panes |
 | `rulecards.json` | cli_rules (which step's card each conversation was shown) | cli_rules | each command or `watch` event with a card, RMW | - | 14 days after a conversation's last card | table `cursors` |
 | `rulecards.lock` | cli_rules | - | each RMW | 0 | for ever | dropped: transaction |
 | `repos.json`, `repos.json.lock` | repoid | whoever asks whose a folder is | when a folder is met, renamed, joined | 200 per repository | for ever | table `repos`: `key` and `doc`; the import takes the ids as they are, the lock is dropped: transaction |

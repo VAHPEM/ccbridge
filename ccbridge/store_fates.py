@@ -46,6 +46,7 @@ table    cursor       overview/(notified|watch)\.json
 table    kv           overview/relayed\.json
 dropped  -            overview/relayed\.lock
 file     -            overview/watch\.lock|overview-relay\.used|overview/home/.+
+file     -            watch/[^/]+\.held\.json|watch/wakes(\.old)?\.jsonl
 table    cursor       watch/[^/]+\.json
 file     -            watch/[^/]+\.lock
 file     -            accounts\.(json|lock)|accounts/.+

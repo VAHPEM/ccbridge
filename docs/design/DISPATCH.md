@@ -1,6 +1,7 @@
 # The dispatcher: who gets a message between the nodes
 
-Status: design (25 December 2026), nothing live.
+Status: design (25 December 2026). Live since 31 December 2026: the fixed rules, for the lines of a pane's `ccbridge watch` (section 5 for
+questions): `ccbridge/watch_sort.py`, `ccbridge/watch_digest.py`. The model's part is not.
 
 ```
  worker, check, merge queue, job end, Eureka

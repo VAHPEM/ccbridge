@@ -60,6 +60,24 @@
 - `Row` (config `store` on): the same keys in `cursors`, printed first, then moved (`tell`), the flock held in between.
 - Tests `tests/test_watch_cursor.py`, `tests/test_store_cursors.py`.
 
+## `ccbridge/watch_sort.py`
+
+- `TABLE`: each line of `watch` is ACT (wakes the pane) or INFORM (nobody has a next action); first row that fits; no row, or one that raises: ACT;
+- `sort(look, item, sig)`; `Look`: one round's view (`rule_did`, `goes_on`, `sent_back`, `later`, `review_over`), by records and task state, not by the words of a line;
+- `way` / `asked` (`orch_board`: item `asked`): the four ways of a question (docs/design/DISPATCH.md section 5), `MARKS` in its line;
+- sorted anew each round: `later` ends after `LATER_S`, "a rule has it" after `GOES_S`; `quiet_key`: the INFORM line's own cursor key, so the ACT line still prints;
+- `key_of`: a task's state line names the last review that a rule closed, so it prints again after a clean review (the close itself is INFORM);
+- `landing`: the tasks of a batch whose results are not all written: their lines wait (`LAND_S` at most), so a batch is one wake.
+- Tests `tests/test_watch_sorting.py`: a new row needs a case there.
+
+## `ccbridge/watch_digest.py`
+
+- `of(cursor, me)`: the INFORM lines of a pane beside its cursor (`<sha>.held.json`); None without a cursor on disk (app chats: every line at once);
+- `keep` (written before the cursor has the key), `due` (`WAIT_S`), `show` (printed, then taken out): a kill may repeat a line, never lose one; what cannot be kept is printed;
+- `_printed`: a kept line that was printed since under any of its keys (a state line has one per closed review) is left out of the digest;
+- `count`: `wakes.jsonl`, a line per round, counted per merged task by `tests/tools/pane_wakes.py`.
+- Tests `tests/test_watch_digest.py`, `tests/test_pane_wakes.py`.
+
 ## `ccbridge/watch_round.py`
 
 - what one `watch` / `tick` / `board` / `overview watch` round looks at once: `one()` (this thread, this block; nested: the outer one): `load` (a JSON file, reached by `jobs.read_json` and the pane

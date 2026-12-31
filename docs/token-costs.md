@@ -170,3 +170,17 @@ tools are deferred adds only names, so every pane and worker gets `ENABLE_TOOL_S
 About 2.7, not 4. Measured 2026-12-25 in a sonnet session: the usage of the request after reading a whole rule file, minus
 the request before and its output. `80-eureka.md` (9,045 characters) added 3,539 tokens (2.6), `30-supervise.md` (6,634)
 added 2,421 (2.7). Both sums hold the message framing, and the first a path rule of about 500 characters (2.7 with it).
+
+## Wakes of the orchestrator panes
+
+Each wake of a pane re-reads its whole conversation. Measured in the 7 days to 31 December 2026: about 1,440 USD, 20,400 model
+requests, 99 % on Opus, median context about 100k tokens per request, 3,460 wakes by a background `ccbridge watch --once`.
+Since then a line that needs nobody does not wake (`ccbridge/watch_sort.py`); it comes in a digest.
+
+Count: `python3 tests/tools/pane_wakes.py --days 3 --repo <name>`. `wakes` is what happened, `without` an upper bound of what the same
+days would have cost without the sorting. Pane tokens per merged task: the goal's baseline script.
+
+| 3 days, one repository's pane | wakes per merged task | pane tokens per merged task |
+|---|---|---|
+| before | not measured yet | not measured yet |
+| after | not measured yet | not measured yet |

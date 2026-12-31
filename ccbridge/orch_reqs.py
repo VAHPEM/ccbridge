@@ -10,7 +10,7 @@ import math
 import os
 import time
 
-from . import eureka_owner, eureka_role, eureka_sleep, eureka_store as store, jobs, orch_reqchain, repoid, repoid_now, req_plan, req_titles, tasks, worktree
+from . import eureka_owner, eureka_role, eureka_sleep, eureka_store as store, jobs, orch_reqchain, repoid, repoid_now, req_fast, req_plan, req_titles, tasks, worktree
 from .orch_base import OperationFailed, OrchestratorError
 from .eureka_store import RULE_KEYS, check_rule  # noqa: F401 - the pure rule schema lives in the store
 from .orch_problems import MIN_REASON
@@ -57,7 +57,7 @@ def _number(value, what, kind):
 
 def req_new(cfg, repo, kind, question, decision, goal=None, from_task=None, base=None, budget_sessions=None,
             budget_usd=None, default=None, blocks=(), follow_up=None, approved_by=None, words=None, claimed=None,
-            title=None, plan=None):
+            title=None, plan=None, fast=False):
     """-> (req.json, created, lines). An existing REQ with the same key (not canceled) is returned instead.
     `follow_up`: the inconclusive REQ followed (`orch_reqchain`); then `title` may be None (`req_titles.new_title`).
     `claimed`: `--owner` / `--as` (refused under a pane); the owner is the caller's identity, not in the key."""
@@ -79,21 +79,20 @@ def req_new(cfg, repo, kind, question, decision, goal=None, from_task=None, base
     if kind == "discovery" and (ex := store.read_goal(gid).get("exit")) != "research":
         raise OrchestratorError(f"refused: {gid} was locked with exit {ex}: a discovery REQ needs a goal locked with "
                                 "--exit research (a build goal goes straight to the Factory)")
-    if kind == "experiment" and not ((tid or gid) and (default or "").strip()):
+    budget_sessions, budget_usd = req_fast.budget(cfg, fast, kind, budget_sessions, budget_usd)
+    if kind == "experiment" and not fast and not ((tid or gid) and (default or "").strip()):
         raise OrchestratorError("refused: an experiment REQ needs --from-task T or --goal G, and --default D (what "
                                 "the Factory does when the answer is inconclusive)")
-    sessions = _number(cfg.get("eureka_budget_sessions", 6) if budget_sessions is None else budget_sessions,
-                       "--budget-sessions", int)
-    usd = _number(cfg.get("eureka_budget_usd", 20.0) if budget_usd is None else budget_usd, "--budget-usd", float)
+    sessions, usd = _number(budget_sessions, "--budget-sessions", int), _number(budget_usd, "--budget-usd", float)
     prev, need, words = orch_reqchain.follow_up(follow_up, real, sessions, usd, cfg, approved_by, words, _number)
     title, plan, asked = req_titles.new_title(title, prev), req_plan.for_new(plan, real, prev), plan
     blocked = [tasks.resolve(b).id for b in (blocks or ())]
     sha = _commit(real, base)
     pane = _label()                         # asks `ps`: before the lock
-    anchor = (tid or gid or "") + (f"+follow-up:{prev}" if prev else "")
+    anchor = (tid or gid or "") + (f"+follow-up:{prev}" if prev else "") + ("+fast" if fast else "")      # the normal REQ of the same question is another one
     key = req_key(kind, real, anchor, question, sha)
     with store.reqs_lock():
-        found = orch_reqchain.known(real, [key, *(req_key(kind, p, anchor, question, sha) for p in repoid_now.had(real))])
+        found = (req_fast.open_normal(real, question, base and sha) if fast else None) or orch_reqchain.known(real, [key, *(req_key(kind, p, anchor, question, sha) for p in repoid_now.had(real))])
         if found is None:
             approval = orch_reqchain.approve(cfg, prev, need, words)
             now = jobs.now_iso()
@@ -104,7 +103,7 @@ def req_new(cfg, repo, kind, question, decision, goal=None, from_task=None, base
                    "history": [{"at": now, "from": None, "to": "submitted", "actor": "factory", "why": "req new",
                                 "pane": pane}],
                    "verdict": None, "override": None, "ack": None, "tasks": [], "rule_sha256": None,
-                   "analysis_sha256": None, "input": [], "follow_up_of": prev, "approval": approval, "owner": owner, "plan": plan}
+                   "analysis_sha256": None, "input": [], "follow_up_of": prev, "approval": approval, "owner": owner, "plan": plan, **({"fast": True} if fast else {})}
             store.create_req(doc)
     held = eureka_owner.owner_of(found) if found is not None else owner    # the first owner keeps a found REQ
     pane = _open_pane(cfg, real, owner=held)
@@ -190,6 +189,7 @@ def req_rule(req_id, rule_text) -> str:
     def change(d):
         if d.get("state") not in store.OPEN:
             raise OrchestratorError(f"refused: {rid} is {d.get('state')}")
+        req_fast.no_rule(rid, d)
         if d.get("rule_sha256"):
             raise OrchestratorError(f"refused: the rule of {rid} is already locked (sha256 {d['rule_sha256']})")
         store.put_text(rid, "rule.json", rule_text, locked=True)
@@ -270,7 +270,8 @@ def req_result(req_id, verdict, result_md, result_json=None, override_why=None, 
         _text(evidence, "the judgment evidence")
 
     def check(d):
-        ruled = d.get("kind") == "experiment" or d.get("rule_sha256")
+        req_fast.check_result(rid, d, verdict, result_md)
+        ruled = (d.get("kind") == "experiment" and not d.get("fast")) or d.get("rule_sha256")
         method = store.rule_defaults(_locked_rule(rid, d))["method"] if ruled else None
         if evidence is not None and method != "judgment":
             raise OrchestratorError(f"refused: --evidence is for a REQ whose rule has method judgment "

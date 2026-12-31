@@ -858,9 +858,9 @@ default: then the dialog opens as always.
 
 - **Turn it on:** `"ask_queue": "on"` in `~/.ccbridge/config.json`, then run `ccbridge ask list` once, so the panes
   learn which plans are running. `"off"` brings the dialogs back; questions already queued can still be answered.
-- **What still opens as a dialog:** the questions before a plan runs (before its first task is handed out), up to the
-  12th (later ones are queued), and those while a goal brief is drafted. Only the dialogs of repository panes 1-6 are
-  replaced.
+- **What still opens as a dialog:** the questions before a plan runs (before its first task is handed out), in rounds of
+  12 (once you have answered, the next round opens; with 12 unanswered, later ones are queued), and those while a goal
+  brief is drafted. Only the dialogs of repository panes 1-6 are replaced.
 - **Answer in the app:** "Needs you" on Home lists the open questions, the oldest first. One is open at a time: pick an
   option, write your own words, or both, and press "Send".
   The **Terminal** tab has the same form: a repository with questions moves to the top of the list, its plans box turns purple and shows how many
@@ -984,7 +984,7 @@ repo; when the limit or low memory holds one back, the Factory sees `req_eureka_
 sees them all in the board's **Eureka tab** (next to Terminal), not in the Terminal tab.
 
 **Goals and the brainstorm.** Before a new product or feature goes anywhere, the orchestrator brainstorms it with Ve:
-rounds of at most five questions, each with a recommended answer, until none of the six coverage categories
+rounds of at most 12 questions, each with a recommended answer, until none of the six coverage categories
 (functional scope, data, interaction and UX, non-functional, integration, success measurement) is Missing. Each answer
 is recorded verbatim (`ccbridge goal note`), the brief is written with `goal brief` (sections Problem, Users, Success
 criteria, Scope, Constraints, Budget, Risks and open assumptions, Coverage, Exit) and locked only with Ve's words of
@@ -994,7 +994,11 @@ line and goes straight to the Factory; a `research` goal feeds discovery REQs.
 **REQs.** `req new --repo R --kind discovery|experiment --question Q --decision D ...` (asking the same question again
 prints `existing REQ-<n>`). A discovery REQ needs a goal locked with exit `research`; an experiment needs an anchor
 (`--goal` or `--from-task`) and a `--default`, what happens if the answer is inconclusive. Budgets default to config
-`eureka_budget_sessions` (6) and `eureka_budget_usd` (20.0). Eureka takes the REQ, locks its decision rule
+`eureka_budget_sessions` (6) and `eureka_budget_usd` (20.0). `req new --fast` is for a small question that one run can
+answer: no `--kind`, anchor or `--default` needed, no locked rule, a budget of `eureka_fast_sessions` (2) and
+`eureka_fast_usd` (5.0). It may not ask for more, and where a normal REQ with the same question is open, that one is
+returned instead. Its result must have a line `Measured:`, `On:`, `Runs:` and `Unknown:`; one that turned out
+larger ends `inconclusive` with a line `Next request:`. For the others Eureka takes the REQ, locks its decision rule
 (`req rule`, once; discovery REQs may lock one too), runs the cheapest test that decides, analyses it
 (`eureka analyze REQ --runs runs.jsonl`) and answers (`req result --verdict
 adopt|adopt_conditional|reject|inconclusive`). The Factory acknowledges each finished REQ exactly once
@@ -1012,6 +1016,13 @@ stands); `tick` and `watch` abandon those of a REQ canceled earlier. `--after` t
 counts the rule declares as `looks` (up to `max_runs_per_arm`), so stopping whenever a result looks significant is
 not possible: `continue` means run more. Arms are compared on the same tasks. The analysis is deterministic, and two
 arms that are really the same (A/A) are never suggested for adoption.
+
+**The kind of a task.** `task new --kind` is required: `build`, `fix`, `docs`, `measure`, `compare`, `probe` (a cheap
+look whether something works at all) or `review`; without it the command prints the list and creates nothing. `--small`
+is a `fix` and a `--req` task a `measure` unless they say otherwise. `measure` and `compare` are Eureka's work: refused
+(exit 2, nothing created) unless the task has `--req`, `--no-req "<reason>"`, or a plan step whose decision is
+`REQ-<n>` or `no-req`; `--after` does not count. A `build`, `fix` or `docs` task whose title or checklist speaks of
+measuring gets one line that says so. The board and `task show` name the kind; tasks from before have none.
 
 **Tasks and REQs.** `task new --after REQ-3` creates a task that waits (`chờ REQ-3` in `task list`) until the Factory
 has acked REQ-3, whatever its outcome; `tick` / `watch` then queue and start it. Eureka's own runs are
@@ -1232,7 +1243,7 @@ a task; with `--allow-mac` the job holds `mac-desktop` and is refused while it i
 
 | command | does |
 |---|---|
-| `task new --repo DIR --spec F --checklist F --model NAME --model-why TEXT [--worktree auto\|yes\|no] [--hold R[,R...]] [--link P] [--set K=V] [--allow-labhand] [--allow-mac] [--allow-desktop] [--wait S]` | create + start (or queue) a task; `--allow-mac`: the labhand-mac server (this Mac's mouse, keyboard, screen) + the hold `mac-desktop` |
+| `task new --repo DIR --spec F --checklist F --kind KIND [--no-req REASON] --model NAME --model-why TEXT [--worktree auto\|yes\|no] [--hold R[,R...]] [--link P] [--set K=V] [--allow-labhand] [--allow-mac] [--allow-desktop] [--wait S]` | create + start (or queue) a task; `--kind`: what it is (see "The kind of a task"); `--allow-mac`: the labhand-mac server (this Mac's mouse, keyboard, screen) + the hold `mac-desktop` |
 | `task new --small --repo DIR --title T --do TEXT --verify CMD [--plan P --step P<n>] [--model M [--model-why T]]` | a very small change: the dossier is made for you, the local model first, then `sonnet` once (section "The short path"); it needs no model |
 | `task new ... --allow-passing P<n>[,P<n>]` | the verify lint: every checklist `verify:` runs once on the base before anything is created; one that already passes refuses the task (exit 2, nothing created) unless named here. Every `task continue` is logged in decisions.md as `continue` with its trigger (`trigger=answer #1; mode=manual; job_end_s=..; trigger_s=..; pane=..`) |
 | `task new ... --review-focus TEXT` / `--review-focus-file F` | what the reviewers of a review that starts by itself hunt for (config `next_step`) |
@@ -1511,6 +1522,7 @@ run|status|reset|ack`, config `token_audit*`. Without the plugin core keeps work
 | `log_max_per_min` / `log_max_day_bytes` / `log_keep_days` | `60` / `5000000` / `14` | `ccbridge log` (see "`ccbridge log`"): lines per writer per minute / bytes per day file, and per writer and day over all repos / days kept by `cleanup` |
 | `helpers_read` | `true` | `ccbridge read` shortens; `false`: it runs the command and shows everything |
 | `eureka_budget_sessions` / `eureka_budget_usd` | `6` / `20.0` | default budget of a REQ (see "Eureka") |
+| `eureka_fast_sessions` / `eureka_fast_usd` | `2` / `5.0` | default budget of a `req new --fast`, and the most it may ask for |
 | `term_notify` / `term_notify_idle` | `true` / `true` | macOS (Linux: `notify-send`) notifications when a Claude pane waits for you / when a repo has gone quiet; `term_notify` `false` turns both off |
 | `term_chrome` | `true` | the Terminal tab's Claude Code panes start with `--chrome` (Claude in Chrome); `true` or `false` only |
 | `pane_fullscreen` | `true` | orchestrator and Eureka panes start in Claude Code's fullscreen renderer: the input box stays at the bottom while you scroll (panes started afterwards; a `CLAUDE_CODE_NO_FLICKER` or `CLAUDE_CODE_SCROLL_SPEED` of your own wins); `false`: Claude Code chooses |

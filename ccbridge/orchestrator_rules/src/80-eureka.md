@@ -39,9 +39,9 @@ Stop at the first step that settles the question, and say which it was and why a
 ## eureka-steps
 nodes: eureka
 step: always
-Steps 3 and 4 need a locked rule before the first run. Load the rules of a step when you reach it:
+Steps 3 and 4 need a locked rule before the first run (not a `(fast)` REQ). Load a step's rules when you reach it:
 - before you design a test or a discovery: `ccbridge rules step req`;
-- before you create a test task: `ccbridge rules step spec` and `ccbridge rules step supervise`;
+- before a test task: `ccbridge rules step spec` and `ccbridge rules step supervise`;
 - before you analyse and answer: `ccbridge rules step req-done`.
 
 ## eureka-budget
@@ -69,6 +69,14 @@ step: req
 Before any test write `rule.json` and lock it with `ccbridge req rule <REQ> --file rule.json`. Fields: `method` (`stats` or `judgment`), `primary {metric, direction lower|higher, min_effect}`, `guardrails [{metric, direction, max_regression}]`, `min_runs_per_arm`, `max_runs_per_arm`, `looks` (the run counts at which you analyse), `arms` (at least 2), `baseline_arm`, `confidence`, `seed`, `task_set`, `hypotheses [{id, text, kept, why}]`.
 - A locked rule is never edited. If it is wrong, `ccbridge req cancel <REQ> --why "..."` and say what a new REQ should ask.
 - For a threshold, size, timeout or count, at least one arm lies past the target or past a guardrail. If the REQ's arms do not, ask before you lock, or add arms that do.
+
+## fast-req
+nodes: eureka
+step: req
+`ccbridge req show` marks a small question `(fast)`. Take it like any other, with these steps left out: no `rule.json`, no `options.md`, no A/A run, no second task that computes again, no `eureka analyze`.
+- Use the cheapest step of the ladder; if it needs a run, make one `--req` task.
+- Answer with `ccbridge req result <REQ> --verdict <verdict> --file result.md`: the answer in a few sentences, then one line each for `Measured:` (what, with the numbers), `On:` (commit, machine, data), `Runs:` (how often) and `Unknown:` (what stays open).
+- Does it need several arms, a threshold or more budget? Then it is no fast question: answer `inconclusive` with what you have and add `Next request:` with the question of the normal REQ to file.
 
 ## discovery-work
 nodes: eureka

@@ -14,7 +14,7 @@ from .orch_base import (
     refuse_inside_worker, refuse_mac_access, run_steps, setup_step, write_graph)
 from .orch_finish import backups_in, is_wired
 from .untrusted import auto_log, kept_on_failure
-from . import askq_phase, desk, eureka_pane, labcheck, localmodel, names_store, orch_labback, orch_person, orch_problems, orch_reqtasks, orch_trigger, queue_round, store_routes, testenv_broker, watch_round, worktree
+from . import askq_phase, desk, eureka_pane, labcheck, localmodel, names_store, orch_labback, orch_person, orch_problems, orch_reqtasks, orch_trigger, queue_round, store_routes, task_kinds, testenv_broker, watch_round, worktree
 
 
 # --- Mast: only through the plugin (`ext`, `untrusted`), FAIL CLOSED -------------------------------------------
@@ -40,7 +40,7 @@ def _mast_hook(why, name, *a):
 def create_task(cfg, repo, title, spec_text, checklist_text, worktree_mode="auto", links=(), model="",
                 mode=None, sets=(), allow_labhand=False, window=True, holds=(), task_id=None, extra=None,
                 allow_mac=False, mast_policy=None, plan=None, chrome=None, req=None, after=None, base=None,
-                mast_auto=None, start=True, no_ab=False, model_why=""):
+                mast_auto=None, start=True, no_ab=False, model_why="", kind=None, no_req=None):
     """-> (task, list of lines describing what happened). `holds`: the exclusive resources its jobs hold.
     `allow_mac`: setup-project --allow-mac (the labhand-mac server); implies the hold `mac-desktop`.
     `task_id` / `extra`: an exact task id and extra task.json fields (a token-audit follow-up). `plan`: its plan's id.
@@ -48,7 +48,7 @@ def create_task(cfg, repo, title, spec_text, checklist_text, worktree_mode="auto
     `mast_auto`: the automatic Mast decision (`untrusted.auto_decide`), kept in task.json and logged in decisions.md.
     `req` / `after` / `base`: `task new --req / --after / --base` (`orch_reqtasks.on_create`).
     `start=False`: status `held` (no job, no queue place): `tick` never starts it, only `task continue` does.
-    `no_ab`: `--no-ab`, never an arm of an A/B experiment (`ab_experiments`, off by default). `model_why`: `model_table.stored`."""
+    `no_ab`: `--no-ab`, never an arm of an A/B experiment (`ab_experiments`, off by default). `model_why`: `model_table.stored`. `kind`, `no_req`: `task_kinds.fields`."""
     refuse_inside_worker()
     if start:
         stopall.refuse()         # Stop all: no task starts (nothing is created) until Restart all
@@ -93,7 +93,7 @@ def create_task(cfg, repo, title, spec_text, checklist_text, worktree_mode="auto
         t = tasks.new_task(title, task_id=task_id, repo=top, mode="beacon", permission_mode=mode, worktree=use_wt, model=model, model_why=model_table.stored(cfg, asked, model, model_why, ab_all, extra),
                            sets=list(sets or []), allow_labhand=allow_labhand, draft=True, allow_mac=allow_mac, holds=holds, **resources.given(holds), mast=mast_info,
                            want_chrome=chrome, **with_share(cfg, extra, mast=mast_info, allow_labhand=allow_labhand, holds=holds, want_chrome=chrome, model=model), **({"plan": plan} if plan else {}),
-                           **({"mast_auto": mast_auto} if mast_auto else {}), **ab_experiment.fields(ab_all))
+                           **({"mast_auto": mast_auto} if mast_auto else {}), **ab_experiment.fields(ab_all), **task_kinds.fields(kind, no_req, req, extra))
         if use_wt or t.draft is None:       # else (store on) held until a pane can see the task
             guard.close()
         wt, branch, made = os.path.join(config.expand(cfg["worktrees_dir"]), t.id), f"ccbridge/{t.id}", []

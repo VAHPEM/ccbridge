@@ -17,7 +17,7 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import detach  # noqa: E402
 import store_both  # noqa: E402
-from model_args import named  # noqa: E402
+from model_args import KIND, named  # noqa: E402
 from test_eureka_tasks import EurekaBase  # noqa: E402
 from test_tasks import ROOT  # noqa: E402
 
@@ -51,7 +51,9 @@ class TestAb(EurekaBase):
         """As typed while an experiment that is on sets the model of this task; else with a model like every other test."""
         sets = [a for a in argv if a.startswith("max_session_context_tokens=")]
         on = [x for x in ab_experiment.experiments(config.load()) if x.get("enabled") and ab_experiment.sets_model(x)]
-        return argv if on and not sets and not {"--no-ab", "--req", "--after", "--model"} & set(argv) else named(argv)
+        if on and not sets and not {"--no-ab", "--req", "--after", "--model"} & set(argv):
+            return [*argv[:2], *KIND, *argv[2:]] if argv[:2] == ["task", "new"] and "--kind" not in argv else argv
+        return named(argv)
 
     def only(self, arm):
         """Switch the experiment on with `arm` as its next draw (a block state whose only draw left is `arm`)."""

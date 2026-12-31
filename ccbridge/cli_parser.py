@@ -2,7 +2,7 @@
 """The argparse parser of every command; each command's handler lives in its group module."""
 import argparse
 
-from . import __version__, apikey, billing, cli_ab, cli_account, cli_approval, cli_ask, cli_factory, cli_find, cli_log, cli_merge, cli_names, cli_next, cli_orch, cli_parser_overview, cli_people, cli_read, cli_reader, cli_rules, cli_store, cli_test, desk, ext, model_table, orch_vlint, orchestrator, small_path, untrusted
+from . import __version__, apikey, billing, cli_ab, cli_account, cli_approval, cli_ask, cli_factory, cli_find, cli_log, cli_merge, cli_names, cli_next, cli_orch, cli_parser_overview, cli_people, cli_read, cli_reader, cli_rules, cli_store, cli_test, desk, ext, model_table, orch_vlint, orchestrator, small_path, task_kinds, untrusted
 from .cli_admin import cmd_cleanup, cmd_config, cmd_doctor, cmd_window_internal
 from .cli_parser_eureka import add_eureka_parsers, add_task_req_args
 from .cli_app import app_parser
@@ -106,7 +106,7 @@ def build_parser():
                         "the task is queued while another task's live job holds one")
     add_step_args(p)
     add_task_req_args(p)
-    orch_vlint.add_args(p)
+    orch_vlint.add_args(p), task_kinds.add_args(p)
     p.add_argument("--chrome", action=argparse.BooleanOptionalAction, help="browser for its workers (default: config worker_chrome; lab never)")
     billing.add_arg(p, "its jobs")
     p.add_argument("--no-window", action="store_true")

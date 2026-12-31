@@ -734,5 +734,52 @@ class EurekaPaneForcesWorktree(EurekaBase):
             self.run_cli("wait", job.id)
 
 
+class KindTests(EurekaBase):
+    """`task new --kind`, in the command (`ccbridge/task_kinds.py`)."""
+
+    @staticmethod
+    def fill(argv):
+        return argv                 # as typed: `named` would add a kind
+
+    def new(self, *more, check=True):
+        return super().new("--model", "opus", "--model-why", "a test that needs a job", *more, check=check)
+
+    def everything(self):
+        """Every file a refusal could leave behind: folders, worktrees, plan links, the queue."""
+        return sorted((str(p), p.stat().st_size) for p in self.home.rglob("*") if p.is_file() and p.suffix != ".lock"
+                      and p.name != "config.json")
+
+    def test_refused_leaves_nothing(self):
+        rid = self.ok("req", "new", "--fast", "--repo", self.repo, "--title", "t", "--question", "How fast?", "--decision", "d").split()[0]
+        before, trees = self.everything(), git("worktree", "list", cwd=self.repo)
+        for more, says in (((), "--kind is missing"), (("--kind", "nonsense"), "there is no such kind"), (("--kind", "measure"), "--no-req"),
+                           (("--kind", "compare", "--after", rid), "--no-req"), (("--kind", "measure", "--no-req", "short"), "--no-req"),
+                           (("--kind", "build", "--no-req", "Ve chose the value already"), "--no-req")):
+            code, _out, err = self.new(*more, check=False)
+            self.assertEqual((code, self.newest()), (2, None), more)
+            self.assertIn(says, err)
+        self.assertEqual((self.everything(), git("worktree", "list", cwd=self.repo)), (before, trees))
+        self.assertEqual(store.read_req(rid)["blocks"], [])
+
+    def test_kind_is_stored_shown_and_only_hinted_at(self):
+        why = "Ve chose the value, this only confirms it"
+        _c, out, _e = self.new("--kind", "measure", "--no-req", why)
+        t = self.newest()
+        self.assertEqual((t.data["kind"], t.data["no_req"]), ("measure", why))
+        self.assertNotIn("note: kind", out)
+        self.assertIn(f"kind measure · no REQ: {why}", self.ok("task", "show", t.id))
+        self.assertIn(" · measure", self.ok("board"))
+        _c, out, _e = self.new("--kind", "build", "--title", "Compare two caches")
+        self.assertIn("note: kind build, but its title or checklist says compare", out)
+        self.assertEqual(self.newest().data["kind"], "build")
+
+    def test_a_fast_req_runs_a_task_without_a_rule(self):
+        rid = self.ok("req", "new", "--fast", "--repo", self.repo, "--title", "t", "--question", "How fast?", "--decision", "d").split()[0]
+        self.ok("req", "take", rid)
+        self.new("--req", rid)
+        t = self.newest()
+        self.assertEqual((t.data["req"], t.data["kind"], store.read_req(rid)["tasks"]), (rid, "measure", [t.id]))
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -70,7 +70,7 @@ BLOCKS = (
     ("reviewer", "always", "reviewer-stance code-review findings-contract spec-review acceptance-review"),
     ("eureka", "always",
      "eureka-job eureka-limits eureka-loop evidence-ladder eureka-steps eureka-budget eureka-waiting eureka-economy"),
-    ("eureka", "req", "lock-rule discovery-work not-feasible"),
+    ("eureka", "req", "lock-rule fast-req discovery-work not-feasible"),
     ("eureka", "supervise", "test-tasks"),
     ("eureka", "req-done", "analyse-answer discovery-result"),
     ("reader", "always", "reader-guards reader-work reader-answer"),)

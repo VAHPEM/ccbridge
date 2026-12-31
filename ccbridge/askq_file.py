@@ -3,7 +3,7 @@
 
 Standard library only, nothing of ccbridge: `termhook` loads this file by its path (`-I`); `askq` imports it. Under
 `<home>/askq/`: `Q<n>.json` one question (written whole: temporary file, fsync, rename) | `counter.json` {"last"} the last
-number given | `pane-<pane dir's name>.json` {"count": dialog questions since `made`, "made", "phase": the last one known,
+number given | `pane-<pane dir's name>.json` {"unanswered": [text] of its dialog questions, "made", "phase": the last one known,
 "new_at": when `ask new` last stored one} | `phase.json` (`askq_phase`): the plans and goals the hook tells the phase from.
 All but the last are changed under the flock `queue.lock`, and everything behind the freeze of `ccbridge store import`: a
 hook that meets it lets the dialog open. `<pane dir>/askq-why.json` {"at", "why"}: why one opened though the queue is on.
@@ -12,7 +12,7 @@ hook that meets it lets the dialog open. `<pane dir>/askq-why.json` {"at", "why"
 gives the hook 10 s and opens the dialog when it takes longer. Every question of the card is on disk before the refusal is
 printed. Whatever fails before that removes them again, and the dialog opens as if there were no queue. A hook killed
 between the two leaves both: PostToolUse (`opened`) then withdraws the entries, as for any waiting question a dialog asked again.
-**The phase** (`phase`): "goal" (an own drafting goal brief: dialog, no cap), "upfront" (dialog up to the `CAP`th question) or "running" (queue)."""
+**The phase** (`phase`): "goal" (an own drafting brief: dialog, no cap), "upfront" (dialog, `CAP` a round: what Ve answers leaves `unanswered`) or "running" (queue)."""
 import contextlib
 import fcntl
 import json
@@ -21,7 +21,7 @@ import re
 import time
 
 LIMIT_S = 3.0
-CAP = 12                               # questions, not cards
+CAP = 12                               # questions, not cards, that may wait in dialogs before the first task
 GOAL, UPFRONT, RUNNING = "goal", "upfront", "running"
 OPEN, ANSWERED, TAKEN, WITHDRAWN = "open", "answered", "taken", "withdrawn"
 QID = re.compile(r"Q[1-9]\d{0,8}")
@@ -81,8 +81,7 @@ def write(path, doc):
     try:
         fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
         with open(fd, "w", encoding="utf-8", errors="backslashreplace") as fh:
-            json.dump(doc, fh, indent=1, ensure_ascii=False)
-            fh.write("\n")
+            fh.write(json.dumps(doc, indent=1, ensure_ascii=False) + "\n")
             fh.flush()
             os.fsync(fh.fileno())
         os.replace(tmp, path)
@@ -265,9 +264,8 @@ def who(d, person="ve"):
     if type(n) is not int or not 1 <= n <= 6 or not isinstance(repo, str) or not repo \
             or os.path.exists(os.path.join(str(d), "role.json")):
         return None
-    real = os.path.realpath(repo)
-    name = f"{os.path.basename(real) or real}/p{n}"
-    return (name if person == "ve" else f"{person}:{name}"), real, n
+    real, whose = os.path.realpath(repo), "" if person == "ve" else f"{person}:"
+    return f"{whose}{os.path.basename(real) or real}/p{n}", real, n
 
 
 def _state(home):
@@ -299,8 +297,7 @@ def phase(doc, me, repo):
 
 
 def look(home, d, until=None):
-    """-> {"me", "repo", "pane", "phase" (None: not known), "plan", "count", "doc": the pane's file, "why"}; None: no pane
-    that asks Ve."""
+    """-> {"me", "repo", "pane", "phase" (None: not known), "plan", "doc": the pane's file, "why"}; None: no pane that asks Ve."""
     why, state = "", None
     try:
         state = _state(home)
@@ -310,24 +307,30 @@ def look(home, d, until=None):
     hit = who(d, str((state or {}).get("person") or "ve"))
     if not hit:
         return None
-    me, repo, n = hit
-    doc = _pane(home, d)
+    (me, repo, n), doc = hit, _pane(home, d)
     if state is None:                                  # the last phase known holds
         ph = doc.get("phase") if doc.get("phase") in (GOAL, UPFRONT, RUNNING) else None
         me, plan = doc.get("me") or me, doc.get("plan") or ""
     else:
         ph, plan = phase(state, me, repo)
         made = state["made"].get(me)
-        if made and made != doc.get("made"):           # a plan or goal of its own is new since: the count starts again
-            doc = dict(doc, count=0, made=made)
-    count = doc.get("count") if type(doc.get("count")) is int else 0
-    doc = dict(doc, count=count, me=me, plan=plan, **({"phase": ph} if ph else {}))
-    return {"me": me, "repo": repo, "pane": n, "phase": ph, "plan": plan, "count": count, "doc": doc, "why": why}
+        if made and made != doc.get("made"):           # a plan or goal of its own is new since: the round starts again
+            doc = dict(doc, unanswered=[], made=made)
+    if not isinstance(doc.get("unanswered"), list):    # a file of before: only their number. "" is no question's text
+        doc = dict(doc, unanswered=[""] * min(CAP, doc["count"] if type(doc.get("count")) is int else 0))
+    doc = dict(doc, me=me, plan=plan, **({"phase": ph} if ph else {}))
+    return {"me": me, "repo": repo, "pane": n, "phase": ph, "plan": plan, "doc": doc, "why": why}
 
 
 def queues(at, n=1):
     """Do `n` more questions of the pane `at` (`look`) go into the queue?"""
-    return at["phase"] == RUNNING or at["phase"] == UPFRONT and at["count"] + n > CAP
+    return at["phase"] == RUNNING or at["phase"] == UPFRONT and n > 0 and len(at["doc"]["unanswered"]) + n > CAP
+
+
+def _texts(card):
+    """The questions of `card` as `unanswered` keeps them, each once."""
+    return list(dict.fromkeys(_line(q["question"], None) for q in card
+                              if isinstance(q, dict) and isinstance(q.get("question"), str) and q["question"].strip()))
 
 
 # --- termhook's side: none of these raises --------------------------------------------------------------------------
@@ -350,8 +353,9 @@ def refuse(d, payload, out=1):
             at = look(home, d, until)
             if at is None:
                 return False
-            if at["phase"] is None or not queues(at, len(card)):
-                write(pane_file(home, d), dict(at["doc"], count=at["count"] + len(card)))
+            new = [t for t in _texts(card) if t not in at["doc"]["unanswered"]]      # one asked again has its place already
+            if at["phase"] is None or not queues(at, len(new)):
+                write(pane_file(home, d), dict(at["doc"], unanswered=at["doc"]["unanswered"] + new))
                 if at["why"]:
                     _why(d, at["why"])
                 return False
@@ -359,12 +363,10 @@ def refuse(d, payload, out=1):
                               asked_by=at["me"], call=str(payload.get("tool_use_id") or ""))
             try:
                 write(pane_file(home, d), at["doc"])
-                names = list(dict.fromkeys(e["id"] for e in got))
-                known = [e["id"] for e in got if e["state"] == ANSWERED]
-                more = "".join(f" {q} has an answer already: run `ccbridge ask take {q}`." for q in dict.fromkeys(known))
-                line = json.dumps({"hookSpecificOutput": {
-                    "hookEventName": "PreToolUse", "permissionDecision": "deny",
-                    "permissionDecisionReason": DENY % (", ".join(names), more)}}).encode() + b"\n"
+                state = {e["id"]: e["state"] for e in got}
+                more = "".join(f" {q} has an answer already: run `ccbridge ask take {q}`." for q in state if state[q] == ANSWERED)
+                line = json.dumps({"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny",
+                                   "permissionDecisionReason": DENY % (", ".join(state), more)}}).encode() + b"\n"
                 in_time(until)
                 if os.write(out, line) != len(line):
                     raise OSError("the refusal was not printed whole")
@@ -377,15 +379,11 @@ def refuse(d, payload, out=1):
         return False
 
 
-def _asked_here(home, d, payload, until):
-    """The questions of the card in `payload` as `_same` compares them; without one that no entry can hold."""
-    doc = payload.get("tool_input")
-    card, out = doc.get("questions") if isinstance(doc, dict) else None, []
-    at = look(home, d, until) if isinstance(card, list) and card else None
+def _asked_here(at, card):
+    """The questions of `card`, of the pane `at`, as `_same` compares them; without one that no entry can hold."""
     for q in card if at else ():
         with contextlib.suppress(ValueError):
-            out.append(dict(clean(q), plan=at["plan"], repo=at["repo"], asked_by=at["me"]))
-    return out
+            yield dict(clean(q), plan=at["plan"], repo=at["repo"], asked_by=at["me"])
 
 
 def _answered(payload, text):
@@ -404,20 +402,23 @@ def _answered(payload, text):
 
 
 def opened(d, payload):
-    """PostToolUse AskUserQuestion: this card's dialog has ended. Of the questions Ve answered in it (`_answered`), withdrawn are
-    the open entries of the same call (the hook was killed before its refusal counted) and those stored earlier (`_same`)."""
-    home, call = home_of(d), payload.get("tool_use_id")
+    """PostToolUse AskUserQuestion: this card's dialog has ended. The questions Ve answered in it (`_answered`) leave `unanswered`; withdrawn
+    are their open entries of the same call (the hook was killed before its refusal counted) and those stored earlier (`_same`)."""
+    home, call, until = home_of(d), payload.get("tool_use_id"), time.monotonic() + LIMIT_S
     try:
         if not os.path.isdir(root(home)):
             return
-        until = time.monotonic() + LIMIT_S
         with unfrozen(home, until), locked(home, until):
-            card = _asked_here(home, d, payload, until)
+            card = payload["tool_input"].get("questions") if isinstance(payload.get("tool_input"), dict) else None
+            at = look(home, d, until) if isinstance(card, list) and card else None
             for e in entries(home, until):
                 own = isinstance(call, str) and call and e.get("call") == call
-                if e.get("state") == OPEN and (own or any(_same(e, q) for q in card)) and _answered(payload, e.get("text")):
+                if e.get("state") == OPEN and (own or any(_same(e, q) for q in _asked_here(at, card))) and _answered(payload, e.get("text")):
                     write(path_of(home, e["id"]), dict(e, state=WITHDRAWN, why="its dialog opened after all" if own else
                                                        "Ve answered the same question in a dialog"))
+            if at and at["doc"]["unanswered"]:
+                write(pane_file(home, d), dict(at["doc"], unanswered=[t for t in at["doc"]["unanswered"]
+                                                                      if t not in _texts(card) or not _answered(payload, t)]))
     except Exception as e:  # noqa: BLE001 - the hook never fails a turn
         _why(d, f"{type(e).__name__}: {e}")
 
@@ -443,8 +444,7 @@ def stored_since(d, ts):
 def waiting(d, names):
     """{id: its entry} of those among `names` that stand in the queue of pane dir `d`'s home without a taken answer."""
     try:
-        home = home_of(d)
-        found = {q: read(path_of(home, q)) or {} for q in names}
+        found = {q: read(path_of(home_of(d), q)) or {} for q in names}
         return {q: e for q, e in found.items() if e.get("state") in (OPEN, ANSWERED)}
     except Exception:  # noqa: BLE001 - the message is judged whole
         return {}

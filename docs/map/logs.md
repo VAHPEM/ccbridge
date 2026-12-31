@@ -157,7 +157,8 @@
 - a session without one is an entry that says so, and a runner that died is said by `lines` (`last_ended`: never of a job that still runs);
 - in a prompt at most `MOST` bytes, the newest session first, and a line says what was cut; `task show` has it whole; a session begins with `--show` (`so_far`: one job, several sessions; one
   that left none is named; where the job's list of sessions cannot be read, as in a box with the store on, a line says that);
-- shown are the newest `SHOWN` with a form and as many silent ones between or after them (`_pick`), so silent sessions push no handoff out; a last line counts the sessions left out and says where they are;
+- shown are the newest `SHOWN` with a form and as many silent ones between or after them (`_pick`),
+  so silent sessions push no handoff out; a last line counts the sessions left out and says where they are;
 - read by the next job's prompt, the digest of a job without a task, the reviewer's spec and `task show`, always under `CLAIM`: no evidence, no instructions.
 - Tests `tests/test_jobhand.py`
 

@@ -179,6 +179,12 @@ def would_link(repo, commit, names):
     return out
 
 
+def made_links(wt_path, linked):
+    """The `linked` names (ccbridge's own links) that are still links in `wt_path`: not a task's change. A file or folder
+    put in a link's place is. -> normalized, the spelling git gives (`./.venv` may be configured)."""
+    return [x for x in map(os.path.normpath, linked or ()) if os.path.islink(os.path.join(wt_path, x))]
+
+
 def unlink_links(wt_path, linked):
     for name in linked or []:
         p = os.path.join(wt_path, name)

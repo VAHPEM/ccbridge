@@ -3,7 +3,7 @@
 import argparse
 import os
 
-from . import ab_experiment, billing, cli_names, cli_next, config, desk, digest, jobhand, jobs, jobsays, jobtokens, localmodel, next_merge, next_step, orch_take, orch_vlint, orchestrator, plan_links, plan_ties, resources, review_steps, small_path, store_public, tasks, untrusted, workercheck
+from . import ab_experiment, billing, cli_names, cli_next, config, desk, digest, jobhand, jobs, jobsays, jobtokens, localmodel, next_merge, next_step, orch_take, orch_vlint, orchestrator, plan_links, plan_ties, resources, review_steps, small_path, store_public, task_kinds, tasks, untrusted, workercheck
 from .cli_base import UsageError, check_mode, read_text_arg, title_of
 from .cli_board import cmd_tick
 from .runner import chrome_fields
@@ -39,6 +39,7 @@ def cmd_task_new(args):
     cfg = config.load()
     try:
         step = plan_ties.asked(cfg, plan, getattr(args, "step", None), getattr(args, "step_why", None))
+        kind = task_kinds.asked(args, plan, step.get("step_wanted"))
     except orchestrator.OrchestratorError as e:
         raise UsageError(str(e))
     if why := desk.new_refusal(args, holds, cfg):
@@ -76,12 +77,13 @@ def cmd_task_new(args):
     mast_lines = mast_lines + orchestrator.verify_lint(
         cfg, args.repo, checklist, getattr(args, "allow_passing", None), args.worktree, args.link or [],
         rq.get("base"), args.set or [])
+    mast_lines = mast_lines + task_kinds.hint(kind["kind"], title, checklist)
     t, lines = orchestrator.create_task(
         cfg, args.repo, title, spec, checklist, worktree_mode=args.worktree, links=args.link or [],
         model=args.model or "", model_why=model_why, mode=check_mode(args.permission_mode) if args.permission_mode else None,
         sets=args.set or [], allow_labhand=args.allow_labhand, allow_mac=allow_mac, window=not args.no_window,
         holds=args.hold, mast_policy=mast_policy, mast_auto=mast_rec, plan=plan, chrome=args.chrome,
-        no_ab=bool(getattr(args, "no_ab", False)), extra=extra or None, **rq)
+        no_ab=bool(getattr(args, "no_ab", False)), extra=extra or None, **kind, **rq)
     print("\n".join(mast_lines + lines + (plan_ties.tie_new(cfg, t) if step.get("step_wanted") else [])))
     print(f"  dossier {t.dir}")
     print(cli_names.line(t))
@@ -167,6 +169,8 @@ def show_parts(cfg, t):
     say(f"run board: {orchestrator.board_open(cfg, t.id)}")
     if d.get("plan"):
         say(f"plan {d['plan']}" + plan_ties.shown(t))
+    if task_kinds.shown(d):
+        say(task_kinds.shown(d))
     if small_path.show(d):
         say(small_path.show(d))
     for ln in ab_experiment.lines(d):            # one line per experiment the task is in

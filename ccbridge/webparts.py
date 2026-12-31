@@ -10,7 +10,7 @@ import re
 import threading
 import time
 
-from . import boardrows, config, desk, model_table, names, plan_links, repoid, repoid_now, small_path, termalias, webcache, webread
+from . import boardrows, config, desk, model_table, names, plan_links, repoid, repoid_now, small_path, task_kinds, termalias, webcache, webread
 from .webread import _list, _str
 
 RUN_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}")
@@ -103,6 +103,7 @@ def labels(d, kind):
     out = [] if kind == "plan" else ["worktree" if d.get("worktree") else "checkout"]
     out += [name for key, name in (("allow_labhand", "labhand"), ("mast", "mast"), ("allow_mac", "mac")) if d.get(key)]
     out += [desk.mark(d)] if desk.given(d) else []
+    out += [task_kinds.of(d)] if kind != "plan" and task_kinds.of(d) else []
     out += ["small"] if small_path.is_small(d) else []
     return out
 

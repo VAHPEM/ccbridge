@@ -17,7 +17,7 @@ from pathlib import Path
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from model_args import GIVEN  # noqa: E402
+from model_args import GIVEN, KIND  # noqa: E402
 from test_ccbridge import ROOT  # noqa: E402
 from test_tasks import TaskBase  # noqa: E402
 
@@ -505,7 +505,7 @@ class TestResourceRace(ResBase):
         procs = []
         for _ in range(2):
             procs.append(subprocess.Popen(
-                [*DETACH, sys.executable, "-m", "ccbridge", "task", "new", *GIVEN, "--repo", str(self.dir()), "--spec", str(self.spec),
+                [*DETACH, sys.executable, "-m", "ccbridge", "task", "new", *KIND, *GIVEN, "--repo", str(self.dir()), "--spec", str(self.spec),
                  "--checklist", str(self.ck), "--hold", R, *NO_MAST], env=env, cwd=str(self.tmp), stdout=subprocess.PIPE,
                 stderr=subprocess.PIPE, text=True))
         pids = sorted(str(_real(p, self.tmp)) for p in procs)

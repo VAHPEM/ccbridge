@@ -125,8 +125,8 @@
       }
       /** What is no question of the queue: its text, the command to copy, the link. `more`: buttons in front. */
       function plainRow(x, ago, more) {
-        const cmd = str(x.command);
-        const t = add(el("div", "hmin"), attr(el("div", "hclamp hstrong", x.title), { title: x.title }), el("small", null, str(x.why) + ago), cmd ? attr(el("code", null, cmd), { title: cmd }) : null);
+        const cmd = str(x.command), code = cmd || str(x.refused);     // `refused`: a call that Claude Code refused in a pane, to read only
+        const t = add(el("div", "hmin"), attr(el("div", "hclamp hstrong", x.title), { title: x.title }), el("small", null, str(x.why) + ago), code ? attr(el("code", null, code), { title: code }) : null);
         const acts = add(el("div", "hacts"), ...(more || []));
         if (cmd) acts.append(button("hbtn", V.copied && V.copied.id === x.id ? V.copied.word : "Copy command", "c:" + x.id, () => copy(x.id, cmd)));
         if (safeHref(x.link)) {
@@ -162,10 +162,12 @@
       }
       const row = (x, open, now, more) => (isObj(x.ask) ? askRow(x, x === open, agoOf(x, now)) : plainRow(x, agoOf(x, now), more));
       const said = () => (A.said ? attr(el("div", "hnone", A.said), { role: "status" }) : null);
+      /** What the board said to another button of this place. */
+      const say = (text) => { A.said = text; A.from = v.place ? v.place() : null; news(); };
       /** What a drawing depends on besides the rows' own content. */
       const sig = (rows, open, now) => [V.copied, A.said, A.sending, open && open.id, rows.map((x) => agoOf(x, now))];
       views.push({ forms: V.forms, paint: v.paint, again: v.again });
-      return { left, pick, row, said, sig, composing: () => V.composing };
+      return { left, pick, row, said, say, sig, composing: () => V.composing };
     }
 
     /** Ve's questions of runs.json's `needs` whose answer was not sent here. */

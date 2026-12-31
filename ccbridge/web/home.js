@@ -214,11 +214,19 @@
       const n = rows.filter((x) => x.kind === "decision").length, a = rows.filter((x) => str(x.kind).startsWith("account_")).length, w = rows.length - n - a;
       P.needs.note.textContent = [n ? n + (n === 1 ? " question" : " questions") : "", w ? w + (w === 1 ? " pane" : " panes") : "", a ? a + (a === 1 ? " account" : " accounts") : ""].filter(Boolean).join(", ");
       part("needs", P.needs.body, [!S.home, S.homeErr && !S.home, rows, Q.sig(rows, open, now)], () => [Q.said()].concat(!S.home ? [S.homeErr ? none("The board could not read what waits for you. It tries again.") : wait()] : !rows.length ? [none("Nothing waits for you.")]
-        : rows.map((x) => Q.row(x, open, now, (x.kind === "account_limit" && asker ? M.list(x.accounts) : []).filter((o) => isObj(o) && str(o.name) && o.at_limit !== true).map((o) => useButton(x, o.name))))));
+        : rows.map((x) => Q.row(x, open, now, buttonsOf(x)))));
     }
     /** "Use work" on an account at its limit (accounts.js). Its dialog stands on the body: a poll does not redraw it. */
     const asker = env.accounts ? env.accounts.asker({ doc, api: env.accountsApi, onDone: () => again("home"), buttons: () => P.needs.body.querySelectorAll(".hbtn") }) : null;
     const useButton = (x, name) => asker.on(keyed(attr(el("button", "hbtn", "Use " + name), { type: "button", "aria-haspopup": "dialog" }), "u:" + name + ":" + x.id), name, M.list(x.repositories));
+    const buttonsOf = (x) => (x.kind === "account_limit" && asker ? M.list(x.accounts) : []).filter((o) => isObj(o) && str(o.name) && o.at_limit !== true).map((o) => useButton(x, o.name))
+      .concat(isObj(x.dismiss) && env.accountsApi ? [dismissButton(x)] : []);
+    /** A call that Claude Code refused in a pane (termrefused.py): Ve has seen it. */
+    function dismissButton(x) {
+      const b = keyed(attr(el("button", "hbtn", "Dismiss"), { type: "button" }), "d:" + x.id), end = (said) => { b.disabled = false; Q.say(said); again("home"); };
+      b.addEventListener("click", () => { b.disabled = true; env.accountsApi("POST", "/api/term/refused", x.dismiss).then(() => end(""), (e) => end("Not dismissed: " + ((e && e.message) || "no answer") + ".")); });
+      return b;
+    }
     function paintDone(now) {
       const rows = S.home ? M.list(S.home.just_finished) : [];
       P.done.note.textContent = rows.length ? rows.length + " in 24 h" : "";

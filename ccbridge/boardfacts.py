@@ -8,8 +8,9 @@ shapes below are the contract. Every time is a unix time in seconds or None; eve
                    total, link, asks (its open questions, `webask`), tasks: [TASK]}: "needs_you" only when nothing else of it can go on
   TASK             {id (None: a step nobody started), ref ("T2" / "S5"), title, state (`STATES`), why, link, started,
                    finished, bars: [[start, end or None (runs), "work" / "review"]] of the last 7 days}, in the plan's order
-`needs_you()`      [{id, kind ("decision" / "pane": also one of `termsilent.needs`), title, why, since, link, action, command (to copy) or None, plan, a "decision" also term_key (`webask.term_key`),
+`needs_you()`      [{id, kind ("decision" / "pane": also one of `termsilent.needs` / `termrefused.needs`), title, why, since, link, action, command (to copy) or None, plan, a "decision" also term_key (`webask.term_key`),
                    ask: a question of the queue, answered in place (`webask`): {id, header, options, multi, parks, broken}, else None}]
+                   A call that Claude Code refused in a pane (`termrefused`) also has `refused` (the call) and `dismiss` (the POST's body)
                    With a second Claude account also (`accountlimit.items`), each with `account` (its name) and `repositories`:
                    kind "account_limit": [{name, path, panes, jobs}] that wait on it, `until` (None: `resets` says "reset time not
                    known"), `accounts`: the others [{name, at_limit: True, False, None ("not known")}]; kind "account_broken": [path]
@@ -356,8 +357,8 @@ class Facts:
                                 + ("it asks for a permission" if w["kind"] == "permission" else "it asked a question"),
                                 "since": ts_of(w["at"]), "link": f"#/terminal/{key}/{n}" if own else f"#/eureka/{key}",
                                 "action": "Answer", "command": None, "plan": None, "ask": None})
-        from . import termsilent
-        return out + termsilent.needs(person) + accountlimit.items(self, person)
+        from . import termrefused, termsilent
+        return out + termsilent.needs(person) + termrefused.needs(person) + accountlimit.items(self, person)
 
     def just_finished(self):
         out = []

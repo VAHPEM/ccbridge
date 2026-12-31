@@ -246,6 +246,46 @@ parent-session markers and adds `CCBRIDGE_TERM_PANE` (a label: no secret goes in
 exemption in `refuse_inside_worker` is by process ancestry, see the invariants). `ccbridge term prompt REPO [--pane N]` prints the generated instructions;
 `term argv REPO PANE [--fresh]` the argv / cwd and env key names (never values). Details: the file map row.
 
+### A refused call of a pane (`termrefused`)
+A tool call that Claude Code refuses in a pane 1-6 or a Eureka (auto mode, a deny rule, a hook) is one item of Home's "Needs you".
+
+**Measured** with Claude Code 2.1.358 on 31 Dec 2026, in **print mode** (`-p`, scratch repositories, every hook event logged). A deny rule and a hook
+were **not measured in an interactive pane**; of auto mode one entry of a real pane's transcript was read, with the same `toolDenialKind`.
+
+| refused by | hook events with the call's `tool_use_id` | `toolDenialKind` in the transcript |
+|---|---|---|
+| auto mode (a `hard_deny` rule) | PreToolUse, PermissionDenied (0.05 s after the refusal), PostToolBatch (0.08 s) | `automode-blocked` |
+| a `permissions.deny` rule | PreToolUse, PostToolBatch (9.4 s: at the end of the message's batch) | `permission-rule` |
+| a deny rule on an agent type (`Agent(Explore)`) | PreToolUse, PostToolUseFailure, PostToolBatch | none |
+| a PreToolUse hook (JSON `deny`, or exit 2) | PreToolUse, PostToolBatch | `permission-rule` too |
+
+- None of them fires PermissionRequest, and only the agent-type rule fires PostToolUseFailure. Otherwise that event is a call that ran and failed; it has
+  no `toolDenialKind` either.
+- PermissionDenied: `tool_name`, `tool_input`, `tool_use_id`, `reason`. PostToolBatch: `tool_calls`, each `tool_name`, `tool_input`, `tool_use_id` and
+  `tool_response`. No field there says "refused", only the text: `Permission for this action was denied by the Claude Code auto mode classifier. Reason: ...`,
+  `Permission to use Bash with command ... has been denied.`, `PreToolUse:Bash hook error: ...`.
+- A deny rule on an agent type answers exactly `Agent type 'Explore' has been denied by permission rule 'Agent(Explore)' from flagSettings.`; the last
+  word names the settings source. PostToolUseFailure has it as `error`, PostToolBatch as `tool_response`. The transcript does not mark it as a refusal,
+  so for the tools Agent and Task the text alone decides.
+- A deny rule on Bash repeats the whole command in its answer: one of about 3,000 characters stood there uncut, before ` has been denied.`. Longer
+  commands (the test has one of 250,000) were not measured.
+- An auto mode `soft_deny` rule refused nothing in the measurement: the command ran.
+
+**What is built on it**
+- Three hooks in the pane's `--settings`: PermissionDenied (at once), PostToolBatch (refusals by a rule or a hook), PostToolUse (a success). The shell in front
+  starts Python for a batch only when it holds a refusal's words, for a success only while something is recorded: about 3 ms and 0.5 ms instead of 17.
+- A command can print the words of a refusal. When the transcript has the call's result as a success, it is no refusal; when it has no result yet, it counts.
+- `refused.json` in the pane's dir keeps the call and the reason masked (`masked`: named secrets, keys, tokens, logins in a URL, `mysql -pX`,
+  `docker login -p X`) and cut. The masking knows shapes, not every secret; in doubt it hides more: an unquoted value goes to the next blank or quote. The text is shown (`textContent`), never run, and the row offers no "Copy command".
+- One item per tool and call (the command; a file tool: the path; else the whole input); a repeat is counted. It goes when that very call succeeds in the same
+  pane or with "Dismiss" (`POST /api/term/refused`). Another call of the tool does not clear it: a pane runs Bash all the time. It outlives the pane's
+  restart and shows while the pane runs.
+- A worker job has none of these hooks. An AskUserQuestion that the queue took (ccbridge's own refusal) gives no item.
+- **Limits**: a rule's or a hook's refusal is known when its batch ends, so beside a long call in the same message it can take longer than 60 s; auto mode's
+  does not wait. A pane has the hooks from its next start on. Another person's refusals show on the board only when it reads their home itself
+  (`boardpeople.is_here`).
+- Tests: `tests/test_pane_refused.py`, `tests/test_pane_refused_clears.py`.
+
 ### `orchestrator_rules/` (single source of the orchestrators' instructions)
 Plain files, read at every launch by plain code (no model call): `src/` (every rule once, see the next section),
 `repos.json` (known repos by basename: standard check, notes), `roles/templates/` (the answer templates of a reading

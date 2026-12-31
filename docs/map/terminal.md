@@ -274,6 +274,13 @@ Terminal panes, ptys, pane restart and sleep, notifications.
 - `items` (with `termidle.stuck`: board, tick, watch) and `needs` (Home's "Needs you", `boardfacts.needs_you`) from `standing`, `TOLD_S` after a start with `own_turn`.
 - Tests `tests/test_account_notice.py`
 
+## `ccbridge/termrefused.py`
+
+- a tool call that auto mode, a deny rule or a hook refused in a pane (ARCHITECTURE "A refused call of a pane");
+- `hooks` (added by `termlaunch.hooks`), `note` (the script's side: `denied` / `batch` / `ran` into `refused.json`), `refusal` (known by its text), `masked` (no secret kept);
+- `needs` (Home's "Needs you", `boardfacts.needs_you`), `dismiss` / `web` (`POST /api/term/refused`).
+- Tests `tests/test_pane_refused.py`, `tests/test_pane_refused_clears.py`
+
 ## `ccbridge/termhandoff.py`
 
 - the handoff of a long pane conversation: a headless `-p --resume <sid> --fork-session` run in the pane's cwd (only Write, one `Edit(//file)` allow rule, `dontAsk`, no MCP / hooks / skills),

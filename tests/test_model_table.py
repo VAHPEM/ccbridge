@@ -39,7 +39,7 @@ class TableBase(LocalBase):
                               env=dict(self.env, **(extra_env or {})), cwd=str(self.tmp), timeout=300)
 
     def new_args(self, *more):
-        return ("task", "new", "--repo", self.repo, "--spec", self.spec, "--checklist", self.ck, "--no-window", *more)
+        return ("task", "new", "--kind", "build", "--repo", self.repo, "--spec", self.spec, "--checklist", self.ck, "--no-window", *more)
 
     def made(self, *more, args=None, extra_env=None):
         before = {t.id for t in tasks.all_tasks()}

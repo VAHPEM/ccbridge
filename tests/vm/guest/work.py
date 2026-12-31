@@ -64,7 +64,7 @@ def new(person, repo, scene, n, *more):
     before = {r["id"] for r in rows("SELECT id FROM tasks")}
     title = f"{person} {n} {scene}".strip()
     ccb(person, "task", "new", "--repo", home(person) / "software" / repo, "--spec", d / f"spec-{n}.md", "--checklist", d / f"list-{n}.md", "--worktree", "yes",
-        "--title", title, *GIVEN, *more, limit=300, check=True)
+        "--title", title, "--kind", "build", *GIVEN, *more, limit=300, check=True)
     tid = next(r["id"] for r in rows("SELECT id, title FROM tasks") if r["id"] not in before and r["title"] == title)
     with lock:
         seen["tasks"][tid] = {"person": person, "repo": repo, "scene": scene}

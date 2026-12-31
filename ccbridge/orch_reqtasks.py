@@ -34,7 +34,7 @@ def _req(ref):
 
 
 def _rule_missing(r):
-    return r.get("kind") == "experiment" and not r.get("rule_sha256")
+    return r.get("kind") == "experiment" and not r.get("rule_sha256") and not r.get("fast")
 
 
 # --- budgets -------------------------------------------------------------------------------------

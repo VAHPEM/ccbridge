@@ -13,7 +13,7 @@ import types
 
 import pytest
 
-from model_args import GIVEN  # noqa: E402
+from model_args import GIVEN, KIND  # noqa: E402
 import store_both
 import ownclock
 import store_home
@@ -275,7 +275,7 @@ def test_store_freeze_only_one_import_and_a_dead_one_is_taken_over(home):
 
 
 @pytest.mark.parametrize("args, code", [
-    (["task", "new", *GIVEN, "--repo", "{repo}", "--spec", "{repo}/spec.md", "--checklist", "{repo}/list.md", "--title", "x"], 1), (["--as", "app:x", "orch", "status", "busy"], 1),
+    (["task", "new", *KIND, *GIVEN, "--repo", "{repo}", "--spec", "{repo}/spec.md", "--checklist", "{repo}/list.md", "--title", "x"], 1), (["--as", "app:x", "orch", "status", "busy"], 1),
     (["pause", "on"], 1), (["log", "--kind", "milestone", "The import is under way."], 1), (["task", "list"], 0), (["board"], 0), (["config"], 0)])
 def test_store_freeze_a_command_says_one_sentence(home, tmp_path, monkeypatch, capfd, args, code):
     repo = tmp_path / "repo"

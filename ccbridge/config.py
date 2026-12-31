@@ -63,7 +63,7 @@ DEFAULTS = {       # a `~/<repo>` of siblings.REPOS: the folder beside the main 
     "usage_task_usd_max": 50.0,         # a task's jobs together above this (several continue rounds)
     "eureka_budget_sessions": 6,        # `req new` without --budget-sessions: beacon sessions an Eureka REQ may use
     "eureka_budget_usd": 20.0,          # `req new` without --budget-usd: its cost cap in USD
-    "eureka_followups_max": 3, "eureka_max": 6,   # follow-ups per chain w/o Ve's words; Eurekas per repo (1..6)
+    "eureka_followups_max": 3, "eureka_fast_sessions": 2, "eureka_fast_usd": 5.0, "eureka_max": 6,   # follow-ups per chain w/o Ve's words; Eurekas per repo (1..6)
     # token audit (`tokaudit*`, README "Token audit"): held burn / cache alert -> $0 analysis, small worker, one task; caps
     "token_audit": True,                # off: no check, analysis, worker or follow-up at all
     "token_audit_sustain_min": 30,      # the alert in two checks at least this far apart (one spike never triggers)

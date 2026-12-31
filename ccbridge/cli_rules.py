@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
 """CLI: `rules show | step | list | check` (`rulepack`), and the cards: the rules of a step, printed by that step's own
-command after its normal output (`after`, from `cli.main`; `deliver`, from a `watch` round).
+command after its normal output (`after`, from `cli.main`; `deliver`, from a `watch` round). After a compaction a card
+already printed comes as its pointer line; `rules step` prints it once more, then needs `--full`.
 
 A card is printed once per conversation, later only the line `rules: ccbridge rules step <step>`. A conversation is the
 pane's Claude session (`watch_cursor.session`: by ancestry, never env; a compaction starts it anew: the hook of
@@ -9,6 +10,7 @@ again after APP_S. Anybody else, a worker first of all, gets nothing. What was p
 {"v": 1, "conv": {key: {"at", "steps": {step: when}}}}, changed under the flock `rulecards.lock`, a conversation dropped
 after KEEP_S. Store on: a row of `cursors` for each conversation (`<person>/rules/<key>`), recorded before the card is printed too.
 Nothing here ever fails the command that ran."""
+import re
 import sys
 import time
 
@@ -150,7 +152,10 @@ def deliver(steps, said=None):
             return ""
         cards = {s: rulepack.card(who[0], s) for s in steps}
         cards = {s: text for s, text in cards.items() if text}
-        new = claim(who[1], list(cards)) if cards else []
+        # printed once per conversation: a compaction (the `:<mtime>` of the key) leaves the pointer
+        new = claim(re.sub(r":\d{19}$", "", who[1]), list(cards)) if cards else []
+        if new:
+            claim(who[1], new)          # and `rules step` knows it was read since that compaction
         said.update(cards)
         return "\n".join(f"rules for the step `{s}`:\n{text}" if s in new else f"rules: ccbridge rules step {s}"
                          for s, text in cards.items())
@@ -201,6 +206,10 @@ def cmd_rules(args):
         print(f"ccbridge: WARNING: rules of {node} are missing ({', '.join(gone)}): tell Ve", file=sys.stderr)
     if args.op == "show" and node == "builder":
         text += "\n\n" + contract.log_rule().rstrip()          # as its session gets it (`contract.worker_rules`)
+    if args.op == "step" and not args.full and not args.node:
+        who = caller()
+        if who and who[0] != "app" and not claim(who[1], [args.step]):
+            text = f"rules of the step `{args.step}`: already printed here: `ccbridge rules step {args.step} --full`"
     print(text)
     return 1 if gone else 0
 
@@ -214,6 +223,7 @@ def add_parser(sub):
     q = s.add_parser("step", help="the rules of one step (the step's own command prints them once by itself)")
     q.add_argument("step", choices=rulepack.STEPS)
     q.add_argument("--node", choices=rulepack.NODES, help="whose (default: the caller's own role)")
+    q.add_argument("--full", action="store_true", help="the whole output")
     s.add_parser("list", help="one line per block: id, roles, step, characters")
     s.add_parser("check", help="exit 1 with every fault of the source, one per line")
     p.set_defaults(fn=cmd_rules)

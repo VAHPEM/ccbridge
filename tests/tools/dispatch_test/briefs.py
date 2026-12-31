@@ -44,7 +44,8 @@ def pick(n):
     step = len(jobs) / n
     rows = []
     for _, job, status in [jobs[int((i + .5) * step)] for i in range(n)]:
-        r = subprocess.run([sys.executable, "-m", "ccbridge", "digest", job], capture_output=True, text=True, timeout=120)
+        r = subprocess.run([sys.executable, "-m", "ccbridge", "digest", job, "--max-chars", "16000"],      # whole, also in a pane
+                           capture_output=True, text=True, timeout=120)
         rows.append({"job": job, "status": status, "digest": r.stdout, "exit": r.returncode})
     common.write_jsonl("briefs-digests.jsonl", rows)
     print(len(rows), "digests, of", len(jobs), "ended jobs; failed:", sum(r["exit"] != 0 for r in rows))

@@ -553,7 +553,7 @@ class RealPane(TermBase):
         wait_until(lambda: termsess.read_state(d).get("state") not in (None, "running"), timeout=120)
         text = (wait_until(lambda: termsess.replay(key, 1), timeout=60) or b"").decode(errors="replace")
         self.assertIn("PROBE_END", text)
-        for want in ("FIRST 0 CARD", "SECOND 0 POINTER", "COMPACTED 0 CARD", "WORKER None"):
+        for want in ("FIRST 0 CARD", "SECOND 0 POINTER", "COMPACTED 0 POINTER", "WORKER None"):
             self.assertIn(want, text)
 
 

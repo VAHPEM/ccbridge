@@ -151,6 +151,7 @@ def _req(rsub):
     p.add_argument("req")
     p.add_argument("--json", action="store_true")
     p.add_argument("--file", metavar="NAME", help="print one of its texts (rule.json, analysis.json, result.md, handoffs/1.md, observations.jsonl ...)")
+    p.add_argument("--full", action="store_true", help="the whole output")
     p.set_defaults(fn=cmd_req_show)
     _bg(rsub.add_parser("bg", help="background runs of a REQ: Eureka starts, the Factory pauses / resumes / stops")
         .add_subparsers(dest="bg_cmd", required=True))

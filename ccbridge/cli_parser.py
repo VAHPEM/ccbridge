@@ -117,8 +117,8 @@ def build_parser():
     p.set_defaults(fn=cmd_task_list)
     p = tsub.add_parser("show")
     p.add_argument("task", nargs="?")
-    p.add_argument("--tail", type=int, default=25)
-    p.add_argument("--spec-lines", type=int, default=40)
+    p.add_argument("--tail", type=int), p.add_argument("--spec-lines", type=int)
+    p.add_argument("--full", action="store_true", help="the whole output")
     p.set_defaults(fn=cmd_task_show)
     p = tsub.add_parser("continue", help="relaunch the task's beacon run after answering")
     p.add_argument("task")
@@ -166,6 +166,7 @@ def build_parser():
 
     p = sub.add_parser("questions", help="open questions and candidates to verify (all open tasks by default)")
     p.add_argument("task", nargs="?")
+    p.add_argument("--full", action="store_true", help="the whole output")
     p.set_defaults(fn=cmd_questions)
     p = sub.add_parser("answer", help="answer a run's question as the orchestrator")
     p.add_argument("task")
@@ -314,8 +315,7 @@ def build_parser():
 
     p = sub.add_parser("digest", help="summary + timeline + final message, for the orchestrator")
     p.add_argument("job", nargs="?")
-    p.add_argument("--full", action="store_true")
-    p.add_argument("--max-chars", type=int, default=16000)
+    p.add_argument("--full", action="store_true"), p.add_argument("--max-chars", type=int)
     p.set_defaults(fn=cmd_digest)
 
     p = sub.add_parser("tail", help="the last N timeline lines")

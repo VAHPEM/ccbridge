@@ -336,7 +336,8 @@ rules of a step arrive with that step's command.
 - **Cards**: `cli_rules.after` (from `cli.main`, after a handler that ended well) and `cli_rules.deliver` (a `watch` round, after
   its event lines) print the card of the step (`STEPS_OF`, `steps_of`), later in the same conversation only `rules: ccbridge rules
   step <step>`; a `watch` speaks of each step once. Conversation: the pane's Claude session id plus the time of its last compaction
-  (a SessionStart hook, matcher `compact`, touches `compacted` in the pane dir), or an app
+  (a SessionStart hook, matcher `compact`, touches `compacted` in the pane dir; after one a card already printed comes as
+  its pointer line, and `rules step` prints it once again, then needs `--full`), or an app
   chat's name for `APP_S`. State (config `store` on: a row of `cursors` per conversation, `<person>/rules/<key>`): `~/.ccbridge/rulecards.json` under the flock `rulecards.lock`, a conversation dropped after
   `KEEP_S`; unreadable state costs a repeated card. Nothing for a worker (`orch_ident.whoami`, by ancestry), with `--json` or
   `--dry-run`, on an error exit, or for a caller without a conversation (Ve's shell, the Overview pane, an unnamed app chat). A

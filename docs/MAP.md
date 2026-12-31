@@ -63,6 +63,7 @@ A new `ccbridge/*.py` gets a row here and a heading there, one in `macos/` a row
 | `eureka_pane.py` `eureka_guard.py` `eureka_launch.py` `webterm_eureka.py` `webterm_eurekas.py` `eureka_ids.py` `eureka_sched.py` `eureka_docs.py` `eureka_release.py` `eureka_sleep.py` | API |
 | `overview_ids.py` `overview_pane.py` | Overview pane |
 | `contract.py` `rulepack.py` `cli_rules.py` | worker text; rules per role (`orchestrator_rules/src/`) |
+| `brief.py` | the short command outputs an orchestrator pane reads (`--full`: whole) |
 | `termlaunch.py` `termnotes.py` `termscroll.py` `autocompact.py` | `pane_command`: 0 shell, 1-6 claude, 7 Eureka; Ve's repo notes in its prompt; wheel speed; `--autocompact` |
 | `termrepos.py` `termrename.py` `termalias.py` `termproject.py` `termdelete.py` `termguard.py` `termforget.py` `termback.py` `cli_repo.py` | repos, pane data |
 | `cli_watch.py` `watch_own.py` `watch_cursor.py` `watch_round.py` `watch_sort.py` `watch_digest.py` `cli_orch.py` `orch_ident.py` `orch_comm.py` `orch_files.py` `orch_aware.py` `orch_headsup.py` `overview_relay.py` | talk |

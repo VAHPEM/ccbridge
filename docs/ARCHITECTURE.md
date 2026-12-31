@@ -1983,7 +1983,7 @@ Two ways, the same tests (fake claude/beacon, needs git):
   `python3 -m pytest` per unit with its own TMPDIR and no shared `.pytest_cache`; it exits 1 on any failure, error,
   crashed unit or test missing from a unit's report. Every test is parallel-safe (scratch homes, free ports, per-test
   temp dirs); a unit that could not be would go into `SERIAL` / `--serial` and run alone at the end (none today).
-- **Serial (the standard check):** `tests/run_suite.sh` (no arguments: core `tests`, then the tests of each plugin
+- **Serial (the standard check):** `tests/run_suite.sh` (no arguments: first `cargo test` of `core/`, then core `tests`, then the tests of each plugin
   checkout, env `CCBRIDGE_MAST_SRC` / `CCBRIDGE_TOKAUDIT_SRC`, default beside the main checkout, else `~/ccbridge-mast` / `~/ccbridge-tokaudit`,
   with `CCBRIDGE_SRC` = this tree; arguments = test ids, a checkout's printed absolute, re-run where they belong).
   The core suite loads the plugins from those checkouts, children too (`tests/plugin_checkouts.py`, a user site via

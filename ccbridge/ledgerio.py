@@ -10,7 +10,7 @@ import os
 import subprocess
 import time
 
-from . import box, config, proctree, termlaunch, testenv_broker
+from . import box, config, proctree, rustpath, termlaunch, testenv_broker
 
 HELPER = r'''
 import json, sys
@@ -262,7 +262,7 @@ def helper_env(beacon_home, base=None):
     drop = PANE_VARS + termlaunch.SESSION_MARKERS + termlaunch.API_KEYS
     env = {k: v for k, v in termlaunch.no_screen(os.environ if base is None else base).items() if k not in drop}
     env["PYTHONPATH"] = beacon_home
-    return env
+    return rustpath.add(env)
 
 
 def run_check(cmd, cwd, timeout, env=None, tree=None, run=None):

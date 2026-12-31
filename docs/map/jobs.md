@@ -140,6 +140,12 @@ those sums read back: `annotate` (runs.json's `live`, only while a job runs), `d
 - Tests of these five: `tests/test_traces_out.py`, `tests/test_traces_link.py`;
 - a real job: `tests/tools/trace_trial.py`
 
+## `ccbridge/rustpath.py`
+
+- `add(env)`, used by `runner.child_env` (every job, its verifies, a `propose`, a demo) and `ledgerio.helper_env` (the verify of `plan propose`): no `cargo` on PATH -> the `stable` toolchain's `bin`,
+  then `~/.cargo/bin`, at its END; why this order: the module's docstring, `core/README.md`.
+- Tests `tests/test_rustpath.py`; the suite's own search: `tests/test_suite_core.py`.
+
 ## `ccbridge/runner.py`
 
 - the detached runner: builds `claude -p` / `beacon watch` (+ `--extra --settings <deny-only JSON> --append-system-prompt`; both commands get

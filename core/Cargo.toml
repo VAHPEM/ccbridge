@@ -1,0 +1,12 @@
+[workspace]
+resolver = "3"
+members = ["crates/factoryd", "crates/factory-person"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.101"
+publish = false
+
+[workspace.lints.clippy]
+undocumented_unsafe_blocks = "deny"

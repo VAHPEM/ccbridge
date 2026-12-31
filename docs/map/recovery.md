@@ -112,6 +112,13 @@ Stop, pause, restart recovery, processes and the machine.
 - `pause_ollama` unloads the local Ollama's models;
 - `cli_pause` the command and `doctor`'s row
 
+## `ccbridge/queue_round.py`
+
+- waiting tasks start when there is room, without an orchestrator (docs/design/STORE.md 5.1, "The round of the queue"; config `queue_round`);
+- `start_queued` the one loop over the queue (`tick`, `watch`, the round); `still` / `Gone` the check under the start lock;
+- `start_loop` the thread (`person_runner`; the board), `look` reads only, `step` the detached step (`queue-round.log`), `PASSES`, `brake`, the task's `round_why`
+- Tests: `tests/test_queue_round.py`, `tests/test_queue_round_race.py`
+
 ## `ccbridge/stopall_safe.py` / `ccbridge/stopall_bg.py`
 
 - Stop all's safe mode and detached background work (plan stopall-1211 T2): `stop_all(by, mode="safe")` (default; `mode="now"` = the immediate stop above) locks at once (state `stopping` with `safe`

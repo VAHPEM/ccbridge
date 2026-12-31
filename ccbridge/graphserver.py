@@ -406,7 +406,7 @@ def serve(root, web_dir=None):
     sys.setswitchinterval(SWITCH)
 
     def loops():
-        from . import boardsock, corehome, pause_step, people_alerts, recover, store, term_start
+        from . import boardsock, corehome, pause_step, people_alerts, queue_round, recover, store, term_start
         if store.enabled():
             from . import store_live
             store_live.start()                    # the spool each second, `LISTEN`, public/*.json: this server's alone, not the terminal server's
@@ -415,7 +415,7 @@ def serve(root, web_dir=None):
         if corehome.is_core():                    # the rest acts in a home: each person's own program does it there (`person_runner`)
             return
         term_start.watch(root, handler.code, boardsock.take_start()["by"])      # the terminal server: panes, their loops and notices
-        pause_step.start_loop()                   # a pause whose step stands still goes on
+        [m.start_loop() for m in (pause_step, queue_round)]     # a pause whose step stands still goes on; config `queue_round`: waiting tasks start
         people_alerts.start_loop()                # more than one person: the administrator's four alerts
         recover.spawn_boot()                      # after a restart of the machine: the jobs it lost resume, once
     run(handler, loops)

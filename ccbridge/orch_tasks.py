@@ -14,7 +14,7 @@ from .orch_base import (
     refuse_inside_worker, refuse_mac_access, run_steps, setup_step, write_graph)
 from .orch_finish import backups_in, is_wired
 from .untrusted import auto_log, kept_on_failure
-from . import askq_phase, desk, eureka_pane, labcheck, localmodel, names_store, orch_labback, orch_person, orch_problems, orch_reqtasks, orch_trigger, store_routes, testenv_broker, watch_round, worktree
+from . import askq_phase, desk, eureka_pane, labcheck, localmodel, names_store, orch_labback, orch_person, orch_problems, orch_reqtasks, orch_trigger, queue_round, store_routes, testenv_broker, watch_round, worktree
 
 
 # --- Mast: only through the plugin (`ext`, `untrusted`), FAIL CLOSED -------------------------------------------
@@ -150,7 +150,7 @@ def _queue(t, why="", waiting_for=None):
     """Mark the task queued; a task already queued keeps its place in the queue (queued_ts)."""
     def change(d):
         if not (d.get("status") == "queued" and d.get("queued_ts")):
-            d.update(queued=jobs.now_iso(), queued_ts=time.time())
+            d.update(queued=jobs.now_iso(), queued_ts=time.time(), **({"round_why": None} if d.get("round_why") else {}))
     t.update(change, status="queued", queued_reason=why or None, waiting_for=waiting_for or None)
 
 
@@ -171,6 +171,7 @@ def _new_task_job(t, d, wd, run, bhome, bpy, cfg, away=""):
             raise OrchestratorError(f"job {busy.id} already runs in {wd}")
         blocked = resources.blockers(t.id, resources.claims(d), given=d.get("hold_amounts") or {})
         return blocked, not blocked and len(jobs.active_jobs()) >= cfg["max_parallel"]
+    queue_round.still(t)             # from the queue: nobody else took it since
     blocked, full = look()
     if why := orch_reqtasks.start_refusal(d):
         raise OrchestratorError(why)

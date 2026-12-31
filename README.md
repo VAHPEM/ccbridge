@@ -1455,6 +1455,7 @@ run|status|reset|ack`, config `token_audit*`. Without the plugin core keeps work
 | `beacon_home` / `beacon_python` | `~/beacon-frozen`, `~/beacon-frozen/py` | the beacon copy that supervises |
 | `beacon_runs` | `~/beacon-runs` | |
 | `max_parallel` | `3` | |
+| `queue_round` | `core` | who starts waiting tasks without `tick` / `watch` when there is room: `core` a person's own program, once the core has an account of its own; `on` also today's board; `off` nobody |
 | `support_model_url` / `support_model_name` / `support_model_context` | `""` / `""` / `131072` | `--model local`: the model server's loopback address, the model name it serves, its context in tokens; address or name empty: `local` is refused |
 | `resources` / `support_model_keeps` | `{}` / `{}` | store on: what jobs can share, `{"card0": {"capacity": 16000, "unit": "MiB", "group": "card"}}` (`--hold card=8000`: any of the group), and what the local model always keeps of one, `{"card0": 9000}`; a change counts once nobody holds the resource; any other name has capacity 1 |
 | `card_models` | `{}` | store on: how the model of a card stops and starts for a job's time slot, `{"card0": {"container": "NAME"}}` (Docker, restart policy `unless-stopped`) or `{"helper": "NAME"}` (`ccb-helper model`); `"local": false` when `--model local` runs on another card. The card must be in `support_model_keeps`. Do not remove a row while its card is in a slot |

@@ -203,7 +203,7 @@ def show_parts(cfg, t):
         say("billing " + billing.label(billing.with_chrome(cfg, d)) + " (next job; `task continue --billing`)")
     if t.status() == "queued":
         why = resources.reason(resources.blockers(t.id, resources.claims(d), given=many))
-        say("queued: " + (why or "waiting for a free slot (`ccbridge tick` starts it)"))
+        say("queued: " + (why or t.data.get("round_why") or "waiting for a free slot (`ccbridge tick` starts it)"))
     if t.status() == tasks.HELD:
         say(f"held: not started; read its spec, then `ccbridge task continue {t.id}`")
     tok = jobtokens.line(jobtokens.of_view(t))         # a plan: its linked tasks' jobs

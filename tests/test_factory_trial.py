@@ -254,3 +254,42 @@ def test_factory_trial_the_backup_folder_goes_away_and_comes_back(guest, tmp_pat
     guest.folder_away(lambda: (top.chmod(0o711), subprocess.CompletedProcess([], 0, "done", ""))[1])
     d = guest.result()["backup"]
     assert d["folder_again"]["all_as_before"] is False and d["folder_again"]["second_run_changes_nothing"] is False
+
+
+@pytest.mark.parametrize("state, ends_as", [("running", "abandoned"), ("abandoned", "abandoned"), ("review", "done")])
+def test_factory_trial_a_round_that_was_cut_leaves_no_review_open(attacks, monkeypatch, state, ends_as):
+    """An hour run was red for a review that `pause off` had started again: its round's work task was given up, the review stayed open."""
+    w, asked = attacks.work, []
+    states = {"t1": state, "r-runs": "running", "r-none": "queued", "r-done": "done", "other": "running"}
+    of = {"r-runs": "t1", "r-none": "t1", "r-done": "t1", "other": "t2"}
+    jobs = {"r-runs": [{"state": "running", "ended": None}]}
+
+    def rows(sql):
+        name = sql.rsplit("'", 2)[1]
+        if "FROM jobs" in sql:
+            return [dict(j) for j in jobs.get(name, [])]
+        if "review_of = " in sql:
+            return [{"id": r, "state": states[r]} for r, t in of.items() if t == name]
+        return [{"state": states[name], "owner": "ve", "doc": {}}]
+
+    def ccb(_person, *args, **_):
+        asked.append(args[:3])
+        if args[0] == "tick" and sum(a[0] == "tick" for a in asked) == 2:       # the review's job ends while it is waited for
+            jobs["r-runs"][0].update(state="done", ended="now")
+        if args[:2] == ("task", "abandon"):
+            assert all(j["ended"] for j in jobs.get(args[2], [])), "given up while its job ran"
+            states[args[2]] = "abandoned"
+        if args[:2] == ("merge", "enqueue"):
+            assert states["r-runs"] == states["r-none"] == "abandoned", "merged with a review open"
+            states[args[2]] = "done"
+        return ended(0)
+
+    monkeypatch.setattr(w, "rows", rows)
+    monkeypatch.setattr(w, "ccb", ccb)
+    monkeypatch.setattr(sys.modules["common"].time, "sleep", lambda _s: None)
+    w.free["ve"].set()
+    w.pick_up("ve", "t1")
+    assert w.faults == []
+    assert states == {"t1": ends_as, "r-runs": "abandoned", "r-none": "abandoned", "r-done": "done", "other": "running"}
+    given_up = [a[2] for a in asked if a[:2] == ("task", "abandon")]
+    assert given_up == ["r-runs", "r-none"] + (["t1"] if state == "running" else [])

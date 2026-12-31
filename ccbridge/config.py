@@ -87,7 +87,7 @@ DEFAULTS = {       # a `~/<repo>` of siblings.REPOS: the folder beside the main 
     "merge_shortlist": list(mergeq_guards.GUARDS), "merge_batch": 3, "mergeq_restore_wait_max_min": 20,   # tests run before a batch's whole suite (those the tree has); tasks per suite run; mergeq_yield: min a batch waits for panes
     "auto_round": {},                   # REQ-16's automatic round (`orch_auto`, every tick / watch), per repo: off unless true
     "heads_up": True, "heads_up_slot_wait_min": 20, "heads_up_overlap_min": 5, "helpers_quiet_min": 20,     # orch_headsup: who collides; helper_quiet: a running job without a record this long is marked (0 = off)
-    "heads_up_reply_min": 15, "heads_up_reply_repeat_min": 60, "auto_round_grace": 120, "next_step": "review",  # reminders; auto round; next_step.py: off | review | shadow | all
+    "heads_up_reply_min": 15, "heads_up_reply_repeat_min": 60, "auto_round_grace": 120, "next_step": "review", "queue_round": "core",  # reminders; auto round; next_step.py: off | review | shadow | all
     "overview_batch_min": 15, "overview_event_hours": 24, "overview_events_max": 50, "overview_notify": True,  # docs/overview.md
     "overview_model": "sonnet", "overview_relay_max_age_min": 240,      # the Overview pane's model; a relay's max age
     # independent review (`review_need`): a task needs one at >= this many changed lines (*.md not counted) or when
@@ -320,8 +320,8 @@ def validate(cfg):
     if not isinstance(ah := cfg["approvals_host"], list) or not all(isinstance(x, str) and x for x in ah): raise SystemExit("ccbridge: approvals_host must be a list of repo names")
     if cfg["next_step"] not in ("off", "review", "shadow", "all"): raise SystemExit("ccbridge: next_step must be off, review, shadow or all")
     if isinstance(g := cfg["auto_round_grace"], bool) or not isinstance(g, (int, float)) or g < 0: raise SystemExit("ccbridge: auto_round_grace must be a number of seconds >= 0")
-    if isinstance(cfg["merge_batch"], bool) or not isinstance(cfg["merge_batch"], int) or cfg["merge_batch"] < 1:
-        raise SystemExit("ccbridge: merge_batch must be a whole number >= 1")
+    if cfg["queue_round"] not in ("off", "core", "on"): raise SystemExit("ccbridge: queue_round must be off, core or on")
+    if type(cfg["merge_batch"]) is not int or cfg["merge_batch"] < 1: raise SystemExit("ccbridge: merge_batch must be a whole number >= 1")
     rl, rp = cfg["review_min_lines"], cfg["review_risk_paths"]
     if isinstance(rl, bool) or not isinstance(rl, int) or rl < 1 or not isinstance(rp, dict) or not all(
             isinstance(v, list) and all(isinstance(g, str) and g for g in v) for v in rp.values()):

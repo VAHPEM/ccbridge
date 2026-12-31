@@ -187,6 +187,7 @@ None here yet; layout from `eureka_store.py`.
 | `pause.json` | pause, pause_step, pause_back | every start, board | each pause / resume | 268 | rewritten | table `kv` (`<person>/pause`) |
 | `pause-models.json` | pause_ollama | pause_ollama | each app hold | 77 | rewritten | table `kv` (`pause.models`) |
 | `pause.lock`, `pause-on.lock`, `pause-item.lock`, `pause-start.lock`, `pause-step.lock`, `pause-models.lock` | pause, pause_back, pause_step, pause_ollama | - | each pause | 0 | for ever | file: held while processes stop and start |
+| `queue-round.lock`, `queue-round.log`, `queue-round.pid` | queue_round | a person | per step that starts a task or has a new reason | 200 | for ever | file: one step at a time; its output; written by the detach stub |
 | `pause-step.log`, `pause-models.log` | pause_step | a person | append | 26 | for ever | file: output of a detached step |
 | `pause-step.pid`, `pause-models.pid` | pause_step | pause | per step | 7 | rewritten | file: written by the detach stub |
 | `stopall.json` | stopall | restart all, board | each Stop all | - | rewritten | table `kv` (`<person>/stopall`) |
@@ -2021,9 +2022,14 @@ Step by step. The first person is `ve`; ACCOUNT is a Linux account.
 | the terminal server (`term_server`), a process that the board starts | it **is** this server: the same socket `run/term.sock`, the same lock, the same loops of the panes, the same line to the core |
 | the person's round (`pause_step.start_loop`), a thread of the board's process | a thread of its own |
 | (new) a card's model that a killed runner of theirs left stopped (`card_slot.start_loop`, 2.2) | a thread of its own, each minute |
+| (new) waiting tasks start when there is room (`queue_round.start_loop`; in today's board only with config `queue_round=on`) | a thread of its own, each minute and soon after a job ended |
 | `recover` after a restart, started once by the board | started by it, one pass at a time, again after 60 s and then ever later (10 min at most) until this restart is settled: the core may come up much later |
 | a job's runner, a pane's host | stay processes of their own; a stop or restart of the program leaves them alone (`KillMode=process`) |
 
+- **The round of the queue** (`queue_round.py`; config `queue_round`: `off`, `core` = here but not in the board of one account, `on` = both) starts this person's queued tasks with the loop that `tick` runs
+  (`start_queued`) and does nothing else: no accept, answer, review, merge or recovery (one more row of `PASSES` when that is wanted). Each start checks under the start lock that the task is still queued and has no job
+  (`still`), so a round, a `tick`, a `watch` and a second board start it once. Stop all, a pause, a store that is away and the first `recover` after a restart hold the round (`brake`); a usage limit or a refused start is
+  written at the task (`round_why`) and shown where the board shows why it waits. A task that waited for a hold and was started by the round is no `started:` line of the orchestrator's `watch`.
 - So it takes the place of a process and adds none. Not joined: the merge queue's runner, the spool of the core's home, the door (the core's); `tick` and `watch` (the orchestrator's pane). It opens no connection to the server with the switch on.
 - **For a home whose own board does not run there.** The board goes on starting the terminal server of its own home as before; whoever comes second is refused with exit status 3, which the unit does not start again.
 - The unit's template is `deploy/person/factory-runner.service` (a user unit; `@CCBRIDGE@` is the checkout). After an update of the checkout the unit is restarted by hand; "restarts itself when it meets a newer core" comes with `factory update`.

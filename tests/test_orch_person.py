@@ -11,7 +11,7 @@ from store_both import BOTH, book, saved, setting, works_for
 
 from ccbridge import (cli, config, eureka_ids, next_step, orch_adopt, orch_auto, orch_aware, orch_base, orch_board, orch_comm, orch_give,
                       orch_handoff, orch_headsup, orch_ident, orch_merge, orch_owner, orch_person, orch_reqclose, orch_reqtasks, orch_tasks,
-                      recover_jobs, store, store_people, tasks)
+                      queue_round, recover_jobs, store, store_people, tasks)
 from ccbridge.orch_base import OrchestratorError
 
 H = 3600.0
@@ -295,6 +295,24 @@ def test_round_starts_own_queue_only(w, monkeypatch):
         del got[:]
         orch_board._tick_items(config.load(), False, only=lambda t: True, factory=False)
         assert set(got) == ids, who
+
+
+def test_round_of_the_queue_starts_own_only(w, monkeypatch):
+    """The round without an orchestrator (`queue_round`): as `tick`, this person's tasks alone."""
+    _p, mine, my_rev = w.plan("app:a")
+    _q, his, his_rev = w.plan("ana:app:a")
+    got, cfg = [], dict(config.load(), queue_round="on")
+    monkeypatch.setattr(orch_tasks, "start_task", lambda t, cfg, window=True: got.append(t.id) or (type("J", (), {"id": "j1"})(), []))
+    for who, ids in (("ana", {his.id, his_rev.id}), ("ve", {mine.id, my_rev.id})):
+        w.act(who)
+        del got[:]
+        assert queue_round.waiting(cfg)
+        queue_round.start_waiting(cfg)
+        assert set(got) == ids, who
+    monkeypatch.setattr(orch_board, "usage_waits", lambda c, every=None: [{"id": "x", "usage": {"until": 9e9, "when": "18:00"}, "billing": None}])
+    del got[:]
+    assert len(queue_round.start_waiting(cfg)) == 2 and got == []           # the last caller is ve: the reason stands at ve's tasks alone
+    assert "usage limit" in tasks.Task(mine.dir).data["round_why"] and not tasks.Task(his.dir).data.get("round_why")
 
 
 def test_round_board_needs_only_own(w, monkeypatch):

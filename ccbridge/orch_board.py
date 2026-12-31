@@ -4,7 +4,7 @@ import os
 import time
 
 from . import (accountlimit, api_rest, apiday, boardrows, card_slot, config, desk, digest, eureka_sleep, eureka_store, ext, helper_quiet, jobs, jobtokens, ledgerio, logs, orch_decisions, orch_quiet, plan_rule,
-               orch_reqclose, orch_reqtasks, names, orch_headsup, pause, pause_step, repoid_now, resources, review_need, small_path, stopall, stream, tasks, tmpspace, watch_round)
+               orch_reqclose, orch_reqtasks, names, orch_headsup, pause, pause_step, queue_round, repoid_now, resources, review_need, small_path, stopall, stream, tasks, tmpspace, watch_round)
 from .accountended import on_now
 from .orch_base import OrchestratorError, ledger_state
 from .orch_tasks import start_task
@@ -51,7 +51,7 @@ def task_view(cfg, t, held=None, queued=None, st=None, info=None):
         prev = ids[ids.index(t.id) - 1] if t.id in ids[1:] else None       # the arbiter's order (resources.py)
         arb = "" if bl else "; ".join(x for x in (f"behind {prev} ({levels[prev]})" if prev in levels else "",
                                                   resources.explain(t.id, [], info, cfg, time.time())) if x)
-    v = {"after_req": d.get("after_req"), "req": d.get("req"), "holds": holds, "waiting": waiting, "arb": arb,
+    v = {"after_req": d.get("after_req"), "req": d.get("req"), "holds": holds, "waiting": waiting, "arb": arb, "round_why": d.get("round_why"),
          "prio": resources.task_priority(d) if st not in tasks.FINAL else "normal", "mac": bool(d.get("allow_mac")), "desktop": desk.mark(d), "mast": bool(d.get("mast")), "model": d.get("model") or "", "model_why": d.get("model_why") or "", "small": small_path.mark(d), "id": t.id, "title": d.get("title"), "status": st, "repo": os.path.basename(d.get("repo") or ""),
          "worktree": bool(d.get("worktree")), "job": j.id if j else None, "job_status": j.status() if j else None,
          "elapsed": digest.fmt_dur(j.elapsed()) if j else "", "why": (j.result or {}).get("why") if j else None,
@@ -89,7 +89,7 @@ def attention(v):
     if st == "queued":
         if v.get("waiting"):    # waiting only for a resource: not the orchestrator's move; its start is
             return None
-        return "waiting for a free slot (tick starts it)"
+        return v.get("round_why") or "waiting for a free slot (tick starts it)"
     if st == orch_reqtasks.WAITING:
         rid = v.get("after_req")
         if not rid or orch_reqtasks.req_gone(rid):     # never released: the task must not start without a decision
@@ -388,32 +388,10 @@ def _tick_items(cfg, window, only=None, factory=True):
         from .orch_auto import rounds
         more, extra = rounds(cfg, window)       # `task new --small`'s second try; REQ-16's auto_round (off by default)
         started += more
-    from . import orch_person
     # a live job waiting for the usage limit: a job started now on the same account would hit the same wall
-    walls = api_rest.Walls(cfg, usage_waits(cfg))
-    for t in [] if held else resources.queued_ordered(cfg=cfg):     # arbiter's order; a start re-checks under the lock
-        if t.status() != "queued" or (only is not None and not only(t)) or not orch_person.mine(t):
-            continue
-        if wall := walls.of(t):
-            started.append(f"still queued {t.id}: {digest.usage_text(wall)}{named(t.id, True)}")
-            continue
-        if len(jobs.active_jobs()) >= cfg["max_parallel"]:
-            break
-        waited = t.data.get("queued_reason") if t.data.get("waiting_for") else None
-        try:
-            job, lines = start_task(t, cfg, window=window)
-        except OrchestratorError as e:
-            started.append(f"could not start {t.id}: {e}{named(t.id, True)}")
-            continue
-        if job is None:
-            if not t.data.get("waiting_for"):    # no free slot after all (another process started one meanwhile)
-                break
-            started.append(f"still queued {t.id}: {t.data.get('queued_reason')}{named(t.id, True)}")
-            continue
-        started.append(f"started queued task {t.id}{named(t.id, True)} (job {job.id})" + (f"; it was {waited}" if waited else ""))
-        if waited:
-            extra.append({"id": t.id, "status": "running", "waits_for_finish": False,
-                          "attention": f"started job {job.id} (it was {waited})", "signals": [f"started:{job.id}"]})
+    if not held:
+        lines, items = queue_round.start_queued(cfg, start_task, api_rest.Walls(cfg, usage_waits(cfg)), window, only)
+        started, extra = started + lines, extra + items
     orch_headsup.step(cfg)      # heads-ups between orchestrators: after the starts, outside the lock, never raises
     if factory:
         started += orch_reqtasks.reap_panes(cfg)

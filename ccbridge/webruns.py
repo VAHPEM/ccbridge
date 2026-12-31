@@ -391,7 +391,7 @@ def _runs_doc(root, board, now, person):
             if run["plan"] is None:
                 run["inferred_plan"] = infer_plan(dict(h, repo=t["repo"]), plans)
         end = (None if run["open"] else h["finished"]) or now       # closed without any date (by hand): until now
-        run.update(job=_job(t, now, run["open"], f"{jobs}/{t['jid']}", f"{root}/{run['id']}"), ctx=None, queued_reason=reasons.get(t["id"]), **h["iso"],
+        run.update(job=_job(t, now, run["open"], f"{jobs}/{t['jid']}", f"{root}/{run['id']}"), ctx=None, queued_reason=reasons.get(t["id"]) or (_str(t["d"].get("round_why")) if t["status"] == "queued" else None), **h["iso"],
                    duration_s=secs(h["created"], end, run["open"]) if h["created"] else None,
                    graph=h["graph"], data=f"/api/run/{run['id']}.json")
         run["labels"], run["links"] = list(run["labels"]), dict(run["links"])

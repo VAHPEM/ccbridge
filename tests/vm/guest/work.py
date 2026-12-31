@@ -147,9 +147,19 @@ def bare(person, n):
         raise Fault(f"the bare job of {person} did not end well: {got}")
 
 
+def settle_reviews(person, tid):
+    """The open reviews of a round that was cut: `pause off` starts such a review again, and nobody applies it any more. Given up once its job is over."""
+    for rid in [r["id"] for r in rows(f"SELECT id, state FROM tasks WHERE review_of = '{tid}' ORDER BY id") if r["state"] not in ENDED]:
+        job_over(person, rid, 0)                            # 0: the cut may have come before its first job
+        if task(rid)["state"] not in ENDED:
+            ccb(person, "task", "abandon", rid, "--why", "its round was cut", limit=300, check=True)
+        say(f"{person}: the review {rid} of the round that was cut is {task(rid)['state']}")
+
+
 def pick_up(person, tid):
-    """The task of a round that was cut: merged when its work is done, else given up."""
+    """The task of a round that was cut: its open reviews are settled, then it is merged when its work is done, else given up."""
     try:
+        settle_reviews(person, tid)
         if task(tid)["state"] in ENDED:
             return
         if task(tid)["state"] in ("review", "queued"):
@@ -402,6 +412,24 @@ def work(seconds):
     return 0
 
 
+def by_itself(person):
+    """A waiting task of `person` starts when their running job ends: nobody runs `tick` or `watch` (`queue_round` in the person's own program)."""
+    ccb(person, "config", "max_parallel=1", check=True)
+    first = slow_task(person, "has-the-place", 900)
+    tid = new(person, "shared", "", "waits")
+    if rows(f"SELECT 1 AS x FROM jobs WHERE task_id = '{tid}'"):
+        raise Fault(f"{tid} of {person} did not wait for a free place")
+    ccb(person, "stop", next(r["id"] for r in live() if r["task_id"] == first), limit=300)
+    wait(f"{tid} starts by itself", lambda: rows(f"SELECT 1 AS x FROM jobs WHERE task_id = '{tid}'"), 180, 3)
+    note(f"{tid} of {person} started without an orchestrator")
+    ccb(person, "config", "max_parallel=4", check=True)
+    job_over(person, tid)
+    if len(rows(f"SELECT 1 AS x FROM jobs WHERE task_id = '{tid}'")) != 1:
+        raise Fault(f"{tid} of {person} was started more than once")
+    ccb(person, "task", "abandon", first, "--why", "the trial needs it no more", limit=300, check=True)
+    merge(person, tid)
+
+
 def after():
     before = json.loads(open("/root/result.json", encoding="utf-8").read())
     faults.extend(before["faults_before"])
@@ -419,6 +447,8 @@ def after():
         tid = new(p, "shared", "", "after")
         job_over(p, tid)
         merge(p, tid)
+    for p in PEOPLE:
+        by_itself(p)
     d = count(True)["counts"]
     say(json.dumps(d, indent=1))
     return 0 if d["ok"] else 1

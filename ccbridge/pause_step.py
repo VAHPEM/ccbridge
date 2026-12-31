@@ -164,7 +164,7 @@ def resume_run(x):
 
 # --- after it -----------------------------------------------------------------------------------------------------------
 def _drain(cfg):
-    from . import api_rest, apiday, digest, jobs, orch_board, orch_merge, orch_person, orch_reqtasks, orch_tasks, recover, resources, stopall
+    from . import api_rest, apiday, digest, jobs, orch_board, orch_merge, orch_person, orch_reqtasks, orch_tasks, queue_round, recover, resources, stopall
     from .orch_base import OrchestratorError
     out, last, failed = [], None, set()
     lost = recover.run(cfg, "step")
@@ -185,8 +185,11 @@ def _drain(cfg):
         low = stopall._memory(cfg)
         if low or pause.blocked(cfg):
             return out + ([f"queued tasks wait: {low}"] if low else [])
+        t.from_queue = True
         try:
             job, lines = orch_tasks.start_task(t, cfg, window=False)
+        except queue_round.Gone:            # a `tick` or the round of the queue had it first
+            continue
         except OrchestratorError as e:
             failed.add(t.id)
             out.append(f"could not start {t.id}: {e}")

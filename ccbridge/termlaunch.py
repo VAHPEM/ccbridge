@@ -30,7 +30,7 @@ import sys
 import uuid
 from pathlib import Path
 
-from . import accounts, autocompact, config, desk, eureka_ids, leanstart, proctree, rulepack, termclose, termscroll
+from . import accounts, autocompact, config, desk, eureka_ids, leanstart, proctree, rulepack, termclose, termrefused, termscroll
 
 RULES_DIR = Path(__file__).resolve().parent / "orchestrator_rules"
 PERMISSION_MODE = "auto"
@@ -228,7 +228,7 @@ def hooks():
                                                                         "command": launchlog_hook("pane", DIR_SLOT)}]})
     out["SessionStart"].append({"matcher": "compact", "hooks": [         # it forgets the cards (`cli_rules.caller`)
         {"type": "command", "timeout": 10, "command": f"touch {DIR_SLOT}/compacted"}]})
-    return out
+    return termrefused.hooks(out, sys.executable, DIR_SLOT)
 
 
 # --- sessions -------------------------------------------------------------------------------

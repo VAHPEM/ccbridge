@@ -342,7 +342,7 @@ wait for one another; a run folder can be moved or deleted whole. The store hold
 ### 1.8 For the scanner
 
 Modules that call a write function but own no row above (helpers used by the owners, or writers outside `H`):
-`proctree`, `cli_repo`, `store_export` (`store export DIR`: a folder a person names), `untrusted`, `merge_own` (three files in a nameless temporary folder, for `git merge-file`), `testenv_setup` (an image build's input, a tar in testenv's nameless temporary file).
+`proctree`, `cli_repo`, `store_export` (`store export DIR`: a folder a person names), `cli_reader` (`--out`: a new file the caller names), `reader` (nameless temporary files beside the session's empty folder), `untrusted`, `merge_own` (three files in a nameless temporary folder, for `git merge-file`), `testenv_setup` (an image build's input, a tar in testenv's nameless temporary file).
 Names in the code that are no state of ccbridge: `AGENTS.md`, `CLAUDE.md`, `WORKFLOW.md` (a repository's own settings, only read), `.mcp.json`, `.claude.json`, `settings.json`,
 `settings.local.json`, `SUMMARY.md`, `_demo.sh`, `rules.md`, `tokens.md`, `eureka.md`, `overview.md`, `handoff.md`, `index.html`,
 `map.json` (`web/`, the Map's drawing), `requirements-store.txt`, `requirements-suite.txt`, `CLAUDE.local.md`, `addon-fit.js`, `xterm.js`, `xterm.css`, `__init__.py`, `__main__.py`, `system.py` (labhand's), `termask.py`, `termhook.py`, `ext.py`, `jobkill.py`, `jobunit.py`,

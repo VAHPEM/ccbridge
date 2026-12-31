@@ -1564,6 +1564,16 @@ CLAUDE.md states in short each invariant that holds for every change, `.claude/r
   orphan; the plan moves only by `plan give`. Every round by rule (`tick`, `watch`, next step, auto round, small path, waiting
   REQs, recovery, the drain after a pause) skips what is not `orch_person.mine`: a new round needs that check too. A name is taken apart and
   written by `orch_ident` alone. Tests `tests/test_orch_person.py`.
+- **The reader session** (`ccbridge reader`, `reader.py`): what it reads is untrusted, so what it is started with is the wall. `--restricted`, the tools
+  WebSearch and WebFetch only, `dontAsk`, no settings source, hook, skill or MCP server, a new empty folder, an environment that is a list of what may go
+  in (no key, no login token), the ticket on stdin, limits that are constants. Its first event must confirm tools, MCP servers and billing, else it is
+  ended. A request is judged in two classes (`reader_text.judge`, `local_page`, `holds_account`). Sure ends the run (the request may have gone out): an own
+  name, the account's mail address, a secret, a page of this machine or a private network. Doubtful is only noted in the output, by number and kind: any
+  other mail address, home path, private host name or network address; no list of exceptions could be complete, and a wrong hit would end a paid run.
+  With `--out`, stdout has only the path and the number of faults: their reasons quote the session. Two things are not in our hands: Claude Code itself
+  tells the model the account's mail address (no switch; `reader_text.holds_account` looks for it in requests and the answer, an unusual encoding passes:
+  docs/ROLES.md), and `--max-budget-usd` can be overshot by a turn. The ticket check refuses in doubt; the answer check looks
+  at the form, never at the facts. Tests `tests/test_reader_start.py`, `tests/test_reader_text.py`.
 - **`ccbridge log` and `ccbridge read` are the commands a worker may run.** (And `ccbridge find`, below.) `ccbridge log` goes past `refuse_inside_worker()` (`cli_log.cmd_log` calls no
   guard; `eureka_role.gate` treats `log` like a read): it writes only under `<CCBRIDGE_HOME>/logs/` (`logs.write`,
   under its flock, bounded by `log_max_per_min` / `log_max_day_bytes`; store=on: its own `inbox/<job>/`), `by` is ccbridge's (`logs.writer`, process

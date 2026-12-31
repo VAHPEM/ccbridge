@@ -158,3 +158,8 @@ verify through `ledgerio.run_check`; a pass not allowed -> `OrchestratorError`, 
   before `tasks.new_task` writes task.json `ab` (contract with agent-usage-coach), `line` (`task new` / `task show`), `counts` ([assigned, finished, never ran]: a final task without a session file in
   its run never ran, as the analyzer has it) / `ab status|on|off` (`on` / `off`: `refuse_inside_worker`, `config.save(defaults=False)` writes only the switch);
 - tests `tests/test_ab_experiment.py`
+
+## `ccbridge/ab_report.py`
+
+- `ccbridge ab report`: `collect` / `row` / `lines`, per arm: rounds, findings above low, hours to the merge, USD
+- tests `tests/test_model_routing_ab.py`

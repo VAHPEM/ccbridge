@@ -14,7 +14,7 @@ from .orch_base import (
     refuse_inside_worker, refuse_mac_access, run_steps, setup_step, write_graph)
 from .orch_finish import backups_in, is_wired
 from .untrusted import auto_log, kept_on_failure
-from . import askq_phase, desk, eureka_pane, labcheck, localmodel, names_store, orch_labback, orch_person, orch_problems, orch_reqtasks, orch_trigger, queue_round, store_routes, task_kinds, testenv_broker, watch_round, worktree
+from . import askq_phase, desk, eureka_pane, labcheck, localmodel, model_route, names_store, orch_labback, orch_person, orch_problems, orch_reqtasks, orch_trigger, queue_round, store_routes, task_kinds, testenv_broker, watch_round, worktree
 
 
 # --- Mast: only through the plugin (`ext`, `untrusted`), FAIL CLOSED -------------------------------------------
@@ -40,7 +40,7 @@ def _mast_hook(why, name, *a):
 def create_task(cfg, repo, title, spec_text, checklist_text, worktree_mode="auto", links=(), model="",
                 mode=None, sets=(), allow_labhand=False, window=True, holds=(), task_id=None, extra=None,
                 allow_mac=False, mast_policy=None, plan=None, chrome=None, req=None, after=None, base=None,
-                mast_auto=None, start=True, no_ab=False, model_why="", kind=None, no_req=None):
+                mast_auto=None, start=True, no_ab=False, model_why="", kind=None, no_req=None, open_model=False):
     """-> (task, list of lines describing what happened). `holds`: the exclusive resources its jobs hold.
     `allow_mac`: setup-project --allow-mac (the labhand-mac server); implies the hold `mac-desktop`.
     `task_id` / `extra`: an exact task id and extra task.json fields (a token-audit follow-up). `plan`: its plan's id.
@@ -52,7 +52,7 @@ def create_task(cfg, repo, title, spec_text, checklist_text, worktree_mode="auto
     refuse_inside_worker()
     if start:
         stopall.refuse()         # Stop all: no task starts (nothing is created) until Restart all
-    in_ab = ab_experiment.eligible(cfg, model, sets, req, after, extra, no_ab)      # before defaults fill them
+    in_ab = ab_experiment.eligible(cfg, model, sets, req, after, extra, no_ab, kind, open_model)      # before defaults fill them
     allow_mac, asked, model = refuse_mac_access(allow_mac), model, _worker_model(cfg, model)
     why_mast = "; ".join((mast_auto or {}).get("reasons") or []) or "--mast"
     try:
@@ -90,7 +90,7 @@ def create_task(cfg, repo, title, spec_text, checklist_text, worktree_mode="auto
             raise OrchestratorError(no_lab)
         # after every refusal: a refused task uses up no draw; one arm per experiment, each from its own blocks
         model, sets, ab_all = ab_experiment.assign([x for x in in_ab if ab_experiment.in_repos(x, top)], model, sets)
-        t = tasks.new_task(title, task_id=task_id, repo=top, mode="beacon", permission_mode=mode, worktree=use_wt, model=model, model_why=model_table.stored(cfg, asked, model, model_why, ab_all, extra),
+        t = tasks.new_task(title, task_id=task_id, repo=top, mode="beacon", permission_mode=mode, worktree=use_wt, model=model, model_why=model_table.stored(cfg, asked, model, model_why, ab_all, extra, open_model),
                            sets=list(sets or []), allow_labhand=allow_labhand, draft=True, allow_mac=allow_mac, holds=holds, **resources.given(holds), mast=mast_info,
                            want_chrome=chrome, **with_share(cfg, extra, mast=mast_info, allow_labhand=allow_labhand, holds=holds, want_chrome=chrome, model=model), **({"plan": plan} if plan else {}),
                            **({"mast_auto": mast_auto} if mast_auto else {}), **ab_experiment.fields(ab_all), **task_kinds.fields(kind, no_req, req, extra))
@@ -329,9 +329,9 @@ def _delivered(note):
     return change
 
 
-def continue_task(t, cfg, note=None, window=True, accept_policy=False, apply=lambda: None):
+def continue_task(t, cfg, note=None, window=True, accept_policy=False, apply=None):
     """`accept_policy`: the orchestrator re-approves a changed source policy of a --mast task (pol-rev5 F3).
-    `apply`: writes a change of the task (`localmodel.change`: --model, --billing), called after every refusal here."""
+    `apply`: writes a change of the task (`localmodel.change`: --model, --billing), called after every refusal here; None: `model_route.by_itself`."""
     refuse_inside_worker()
     stopall.refuse()             # before any note or queueing
     if (st := t.status()) == "running":
@@ -361,7 +361,7 @@ def continue_task(t, cfg, note=None, window=True, accept_policy=False, apply=lam
     trig = orch_trigger.capture(t)      # before anything starts: the last job's end, the trigger since (decisions.md)
     if accept_policy:
         _accept_policy(t)
-    apply()
+    (apply or (lambda: model_route.by_itself(t, cfg)))()
     if note:
         # the next session gets it in its appended system prompt (also when it starts later from the queue).
         # A retry after a refused start already left it pending: keep it once.

@@ -41,6 +41,13 @@ ROWS = (
     ("review of any other diff", "sonnet", "in doubt: opus"),
     ("web pages, untrusted files, lab work", "sonnet or opus", "never local, never haiku"),
 )
+OPUS_FOR = {                    # `--opus-for`: the closed list, the only work a task gets opus for (`model_route`)
+    "design": "a design others build on",
+    "security": "security work",
+    "risk-path": "it changes a risk path of the repository; --model-why names the path",
+    "unknown-cause": "a bug whose cause is not known",
+    "failed-rounds": "two failed rounds on sonnet (`task continue`; ccbridge also does it by itself)",
+    "by-eye": "judged by eye, and its evidence pack needs opus"}
 HINT = "the model that does the work, by the model table (any refusal prints it): local, haiku, sonnet, opus or a full name"
 WHY_HINT = f"why this model: one line, at least {MIN_WHY} characters"
 
@@ -49,12 +56,17 @@ def text():
     """The table as a refusal prints it."""
     rows = (HEAD, *ROWS)
     one, two = (max(len(r[i]) for r in rows) for i in (0, 1))
-    return "\n".join(["The model table:"] + [f"  {a:<{one}} | {b:<{two}} | {c}" for a, b, c in rows])
+    return "\n".join(["The model table:"] + [f"  {a:<{one}} | {b:<{two}} | {c}" for a, b, c in rows]
+                     + ["A task gets opus only with --opus-for, one of:"] + [f"  {k:<13} | {what}" for k, what in OPUS_FOR.items()])
 
 
 def add_args(p, what=HINT, why=WHY_HINT):
     p.add_argument("--model", help=what)
     p.add_argument("--model-why", metavar="TEXT", help=why)
+
+
+def add_opus_arg(p):
+    p.add_argument("--opus-for", metavar="ENTRY", help="what this task needs opus for, one of: " + ", ".join(OPUS_FOR))
 
 
 def refuse(what):
@@ -183,6 +195,7 @@ def new_job(args):
 
 def new_task(cfg, args, holds, extra):
     """`task new`, before anything exists: -> the reason for `create_task` ("": it makes its own)."""
+    from . import model_route
     work = _work(args, holds)
     said = getattr(args, "model_why", None)
     if args.small and not args.model:
@@ -191,36 +204,46 @@ def new_task(cfg, args, holds, extra):
         return ""
     if args.small:
         allow(args.model, work)
-        return "" if said is None else checked_why(said)
+        return model_route.checked(cfg, args, args.repo, "" if said is None else checked_why(said))
     if not args.model and said is None and _drawn(cfg, args, extra, work):
         return ""
     model, why = required(args)
     allow(model, work)
-    return why
+    if getattr(args, "kind", None) == "review":
+        return why                          # a review's model: today's rules
+    if model_route.open_model(args) and _drawn(cfg, args, extra, work):
+        return why                          # the experiment's arm decides
+    return model_route.checked(cfg, args, args.repo, why)
+
+
+def top(repo):
+    """The repository of a `--repo` as typed (`.`, `~/x`, a folder inside it): its top folder; no repository: the whole path."""
+    from . import config, tasks, worktree
+    repo = tasks.utf8_only(config.expand(repo))
+    return worktree.toplevel(repo) if os.path.isdir(repo) and worktree.is_repo(repo) else repo
 
 
 def _drawn(cfg, args, extra, work):
     """An A/B experiment this task will join sets its model, and no arm's model is forbidden for the work."""
-    from . import ab_experiment, config, tasks, worktree
+    from . import ab_experiment, config
     exps = [x for x in ab_experiment.eligible(cfg, "", args.set or (), getattr(args, "req", None), getattr(args, "after", None),
-                                              extra, bool(getattr(args, "no_ab", False)))
+                                              extra, bool(getattr(args, "no_ab", False)), getattr(args, "kind", None))
             if ab_experiment.sets_model(x)]
-    repo = tasks.utf8_only(config.expand(args.repo)) if exps else ""
-    if not exps or not os.path.isdir(repo):
+    repo = top(args.repo) if exps else ""
+    if not os.path.isdir(repo):
         return False
-    top = worktree.toplevel(repo) if worktree.is_repo(repo) else repo
-    arms = [a for x in exps if ab_experiment.in_repos(x, top) for a in x["arms"].values()]
+    arms = [a for x in exps if ab_experiment.in_repos(x, repo)for a in x["arms"].values()]
     return bool(arms) and not any(forbidden(a.get("model") or config.worker_model(cfg), work) for a in arms)
 
 
-def stored(cfg, asked, model, why, ab_all, extra):
+def stored(cfg, asked, model, why, ab_all, extra, open_model=False):
     """What `create_task` stores: the arm that decided, the given reason, the short path's, else who chose, or ""."""
     from . import ab_experiment
     extra = extra or {}
-    if not asked:
+    if not asked or open_model:
         for a in ab_all:
             if ab_experiment.sets_model(ab_experiment.find(cfg, a["experiment"]) or {}):
-                return f"A/B experiment {a['experiment']}: arm {a['arm']}"
+                return f"A/B experiment {a['experiment']}: arm {a['arm']}" + (f" (asked: {asked}, {why})" if asked else "")
     if why:
         return why
     if (extra.get("small") or {}).get("model_why"):
@@ -246,29 +269,6 @@ def continuing(args, kept):
         why = checked_why(why)
     allow(model, kept)
     return model, why
-
-
-def failed_rounds(t):
-    """Fix rounds after a review (a finding became a problem) plus refused candidates (the run's graph.json; decisions.md)."""
-    d = t.data
-    fixed = sum(1 for r in (d.get("reviews") or {}).values() if isinstance(r, dict)
-                and any(re.match(r"P\d", str(v)) for v in (r.get("findings") or {}).values()))
-    try:
-        with open(os.path.join(d.get("beacon_run") or "", "graph.json"), encoding="utf-8") as f:
-            events = json.load(f)["events"]
-        refused = sum(1 for e in events if isinstance(e, dict) and e.get("op") == "verify" and e.get("verdict") == "rejected")
-    except (OSError, ValueError, KeyError, TypeError):
-        refused = 0
-    from . import orch_trigger
-    return fixed + max(refused, sum(1 for _ts, head in orch_trigger.entries(t) if re.match(r"reject P\d", head)))
-
-
-def stronger(t):
-    """`task continue`: the one hint line when sonnet failed twice, else ""."""
-    d = t.data
-    n = failed_rounds(t) if family(d.get("model")) == "sonnet" and not d.get("review_of") else 0
-    return (f"hint: {n} failed rounds on sonnet: the model table says opus now (`ccbridge task continue {t.id} --model opus "
-            "--model-why ...`)") if n >= FAILED_ROUNDS else ""
 
 
 # --- `local` not ready ---------------------------------------------------------------------------------------------------------

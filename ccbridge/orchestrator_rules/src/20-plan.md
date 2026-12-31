@@ -58,4 +58,4 @@ nodes: orchestrator, app
 step: spec
 - A very small change (one spot, one check): `ccbridge task new --small --title "<title>" --do "<what to change>" --verify "<command>"`; it must fail on today's code.
 - Local model first, else sonnet; retries once with sonnet. You check the result; no separate review unless over `small_max_lines`/`small_max_files` or on a risk path.
-- Lab work, untrusted files, REQs: the normal path, with `--model`, `--model-why` by the table (`ccbridge rules show models`). After 2 failed sonnet rounds: opus, saying why; a review in doubt is opus. In an A/B experiment reviews, docs, research, design, security work: `--no-ab`.
+- Lab work, untrusted files, REQs: the normal path, with `--model`, `--model-why` by the table (`ccbridge rules show models`). Opus: `--opus-for`, alone after 2 failed rounds; a review in doubt is opus. In an A/B experiment reviews, docs, research, design, security work: `--no-ab`.

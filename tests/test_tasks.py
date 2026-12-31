@@ -12,7 +12,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from board_http import BoardConnection, allow_board  # noqa: E402
-from model_args import GIVEN, KIND  # noqa: E402
+from model_args import TASK  # noqa: E402
 from test_ccbridge import ROOT, Base  # noqa: E402
 
 from ccbridge import tasks, termlaunch  # noqa: E402
@@ -448,7 +448,7 @@ class TestPlans(TaskBase):
         env["CLAUDE_CONFIG_DIR"] = str(self.tmp / "cfg")
         boot = ("import sys; from ccbridge import cli, orch_base; orch_base._orchestrator_pane = lambda: True; "
                 "sys.exit(cli.main(sys.argv[1:]))")
-        p = subprocess.run([*DETACH, sys.executable, "-c", boot, "task", "new", *KIND, *GIVEN, "--repo", str(self.repo), "--spec",
+        p = subprocess.run([*DETACH, sys.executable, "-c", boot, "task", "new", *TASK, "--repo", str(self.repo), "--spec",
                             str(self.spec), "--checklist", str(self.ck)], capture_output=True, text=True, env=env,
                            cwd=str(self.tmp), timeout=300)
         self.assertEqual(p.returncode, 0, p.stderr)

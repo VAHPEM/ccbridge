@@ -90,7 +90,7 @@ def build_parser():
     p.add_argument("--worktree", choices=("auto", "yes", "no"), default="auto",
                    help="auto: a worktree when another task is open on the repo or the checkout is not clean")
     p.add_argument("--link", action="append", help="another untracked path the worktree gets as a symlink")
-    model_table.add_args(p)
+    model_table.add_args(p), model_table.add_opus_arg(p)
     p.add_argument("--no-ab", action="store_true", help="keep it out of the A/B experiment: "
                    "independent / security reviews, research, docs, REQ work")
     p.add_argument("--permission-mode")
@@ -127,7 +127,7 @@ def build_parser():
     p.add_argument("--accept-policy", action="store_true", help="--mast: approve the source policy as it is now")
     billing.add_arg(p, "its next jobs")
     model_table.add_args(p, "another model for its next jobs (then with --model-why); default: the same", "why another model")
-    p.set_defaults(fn=cmd_task_continue)
+    model_table.add_opus_arg(p), p.set_defaults(fn=cmd_task_continue)
     p = tsub.add_parser("finish", help="teardown beacon, commit (as configured), merge a worktree, close")
     p.add_argument("task")
     p.add_argument("--message")

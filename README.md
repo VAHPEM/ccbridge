@@ -33,7 +33,7 @@ orchestrator instead: questions to answer, candidates to verify, and stalls wher
 
 ```bash
 ccbridge task new --repo ~/rust-deobf --spec spec.md --checklist ck.md \
-    --model opus --model-why "a parser bug with an unknown cause"   # start (or queue) under beacon
+    --model opus --opus-for unknown-cause --model-why "the parser drops a line, nobody knows why"   # start (or queue) under beacon
 ccbridge tick --wait 170          # start queued tasks; return when something needs the orchestrator
 ccbridge questions [TASK]         # open questions + candidates waiting for verification
 ccbridge answer TASK 3 "use the arm64 build" --why "spec: Ve chose arm64"
@@ -1258,7 +1258,7 @@ pane, `--json` and the run board see the whole output, as before.
 
 | command | does |
 |---|---|
-| `task new --repo DIR --spec F --checklist F --kind KIND [--no-req REASON] --model NAME --model-why TEXT [--worktree auto\|yes\|no] [--hold R[,R...]] [--link P] [--set K=V] [--allow-labhand] [--allow-mac] [--allow-desktop] [--wait S]` | create + start (or queue) a task; `--kind`: what it is (see "The kind of a task"); `--allow-mac`: the labhand-mac server (this Mac's mouse, keyboard, screen) + the hold `mac-desktop` |
+| `task new --repo DIR --spec F --checklist F --kind KIND [--no-req REASON] --model NAME --model-why TEXT [--opus-for ENTRY] [--worktree auto\|yes\|no] [--hold R[,R...]] [--link P] [--set K=V] [--allow-labhand] [--allow-mac] [--allow-desktop] [--wait S]` | create + start (or queue) a task; `--kind`: what it is (see "The kind of a task"); `--allow-mac`: the labhand-mac server (this Mac's mouse, keyboard, screen) + the hold `mac-desktop` |
 | `task new --small --repo DIR --title T --do TEXT --verify CMD [--plan P --step P<n>] [--model M [--model-why T]]` | a very small change: the dossier is made for you, the local model first, then `sonnet` once (section "The short path"); it needs no model |
 | `task new ... --allow-passing P<n>[,P<n>]` | the verify lint: every checklist `verify:` runs once on the base before anything is created; one that already passes refuses the task (exit 2, nothing created) unless named here. Every `task continue` is logged in decisions.md as `continue` with its trigger (`trigger=answer #1; mode=manual; job_end_s=..; trigger_s=..; pane=..`) |
 | `task new ... --review-focus TEXT` / `--review-focus-file F` | what the reviewers of a review that starts by itself hunt for (config `next_step`) |
@@ -1275,7 +1275,7 @@ pane, `--json` and the run board see the whole output, as before.
 | `plan give PLAN PERSON [--why W]` | give your open plan, with its open tasks and reviews, to another person (a person's id, or a name like `ana:app:x`) |
 | `plan handoff --mine PLAN ... [--note-file F] [--dry-run]` / `--mine --back PLAN ...` | hand your own plans of one repo to one new pane / Ve gives them back to the owner before |
 | `task list [--all]` / `task show [TASK]` | tasks / one task's dossier, jobs, questions, what it needs |
-| `task continue TASK [--note] [--model M --model-why T]` / `task finish TASK [--message\|--message-file] [--trailer] [--no-commit [--in COMMIT]] [--force]` / `task abandon TASK --why` / `task note TASK TEXT` | |
+| `task continue TASK [--note] [--model M --model-why T [--opus-for ENTRY]]` / `task finish TASK [--message\|--message-file] [--trailer] [--no-commit [--in COMMIT]] [--force]` / `task abandon TASK --why` / `task note TASK TEXT` | |
 | `task round TASK --file F [--title T]` | append F (`-`: stdin) as `## Round <n>` to the task's spec, which its worker and its reviewer read; ccbridge counts the number |
 | `task join-main TASK [--note TEXT] [--no-window]` | main moved: the work committed on the task's branch, main merged into its worktree, its worker started only on a conflict |
 | `questions [TASK]` / `answer TASK QID TEXT --why` / `verify TASK P --accept\|--reject R --why` / `pick` / `reopen` / `lead TASK PARENT TITLE` | the orchestrator in the ledger |
@@ -1380,8 +1380,14 @@ Two levers on the worker side:
 - **A review that starts by itself** takes opus when the diff touches a risk path, the task is untrusted or lab work or has a review
   focus, the repository has no `review_risk_paths`, or the files cannot be read; else sonnet. The reason says which. A repository with
   a `WORKFLOW.md` gets sonnet without a list of risk paths too (see "WORKFLOW.md").
-- **`task continue` and `resume` keep the model**; another one needs `--model-why`. After two failed rounds on sonnet
-  `task continue` prints a hint to take opus.
+- **`task continue` and `resume` keep the model**; another one needs `--model-why`.
+- **A task gets opus only with `--opus-for ENTRY`**, an entry of a closed list: `design`, `security`, `risk-path` (`--model-why` names the
+  path), `unknown-cause`, `failed-rounds`, `by-eye`. Without one `task new` and `task continue` refuse opus (exit 2, with the table): any other
+  task runs on sonnet. `--model-why` stays as a note. While an A/B experiment on the model is on, `task new` gives such a task to
+  it instead of refusing (`ccbridge ab report` compares the arms). Reviews keep their own rules.
+- **After two failed rounds on sonnet the next continue takes opus by itself**, also an automatic one: the same open problem had its
+  candidate rejected twice, or two jobs ended with it open (not: stopped, crashed, waiting for a person, a usage limit). `decisions.md` says why.
+  `--model sonnet --model-why ...` keeps sonnet for that round.
 - **haiku** gets a session limit of 90,000 tokens (`max_session_context_tokens`) unless `--set` names one.
 - **This machine's own model.** `--model local` (`task new`, `task continue`, `run`; a review refuses it) starts Claude
   Code against the model server named by config `support_model_url` (loopback only) and `support_model_name`. It is never a default. The box, beacon, deny rules and gate are those of every worker; web search and

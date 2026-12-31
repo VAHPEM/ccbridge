@@ -152,7 +152,7 @@ class TestSmallModel(SmallBase):
         self.assertIn("not set up", out)
 
     def test_small_model_given_decides(self):
-        t, _ = self.small("--model", "opus")
+        t, _ = self.small("--model", "opus", "--opus-for", "design")
         self.assertEqual(self.models(t), ["opus"])
         self.settle(t)
 
@@ -220,7 +220,7 @@ class TestSmallModel(SmallBase):
         normal, _ = self.new_task(None, ASK, "--model", "local", "--worktree", "yes", "--no-window")
         ve = self.ended()
         self.cc("task", "ask-ve", ve.id, "Which one?")
-        opus = self.ended("--model", "opus")
+        opus = self.ended("--model", "opus", "--opus-for", "design")
         self.settle(normal)
         self.assertEqual(small_path.fallback(config.load(), False), ([], []))
         for t, n in ((done, 1), (waits, 1), (normal, 1), (ve, 1), (opus, 1)):

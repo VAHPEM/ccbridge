@@ -77,13 +77,14 @@ A new `ccbridge/*.py` gets a row here and a heading there, one in `macos/` a row
 | `suite_scope.py` | config `suite_weight`: the queue's test runs in a scope of their own in `ccb.slice` |
 | `pane_scope.py` | config `front_weight`: the board's CPU weight, a pane's program in a scope of its own in `ccb-panes.slice` |
 | `mergeq_guards.py` `mergetry.py` | the list of guard tests; does a task merge now? (`tests/premerge.py`) |
-| `ab_experiment.py` `cli_ab.py` `handoff_wrap.py` | `docs/ab-experiment.md`; handoff |
+| `ab_experiment.py` `ab_report.py` `cli_ab.py` `handoff_wrap.py` | `docs/ab-experiment.md`; what each arm took; handoff |
 | `config.py` `siblings.py` `billing.py` `apiday.py` `apikey.py` | defaults, `~/.ccbridge/config.json`, `CCBRIDGE_*` env |
 | `api_relay.py` `api_relay_server.py` `api_relay_bill.py` | an API job's way to the Anthropic API on Linux: start and stop in the runner; the server that holds the key; what a request costs |
 | `ccbridge-mast` / `ccbridge-tokaudit` | plugin repos beside it; API v1 via `ext.py` |
 | `api_rest.py` | the API refused the account or its key: who may try again and when; `Walls` |
 | `localmodel.py` | `--model local`: loopback only |
 | `model_table.py` | which model gets which work: `--model` / `--model-why`, refusals, a review's model, the fallback |
+| `model_route.py` | `--opus-for`: what a task gets opus for; opus by itself after two failed rounds |
 | `small_path.py` | `task new --small` |
 | `task_kinds.py` | `task new --kind`, `--no-req` |
 | `workflow_file.py` | a repository's own settings: the front matter of its `WORKFLOW.md`, before the config |

@@ -100,7 +100,7 @@ class TestModelTableRefusal(TableBase):
         self.neither(self.bare("task"))
 
     def test_model_table_review_new_without_model_is_refused(self):
-        t, _ = self.made("--model", "opus", "--model-why", WHY)
+        t, _ = self.made("--model", "opus", "--model-why", WHY, "--opus-for", "design")
         self.neither(("review", "new", t.id))
         self.refused("review", "new", t.id, "--model", "opus", says=("--model-why is missing",))
 
@@ -145,15 +145,15 @@ class TestModelTableRefusal(TableBase):
             self.assertEqual((t.data["model"], t.data["model_why"]), (model, f"A/B experiment {name}: arm {arm}"))
         self.experiment(arms, "sonnet")
         self.refused(*self.new_args("--no-ab"), says=("are missing",))              # not eligible: no arm names one
-        t, _ = self.made("--model", "opus", "--model-why", WHY)
+        t, _ = self.made("--model", "opus", "--model-why", WHY, "--opus-for", "design")
         self.assertNotIn("ab", t.data)
 
     def test_model_table_ab_without_model_arms_needs_one_and_stays_eligible(self):
         name = self.experiment({"control": {}, "slow": {"sets": ["verify_timeout=900"]}}, "slow")
         self.refused(*self.new_args(), says=("are missing",))
-        t, _ = self.made("--model", "opus", "--model-why", WHY)
+        t, _ = self.made("--model", "opus", "--model-why", WHY, "--opus-for", "design")
         self.assertEqual((t.data["ab"]["experiment"], t.data["ab"]["arm"]), (name, "slow"))
-        self.assertEqual((t.data["model"], t.data["model_why"]), ("opus", WHY))
+        self.assertEqual((t.data["model"], t.data["model_why"]), ("opus", f"design: {WHY}"))
 
     def test_model_table_ab_refusal_spends_no_draw(self):
         name = self.experiment({"control": {}, "cheap": {"model": "haiku"}}, "cheap")
@@ -314,8 +314,8 @@ class TestModelTableContinue(TableBase):
     def test_model_table_change_with_why_is_logged(self):
         t, _ = self.made("--model", "sonnet", "--model-why", WHY, extra_env=CRASH)
         new = "two rounds failed on it"
-        self.assertIn(f"model opus ({new})", self.go(t, "--model", "opus", "--model-why", new))
-        self.assertEqual(self.pairs(t), [("sonnet", WHY), ("opus", new)])
+        self.assertIn(f"model opus (design: {new})", self.go(t, "--model", "opus", "--opus-for", "design", "--model-why", new))
+        self.assertEqual(self.pairs(t), [("sonnet", WHY), ("opus", f"design: {new}")])
         log = tasks.resolve(t.id).read("decisions.md")
         self.assertIn("model=opus", log)
         self.assertIn(new, log)
@@ -347,21 +347,6 @@ class TestModelTableContinue(TableBase):
     def test_model_table_recover_and_stopall_resume_still_work(self):
         for how in (stopall_parts._resume_bare, lambda j: recover_jobs.resume_bare({"job": j}, config.load(), 1)):
             self.resumed_without_a_why(how)
-
-    def test_model_table_two_failed_rounds_hint(self):
-        t, _ = self.made("--model", "sonnet", "--model-why", WHY)
-        reject = {"op": "verify", "node": "P1", "verdict": "rejected"}
-        graph = Path(t.data["beacon_run"]) / "graph.json"
-        for events, reviews, hint in (([reject], {}, False), ([reject, reject], {}, True), ([], {"r": {"findings": {"F1": "P2"}}}, False),
-                                      ([reject], {"r": {"findings": {"F1": "P2", "F2": "P3"}}}, True),
-                                      ([], {"r": {"findings": {"F1": "skipped: no"}}, "q": {"findings": {}}}, False)):
-            graph.write_text(json.dumps({"events": events}))
-            t.update(reviews=reviews)
-            self.assertEqual(bool(model_table.stronger(t)), hint, (events, reviews))
-        t.update(reviews={r: {"findings": {"F1": "P2"}} for r in "ab"})
-        self.assertIn("--model opus", model_table.stronger(t))
-        t.update(model="opus")
-        self.assertEqual(model_table.stronger(t), "")
 
 
 class TestModelTableFallback(TableBase):
@@ -521,7 +506,7 @@ class TestModelTableFallback(TableBase):
 
     def test_model_table_haiku_gets_90000(self):
         for model, has in (("haiku", True), ("claude-haiku-5-5", True), ("opus", False)):
-            t, _ = self.made("--model", model, "--model-why", WHY)
+            t, _ = self.made("--model", model, "--model-why", WHY, *(() if has else ("--opus-for", "design")))
             self.assertEqual(CTX + "90000" in self.init_sets(t.data["beacon_run"]), has, model)
         p = self.raw("beacon", "--cwd", self.project, "--checklist", self.ck, "--no-window", "--model", "haiku", "--model-why", WHY)
         self.assertIn(CTX + "90000", self.init_sets(job_of(p).meta["beacon_run"]))
@@ -535,8 +520,8 @@ class TestModelTableFallback(TableBase):
 
     def test_model_table_change_to_haiku_changes_the_mark(self):
         t, _ = self.made("--model", "sonnet", "--model-why", WHY, extra_env=CRASH)
-        for model, mark in (("haiku", "90000"), ("opus", "150000")):
-            p = self.raw("task", "continue", t.id, "--no-window", "--model", model, "--model-why", WHY, extra_env=CRASH)
+        for model, mark, more in (("haiku", "90000", ()), ("opus", "150000", ("--opus-for", "design"))):
+            p = self.raw("task", "continue", t.id, "--no-window", "--model", model, "--model-why", WHY, *more, extra_env=CRASH)
             self.assertEqual(p.returncode, 0, p.stderr)
             self.settle_all()
             self.assertIn(mark, self.cc("config", t.id).stdout)
@@ -577,11 +562,11 @@ class TestModelTableRoutes(store_both.StoreOn, TableBase):
     def test_model_table_routes_reason_is_the_text(self):
         t, _ = self.made("--model", "sonnet", "--model-why", WHY, extra_env=CRASH)
         new = "two rounds failed on it"
-        p = self.raw("task", "continue", t.id, "--no-window", "--model", "opus", "--model-why", new, extra_env=CRASH)
+        p = self.raw("task", "continue", t.id, "--no-window", "--model", "opus", "--opus-for", "design", "--model-why", new, extra_env=CRASH)
         self.assertEqual(p.returncode, 0, p.stderr)
         self.settle_all()
         rows = self.db.admin("SELECT chosen, chosen_by, reason FROM routes ORDER BY attempt")
-        self.assertEqual([(r[0], r[2]) for r in rows], [("sonnet", WHY), ("opus", new)])
+        self.assertEqual([(r[0], r[2]) for r in rows], [("sonnet", WHY), ("opus", f"design: {new}")])
         self.assertTrue(all(r[1] in ("ve", "orchestrator") for r in rows), rows)        # somebody chose: no rule
 
 

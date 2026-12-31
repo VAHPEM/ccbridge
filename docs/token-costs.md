@@ -217,3 +217,17 @@ days would have cost without the sorting. Pane tokens per merged task: the goal'
 |---|---|---|
 | before | not measured yet | not measured yet |
 | after | not measured yet | not measured yet |
+
+## The model of builder tasks
+
+Measured in the 7 days to 31 December 2026 (list prices of `ccbridge/jobscan.py`, one count per message): worker sessions about 4,270 USD,
+97 % of it on Opus. About two thirds of the Opus builder cost had a reason that names no design, security, risk file or judgement by eye.
+Sonnet costs half of Opus per token. Since then the closed list decides (`--opus-for`, README "Token use").
+
+**The comparison has not run yet: there are no numbers and no verdict.** It is one week of the experiment in
+[ab-experiment.md](ab-experiment.md), "The model of a builder task"; `ccbridge ab report` prints what belongs here:
+
+| arm | merged | rounds | findings above low | hours to the merge | USD per merged task |
+|---|---|---|---|---|---|
+| `control` (opus) | - | - | - | - | - |
+| `sonnet` | - | - | - | - | - |

@@ -14,6 +14,7 @@ import time
 from . import config, jobkill, jobs, jobtokens, repoid, tasks
 
 ROTATION_KEY = "max_session_context_tokens"
+BUILDS = ("build", "fix")           # the kinds an experiment on the model takes
 # printed by `task new` (when it drew an arm) and `ab status`: the only place orchestrators are told
 HINT = ("independent reviews, security reviews, research, docs and REQ work do not belong in the experiment: "
         "create them with `task new --no-ab`")
@@ -43,16 +44,18 @@ def sets_model(ab):
     return any(a.get("model") for a in ab["arms"].values())
 
 
-def eligible(cfg, model="", sets=(), req=None, after=None, extra=None, no_ab=False):
+def eligible(cfg, model="", sets=(), req=None, after=None, extra=None, no_ab=False, kind=None, open_model=False):
     """The enabled experiments, in config order, that a task may join: new implementation work whose orchestrator
     chose nothing that the experiment's arms set: a named model keeps it out of one whose arms set the model, not of the
-    others (its `repos` filter: `in_repos`). `model` / `sets`: as given by the caller, before any default. `extra`: a token-audit follow-up's fields."""
-    if no_ab or req or after or set(extra or ()) - {"allow_passing", "hold_merge", "step_wanted", "step_none"}:    # marks every task may have
+    others (its `repos` filter: `in_repos`). `model` / `sets`: as given by the caller, before any default. `extra`: a token-audit follow-up's fields.
+    `kind`: a review joins none, and only `BUILDS` one that sets the model. `open_model`: `model` has no listed reason (`model_route`),
+    so an arm may change it."""
+    if no_ab or kind == "review" or req or after or set(extra or ()) - {"allow_passing", "hold_merge", "step_wanted", "step_none"}:    # marks every task may have
         return []
     out = []
     for ab in experiments(cfg):
         ours = {ROTATION_KEY}.union(*(_keys(a.get("sets")) for a in ab["arms"].values()))
-        if ab.get("enabled") and not (model and sets_model(ab)) and not ours & _keys(sets):
+        if ab.get("enabled") and not (sets_model(ab) and (model and not open_model or (kind or "build") not in BUILDS)) and not ours & _keys(sets):
             out.append(ab)
     return out
 

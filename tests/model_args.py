@@ -8,6 +8,8 @@ MORE = (("resume",), ("task", "continue"))              # keep their model; anot
 MODEL, WHY = ("--model", "opus"), ("--model-why", "a test that needs a job")
 GIVEN = MODEL + WHY
 KIND = ("--kind", "build")          # `task new` alone takes it (`ccbridge/task_kinds.py`)
+ENTRY = ("--opus-for", "design")    # a task gets opus only with an entry (`ccbridge/model_route.py`)
+TASK = KIND + GIVEN + ENTRY         # all a `task new` must name, for a test that calls the CLI without `named`
 
 
 def named(argv):
@@ -21,6 +23,8 @@ def named(argv):
     if not n or "--model-why" in has or "--small" in has:
         return argv
     more = WHY if "--model" in has else GIVEN if tuple(argv[:n]) in NEW else ()
+    if argv[0] == "task" and more and "--opus-for" not in has and ("--model" not in has or "opus" in " ".join(map(str, argv)).split("--model", 1)[1].split()[0]):
+        more += ENTRY
     return argv[:n] + list(more) + argv[n:]
 
 

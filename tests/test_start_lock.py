@@ -19,7 +19,7 @@ from pathlib import Path
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from model_args import GIVEN, KIND  # noqa: E402
+from model_args import GIVEN, TASK  # noqa: E402
 from test_resources import ResBase  # noqa: E402
 
 from ccbridge import jobs, tasks  # noqa: E402
@@ -68,7 +68,7 @@ class TestStartLockRace(ResBase):
         race.mkdir()
         ready, inside = Fifo(race / "ready"), Fifo(race / "inside")
         env = dict(self.env, CCBRIDGE_TEST_RACE_DIR=str(race), FAKE_BEACON_WAIT_FILE=self.go("race"), CCBRIDGE_TEST_DETACH_PIDS=str(self.tmp))
-        procs = [subprocess.Popen([*DETACH, sys.executable, "-m", "ccbridge", "task", "new", *KIND, *GIVEN, "--repo", str(d), "--spec",
+        procs = [subprocess.Popen([*DETACH, sys.executable, "-m", "ccbridge", "task", "new", *TASK, "--repo", str(d), "--spec",
                                    str(self.spec), "--checklist", str(self.ck), "--no-window"], env=env,
                                   cwd=str(self.tmp), stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
                  for d in dirs]
@@ -119,7 +119,7 @@ class TestStartLockRace(ResBase):
         ready, inside = Fifo(race / "ready"), Fifo(race / "inside")
         env = dict(self.env, CCBRIDGE_TEST_RACE_DIR=str(race), FAKE_BEACON_WAIT_FILE=self.go("race"), CCBRIDGE_TEST_DETACH_PIDS=str(self.tmp))
         cmds = [["run", *GIVEN, "--cwd", str(d), "--prompt", "long SLEEP30", "--no-window"],
-                ["task", "new", *KIND, *GIVEN, "--repo", str(d), "--spec", str(self.spec), "--checklist", str(self.ck), "--no-window"]]
+                ["task", "new", *TASK, "--repo", str(d), "--spec", str(self.spec), "--checklist", str(self.ck), "--no-window"]]
         procs = [subprocess.Popen([*DETACH, sys.executable, "-m", "ccbridge", *c], env=env, cwd=str(self.tmp),
                                   stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True) for c in cmds]
         got = sorted(x for x in (ready.line(20), ready.line(20)) if x)
@@ -147,7 +147,7 @@ class TestStartLockRace(ResBase):
         env = dict(self.env, CCBRIDGE_TEST_RACE_DIR=str(race), FAKE_BEACON_WAIT_FILE=self.go("race"), CCBRIDGE_TEST_DETACH_PIDS=str(self.tmp))
         from ccbridge import resources
         cmds = [["run", *GIVEN, "--cwd", str(self.dir()), "--prompt", "quick", "--no-window"],
-                ["task", "new", *KIND, *GIVEN, "--repo", str(self.dir()), "--spec", str(self.spec), "--checklist", str(self.ck),
+                ["task", "new", *TASK, "--repo", str(self.dir()), "--spec", str(self.spec), "--checklist", str(self.ck),
                  "--no-window"]]
         with mock.patch.dict(os.environ, {"CCBRIDGE_TEST_RACE_DIR": ""}):
             with resources.lock():

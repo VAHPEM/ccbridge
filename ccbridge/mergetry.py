@@ -13,7 +13,7 @@ import tempfile
 
 from . import gitsafe, harness, mergeq_clones, orch_finish, review_need, tasks
 from .review_need import _git
-from .worktree import merge_heads
+from .worktree import made_links, merge_heads
 
 OURS = tuple(f for f in harness.WIRED_FILES if f != harness.RULES_FILE) + (harness.SETUP_RECORD,)
 WHO = {f"GIT_{who}_{key}": val for who in ("AUTHOR", "COMMITTER")
@@ -49,8 +49,7 @@ def left_out(wd, d, cfg):
     """The paths in `wd` a finish commit leaves out: (those that stay as HEAD has them: `orch_finish.commit_exclude`,
     beacon's own files; the links finish deletes, also out of HEAD: `worktree.unlink_links`). Without a task.json the
     links are a guess, and one that is in HEAD may be the repository's own: it stays."""
-    links = [x for x in (d.get("linked") if d else cfg.get("worktree_links")) or ()
-             if os.path.islink(os.path.join(wd, x))]
+    links = made_links(wd, d.get("linked") if d else cfg.get("worktree_links"))
     kept = [*orch_finish.commit_exclude(wd, d, orch_finish.droppings_in(cfg, wd)), *(OURS if wired(wd, d) else ())]
     return (kept, links) if d else (kept + links, [])
 

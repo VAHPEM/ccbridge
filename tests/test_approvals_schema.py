@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Schema version 6 (docs/design/STORE.md 3.2, "Approvals"): a used store goes from 4 to 6 in one go and loses nothing, its dumps before and after can be
+"""Schema version 6 (docs/design/STORE.md 3.2, "Approvals"): a used store goes from 4 to the newest in one go and loses nothing, its dumps before and after can be
 taken back, the mark of "pause this person" moves, and nobody can change or delete an approval."""
 import glob
 import json
@@ -39,11 +39,11 @@ def states(db):
     return {i: (s, d) for i, s, d in db.admin("SELECT id, state, doc FROM people")}
 
 
-def test_approvals_schema_four_to_six_in_one_go_loses_nothing(used):
+def test_approvals_schema_four_to_the_newest_in_one_go_loses_nothing(used):
     before, seen = contents(used), []
-    assert before["tasks"] and before["jobs"] and store_migrate.migrate(seen.append) == (4, [5, 6]) and seen == [4]
+    assert before["tasks"] and before["jobs"] and store_migrate.migrate(seen.append) == (4, [5, 6, 7]) and seen == [4]
     after = contents(used)
-    assert after.pop("approvals") == [] and [m["version"] for m in after.pop("migrations")] == [1, 2, 3, 4, 5, 6] and before.pop("migrations")
+    assert after.pop("approvals") == after.pop("people_sums") == [] and [m["version"] for m in after.pop("migrations")] == [1, 2, 3, 4, 5, 6, 7] and before.pop("migrations")
     was, now = ({p["id"]: p for p in side.pop("people")} for side in (before, after))
     assert states(used)["bo"] == ("paused", {"notices": "x"}) and now["bo"]["version"] == was["bo"]["version"] + 1
     for p in ("ve", "cy", "di"):
@@ -51,7 +51,7 @@ def test_approvals_schema_four_to_six_in_one_go_loses_nothing(used):
     assert {k: now["bo"][k] for k in ("name", "account", "slots", "seen")} == {k: was["bo"][k] for k in ("name", "account", "slots", "seen")}
     assert after == before
     whole = contents(used)
-    assert store_migrate.migrate() == (6, []) and contents(used) == whole
+    assert store_migrate.migrate() == (7, []) and contents(used) == whole
 
 
 def test_approvals_schema_the_pause_goes_on_over_the_migration(used, monkeypatch):
@@ -109,7 +109,7 @@ def test_approvals_schema_the_dumps_before_and_after_can_be_taken_back(used, tmp
         (tmp_path / n).mkdir(mode=0o700)
     kept = {}
     whole = contents(used)
-    assert store_migrate.migrate(lambda _had: kept.update(dumped(used, tmp_path, "before")))[1] == [5, 6]
+    assert store_migrate.migrate(lambda _had: kept.update(dumped(used, tmp_path, "before")))[1] == [5, 6, 7]
     assert kept == whole
     with store.Writer("t").transaction() as tx:
         tx.run("INSERT INTO approvals (what, version, person) VALUES ('host:r', %(v)s, 've')", {"v": SHA})

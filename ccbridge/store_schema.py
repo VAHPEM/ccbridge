@@ -5,6 +5,7 @@ No code that runs here: `store_migrate.py` applies the migrations and makes a pr
 
 from .store_schema_approvals import V6
 from .store_schema_door import V5
+from .store_schema_sums import V7
 
 # (version, SQL), numbered from 1, forward only; one that was applied anywhere is never edited, a change is the next number
 V1 = r"""
@@ -285,7 +286,7 @@ GRANT SELECT ON resources TO factory, factory_read;
 GRANT INSERT, UPDATE ON resources TO factory;
 GRANT SELECT (amounts) ON jobs TO factory_read;
 """
-MIGRATIONS = ((1, V1), (2, V2), (3, V3), (4, V4), (5, V5), (6, V6))
+MIGRATIONS = ((1, V1), (2, V2), (3, V3), (4, V4), (5, V5), (6, V6), (7, V7))
 LATEST = MIGRATIONS[-1][0]
 
 # run once by the superuser of a new, empty server; %(role)s is a quoted SCRAM verifier (`store_migrate.verifier`), never the password

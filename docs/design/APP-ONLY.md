@@ -117,7 +117,7 @@ A second person's interactive conversations lie in their own home, which this bo
 
 **Acting** (`POST /api/term/people`, `people_act`): the administrator's own window alone, by the checks of an approval (`webapproval._refused`: no other person, pane, worker, copied login or other machine), answered by the board and never forwarded. `{"action": "slots", "person", "slots", "had"}` is `ccbridge share`'s `set_slots`, refused when the number is no longer the one the page showed (compared under the lock of `set_slots`, so a `ccbridge share` at the same moment is never overwritten); `{"action": "pause" | "continue", "person"}` is `store_paused.put`. The page says what will happen and asks once. The disk limit is the host's: the page shows it and, from config `person_limit_command` (`{account}` is filled in), the command to copy.
 
-**Alerts** (`people_alerts`, a thread of the board in the first person's home): one notice per occurrence through `termnotify`, to screen and phone. An alert stops nothing, and no limit is switched on. It looks every 60 s (tokens: every 5 min), from the first time a page has seen a second person.
+**Alerts** (`people_alerts`, a thread of the board in the first person's home): one notice per occurrence through `termnotify`, to screen and phone. An alert stops nothing, and no limit is switched on. It looks every 60 s (tokens: every 5 min), from the first time a page has seen a second person. With the core in an account of its own the core looks, over the sums that each person's program hands in, and those programs show the notices: STORE.md 3.2, "Sums".
 
 | alert | rule |
 |---|---|
@@ -126,7 +126,7 @@ A second person's interactive conversations lie in their own home, which this bo
 | idle card | a job's process holds memory of a card whose load stayed under 5 % for 30 min, seen at every look; a failed look, or one more than 200 s after the last, begins anew. The load is the whole card's, so while somebody else works on it nothing is said |
 | full disk | the system disk or the one of ccbridge's home is more than 90 % used, as `df` counts |
 
-An occurrence is over when its rule has not held for 6 h; that of a plan limit whose reset time is known, when that time has passed, however long no job ran. What was told is in `run/people-alerts.json`, written before the notice goes out, so a restart repeats none.
+An occurrence is over when its rule has not held for 6 h; that of a plan limit whose reset time is known, not before that time, however long no job ran. In the core a full disk that holds several homes is one occurrence, whoever tells of it, and at most 20 limits of one person are held. What was told is in `run/people-alerts.json`, written before the notice goes out, so a restart repeats none.
 
 **The result card** (`people_card`), per person, repository and goal, over the last 90 days, from ccbridge's records alone. A **change** is a task (no plan, no review) that is `done` and `merged`, or committed without a worktree; its goal is its plan's, else its request's.
 

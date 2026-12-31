@@ -212,6 +212,7 @@ None here yet; layout from `eureka_store.py`.
 | `run/term.json` | boardsock | boardsock, term_start, doctor | per start | 150 | rewritten | file: as `run/board.json`, the terminal server's |
 | `run/person.json` | boardpeople | boardpeople | when this home's person changes | 13 | rewritten | file: whose home this is while the store is away |
 | `run/people-alerts.json` | people_alerts | people_alerts | when an alert of the People page begins or still holds | 200 | rewritten | file: what the administrator was already told (APP-ONLY.md, "The People page"); there from the first time a page saw a second person |
+| `run/people-told.json` | people_sums | people_sums | when an alert of the core is shown here | 10 | rewritten | file: the number of the newest notice that this person's own program has shown (3.2, "Sums") |
 | `run/paused.json` | store_paused | store_paused | when somebody is paused or let in again | 20 | rewritten | file: who is shut out while the store is away |
 | `run/<name>.lock` | boardsock | - | held while the server lives | 0 | for ever | file: the kernel frees it with the process |
 | `run/<name>.sock` | boardsock | every client of the board | per start | 0 | for ever | file: a socket, no data |
@@ -652,7 +653,7 @@ CREATE TRIGGER private_repo BEFORE INSERT OR UPDATE OF person, repo, ended, hidd
 | `tasks.repo` | holds `repos.key`, a fixed id (`repoid`, stage **names**, built): the clones are a list in `repos.doc` (`clones`: machine, path; `was`: paths it had; `left`: clones that were deleted, for `repo restore`; `names`: {machine: name}, kept when the first clone there leaves; `handed`: when another clone became the first), the machine being the id in `machine-id`, not `store.host`, and the hash of a path is only the id a new repository gets |
 | private | **stays unused for now:** everybody sees all plans and all code. Columns, triggers and commands stay as built: the other person's lists leave such a repository out, no job of theirs starts in it (the claim looks too), and a `give`, a new, a reopened or a restored task there is refused, as is making a repository private while somebody else has open work in it; a hidden task is none. It would be order, **not secrecy**: the shared copies are readable for the group `people` |
 | single documents (`kv`), `cursors` | what one person has of his own (`pause`, a `watch` cursor) begins with `<person>/` |
-| **versions 4 to 7** | 4: step 6c (`sql v4`, 2.2, built). 5: step 10 part 1, the door's rights (3.2, built). 6: step 10 part 3a (`sql v6`, 3.2, built). 7: step 11 takes the defaults `'ve'` away, also in `usage_person`: with two people a forgotten `person` is an error, not Ve's. A step that needs a version earlier takes the next free number, and these move up in the same order |
+| **versions 4 to 8** | 4: step 6c (`sql v4`, 2.2, built). 5: step 10 part 1, the door's rights (3.2, built). 6: step 10 part 3a (`sql v6`, 3.2, built). 7: the sums of each person's home (`sql v7`, 3.2 "Sums", built). 8: step 11 takes the defaults `'ve'` away, also in `usage_person`: with two people a forgotten `person` is an error, not Ve's. A step that needs a version earlier takes the next free number, and these move up in the same order |
 
 **As built in step 1b** (`store_people.py`; each function takes the caller's open transaction, so rows and events are saved together):
 
@@ -1179,7 +1180,7 @@ are, and a command needs no database client. The door is not in the box.
 - **Setting it:** in the app (Stop all's dialog, the administrator's board alone) or `ccbridge person ID --pause` (taken back: `--continue`) with the store's password; `store_paused.put` refuses the door, a worker, everybody but the administrator, and to pause the administrator. While it stands: the
   door refuses each new line and each message of an open one (a running job's runner alone goes on, so its end is taken in), the board answers 403 with a plain sentence and cuts open WebSockets, that person's terminal server ends their terminals, shells too,
   and starts none, no job of theirs is claimed, their merges wait. `store_paused.now` is at most 1 s old and is kept in `run/paused.json`, so a board that begins while the store is away holds to it too. Taken back, all of it works again without a restart.
-- **The People page** (APP-ONLY.md, "The People page") reads tasks, jobs, approvals and `ccbridge log` lines as every page does, for its reader; it needs no table, no right and no schema version of its own, and changes slots and the pause through the functions above.
+- **The People page** (APP-ONLY.md, "The People page") reads tasks, jobs, approvals and `ccbridge log` lines as every page does, for its reader, and with the core in its own account the sums of each home ("Sums", below), and changes slots and the pause through the functions above.
 - **`recover`** judges the jobs of its own host and person alone, and with the switch on it reaches the store through the door; a core that comes up later is waited for (60 s in one pass; the pass after it looks again). A spool file, also one that cannot be read, beats `lost`.
 - **Whose brake** (`brake_people.py`): a job is its row's person's, a detached process its ccbridge home's. Pause, a game, Stop all and Restart all find and stop the caller's own; a game is looked for among the caller's own processes. While core or store is away the
   brake finds the processes of its own home by itself, and what it did waits in the 0600 file. The board shows each reader their own state, and sends another person's Stop all and Pause to that person's own terminal server. The board alone judges who the administrator is; the terminal server of anybody but the first person takes what it is sent. Without a terminal server of their own, or with one of an earlier version, that person reads a plain sentence and nothing is stopped.
@@ -1522,6 +1523,39 @@ CREATE TABLE approvals (                               -- never changed, never d
   person text NOT NULL REFERENCES people, at timestamptz NOT NULL DEFAULT now(), PRIMARY KEY (what, version));
 GRANT SELECT ON approvals TO factory, factory_read;
 GRANT INSERT ON approvals TO factory;
+```
+
+**Sums: what a person's own program counts for a core that cannot look into their home** (31 Dec 2026, schema version 7; `people_sums.py`, `store_sums.py`, `store_schema_sums.py`). Built; it works only with the core in its own account, config
+`people_page` on and more than one person known. Else nothing is counted, handed in or asked, and page and alerts are what they were.
+
+- **What.** `person_runner` counts with the page's own functions (`people_tokens`, `people_card`) and hands in two documents: `now` each minute (which running jobs are near their plan's limit, how full the home's disk is) and `use` every 5
+  minutes (tokens by kind and list price per day, repository and model for 1, 7 and 30 days; tokens per hour for the spike's base; price and questions of each change of 90 days). Never a text, a path, a session's or an account's name.
+- **Whose.** `store_sums.hand_in(kind, doc)` has no argument for a person: the door takes the caller's, by the kernel's word, and the trigger of version 7 refuses any other row. It takes one exact form, with a bound for every
+  number, name and list, and refuses anything else whole.
+- **Not twice.** One row per person and kind, replaced: the same count again, or after a restart, is the same row.
+- **Who sees what.** The page reads the rows by the rules it had: the administrator everybody, another person only themselves. A repository that is somebody else's alone is left out, one that the store does not know is called `other`.
+  A person's figures count for their own changes alone. After 15 minutes without a report the page says how old the numbers are; older than the window, or never: that they are not known.
+- **Alerts.** The core's board runs the loop once for everybody, over these rows and its own view of cards and disks. What it told is the row `told`, written in one transaction with the notices, so a restarted core repeats none. The core has no
+  screen: each person's program asks for its notices (the administrator all, another person those about themselves) and shows them once. What was told more than some minutes ago raises nothing; at most 20 plan limits of one person are held (each at least 6 h, also when
+  its reset has passed), a full disk under several homes is told once (each of them is held, as a restart may change the number of the disk), and of the notices the last 100 about each person are kept.
+- A store older than version 7 says so in the program's log, and the page says that the numbers are not known. `ccbridge store migrate` makes the table; it changes no other one. Tests: `tests/test_people_sums_*.py`.
+- **Measured** on a real machine (31 Dec 2026): `tests/vm/run.sh quick` with KVM, exit 0: each of two accounts sees the sums it may see (the administrator both, the other only their own), and a forged hand-in is refused.
+  That run was on the files before the alert fixes of the review rounds (plan limits, shared full disks, notices kept per person); those fixes were tested by unit tests only.
+
+```sql v7
+CREATE TABLE people_sums (                             -- numbers a person's own program counted in their home; replaced, never added up
+  person text NOT NULL REFERENCES people, kind text NOT NULL CHECK (kind IN ('use','now','told')),
+  at timestamptz NOT NULL DEFAULT now(), doc jsonb NOT NULL, PRIMARY KEY (person, kind));
+CREATE FUNCTION door_sums() RETURNS trigger LANGUAGE plpgsql AS $$
+  BEGIN
+    IF NEW.person <> door_me() THEN PERFORM door_no('those sums', NEW.person); END IF;
+    IF TG_OP = 'UPDATE' AND OLD.person <> door_me() THEN PERFORM door_no('those sums', OLD.person); END IF;
+    IF NEW.kind = 'told' THEN PERFORM door_never('what the alerts said is ccbridge''s own'); END IF;
+    RETURN NEW; END $$;
+CREATE TRIGGER door BEFORE INSERT OR UPDATE ON people_sums FOR EACH ROW WHEN (current_user = 'factory_door') EXECUTE FUNCTION door_sums();
+GRANT SELECT, INSERT, UPDATE ON people_sums TO factory;
+GRANT SELECT ON people_sums TO factory_read, factory_door;
+GRANT INSERT (person, kind, at, doc), UPDATE (at, doc) ON people_sums TO factory_door;
 ```
 
 **The runner**, one per person, a user service (`factory-runner`, `loginctl enable-linger`): asks the core for its person's next job, claims it, starts it in the box as a unit of its own, ends it, spools its end in the person's own `H/spool/`, sends
@@ -2010,8 +2044,8 @@ Step by step. The first person is `ve`; ACCOUNT is a Linux account.
 - `public/` stays in each person's home: their own program writes it by the door (`store_public.keep`), the core writes none.
 - **Questions have their own numbers in each home:** the board hands an answer to the terminal server of who sends it, and the number is looked up in that person's queue alone.
   So it never reaches the question of another person, also when both have one of that number (`tests/test_factory_board.py`; both cases are lines of the trial's attacks).
-- **The People page of the core:** its clicks are judged by the administrator's own terminal server, as an approval is, and written in the administrator's name. Slots, jobs, processor, memory and disk are shown. **Open:** tokens, prices and
-  results of changes are not known there, because the sessions lie in closed homes (the page says so for each person), and its four alerts do not run.
+- **The People page of the core:** its clicks are judged by the administrator's own terminal server, as an approval is, and written in the administrator's name. Slots, jobs, processor, memory and disk are shown. Tokens, prices,
+  results of changes and what the four alerts need lie in closed homes: each person's own program hands in their sums (3.2, "Sums").
 - The helper `ccb-helper` (`deploy/factory/ccb-helper.py`) reads `/etc/ccb-helper.json` (its first lines say how it looks), which the administrator writes; without it, it refuses all.
 
 **What runs for a person, as built** (28 Dec 2026, step 10 part 2b; nobody installs or starts it yet)

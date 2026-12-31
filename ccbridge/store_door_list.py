@@ -60,6 +60,7 @@ CALLS = {
     "store_spool": {"take": ROUND, "left_over": READ},
     "store_spoolhand": {"hand_in": change()},
     "store_starts": {"turn": change()},
+    "store_sums": {"hand_in": change(), "notices": READ},
     "store_door_rights": {"change_row": change()},
 }
 
@@ -81,6 +82,6 @@ EXCEPT = {          # reason -> names; `module.*`: all of it
         "store_jobwriter.* store_spool.Spool.save store_spool.Spool.store",
     "the merge queue's own process, one of the core's": "store_merge.claim store_merge.release store_merge.suite store_merge.suite_runs",
     "the core's side of a job's runner, for its line alone (`RUNNER`)": "store_door.start store_door_runner.fields store_door_runner.record store_door_runner.slot store_door_runner.greeted",
-    "the board server's own thread": "store_live.*",
+    "the board server's own thread": "store_live.* store_sums.tell",
     "the administrator's click, in the board's own server (`webapproval`)": "store_approvals.put",
 }

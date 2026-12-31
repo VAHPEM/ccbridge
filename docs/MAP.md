@@ -44,7 +44,7 @@ A new `ccbridge/*.py` gets a row here and a heading there, one in `macos/` a row
 | `termrecord.py` `termrestore.py` `termclose.py` | restore; close |
 | `webterm.py` `webterm_control.py` `webterm_accounts.py` | `/api/term/*`, control, the Claude account of each repository |
 | `term_server.py` `term_start.py` `boardforward.py` `boardvouch.py` `person_runner.py` | terminal server: itself, its start and watch, the board's way to it, what it says of its caller, as a user service's program |
-| `people_doc.py` `people_tokens.py` `usage_split.py` `people_machine.py` `people_events.py` `people_card.py` `people_act.py` `people_alerts.py` `people_config.py` `web/people.js` | the People page: document, tokens, machine, sign-ins, result card, clicks, alerts |
+| `people_doc.py` `people_tokens.py` `usage_split.py` `people_machine.py` `people_events.py` `people_card.py` `people_act.py` `people_alerts.py` `people_config.py` `people_sums.py` `store_sums.py` `store_schema_sums.py` `web/people.js` | the People page: document, tokens, machine, sign-ins, result card, clicks, alerts; the sums of each home for a core of its own |
 | `boardpeople.py` `webpeople.py` | who the people are and where their terminals; what of the pages is per person |
 | `termauth.py` | logins |
 | `webapi.py` `webruns.py` `webcache.py` `webparts.py` `websums.py` `webread.py` `webusage.py` `usage_people.py` `webeureka.py` `webdelta.py` `webwriter.py` `webclicks.py` `webplans.py` `webplans_git.py` `mapfacts.py` `mapread.py` `boardrows.py` `boardpages.py` `webmachine.py` `machine_local.py` `machine_live.py` `webterm_machine.py` | board read API, CSP, runs.json parts |

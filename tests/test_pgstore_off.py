@@ -218,6 +218,7 @@ def test_pgstore_off_no_other_module_uses_the_store():
         "store_spool.py",
         "store_spoolhand.py",
         "store_starts.py",
+        "store_sums.py",
         "store_taskrows.py",
         "store_tasks.py",
         "store_version.py",

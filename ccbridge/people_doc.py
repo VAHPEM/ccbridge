@@ -23,8 +23,9 @@ MEASURED = ("Measured for each person: tokens and list price by repository, mode
             "long as the host keeps them. You see your own numbers; the administrator sees everybody's.")
 PRIVATE = "Repositories that somebody keeps private are not in the numbers that others see."
 ELSEWHERE = "Conversations in this person's own terminals are not counted: their home is closed to this board."
-CORE = ("Tokens, prices and results of changes are not known here, so a 0 or a gap is no measurement: the sessions lie in this person's home, which is closed "
-        "to the core.")
+CORE = ("Tokens, prices and results of changes are not known here, so a 0 or a gap is no measurement: this person's own program counts "
+        "them in their home, which is closed to the core, and has not reported yet.")
+LATE = 900.0                    # s without a word from a person's program before the page says how old its numbers are
 _machine = {}                   # (((person, user id), ...), days) -> machine_local.Kept of `_measure`
 MACHINES = 12
 
@@ -72,6 +73,19 @@ def _machines(who, days, cfg):
     return kept.get() or {}
 
 
+def _age(s):
+    k, unit = next((k, u) for k, u in ((86400, "day"), (3600, "hour"), (60, "minute")) if s >= k)
+    n = int(s // k)
+    return f"{n} {unit}{'' if n == 1 else 's'}"
+
+
+def _late(told, days):
+    """[the note about how old the numbers of `told` are]; None: nothing was told, or all of it is older than the window."""
+    if told is None or told["age"] > days * 86400:
+        return None
+    return [f"Tokens, prices and results are {_age(told['age'])} old: this person's own program has not reported since."] if told["age"] > LATE else []
+
+
 def build(root, person, days, now=None, page=None):
     """The document for `person`, None: there is no such page for them."""
     now, cfg = time.time() if now is None else now, config.load()
@@ -85,7 +99,12 @@ def build(root, person, days, now=None, page=None):
     whose = usage_people._Whose(recs)
     of = {r["id"]: whose.of(r["id"]) for r in recs}
     used, jobs = people_tokens.tokens(into, now, days), people_tokens.jobs_of(home, of, now, days)
-    results = people_card.cards(recs, root, of.get, now)
+    told = {}
+    if corehome.is_core():                                  # the homes are closed to it: what each person's program counted there (`people_sums`)
+        from . import store_sums
+        told = {p: x for p, x in store_sums.read("use", person).items() if _late(x, days) is not None}
+        used.update({p: people_tokens.reported(x["doc"]["rows"][str(days)], x["doc"]["at"], days) for p, x in told.items()})
+    results = people_card.cards(recs, root, of.get, now, {p: x["doc"]["changes"] for p, x in told.items()})
     rows = [p for p in everybody if admin or p["id"] == person]
     rows = [p for p in rows if p["state"] != "left" or p["id"] in used]
     machine = _machines([(p["id"], _uid(p, home)) for p in rows if p["state"] != "left"], days, cfg)
@@ -93,7 +112,10 @@ def build(root, person, days, now=None, page=None):
     empty, out = people_tokens._Person().doc(people_tokens.day_windows(now, days)), []
     for p in rows:
         i = p["id"]
-        notes = [] if i == home or not tasks.on() and i in boardpeople.terminals() and boardpeople.is_here(i) else [CORE if corehome.is_core() else ELSEWHERE]
+        notes = [] if i == home or not tasks.on() and i in boardpeople.terminals() and boardpeople.is_here(i) else [ELSEWHERE]
+        if corehome.is_core():
+            notes = _late(told.get(i), days)
+            notes = [CORE] if notes is None else notes
         out.append({"id": i, "name": p["name"] or i, "state": p["state"], "slots": p["slots"], "tokens": used.get(i, empty), "notes": notes,
                     "jobs": jobs.get(i, {"ran": 0, "failed": 0, "running": 0, "waiting": 0}), "machine": machine.get(i) or {"why": WAIT},
                     "events": events.get(i, []), "results": results.get(i, []),

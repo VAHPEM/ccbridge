@@ -316,7 +316,7 @@ def _template(d):
         store_migrate.migrate()
 
 
-NEWEST = ("test_store_door", "test_store_person", "test_store_migrate", "test_pgstore_cli", "test_approvals")      # the door needs version 5, approvals 6; the others say what the newest is, and make old ones
+NEWEST = ("test_store_door", "test_store_person", "test_store_migrate", "test_pgstore_cli", "test_approvals", "test_people_sums")      # the door needs version 5, approvals 6, the sums 7; the others say what the newest is, and make old ones
 
 
 def migrated(home, version):

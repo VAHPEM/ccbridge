@@ -306,7 +306,7 @@ A rename, delete, restart or handoff also writes an `events` row.
 | `/srv/stacks/postgres/.setup.lock` | cli_store | - | held over a `store setup` | 0 | for ever | file: held across subprocesses |
 | `/srv/stacks/postgres/data/*`, `/srv/stacks/postgres/run/*` | (PostgreSQL; cli_store makes them) | PostgreSQL; `run/`: store | always | 67M | for ever | file: the store itself and its socket |
 | `/srv/stacks/postgres/barman/Dockerfile`, `barman.conf`, `run.sh`, `drill.sh` | store_backup | Docker | per `store backup` | 3k | for ever | file: what Barman's image is made of (section 8) |
-| `/var/lib/ccb-backup/state.json` | root's `ccb-backup.py` (`deploy/factory/`) | store_rootcopy: `store check`, `doctor` | per base backup and drill, only with the core in its own account | 400 | rewritten | file: how root's last runs ended (8.1) |
+| /var/lib/ccb-backup/state.json | root's `ccb-backup.py` (`deploy/factory/`) | store_rootcopy: `store check`, `doctor` | per base backup and drill, only with the core in its own account | 400 | rewritten | file: how root's last runs ended (8.1) |
 | `/srv/stacks/postgres/dump/before-migration-*.dump` | store_backup | a person | before each migration | - | newest 2 | file: the way back from a migration |
 | `/srv/stacks/postgres/dump/*.dump`, `dump/roles.sql` | store_backup | the nightly restic run | nightly | - | the last | file: the second format (section 8) |
 | `/backup/postgres/barman/*` | (Barman) | store_backup | always | - | 14 days | file: the backup |

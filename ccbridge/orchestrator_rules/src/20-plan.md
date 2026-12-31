@@ -19,6 +19,8 @@ Under each step that settles a decision write one line; later use `ccbridge plan
 - `decision: no-req: <reason>` is for a choice that is cheap to undo, has only one sensible option, or was made by Ve (quote them). "Faster to build" is no reason.
 - `decision: build` marks a step that only looks like a decision.
 
+The first two also settle it for the step's tasks of kind `measure` or `compare`. After `decision: build`, or without a mark, `task new` refuses these kinds unless they carry `--req` or `--no-req "<reason>"`.
+
 Do not wait for Eureka: start its default and all independent work. Settle every decision warning before the tasks of that step start.
 
 ## brainstorm-goal

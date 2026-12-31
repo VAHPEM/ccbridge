@@ -40,6 +40,13 @@ Eureka, goals, requests (REQ), ideas and their background runs.
 - Used by `termpoll` (pane API, repo-list waiting marker), `logwho.orch_display`, `stopall_parts.public` (`display`), `webterm_eurekas` (`name`, `current_label`).
 - Tests: `test_eureka_pane_names.py`, `test_web_eureka_names.py`
 
+## `ccbridge/req_fast.py`
+
+- `req new --fast` (req.json `fast`): the normal REQ path with steps taken away. `budget` (config `eureka_fast_*`, also the limit),
+  `open_normal` (the open normal REQ of the same question is returned instead), `no_rule` (`req rule` refused), `check_result` (the lines
+  `Measured`, `On`, `Runs`, `Unknown`; `Next request` when `inconclusive`).
+- Tests: `tests/test_eureka_cli.py`, `tests/test_eureka_tasks.py`
+
 ## `ccbridge/req_titles.py`
 
 - short REQ titles (<= 60 characters): `derive_title(question)` (first sentence / clause, cut at a word boundary, no model), `req_title(req)` (stored `title`, else derived), `req_label(req)`

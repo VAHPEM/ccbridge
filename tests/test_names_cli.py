@@ -10,7 +10,7 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from model_args import GIVEN  # noqa: E402
+from model_args import GIVEN, KIND  # noqa: E402
 from test_plan_link import PlanLinkBase  # noqa: E402
 from test_tasks import DETACH, git  # noqa: E402
 
@@ -107,7 +107,7 @@ class TestNamesCli(NamesCliBase):
         git("commit", "-q", "-m", "init", cwd=other)
         self.cc("plan", "new", "--title", "other plan", "--checklist", str(self.ck), "--workdir", str(other))
         theirs = [t for t in tasks.all_tasks() if t.data.get("mode") == "plan" and t.id != here.id][0]
-        self.cc_in(self.repo, "task", "new", *GIVEN, "--repo", str(other), "--spec", str(self.spec), "--checklist",
+        self.cc_in(self.repo, "task", "new", *KIND, *GIVEN, "--repo", str(other), "--spec", str(self.spec), "--checklist",
                    str(self.ck), "--plan", "P1", "--step", "P1")                       # cwd: this repo; --repo: the other one
         made = [t for t in tasks.all_tasks() if t.data.get("mode") != "plan"]
         self.assertEqual(len(made), 1)

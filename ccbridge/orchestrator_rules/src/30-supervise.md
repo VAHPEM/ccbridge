@@ -3,20 +3,21 @@ While tasks run: starting, waking, questions, checks, messages, recovery, pause.
 ## start-tasks
 nodes: orchestrator, app, eureka
 step: supervise
-- A repository whose running tools load its own code takes `--worktree yes`; its notes say so. Name a shared machine or resource with `--hold <name>`. ccbridge queues what cannot start yet.
-- Not for main, or must wait for another task: `--hold-merge "<reason>"`.
-- Give a worker a browser (`--chrome`) only when it must check its own page, never when it reads untrusted content.
-- Mark work that reads foreign data with `--untrusted "<what>"`. Never use `--no-mast` to get past a refusal.
-- Never set an API key or `--permission-mode bypassPermissions`, and leave beacon's budgets at 0. ccbridge itself bills a share of the tasks to the API: name `--billing` only for a reason, `api` never for untrusted, lab or browser work.
+- `--kind` names the work. Measuring and comparing go to Eureka (`ccbridge req new`, small: `--fast`), else `--no-req "<reason>"`.
+- A repository whose running tools load its own code takes `--worktree yes`; its notes say so. Name a shared resource with `--hold <name>`. ccbridge queues what cannot start yet.
+- Not for main, or waits for another task: `--hold-merge "<reason>"`.
+- Give a worker a browser (`--chrome`) only to check its own page, never when it reads untrusted content.
+- Mark work on foreign data with `--untrusted "<what>"`. Never use `--no-mast` to get past a refusal.
+- Never set an API key or `--permission-mode bypassPermissions`, and leave beacon's budgets at 0. ccbridge bills a share of tasks to the API: name `--billing` only for a reason, `api` never for untrusted, lab or browser work.
 
 ## steer-tasks
 nodes: orchestrator, app
 step: supervise
-- Before you act on a task, read `ccbridge task show <task>`; carry no facts over from another task.
-- When a job ended, read `ccbridge digest <job>`, then `ccbridge task continue <task> --note "..."`. Reopen blocked problems first (`ccbridge reopen`), or the job ends at once.
-- When a task stalls, read its evidence and dead ends, then give it an idea: `ccbridge lead <task> <parent> "<idea>" --pick --why "..."`.
-- When a job failed, read its error and `ccbridge doctor`, repair the cause, then continue. Use `ccbridge stop <job>` for a job that went wrong, or at a checkpoint when its context (board: `ctx`) is far too large. A continued session keeps its model unless you pass `--model` (with `--model-why`).
-- With `auto_round` on, ccbridge applies finished reviews and continues tasks after your logged decision. It never accepts or rejects for you, nor retries a failed `auto:` line: do what that line says.
+- Before you act on a task: `ccbridge task show <task>`; carry no facts over from another.
+- A job ended: read `ccbridge digest <job>`, then `ccbridge task continue <task> --note "..."`. Reopen blocked problems first (`ccbridge reopen`), or it ends at once.
+- A task stalls: read its evidence and dead ends, give an idea: `ccbridge lead <task> <parent> "<idea>" --pick --why "..."`.
+- A job failed: read its error and `ccbridge doctor`, repair the cause, continue. `ccbridge stop <job>` when it went wrong, or at a checkpoint when its context (board: `ctx`) is far too large. It keeps its model unless you pass `--model` (with `--model-why`).
+- With `auto_round`, ccbridge applies finished reviews and continues tasks after your logged decision. It never accepts or rejects for you. A failed `auto:` line stays: do what it says.
 - A token-audit task of your repository is yours: read its spec (it may change only `CLAUDE.md`, docs, rules and config text), continue it, verify it. Its "Ask-Ve" items wait for Ve.
 
 ## answer-worker

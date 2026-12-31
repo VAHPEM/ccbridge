@@ -14,7 +14,7 @@ from unittest import mock
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
-from model_args import GIVEN  # noqa: E402
+from model_args import GIVEN, KIND  # noqa: E402
 from ccbridge import cli_jobs, cli_parser, cli_tasks, config, contract, jobs, orch_tasks, runner, tasks  # noqa: E402
 
 META = {"claude": "claude", "session_id": "00000000-0000-0000-0000-000000000000", "permission_mode": "auto",
@@ -104,7 +104,7 @@ class TestWorkerChromeFlag(Base):
             (self.home / name).write_text("x")
         for extra, want in (([], None), (["--chrome"], True), (["--no-chrome"], False)):
             ns = cli_parser.build_parser().parse_args(
-                ["task", "new", *GIVEN, "--repo", ".", "--spec", str(self.home / "spec"), "--checklist",
+                ["task", "new", *KIND, *GIVEN, "--repo", ".", "--spec", str(self.home / "spec"), "--checklist",
                  str(self.home / "ck"), *extra])
             ret = (mock.Mock(id="t", dir="d"), [])
             with mock.patch("ccbridge.orchestrator.create_task", return_value=ret) as made, \

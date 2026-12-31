@@ -19,6 +19,13 @@ set-verify refuses done / abandoned first; partial failure -> what exists + `_fi
   `finish_task(commit=False)`);
 - tests `tests/test_review_loop.py` (`test_rl_*`)
 
+## `ccbridge/task_kinds.py`
+
+- the kind of a task: `KINDS` (the one table), `asked` (`task new`, before anything exists: missing or unknown refused with the list; `measure` / `compare` need `--req`, `--no-req`
+  (`orch_decisions.check_reason`) or a plan step decided `REQ-<n>` / `no-req`), `fields` (task.json `kind`, `no_req`; what ccbridge starts itself), `hint` (one line on words, never a
+  refusal), `of` / `shown` ("" / None for an older task);
+- tests `tests/test_task_kinds.py`, `tests/test_eureka_tasks.py`
+
 ## `ccbridge/small_path.py`
 
 - `task new --small` (section "Short path"): `add_args` / `check_args`, `prepare` (dossier, model), `fallback` (the one second try), `over` / `own_rows` (its size limits, asked by `review_need`),

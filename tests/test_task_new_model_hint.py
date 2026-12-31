@@ -19,7 +19,7 @@ class ModelHint(unittest.TestCase):
             for name in ("spec", "ck"):
                 (Path(tmp) / name).write_text("x")
             ns = cli_parser.build_parser().parse_args(
-                ["task", "new", "--repo", ".", "--spec", f"{tmp}/spec", "--checklist", f"{tmp}/ck", *extra])
+                ["task", "new", "--kind", "build", "--repo", ".", "--spec", f"{tmp}/spec", "--checklist", f"{tmp}/ck", *extra])
             out = io.StringIO()
             with mock.patch("ccbridge.orchestrator.create_task", side_effect=lambda *a, **kw: (mock.Mock(id="t", dir="d", data=kw), [])), \
                     mock.patch("ccbridge.orchestrator.board_open", return_value="u"), \

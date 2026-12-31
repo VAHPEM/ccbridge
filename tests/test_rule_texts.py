@@ -70,7 +70,7 @@ RULES = {
                                     "ccbridge tick --wait 110", "stands alone"]),
     # plan and spec
     "make-plan": (ORCH, "plan", ["prior art", "`max_parallel`", "ccbridge plan new --checklist", "contract file first"]),
-    "mark-decisions": (ORCH, "plan", ["decision: req-<n>", "decision: no-req: <reason>", "decision: build",
+    "mark-decisions": (ORCH, "plan", ["--no-req", "decision: req-<n>", "decision: no-req: <reason>", "decision: build",
                                       "this is the default", '"faster to build" is no reason']),
     "brainstorm-goal": (ORCH, "brainstorm", ["rounds of at most 12 questions", "no category is missing or ve says \"go\"", "functional scope", "success measurement", "word for word",
                                              "never invent an answer", "only after ve's explicit yes",
@@ -84,7 +84,7 @@ RULES = {
                                   "retries once", "no separate review", "small_max_lines", "risk path", "`--model`, `--model-why` by the table", "rules show models",
                                   "a review in doubt is opus", "you check the result"]),
     # supervision
-    "start-tasks": (ALL3, "supervise", ["--worktree yes", "--hold", "--untrusted", "never use `--no-mast`",
+    "start-tasks": (ALL3, "supervise", ["`--kind` names the work", "--no-req", "--worktree yes", "--hold", "--untrusted", "never use `--no-mast`",
                                         "never set an api key", "bypasspermissions",
                                         "never for untrusted, lab or browser work",
                                         "never when it reads untrusted content"]),
@@ -135,7 +135,7 @@ RULES = {
     "name-repo": (ORCH, "rename", ["new-repository", "kebab-case", "wait for ve's yes",
                                    "ccbridge repo rename <path> <name>", "continues the same conversation"]),
     # Eureka, seen by the orchestrator
-    "ask-eureka": (ORCH, "req", ["exit `research`", "costly to undo", "--default", "no secret, host or private path",
+    "ask-eureka": (ORCH, "req", ["ccbridge req new --fast", "exit `research`", "costly to undo", "--default", "no secret, host or private path",
                                  "both sides of the target", "--after <req>",
                                  "name ve as the decider only if they said so", "a sleeping eureka is normal",
                                  "ccbridge req reply", "never to save time"]),
@@ -184,6 +184,7 @@ RULES = {
                                           "the locked rule, the arms done, the file paths", "what to do on each event",
                                           "ccbridge req bg start", "never with `nohup`"]),
     "eureka-economy": (EUREKA, "always", ['`ccbridge find "question"`', 'only on "not found" explore', 'untrusted or lab work', "--kind milestone", "never progress", "without internal ids or secrets", "not raw logs", "`--model-why` by the table", "rules show models", "by skipping a check"]),
+    "fast-req": (EUREKA, "req", ["`measured:`", "`on:`", "`runs:`", "`unknown:`", "`next request:`", "inconclusive"]),
     "lock-rule": (EUREKA, "req", ["ccbridge req rule <req> --file", "min_runs_per_arm", "max_runs_per_arm", "looks",
                                   "hypotheses", "guardrails", "judgment", "never edited", "past the target"]),
     "discovery-work": (EUREKA, "req", ["at least three options", "keep as is", r"options\.md", "lock the rule"]),

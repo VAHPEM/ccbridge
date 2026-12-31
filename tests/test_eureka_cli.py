@@ -206,6 +206,57 @@ _REAL_OPEN_PANE = orch_reqs._open_pane
 
 
 # --- transitions --------------------------------------------------------------------------------
+def test_req_new_fast_takes_steps_away(env, capsys):
+    base = ("req", "new", "--repo", env.repo, "--title", "t", "--question", "How fast?", "--decision", "d")
+    assert run(capsys, *base)[0] == 2                                       # without --fast: --kind as before
+    assert run(capsys, *base, "--fast", "--kind", "discovery")[0] == 2 and store.all_reqs() == []
+    code, out, err = run(capsys, *base, "--fast")
+    assert code == 0 and out.startswith("REQ-1 created (submitted)"), err
+    d = store.read_req("REQ-1")
+    assert (d["fast"], d["kind"], d["budget"]) == (True, "experiment", {"sessions": 2, "usd": 5.0})
+    assert run(capsys, *base, "--fast")[1].startswith("existing REQ-1")
+    assert "(fast)" in run(capsys, "req", "show", "REQ-1")[1]
+    run(capsys, "req", "take", "REQ-1")
+    code, _, err = run(capsys, "req", "rule", "REQ-1", "--file", _file(env, "rule.json", RULE))
+    assert code == 2 and "fast request" in err
+    short = "It takes 3 s.\n\n- **Measured:** wall time, 3.1 s\nOn: commit abc, one machine\nRuns: 5\n"
+    give = lambda verdict, text: run(capsys, "req", "result", "REQ-1", "--verdict", verdict, "--file", _file(env, "r.md", text))  # noqa: E731
+    code, _, err = give("adopt", short + "Unknown:\n")
+    assert code == 2 and "Unknown" in err and "Measured" not in err
+    code, _, err = give("inconclusive", short + "Unknown: under load\n")
+    assert code == 2 and "Next request" in err and store.read_req("REQ-1")["state"] == "working"
+    code, _, err = give("inconclusive", short + "Unknown: under load\nNext request: how fast under load, 1 to 8 jobs?\n")
+    assert code == 0, err
+    assert store.read_req("REQ-1")["verdict"] == "inconclusive"
+    code, out, err = run(capsys, *base, "--kind", "experiment", "--from-task", _task(env), "--default", "keep")
+    assert code == 0 and out.startswith("REQ-2 created"), err               # the normal request of the same question
+
+
+def test_req_new_fast_refuses_a_large_budget(env, capsys):
+    base = ("req", "new", "--repo", env.repo, "--title", "t", "--question", "Which of 5?", "--decision", "d", "--fast")
+    for extra in (("--budget-sessions", "60", "--budget-usd", "500"), ("--budget-sessions", "3"), ("--budget-usd", "5.01")):
+        code, _, err = run(capsys, *base, *extra)
+        assert code == 2 and "at most 2 sessions and 5.0 USD" in err and "without --fast" in err
+    assert run(capsys, *base, "--budget-usd", "nan")[0] == 2
+    assert store.all_reqs() == [] and env.panes == []
+    code, _, err = run(capsys, *base, "--budget-sessions", "2", "--budget-usd", "5")       # the limit itself
+    assert code == 0, err
+    assert store.read_req("REQ-1")["budget"] == {"sessions": 2, "usd": 5.0}
+
+
+def test_req_new_fast_keeps_an_open_normal_req(env, capsys):
+    rid = _experiment(env, capsys)
+    ask = ("req", "new", "--repo", env.repo, "--title", "t", "--decision", "d", "--fast", "--question")
+    for extra in ((), ("--from-task", _task(env)), ("--base", env.head)):   # the anchor of the normal one does not matter
+        code, out, err = run(capsys, *ask, "is NEW  faster?", *extra)
+        assert code == 0 and out.startswith(f"existing {rid} (submitted"), err
+    assert [r["id"] for r in store.all_reqs()] == [rid]
+    assert run(capsys, *ask, "Is new faster?", "--base", env.first)[1].startswith("REQ-2 created")   # asked of another commit
+    assert run(capsys, *ask, "Is old faster?")[1].startswith("REQ-3 created")
+    assert run(capsys, "req", "cancel", rid, "--why", "changed my mind")[0] == 0
+    assert run(capsys, *ask, "Is new faster?")[1].startswith("REQ-4 created")                # no normal one is open
+
+
 def test_req_transitions_through_the_cli(env, capsys):
     rid = _experiment(env, capsys)
     assert run(capsys, "req", "reply", rid, "--answer", "x")[0] == 2           # submitted: nothing asked

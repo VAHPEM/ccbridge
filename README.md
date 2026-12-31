@@ -856,9 +856,9 @@ default: then the dialog opens as always.
 
 - **Turn it on:** `"ask_queue": "on"` in `~/.ccbridge/config.json`, then run `ccbridge ask list` once, so the panes
   learn which plans are running. `"off"` brings the dialogs back; questions already queued can still be answered.
-- **What still opens as a dialog:** the questions before a plan runs (before its first task is handed out), up to the
-  12th (later ones are queued), and those while a goal brief is drafted. Only the dialogs of repository panes 1-6 are
-  replaced.
+- **What still opens as a dialog:** the questions before a plan runs (before its first task is handed out), in rounds of
+  12 (once you have answered, the next round opens; with 12 unanswered, later ones are queued), and those while a goal
+  brief is drafted. Only the dialogs of repository panes 1-6 are replaced.
 - **Answer in the app:** "Needs you" on Home lists the open questions, the oldest first. One is open at a time: pick an
   option, write your own words, or both, and press "Send".
   The **Terminal** tab has the same form: a repository with questions moves to the top of the list, its plans box turns purple and shows how many
@@ -972,7 +972,7 @@ repo; when the limit or low memory holds one back, the Factory sees `req_eureka_
 sees them all in the board's **Eureka tab** (next to Terminal), not in the Terminal tab.
 
 **Goals and the brainstorm.** Before a new product or feature goes anywhere, the orchestrator brainstorms it with Ve:
-rounds of at most five questions, each with a recommended answer, until none of the six coverage categories
+rounds of at most 12 questions, each with a recommended answer, until none of the six coverage categories
 (functional scope, data, interaction and UX, non-functional, integration, success measurement) is Missing. Each answer
 is recorded verbatim (`ccbridge goal note`), the brief is written with `goal brief` (sections Problem, Users, Success
 criteria, Scope, Constraints, Budget, Risks and open assumptions, Coverage, Exit) and locked only with Ve's words of

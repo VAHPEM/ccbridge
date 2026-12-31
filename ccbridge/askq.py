@@ -11,6 +11,7 @@ The files, the states' names and the hook's part are `askq_file`'s; the phase is
 - **States**: open -> answered -> taken, open -> withdrawn. `_change` alone changes one, under the queue's lock and only from
   the state it expects. Nothing answers by itself: no time limit, no default.
 Known limit: all of this is one account; who edits the files or leaves its ancestors behind is not stopped here."""
+import contextlib
 import os
 import re
 import time
@@ -108,7 +109,22 @@ def _changed(qid, expected, change):
                                     else "") + f", not {' or '.join(expected)}; nothing was changed")
         was, e = e, dict(e, **change(e))
         askq_file.write(askq_file.path_of(home, e["id"]), e)
+        if e["state"] == ANSWERED and was["state"] == OPEN:
+            _leaves_round(home, e)
         return was, e
+
+
+def _leaves_round(home, e):
+    """Under the queue's lock: `e` has its answer, so it no longer counts among the dialog questions of the pane that asked it."""
+    text = " ".join(str(e.get("text")).split())
+    for name in os.listdir(askq_file.root(home)):
+        if name.startswith("pane-") and name.endswith(".json"):
+            at = os.path.join(askq_file.root(home), name)
+            with contextlib.suppress(OSError, ValueError):               # the answer is stored: it stands without this
+                doc = askq_file.read(at) or {}
+                left = doc.get("unanswered")
+                if doc.get("me") == e.get("asked_by") and isinstance(left, list) and text in left:
+                    askq_file.write(at, dict(doc, unanswered=[t for t in left if t != text]))
 
 
 def name_task(home, e, tid):

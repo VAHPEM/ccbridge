@@ -26,7 +26,7 @@ nodes: orchestrator, app
 step: brainstorm
 Use this when Ve names a new product or feature, or changes a goal, and no locked brief exists.
 - Rate six categories as Clear, Partial or Missing: functional scope, data, interaction and UX, non-functional, integration, success measurement.
-- Ask in rounds of at most 12 questions, Missing categories first, one decision per question, each with a recommended answer. Look facts up yourself; ask only for decisions. Settle the repository's name here too. Repeat until no category is Missing.
+- Look facts up yourself; ask only for decisions, in rounds of at most 12 questions: Missing categories first, one decision per question, your recommended answer first. Settle the repository's name here too. Rate again after each round; stop when no category is Missing or Ve says "go".
 - Record each question and Ve's answer word for word: `ccbridge goal note <goal> --q "..." --a "..."`. Never invent an answer; an unanswered question stays open.
 - Write the brief with these sections: Problem, Users, Success criteria, Scope, Constraints, Budget, Risks and open assumptions, Coverage (one line per category), Exit. Store it with `ccbridge goal brief <goal> --file <file>`, show it to Ve and revise it.
 - Exit `research`: the problem, users, priorities and limits are clear, the solution is open. Do not pick the solution yourself; file a discovery REQ. Exit `build`: the acceptance criteria can be tested; go straight to a plan.

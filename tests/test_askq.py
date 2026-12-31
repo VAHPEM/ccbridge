@@ -166,6 +166,87 @@ def test_askq_thirteenth_goes_to_queue(w):
     assert w.card(question("a new plan?")) is None
 
 
+def answer_card(w, *cards, answered=True):
+    """Open each card at once, then end its dialog, answered or closed by itself. -> were all let through?"""
+    calls = []
+    for i, qs in enumerate(cards):
+        calls.append((f"{qs[0]['question']} {i}", qs))
+        if w.card(*qs, call=calls[-1][0]) is not None:
+            return False
+    for call, qs in calls:
+        got = {"answers": {q["question"]: "Port 1" for q in qs}} if answered else {"answers": {}, "afkTimeoutMs": 60000}
+        w.hook("askdone", {"tool_use_id": call, "tool_input": {"questions": qs}, "tool_response": got})
+    return True
+
+
+def twelve(name):
+    return [[question(f"{name} {c} {i}?") for i in range(4)] for c in range(3)]
+
+
+def test_askq_second_round_opens_until_the_first_task(w):
+    _p, t = w.plan(handed=False)
+    for name in ("one", "two", "three"):
+        assert answer_card(w, *twelve(name)), name                   # 12 answered: the next 12 open too
+    assert askq.every() == [] and not w.why()
+    t.update(status="queued")                                        # the first task is handed out
+    askq_phase.refresh()
+    assert denied(w.card(question("during the run?")))
+    assert [e["text"] for e in askq.every()] == ["during the run?"]
+
+
+def test_askq_round_is_capped_while_ve_has_not_answered(w):
+    askq_phase.refresh()
+    assert answer_card(w, *twelve("one"), answered=False)            # the dialogs closed themselves
+    assert denied(w.card(question("the thirteenth?")))
+    w.hook("askdone", {"tool_use_id": "x", "tool_input": {"questions": twelve("one")[0]},
+                       "tool_response": {"answers": {"one 0 0?": "Port 1"}}})      # one of the twelve is answered
+    assert denied(w.card(question("a?"), question("b?")))
+    assert w.card(question("one more?")) is None
+    assert denied(w.card(question("again the thirteenth?")))
+
+
+def test_askq_question_asked_again_counts_once(w):
+    askq_phase.refresh()
+    for qs in twelve("one"):
+        assert answer_card(w, qs, answered=False)                    # Ve was away
+        assert answer_card(w, qs)                                    # asked again and answered: nothing of it waits
+    assert answer_card(w, *twelve("two"), answered=False)
+    assert answer_card(w, twelve("two")[0], answered=False)          # at the cap: one that waits already may ask again
+    assert denied(w.card(question("two 0  0?"), question("the thirteenth?")))
+    w.confirmed()
+    askq.answer("Q2", ["1"])                                         # "the thirteenth?": it never had a place
+    w.be(ME)
+    assert denied(w.card(question("the last?")))
+    w.confirmed()
+    askq.answer("Q1", ["1"])                                         # "two 0  0?" through the queue: its place is free
+    assert w.card(question("one more?")) is None
+    assert denied(w.card(question("the last?")))
+
+
+@pytest.mark.parametrize("count, free", [(12, 0), (99, 0), (11, 1), ("x", 12), (-3, 12), (None, 12)])
+def test_askq_pane_file_with_a_bare_count_keeps_its_cap(w, count, free):
+    askq_phase.refresh()
+    askq_file.write(askq_file.pane_file(w.home, w.d), {"count": count, "phase": "upfront"})
+    for i in range(free):
+        assert w.card(question(f"n {i}?")) is None
+    assert denied(w.card(question("one too many?"))) and not w.why()
+    p = tasks.new_task("new", mode="plan", repo=w.repo, workdir=w.repo, owner=ME)
+    p.update(status="active")
+    askq_phase.plan_made(p)
+    assert w.card(question("a new round?")) is None
+
+
+def test_askq_uncounted_dialog_leaves_the_count(w):
+    askq_phase.refresh()
+    assert answer_card(w, *twelve("one"), answered=False)
+    with open(askq_file.root(w.home) + "/queue.lock", "a") as fh:    # the hook cannot get the lock: it opens uncounted
+        fcntl.flock(fh, fcntl.LOCK_EX)
+        assert w.card(question("the uncounted?"), call="late") is None
+    w.hook("askdone", {"tool_use_id": "late", "tool_input": {"questions": [question("the uncounted?")]},
+                       "tool_response": {"answers": {"the uncounted?": "Port 1"}}})
+    assert denied(w.card(question("the thirteenth?")))
+
+
 def test_askq_new_plan_takes_the_questions_over(w):
     askq_phase.refresh()
     for n in range(12):

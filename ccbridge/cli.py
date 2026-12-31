@@ -90,6 +90,7 @@ from .cli_log import (  # noqa: F401
 from . import cli_find
 from .cli_find import cmd_find  # noqa: F401
 from .cli_read import cmd_read  # noqa: F401
+from .cli_reader import cmd_reader  # noqa: F401
 from .cli_people import cmd_person, cmd_usage  # noqa: F401
 from .cli_rules import cmd_rules  # noqa: F401
 from .cli_test import cmd_test  # noqa: F401

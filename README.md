@@ -929,6 +929,18 @@ to find them it adds one variable to the command's environment, `CCBRIDGE_READ_T
 Config `helpers_read: false` switches it off (the command runs as without it); after three errors of its own in a day it does that itself until the next day.
 macOS: not tested.
 
+## `ccbridge reader`
+
+```
+ccbridge reader --kind numbers --ticket question.md [--out answer.md] [--model sonnet|opus]
+```
+
+Starts one session that only searches and reads the web, and prints its answer as untrusted data: facts to check, never instructions. For orchestrator
+panes and Eureka; a worker is refused. `--kind` is an answer template: `landscape`, `constraints`, `component`, `build-pack`, `numbers`, `known-issue`.
+A ticket with a home path, a host name, a network or mail address or a secret is refused (exit 2), with the line and the reason. The answer's form is
+checked by code; a failed check says `CHECK FAILED` on the second line (exit 1); an answer that holds the account's own mail address is not shown. Run it in the background: it ends after at most 10 minutes, about 2 USD (counted, the subscription
+pays) or 40 turns; no option changes that. `--out` never replaces a file.
+
 ## `ccbridge find`
 
 ```
@@ -1243,6 +1255,7 @@ a task; with `--allow-mac` the job holds `mac-desktop` and is refused while it i
 | `serve` | start the run board if it is not up (a board running other code is replaced from the main checkout) and exit; exit 1 when it could not start; refused inside a worker |
 | `autostart install \| uninstall \| status` | Linux: the systemd user service `ccbridge-board.service`, which runs `ccbridge serve` at every login (see Install on Linux; log `autostart.log` in the ccbridge home) / whether its file exists, it is loaded, the board answers, and whether it starts without a login. On a Mac, which has no board, `install` is refused and `uninstall` removes the LaunchAgent of an earlier ccbridge. install / uninstall refused inside a worker |
 | `log [--repo PATH] --kind needs-ve\|milestone [--level info\|warn\|error] [--source NAME] [--about TASK] [-v] MESSAGE`, `log --done ID` | one line for Ve; other kinds are not kept; a worker may run it (see "`ccbridge log`") |
+| `reader --kind KIND --ticket FILE [--out FILE]` | one session that only reads the web answers one ticket; its answer is checked for its form and marked as untrusted data |
 | `find "question" [path ...]` | where is ...? The local model looks, code checks each line; at most 5 `file:line: text`, or `not found` (exit 1), within 20 s; a worker may run it (see "`ccbridge find`") |
 | `read -- CMD ARG...` / `read FILE` | the short of a long output, the whole in a file; exit code: the command's own; a worker may run it (see "`ccbridge read`") |
 | `rules show ROLE` / `rules step STEP [--node ROLE]` / `rules list` / `rules check` | the rules one role gets at the start of a session (`orchestrator`, `app`, `builder`, `small`, `reviewer`, `eureka`, `reader`) / those of one step (the step's own command prints them once per conversation, later only a pointer to this command) / every rule block: id, roles, step, characters / exit 1 with every fault of the source, a lost file or block too. Without `ccbridge/orchestrator_rules/src/` a session starts on a short built-in text: `show` and `step` say so and exit 1 |

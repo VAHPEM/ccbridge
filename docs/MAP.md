@@ -92,6 +92,7 @@ A new `ccbridge/*.py` gets a row here and a heading there, one in `macos/` a row
 | `jobunit.py` | a job in its own systemd unit, config `job_units`; off |
 | `logs.py` `cli_log.py` `logread.py` `logfile.py` `logrow.py` `logwho.py` | `ccbridge log` |
 | `cli_find.py` `find.py` `find_rank.py` `find_tree.py` | `ccbridge find`: the command and its 20 s; who calls, at most 4 at once, the model, the check of its quotes; the passages; which files may be read |
+| `cli_reader.py` `reader.py` `reader_text.py` | `ccbridge reader`: the command; the session that only reads the web, its arguments, environment, limits; what a ticket must not hold, the answer's form |
 | `cli_read.py` `helper_stop.py` `helper_read.py` `helper_judge.py` | `ccbridge read`: run; signals; the short, its patterns, the file; what is refused |
 | `overview_feed.py` `overview_logs.py` `overview_watch.py` `cli_overview.py` `cli_parser_overview.py` | Overview |
 | `repoid.py` `repoid_rows.py` `repoid_now.py` `repoaddr.py` `store_repos.py` `mergeq_clones.py` | a repository's fixed id, its clones: rows, rules, whose a document is now, `origin`; in the store; one queue |

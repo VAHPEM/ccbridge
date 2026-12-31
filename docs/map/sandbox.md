@@ -40,6 +40,19 @@ Rules and texts for each role, the sandbox, the box, plugins.
 
 rule packs per role, their check and doctor row / `ccbridge rules`, a step's card printed by that step's command (section "Rule packs")
 
+## `ccbridge/reader.py` `ccbridge/cli_reader.py`
+
+- `ccbridge reader`: the session that only reads the web, for orchestrator panes and Eureka (docs/ARCHITECTURE.md, "The reader session").
+- `argv`, `environment` (a list of what may go in), `system_prompt`; the limits `SECONDS`, `BUDGET_USD`, `TURNS`: constants.
+- `run`: the ticket on stdin, an empty folder; `event` ends a session with another tool, an MCP server, an API key, or a request that is surely private; `noted`: the line about the doubtful ones.
+- Tests `tests/test_reader_start.py`, with the stand-in of `tests/reader_world.py`
+
+## `ccbridge/reader_text.py`
+
+- `faults`: what a ticket must not hold; `answer_faults`: the form of an answer; `frame`: the first line, the check, the mark at the end.
+- `private`: the kinds of private data in a ticket; `judge`: those in a running session's request, sure or doubtful; `local_page`: an address of this machine or a private network.
+- `holds_account`: the account's mail address, also in common encodings. Tests `tests/test_reader_text.py`
+
 ## `ccbridge/contract.py`
 
 - `CONTRACT` (single jobs, with `TOKEN_RULES`, `BROWSER_RULES`, `LOG_RULE`; `job_contract()`: with the log rule of config `store`, `log_rule()`: `LOG_RULE` or `LOG_RULE_ON`; tests

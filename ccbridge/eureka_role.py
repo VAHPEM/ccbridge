@@ -273,7 +273,7 @@ def gate(args) -> None:
                                 "it counts as a Eureka that owns nothing (reads and `log` only), or `ps` could not "
                                 "tell who calls (a busy machine: run it again); deleting pane dirs "
                                 "does not fix this: report it to the orchestrator")
-    if what in ORCH_TALK:                    # orch: talk only
+    if what in ORCH_TALK or what == "reader":     # orch: talk only; reader: its session only reads the web
         return
     if what == "req bg":                     # background runs: `list` reads; the rest its own REQ's (`orch_reqbg` again)
         if getattr(args, "bg_cmd", None) != "list" or getattr(args, "req", None):

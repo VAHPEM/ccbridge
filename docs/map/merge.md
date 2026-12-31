@@ -127,6 +127,13 @@ the tests that the box hides, after the merge (section "Merge queue", "Outside t
 - `pending`, `item`, `patch`: what the window and `ccbridge approval` show; `hosts_new`: a host's commit that nobody was told of. All off without config `approvals` and `approvals_host`.
 - Tests `tests/test_approvals_queue.py`
 
+## `ccbridge/approval_paths.py`
+
+- `GUARDS`: the files that decide about approvals, added by `approvals.risk_files` whatever `review_risk_paths` says; no review reads it.
+- `FILES` of it exist; `SHADOWS` and `ROOT_NAME` are what Python would load instead of them.
+- `NOT_GUARDS`: an import that is none, with its reason.
+- Tests `tests/test_approvals_guard.py`
+
 ## `ccbridge/orch_merge.py`
 
 `merge enqueue` (`enqueue`: `refuse_inside_worker`, plan / `--req` / queue off / no worktree / no suite command refused, then `merge_refusal` = `orch_finish.finish_checks(queued=True)` and

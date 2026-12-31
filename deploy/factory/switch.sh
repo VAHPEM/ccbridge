@@ -9,7 +9,7 @@
 # <home>/.ccbridge/factory-move/. AFTER IT: each person's program finds the core, and the first person's freeze ends.
 #
 # RUN A COPY THAT NOBODY ELSE CAN WRITE: copy the folder deploy/ of the checkout into the administrator's home, read it there, run it
-# there. Everything that root installs comes from this file or from the files beside it (ccb-helper.py, ../postgres/), never from a home.
+# there. Everything that root installs comes from this file or from the files beside it (ccb-helper.py, ccb-backup.py, ../postgres/), never from a home.
 #
 # WHAT ROOT DOES HERE, and nothing else:
 #   1  refuses accounts that are missing or as good as root; nothing is changed until every check has passed
@@ -17,7 +17,7 @@
 #   3  AS factory: fills /srv/factory/app/ from the pack and tries each program there. One fails: stop, nothing was given away
 #   4  the server's folders change hands (the server stands still meanwhile), the compose file becomes root's. Of the backup only Barman's
 #      own folder: what lies beside it in /backup/postgres stays the first person's, and the core cannot see it
-#   5  units, tmpfiles.d, the helper; starts them
+#   5  units, tmpfiles.d, the helper; starts them. With a backup also two timers of root: the daily base backup and the monthly restore drill
 # A program that lies in /srv/factory is never run by root: it belongs to `factory`, and merge suites run as `factory`.
 # Each step looks first whether it is done, so a run that broke off is repeated with the same command, and a second run changes nothing.
 set -eu
@@ -37,6 +37,8 @@ UNITS=/etc/systemd/system
 USERUNITS=/etc/systemd/user
 TMPFILES=/etc/tmpfiles.d/factory.conf
 HELPER=/usr/local/lib/ccb-helper/ccb-helper.py
+BACKUPER=/usr/local/lib/ccb-helper/ccb-backup.py       # root's daily base backup and monthly drill, with fixed words
+COPIES=/var/lib/ccb-backup          # how its runs ended, for everybody to read
 BIN=/usr/local/bin/ccbridge
 HELPERBIN=/usr/local/bin/ccb-helper  # a link to it: called with words it is the client
 CORE=factory
@@ -233,8 +235,11 @@ back() {
     fi
     say "back to the account $first:"
     [ -n "$DRY" ] || : >"$STATE/going-back"             # from here on it is repeated until it is through
-    for u in factory.service ccb-helper.service factory-dump.timer; do
+    for u in factory.service ccb-helper.service factory-dump.timer factory-backup.timer factory-drill.timer; do
         [ ! -f "$UNITS/$u" ] || do_ systemctl disable --now "$u"
+    done
+    for u in factory-backup.service factory-drill.service; do       # one that is at work: a drill clears up behind itself
+        [ ! -f "$UNITS/$u" ] || do_ systemctl stop "$u"
     done
     for u in $(cd "$STATE" && ls people.d 2>/dev/null); do
         do_ systemctl --user -M "$u@" stop factory-runner.service || say "  (the program of $u was not running)"
@@ -301,6 +306,7 @@ back() {
     do_ chown -h "$uid:$gid" "$STACK"
     do_ chmod "$mode" "$STACK"
     for f in "$UNITS/factory.service" "$UNITS/ccb-helper.service" "$UNITS/factory-dump.service" "$UNITS/factory-dump.timer" \
+             "$UNITS/factory-backup.service" "$UNITS/factory-backup.timer" "$UNITS/factory-drill.service" "$UNITS/factory-drill.timer" "$BACKUPER" \
              "$USERUNITS/factory-runner.service" "$USERUNITS/default.target.wants/factory-runner.service" "$TMPFILES" "$BIN" "$HELPERBIN" "$HELPER"; do
         [ ! -e "$f" ] && [ ! -L "$f" ] || do_ rm -f "$f"
     done
@@ -310,6 +316,7 @@ back() {
     [ ! -e "$STATE/files/ccbridge" ] && [ ! -L "$STATE/files/ccbridge" ] || do_ cp -dp "$STATE/files/ccbridge" "$BIN"
     do_ systemctl daemon-reload
     do_ rm -rf /run/factory /run/factory-people /run/ccb-helper
+    [ ! -e "$COPIES" ] || do_ rm -rf "$COPIES"
     # What the core made since (merges that may not be pushed yet) is kept, for root alone. It moves last: a repeat still finds what is not closed yet.
     if [ -d "$SRV" ]; then
         keep=$SRV-was-$(date +%Y%m%d-%H%M%S)
@@ -343,6 +350,7 @@ for a in $(places); do
     case " $PAIRS " in *"=$a "*) ;; *) die "$a has a place here and is not named: name everybody each time ($PAIRS ID=$a). $(way_out "$a")" ;; esac
 done
 [ -f "$HERE/ccb-helper.py" ] || die "$HERE/ccb-helper.py is missing: copy the whole folder deploy/"
+[ -f "$HERE/ccb-backup.py" ] || die "$HERE/ccb-backup.py is missing: copy the whole folder deploy/"
 server_is_there
 [ -d "$STACK/data" ] && [ ! -L "$STACK" ] || die "$STACK holds no server"
 if [ -f "$STATE/owner" ]; then
@@ -534,6 +542,53 @@ Persistent=true
 [Install]
 WantedBy=timers.target
 END
+# The daily base backup and the monthly restore drill need Docker, so they are root's (STORE.md 8.1): a file of root's with fixed words, which takes no
+# path from any other file. Only where there is a backup. Persistent: a run that was missed while the machine was off comes at the next start.
+TIMERS=
+root_timer() {          # name, when, what it is
+    put 644 "$UNITS/factory-$1.service" <<END
+[Unit]
+Description=ccbridge: $3
+After=docker.service factory.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 -I $BACKUPER $1
+Environment=DOCKER_CONFIG=$COPIES
+StateDirectory=ccb-backup
+StateDirectoryMode=0755
+TimeoutStartSec=5h
+TimeoutStopSec=3min
+KillMode=mixed
+Nice=19
+IOSchedulingClass=idle
+UMask=0077
+MemoryMax=1G
+NoNewPrivileges=yes
+CapabilityBoundingSet=CAP_CHOWN CAP_DAC_OVERRIDE CAP_DAC_READ_SEARCH CAP_FOWNER
+ProtectSystem=strict
+ReadWritePaths=-$BACKUP
+ProtectHome=yes
+PrivateTmp=yes
+END
+    put 644 "$UNITS/factory-$1.timer" <<END
+[Unit]
+Description=ccbridge: $3
+
+[Timer]
+OnCalendar=$2
+Persistent=true
+
+[Install]
+WantedBy=timers.target
+END
+    TIMERS="$TIMERS factory-$1.timer"
+}
+if [ -f "$STATE/barman" ] || [ -n "$WITH_BACKUP" ]; then
+    put 755 "$BACKUPER" <"$HERE/ccb-backup.py"
+    root_timer backup "*-*-* 02:30:00" "the daily base backup of the store"
+    root_timer drill "*-*-01 04:00:00" "the monthly restore drill of the store"
+fi
 # each person's own program: a unit of their own systemd, for members of the group alone
 put 644 "$USERUNITS/factory-runner.service" <<END
 [Unit]
@@ -567,7 +622,7 @@ if [ -n "$DRY" ]; then say "  write who has which account: $PAIRS"; else
     [ -z "$said" ] || { CHANGED=$((CHANGED + 1)); say "$said"; }
 fi
 [ -n "$DRY" ] || [ -f "$STATE/served" ] || : >"$STATE/served"        # from here on others can have tasks: --back asks first
-for u in factory.service ccb-helper.service factory-dump.timer; do
+for u in factory.service ccb-helper.service factory-dump.timer$TIMERS; do
     if [ -z "$FRESH" ] && have_unit "$u"; then continue; fi
     do_ systemctl enable "$u"
     do_ systemctl restart "$u"

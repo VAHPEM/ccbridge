@@ -307,6 +307,7 @@ A rename, delete, restart or handoff also writes an `events` row.
 | `/srv/stacks/postgres/.setup.lock` | cli_store | - | held over a `store setup` | 0 | for ever | file: held across subprocesses |
 | `/srv/stacks/postgres/data/*`, `/srv/stacks/postgres/run/*` | (PostgreSQL; cli_store makes them) | PostgreSQL; `run/`: store | always | 67M | for ever | file: the store itself and its socket |
 | `/srv/stacks/postgres/barman/Dockerfile`, `barman.conf`, `run.sh`, `drill.sh` | store_backup | Docker | per `store backup` | 3k | for ever | file: what Barman's image is made of (section 8) |
+| /var/lib/ccb-backup/state.json | root's `ccb-backup.py` (`deploy/factory/`) | store_rootcopy: `store check`, `doctor` | per base backup and drill, only with the core in its own account | 400 | rewritten | file: how root's last runs ended (8.1) |
 | `/srv/stacks/postgres/dump/before-migration-*.dump` | store_backup | a person | before each migration | - | newest 2 | file: the way back from a migration |
 | `/srv/stacks/postgres/dump/*.dump`, `dump/roles.sql` | store_backup | the nightly restic run | nightly | - | the last | file: the second format (section 8) |
 | `/backup/postgres/barman/*` | (Barman) | store_backup | always | - | 14 days | file: the backup |
@@ -1258,11 +1259,19 @@ This finds mistakes and a worker that got out by accident; the wall is still the
 one more commit, and there is no yes. No function of the door writes this table.
 
 **Approvals, as built** (28 Dec, schema version 6; `store_approvals.py`, `approvals.py`, `webapproval.py`, `cli_approval.py`, `web/approvals.js`). Off by default. Config `approvals` {repository: true}: a queued task that touches a
-risk path (`review_risk_paths`) merges only with its row. Config `approvals_host` [repository]: the commit that this repository's first clone is on waits as `host:<repository>`.
+risk path (`review_risk_paths`, and always `approval_paths.GUARDS`) merges only with its row. Config `approvals_host` [repository]: the commit that this repository's first clone is on waits as `host:<repository>`.
 
 - **Who.** `store_approvals.put` alone writes the row, and only in the board's own server, for `POST /api/term/approvals`. The request must come from the administrator's own window: its login carries the mark `window` (pid and start time) that
   `deskapp.mint` gives to a window that the administrator opened, and the process that sends it, by the kernel's word, must be that window. So a copied login is worth nothing elsewhere, nor is one from a pane, a job, a worker, `app dial` or
   another person. A paused administrator approves nothing. No command, function of the door, flag, text or variable approves. 
+- **It guards itself.** `approval_paths.GUARDS`, a list in the code, holds what decides about approvals: the approval, the risk paths and settings, who is asking, the door, the core, the queue, root's helper and all of `deploy/`. The page
+  (`web/index.html`) and every script under `web/` are in it, because the click is judged by the window's process and any script of the page could send it: a change of a page script waits for one click. So is what Python would load instead
+  of a guarded module (a package, link, extension or bytecode of its name) and, in the root, what comes before the standard library: `*.py`, `*/__init__.*` and names without a dot, also in another repository with approvals on.
+  `approvals.risk_files` adds it to the setting in every repository with approvals on, so a setting that was replaced cannot take it away. The choice of reviews does not read it. The window's own program
+  (`deskapp*.py`) is in it too: it holds the login. A module that the approval, the check of the caller or that program newly import fails `tests/test_approvals_guard.py` until it is in the list or explained in `NOT_GUARDS`.
+- **The limit of the guard list.** It holds the files on the way of the decision and the window's own program, not every module that the same processes load. All of the board's process runs with the same rights, so a module outside the list
+  (`jobs.py` is one) could call `store_approvals.put` itself, or, loaded in the window's process, send the click; a merge that adds such a call waits for no yes. Only the review of the change can find it. The other end would be to guard nearly all of `ccbridge/`,
+  and then each merge would wait for a click. The core's own account (step 11) does not change this: the board runs the merged code there too.
 - **It keeps order, it is no wall, until the core has its own account (step 11).** Everything of one person runs under one Linux account, and a program of it that is under no pane, job or worker has two ways past the click: it adds a login record of
   its own to `term/logins.json`, with its own process as the window; or it reads the store's password (`store/<role>.pass`) and does the INSERT into `approvals` itself, past every check of `store_approvals.put`. Step 11 ends both, because file and
   password are the core's then. What takes over the process of the window itself is not told from it, and step 11 alone does not end that: the window runs as its person. So before step 11 do not rely on an approval against a hostile program.
@@ -2028,9 +2037,17 @@ Step by step. The first person is `ve`; ACCOUNT is a Linux account.
   core needs it today. `--back` without the disk goes through and prints the commands that hand `barman/` over later; a `--back` that broke off and finds the disk on its repeat hands it over itself.
   A Barman whose image cannot be built or whose container does not start stops neither way: the script says "THE BACKUP WAS NOT STARTED" and the command that starts it; `switch.sh` with the same words tries it again, after `--back` it is
   the first person's `ccbridge store backup`.
-  **Open:** with the core in its own account nobody takes the daily base backup and the monthly drill by themselves: `store backup` and `store drill` need Docker, which neither the core nor a person has. The log goes on arriving and the daily dump
-  is made, so nothing is lost, but a restore replays ever more log. Until it is built the administrator takes one, and the first person removes the old timers (`ccbridge store timers uninstall`):
-  `sudo docker exec "$(sudo docker ps -q --filter label=com.docker.compose.service=barman)" barman backup --wait store`.
+  **The daily base backup and the monthly drill** are root's then, because both need Docker and whoever has Docker is root: where there is a backup, `switch.sh` installs the timers `factory-backup` (02:30) and `factory-drill` (the 1st, 04:00).
+  Each runs `/usr/local/lib/ccb-helper/ccb-backup.py`, root's own file from beside the script (`deploy/factory/ccb-backup.py`), with one fixed word; it imports nothing of ccbridge's and takes no path or command from a file. The restored server runs in a
+  container without network, as the core's user id. A run that was missed while the machine was off comes at the next start. How each ended is in `/var/lib/ccb-backup/state.json`, root's and readable by all: `ccbridge store check` and `ccbridge doctor`
+  say for every person when a run failed, or the last good one is older than 26 hours (backup) or 40 days (drill). An installation that switched before these timers were there gets them by `switch.sh` with the same words. `--back` takes both away.
+  The first person removes their old timers after the switch (`ccbridge store timers uninstall`). By hand, as root: `systemctl start factory-backup` or `factory-drill`. The disk is nearly full: `docker exec CONTAINER barman delete store oldest`, with
+  `CONTAINER` from `docker ps -q --filter label=com.docker.compose.service=barman`.
+  **Barman's place in the server's log is lost** (it was away for more than 20 GB of log): root's program says so and repairs nothing by itself. If the server is not one that was put back from an older copy, the administrator runs, in this order,
+  `docker exec CONTAINER barman receive-wal --drop-slot store` (an error when there is none), the same with `--reset`, then `barman cron`, and `python3 -I /usr/local/lib/ccb-helper/ccb-backup.py backup --full`.
+  **Switched without a backup.** `switch.sh` brings root's timers only where a backup ran before the switch; repeated on a server without one it adds nothing, and `store check` and `doctor` keep saying that nobody takes a copy.
+  The way to one: `sudo sh deploy/factory/switch.sh --back`, the first person's `ccbridge factory move --back` and `ccbridge store backup`, then `ccbridge factory move` and `switch.sh` as the first time. `--back` is refused once another person has a
+  task, so start the backup before the switch.
 - **A repository that is private to one person** gets no copy at the core: every account can read the copies and their list. `factory move` leaves it out and says so, `factory repo` is refused, and `repo private` is refused for one that has a copy. With its merge queue off it is merged in its owner's clone, as today.
   No page, list or "newest job" of another person names it, nor a job in it that has no task (`jobfind.shown`). This is order, not secrecy: who knows a job's id can ask for that job by it.
 - **How a repository is tested** (config `merge_suite`) goes to the core with it: `factory move` takes the first person's settings over, `factory repo` sends that person's command for this one repository, and is refused without one. The core
@@ -2207,7 +2224,7 @@ it sees `run/`, its own folder `/backup/postgres/barman` and the password's file
 | `ccbridge store check` | a row each for Barman, its place in the log, base backup, folder, dump, drill, timers; a bad row names its one command. `doctor` has the same rows once `store backup` ran, also with `store=off` |
 | `ccbridge store dump` | the second format, for restic |
 | `ccbridge store drill` | the restore drill |
-| `ccbridge store timers install`, `uninstall`, `status` | systemd **user** timers: backup 02:30, dump 03:00, drill on the 1st at 04:00. A nightly run that fails is a `needs-ve` event |
+| `ccbridge store timers install`, `uninstall`, `status` | systemd **user** timers: backup 02:30, dump 03:00, drill on the 1st at 04:00. A nightly run that fails is a `needs-ve` event. With the core in its own account root's two timers do it (8.1) |
 
 Taken because `pg_receivewal` copies each change within seconds through a slot, unfinished segment included, and restore to a time is one command. Not pgBackRest: it archives whole 16 MB segments, so on a quiet server the copy is as old as `archive_timeout`.
 Not a script of our own: catalogue, retention and checks would be ours to write and test.

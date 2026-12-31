@@ -172,6 +172,7 @@ def test_pgstore_off_no_other_module_uses_the_store():
         "stopall_parts.py",
         "store.py",
         "store_again.py",
+        "store_rootcopy.py",
         "store_approvals.py",
         "store_back.py",
         "store_backup.py",

@@ -284,6 +284,7 @@ A rename, delete, restart or handoff also writes an `events` row.
 | `term/<pane>/input.json` | ptyhost, termtyped | termidle, termrestart | each keystroke burst | - | pane | file |
 | `term/<pane>/spec.json`, `term/<pane>/owner.json`, `term/<pane>/started.json`, `term/<pane>/prefs.json`, `term/<pane>/role.json` | termsess, termrename, termhook | board, roles | per start | - | pane | file |
 | `term/<pane>/activity.json`, `term/<pane>/activity.lock` | termhook | termwait, board | each hook event | - | pane | file |
+| `term/<pane>/refused.json`, `term/<pane>/refused.lock` | termrefused | termrefused, board | when Claude Code refuses a call, that call succeeds or Ve dismisses it | - | pane | file |
 | `term/<pane>/askq-why.json` | askq_file | a person | when a dialog opened though the queue is on | 100 | rewritten | file: why the hook could not queue |
 | `term/<pane>/next_plan.json`, `term/<pane>/next_plan.lock` | termnext | termhook (`termnext`), watch | per ended plan | - | pane | file |
 | `term/<pane>/restart.json`, `term/<pane>/rearm.json` | termrestart, termrecord | the next session | per restart | - | pane | file |

@@ -309,14 +309,13 @@
         : rows.map((x) => {
           const cmd = str(x.command), ago = num(x.since) === null ? "" : ", " + M.dur(now - x.since) + " ago";
           if (isObj(x.ask)) return askRow(x, x === open, ago);
-          const t = add(el("div", "hmin"), attr(el("div", "hclamp hstrong", x.title), { title: x.title }), el("small", null, x.why + ago), cmd ? attr(el("code", null, cmd), { title: cmd }) : null);
+          const t = add(el("div", "hmin"), attr(el("div", "hclamp hstrong", x.title), { title: x.title }), el("small", null, x.why + ago), cmd || str(x.refused) ? attr(el("code", null, cmd || x.refused), { title: cmd || x.refused }) : null);
           const acts = add(el("div", "hacts"), ...(x.kind === "account_limit" && asker ? M.list(x.accounts) : []).filter((o) => isObj(o) && str(o.name) && o.at_limit !== true).map((o) => useButton(x, o.name)));
           if (cmd) {
-            const b = keyed(el("button", "hbtn", S.copied && S.copied.id === x.id ? S.copied.word : "Copy command"), "c:" + x.id);
-            b.setAttribute("type", "button");
-            b.addEventListener("click", () => copy(x.id, cmd));
-            acts.append(b);
+            const b = keyed(attr(el("button", "hbtn", S.copied && S.copied.id === x.id ? S.copied.word : "Copy command"), { type: "button" }), "c:" + x.id);
+            b.addEventListener("click", () => copy(x.id, cmd)); acts.append(b);
           }
+          if (isObj(x.dismiss) && env.accountsApi) acts.append(dismissButton(x));     // a call that Claude Code refused in a pane
           if (safeHref(x.link)) { const a = keyed(link(x.link, "hbtn"), "n:" + x.id); a.textContent = str(x.action) || "Open"; acts.append(a); }
           return add(el("div", "hrow hask"), deco("hdot p-needs_you"), t, acts);
         })));
@@ -324,11 +323,12 @@
     /** "Use work" on an account at its limit (accounts.js). Its dialog stands on the body: a poll does not redraw it. */
     const asker = env.accounts ? env.accounts.asker({ doc, api: env.accountsApi, onDone: () => again("home"), buttons: () => P.needs.body.querySelectorAll(".hbtn") }) : null;
     const useButton = (x, name) => asker.on(keyed(attr(el("button", "hbtn", "Use " + name), { type: "button", "aria-haspopup": "dialog" }), "u:" + name + ":" + x.id), name, M.list(x.repositories));
+    function dismissButton(x) {
+      const b = keyed(attr(el("button", "hbtn", "Dismiss"), { type: "button" }), "d:" + x.id), end = (said) => { A.said = said; b.disabled = false; paint(); again("home"); };
+      return b.addEventListener("click", () => { b.disabled = true; env.accountsApi("POST", "/api/term/refused", x.dismiss).then(() => end(""), (e) => end("Not dismissed: " + ((e && e.message) || "no answer") + ".")); }), b;
+    }
     function copy(id, cmd) {
-      const done = (word) => {
-        S.copied = { id, word };
-        paint();
-        env.setTimeout(() => { if (S.copied && S.copied.id === id) { S.copied = null; paint(); } }, 2500);
+      const done = (word) => { S.copied = { id, word }; paint(); env.setTimeout(() => { if (S.copied && S.copied.id === id) { S.copied = null; paint(); } }, 2500);
       };
       Promise.resolve().then(() => env.copy(cmd)).then(() => done("Copied"), () => done("Copy failed"));
     }

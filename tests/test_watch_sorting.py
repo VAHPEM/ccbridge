@@ -85,6 +85,7 @@ CASES = [
     ("a watched task is over", item(), "end:abandoned", look(task("abandoned", review_of="t0")), ACT),
     ("Stop all or a pause", item(), "halt:x", look(), ACT),
     ("a next plan is free", item(), "nextplan:x", look(), ACT),
+    ("a WORKFLOW.md that is refused", item(), "workflow:k:0f", look(), ACT),
     ("a message", item(), "msg:1", look(), ACT),
     ("a reply is due", item(), "reply:1:0", look(), ACT),
     ("Ve answered", item(), "answer:1", look(), ACT),

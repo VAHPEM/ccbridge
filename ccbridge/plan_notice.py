@@ -10,6 +10,7 @@ reload of the page, a restart of the board or a second look never repeats one. C
   from here (`merges_new`) when the core has an account of its own.
 - **Finishes**: a plan's dossier is done, within the last day. An abandoned plan says nothing.
 - The first round ever, and every round while `term_notify` is off, only marks what is there: it is never told later.
+A click on the first kind opens the plans dialog of the question's repository (`question_route`), on the second the plan.
 The text goes to the phone too, so it holds the repository's folder name, the plan's short name and a fixed phrase, no
 task text. Standard library only."""
 import re
@@ -42,7 +43,7 @@ def _read(p):
 
 
 def look(root=None, now=None):
-    """[(plan's task id, run, {ids of its open questions}, id of its finish or None)] of every plan, from the dossiers
+    """[(plan's task id, run, {id of an open question: its repository's folder}, id of its finish or None)] of every plan, from the dossiers
     alone (a `stat` each while nothing changed): this runs without a board tab, so it never builds runs.json."""
     from . import boardfacts, webask
     now = time.time() if now is None else now
@@ -54,16 +55,26 @@ def look(root=None, now=None):
         q = webask.question(r["d"]) if r["run"]["open"] else None
         plan = r["id"] if r["id"] in plans else r["run"]["plan"] or linked.get(r["id"])
         if q and plan in plans and plans[plan]["run"]["open"]:
-            asks.setdefault(plan, set()).add(f"ask:{plan}:{r['id']}:{round(q[1] or 0)}")
+            asks.setdefault(plan, {})[f"ask:{plan}:{r['id']}:{round(q[1] or 0)}"] = r["run"]["repo"]
     out = []
     for tid, r in plans.items():
         at = r["h"]["finished"] if r["d"].get("status") == "done" else None
-        out.append((tid, r["run"], asks.get(tid, set()), f"done:{tid}" if at and at >= now - boardfacts.DAY else None))
+        out.append((tid, r["run"], asks.get(tid, {}), f"done:{tid}" if at and at >= now - boardfacts.DAY else None))
     return out
 
 
+def question_route(repo):
+    """The app's page for a click on the notice of a question about the folder `repo`: the Terminal with that repository's plans dialog
+    open, a route that selects no repository and so starts no pane; Home when the Terminal does not list the folder."""
+    from . import termguard
+    try:
+        return f"#/terminal/{termguard.repo_key(repo)}/plans" if repo and termguard.listable(repo) else "#/"
+    except Exception:  # noqa: BLE001 - the repositories cannot be read now: the notice still comes
+        return "#/"
+
+
 def texts(plans, told):
-    """-> ([(text, run)], ids to keep as told)."""
+    """-> ([(text, run, the folder of its oldest question or None: it is no question)], ids to keep as told)."""
     out, ids = [], []
     for tid, run, asks, done in plans:
         try:
@@ -71,10 +82,11 @@ def texts(plans, told):
         except Exception:  # noqa: BLE001 - a broken names store: the notice still comes
             ref = ""
         name = f"plan {ref}" if _PLAN.fullmatch(ref) else "a plan"
-        if asks and not asks & told:
-            out.append((f"{name} needs you", run))
+        if asks and not asks.keys() & told:
+            first = min(asks, key=lambda i: int(i.rpartition(":")[2]))
+            out.append((f"{name} needs you", run, asks[first] or ""))
         if done and done not in told:
-            out.append((f"{name} is finished", run))
+            out.append((f"{name} is finished", run, None))
         ids += sorted(asks) + ([done] if done else [])
     return out, ids
 
@@ -96,9 +108,9 @@ def notify_round(root=None, now=None, post=None, on=True):
     if st is None or not on:
         return []
     sent = []
-    for text, run in new:
+    for text, run, repo in new:
         msg = f"{termnotify.clean(run['project'])}: {text}"
-        (post or termnotify.post)(termnotify.osascript, msg, webparts.route_of(run["project"], "plan", run["id"]))
+        (post or termnotify.post)(termnotify.osascript, msg, webparts.route_of(run["project"], "plan", run["id"]) if repo is None else question_route(repo))
         sent.append(msg)
     for name in [n for i, n in hosts if i not in told]:
         sent.append(f"{termnotify.clean(name)}: a change of the host waits for your approval")

@@ -13,7 +13,7 @@ import subprocess
 import time
 from pathlib import Path
 
-from . import box, config, gitsafe, mergeq_guards, mergeq_store, store_freeze, suite_scope, testenv_broker, worktree
+from . import box, config, gitsafe, mergeq_guards, mergeq_store, store_freeze, suite_scope, testenv_broker, workflow_file, worktree
 
 SUITE_REC = "suite.json"
 FAIL_RE = re.compile(r"^(?:FAILED|ERROR) ([^\s\[]*\[.*?\](?= - |$)|\S+)", re.M)
@@ -188,6 +188,8 @@ def _suite(cmd, wt, out_path, timeout, ids, cfg, broker):
         try:
             how = {"cwd": str(wt), "stdin": subprocess.DEVNULL, "stdout": fh, "stderr": subprocess.STDOUT, "start_new_session": True}
             inside = box.suite(cfg, str(wt)) if box.on(cfg) else None
+            if inside is None and isinstance(cmd, workflow_file.Boxed):         # the box was switched off since the command was chosen
+                raise box.BoxError(f"the suite of {workflow_file.NAME} runs only in the box, and the box is off")
             how["env"] = testenv_broker.give(broker, dict(os.environ), inside) if broker else dict(os.environ)
             how["env"]["CCBRIDGE_SUITE_TMP"] = "shared"        # THE SWITCH: the queue's suites and re-runs, "private" or "shared" /tmp (tests/run_suite.sh)
             if scope:

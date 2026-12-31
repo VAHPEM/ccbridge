@@ -243,7 +243,7 @@ def board_items(cfg, include_done=3, factory=None):
 
 
 def _board_items(cfg, include_done, factory):
-    from . import next_merge, next_step, orch_person, watch_sort
+    from . import next_merge, next_step, orch_person, watch_sort, workflow_file
     quiet, show_rows = orch_quiet.current()
     ts = tasks.all_tasks()
     sts = {t.id: t.status() for t in ts}
@@ -289,7 +289,7 @@ def _board_items(cfg, include_done, factory):
     from .orch_owner import board_items as orphans     # `plan:orphan:<plan>`: the caller's repos only
     from .recover import board_items as recovered      # `recover:capped|refused|waits|held:...` after a restart
     for i in (followups + (token_audit_items(cfg) if factory else []) + merge_items() + _stuck_panes() + orphans(cfg)
-              + recovered(ts) + next_step.items(live) + plan_rule.items(live)):
+              + recovered(ts) + next_step.items(live) + plan_rule.items(live) + workflow_file.board_items(cfg, live)):
         if not orch_person.item_is_mine(i):
             continue
         todo.append((f"  {i['attention']}", i))

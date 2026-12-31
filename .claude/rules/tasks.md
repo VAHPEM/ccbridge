@@ -16,6 +16,8 @@ paths:
   - "ccbridge/cli_merge.py"
   - "ccbridge/cli_admin.py"
   - "ccbridge/config.py"
+  - "ccbridge/workflow_file.py"
+  - "WORKFLOW.md"
 ---
 # Tasks, finish, merge queue
 - **Ve's changes are never swept into a task commit**: a dirty checkout gets a worktree; a checkout-mode finish refuses
@@ -26,3 +28,6 @@ paths:
 - **A refused finish changes nothing**: refusing checks precede teardown / unlink / commit.
 - **Merge queue on** (`merge_queue`): `task finish` commits only via `merge enqueue` or `--no-queue --why`; one runner
   per repo merges only tested trees.
+- **A repository's `WORKFLOW.md`** (`workflow_file.py`) is read from the commit at HEAD of the main checkout, never from a worktree. A new key
+  goes into `KEYS` with its check, README and tests; none may name a command outside the box, Mast, a model for untrusted work or
+  billing. An unknown key refuses the whole front matter; the configuration then counts.

@@ -180,3 +180,4 @@ body{display:grid;grid-template-columns:var(--rail) minmax(0,1fr);min-width:0;ba
 .ap-box h2{margin:0;font-size:1.13rem;color:var(--p-hi)}.ap-say{margin:0;color:var(--p-mu2)}.ap-say:empty{display:none}
 .ap-diff{flex:1;min-height:6rem;margin:0;padding:.8rem;overflow:auto;border:1px solid var(--p-line);border-radius:6px;background:var(--p-bg);font:.87rem/1.45 var(--p-mono);white-space:pre;tab-size:4}
 .ap-f{color:var(--p-mu2)}.ap-h{color:var(--c-1)}.ap-a{color:var(--t-ok)}.ap-d{color:#ff8e86}
+.dask{padding:0 0 .8rem}.dask .hrow{border-top:1px solid var(--p-row)}.dask .dsh{margin-bottom:.4rem;color:var(--t-need)}.dask small{color:var(--p-mu2)}.dask .hmin small{display:block}.dask .hbtn{text-decoration:none}

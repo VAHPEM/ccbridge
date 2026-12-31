@@ -265,8 +265,9 @@ class Logger:
 
 
 def repo_on(cfg, t):
-    """config `auto_round` is true for the task's repo name (off by default)."""
-    from . import repoid
+    """config `auto_round` is true for the task's repo name; when it says nothing, the repository's WORKFLOW.md (off without one)."""
+    from . import repoid, workflow_file
     repo = t.data.get("repo") or ""
-    return bool(repo) and repoid.setting(cfg.get("auto_round"), repo, strict=False) is True
+    said = repoid.setting(cfg.get("auto_round"), repo, strict=False) if repo else False
+    return said is True or said is None and workflow_file.get(repo, "auto_round") is True
 

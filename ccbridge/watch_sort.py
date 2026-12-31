@@ -169,6 +169,7 @@ TABLE = (
     Row("a watched task is over", "end:", None, ACT),
     Row("Stop all or a pause", "halt:", None, ACT),
     Row("a next plan is free", "nextplan:", None, ACT),
+    Row("a WORKFLOW.md that is refused", "workflow:", None, ACT),
     Row("a message", "msg:", None, ACT),
     Row("a reply is due", "reply:", None, ACT),
     Row("Ve answered", "answer:", None, ACT),

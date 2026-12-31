@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from ccbridge import (autostart_linux, boardserver, boardsock, cli_store, corehome, factory_core, factory_move, repoid, store, store_door_switch,
+from ccbridge import (autostart_linux, boardserver, boardsock, cli_store, config, corehome, factory_core, factory_move, repoid, store, store_door_switch,
                       store_factory, store_freeze, store_people, store_quiet)
 from test_factory_switch import git
 
@@ -58,6 +58,70 @@ def test_factory_move_names_a_queue_whose_clone_it_does_not_know(first):
     repos = factory_move.repositories({"merge_queue": {"proj": True}})
     assert factory_move.left_out({"merge_queue": {"proj": True, "never-used": True, "off": False}}, repos) == ["never-used"]
     assert factory_move.left_out({}, repos) == []
+
+
+def test_factory_move_takes_a_queue_that_a_workflow_file_turns_on(first):
+    """With its suite, under its id: the core has bare copies and reads no WORKFLOW.md. A file's suite goes before the configuration's there too."""
+    (first.other / "WORKFLOW.md").write_text('---\nmerge_suite: "tests/run.sh"\n---\n')
+    git("add", "WORKFLOW.md", cwd=first.other)
+    git("commit", "-q", "-m", "settings", cwd=first.other)
+    rid = repoid.key(str(first.other))
+    c = json.loads((first.home / "config.json").read_text())
+    on, off = {"store": "on"}, {"store": "on", "merge_queue": {"proj": False}}
+    assert factory_move.repositories(on)[rid] == str(first.other) and rid not in factory_move.repositories(off)
+    assert factory_move.left_out(on, {}) == ["proj"] and factory_move.left_out(off, {}) == []
+    assert factory_move.left_out(dict(on, merge_queue={rid: True}), {}) == [rid]                  # named once
+    for queue, suite in (({}, {}), ({"proj": True}, {"proj": "true"})):
+        (first.home / "config.json").write_text(json.dumps(dict(c, merge_queue=queue, merge_suite=suite)))
+        core = {}
+        cfg = config.load()
+        factory_move._by_file(cfg, factory_move.repositories(cfg), core)
+        assert core["merge_queue"][rid] is True and core["merge_suite"] == dict(config.DEFAULTS["merge_suite"], **{rid: "tests/run.sh"})
+    (first.home / "config.json").write_text(json.dumps(dict(c, merge_queue={}, merge_suite={})))
+    assert factory_move.move(say=quiet) == 0
+    p = first.home / "factory-move"
+    assert rid in json.loads((p / "repos.json").read_text())
+    packed = json.loads((p / "config.json").read_text())
+    assert packed["merge_queue"] == {rid: True} and packed["merge_suite"][rid] == "tests/run.sh"
+
+
+def commit_suite(repo):
+    (repo / "WORKFLOW.md").write_text('---\nmerge_suite: "tests/run.sh"\n---\n')
+    git("add", "WORKFLOW.md", cwd=repo)
+    git("commit", "-q", "-m", "settings", cwd=repo)
+
+
+def test_factory_move_turns_the_queue_on_when_the_configuration_has_the_same_suite(first):
+    """The configuration's suite is then the one used here, and the core keeps it; but the queue is on by the file alone, and that must be said."""
+    commit_suite(first.other)
+    rid = repoid.key(str(first.other))
+    c = json.loads((first.home / "config.json").read_text())
+    away = f"env PATH={os.path.realpath(os.path.expanduser('~'))}/bin tests/run.sh"      # names a place in this home: the core does not get it
+    for own, there in (("tests/run.sh", "tests/run.sh"), ("env A=1 tests/run.sh", "env A=1 tests/run.sh"), (away, "tests/run.sh")):
+        for queue in ({}, {"proj": True}):
+            (first.home / "config.json").write_text(json.dumps(dict(c, merge_queue=queue, merge_suite={"proj": own})))
+            cfg = config.load()
+            core, gone = factory_move.core_config(cfg)
+            assert ("merge_suite" in gone) is (own == away)
+            factory_move._by_file(cfg, factory_move.repositories(cfg), core)
+            assert core["merge_queue"][rid] is True, (own, queue)
+            assert repoid.setting(core["merge_suite"], str(first.other)) == there, (own, queue)
+
+
+def test_factory_move_refuses_a_doubtful_suite_before_the_freeze(first, monkeypatch):
+    """A suite under a name that two repositories have: refused with the board running and no freeze."""
+    twin = first.tmp / "b" / "proj"
+    twin.mkdir(parents=True)
+    git("init", "-q", "-b", "main", cwd=twin)
+    for d in (first.other, twin):
+        commit_suite(d)
+    repoid.meet(str(twin))
+    c = json.loads((first.home / "config.json").read_text())
+    (first.home / "config.json").write_text(json.dumps(dict(c, merge_queue={})))
+    monkeypatch.setattr(factory_move, "_stop_board", lambda: pytest.fail("the board was stopped"))
+    with pytest.raises(repoid.Ambiguous, match="2 repositories are named 'proj'"):
+        factory_move.move(say=quiet)
+    assert store_freeze.marker() is None and left(first) == {"factory-move": False, ".factory-move.new": False}
 
 
 def left(first):

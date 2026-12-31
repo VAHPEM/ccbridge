@@ -31,6 +31,15 @@ set-verify refuses done / abandoned first; partial failure -> what exists + `_fi
   `warning` (the attention line), `skip`;
 - tests `tests/test_review_need.py`, `tests/test_review_need_late.py`, `tests/test_review_base.py`
 
+## `ccbridge/workflow_file.py`
+
+- a repository's `WORKFLOW.md` (section "WORKFLOW.md"): `parse` / `front` (a small part of YAML, else `Refused`), `KEYS` (every key and its check),
+  `of(repo)` -> `File` (the committed file of the first clone, kept by HEAD's commit), `get(repo, key)`;
+- asked by `mergeq.queue_on` / `suite_command` (`suite`; `Boxed`: started in the box or not at all, `mergeq_patch._suite`), `orch_trigger.repo_on`,
+  `review_need` (`by_eye`, `eye_note`, `rounds_note`), `model_table.pick`, `next_step._ask` (`rounds_over`, `rounds_question`), `merge_rule` (rounds),
+  `orch_board` (`board_items`);
+- tests `tests/test_workflow_file.py`, `tests/test_workflow_refused.py`, `tests/test_workflow_reviews.py`
+
 ## `ccbridge/review_delta.py`
 
 - the task's own change when main was merged in (section "Review loop"): `own_base`, `ref_base` (`pre/BASE`), `files` (`git diff -U0` by file), `interdiff` / `rows` / `patch`;

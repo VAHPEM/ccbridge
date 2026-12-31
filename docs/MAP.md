@@ -15,6 +15,8 @@ A new `ccbridge/*.py` gets a row here and a heading there, one in `macos/` a row
 | `cli_stray.py` `cli_frozen.py` | `stray`; `refresh-frozen` |
 | `accounts.py` `cli_account.py` | which Claude account a repository uses, its folder, `env_for` of each start; `account list/add/use/remove`, doctor's login rows |
 | `cli_app.py` `deskapp.py` `deskapp_win.py` `deskapp_scheme.py` `deskapp_panes.py` `deskapp_route.py` `deskapp_install.py` `cli_autostart.py` `autostart_linux.py` `boarddial.py` | `app`: Linux window, its requests and panes over the socket, `app open`, `app dial`; `serve`, `autostart` |
+| `../core/` | the factory's core in Rust: `factoryd`, `factory-person` (`core/README.md`, `core/CLAUDE.md`); `run_suite.sh` runs its `cargo test` |
+| `rustpath.py` | a job finds `cargo` when its PATH has none |
 | `../client/` | the window for the board of another machine, on Windows, macOS and Linux (Rust, Tauri 2; `client/README.md`); the other end of `app dial` |
 | `orchestrator.py` `orch_base.py` | facade: every `orch_*` name; `refuse_inside_worker`, `ledger_op` |
 | `orch_tasks.py` `orch_labback.py` | lifecycle; a task gives its lab access back |
@@ -38,6 +40,7 @@ A new `ccbridge/*.py` gets a row here and a heading there, one in `macos/` a row
 | `askq_wait.py` `askq_hook.py` `askq_mark.py` | Ve's answer on its way to the pane: watch, tick, board, restarts; a turn that begins; `needs_ve`, `task ask-ve` and the store's copy |
 | `termaccount.py` | a live pane goes over to the account its repository uses now |
 | `termsilent.py` | a pane that started and gave no hook signal: it goes over with its account, Ve is told |
+| `termrefused.py` | a call that Claude Code refused in a pane: its hooks, the item in "Needs you", Dismiss |
 | `accountlimit.py` | the usage limit of each Claude account: what it holds back, the jobs `account use` frees, the "Needs you" items |
 | `accountended.py` | a job that ended at its account's usage limit: how long it counts, whose task goes on after the switch, the board's words |
 | `termsess.py` `termctx.py` `termrestart.py` `termasleep.py` `termlimit.py` `termagents.py` `termnext.py` `termctxrestart.py` `ctxsched.py` `termscan.py` `termhook.py` `termask.py` `termhandoff.py` `termwait.py` `termnotify.py` `ntfy.py` `termidle.py` `termpoll.py` | panes, poll |
@@ -80,6 +83,7 @@ A new `ccbridge/*.py` gets a row here and a heading there, one in `macos/` a row
 | `localmodel.py` | `--model local`: loopback only |
 | `model_table.py` | which model gets which work: `--model` / `--model-why`, refusals, a review's model, the fallback |
 | `small_path.py` | `task new --small` |
+| `workflow_file.py` | a repository's own settings: the front matter of its `WORKFLOW.md`, before the config |
 | `untrusted.py` | who needs Mast; fail-closed gates |
 | `worker_sandbox.py` `leanstart.py` `labcheck.py` `desk.py` | worker settings; deny; what a role leaves out; labhand; the hidden desktop (`--allow-desktop`), the real screen |
 | `ext.py` | plugin loader (`mast()` `tokaudit()`), config `plugins` |

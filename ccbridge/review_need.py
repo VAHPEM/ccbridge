@@ -30,7 +30,7 @@ import subprocess
 import tempfile
 import time
 
-from . import gitsafe, jobs, model_table, repoid, review_delta, small_path, tasks
+from . import gitsafe, jobs, model_table, repoid, review_delta, small_path, tasks, workflow_file
 
 WIRING = (".claude", ".mcp.json", "CLAUDE.md.beacon-bak", "AGENTS.md", ".codex", ".agents")
 GIT_TIMEOUT = 120
@@ -71,7 +71,8 @@ def glob_re(pat):
 
 
 def risk_globs(cfg, repo):
-    return list(repoid.setting(cfg.get("review_risk_paths"), repo, strict=False) or ())
+    said = workflow_file.get(repo, "review_risk_paths")         # None: its WORKFLOW.md says nothing
+    return list(repoid.setting(cfg.get("review_risk_paths"), repo, strict=False) or () if said is None else said)
 
 
 def min_lines(cfg):
@@ -79,13 +80,15 @@ def min_lines(cfg):
 
 
 def measure(cfg, repo, rows):
-    """rows: [(added, deleted, path)] -> {"lines", "risk": the first changed path matching a risk glob, "files",
-    "docs_only", "all_lines", "any_risk"}. `*.md` files count for neither lines nor risk, only for the last two."""
-    code = [r for r in rows if not r[2].endswith(".md")]
-    rx = [glob_re(g) for g in risk_globs(cfg, repo)]
+    """rows: [(added, deleted, path)] -> {"lines", "risk": the first changed path matching a risk glob, "files", "docs_only", "all_lines",
+    "any_risk", "eye": lines judged by eye, not in "lines"}. `*.md` files count only for `all_lines` and `any_risk`; WORKFLOW.md is a risk path."""
+    code = [r for r in rows if not r[2].endswith(".md") or r[2] == workflow_file.NAME]
+    by_eye = workflow_file.by_eye(cfg, repo, [p for _, _, p in code])
+    eye, code = sum(a + b for a, b, p in code if p in by_eye), [r for r in code if r[2] not in by_eye]
+    rx = [glob_re(g) for g in (*risk_globs(cfg, repo), workflow_file.NAME)]
     risk = [p for _, _, p in rows if any(r.match(p) for r in rx)]
     return {"lines": sum(a + b for a, b, _ in code), "files": len(rows), "docs_only": bool(rows) and not code,
-            "risk": next((p for p in risk if not p.endswith(".md")), ""),
+            "risk": next((p for p in risk if not p.endswith(".md") or p == workflow_file.NAME), ""), "eye": eye,
             "all_lines": sum(a + b for a, b, _ in rows), "any_risk": next(iter(risk), "")}      # `small_path.over`
 
 
@@ -249,6 +252,7 @@ def _measured(cfg, t, obase, frm, cbase, to):
     """measure() of the own-change delta (`review_delta.rows`), cached beside the tree (commits and trees are
     immutable: the four shas are the whole key)."""
     pair = f"{frm}..{to}" if obase == cbase else f"{obase}:{frm}..{cbase}:{to}"
+    pair += f"@{s}" if (s := workflow_file.stamp(t.data.get("repo") or t.data["workdir"])) else ""      # its settings are part of the answer
     m = (_kept(t).get("m") or {}).get(pair)
     if m is None:
         rows = review_delta.rows(t.data["workdir"], obase, frm, cbase, to)
@@ -309,7 +313,7 @@ def late_round(t, reviews):
 
 def check(cfg, t, reviews=None, fresh=False):
     """None, or {"kind": "need" | "fix" | "none" (the late-round rule: no further review), "rev", "lines", "risk",
-    "tree", "line", "part", "sig"}. GitError / OSError propagate (`warning` swallows them)."""
+    "tree", "line", "part", "sig"}; "none" too when all is judged by eye. GitError / OSError propagate (`warning` swallows them)."""
     d = t.data
     if exempt(d) or not d.get("workdir") or not d.get("base_commit") or not os.path.isdir(d["workdir"]):
         return None
@@ -341,7 +345,7 @@ def check(cfg, t, reviews=None, fresh=False):
         m = _measured(cfg, t, obase, frm, cbase, now) if frm else None
     small = small_path.over(cfg, m) if last is None and small_path.is_small(d) else None
     if not small and (small is not None or not meets(cfg, m)):     # the short path's own limits, until a review or a skip
-        return None
+        return workflow_file.eye_note(t, m, min_lines(cfg), now) if small is None else None
     since = "" if last is None else f" since {last[1]}" if last[1] else " since the skip"
     why = f"{m['lines']} changed lines{since}" + (f"; risk: {m['risk']}" if m["risk"] else "")
     why = f"small path: {small}: the normal path's review" if small else why
@@ -353,7 +357,7 @@ def check(cfg, t, reviews=None, fresh=False):
             return {"kind": "none", "rev": judged, "lines": m["lines"], "risk": "", "tree": now, "part": part,
                     "line": f"{t.id}: {part}", "sig": f"review:none:{judged}"}
         why += f", {severe}" if severe else ""
-    part = f"{'fix round needs review' if rev else 'review needed'} ({why}) -> {model_table.review_cmd(cfg, t, rev)}"
+    part = f"{'fix round needs review' if rev else 'review needed'} ({why}) -> {workflow_file.rounds_note(t, reviews) or model_table.review_cmd(cfg, t, rev)}"
     return {"kind": "fix" if rev else "need", "rev": rev, "lines": m["lines"], "risk": m["risk"], "tree": now,
             "part": part, "line": f"{t.id}: {part}", "sig": f"review:{'fix' if rev else 'need'}:{rev}:{now}"}
 

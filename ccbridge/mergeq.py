@@ -11,7 +11,7 @@ import subprocess
 import sys
 import time
 
-from . import brake_people, config, jobs, mergeq_store, repoid, store_freeze
+from . import brake_people, config, jobs, mergeq_store, repoid, store_freeze, workflow_file
 
 RESULTS_KEEP = 40                       # results kept per repo (`merge status`, events)
 FAILING_KEEP = 50                       # failing test ids kept per result (`failing_total`: all of them)
@@ -46,18 +46,20 @@ def folder_from(text):
 
 
 def queue_on(cfg, repo):
-    return bool(repo) and repoid.setting(cfg.get("merge_queue"), repo) is True
+    """The configuration's true or false; when it says nothing, a merge suite in the repository's WORKFLOW.md turns the queue on."""
+    said = repoid.setting(cfg.get("merge_queue"), repo) if repo else False
+    return said is True or said is None and bool(workflow_file.suite(cfg, repo))
 
 
 def suite_command(cfg, repo):
-    return repoid.setting(cfg.get("merge_suite"), repo) or ""
+    return workflow_file.suite(cfg, repo, repoid.setting(cfg.get("merge_suite"), repo) or "")
 
 
 def suite_to_run(cfg, repo):
     """`suite_command` for the runner, which cannot test without one."""
     cmd = suite_command(cfg, repo)
     if not cmd:
-        raise ValueError(f"no suite command for {name_of(repo)} (config merge_suite): nothing was tested")
+        raise ValueError(f"no suite command for {name_of(repo)} (WORKFLOW.md or config merge_suite): nothing was tested")
     return cmd
 
 

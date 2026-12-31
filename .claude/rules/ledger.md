@@ -19,6 +19,7 @@ paths:
   - "ccbridge/cli_review.py"
   - "ccbridge/cli_tasks.py"
   - "ccbridge/cli_next.py"
+  - "ccbridge/workflow_file.py"
 ---
 # Ledger, problems, automatic actions
 - **The orchestrator is `orchestrator`, never `human`**: ledger writes go via `ledgerio` and are logged in
@@ -29,6 +30,6 @@ paths:
   checklist of `task new`), unless `--allow-passing`.
 - **A ledger op running a verify is never cut off before it** (`propose`: `verify_timeout` + margin); a timeout names op
   and limit and kills the helper's tree, identity-checked.
-- **Automatic actions** (`auto_round`, off by default) are claimed once under the task's flock and never accept or
+- **Automatic actions** (`auto_round`, off by default, on with a `WORKFLOW.md`) are claimed once under the task's flock and never accept or
   reject a candidate, with one exception: with `next_step=all` a step without a check command that the review of exactly
   this tree says holds (`review_steps.settle`); every `continue` is logged with its trigger in `decisions.md`.

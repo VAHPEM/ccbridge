@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """REQ-16's automatic fix round, run by every Factory `tick` (so by every pane's `watch` round), only for repos whose
-config `auto_round` is true (off by default). Two mechanical steps the orchestrator would otherwise type:
+config `auto_round` is true, or whose WORKFLOW.md has it on (off by default). Two mechanical steps the orchestrator would otherwise type:
 
 (i)  a review task (`review new`: task.json `review_of`) that ended with every problem settled and nothing waiting
      (no question, candidate, proposal) -> `orchestrator.review_apply` for its implementer (B2's code: demos,
@@ -41,14 +41,20 @@ def _settled(problems):
 def auto_round(cfg, window=True):
     """One automatic round. -> (tick lines, watch items)."""
     from . import stopall
-    if not any(v is True for v in (cfg.get("auto_round") or {}).values()) or stopall.stopped():   # Stop all: none
+    if stopall.stopped():       # Stop all: none
+        return [], []
+    ts, on = [t for t in tasks.all_tasks() if t.data.get("mode") != "plan" and t.status() not in tasks.FINAL], {}
+    for t in ts:                # each repository is asked once: config, WORKFLOW.md
+        repo = t.data.get("repo")
+        on[repo] = on[repo] if repo in on else orch_trigger.repo_on(cfg, t)
+    if not (ts := [t for t in ts if on[t.data.get("repo")]]):
         return [], []
     from . import orch_board, orch_person        # late, looked up at call time (tests patch orch_board.usage_waits)
     waits, lines, items = orch_board.usage_waits(cfg), [], []
     if waits and not accountlimit.second():       # a live job waits for the usage limit: start none, as tick's queue
         return [], []
-    for t in tasks.all_tasks():
-        if not orch_trigger.repo_on(cfg, t) or t.data.get("mode") == "plan" or accountlimit.behind(waits, t.data.get("repo")):
+    for t in ts:
+        if accountlimit.behind(waits, t.data.get("repo")):
             continue
         try:
             if not orch_person.mine(t):

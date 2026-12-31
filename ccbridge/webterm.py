@@ -48,7 +48,7 @@ ENDPOINTS = {"/api/term/ws": "GET", "/api/term/prefs": "POST", "/api/term/panes"
              "/api/term/start": "POST", "/api/term/close": "POST",
              "/api/term/repos/delete": "POST", "/api/term/repos/forget": "POST", "/api/term/control": "GET, POST",
              "/api/term/repos": "GET", "/api/term/stop": "POST", "/api/term/eureka": "POST", "/api/term/eurekas": "GET",
-             "/api/term/machine": "POST", "/api/term/accounts": "GET, POST"}
+             "/api/term/machine": "POST", "/api/term/accounts": "GET, POST", "/api/term/refused": "POST"}
 CONTROL = "/api/term/control"
 FACTORY = (CONTROL, "/api/term/machine")     # they act on the factory: the board answers them itself (`boardforward`)
 
@@ -206,6 +206,8 @@ def route(h, method, person, head=False):
         return __import__("ccbridge.termforget", fromlist=["x"]).web_forget(h, doc)
     if path == "/api/term/eureka":                  # ccbridge opens / closes / restarts pane 7 (webterm_eureka)
         return __import__("ccbridge.webterm_eureka", fromlist=["x"]).post(h, doc)
+    if path == "/api/term/refused":                 # Ve dismisses a refused call of a pane (Home)
+        return __import__("ccbridge.termrefused", fromlist=["x"]).web(h, doc, repo_path(h, doc.get("repo")))
     return pane_post(h, path, doc)
 
 

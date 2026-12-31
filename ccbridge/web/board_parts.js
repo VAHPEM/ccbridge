@@ -111,8 +111,11 @@
       const on = railOf(r.view);
       const nav = el("div");
       // a count beside a label: what needs Ve on Plans, the panes that wait for him on Terminal, live Eurekas on Eureka
-      const counts = { plans: S.needs.length, terminal: S.termWaiting > 0 ? S.termWaiting : 0, eureka: S.eurekaLive };
+      // (and Ve's questions, which no waiting pane holds: a question of the queue has left its pane)
+      const panes = S.termWaiting > 0 ? S.termWaiting : 0, asked = A.asks.questions(S.needs).length;
+      const counts = { plans: A.asks.unsent(S.needs).length, terminal: panes + asked, eureka: S.eurekaLive };
       const words = { plans: "need you", terminal: "wait for you", eureka: "run" };
+      const split = asked ? B.askWords(asked) + (panes ? ", " + panes + (panes === 1 ? " repository" : " repositories") + " with a waiting pane" : "") : "";
       const to = { terminal: { view: "terminal", term: S.lastTerm }, eureka: { view: "eureka", eureka: on === "eureka" ? r.eureka : S.lastEureka } };
       for (const [view, label] of RAIL) {
         if (view === "people" && !(S.me && S.me.people)) continue;              // one person is known, or config `people_page` is off
@@ -120,7 +123,7 @@
         const n = counts[view];
         add(a, add(el("span", "ri ri-" + view)), el("span", null, label), n > 0 ? el("span", "c" + (view === "eureka" ? "" : " need"), String(n)) : null);
         a.childNodes[0].setAttribute("aria-hidden", "true");
-        if (n > 0) a.setAttribute("title", n + " " + words[view]);
+        if (n > 0) a.setAttribute("title", view === "terminal" && split ? split : n + " " + words[view]);
         if (view === on) a.setAttribute("aria-current", "page");
         nav.append(keyed(a, "tab:" + view));
       }
@@ -148,7 +151,7 @@
       setClass(f, r.view === "home" ? "filter" : "filter hidden");     // the other pages bring their own search
       const ph = "Find a plan, task or repository  (Ctrl K)";
       if (r.view === "home" && f.getAttribute("placeholder") !== ph) { f.setAttribute("placeholder", ph); f.setAttribute("aria-label", "Find a plan, task or repository"); }
-      const t = tabTitle(S.needs, S.termWaiting, S.termQuiet);
+      const t = tabTitle(A.asks.unsent(S.needs), S.termWaiting, S.termQuiet);
       if (doc.title !== t) doc.title = t;
     }
 

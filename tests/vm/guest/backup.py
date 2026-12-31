@@ -2,8 +2,10 @@
 """A real backup before, during and after the core has its own account: the same catalogue goes on, and what lies beside it stays the first person's.
 Every fact is one word in the result, `backup`; a false one, or one that could not be looked at, makes the run red."""
 import hashlib
+import json
 import os
 import subprocess
+import time
 from pathlib import Path
 
 from common import PEOPLE, SRV, Fault, ccb, result, run, say, wait
@@ -110,6 +112,59 @@ def dumps_anew():
     return run(["systemctl", "start", "factory-dump.service"], limit=300).returncode == 0 and dumps() != had
 
 
+# --- root's two units ------------------------------------------------------------------------------------------------------------
+STATE, UNITS = Path("/var/lib/ccb-backup/state.json"), ("factory-backup", "factory-drill")
+PROGRAM = "/usr/local/lib/ccb-helper/ccb-backup.py"
+
+
+def unit_runs(name):
+    """Started once, as its timer starts it; how it ended is in the file that everybody reads."""
+    began = time.time()
+    got = run(["systemctl", "start", f"factory-{name}.service"], limit=1500)
+    d = json.loads(STATE.read_text()).get(name, {})
+    if got.returncode or d.get("ok") is not True:
+        raise Fault(f"factory-{name}.service: {d.get('text')}; {run(['journalctl', '-n', '20', '--no-pager', '-u', f'factory-{name}']).stdout}")
+    return d["good"] >= began
+
+
+def root_drill_restores():
+    """The copy is restored, every row counted, and nothing of it stays."""
+    if not unit_runs("drill"):
+        return False
+    text = json.loads(STATE.read_text())["drill"]["text"]
+    say(f"root's drill: {text}")
+    return "rows and the newest event as on the live server" in text and not list(BACKUP.glob("barman-drill*")) \
+        and not run(["docker", "ps", "-aq", "--filter", "name=ccbridge-store-drill"], check=True).stdout.split()
+
+
+def timers_wait():
+    return all(run(["systemctl", w, f"{u}.timer"]).returncode == 0 for u in UNITS for w in ("is-active", "is-enabled"))
+
+
+def people_are_told():
+    """Each person's `store check` has root's word on both, without Docker. Its exit code is not asked: this machine's disk is small, and that is a row too."""
+    said = [ccb(p, "store", "check") for p in PEOPLE]
+    return all("OK   base backup" in s.stdout and "OK   restore drill" in s.stdout for s in said)
+
+
+def nobody_else_writes_it():
+    """Neither the core nor a person changes what root runs or what it wrote, nor starts it."""
+    files = [PROGRAM, STATE, *(f"/etc/systemd/system/{u}.{k}" for u in UNITS for k in ("service", "timer"))]
+    tries = [run(["sh", "-c", 'echo x >>"$1"', "sh", f], a).returncode for a in (*PEOPLE.values(), "factory") for f in (*files, f"{STATE.parent}/new", f"{PROGRAM}.new")]
+    starts = [run(["systemctl", "--no-ask-password", "start", f"{UNITS[0]}.service"], a).returncode for a in (*PEOPLE.values(), "factory")]
+    return all(tries) and all(starts) and all(os.stat(f).st_uid == 0 for f in files)
+
+
+def root_units():
+    return dict(root_timers_wait=timers_wait, root_takes_a_base_backup=lambda: new_backup(lambda: run(["true"]) if unit_runs("backup") else run(["false"])),
+                root_drill_restores=root_drill_restores, people_are_told=people_are_told, nobody_else_writes_it=nobody_else_writes_it)
+
+
+def root_units_are_gone():
+    left = [p for p in (PROGRAM, STATE.parent, *(f"/etc/systemd/system/{u}.{k}" for u in UNITS for k in ("service", "timer"))) if os.path.lexists(p)]
+    return not left and all(run(["systemctl", "is-active", f"{u}.timer"]).returncode for u in UNITS)
+
+
 def core_restarts():
     """The core is started anew, stays up and answers the first person."""
     run(["systemctl", "restart", "factory.service"], limit=180, check=True)
@@ -162,7 +217,7 @@ def _switched(**more):
 
 
 def after_switch():
-    judge("after_switch", **_switched())
+    judge("after_switch", **_switched(**root_units()))
     first["ids"] = listed() | first["ids"]
 
 
@@ -170,12 +225,13 @@ def after_back():
     """The first person is in the group `docker` again and their state is no longer frozen."""
     judge("after_back", same_backups_listed=lambda: first["ids"] <= listed(), log_arrives=log_arrives,
           first_person_takes_a_base_backup=lambda: new_backup(lambda: ccb("ve", "store", "backup", limit=1200)), siblings_unchanged=lambda: beside() == first["beside"],
-          first_person_writes_in_siblings=he_writes, first_person_owns_it=lambda: owned_by(HIS), folder_above_as_before=lambda: above() == first["above"])
+          first_person_writes_in_siblings=he_writes, first_person_owns_it=lambda: owned_by(HIS), folder_above_as_before=lambda: above() == first["above"],
+          root_units_are_gone=root_units_are_gone)
     first["ids"] = listed() | first["ids"]
 
 
 def switched_again():
-    judge("switched_again", **_switched(core_dumps=core_dumps))
+    judge("switched_again", **_switched(core_dumps=core_dumps, root_timers_wait=timers_wait))
 
 
 def folder_away(switch):

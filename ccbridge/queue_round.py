@@ -12,12 +12,13 @@ It accepts, answers, reviews, merges and recovers nothing: a pass for that would
 
 It starts nothing while `brake` says why: Stop all, a pause, a store that is away (the board shows each), work a pause still owes (`pause_step` starts the
 queue then, spaced), the recovery after a restart of the machine. Why a single task waits, when it is no hold: its `round_why`. Standard library only."""
+import contextlib
 import sys
 import threading
 import time
 
 from . import config, corehome, jobs, orch_person, pause, resources, stopall, tasks, watch_round
-from .orch_base import OrchestratorError, refuse_inside_worker
+from .orch_base import OrchestratorError, fail_start, refuse_inside_worker
 
 LOCK = "queue-round.lock"
 EVERY, LOOK_S = 60.0, 5.0                # s between two looks at the queue / at the runners of the jobs that ran at the last one
@@ -44,6 +45,21 @@ def still(t):
             raise Gone(f"task {t.id} is not waiting any more ({'its job ' + j.id + ' runs' if st == 'queued' else st})")
 
 
+def broke(t, job, e):
+    """The start of `t` broke with `e` after its `job` was made (`orch_tasks.start_task`): the job has failed, and the task leaves the queue, else every
+    look would make one more failed job. It stays queued after an interrupt, and when the store was away or busy or its person paused: they say nothing
+    about the task. Not with a runner: the job runs, and a task still queued would start again after it. No job at the task yet: `failed_to_start`."""
+    from .store import Conflict, Down, Held, Paused
+    fail_start(job, e)
+    if not job.runner_pid and (not isinstance(e, Exception) or isinstance(e, (Down, Held, Conflict, Paused))):
+        return
+    with contextlib.suppress(Exception):         # a full disk, a store that fails: the caller goes on with `e`
+        d = t.data_now
+        if d.get("status") == "queued":
+            how = {"status": "active"} if job.id in (d.get("jobs") or []) else {"status": "failed_to_start", "error": f"{type(e).__name__}: {e}"}
+            t.update(queued_reason=None, waiting_for=None, **how)
+
+
 def start_queued(cfg, start, walls, window=False, only=None, told=None):
     """Start this person's queued tasks while there is room, in the arbiter's order. `start`: `start_task`; `walls`: `api_rest.Walls`; `only(task)`: those
     alone; `told(task, why)`: called for each that could not start for a reason of its own. -> (lines, board items of those that had waited for a hold)."""
@@ -65,10 +81,11 @@ def start_queued(cfg, start, walls, window=False, only=None, told=None):
             job, _lines = start(t, cfg, window=window)
         except Gone:
             continue
-        except OrchestratorError as e:
-            out.append(f"could not start {t.id}: {e}{named(t.id, True)}")
+        except Exception as e:                   # any: nobody may watch, and the tasks behind it must not wait for this one
+            why = str(e) if isinstance(e, OrchestratorError) else f"{type(e).__name__}: {e}"
+            out.append(f"could not start {t.id}: {why}{named(t.id, True)}")
             if told:
-                told(t, f"could not start: {e}")
+                told(t, f"could not start: {why}")
             continue
         if job is None:
             if not t.data.get("waiting_for"):    # no free slot after all (another process started one meanwhile)
@@ -120,16 +137,18 @@ def waiting(cfg):
     walls, room = _walls(cfg), len(jobs.active_jobs()) < cfg["max_parallel"]
     for t in mine:
         wall, said = walls.of(t), t.data.get("round_why")
-        if wall and said != digest.usage_text(wall) or not wall and (room and not _blocked(cfg, t) or said and not room):
+        if wall and said != digest.usage_text(wall) or not wall and (said or room and not _blocked(cfg, t)):
             return True
     return False
 
 
 def start_waiting(cfg):
     """The pass: start what may, write at each task why not. -> the lines that are new."""
-    from . import orch_tasks
-    whys, mine = {}, [t for t in resources.queued_ordered(cfg=cfg) if orch_person.mine(t)]
-    lines, _items = start_queued(cfg, orch_tasks.start_task, _walls(cfg), only=lambda t: not _blocked(cfg, t), told=lambda t, why: whys.update({t.id: why}))
+    from . import digest, orch_tasks
+    walls, mine = _walls(cfg), [t for t in resources.queued_ordered(cfg=cfg) if orch_person.mine(t)]
+    # every limit, as `waiting` asks: the loop does not reach a task behind a full house or one that waits for a hold
+    whys = {t.id: digest.usage_text(wall) for t in mine if t.status() == "queued" and (wall := walls.of(t))}
+    lines, _items = start_queued(cfg, orch_tasks.start_task, walls, only=lambda t: not _blocked(cfg, t), told=lambda t, why: whys.update({t.id: why}))
     out = [ln for ln in lines if ln.startswith("started ")]
     for t in mine:
         why = whys.get(t.id)

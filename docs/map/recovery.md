@@ -115,7 +115,7 @@ Stop, pause, restart recovery, processes and the machine.
 ## `ccbridge/queue_round.py`
 
 - waiting tasks start when there is room, without an orchestrator (docs/design/STORE.md 5.1, "The round of the queue"; config `queue_round`);
-- `start_queued` the one loop over the queue (`tick`, `watch`, the round); `still` / `Gone` the check under the start lock;
+- `start_queued` the one loop over the queue (`tick`, `watch`, the round); `still` / `Gone` the check under the start lock; `broke`: a start that failed takes its task out of the queue;
 - `start_loop` the thread (`person_runner`; the board), `look` reads only, `step` the detached step (`queue-round.log`), `PASSES`, `brake`, the task's `round_why`
 - Tests: `tests/test_queue_round.py`, `tests/test_queue_round_race.py`
 

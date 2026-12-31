@@ -42,9 +42,10 @@ INSERT INTO kv (key, doc, updated) VALUES ('ve/pause', '{"on": true}', now()), (
   ('eureka.pane_wait.r', '{"person": "ve", "repo": "r"}', now()),
   ('mergeq/k-ve', '{"name": "proj", "repo": "/srv/ve", "seq": 1, "kept": []}', now());
 INSERT INTO merge_queue (repo, task_id, doc, enqueued) VALUES ('k-ve', 't-ve-task', '{"task": "t-ve-task"}', now());
+INSERT INTO people_sums (person, kind, doc) VALUES ('ve', 'use', '{}'), ('ve', 'now', '{}'), ('ve', 'told', '{}');
 """
 TABLES = ("repos", "tasks", "jobs", "holds", "resources", "texts", "notes", "decisions", "findings", "routes", "names", "goals", "reqs", "ideas", "bg_runs",
-          "messages", "events", "cursors", "kv", "merge_queue", "merge_batches", "people")
+          "messages", "events", "cursors", "kv", "merge_queue", "merge_batches", "people", "people_sums")
 VES = {"ve", P, T, "t-ve-review", J, "G-1", "REQ-1", "I-1", "k-ve", PRIVATE, "repo/p1", "t-ve"}
 
 
@@ -70,6 +71,7 @@ def message(who="bo", kind="msg"):
 
 
 ROW = {"key": "k-ve", "path": "/bo", "name": "bo's", "doc": {}, "person": "bo"}
+SUMS = {"at": 0.0, "limits": [], "disk": [1, 10]}
 AGAINST = ("store_tasks.update", [VT, None, {"note": "x"}])           # what is tried inside a block
 TRIES = {           # function -> its tries: (arguments, what the caller's function does with them); for a block: its arguments
     "store_tasks.transaction": [([],), ([[VT]],)],
@@ -94,6 +96,7 @@ TRIES = {           # function -> its tries: (arguments, what the caller's funct
     "store_kv.drop_old": [([b, s],) for b in ("ve/", "v", "") for s in (0, -5)],
     "store_messages.put": [([[message(w, k)]],) for w, k in (("repo/p1", "msg"), ("ccbridge", "system"), ("ve:ccbridge", "system"), ("ve", "msg"))],
     "store_messages.one_marker": [([],)],
+    "store_sums.hand_in": [(["now", dict(SUMS, person="ve")],), (["now", SUMS, "ve"],), (["told", SUMS],)],
     "store_people.set_author": [([X, "ve", "Bo", "bo@example.org", "ve"],), ([X, "ve", "Bo", "bo@example.org", "bo"],)],
     "store_people.give": [([X, P, "bo", "bo"],), ([X, P, "bo", "ve"],)],
     "store_people.share_repo": [([X, PRIVATE, "bo"],), ([X, PRIVATE, "ve"],)],

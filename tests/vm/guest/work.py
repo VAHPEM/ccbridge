@@ -363,6 +363,42 @@ def merges():
     return out
 
 
+FORGE = """import sys
+from ccbridge import store_door_client as c, people_sums, boardpeople
+import time
+doc = people_sums.now_(boardpeople.own(), time.time())
+print(c.call("store_sums.hand_in", "write", ("now", dict(doc, disk=[1, 100]), "ve"), {}))"""
+
+
+def sums():
+    """Each person's own program counts its home and hands in the sums (docs/design/STORE.md 3.2, "Sums"): the core's page shows them, to each what is
+    theirs to see, and nobody can write another's."""
+    began = time.time()
+    for p in PEOPLE:
+        d = home(p) / "trial" / "sums"
+        run(["mkdir", "-p", d], PEOPLE[p], check=True)
+        ccb(p, "run", "--cwd", d, "--prompt", "TOKENS say hello", "--title", f"{p} sums", *GIVEN, "--no-window", "--wait", "120", limit=240, check=True)
+    after = time.time()
+
+    def there():
+        got = {(r["person"], r["kind"]): r for r in rows("SELECT person, kind, extract(epoch FROM at)::float8 AS at, doc FROM people_sums WHERE kind <> 'told'")}
+        ok = all((p, k) in got for p in PEOPLE for k in ("use", "now")) and all(got[p, "use"]["at"] > after for p in PEOPLE)
+        return got if ok else None
+    got = wait("both programs hand in their sums", there, 720, 10)
+    used = {p: sum(sum(r[4:8]) for r in got[p, "use"]["doc"]["rows"]["7"]) for p in PEOPLE}
+    pages = {p: board(p, "GET", "/api/people.json?days=7") for p in PEOPLE}
+    shown = {p: {x["id"]: (x["tokens"]["total"]["tokens"], x["notes"]) for x in (d["people"] if st == 200 else ())} for p, (st, d) in pages.items()}
+    wrong = [f"{p} used nothing" for p in PEOPLE if not used[p]]
+    if set(shown["ve"]) != set(PEOPLE) or set(shown["bo"]) != {"bo"}:
+        wrong.append("the page shows the wrong people")
+    wrong += [f"{p}'s page shows {i}: {x}" for p, d in shown.items() for i, x in d.items() if not x[0] or x[1]]
+    forged = run(["/usr/bin/python3", "-c", FORGE], PEOPLE["bo"], SRV / "app/ccbridge")
+    if not forged.returncode or [r for r in rows("SELECT person FROM people_sums WHERE doc -> 'disk' = '[1, 100]'")]:
+        wrong.append("bo wrote sums under another name")
+    note(f"the sums: {used} tokens counted, {shown} shown, forged: exit {forged.returncode} {forged.stderr.strip()[-160:]}, {time.time() - began:.0f} s")
+    faults.extend(f"the sums: {x}" for x in wrong)
+
+
 def count(reboot):
     wait("everything ends", lambda: not live(), 420, 3)
     owners = {r["id"]: r["owner"] or "" for r in rows("SELECT id, owner FROM tasks")}
@@ -404,6 +440,11 @@ def work(seconds):
         t.start()
     for t in crew:
         t.join()
+    try:
+        sums()
+    except Exception as e:  # noqa: BLE001 - a part of the trial that failed makes its result wrong, the rest is counted all the same
+        traceback.print_exc()
+        faults.append(f"the sums: {type(e).__name__}: {e}")
     d = count(False)["counts"]
     # over the reboot: one running task of each, and one that waits in the merge queue
     keep = {p: slow_task(p, "over-the-reboot") for p in PEOPLE}

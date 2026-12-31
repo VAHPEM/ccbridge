@@ -83,7 +83,7 @@ dropped  -            stray_ack\.lock|ab/[^/]+\.lock|orders/[^/]+\.json
 file     -            (pause|stopall)-(private|wait)(-[^/]+)?\.json(\.corrupt)?
 file     -            api_(share|rest)\.(json|lock)|ccbridge-anthropic-api\.cred
 file     -            api-\d+-\d+-[^/]+/(s|token)
-file     -            config\.(json|lock)|resources\.lock|pause(-on|-item|-start|-step|-models)?\.lock|pause-(step|models)\.(log|pid)
+file     -            config\.(json|lock)|resources\.lock|pause(-on|-item|-start|-step|-models)?\.lock|pause-(step|models)\.(log|pid)|queue-round\.(lock|log|pid)
 file     -            stopall\.lock|restartall\.lock|stopall\.drive\.lock|stopall-driver\.(log|pid)|stopall-bg/.+|launchlog\.jsonl
 file     -            boot\.(json|lock)|clean_stop\.json|recover\.(lock|log)|graph-server\.(start\.json|kick\.json|pid|lock|log)
 file     -            run/[^/]+\.(json|lock|sock)|autostart\.log|mergecheck-[^/]+\.lock

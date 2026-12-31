@@ -213,6 +213,7 @@ None here yet; layout from `eureka_store.py`.
 | `run/term.json` | boardsock | boardsock, term_start, doctor | per start | 150 | rewritten | file: as `run/board.json`, the terminal server's |
 | `run/person.json` | boardpeople | boardpeople | when this home's person changes | 13 | rewritten | file: whose home this is while the store is away |
 | `run/people-alerts.json` | people_alerts | people_alerts | when an alert of the People page begins or still holds | 200 | rewritten | file: what the administrator was already told (APP-ONLY.md, "The People page"); there from the first time a page saw a second person |
+| `run/people-told.json` | people_sums | people_sums | when an alert of the core is shown here | 10 | rewritten | file: the number of the newest notice that this person's own program has shown (3.2, "Sums") |
 | `run/paused.json` | store_paused | store_paused | when somebody is paused or let in again | 20 | rewritten | file: who is shut out while the store is away |
 | `run/<name>.lock` | boardsock | - | held while the server lives | 0 | for ever | file: the kernel frees it with the process |
 | `run/<name>.sock` | boardsock | every client of the board | per start | 0 | for ever | file: a socket, no data |
@@ -307,6 +308,7 @@ A rename, delete, restart or handoff also writes an `events` row.
 | `/srv/stacks/postgres/.setup.lock` | cli_store | - | held over a `store setup` | 0 | for ever | file: held across subprocesses |
 | `/srv/stacks/postgres/data/*`, `/srv/stacks/postgres/run/*` | (PostgreSQL; cli_store makes them) | PostgreSQL; `run/`: store | always | 67M | for ever | file: the store itself and its socket |
 | `/srv/stacks/postgres/barman/Dockerfile`, `barman.conf`, `run.sh`, `drill.sh` | store_backup | Docker | per `store backup` | 3k | for ever | file: what Barman's image is made of (section 8) |
+| /var/lib/ccb-backup/state.json | root's `ccb-backup.py` (`deploy/factory/`) | store_rootcopy: `store check`, `doctor` | per base backup and drill, only with the core in its own account | 400 | rewritten | file: how root's last runs ended (8.1) |
 | `/srv/stacks/postgres/dump/before-migration-*.dump` | store_backup | a person | before each migration | - | newest 2 | file: the way back from a migration |
 | `/srv/stacks/postgres/dump/*.dump`, `dump/roles.sql` | store_backup | the nightly restic run | nightly | - | the last | file: the second format (section 8) |
 | `/backup/postgres/barman/*` | (Barman) | store_backup | always | - | 14 days | file: the backup |
@@ -653,7 +655,7 @@ CREATE TRIGGER private_repo BEFORE INSERT OR UPDATE OF person, repo, ended, hidd
 | `tasks.repo` | holds `repos.key`, a fixed id (`repoid`, stage **names**, built): the clones are a list in `repos.doc` (`clones`: machine, path; `was`: paths it had; `left`: clones that were deleted, for `repo restore`; `names`: {machine: name}, kept when the first clone there leaves; `handed`: when another clone became the first), the machine being the id in `machine-id`, not `store.host`, and the hash of a path is only the id a new repository gets |
 | private | **stays unused for now:** everybody sees all plans and all code. Columns, triggers and commands stay as built: the other person's lists leave such a repository out, no job of theirs starts in it (the claim looks too), and a `give`, a new, a reopened or a restored task there is refused, as is making a repository private while somebody else has open work in it; a hidden task is none. It would be order, **not secrecy**: the shared copies are readable for the group `people` |
 | single documents (`kv`), `cursors` | what one person has of his own (`pause`, a `watch` cursor) begins with `<person>/` |
-| **versions 4 to 7** | 4: step 6c (`sql v4`, 2.2, built). 5: step 10 part 1, the door's rights (3.2, built). 6: step 10 part 3a (`sql v6`, 3.2, built). 7: step 11 takes the defaults `'ve'` away, also in `usage_person`: with two people a forgotten `person` is an error, not Ve's. A step that needs a version earlier takes the next free number, and these move up in the same order |
+| **versions 4 to 8** | 4: step 6c (`sql v4`, 2.2, built). 5: step 10 part 1, the door's rights (3.2, built). 6: step 10 part 3a (`sql v6`, 3.2, built). 7: the sums of each person's home (`sql v7`, 3.2 "Sums", built). 8: step 11 takes the defaults `'ve'` away, also in `usage_person`: with two people a forgotten `person` is an error, not Ve's. A step that needs a version earlier takes the next free number, and these move up in the same order |
 
 **As built in step 1b** (`store_people.py`; each function takes the caller's open transaction, so rows and events are saved together):
 
@@ -1180,7 +1182,7 @@ are, and a command needs no database client. The door is not in the box.
 - **Setting it:** in the app (Stop all's dialog, the administrator's board alone) or `ccbridge person ID --pause` (taken back: `--continue`) with the store's password; `store_paused.put` refuses the door, a worker, everybody but the administrator, and to pause the administrator. While it stands: the
   door refuses each new line and each message of an open one (a running job's runner alone goes on, so its end is taken in), the board answers 403 with a plain sentence and cuts open WebSockets, that person's terminal server ends their terminals, shells too,
   and starts none, no job of theirs is claimed, their merges wait. `store_paused.now` is at most 1 s old and is kept in `run/paused.json`, so a board that begins while the store is away holds to it too. Taken back, all of it works again without a restart.
-- **The People page** (APP-ONLY.md, "The People page") reads tasks, jobs, approvals and `ccbridge log` lines as every page does, for its reader; it needs no table, no right and no schema version of its own, and changes slots and the pause through the functions above.
+- **The People page** (APP-ONLY.md, "The People page") reads tasks, jobs, approvals and `ccbridge log` lines as every page does, for its reader, and with the core in its own account the sums of each home ("Sums", below), and changes slots and the pause through the functions above.
 - **`recover`** judges the jobs of its own host and person alone, and with the switch on it reaches the store through the door; a core that comes up later is waited for (60 s in one pass; the pass after it looks again). A spool file, also one that cannot be read, beats `lost`.
 - **Whose brake** (`brake_people.py`): a job is its row's person's, a detached process its ccbridge home's. Pause, a game, Stop all and Restart all find and stop the caller's own; a game is looked for among the caller's own processes. While core or store is away the
   brake finds the processes of its own home by itself, and what it did waits in the 0600 file. The board shows each reader their own state, and sends another person's Stop all and Pause to that person's own terminal server. The board alone judges who the administrator is; the terminal server of anybody but the first person takes what it is sent. Without a terminal server of their own, or with one of an earlier version, that person reads a plain sentence and nothing is stopped.
@@ -1258,11 +1260,19 @@ This finds mistakes and a worker that got out by accident; the wall is still the
 one more commit, and there is no yes. No function of the door writes this table.
 
 **Approvals, as built** (28 Dec, schema version 6; `store_approvals.py`, `approvals.py`, `webapproval.py`, `cli_approval.py`, `web/approvals.js`). Off by default. Config `approvals` {repository: true}: a queued task that touches a
-risk path (`review_risk_paths`) merges only with its row. Config `approvals_host` [repository]: the commit that this repository's first clone is on waits as `host:<repository>`.
+risk path (`review_risk_paths`, and always `approval_paths.GUARDS`) merges only with its row. Config `approvals_host` [repository]: the commit that this repository's first clone is on waits as `host:<repository>`.
 
 - **Who.** `store_approvals.put` alone writes the row, and only in the board's own server, for `POST /api/term/approvals`. The request must come from the administrator's own window: its login carries the mark `window` (pid and start time) that
   `deskapp.mint` gives to a window that the administrator opened, and the process that sends it, by the kernel's word, must be that window. So a copied login is worth nothing elsewhere, nor is one from a pane, a job, a worker, `app dial` or
   another person. A paused administrator approves nothing. No command, function of the door, flag, text or variable approves. 
+- **It guards itself.** `approval_paths.GUARDS`, a list in the code, holds what decides about approvals: the approval, the risk paths and settings, who is asking, the door, the core, the queue, root's helper and all of `deploy/`. The page
+  (`web/index.html`) and every script under `web/` are in it, because the click is judged by the window's process and any script of the page could send it: a change of a page script waits for one click. So is what Python would load instead
+  of a guarded module (a package, link, extension or bytecode of its name) and, in the root, what comes before the standard library: `*.py`, `*/__init__.*` and names without a dot, also in another repository with approvals on.
+  `approvals.risk_files` adds it to the setting in every repository with approvals on, so a setting that was replaced cannot take it away. The choice of reviews does not read it. The window's own program
+  (`deskapp*.py`) is in it too: it holds the login. A module that the approval, the check of the caller or that program newly import fails `tests/test_approvals_guard.py` until it is in the list or explained in `NOT_GUARDS`.
+- **The limit of the guard list.** It holds the files on the way of the decision and the window's own program, not every module that the same processes load. All of the board's process runs with the same rights, so a module outside the list
+  (`jobs.py` is one) could call `store_approvals.put` itself, or, loaded in the window's process, send the click; a merge that adds such a call waits for no yes. Only the review of the change can find it. The other end would be to guard nearly all of `ccbridge/`,
+  and then each merge would wait for a click. The core's own account (step 11) does not change this: the board runs the merged code there too.
 - **It keeps order, it is no wall, until the core has its own account (step 11).** Everything of one person runs under one Linux account, and a program of it that is under no pane, job or worker has two ways past the click: it adds a login record of
   its own to `term/logins.json`, with its own process as the window; or it reads the store's password (`store/<role>.pass`) and does the INSERT into `approvals` itself, past every check of `store_approvals.put`. Step 11 ends both, because file and
   password are the core's then. What takes over the process of the window itself is not told from it, and step 11 alone does not end that: the window runs as its person. So before step 11 do not rely on an approval against a hostile program.
@@ -1523,6 +1533,39 @@ CREATE TABLE approvals (                               -- never changed, never d
   person text NOT NULL REFERENCES people, at timestamptz NOT NULL DEFAULT now(), PRIMARY KEY (what, version));
 GRANT SELECT ON approvals TO factory, factory_read;
 GRANT INSERT ON approvals TO factory;
+```
+
+**Sums: what a person's own program counts for a core that cannot look into their home** (31 Dec 2026, schema version 7; `people_sums.py`, `store_sums.py`, `store_schema_sums.py`). Built; it works only with the core in its own account, config
+`people_page` on and more than one person known. Else nothing is counted, handed in or asked, and page and alerts are what they were.
+
+- **What.** `person_runner` counts with the page's own functions (`people_tokens`, `people_card`) and hands in two documents: `now` each minute (which running jobs are near their plan's limit, how full the home's disk is) and `use` every 5
+  minutes (tokens by kind and list price per day, repository and model for 1, 7 and 30 days; tokens per hour for the spike's base; price and questions of each change of 90 days). Never a text, a path, a session's or an account's name.
+- **Whose.** `store_sums.hand_in(kind, doc)` has no argument for a person: the door takes the caller's, by the kernel's word, and the trigger of version 7 refuses any other row. It takes one exact form, with a bound for every
+  number, name and list, and refuses anything else whole.
+- **Not twice.** One row per person and kind, replaced: the same count again, or after a restart, is the same row.
+- **Who sees what.** The page reads the rows by the rules it had: the administrator everybody, another person only themselves. A repository that is somebody else's alone is left out, one that the store does not know is called `other`.
+  A person's figures count for their own changes alone. After 15 minutes without a report the page says how old the numbers are; older than the window, or never: that they are not known.
+- **Alerts.** The core's board runs the loop once for everybody, over these rows and its own view of cards and disks. What it told is the row `told`, written in one transaction with the notices, so a restarted core repeats none. The core has no
+  screen: each person's program asks for its notices (the administrator all, another person those about themselves) and shows them once. What was told more than some minutes ago raises nothing; at most 20 plan limits of one person are held (each at least 6 h, also when
+  its reset has passed), a full disk under several homes is told once (each of them is held, as a restart may change the number of the disk), and of the notices the last 100 about each person are kept.
+- A store older than version 7 says so in the program's log, and the page says that the numbers are not known. `ccbridge store migrate` makes the table; it changes no other one. Tests: `tests/test_people_sums_*.py`.
+- **Measured** on a real machine (31 Dec 2026): `tests/vm/run.sh quick` with KVM, exit 0: each of two accounts sees the sums it may see (the administrator both, the other only their own), and a forged hand-in is refused.
+  That run was on the files before the alert fixes of the review rounds (plan limits, shared full disks, notices kept per person); those fixes were tested by unit tests only.
+
+```sql v7
+CREATE TABLE people_sums (                             -- numbers a person's own program counted in their home; replaced, never added up
+  person text NOT NULL REFERENCES people, kind text NOT NULL CHECK (kind IN ('use','now','told')),
+  at timestamptz NOT NULL DEFAULT now(), doc jsonb NOT NULL, PRIMARY KEY (person, kind));
+CREATE FUNCTION door_sums() RETURNS trigger LANGUAGE plpgsql AS $$
+  BEGIN
+    IF NEW.person <> door_me() THEN PERFORM door_no('those sums', NEW.person); END IF;
+    IF TG_OP = 'UPDATE' AND OLD.person <> door_me() THEN PERFORM door_no('those sums', OLD.person); END IF;
+    IF NEW.kind = 'told' THEN PERFORM door_never('what the alerts said is ccbridge''s own'); END IF;
+    RETURN NEW; END $$;
+CREATE TRIGGER door BEFORE INSERT OR UPDATE ON people_sums FOR EACH ROW WHEN (current_user = 'factory_door') EXECUTE FUNCTION door_sums();
+GRANT SELECT, INSERT, UPDATE ON people_sums TO factory;
+GRANT SELECT ON people_sums TO factory_read, factory_door;
+GRANT INSERT (person, kind, at, doc), UPDATE (at, doc) ON people_sums TO factory_door;
 ```
 
 **The runner**, one per person, a user service (`factory-runner`, `loginctl enable-linger`): asks the core for its person's next job, claims it, starts it in the box as a unit of its own, ends it, spools its end in the person's own `H/spool/`, sends
@@ -1995,9 +2038,17 @@ Step by step. The first person is `ve`; ACCOUNT is a Linux account.
   core needs it today. `--back` without the disk goes through and prints the commands that hand `barman/` over later; a `--back` that broke off and finds the disk on its repeat hands it over itself.
   A Barman whose image cannot be built or whose container does not start stops neither way: the script says "THE BACKUP WAS NOT STARTED" and the command that starts it; `switch.sh` with the same words tries it again, after `--back` it is
   the first person's `ccbridge store backup`.
-  **Open:** with the core in its own account nobody takes the daily base backup and the monthly drill by themselves: `store backup` and `store drill` need Docker, which neither the core nor a person has. The log goes on arriving and the daily dump
-  is made, so nothing is lost, but a restore replays ever more log. Until it is built the administrator takes one, and the first person removes the old timers (`ccbridge store timers uninstall`):
-  `sudo docker exec "$(sudo docker ps -q --filter label=com.docker.compose.service=barman)" barman backup --wait store`.
+  **The daily base backup and the monthly drill** are root's then, because both need Docker and whoever has Docker is root: where there is a backup, `switch.sh` installs the timers `factory-backup` (02:30) and `factory-drill` (the 1st, 04:00).
+  Each runs `/usr/local/lib/ccb-helper/ccb-backup.py`, root's own file from beside the script (`deploy/factory/ccb-backup.py`), with one fixed word; it imports nothing of ccbridge's and takes no path or command from a file. The restored server runs in a
+  container without network, as the core's user id. A run that was missed while the machine was off comes at the next start. How each ended is in `/var/lib/ccb-backup/state.json`, root's and readable by all: `ccbridge store check` and `ccbridge doctor`
+  say for every person when a run failed, or the last good one is older than 26 hours (backup) or 40 days (drill). An installation that switched before these timers were there gets them by `switch.sh` with the same words. `--back` takes both away.
+  The first person removes their old timers after the switch (`ccbridge store timers uninstall`). By hand, as root: `systemctl start factory-backup` or `factory-drill`. The disk is nearly full: `docker exec CONTAINER barman delete store oldest`, with
+  `CONTAINER` from `docker ps -q --filter label=com.docker.compose.service=barman`.
+  **Barman's place in the server's log is lost** (it was away for more than 20 GB of log): root's program says so and repairs nothing by itself. If the server is not one that was put back from an older copy, the administrator runs, in this order,
+  `docker exec CONTAINER barman receive-wal --drop-slot store` (an error when there is none), the same with `--reset`, then `barman cron`, and `python3 -I /usr/local/lib/ccb-helper/ccb-backup.py backup --full`.
+  **Switched without a backup.** `switch.sh` brings root's timers only where a backup ran before the switch; repeated on a server without one it adds nothing, and `store check` and `doctor` keep saying that nobody takes a copy.
+  The way to one: `sudo sh deploy/factory/switch.sh --back`, the first person's `ccbridge factory move --back` and `ccbridge store backup`, then `ccbridge factory move` and `switch.sh` as the first time. `--back` is refused once another person has a
+  task, so start the backup before the switch.
 - **A repository that is private to one person** gets no copy at the core: every account can read the copies and their list. `factory move` leaves it out and says so, `factory repo` is refused, and `repo private` is refused for one that has a copy. With its merge queue off it is merged in its owner's clone, as today.
   No page, list or "newest job" of another person names it, nor a job in it that has no task (`jobfind.shown`). This is order, not secrecy: who knows a job's id can ask for that job by it.
 - **How a repository is tested** (config `merge_suite`) goes to the core with it: `factory move` takes the first person's settings over, `factory repo` sends that person's command for this one repository, and is refused without one. The core
@@ -2011,8 +2062,8 @@ Step by step. The first person is `ve`; ACCOUNT is a Linux account.
 - `public/` stays in each person's home: their own program writes it by the door (`store_public.keep`), the core writes none.
 - **Questions have their own numbers in each home:** the board hands an answer to the terminal server of who sends it, and the number is looked up in that person's queue alone.
   So it never reaches the question of another person, also when both have one of that number (`tests/test_factory_board.py`; both cases are lines of the trial's attacks).
-- **The People page of the core:** its clicks are judged by the administrator's own terminal server, as an approval is, and written in the administrator's name. Slots, jobs, processor, memory and disk are shown. **Open:** tokens, prices and
-  results of changes are not known there, because the sessions lie in closed homes (the page says so for each person), and its four alerts do not run.
+- **The People page of the core:** its clicks are judged by the administrator's own terminal server, as an approval is, and written in the administrator's name. Slots, jobs, processor, memory and disk are shown. Tokens, prices,
+  results of changes and what the four alerts need lie in closed homes: each person's own program hands in their sums (3.2, "Sums").
 - The helper `ccb-helper` (`deploy/factory/ccb-helper.py`) reads `/etc/ccb-helper.json` (its first lines say how it looks), which the administrator writes; without it, it refuses all.
 
 **What runs for a person, as built** (28 Dec 2026, step 10 part 2b; nobody installs or starts it yet)
@@ -2029,7 +2080,9 @@ Step by step. The first person is `ve`; ACCOUNT is a Linux account.
 - **The round of the queue** (`queue_round.py`; config `queue_round`: `off`, `core` = here but not in the board of one account, `on` = both) starts this person's queued tasks with the loop that `tick` runs
   (`start_queued`) and does nothing else: no accept, answer, review, merge or recovery (one more row of `PASSES` when that is wanted). Each start checks under the start lock that the task is still queued and has no job
   (`still`), so a round, a `tick`, a `watch` and a second board start it once. Stop all, a pause, a store that is away and the first `recover` after a restart hold the round (`brake`); a usage limit or a refused start is
-  written at the task (`round_why`) and shown where the board shows why it waits. A task that waited for a hold and was started by the round is no `started:` line of the orchestrator's `watch`.
+  written at the task (`round_why`) and shown where the board shows why it waits. A start that breaks after its job was made takes the task out of the queue (`broke`): one
+  failed job, and the next task is tried; when the job was not at the task yet, the task is `failed_to_start` with the error. It stays queued when the store was away or busy
+  (`Down`, `Held`, `Conflict`) or its person paused, unless the runner is up already. A task that waited for a hold and was started by the round is no `started:` line of the orchestrator's `watch`.
 - So it takes the place of a process and adds none. Not joined: the merge queue's runner, the spool of the core's home, the door (the core's); `tick` and `watch` (the orchestrator's pane). It opens no connection to the server with the switch on.
 - **For a home whose own board does not run there.** The board goes on starting the terminal server of its own home as before; whoever comes second is refused with exit status 3, which the unit does not start again.
 - The unit's template is `deploy/person/factory-runner.service` (a user unit; `@CCBRIDGE@` is the checkout). After an update of the checkout the unit is restarted by hand; "restarts itself when it meets a newer core" comes with `factory update`.
@@ -2179,7 +2232,7 @@ it sees `run/`, its own folder `/backup/postgres/barman` and the password's file
 | `ccbridge store check` | a row each for Barman, its place in the log, base backup, folder, dump, drill, timers; a bad row names its one command. `doctor` has the same rows once `store backup` ran, also with `store=off` |
 | `ccbridge store dump` | the second format, for restic |
 | `ccbridge store drill` | the restore drill |
-| `ccbridge store timers install`, `uninstall`, `status` | systemd **user** timers: backup 02:30, dump 03:00, drill on the 1st at 04:00. A nightly run that fails is a `needs-ve` event |
+| `ccbridge store timers install`, `uninstall`, `status` | systemd **user** timers: backup 02:30, dump 03:00, drill on the 1st at 04:00. A nightly run that fails is a `needs-ve` event. With the core in its own account root's two timers do it (8.1) |
 
 Taken because `pg_receivewal` copies each change within seconds through a slot, unfinished segment included, and restore to a time is one command. Not pgBackRest: it archives whole 16 MB segments, so on a quiet server the copy is as old as `archive_timeout`.
 Not a script of our own: catalogue, retention and checks would be ours to write and test.

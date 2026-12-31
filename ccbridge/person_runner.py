@@ -9,7 +9,7 @@ socket, the same lock), which takes over in its process what the board's process
 - the slow round that starts this person's queued tasks when there is room (`queue_round.start_loop`);
 - when the core has an account of its own: the spool of this home, which the core cannot read (`store_spoolhand`), what its boxed workers read of the
   tasks (`store_public.keep`), and the end of the tasks that it
-  merged (`mergeq_hand`).
+  merged (`mergeq_hand`), and the sums of this home for the People page and its alerts, whose notices it shows (`people_sums`).
 
 So it takes the place of a process and adds none. It is for a home whose board does not run in the same home: there the board starts the terminal
 server itself, and whoever comes second is refused with the exit status `REFUSED`, which the unit does not start again.
@@ -21,7 +21,7 @@ import signal
 import sys
 import threading
 
-from . import autostart_linux, bootinfo, card_slot, config, graphserver, mergeq_hand, orch_base, pause_step, queue_round, recover, store_public, store_spoolhand, term_server
+from . import autostart_linux, bootinfo, card_slot, config, graphserver, mergeq_hand, orch_base, pause_step, people_sums, queue_round, recover, store_public, store_spoolhand, term_server
 
 REFUSED = 3                             # the exit status of a start that would be refused again right away
 AGAIN, SLOWEST = 60.0, 600.0            # s between two passes of `recover` while something of this restart is open
@@ -67,6 +67,7 @@ def loops():
     mergeq_hand.start(done)
     card_slot.start_loop(done)
     queue_round.start_loop(done)
+    people_sums.start(done)
     threading.Thread(target=store_public.keep, args=(done,), name="public", daemon=True).start()
     threading.Thread(target=_newer, args=(done,), name="newer", daemon=True).start()
     if config.load().get("recover_after_boot", True) and bootinfo.boot_ts() is not None:

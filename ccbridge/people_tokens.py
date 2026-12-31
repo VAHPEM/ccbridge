@@ -77,9 +77,9 @@ class _Person:
                 "days": [_done(self.days.get(d) or _empty(), day=d) for d, _, _ in windows]}
 
 
-def tokens(into, now, days):
-    """{person: {"total", "repos", "models", "days"}} of what `gather` handed over."""
-    windows, out = day_windows(now, days), {}
+def parts(into, now, days):
+    """(person, repository id, its name, model, day, counters, usd or None) of what `gather` handed over, one for each session, model and day."""
+    windows = day_windows(now, days)
     for pid, rid, name, sessions in into.parts:
         for s in sessions:
             if not s.times or s.times[-1] <= windows[0][1]:
@@ -88,12 +88,27 @@ def tokens(into, now, days):
                 t = m.series.times
                 for day, lo, hi in windows:
                     if t and t[0] <= hi and t[-1] > lo and (got := m.window(lo, hi)):
-                        out.setdefault(pid, _Person()).add(rid, name, m.model, day, *got)
+                        yield (pid, rid, name, m.model, day, *got)
     for pid, rid, name, end, u in into.bare:
         day = next((d for d, lo, hi in windows if lo < end <= hi), None)
         if day:
-            out.setdefault(pid, _Person()).add(rid, name, usage_split.NOT_NAMED, day, [u[k] for k in ("input", "cache_write", "cache_read", "output")], u["usd"])
-    return {pid: p.doc(windows) for pid, p in out.items()}
+            yield pid, rid, name, usage_split.NOT_NAMED, day, [u[k] for k in ("input", "cache_write", "cache_read", "output")], u["usd"]
+
+
+def tokens(into, now, days):
+    """{person: {"total", "repos", "models", "days"}} of what `gather` handed over."""
+    out = {}
+    for pid, *part in parts(into, now, days):
+        out.setdefault(pid, _Person()).add(*part)
+    return {pid: p.doc(day_windows(now, days)) for pid, p in out.items()}
+
+
+def reported(rows, at, days):
+    """One person's part of `tokens`, from the rows that their own program counted at `at` (`people_sums`)."""
+    p = _Person()
+    for day, rid, name, model, *c, usd in rows:
+        p.add(rid, name, model, day, c, usd)
+    return p.doc(day_windows(at, days))
 
 
 def hours(into, now, days):

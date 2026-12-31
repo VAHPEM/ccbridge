@@ -410,7 +410,7 @@ def test_hook_in_tick_step_source():
     src = open(os.path.join(ROOT, "ccbridge", "orch_board.py"), encoding="utf-8").read()
     body = src[src.index("def _tick_items"):src.index("TICK_DONE_ACTION =")]
     assert "orch_headsup.step(cfg)" in body
-    assert body.index("orch_headsup.step(cfg)") > body.index("start_task(t, cfg")      # after the starts
+    assert body.index("orch_headsup.step(cfg)") > body.index("queue_round.start_queued(cfg, start_task")      # after the starts
     w = open(os.path.join(ROOT, "ccbridge", "cli_watch.py"), encoding="utf-8").read()
     assert "orchestrator.tick_items(" in w                                         # watch runs the same step
 

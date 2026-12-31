@@ -296,6 +296,11 @@ The PostgreSQL store.
 - the plain questions of `store_jobs`, `store_tasks` and `store_board`, by themselves so that a caller of the door keeps its round's looks;
 - `JobWriter`, a runner's own writer
 
+## `ccbridge/store_rootcopy.py`
+
+- after the switch root's timers take the base backup and the drill (`deploy/factory/ccb-backup.py`); this reads how they ended (`/var/lib/ccb-backup/state.json`) for `store check` and `doctor`.
+- Tests `tests/test_factory_copies.py`, root's program in `tests/test_factory_backup.py`, the units in `tests/test_factory_switch.py`, for real in `tests/vm/guest/backup.py`
+
 ## `ccbridge/corehome.py` / `cli_factory.py` / `factory_move.py` / `factory_core.py` / `factory_loops.py` / `factory_update.py` / `factory_repo.py` / `store_factory.py` / `store_spoolhand.py`
 
 - the core in a Linux account of its own (`docs/design/STORE.md` 5.1 and 8.1; config `core`, "" = one account);

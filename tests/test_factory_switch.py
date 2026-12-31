@@ -1,7 +1,9 @@
 # -*- coding: utf-8 -*-
 """`deploy/factory/switch.sh` without root: a copy of it whose folders lie in a temporary one and whose root programs (accounts, owners, systemd, Docker)
 are stand-ins that write down what they were asked. What only root can show (that the rights hold, that the units run) is in `tests/vm/`."""
+import ast
 import json
+import marshal
 import os
 import re
 import shutil
@@ -13,15 +15,20 @@ import pytest
 
 ROOT = Path(__file__).resolve().parent.parent
 FILES = ("compose.yaml", "postgresql.conf", "pg_hba.conf")
-STANDIN = r'''#!@PY@ -IS
-import json, os, subprocess, sys
+# It starts about a hundred times in each test: so it is compiled once, keeps its state as a Python literal and
+# loads `json` and `subprocess` only where it needs them
+STANDIN = r'''import os, sys
+class Late:
+    def __init__(self, name): self.name = name
+    def __getattr__(self, what): return getattr(__import__(self.name), what)
+json, subprocess = Late("json"), Late("subprocess")
 top, me, args = "@TOP@", os.path.basename(sys.argv[0]), sys.argv[1:]
-f = top + "/world.json"
-w = json.load(open(f))
+f = top + "/world"
+w = eval(open(f).read())
 def save():
-    json.dump(w, open(f + ".new", "w")); os.replace(f + ".new", f)
+    open(f + ".new", "w").write(repr(w)); os.replace(f + ".new", f)
 def real(prog, a):
-    p = subprocess.run([prog, *a]); sys.exit(p.returncode)
+    os.execvp(prog, [prog, *a])
 def own(p):
     p = os.path.normpath(p)
     while p != "/":
@@ -31,7 +38,7 @@ def own(p):
 def ident(n, table):
     return next((v for v in table.values() if v["name"] == n), None)
 if me != "stat" and me != "getent" and me != "id":
-    open(top + "/calls", "a").write(json.dumps([me, *args]) + "\n")
+    open(top + "/calls", "a").write(repr([me, *args]) + "\n")
 fail = w.get("fail")
 if fail and fail in " ".join([me, *args]):
     print("stand-in: told to fail", file=sys.stderr); sys.exit(1)
@@ -83,7 +90,7 @@ elif me == "runuser":
             for x in new: print("  " + x)
         if step[0] == "others" and w["others"]: print("bo has 1 task(s)"); sys.exit(1)
         sys.exit(0)
-    sys.exit(subprocess.run(argv).returncode)
+    os.execvp(argv[0], argv)
 elif me == "systemctl":
     unit = args[-1]
     if args[0] in ("is-active", "is-enabled"): sys.exit(0 if unit in w["units"] else 3)
@@ -124,7 +131,15 @@ class Machine:
         self.sh.write_text(text)
         (top / "bin").mkdir()
         one = top / "bin" / "standin"
-        one.write_text(STANDIN.replace("@PY@", sys.executable).replace("@TOP@", str(top)))
+        code = top / "standin.code"
+        code.write_bytes(marshal.dumps(compile(STANDIN.replace("@TOP@", str(top)), "standin", "exec")))
+        one.write_text(f"""#!{sys.executable} -IS
+import marshal, os, sys
+code = 0
+try: exec(marshal.loads(open({str(code)!r}, "rb").read()))
+except SystemExit as e: code = e.code or 0
+sys.stdout.flush(); sys.stderr.flush(); os._exit(code)
+""")
         one.chmod(0o755)
         for n in ("id", "getent", "useradd", "userdel", "groupadd", "groupdel", "gpasswd", "chown", "stat", "runuser", "systemctl", "systemd-tmpfiles", "docker"):
             (top / "bin" / n).symlink_to(one)
@@ -144,11 +159,11 @@ class Machine:
         self.stack = stack
 
     def world(self):
-        return json.loads((self.top / "world.json").read_text())
+        return ast.literal_eval((self.top / "world").read_text())
 
     def put(self, **kw):
-        old = self.world() if (self.top / "world.json").exists() else {}
-        (self.top / "world.json").write_text(json.dumps(dict(old, **kw)))
+        old = self.world() if (self.top / "world").exists() else {}
+        (self.top / "world").write_text(repr(dict(old, **kw)))
 
     def pack(self):
         src, p = self.top / "src", self.top / "home" / "anna" / ".ccbridge" / "factory-move"
@@ -167,7 +182,7 @@ class Machine:
         with open(self.top / "calls", "w"):
             pass
         p = subprocess.run(["sh", str(self.sh), *words], capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=100)
-        self.calls = [json.loads(x) for x in (self.top / "calls").read_text().splitlines()]
+        self.calls = [ast.literal_eval(x) for x in (self.top / "calls").read_text().splitlines()]
         return p
 
     def tree(self):
@@ -484,9 +499,9 @@ def test_factory_switch_the_units_can_be_read(m, tmp_path):
         assert not wrong_in(said, m), said
 
 
-def verified(m, u):
+def verified(m, u, *more):
     """Without a runtime folder `--user` reads no unit at all, and says nothing wrong of it."""
-    p = subprocess.run(["systemd-analyze", "verify", "--man=no", *(["--user"] if u.startswith("user") else []), str(m.top / "etc" / "systemd" / u)],
+    p = subprocess.run(["systemd-analyze", "verify", "--man=no", *(["--user"] if u.startswith("user") else []), *(str(m.top / "etc" / "systemd" / x) for x in (u, *more))],
                        capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=60, env=dict(os.environ, XDG_RUNTIME_DIR=str(m.top / "run")))
     assert "Failed to initialize manager" not in p.stderr, p.stderr
     return p.stderr
@@ -684,7 +699,7 @@ def test_factory_switch_backup_no_mode_through_a_link(mb, words):
     one.write_text(f"""#!{sys.executable} -IS
 import json, os, subprocess, sys
 r = subprocess.run(["{m.top}/bin/kept/chown", *sys.argv[1:]]).returncode
-own, w = "{m.right}", json.load(open("{m.top}/world.json"))["owner"]
+own, w = "{m.right}", eval(open("{m.top}/world").read())["owner"]
 if w.get(own, w["{m.backup}"]) in ("1001:1001", "anna:anna", "root:1001") and not os.path.islink(own):
     os.rename(own, "{m.backup}/away"); os.symlink("{prog}", own)
 sys.exit(r)
@@ -793,6 +808,94 @@ def test_factory_switch_products_leave_the_folder_shut_round7(tmp_path, folder, 
     head = f"DUMPS={tmp_path} OWNER=1005 GROUP=1005\n" + stat
     p = subprocess.run(["bash", "-c", head + re.search(r"^is_folder\(\).*$", text, re.M)[0] + "\nis_folder"], stdin=subprocess.DEVNULL, timeout=30)
     assert (p.returncode == 0) is done
+
+
+TIMERS = ["factory-backup.timer", "factory-drill.timer"]
+
+
+def test_factory_switch_roots_timers_for_copy_and_drill_come_and_go(mb):
+    before = mb.tree()
+    dry = mb.run("--dry-run", *BOTH)
+    assert dry.returncode == 0 and all(t in dry.stdout for t in TIMERS) and mb.tree() == before
+    assert mb.run(*BOTH).returncode == 0
+    lib, units = mb.top / "usr/local/lib/ccb-helper/ccb-backup.py", mb.top / "etc/systemd/system"
+    assert lib.read_bytes() == (ROOT / "deploy/factory/ccb-backup.py").read_bytes() and mode(lib) == "0o755"
+    assert ["chown", "root:root"] in [c[:2] for c in mb.calls if c[-1].startswith(str(lib))]
+    assert set(TIMERS) <= set(mb.world()["units"])
+    for name in ("backup", "drill"):
+        text = (units / f"factory-{name}.service").read_text()
+        # root's own file with fixed words: no shell, no other file that names something, nothing of the core's or a person's
+        assert re.findall(r"^Exec.*", text, re.M) == [f"ExecStart=/usr/bin/python3 -I {lib} {name}"]
+        assert not re.search(r"EnvironmentFile|User=|srv/factory|home/|%", text), text
+        assert "Persistent=true" in (units / f"factory-{name}.timer").read_text()
+    again = mb.run(*BOTH)
+    assert again.returncode == 0 and "nothing to do" in again.stdout, again.stdout
+    copies = mb.top / "var/lib/ccb-backup"                      # what a run leaves
+    copies.mkdir()
+    (copies / "state.json").write_text("{}")
+    back = mb.run("--back")
+    assert back.returncode == 0, back.stdout + back.stderr
+    for name in ("backup", "drill"):
+        off, stop = (next(i for i, c in enumerate(mb.calls) if c == ["systemctl", *w]) for w in (["disable", "--now", f"factory-{name}.timer"], ["stop", f"factory-{name}.service"]))
+        assert off < stop < next(i for i, c in enumerate(mb.calls) if c[:2] == ["docker", "stop"])
+    assert not copies.exists() and not lib.parent.exists() and not list(units.glob("factory*")) and not set(TIMERS) & set(mb.world()["units"])
+
+
+def test_factory_switch_no_backup_no_timers_of_root(m):
+    m.pack()
+    assert m.run(*BOTH).returncode == 0
+    assert not set(TIMERS) & set(m.world()["units"]) and not list((m.top / "etc/systemd/system").glob("factory-drill*"))
+
+
+def test_factory_switch_without_a_backup_the_way_to_the_timers(mb):
+    """STORE.md 8.1, "Switched without a backup": the same words bring none; back, a backup, and the switch anew do."""
+    units = lambda: set(TIMERS) & set(mb.world()["units"])       # noqa: E731
+    mb.put(barman=False)
+    for words in (BOTH, BOTH, ("--back",)):
+        p = mb.run(*words)
+        assert p.returncode == 0 and not units(), p.stdout + p.stderr
+    mb.put(barman=True)                                           # the first person's `ccbridge store backup`
+    mb.put(owner={k: v.replace("1001", "anna") for k, v in mb.world()["owner"].items()})        # the real stat names the account of a number
+    shutil.rmtree(mb.top / "src")
+    shutil.rmtree(mb.top / "home" / "anna" / ".ccbridge" / "factory-move")       # `ccbridge factory move --back` takes the pack away
+    mb.pack()                                                     # `ccbridge factory move` anew
+    p = mb.run(*BOTH)
+    assert p.returncode == 0 and units() == set(TIMERS), p.stdout + p.stderr
+
+
+def test_factory_switch_an_older_switch_gets_the_timers_by_the_same_words(mb):
+    """An installation from before them: the second call brings them and leaves the server alone."""
+    assert mb.run(*BOTH).returncode == 0
+    for name in ("backup", "drill"):
+        for kind in ("service", "timer"):
+            (mb.top / f"etc/systemd/system/factory-{name}.{kind}").unlink()
+    (mb.top / "usr/local/lib/ccb-helper/ccb-backup.py").unlink()
+    mb.put(units=[u for u in mb.world()["units"] if u not in TIMERS])
+    p = mb.run(*BOTH)
+    assert p.returncode == 0 and set(TIMERS) <= set(mb.world()["units"]), p.stdout + p.stderr
+    assert not [c for c in mb.calls if c[0] == "useradd" or c[0] == "chown" and c[-1].startswith((str(mb.top / "srv"), str(mb.backup))) or c[:2] in (["docker", "stop"], ["docker", "compose"])]
+
+
+def test_factory_switch_without_its_backup_program_nothing_begins(mb):
+    (mb.sh.parent / "ccb-backup.py").unlink()
+    before = mb.tree()
+    p = mb.run(*BOTH)
+    assert p.returncode == 1 and "ccb-backup.py is missing" in p.stderr and mb.tree() == before
+
+
+def test_factory_switch_roots_backup_units_can_be_read(mb):
+    """All four in one look: systemd names the file of each line that it does not know."""
+    if not shutil.which("systemd-analyze"):
+        pytest.skip("no systemd here")
+    assert mb.run(*BOTH).returncode == 0
+    units = [f"system/factory-{n}.{k}" for n in ("backup", "drill") for k in ("service", "timer")]
+    said = verified(mb, *units)
+    assert not wrong_in(said, mb), said
+    for u in units:
+        f = mb.top / "etc" / "systemd" / u
+        f.write_text(f.read_text() + "\n[Unit]\nNoSuchKey=1\n")
+    said = verified(mb, *units)
+    assert all(any(f"{u}:" in ln and "NoSuchKey" in ln for ln in wrong_in(said, mb)) for u in units), said
 
 
 def by_hand(m, commands):

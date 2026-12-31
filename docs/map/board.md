@@ -283,6 +283,13 @@ Rules and numbers in full: docs/design/APP-ONLY.md, "The People page". With one 
 ## `ccbridge/people_alerts.py`
 
 - `spikes`, `limits`, `Cards`, `disks`: the four rules; `fresh`: one notice per occurrence; `Round.round` each 60 s, `met` (from `webpeople.mark`) is the gate. Tests: `tests/test_people_alerts.py`.
+- In the core: `find_told` (over `store_sums.read`), `bounded`, `_core`; the notices are kept in the store and shown by each person's program.
+
+## `ccbridge/people_sums.py` / `ccbridge/store_sums.py` / `ccbridge/store_schema_sums.py`
+
+- `people_sums`: a thread of `person_runner`: `now_` each minute, `use` every 5; `show`: the core's notices, once each.
+- `store_sums`: `hand_in` (through the door, the caller's own row, `clean` first), `notices`, and the core's `read` and `tell`. Schema version 7.
+- docs/design/STORE.md 3.2, "Sums". Tests: `tests/test_people_sums_*.py`.
 
 ## `ccbridge/webread.py`
 

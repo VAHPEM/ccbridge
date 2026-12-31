@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""docs/design/STORE.md 2.3, "The order for a new version": with config `door` off this code runs on a store at version 4, 5 and 6, and over the
+"""docs/design/STORE.md 2.3, "The order for a new version": with config `door` off this code runs on a store at version 4 to 7, and over the
 migration between them without a restart. The door needs version 5 and says so. The migration never makes others wait for it."""
 import argparse
 import json
@@ -57,11 +57,11 @@ def test_store_door_version_what_check_version_takes():
         store.check_version(store.LATEST + 1)
 
 
-@pytest.mark.parametrize("have", [4, 5, 6])
+@pytest.mark.parametrize("have", [4, 5, 6, 7])
 def test_store_door_version_the_commands_work_on_both(old, tmp_path, have):
-    if have == 5:
-        store_cluster.migrated(old.home, 5)
-    if have == 6:
+    if have in (5, 6):
+        store_cluster.migrated(old.home, have)
+    if have == 7:
         assert store_migrate.migrate() == UP
     subprocess.run(["git", "init", "-q", str(tmp_path / "repo")], check=True, timeout=60)
     t = tasks.new_task("One", repo=str(tmp_path / "repo"))
@@ -159,7 +159,7 @@ def test_store_door_version_nothing_outside_the_door_uses_what_five_brings():
     assert len(made) > 10 and not re.search(r"\b(ALTER|CREATE) TABLE\b|\bTO factory\b(?!_)", store_schema_door.V5)
     root = pathlib.Path(store.__file__).parent
     used = {p.name for p in root.glob("*.py") if any(re.search(rf"\b{re.escape(n)}\b", p.read_text(encoding="utf-8")) for n in made)}
-    assert used <= {"store_schema_door.py", "store_door_rights.py"}, used
+    assert used <= {"store_schema_door.py", "store_door_rights.py", "store_schema_sums.py"}, used      # a later migration's trigger builds on them
 
 
 # --- the door needs five -----------------------------------------------------------------------------------------------
@@ -282,4 +282,4 @@ def test_store_door_version_readers_go_on_during_the_migration(old, monkeypatch)
         th.join(20)
         assert len(said) == 1 and "migration 6 was not begun, the store stays at version 5" in said[0]
         assert version(old) == 5 and r.one("SELECT count(*) AS n FROM jobs") == {"n": 0}
-    assert store_migrate.migrate() == (5, [6])
+    assert store_migrate.migrate() == (5, [6, 7])

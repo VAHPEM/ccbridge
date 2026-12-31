@@ -10,7 +10,7 @@ from . import ab_experiment, apiday, billing, box, config, ext, gitsafe, jobs, l
 from .contract import beacon_prompt, task_node
 from .runner import beacon_command, beacon_env, display_command
 from .orch_base import (
-    OperationFailed, OrchestratorError, WORKER_OPEN, beacon_paths, fail_job, fail_start, init_steps, inside, ledger_state,
+    OperationFailed, OrchestratorError, WORKER_OPEN, beacon_paths, fail_job, init_steps, inside, ledger_state,
     refuse_inside_worker, refuse_mac_access, run_steps, setup_step, write_graph)
 from .orch_finish import backups_in, is_wired
 from .untrusted import auto_log, kept_on_failure
@@ -220,7 +220,7 @@ def start_task(t, cfg, window=True):
             model_table.fall_back(t, d, cfg, away)       # only now: a queued task keeps its model
             t.add_job(job)
         except BaseException as e:
-            fail_start(job, e)
+            queue_round.broke(t, job, e)
             raise
     try:
         localmodel.require_up(t, job, cfg)      # `--model local` with a refused address
@@ -273,7 +273,7 @@ def start_task(t, cfg, window=True):
         # error: a refused start's reason (`failed_to_start`), stale once a job runs
         store_routes.started(t, job, _delivered(note), status="active", queued_reason=None, waiting_for=None, error=None)
     except BaseException as e:
-        fail_start(job, e)       # a job that never got its runner must not stay "starting"
+        queue_round.broke(t, job, e)       # a job that never got its runner must not stay "starting", nor its task queued
         raise
     out.append(f"job {job.id} started (runner pid {pid}) · cwd {wd} · run {run}"
                + (f" · holds {', '.join(resources.told(job.meta))}" if job.meta.get("holds") else ""))

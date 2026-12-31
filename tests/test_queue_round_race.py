@@ -4,6 +4,7 @@
 test_queue_round_*: pause, Stop all, a usage limit, a hold, no free place, an unreadable store, a task that left the queue meanwhile; with the fake starts of
 tests/test_pause.py. TestQueueRoundRace: real processes at the same moment (the round's step, `tick`, `watch`, a second step), made deterministic with
 `resources._race_hook`."""
+import os
 import subprocess
 import sys
 import time
@@ -19,7 +20,8 @@ from test_resources import ResBase  # noqa: E402
 from test_start_lock import DETACH, Fifo, _real  # noqa: E402
 from test_stopall import env  # noqa: E402,F401  (the fixture under `w`)
 
-from ccbridge import bootinfo, config, jobs, orch_board, orch_tasks, pause, queue_round, resources, stopall, tasks, webruns  # noqa: E402
+from ccbridge import api_rest, bootinfo, config, jobs, orch_board, orch_tasks, pause, queue_round, resources  # noqa: E402
+from ccbridge import stopall, store, tasks, webruns, worktree  # noqa: E402
 from ccbridge.orch_base import OrchestratorError  # noqa: E402
 
 
@@ -92,6 +94,106 @@ def test_queue_round_a_refused_start_is_said_and_the_next_one_starts(w, monkeypa
     assert not any("plugin" in ln for ln in queue_round.step(cfg()))      # said once
 
 
+@pytest.mark.parametrize("where, error", [("link", worktree.GitError("no folder sub")), ("link", OSError(28, "No space left")),
+                                          ("add_job", OSError(28, "No space left"))])
+def test_queue_round_a_start_that_breaks_is_said_once_and_the_next_task_starts(w, monkeypatch, where, error):  # noqa: F811
+    """The real `start_task` breaks after the job's meta is written, with an error that is no OrchestratorError."""
+    a, b = queued(w, "a", 1.0, worktree=True), queued(w, "b", 2.0)
+
+    def breaks(*args, **k):
+        raise error
+    monkeypatch.setattr(orch_tasks, "start_task", lambda t, c, window=True: (w.real_start if t.id == a.id else w.start)(t, c, window))
+    if where == "link":
+        monkeypatch.setattr(worktree, "link", breaks)
+    else:
+        real = tasks.Task.add_job
+        monkeypatch.setattr(tasks.Task, "add_job", lambda t, j: breaks() if t.id == a.id else real(t, j))
+    outs = [queue_round.step(cfg()) for _ in range(3)]
+    made = [j for j in jobs.all_jobs() if j.meta.get("task") == a.id]
+    assert [j.status() for j in made] == ["failed"] and w.ids() == [b.id]
+    assert a.data["status"] == ("active" if where == "link" else "failed_to_start")
+    assert a.data["round_why"] == f"could not start: {type(error).__name__}: {error}"
+    assert sum(str(error) in ln for out in outs for ln in out) == 1
+
+
+@pytest.mark.parametrize("where", [(tasks.Task, "add_job"), (worktree, "link")])
+@pytest.mark.parametrize("error", [store.Down, store.Held, store.Conflict, store.Paused])
+def test_queue_round_a_store_that_is_busy_for_a_moment_keeps_the_task_queued(w, monkeypatch, where, error):  # noqa: F811
+    a = queued(w, "a", 1.0, worktree=True)
+
+    def breaks(*args, **k):
+        raise error("nothing was changed, try again")
+    with monkeypatch.context() as m:
+        m.setattr(orch_tasks, "start_task", w.real_start)
+        m.setattr(*where, breaks)
+        queue_round.step(cfg())
+    assert a.status() == "queued" and w.starts == []
+    queue_round.step(cfg())
+    assert w.ids() == [a.id] and a.data["round_why"] is None
+
+
+def test_queue_round_a_start_that_breaks_before_its_job_is_noted_asks_for_the_orchestrator(w, monkeypatch):  # noqa: F811
+    a = queued(w, "a", 1.0)
+
+    def breaks(*args, **k):
+        raise OSError(28, "No space left")
+    monkeypatch.setattr(orch_tasks, "start_task", w.real_start)
+    monkeypatch.setattr(tasks.Task, "add_job", breaks)
+    queue_round.step(cfg())
+    assert a.status() == "failed_to_start" and a.jobs == []
+    assert orch_board.attention(orch_board.task_view(cfg(), a)) == "failed to start: OSError: [Errno 28] No space left"
+
+
+def test_queue_round_a_store_that_is_busy_after_the_runner_started_does_not_queue_the_task_again(w):  # noqa: F811
+    """The write behind the runner's start broke: the job runs, and the task must not start a second time when it is over."""
+    a = queued(w, "a", 1.0)
+    job = jobs.new_job("a", "beacon", cwd=str(a.dir), task=a.id)
+    a.add_job(job)
+    Path(job.p("runner.pid")).write_text(f"{os.getpid()}\n")
+    job.update(status="running")
+    queue_round.broke(a, job, store.Held("nothing was changed, try again"))
+    assert a.data["status"] == "active" and job.meta["status"] == "running"
+
+
+def test_queue_round_an_interrupted_start_stays_queued(w, monkeypatch):  # noqa: F811
+    a = queued(w, "a", 1.0, worktree=True)
+
+    def breaks(*args, **k):
+        raise KeyboardInterrupt
+    monkeypatch.setattr(worktree, "link", breaks)
+    with pytest.raises(KeyboardInterrupt):
+        w.real_start(a, cfg())
+    assert a.data["status"] == "queued" and a.last_job.status() == "failed"
+
+
+@pytest.mark.parametrize("case", ["no room", "a hold"])
+def test_queue_round_a_usage_limit_is_written_without_room_and_behind_a_hold(w, spawned, monkeypatch, case):  # noqa: F811
+    monkeypatch.setattr(jobs, "lives_here", lambda j, m: True)   # the fake jobs have no runner
+    c, holds = cfg(max_parallel=1 if case == "no room" else 5), {"holds": ["card0"]} if case == "a hold" else {}
+    run, _ = w.task("runs", **holds)
+    run.update(**holds)
+    if case == "no room":
+        queued(w, "first", 1.0)
+    t, walls = queued(w, "walled", 2.0, **holds), {}
+    if case == "a hold":
+        queue_round.step(c)                                      # the hold is written down first, the limit comes after
+        assert t.data["waiting_for"] == ["card0"]
+    walls[t.id] = {"until": 9e9, "when": "18:00"}
+    monkeypatch.setattr(api_rest.Walls, "of", lambda self, x: walls.get(x.id))
+
+    def looks():
+        n = len(spawned)
+        for _ in range(3):
+            before = len(spawned)
+            queue_round.look(c)
+            if len(spawned) > before:
+                queue_round.step(c)
+        return len(spawned) - n
+    assert looks() == 1 and t.data["round_why"] == "waiting for the usage limit, resets 18:00"
+    walls.clear()                                                # over, while the place or the hold is still taken
+    assert looks() == 1 and t.data["round_why"] is None and w.starts == []
+
+
 def test_queue_round_after_a_restart_the_lost_jobs_come_first(w, monkeypatch):  # noqa: F811
     t, boot = queued(w, "a", 1.0), time.time() - 60
     c = dict(cfg(), recover_after_boot=True)
@@ -103,7 +205,6 @@ def test_queue_round_after_a_restart_the_lost_jobs_come_first(w, monkeypatch):  
 
 
 def test_queue_round_unreadable_store_starts_nothing_and_the_loop_says_it_once(w, monkeypatch, capsys):  # noqa: F811
-    from ccbridge import store
     queued(w, "a", 1.0)
     looks = []
 

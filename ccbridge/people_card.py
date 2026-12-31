@@ -166,12 +166,23 @@ def _file_lines(lo):
     return n
 
 
-def cards(recs, root, whose, now):
+def figures(recs, root, whose, now, me):
+    """{task: [list price or None, how often the administrator stepped in]} of `me`'s changes: what only their home knows (`people_sums`)."""
+    lo = now - DAYS * 86400.0
+    mine = [c for c in _changes(recs, root, whose, lo, now) if c["person"] == me]
+    asked, _ = _steps_in(mine, lo)
+    return {c["tid"]: [None if c["usd"] is None else round(c["usd"], 6), asked[c["tid"]]] for c in mine}
+
+
+def cards(recs, root, whose, now, told=None):
     """{person: [row]}. A row: {"repo", "goal", "title", "changes"} and, of `LEAST` changes or more, `usd` (per change) over `priced` of them,
     `back`, `asked` (in all), `seconds` (the median) over `timed` of them."""
     lo = now - DAYS * 86400.0
     changes = _changes(recs, root, whose, lo, now)
     asked, missing = _steps_in(changes, lo)
+    for c in changes if told else ():                       # {person: `figures`}: each person's word counts for their own changes alone
+        if c["tid"] in told.get(c["person"], ()):
+            c["usd"], asked[c["tid"]] = told[c["person"]][c["tid"]]
     titles = {gid: d.get("title") for gid, d in boardrows.eureka("goals")}
     groups = {}
     for c in changes:

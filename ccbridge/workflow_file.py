@@ -254,10 +254,27 @@ def rounds_note(t, reviews):
     return f"Ve decides: it has had {n} review round{'s' * (n != 1)}, the most {NAME} allows (`ccbridge ask`)" if n else ""
 
 
-def rounds_question(t, n):
-    title = " ".join(str(t.data.get("title") or t.id).split())[:200]
-    return (f"\"{title}\" has had {n} review round{'s' * (n != 1)}, the most its repository allows without you, and its last changes would need one "
-            "more. Shall it get one more review, be merged as it is, or stop?")
+def rounds_ask(cfg, t, n, reviews):
+    """The question for Ve past the limit: (text, options, parks) (`askq_text.rounds_question`). One more review is recommended when the
+    last round left a high or medium finding (`review_need.late_round`) or the change is on a risk path (`merge_rule.risky`), also when
+    either cannot be read; else the merge."""
+    from . import askq_text, merge_own, review_check, merge_rule, review_need
+    found, more = None, True
+    try:
+        judged, severe = review_need.late_round(t, reviews, least=1)
+        tree, found = review_need.pre_tree(t, judged), collections.Counter()
+        for r in reviews:
+            if r.status() == "done" and review_need.pre_tree(t, r.id) == tree:
+                for f in review_check.listed(t.p("reviews") / r.id):      # None (unreadable) raises: "nothing found" is never guessed
+                    found[f.get("severity") if f.get("severity") in ("high", "low") else "medium"] += 1
+    except Exception:  # noqa: BLE001 - not readable: never less review for it
+        found = None
+    if found is not None and not severe:
+        try:
+            more = bool(merge_rule.risky(cfg, t.data["repo"], sorted(merge_own.look(cfg, t).changes)))
+        except Exception:  # noqa: BLE001 - the same
+            pass
+    return askq_text.rounds_question(" ".join(str(t.data.get("title") or t.id).split())[:200], n, found, more)
 
 
 def by_eye(cfg, repo, paths):

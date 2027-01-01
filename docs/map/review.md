@@ -57,9 +57,9 @@ set-verify refuses done / abandoned first; partial failure -> what exists + `_fi
 - a repository's `WORKFLOW.md` (section "WORKFLOW.md"): `parse` / `front` (a small part of YAML, else `Refused`), `KEYS` (every key and its check),
   `of(repo)` -> `File` (the committed file of the first clone, kept by HEAD's commit), `get(repo, key)`;
 - asked by `mergeq.queue_on` / `suite_command` (`suite`; `Boxed`: started in the box or not at all, `mergeq_patch._suite`), `orch_trigger.repo_on`,
-  `review_need` (`by_eye`, `eye_note`, `rounds_note`), `model_table.pick`, `next_step._ask` (`rounds_over`, `rounds_question`), `merge_rule` (rounds),
+  `review_need` (`by_eye`, `eye_note`, `rounds_note`), `model_table.pick`, `next_step._ask` (`rounds_over`, `rounds_ask` -> `askq_text.rounds_question`), `merge_rule` (rounds),
   `orch_board` (`board_items`);
-- tests `tests/test_workflow_file.py`, `tests/test_workflow_refused.py`, `tests/test_workflow_reviews.py`
+- tests `tests/test_workflow_file.py`, `tests/test_workflow_refused.py`, `tests/test_workflow_reviews.py`, `tests/test_rounds_question.py`
 
 ## `ccbridge/review_delta.py`
 
@@ -74,6 +74,7 @@ set-verify refuses done / abandoned first; partial failure -> what exists + `_fi
 ## `ccbridge/review_check.py`
 
 - the findings contract's checker, standard library only, no ccbridge import: `check(review_dir)` -> (findings, errors);
+- `listed(review_dir)` -> a taken review's findings, None when unreadable (`review_need.left_severe`, the review-cap question);
 - run as a script by the review checklist's P3 (`python3 <path> review`), imported by `orch_review` (one rule set)
 
 ## `ccbridge/review_snap.py`

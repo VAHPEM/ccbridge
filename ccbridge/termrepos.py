@@ -259,7 +259,7 @@ def resolve(ref):
 
 
 def _inside(p, root):
-    """`p` is `root` or lies inside it, by identity too (APFS ignores case: review R3 F2)."""
+    """`p` is `root` or lies inside it, by identity too (review R3 F2)."""
     from . import termguard
     return termguard.inside(p, root)
 

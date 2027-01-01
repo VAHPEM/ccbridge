@@ -335,7 +335,7 @@ class Round:
         if not termnotify.enabled():
             return []
         for _, text in new:
-            (post or termnotify.post)(termnotify.osascript, text, "#/people")
+            (post or termnotify.post)(termnotify.send, text, "#/people")
         return [text for _, text in new]
 
 

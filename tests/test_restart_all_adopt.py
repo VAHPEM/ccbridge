@@ -2,8 +2,8 @@
 """`ccbridge restart-all --adopt PLAN ...` (plan stopall-1211 T4 item 2): after the restart, each named plan
 `orch_handoff.orphans()` lists is handed off like the board does; others are refused with the reason (exit 2); the
 dry run starts nothing; refused inside a worker. Keyword `restart_all_adopt`. Real `stopall` and `orch_handoff`;
-hermetic: scratch CCBRIDGE_HOME, a fake utmctl, the pane start faked at `termsess.start` (the launch layer: it
-writes the spec.json a real start writes, so `started_ours` runs for real); no real pane, job or VM."""
+hermetic: scratch CCBRIDGE_HOME, the pane start faked at `termsess.start` (the launch layer: it
+writes the spec.json a real start writes, so `started_ours` runs for real); no real pane, or job."""
 import os
 import sys
 import time
@@ -12,10 +12,9 @@ import pytest
 
 sys.path.insert(0, os.path.dirname(__file__))
 from test_stopall import env  # noqa: E402,F401 - `env` is a fixture
-from test_stopall_tcc import _utm  # noqa: E402
 
 from ccbridge import (cli, logs, orch_comm, orch_handoff, orch_owner, ptyhost, stopall,  # noqa: E402
-                      stopall_parts as sp, stopall_vms, tasks, termsess)
+                      stopall_parts as sp, tasks, termsess)
 from ccbridge.orch_base import OrchestratorError  # noqa: E402
 
 H = 3600.0
@@ -23,9 +22,7 @@ H = 3600.0
 
 @pytest.fixture
 def world(env, monkeypatch):
-    """Nothing runs (no job, pane, merge batch; utmctl lists no VM); repo `repo` is the Terminal tab's (key k1)."""
-    exe, log = _utm(env["tmp"], {})
-    monkeypatch.setattr(stopall_vms, "utmctl", lambda cfg: exe)
+    """Nothing runs (no job, pane, merge batch); repo `repo` is the Terminal tab's (key k1)."""
     for k in ("live_jobs", "live_panes", "live_merge"):
         monkeypatch.setattr(sp, k, lambda: [])
     monkeypatch.setattr(orch_owner, "boot_ts", lambda: time.time() - 10 * H)
@@ -42,7 +39,7 @@ def world(env, monkeypatch):
         ptyhost.write_json(str(d / "spec.json"), {"argv": ["claude", (restart or {}).get("handoff") or ""]})
         return "running"
     monkeypatch.setattr(termsess, "start", start)
-    env.update(starts=starts, repo_path=repo, utm_log=log)
+    env.update(starts=starts, repo_path=repo)
     return env
 
 

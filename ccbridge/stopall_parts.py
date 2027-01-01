@@ -3,7 +3,7 @@
 
 Items: a job {"job", "task"}; a pane {"repo", "pane", "key", "mid", "armed"} (Claude Code 1-6 and Eureka 7 /
 `e:<owner>`: found by their pane dir's started.json, trusted only when `pane_path(key, pane)` is that dir); a merge
-batch {"repo", "batch", "name"}; a VM its UTM name; background work a `stopall_bg` item. Plan entries are dicts;
+batch {"repo", "batch", "name"}; background work a `stopall_bg` item. Plan entries are dicts;
 `_c` (a lost job's recover candidate) and `boot` (a recorded pane, not Stop all's) never reach the state file or a
 caller (`public`). Standard library only."""
 import json
@@ -32,8 +32,6 @@ def _json(p):
 
 def public(kind, x, keep=False):
     """The contract's shape of an item (`keep`: the state file's, with what Restart all needs)."""
-    if kind == "vms":
-        return x if isinstance(x, str) else x["name"]
     if kind == "bg":                                   # `reqbg_stopall`: stopall_bg's items and the REQ runs
         from . import reqbg_stopall
         return reqbg_stopall.public(x, keep)
@@ -63,8 +61,6 @@ def display(x):
 
 
 def label(kind, x):
-    if kind == "vms":
-        return f"VM {public(kind, x)}"
     if kind == "bg":
         from . import reqbg_stopall
         return reqbg_stopall.label(x)
@@ -138,7 +134,7 @@ def _resume_bare(j, prompt=BARE_PROMPT):
 
 
 def lost_jobs():
-    """[plan entries] of the jobs a Mac restart lost (`recover_jobs.collect`), with their candidates."""
+    """[plan entries] of the jobs a machine restart lost (`recover_jobs.collect`), with their candidates."""
     from . import bootinfo, recover_jobs
     bt = bootinfo.boot_ts()
     if bt is None:
@@ -363,16 +359,12 @@ def start_merge(x, cfg, by, when):
     return ("started", "; ".join(lines)) if lines else ("skipped", "a runner runs already")
 
 
-from .stopall_vms import (AUTOMATION, Automation, UTMCTL_APP, automation_refused, live_vms,  # noqa: F401,E402
-                           start_vm, stop_vm, utmctl)
-
-
 # --- the contract `stopall` uses ----------------------------------------------------------------------------------
 def find(cfg, only=None):
     """-> ({kind: [items running now]}, errors)."""
     from . import reqbg_stopall
-    found, errors = {"jobs": [], "panes": [], "merge": [], "vms": [], "bg": []}, []
-    looks = {"jobs": live_jobs, "panes": live_panes, "merge": live_merge, "vms": lambda: live_vms(cfg),
+    found, errors = {"jobs": [], "panes": [], "merge": [], "bg": []}, []
+    looks = {"jobs": live_jobs, "panes": live_panes, "merge": live_merge,
              "bg": lambda: reqbg_stopall.find(cfg)}
     for kind, fn in looks.items():
         if only and kind != only:
@@ -380,8 +372,6 @@ def find(cfg, only=None):
         try:
             found[kind] = [x for x in fn() if kind != "bg" or stopall_items.mine(kind, x)]     # a job by its row: `live_jobs`
             errors += {x.pop("brake") for x in found[kind] if isinstance(x, dict) and "brake" in x}      # found without the store: said once
-        except Automation as e:
-            errors.append(str(e))
         except Exception as e:  # noqa: BLE001 - one kind failing to look never keeps the others running
             errors.append(f"{kind}: could not look: {type(e).__name__}: {e}"[:300])
     return found, errors
@@ -398,15 +388,13 @@ def stop_everything(cfg, only=None, found=None, soft=False):
     except Exception:  # noqa: BLE001 - not known: every pane stops at once, as before
         own = None
     stops = {"jobs": stop_job, "panes": lambda x: stop_pane(x, own), "merge": stop_merge,
-             "vms": lambda n: stop_vm(n, cfg), "bg": lambda x: reqbg_stopall.stop(x, soft)}
+             "bg": lambda x: reqbg_stopall.stop(x, soft)}
 
     def one(kind, x):
         try:
             r = stops[kind](x)
             if r is not None:
                 got[kind].append(r)
-        except Automation as e:
-            errors.append(str(e))
         except stopall_bg.Unsure as e:        # stopped, but whether it is gone could not be looked at
             got[kind].append(e.item)
             errors.append(f"{label(kind, x)}: {e}"[:300])
@@ -421,10 +409,9 @@ def stop_everything(cfg, only=None, found=None, soft=False):
 
 
 def plan(d, cfg):
-    """-> ([(kind, entry)] in Restart all's order, errors): the VMs, panes, jobs Stop all stopped, the merge runners
+    """-> ([(kind, entry)] in Restart all's order, errors): the panes, jobs Stop all stopped, the merge runners
     with work, then recorded panes not running and the jobs a restart lost."""
     out, errors = [], []
-    out += [("vms", {"name": public("vms", v)}) for v in d["stopped"]["vms"]]
     out += [("panes", dict(p)) for p in d["stopped"]["panes"]]
     out += [("jobs", dict(j)) for j in d["stopped"]["jobs"]]
     out += [("bg", dict(x)) for x in d["stopped"].get("bg") or [] if isinstance(x, dict)]
@@ -440,7 +427,7 @@ def plan(d, cfg):
 def start(kind, x, cfg, by, when):
     """-> ("started" | "skipped" | "failed", why)."""
     from . import reqbg_stopall
-    return {"jobs": start_job, "panes": start_pane, "merge": start_merge, "vms": start_vm,
+    return {"jobs": start_job, "panes": start_pane, "merge": start_merge,
             "bg": reqbg_stopall.start}[kind](x, cfg, by, when)
 
 

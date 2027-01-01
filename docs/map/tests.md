@@ -6,12 +6,10 @@ The tests and their fakes.
 
 - Eureka: `test_eureka_{store,cli,analyze,pane,roles,tasks,watch,flows,rules,integration}.py`, `test_term_eureka_layout.py`, `test_webeureka.py`, `test_web_eureka.py`;
 - `fake_claude.py`, `fake_beacon/` (JSON ledger incl. `config`; one writer at a time like beacon's sqlite transactions: `ledger.transaction` = a flock on `ledger.lock`, every writing op re-reads under
-  it, `propose_done` pending and verdict in two, seam `FAKE_BEACON_TX_HOLD`; `propose_problem` / `accept_problem` / `proposed`; setup/teardown (setup adds the `labhand` / `labhand-mac` servers for
-  `--allow-labhand` / `--allow-mac`; `FAKE_BEACON_LOG` records every argv; `graph --run RUN --no-open` and `board.write_board` write `<run>/graph.json` with `dir` = the run it read, like beacon's;
-  `FAKE_BEACON_GRAPH_LS` records which files the graph command saw); scenarios incl. `propose`), `test_allow_mac.py` (`test_allow_mac_*`: flag on start / continue / queued start, independence from
-  `--allow-labhand`, implied hold, `hold --clear`, bare `beacon` job, doctor (`test_allow_mac_doctor_*`: default present / missing / not executable, `--version` answer / timeout, override valid /
-  malformed / relative), board / show; `test_allow_mac_prewired_*`: a workdir already wired with `labhand-mac` refuses starts without the flag; fake setup `FAKE_SETUP_KEEP_MAC` keeps a `labhand-mac`
-  it finds), `test_ccbridge.py`, `test_tasks.py`, `test_review.py` (problem review, approval, contract, continue note, trailers, tick, `--no-commit`), `test_windows.py` (fake Terminal),
+  it, `propose_done` pending and verdict in two, seam `FAKE_BEACON_TX_HOLD`; `propose_problem` / `accept_problem` / `proposed`; setup/teardown (setup adds the `labhand` server for
+  `--allow-labhand`; `FAKE_BEACON_LOG` records every argv; `graph --run RUN --no-open` and `board.write_board` write `<run>/graph.json` with `dir` = the run it read, like beacon's;
+  `FAKE_BEACON_GRAPH_LS` records which files the graph command saw); scenarios incl. `propose`), `test_ccbridge.py`, `test_tasks.py`, `test_review.py` (problem review, approval, contract,
+  continue note, trailers, tick, `--no-commit`), `test_windows.py` (fake Terminal),
   `test_problem_cmds.py` (`problem add` / `set-verify`: `test_orch_problem_add_*`, `test_orch_set_verify_*`, round 2 `test_orch_check_dir_*` / `test_orch_check_env_*` (incl. a plan's env against the
   real beacon's verify) / `test_orch_check_refusals_*`; fake ledger `workdir()` (init's `--workdir`) and `_norm_title`; fake `set_verify_cmd` with `FAKE_SET_VERIFY_REFUSE` / `FAKE_SET_VERIFY_EXIT`; a
   real-beacon op test through `~/labhand`), `test_ledger_timeout.py` (per-op timeouts, plan `verify_timeout`, timeout messages; process-group kill, adopted-run `--set`, `ccbridge config TASK`, a

@@ -14,7 +14,6 @@ from test_store_tasks_core import on  # noqa: F401  (a fixture)
 
 from ccbridge import (cli, cli_pause, config, jobbrake, jobs, jobstray, orch_base, orch_tasks, resources, stopall, stopall_parts, stopall_safe, store,
                       store_jobs, tasks, termidle, watch_round)
-from ccbridge.macos import keepawake, windows
 
 
 @pytest.fixture(autouse=True)
@@ -66,23 +65,11 @@ def test_store_jobs_away_raises(on, busy, tmp_path, who, in_round):  # noqa: F81
 def test_store_jobs_away_those_that_never_raise_hold_back(on, busy, tmp_path, monkeypatch):  # noqa: F811
     monkeypatch.setattr(termidle, "running_panes", lambda: [])
     with store_both.down(tmp_path / "store-home"):
-        assert keepawake.busy() is True
         assert jobstray._other_job_dirs([]) is None
         assert "not known" in cli_pause.count_text()
-        assert stopall_parts.find(config.load(), "jobs") == ({"jobs": [], "panes": [], "merge": [], "vms": [], "bg": []}, [])  # `busy` is no runner
+        assert stopall_parts.find(config.load(), "jobs") == ({"jobs": [], "panes": [], "merge": [], "bg": []}, [])  # `busy` is no runner
         assert stopall_safe.busy(config.load(), {"jobs": [{"job": busy.id}]}) != []
     assert "holds card" in cli_pause.count_text()
-
-
-def test_store_jobs_away_cleanup_closes_nothing(on, busy, tmp_path, monkeypatch):  # noqa: F811
-    tab = {"tty": "/dev/ttys001", "live": True, "busy": True, "tabs": 1, "window": 7}
-    monkeypatch.setattr(windows, "list_tabs", lambda: ([tab], None))
-    monkeypatch.setattr(windows, "ps_by_tty", lambda: {"ttys001": [(4194000, "x")]})
-    monkeypatch.setattr(windows, "_job_of_command", lambda cmd, prefix: busy.id)
-    killed = []
-    with store_both.down(tmp_path / "store-home"), pytest.raises(store.Down):
-        windows.scan(kill=lambda *a: killed.append(a))
-    assert killed == [] and windows.scan(kill=lambda *a: killed.append(a))["kept"][0]["job"] == busy.id
 
 
 def test_store_jobs_away_a_start_changes_nothing(on, busy, tmp_path, capsys):  # noqa: F811
@@ -101,7 +88,7 @@ class Parts(test_stopall.FakeParts):
 
     def find(self, cfg, only=None):
         got, errors = stopall_parts.find(cfg, "jobs")
-        return {"jobs": got["jobs"], "panes": [], "merge": [], "vms": [], "bg": []}, errors
+        return {"jobs": got["jobs"], "panes": [], "merge": [], "bg": []}, errors
 
     def busy(self, cfg, found):
         return []
@@ -109,7 +96,7 @@ class Parts(test_stopall.FakeParts):
     def stop_everything(self, cfg, only=None, found=None, soft=False):
         found, errors = self.find(cfg) if found is None else (found, [])
         got, more = stopall_parts.stop_everything(cfg, found={"jobs": found["jobs"]})
-        return dict({"panes": [], "merge": [], "vms": [], "bg": []}, **got), errors + more
+        return dict({"panes": [], "merge": [], "bg": []}, **got), errors + more
 
 
 @pytest.mark.parametrize("mode", ["safe", "now"])

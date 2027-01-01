@@ -29,4 +29,3 @@ paths:
   the window, `eureka_pane` and `app dial` make one, each behind `refuse_inside_worker()`; the page never sees it.
 - A login renews on use; closing its window or `term logout` ends it. In full: ARCHITECTURE, "Invariants in full".
 - **A board view reading more of runs.json lists it in `shownNow`**, else delta polls leave it stale.
-- Linux only: macOS has the command line and no board.

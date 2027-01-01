@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""The Overview pane's wake (`ccbridge overview watch`, for Monitor) and the macOS notification of the Overview feed
+"""The Overview pane's wake (`ccbridge overview watch`, for Monitor) and the desktop notification of the Overview feed
 (docs/overview.md "Contract: feed").
 
 Watch (`--once`: exits 0 right after its first line): each round `overview_feed.build()`; events of a wake kind whose
@@ -8,7 +8,7 @@ an incident) pending: one line at once. Only WAKE_BATCH ones (stages completed):
 minutes passed since the last line, else they wait. Every other kind never wakes and never holds a line back (it
 stays in `ccbridge overview`). A printed line marks every pending event seen and keeps them as the cursor's `last`
 (`ccbridge overview --new` prints them: `covered`). The cursor `~/.ccbridge/overview/watch.json` (single writer: the
-watch, one per Mac by the flock on `watch.lock`) is written atomically before the line is printed; the first start
+watch, one per machine by the flock on `watch.lock`) is written atomically before the line is printed; the first start
 (no cursor) takes every current event as seen. Config `store` "on": the cursors are rows of `cursors` (`<person>/overview-watch`,
 `<person>/overview-notified`); the watch's moves after its line was printed, so a kill in between tells it once more (`watch.lock` stays a
 file).
@@ -80,7 +80,7 @@ def _keep(ids):
     return list(dict.fromkeys(ids))[-SEEN_MAX:]
 
 
-# --- one watch per Mac ------------------------------------------------------------------------------------------------
+# --- one watch per machine ------------------------------------------------------------------------------------------------
 def lock():
     """The exclusive flock on watch.lock (held while the returned file stays open; the kernel drops it at exit).
     AlreadyRuns(pid) when another watch holds it."""
@@ -222,7 +222,7 @@ def watch(cfg, *, interval=30.0, rounds=None, out=None, sleep=time.sleep, clock=
         sleep(interval)
 
 
-# --- macOS notification -------------------------------------------------------------------------------------------
+# --- desktop notification -------------------------------------------------------------------------------------------
 def _mark(path, row, doc):
     if row:
         _rows().move(_rows().mine(row), lambda cur: dict(cur, doc=doc))
@@ -253,7 +253,7 @@ def notify_round(cfg, now, run=None, build=None, path=None):
     sent = []
     for e in new:
         msg = termnotify._CTRL.sub("", f"Overview: {e['text']}")[:overview_feed.TEXT_MAX + 10]
-        termnotify.post(run or termnotify.osascript, msg)
+        termnotify.post(run or termnotify.send, msg)
         sent.append(msg)
     return sent
 

@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """A repo gone quiet (`termidle`): when it counts as quiet, done / waiting, one notification per episode (board
 restart, pane restart, rename, flapping, clock jumps, rate limit, off switches), and the state in the panes poll.
-Nothing here runs osascript; pane dirs are files in a temp home, a harmless process plays every host."""
+Nothing here sends a real notification; pane dirs are files in a temp home, a harmless process plays every host."""
 import json
 import os
 import shlex
@@ -24,7 +24,7 @@ class IdleBase(WaitBase):
         self.wall, self.mono, self.calls, self.bg = [1e9], [5000.0], [], {}
         for p in (mock.patch.object(termrestart, "_background", lambda d: self.bg.get(str(d), "")),
                   mock.patch.object(termidle, "_states", {}), mock.patch("time.time", lambda: self.wall[0]),
-                  mock.patch.object(termnotify, "osascript", side_effect=AssertionError("real osascript"))):
+                  mock.patch.object(termnotify, "send", side_effect=AssertionError("a real notification"))):
             p.start()
             self.addCleanup(p.stop)
         self.repo = self.make_repo("my-repo")
@@ -190,7 +190,7 @@ class TestQuiet(IdleBase):
         d = self.open(1, self.make_repo('-e "x\n' + "y" * 80))
         self.turn(d, "CLAUDE-SAYS-THIS")
         self.wait()
-        self.assertEqual(self.calls[0][-2:], ["--", ('-e "x' + "y" * 80)[:60] + ": done, nothing left running"])
+        self.assertEqual(self.calls[0], [('-e "x' + "y" * 80)[:60] + ": done, nothing left running"])
 
 
 class TestEpisodes(IdleBase):
@@ -288,7 +288,7 @@ class TestEpisodes(IdleBase):
 
     def test_many_repos_each_once_one_failure_stops_no_other(self):
         ds = [self.open(1, self.make_repo(f"r{i}")) for i in range(12)]
-        self.w.run = mock.Mock(side_effect=[OSError("no osascript")] + [None] * 20)
+        self.w.run = mock.Mock(side_effect=[OSError("no notify-send")] + [None] * 20)
         for d in ds:
             self.hook(d, "prompt")
         self.step(1)
@@ -350,7 +350,7 @@ class TestEpisodes(IdleBase):
         bad.round.side_effect = RuntimeError("the questions' round fails")
         good.round.side_effect = ran.set
         with mock.patch("sys.stderr"):
-            done = termnotify.start_loop(every=0.01, notifier=bad, idle=good, awake=mock.Mock(), closed=mock.Mock())
+            done = termnotify.start_loop(every=0.01, notifier=bad, idle=good, closed=mock.Mock())
             self.assertTrue(ran.wait(5))
             done.set()
 
@@ -552,7 +552,7 @@ class TestRealBackground(IdleBase):
 
     def run_ps(self, argv, **kw):
         self.assertEqual(argv[0], "ps")
-        rows = ["1 0 /sbin/launchd", "500 1 claude"]
+        rows = ["1 0 /sbin/init", "500 1 claude"]
         for i, cmd in enumerate(self.ps):                        # as Claude Code runs a Bash / Monitor command
             shell = ("/bin/zsh -c source /Users/v/.claude/shell-snapshots/snapshot-zsh-1-a.sh 2>/dev/null || true && "
                      f"eval {shlex.quote(cmd)} < /dev/null && pwd -P >| /tmp/claude-1-cwd")

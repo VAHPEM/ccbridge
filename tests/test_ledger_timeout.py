@@ -172,7 +172,7 @@ class TestLedgerTimeoutMessage(PlanBase):
 
 
 def _gone(pid, within=5.0):
-    """True once no process has this pid (polled: SIGKILL is delivered asynchronously, launchd reaps orphans)."""
+    """True once no process has this pid (polled: SIGKILL is delivered asynchronously, init reaps orphans)."""
     end = time.time() + within
     while time.time() < end:
         try:

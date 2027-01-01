@@ -42,7 +42,7 @@ command -v docker >/dev/null 2>&1 || die "docker not found (PATH, /opt/homebrew/
 docker version --format '{{.Server.Version}}' >/dev/null 2>&1 </dev/null ||
     die "docker is installed, but no daemon answers (start Docker Desktop or \`colima start\`)"
 
-# under the home folder: Colima shares only that with its VM, not macOS's temporary folder
+# under the home folder: Colima shares only that with its VM
 mkdir -p "$HOME/.cache/ccbridge-linux" || die "cannot create $HOME/.cache/ccbridge-linux"
 # a run killed hard (SIGKILL, power loss) left its snapshot: gone after a day, so never that of a run in progress
 find "$HOME/.cache/ccbridge-linux" -maxdepth 1 -type d -name 'run-*' -mmin +1440 -exec rm -rf {} + 2>/dev/null

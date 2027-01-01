@@ -3,7 +3,7 @@
 program, a card's power limit and who uses its memory, the next backup, the watch backup's folder) or is away (RAM, disk, the cards).
 
 Names only: a process counts under its program (`program`), a known group or the first word of the kernel's short name;
-no command line, path, user or pid ever leaves this module. Commands (`nvidia-smi`, `systemctl`, macOS `ps`) run with
+no command line, path, user or pid ever leaves this module. Commands (`nvidia-smi`, `systemctl`) run with
 fixed arguments, a time limit and no shell, and through `Kept`: one run at a time, in the background once a value is
 there, so a slow driver never holds a request up. A machine without one of them gives None or an empty list.
 Standard library only."""
@@ -11,7 +11,6 @@ import os
 import re
 import shutil
 import subprocess
-import sys
 import threading
 import time
 
@@ -26,7 +25,7 @@ GROUPS = [(re.compile(p), name) for p, name in (
     (r"(google[ -])?chrome|chromium", "Chrome"),
     (r"firefox|isolated web|web content", "Firefox"),
     (r"gnome|gjs|mutter|xwayland|xorg|gdm|gsd-|nautilus|ptyxis|ibus|pipewire|wireplumber|xdg-|gvfs|evolution|"
-     r"windowserver|finder|dock$", "Desktop"),
+     r"dock$", "Desktop"),
     (r"prometheus|grafana|alertmanager|node_exporter|dcgm-exporter|nv-hostengine|smartctl_export|nut_exporter|loki|"
      r"alloy", "Monitoring"),
     (r"docker|containerd", "Docker"),
@@ -114,8 +113,8 @@ def _kb(text, key):
 # --- memory
 
 def _processes():
-    """(short name, own memory in bytes) of every process: Linux `/proc/<pid>/status` (RssAnon: memory shared between
-    the processes of one program is not counted once per process), else `ps` (resident size)."""
+    """(short name, own memory in bytes) of every process: `/proc/<pid>/status` (RssAnon: memory shared between
+    the processes of one program is not counted once per process)."""
     if os.path.isdir(os.path.join(PROC, "self")):
         for pid in os.listdir(PROC):
             if pid.isdigit():
@@ -123,11 +122,6 @@ def _processes():
                 m, rss = re.match(r"Name:\t(.*)", text), _kb(text, "RssAnon")
                 if m and rss:
                     yield m.group(1), rss
-    elif sys.platform == "darwin":
-        for line in (_out(["ps", "-axo", "rss=,comm="]) or "").splitlines():
-            rss, _, comm = line.strip().partition(" ")
-            if rss.isdigit() and int(rss):
-                yield os.path.basename(comm.strip()), int(rss) * 1024
 
 
 def programs():

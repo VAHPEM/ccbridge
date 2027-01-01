@@ -151,7 +151,7 @@ class Shape(unittest.TestCase):
         self.assertEqual(said, '"a\\"\\\\\\n\\u2028\\u0085\U0001f600"')
 
 
-@unittest.skipUnless(sys.platform.startswith("linux") and sealed.file_system("/dev/shm") in sealed.MEMORY and os.access("/dev/shm", os.W_OK),
+@unittest.skipUnless(sealed.file_system("/dev/shm") in sealed.MEMORY and os.access("/dev/shm", os.W_OK),
                      "needs /dev/shm, a folder in memory")
 class Case(unittest.TestCase):
     def setUp(self):

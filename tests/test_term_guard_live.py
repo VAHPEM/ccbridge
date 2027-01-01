@@ -21,7 +21,7 @@ from term_helpers import ROOT
 
 from ccbridge import proctree, termsess
 
-# argv: fake home, key, pane, how[, pane dir of the host]. "board": a double fork (re-parented to launchd: the live
+# argv: fake home, key, pane, how[, pane dir of the host]. "board": a double fork (re-parented to init: the live
 # board server is no descendant of the suite) that names itself in run/board.json (its argv carries
 # " -m ccbridge.graphserver " as the real one's does), makes the dir, then lives until "stop-board" appears;
 # "host": a double fork that records itself as the host of an existing pane dir (state.json, as ptyhost does) and

@@ -44,7 +44,7 @@ def give_back_lab(t, holds=(), clear=False, why="", no_mast=False):
         if no := _refusal(t.id, d):
             raise OrchestratorError("refused: " + no)
         was[:] = d.get("holds") or []
-        d.update(allow_labhand=False, had_labhand=True, holds=[resources.MAC] if d.get("allow_mac") else [],
+        d.update(allow_labhand=False, had_labhand=True, holds=[],
                  rewire=bool(d.get("wired") and not d.get("pre_wired")))
         d.pop("hold_amounts", None)
         if d.get("mast_auto"):          # the reasons were the lab alone (`_refusal`): the next job is a normal one

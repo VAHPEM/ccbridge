@@ -1,6 +1,5 @@
 # -*- coding: utf-8 -*-
-"""`ccbridge doctor` on Linux: Mac-only parts are marked so, never a failure; a missing piece comes with its command.
-Linux is simulated (`sys.platform` patched); no real claude, beacon or Keychain is asked."""
+"""`ccbridge doctor`: a missing piece comes with its command. No real claude, beacon or credential store is asked."""
 import contextlib
 import io
 import os
@@ -14,7 +13,6 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import tmp_owner  # noqa: E402
 from ccbridge import boardserver, cli_admin, ext, orchestrator, proctree, reqbg_bwrap  # noqa: E402
 
-MAC_ROWS = ("Terminal windows", "keep awake", "labhand-mac")
 LACKS_MCP = """/bin/cat >&2 <<'X'
 Traceback (most recent call last):
   File "%s", line 1, in <module>
@@ -31,8 +29,6 @@ def script(path, text):
 
 
 class Base(unittest.TestCase):
-    platform, keys = "linux", ("CREDS",)            # which program keeps the API key: a fake that is not there
-
     def setUp(self):
         tmp = tmp_owner.TemporaryDirectory(prefix="ccb-linuxdoc-")
         self.addCleanup(tmp.cleanup)
@@ -47,19 +43,16 @@ class Base(unittest.TestCase):
         self.claude = self.claude_says("claude", "true")
         env = {"HOME": str(self.tmp), "CCBRIDGE_HOME": str(self.tmp / "home"), "PATH": str(self.bin),
                "CCBRIDGE_BEACON_HOME": str(self.bhome), "CCBRIDGE_BEACON_PYTHON": self.py,
-               **{f"CCBRIDGE_TEST_{x}": str(self.tmp / "none") for x in self.keys}}
-        for p in (mock.patch.dict(os.environ, env), mock.patch.object(sys, "platform", self.platform),
+               "CCBRIDGE_TEST_CREDS": str(self.tmp / "none")}
+        for p in (mock.patch.dict(os.environ, env),
                   mock.patch.object(cli_admin, "find_claude", lambda cfg: self.claude),
                   mock.patch.object(proctree, "PS", self.claude),          # any program: whether it is there
                   mock.patch.object(cli_admin, "_coach_row", lambda cfg, row: None),
-                  mock.patch.object(cli_admin, "_version_of", lambda prog: "1"),
                   mock.patch.object(boardserver, "running", lambda: None),
                   mock.patch("ccbridge.cli_stray.stray_rows", lambda row: None),
                   mock.patch("ccbridge.cli_pause.doctor_row", lambda row: None),
                   mock.patch.object(reqbg_bwrap, "probe", lambda home=None: None),
-                  mock.patch.object(orchestrator, "usage_waits", lambda cfg: []),
-                  mock.patch("ccbridge.macos.winstart.doctor_row", lambda which: ("OK", "open")),
-                  mock.patch("ccbridge.macos.winprofile.profile_drift", lambda: ("OK", "clean"))):
+                  mock.patch.object(orchestrator, "usage_waits", lambda cfg: [])):
             p.start()
             self.addCleanup(p.stop)
 
@@ -81,12 +74,8 @@ class Base(unittest.TestCase):
 
 
 class TestLinuxDoctor(Base):
-    def test_mac_rows_are_marked_never_a_failure(self):
+    def test_api_billing_off_names_its_command(self):
         rows = self.doctor()[1]
-        for what in MAC_ROWS:
-            self.assertEqual(rows[what][0], "INFO", rows[what])
-            self.assertIn("Mac only", rows[what][1])
-        self.assertNotIn("Terminal profile", rows)
         self.assertEqual(rows["API billing"][0], "INFO")             # off, and no key: said with its command, no warning
         self.assertIn("systemd-creds", rows["API billing"][1])
 
@@ -140,18 +129,6 @@ class TestLinuxDoctor(Base):
             rows = self.doctor()[1]
         self.assertIn("git clone https://github.com/VAHPEM/ccbridge-mast.git", rows["mast plugin"][1])
         self.assertEqual(rows["token audit plugin"][0], "INFO")
-
-
-class TestLinuxDoctorOnMac(Base):
-    platform, keys = "darwin", ("SECURITY",)
-
-    def test_macos_rows_stay(self):
-        rows = self.doctor()[1]
-        for what in ("Terminal windows", "Terminal profile", "labhand-mac", "API billing"):
-            self.assertIn(what, rows)
-        self.assertEqual([r for r in rows.values() if "Mac only" in r[1] or "apt install" in r[1]], [])
-        for what in ("git", "ps", "xdg-open", "keep awake", "REQ background runs"):
-            self.assertNotIn(what, rows)
 
 
 if __name__ == "__main__":

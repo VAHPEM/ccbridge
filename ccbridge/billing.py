@@ -4,10 +4,9 @@
 Billing is "subscription" (Claude Code's login) or "api" (Claude Code's `apiKeyHelper` setting). The default for
 new worker jobs and Eureka panes is config `api_billing` (`ccbridge config api_billing=true|false`, the one switch); a
 task (`task new` / `task continue` / `review new --billing`) or a single job (`run --billing`) names its own. The key
-lives only in the macOS login Keychain (generic password, service SERVICE), on Linux in a file that systemd-creds
-encrypted (`apikey`). On Linux a job's runner (`runner.run_claude` / `run_beacon`: `helper_meta`) starts a relay that holds
+lives only in a file that systemd-creds encrypted (`apikey`). A job's runner (`runner.run_claude` / `run_beacon`: `helper_meta`) starts a relay that holds
 the key and speaks to the API for the job (`api_relay`), with the box and without it; the child's `apiKeyHelper` prints a
-token of this job only. On macOS, and for an Eureka pane on both (its PTY host, `ptyhost`: `pane_argv`), the starter only
+token of this job only. For an Eureka pane (its PTY host, `ptyhost`: `pane_argv`), the starter only
 checks that a key can be read; that child's Claude Code gets the read command (`key_helper`) as `apiKeyHelper` in the
 `--settings` it already receives and runs it itself. The key is in no env (P59 T2: ANTHROPIC_API_KEY plus
 CLAUDE_CODE_SUBPROCESS_ENV_SCRUB made Claude Code force permission mode default: a `-p` job could use no tool), file
@@ -18,21 +17,17 @@ A worker's Bash reading the stored key itself is denied by command text (`worker
 are the box, which does not show the stored key, and Mast's sandbox."""
 import json
 import os
-import subprocess
 
-from . import api_relay, api_rest, apiday, apikey, proctree, store_freeze
+from . import api_relay, api_rest, apiday, apikey, store_freeze
 from .apiday import API, CHOICES, SUB
 LOCAL = "local"         # a `--model local` job (`localmodel`): a label only, never a choice
 SERVICE = apikey.NAME
-SECURITY = "/usr/bin/security"
-TEST_SECURITY = "CCBRIDGE_TEST_SECURITY"      # test seam: a fake `security` (tests never read the real Keychain)
 KEY_VAR = "ANTHROPIC_API_KEY"                   # never set by ccbridge: only stripped (`termlaunch.API_KEYS`)
 SCRUB_VAR = "CLAUDE_CODE_SUBPROCESS_ENV_SCRUB"  # never set either: it forces permission mode default (P59 T2)
 MISSING = "api requested, key missing: subscription"
 NO_CREDS = f"api requested, no systemd-creds of systemd {apikey.SINCE} or newer: subscription"
 NO_INLINE ="api requested, --settings not inline JSON: subscription"
 PANE_READ_TIMEOUT = 2   # F2: the PTY host reads before it binds its socket; the starter waits 10 s (termsess)
-STORE_CMD = f'security add-generic-password -U -a "$USER" -s {SERVICE} -w'
 
 
 class Refused(ValueError):
@@ -45,50 +40,31 @@ def add_arg(p, what, choices=CHOICES):
 
 
 def read_key(timeout=10):
-    """The API key from the Keychain (Linux: `apikey.read`), else None (no item, a locked Keychain, no `security`, a
-    timeout). Never logged, never raised with: the caller falls back to the subscription."""
-    if not keychain():
-        return apikey.read(timeout)
-    try:
-        r = subprocess.run([os.environ.get(TEST_SECURITY) or SECURITY, "find-generic-password", "-s", SERVICE, "-w"],
-                           stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=timeout)
-    except (OSError, subprocess.SubprocessError, ValueError):
-        return None
-    key = (r.stdout or "").strip() if r.returncode == 0 else ""
-    return key if key and "\n" not in key and "\0" not in key else None
+    """The API key (`apikey.read`), else None. Never logged, never raised with: the caller falls back to the subscription."""
+    return apikey.read(timeout)
 
 
 def key_helper():
-    """Claude Code's `apiKeyHelper` for an API-billed Eureka pane, on macOS for a job too: the Keychain read command, on
-    Linux the decrypt command (never the key). Claude Code runs it itself, so no env (beacon's supervisor, hooks, MCP servers, the
-    worker's Bash) holds it."""
-    import shlex
-    if not keychain():
-        return apikey.helper()
-    return f"{shlex.quote(os.environ.get(TEST_SECURITY) or SECURITY)} find-generic-password -s {SERVICE} -w"
+    """Claude Code's `apiKeyHelper` for an API-billed Eureka pane: the decrypt command (never the key). Claude Code runs it
+    itself, so no env (beacon's supervisor, hooks, MCP servers, the worker's Bash) holds it."""
+    return apikey.helper()
 
 
 def helper_meta(job, meta, state):
     """`runner.run_claude` / `run_beacon`: meta with `api_key_helper` when the job bills the API and its relay stands
-    (Linux; `state["api"]`, for the runner to stop) or a key can be read (macOS: the read only checks), else the fallback
+    (`state["api"]`, for the runner to stop), else the fallback
     recorded and the meta on the subscription."""
     if meta.get("billing") != API:
         return meta
-    why = ""
-    if keychain():
-        why = "" if read_key() else MISSING
-    else:
-        try:
-            relay = state["api"] = api_relay.Relay(job).start(apiday._ceiling(state["cfg"], meta))
-            return dict(meta, api_key_helper=relay.helper())
-        except api_relay.Trouble as e:
-            why = f"the API relay did not start ({e}): subscription"
-            if str(e) == api_relay.NO_KEY:
-                why = NO_CREDS if apikey.trouble() else MISSING
-    if why:
-        job.update(billing=SUB, billing_why=why)
-        return dict(meta, billing=SUB, billing_why=why)
-    return dict(meta, api_key_helper=key_helper())
+    try:
+        relay = state["api"] = api_relay.Relay(job).start(apiday._ceiling(state["cfg"], meta))
+        return dict(meta, api_key_helper=relay.helper())
+    except api_relay.Trouble as e:
+        why = f"the API relay did not start ({e}): subscription"
+        if str(e) == api_relay.NO_KEY:
+            why = NO_CREDS if apikey.trouble() else MISSING
+    job.update(billing=SUB, billing_why=why)
+    return dict(meta, billing=SUB, billing_why=why)
 
 
 def key_present():
@@ -121,11 +97,6 @@ def untrusted(d):
     """Task data `d` is untrusted work: Mast / --untrusted, --allow-labhand (now or before) or a lab hold."""
     from .runner import LAB_HOLDS
     return bool(d.get("mast") or lab(d) or LAB_HOLDS & set(d.get("holds") or ()))
-
-
-def keychain():
-    """The Keychain keeps the key: macOS, or a test with a fake `security`."""
-    return not proctree._linux() or TEST_SECURITY in os.environ
 
 
 def barred(cfg, src, chrome=None):
@@ -347,20 +318,13 @@ def line(cfg):
 def doctor_row(cfg):
     """("OK" | "WARN" | "INFO", "API billing", detail): on/off, whether a key can be read (never the key), today's jobs."""
     s = summary(cfg, 1)
-    if not keychain():
-        has, line = apikey.state()
-        rest = api_rest.read()
-        bad = not has or (rest and rest["kind"] not in api_rest.DAILY)      # those come back by themselves
-        line += " (a relay beside each job uses it; no worker gets it)" if has else ""
-        return "OK" if not bad else "WARN" if s["on"] else "INFO", "API billing", (
-            f"{'on' if s['on'] else 'off'} (config api_billing) · {line} · today {s['today_jobs']} API job(s), ${s['today_usd']:.2f}"
-            + (f" · {s['rest']}" if s.get("rest") else ""))
-    has = key_present()
-    detail = (f"{'on' if s['on'] else 'off'} (config api_billing) · key in Keychain ({SERVICE}): "
-              f"{'yes' if has else 'no'} · today {s['today_jobs']} API job(s), ${s['today_usd']:.2f}")
-    if not has:
-        detail += f" · store it: {STORE_CMD}"
-    return ("WARN" if s["on"] and not has else "OK"), "API billing", detail
+    has, line = apikey.state()
+    rest = api_rest.read()
+    bad = not has or (rest and rest["kind"] not in api_rest.DAILY)      # those come back by themselves
+    line += " (a relay beside each job uses it; no worker gets it)" if has else ""
+    return "OK" if not bad else "WARN" if s["on"] else "INFO", "API billing", (
+        f"{'on' if s['on'] else 'off'} (config api_billing) · {line} · today {s['today_jobs']} API job(s), ${s['today_usd']:.2f}"
+        + (f" · {s['rest']}" if s.get("rest") else ""))
 
 
 def board(cfg):

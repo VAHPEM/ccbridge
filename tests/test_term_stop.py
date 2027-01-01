@@ -72,7 +72,6 @@ class TestStop(_Stuck, TermBase):
         self.assertEqual(termsess.stop(self.KEY, 2), "stopped")
         self.assertFalse(alive(host), "stop() said stopped while the host lives")
 
-    @unittest.skipUnless(sys.platform.startswith("linux"), "/proc")
     def test_a_killed_host_is_gone_only_when_its_socket_is(self):
         """The kernel takes a killed process's command line about 1 ms before its sockets. A fast `ps` (few processes: a pid namespace) sees
         that moment; here /proc is read directly, which sees it in about half of the rounds."""
@@ -331,7 +330,7 @@ class TestStopApi(_Stuck, ServerBase):
 def ps_failing(with_e):
     """`subprocess.run` where `ps -E` (with_e) or the plain `ps` fails; everything else runs. On Linux, whose tags are
     in /proc: no environment can be looked at."""
-    if with_e and proctree._linux():
+    if with_e:
         return mock.patch.object(procenv, "environs", side_effect=dict.fromkeys)
     real = subprocess.run
 

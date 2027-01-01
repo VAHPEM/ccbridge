@@ -7,14 +7,11 @@ Config `hold_health` maps a hold to its check, run with a `TIMEOUT` s limit and 
 - an argv list: exit 0 = up (own session, kill-tagged; a timeout kills its tree through `proctree.kill_tree`);
 - `{"http": "<url>"}`: urllib GET without proxies, 2xx = up;
 - `{"tcp": "<host>:<port>"}`: a TCP connect = up.
-Defaults when a hold has no entry: `VM_HOLDS` -> `["utmctl", "status", <vm>]` with the VM
-from config `hold_health_vm` (a name, or a {hold: name} map; no name = no check); `ollama` -> GET `OLLAMA_URL`.
-`unchecked(cfg)`: the holds `resources.WELL_KNOWN` names that have no check (`mac-desktop` and
-`desktop`, this machine's own screen, need none), for `doctor`.
+Default of the hold `ollama` without an entry: GET `OLLAMA_URL`.
+`unchecked(cfg)`: the holds `resources.WELL_KNOWN` names that have no check (`desktop`,
+this machine's own screen, needs none), for `doctor`.
 
-Known risk: `utmctl` drives UTM through Apple events. Run from the board's LaunchAgent (or a pane under another
-responsible process) it may fail with OSStatus -1743 (macOS Automation permission, charged to the responsible
-process; it cannot prompt there). The fallback is the `tcp` form on the VM's SSH port, e.g.
+A lab machine: the `tcp` form on its SSH port, e.g.
 `"hold_health": {"kali": {"tcp": "192.168.64.5:22"}}`. Standard library only."""
 import os
 import socket
@@ -25,17 +22,8 @@ import urllib.request
 from . import proctree, resources
 
 TIMEOUT = 10.0
-UTMCTL = "utmctl"
-VM_HOLDS = ("utm", "kali", "windows-desktop", "ubuntu-desktop")
 OLLAMA_URL = "http://127.0.0.1:11434/api/tags"
-NO_CHECK_NEEDED = (resources.MAC, "desktop")     # this machine's own screen: there when ccbridge runs
-
-
-def _vm(hold, cfg):
-    vm = cfg.get("hold_health_vm")
-    if isinstance(vm, dict):
-        vm = vm.get(hold)
-    return vm if isinstance(vm, str) and vm.strip() else None
+NO_CHECK_NEEDED = ("desktop",)     # this machine's own screen: there when ccbridge runs
 
 
 def spec_for(hold, cfg):
@@ -44,9 +32,6 @@ def spec_for(hold, cfg):
     conf = cfg.get("hold_health")
     if isinstance(conf, dict) and hold in conf:
         return conf[hold]
-    if hold in VM_HOLDS:
-        vm = _vm(hold, cfg)
-        return [UTMCTL, "status", vm] if vm else None
     if hold == "ollama":
         return {"http": OLLAMA_URL}
     return None
@@ -113,5 +98,5 @@ def check(hold, cfg):
 
 
 def unchecked(cfg):
-    """Holds ccbridge knows (`resources.WELL_KNOWN`) without a check, sorted; `mac-desktop` and `desktop` need none."""
+    """Holds ccbridge knows (`resources.WELL_KNOWN`) without a check, sorted; `desktop` needs none."""
     return sorted(h for h in resources.WELL_KNOWN if h not in NO_CHECK_NEEDED and spec_for(h, cfg) is None)

@@ -94,7 +94,7 @@ def test_pgstore_off_no_other_module_uses_the_store():
         "store_usage",
     }
     found = set()
-    for f in os.listdir(d) + ["macos/" + x for x in os.listdir(os.path.join(d, "macos"))]:
+    for f in os.listdir(d):
         if f.endswith(".py"):
             with open(os.path.join(d, f), encoding="utf-8") as fh:
                 tree = ast.parse(fh.read())
@@ -137,7 +137,6 @@ def test_pgstore_off_no_other_module_uses_the_store():
         "jobs.py",
         "jobstray.py",
         "jobtokens.py",
-        "launchlog.py",
         "localmodel.py",
         "logs.py",
         "logwho.py",

@@ -85,12 +85,12 @@ def job_linked(plain, start=None):
 
 def _linked(plain, is_top, start=None):
     """True when this process descends from a live job runner (`is_top`: its command line test; any home) by a link that
-    needs no environment (P10: macOS `ps -E` / KERN_PROCARGS2 hide the environment of platform binaries such as /bin/sh,
+    needs no environment (P10: a process can hide its environment,
     so a kill-tagged `sh` shows no tag): a process on the ppid chain from `start` (default: our parent) is a job runner
     (by its command line), or our session / process group, or a chain process's group, is led by a runner or a runner's
     child (`runner.py` starts the child with `start_new_session`; a process that left the chain by a double fork keeps
     that session and group unless it calls setsid). `plain`: {pid: (ppid, pgid, start, command)} of a `ps` without -E.
-    Limit: a fully detached daemon (setsid + reparented to launchd + `env -i`) keeps no link."""
+    Limit: a fully detached daemon (setsid + reparented to pid 1 or a subreaper + `env -i`) keeps no link."""
 
     def runner(p):
         return p in plain and is_top(plain[p][3])
@@ -140,7 +140,7 @@ def pane_host_ancestor(snapshot=None):
     chain (one `ps` snapshot; the host's start time checked against its pane's state.json). None when any process on
     the chain, the host included, carries a kill tag other than that host's own: a worker job's claude and the job's
     other children carry their job's tag, and a real host carries none (`termsess.start` drops it). A worker job
-    never has a real pane host as an ancestor (hosts are double-forked: their parent is launchd)."""
+    never has a real pane host as an ancestor (hosts are double-forked: their parent is pid 1 or a subreaper)."""
     from . import proctree
     hosts = _known_pane_hosts()
     if not hosts:
@@ -296,10 +296,9 @@ def init_steps(bpy, run, checklist, workdir, title, mode, sets, defaults=()):
 
 
 def board_open(cfg, task):
-    """The command that shows a task or plan (a `tasks.Task` or its id) in the app: `ccbridge app open ID`. A system
-    without the app: the one that prints it."""
+    """The command that shows a task or plan (a `tasks.Task` or its id) in the app: `ccbridge app open ID`."""
     tid = task if isinstance(task, str) else task.id
-    return shlex.join(["ccbridge", "app", "open", tid] if proctree._linux() else ["ccbridge", "task", "show", tid])
+    return shlex.join(["ccbridge", "app", "open", tid])
 
 
 def write_graph(cfg, t):
@@ -321,18 +320,10 @@ def write_graph(cfg, t):
     return board_open(cfg, t)
 
 
-def refuse_mac_access(allow_mac):
-    """`--allow-mac` is a Mac's own desktop: on Linux refused before anything is made. -> it as a bool."""
-    if allow_mac and proctree._linux():
-        raise OrchestratorError("refused: --allow-mac is Mac only (the labhand-mac desktop tools)")
-    return bool(allow_mac)
-
-
-def setup_step(bpy, project, allow_labhand, allow_mac=False):
-    """beacon's setup-project; `--allow-labhand` (the lab VMs) and `--allow-mac` (the labhand-mac server: this
-    Mac's own desktop) are independent of each other."""
+def setup_step(bpy, project, allow_labhand):
+    """beacon's setup-project; `--allow-labhand`: with the lab VMs."""
     cmd = [bpy, "-m", "beacon", "setup-project", project, "--python", bpy, "--mcp-python", bpy]
-    return cmd + (["--allow-labhand"] if allow_labhand else []) + (["--allow-mac"] if allow_mac else [])
+    return cmd + (["--allow-labhand"] if allow_labhand else [])
 
 
 def ledger_state(cfg, t):

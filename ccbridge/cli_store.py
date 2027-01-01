@@ -127,7 +127,7 @@ def install_programs(dest):
                 raise store.StoreError(f"copying PostgreSQL's programs failed: {_last(p.stderr.decode(errors='replace'))}")
             tar.seek(0)
             with tarfile.open(fileobj=tar) as t:
-                t.extractall(new, **({"filter": "data"} if hasattr(tarfile, "data_filter") else {}))
+                t.extractall(new, filter="data")
         try:
             os.rename(new, dest)
         except OSError:
@@ -227,8 +227,6 @@ def make_cluster(stack, passwords):
 def cmd_setup(args):
     from . import store_backup
     stack = os.path.realpath(os.path.expanduser(args.dir))
-    if not sys.platform.startswith("linux"):
-        raise store.StoreError("the store's server runs on Linux; this machine uses files (config store=off)")
     if len(os.path.join(stack, "run", ".s.PGSQL.5432")) > 100:
         raise store.StoreError(f"{stack} is too long a path for a socket")
     d = config.refuse_forbidden_home("the store's settings", store.StoreError) / "store"

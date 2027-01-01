@@ -1,13 +1,12 @@
 # -*- coding: utf-8 -*-
-"""Pytest plugin (`tests/conftest.py` loads it): no test reaches a real Terminal window or the real claude.
+"""Pytest plugin (`tests/conftest.py` loads it): no test reaches the real desktop, systemd or claude.
 
-ccbridge opens Terminal with `open -g -a Terminal <home>/ccbridge.terminal` (winstart.open_window) and talks
-to it with `osascript` (windows.osascript, the runner's notification), always by name through PATH. This plugin puts
+ccbridge sends a notification with `notify-send` (a silent shim) and asks systemd with `systemctl`, `systemd-run`, `loginctl` and
+`busctl`, always by name through PATH. This plugin puts
 `tests/no_terminal_bin/` first on this process's PATH, so every child a test starts from `os.environ` (and every
 child of those) finds the shims there instead: they exit 1 without doing anything and append the call to
 `$CCBRIDGE_TEST_TERMINAL_LOG`. Each test gets a log of its own; a test whose log is not empty fails at teardown,
-naming the calls (a test that wants a window path passes its own `opener` / patches `windows.osascript`). Each test
-also runs with CCBRIDGE_NO_NOTIFY=1 in os.environ (a runner spawned in-process notified Ve's desktop before).
+naming the calls (a test that wants one sets a fake).
 
 `claude` has a shim there too: `cli_base.find_claude` takes the first on PATH, so a pane or a job whose test set no fake
 (`CCBRIDGE_CLAUDE`) gets the shim, never the user's Claude Code, and the test fails the same way
@@ -47,9 +46,6 @@ def _no_real_terminal(monkeypatch):
     fd, log = tempfile.mkstemp(prefix="terminal-", suffix=".log", dir=tmp_owner.run_folder())      # a killed run's goes too
     os.close(fd)
     monkeypatch.setenv(LOG_ENV, log)
-    # a runner a test spawns in this process (jobs.spawn_runner) reads os.environ, not Base's env: no notification
-    # (`osascript display notification`) from it either, as from the subprocesses Base starts
-    monkeypatch.setenv("CCBRIDGE_NO_NOTIFY", "1")
     try:
         yield log
         reached = calls(log)
@@ -59,5 +55,5 @@ def _no_real_terminal(monkeypatch):
         except OSError:
             pass
     if reached:
-        pytest.fail("the test reached osascript / open / claude (a real Terminal window or session outside the suite): "
+        pytest.fail("the test reached a real program (the desktop, systemd or claude outside the suite): "
                     + "; ".join(reached[:5]), pytrace=False)

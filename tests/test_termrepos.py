@@ -17,7 +17,7 @@ from unittest import mock
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "tests"))
-from ccbridge import (config, jobs, ptyhost, tasks, termdelete, termlaunch, termproject, termrename, termrepos,  # noqa: E402
+from ccbridge import (config, jobs, ptyhost, tasks, termlaunch, termproject, termrename, termrepos,  # noqa: E402
                       termalias, termsess, webparts, webread, webruns, webterm)
 import tmp_owner  # noqa: E402
 from term_helpers import key_of, sh, wait_until  # noqa: E402
@@ -305,8 +305,7 @@ class TestTermreposRename(Base):
         dst = proj / termproject.key(str(self.work / "p"))
         dst.mkdir()
         (dst / "b.jsonl").write_text("b")
-        with mock.patch.object(termdelete, "finder_trash", side_effect=termdelete.FinderRefused("test: no Finder")):
-            termrepos.rename(self.old, "p", detach=False)      # the old folder goes to the temporary HOME's ~/.Trash
+        termrepos.rename(self.old, "p", detach=False)          # the old folder goes to the temporary HOME's Trash
         self.assertEqual(sorted(x.name for x in dst.iterdir()), ["a.jsonl", "b.jsonl"])
 
     def test_termrepos_rename_moves_conversation_of_registered_symlink_path(self):

@@ -12,8 +12,6 @@ from testenv_world import ENV, ROOT, World, git, write  # noqa: E402
 
 from ccbridge import harness, testenv, testenv_files as files  # noqa: E402
 
-LINUX = pytest.mark.skipif(not sys.platform.startswith("linux"), reason="`ccbridge test` runs on Linux only")
-
 
 @pytest.fixture
 def tree(tmp_path):
@@ -203,7 +201,6 @@ def test_env_files_names_cannot_fake_a_line(tree):
     assert files.shown("tệp.py") == "tệp.py"
 
 
-@LINUX
 def test_env_files_the_snapshot_is_a_repository_of_one_commit(tree):
     write(tree / ".gitignore", "*.log\n")
     write(tree / "kept.log", "tracked although ignored\n")
@@ -224,7 +221,6 @@ def test_env_files_the_snapshot_is_a_repository_of_one_commit(tree):
     assert modes == {0o055}, "another user in the container can read it"
 
 
-@LINUX
 def test_env_files_left_out_new_files_are_named_last(tmp_path):
     w = World(tmp_path)
     write(w.repo / "notes.txt", "x\n")

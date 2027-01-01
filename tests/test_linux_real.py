@@ -24,7 +24,6 @@ from test_repo_forget import ForgetBase  # noqa: E402
 
 from ccbridge import jobs, procenv, proctree, stopall_bg, termdelete, termforget, termsess  # noqa: E402
 
-pytestmark = pytest.mark.skipif(not sys.platform.startswith("linux"), reason="needs a Linux kernel")
 LIMIT = 60
 
 # What a process is to ccbridge, as one JSON line appended to argv[2]: may it run the orchestrator's commands, and who

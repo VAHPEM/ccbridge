@@ -77,9 +77,6 @@ class NoProcesses:
     def ps(self, env=True):
         return {}
 
-    def launchctl(self, args):
-        return (0, "", "") if list(args) == ["list"] else (None, "", "none here")
-
     def __getattr__(self, name):
         def none(*a, **k):
             return None

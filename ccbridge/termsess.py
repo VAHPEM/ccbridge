@@ -37,7 +37,7 @@ from . import config, eureka_ids, proctree, ptyhost, termclose, termframe, termr
 
 PANES = range(8)                   # pane 0 the shell, 1-6 Claude Code, 7 the Eureka orchestrator
 EUREKA_PANE = 7                    # one per repo (its dir is pane_path(key, 7)); docs/design/EUREKA.md "Pane plan"
-SOCK_MAX = 103                     # macOS sun_path: 104 bytes with the terminating NUL
+SOCK_MAX = 103                     # below Linux's limit for sun_path: 108 bytes with the terminating NUL
 START_WAIT = 10.0
 STOP_WAIT = 15.0
 TERM_WAIT = 5.0                    # stop: then SIGTERM to the host, then (KILL_WAIT) SIGKILL to its tree
@@ -91,7 +91,7 @@ def pane_dir(key, pane):
 def sock_path(d):
     p = str(Path(d) / "s")
     if len(p.encode()) > SOCK_MAX:
-        raise TermError(f"socket path too long for macOS ({len(p.encode())} > {SOCK_MAX} bytes): {p}")
+        raise TermError(f"socket path too long ({len(p.encode())} > {SOCK_MAX} bytes): {p}")
     return p
 
 

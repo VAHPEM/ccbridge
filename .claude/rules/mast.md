@@ -20,7 +20,7 @@ paths:
 # Mast, untrusted work, plugins
 - **Untrusted work gets Mast** (lab tools / hold, `--untrusted`); out only by `--no-mast --why`; plugin absent or broken:
   the start is refused (fail closed).
-- **Plugins** (`ccbridge-mast`, `ccbridge-tokaudit`: repositories beside this one): stdlib, Python 3.9, loaded only from
+- **Plugins** (`ccbridge-mast`, `ccbridge-tokaudit`: repositories beside this one): stdlib, Python 3.12, loaded only from
   config `plugins`; a core API change bumps `API_VERSION`.
 - **Free lab mode needs every machine of the lab's network** (`resources.LAB_MACHINES`): `asked` adds the third hold to the
   old pair, `reach` keeps the machines and `utm` from everybody else meanwhile, `claims` counts lab

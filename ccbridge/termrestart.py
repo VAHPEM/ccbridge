@@ -134,7 +134,7 @@ def page_stop(key, pane):
 
 def page_start(key, repo, pane, fresh=False):
     """The page's Start of pane 0-6 (also a repo's open, the second half of its Restart): a conversation that goes on
-    gets the boot restore's message when the Mac's restart ended it, the re-arm one when a stop ended its watch."""
+    gets the boot restore's message when the machine's restart ended it, the re-arm one when a stop ended its watch."""
     if fresh or termsess.kind(pane) != "claude":
         return termsess.start(key, repo, pane, fresh=fresh)
     note, what = termrecord.page_catch_up(key, pane)                                          # before the start

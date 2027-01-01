@@ -15,7 +15,6 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "tests"))
 from ccbridge import cli, jobs, termdelete, termforget, termrepos  # noqa: E402
-from mac_only import mac_branch  # noqa: E402
 from test_termrepos import Base  # noqa: E402
 
 
@@ -55,7 +54,7 @@ class ForgetBase(Base):
 
     def snapshot(self):
         out = []
-        for root in (self.home / "tasks", self.home / "jobs", self.runs, self.wts, self.t / ".Trash"):
+        for root in (self.home / "tasks", self.home / "jobs", self.runs, self.wts, self.t / ".local/share/Trash/files"):
             for dp, dn, fn in os.walk(root):
                 out += [os.path.join(dp, x) for x in dn + fn]
         return sorted(out)
@@ -70,7 +69,6 @@ class ForgetBase(Base):
         return rc, out.getvalue(), err.getvalue()
 
 
-@mac_branch(termforget)
 class TestRepoForget(ForgetBase):
     def other_job(self, jid="j-other", task="t-other"):
         j = self.home / "jobs" / jid
@@ -126,7 +124,7 @@ class TestRepoForget(ForgetBase):
         r = termforget.forget(self.gone, confirm_name="gone-repo")
         self.assertEqual((r["name"], r["path"], r["moved"]), ("gone-repo", self.gone, 8))   # 2 x (dossier, run, job, wt)
         dest = Path(r["trashed_to"])
-        self.assertEqual(dest.parent, self.t / ".Trash")
+        self.assertEqual(dest.parent, self.t / ".local/share/Trash/files")
         self.assertRegex(dest.name, r"^ccbridge history gone-repo \d{4}-\d\d-\d\d \d\d\.\d\d\.\d\d(-\d+)?$")
         for tid in ("t-1", "t-2"):
             self.assertTrue((dest / "tasks" / tid / "task.json").is_file())
@@ -152,8 +150,11 @@ class TestRepoForget(ForgetBase):
         self.dossier("t-1")
         with mock.patch("time.strftime", lambda f, *x: "2026-12-06 10.00.00" if "%Y" in f else "x"):
             Path(a).rename(Path(a).parent / "ccbridge history gone-repo 2026-12-06 10.00.00")
+            (Path(a).parent.parent / "info" / f"{Path(a).name}.trashinfo").rename(
+                Path(a).parent.parent / "info" / "ccbridge history gone-repo 2026-12-06 10.00.00.trashinfo")
             b = termforget.forget(self.gone, confirm_name="gone-repo")["trashed_to"]
-        self.assertTrue(b.endswith("10.00.00-1"), b)
+        self.assertNotEqual(b, str(Path(a).parent / "ccbridge history gone-repo 2026-12-06 10.00.00"))
+        self.assertTrue(Path(b).is_dir(), b)
 
     def test_forget_refusals_move_nothing(self):
         self.dossier("t-1")
@@ -206,7 +207,7 @@ class TestRepoForget(ForgetBase):
             with self.assertRaisesRegex(ValueError, "partly failed"):
                 termforget.forget(self.gone, confirm_name="gone-repo")
         self.assertTrue((self.home / "jobs" / "j-t-1" / "meta.json").is_file())    # still in place
-        dest = next((self.t / ".Trash").iterdir())
+        dest = next((self.t / ".local/share/Trash/files").iterdir())
         man = json.loads((dest / "manifest.json").read_text())
         self.assertEqual((len(man["moved"]), len(man["failed"])), (3, 1))
 
@@ -217,7 +218,7 @@ class TestRepoForget(ForgetBase):
         self.assertEqual((pv["name"], pv["unlisted"], pv["refusal"], pv["history"]),
                          ("gone-repo", "missing", None, {"tasks": 1, "open": 0}))
         self.assertEqual(self.snapshot(), before)
-        self.assertFalse((self.t / ".Trash").exists())
+        self.assertFalse((self.t / ".local/share/Trash/files").exists())
 
     def test_forget_cli_preview_and_confirm(self):
         self.dossier("t-1")
@@ -282,7 +283,6 @@ class TestRepoDeleteHistory(ForgetBase):
 
     def test_delete_history_cli_prints_it(self):
         self.dossier("t-1", repo=self.path)
-        with mock.patch.object(termdelete, "finder_trash", side_effect=termdelete.FinderRefused("no")):
-            rc, out, err = self.run_cli("repo", "delete", self.path, "--confirm", "new-repository")
+        rc, out, err = self.run_cli("repo", "delete", self.path, "--confirm", "new-repository")
         self.assertEqual(rc, 0, err)
         self.assertIn("task history moved to", out)

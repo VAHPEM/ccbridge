@@ -1,12 +1,10 @@
 # -*- coding: utf-8 -*-
-"""What ccbridge's Mac-only code does on Linux: a clear refusal or a quiet no-op, never a traceback and never a start of
-a Mac program. Linux is simulated (`sys.platform` patched, a fake /proc); on a real Linux the same tests run as they are."""
+"""What ccbridge asks of the system it runs on: /proc, the Trash, the shell, system folders, bubblewrap (a fake /proc)."""
 import contextlib
 import errno
 import io
 import json
 import os
-import subprocess
 import sys
 import tempfile
 import time
@@ -19,18 +17,12 @@ from urllib.parse import unquote
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from ccbridge import (billing, boardserver, bootinfo, cli, cli_autostart, cli_jobs,  # noqa: E402
-                      jobstray, orch_base, orch_tasks, proctree, reqbg_bwrap, reqbg_proc, runner, stopall_bg, stopall_vms,
-                      termdelete, termforget, termguard, termlaunch, termnotify, termproject, termrepos,
-                      view)
-from ccbridge.macos import keepawake, windows  # noqa: E402
-
-MAC_PROGRAMS = {"osascript", "open", "launchctl", "sandbox-exec", "utmctl", "sysctl", "caffeinate", "defaults",
-                "security", "lsof"}
+from ccbridge import (cli, cli_autostart, jobstray, proctree, reqbg_bwrap, reqbg_proc, stopall_bg,  # noqa: E402
+                      termdelete, termforget, termguard, termlaunch, termnotify, termproject, termrepos)
 
 
 class Base(unittest.TestCase):
-    """Linux, a home of its own, and a `subprocess` in which the Mac's programs are missing; each try is recorded."""
+    """A home of its own and an empty /proc."""
 
     def setUp(self):
         tmp = tempfile.TemporaryDirectory(prefix="ccb-linux-")
@@ -40,33 +32,17 @@ class Base(unittest.TestCase):
         self.home.mkdir()
         self.proc = self.tmp / "proc"
         self.proc.mkdir()
-        self.patch(sys, "platform", "linux")
         self.patch(proctree, "PROC", str(self.proc))
         env = mock.patch.dict(os.environ, {"HOME": str(self.home), "CCBRIDGE_HOME": str(self.home / ".ccbridge")})
         env.start()
         self.addCleanup(env.stop)
-        for k in ("XDG_DATA_HOME", "CCBRIDGE_LAUNCHCTL", "SHELL"):
+        for k in ("XDG_DATA_HOME", "SHELL"):
             os.environ.pop(k, None)
-        self.tried = []
-        real = subprocess.Popen
-        case = self
-
-        class Popen(real):
-            def __init__(self, argv, *a, **kw):
-                prog = os.path.basename(argv[0] if isinstance(argv, (list, tuple)) else str(argv).split()[0])
-                if prog in MAC_PROGRAMS:
-                    case.tried.append(prog)
-                    raise FileNotFoundError(errno.ENOENT, os.strerror(errno.ENOENT), prog)
-                super().__init__(argv, *a, **kw)
-        self.patch(subprocess, "Popen", Popen)
 
     def patch(self, obj, name, value):
         p = mock.patch.object(obj, name, value)
         p.start()
         self.addCleanup(p.stop)
-
-    def nothing_tried(self):
-        self.assertEqual(self.tried, [], "a Mac program was started")
 
     def said(self, fn, *a):
         out, err = io.StringIO(), io.StringIO()
@@ -83,42 +59,12 @@ class TestQuiet(Base):
         self.assertEqual(rc, 0)
         self.assertIn("the user's systemd does not answer", out)
         self.assertNotIn("plist:", out)
-        self.nothing_tried()
-
-    def test_the_board_starts_without_launchd(self):
-        target, why = boardserver.agent_target({"beacon_runs": "~/x"})
-        self.assertIsNone(target)
-        self.assertIn("systemd service ccbridge-board.service not installed", why)
-
-    def test_notices_windows_and_keepawake_do_nothing(self):
-        termnotify.osascript(termnotify.argv("x"))
-        runner.notify({"notify": True}, "t", "m")
-        self.assertEqual(view.open_window(None), (False, "not macOS"))
-        self.assertFalse(windows.in_terminal())
-        self.assertIn("only on macOS", windows.cleanup()["skipped"])
-        r = keepawake.Round(is_busy=lambda: True, want=lambda: True)
-        self.assertEqual((r.round(), r.child), (False, None))
-        self.nothing_tried()
 
     def test_a_notice_still_goes_to_the_phone(self):
         sent = []
         self.patch(termnotify.ntfy, "notify", lambda msg: sent.append(msg))
-        termnotify.post(termnotify.osascript, "pane 2 waits")
+        termnotify.post(termnotify.send, "pane 2 waits")
         self.assertEqual(sent, ["pane 2 waits"])
-        self.nothing_tried()
-
-    def test_no_keychain_no_utm(self):
-        os.environ.pop(billing.TEST_SECURITY, None)
-        self.assertIsNone(billing.read_key())
-        self.patch(stopall_vms.shutil, "which", lambda *a, **k: None)
-        self.patch(stopall_vms, "UTMCTL_APP", str(self.tmp / "no-utmctl"))
-        self.assertEqual(stopall_vms.live_vms({}), [])
-
-    def test_restart_facts_without_the_macs_files(self):
-        self.patch(bootinfo, "LAST", str(self.tmp / "no-last"))
-        self.patch(bootinfo, "DIAG_DIR", str(self.tmp / "no-reports"))
-        self.assertEqual(bootinfo.last_unclean(time.time())[0], None)
-        self.assertEqual(bootinfo.reset_reports(0, time.time()), [])
 
     def test_the_shell_pane_has_a_shell_linux_has(self):
         self.patch(termlaunch, "_check", lambda repo, pane: str(self.tmp))
@@ -130,25 +76,6 @@ class TestRefused(Base):
         self.patch(reqbg_bwrap, "BWRAP", str(self.tmp / "no-bwrap"))
         with self.assertRaisesRegex(RuntimeError, "only in its sandbox: sudo apt install bubblewrap"):
             reqbg_proc.preflight(str(self.home))
-        self.nothing_tried()
-
-    def test_mac_desktop_access(self):
-        self.patch(orch_tasks, "refuse_inside_worker", lambda: None)
-        self.patch(orch_tasks.stopall, "refuse", lambda: None)
-        with self.assertRaisesRegex(orch_base.OrchestratorError, "--allow-mac is Mac only"):
-            orch_tasks.create_task({}, str(self.tmp), "t", "spec", "P1: x", allow_mac=True, no_ab=True)
-        self.assertFalse((self.home / ".ccbridge").exists(), "nothing was made")
-        orch_base.refuse_mac_access(False)
-
-    def test_mac_desktop_access_of_a_beacon_job(self):
-        self.patch(cli_jobs.orchestrator, "beacon_paths", lambda cfg: (str(self.tmp / "b"), "py"))
-        (self.tmp / "list.md").write_text("- [ ] P1 x\n")
-        project = self.tmp / "project"
-        project.mkdir()
-        args = SimpleNamespace(cwd=str(project), permission_mode="auto", run=None, checklist=str(self.tmp / "list.md"),
-                               title="x", model="opus", model_why="a test of the refusal", allow_labhand=False, allow_mac=True)
-        with self.assertRaisesRegex(orch_base.OrchestratorError, "--allow-mac is Mac only"):
-            cli_jobs.cmd_beacon(args)
 
     def test_system_folders_are_this_systems(self):
         for d in ("/", "/home", "/etc", "/usr", str(self.home), str(self.home / ".config"),
@@ -159,12 +86,10 @@ class TestRefused(Base):
         if os.path.isdir(users):
             self.assertIn("a user's home folder", termguard.path_refusal(os.path.join(users, "another-user")))
             self.assertIsNone(termguard.path_refusal(os.path.join(users, "another-user", "project")))
-            with mock.patch.object(sys, "platform", "darwin"):
-                self.assertIsNone(termguard.path_refusal(os.path.join(users, "another-user")), "macOS: as before")
 
 
 class TestProcesses(Base):
-    """`lsof` and launchd: /proc, and no job at all."""
+    """What a process has open and where it runs: from /proc."""
 
     def process(self, pid, cwd, out=None):
         d = self.proc / str(pid)
@@ -181,7 +106,6 @@ class TestProcesses(Base):
         osl = stopall_bg.OS()
         self.assertEqual(osl.files(41), {"cwd": str(self.tmp), "1": str(log)})
         self.assertEqual(osl.files(42), {}, "gone")
-        self.nothing_tried()
 
     def test_folders_of_processes(self):
         self.process(41, self.tmp)
@@ -192,15 +116,6 @@ class TestProcesses(Base):
         self.assertEqual(jobstray.cwds([42, 99]), {42: str(self.home)})
         self.patch(proctree, "PROC", str(self.tmp / "none"))
         self.assertEqual(jobstray.cwds(), {})
-        self.nothing_tried()
-
-    def test_no_launchd_jobs(self):
-        osl = stopall_bg.OS()
-        self.assertEqual(osl.launchctl(["list"]), (0, "", ""))
-        rc, _, why = osl.launchctl(["remove", "x"])
-        self.assertEqual((rc, why), (None, "no launchd on Linux"))
-        self.assertEqual(stopall_bg.find_launchd({}, []), [])
-        self.nothing_tried()
 
 
 class TestNamesThatAreNotUtf8(unittest.TestCase):
@@ -263,7 +178,6 @@ class TestTrash(Base):
         info = self.info(self.repo.name)
         self.assertEqual(unquote(info["Path"]), str(self.repo))
         time.strptime(info["DeletionDate"], "%Y-%m-%dT%H:%M:%S")
-        self.nothing_tried()
 
     def test_the_same_name_again_never_replaces(self):
         first = termdelete.trash(str(self.repo))
@@ -304,8 +218,6 @@ class TestTrash(Base):
         self.assertIn("holds the Trash", termguard.path_refusal(str(self.repo)))
         self.assertIn("holds the Trash", termdelete.refusal(str(self.repo)))
         self.assertEqual(os.listdir(self.repo), ["a.txt"])
-        with mock.patch.object(sys, "platform", "darwin"):
-            self.assertIsNone(termguard.path_refusal(str(self.repo)))
         del os.environ["XDG_DATA_HOME"]
         self.bin.mkdir(parents=True)
         (self.bin / "files").symlink_to(self.repo / "bin")
@@ -333,7 +245,6 @@ class TestTrash(Base):
 
 class TestTranscripts(Base):
     def test_a_stat_without_lock_flags(self):
-        self.assertEqual(termproject._flags(SimpleNamespace(st_mode=0)), 0)
         a, b = self.tmp / "a.jsonl", self.tmp / "b.jsonl"
         a.write_text(json.dumps({"n": 1}) + "\n")
         real = os.lstat

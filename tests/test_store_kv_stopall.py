@@ -8,11 +8,12 @@ from test_stopall import *  # noqa: F401,F403
 from test_stopall_bg import *  # noqa: F401,F403
 from test_stopall_safe import *  # noqa: F401,F403
 from test_stopall import env  # noqa: F401
-from test_stopall_bg import _mac_table  # noqa: F401  (its table is a Mac's)
 
 
 del test_stop_all_merge_kills_suite_descendants  # noqa: F821 - with the store the suite runs in the box, which this one looks into from outside
 del test_stop_all_merge_kills_only_the_suite  # noqa: F821 - it reads suite.json; the same with the row: test_store_merge_read
+
+del test_stopall_restart_preview_names_merge_runner  # noqa: F821 - it fakes the queue's files; the queue's rows: test_store_merge_read
 
 
 @pytest.fixture(autouse=True)
@@ -32,7 +33,7 @@ import types  # noqa: E402
 import subprocess  # noqa: E402
 import sys  # noqa: E402
 
-from ccbridge import (config, eureka_store, jobs, launchlog, orch_reqbg, pause, pause_step, reqbg_proc, reqbg_stopall, stopall, stopall_bg, stopall_items,  # noqa: E402
+from ccbridge import (config, eureka_store, jobs, orch_reqbg, pause, pause_step, reqbg_proc, reqbg_stopall, stopall, stopall_bg, stopall_items,  # noqa: E402
                       stopall_parts as sp, store, store_kv, tasks)
 from ccbridge.orch_base import OrchestratorError  # noqa: E402
 from run_sandbox import run_sandbox  # noqa: E402
@@ -46,7 +47,7 @@ BG = {"kind": "proc", "pid": 4194001, "start": T0, "argv": ["/usr/bin/train", "s
 class Parts(FakeParts):  # noqa: F405
     """Each item runs until it is stopped, and stands still until it is started."""
     def __init__(self):
-        super().__init__(found={"jobs": [{"job": "j1", "task": "t1"}, {"job": "j2", "task": "t2"}], "panes": [], "merge": [], "vms": ["kali"],
+        super().__init__(found={"jobs": [{"job": "j1", "task": "t1"}, {"job": "j2", "task": "t2"}], "panes": [], "merge": [],
                                 "bg": [dict(BG)]})
         self.hook = lambda: None
 
@@ -58,7 +59,7 @@ class Parts(FakeParts):  # noqa: F405
         return got, []
 
     def plan(self, d, cfg):
-        return [(k, {"name": x} if k == "vms" else dict(x)) for k in ("vms", "jobs", "bg") for x in d["stopped"][k]], []
+        return [(k, dict(x)) for k in ("jobs", "bg") for x in d["stopped"][k]], []
 
 
 @pytest.fixture
@@ -77,7 +78,7 @@ def started(p):
     return sorted(stopall._key(x) for _k, x, _s, _t in p.starts)
 
 
-ALL = sorted(['"kali"', '"j1"', '"j2"', stopall._key(BG)])
+ALL = sorted(['"j1"', '"j2"', stopall._key(BG)])
 
 
 def test_stop_all_without_the_server_forgets_nothing_and_restart_all_needs_it(p):
@@ -86,7 +87,7 @@ def test_stop_all_without_the_server_forgets_nothing_and_restart_all_needs_it(p)
         assert sorted(p.stops) == ALL and len(res["stopped"]["jobs"]) == 2
         assert res["errors"] == [] and [store_both.whose() in x for x in res["warnings"]] == [True]
         d = stopall.read()
-        assert d["state"] == "stopped" and d["down"] and [len(d["stopped"][k]) for k in ("jobs", "vms", "bg")] == [2, 1, 1]
+        assert d["state"] == "stopped" and d["down"] and [len(d["stopped"][k]) for k in ("jobs", "bg")] == [2, 1]
         [f] = p.waits()
         assert stat.S_IMODE(f.stat().st_mode) == 0o600
         for dry in (True, False):
@@ -125,7 +126,7 @@ def test_restart_all_the_server_goes_in_the_middle_nothing_starts_twice(p):
         return got
     p.start = start
     res = stopall.restart_all("cli")
-    assert len(p.starts) == 2 and len(res["skipped"]) == 2 and "the store is down" in res["skipped"][0]["why"]
+    assert len(p.starts) == 2 and len(res["skipped"]) == 1 and "the store is down" in res["skipped"][0]["why"]
     away.__exit__(None, None, None)
     stopall.restart_all("cli")
     assert started(p) == ALL and not any(stopall.read()["stopped"].values())
@@ -144,7 +145,7 @@ def test_stop_all_the_answer_to_a_commit_is_lost(p, at, mode, saved):
         stopall.stop_all("cli", mode=mode)
         assert lost and sorted(p.stops) == ALL and stopall.stopped() and len(p.waits()) == 1
     d = stopall.read()
-    assert d["state"] == "stopped" and [len(d["stopped"][k]) for k in ("jobs", "vms", "bg")] == [2, 1, 1]
+    assert d["state"] == "stopped" and [len(d["stopped"][k]) for k in ("jobs", "bg")] == [2, 1]
     stopall.restart_all("cli")
     assert started(p) == ALL and not stopall.stopped() and p.waits() == [] and "safe" not in store_both.doc(stopall.path())
     stopall.restart_all("cli")
@@ -188,7 +189,7 @@ def test_stop_all_stops_with_an_unreadable_waiting_file(p):
     f.write_text("")
     p.stops, p.found = [], {**Parts().found, "jobs": []}
     res = stopall.stop_all("cli", mode="now")
-    assert len(p.stops) == 2 and f.name + ".corrupt" in res["errors"][0]
+    assert len(p.stops) == 1 and f.name + ".corrupt" in res["errors"][0]
     assert not f.exists() and stopall.read()["state"] == "stopped"
 
 
@@ -205,7 +206,7 @@ def test_a_stop_all_that_waited_joins_what_was_stopped_meanwhile(p):
     d = stopall.read()
     assert d["state"] == "stopped" and sorted(x["job"] for x in d["stopped"]["jobs"]) == ["j1", "j2", "j3"] and len(d["stopped"]["bg"]) == 1
     stopall.restart_all("cli")
-    assert len(p.starts) == 5 and len(set(started(p))) == 5
+    assert len(p.starts) == 4 and len(set(started(p))) == 4
 
 
 def test_environment_argv_and_folders_are_in_no_row_event_or_log(p, env):  # noqa: F811
@@ -264,7 +265,6 @@ def test_a_req_s_run_stops_without_the_server_and_starts_again_once(bgenv, on, t
         assert x["run"] == "pipe" and x["kind"] == "reqbg"
         assert reqbg_stopall.stop(x) is not None
         assert wait_for(lambda: reqbg_proc.look(rec) == "gone")
-    monkeypatch.setattr(launchlog, "notrec", lambda h: [])
     assert reqbg_stopall.start(x, config.load(), "cli", "now")[0] == "started"
     now = eureka_store.read_bg(rid)["pipe"]
     assert now["state"] == "running" and now["pid"] != rec["pid"]

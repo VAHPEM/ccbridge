@@ -1,12 +1,11 @@
 # -*- coding: utf-8 -*-
 """Path and owner guards of the Terminal repos' delete / rename (review R3 F1, F2, F5, F6, F9).
 
-APFS is case- and normalisation-insensitive while `os.path.realpath` keeps a path as typed, so "is", "lies inside"
+A file system may ignore case while `os.path.realpath` keeps a path as typed, so "is", "lies inside"
 and "contains" compare identities ((st_dev, st_ino) of the path and of each ancestor), with the string compare of the
 real paths as the fast path (`inside`). `protected()`: what a delete must neither be, contain, nor lie inside
 (ccbridge's own checkout / state, its frozen source, beacon_home, `~/.claude`); `system_folders()`: what it must
-neither be nor contain (the standard macOS user folders, `/Applications`, `/System`, `/Library`, `/Users`,
-`/Volumes`; on Linux its own: `LINUX_FOLDERS`); `path_refusal(real)`: those, plus `/`, `$HOME` and its ancestors and any volume root.
+neither be nor contain (`LINUX_USER_FOLDERS`, `LINUX_FOLDERS`); `path_refusal(real)`: those, plus `/`, `$HOME` and its ancestors and any volume root.
 
 `owner_alive(rec)`: the process of a "renaming" / "deleting" record still runs: same pid and, when recorded, the same
 start time (`jobs.proc_start`), so a reused pid never keeps a dead owner's mark alive. `owner_fields()`: what a new
@@ -16,11 +15,8 @@ import stat
 import time
 import uuid
 
-from . import config, proctree, repoid, siblings
+from . import config, repoid, siblings
 
-USER_FOLDERS = ("Library", "Documents", "Desktop", "Downloads", "Movies", "Music", "Pictures", "Public",
-                "Applications")
-SYSTEM_FOLDERS = ("/Applications", "/System", "/Library", "/Users", "/Volumes")
 LINUX_USER_FOLDERS = ("Desktop", "Documents", "Downloads", "Music", "Pictures", "Public", "Templates", "Videos",
                       ".config", ".local")
 LINUX_FOLDERS = ("/boot", "/dev", "/etc", "/home", "/media", "/mnt", "/opt", "/proc", "/root", "/run", "/srv", "/sys",
@@ -103,10 +99,8 @@ def protected():
 def system_folders():
     """[(real path, label)] a delete must neither be nor contain (inside them is fine: ~/Documents/proj)."""
     home = _real("~")
-    what, users, tops = (("Linux", LINUX_USER_FOLDERS, LINUX_FOLDERS) if proctree._linux() else
-                         ("macOS", USER_FOLDERS, SYSTEM_FOLDERS))
-    out = [(os.path.join(home, n), f"the {what} folder ~/{n}") for n in users]
-    return out + [(_real(p), f"the {what} folder {p}") for p in tops]
+    out = [(os.path.join(home, n), f"the Linux folder ~/{n}") for n in LINUX_USER_FOLDERS]
+    return out + [(_real(p), f"the Linux folder {p}") for p in LINUX_FOLDERS]
 
 
 def linux_trash_dir():
@@ -116,7 +110,7 @@ def linux_trash_dir():
 
 
 def _linux_refusal(real):
-    """What only Linux refuses: another user's home (root may move it), a folder that holds the Trash it would go to."""
+    """Another user's home (root may move it), a folder that holds the Trash it would go to."""
     if same(os.path.dirname(real), "/home"):
         return f"{real} is a user's home folder"
     trash = linux_trash_dir()
@@ -133,12 +127,12 @@ def path_refusal(real, lies=None):
     home = _real("~")
     if same(real, os.sep) or inside(home, real):
         return f"{real} is / or the home folder or one of its parents"
-    if os.path.ismount(real) or same(os.path.dirname(real), "/Volumes"):
+    if os.path.ismount(real):
         return f"{real} is a volume root"
     for p, label in system_folders():
         if inside(p, real):
             return f"{real} is or contains {label} ({p})"
-    why = _linux_refusal(real) if proctree._linux() else None
+    why = _linux_refusal(real)
     if why:
         return why
     for p, label in protected():  # a home entry lets go only of a repo inside ITS OWN scratch (review F1)

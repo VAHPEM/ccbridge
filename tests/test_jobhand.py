@@ -20,7 +20,7 @@ JOB = "20261231-000000-x"
 BIN_PATH = Path(__file__).resolve().parent.parent / "bin" / "ccbridge"
 BIN = shlex.quote(str(BIN_PATH))
 FORM = {"done": {"P1": "the parser keeps `$(id)`"}, "measured": [{"what": "tests/test_p.py: 3 passed", "target": "Linux"}],
-        "untested": ["macOS"], "decided": [], "next": ["the lexer"]}
+        "untested": ["ARM64"], "decided": [], "next": ["the lexer"]}
 
 
 def leave(form=None):

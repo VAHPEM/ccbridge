@@ -136,7 +136,7 @@ def cards(l, p):
 
 
 def quiet_notrec(d):
-    """What a launchd job runs may name arguments: `launchlog.save_notrec` keeps only its label in a row."""
+    """What a launchd job runs may name arguments: a row keeps only its label (an old home of a Mac may hold this file)."""
     return dict(d, items=[dict(x, what=f"launchd job {x.get('label')}") if isinstance(x, dict) else x for x in d.get("items") or []])
 
 

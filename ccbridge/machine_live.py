@@ -6,7 +6,7 @@
 "cpu_temp", "net_in", "cards": {"0": [memory, load, power]}}]}: units as in machine.json, an unknown value is null, `card`
 is the number machine.json's cards carry too. `cards_at`: the cards' last line; `cards_since`: since when this reader
 waits for `nvidia-smi`, null without the tool or a card. `points`: the readings after `since`, at most `KEEP` s old. `at` null: no
-reading yet. {"live": false}: this system has no /proc (a Mac), the page stays with Prometheus' numbers.
+reading yet. {"live": false}: this system has no /proc (or not readable), the page stays with Prometheus' numbers.
 
 One reader for all pages (`READER`): a thread that reads /proc, hwmon and the lines of one lasting `nvidia-smi` once a
 second, begun by a request and ended `IDLE` s after the last one; a request only takes what is there. `nvidia-smi` writes

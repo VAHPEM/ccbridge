@@ -42,7 +42,7 @@ def _place(pid):
 
 def over(pid):
     """Linux: `pid` is gone, a zombie or on its way out: what it was cannot be read any more, and nothing is left to stop."""
-    return proctree._linux() and _place(pid) is None
+    return _place(pid) is None
 
 
 def between(pid):
@@ -62,9 +62,9 @@ def named(rows, at):
     a new process counts, before the kernel has recorded its command line: `ps` shows `[python3]` then, as for a kernel thread, and
     whoever knows a process by its command line would miss it. Those are read again, all together for at most AGAIN seconds (nothing to
     wait for when there is none, the usual case: 1 to 3 ms otherwise). Still none in the middle of an exec: `(python3)`, the form that means
-    "cannot be read" on macOS too (`jobs._unreadable`)."""
+    "cannot be read" (`jobs._unreadable`)."""
     left = [p for p, r in (rows or {}).items() if r[at][:1] == "[" and not r[at].endswith("<defunct>") and r[0] not in (0, 2)
-            ] if proctree._linux() else []                          # a kernel thread's parent is 2, where a row begins with the parent
+            ]                          # a kernel thread's parent is 2, where a row begins with the parent
     end = time.monotonic() + AGAIN
     while left:
         wait = []
@@ -196,8 +196,7 @@ def listed(until=None):
     plain listings. An environment counts only for a process with the same start time in both, so the one listed is the
     one that was read. Empty: a process that ended meanwhile, another user's (it cannot carry our tag), one without an
     environment (a zombie, a file that stays empty), and one whose environment the kernel hides (EACCES / EPERM: a
-    non-dumpable process, also of ours: systemd's "(sd-pam)" of every login, ssh-agent). The last is a residual, as a platform
-    binary's on macOS: such a process, once re-parented, is not found; were it "could not look", no pane on a Linux
+    non-dumpable process, also of ours: systemd's "(sd-pam)" of every login, ssh-agent). The last is a residual: such a process, once re-parented, is not found; were it "could not look", no pane on a Linux
     desktop would ever start again. Could not look = None: a start time that differs between the two (the number was
     reused), any other read error on a running process of ours; None for all of them: the second listing failed."""
     first = proctree._ps(proctree.PS_NOENV, until)
@@ -252,21 +251,16 @@ def _uid(pid):
 
 def adopters(table):
     """The pids that take over an orphan of this user. `table`: {pid: (ppid, ..., command line)} without environments.
-    macOS: launchd (1). Linux: pid 1 and the user's own `systemd --user` (a child subreaper), the parent of the whole
+    Pid 1 and the user's own `systemd --user` (a child subreaper), the parent of the whole
     login session: never itself background work."""
-    if not proctree._linux():
-        return {1}
     return {1} | {pid for pid, row in table.items()
                   if row[0] == 1 and USER_MANAGER.match(row[-1]) and _uid(pid) == os.getuid()}
 
 
 def top(chain, tagged, adopt):
     """`stopall_bg`: the top of the detached tree that a kill-tagged process belongs to. `chain`: it, its parent, ...
-    up to the child of pid 1. macOS: the last one (a platform binary hides its environment, so its missing tag says
-    nothing). Linux: the highest reached through tagged processes only, and only when one of `adopt` is its parent;
+    up to the child of pid 1. The highest reached through tagged processes only, and only when one of `adopt` is its parent;
     else None: an untagged parent can be the user's own terminal or session."""
-    if not proctree._linux():
-        return chain[-1]
     for pid, parent in zip(chain, chain[1:] + [1]):
         if pid in adopt or pid not in tagged:
             return None

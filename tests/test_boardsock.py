@@ -24,9 +24,8 @@ sys.path[:0] = [str(ROOT), str(ROOT / "tests")]
 from board_http import BoardConnection, allow_board, on_thread, serve, stop_board  # noqa: E402
 from term_helpers import ServerBase, alive, stop_all_hosts, wait_until  # noqa: E402
 
-from ccbridge import boardserver, boardsock, box, graphserver, jobs, proctree, termauth, termsess, worker_sandbox  # noqa: E402
+from ccbridge import boardserver, boardsock, box, graphserver, jobs, termauth, termsess, worker_sandbox  # noqa: E402
 
-LINUX = unittest.skipUnless(proctree._linux(), "the socket is Linux only")
 SERVER = "from ccbridge import graphserver as g; import sys; g.serve(sys.argv[1])"
 
 
@@ -56,7 +55,6 @@ class Home(unittest.TestCase):
         return (self.tmp / "log").read_text()
 
 
-@LINUX
 class Socket(Home):
     """boardsock keeps section 1."""
 
@@ -180,13 +178,6 @@ class Socket(Home):
         threading.Timer(0.3, lambda: held.append(srv.accept()[0])).start()
         boardsock.connect(10).close()
 
-    def test_boardsock_mac_says_linux_only(self):
-        with mock.patch.object(proctree, "_linux", return_value=False):
-            for call in (boardsock.listen, boardsock.connect, boardsock.state):
-                with self.assertRaises(boardsock.NotOwn) as e:
-                    call()
-                self.assertIn("Linux only", str(e.exception))
-
     def test_boardsock_a_second_server_by_name(self):
         self.listen()
         term = boardsock.listen("term")
@@ -203,7 +194,6 @@ class Socket(Home):
         self.assertIn("run", worker_sandbox.CCB_NAMES)
 
 
-@LINUX
 class Request(Home):
     """`request` against a fake board that does as told."""
 
@@ -262,7 +252,6 @@ class Request(Home):
         self.assertEqual((r.status, r.read()), (413, b"no"))
 
 
-@LINUX
 class Server(ServerBase):
     """The board's server behind the socket: who is let in, what the login header opens."""
 
@@ -327,7 +316,6 @@ class Server(ServerBase):
         self.assertEqual(boardsock.request("GET", path)[0], 401)
 
 
-@LINUX
 class Processes(Home):
     """The server as a process of its own."""
 
@@ -518,7 +506,6 @@ class Processes(Home):
             self.assertEqual(graphserver._open_socket(graphserver.make_handler(self.runs)), (None, None))
 
 
-@LINUX
 class Starter(Home):
     """`boardserver` with a socket: who is asked, who is stopped."""
 
@@ -562,7 +549,6 @@ class Starter(Home):
 
 
 class Helpers(Home):
-    @LINUX
     def test_boardsock_board_connection(self):
         on_thread(graphserver.make_handler(self.runs), self.addCleanup)
         c = BoardConnection()

@@ -289,7 +289,7 @@ def reply_line(p):
 
 def unarmed(to):
     """The recipients `to` of a message (identities, `repo:<name>`, `all`) that are a running, idle Claude pane of this
-    Mac with no watch armed: the message does not wake it. -> {identity: does another background command run there,
+    machine with no watch armed: the message does not wake it. -> {identity: does another background command run there,
     whose end wakes it?}, never the caller's own.
     Ask BEFORE the send: an armed `watch --once` ends as it prints the message. What cannot be read (no hook record, a
     failed `ps`) is left out. Never raises: a message never waits for it."""

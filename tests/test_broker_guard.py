@@ -10,12 +10,10 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from box_world import real_box  # noqa: E402
-from broker_world import CLIENT, end, only_linux, w, write  # noqa: E402,F401
+from broker_world import CLIENT, end, w, write  # noqa: E402,F401
 from testenv_world import git  # noqa: E402
 
 from ccbridge import testenv_broker, testenv_server  # noqa: E402
-
-pytestmark = only_linux
 
 
 def test_broker_guard_a_rewritten_meta_changes_nothing(w):  # noqa: F811

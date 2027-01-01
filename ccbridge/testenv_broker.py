@@ -167,7 +167,7 @@ def new_sock():
 
 
 def _wanted(cfg):
-    return bool(cfg and cfg.get("test_env")) and sys.platform.startswith("linux")
+    return bool(cfg and cfg.get("test_env"))
 
 
 def for_job(job, state, env):

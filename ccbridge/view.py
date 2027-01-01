@@ -1,13 +1,12 @@
 # -*- coding: utf-8 -*-
-"""Live view of a job (what the Terminal window shows) and the Terminal window itself."""
+"""Live view of a job (`ccbridge view JOB`)."""
 import os
-import shlex
 import shutil
 import sys
 import time
 from pathlib import Path
 
-from . import config, jobs, stream
+from . import jobs, stream
 
 _COLORS = (("⚙", "36"), ("  ↳ ERROR", "31"), ("  │   ↳ ERROR", "31"), ("  ↳", "2"), ("  │   ↳", "2"),
            ("Claude:", "1"), ("  │ Claude:", "1"), ("■", "32"), ("▶", "35"), ("⛔", "31"), ("⟳", "33"),
@@ -159,44 +158,3 @@ def view(job, follow=False, out=sys.stdout):
     except KeyboardInterrupt:
         emit("(view closed; the job keeps running — `ccbridge stop` ends it)")
     return 0
-
-
-WAIT_FOR_ENTER = "printf '\\n(this window only watches the job; press Enter to close it) '\nread -r _\n"
-
-
-def window_script(job, autoclose=True):
-    """The window's view.command. With `autoclose`, once the view ends (the job ended) the script
-    asks `_window close` to close this window (see macos/windows.py); if the job is still running (the
-    view was interrupted) or autoclose is off, it waits for Enter instead."""
-    from .macos import winstart
-    py = shlex.quote(sys.executable)
-    env = f"export PYTHONPATH={shlex.quote(str(config.repo_root()))}\n"
-    if os.environ.get("CCBRIDGE_HOME"):
-        env += f"export CCBRIDGE_HOME={shlex.quote(os.environ['CCBRIDGE_HOME'])}\n"
-    body = f"{py} -m ccbridge view {shlex.quote(job.id)} --follow\n"
-    if autoclose:
-        body += (f'{py} -m ccbridge _window close --job {shlex.quote(job.id)} --tty "$(tty)" || {{\n'
-                 + WAIT_FOR_ENTER + "}\n")
-    else:
-        body += WAIT_FOR_ENTER
-    return ("#!/bin/sh\n" + env + f"printf '\\033]0;ccbridge {job.id}\\007'\n"
-            + winstart.start_line(job.p("view.command")) + body)
-
-
-def open_window(job, autoclose=True):
-    """Open a background Terminal window that follows the job: view.command, started through the
-    shared ccbridge.terminal settings and launcher (macos/winstart.py: nothing typed, no focus taken, no
-    Automation permission). Closing the window does not touch the job; with `autoclose` the window closes
-    itself when the job ends."""
-    if sys.platform != "darwin":
-        return False, "not macOS"
-    from .macos import winstart
-    script = job.p("view.command")
-    # Written to a new file then renamed: a window already running the old script (sh reads
-    # its script as it goes) keeps reading the old file.
-    tmp = job.p(f"view.command.tmp{os.getpid()}")
-    tmp.write_text(window_script(job, autoclose), encoding="utf-8")
-    tmp.chmod(0o700)
-    os.replace(tmp, script)
-    return winstart.open_window(script)
-

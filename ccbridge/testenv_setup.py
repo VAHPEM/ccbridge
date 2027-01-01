@@ -249,8 +249,6 @@ def doctor_rows(cfg, row):
     names = cfg["test_env"]
     if not names:
         return row("INFO", "test containers", "off (config test_env names no repository)")
-    if not sys.platform.startswith("linux"):
-        return row("INFO", "test containers", "only on Linux")
     why = testenv.docker_problem()
     row("WARN" if why else "OK", "test containers", why or "docker answers")
     known = termrepos.known_paths()

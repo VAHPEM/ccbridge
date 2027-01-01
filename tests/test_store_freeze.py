@@ -17,7 +17,7 @@ from model_args import TASK  # noqa: E402
 import store_both
 import ownclock
 import store_home
-from ccbridge import (apiday, apikey, billing, cli, config, eureka_store, jobs, launchlog, localmodel, logs, merge_marks, mergeq, mergeq_outside, mergeq_run, names_store, orch_adopt,
+from ccbridge import (apiday, apikey, billing, cli, config, eureka_store, jobs, localmodel, logs, merge_marks, mergeq, mergeq_outside, mergeq_run, names_store, orch_adopt,
                       orch_base, orch_comm, orch_finish, orch_ident, orch_plans, orch_problems, orchestrator, proctree, reqbg_proc, resources, runner, small_path, stopall_bg,
                       store, store_freeze, store_kv, tasks)
 
@@ -89,7 +89,6 @@ def writes(h):
         "eureka book": lambda: eureka_store._append(h / "observations.jsonl", "x\n"),
         "billing": lambda: billing.eureka_set(str(h), 7, "api"),
         "stop all": lambda: stopall_bg.write_private(h / "stopall.json", {}),
-        "not by record": lambda: launchlog.save_notrec(h, []),
         "a handoff's record": lambda: orch_adopt._unlink(h / "orch" / "moving.json"),
     }
 
@@ -299,7 +298,6 @@ def test_store_freeze_the_api_key_stays_as_it_is(home, monkeypatch, capfd, op):
     """Refused before anybody is asked for a key, and again at the write. A made-up key and no systemd-creds."""
     made_up, asked, cred = "sk-ant-api00-" + "x" * 20, [], home / os.path.basename(apikey.path())
     monkeypatch.setattr(orchestrator, "refuse_inside_worker", lambda *a, **k: None)
-    monkeypatch.setattr(billing, "keychain", lambda: False)
     monkeypatch.setattr(apikey, "trouble", lambda: "")
     monkeypatch.setattr(apikey, "_creds", lambda op, src, text=None, timeout=30: "blob" if op == "encrypt" else made_up)
     monkeypatch.setattr(apikey, "_ask", lambda: asked.append(1) or made_up)

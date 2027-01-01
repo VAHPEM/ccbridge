@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """Review F1: a `ps` row that cannot confirm a just-spawned runner is never memoised (test_snapshot_transient_row_*).
 
-Right after a runner's exec, macOS `ps -p` can show its command as "(python3.12)": the arguments are not readable
+Right after a runner's exec, `ps -p` can show its command as "(python3.12)": the arguments are not readable
 yet. Inside one `jobs.ps_snapshot()` such a row must not be stored as "not this job", or every later check of the
 round takes the live runner for dead: `holds_now` says it holds nothing and the same tick round starts a second
 holder of the same exclusive resource (and `max_parallel` / one job per working tree undercount it)."""
@@ -96,12 +96,12 @@ class TestSnapshotTransientRow(unittest.TestCase):
             pids.add(self.spawn())
             for _ in range(3):
                 self.assertFalse(jobs.pid_alive(self.p.pid, expect="some-other-job"))
-        ask = ["-q" if sys.platform.startswith("linux") else "-p", str(self.p.pid)]
+        ask = ["-q", str(self.p.pid)]
         # the snapshot, the unreadable answers asked again, one readable answer, then nothing more for the round
         self.assertEqual(calls, [["-A"]] + [ask] * (unreadable_first + 1))
 
     def test_snapshot_transient_row_other_users_process_is_no_job(self):
-        """pid 1 (launchd, root): ps cannot read its arguments for us; it is never one of our jobs' runners."""
+        """pid 1 (init, root): ps cannot read its arguments for us; it is never one of our jobs' runners."""
         with jobs.ps_snapshot():
             self.assertFalse(jobs.pid_alive(1, expect="some-job"))
             self.assertTrue(jobs.pid_alive(1))

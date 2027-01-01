@@ -65,16 +65,14 @@ def term_bash_rules():
 
 # Local desktop-control / file MCP servers whose tools bypass the Read / Edit deny rules (R2 N1), as Claude Code names
 # them in tool ids: user / project scope `mcp__<server>__<tool>`, plugin-provided `mcp__plugin_<plugin>_<server>__<tool>`
-# (this Mac: `mcp__plugin_desktop-commander_desktop-commander__read_file`). config `worker_mcp_deny` replaces the list.
+# (e.g. `mcp__plugin_desktop-commander_desktop-commander__read_file`). config `worker_mcp_deny` replaces the list.
 WORKER_MCP_DENY = ("desktop-commander", "plugin_desktop-commander_desktop-commander", "filesystem",
                    "plugin_filesystem_filesystem")
 
 
-def worker_mcp_rules(cfg=None, opt_in=False):
-    """Deny rules for every tool of those MCP servers (`mcp__<server>` and `mcp__<server>__*`), unless the job
-    opted in (`opt_in`: it holds `mac-desktop`, `--allow-mac`) or config `worker_mcp_allow` lists the server."""
-    if opt_in:
-        return []
+def worker_mcp_rules(cfg=None):
+    """Deny rules for every tool of those MCP servers (`mcp__<server>` and `mcp__<server>__*`), unless
+    config `worker_mcp_allow` lists the server."""
     cfg = config.load() if cfg is None else cfg
     names, allow = cfg.get("worker_mcp_deny"), cfg.get("worker_mcp_allow") or []
     names = names if isinstance(names, list) else WORKER_MCP_DENY
@@ -128,7 +126,7 @@ def bash_max_chars(repo, cfg=None):
     return n if type(n) is int and 4000 <= n <= 128000 else 0
 
 
-def worker_settings(mcp_opt_in=False, bash_hook=None, own_path=None, repo=None, api_helper=None, meta=None):
+def worker_settings(bash_hook=None, own_path=None, repo=None, api_helper=None, meta=None):
     """The `--settings` JSON every worker session gets (`runner`): deny rules only, never an allow or a mode: the
     Terminal secrets dir (Read / Edit / Bash) and the desktop / file MCP servers (`worker_mcp_rules`,
     R2 N1) unless the job opted in. `bash_hook`: a PreToolUse command hook for Bash (the A/B feature `logfilter`:
@@ -139,10 +137,9 @@ def worker_settings(mcp_opt_in=False, bash_hook=None, own_path=None, repo=None, 
     Code runs it, not the Bash tool, whose reads of the stored key are denied: best effort, Mast is the only OS boundary). `meta`: the job's
     meta, for what its role leaves out (`leanstart.job_settings`; None: a plain worker's)."""
     from . import desk
-    deny = term_secret_rules() + term_bash_rules() + worker_mcp_rules(opt_in=mcp_opt_in) + desk.deny(meta) + \
-        [f"{t}({r})" for r in _rule_paths(str(config.home() / "launchlog.jsonl")) for t in ("Edit", "Write")] + \
-        ["Bash(*launchlog.jsonl*)"] + relay_rules() + \
-        [f"Bash(*{p}*)" for p in (*apikey.deny_bash(), "find-generic-password", "dump-keychain")] + \
+    deny = term_secret_rules() + term_bash_rules() + worker_mcp_rules() + desk.deny(meta) + \
+        relay_rules() + \
+        [f"Bash(*{p}*)" for p in apikey.deny_bash()] + \
         [f"{t}({r})" for p in apikey.paths() for r in _rule_paths(p) for t in ("Read", "Edit")]   # the API key: best effort
     if own_path:
         home = _home_form(own_path)
@@ -154,24 +151,12 @@ def worker_settings(mcp_opt_in=False, bash_hook=None, own_path=None, repo=None, 
         out["bashOutputMaxChars"] = cap
     if api_helper:
         out["apiKeyHelper"] = api_helper
-    log = [launchlog_hook("job")]          # launchctl labels for Stop all (`launchlog`); with logfilter: both run
-    out["hooks"] = {"PreToolUse": [{"matcher": "Bash", "hooks": [{"type": "command", "command": h}]}
-                                   for h in ([bash_hook] if bash_hook else []) + log]}
-    for event in ("PostToolUse", "PostToolUseFailure"):     # the launch log records what the call newly loaded
-        out["hooks"][event] = [{"matcher": "Bash", "hooks": [{"type": "command", "command": log[0]}]}]
+    if bash_hook:
+        out["hooks"] = {"PreToolUse": [{"matcher": "Bash", "hooks": [{"type": "command", "command": bash_hook}]}]}
     return json.dumps(out, separators=(",", ":"))
 
 
-def launchlog_hook(who, *more):
-    """The PreToolUse Bash hook that records launchctl submit / bootstrap / load labels (`launchlog`)."""
-    import shlex
-    import sys
-    script = os.path.join(os.path.dirname(os.path.abspath(__file__)), "launchlog.py")
-    rec = str(config.home() / "launchlog.jsonl")
-    return " ".join([shlex.quote(sys.executable), "-I", "-S", shlex.quote(script), shlex.quote(rec), who, *more])
-
-
-def write_worker_settings(path, mcp_opt_in, bash_hook, repo=None, api_helper=None, meta=None):
+def write_worker_settings(path, bash_hook, repo=None, api_helper=None, meta=None):
     """`worker_settings` with the hook into `path` (0600, atomically, never through a link planted at the temp
     name) -> path. Written by `logfilter_file` and again by the runner at each job start: a worker's edit of the
     file never reaches a later session."""
@@ -182,13 +167,13 @@ def write_worker_settings(path, mcp_opt_in, bash_hook, repo=None, api_helper=Non
         pass
     fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
     with os.fdopen(fd, "w", encoding="utf-8") as fh:
-        fh.write(worker_settings(mcp_opt_in, bash_hook, own_path=path, repo=repo, api_helper=api_helper,
+        fh.write(worker_settings(bash_hook, own_path=path, repo=repo, api_helper=api_helper,
                                  meta=meta))
     os.replace(tmp, path)
     return path
 
 
-def logfilter_file(co, path, logs, mcp_opt_in):
+def logfilter_file(co, path, logs):
     """A/B feature logfilter: the coach's `logfilter hook-command` line (`co`: `config.coach`) as the PreToolUse Bash
     hook of the worker settings file `path` (full logs in `logs`) -> (hook line, None), or (None, why not)."""
     r = config.coach_run(co, ["logfilter", "hook-command", "--log-dir", logs, "--settings-file", path], timeout=60)
@@ -196,21 +181,21 @@ def logfilter_file(co, path, logs, mcp_opt_in):
     if not line or "\n" in line:
         return None, (config.coach_failed("logfilter hook-command", r) if not line else
                       "`logfilter hook-command` printed more than one line")
-    write_worker_settings(path, mcp_opt_in, line)
+    write_worker_settings(path, line)
     return line, None
 
 
 def mcp_opt_in(meta):
-    """A job holding `mac-desktop` (`--allow-mac`: this Mac's desktop, chosen explicitly) keeps the desktop MCP tools."""
-    return bool(meta.get("allow_mac")) or "mac-desktop" in (meta.get("holds") or [])
+    """No job keeps the desktop MCP tools. Only the name is left: ccbridge-mast imports it."""
+    return False
 
 
 # --- the worker's MCP servers (G-9 T4): every MCP tool's schema rides in every turn ------------------------------
 # config worker_mcp_trim (default true): `--strict-mcp-config --mcp-config JSON` holding the project's .mcp.json
-# servers that the project enabled (beacon; mast / labhand-mac when the task wired them) plus the user-scope
+# servers that the project enabled (beacon; mast when the task wired them) plus the user-scope
 # `labhand` only for --allow-labhand without --mast (Mast starts its own upstream, the direct tools are denied); so
-# no other user-scope server, no plugin server and no claude.ai connector. Not strict: a job holding `mac-desktop`
-# (keeps the desktop plugin, `mcp_opt_in`) or asking for connectors (config worker_claudeai_connectors). Env of every
+# no other user-scope server, no plugin server and no claude.ai connector. Not strict: a job
+# asking for connectors (config worker_claudeai_connectors). Env of every
 # trimmed job: ENABLE_TOOL_SEARCH=true (deferred schemas, also in -p) and ENABLE_CLAUDEAI_MCP_SERVERS=false unless
 # connectors are asked for. Switches read from Claude Code 2.1.337's binary (2026-12-06). `strict_mcp` jobs (token
 # audit) stay as they were.
@@ -285,8 +270,8 @@ def mcp_args(meta, cfg):
     """The MCP part of a worker's claude argv ([] when not trimmed). `desk.Refused`: a job with `--allow-desktop` would
     start without its server."""
     from . import desk
-    if not mcp_trimmed(meta, cfg) or mcp_opt_in(meta) or _connectors(meta, cfg):
-        desk.lost(meta, "ccbridge does not list this worker's MCP servers (worker_mcp_trim, connectors, mac-desktop)")
+    if not mcp_trimmed(meta, cfg) or _connectors(meta, cfg):
+        desk.lost(meta, "ccbridge does not list this worker's MCP servers (worker_mcp_trim, connectors)")
         return []
     servers = worker_mcp_servers(meta)
     desk.check(meta, servers)

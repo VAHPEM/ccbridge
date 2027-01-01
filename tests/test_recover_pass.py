@@ -20,7 +20,7 @@ from ccbridge import (bootinfo, cli, cli_admin, config, health, jobs, ledgerio, 
 from ccbridge.cli_watch import event_line
 
 TESTS = Path(__file__).resolve().parent
-DEAD = 4194000          # a pid nothing runs as (macOS pid_max 99998): its runner is gone
+DEAD = 4194000          # a pid nothing runs as: its runner is gone
 
 
 @pytest.fixture
@@ -39,7 +39,6 @@ def env(tmp_path, monkeypatch):
     monkeypatch.setattr(bootinfo, "memory_ok", lambda cfg: st["mem"])
     monkeypatch.setattr(bootinfo, "net_ok", lambda timeout=5: True)
     monkeypatch.setattr(recover, "_log", lambda cfg, text: st["log"].append(text))
-    monkeypatch.setattr(recover, "_notify", lambda cfg, text: st["log"].append("notify: " + text))
     monkeypatch.setattr(recover, "_sleep", lambda s: None)
 
     def no_ledger(cfg, t):
@@ -120,7 +119,7 @@ def test_recover_pass_boot_ts_none_does_nothing(env):
     t = task(env)
     lost(env, t, ago=10)
     env["boot"] = None
-    assert run(env) == ["recover: boot time unknown (sysctl failed): nothing done"]
+    assert run(env) == ["recover: boot time unknown: nothing done"]
     assert run(env, "tick") == []
     assert env["starts"] == [] and not bootinfo.path().exists() and "recover" not in t.data
 
@@ -245,8 +244,6 @@ def test_recover_pass_bare_claude_job_resumes_its_session(env, monkeypatch):
     args_log = env["tmp"] / "claude-args.jsonl"
     monkeypatch.setenv("CCBRIDGE_CLAUDE", str(fake))
     monkeypatch.setenv("FAKE_CLAUDE_ARGS", str(args_log))
-    monkeypatch.setenv("CCBRIDGE_NO_WINDOW", "1")
-    monkeypatch.setenv("CCBRIDGE_NO_NOTIFY", "1")
     monkeypatch.setenv("PYTHONPATH", str(TESTS.parent))
     j = lost(env, None, kind="claude", claude=str(fake), session_id="sid-restart-1", permission_mode="auto",
              model="", resume=False, parent=None, add_dirs=[], contract=True)
@@ -372,7 +369,7 @@ def test_boot_guard_shared_hold_then_go_resumes_once(env):
     out = run(env)
     assert env["starts"] == [] and "recover" not in t.data and any("held (held by test)" in x for x in out)
     assert [i["id"] for i in recover.board_items()] == [f"recover:held:{int(env['boot'])}"]
-    assert "notify: restart" in env["log"][-1] and "1 waiting (held)" in env["log"][-1]
+    assert "restart" in env["log"][-1] and "1 waiting (held)" in env["log"][-1]
     assert "panes" not in bootinfo.read()             # termrestore's own record untouched
     termrestore.go("test")
     run(env)

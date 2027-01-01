@@ -342,8 +342,6 @@ def test_the_kernel_start_is_the_one_ps_shows(home):
     h, m, s = start.split()[3].split(":")
     other = start.replace(f"{h}:{m}:{s}", f"{h}:{m}:{(int(s) + 1) % 60:02d}")
     assert watch_round.same(p.pid, other, now) is False
-    if sys.platform == "darwin":                                     # Linux's /proc answers for every user's
-        assert watch_round.same(1, start, now) is None               # launchd: another user's
     p.kill()
     p.wait()
     assert watch_round.same(p.pid, start, now) is False
@@ -421,7 +419,7 @@ def test_a_closed_output_ends_it_quietly():
     assert Parent(0).ends(closed) is True
 
 
-def test_started_by_launchd_is_never_gone(monkeypatch):
+def test_started_by_init_is_never_gone(monkeypatch):
     monkeypatch.setattr(watch_round, "_BORN", (os.getpid(), 1))
     assert watch_round.Starter().gone() is False
     monkeypatch.setattr(watch_round, "_BORN", (os.getpid(), os.getppid()))
@@ -453,7 +451,7 @@ def until(what, seconds=60):
 
 
 def starter(home, script):
-    """`sh -c script` as launchd's child in a session of its own (this suite may run under a job, whose children the
+    """`sh -c script` as init's child in a session of its own (this suite may run under a job, whose children the
     worker guard refuses). -> its pid. The script begins once the process that started it is gone: until then that one is
     its parent, and a watch in it would rightly end with it."""
     go = home.tmp / f"go-{time.monotonic_ns()}"
@@ -504,16 +502,16 @@ def test_orphaned_watches_end_by_themselves(home):
 
 
 def test_a_watch_whose_starter_lives_goes_on(home):
-    """In the background of a living shell, behind a pipe, and as launchd's own child: every round runs."""
+    """In the background of a living shell, behind a pipe, and as init's own child: every round runs."""
     args = "watch --no-window --interval 0.5 --rounds 4"
     starter(home, f'"$PY" -c "$RUN" "$OUT/a" {args} > "$OUT/out_bg" 2>&1 & wait $!; echo $? > "$OUT/rc_bg"\n'
                   f'{{ "$PY" -c "$RUN" "$OUT/b" {args}; echo $? > "$OUT/rc_pipe.t"; }} 2>&1 | cat > "$OUT/out_pipe"\n'
                   'mv "$OUT/rc_pipe.t" "$OUT/rc_pipe"')
-    launchd = starter(home, f'exec "$PY" -c "$RUN" "$OUT/c" {args} > "$OUT/out_launchd" 2>&1')
+    init = starter(home, f'exec "$PY" -c "$RUN" "$OUT/c" {args} > "$OUT/out_init" 2>&1')
     until((home.tmp / "rc_pipe").exists, 120)
-    until(lambda: not alive(launchd), 120)                  # it may begin after the others: all it says is there at its end
+    until(lambda: not alive(init), 120)                  # it may begin after the others: all it says is there at its end
     assert (home.tmp / "rc_bg").read_text() == (home.tmp / "rc_pipe").read_text() == "0\n"
-    for name in ("bg", "pipe", "launchd"):
+    for name in ("bg", "pipe", "init"):
         assert "is gone" not in (home.tmp / f"out_{name}").read_text()
 
 

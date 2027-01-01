@@ -47,7 +47,7 @@ def main(argv):
         except OSError:
             pass                        # it leads one already
     line, first = f"ok {os.getpid()}\n".encode(), None
-    if argv[1] == "2" and hasattr(os, "pidfd_open"):        # some builds of 3.9 have none: then nobody waits for the box's end
+    if argv[1] == "2":
         first = os.pidfd_open(1)
     with socket.socket(fileno=fd) as s:
         s.sendmsg([line], [(socket.SOL_SOCKET, socket.SCM_RIGHTS, struct.pack("i", first))] if first is not None else [])

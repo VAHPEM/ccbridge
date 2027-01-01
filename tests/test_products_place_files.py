@@ -16,7 +16,6 @@ from pathlib import Path
 PLACE = Path(__file__).resolve().parent.parent / "deploy" / "products"
 MACHINE = PLACE / "machine"
 OURS = "10.41.0.1"
-LINUX = sys.platform.startswith("linux") and os.uname().machine == "x86_64"
 
 
 def read(*parts):
@@ -161,7 +160,6 @@ class TestScripts(unittest.TestCase):
         self.assertLess(put.index("sha256sum --check"), put.index('mv "$tmp"'))
         self.assertNotIn("tailscale", text)
 
-    @unittest.skipUnless(LINUX, "admin.sh is for Linux on x86_64")
     def test_products_place_check_needs_no_rights_and_changes_nothing(self):
         """On a machine with or without the cluster: --check only calls programs that look."""
         if os.getuid() == 0:
@@ -235,8 +233,8 @@ class TestScripts(unittest.TestCase):
 
     def scratch(self, installed=True):
         """A folder with a copy of deploy/products; with installed, as after a run of admin.sh."""
-        if not LINUX or os.getuid() == 0:
-            self.skipTest("admin.sh is for Linux on x86_64, and this must run without rights")
+        if os.getuid() == 0:
+            self.skipTest("this must run without rights")
         holder = tempfile.TemporaryDirectory()
         self.addCleanup(holder.cleanup)
         top = Path(holder.name)
@@ -536,7 +534,6 @@ while True:
 """
 
 
-@unittest.skipUnless(LINUX, "the scripts of the copy run in Linux containers")
 class TestCopyOfFiles(unittest.TestCase):
     """The two scripts of the chart's copy and the command and the way back of the README, without a cluster."""
 

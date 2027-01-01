@@ -4,7 +4,7 @@ wrapper that waits for it.
 
 A run is `python -m ccbridge.reqbg_proc RID NAME TOKEN CWD -- ARGV...` (the wrapper, the recorded pid: the top of
 the tree, its own session and process group) started through `stopall_bg.osl.spawn` (double fork, new session,
-stdin /dev/null, stdout / stderr appended to the run's files, no inherited pipe; never launchd, never respawned). The
+stdin /dev/null, stdout / stderr appended to the run's files, no inherited pipe; never respawned). The
 wrapper starts ARGV in CWD with the run's environment, waits for it once, and writes its exit code and end time to
 the record (`eureka_store.update_bg`) when the record is still this start's (`token`) and `running`: a pause / stop
 marks the record first, so a run it kills never reads as "ended". Its own environment adds only CCBRIDGE_HOME (and
@@ -26,7 +26,7 @@ OWN_VARS = ("CCBRIDGE_HOME", config.FORBID_VAR)               # the wrapper's ow
 
 
 GATE = ".reqbg-gate"          # P6: a file in the home every run's ARGV is denied to read (`confined`)
-# ARGV's limits: on Linux `reqbg_bwrap`, on a Mac `macos/sandbox.py`; `popen`, `preflight` and `confined` choose.
+# ARGV's limits: `reqbg_bwrap`, or the box.
 
 
 def _both(p):
@@ -54,20 +54,9 @@ def gate_file(home=None):
 
 
 def confined():
-    """True when this process runs in a req bg run's sandbox: a home's gate file is denied to it (EPERM), where any
-    other process sees it or finds none. Refuses only, grants nothing; never writes; no env read but the home naming
-    the store acted on (plus the user's default home: another home is not the store the run is kept from). On Linux
-    the sandbox's own marker says it, whatever home the environment names."""
-    if proctree._linux():
-        return reqbg_bwrap.marked()
-    for h in {str(config.home())} | {os.path.join(u, ".ccbridge") for u in _users()}:
-        try:
-            os.stat(os.path.join(h, GATE))
-        except PermissionError:
-            return True
-        except OSError:
-            pass
-    return False
+    """True when this process runs in a req bg run's sandbox: the sandbox's own marker says it, whatever home the
+    environment names. Refuses only, grants nothing; never writes."""
+    return reqbg_bwrap.marked()
 
 
 def popen(run, home=None, cwd=None, out=None, **kw):
@@ -75,23 +64,16 @@ def popen(run, home=None, cwd=None, out=None, **kw):
     cfg = config.load()
     if box.on(cfg):
         return box.popen(box.reqbg(cfg, cwd or os.getcwd(), str(out)), run, cwd, **kw)
-    if proctree._linux():
-        return reqbg_bwrap.popen(run, home, cwd, **kw)
-    from .macos import sandbox
-    return subprocess.Popen(sandbox.sandboxed(run, home), cwd=cwd, **kw)
+    return reqbg_bwrap.popen(run, home, cwd, **kw)
 
 
 def preflight(home=None):
-    """Fail closed (P6): raise RuntimeError unless the sandbox works here (`sandbox-exec` there, the profile valid; on
-    Linux a tiny run under bubblewrap whose limits hold): a run never starts unconfined."""
-    if proctree._linux():
-        cfg = config.load()
-        why = box_check.probe(cfg) if box.on(cfg) else reqbg_bwrap.probe(home)
-        if why:
-            raise RuntimeError(why)
-        return
-    from .macos import sandbox
-    sandbox.preflight(home)
+    """Fail closed (P6): raise RuntimeError unless the sandbox works here (a tiny run under bubblewrap whose
+    limits hold): a run never starts unconfined."""
+    cfg = config.load()
+    why = box_check.probe(cfg) if box.on(cfg) else reqbg_bwrap.probe(home)
+    if why:
+        raise RuntimeError(why)
 
 
 def make_gate(home=None):
@@ -164,11 +146,11 @@ def stop_tree(rec):
         raise RuntimeError("could not look whether the run still runs (ps failed or its start time was never seen); "
                            "nothing signalled")
     if seen != "running":
-        return _sweep(rec) if proctree._linux() else False
+        return _sweep(rec)
     pid = rec["pid"]
     item = {"kind": "proc", "pid": pid, "pgid": t[pid][1], "tree": stopall_bg._tree(t, pid)}
     done = stopall_bg.stop(item) is not None
-    return (_sweep(rec) or done) if proctree._linux() else done
+    return _sweep(rec) or done
 
 
 SWEEP_S = 3.0
@@ -293,7 +275,7 @@ def _members(me, t=None):
 
 def _linger():
     """P5: the wrapper leads its run's session while anything of the run still lives (a child left behind by `cmd &`,
-    reparented to launchd): `orch_base.reqbg_linked` finds such a process by that live leader, and refuses it the
+    reparented to pid 1 or a subreaper): `orch_base.reqbg_linked` finds such a process by that live leader, and refuses it the
     orchestrator's commands. A failed ps waits too (could not look)."""
     me = os.getpid()
     while True:

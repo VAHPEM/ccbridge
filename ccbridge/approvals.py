@@ -149,7 +149,7 @@ def _tell(repo, task):
     try:
         from . import termnotify
         name = termnotify.clean(os.path.basename(str(repo).rstrip("/")))
-        termnotify.post(termnotify.osascript, f"{name}: {task} waits for your approval", "#/")
+        termnotify.post(termnotify.send, f"{name}: {task} waits for your approval", "#/")
     except Exception as ex:  # noqa: BLE001 - a notice never stops the queue
         print(f"approvals: no notice: {ex}", flush=True)
 

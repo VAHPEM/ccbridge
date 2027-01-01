@@ -18,7 +18,7 @@ DEFAULTS = {"mast": "~/ccbridge-mast", "tokaudit": "~/ccbridge-tokaudit"}
 PATHS = {}      # name -> the checkout (absolute, symlinks resolved)
 MISSING = {}    # name -> the one line naming the checkout and its variable
 SHIM = os.path.join(HERE, "childshim", "usercustomize.py")
-PY_VERSIONS = ("", "3.9", "3.10", "3.11", "3.12", "3.13", "3.14")   # framework builds use lib/python/site-packages
+PY_VERSIONS = ("3.12", "3.13", "3.14")
 
 
 def real_siblings():

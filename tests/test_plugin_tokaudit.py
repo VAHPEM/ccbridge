@@ -30,7 +30,7 @@ class TestPluginTokauditCore(unittest.TestCase):
         self.assertEqual(ext.status("tokaudit"), (True, ""))
         bad = re.compile(r"^\s*(from|import)\s.*\b(tokaudit\w*|cli_audit|ccbridge_tokaudit)\b", re.M)
         core = ROOT / "ccbridge"
-        for p in sorted(core.glob("*.py")) + sorted((core / "macos").glob("*.py")):
+        for p in sorted(core.glob("*.py")):
             self.assertIsNone(bad.search(p.read_text(encoding="utf-8")), p.relative_to(core).as_posix())
         for p in sorted(PKG.glob("*.py")):          # inside the plugin core is imported absolutely
             self.assertNotRegex(p.read_text(encoding="utf-8"), r"(?m)^\s*from \.\.", p.name)

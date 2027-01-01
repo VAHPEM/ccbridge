@@ -1,20 +1,18 @@
 # -*- coding: utf-8 -*-
 """Deleting a repo from the Terminal tab: the sidebar's delete control and its in-page dialog (node, against the
 harness's fake server), and POST /api/term/repos/delete on the real board server (the login,
-preview with `dirty`, refusal 409, the move to the Trash of the temporary HOME; Finder is never reached:
-`termdelete.finder_trash` is patched to refuse)."""
+preview with `dirty`, refusal 409, the move to the Trash of the temporary HOME)."""
 import json
 import os
 import subprocess
 import unittest
 from unittest import mock
 
-from mac_only import mac_branch
 from term_helpers import ServerBase, key_of  # noqa: F401
 from test_web_board import NODE
 from test_web_terminal import run_node
 
-from ccbridge import termdelete, termrepos
+from ccbridge import termrepos
 
 PICK = """
   const row = (name) => t.page().byClass("trepow").find((w) => txt(w.byClass("tn")[0]) === name);
@@ -208,7 +206,6 @@ class TestDeleteDialogPage(unittest.TestCase):
         self.assertFalse(out["img"])
 
 
-@mac_branch(termdelete)
 class TestDeleteDialogEndpoint(ServerBase):
     def setUp(self):
         super().setUp()
@@ -217,9 +214,6 @@ class TestDeleteDialogEndpoint(ServerBase):
         p = mock.patch.dict(os.environ, {"HOME": str(self.user_home)})
         p.start()
         self.addCleanup(p.stop)
-        p2 = mock.patch.object(termdelete, "finder_trash", side_effect=termdelete.FinderRefused("test: no Finder"))
-        p2.start()
-        self.addCleanup(p2.stop)
 
     def made(self):
         st, doc = self.post("/api/term/repos/new", {})
@@ -242,7 +236,7 @@ class TestDeleteDialogEndpoint(ServerBase):
         self.assertTrue(os.path.isdir(r["path"]))
         st, doc = self.post("/api/term/repos/delete", {"repo": r["key"], "confirm": "new-repository"})
         self.assertEqual(st, 200, doc)
-        trashed = str(self.user_home / ".Trash" / "new-repository")
+        trashed = str(self.user_home / ".local/share/Trash/files" / "new-repository")
         self.assertEqual(doc, {"name": "new-repository", "path": r["path"], "trashed_to": trashed,
                                "history_trashed_to": None, "history_error": None})
         self.assertTrue(os.path.isfile(os.path.join(trashed, "x.txt")))
@@ -271,4 +265,4 @@ class TestDeleteDialogEndpoint(ServerBase):
         st, _ = self.post("/api/term/repos/delete", {"repo": "nope"})
         self.assertEqual(st, 404)
         self.assertTrue(os.path.isdir(r["path"]))
-        self.assertFalse((self.user_home / ".Trash").exists())
+        self.assertFalse((self.user_home / ".local/share/Trash/files").exists())

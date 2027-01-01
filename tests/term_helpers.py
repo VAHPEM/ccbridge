@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Shared by tests/test_term_*.py: a short temporary home under /tmp (the host's socket path must stay under macOS's
+"""Shared by tests/test_term_*.py: a short temporary home under /tmp (the host's socket path must stay under the
 104 bytes), a board server on a thread with one repo in its repo list, a harmless pane command (never `claude`),
 a raw WebSocket client (masked frames) and the cleanup that stops every pane host a test started."""
 import base64
@@ -75,7 +75,7 @@ def alive(pid):
     try:                                  # so does another's: it has ended, and its parent has not looked yet
         with open(f"/proc/{pid}/stat", "rb") as fh:
             return fh.read().rpartition(b")")[2].split()[0] != b"Z"
-    except (FileNotFoundError, ProcessLookupError):       # gone meanwhile; no /proc (macOS): it is there
+    except (FileNotFoundError, ProcessLookupError):       # gone meanwhile; no /proc: it is there
         return not os.path.isdir("/proc/self")
 
 

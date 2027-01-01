@@ -5,7 +5,7 @@ Claude Code runs a background Bash command (`run_in_background`) in a shell of i
 session ends, that shell and its children are re-parented to pid 1 and keep running. Who counts as the job's:
 
 - tag      the runner puts a kill tag (`proctree.TAG_VAR`, meta `kill_tag`) into the child's environment; every
-           process that inherited it is the job's, re-parented or not. macOS hides the environment of platform
+           process that inherited it is the job's, re-parented or not. Some systems hide the environment of platform
            binaries (`/bin/zsh`, `/bin/sleep`) from `ps -E`, hence:
 - seen     the runner's watch records the child's descendants (pid, start time) every few seconds while the job
            runs, and `jobs.stop` records them before its first signal: a process seen there and still alive with
@@ -98,14 +98,14 @@ def adopter(before=None):
     """The runner's meta fields {"adopter": [pid, start], "adopter_above": [[pid, start], ...]}: its parent, and that one's
     ancestors below pid 1, nearest first (None when `ps` cannot say). `jobs.spawn_runner` leaves it an orphan, so on Linux
     whoever took it (the nearest child subreaper: `systemd --user`, a container's or a supervisor's own) takes the
-    job's orphans too. {} when that is pid 1 (always on macOS) or `ps` cannot say. When it ends, the kernel gives runner
+    job's orphans too. {} when that is pid 1 or `ps` cannot say. When it ends, the kernel gives runner
     and orphans to the next one up: `Watch` and `sweep` ask again, with the fields of `before` (the meta): as ancestors are only
     ever lost, the new one's are those that followed it there. `adopter_above` None: not known, never an older adopter's list."""
     from . import jobs
     for _ in range(3):
         pid = os.getppid()
         start = jobs.proc_start(pid) if pid > 1 else None
-        above = proctree.ancestry(pid) if start and proctree._linux() else None
+        above = proctree.ancestry(pid) if start else None
         if os.getppid() == pid:         # else it ended meanwhile: the start time may be missing or another's
             old, me = (before or {}).get("adopter_above") or [], [pid, start]
             above = [x for x in above[1:] if x[0] > 1] if above else old[old.index(me) + 1:] if me in old else None
@@ -115,11 +115,11 @@ def adopter(before=None):
 
 def began():
     """The runner's meta field {"runner_start": its own start as `ps` shows it}: no process of the job is older. For a sweep
-    without the runner (`jobs.stop` after it died). Linux only, where `ps` counts from a boot time cut to a whole second:
+    without the runner (`jobs.stop` after it died). `ps` counts from a boot time cut to a whole second:
     a process shows a start up to a second before the wall clock's, so `started_ts` would make a young daemon older
-    than its job. macOS records the wall clock's own time."""
+    than its job."""
     from . import jobs
-    return {"runner_start": jobs.proc_start(os.getpid())} if proctree._linux() else {}
+    return {"runner_start": jobs.proc_start(os.getpid())}
 
 
 def snapshot_tree(root, tag, table=None):
@@ -166,7 +166,7 @@ class Watch:
     def _note(self, table):
         """Meta `adopter_held` and `adopter_others` (module docstring): [[pid, start], ...] of the noted ones still alive; or,
         when the runner has another parent now, that one as the `adopter`. `table` was read before this call."""
-        if not self.tag or not table or not proctree._linux():
+        if not self.tag or not table:
             return
         if self._job is None:
             from . import jobs, tasks
@@ -225,8 +225,7 @@ def _left_lines(listed, tag, job_id, why):
                                   tags={tag: job_id} if tag else {}) if listed else []
     except Exception:     # noqa: BLE001 - the attribution is information only
         ents = [{"pid": p, "start": st, "cmd": cmd, "attr": ("unknown",)} for p, st, cmd in listed]
-    where = "" if proctree._linux() else "outside its dir, "       # Linux: it can be in the dir (`jobstray._shed`)
-    return [f"kill sweep ({why}): LEFT pid {e['pid']} (started {e['start']} while the job ran, {where}not "
+    return [f"kill sweep ({why}): LEFT pid {e['pid']} (started {e['start']} while the job ran, not "
             f"killed; {jobstray.attr_text(e['attr'])}): {e['cmd'][:120]}" for e in ents]
 
 

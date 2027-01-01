@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""No test finds what is installed on this machine: the board's systemd unit, its LaunchAgent, the app's desktop files.
+"""No test finds what is installed on this machine: the board's systemd unit, the app's desktop files.
 A pytest run with the suite's conftest starts from a made-up "real" user folder that holds all of them; neither its
 tests nor their children find one (`hermetic_env.user_home`). Nothing real is read, installed or removed."""
 import os
@@ -15,13 +15,12 @@ sys.path.insert(0, str(TESTS))
 import hermetic_env  # noqa: E402
 
 UNIT = Path(".config/systemd/user/ccbridge-board.service")
-AGENT = Path("Library/LaunchAgents/com.vahpem.ccbridge.board.plist")
 
-# prints every such file ccbridge finds, on any system
+# prints every such file ccbridge finds
 LOOK = """
-from ccbridge import autostart_linux, cli_autostart, deskapp_install as d
+from ccbridge import autostart_linux, deskapp_install as d
 desk = d.desktop_dir()
-for p in (autostart_linux.unit_path(), cli_autostart.plist_path(), d.data_dir() / "applications" / d.NAME,
+for p in (autostart_linux.unit_path(), d.data_dir() / "applications" / d.NAME,
           desk / d.NAME if desk else None):
     if p and p.exists():
         print("FOUND", p)
@@ -31,7 +30,7 @@ print("looked")
 
 def install(home, data, desktop):
     from ccbridge import deskapp_install
-    for p in (home / UNIT, home / AGENT, data / "applications" / deskapp_install.NAME, desktop / deskapp_install.NAME):
+    for p in (home / UNIT, data / "applications" / deskapp_install.NAME, desktop / deskapp_install.NAME):
         p.parent.mkdir(parents=True, exist_ok=True)
         p.write_text("[Service]\nExecStart=/made/up serve\n")
 
@@ -67,10 +66,10 @@ LOOKS = f"""
 """
 
 
-def test_suite_hides_units_agents_and_desktop_files(tmp_path):
+def test_suite_hides_units_and_desktop_files(tmp_path):
     home = tmp_path / "user"
     install(home, home / ".local" / "share", home / "Desktop")
-    assert look(home).count("FOUND") == 4                # they are there for anything that is not a test
+    assert look(home).count("FOUND") == 3                # they are there for anything that is not a test
     rc, out = suite(tmp_path, LOOKS, home)
     assert rc == 0 and "2 passed" in out, out
 

@@ -79,7 +79,7 @@ def classify(e, bt):
 
 
 def _shutdown(bt, ended):
-    """-> the shutdown (the Mac may stay off for hours) less its slack: newest `ended` before the boot of a recorded
+    """-> the shutdown (the machine may stay off for hours) less its slack: newest `ended` before the boot of a recorded
     pane the shutdown stopped (state "stopped" or a signal's code) - 5 min, else of any recorded pane - 1 day."""
     from . import termsess
     sts = [termsess.read_state(termsess.pane_path(e["key"], e["pane"])) for e in termrecord.read_record().values()]
@@ -208,14 +208,6 @@ def start_pane(cfg, item, bt):
 
 
 # --- the pass -----------------------------------------------------------------------------------------------------
-def _notify(cfg, text):
-    try:
-        from . import runner
-        runner.notify(cfg, "ccbridge", text)
-    except Exception as e:  # noqa: BLE001
-        _warn("notify", e)
-
-
 def _log(cfg, text, level="warn"):
     try:
         from . import logs
@@ -226,7 +218,6 @@ def _log(cfg, text, level="warn"):
 
 
 def _announce(cfg, text):
-    _notify(cfg, text)
     _log(cfg, text)
 
 

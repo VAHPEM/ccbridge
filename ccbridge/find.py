@@ -30,7 +30,7 @@ SPARE_S = 0.4                       # kept for the check of what has come when t
 QUICK_S, QUICK_TOKENS = 6, 100      # so long before the end thinking stops, and a request without it gives the places
 THINK_S = 2                         # less than this for thinking: none at all
 # One folder for each asker at once, on this machine. Four: with 1 or 4 askers it finds 24 of 40 places (Haiku 25), with 8 only 22 (27 Dec 2026).
-# System folders, because the box shows the disk's own (the same inode, so the same lock) and hides ccbridge's home; Linux and macOS have them.
+# System folders, because the box shows the disk's own (the same inode, so the same lock) and hides ccbridge's home; every Linux has them.
 SEATS = ("/usr", "/usr/bin", "/usr/lib", "/usr/share")
 _held = []                          # this process's seat: its open lock, kept until the process ends
 START = 12                          # characters of a line that are enough to quote it

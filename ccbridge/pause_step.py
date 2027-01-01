@@ -132,7 +132,7 @@ def _hold(cfg):
     for x in _runs():
         e = {"item": x, "name": reqbg_stopall.label(x), "n": 0}
 
-        def note(d, e=e):                       # listed before it is paused: the Mac may die in between
+        def note(d, e=e):                       # listed before it is paused: the machine may die in between
             d["stopped"]["runs"] = [o for o in d["stopped"]["runs"] if pause._key(o) != pause._key(e)] + [e]
         pause.update(note)
         try:

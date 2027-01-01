@@ -2,7 +2,7 @@
 
 One row per group of files: what each module is for. Nothing loads this file by itself: look a name up with
 `rg -n NAME docs/MAP.md`. Every name, seam and test, a heading per module: `docs/map/<area>.md` (`rg -n NAME docs/map/`).
-A new `ccbridge/*.py` gets a row here and a heading there, one in `macos/` a row here and in `docs/macos/ARCHITECTURE.md` (`tests/test_claude_md.py`).
+A new `ccbridge/*.py` gets a row here and a heading there (`tests/test_claude_md.py`).
 
 | file (in `ccbridge/` unless a path) | role |
 |---|---|
@@ -33,7 +33,7 @@ A new `ccbridge/*.py` gets a row here and a heading there, one in `macos/` a row
 | `boardserver.py` `boardsock.py` `proctree.py` `procenv.py` | `ensure_server`; private socket; tree kill, env |
 | `tmpspace.py` | the temp folder is nearly full: a line in `board` / `tick`, a row in `doctor` |
 | `bootinfo.py` `health.py` `recover.py` `recover_jobs.py` | boot, memory, holds, lost jobs |
-| `stopall.py` `stopall_items.py` `stopall_parts.py` `stopall_merge.py` `stopall_vms.py` `stopall_bg.py` `stopall_safe.py` `cli_stopall.py` `launchlog.py` `pause.py` `pause_back.py` `pause_step.py` `pause_ollama.py` `cli_pause.py` `brake_people.py` `startturn.py` `queue_round.py` | stop, pause, waiting tasks start by themselves, whose work it is, spacing between people |
+| `stopall.py` `stopall_items.py` `stopall_parts.py` `stopall_merge.py` `stopall_bg.py` `stopall_safe.py` `cli_stopall.py` `launchlog.py` `pause.py` `pause_back.py` `pause_step.py` `pause_ollama.py` `cli_pause.py` `brake_people.py` `startturn.py` `queue_round.py` | stop, pause, waiting tasks start by themselves, whose work it is, spacing between people |
 | `worktree.py` `graphserver.py` | git: commit, merge, backups; board server |
 | `ptyhost.py` `ptymodes.py` `termws.py` `termframe.py` `termtyped.py` | PTY host, DEC modes, WebSocket, last frame, what was typed |
 | `askq.py` `askq_file.py` `askq_text.py` `askq_phase.py` `cli_ask.py` | `ask`: questions for Ve during a run; their files and the hook's part; the end of a turn; the phase |
@@ -56,7 +56,6 @@ A new `ccbridge/*.py` gets a row here and a heading there, one in `macos/` a row
 | `runner.py` | detached: `claude -p` / `beacon watch` child, `result.json` |
 | `stream.py` `digest.py` `view.py` | stream-json, digest, viewer |
 | `helper_quiet.py` | mark "quiet for n min": a job without a record |
-| `macos/__init__.py` `macos/windows.py` `macos/winstart.py` `macos/winprofile.py` `macos/keepawake.py` `macos/sandbox.py` | Mac only: closes, opens, checks Terminal windows; keep awake; `req bg`'s sandbox. `rg` skips `macos/`: name the folder |
 | `eureka_store.py` `eureka_rule.py` `eureka_role.py` `eureka_analyze.py` `eureka_owner.py` `eureka_names.py` `req_titles.py` `req_plan.py` `req_live.py` `req_fast.py` | role gate, owner, names; REQ plan, sleeping worker, `req new --fast` |
 | `orch_goals.py` `orch_reqs.py` `orch_reqchain.py` `orch_ideas.py` `orch_reqtasks.py` `orch_reqitems.py` `orch_reqclose.py` `orch_reqbg.py` `reqbg_proc.py` `reqbg_bwrap.py` `reqbg_stopall.py` | goals, REQs, ideas, `req bg` |
 | `cli_goals.py` `cli_reqs.py` `cli_ideas.py` `cli_reqbg.py` `cli_parser_eureka.py` | CLI |

@@ -90,7 +90,7 @@ class TestSmallStart(SmallBase):
     def test_small_start_wrong_combinations_are_refused_before_anything_exists(self):
         for more, name in ((["--spec", str(self.spec)], "--spec"), (["--checklist", str(self.ck)], "--checklist"),
                            (["--allow-labhand"], "--allow-labhand"), (["--untrusted", "a sample"], "--untrusted"),
-                           (["--chrome"], "--chrome"), (["--req", "REQ-1"], "--req"), (["--allow-mac"], "--allow-mac"),
+                           (["--chrome"], "--chrome"), (["--req", "REQ-1"], "--req"),
                            (["--mast"], "--mast"), (["--worktree", "no"], "--worktree no"),
                            (["--allow-passing", "P1"], "--allow-passing"), (["--review-focus", "x"], "--review-focus"),
                            (["--review-focus-file", "x"], "--review-focus-file"), (["--do", " "], "--do"),

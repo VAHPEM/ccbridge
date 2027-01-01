@@ -2,7 +2,7 @@
 """Run a test's `python -m ccbridge ...` child DETACHED from the test process tree (P12): `refuse_inside_worker`
 refuses every process under a job runner of any home, and a worker job may run this suite (its verifies do), so a
 child the test starts must not descend from that job. `[*detach.PREFIX, *argv]` runs `argv` double-forked and in its
-own session (re-parented to launchd: the documented limit of the gate) while the launcher keeps Popen / run
+own session (re-parented to init: the documented limit of the gate) while the launcher keeps Popen / run
 semantics: the child inherits the launcher's stdin / stdout / stderr, the launcher exits with the child's code and
 forwards SIGTERM / SIGINT / SIGHUP to it. Usage: `python3 tests/detach.py ARGV...`."""
 import os
@@ -35,7 +35,7 @@ def _main(argv):
         os.setsid()
         if os.fork() == 0:
             try:
-                p = subprocess.Popen(argv, env=dict(os.environ))  # macOS drops XPC_SERVICE_NAME at setsid
+                p = subprocess.Popen(argv, env=dict(os.environ))
             except OSError as e:
                 os.write(w, f"0 {127 if isinstance(e, FileNotFoundError) else 126}\n".encode())
                 os._exit(0)

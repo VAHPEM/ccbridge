@@ -16,13 +16,14 @@ import os
 import re
 import shlex
 import subprocess
-import sys
 from pathlib import Path
 
-from . import accounts, launchlog, proctree
+from . import accounts, proctree
 
 PREFIX = "ccbridge read -- "
-WRAPPERS = launchlog.PREFIX | {"timeout", "gtimeout", "stdbuf", "ionice", "setsid", "xargs", "doas", "caffeinate", "chrt", "taskset"}
+SHELLS = {"sh", "bash", "zsh", "dash", "ksh"}
+WRAPPERS = {"sudo", "env", "exec", "command", "nohup", "time", "nice", "builtin", "timeout", "gtimeout", "stdbuf", "ionice",
+            "setsid", "xargs", "doas", "chrt", "taskset"}
 ASSIGN = re.compile(r"[A-Za-z_]\w*\+?=")
 MOST = 4_000_000                # bytes of a settings file
 HOOK_S = 60
@@ -34,7 +35,7 @@ class Doubt(Exception):
 
 # --- where the rules are ------------------------------------------------------------------------------------------
 def _managed():
-    return Path("/Library/Application Support/ClaudeCode" if sys.platform == "darwin" else "/etc/claude-code")
+    return Path("/etc/claude-code")
 
 
 def _cwd():
@@ -105,6 +106,60 @@ def settings(meta, cwd):
 
 
 # --- a command and a rule -----------------------------------------------------------------------------------------
+def _subst(text):
+    """Cut each `$(...)` / backtick substitution out of `text` (a placeholder word stays, so `gui/$(id -u)` is one
+    word) -> (text, [inner texts]); single quotes hold no substitution."""
+    out, inner, i, q = [], [], 0, None
+    while i < len(text):
+        c = text[i]
+        if q == "'":
+            q = None if c == "'" else q
+        elif c == "'" and q is None:
+            q = "'"
+        elif c == '"':
+            q = None if q == '"' else '"'
+        elif c == "\\":
+            out.append(text[i:i + 2])
+            i += 2
+            continue
+        elif c == "`" or text.startswith("$(", i):
+            j, depth = (i + 1, 0) if c == "`" else (i + 2, 1)
+            while j < len(text) and (text[j] != "`" if c == "`" else depth):
+                depth += {"(": 1, ")": -1}.get(text[j], 0) if c != "`" else 0
+                j += 1
+            inner.append(text[i + (1 if c == "`" else 2):j - (0 if c == "`" or depth else 1)])
+            out.append("_ccbsub_")
+            i = j + (1 if c == "`" else 0)
+            continue
+        out.append(c)
+        i += 1
+    return "".join(out), inner
+
+
+def _commands(text):
+    """`text` -> [[tokens] of each simple command]; [] when it does not lex (an open quote). Redirections (an fd
+    number, `>` / `2>&1` / `<<EOF` ..., and their target) are dropped."""
+    lex = shlex.shlex(text.replace("\\\n", " "), posix=True, punctuation_chars="();<>|&\n")
+    lex.whitespace, lex.whitespace_split, lex.commenters = " \t\r", True, ""
+    try:
+        toks = list(lex)
+    except ValueError:
+        return []
+    out, cur, skip = [], [], False
+    for t in toks:
+        if t and all(c in "<>&|" for c in t) and ("<" in t or ">" in t):
+            if cur and cur[-1].isdigit():
+                cur.pop()
+            skip = True
+        elif t and all(c in "();|&\n" for c in t):
+            out, cur, skip = out + [cur] if cur else out, [], False
+        elif skip:
+            skip = False
+        else:
+            cur.append(t)
+    return out + [cur] if cur else out
+
+
 def simple(cmd):
     """The argv and every simple command in it: what `sh -c TEXT` runs, too."""
     out, todo = [], [(list(cmd), 0)]
@@ -112,9 +167,9 @@ def simple(cmd):
         words, depth = todo.pop()
         out.append(words)
         for i, w in enumerate(words[:-1]):
-            if depth < 5 and re.fullmatch(r"-[a-zA-Z]*c[a-zA-Z]*", w) and any(os.path.basename(x) in launchlog.SHELLS for x in words[:i]):
-                text, inner = launchlog._subst(words[i + 1])
-                todo += [(c, depth + 1) for t in [text] + inner for c in launchlog._commands(t)]
+            if depth < 5 and re.fullmatch(r"-[a-zA-Z]*c[a-zA-Z]*", w) and any(os.path.basename(x) in SHELLS for x in words[:i]):
+                text, inner = _subst(words[i + 1])
+                todo += [(c, depth + 1) for t in [text] + inner for c in _commands(t)]
                 break
     return out
 

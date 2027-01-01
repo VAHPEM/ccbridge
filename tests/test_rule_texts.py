@@ -378,7 +378,7 @@ def test_pane_prompt_is_stable_and_lean(repo):
 
 def test_known_repo_notes():
     repos = termlaunch.known_repos()
-    assert re.search(r"libvirt on Linux.*UTM on macOS", repos["labhand"]["notes"])
+    assert re.search(r"VM power \(libvirt\)", repos["labhand"]["notes"])
     for name in ("ccbridge-mast", "ccbridge-tokaudit"):
         assert re.search(r"PRIVATE GitHub repo.*orchestrator pushes.*after the merge", repos[name]["notes"])
 

@@ -382,7 +382,6 @@ class TestExtDoctor(ExtBase):
             st.enter_context(mock.patch.object(cli_admin, "find_claude", lambda cfg: str(self.tmp / "no-claude")))
             st.enter_context(mock.patch.object(orchestrator, "beacon_paths",
                                                side_effect=orchestrator.OrchestratorError("no beacon")))
-            st.enter_context(mock.patch.object(cli_admin, "_mac_row", lambda row: None))
             st.enter_context(mock.patch.object(cli_admin, "_coach_row", lambda cfg, row: None))
             st.enter_context(mock.patch("ccbridge.boardserver.service_row", lambda cfg: ("INFO", "x")))
             st.enter_context(mock.patch("ccbridge.cli_stray.stray_rows", lambda row: None))

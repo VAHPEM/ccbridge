@@ -593,7 +593,7 @@ class Untaken(EurekaBase):
 
 
 class AgeNowIso(unittest.TestCase):
-    """`_age` reads `jobs.now_iso()`'s +HHMM offset (fromisoformat rejects it before python 3.11) and +HH:MM."""
+    """`_age` reads `jobs.now_iso()`'s +HHMM offset and +HH:MM."""
 
     def test_age_now_iso_fresh_and_ten_minutes(self):
         self.assertAlmostEqual(orch_reqtasks._age(jobs.now_iso()), 0, delta=5)

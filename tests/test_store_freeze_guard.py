@@ -21,7 +21,7 @@ MODULES = {
     "what the board server says about itself (`graph-server.*`, `run/`), which goes on during a freeze": "boardserver store_door_end",
     "the way in and the freeze itself": "store_freeze store_import store_export store_files store_off",
     "outside CCBRIDGE_HOME: units, desktop files, browser pages, a login in memory": "autostart_linux autostart_timers cli_autostart cli_frozen cli_term deskapp_install box_login",
-    "macOS windows: scripts that run and their answers": "macos/windows macos/winstart view",
+    "a view's scripts that run and their answers": "view",
     "a test run's own folders": "testenv testenv_broker testenv_files testenv_server testenv_setup",
     "the core in an account of its own (STORE.md 5.1): its programs, its pack, git's copies and bundles, `update.json`; `move` and `join` are the freeze's own steps":
         "factory_core factory_move factory_update factory_repo mergeq_bare mergeq_hand",
@@ -44,7 +44,6 @@ FUNCTIONS = {
     "an API job's own folder with its relay's socket and token (fate `file`), gone with the job": "api_relay.sweep api_relay.stop api_relay_server.main",
     "`--out`: a new file the caller names, never one that is there (mode `x`)": "cli_reader.cmd_reader",
     "a server's own socket, taken away when it is told to end": "graphserver.finish",
-    "a hook's own record":"launchlog._before launchlog._after launchlog.prune launchlog.append",
     "a worker's inbox file, moved into place after a write behind the freeze": "logs.set_now jobsays.put_idea jobhand.put",
     "its own temporary file, after a write that failed": "eureka_store.write_file",
     "a link in the folder of a Claude account, which goes on during a freeze": "accounts._link",
@@ -96,10 +95,10 @@ def test_every_write_is_behind_the_freeze_or_named_here():
     assert not allowed() - set(found), f"named here, but there is no such write: {allowed() - set(found)}"
 
 
-def test_the_guard_sees_every_module_of_both_folders():
+def test_the_guard_sees_every_module():
     code = pathlib.Path(__file__).resolve().parent.parent / "ccbridge"
-    assert set(sources()) == {p.relative_to(code).with_suffix("").as_posix() for d in (code, code / "macos") for p in d.glob("*.py")}
-    assert not list(code.glob("*/*/*.py")) and {p.parent.name for p in code.glob("*/*.py")} <= {"macos"}, "a new folder of code: `sources` does not see it"
+    assert set(sources()) == {p.stem for p in code.glob("*.py")}
+    assert not list(code.glob("*/*.py")) and not list(code.glob("*/*/*.py")), "a new folder of code: `sources` does not see it"
     for names in MODULES.values():
         for m in names.split():
             assert any(fnmatch.fnmatchcase(k, m) for k in sources()), f"{m}: no such module"

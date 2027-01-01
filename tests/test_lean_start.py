@@ -105,9 +105,9 @@ class LeanStart(Base):
         for role, argv in lean.items():
             argv, old = list(argv), list(today[role])
             new_s, old_s = (json.loads(value(a, "--settings")) for a in (argv, old))
+            self.assertTrue(old_s["permissions"], role)
             for key in ("permissions", "hooks"):
-                self.assertTrue(old_s[key], role)
-                self.assertEqual(new_s[key], old_s[key], role)
+                self.assertEqual(new_s.get(key), old_s.get(key), role)
             self.assertEqual({k: v for k, v in new_s.items() if k not in WORKER}, old_s, role)
             self.assertEqual(value(argv, "--permission-mode"), "auto", role)
             # nothing else of the command differs: only the settings' text and the denied tools
@@ -121,8 +121,7 @@ class LeanStart(Base):
     def test_lean_start_lab_untrusted_and_desktop_work_keeps_the_plugins(self):
         want = {k: v for k, v in WORKER.items() if k != "syncClaudeAiPlugins"}
         for kv in ({"allow_labhand": True}, {"untrusted": True}, {"mast": {"policy": "p"}}, {"holds": ["kali"]},
-                   {"mast_auto": {"on": False, "reasons": ["--untrusted: a sample"]}}, {"allow_mac": True},
-                   {"holds": ["mac-desktop"]}):
+                   {"mast_auto": {"on": False, "reasons": ["--untrusted: a sample"]}}, ):
             for argv in self.workers(**kv):
                 self.assertEqual(lean_keys(argv), want, kv)
                 self.assertEqual(value(argv, "--disallowedTools"), TOOLS, kv)

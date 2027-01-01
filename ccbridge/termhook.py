@@ -13,7 +13,7 @@ Stop, or Esc on a permission dialog, review round 3 F04) | `wait` (Notification 
 `agent_needs_input`: a prompt waits for Ve) | `substart` / `substop` (the subagent's `agent_id` added / removed).
 StopFailure (an API error cut the turn) keeps `failed` (when), `failed_error` (cut to ERR_MAX) until the next start /
 prompt / Stop (`termidle.stuck`).
-Waiting for Ve (`ask`, with `ask_at`: the board's marker and macOS notification, `termwait`): `askq` (PreToolUse
+Waiting for Ve (`ask`, with `ask_at`: the board's marker and desktop notification, `termwait`): `askq` (PreToolUse
 AskUserQuestion: "question", waiting) / `askdone` (its PostToolUse: answered, busy again) | `perm` (Notification
 `permission_prompt`: "permission") | `elicit` (`elicitation_dialog` / `elicitation_url_dialog`: "elicitation") |
 `stop`: "asked" when the turn's last assistant text asks Ve something in plain text or ends with an open list of things
@@ -50,7 +50,7 @@ TAIL_MAX = 512 * 1024                 # bytes of the transcript read from its en
 NO_QUESTION = "No question for Ve."
 _SID = re.compile(r"[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}")   # a session id
 REASON = ("Your turn ends with a question, a choice or a list for Ve in plain text: Ve gets no notification for it. "
-          "First do yourself every listed step that runs on this Mac, costs nothing and can be undone. Then ask Ve with "
+          "First do yourself every listed step that runs on this machine, costs nothing and can be undone. Then ask Ve with "
           "the AskUserQuestion tool only what only Ve can decide or do (pushing, money, deleting outside the repo, a "
           "choice of goal), your recommended option first, and end the turn. A message that lists things waiting for Ve "
           "stays marked: the line below does not clear it, the pane shows Ve as waiting until Ve's next prompt, so ask "

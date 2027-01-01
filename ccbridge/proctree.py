@@ -6,12 +6,10 @@ Who counts as a member of the tree:
   verify child runs with start_new_session);
 - every process of this user whose environment carries the root's kill tag (`TAG_VAR=<hex>`, set in the root's
   environment, inherited by its descendants), and their descendants: this reaches a descendant re-parented to pid 1
-  before the kill (a double fork, `nohup ... &` from a shell that exits). macOS shows the environment (`ps -E`) only
-  of non-platform binaries: a re-parented `/bin/sh` or `/bin/sleep` has no visible tag, nor has a process that
-  cleared its environment; such a process, once re-parented, is not found (the residual). Linux: the environment is
-  /proc/<pid>/environ (`ps` has no `-E` there).
+  before the kill (a double fork, `nohup ... &` from a shell that exits). A process that
+  cleared its environment is, once re-parented, not found (the residual). The environment is /proc/<pid>/environ.
 
-Identity is (pid, start time `ps lstart`, Linux: `steady`). Nothing is killed before the kill set is decided: the
+Identity is (pid, start time `ps lstart`, `steady`). Nothing is killed before the kill set is decided: the
 tree is frozen by SIGSTOP in rounds of fresh `ps` snapshots (a stopped process can neither fork nor exit: its pid stays),
 then one snapshot taken after every stop decides: a stopped pid whose start time is still the one it had when it was
 seen as a member is killed; any other stopped pid (gone, reused, or of unknown start time) is resumed with SIGCONT
@@ -24,7 +22,6 @@ import re
 import secrets
 import signal
 import subprocess
-import sys
 import time
 
 TAG_VAR = "CCBRIDGE_KILL_TAG"
@@ -55,24 +52,16 @@ def ps_timeout(until=None):
     return PS_LIMIT if until is None else min(PS_LIMIT, max(PS_FLOOR, until - time.time()))
 
 
-def _linux():
-    return sys.platform.startswith("linux")
-
-
 def steady(run):
     """`run()` (one `ps`) -> (its result, fix): `fix(words)` = the start time to record and compare, from the words of
     `lstart`. Linux's ps adds the start ticks to btime, so a step of the wall clock (a paused VM, NTP) moves the lstart
     of every live process; fix gives the one by this boot's first btime (`bootinfo.first_btime`). btime is read before
-    and after: when it changed, `run()` once more. No step, nothing readable, or macOS: the words as they are."""
-    shift = 0
-    if _linux():
-        from . import bootinfo
+    and after: when it changed, `run()` once more. No step or nothing readable: the words as they are."""
+    from . import bootinfo
+    now, got = bootinfo.btime(), run()
+    if bootinfo.btime() != now:
         now, got = bootinfo.btime(), run()
-        if bootinfo.btime() != now:
-            now, got = bootinfo.btime(), run()
-        shift = bootinfo.clock_shift(now) if now else 0
-    else:
-        got = run()
+    shift = bootinfo.clock_shift(now) if now else 0
 
     def fix(words):
         text = " ".join(words)
@@ -85,9 +74,9 @@ def steady(run):
 
 
 def _ps(cmd, until=None):
-    """-> {pid: (ppid, pgid, start, command text)} of `cmd`'s output, None when ps fails. `PS_CMD` on
-    Linux, whose ps has no -E: `procenv.rows`."""
-    if cmd == PS_CMD and _linux():
+    """-> {pid: (ppid, pgid, start, command text)} of `cmd`'s output, None when ps fails. `PS_CMD`
+    (with the environments, which ps does not show): `procenv.rows`."""
+    if cmd == PS_CMD:
         from . import procenv
         return procenv.rows(until)
     try:
@@ -107,7 +96,7 @@ def _ps(cmd, until=None):
 
 
 def ancestry(pid=None, table=None):
-    """-> [[pid, start], ...] from `pid` (this process) up to launchd, None when ps fails or a link is missing: who
+    """-> [[pid, start], ...] from `pid` (this process) up to pid 1, None when ps fails or a link is missing: who
     made a pane dir in the user's own home (`termsess.pane_dir` owner.json; tests/term_guard.py, L1)."""
     t = _ps(PS_NOENV) if table is None else table
     pid, out = os.getpid() if pid is None else pid, []
@@ -149,38 +138,16 @@ def env_text(row, base):
     return row[3][len(base[3]):] if base and base[2] == row[2] and row[3].startswith(base[3]) else ""
 
 
-def ps_table(until=None):
-    """-> {pid: (ppid, pgid, start, tags, executable)} of every process, or None when ps fails (`until`: `ps_timeout`). tags = the kill tags
-    in its ENVIRONMENT only (pol-rev5 F6): `ps -E` prints the arguments and then the environment as one text, so the
-    environment is the `-E` text past the plain command line of the same process (same start time), read after it;
-    a process whose plain line is missing or does not prefix its `-E` line has no tags (never a tag from argv).
-    Linux: `_linux_table`."""
-    if _linux():
-        return _linux_table(until)
-    withenv = _ps(PS_CMD, until)
-    plain = _ps(PS_NOENV, until)
-    tagless = withenv is None or plain is None
-    if withenv is None:
-        withenv, plain = plain, {}
-    if not withenv:
-        return None
-    table = {}
-    for pid, (ppid, pgid, start, text) in withenv.items():
-        base = (plain or {}).get(pid)
-        env = env_text(withenv[pid], base)
-        exe = (base[3] if base else text).split(None, 1)
-        table[pid] = (ppid, pgid, start, _tags(env), exe[0][-80:] if exe else "")   # the executable only: no env
-    return (Tagless(table) if tagless else table) or None
-
-
 def _var_tags(env):
     """The kill tags in an environment given as its NAME=value entries (bytes)."""
     name = TAG_VAR.encode() + b"="
     return frozenset(t for x in env if x.startswith(name) for t in _tags(x.decode("ascii", "replace")))
 
 
-def _linux_table(until=None):
-    """`ps_table` on Linux, by `procenv.listed`; `Tagless` when it could not look at one environment or more."""
+def ps_table(until=None):
+    """-> {pid: (ppid, pgid, start, tags, executable)} of every process, or None when ps fails (`until`: `ps_timeout`). tags = the kill tags
+    in its ENVIRONMENT only (pol-rev5 F6), never a tag from argv; by `procenv.listed`. `Tagless` when it could not look at one
+    environment or more."""
     from . import procenv
     first, envs = procenv.listed(until)
     table = {pid: (ppid, pgid, start, _var_tags((envs or {}).get(pid) or ()), (text.split(None, 1) or [""])[0][-80:])
@@ -189,26 +156,9 @@ def _linux_table(until=None):
 
 
 def env_tags(pid):
-    """The kill tags in the environment of one process, as `ps -E` would show them, without a `ps` (macOS: sysctl
-    KERN_PROCARGS2, what `ps` itself asks; Linux: /proc/<pid>/environ); none when it is gone, not ours, or hides its environment."""
-    if _linux():
-        from . import procenv
-        return _var_tags(procenv.environ(pid) or ())
-    import ctypes
-    size, most = ctypes.c_size_t(ctypes.sizeof(ctypes.c_int)), ctypes.c_int(0)
-    try:
-        sysctl = ctypes.CDLL(None).sysctl
-    except (OSError, AttributeError):
-        return frozenset()
-    none = ctypes.c_size_t(0)
-    if sysctl((ctypes.c_int * 2)(1, 8), 2, ctypes.byref(most), ctypes.byref(size), None, none) or most.value <= 4:
-        return frozenset()                                                  # CTL_KERN, KERN_ARGMAX: the most it can be
-    buf, size = ctypes.create_string_buffer(most.value), ctypes.c_size_t(most.value)
-    if sysctl((ctypes.c_int * 3)(1, 49, pid), 3, buf, ctypes.byref(size), None, none) or size.value <= 4:
-        return frozenset()
-    raw = ctypes.string_at(buf, size.value)                                 # argc, executable, padding, argv, environment
-    rest = raw[4:].partition(b"\0")[2].lstrip(b"\0").split(b"\0")[int.from_bytes(raw[:4], sys.byteorder):]
-    return _var_tags(rest)
+    """The kill tags in the environment of one process (/proc/<pid>/environ); none when it is gone, not ours, or hides its environment."""
+    from . import procenv
+    return _var_tags(procenv.environ(pid) or ())
 
 
 def wait_through(p, limit=60.0):
@@ -319,9 +269,7 @@ def kill_rooted(roots, tag=None, snapshot=ps_table):
 
 def _thread_id(pid):
     """Linux: is `pid` the number of a thread, not of a process (`Tgid:` in /proc/<pid>/status is another number, the
-    rule of psutil's `pid_exists`)? False when it is a process, on another system, and when /proc cannot tell."""
-    if not _linux():
-        return False
+    rule of psutil's `pid_exists`)? False when it is a process, and when /proc cannot tell."""
     try:
         with open(f"{PROC}/{pid}/status", "rb") as fh:
             for ln in fh:

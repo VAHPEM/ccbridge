@@ -138,7 +138,7 @@ def kill_suite(wt):
     except (ProcessLookupError, PermissionError):
         return False
     leaders = []                            # the suite's own descendants leading their own group (setsid helpers):
-    for c in jobstop.descendants(pid):         # collected first, as a killed parent hands its children to launchd
+    for c in jobstop.descendants(pid):         # collected first, as a killed parent hands its children to pid 1
         try:
             if os.getpgid(c) == c:
                 leaders.append(c)

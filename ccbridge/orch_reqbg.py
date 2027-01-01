@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """REQ background runs (`ccbridge req bg start|list|pause|resume|stop`): what an Eureka needs to outlive its turn
-(an experiment pipeline, a guard) started by ccbridge, never by launchd, so the Factory can pause / resume / stop it
+(an experiment pipeline, a guard) started by ccbridge, never by a service manager, so the Factory can pause / resume / stop it
 on Ve's word without Ve typing into the Eureka pane (docs/ARCHITECTURE.md "REQ background runs").
 
 Record: `bg.json` beside req.json (`eureka_store.update_bg`, under bg.lock): {name: {name, argv, cwd, env, out, err,

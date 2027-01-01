@@ -77,7 +77,7 @@ class Relay:
         self.over = True
         try:
             self.sock.shutdown(socket.SHUT_RDWR)        # wakes the thread that waits in accept()
-        except OSError:                                 # macOS: a listening socket cannot be shut down; a visitor wakes it
+        except OSError:                                 # some systems: a listening socket cannot be shut down; a visitor wakes it
             with contextlib.suppress(OSError), socket.socket(socket.AF_UNIX) as s:
                 s.connect(os.path.join(self.dir, "s"))
         self.thread.join()

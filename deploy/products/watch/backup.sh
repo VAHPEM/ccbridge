@@ -12,7 +12,7 @@ cd "$(dirname "$0")"
 [ $# = 1 ] || { echo "usage: backup.sh FOLDER" >&2; exit 2; }
 case $1 in /*) ;; *) echo "give the whole path of the folder" >&2; exit 2;; esac
 # One backup at a time, whatever the folder: all of them write the same file in ClickHouse. nightly.sh already holds
-# this lock. Without flock (macOS) there is none.
+# this lock. Without flock there is none.
 if [ -z "${WATCH_BACKUP_LOCKED:-}" ] && command -v flock >/dev/null; then
   exec 9<"$HOME"
   flock -w "${WATCH_BACKUP_LOCK_WAIT:-600}" 9 || { echo "another backup is still running" >&2; exit 75; }

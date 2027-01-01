@@ -118,7 +118,7 @@ def _start_of(pid):
             return ""
         except (OSError, IndexError):
             return None
-    try:                                                # macOS
+    try:                                                # no /proc
         r = subprocess.run(["ps", "-o", "stat=,lstart=", "-p", str(pid)], env=dict(os.environ, LC_ALL="C", TZ="UTC0"),
                            capture_output=True, text=True, timeout=10)
     except (OSError, subprocess.TimeoutExpired):

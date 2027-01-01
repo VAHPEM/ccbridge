@@ -19,7 +19,6 @@ from test_api_relay import api, relay, short  # noqa: F401 - fixtures
 from test_api_relay import job as a_job  # noqa: F401 - the fixture `relay` asks for `job`
 from test_api_share_limit import DETACH
 
-pytestmark = pytest.mark.skipif(not sys.platform.startswith("linux"), reason="the relay is Linux's")
 job = a_job
 DAY = 24 * 3600
 SECRET = "worker-text-4711"             # in each request: it must be in no record, line or log

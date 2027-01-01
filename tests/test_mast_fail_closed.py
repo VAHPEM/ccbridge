@@ -17,7 +17,6 @@ import plugin_checkouts  # noqa: E402
 from mast_task_bases import WHY, AutoBase  # noqa: E402
 
 from ccbridge import cli, ext, jobs, orchestrator, runner, tasks, untrusted  # noqa: E402
-from ccbridge.macos import windows  # noqa: E402
 
 UNTRUSTED = (("--allow-labhand",), ("--untrusted", "files from a USB drive", "--allow-labhand"),
              ("--hold", "kali", "--allow-labhand"))
@@ -76,9 +75,7 @@ class FailClosedBase(AutoBase):
         import contextlib
         import io
         out, err = io.StringIO(), io.StringIO()
-        with mock.patch.object(windows, "cleanup", lambda dry_run=False: {}), \
-                mock.patch.object(windows, "report_lines", lambda rep, dry: []), \
-                mock.patch.object(orchestrator, "refuse_inside_worker", lambda: None), \
+        with mock.patch.object(orchestrator, "refuse_inside_worker", lambda: None), \
                 contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
             rc = cli.main(["cleanup", *more])
         return rc, out.getvalue(), err.getvalue()
@@ -432,13 +429,13 @@ API_V1_HOOKS_CALLED = frozenset((
 
 
 def _core_files():
-    """ccbridge/*.py without the shims of the moved modules, and ccbridge/macos/*.py."""
+    """ccbridge/*.py without the shims of the moved modules."""
     code = ROOT / "ccbridge"
-    return [p for p in sorted(code.glob("*.py")) if p.stem not in MOVED] + sorted((code / "macos").glob("*.py"))
+    return [p for p in sorted(code.glob("*.py")) if p.stem not in MOVED]
 
 
 def _core_name(p):
-    """`macos/windows.py`, not `windows.py`: a file's path in ccbridge/."""
+    """A file's path in ccbridge/."""
     return p.relative_to(ROOT / "ccbridge").as_posix()
 
 

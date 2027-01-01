@@ -11,7 +11,6 @@ from pathlib import Path
 PLACE = Path(__file__).resolve().parent.parent / "deploy" / "products"
 
 
-@unittest.skipUnless(sys.platform.startswith("linux"), "a systemd user timer")
 class Timer(unittest.TestCase):
     def setUp(self):
         holder = tempfile.TemporaryDirectory()

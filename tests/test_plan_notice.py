@@ -101,7 +101,7 @@ def test_plan_notice_a_failing_post_or_crash_never_repeats(board):
 def test_plan_notice_goes_through_the_existing_paths(board):
     """The default post is `termnotify.post`: the desktop's notice and the phone's."""
     board.task("t-plan", mode="plan", needs_ve=board.ask())
-    with mock.patch.object(termnotify.ntfy, "notify") as phone, mock.patch.object(termnotify, "osascript") as desk:
+    with mock.patch.object(termnotify.ntfy, "notify") as phone, mock.patch.object(termnotify, "send") as desk:
         plan_notice.notify_round(board.root)
     assert phone.call_args[0][0] == "shop: a plan needs you"
     assert desk.call_args[0][0][-1] == "shop: a plan needs you"
@@ -129,7 +129,7 @@ def test_plan_notice_runs_in_the_boards_loop():
     seen = threading.Event()
     plans = mock.Mock()
     plans.round.side_effect = lambda: seen.set()
-    done = termnotify.start_loop(0.01, *[mock.Mock() for _ in range(5)], plans=plans)
+    done = termnotify.start_loop(0.01, *[mock.Mock() for _ in range(4)], plans=plans)
     try:
         assert seen.wait(5)
     finally:

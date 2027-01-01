@@ -58,7 +58,7 @@ class TestNotifySend(unittest.TestCase):
         return [json.loads(x) for x in self.log.read_text().splitlines()] if self.log.exists() else []
 
     def body(self, name):
-        termnotify.post(termnotify.osascript, termnotify.text(name, 2, "question"))
+        termnotify.post(termnotify.send, termnotify.text(name, 2, "question"))
         argv, _, locale = self.sent()[-1]
         self.assertEqual(argv[:2], ["--app-name=ccbridge", "--action=default=Open"])
         self.assertRegex(argv[2], r"^--activation-token-fd=\d+$")
@@ -84,11 +84,11 @@ class TestNotifySend(unittest.TestCase):
         waiting["k"] = [{"pane": 3, "at": 1.0, "kind": "permission", "name": "repo"}]
         self.assertEqual(n.round(), ["repo: pane 3 is waiting for you (permission)"])
         self.assertEqual(self.sent()[0][0][5], "repo: pane 3 is waiting for you (permission)")
-        self.assertIs(termidle.Watcher().run, termnotify.osascript)
+        self.assertIs(termidle.Watcher().run, termnotify.send)
 
     def test_linux_notify_send_quiet_without_it(self):
         self.prog.unlink()
-        termnotify.post(termnotify.osascript, "x")
+        termnotify.post(termnotify.send, "x")
         self.assertEqual(self.sent(), [])
         level, _, detail = termnotify.linux_row()
         self.assertEqual(level, "INFO")
@@ -97,7 +97,7 @@ class TestNotifySend(unittest.TestCase):
     def test_linux_notify_send_quiet_without_a_session_bus(self):
         for env in ({"DBUS_SESSION_BUS_ADDRESS": ""}, {"DBUS_SESSION_BUS_ADDRESS": f"unix:path={self.tmp}/gone"}):
             with mock.patch.dict(os.environ, env):
-                termnotify.post(termnotify.osascript, "x")
+                termnotify.post(termnotify.send, "x")
                 self.assertIsNone(termnotify.bus())
                 self.assertEqual(termnotify.linux_row()[0], "INFO")
         self.assertEqual(self.sent(), [])
@@ -106,23 +106,23 @@ class TestNotifySend(unittest.TestCase):
         """A board started at boot may have no DBUS_SESSION_BUS_ADDRESS."""
         with mock.patch.dict(os.environ, {"XDG_RUNTIME_DIR": str(self.tmp)}):
             del os.environ["DBUS_SESSION_BUS_ADDRESS"]
-            termnotify.post(termnotify.osascript, "x")
+            termnotify.post(termnotify.send, "x")
         self.assertEqual(self.sent()[0][1], self.addr)
 
     def test_linux_notify_send_failure_is_quiet(self):
         with mock.patch.dict(os.environ, {"FAKE_NOTIFY_RC": "1"}):
-            termnotify.post(termnotify.osascript, "x")
+            termnotify.post(termnotify.send, "x")
             self.assertEqual([len(x[0]) for x in self.sent()], [6, 4])       # an older notify-send: once more without a click
         with mock.patch.object(subprocess, "Popen", side_effect=OSError("no process")), contextlib.redirect_stderr(io.StringIO()):
-            termnotify.post(termnotify.osascript, "x")
+            termnotify.post(termnotify.send, "x")
             self.sent()
         with mock.patch.object(subprocess, "run", side_effect=subprocess.TimeoutExpired("notify-send", 10)):
-            termnotify.post(termnotify.osascript, "x")
+            termnotify.post(termnotify.send, "x")
 
     def clicked(self, token, *a):
         opened = mock.Mock(return_value=(mock.Mock(), None))
         with mock.patch.dict(os.environ, {"FAKE_NOTIFY_CLICK": token}), mock.patch.object(deskapp, "start_window", opened):
-            termnotify.post(termnotify.osascript, "x", *a)
+            termnotify.post(termnotify.send, "x", *a)
             self.sent()
         return opened
 
@@ -134,7 +134,7 @@ class TestNotifySend(unittest.TestCase):
 
     def test_linux_notify_send_no_click_opens_nothing(self):
         with mock.patch.object(deskapp, "start_window") as opened:
-            termnotify.post(termnotify.osascript, "x", "#/")
+            termnotify.post(termnotify.send, "x", "#/")
             self.assertEqual(len(self.sent()), 1)
         opened.assert_not_called()
 
@@ -142,13 +142,13 @@ class TestNotifySend(unittest.TestCase):
         for _ in range(termnotify.CLICKS):
             self.assertTrue(termnotify._clicks.acquire(blocking=False))
             self.addCleanup(termnotify._clicks.release)
-        termnotify.post(termnotify.osascript, "x", "#/")
+        termnotify.post(termnotify.send, "x", "#/")
         self.assertEqual([len(x[0]) for x in self.sent()], [4])                   # shown, without a click
 
     def test_linux_notify_send_a_click_is_not_waited_for_for_ever(self):
         self.prog.write_text("#!/bin/sh\nexec /bin/sleep 60\n")
         with mock.patch.object(termnotify, "CLICK_S", 0.2), mock.patch.object(deskapp, "start_window") as opened:
-            termnotify.post(termnotify.osascript, "x", "#/")
+            termnotify.post(termnotify.send, "x", "#/")
             self.sent()
         opened.assert_not_called()
         self.assertEqual([t for t in threading.enumerate() if t.name == "notice-click"], [])

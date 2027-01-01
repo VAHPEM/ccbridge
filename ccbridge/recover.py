@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""After a Mac restart, the jobs the restart killed resume by themselves, once (README "After a restart").
+"""After a machine restart, the jobs the restart killed resume by themselves, once (README "After a restart").
 
 `run(cfg, source)`: one idempotent pass, under `<home>/recover.lock` (non-blocking: a second caller gets
 "recover: running (pid N)"). Callers: the board start (`spawn_boot`: a detached `python -m ccbridge recover --source
@@ -133,7 +133,7 @@ def _run(cfg, source, dry_run):
         return [f"recover: {stopall.line()}"] if source == "cli" else []
     bt = bootinfo.boot_ts()
     if bt is None:
-        return ["recover: boot time unknown (sysctl failed): nothing done"] if source == "cli" else []
+        return ["recover: boot time unknown: nothing done"] if source == "cli" else []
     if source in ("tick", "watch", "step") and settled(bootinfo.read(), bt):
         return []
     if source in ("tick", "watch") and pause.line(cfg):      # held: the round says so once; `pause_step` comes back
@@ -173,7 +173,6 @@ def _pass(cfg, bt, source):
     if source == "boot" and not _net(cfg):
         text = f"restart {_iso(bt)}: the network is still down; lost jobs resume at the next tick / watch"
         _log(cfg, text)
-        _notify(cfg, text)
         return [f"recover: {text}"]             # into recover.log
     if why := unread(STORE_WAIT_S if source == "boot" else 0.0):
         return [f"recover: no job judged, the next pass looks again: {why}"]
@@ -184,7 +183,7 @@ def _pass(cfg, bt, source):
     d = _first_sight(cfg, bt, _now())
     cands, done = collect(bt, cfg)
     for jid in [c["job"].id for c in cands] + [e["lost_job"] for e in done]:     # also one nobody resumes by itself
-        jobtokens.mark_cut(jobs.Job(config.jobs_dir() / jid), "a Mac restart", bt)
+        jobtokens.mark_cut(jobs.Job(config.jobs_dir() / jid), "a machine restart", bt)
     cands = _order(cands, cfg)
     results = {e["task"]: e for e in done}
     resumed = sum(1 for e in (_mine(d, bt) or {}).get("jobs") or [] if _counts(e.get("result")))
@@ -273,7 +272,6 @@ def _record(cfg, bt, results):
     bootinfo.update(fn)
     if say.get("text"):
         _log(cfg, say["text"])
-        _notify(cfg, say["text"])
         return [say["text"]]
     return []
 
@@ -311,14 +309,6 @@ def _log(cfg, text):
         logs.write(text[:logs.MSG_CHARS], repo=str(config.repo_root()), level="warn", source="ccbridge",
                    cfg=cfg, by="board")
     except Exception:  # noqa: BLE001 - the log is best effort
-        pass
-
-
-def _notify(cfg, text):
-    try:
-        from . import runner
-        runner.notify(cfg, "ccbridge", text)
-    except Exception:  # noqa: BLE001
         pass
 
 
@@ -374,7 +364,7 @@ def board_items(ts=None):
         r = d.get("recover") if isinstance(d.get("recover"), dict) else {}
         bt = r.get("boot_ts")
         waiting = any(str(e.get("result", "")).startswith("waiting") for e in r.get("jobs") or [])
-        if not waiting or not bootinfo.same_boot(bt, bootinfo.boot_ts()):       # sysctl only while something waits
+        if not waiting or not bootinfo.same_boot(bt, bootinfo.boot_ts()):       # read only while something waits
             return out
         guards = set()
         for e in r.get("jobs") or []:

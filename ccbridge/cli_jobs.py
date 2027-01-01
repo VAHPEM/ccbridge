@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """CLI: single jobs (`run`, `resume`, `beacon`) and the job readers (`status`, `wait`, `digest`, `result`,
-`tail`, `view`, `window`, `stop`, `list`)."""
+`tail`, `view`, `stop`, `list`)."""
 import contextlib
 import json
 import os
@@ -53,7 +53,7 @@ def _new_job(title, kind, holds=None, **fields):
         if busy:
             raise UsageError(_busy_text(busy, fields["cwd"]))
         if blocked:
-            flag = {resources.MAC: "--allow-mac", desk.HOLD: f"--hold {desk.HOLD}"}.get(blocked[0][0], "--allow-labhand")
+            flag = {desk.HOLD: f"--hold {desk.HOLD}"}.get(blocked[0][0], "--allow-labhand")
             raise UsageError(f"{flag}: {resources.reason(blocked)}; try again when it is free")
         me, own = os.getpid(), {"billing": fields.pop("billing", None)}     # its own --billing -> the decision
         try:
@@ -81,9 +81,6 @@ def launch(job, cfg, args):
           + (f" · run {m['beacon_run']}" if m.get("beacon_run") else "")
           + (f" · {desk.told(m)}" if desk.given(m) else ""))
     print(f"  files {job.dir}")
-    if cfg.get("window") and not getattr(args, "no_window", False):
-        ok, why = view.open_window(job)
-        print("  Terminal window opened" if ok else f"  (no Terminal window: {why})")
     if getattr(args, "wait", None):
         st = wait_for(job, args.wait)
         print(digest.status_line(job))
@@ -105,7 +102,6 @@ def cmd_run(args):
     if not _executable(claude):
         raise UsageError(f"claude CLI not found ({claude}); set \"claude\" in {config.path()}")
     mode = check_mode(args.permission_mode or cfg["permission_mode"])
-    _refuse_mac_leak(cwd)      # `run` has no --allow-mac: claude would load the directory's labhand-mac
     _billing_check(args, cfg)
     model, why = _with_fallback(cfg, {"model": model, "model_why": why}, args.billing)
     job = _new_job(args.title or title_of(prompt, "task"), "claude", cwd=cwd, claude=claude,
@@ -146,7 +142,6 @@ def cmd_resume(args):
     if not _executable(claude):
         raise UsageError(f"claude CLI not found ({claude})")
     mode = check_mode(args.permission_mode or pm.get("permission_mode") or cfg["permission_mode"])
-    _refuse_mac_leak(pm["cwd"])
     _billing_check(args, cfg)
     model, why = model_table.continuing(args, pm)
     model, why = _with_fallback(cfg, dict(pm, model=_named(model), model_why=why), args.billing)
@@ -187,8 +182,7 @@ def cmd_beacon(args):
     title = args.title or title_of(checklist_text, os.path.basename(project))
     fields = dict(cwd=project, beacon_home=bhome, beacon_python=bpy, beacon_run=run, permission_mode=mode,
                   model=_named(model), model_why=why, session_id=None, allow_labhand=bool(args.allow_labhand),
-                  allow_mac=bool(getattr(args, "allow_mac", False)), allow_desktop=desk.given(vars(args)))
-    orchestrator.refuse_mac_access(fields["allow_mac"])
+                  allow_desktop=desk.given(vars(args)))
     screen = [args.hold] if getattr(args, "hold", None) else []
     if why := desk.new_refusal(args, screen, cfg):
         raise UsageError(why)
@@ -204,13 +198,11 @@ def cmd_beacon(args):
         fields["mast_auto"] = rec
     for line in mast_lines:
         print(line)
-    if args.no_setup:
-        _refuse_mac_leak(project, fields["allow_mac"])
     wires = not args.no_setup or bool(fields["mast"])
     if wires:                     # before any job exists; checked again under the lock that covers the wiring
         with eureka_guard.guard_lock():
             _refuse_eureka_pane(project)
-    job = _new_job(title, "beacon", holds=screen + ([resources.MAC] if fields["allow_mac"] else []) or None, **fields)
+    job = _new_job(title, "beacon", holds=screen or None, **fields)
     for line in desk.hint(screen, fields):
         print(line)
     if not run:
@@ -229,12 +221,7 @@ def cmd_beacon(args):
                 orchestrator.fail_job(job, str(e))
                 raise
         if not args.no_setup:
-            _run_steps(job, [orchestrator.setup_step(bpy, project, args.allow_labhand and not fields["mast"],
-                                                     fields["allow_mac"])], project)
-        why = orchestrator.mac_leak(project, fields["allow_mac"])    # a setup-project that kept a labhand-mac
-        if why:
-            orchestrator.fail_job(job, why)
-            raise UsageError(why)
+            _run_steps(job, [orchestrator.setup_step(bpy, project, args.allow_labhand and not fields["mast"])], project)
         if fields["allow_labhand"] and not fields["mast"]:
             try:
                 warn = untrusted.direct_denied_warning(project)
@@ -271,14 +258,6 @@ def _refuse_eureka_pane(project):
         eureka_guard.refuse_wiring(project)
     except OrchestratorError as e:
         raise UsageError(str(e))
-
-
-def _refuse_mac_leak(cwd, allow_mac=False):
-    """A job whose directory is wired with labhand-mac (e.g. left by a bare `beacon --allow-mac` job) needs
-    `--allow-mac` (and with it the `mac-desktop` hold): refused before any job exists."""
-    why = orchestrator.mac_leak(cwd, allow_mac)
-    if why:
-        raise UsageError(why)
 
 
 _NO_TASK = "(single job)"   # blockers' task id for a job without a task: every live holder and queued task counts
@@ -357,14 +336,6 @@ def cmd_tail(args):
 
 def cmd_view(args):
     return view.view(jobs.resolve(args.job), follow=args.follow)
-
-
-def cmd_window(args):
-    job = jobs.resolve(args.job)
-    # a running job's window closes itself at the end; a finished job's waits for Enter
-    ok, why = view.open_window(job, autoclose=job.status() in jobs.ACTIVE)
-    print("Terminal window opened" if ok else f"could not open a window: {why}")
-    return 0 if ok else 1
 
 
 def cmd_stop(args):

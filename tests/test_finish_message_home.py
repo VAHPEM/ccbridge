@@ -73,7 +73,7 @@ class TestFinishNamesNoHome(TaskBase):
         p = mock.patch.dict(os.environ, dict(self.env, HOME=self.userhome))
         p.start()
         self.addCleanup(p.stop)
-        for name in ("refuse_inside_worker", "notify", "restart_board"):     # the suite may run in a worker
+        for name in ("refuse_inside_worker", "restart_board"):     # the suite may run in a worker
             q = mock.patch.object(orch_finish, name, **({"return_value": []} if name == "restart_board" else {}))
             q.start()
             self.addCleanup(q.stop)

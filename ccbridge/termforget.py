@@ -1,8 +1,8 @@
 # -*- coding: utf-8 -*-
-"""`repo forget` / `repo delete`'s history: the task history of a repo path moves to the macOS Trash (never `rm`).
+"""`repo forget` / `repo delete`'s history: the task history of a repo path moves to the Trash (never `rm`).
 
 History of a repo = every dossier under `config.tasks_dir()` whose task.json `repo` is that path (tasks, plans,
-reviews; normalised absolute path, by identity when both folders exist: APFS ignores case), with, per dossier: its
+reviews; normalised absolute path, by identity when both folders exist), with, per dossier: its
 beacon run dir (only directly under the configured beacon runs root and named by the task id), its job dirs (only
 under `config.jobs_dir()`) and a leftover worktree `<worktrees_dir>/<task id>` (only that exact path).
 
@@ -11,7 +11,7 @@ under `config.jobs_dir()`) and a leftover worktree `<worktrees_dir>/<task id>` (
 open (not done / abandoned), a job is live, nothing is found or the confirm is not the folder's name. Checks and
 moves run under the start lock `resources.lock()`. Everything is moved with `os.rename` (never over an existing name;
 an item that cannot be renamed is reported, never copied and removed) into ONE new folder
-`~/.Trash/ccbridge history <name> <yyyy-mm-dd HH.MM.SS>[-N]` with a `manifest.json` (original -> moved path, so a
+`<Trash>/files/ccbridge history <name> <yyyy-mm-dd HH.MM.SS>[-N]` with a `manifest.json` (original -> moved path, so a
 restore is a move back); the repo's registry rows are dropped; every move goes to `~/.ccbridge/term/delete.log`.
 -> {"name", "path", "trashed_to", "moved": N}. `preview(path)` writes nothing.
 `delete` (termdelete) uses `find` before the folder moves and `move_history` after it.
@@ -27,7 +27,7 @@ import time
 from pathlib import Path
 from urllib.parse import quote
 
-from . import config, jobs, proctree, repoid, resources, store, store_people, tasks, termguard as guard, termrecord, termrepos as tr
+from . import config, jobs, repoid, resources, store, store_people, tasks, termguard as guard, termrecord, termrepos as tr
 from .orch_base import OrchestratorError
 
 
@@ -242,28 +242,15 @@ def linux_trash(real):
 
 
 def _folder(name):
-    """Create a fresh `~/.Trash/ccbridge history <name> <stamp>[-N]` (Linux: in its Trash; never an existing one) ->
-    Path."""
-    if proctree._linux():
-        label = f"ccbridge history {name} {time.strftime('%Y-%m-%d %H.%M.%S')}"
-        d, info = _linux_slot(label, str(config.home() / label))     # Restore puts it, with its manifest, there
-        try:
-            d.mkdir(mode=0o700)
-        except OSError:
-            info.unlink()
-            raise
-        return d
-    trash = Path(os.path.expanduser("~")) / ".Trash"
-    trash.mkdir(mode=0o700, exist_ok=True)
-    stamp = time.strftime("%Y-%m-%d %H.%M.%S")
-    for n in range(1000):
-        d = trash / (f"ccbridge history {name} {stamp}" + (f"-{n}" if n else ""))
-        try:
-            d.mkdir(mode=0o700)
-            return d
-        except FileExistsError:
-            continue
-    raise OSError(f"no free name for the history folder of {name} in {trash}")
+    """Create a fresh folder `ccbridge history <name> <stamp>[-N]` in the Trash (never an existing one) -> Path."""
+    label = f"ccbridge history {name} {time.strftime('%Y-%m-%d %H.%M.%S')}"
+    d, info = _linux_slot(label, str(config.home() / label))     # Restore puts it, with its manifest, there
+    try:
+        d.mkdir(mode=0o700)
+    except OSError:
+        info.unlink()
+        raise
+    return d
 
 
 def _write_manifest(dest, doc):

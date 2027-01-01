@@ -14,12 +14,11 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import store_both  # noqa: E402
 from box_world import real_box  # noqa: E402
-from broker_world import CLIENT, only_linux, w, wait_for, write  # noqa: E402,F401
+from broker_world import CLIENT, w, wait_for, write  # noqa: E402,F401
 from testenv_world import git  # noqa: E402
 
 from ccbridge import config, ledgerio, mergeq_patch, orch_problems, orch_vlint, tasks, testenv_broker  # noqa: E402
 
-pytestmark = only_linux
 both = pytest.mark.parametrize("box", ["off", pytest.param("on", marks=real_box)])
 
 LEDGER = """import subprocess

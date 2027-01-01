@@ -38,7 +38,7 @@ NO_PERSON = ("app", "repo", "ccbridge")        # `app:x` is a chat, `repo:x` a m
 ENV = "CCBRIDGE_ORCH"
 UNKNOWN = "unknown"
 SYSTEM = "ccbridge"                # signs its notices; `bo:ccbridge`: what a command of bo's says through the store's door (`notice`)
-OVERVIEW = "overview"              # the Overview pane (one per Mac): by its pane dir only (`pane_of_dir`), never env
+OVERVIEW = "overview"              # the Overview pane (one per machine): by its pane dir only (`pane_of_dir`), never env
 HOW = (f"set who you are: `ccbridge --as app:<name> ...` or env {ENV}=app:<name> (lowercase letters, digits, '-'); "
        "a run board pane (1-7) is known by its pane")
 _WORKER_VARS = ("BEACON_RUN", "BEACON_WATCHDOG", "CLAUDECODE", proctree.TAG_VAR)
@@ -275,7 +275,7 @@ def worker_above(host_tag=None):
     walk of the ppid chain; an ancestor with a beacon run / watchdog variable, or a kill tag other than `host_tag` (the
     pane host's, which a pane's own claude carries), counts. A failed `ps` counts too (fail closed), and
     so does a process above us whose environment could not be read, or whose start time changed between the looks.
-    A hidden environment does not: macOS hides that of platform binaries (/bin/sh), Linux that of non-dumpable and
+    A hidden environment does not: Linux hides that of non-dumpable and
     other users' processes (the residual): `orch_base.job_linked` (a runner above, or its session / group) needs none
     (P10)."""
     withenv, plain = proctree._ps(proctree.PS_CMD), proctree._ps(proctree.PS_NOENV)

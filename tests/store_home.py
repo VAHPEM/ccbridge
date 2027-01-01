@@ -23,7 +23,7 @@ def readable_watches(look):
                 return False
         except OSError:
             return True
-    if not os.path.isdir("/proc/self"):         # macOS: nothing to ask
+    if not os.path.isdir("/proc/self"):         # no /proc: nothing to ask
         return look
     return lambda: [pid for pid in look() if not closed(pid)]
 

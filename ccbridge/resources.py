@@ -25,10 +25,8 @@ WELL_KNOWN = {
     "utm": "UTM power control (labhand.utm: start / stop / revert / snapshot)",
     "kali": "a long job that occupies the Kali VM",
     "ubuntu-desktop": "the Ubuntu VM with its GNOME desktop (labhand host `ubuntu`)",
-    "mac-desktop": "the Mac's own desktop: mouse, keyboard, screen (labhand-mac tools)",
     "desktop": "the user's real screen on this machine, its one mouse and keyboard (a hidden desktop, --allow-desktop, needs no hold)",
 }
-MAC = "mac-desktop"      # implied by `--allow-mac` (two workers driving one mouse / keyboard would collide)
 
 # The lab machines share one network, so free mode (ccbridge-mast) needs the hold of every one of them.
 LAB_MACHINES = frozenset(("kali", "windows-desktop", "ubuntu-desktop"))
@@ -156,7 +154,7 @@ def _race_hook(stage):
     FIFO <dir>/go-<pid>, writes the pid into the FIFO <dir>/inside and blocks until it reads a line from go-<pid>.
     The test keeps `ready` and `inside` open for reading and writing, so it releases exactly the processes that
     are inside, however many there are (without the lock: both, and the test fails instead of hanging). No timing:
-    blocking FIFO opens, one line per handshake, never an end-of-file (a macOS FIFO reader can stay blocked in
+    blocking FIFO opens, one line per handshake, never an end-of-file (a FIFO reader can stay blocked in
     read() after its only writer closed without writing)."""
     d = os.environ.get("CCBRIDGE_TEST_RACE_DIR")
     if not d:

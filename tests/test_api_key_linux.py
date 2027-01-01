@@ -18,36 +18,10 @@ from pathlib import Path
 from unittest import mock
 
 from model_args import named  # noqa: E402
-from test_api_billing import KEY, files_with_key
-from ccbridge import apikey, billing, cli, config, jobs, orchestrator, proctree, worker_sandbox
+from test_api_billing import KEY, fake_creds, files_with_key
+from ccbridge import apikey, billing, cli, config, jobs, orchestrator, worker_sandbox
 from test_ccbridge import Base as RunBase
 
-# encrypt: a mark and the text in base64, backwards; decrypt: only a text with that mark. Every call: argv and env names.
-FAKE = """#!%s
-import base64, json, os, sys
-a = sys.argv[1:]
-with open(%r, "a") as f:
-    f.write(json.dumps({"argv": a, "env": dict(os.environ)}) + "\\n")
-if a == ["--version"]:
-    print("systemd %s (fake)")
-    raise SystemExit
-assert a[:2] == ["--user", "--name=ccbridge-anthropic-api"] and a[-1] == "-", "wrong call"
-text = sys.stdin.read() if a[3] == "-" else open(a[3]).read()
-if a[2] == "encrypt" and a[3] == "-":
-    print("FAKE" + base64.b64encode(text.encode()).decode()[::-1])
-elif a[2] == "decrypt" and text.startswith("FAKE"):
-    sys.stdout.write(base64.b64decode(text.strip()[4:][::-1]).decode())
-else:
-    sys.stderr.write("bad credential " + text)
-    raise SystemExit(1)
-"""
-
-
-def fake_creds(d, version="259", body=None):
-    p = Path(d) / f"creds-{version}"
-    p.write_text(body or FAKE % (sys.executable, str(Path(d) / "calls.jsonl"), version))
-    p.chmod(p.stat().st_mode | stat.S_IXUSR)
-    return str(p)
 
 
 class KeyBase(unittest.TestCase):
@@ -57,11 +31,9 @@ class KeyBase(unittest.TestCase):
         self.tmp = Path(os.path.realpath(tmp.name))
         self.home = self.tmp / "a home"                 # a space: the helper command must quote it
         env = {"CCBRIDGE_HOME": str(self.home), apikey.TEST_CREDS: fake_creds(self.tmp)}
-        for p in (mock.patch.dict(os.environ, env), mock.patch.object(proctree, "_linux", lambda: True),
-                  mock.patch.object(orchestrator, "refuse_inside_worker", lambda: None)):
+        for p in (mock.patch.dict(os.environ, env), mock.patch.object(orchestrator, "refuse_inside_worker", lambda: None)):
             p.start()
             self.addCleanup(p.stop)
-        os.environ.pop(billing.TEST_SECURITY, None)     # restored by the patch above
         self.file = Path(apikey.path())
 
     def creds(self, version="259", body=None):
@@ -238,16 +210,6 @@ class TestKey(KeyBase):
         self.creds("255")
         self.assertIn("too old", row(api_billing=True)[1])
 
-    def test_api_key_linux_macos_keeps_the_keychain(self):
-        with mock.patch.object(proctree, "_linux", lambda: False), mock.patch.object(billing, "SECURITY", str(self.tmp / "none")):
-            code, out = self.cc("apikey", "set", stdin=KEY)
-            self.assertEqual(code, 2)
-            self.assertIn(billing.STORE_CMD, out)
-            self.assertIn("security delete-generic-password", self.cc("apikey", "remove")[1])
-            self.assertEqual(self.cc("apikey", "status")[0], 1)
-            self.assertIn("find-generic-password", billing.key_helper())
-        self.assertFalse(self.file.exists())
-
 
 class TestRealJob(RunBase):
     def test_api_key_linux_real_job_gets_a_token_not_the_key(self):
@@ -255,9 +217,6 @@ class TestRealJob(RunBase):
         env = {apikey.TEST_CREDS: fake_creds(self.tmp), "FAKE_CLAUDE_ENV": str(self.tmp / "env.jsonl")}
         with mock.patch.dict(os.environ, {"CCBRIDGE_HOME": str(self.home), apikey.TEST_CREDS: env[apikey.TEST_CREDS]}):
             apikey.store(KEY)
-        # the detached runner is a process of its own: on a Mac it would ask the Keychain
-        if not proctree._linux():
-            self.skipTest("Linux only: the key of a real job from systemd-creds")
         p = self.cc_done("run", "--cwd", str(self.project), "--prompt", "x", "--billing", "api", extra_env=env)
         argv = json.loads(self.args_log.read_text().splitlines()[-1])
         got = json.loads(argv[argv.index("--settings") + 1])

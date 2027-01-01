@@ -20,7 +20,8 @@ import pytest
 import store_both
 import quick_clock
 import store_cluster
-from ccbridge import autostart_linux, autostart_timers, cli, cli_store, orch_base, proctree, store, store_backup, store_drill, store_older
+from ccbridge import (autostart_linux, autostart_timers, cli, cli_store, orch_base, store, store_backup,
+                      store_drill, store_older)
 
 DOCKER = r"""#!/bin/sh
 D=$(dirname "$0"); echo "$*" >> "$D/argv"
@@ -838,8 +839,6 @@ def test_store_backup_timers_are_installed_and_removed_by_command(at, capsys):
 def test_store_backup_timers_that_systemd_refuses(at, capsys, monkeypatch):
     at.d("deaf")
     assert run(capsys, "timers", "install")[0] == 1 and "no answer" in autostart_timers.row()[2]
-    monkeypatch.setattr(proctree, "_linux", lambda: False)
-    assert run(capsys, "timers", "install")[0] == 2
 
 
 @pytest.mark.skipif(not shutil.which("systemd-analyze"), reason="needs systemd-analyze, to read the timers as systemd does")

@@ -50,8 +50,6 @@ def on(cfg=None):
 def cannot():
     """Why a job gets no unit on this machine, "" when nothing speaks against it."""
     from . import autostart_linux, proctree
-    if not proctree._linux():
-        return "this system has no systemd"
     if not os.path.exists(CGROUP + "/cgroup.controllers"):
         return "no unified control groups (cgroup v2)"
     lingers, words = autostart_linux.linger()
@@ -274,10 +272,6 @@ def finish(job, wait=10.0):
 
 def doctor_rows(cfg, row):
     from . import autostart_linux, proctree
-    if not proctree._linux():
-        if on(cfg):
-            row("INFO", "job units", "not used, jobs start the old way: this system has no systemd")
-        return
     if not on(cfg):         # nobody is asked: lingering is a file of logind's
         stays = os.path.exists(f"/var/lib/systemd/linger/{pwd.getpwuid(os.getuid()).pw_name}")
         row("INFO", "job units", "not used (config job_units=off): a job runs in the control group of the program that started it; "

@@ -2,10 +2,9 @@
 """Stop all / Restart all and the stop lock (`stopall`, `stopall_parts`, `cli_stopall`; plan stopall-1211 T1).
 Keywords: `stop_all` (what Stop all stops and records), `stopped_refuses` (every start path refuses while stopped),
 `restart_all` (what Restart all brings back, the memory guard, --dry-run). Hermetic: scratch CCBRIDGE_HOME, fake
-parts / processes / utmctl; no real pane, job, suite or VM."""
+parts / processes; no real pane, job, suite or VM."""
 import json
 import os
-import stat
 import time
 from pathlib import Path
 
@@ -55,7 +54,7 @@ class FakeParts:
 
     def __init__(self, found=None, plan=None, results=None):
         self.found = found or {"jobs": [{"job": "j1", "task": "t1"}], "panes": [{"repo": "/r", "pane": 1, "key": "k"}],
-                               "merge": [{"repo": "/r", "batch": "b1", "name": "q"}], "vms": ["kali"]}
+                               "merge": [{"repo": "/r", "batch": "b1", "name": "q"}]}
         self.plan_ = plan
         self.results = results or {}
         self.stops, self.starts, self.seen_state = [], [], []
@@ -70,7 +69,7 @@ class FakeParts:
             return {k: [] for k in found}, []
         self.stops.append(found)
         return {k: [dict(x, mid=False, armed=False) if k == "panes" else x for x in v] for k, v in found.items()}, \
-            ["vms: kali-2: forced stop failed"]
+            ["jobs: j2: forced stop failed"]
 
     public = staticmethod(sp.public)
     label = staticmethod(sp.label)
@@ -81,7 +80,7 @@ class FakeParts:
     def plan(self, d, cfg):
         if self.plan_ is not None:
             return self.plan_, []
-        return ([("vms", {"name": v}) for v in d["stopped"]["vms"]] + [("panes", dict(x)) for x in d["stopped"]["panes"]]
+        return ([("panes", dict(x)) for x in d["stopped"]["panes"]]
                 + [("jobs", dict(j)) for j in d["stopped"]["jobs"]], [])
 
     def start(self, kind, x, cfg, by, when):
@@ -96,15 +95,15 @@ def test_stop_all_locks_first_stops_everything_records(env, monkeypatch):
     res = stopall.stop_all("cli")
     assert p.seen_state == ["stopping", "stopping"]                # the lock before anything stops
     assert res["stopped"] == {"jobs": [{"job": "j1", "task": "t1"}], "panes": [{"repo": "/r", "pane": 1}],
-                              "merge": [{"repo": "/r", "batch": "b1"}], "vms": ["kali"], "bg": []}
-    assert res["errors"] == ["vms: kali-2: forced stop failed"]   # recorded, the rest stopped all the same
+                              "merge": [{"repo": "/r", "batch": "b1"}], "bg": []}
+    assert res["errors"] == ["jobs: j2: forced stop failed"]   # recorded, the rest stopped all the same
     d = store_both.doc(stopall.path())
     assert d["state"] == "stopped" and d["by"] == "cli"
     assert d["stopped"]["panes"] == [{"repo": "/r", "pane": 1, "key": "k", "mid": False, "armed": False}]
     assert stopall.stopped() and stopall.line().startswith("ccbridge is stopped since ")
     assert "(Stop all by cli); `ccbridge restart-all` resumes" in stopall.line()
     s = stopall.status()
-    assert s["state"] == "stopped" and set(s) == {"state", "since", "by", "stopped", "waiting", "notrec"}
+    assert s["state"] == "stopped" and set(s) == {"state", "since", "by", "stopped", "waiting"}
     stopall.stop_all("board")                                       # a second Stop all: listed once, since kept
     d2 = stopall.read()
     assert len(d2["stopped"]["jobs"]) == 1 and d2["since"] == d["since"] and d2["by"] == "cli"
@@ -114,7 +113,7 @@ def test_stop_all_dry_run_changes_nothing(env, monkeypatch):
     p = FakeParts()
     monkeypatch.setattr(stopall, "parts", p)
     res = stopall.stop_all("cli", dry_run=True)
-    assert res["stopped"]["vms"] == ["kali"] and p.stops == [] and not stopall.path().exists()
+    assert res["stopped"]["jobs"] == [{"job": "j1", "task": "t1"}] and p.stops == [] and not stopall.path().exists()
     assert not stopall.stopped()
 
 
@@ -123,7 +122,7 @@ def test_stop_all_cli_needs_yes_and_refused_in_worker(env, monkeypatch, capsys):
     monkeypatch.setattr(stopall, "parts", p)
     assert cli.main(["stop-all"]) == 2 and p.stops == [] and not stopall.stopped()
     assert cli.main(["stop-all", "--yes", "--dry-run"]) in (0, 1) and not stopall.stopped()
-    assert "would stop vm: kali" in capsys.readouterr().out
+    assert "would stop job: job j1, task t1" in capsys.readouterr().out
 
     def worker():
         raise OrchestratorError("refused inside a worker")
@@ -184,7 +183,6 @@ def test_stop_all_own_pane_stopped_last_after_state_written(env, monkeypatch):
     monkeypatch.setattr(sp, "own_pane_dir", lambda: str(termsess.pane_path("k1", 2)))
     for k in ("live_jobs", "live_merge"):
         monkeypatch.setattr(sp, k, lambda: [])
-    monkeypatch.setattr(sp, "live_vms", lambda cfg: [])
     monkeypatch.setattr(termrestart, "note_watch", lambda d, n: False)
     order = []
     monkeypatch.setattr(termsess, "stop", lambda k, n: order.append((n, stopall.read()["state"])) or "stopped")
@@ -350,38 +348,6 @@ def test_stop_all_merge_kills_only_the_suite(env, monkeypatch):
             runner.kill()
 
 
-def _utm(tmp, listing):
-    log = tmp / "utm.log"
-    exe = tmp / "utmctl"
-    exe.write_text("#!/bin/sh\n"
-                   f"echo \"$@\" >> {log}\n"
-                   f"case \"$1\" in list) printf '{listing}';;\n"
-                   "status) echo stopped;;\n"
-                   "esac\nexit 0\n")
-    exe.chmod(exe.stat().st_mode | stat.S_IEXEC)
-    return str(exe), log
-
-
-def test_stop_all_vms_clean_shutdown_per_vm_errors(env, monkeypatch):
-    listing = "UUID Status Name\\nA started kali\\nB stopped win\\nC started mac vm\\n"
-    exe, log = _utm(env["tmp"], listing)
-    cfg = {"utmctl": exe}
-    assert sp.live_vms(cfg) == ["kali", "mac vm"]
-    assert sp.stop_vm("kali", cfg) == "kali"
-    assert "stop kali --request" in log.read_text() and "--force" not in log.read_text()
-    from ccbridge import stopall_vms                              # the VM part lives there (T4)
-    monkeypatch.setattr(stopall_vms, "_utm", lambda cfg, *a: (1, "no") if a[0] == "stop" else (0, "started"))
-    monkeypatch.setattr(stopall_vms, "VM_WAIT_S", 0.0)
-    with pytest.raises(OSError):
-        sp.stop_vm("bad", cfg)
-    monkeypatch.setattr(sp, "live_vms", lambda cfg: ["bad", "good"])
-    monkeypatch.setattr(sp, "stop_vm", lambda n, cfg: n if n == "good" else (_ for _ in ()).throw(OSError("boom")))
-    for k in ("live_jobs", "live_panes", "live_merge"):
-        monkeypatch.setattr(sp, k, lambda: [])
-    got, errors = sp.stop_everything({})
-    assert got["vms"] == ["good"] and errors == ["VM bad: OSError: boom"]
-
-
 # --- the lock: every start refuses ---------------------------------------------------------------------------------
 @pytest.fixture
 def stopped(env):
@@ -507,76 +473,76 @@ def _stop(env, monkeypatch, **kw):
 def test_restart_all_clears_lock_first_one_at_a_time(env, monkeypatch):
     p = _stop(env, monkeypatch)
     res = stopall.restart_all("cli")
-    assert [s[0] for s in p.starts] == ["vms", "panes", "jobs"]
+    assert [s[0] for s in p.starts] == ["panes", "jobs"]
     assert {s[2] for s in p.starts} == {"restarting"}               # the lock cleared before the first start
     gaps = [b[3] - a[3] for a, b in zip(p.starts, p.starts[1:])]
     assert all(g >= stopall.SPACING_S for g in gaps)
-    assert res["started"]["vms"] == ["kali"] and res["errors"] == [] and res["skipped"] == []
+    assert res["started"]["panes"] == [{"repo": "/r", "pane": 1}] and res["errors"] == [] and res["skipped"] == []
     d = stopall.read()
-    assert d["state"] == "running" and not stopall.stopped() and all(d["stopped"][k] == [] for k in ("jobs", "panes", "vms"))
+    assert d["state"] == "running" and not stopall.stopped() and all(d["stopped"][k] == [] for k in ("jobs", "panes"))
 
 
 def test_restart_all_stop_all_meanwhile_keeps_restopped(env, monkeypatch):
     """Stop all during Restart all: what the restart started and Stop all stopped again stays recorded (its new
     record: the pane's `mid`), what only the restart started leaves the record, what it never reached stays."""
-    p = FakeParts(found={"jobs": [], "panes": [{"repo": "/r", "pane": 1, "key": "k"}], "merge": [],
-                         "vms": ["kali", "win", "mac"]})
+    j1, j2, j3 = ({"job": f"j{n}", "task": f"t{n}"} for n in (1, 2, 3))
+    p = FakeParts(found={"jobs": [j1, j2, j3], "panes": [{"repo": "/r", "pane": 1, "key": "k"}], "merge": []})
     monkeypatch.setattr(stopall, "parts", p)
     stopall.stop_all("cli")
-    p.found = {"jobs": [], "panes": [{"repo": "/r", "pane": 1, "key": "k"}], "merge": [], "vms": ["kali"]}
+    p.found = {"jobs": [j1], "panes": [{"repo": "/r", "pane": 1, "key": "k"}], "merge": []}
 
     def start(kind, x, cfg, by, when):
         p.starts.append(sp.public(kind, x))
-        if sp.public(kind, x) == "win":                 # kali, the pane and win run again; Ve presses Stop all
+        if sp.public(kind, x) == j2:                    # j1, the pane and j2 run again; Ve presses Stop all
             monkeypatch.setattr(p, "stop_everything", lambda cfg, only=None: (
-                {"jobs": [], "merge": [], "vms": [] if only else ["kali"],
+                {"jobs": [] if only else [dict(j1)], "merge": [],
                  "panes": [] if only else [{"repo": "/r", "pane": 1, "key": "k", "mid": True, "armed": False}]}, []))
             stopall.stop_all("board")
         return "started", "ok"
-    monkeypatch.setattr(p, "plan", lambda d, cfg: ([("vms", {"name": "kali"}), ("panes", dict(d["stopped"]["panes"][0])),
-                                                    ("vms", {"name": "win"}), ("vms", {"name": "mac"})], []))
+    monkeypatch.setattr(p, "plan", lambda d, cfg: ([("jobs", dict(j1)), ("panes", dict(d["stopped"]["panes"][0])),
+                                                    ("jobs", dict(j2)), ("jobs", dict(j3))], []))
     monkeypatch.setattr(p, "start", start)
     res = stopall.restart_all("cli")
-    assert p.starts == ["kali", {"repo": "/r", "pane": 1}, "win"]
-    assert res["skipped"] == [{"what": "VM mac", "why": "Stop all came in while Restart all ran"}]
+    assert p.starts == [j1, {"repo": "/r", "pane": 1}, j2]
+    assert res["skipped"] == [{"what": "job j3 (task t3)", "why": "Stop all came in while Restart all ran"}]
     d = stopall.read()
-    assert d["state"] == "stopped" and sorted(d["stopped"]["vms"]) == ["kali", "mac"]
+    assert d["state"] == "stopped" and sorted(x["job"] for x in d["stopped"]["jobs"]) == ["j1", "j3"]
     assert d["stopped"]["panes"] == [{"repo": "/r", "pane": 1, "key": "k", "mid": True, "armed": False}]
     monkeypatch.setattr(p, "plan", FakeParts.plan.__get__(p))      # the next Restart all brings back all three
     monkeypatch.setattr(p, "start", FakeParts.start.__get__(p))
     p.starts = []
     stopall.restart_all("cli")
     d = stopall.read()
-    assert d["state"] == "running" and d["stopped"] == {"jobs": [], "panes": [], "merge": [], "vms": [], "bg": []}
-    assert sorted(str(s[1]) for s in p.starts) == ["kali", "mac", str({"repo": "/r", "pane": 1})]
+    assert d["state"] == "running" and d["stopped"] == {"jobs": [], "panes": [], "merge": [], "bg": []}
+    assert sorted(str(s[1]) for s in p.starts) == [str(j1), str(j3), str({"repo": "/r", "pane": 1})]
 
 
 def test_restart_all_memory_guard_waits_then_skips(env, monkeypatch):
     p = _stop(env, monkeypatch)
     env["mem"][:] = [(True, "ok"), (False, "swap low")]               # fine for the first start, then low for good
     res = stopall.restart_all("cli")
-    assert [s[0] for s in p.starts] == ["vms"]
-    assert [s["what"] for s in res["skipped"]] == ["/r pane 1", "job j1 (task t1)"]
+    assert [s[0] for s in p.starts] == ["panes"]
+    assert [s["what"] for s in res["skipped"]] == ["job j1 (task t1)"]
     assert all("memory low: swap low" == s["why"] for s in res["skipped"])
     assert sum(env["sleeps"]) >= stopall.MEM_WAIT_S                   # it waited before it skipped
     d = stopall.read()
-    assert d["state"] == "running" and d["stopped"]["vms"] == [] and len(d["stopped"]["jobs"]) == 1
+    assert d["state"] == "running" and d["stopped"]["panes"] == [] and len(d["stopped"]["jobs"]) == 1
 
 
 def test_restart_all_failed_start_stays_listed(env, monkeypatch):
     p = _stop(env, monkeypatch, results={"job j1 (task t1)": ("failed", "boom")})
     res = stopall.restart_all("cli")
     assert res["errors"] == ["job j1 (task t1): boom"] and stopall.read()["stopped"]["jobs"][0]["job"] == "j1"
-    assert len(p.starts) == 3
+    assert len(p.starts) == 2
 
 
 def test_restart_all_dry_run_acts_on_nothing(env, monkeypatch, capsys):
     p = _stop(env, monkeypatch)
     before = store_both.doc(stopall.path())
     res = stopall.restart_all("cli", dry_run=True)
-    assert res["started"]["vms"] == ["kali"] and p.starts == [] and store_both.doc(stopall.path()) == before
+    assert res["started"]["panes"] == [{"repo": "/r", "pane": 1}] and p.starts == [] and store_both.doc(stopall.path()) == before
     assert cli.main(["restart-all", "--dry-run"]) == 0 and p.starts == [] and stopall.stopped()
-    assert "would start vm: kali" in capsys.readouterr().out
+    assert "would start pane: repo /r, pane 1" in capsys.readouterr().out
 
 
 def test_restart_all_task_continue_logged_by_restart_all(env, monkeypatch):
@@ -605,7 +571,7 @@ def test_restart_all_task_continue_logged_by_restart_all(env, monkeypatch):
 
 def test_restart_all_plan_brings_back_boot_panes_and_lost_jobs(env, monkeypatch):
     d = {"stopped": {"jobs": [{"job": "j1", "task": "t1"}], "panes": [{"repo": "/r", "pane": 1, "key": "k"}],
-                     "merge": [], "vms": ["kali"]}}
+                     "merge": []}}
     monkeypatch.setattr(sp, "merge_plan", lambda d: [])
     monkeypatch.setattr(sp, "waiting", lambda d: [{"repo": "/r", "pane": 2, "key": "k", "why": "not running",
                                                      "boot": True}, {"repo": "/r", "pane": 1, "key": "k",
@@ -613,7 +579,7 @@ def test_restart_all_plan_brings_back_boot_panes_and_lost_jobs(env, monkeypatch)
     monkeypatch.setattr(sp, "lost_jobs", lambda: [{"job": "j9", "task": "t9", "_c": {}, "bt": 1.0}])
     plan, errors = sp.plan(d, {})
     assert [(k, sp.label(k, x)) for k, x in plan] == [
-        ("vms", "VM kali"), ("panes", "/r pane 1"), ("jobs", "job j1 (task t1)"), ("panes", "/r pane 2"),
+        ("panes", "/r pane 1"), ("jobs", "job j1 (task t1)"), ("panes", "/r pane 2"),
         ("jobs", "job j9 (task t9)")] and errors == []
     assert "_c" not in sp.public("jobs", plan[-1][1])
 
@@ -624,3 +590,20 @@ def test_restart_all_pane_first_message(env):
     assert sp.first_message(1, "t", False, False) is None
     armed = sp.first_message(1, "t", True, False)
     assert armed and "watch" in armed
+
+
+def test_stopall_restart_preview_names_merge_runner(env, monkeypatch, capsys):
+    """`restart-all --dry-run` printed `would start merge batch: ` with nothing after it (13:12, 11 Dec): a runner
+    Restart all would start has no batch yet. It names the queue, its repo and how many wait."""
+    st = {"repo": "/r", "queue": [{"task": "t1"}, {"task": "t2"}], "running": None}
+    monkeypatch.setattr(mergeq, "names", lambda: ["ccbridge"])
+    monkeypatch.setattr(mergeq, "read", lambda n: st)
+    monkeypatch.setattr(sp, "waiting", lambda d: [])
+    monkeypatch.setattr(sp, "lost_jobs", lambda: [])
+    res = stopall.restart_all("board", dry_run=True)
+    assert res["started"]["merge"] == [{"repo": "/r", "batch": None, "queue": "ccbridge", "queued": 2}]
+    assert cli.main(["restart-all", "--dry-run"]) == 0
+    out = capsys.readouterr().out
+    assert "would start the merge runner of queue ccbridge: /r, 2 queued" in out
+    assert not any(ln.rstrip().endswith(":") for ln in out.splitlines())
+    assert sp.label("merge", sp.merge_plan(stopall.read())[0]) == "the merge runner of queue ccbridge (2 queued)"

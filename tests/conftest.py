@@ -22,7 +22,7 @@ plugin_checkouts.resolve(os.environ)    # CCBRIDGE_MAST_SRC / CCBRIDGE_TOKAUDIT_
 hermetic_env.scrub(os.environ, sys.path)
 # no labhand server that a test or its child starts connects to the desktop of the user who is logged in (it can only close that way)
 os.environ["LABHAND_REAL_BLOCKED"] = "1"
-# never the real user's units, LaunchAgents or desktop files, in children too: a HOME of the suite's own
+# never the real user's units or desktop files, in children too: a HOME of the suite's own
 # (all folders of this process are in one, with a record of its owner: a later run removes a killed one's, `tmp_owner`)
 tmp_owner.MARK = os.getpid(), leftovers.RUN
 _RUN = tmp_owner.run_folder()
@@ -39,23 +39,15 @@ os.mkdir(os.environ["CLAUDE_CONFIG_DIR"], 0o700)
 # labhand is registered there, or every `--allow-labhand --no-mast` start is refused (`tests/test_labcheck.py` sets its own)
 with open(os.path.join(os.environ["CLAUDE_CONFIG_DIR"], ".claude.json"), "w") as _fh:
     _fh.write('{"mcpServers": {"labhand": {"command": "/bin/true", "args": []}}}')
-from no_real_terminal import _no_real_terminal  # noqa: E402,F401  (osascript / open shims first on PATH; per-test guard)
+from no_real_terminal import _no_real_terminal  # noqa: E402,F401  (notify-send / claude shims first on PATH; per-test guard)
 hermetic_env.AT_START = dict(os.environ), list(sys.path)   # what the tests start from (tests then set their own)
 hermetic_env.LOADED = sys.modules[__name__]   # a plugin's conftest reuses this module: the setup runs once per process
-# never the real launchd: a launchctl that refuses everything (a test that wants one sets its own fake), so no
-# board start (`boardserver.agent_target` / kickstart) in a test or its children reaches the real LaunchAgent
-_NO_LAUNCHCTL = os.path.join(_RUN, "launchctl", "launchctl")
-os.mkdir(os.path.dirname(_NO_LAUNCHCTL), 0o700)
-with open(_NO_LAUNCHCTL, "w") as _fh:
-    _fh.write("#!/bin/sh\necho 'launchctl: refused in tests' >&2\nexit 1\n")
-os.chmod(_NO_LAUNCHCTL, 0o755)
-os.environ["CCBRIDGE_LAUNCHCTL"] = _NO_LAUNCHCTL
 # never the real DNS: every board a test starts runs `recover --source boot`, which looks up the API's host and, while
 # that fails, looks again every 10 s for 10 minutes: one resolver hiccup left it running past the end of the tests
 os.environ["CCBRIDGE_NET_HOST"] = "127.0.0.1"
 # never the real ~/.mast/audit (the Log tab's standalone Mast source): a folder that does not exist, here and in
 # children (a test of that source removes the variable and sets HOME)
-os.environ["CCBRIDGE_MAST_AUDIT"] = os.path.join(os.path.dirname(_NO_LAUNCHCTL), "no-mast-audit")
+os.environ["CCBRIDGE_MAST_AUDIT"] = os.path.join(_RUN, "no-mast-audit")
 # never the real Ollama (other projects measure with it): `pause_ollama` has none to ask, here and in children; a test
 # that wants one sets its own fake server's address. `ollama_guard` refuses its port to everything in this process
 os.environ["CCBRIDGE_OLLAMA_URL"] = "off"
@@ -120,18 +112,16 @@ def _own_basetemp(request, tmp_path_factory):
 
 
 @pytest.fixture(autouse=True)
-def _no_real_launch_agent(monkeypatch, tmp_path_factory):
-    """The Mac's board LaunchAgent plist is the host's: in this process it is never found (a test that wants one
-    patches `cli_autostart.plist_path` or HOME itself; children get the suite's HOME and the refusing launchctl above). So
-    is Linux's unit file (`systemctl` / `loginctl`: the refusing shims of `no_real_terminal`)."""
-    from ccbridge import autostart_linux, cli_autostart
-    monkeypatch.setattr(cli_autostart, "plist_path", lambda: tmp_path_factory.getbasetemp() / "no-agent.plist")
+def _no_real_board_unit(monkeypatch, tmp_path_factory):
+    """The board's unit file is the host's: in this process it is never found (`systemctl` / `loginctl`: the refusing
+    shims of `no_real_terminal`)."""
+    from ccbridge import autostart_linux
     monkeypatch.setattr(autostart_linux, "unit_path", lambda: tmp_path_factory.getbasetemp() / "no-agent.service")
 
 
 @pytest.fixture(autouse=True)
 def _no_host_bridges(monkeypatch):
-    """The Mac's bridge interfaces (the Mast plugin's `mast_protect.bridge_nets`) are the host's, not the test's: none
+    """The host's bridge interfaces (the Mast plugin's `mast_protect.bridge_nets`) are not the test's: none
     by default (a test that wants some passes ifconfig text or patches `_ifconfig` itself). Kept here, not in the
     ccbridge-mast tests: core tests (`test_term_secret_deny`) wire --mast in-process too."""
     from ccbridge import ext
@@ -142,21 +132,19 @@ def _no_host_bridges(monkeypatch):
 
 @pytest.fixture(autouse=True)
 def _no_real_memory(request, monkeypatch):
-    """The Mac's memory (`bootinfo.memory_ok`: real sysctl) is the host's: the Eureka scheduler's and boot restore's
+    """The machine's memory (`bootinfo.memory_ok`) is the host's: the Eureka scheduler's and boot restore's
     memory guard says "enough" by default, so no result depends on this machine's free memory (a test of the guard
     patches it to False / None itself; `tests/test_bootinfo.py` tests the real function)."""
     if request.module.__name__.rpartition(".")[2] == "test_bootinfo":
         return
     from ccbridge import bootinfo
-    monkeypatch.setattr(bootinfo, "memory_ok", lambda cfg=None: (True, "test: the Mac's memory is not read"))
+    monkeypatch.setattr(bootinfo, "memory_ok", lambda cfg=None: (True, "test: the machine's memory is not read"))
 
 
 @pytest.fixture(autouse=True)
 def _no_real_boot_json(monkeypatch):
     """Linux: any `ps` may record this boot (`bootinfo.first_btime`). From a test without a home of its own that would go
     to the user's real ~/.ccbridge: refused (first_btime then takes the btime as it is)."""
-    if not sys.platform.startswith("linux"):
-        return
     from ccbridge import bootinfo, config
     real, update = term_guard.real_homes(_INHERITED_HOME) + [_START_HOME, _SUITE_CCB], bootinfo.update
 
@@ -248,22 +236,16 @@ def _term_real_home_guard():
 
 
 class _NoBackgroundOS:
-    """`stopall_bg.osl` in tests: this Mac's processes and launchd jobs are never looked at, signalled or started."""
+    """`stopall_bg.osl` in tests: the host's processes are never looked at, signalled or started."""
 
     def ps(self, env=True):
         return {}
-
-    def launchctl(self, args):
-        return (0, "PID\tStatus\tLabel\n", "") if list(args) == ["list"] else (None, "", "test: no real launchctl")
 
     def procargs(self, pid):
         return None
 
     def files(self, pid):
         return {}
-
-    def uid(self):
-        return 501
 
     def kill(self, pid, sig):
         raise AssertionError("test: a real kill from stopall_bg")
@@ -277,7 +259,7 @@ class _NoBackgroundOS:
 @pytest.fixture(autouse=True)
 def _no_real_background_work(monkeypatch):
     """Stop all's background-work layer (`stopall_bg.osl`) and its safe-stop driver (`stopall_safe.spawn_driver`) are
-    the host's: a test that wants them injects its own fake (never a real kill, launchctl call or detached driver)."""
+    the host's: a test that wants them injects its own fake (never a real kill or detached driver)."""
     from ccbridge import stopall_bg, stopall_safe
     monkeypatch.setattr(stopall_bg, "osl", _NoBackgroundOS())
     monkeypatch.setattr(stopall_safe, "spawn_driver", lambda: None)

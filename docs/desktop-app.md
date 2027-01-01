@@ -1,9 +1,7 @@
 # The run board as a desktop app (Linux)
 
 `ccbridge app` shows the run board in a window of its own (GTK 3 and WebKitGTK 4.1 through Python's `gi`), full screen
-and logged in to the Terminal tab. This window is the only way to the board: no browser shows it. **On a Mac** there is no
-board and no window (the command says "Linux only"); the command line works there, and `ccbridge task show ID` prints a
-task's state.
+and logged in to the Terminal tab. This window is the only way to the board: no browser shows it.
 
 ## Install and open
 
@@ -253,7 +251,7 @@ Old: before the plan "The board answers at once" (d7b772b5); new: 8ef7fb4f. Mill
   of the difference of the medians, runs drawn again: -29 to 90, -14 to 72, -156 to 19 ms).
 - What remains of a change of repository is mostly the processor painting nearly the whole window (the app paints without the
   graphics card).
-- Not measured: macOS, ARM64, other graphics cards, a real Claude Code in the panes.
+- Not measured: ARM64, other graphics cards, a real Claude Code in the panes.
 
 ## Tested on Linux, 24 Dec 2026
 

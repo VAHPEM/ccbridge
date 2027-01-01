@@ -17,7 +17,6 @@ import concurrent.futures as cf
 import json
 import pathlib
 import re
-import socket
 import statistics
 import sys
 import time
@@ -141,7 +140,7 @@ def card(url, name, item, ratio, timeout=300, llama=False):
     try:
         with urllib.request.urlopen(req, timeout=timeout) as r:
             ans = json.load(r)
-    except (TimeoutError, socket.timeout):          # no card in time (two classes up to Python 3.9); a server that is
+    except TimeoutError:          # no card in time; a server that is
         # gone still ends the part
         return None, time.monotonic() - t0, None
     took = time.monotonic() - t0

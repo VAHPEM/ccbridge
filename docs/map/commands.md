@@ -14,7 +14,7 @@ every `cli_*` name, so `ccbridge.cli.X` (and `cli.config`) keep working
 
 ## `ccbridge/cli_parser.py`
 
-- `build_parser`: the argparse parser of every command (`--version`, subcommands in help order, hidden `_runner` and `_window`);
+- `build_parser`: the argparse parser of every command (`--version`, subcommands in help order, hidden `_runner`);
 - handlers come from the group modules
 
 ## `ccbridge/cli_base.py`
@@ -37,10 +37,9 @@ shared CLI helpers: `UsageError`, `EXIT_RUNNING`, `find_claude`, `read_text_arg`
 
 ## `ccbridge/cli_admin.py`
 
-`config` (ccbridge's file, its writes refused inside a worker; with a task id first `cmd_run_config`: that run's beacon config, shown or set), `doctor` (`_mac_row`: OK / INFO only, never FAIL:
-`mac_command()` = beacon's labhand-mac argv, `$LABHAND_MAC_MCP_COMMAND` (JSON array; program made absolute when a path, `~` expanded; malformed → `(None, why)`) else `~/.local/bin/cua-driver mcp`;
-program exists / executable, `_version_of`: `--version` within `MAC_VERSION_TIMEOUT` = 5 s, output to a file, own session killed on timeout; `frozen copy` INFO row = `cli_frozen.frozen_row`; `labhand`
-row = `labcheck.doctor_row`; `board started by systemd` row = `boardserver.service_row`), `cleanup`, hidden `_window` (`cmd_window_internal`)
+`config` (ccbridge's file, its writes refused inside a worker; with a task id first `cmd_run_config`: that run's beacon config, shown or set), `doctor` (`frozen copy` INFO row =
+`cli_frozen.frozen_row`; `labhand`
+row = `labcheck.doctor_row`; `board started by systemd` row = `boardserver.service_row`), `cleanup`
 
 ## `ccbridge/cli_stray.py`
 
@@ -123,8 +122,6 @@ and `stray_rows(row)` = `doctor`'s rows (WARN: one `jobstray.entry_line` per pro
   `<config.repo_root()>/bin/ccbridge serve` (the installing checkout, review R2 C03; install refused with exit 2, nothing written, when it is not an executable file), PATH = `agent_path` (dirs of the
   python3 / git found at install + `~/.local/bin` + system dirs), stdout / stderr `<resolved CCBRIDGE_HOME>/autostart.log` created 0600 (`_make_log`);
 - `status` = the service's state and who answers on the socket.
-- **macOS:** no board, so `install` says "Linux only" (exit 1);
-- `uninstall` still removes, and `status` names, the LaunchAgent `com.vahpem.ccbridge.board` of an earlier ccbridge (launchctl = `$CCBRIDGE_LAUNCHCTL` or `/bin/launchctl`).
 - Tests `tests/test_autostart.py`, `tests/test_linux_autostart.py`
 
 ## `ccbridge/orchestrator.py`
@@ -138,9 +135,9 @@ and `stray_rows(row)` = `doctor`'s rows (WARN: one `jobstray.entry_line` per pro
 shared by the `orch_*` modules: `OrchestratorError` (a refusal, exit 2) / `OperationFailed` (its subclass: attempted and failed, exit 1: `run_steps`' failed beacon step, `ledger_op`'s helper failure /
 timeout (beacon's own refusals stay `OrchestratorError`; `orch_problems.add_problem` / `set_verify` keep it `OperationFailed` when they re-wrap it, and `add_problem`'s partial failure (`failed_step`)
 is one), `orch_plans.create_plan`'s failed beacon init, finish's teardown / commit / merge, refresh-frozen's rsync), `refuse_inside_worker`, `beacon_paths` / `inside` / `identity`, `WIRED_FILES`,
-`WORKER_OPEN`, `run_steps` / `fail_job`, `NO_MODEL_SETS` + `APPROVAL_SETS`, `init_steps` / `setup_step` (`--allow-labhand` and `--allow-mac`, independent) / `write_graph(cfg, task)`
+`WORKER_OPEN`, `run_steps` / `fail_job`, `NO_MODEL_SETS` + `APPROVAL_SETS`, `init_steps` / `setup_step` (`--allow-labhand`) / `write_graph(cfg, task)`
 (`beacon graph --run RUN --no-open` under beacon's python, `ensure_server`; -> the command that shows it, None without a run or when beacon fails; what `task.json`'s `graph_url` keeps) /
-`board_open(cfg, task or id)` (`ccbridge app open <id>`, quoted; on a Mac `ccbridge task show <id>`; printed by `plan new`, `task new`, `task show`, `graph`; tests `tests/test_board_url.py`),
+`board_open(cfg, task or id)` (`ccbridge app open <id>`, quoted; printed by `plan new`, `task new`, `task show`, `graph`; tests `tests/test_board_url.py`),
 `ledger_state` / `ledger_op`
 
 ## `ccbridge/orch_round.py`

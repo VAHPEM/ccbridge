@@ -13,7 +13,6 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from model_args import GIVEN  # noqa: E402
@@ -23,7 +22,6 @@ from test_linux_real import kill, running, stat_fields  # noqa: E402
 
 from ccbridge import jobkill, jobs, jobstray, proctree  # noqa: E402
 
-pytestmark = pytest.mark.skipif(not sys.platform.startswith("linux"), reason="needs a Linux kernel: child subreapers")
 LIMIT = 60
 
 # argv: a command to run; then adopts and reaps orphans until it is killed. Prints the command's exit code.
@@ -189,7 +187,7 @@ class TestSubreaper(Base):
 
     def sweep_with_failing_ps(self, job, times):
         """The `ps` that decides on the kill (the one after the daemon was frozen) fails, `times` times."""
-        real, send, state = proctree._linux_table, proctree.signal_pid, {"frozen": False, "failed": 0}
+        real, send, state = proctree.ps_table, proctree.signal_pid, {"frozen": False, "failed": 0}
 
         def signal_pid(pid, sig, group=False):
             send(pid, sig, group)
@@ -201,7 +199,7 @@ class TestSubreaper(Base):
                 state.update(frozen=False, failed=state["failed"] + 1)
                 return None
             return real(until)
-        with mock.patch.object(proctree, "_linux_table", table), mock.patch.object(proctree, "signal_pid", signal_pid):
+        with mock.patch.object(proctree, "ps_table", table), mock.patch.object(proctree, "signal_pid", signal_pid):
             jobkill.sweep(job, why="ccbridge stop")
         self.assertEqual(state["failed"], times)
 

@@ -23,14 +23,13 @@ class SafeParts(FakeParts):
 
     def __init__(self, busy=()):
         super().__init__(found={"jobs": [dict(J1)], "panes": [dict(P1), dict(P2)], "merge": [dict(M1)],
-                                "vms": ["kali"], "bg": [dict(BG)]})
+                                "bg": [dict(BG)]})
         self.busy_ids = set(busy)
         self.calls = []
 
     def busy(self, cfg, found):
-        out = [(k, x, "turn running") for k in ("jobs", "panes", "merge", "bg") for x in found.get(k) or []
-               if sp.label(k, x) in self.busy_ids]
-        return out + ([("vms", v, "waits") for v in found.get("vms") or []] if out else [])
+        return [(k, x, "turn running") for k in ("jobs", "panes", "merge", "bg") for x in found.get(k) or []
+                if sp.label(k, x) in self.busy_ids]
 
     def stop_everything(self, cfg, only=None, found=None, soft=False):
         self.seen_state.append(stopall.read()["state"])
@@ -64,14 +63,14 @@ def test_stopall_safe_locks_at_once_idle_stops_busy_waits(safe):
     assert d["safe"]["deadline_ts"] == safe["t"][0] + 300               # default 5 min
     assert p.calls == [({"panes": ["/r pane 1"]}, False), ({"bg": [stopall_bg.label(BG)]}, True)]   # idle now; bg TERM
     assert [x["pane"] for x in d["stopped"]["panes"]] == [1] and len(d["stopped"]["bg"]) == 1
-    assert d["stopped"]["vms"] == [] and d["stopped"]["jobs"] == [] and d["stopped"]["merge"] == []
+    assert d["stopped"]["jobs"] == [] and d["stopped"]["merge"] == []
     whats = [r["what"] for r in res["stopping"]["running"]]
-    assert whats == ["job j1 (task t1)", "/r pane 2", "merge queue q batch b1", stopall_bg.label(BG), "VM kali"]
+    assert whats == ["job j1 (task t1)", "/r pane 2", "merge queue q batch b1", stopall_bg.label(BG)]
     assert res["stopping"]["mode"] == "safe" and res["stopping"]["left_s"] == 300
     assert safe["spawned"] == [1]
     assert "is stopping since" in stopall.line() and "safe stop, forced at" in stopall.line()
     st = stopall.status()
-    assert st["state"] == "stopping" and len(st["stopping"]["running"]) == 5
+    assert st["state"] == "stopping" and len(st["stopping"]["running"]) == 4
 
 
 def test_stopall_safe_step_stops_each_at_turn_end_then_the_rest(safe):
@@ -86,7 +85,7 @@ def test_stopall_safe_step_stops_each_at_turn_end_then_the_rest(safe):
     assert stopall_safe.step() == "done"
     d = stopall.read()
     assert d["state"] == "stopped" and "safe" not in d
-    assert [x["job"] for x in d["stopped"]["jobs"]] == ["j1"] and d["stopped"]["vms"] == ["kali"]
+    assert [x["job"] for x in d["stopped"]["jobs"]] == ["j1"]
     assert sorted(x["pane"] for x in d["stopped"]["panes"]) == [1, 2]
     assert safe["killed"] == []                                          # nothing forced
     assert stopall_safe.step() == "done"                                 # the driver ends
@@ -103,7 +102,7 @@ def test_stopall_safe_deadline_forces_now_on_status_read(safe):
     assert st["state"] == "stopped" and "stopping" not in st
     d = stopall.read()
     assert [x["job"] for x in d["stopped"]["jobs"]] == ["j1"] and d["stopped"]["merge"][0]["batch"] == "b1"
-    assert d["stopped"]["vms"] == ["kali"] and sorted(x["pane"] for x in d["stopped"]["panes"]) == [1, 2]
+    assert sorted(x["pane"] for x in d["stopped"]["panes"]) == [1, 2]
     assert [x["pid"] for x in safe["killed"]] == [500]                  # background work left: SIGKILL
     assert any("forced at its deadline" in t for t in safe["logs"])
 
@@ -163,7 +162,7 @@ def test_stopall_safe_nothing_busy_is_todays_stop(safe):
     safe["p"].busy_ids.clear()
     res = stopall.stop_all("board")
     assert stopall.read()["state"] == "stopped" and "stopping" not in res and safe["spawned"] == []
-    assert res["stopped"]["vms"] == ["kali"] and len(res["stopped"]["bg"]) == 1
+    assert len(res["stopped"]["bg"]) == 1
 
 
 def test_stopall_safe_halting_lets_a_batch_finish_inside_the_window(safe):
@@ -199,7 +198,7 @@ def test_stopall_safe_dry_run_lists_what_it_waits_for(safe):
 def test_stopall_safe_cli_safe_and_now(safe, capsys):
     assert cli.main(["stop-all", "--yes"]) == 0
     out = capsys.readouterr().out
-    assert "stopped pane: repo /r, pane 1" in out and "stopping: 5 still running" in out
+    assert "stopped pane: repo /r, pane 1" in out and "stopping: 4 still running" in out
     assert "--now` cuts the wait" in out and "  /r pane 2: turn running" in out
     assert cli.main(["stop-all", "--yes", "--now"]) == 0
     assert stopall.read()["state"] == "stopped" and "ccbridge is stopped since" in capsys.readouterr().out
@@ -251,12 +250,12 @@ def test_stopall_safe_pane_busy_by_its_activity(safe, monkeypatch, tmp_path):
     assert stopall_safe.pane_busy(P1) == ""                              # never had a turn: at rest
 
 
-def test_stopall_safe_busy_vms_wait_for_the_rest(monkeypatch):
+def test_stopall_safe_busy_names_the_kind_and_why(monkeypatch):
     monkeypatch.setattr(stopall_safe, "pane_busy", lambda x: "")
     monkeypatch.setattr(stopall_safe, "job_busy", lambda x: "")
-    assert stopall_safe.busy({}, {"panes": [P1], "jobs": [J1], "vms": ["kali"]}) == []
-    got = stopall_safe.busy({}, {"panes": [P1], "merge": [M1], "vms": ["kali"]})
-    assert [(k, w) for k, _x, w in got] == [("merge", "its batch runs"), ("vms", "waits for the work above")]
+    assert stopall_safe.busy({}, {"panes": [P1], "jobs": [J1]}) == []
+    got = stopall_safe.busy({}, {"panes": [P1], "merge": [M1]})
+    assert [(k, w) for k, _x, w in got] == [("merge", "its batch runs")]
     monkeypatch.setattr(stopall_safe, "pane_busy", lambda x: 1 / 0)
     assert stopall_safe.busy({}, {"panes": [P1]})[0][2] == "could not look: ZeroDivisionError"
 

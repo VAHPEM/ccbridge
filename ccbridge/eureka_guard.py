@@ -5,7 +5,7 @@ The pane's cwd is a checkout that a checkout-mode task wires (the `beacon` MCP s
 settings); the pane must never see that. Both orders hold ONE flock (`guard_lock()`, <home>/eureka_guard.lock):
 `create_task` around `decide_worktree` + `tasks.new_task(worktree=...)`, `eureka_pane.ensure_open` around
 `wait_reason` + the open. The pane and a task may name one checkout with different strings (a subdirectory given to
-`req new`, an APFS case variant vs. git's toplevel): checkouts are compared by the identity ((st_dev, st_ino)) of
+`req new`, another spelling vs. git's toplevel): checkouts are compared by the identity ((st_dev, st_ino)) of
 their git toplevel, as repo delete compares folders. The pane waits while an open checkout-mode task is on its
 checkout, or while the checkout is wired with no such task (`orch_finish.is_wired`: a teardown that failed, a bare
 `ccbridge beacon --cwd` job, a pre-wired checkout): marker <home>/eureka/pane_wait/<hash>.json {repo, task ("" =

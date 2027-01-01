@@ -104,7 +104,6 @@ def test_a_merge_suite_runs_as_it_did(off, calls, tmp_path):
 
 def test_a_req_run_keeps_its_own_sandbox(off, monkeypatch):
     got = []
-    monkeypatch.setattr(reqbg_proc.proctree, "_linux", lambda: True)
     monkeypatch.setattr(reqbg_bwrap, "popen", lambda *a, **k: got.append((a, k)))
     monkeypatch.setattr(reqbg_bwrap, "probe", lambda home=None: None)
     reqbg_proc.popen(["true"], cwd="/", out="/nowhere", stdin=1)

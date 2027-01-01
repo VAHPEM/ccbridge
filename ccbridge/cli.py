@@ -22,7 +22,7 @@ from .cli_base import (  # noqa: F401
 from .cli_names import cmd_rename, cmd_names  # noqa: F401
 from .cli_jobs import (  # noqa: F401
     launch, cmd_run, cmd_resume, cmd_beacon, cmd_status, cmd_wait, cmd_digest, cmd_result, cmd_tail, cmd_view,
-    cmd_window, cmd_stop, cmd_list
+    cmd_stop, cmd_list
 )
 from .cli_tasks import (  # noqa: F401
     _holds_arg, cmd_task_new, cmd_task_list, _tail, cmd_task_show, cmd_task_continue, cmd_task_finish,
@@ -44,7 +44,7 @@ from .cli_board import (  # noqa: F401
 from .cli_stopall import cmd_stop_all, cmd_restart_all  # noqa: F401
 from .cli_pause import cmd_pause  # noqa: F401
 from .cli_admin import (  # noqa: F401
-    cmd_cleanup, cmd_window_internal, cmd_run_config, cmd_config, cmd_doctor
+    cmd_cleanup, cmd_run_config, cmd_config, cmd_doctor
 )
 from .cli_frozen import (  # noqa: F401
     cmd_refresh_frozen, frozen_row, source_state
@@ -129,7 +129,7 @@ def _main(args):
             code = args.fn(args) or 0
         if code == 0:
             orch_owner.after(args)      # an older plan's first plan op writes its owner once
-        if not args.command.startswith("_") and args.command not in ("serve", "find"):   # not the runner / window / server, nor what writes nothing
+        if not args.command.startswith("_") and args.command not in ("serve", "find"):   # not the runner / server, nor what writes nothing
             orchestrator.orch_touch()   # the caller's last_seen: at most one small write a minute, never fails
         cli_rules.after(args, code)     # the rules of the step this command belongs to, once per conversation
         return code

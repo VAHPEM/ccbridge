@@ -6,11 +6,11 @@ build-backend = "setuptools.build_meta"
 name = "ccbridge"
 version = "0.2.0"
 description = "Let a Claude session in the Claude app drive Claude Code (claude -p) on this machine"
-requires-python = ">=3.10"
+requires-python = ">=3.12"
 dependencies = []
 
 [project.scripts]
 ccbridge = "ccbridge.cli:main"
 
 [tool.setuptools]
-packages = ["ccbridge", "ccbridge.macos"]
+packages = ["ccbridge"]

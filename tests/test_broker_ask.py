@@ -11,11 +11,9 @@ from pathlib import Path
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from broker_world import CLIENT, end, only_linux, w, wait_for  # noqa: E402,F401
+from broker_world import CLIENT, end, w, wait_for  # noqa: E402,F401
 
 from ccbridge import testenv_wire  # noqa: E402
-
-pytestmark = only_linux
 
 
 def raw(b, data, close=False):

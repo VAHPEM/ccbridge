@@ -5,7 +5,7 @@ The task dossier and its lifecycle, plans, names.
 ## `ccbridge/cli_tasks.py`
 
 tasks: `task new/list/show/continue/finish/abandon/note`, `task hold` (a task's resources from its next job), `task ask-ve` (`cmd_task_ask_ve` -> `orchestrator.ask_ve`; `task show` prints
-`NEEDS VE:`), `--hold` on `task new` (`_holds_arg`), `--allow-mac` on `task new` (passed to `create_task`), `task show`'s `access` line (labhand / mac)
+`NEEDS VE:`), `--hold` on `task new` (`_holds_arg`), `task show`'s `access` line (labhand)
 
 ## `ccbridge/cli_plans.py`
 
@@ -14,14 +14,13 @@ and `graph` (also prints the command that shows the run in the app)
 
 ## `ccbridge/orch_tasks.py`
 
-- task lifecycle: `create_task` (worktree decision; `allow_mac` stored in task.json and adds the hold `mac-desktop`), `start_task` (beacon init with `NO_MODEL_SETS` + `APPROVAL_SETS` / setup-project
-  with the task's `allow_labhand` / `allow_mac` whenever it wires (a missing key = False; a pre-wired project without `labhand-mac`: a WARNING line, `_has_mac_server`; whenever setup is skipped
-  (`pre_wired` / `wired`), and after a setup, a workdir that names `labhand-mac` without the task's `allow_mac` refuses the start: `mac_leak` / `_refuse_mac_leak`, job failed, task `failed_to_start`)
+- task lifecycle: `create_task` (worktree decision), `start_task` (beacon init with `NO_MODEL_SETS` + `APPROVAL_SETS` / setup-project
+  with the task's `allow_labhand` whenever it wires (a missing key = False)
   / watch; relinks a worktree; hands `pending_note` to the next job: every session of that job; then clears only the note it delivered, `_delivered` inside `Task.update`, so a note a concurrent
   `task continue --note` appended stays pending), `_worker_model` (`create_task`: `--model`, else `config.worker_model`, stored in task.json `model`; `continue_task` keeps it), `start_task`'s init
   gets `defaults=config.beacon_default_sets(cfg)` (`--set` of the same key wins), `continue_task` (`--note` -> `pending_note`, kept once across a refused start; `NOTE_SEP`), `ask_ve` (`task ask-ve`:
-  `refuse_inside_worker`, then `Task.ask_ve` -> `askq_mark.ask`; its ValueError -> `OrchestratorError`), `set_holds` (`task hold`; an `allow_mac` task keeps `mac-desktop` on `--clear` / a list
-  without it, and says so), `_queue` (inside `Task.update`'s lock), `_new_task_job` (called under the start lock: `resources.blockers`, then `max_parallel` (full: queued, `start_task` returns
+  `refuse_inside_worker`, then `Task.ask_ve` -> `askq_mark.ask`; its ValueError -> `OrchestratorError`), `set_holds` (`task hold`), `_queue` (inside `Task.update`'s lock), `_new_task_job` (called
+  under the start lock: `resources.blockers`, then `max_parallel` (full: queued, `start_task` returns
   `(None, lines)`), the `_race_hook("checked")` seam, then the job's meta with `starter_pid` / `starter_start`; `start_task` holds the start lock `resources.lock()` from `active_job_in`
   through `add_job`),
   `create_task(..., req=, after=, base=)` and the REQ refusal under the start lock (`orch_reqtasks`);
@@ -124,7 +123,7 @@ and `graph` (also prints the command that shows the run in the app)
 - `named(tid)`: a task or plan in CLI lines (`board`, `tick`, `watch` via `orchestrator.orch_named`, `orch list`; `orch inbox` / `thread` texts via `orch_aware.named_text`, outside backticks) is
   `P5 · T3 · <id>` (a line's old `<id>: ...` phrase stays whole; `tick`'s `started queued task <id>` / `still queued <id>: ...` / `could not start <id>: ...` lines add ` (P5 · T3)` after the phrase:
   orchestrators grep them), the bare id while not numbered;
-- `board` / `board_items` / `task_view` (`mac`: the line's `· mac` marker of an `--allow-mac` task) / `attention` (`STALL_WHYS`, proposed problems) / `waits_for_finish` / `signals` / `tick` /
+- `board` / `board_items` / `task_view` / `attention` (`STALL_WHYS`, proposed problems) / `waits_for_finish` / `signals` / `tick` /
   `tick_items` (starts queued tasks in `resources.arbiter_order`; none while `usage_waits` finds a live job waiting for the usage limit);
 - `board` / `board_items` / `tick_items` run under one `jobs.ps_snapshot()` (one `ps` per board / tick round) and compute each task's status once per board (`task_view(st=)`,
   `resources.queued_view(ts, statuses, cfg)`; queued rows: who is ahead, its level, when aging lifts it; `prio high|low`);
@@ -164,7 +163,7 @@ reading the message files of `orch_comm` (config `store` off): `files` (oldest f
 ## `ccbridge/orch_labback.py`
 
 - `task hold TASK --clear --no-lab --why W` (`give_back_lab`): a task with direct lab access (`allow_labhand`, no Mast) gives it back for its next jobs.
-- Under the start lock, then the task's lock: `allow_labhand` false, no holds (only `mac-desktop` stays with `--allow-mac`), `had_labhand` true for good, the lab reasons of `mast_auto` moved to its
+- Under the start lock, then the task's lock: `allow_labhand` false, no holds, `had_labhand` true for good, the lab reasons of `mast_auto` moved to its
   `given_back`, a decision `hold`.
 - Refused: Mast, untrusted, no lab access, a live job of the task, no `--why`, inside a worker.
 - `had_labhand` is read by `billing.lab` (API barred, reviews too), `runner._lab_reason` (no browser), `merge_rule` and `untrusted.hold_check` (no lab hold again: a new task).
@@ -196,7 +195,7 @@ reading the message files of `orch_comm` (config `store` off): `files` (oldest f
   older labhand refuses the option and the pane would have no server;
 - a worker's entry never has it;
 - `pane_env`: with it `ENABLE_TOOL_SEARCH=true` unless the user set it.
-- `refusal` / `new_refusal`: the flag with `--untrusted`, `--mast`, `--allow-labhand`, a lab hold, `--req`, `--allow-mac`, `worker_mcp_trim=false`, connectors, or no server: asked before a task or job
+- `refusal` / `new_refusal`: the flag with `--untrusted`, `--mast`, `--allow-labhand`, a lab hold, `--req`, `worker_mcp_trim=false`, connectors, or no server: asked before a task or job
   exists and at every later start (`orch_tasks._mast`).
 - `lost`: `Refused` when a flagged worker would start without the server (`worker_sandbox.mcp_args`, `runner.watch_mcp`).
 - `deny`: every worker without the flag is denied its tools;

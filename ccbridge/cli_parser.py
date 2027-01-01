@@ -3,7 +3,7 @@
 import argparse
 
 from . import __version__, apikey, billing, cli_ab, cli_account, cli_approval, cli_ask, cli_factory, cli_find, cli_log, cli_merge, cli_names, cli_next, cli_orch, cli_parser_overview, cli_people, cli_read, cli_reader, cli_rules, cli_store, cli_test, desk, ext, model_table, orch_vlint, orchestrator, small_path, task_kinds, untrusted
-from .cli_admin import cmd_cleanup, cmd_config, cmd_doctor, cmd_window_internal
+from .cli_admin import cmd_cleanup, cmd_config, cmd_doctor
 from .cli_parser_eureka import add_eureka_parsers, add_task_req_args
 from .cli_app import app_parser
 from .cli_autostart import cmd_autostart, cmd_serve
@@ -15,7 +15,7 @@ from .cli_repo import add_more_parsers, add_repo_parsers, cmd_repo
 from .cli_review import add_review_parsers
 from .cli_watch import cmd_watch
 from .cli_jobs import (cmd_beacon, cmd_digest, cmd_list, cmd_result, cmd_resume, cmd_run, cmd_status, cmd_stop,
-                       cmd_tail, cmd_view, cmd_wait, cmd_window)
+                       cmd_tail, cmd_view, cmd_wait)
 from .cli_ledger import (cmd_answer, cmd_lead, cmd_pick, cmd_problem_add, cmd_problem_set_verify, cmd_problems,
                          cmd_questions, cmd_reopen, cmd_review_problem, cmd_verify)
 from .cli_plans import (add_plan_parsers, add_step_args, cmd_graph, cmd_plan_add, cmd_plan_close, cmd_plan_evidence, cmd_plan_new,
@@ -47,7 +47,7 @@ def build_parser():
         p.add_argument("--permission-mode")
         p.add_argument("--max-budget-usd", type=float)
         p.add_argument("--no-contract", action="store_true", help="do not append the report contract")
-        p.add_argument("--no-window", action="store_true")
+        p.add_argument("--no-window", action="store_true", help="accepted, does nothing")
         billing.add_arg(p, "this job")
         p.add_argument("--wait", type=float, metavar="SECONDS", help="block up to SECONDS for the job to end")
 
@@ -73,10 +73,8 @@ def build_parser():
     p.add_argument("--no-setup", action="store_true", help="the project is already wired (skip setup-project)")
     p.add_argument("--allow-labhand", action="store_true", help="setup-project --allow-labhand")
     untrusted.auto_args(p, bare=True)
-    p.add_argument("--allow-mac", action="store_true", help="setup-project --allow-mac: the labhand-mac MCP server (this Mac's "
-                   "mouse, keyboard, screen); the job holds mac-desktop (refused while another live job holds it)")
     desk.add_arg(p, bare=True)
-    p.add_argument("--no-window", action="store_true")
+    p.add_argument("--no-window", action="store_true", help="accepted, does nothing")
     p.add_argument("--wait", type=float, metavar="SECONDS")
     p.set_defaults(fn=cmd_beacon)
 
@@ -97,19 +95,17 @@ def build_parser():
     p.add_argument("--set", action="append", metavar="KEY=VALUE", help="beacon config for the run")
     p.add_argument("--allow-labhand", action="store_true", help="setup-project --allow-labhand (the lab VMs)")
     untrusted.auto_args(p)
-    p.add_argument("--allow-mac", action="store_true", help="setup-project --allow-mac: the labhand-mac MCP server (this Mac's "
-                   "own mouse, keyboard, screen); implies --hold mac-desktop")
     desk.add_arg(p)
     p.add_argument("--hold", action="append", metavar="R[,R...]",
                    help="exclusive lab resource(s) its jobs hold (repeatable): kali, windows-desktop, ubuntu-desktop (free lab mode: "
-                        "all three), utm, mac-desktop, desktop, or any [a-z0-9][a-z0-9-]* name (store on: R=AMOUNT for a part of a shared one); "
+                        "all three), utm, desktop, or any [a-z0-9][a-z0-9-]* name (store on: R=AMOUNT for a part of a shared one); "
                         "the task is queued while another task's live job holds one")
     add_step_args(p)
     add_task_req_args(p)
     orch_vlint.add_args(p), task_kinds.add_args(p)
     p.add_argument("--chrome", action=argparse.BooleanOptionalAction, help="browser for its workers (default: config worker_chrome; lab never)")
     billing.add_arg(p, "its jobs")
-    p.add_argument("--no-window", action="store_true")
+    p.add_argument("--no-window", action="store_true", help="accepted, does nothing")
     p.add_argument("--wait", type=float, metavar="SECONDS", help="then wait like `tick --wait`")
     cli_next.add_args(p).set_defaults(fn=cmd_task_new)
     p = tsub.add_parser("list")
@@ -123,7 +119,7 @@ def build_parser():
     p = tsub.add_parser("continue", help="relaunch the task's beacon run after answering")
     p.add_argument("task")
     p.add_argument("--note")
-    p.add_argument("--no-window", action="store_true")
+    p.add_argument("--no-window", action="store_true", help="accepted, does nothing")
     p.add_argument("--accept-policy", action="store_true", help="--mast: approve the source policy as it is now")
     billing.add_arg(p, "its next jobs")
     model_table.add_args(p, "another model for its next jobs (then with --model-why); default: the same", "why another model")
@@ -297,8 +293,8 @@ def build_parser():
     _add_audit_parser(sub)
     for name, fn, hlp in (("status", cmd_status, "one status line (default: the newest job)"),
                           ("result", cmd_result, "result.json of a finished job"),
-                          ("view", cmd_view, "print the job as the Terminal window shows it"),
-                          ("window", cmd_window, "open a Terminal window following the job"), ("stop", cmd_stop, "stop a running job")):
+                          ("view", cmd_view, "print the job's output as text"),
+                          ("stop", cmd_stop, "stop a running job")):
         p = sub.add_parser(name, help=hlp)
         p.add_argument("job", nargs="?")
         if name == "status":
@@ -371,19 +367,19 @@ def build_parser():
     p.set_defaults(fn=cmd_serve)
 
     p = sub.add_parser("autostart", help="run `ccbridge serve` at every login: a systemd user "
-                       "service (ccbridge-board.service); Linux only (a Mac: `uninstall` removes an old LaunchAgent)")
+                       "service (ccbridge-board.service); Linux only")
     asub = p.add_subparsers(dest="op", required=True)
     asub.add_parser("install", help="write ~/.config/systemd/user/ccbridge-board.service and enable it; starts the board now "
                     "(Linux only)")
-    asub.add_parser("uninstall", help="disable it (a Mac: unload the old LaunchAgent) and remove the file; "
+    asub.add_parser("uninstall", help="disable it and remove the file; "
                     "the board keeps running")
     asub.add_parser("status", help="whether the file exists, is loaded, whether the board answers; Linux: whether "
                     "it starts without a login (lingering)")
     p.set_defaults(fn=cmd_autostart)
 
     app_parser(sub)
-    p = sub.add_parser("cleanup", help="close the Terminal windows of jobs that are no longer running")
-    p.add_argument("--dry-run", action="store_true", help="only list what would be closed")
+    p = sub.add_parser("cleanup", help="remove old log files and what a killed `ccbridge test` or ended Mast job left")
+    p.add_argument("--dry-run", action="store_true", help="only list what would be removed")
     p.set_defaults(fn=cmd_cleanup)
 
     p = sub.add_parser("refresh-frozen", help="copy the source repo's beacon/ and labhand/ into beacon_home "
@@ -391,21 +387,6 @@ def build_parser():
     p.add_argument("--dry-run", action="store_true", help="only show what would change")
     p.add_argument("--source", help="the repo to copy from (default: config key frozen_source, the labhand checkout)")
     p.set_defaults(fn=cmd_refresh_frozen)
-
-    p = sub.add_parser("_window", help=argparse.SUPPRESS)
-    wsub = p.add_subparsers(dest="op", required=True)
-    w = wsub.add_parser("close")
-    w.add_argument("--job", required=True)
-    w.add_argument("--tty", default="")
-    w = wsub.add_parser("wait")
-    w.add_argument("window", type=int)
-    w.add_argument("tty")
-    w.add_argument("--log", default="")
-    w = wsub.add_parser("cleanup")
-    w.add_argument("--out", required=True)
-    w.add_argument("--dry-run", action="store_true")
-    w.add_argument("--tty", default="")
-    p.set_defaults(fn=cmd_window_internal)
 
     p = sub.add_parser("_runner", help=argparse.SUPPRESS)
     p.add_argument("job_dir")
@@ -422,10 +403,10 @@ def build_parser():
                         "a live job uses it); from its own pane the move runs detached after the command returns")
     r.add_argument("repo", help=one)
     r.add_argument("new_name", help="the new kebab-case name (same parent folder)")
-    r = rsub.add_parser("delete", help="move a known repo to the macOS Trash (stops its panes; refusals: README)")
+    r = rsub.add_parser("delete", help="move a known repo to the Trash (stops its panes; refusals: README)")
     r.add_argument("repo", help=one)
     r.add_argument("--confirm", required=True, metavar="NAME", help="the folder's name, typed again")
-    r = rsub.add_parser("forget", help="move the task history of a repo whose folder is gone to the macOS Trash "
+    r = rsub.add_parser("forget", help="move the task history of a repo whose folder is gone to the Trash "
                         "(no --confirm: only shows what would move)")
     r.add_argument("path", help="the repo path as runs.json gives it")
     r.add_argument("--confirm", metavar="NAME", help="the folder's name, typed again")
@@ -442,7 +423,7 @@ def build_parser():
     p.add_argument("--once", action="store_true", help="exit 0 after the first round that prints (a pane: Bash "
                    "run_in_background, started again after each wake; its cursor: no line twice per conversation)")
     p.add_argument("--rounds", type=int, default=None, help=argparse.SUPPRESS)
-    p.add_argument("--no-window", action="store_true"), p.set_defaults(fn=cmd_watch)
+    p.add_argument("--no-window", action="store_true", help="accepted, does nothing"), p.set_defaults(fn=cmd_watch)
     cli_parser_overview.add_overview_parsers(sub)    # `overview`, `overview watch` (docs/overview.md)
     cli_account.add_parser(sub), cli_ab.add_parser(sub), cli_ab.add_advise_parser(sub)     # `ab`; `advise`: the coach's `pretask split`
     apikey.add_parser(sub), cli_log.add_parser(sub), cli_read.add_parser(sub), cli_find.add_parser(sub), cli_reader.add_parser(sub)   # `log`, `read`, `find` (workers may run them)

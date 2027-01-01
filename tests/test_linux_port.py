@@ -1,8 +1,7 @@
 # -*- coding: utf-8 -*-
 """ccbridge on Linux: process checks, a program's environment, boot facts.
 
-Off Linux these run against a fake /proc folder and a patched `sys.platform`; `TestRealLinux` needs a Linux kernel and
-skips elsewhere. Names carry the area: linux_tid, linux_tags, linux_environment_readers,
+Most run against a fake /proc folder, `TestRealLinux` against the kernel's. Names carry the area: linux_tid, linux_tags, linux_environment_readers,
 linux_steady_start, linux_clean_env, linux_boot."""
 import io
 import json
@@ -30,11 +29,9 @@ ROOT = Path(__file__).resolve().parent.parent
 TID, OTHER = 4242, 4200          # a thread's number and the process it belongs to
 TAIL = "-m ccbridge.ptyhost /d"
 MEMORY_OK = bootinfo.memory_ok       # the real one: conftest.py replaces it in every test
-REAL_LINUX = sys.platform.startswith("linux")
 
 
 class Base(unittest.TestCase):
-    platform = "linux"
 
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
@@ -42,7 +39,6 @@ class Base(unittest.TestCase):
         self.tmp = Path(tmp.name)
         self.proc = self.tmp / "proc"
         self.proc.mkdir()
-        self.patch(sys, "platform", self.platform)
         self.patch(proctree, "PROC", str(self.proc))
         self.patch(bootinfo, "PROC", str(self.proc))
 
@@ -137,21 +133,11 @@ class TestLinuxTid(Base):
     def test_linux_tid_no_bare_liveness_kill_left(self):
         bare = re.compile(r"os\.kill\(.+, *0\)")
         code = ROOT / "ccbridge"
-        hits = [f"{p.relative_to(code).as_posix()}: {ln.strip()}" for p in sorted(code.glob("*.py")) + sorted((code / "macos").glob("*.py"))
+        hits = [f"{p.relative_to(code).as_posix()}: {ln.strip()}" for p in sorted(code.glob("*.py"))
                 for ln in p.read_text(encoding="utf-8").splitlines() if bare.search(ln) and "`os.kill" not in ln]
         self.assertEqual(hits, ["proctree.py: os.kill(pid, 0)"])
 
 
-class TestLinuxTidOnMac(Base):
-    platform = "darwin"
-
-    def test_linux_tid_rule_is_not_asked_on_macos(self):
-        self.kill_says()
-        self.status(TID, OTHER)
-        self.assertIsNone(proctree.probe(TID))
-
-
-@unittest.skipUnless(REAL_LINUX, "needs a Linux kernel")
 class TestRealLinux(unittest.TestCase):
     def test_linux_tid_of_a_live_thread(self):
         stop, tid = threading.Event(), []
@@ -497,7 +483,7 @@ class TestLinuxEnvironmentReaders(Base):
     def test_linux_environment_readers_above_us_fail_closed(self):
         with self.unreadable(40):
             self.assertIs(orch_ident.worker_above(TAG), True)
-        with self.unreadable(40, PermissionError(13, "denied")):      # hidden: the residual, as on macOS
+        with self.unreadable(40, PermissionError(13, "denied")):      # hidden: the residual
             self.assertIs(orch_ident.worker_above(TAG), False)
         self.process(60, 1, "/bin/x")
         with self.unreadable(60):                                     # not above us
@@ -798,16 +784,6 @@ class TestNotUtf8(Base):
         self.assertEqual(jobs.read_json(self.tmp / "x.json"), bad)
 
 
-class TestLinuxSteadyStartOnMac(Base):
-    platform = "darwin"
-
-    def test_linux_steady_start_macos_reads_nothing_more(self):
-        with mock.patch.object(bootinfo, "_proc", side_effect=AssertionError("read on macOS")):
-            got, fix = proctree.steady(lambda: 7)
-            self.assertEqual((bootinfo.clock_shift(), bootinfo.wall(5.5), bootinfo.wall(None)), (0, 5.5, None))
-        self.assertEqual((got, fix(["Sat", "Dec", "19"])), (7, "Sat Dec 19"))
-
-
 class TestLinuxCleanEnv(Base):
     def test_linux_clean_env_has_no_tag_and_no_wiring(self):
         """What the user's own programs get (the window, the browser of an outside link)."""
@@ -841,7 +817,6 @@ class TestLinuxBoot(Base):
         def no_command(*a, **k):
             raise AssertionError(f"no sysctl on Linux: {a}")
         self.patch(bootinfo, "_run", no_command)
-        self.patch(bootinfo, "_sysctl_boottime", no_command)
 
     def stepped(self, btime, boot_id="11111111-2222-3333-4444-555555555555"):
         """boot_ts() of another process (no cache) once the kernel says `btime` and `boot_id`."""

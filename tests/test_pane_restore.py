@@ -14,9 +14,9 @@ from types import SimpleNamespace
 import pytest
 
 import tmp_owner
-from ccbridge import (boardsock, cli, config, eureka_pane, graphserver, logs, proctree, ptyhost, runner, termctx, termdelete,
-                      termforget, termhandoff, termnotify, termrecord, termrename, termrepos, termrestart, termrestore,
-                      termsess)
+from ccbridge import (boardsock, cli, config, eureka_pane, graphserver, logs, proctree, ptyhost, termctx,
+                      termdelete, termforget, termhandoff, termnotify, termrecord, termrename, termrepos,
+                      termrestart, termrestore, termsess)
 
 _orig_start = termsess.start   # the real one (the env fixture fakes it)
 BOOT = 1_765_000_000.0          # this boot
@@ -65,7 +65,7 @@ class FakeBoot:
 
 @pytest.fixture
 def env(tmp_path, monkeypatch, request):
-    home = Path(tmp_owner.folder("ccbpr-", dir="/tmp"))   # short: a pane socket path fits macOS's 103 bytes
+    home = Path(tmp_owner.folder("ccbpr-", dir="/tmp"))   # short: a pane socket path fits 103 bytes
     request.addfinalizer(lambda: tmp_owner.remove(home))
     monkeypatch.setenv("CCBRIDGE_HOME", str(home))
     for v in ("BEACON_RUN", "BEACON_WATCHDOG", "CLAUDECODE", proctree.TAG_VAR):
@@ -96,8 +96,7 @@ def env(tmp_path, monkeypatch, request):
                         lambda key, rp: calls.append({"key": key, "repo": rp, "pane": 7, "eureka": True}) or "running")
     tokens = {}
     monkeypatch.setattr(termctx, "usage", lambda repo, pane, *a, **k: {"context_tokens": tokens.get(pane)})
-    notes, lines = [], []
-    monkeypatch.setattr(runner, "notify", lambda cfg, title, msg: notes.append(msg))
+    lines = []
     monkeypatch.setattr(logs, "write", lambda msg, **kw: lines.append(msg))
     monkeypatch.setattr(termrepos, "known_paths", lambda: set())
     monkeypatch.setattr(eureka_pane, "open_panes", lambda: [])
@@ -106,8 +105,8 @@ def env(tmp_path, monkeypatch, request):
     class E:
         pass
     e = E()
-    e.home, e.boot, e.clock, e.alive, e.calls, e.tokens, e.notes, e.lines, e.cfg = (home, boot, clock, alive, calls,
-                                                                                     tokens, notes, lines, cfg)
+    e.home, e.boot, e.clock, e.alive, e.calls, e.tokens, e.lines, e.cfg = (home, boot, clock, alive, calls,
+                                                                                     tokens, lines, cfg)
     e.tmp = tmp_path
     return e
 
@@ -446,7 +445,7 @@ def test_pane_restore_guard_ps_give_up_holds(env, monkeypatch):
     assert run(env) == "done"
     q = termrestore.status()["queue"][0]
     assert q["state"] == "held" and "ps could not tell" in q["why"] and env.calls == []
-    assert len(env.notes) == 2 and "held" in env.notes[1] and "--go" in env.notes[1] and len(env.lines) == 2
+    assert len(env.lines) == 2 and "held" in env.lines[1] and "--go" in env.lines[1] and len(env.lines) == 2
     passes = []
     real = termrestore.run_once
     monkeypatch.setattr(termrestore, "run_once", lambda cfg: passes.append(1) or real(cfg))
@@ -515,7 +514,7 @@ def test_pane_restore_guard_loop(env):
     env.clock["max"] = 60
     with pytest.raises(Stop):
         run(env)
-    assert env.calls == [] and len(env.notes) == 1 and "--go" in env.notes[0]
+    assert env.calls == [] and len(env.lines) == 1 and "--go" in env.lines[0]
     termrestore.go("ve")
     env.clock["max"] = 10_000
     run(env)
@@ -546,10 +545,9 @@ def test_pane_restore_guard_spacing_and_one_announcement(env):
     assert env.calls[1]["at"] - env.calls[0]["at"] >= 120
     assert env.calls[0]["at"] >= T0 + 180                       # not before the hold window's end
     run(env)                                                     # a second board start: no second announcement
-    assert len(env.notes) == 1 and len(env.lines) == 1
-    assert env.notes[0] == env.lines[0]
-    assert env.notes[0].startswith("Computer restarted: 2 panes restart from ")
-    assert "~/ccbridge/bin/ccbridge term restore --hold" in env.notes[0]
+    assert len(env.lines) == 1
+    assert env.lines[0].startswith("Computer restarted: 2 panes restart from ")
+    assert "~/ccbridge/bin/ccbridge term restore --hold" in env.lines[0]
 
 
 # --- pane_restore_cli -----------------------------------------------------------------------------------------
@@ -719,13 +717,13 @@ def test_same_boot_second_board_start_is_no_new_boot(env):
     env.clock["max"] = 3
     with pytest.raises(Stop):
         run(env)
-    first = (len(env.notes), len(env.lines))
-    assert first[0] + first[1] >= 1 and env.calls == []
+    first = len(env.lines)
+    assert first >= 1 and env.calls == []
     for bt in READS[1:]:
         env.boot.bt = bt
         with pytest.raises(Stop):
             run(env)
-    assert (len(env.notes), len(env.lines)) == first     # no second "Computer restarted"
+    assert len(env.lines) == first     # no second "Computer restarted"
     assert env.calls == [] and termrestore.status()["boot_ts"] == READS[2]
     assert termrestore.status()["loop"]
 

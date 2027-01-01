@@ -706,7 +706,7 @@ class TestStopBlock(TermBase):
 
     def test_reason_do_it_yourself(self):
         reason = json.loads(self.stop(self.LISTED))["reason"]
-        keys = ("First do yourself every listed step", "runs on this Mac, costs nothing and can be undone", "Then ask Ve",
+        keys = ("First do yourself every listed step", "runs on this machine, costs nothing and can be undone", "Then ask Ve",
                 "AskUserQuestion", "only what only Ve can decide or do", "pushing, money, deleting outside the repo, a choice of goal",
                 "asks Ve nothing and lists nothing waiting for Ve", "exactly this last line: No question for Ve.")
         at = [reason.find(k) for k in keys]

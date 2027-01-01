@@ -11,7 +11,7 @@ after this set is measured by the orchestrator (before: 50,937 tokens, `docs/tok
 
 Only tools and skills are left out: no set names a hook, a permission rule or a mode. What a task asks for stays:
 - lab or untrusted work (`--allow-labhand`, `--untrusted`, a lab hold, Mast) keeps the plugins synced from claude.ai (the
-  reverse-engineering tools), `--allow-mac` / the hold `mac-desktop` too (its desktop plugin may be a synced one);
+  reverse-engineering tools);
 - a tool named in the job's `allowed_tools` is not denied;
 - `--plugin-dir`, `--chrome` and MCP servers are not touched here.
 The token audit's worker (`strict_mcp`) stays as it was."""
@@ -57,11 +57,11 @@ def _job_set(meta, cfg):
 
 
 def keeps_plugins(meta):
-    """Lab, untrusted or Mac desktop work: the synced plugins stay (module docstring)."""
-    from . import untrusted, worker_sandbox
+    """Lab or untrusted work: the synced plugins stay (module docstring)."""
+    from . import untrusted
     return bool(meta.get("allow_labhand") or meta.get("mast") or meta.get("untrusted")
                 or (meta.get("mast_auto") or {}).get("reasons")
-                or untrusted.LAB_HOLDS & set(meta.get("holds") or ()) or worker_sandbox.mcp_opt_in(meta))
+                or untrusted.LAB_HOLDS & set(meta.get("holds") or ()))
 
 
 def task_meta(d):

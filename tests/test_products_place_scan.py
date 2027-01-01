@@ -16,7 +16,6 @@ import unittest
 from pathlib import Path
 
 PLACE = Path(__file__).resolve().parent.parent / "deploy" / "products"
-LINUX = sys.platform.startswith("linux")
 NOW = datetime.datetime.now(datetime.timezone.utc)
 KIND = "application/vnd.oci.image.manifest.v1+json"
 
@@ -70,7 +69,6 @@ class Answer(http.server.BaseHTTPRequestHandler):
         pass
 
 
-@unittest.skipUnless(LINUX, "the place for products is a Linux machine")
 class ScanCase(unittest.TestCase):
     def setUp(self):
         holder = tempfile.TemporaryDirectory()
@@ -410,8 +408,6 @@ class TestRunning(ScanCase):
 @contextlib.contextmanager
 def a_case():
     """The fakes for a test that is a plain function."""
-    if not LINUX:
-        raise unittest.SkipTest("the place for products is a Linux machine")
     case = ScanCase("products")
     try:
         case.setUp()

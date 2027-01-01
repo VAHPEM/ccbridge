@@ -27,7 +27,7 @@ class Limits(Panes):
     def __init__(self, tmp, mp):
         super().__init__(tmp, mp)
         for k, v in {"CCBRIDGE_BEACON_HOME": FAKES, "CCBRIDGE_BEACON_PYTHON": sys.executable, "CCBRIDGE_BEACON_RUNS": tmp / "runs",
-                     "CCBRIDGE_NO_WINDOW": 1, "CCBRIDGE_NO_NOTIFY": 1, "FAKE_BEACON_LOG": tmp / "beacon.jsonl",
+                     "FAKE_BEACON_LOG": tmp / "beacon.jsonl",
                      "FAKE_BEACON_WAIT_FILE": tmp / "never"}.items():
             mp.setenv(k, str(v))
         self.cfg = dict(config.load(), pane_auto_restart=True)

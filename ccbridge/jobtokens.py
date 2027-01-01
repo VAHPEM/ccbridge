@@ -156,7 +156,7 @@ def mark_cut(job, by, bt=None):
     """Note in the job's own meta.json the session that ran when ccbridge cut the job: {"file", "usd", "by", "at"}; `usd`
     = what it spent that no result reports. For the callers that cut a job or start one again that was cut (a pause,
     Stop all, the recovery of boot `bt`), never from anything a worker writes: the job ended `stopped` / `lost` with
-    `stop.requested`, or with the Mac. Never for a session that has its final result by now (or cannot be read): a
+    `stop.requested`, or with the machine. Never for a session that has its final result by now (or cannot be read): a
     worker can write that file later. Written once; never raises."""
     try:
         m, st = job.meta, job.status()

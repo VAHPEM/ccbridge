@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""ntfy's SSL context always verifies; with no CA file / folder of Python's own it loads macOS's /etc/ssl/cert.pem;
+"""ntfy's SSL context always verifies; with no CA file / folder of Python's own it loads /etc/ssl/cert.pem;
 `doctor` row only with a topic, no network, never the topic."""
 import json
 import os
@@ -80,7 +80,7 @@ class TestCa(unittest.TestCase):
         self.use(paths(), fallback="/nonexistent/cert.pem")
         lvl, text = ntfy.doctor_row()
         self.assertEqual(lvl, "WARN")
-        self.assertIn("cannot leave the Mac", text)
+        self.assertIn("cannot leave the machine", text)
         self.assertNotIn("secret", text)
 
 

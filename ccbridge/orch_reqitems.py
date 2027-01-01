@@ -21,9 +21,9 @@ def _rt():
     return orch_reqtasks
 
 
-def _age(iso):  # jobs.now_iso writes +HHMM, which fromisoformat rejects before 3.11; %z reads +HHMM and +HH:MM
+def _age(iso):
     try:
-        return time.time() - datetime.datetime.strptime(iso, "%Y-%m-%dT%H:%M:%S%z").timestamp()
+        return time.time() - datetime.datetime.fromisoformat(iso).timestamp()
     except (TypeError, ValueError):
         return 0.0
 

@@ -1,10 +1,10 @@
 # -*- coding: utf-8 -*-
-"""The Anthropic API key on Linux, and `ccbridge apikey set|status|remove` (Ve, 25 Dec 2026).
+"""The Anthropic API key, and `ccbridge apikey set|status|remove` (Ve, 25 Dec 2026).
 
 The key lies encrypted in `<CCBRIDGE_HOME>/ccbridge-anthropic-api.cred` (0600), made by `systemd-creds --user
 --name=ccbridge-anthropic-api` (systemd 256 and newer): bound to this machine, this user and that name, with no login
 keyring and no administrator rights. Without such a systemd-creds nothing is stored and jobs use the subscription:
-never a plain file. On macOS the login Keychain keeps the key (`billing`).
+never a plain file.
 
 The key goes to and from systemd-creds by its standard input and output only: never in argv, an environment, a file, a
 log or an error text. An API job's Claude Code gets `helper()`, the decrypt command, as its `apiKeyHelper` and runs it
@@ -163,21 +163,13 @@ def _ask():
 
 
 def cmd_apikey(args):
-    from . import api_rest, billing
+    from . import api_rest
     from .orchestrator import OrchestratorError, refuse_inside_worker
     refuse_inside_worker()
-    mac = billing.keychain()
     if args.op == "status":
-        if mac:
-            ok = billing.key_present()
-            line = "a key is in the Keychain" if ok else f"no key in the Keychain: {billing.STORE_CMD}"
-        else:
-            ok, line = state()
+        ok, line = state()
         print("\n".join(filter(None, (f"API key: {line}", api_rest.line()))))
         return 0 if ok else 1
-    if mac:
-        do = billing.STORE_CMD if args.op == "set" else f"security delete-generic-password -s {NAME}"
-        raise OrchestratorError(f"on macOS the Keychain keeps the key: {do}")
     if args.op == "set":
         if why := trouble():                # before anybody types a key
             raise OrchestratorError(f"nothing was stored: {why}")
@@ -197,6 +189,6 @@ def cmd_apikey(args):
 
 def add_parser(sub):
     p = sub.add_parser("apikey", help="the Anthropic API key of API-billed jobs: set (hidden prompt, or standard input), "
-                       "status (stored or not, never the key), remove; Linux: encrypted by systemd-creds, macOS: Keychain")
+                       "status (stored or not, never the key), remove; encrypted by systemd-creds")
     p.add_argument("op", choices=("set", "status", "remove"))
     p.set_defaults(fn=cmd_apikey)

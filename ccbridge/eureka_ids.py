@@ -16,7 +16,7 @@ import re
 
 from . import watch_round
 
-OVERVIEW = "ov"                    # the one Overview pane of this Mac (`overview_ids`): kind "overview"
+OVERVIEW = "ov"                    # the one Overview pane of this machine (`overview_ids`): kind "overview"
 SHARED = 7                         # the shared Eureka (REQs without an owner): pane 7, its dir name unchanged
 PANES = range(8)                   # = termsess.PANES: the int panes
 # a pane orchestrator `<repo-name>/p<N>` (no control character, no "/", no "#": the sessions.json key separator, in

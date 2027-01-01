@@ -35,8 +35,7 @@ def main(argv):
         if os.environ.get("FAKE_BEACON_SETUP_FAIL"):
             print("setup broke", file=sys.stderr)
             return 4
-        print("Changed:\n  " + "\n  ".join(project.setup_project(argv[1], allow_labhand="--allow-labhand" in argv,
-                                                                   allow_mac="--allow-mac" in argv)))
+        print("Changed:\n  " + "\n  ".join(project.setup_project(argv[1], allow_labhand="--allow-labhand" in argv)))
         return 0
     if cmd == "graph":      # `beacon graph --run RUN --no-open`: rewrites <run>/graph.json, never opens a browser
         from beacon.board import write_board

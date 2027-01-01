@@ -4,7 +4,6 @@ with two worktrees, box=on. Everything in a temp folder; the real home and ccbri
 import ctypes
 import json
 import subprocess
-import sys
 
 import pytest
 
@@ -13,8 +12,6 @@ from ccbridge import box, config, reqbg_bwrap
 
 def _cannot():
     """Why no box can stand on this machine, "" when one can. Not asked of `box.py`: a broken box must fail its tests, not skip them."""
-    if not sys.platform.startswith("linux"):
-        return "not Linux"
     try:
         for _ in range(reqbg_bwrap.STARTS):         # a mount of another program's that went meanwhile says nothing about this machine
             p = subprocess.run([box.BWRAP, "--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc", "true"], capture_output=True, timeout=60)

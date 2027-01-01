@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """Linux: the sweep after a job never kills a program the user opened in the job's folder (a terminal, an editor):
-such an orphan has an environment without the job's kill tag. Fake `ps` and /proc; macOS keeps the directory rule."""
+such an orphan has an environment without the job's kill tag. Fake `ps` and /proc."""
 import os
 import subprocess
 import sys
@@ -37,7 +37,6 @@ class TestLinuxSweepSpares(unittest.TestCase):
         self.patch(jobs, "active_jobs", lambda: [])
         self.patch(subprocess, "run", self.run_ps)
         self.patch(proctree, "steady", lambda run: (run(), " ".join))
-        self.patch(sys, "platform", "linux")
         self.rows = {}
         self.process(1, 0, "/sbin/init", "/")
         self.process(MANAGER, 1, "/usr/lib/systemd/systemd --user", "/", "HOME=/h")
@@ -59,12 +58,9 @@ class TestLinuxSweepSpares(unittest.TestCase):
 
     def run_ps(self, argv, **k):
         out = ""
-        if argv[0] == "lsof":                                        # macOS
-            out = "".join(f"p{p}\nn{os.readlink(self.proc / str(p) / 'cwd')}\n" for p in self.rows)
-        else:
-            uid = f"{os.getuid()} " if any("uid=" in a and "ppid=,stat=,lstart" in a for a in argv) else ""
-            for p, (pp, cmd) in self.rows.items():
-                out += f"{p} {uid}{pp} S {START} {cmd}\n" if uid else f"{p} {pp} {p} {START} {cmd}\n"
+        uid = f"{os.getuid()} " if any("uid=" in a and "ppid=,stat=,lstart" in a for a in argv) else ""
+        for p, (pp, cmd) in self.rows.items():
+            out += f"{p} {uid}{pp} S {START} {cmd}\n" if uid else f"{p} {pp} {p} {START} {cmd}\n"
         return subprocess.CompletedProcess(argv, 0, out, "")
 
     def strays(self, tag=TAG):
@@ -116,11 +112,6 @@ class TestLinuxSweepSpares(unittest.TestCase):
         del self.rows[PID]
         self.assertEqual(self.sweep()[0], [line])
 
-    def test_sweep_names_spared_not_on_macos(self):
-        self.patch(sys, "platform", "darwin")
-        self.process(PID, 1, "/opt/daemon", self.tmp, "HOME=/h")
-        self.assertEqual(self.sweep()[0][0], "kill sweep (job ended): no process of the job left")
-
     def test_sweep_names_spared_listed_one_once(self):
         self.process(PID, 1, "/opt/daemon", self.repo, "HOME=/h")
         lines, saved = self.sweep()
@@ -167,16 +158,6 @@ class TestLinuxSweepSpares(unittest.TestCase):
         listed = [(PID, START, "/opt/editor .")]
         self.process(PID, 1, "/opt/editor .", self.repo, "HOME=/h")
         self.assertNotIn("outside its dir", jobkill._left_lines(listed, TAG, "J", "job ended")[0])
-        with mock.patch.object(sys, "platform", "darwin"):
-            self.assertIn("while the job ran, outside its dir, not killed;",
-                          jobkill._left_lines(listed, TAG, "J", "job ended")[0])
-
-    def test_macos_unchanged(self):
-        self.patch(sys, "platform", "darwin")
-        self.process(PID, 1, "/opt/editor .", self.repo, "HOME=/h")
-        self.process(PID + 1, MANAGER, "/opt/other", self.repo, "HOME=/h")
-        with mock.patch.object(procenv, "whole", side_effect=AssertionError("not asked on macOS")):
-            self.assertEqual(self.strays(), ({PID}, set()))
 
 
 if __name__ == "__main__":

@@ -149,7 +149,7 @@ def _shown(command, n=120):
     body = termscan._body(command)
     if body is None:                                       # not the usual wrapper: without what is known of it
         body = _WRAP.sub("", command.partition("&& eval ")[2] or command)
-    body = re.sub(r"\\01[125]|\s", " ", body)              # macOS `ps` writes a newline as \012
+    body = re.sub(r"\\01[125]|\s", " ", body)              # `ps` can write a newline as \012
     text = " ".join(eureka_sleep._safe(body, len(body)).split())
     return (text if len(text) <= n else text[:n - 3] + "...") or "(no readable command)"
 

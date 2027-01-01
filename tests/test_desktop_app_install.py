@@ -13,7 +13,7 @@ from unittest import mock
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import deskapp_fakes as f  # noqa: E402
-from ccbridge import cli_app, deskapp_install as di, graphserver, orch_base, proctree  # noqa: E402
+from ccbridge import cli_app, deskapp_install as di, graphserver, orch_base  # noqa: E402
 from ccbridge.cli_base import UsageError  # noqa: E402
 
 GIO = """#!/bin/sh
@@ -102,16 +102,13 @@ class Install(f.Case):
         self.assertFalse((self.home / "com.vahpem.ccbridge.desktop").exists())
         self.assertEqual(self.run_op("status")[0], 0)
 
-    def test_desktop_app_install_refused_in_a_worker_a_worktree_and_on_macos(self):
+    def test_desktop_app_install_refused_in_a_worker_and_a_worktree(self):
         for op in ("install", "uninstall"):
             with self.in_worker(), self.assertRaises(orch_base.OrchestratorError):
                 self.run_op(op)
         self.main.return_value = False
         with self.assertRaisesRegex(UsageError, "not the main ccbridge checkout"):
             self.run_op("install")
-        for op in ("install", "uninstall", "status"):
-            with mock.patch.object(proctree, "_linux", lambda: False), self.assertRaisesRegex(UsageError, "Linux only"):
-                self.run_op(op)
         self.assertEqual(self.files(), [])
 
     def test_desktop_app_install_exec_line_quoted(self):

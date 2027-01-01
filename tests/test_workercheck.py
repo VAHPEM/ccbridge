@@ -1,7 +1,6 @@
 # -*- coding: utf-8 -*-
 """A checklist line `check: worker` (`workercheck`): the worker proposes the command, the orchestrator accepts or changes it."""
 import argparse
-import shutil
 import subprocess
 import sys
 import unittest
@@ -42,7 +41,7 @@ class Split(unittest.TestCase):
                 workercheck.of_question({"id": 1, "question": bad})
 
 
-OLD = """import sys
+ORDERS = """import sys
 sys.path.insert(0, sys.argv[1])
 from ccbridge import cli_parser
 for args in (["false", "--why", "W"], ["--why", "W", "false"], ["7", "--proposed", "--why", "W"], ["--why", "W", "--proposed", "7"]):
@@ -52,15 +51,14 @@ for args in (["false", "--why", "W"], ["--why", "W", "false"], ["7", "--proposed
 
 
 class Flow(ProblemBase):
-    def test_the_command_may_follow_the_options_on_every_python(self):
+    def test_the_command_may_follow_the_options(self):
         """argparse before 3.12 settles an optional positional too early, so CMD is a required one (it fails here on any Python)."""
         top = cli_parser.build_parser()
         for name in ("problem", "set-verify"):
             top = next(a for a in top._actions if isinstance(a, argparse._SubParsersAction)).choices[name]
         self.assertIsNone(next(a for a in top._actions if a.dest == "cmd").nargs)
-        for py in {sys.executable, *filter(None, map(shutil.which, ("python3.9", "python3.10", "python3.11")))}:
-            p = subprocess.run([py, "-c", OLD, str(Path(__file__).resolve().parent.parent)], capture_output=True, text=True)
-            self.assertEqual(p.returncode, 0, f"{py}: {p.stderr}")
+        p = subprocess.run([sys.executable, "-c", ORDERS, str(Path(__file__).resolve().parent.parent)], capture_output=True, text=True)
+        self.assertEqual(p.returncode, 0, p.stderr)
 
     def asked(self, question, checklist=LEFT):
         self.ck.write_text(checklist)

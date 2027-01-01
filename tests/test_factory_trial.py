@@ -156,7 +156,7 @@ def test_factory_trial_the_stand_in_for_claude_leaves_tokens_that_a_job_counts(t
         assert sum(counted) == tokens
 
 
-@pytest.mark.skipif(sys.platform != "linux" or os.geteuid() == 0, reason="folder rights as in the trial's machine")
+@pytest.mark.skipif(os.geteuid() == 0, reason="folder rights as in the trial's machine")
 def test_factory_trial_a_home_that_says_it_is_the_cores_gets_as_far_as_the_servers_folder(store_db, tmp_path):
     """The attack "with a home of their making that names the server": what ends it is the right to the server's folder, not something missing before."""
     shut, evil = tmp_path / "shut", tmp_path / "evil"

@@ -384,7 +384,7 @@ def test_alarms_return_when_the_close_keeps_failing(e, monkeypatch, ended):
 
 # ------------------------------------------------------------------------------------------------- leftover commands
 def wrapped(text):
-    """The `ps` line of a Claude Code Bash shell that runs `text` (macOS `ps` writes a newline as \\012)."""
+    """The `ps` line of a Claude Code Bash shell that runs `text` (some `ps` write a newline as \\012)."""
     return ("/bin/zsh -c source /Users/v/.claude/shell-snapshots/snapshot-zsh-1-a.sh 2>/dev/null || true && "
             f"eval {shlex.quote(text)} < /dev/null && pwd -P >| /tmp/claude-1-cwd").replace("\n", "\\012")
 

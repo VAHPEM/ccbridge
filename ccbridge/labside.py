@@ -121,12 +121,12 @@ def gate_folders(run):
     folder of its own below its place in H: a link on the way or a `..` would open something else."""
     copy, home, out = os.path.join(run, "mast", "policy.toml"), str(config.home()), []
     try:
-        import tomllib              # not above: Python 3.11, and only a Mast job in the box needs it
+        import tomllib              # not above: only a Mast job in the box needs it
         with open(copy, "rb") as fh:
             gate = tomllib.load(fh).get("gate")
     except FileNotFoundError:       # `mast serve` says so itself
         return []
-    except (ImportError, OSError, ValueError) as e:
+    except (OSError, ValueError) as e:
         raise box.BoxError(f"the gate's folders cannot be read from {copy}: {e}") from e
     for key, place in GATE.items():
         p = gate.get(key) if isinstance(gate, dict) else None

@@ -2,13 +2,12 @@
 """Stop all / Restart all end to end (plan stopall-1211 T4 item 1, 3): `/api/term/control` (T3, `webterm_control`)
 through the real board handler (tests/term_helpers.py's ServerBase: the header `X-CCB-Login`) on the
 real `stopall` (T1) and `orch_handoff` (T2). Keyword `control_integration`. Hermetic: scratch CCBRIDGE_HOME; only the
-process layer is faked, where T1's tests fake it (`stopall_parts.live_*`, a fake utmctl, the memory guard, sleeps) and
+process layer is faked, where T1's tests fake it (`stopall_parts.live_*`, the memory guard, sleeps) and
 below the real `termsess.start` (its Stop all check runs): the launcher's argv and the pane host's spawn and socket;
 no real pane, job, suite or VM."""
 import json
 import os
 import shutil
-import stat
 import subprocess
 import sys
 import time
@@ -20,7 +19,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from term_helpers import ServerBase  # noqa: E402
 
 from ccbridge import (bootinfo, jobs, logs, orch_base, orch_comm, orch_handoff, orch_ident, orch_owner,  # noqa: E402
-                      proctree, ptyhost, stopall, stopall_parts as sp, stopall_vms, tasks, termrecord, termrestore,
+                      proctree, ptyhost, stopall, stopall_parts as sp, tasks, termrecord, termrestore,
                       termsess)
 
 URL = "/api/term/control"
@@ -40,9 +39,6 @@ class ControlIntegration(ServerBase):
             if v in os.environ:
                 old = os.environ.pop(v)
                 self.addCleanup(os.environ.__setitem__, v, old)
-        utm = self.tmp / "utmctl"                            # lists no VM, exit 0
-        utm.write_text("#!/bin/sh\nexit 0\n")
-        utm.chmod(utm.stat().st_mode | stat.S_IEXEC)
         self.starts, self.stopped_jobs = [], []
         self.jobs = [{"job": "j1", "task": "t-a"}]
 
@@ -76,7 +72,6 @@ class ControlIntegration(ServerBase):
                 (sp, "live_jobs", lambda: [dict(j) for j in self.jobs if j not in self.stopped_jobs]),
                 (sp, "stop_job", lambda x: self.stopped_jobs.append(x) or x),
                 (sp, "live_panes", lambda: []), (sp, "live_merge", lambda: []),
-                (stopall_vms, "utmctl", lambda cfg: str(utm)),
                 (bootinfo, "memory_ok", lambda cfg: (True, "ok")),
                 (stopall, "_sleep", lambda s: None), (stopall, "_log", lambda cfg, text, level="info": None),
                 (logs, "write", lambda text, **kw: None),

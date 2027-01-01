@@ -31,7 +31,7 @@ INHERITED = {
 SUBSET = ["tests/test_ledger_orphan.py::TestLedgerOrphanR2",
           "tests/test_problem_cmds.py::TestCheckRound2::test_orch_check_env_task_is_the_workers",
           "tests/test_problem_cmds.py::TestCheckRound2::test_orch_check_env_plan_is_the_helpers",
-          "tests/test_allow_mac.py::TestAllowMacFlag::test_allow_mac_not_passed_without_flag"]
+          "tests/test_allow_desktop.py::TestFlag::test_other_worker_has_none_and_is_denied_the_tools"]
 
 
 class TestEnvHermetic(unittest.TestCase):

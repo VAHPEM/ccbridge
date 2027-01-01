@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """Terminal: which Claude panes wait for Ve's answer (the repo list's marker, the pane header, the tab title, and
-`termnotify`'s macOS notification).
+`termnotify`'s desktop notification).
 
 A pane waits when its `activity.json` (written by `termhook`) has an `ask`: "question" (an AskUserQuestion dialog
 is open), "permission" (a permission prompt), "elicitation" (an MCP input dialog) or "asked" (the turn ended with

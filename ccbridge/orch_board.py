@@ -52,7 +52,7 @@ def task_view(cfg, t, held=None, queued=None, st=None, info=None):
         arb = "" if bl else "; ".join(x for x in (f"behind {prev} ({levels[prev]})" if prev in levels else "",
                                                   resources.explain(t.id, [], info, cfg, time.time())) if x)
     v = {"after_req": d.get("after_req"), "req": d.get("req"), "holds": holds, "waiting": waiting, "arb": arb, "round_why": d.get("round_why"),
-         "prio": resources.task_priority(d) if st not in tasks.FINAL else "normal", "mac": bool(d.get("allow_mac")), "desktop": desk.mark(d), "mast": bool(d.get("mast")), "model": d.get("model") or "", "model_why": d.get("model_why") or "", "small": small_path.mark(d), "kind": task_kinds.of(d), "id": t.id, "title": d.get("title"), "status": st, "repo": os.path.basename(d.get("repo") or ""),
+         "prio": resources.task_priority(d) if st not in tasks.FINAL else "normal", "desktop": desk.mark(d), "mast": bool(d.get("mast")), "model": d.get("model") or "", "model_why": d.get("model_why") or "", "small": small_path.mark(d), "kind": task_kinds.of(d), "id": t.id, "title": d.get("title"), "status": st, "repo": os.path.basename(d.get("repo") or ""),
          "worktree": bool(d.get("worktree")), "job": j.id if j else None, "job_status": j.status() if j else None,
          "elapsed": digest.fmt_dur(j.elapsed()) if j else "", "why": (j.result or {}).get("why") if j else None,
          "questions": [], "pending": [], "proposed": [], "problems": [], "ctx": 0, "error": d.get("finish_error") or d.get("error"),
@@ -179,7 +179,7 @@ def _line(v, indent="  "):
             + (f" · ctx {v['ctx'] // 1000}k" if v["ctx"] else "")
             + (f" · {jobtokens.short(v['tokens'])}" if v.get("tokens") else "")
             + (f" · model {v['model']}" + (f" ({v['model_why'][:60]})" if v.get("model_why") else "") if v.get("model") else "") + (v.get("small") or "")    # model "" = Claude Code's own default
-            + (" · mac" if v.get("mac") else "") + (f" · {v['desktop']}" if v.get("desktop") else "") + (" · API" if v.get("billing") == "api" else "")   # mac: labhand-mac
+            + (f" · {v['desktop']}" if v.get("desktop") else "") + (" · API" if v.get("billing") == "api" else "")
             + (f" · {v['kind']}" if v.get("kind") else "") + (" · mast" if v.get("mast") else "")     # --mast: the lab tools go through the Mast gateway
             + (f" · holds {','.join(v['holds'])}" if v["holds"] else "")
             + (f" · {v['waiting']}" if v["waiting"] else "")
@@ -377,7 +377,7 @@ def _tick_items(cfg, window, only=None, factory=True):
     started += apiday.look()            # API jobs whose runner died, or that reached their ceiling: before any rule looks at their tasks
     if factory:
         from .recover import tick_run
-        started += tick_run(cfg)            # after a Mac restart: lost jobs resume once (one boot.json read if settled)
+        started += tick_run(cfg)            # after a machine restart: lost jobs resume once (one boot.json read if settled)
         started += orch_reqtasks.release_waiting(cfg)
         started += orch_reqclose.abandon_canceled(cfg)     # a canceled REQ's own open tasks
         from .orch_merge import merge_tick

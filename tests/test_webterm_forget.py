@@ -10,7 +10,6 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from term_helpers import ServerBase  # noqa: E402
 
-from ccbridge import termdelete  # noqa: E402
 
 URL = "/api/term/repos/forget"
 
@@ -20,10 +19,9 @@ class TestWebtermForget(ServerBase):
         super().setUp()
         self.user_home = self.tmp / "u"
         self.user_home.mkdir()
-        for p in (mock.patch.dict(os.environ, {"HOME": str(self.user_home)}),
-                  mock.patch.object(termdelete, "finder_trash", side_effect=termdelete.FinderRefused("no"))):
-            p.start()
-            self.addCleanup(p.stop)
+        p = mock.patch.dict(os.environ, {"HOME": str(self.user_home)})
+        p.start()
+        self.addCleanup(p.stop)
         self.gone = str(self.tmp / "gone-repo")
         self.task("t-gone", self.gone)
         d = self.home / "tasks" / "t-gone" / "task.json"
@@ -31,7 +29,7 @@ class TestWebtermForget(ServerBase):
 
     def snap(self):
         return sorted(str(p) for p in (self.home / "tasks").rglob("*")) + sorted(
-            str(p) for p in (self.user_home / ".Trash").rglob("*"))
+            str(p) for p in (self.user_home / ".local/share/Trash").rglob("*"))
 
     def test_forget_endpoint_preview_writes_nothing_then_confirm_moves(self):
         before = self.snap()

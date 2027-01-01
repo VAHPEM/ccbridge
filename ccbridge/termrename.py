@@ -7,7 +7,7 @@ meanwhile); stop every pane 0..7 (`termsess.PANES`, both key forms, R2 B01) outs
 again re-check (a task or job may have started meanwhile), move the folder and migrate what is keyed by its path (in
 every spelling of the folder, by identity: `spellings_of`) or name: the registry, `sessions.json`, the pane
 directories, the per-name override / notes / reports (R2 B03: copied, not moved, when another known repo shares the
-file, by identity: `namesake_of`, delete's rule too, as APFS ignores case; a target that exists is kept and reported).
+file, by identity: `namesake_of`, delete's rule too; a target that exists is kept and reported).
 Each step has an undo; a failing step undoes the ones before it: "rolled back" only when every undo worked, else "partially rolled
 back" naming what stayed. Then, still under the locks, Claude Code's project data (conversations, auto memory) follows
 to the new path's key: `termproject.follow`, which never fails the rename.
@@ -27,7 +27,7 @@ from . import config, eureka_ids, ext, repoid, resources, store_people, termalia
 
 def spellings_of(real):
     """`real` first, then every other stored spelling (registry, task repos, `sessions.json`) of the same folder, by
-    identity (APFS ignores case). Call while the folder exists: after a move only `real` is left."""
+    identity. Call while the folder exists: after a move only `real` is left."""
     paths = ([r["path"] for r in tr._read_registry()] + tr._task_repos()
              + [k.rpartition("#")[0] for k in tr._sessions()])
     return [real] + sorted({p for p in paths if isinstance(p, str) and os.path.isabs(p) and p != real
@@ -157,7 +157,7 @@ def other_folders(others, real):
 
 def namesake_of(others, real):
     """The rule rename and delete share for "same name" -> owner(f): the name of a repo in `others` whose per-name
-    files include the existing path `f`, or None. By identity, not by name string: APFS ignores case (Foo = foo).
+    files include the existing path `f`, or None. By identity, not by name string.
     `others` may hold spellings of `real`, the folder renamed / deleted (`other_folders`): call it while it exists."""
     theirs = [(os.path.basename(p), g) for p in other_folders(others, real)
               for g in per_name_paths(repoid.label(p)) if g.exists()]

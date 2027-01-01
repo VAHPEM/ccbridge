@@ -18,7 +18,7 @@ nothing wakes it (25 Dec 2026: a watch ended in the middle of a turn that Ve beg
   it again: an event that comes on top of one it was started for is the same episode. `termrecord.save_watch` forgets
   what no longer waits (`marked`, `still`), not in a pause, which hides what waits. A verification whose hand-in graph.json
   does not name (its list of events is limited) counts as the one the pane was started for.
-Standard library only; macOS untested."""
+Standard library only."""
 import json
 import os
 import re
@@ -109,10 +109,10 @@ def _look(d, ids, asks=()):
 
 def _processes(d):
     """`termscan._processes` from Linux's /proc, the command lines only of what is under the pane in dir `d`: a quarter of
-    `ps`'s time. None: another system or nothing read, `ps` answers."""
+    `ps`'s time. None: nothing read, `ps` answers."""
     from ccbridge import proctree, termsess
     kids, cmd, todo = {}, {}, [termsess.read_state(d).get("child_pid")]
-    if not sys.platform.startswith("linux") or not isinstance(todo[0], int):
+    if not isinstance(todo[0], int):
         return None
     for name in os.listdir(proctree.PROC):
         if name.isdigit():

@@ -17,7 +17,7 @@ import test_merge_rule_queue as queue_base  # noqa: E402
 
 from ccbridge import (cli_next, cli_parser, jobs, merge_checks, merge_gate, merge_marks, merge_rule, mergeq,  # noqa: E402
                       next_merge, next_step, orch_board, orch_merge, orch_problems, orchestrator, pause, repoid, reqbg_stopall, stopall,
-                      stopall_bg, stopall_parts, stopall_safe, tasks, watch_round, workflow_file)
+                      stopall_bg, stopall_safe, tasks, watch_round, workflow_file)
 from ccbridge.orch_base import OperationFailed, OrchestratorError  # noqa: E402
 
 # the detached process loads this before anything else: the ledger and the runner's start are the test's fakes there too
@@ -461,7 +461,7 @@ class TestIntoTheQueue(NextBase):
 
     def real_stops(self):
         """Stop all and Pause with real signals, and only this test's check process to find."""
-        for m, name in ((stopall_bg, "find_procs"), (stopall_bg, "find_launchd"), (stopall_parts, "live_vms")):
+        for m, name in ((stopall_bg, "find_procs"),):
             p = mock.patch.object(m, name, return_value=[])         # never the machine's own
             p.start()
             self.addCleanup(p.stop)
@@ -510,7 +510,7 @@ class TestIntoTheQueue(NextBase):
             self.assertEqual((got["errors"], [x["what"] for x in got["stopped"]["bg"]]),
                              ([], [f"checks of task {t.id} before its merge by rule"]))
             for pid in [item["pid"], *map(int, pids.read_text().split())]:
-                self.until(lambda: not os.path.exists(f"/proc/{pid}") if sys.platform == "linux" else not jobs.pid_alive(pid))
+                self.until(lambda: not os.path.exists(f"/proc/{pid}"))
             self.assertFalse(next_merge.running(t))
             self.assertEqual((self.tick(), self.queued(), self.step(t).get("text")), ([], [], None))
             self.assertEqual(reqbg_stopall.find(self.cfg), [])

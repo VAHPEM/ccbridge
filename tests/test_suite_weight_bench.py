@@ -18,7 +18,6 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tests" / "tools"))
 import suite_weight_bench as swb  # noqa: E402
 
-pytestmark = pytest.mark.skipif(not sys.platform.startswith("linux"), reason="Linux only")
 GROUP = "/app.slice/ccbridge-board.service"
 # the bench's own process, for a test that kills it: `measure` as it is, a run that takes for ever, two busy processes
 CODE = """import sys, time

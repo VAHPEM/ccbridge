@@ -113,7 +113,7 @@ class NtfyTest(unittest.TestCase):
 
     def test_config_keys(self):
         self.assertEqual(config.DEFAULTS["ntfy_topic"], "")
-        self.cfg(keep_awake="yes")
+        self.cfg(helpers_read="yes")
         with self.assertRaises(SystemExit):
             config.load()
 

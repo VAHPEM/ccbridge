@@ -92,7 +92,6 @@ connectors of Ve's login).
 | `--allow-labhand` | the same plus the user-scope `labhand` entry, read (never written) from `~/.claude.json` |
 | `--mast` | the project's `mast` server (wired by ccbridge), no direct `labhand` (Mast starts its own upstream) |
 | `--allow-desktop` | the same plus `labhand-desktop` (`ccbridge/desk.py`), never from the project's file |
-| `--allow-mac` / hold `mac-desktop` | not strict (`--strict-mcp-config` connects no plugin server, and these jobs keep the desktop plugin); servers as before |
 | `--chrome` | strict; Claude in Chrome stays (its config joins the dynamic MCP config that strict keeps; measured below) |
 | token audit (`strict_mcp`), handoff fork | unchanged (no MCP server) |
 

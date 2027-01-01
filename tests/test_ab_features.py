@@ -114,7 +114,7 @@ class TestLogfilter(FeatureBase):
         co = config.coach(config.load())
         self.assertEqual((co["python"], co["version"], co["problem"]), (str(self.py), (3, 12), None))
         self.assertEqual(co["home"], str(self.chome))
-        os.environ["FAKE_VERSION"] = "3 9"                         # /usr/bin/python3 of this Mac: too old
+        os.environ["FAKE_VERSION"] = "3 9"                         # too old
         co = config.coach(config.load())
         self.assertEqual(co["python"], "")
         self.assertIn("3.9", co["problem"])
@@ -155,12 +155,7 @@ class TestLogfilter(FeatureBase):
         logs = str(self.chome / "logs" / t.id)
         line = f"sh -c 'FAKEHOOK logfilter hook-command --log-dir {logs} --settings-file {path} \"$@\"; exit 0' sh"
         self.assertEqual(got["hooks"], {"PreToolUse": [{"matcher": "Bash", "hooks": [{"type": "command",
-                                                                                         "command": line}]},
-                                                       {"matcher": "Bash", "hooks": [{"type": "command", "command":
-                                                        worker_sandbox.launchlog_hook("job")}]}],
-                                         **{ev: [{"matcher": "Bash", "hooks": [{"type": "command", "command":
-                                                  worker_sandbox.launchlog_hook("job")}]}]
-                                            for ev in ("PostToolUse", "PostToolUseFailure")}})   # T3: both run
+                                                                                         "command": line}]}]})
         self.assertEqual(self.calls(), [f"logfilter hook-command --log-dir {logs} --settings-file {path}"])
         self.assertIn("A/B feature logfilter", out)
         self.assertIn(logs, self.show(t))

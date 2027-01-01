@@ -228,7 +228,6 @@ def _own_row(mod):
 def doctor_rows(row):
     """doctor: Mast FAIL when absent or broken (with why); token audit INFO. A loaded plugin: OK, or what its own
     `doctor_row()` reports. Each row names the directory it loads from."""
-    from . import proctree
     for name, what, bad in (("mast", "mast plugin", "FAIL"), ("tokaudit", "token audit plugin", "INFO")):
         mod, why, gone = _get(name)
         if mod is not None:               # the directory actually loaded: the one holding the package
@@ -241,6 +240,6 @@ def doctor_rows(row):
             where = plugin_dir(name)[0]
         except (Exception, SystemExit):  # noqa: BLE001 - a bad config is already named by `why`
             where = "?"
-        if gone and proctree._linux():    # a new machine: the command, not only the folder it looked in
+        if gone:    # a new machine: the command, not only the folder it looked in
             why += f": git clone https://github.com/VAHPEM/ccbridge-{name}.git {where}"
         row(bad, what, f"{why} (from {where})")

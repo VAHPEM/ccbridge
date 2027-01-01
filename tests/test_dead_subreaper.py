@@ -10,7 +10,6 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
 
-import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import test_linux_subreaper as real  # noqa: E402
@@ -20,7 +19,6 @@ from test_linux_real import kill, running, stat_fields  # noqa: E402
 
 from ccbridge import jobkill, jobs, jobstray, jobunit, procenv, proctree  # noqa: E402
 
-pytestmark = pytest.mark.skipif(not sys.platform.startswith("linux"), reason="needs a Linux kernel: child subreapers")
 LIMIT = real.LIMIT
 # As real.OUTER, and for each file `<name>.go` in the folder argv[1] it starts a child of its own, no orphan: `/bin/sleep`
 # in a session of its own without an environment, in the folder the file names; its pid goes to `<name>.pid`.

@@ -13,7 +13,6 @@ from pathlib import Path
 from unittest import mock
 
 from a_shell import SHELL
-from mac_only import mac_branch
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
@@ -118,7 +117,6 @@ class TestPrompt(TermBase):
 
 
 class TestArgv(TermBase):
-    @mac_branch(termlaunch)
     def test_argv_shell_pane(self):
         r = termlaunch.pane_command(str(self.repo), 0)
         self.assertEqual(r["argv"], [SHELL, "-l"])
@@ -138,15 +136,13 @@ class TestArgv(TermBase):
 
     def test_argv_shell_pane_never_a_shell_that_is_not_there(self):
         bash, zsh, fish = "/bin/bash", "/bin/zsh", "/usr/bin/fish"
-        for linux, var, account, there, want in (
-                (True, zsh, bash, (bash, fish), bash),              # a Mac's $SHELL on a Linux without zsh
-                (True, zsh, fish, (bash, fish), fish),              # the account's own before the usual ones
-                (True, "", "", (bash, zsh), bash),
-                (True, "", "/usr/sbin/nologin", ("/usr/sbin/nologin", bash), bash),
-                (False, "", "", (bash, zsh), zsh),
-                (True, zsh, zsh, (), "/bin/sh")):
+        for var, account, there, want in (
+                (zsh, bash, (bash, fish), bash),              # a Mac's $SHELL on a Linux without zsh
+                (zsh, fish, (bash, fish), fish),              # the account's own before the usual ones
+                ("", "", (bash, zsh), bash),
+                ("", "/usr/sbin/nologin", ("/usr/sbin/nologin", bash), bash),
+                (zsh, zsh, (), "/bin/sh")):
             with self.subTest(var=var, account=account, there=there), self.shells(*there, account=account), \
-                    mock.patch.object(proctree, "_linux", lambda linux=linux: linux), \
                     mock.patch.dict(os.environ, {"SHELL": var}):
                 self.assertEqual(termlaunch.login_shell(), want)
 

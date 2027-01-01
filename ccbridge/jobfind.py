@@ -37,7 +37,7 @@ def resolve(ref=None):
 
 
 def spawn_runner(job):
-    """Start the detached runner for `job` (new session, no inherited pipes, double fork: launchd's child); records
+    """Start the detached runner for `job` (new session, no inherited pipes, double fork: pid 1's or a subreaper's child); records
     runner.pid. A pane's stop kills what descends from its host or carries its tag: a job started from a pane outlives
     it, so the runner gets a tag of its own (no killer knows it; `refuse_inside_worker` still refuses) for the host's.
     Store on: the job's row then names it (`store_jobs.name_runner`); a runner that is not named starts no child and ends."""

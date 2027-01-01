@@ -15,7 +15,7 @@ of this process: no code has to clean up. docs/ARCHITECTURE.md, "The suite's pri
   the suite with it, by SIGKILL. The script then ends as it does without all this, and its exit code is this one's.
 - Containers are the Docker daemon's, not the namespace's, and what watches them inside (`store_cluster.watch_container`) ends
   with it. So a small process outside (`cleaner`) removes those of this namespace once this process is gone.
-Standard library, Python 3.9."""
+Standard library, Python 3.12."""
 import os
 import select
 import shutil
@@ -68,12 +68,8 @@ def hidden(paths, tmp=TMP):
 
 def why_shared(script):
     """Why this run cannot have a /tmp of its own; None when it can."""
-    if not sys.platform.startswith("linux"):
-        return "a private one needs Linux"
     if not shutil.which("bwrap"):
         return "no bwrap here (bubblewrap)"
-    if not hasattr(os, "pidfd_open") or not hasattr(signal, "pidfd_send_signal"):       # some builds of 3.9
-        return "this Python has no pidfd"
     hit = hidden([("the tree", os.getcwd()), ("the script", script), ("python3", sys.executable)]
                  + [(k, os.environ.get(k)) for k in PATHS])
     return f"{hit[0]} lies below it ({hit[1]})" if hit else None

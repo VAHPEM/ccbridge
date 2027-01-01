@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""A session ccbridge itself cut off (a pause, Stop all, a Mac restart) is no used session of its REQ, its dollars are
+"""A session ccbridge itself cut off (a pause, Stop all, a machine restart) is no used session of its REQ, its dollars are
 (`jobtokens.mark_cut` / `tally`). Keywords: `counted` (what counts), `starts_again` (after a pause, also an entry listed
 before the mark existed, and beacon's cap), `status_says_why` (`pause status` / `off`), `same_number` (board, `req show`,
 refusal). Hermetic: scratch CCBRIDGE_HOME, fake jobs and runners (test_pause's World, test_recover_pass's env)."""
@@ -190,7 +190,7 @@ def test_restart_lost_session_not_counted_also_when_nobody_resumes_it(renv):  # 
     recover.run(renv["cfg"], "cli", dry_run=True)
     assert used() == (4, 2.0)                                              # a dry run writes nothing
     recover.run(renv["cfg"], "cli")
-    assert used() == (2, 2.0) and [mark(j)["by"] for j in made] == ["a Mac restart"] * 2
+    assert used() == (2, 2.0) and [mark(j)["by"] for j in made] == ["a machine restart"] * 2
 
 
 def by_hand(renv, sessions=6, **cfg):  # noqa: F811
@@ -216,7 +216,7 @@ def test_restart_lost_session_not_counted_when_continued_by_hand(renv, case):  #
     assert used()[0] == 1
     orchestrator.continue_task(t, renv["cfg"], window=False)
     recover.run(renv["cfg"], "cli")                                        # too late: the last job is the new one
-    assert len(renv["starts"]) == 1 and used()[0] == 0 and mark(j)["by"] == "a Mac restart"
+    assert len(renv["starts"]) == 1 and used()[0] == 0 and mark(j)["by"] == "a machine restart"
 
 
 def test_restart_lost_session_not_counted_for_another_new_task(renv):  # noqa: F811

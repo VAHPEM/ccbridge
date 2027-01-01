@@ -24,7 +24,7 @@ def add_board_parsers(sub):
     p = sub.add_parser("tick", help="start queued tasks; wait until something needs the orchestrator")
     p.add_argument("--wait", type=float, default=0, metavar="SECONDS")
     p.add_argument("--interval", type=float, default=15)
-    p.add_argument("--no-window", action="store_true")
+    p.add_argument("--no-window", action="store_true", help="accepted, does nothing")
     p.add_argument("--rows", "--all", dest="rows", action="store_true",
                    help="the old full output: task rows (`board` has them) and every NEEDS YOU item")
     p.add_argument("--full", action="store_true", help="the whole output")

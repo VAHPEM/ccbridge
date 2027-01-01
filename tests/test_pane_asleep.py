@@ -102,9 +102,6 @@ def test_turn_end_unwatched_as_the_real_hook_command(owner):
 
 
 def test_turn_end_unwatched_the_quick_process_list_says_what_ps_says(owner):
-    if not sys.platform.startswith("linux"):
-        assert termasleep._processes(owner) is None
-        return
     child = subprocess.Popen([sys.executable, "-c", "import subprocess; subprocess.run(['sleep', '30'])", "a (b) c", ""])
     try:
         ptyhost.write_json(str(owner / "state.json"), dict(termsess.read_state(owner), child_pid=os.getpid()))

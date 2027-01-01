@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""`client/`, the window for Windows and macOS, as far as it can be tested without Rust: its frames, credit, version and way of
+"""`client/`, the window for another machine's board, as far as it can be tested without Rust: its frames, credit, version and way of
 starting ssh against `boarddial.py`, and what its folder must not hold. Its own tests (`cargo test`) read the same `frames.json`."""
 import json
 import os

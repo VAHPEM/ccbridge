@@ -13,7 +13,7 @@ import glob
 import json
 import os
 
-from . import config, labcheck, proctree, worker_sandbox
+from . import config, labcheck, worker_sandbox
 
 NAME = "labhand-desktop"
 REAL = "labhand-real"
@@ -81,8 +81,6 @@ def look():
     """-> (python, venv, package folder, ""), or ("", "", "", why there is no server)."""
     def no(why):
         return "", "", "", why
-    if not proctree._linux():
-        return no("the hidden desktop is Linux only")
     reg = labcheck.registered()
     if reg is None:
         return no("no `labhand` MCP server is registered for Claude Code (user scope); `ccbridge doctor`, row `labhand`, has the command")
@@ -197,8 +195,6 @@ def refusal(d, cfg):
         why = "config worker_mcp_trim is false"
     elif worker_sandbox._connectors(d, cfg):
         why = "config worker_claudeai_connectors is true"
-    elif worker_sandbox.mcp_opt_in(d):
-        why = "a job with --allow-mac or the hold mac-desktop loads its own servers"
     else:
         why = look()[3] or (_shown(*look()[1:3], cfg)[1] if box.on(cfg) else "") or (no_real() if real_given(d) else "")
         return f"refused: {FLAG}: {why}" if why else None
@@ -207,7 +203,7 @@ def refusal(d, cfg):
 
 def new_refusal(args, holds, cfg):
     """`refusal` for the options of `task new` / `beacon`. An empty `--mast` or `--req` is given too."""
-    d = {k: getattr(args, k, None) for k in ("allow_desktop", "allow_labhand", "allow_mac")}
+    d = {k: getattr(args, k, None) for k in ("allow_desktop", "allow_labhand")}
     d.update({k: getattr(args, k, None) is not None for k in ("untrusted", "mast", "req")}, holds=holds)
     return refusal(d, cfg)
 

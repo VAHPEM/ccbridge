@@ -14,7 +14,7 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import plugin_checkouts  # noqa: E402
-from mast_task_bases import WIRES, RepoTestBase  # noqa: E402
+from mast_task_bases import RepoTestBase  # noqa: E402
 
 from ccbridge import orch_finish, tasks, worktree  # noqa: E402
 mast_repotest = plugin_checkouts.mast("mast_repotest")
@@ -123,7 +123,6 @@ class TestScratch(unittest.TestCase):
 
 
 class TestScratchFinish(RepoTestBase):
-    @WIRES
     def test_repo_test_scratch_finish_no_commit_removes_worktree(self):
         repo = self.git_repo()
         (repo / "dirty.txt").write_text("Ve's\n")             # dirty checkout: the task gets a worktree

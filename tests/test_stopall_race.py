@@ -12,7 +12,6 @@ import pytest
 from ccbridge import config, jobs, jobstray, orch_ident, orch_reqbg, pause, procenv, proctree, ptyhost, reqbg_proc, reqbg_stopall, stopall_bg
 from test_stopall import env  # noqa: F401  (a fixture)
 
-pytestmark = pytest.mark.skipif(not sys.platform.startswith("linux"), reason="the look at /proc is Linux's")
 T0 = "Sat Dec 26 11:00:00 2026"
 ME = os.getpid()
 

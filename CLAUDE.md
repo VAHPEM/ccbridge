@@ -1,8 +1,8 @@
 # CLAUDE.md - ccbridge
 
 ccbridge is the bridge from an orchestrator (Cowork, a board pane) to Claude Code: `claude -p` jobs, supervised tasks
-through beacon, ledger review, finish and merge, and the run board. It runs on Linux; macOS is still
-supported.
+through beacon, ledger review, finish and merge, and the run board. It runs on Linux
+only.
 
 Rules for one area are in `.claude/rules/<area>.md`; Claude Code loads each when you open a file of that area.
 
@@ -20,7 +20,6 @@ Which file does what: `rg -n NAME docs/MAP.md`; per module: `docs/map/`. Files a
 | `ledgerio.py`, `review_*.py` | beacon's ledger, reviews |
 | `term*.py`, `pty*.py` | panes, the Terminal |
 | `askq*.py` | questions for Ve |
-| `macos/` | Mac only, also `tests/macos/`, `docs/macos/`; `rg` skips them unless named |
 | `web*.py`, `web/` | run board: server, page |
 | `eureka_*.py`, `req*.py` | Eureka, requests, `req bg` |
 | `untrusted.py`, `worker_sandbox.py`, `ext.py`, `box*.py` | Mast, sandbox, plugins, the box |
@@ -41,7 +40,7 @@ A worker past about 150,000 tokens (Haiku: 90,000) records its evidence and ends
 
 ## Invariants for every change
 
-- **Standard library only**, under plain `python3` (macOS has 3.9). beacon runs through its own python.
+- **Standard library only**, under plain `python3`, 3.12 or newer. beacon runs through its own python.
 - **Workers cannot reach orchestrator commands**: every command that writes or starts something calls
   `refuse_inside_worker()`. The exceptions are `ccbridge log`, `ccbridge read` and `ccbridge find`.
 - **The orchestrator is `orchestrator`, never `human`.**
@@ -49,12 +48,12 @@ A worker past about 150,000 tokens (Haiku: 90,000) records its evidence and ends
 - **Single writer per file**, atomic writes (`write_json`); a read-modify-write of `task.json` or `meta.json` holds its
   flock.
 - **Detached processes**: `start_new_session`, no inherited pipes.
-- **At most 450 lines** per `ccbridge/*.py`, also in `ccbridge/macos/`.
+- **At most 450 lines** per `ccbridge/*.py`.
 - A new module gets a row in `docs/MAP.md` and a heading in its area's file in `docs/map/`.
 
 ## Test
 
-Run the tests of what you touched, also with `/usr/bin/python3`, and name the targets you ran. The whole suite is
+Run the tests of what you touched and name the targets you ran. The whole suite is
 `tests/run_suite.sh` (core and plugins), on Linux `tests/run_linux.sh`. Last step before your last candidate: run
 `python3 tests/premerge.py` (does it merge into main, do the repository-wide guards pass there?) and fix what it names.
 

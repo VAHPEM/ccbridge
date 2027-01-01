@@ -4,7 +4,6 @@ process that is provably the command's, and kills what outlives the grace. A pro
 is spared and named, as no signal to a group or a terminal reaches it without `ccbridge read` either. Standard library only."""
 import os
 import signal
-import sys
 import time
 
 from . import proctree
@@ -25,13 +24,10 @@ def _sid(pid):
         return 0
 
 
-def _table(tag=""):
-    """{pid: (ppid, pgid, start, tags, "")} of every process that lives, None when nobody can tell. Linux: `/proc/*/stat`
+def _table():
+    """{pid: (ppid, pgid, start, tags, "")} of every process that lives, None when nobody can tell: `/proc/*/stat`
     alone, because a stop looks many times and must be done before its caller loses patience;
-    no tags then (`Stop._marked` looks). Elsewhere `ps -E`: (tag,) when its text holds `tag`, a random word."""
-    if not sys.platform.startswith("linux"):
-        rows = (proctree._ps(proctree.PS_CMD) if tag else None) or proctree._ps(proctree.PS_NOENV) or {}
-        return {pid: (row[0], row[1], row[2], (tag,) if tag and tag in row[3] else (), "") for pid, row in rows.items()} or None
+    no tags (`Stop._marked` looks)."""
     table = {}
     for name in os.listdir(proctree.PROC):
         if name.isdigit():
@@ -75,7 +71,7 @@ class Stop:
         return dict(os.environ, **{VAR: old + "," + self.tag if old else self.tag})
 
     def snapshot(self):
-        return _table(self.tag)
+        return _table()
 
     def watch(self, p):
         """CMD, and its output pipe by the name /proc gives it."""

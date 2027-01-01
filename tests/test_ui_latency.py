@@ -24,7 +24,6 @@ import ui_latency as ui  # noqa: E402
 from ccbridge import orch_base, proctree  # noqa: E402
 from ui_latency_parts import eyes, fixtures, measure, session  # noqa: E402
 
-LINUX = sys.platform.startswith("linux")
 
 # a session whose "compositor" is a sleeping program with a child in a session of its own; what it prints: its folder
 STAND_IN = """
@@ -1096,7 +1095,6 @@ class Arguments(unittest.TestCase):
             self.assertEqual(e.exception.code, 2)
 
 
-@unittest.skipUnless(LINUX, "the test window is for Linux")
 class End(unittest.TestCase):
     """Each way to end leaves no process, not even one that left its parent, and no file."""
 
@@ -1239,8 +1237,7 @@ class Real(unittest.TestCase):
             self.assertIn("refused: BEACON_RUN is set", r.stderr)
             self.assertEqual(r.stdout, "")
             self.assertEqual(os.listdir(tmp), [])
-            if LINUX:
-                self.assertEqual(session.marked("none", word), [])
+            self.assertEqual(session.marked("none", word), [])
 
     def test_ui_latency_real_board_knows_the_users_beacon(self):
         """The scratch home has none, so without these two the first plan is refused. All else stays in the scratch home."""
@@ -1347,7 +1344,6 @@ class Real(unittest.TestCase):
         self.assertEqual(results.left, {})
         return [json.loads(x) for x in log.read_text().splitlines()], results.notes, asked
 
-    @unittest.skipUnless(LINUX, "the session is Linux only")
     def test_ui_latency_real_from_a_pane_asks_once_and_the_scratch_commands_run(self):
         with tempfile.TemporaryDirectory() as tmp:
             calls, notes, asked = self.scratch(tmp, True)
@@ -1359,7 +1355,6 @@ class Real(unittest.TestCase):
             self.assertFalse({"CLAUDECODE", proctree.TAG_VAR} & set(env), call)
             self.assertTrue(env["CCBRIDGE_HOME"].endswith("/home-new/.ccbridge"), call)
 
-    @unittest.skipUnless(LINUX, "the session is Linux only")
     def test_ui_latency_real_makes_tasks_and_reqs_on_new_and_old_trees(self):
         from ccbridge import cli, model_table
         from ui_latency_parts import real
@@ -1443,7 +1438,6 @@ class Real(unittest.TestCase):
         self.assertLess(time.monotonic() - began, 40)
         self.assertEqual(b.running, set())
 
-    @unittest.skipUnless(LINUX, "the session is Linux only")
     def test_ui_latency_what_detached_ends_also_when_the_tool_is_killed_with_its_pane(self):
         """The pane's end kills the tool, all below it and all with the pane's tag. What detached in the session is none of these."""
         for how, watched in (("killed", True), ("killed", False), ("ended", True)):
@@ -1467,7 +1461,6 @@ class Real(unittest.TestCase):
                         os.kill(pid, signal.SIGKILL)
 
 
-@unittest.skipUnless(LINUX, "the session is Linux only")
 def test_ui_latency_a_kill_during_end_leaves_nothing():
     for where in ("waits", "removes"):
         with tempfile.TemporaryDirectory() as tmp:

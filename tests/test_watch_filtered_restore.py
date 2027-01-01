@@ -157,7 +157,7 @@ UNTIL_PS = (
     r'''kill $W 2>/dev/null; grep -v -E '"'"'^\s*$|REQ-30: req_reply: answer to question 1|adopted by ccbridge/p[23] '''
     r'''at 2026-12-12T02:19'"'"' $F | tail -n 20; echo "watch exited/killed"' < /dev/null && pwd -P >| '''
     r'''/tmp/claude-d732-cwd''')
-PYW = ("/Library/Frameworks/Python.framework/Versions/3.12/Resources/Python.app/Contents/MacOS/Python "
+PYW = ("/usr/bin/python3.12 "
        "-m ccbridge watch --no-window")
 
 
@@ -229,7 +229,7 @@ def test_watch_tree_not_lookalikes_stay_background_work(monkeypatch):
         assert got["watch"] == [], c
 
 
-LEDGER_HELPER = ("/Library/Frameworks/Python.framework/Versions/3.12/Resources/Python.app/Contents/MacOS/Python -P -c "
+LEDGER_HELPER = ("/usr/bin/python3.12 -P -c "
                  "import json, sys; sys.path.insert(0, '/x/beacon'); from beacon.ledger import Ledger")
 LAUNCH = "/bin/sh bin/ccbridge watch --no-window"
 LAUNCH_ABS = "/bin/sh /Users/x/ccbridge/bin/ccbridge watch --no-window"
@@ -282,7 +282,7 @@ def test_watch_tree_not_launcher_lookalikes_stay_background_work(monkeypatch):
 
 
 def test_watch_tree_zombie_helper_beside_the_watch_is_the_watch(monkeypatch):
-    # macOS `ps` shows a finished, not yet reaped `sleep 5` of the until-loop as `(sleep)` (seen live)
+    # `ps` may show a finished, not yet reaped `sleep 5` of the until-loop as `(sleep)` (seen live)
     base = [(100, 1, "c"), (200, 100, UNTIL_PS), (201, 200, PYW)]
     for extra in ([(202, 200, "(sleep)")],
                   [(203, 200, UNTIL_PS), (204, 203, "(sleep)")],                         # under a fork of the shell
@@ -302,7 +302,7 @@ def test_watch_tree_zombie_lookalikes_stay_background_work(monkeypatch):
 
 
 
-CC = "(2.1.346)"        # Claude Code's binary as the snapshot's `grep`, arguments not readable yet (macOS `ps`)
+CC = "(2.1.346)"        # Claude Code's binary as the snapshot's `grep`, arguments not readable yet (`ps`)
 UGREP = "ugrep -G --ignore-files --hidden -I --encoding=UTF-8 --exclude-dir=.git -v -E ^x /tmp/w.log"
 
 

@@ -1,8 +1,8 @@
-# ccbridge — let a Claude session in the Claude app drive Claude Code on this Mac
+# ccbridge — let a Claude session in the Claude app drive Claude Code on this machine
 
 You talk to Claude in the Claude app (Cowork). It asks you everything it needs **once, at the start**,
 writes the task's dossier, and hands the work to **Claude Code** running headless under **beacon** on
-your Mac. From then on the app session is the decider: it answers every question Claude Code raises,
+your Linux machine. From then on the app session is the decider: it answers every question Claude Code raises,
 verifies candidates, merges the result, and tells you when the task is done. Several tasks run at once,
 each with its own dossier, beacon run and (when needed) git worktree.
 
@@ -16,7 +16,7 @@ you ── request + answers ──▶ Claude (app) = orchestrator
        beacon watch ──▶ claude -p (stream-json, auto mode) in the checkout or a worktree
 ```
 
-Standard library only (Python ≥ 3.10). No daemon: the app session reaches the Mac's shell through
+Standard library only (Python 3.12 or newer), on Linux. No daemon: the app session reaches the machine's shell through
 Desktop Commander and calls this CLI.
 
 **No model API.** The orchestrator *is* beacon's judgement: tasks run with beacon's model budgets at 0
@@ -24,8 +24,8 @@ Desktop Commander and calls this CLI.
 never calls the Anthropic API, and the runner strips `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`,
 `BEACON_API_KEY` and `BEACON_API_KEY_FILE` from the worker's environment. Claude Code itself runs on
 the subscription login, unless the orchestrator bills a worker job or an Eureka pane to the API (config
-`api_billing`, `--billing api`; the key is in the macOS Keychain, `ccbridge-anthropic-api`, on Linux where `ccbridge apikey set` put it.
-On Linux a relay beside the job's runner uses it and the worker never gets it; on a Mac, and in an Eureka pane, Claude Code reads
+`api_billing`, `--billing api`; the key is where `ccbridge apikey set` put it.
+A relay beside the job's runner uses it and the worker never gets it; in an Eureka pane Claude Code reads
 it itself; never through an env, never orchestrator panes or untrusted work; `ccbridge/billing.py`). What beacon's lighthouse / decider / classifier would have done reaches the
 orchestrator instead: questions to answer, candidates to verify, and stalls where it adds the next lead.
 
@@ -198,9 +198,8 @@ ccbridge board                    # every task and job, and what needs the orche
   `windows-desktop` (the Windows interactive desktop: labhand `win_*` GUI tools, Frida with
   `desktop=True`), `utm` (the lab VMs' power control, `labhand.utm`), `kali` (a long job that occupies Kali),
   `ubuntu-desktop` (the Ubuntu machine with its GNOME desktop, labhand host `ubuntu`),
-  `mac-desktop` (the Mac's own desktop: mouse, keyboard, screen; labhand-mac tools, implied by
-  `--allow-mac`, below), `desktop` (the user's real screen on this machine: with `--allow-desktop`, below); any other name works the same. The lab's machines may be UTM machines on a Mac or libvirt domains on a Linux
-  host (`virsh`, labhand's `docs/LIBVIRT.md`); the names of the holds are the same for both, `utm` too.
+  `desktop` (the user's real screen on this machine: with `--allow-desktop`, below); any other name works the same. The lab's machines are libvirt domains
+  (`virsh`, labhand's `docs/LIBVIRT.md`); the hold of their power control is still called `utm`.
   Free lab mode needs the holds of all three machines, because they share one network: `--hold kali,windows-desktop` gets
   `ubuntu-desktop` added and says so. While such a task runs, no other task gets a lab machine or `utm`, and
   no task or `ccbridge beacon` job with `--allow-labhand` that names no lab hold starts; one that already runs is waited for
@@ -228,13 +227,12 @@ ccbridge board                    # every task and job, and what needs the orche
   for: the holder (task, job, since when) and the queued tasks waiting for it. Plans hold nothing.
   **Scheduling only:** ccbridge cannot stop a worker from calling a lab tool its task did not declare;
   the spec names the resources the task holds, and `--hold` must match it.
-- **This Mac's own desktop (`--allow-mac`, Mac only; refused on Linux):** `docs/macos/README.md`.
-- **A hidden desktop of this machine (`--allow-desktop`, Linux only):** the worker of such a task or `beacon` job gets the MCP
+- **A hidden desktop of this machine (`--allow-desktop`):** the worker of such a task or `beacon` job gets the MCP
   server `labhand-desktop` of the labhand you registered (`python -m labhand.desktop` of its virtual environment): a GNOME
   session of its own that your screen does not show, to open and use our own or the distribution's programs. Orchestrator panes
   always have it, beside your own servers; no other pane or worker does. In a pane it also has the system tools (`sys_*`:
   notifications, audio, services, processes, journal, GNOME settings; no sudo) when the installed labhand has them; a worker never has them. It needs no hold and no setting. It is no sandbox: a program in it runs as you.
-  Refused, before anything is made, with `--untrusted`, `--mast`, `--allow-labhand`, a lab hold, `--req`, `--allow-mac`, with
+  Refused, before anything is made, with `--untrusted`, `--mast`, `--allow-labhand`, a lab hold, `--req`, with
   `worker_mcp_trim=false` or claude.ai connectors, and when labhand is not registered or has no hidden desktop;
   `ccbridge doctor`, row `labhand-desktop`, says which. Tested on x86-64; ARM64 is untested.
   **Your real screen** (labhand's `docs/DESKTOP-REAL.md`), when the installed labhand has it: panes get it in the same server
@@ -308,7 +306,7 @@ ccbridge task new --small --repo ~/myrepo --title "Fix the greeting" \
 - **One check instead of a dossier.** ccbridge writes the short spec and a checklist with one problem itself and starts the
   task in a worktree of its own, with the short path's own rules instead of the builder's. The verify is run first and must
   fail on the code as it is. The normal path's options are refused with it (exit 2, nothing created): `--spec`,
-  `--checklist`, `--allow-labhand`, `--untrusted`, `--mast`, `--chrome`, `--req`, `--allow-mac`, `--allow-desktop`, `--allow-passing`,
+  `--checklist`, `--allow-labhand`, `--untrusted`, `--mast`, `--chrome`, `--req`, `--allow-desktop`, `--allow-passing`,
   `--review-focus`, `--review-focus-file`, `--worktree no`. No A/B arm applies.
 - **The local model first.** Without `--model`: `local` when it is set up and its server answers now, else `sonnet`. A local
   run that ends without a candidate that passes the check (blocked, out of turns or minutes, server gone) goes on once, by
@@ -388,7 +386,7 @@ ccbridge plan priority PLAN high --ve-words "<Ve's words>"   # high|normal|low: 
     `runs`: every run with a task dossier (plans, tasks, reviews; open and finished), newest `created`
     first, at most 5000, each with `id`, `kind` (plan / task / review: a title starting "Independent
     review"), `title`, `status` (as `board` shows it), `open`, `project` (the repo's basename, "other"
-    when unknown), `repo`, `worktree`, `labels` (worktree / checkout, labhand, mast, mac), `plan`,
+    when unknown), `repo`, `worktree`, `labels` (worktree / checkout, labhand, mast), `plan`,
     `inferred_plan` (without a `plan`: the one plan on the same repo created before the task and not
     finished before it, else null), `links`, `done` / `total` (checklist problems), `q` / `v` / `p`
     (open questions / candidates to verify / proposed problems), `job` (`id`, `state`, `elapsed_s`),
@@ -571,7 +569,7 @@ many waves scroll sideways); "‹ Plans" goes back, a task card opens that task'
 updates with the board's polling; Escape (or a click outside) closes it and the focus returns to the button.
 
 **Delete a repo (to the Trash).** Click the trash can at the left of a repo's row in the sidebar. A dialog in the page
-names the folder, says it goes to the **Trash** (recoverable with Finder's "Put Back"; nothing is ever deleted for
+names the folder, says it goes to the **Trash** (a file manager can restore it; nothing is ever deleted for
 good), warns when the repo has uncommitted changes, and asks for one click on **Move to Trash** (no name to type).
 Every pane of the repo (0-6) stops, the folder goes to the Trash, the repo leaves the list and the view moves to the
 next repo; its pane state (conversations, notes, override) is set aside under `~/.ccbridge/term/deleted/`, so a new
@@ -585,15 +583,14 @@ A repo whose folder is gone (or the home folder, which is not a repo) shows "fol
 and **Remove from list…**: the dialog previews `/api/term/repos/forget` ("N runs' history moves to the Trash"), asks for one
 click, and the row leaves the list.
 From a terminal: `ccbridge repo delete <path-or-name> --confirm <name>`; it also moves the repo's task history
-(dossiers, run dirs, job dirs, leftover worktrees) into one Trash folder `~/.Trash/ccbridge history <name>
+(dossiers, run dirs, job dirs, leftover worktrees) into one folder of the Trash, `ccbridge history <name>
 <date time>` with a `manifest.json`; `ccbridge repo restore <that manifest.json>` moves everything back
 (refused when a target exists or the manifest names a place the delete did not take it from); a failed history move never undoes the folder's
 (`history_error`). A repo whose folder is gone (or the home folder's old tasks) is removed with `ccbridge repo forget
 <path> [--confirm <name>]` (no `--confirm`: shows what would move), refused while a task is open or a job live or when
 the folder still exists; nothing is ever removed for good. Refused (with the reason): `/`, your home
-folder or a folder above it, any volume root (`/Volumes/<x>`); the standard macOS folders `~/Library`, `~/Documents`,
-`~/Desktop`, `~/Downloads`, `~/Movies`, `~/Music`, `~/Pictures`, `~/Public`, `~/Applications`, `/Applications`,
-`/System`, `/Library`, `/Users`, or a folder containing one (a repo *inside* `~/Documents` is fine); ccbridge's own
+folder or a folder above it, any volume root; `~/Desktop`, `~/Documents`, `~/Downloads`, `~/Music`, `~/Pictures`, `~/Public`,
+`~/Templates`, `~/Videos`, `~/.config`, `~/.local`, the system's folders (`/etc`, `/home`, `/usr`, `/var` and the like), or a folder containing one (a repo *inside* `~/Documents` is fine); ccbridge's own
 checkout, its frozen source (`labhand` beside it, `~/labhand`), its plugins, `~/beacon-frozen`, `~/.ccbridge` (and its tasks / worktrees / jobs),
 `~/.claude`, or a folder that is, contains or lies inside one of them (one exception: a known git repo strictly inside
 `~/.ccbridge/scratch/`, with its own `.git` at its top, as tasks' throwaway repos, can be trashed; `scratch` itself,
@@ -601,10 +598,8 @@ checkout, its frozen source (`labhand` beside it, `~/labhand`), its plugins, `~/
 repo with other git worktrees (as rename); a repo an open ccbridge task or a live job uses, or one inside such a
 task's repo / job's folder; a repo being renamed or deleted (also a second delete from another tab); from inside one
 of that repo's own panes (CLI). These checks compare folders by identity, so another letter case (`~/.CLAUDE`) is
-caught too, and right before the move the folder must still be the one checked (no symlink swapped in). If Finder
-refuses (no Automation permission), the folder is moved into `~/.Trash` under a free name instead; if Finder does
-not answer within 60 s nothing is moved and the page says "Finder did not answer, nothing was moved; check the
-Trash, then retry". A delete killed half-way (server restart) is finished, or undone, on the next listing or
+caught too, and right before the move the folder must still be the one checked (no symlink swapped in).
+A folder on another disk than the Trash is refused, nothing moved. A delete killed half-way (server restart) is finished, or undone, on the next listing or
 `repo new`. The log is `~/.ccbridge/term/delete.log`.
 
 **Several clones of one repository.** ccbridge knows a repository by a fixed id, not by its folder: a rename keeps it, and a second
@@ -702,7 +697,7 @@ instead of resuming; asks first in the page).
   pane is still running), jobs, queued tasks, and requests (Eureka REQs being worked on). With only queued tasks it
   reads "queued: 3". The counts are refreshed about every 15 s, also while no repo is open. What cannot be read (a
   failed `ps`) is not counted, so no marker is not proof that nothing runs.
-- **A repo gone quiet.** When nothing has run in a repo for 2 minutes, the board server posts one macOS notification:
+- **A repo gone quiet.** When nothing has run in a repo for 2 minutes, the board server posts one desktop notification:
   "<repo>: done, nothing left running"; "<repo>: waiting for you (a question is open, nothing running)" when a question
   or dialog for you is open; or, with only open tasks or requests left, "<repo>: nothing runs and the orchestrator has
   not continued (2 open tasks, 1 open request): type "tiếp tục" in its pane": nobody asked you anything, the pane has
@@ -835,8 +830,8 @@ themselves when you leave the page.
   are a speed bump: Claude Code matches them against the command text, so a command that builds the path another way
   gets through. Every worker's settings also deny the tools of local desktop-control / file MCP servers that would
   read the folder past those rules (`desktop-commander`, also plugin-provided, and `filesystem`; config
-  `worker_mcp_deny` replaces the list, `worker_mcp_allow` keeps named servers; a job started with `--allow-mac` keeps
-  them). **The limit, plainly:** only `--mast` jobs have an OS boundary; any other process running as you (a
+  `worker_mcp_deny` replaces the list, `worker_mcp_allow` keeps named servers).
+  **The limit, plainly:** only `--mast` jobs have an OS boundary; any other process running as you (a
   non-`--mast` worker included) can read any file it can name. Run work you do not trust with `--mast`.
 What remains: a program running as you that ignores those rules (it could run anything as you anyway). The page's Content-Security-Policy allows scripts from
 the board itself only; xterm.js (the terminal renderer) is vendored in this repo and never loaded from a CDN (see
@@ -943,7 +938,6 @@ Workers may run it: it does only what they can do themselves. What a deny or ask
 anything runs. When it cannot tell, it refuses as well: run the command without the prefix then. TERM and INT reach the command and all its processes (one in a session of its own, like the runner of a job it started, goes on and is named, as Ctrl-C does not reach it without the prefix either);
 to find them it adds one variable to the command's environment, `CCBRIDGE_READ_TAG`.
 Config `helpers_read: false` switches it off (the command runs as without it); after three errors of its own in a day it does that itself until the next day.
-macOS: not tested.
 
 ## `ccbridge reader`
 
@@ -1187,7 +1181,7 @@ A Claude pane (1-6) whose last plan has ended goes on with the next one of its r
 ## After a restart
 
 A job that was running when the computer restarted (or shut down) is **lost**: it started before this boot and never
-recorded its end. A job whose runner macOS signalled at shutdown counts too: it recorded `stopped` with why
+recorded its end. A job whose runner the system signalled at shutdown counts too: it recorded `stopped` with why
 `interrupted`, no `ccbridge stop` / Stop all asked for it (no `stop.requested`, not in Stop all's list), and it ended
 at most `recover_interrupt_window_s` (600 s) before the boot. The recover pass resumes each such job by itself,
 **once per boot**, so nobody has to say "continue":
@@ -1236,8 +1230,8 @@ once it is unused for a minute. A model loaded during a pause or after the app w
 `ccbridge run --cwd DIR --brief FILE --model NAME --model-why TEXT` starts `claude -p` with stream-json output, permission mode
 `auto`, `--permission-prompts none` and a report contract (`## CCBRIDGE REPORT`: STATUS, SUMMARY,
 CHANGES, VERIFICATION, DECISIONS, OPEN, NEXT). `resume JOB` continues the same session. `beacon
---cwd … --checklist …` is a bare beacon job without a dossier (`--allow-labhand` / `--allow-mac` / `--allow-desktop` as for
-a task; with `--allow-mac` the job holds `mac-desktop` and is refused while it is taken).
+--cwd … --checklist …` is a bare beacon job without a dossier (`--allow-labhand` / `--allow-desktop` as for
+a task).
 
 ## Short output in panes
 
@@ -1258,7 +1252,7 @@ pane, `--json` and the run board see the whole output, as before.
 
 | command | does |
 |---|---|
-| `task new --repo DIR --spec F --checklist F --kind KIND [--no-req REASON] --model NAME --model-why TEXT [--opus-for ENTRY] [--worktree auto\|yes\|no] [--hold R[,R...]] [--link P] [--set K=V] [--allow-labhand] [--allow-mac] [--allow-desktop] [--wait S]` | create + start (or queue) a task; `--kind`: what it is (see "The kind of a task"); `--allow-mac`: the labhand-mac server (this Mac's mouse, keyboard, screen) + the hold `mac-desktop` |
+| `task new --repo DIR --spec F --checklist F --kind KIND [--no-req REASON] --model NAME --model-why TEXT [--opus-for ENTRY] [--worktree auto\|yes\|no] [--hold R[,R...]] [--link P] [--set K=V] [--allow-labhand] [--allow-desktop] [--wait S]` | create + start (or queue) a task; `--kind`: what it is (see "The kind of a task") |
 | `task new --small --repo DIR --title T --do TEXT --verify CMD [--plan P --step P<n>] [--model M [--model-why T]]` | a very small change: the dossier is made for you, the local model first, then `sonnet` once (section "The short path"); it needs no model |
 | `task new ... --allow-passing P<n>[,P<n>]` | the verify lint: every checklist `verify:` runs once on the base before anything is created; one that already passes refuses the task (exit 2, nothing created) unless named here. Every `task continue` is logged in decisions.md as `continue` with its trigger (`trigger=answer #1; mode=manual; job_end_s=..; trigger_s=..; pane=..`) |
 | `task new ... --review-focus TEXT` / `--review-focus-file F` | what the reviewers of a review that starts by itself hunt for (config `next_step`) |
@@ -1293,15 +1287,15 @@ pane, `--json` and the run board see the whole output, as before.
 | `stray list [--all]` / `stray ack PID... \| --all [--force]` | processes left after a job ended (not killed: outside the job's dir), one line each with the jobs it overlapped and its kill-tag attribution / mark yours (pid + start time) so they are no longer warned about; a tagged one needs `--force`; `ack` exits 1 when nothing was acknowledged, 2 inside a worker (see Process cleanup) |
 | `term logout` | ends every login to the Terminal tab and closes every open terminal connection; the panes' programs go on; F5 in the app logs in again; refused inside a worker |
 | `term prompt REPO [--pane N]` / `term argv REPO PANE [--fresh]` | the Terminal tab: the instructions a Claude Code pane gets (rules + facts + override) / the command a pane runs (argv, cwd, env key names, never values) |
-| `app` / `app open PLAN\|TASK\|REPOSITORY` / `app install \| uninstall \| status` / `app dial` | Linux: the run board in its own full-screen window, logged in (F11: a normal window) / that page in the open window, or in a new one (an id or its start, a repository's name or path; exit 1: nothing has that name, 2: several do, listed) / its launcher in the app menu and icon on the desktop / joins standard input and output to the board, for a client on another machine; refused inside a worker, `status` excepted (see "The run board as a desktop app") |
+| `app` / `app open PLAN\|TASK\|REPOSITORY` / `app install \| uninstall \| status` / `app dial` | the run board in its own full-screen window, logged in (F11: a normal window) / that page in the open window, or in a new one (an id or its start, a repository's name or path; exit 1: nothing has that name, 2: several do, listed) / its launcher in the app menu and icon on the desktop / joins standard input and output to the board, for a client on another machine; refused inside a worker, `status` excepted (see "The run board as a desktop app") |
 | `serve` | start the run board if it is not up (a board running other code is replaced from the main checkout) and exit; exit 1 when it could not start; refused inside a worker |
-| `autostart install \| uninstall \| status` | Linux: the systemd user service `ccbridge-board.service`, which runs `ccbridge serve` at every login (see Install on Linux; log `autostart.log` in the ccbridge home) / whether its file exists, it is loaded, the board answers, and whether it starts without a login. On a Mac, which has no board, `install` is refused and `uninstall` removes the LaunchAgent of an earlier ccbridge. install / uninstall refused inside a worker |
+| `autostart install \| uninstall \| status` | the systemd user service `ccbridge-board.service`, which runs `ccbridge serve` at every login (see Install on Linux; log `autostart.log` in the ccbridge home) / whether its file exists, it is loaded, the board answers, and whether it starts without a login. install / uninstall refused inside a worker |
 | `log [--repo PATH] --kind needs-ve\|milestone [--level info\|warn\|error] [--source NAME] [--about TASK] [-v] MESSAGE`, `log --done ID` | one line for Ve; other kinds are not kept; a worker may run it (see "`ccbridge log`") |
 | `reader --kind KIND --ticket FILE [--out FILE]` | one session that only reads the web answers one ticket; its answer is checked for its form and marked as untrusted data |
 | `find "question" [path ...]` | where is ...? The local model looks, code checks each line; at most 5 `file:line: text`, or `not found` (exit 1), within 20 s; a worker may run it (see "`ccbridge find`") |
 | `read -- CMD ARG...` / `read FILE` | the short of a long output, the whole in a file; exit code: the command's own; a worker may run it (see "`ccbridge read`") |
 | `rules show ROLE` / `rules step STEP [--node ROLE]` / `rules list` / `rules check` | the rules one role gets at the start of a session (`orchestrator`, `app`, `builder`, `small`, `reviewer`, `eureka`, `reader`) / those of one step (the step's own command prints them once per conversation, later only a pointer to this command) / every rule block: id, roles, step, characters / exit 1 with every fault of the source, a lost file or block too. Without `ccbridge/orchestrator_rules/src/` a session starts on a short built-in text: `show` and `step` say so and exit 1 |
-| `cleanup [--dry-run]` | close the Terminal windows of jobs that no longer run (older ccbridge's too), remove `ccbridge log` day files older than `log_keep_days` and what a killed `ccbridge test` left; exit 0 also when there is nothing to close, 1 when a window could not be closed or the check could not run (see Notes), 2 inside a worker |
+| `cleanup [--dry-run]` | remove `ccbridge log` day files older than `log_keep_days` and what a killed `ccbridge test` left; exit 0 also when there is nothing to remove, 1 when the log's files could not be removed, 2 inside a worker |
 | `test [--repo DIR] [--env-from-tree] [-- ARGS...]` | a repository's tests in a container without a network (see "Tests in a container"); the exit code is the tests' own |
 | `account list [--json]` / `account add NAME` / `account use NAME [--repo PATH \| --default]` / `account remove NAME` | Claude accounts per repository (see "Accounts"); all but `list` only in your own shell |
 | `config [--init] [KEY=VALUE ...]` / `config TASK [KEY=VALUE ...] [--why W]` / `doctor` | ccbridge's settings / a task's or plan's beacon run config (e.g. `verify_timeout`) / checks |
@@ -1505,14 +1499,12 @@ run|status|reset|ack`, config `token_audit*`. Without the plugin core keeps work
 ## Configuration — `~/.ccbridge/config.json`
 
 `ccbridge config --init` writes it with every default; `ccbridge config KEY=VALUE` changes one
-(JSON values: `max_parallel=2`, `worktree_links='[".env"]'`). `~/.ccbridge` is a hidden folder
-(Cmd+Shift+. in Finder).
+(JSON values: `max_parallel=2`, `worktree_links='[".env"]'`). `~/.ccbridge` is a hidden folder.
 
 | key | default | |
 |---|---|---|
 | `permission_mode` | `auto` | Claude Code's classifier reviews each action |
 | `model` | `""` | Claude Code's default |
-| `window` / `notify` | `true` | Terminal window per job (it closes itself when the job ends) / macOS notifications when a job ends |
 | `claude` | `""` | `claude` on PATH, else `~/.local/bin/claude` |
 | `beacon_home` / `beacon_python` | `~/beacon-frozen`, `~/beacon-frozen/py` | the beacon copy that supervises |
 | `beacon_runs` | `~/beacon-runs` | |
@@ -1544,7 +1536,7 @@ run|status|reset|ack`, config `token_audit*`. Without the plugin core keeps work
 | `helpers_read` | `true` | `ccbridge read` shortens; `false`: it runs the command and shows everything |
 | `eureka_budget_sessions` / `eureka_budget_usd` | `6` / `20.0` | default budget of a REQ (see "Eureka") |
 | `eureka_fast_sessions` / `eureka_fast_usd` | `2` / `5.0` | default budget of a `req new --fast`, and the most it may ask for |
-| `term_notify` / `term_notify_idle` | `true` / `true` | macOS (Linux: `notify-send`) notifications when a Claude pane waits for you / when a repo has gone quiet; `term_notify` `false` turns both off |
+| `term_notify` / `term_notify_idle` | `true` / `true` | notifications (`notify-send`) when a Claude pane waits for you / when a repo has gone quiet; `term_notify` `false` turns both off |
 | `term_chrome` | `true` | the Terminal tab's Claude Code panes start with `--chrome` (Claude in Chrome); `true` or `false` only |
 | `pane_fullscreen` | `true` | orchestrator and Eureka panes start in Claude Code's fullscreen renderer: the input box stays at the bottom while you scroll (panes started afterwards; a `CLAUDE_CODE_NO_FLICKER` or `CLAUDE_CODE_SCROLL_SPEED` of your own wins); `false`: Claude Code chooses |
 | `pane_scroll_speed` | `6` | lines per notch of the mouse wheel in those panes: a number above 0, at most 20, fractions too. It counts for panes started afterwards. To change the speed now and for ever in one step, type `/scroll-speed` in a pane: Claude Code saves it, and a saved speed wins over this key |
@@ -1566,8 +1558,7 @@ and `problem_approval` = `human` (a worker's proposed problem waits for `ccbridg
 
 Environment overrides: `CCBRIDGE_HOME`, `CCBRIDGE_CLAUDE`, `CCBRIDGE_PERMISSION_MODE`, `CCBRIDGE_MODEL`,
 `CCBRIDGE_BEACON_HOME`, `CCBRIDGE_BEACON_PYTHON`, `CCBRIDGE_BEACON_RUNS`, `CCBRIDGE_WORKTREES_DIR`,
-`CCBRIDGE_MAX_PARALLEL`, `CCBRIDGE_NO_WINDOW`, `CCBRIDGE_NO_NOTIFY`, `CCBRIDGE_MAST_BIN`,
-`CCBRIDGE_MAST_TIMEOUT`.
+`CCBRIDGE_MAX_PARALLEL`, `CCBRIDGE_MAST_BIN`, `CCBRIDGE_MAST_TIMEOUT`.
 
 ## WORKFLOW.md: a repository's own settings
 
@@ -1687,7 +1678,7 @@ worker's first request had 43,756 tokens, now 29,836 (32 % less). Workers and re
 plugins synced from claude.ai, without the bundled skills and without 15 tools (Workflow, Cron, notebook, worktree and
 others). Terminal panes 1-6 and Eureka start without the synced skills and plugins, without the bundled skills and
 without Workflow, Cron, ScheduleWakeup, notebook, worktree, RemoteTrigger, SavePlugin and PushNotification (a real
-pane's first request after this change: measured by the orchestrator; before: 50,937 tokens). Permissions, deny rules and hooks are the same as before. Lab, untrusted and `--allow-mac` tasks keep
+pane's first request after this change: measured by the orchestrator; before: 50,937 tokens). Permissions, deny rules and hooks are the same as before. Lab and untrusted tasks keep
 the synced plugins, and `--chrome` works as before. `ccbridge config lean_starts=false` brings the old start back;
 `ccbridge doctor` (row `rules`) says which one is on.
 
@@ -1773,9 +1764,7 @@ ln -s ~/ccbridge/bin/ccbridge ~/bin/ccbridge     # or call ~/ccbridge/bin/ccbrid
 ccbridge doctor
 ```
 
-**The run board** is Linux only: its window, the Terminal tab and the panes do not exist on a Mac. **macOS has the command line
-but no board**: tasks, jobs, reviews and merges work there, and `ccbridge task show ID` prints a task's state
-(`docs/macos/README.md`). On Linux the board starts at every login after `ccbridge autostart install` (below).
+**The run board** starts at every login after `ccbridge autostart install` (below).
 
 ### Install on Linux (Kali, Debian)
 
@@ -1864,8 +1853,7 @@ Paste one block at a time and wait until it has ended.
    ccbridge refresh-frozen
    ```
 
-   `ccbridge doctor`'s row `labhand` says what is missing, with the command that repairs it. On a Mac the registration is
-   the same.
+   `ccbridge doctor`'s row `labhand` says what is missing, with the command that repairs it.
 
 7. Check, then install and open the app, in a terminal of the desktop (it starts the board and logs itself in):
 
@@ -1887,11 +1875,11 @@ Paste one block at a time and wait until it has ended.
 
 - **What beacon needs.** `mcp` is the one package beacon needs to supervise a task (its MCP server): with a Python that
   lacks it, `doctor` shows `No module named 'mcp'`. `python-dotenv` and `paramiko` are for the `labhand` copy beside it, which only
-  beacon's VM check (`vm_check`) loads. `mcp` needs Python 3.10 or newer, the `-P` in `~/beacon-frozen/py` 3.11. The
+  beacon's VM check (`vm_check`) loads. The
   environment is its own because Debian's and Kali's `pip` refuses to install into the system's Python.
 - **Git needs your name** for the commits of a task: `git config --global user.name "..."` and `user.email`, if this machine
   has none yet.
-- **`ccbridge doctor`** says `Mac only` for parts that do not exist on Linux, and names the command for a missing piece.
+- **`ccbridge doctor`** names the command for a missing piece.
 - **The board's service.** `ccbridge autostart install` writes `~/.config/systemd/user/ccbridge-board.service`, enables it
   and starts it; it runs this checkout's `ccbridge serve`, output in `~/.ccbridge/autostart.log`. Without lingering it starts at your first login
   after a boot, and about 10 seconds after your last logout systemd ends the board with its panes and running jobs (with
@@ -1917,7 +1905,7 @@ Paste one block at a time and wait until it has ended.
   but not `~/.ssh` or the board's login records, and writes only to `/tmp`, `/var/tmp`, `~/.cache` and, in the ccbridge
   home, `scratch/` (except `scratch/orchestrator/`) and `logs/`. It cannot reach the desktop, D-Bus, `systemd --user`,
   Docker, libvirt, the ssh and gpg agents, tmux or any other unix socket, nor use `sudo`, `at` or `crontab`. **The network
-  stays open**, as on a Mac: the internet and what listens on this machine's ports (Ollama), so a run could send
+  stays open**: the internet and what listens on this machine's ports (Ollama), so a run could send
   out what it can read. NVIDIA and AMD cards work. An empty `~/.ssh` is made if you have none, so that it can be hidden.
   Without bubblewrap, or where the system refuses it user namespaces, a run does not start and the refusal says why;
   `ccbridge doctor` tries a tiny run and shows the result.
@@ -1946,7 +1934,7 @@ Paste one block at a time and wait until it has ended.
   tries the API again. A spend limit that is reached (yours in the Claude Console, or your usage tier's for the month) does the same and is
   named as such; raise it there and run the command below to go on at once. After a refused key (expired, not valid, without a workspace) the API rests until `ccbridge apikey set` stores a new
   one. `ccbridge config api_billing=true` ends either rest at once. `ccbridge apikey status`, the board and `ccbridge doctor` say what
-  happened. On macOS there is no such rest: a job the API refuses ends in an error.
+  happened.
 - **A folder whose name is not UTF-8** (an old disk, an unpacked archive) gets no task or plan: rename it first.
 
 **The run board as a desktop app (Linux).** Once, in a terminal of the desktop, from the main checkout:
@@ -1974,15 +1962,8 @@ window or the desktop, a second click brings the open window to the front, and c
   `ssh HOST ccbridge app dial` and speaks to the board through that one pipe. This is prepared only: no app for another
   machine exists yet, and it has not been tried over a real SSH line. It starts no board, opens no port, and is refused to
   a worker.
-- **On a Mac** there is no window and no board; the command line works.
 
 Details, keys and what was tested: `docs/desktop-app.md`.
-
-**What does not exist on Linux:**
-
-- the notification at the end of each job (config `notify`);
-- windows that open for a job and close themselves: use the board or `ccbridge tail JOB`;
-- keeping the machine awake, and `--allow-mac`.
 
 ## Third-party code
 
@@ -2015,11 +1996,10 @@ Details, keys and what was tested: `docs/desktop-app.md`.
   "act as the lighthouse": the orchestrator adds a lead (`lead`) or reopens a node, then `task continue`.
 - In checkout mode, edits Ve makes in the checkout while a job runs end up in the task's commit (later ones
   refuse the finish, see Finish); give a task a worktree (`--worktree yes`) when you keep working in that repo.
-- The brief / spec is passed as an argument, so it is visible in `ps` to other users of the Mac.
+- The brief / spec is passed as an argument, so it is visible in `ps` to other users of the machine.
 - A job killed with SIGKILL (or a reboot) shows as `lost`; `task continue` relaunches the run.
-- **Terminal windows** of the jobs, and `ccbridge cleanup` (macOS; on other systems a no-op): `docs/macos/README.md`.
 - Tests (fake `claude` + fake `beacon`, no model): `python3 tests/run_parallel.py` runs the core tests in parallel with
-  the standard library (pytest per test class, no xdist; about 45 s on Ve's Mac), `tests/run_suite.sh` serially: core
+  the standard library (pytest per test class, no xdist; about 45 s on 10 cores), `tests/run_suite.sh` serially: core
   (about 5 minutes, measured 2026-11-22), then the plugin repos' tests against this tree; see CLAUDE.md "Test". The
   core tests load the plugins from the checkouts `CCBRIDGE_MAST_SRC` / `CCBRIDGE_TOKAUDIT_SRC` (default
   beside the main checkout, else `~/ccbridge-mast` / `~/ccbridge-tokaudit`). Task verifies use targeted tests,

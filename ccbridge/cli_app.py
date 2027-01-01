@@ -9,7 +9,7 @@ import subprocess
 import sys
 from urllib.parse import quote
 
-from . import boardsock, deskapp, orchestrator, proctree
+from . import deskapp, orchestrator
 from .cli_base import UsageError
 
 START_S = 3.0        # s to wait for an early end of the window's process (its reason is then shown here)
@@ -102,8 +102,6 @@ def app_parser(sub):
 
 
 def cmd_app(args):
-    if not proctree._linux():
-        raise UsageError(boardsock.LINUX_ONLY)
     if args.op == "dial":
         return dial()
     if args.op == "status":

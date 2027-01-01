@@ -1,8 +1,8 @@
 # -*- coding: utf-8 -*-
-"""`repo delete` / the Terminal tab's delete control: move a repo's folder to the macOS Trash (never `rm`).
+"""`repo delete` / the Terminal tab's delete control: move a repo's folder to the Trash (never `rm`).
 
 `delete(path, confirm_name=)`: `confirm_name` must equal the folder's name. Refused (ValueError) when the path is not
-an existing directory or not a known repo; by `termguard.path_refusal` (`/`, `$HOME` and its ancestors, volume roots, the macOS
+an existing directory or not a known repo; by `termguard.path_refusal` (`/`, `$HOME` and its ancestors, volume roots, the system's
 folders, ccbridge's own checkout / state / frozen source, beacon_home, `~/.claude`; by identity, so another letter case is
 caught: review R3 F2, F6; a git repo strictly inside `~/.ccbridge/scratch/` with its own `.git` passes it, not `scratch` itself,
 `scratch/orchestrator`, `scratch/eureka` or the rest of ccbridge's home: `termguard.scratch_repo`); while a live rename / delete
@@ -15,8 +15,8 @@ outside the locks; under both locks re-check, stop the panes again, check the fo
 set the pane state aside (pane dirs and `sessions.json` entries under every spelling of the folder, by identity:
 `termrename.spellings_of`, rename's rule, kept in the record for `finish_stale`; per-name override / notes (Eureka's
 too) / reports unless another known repo shares the file, `termrename.namesake_of`; to `~/.ccbridge/term/deleted/<stamp>-<name>-XXXX/`
-with a manifest: F5), move the folder to the Trash (Finder via `osascript`, so "Put Back" works; only when Finder automation is refused,
-`~/.Trash/<name>[ <time>[-N]]`, never overwriting; a Finder timeout moves nothing: F10), drop the rows and the record. A failed move puts the pane state back; a delete whose process died is finished or undone by `finish_stale` on the next listing / create / delete.
+with a manifest: F5), move the folder to the home Trash (`termforget.linux_trash`, never overwriting),
+drop the rows and the record. A failed move puts the pane state back; a delete whose process died is finished or undone by `finish_stale` on the next listing / create / delete.
 Every outcome goes to `~/.ccbridge/term/delete.log`. -> {"name", "path", "trashed_to", "history_trashed_to", "history_error"}: after the
 folder, the repo's task history moves too (`termforget`; its failure never undoes the folder move). Store on: their rows are hidden first
 (`termforget.hide`) and shown again when the folder did not move (by the next listing, when the store went away meanwhile); a delete that
@@ -24,31 +24,13 @@ died is finished by the same command."""
 import json
 import os
 import subprocess
-import sys
 import tempfile
 import time
 from pathlib import Path
 
 from . import repoid, resources, store_people, tasks, termguard as guard, termrecord, termrepos as tr
 
-FINDER_TIMEOUT = 60
 DIRTY_TIMEOUT = 5
-TIMEOUT_MSG = "Finder did not answer, nothing was moved; check the Trash, then retry"
-NOT_ALLOWED = ("-1743", "-10004", "not authorized", "not allowed", "not permitted")
-FINDER_SCRIPT = ('on run argv\n tell application "Finder"\n  set t to delete (POSIX file (item 1 of argv) as alias)\n'
-                 '  return POSIX path of (t as alias)\n end tell\nend run')
-
-
-class FinderRefused(OSError):
-    """osascript failed fast because Finder automation is not allowed: the `~/.Trash` fallback runs."""
-
-
-class FinderFailed(OSError):
-    """Finder did not move the folder for another reason: no fallback."""
-
-
-class FinderTimeout(OSError):
-    """Finder did not answer within FINDER_TIMEOUT: it may still act, so no fallback (review R3 F10)."""
 
 
 # --- checks -------------------------------------------------------------------------------------
@@ -128,72 +110,17 @@ def dirty(real):
 
 
 # --- the Trash ----------------------------------------------------------------------------------
-def finder_trash(real):
-    """Finder's "Move to Trash" (Put Back works). -> the path in the Trash. FinderRefused when osascript failed fast
-    with a recognised "not allowed" error (the `~/.Trash` fallback may run); FinderTimeout when Finder did not answer
-    (it may still act: no fallback, review R3 F10); FinderFailed for any other failure (no fallback either)."""
-    try:
-        p = subprocess.run(["osascript", "-e", FINDER_SCRIPT, real], stdin=subprocess.DEVNULL, capture_output=True,
-                           text=True, timeout=FINDER_TIMEOUT)
-    except subprocess.TimeoutExpired:
-        raise FinderTimeout(TIMEOUT_MSG)
-    except OSError as e:                                   # no osascript at all: nothing can have happened
-        raise FinderRefused(f"osascript: {e}")
-    out = p.stdout.strip().rstrip("/")
-    if p.returncode == 0 and out and not os.path.lexists(real) and os.path.lexists(out):
-        return out
-    err = (p.stderr or p.stdout).strip()[-300:]
-    if p.returncode and os.path.lexists(real) and any(m in err.lower() for m in NOT_ALLOWED):
-        raise FinderRefused(f"Finder automation is not allowed (exit {p.returncode}): {err}")
-    raise FinderFailed(f"Finder did not move it (exit {p.returncode}): {err}")
-
-
 def _rename_excl(src, dst):
-    """rename that never replaces an existing `dst` (macOS renamex_np RENAME_EXCL; elsewhere check + rename)."""
-    if sys.platform == "darwin":
-        import ctypes
-        libc = ctypes.CDLL(None, use_errno=True)
-        if libc.renamex_np(os.fsencode(src), os.fsencode(dst), 0x4) != 0:
-            e = ctypes.get_errno()
-            raise OSError(e, os.strerror(e), dst)
-        return
+    """rename that never replaces an existing `dst` (check + rename)."""
     if os.path.lexists(dst):
         raise FileExistsError(dst)
     os.rename(src, dst)
 
 
-def home_trash(real):
-    """Move to `~/.Trash` under a free name: `<name>`, else `<name> <H.M.S>`, else `<name> <H.M.S>-N`."""
-    trash = Path(os.path.expanduser("~")) / ".Trash"
-    trash.mkdir(mode=0o700, exist_ok=True)
-    base, stamp = os.path.basename(real), time.strftime("%H.%M.%S")
-    for n in range(1000):
-        cand = trash / (base if n == 0 else f"{base} {stamp}" if n == 1 else f"{base} {stamp}-{n}")
-        try:
-            _rename_excl(real, cand)
-            return str(cand)
-        except FileExistsError:
-            continue
-        except OSError as e:
-            if e.errno in (17, 66):                        # EEXIST, ENOTEMPTY: taken, next name
-                continue
-            raise
-    raise OSError(f"no free name for {base} in {trash}")
-
-
 def trash(real):
-    """Finder first; only when Finder automation is refused, `home_trash` (Linux: `termforget.linux_trash`). -> where
-    it went."""
-    from . import proctree, termforget
-    if proctree._linux():
-        return termforget.linux_trash(real)
-    try:
-        return finder_trash(real)
-    except FinderRefused as e:
-        if not os.path.lexists(real):                      # Finder moved it but did not say where
-            raise
-        tr._log_to("delete.log", f"Finder refused ({e}); moving {real} under ~/.Trash")
-        return home_trash(real)
+    """Move to the home Trash (`termforget.linux_trash`). -> where it went."""
+    from . import termforget
+    return termforget.linux_trash(real)
 
 
 # --- cleanup ------------------------------------------------------------------------------------
@@ -220,7 +147,7 @@ def _set_aside(real, name, others, aliases=None):
     moves = [(termsess.pane_path(key, pane), keep / termsess.pane_path(key, pane).name)
              for a in aliases for key in tr.pane_keys(a) for pane in eureka_ids.pids_of(key)
              if termsess.pane_path(key, pane).is_dir()]
-    owner = termrename.namesake_of(others, real)             # identities, not strings: APFS ignores case (Foo = foo)
+    owner = termrename.namesake_of(others, real)             # identities, not strings: a file system may ignore case
     for i, f in enumerate(termrename.per_name_paths(repoid.label(real))):    # override, reports, Claude + Eureka pane notes
         if f.exists() and owner(f) is None:
             moves.append((f, keep / f"{i}-{f.name}"))
@@ -326,7 +253,7 @@ def _do_delete(real, name, ident, mover, items):
                 trashed_to = mover(real)
                 moved = True
             except BaseException:
-                moved = not os.path.lexists(real)          # Finder moved it but did not say where
+                moved = not os.path.lexists(real)          # it was moved, but nobody said where
                 if not moved:
                     _restore(kept)
                 raise
@@ -409,8 +336,6 @@ def delete(path, *, confirm_name, mover=None, from_cli=False):
         tr._log_to("delete.log", f"FAILED {real}: {type(e).__name__}: {e}")
         if not isinstance(e, Exception):
             raise
-        if isinstance(e, FinderTimeout) and os.path.isdir(real):
-            raise ValueError(f"delete failed: {e}") from e
         if os.path.isdir(real):
             raise ValueError(f"delete failed, the folder is still at {real}: {type(e).__name__}: {e}") from e
         raise ValueError(f"delete failed after the move ({type(e).__name__}: {e}): check the Trash") from e

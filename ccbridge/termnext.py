@@ -12,7 +12,7 @@
 - **Whose conversation?** A /clear or Ve's new conversation has another session id: Ve's own, never pushed. One that ccbridge began itself with
   a hand-over (started.json `own_turn`, later than the plan's end) goes on for the old one, once per start.
 - **The watch** (`event`): one line when a candidate is there for such a pane.
-Config `pane_next_plan` false: neither. Standard library only; macOS untested."""
+Config `pane_next_plan` false: neither. Standard library only."""
 import contextlib
 import fcntl
 import json

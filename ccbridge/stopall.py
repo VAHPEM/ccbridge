@@ -5,7 +5,7 @@ from `delete`, `resurrect` brings a saved list back). The parts (what runs, how 
 
 - **State** `<home>/stopall.json` (config `store` on: the document `<person>/stopall`, `store_brake`) {"state": running | stopping | stopped | restarting, "since" (ISO), "since_ts",
   "by", "stopped": {"jobs": [{job, task}], "panes": [{repo, pane, key, mid, armed}], "merge": [{repo, batch, name}],
-  "vms": [name], "bg": [item]}, "safe" (while a safe stop waits), "errors", "last_restart"}: this module is its one
+  "bg": [item]}, "safe" (while a safe stop waits), "errors", "last_restart"}: this module is its one
   writer (atomic `jobs.write_json` under `stopall.lock`). What a Restart all could not start stays listed for the next.
 - **The lock**: `stopped()` is True from Stop all until Restart all clears it (state stopping / stopped). Every start
   path refuses then with `line()`: `refuse()` (OrchestratorError, CLI exit 2) in `jobs.new_job` (every job: task,
@@ -18,11 +18,10 @@ from `delete`, `resurrect` brings a saved list back). The parts (what runs, how 
   has its meta written: it is seen). Mode "safe" (default; `stopall_safe`): what is busy stops at the end of its turn,
   forced at the deadline (`safe`). Mode "now" / that end, at once (threads): every live job like `ccbridge stop`, every
   Claude Code / Eureka pane (`termsess.stop`: kept in the intended record, session ids kept), the merge queue's running
-  batch (its suite tree killed; back at the queue's front; main unchanged), the started UTM VMs (shutdown request,
-  VM_WAIT_S, forced stop), detached background work (`stopall_bg`). An error is recorded, never aborts the rest.
+  batch (its suite tree killed; back at the queue's front; main unchanged), detached background work (`stopall_bg`). An error is recorded, never aborts the rest.
 - **Restart all** (`restart_all`): the lock cleared first (restarting, then running); one start at a time,
   SPACING_S apart, `bootinfo.memory_ok` before each (low: waits up to MEM_WAIT_S, then it and the rest are skipped
-  with the reason); no suite wait, no hold window. Order: the VMs, the panes, the jobs, the merge runners with work,
+  with the reason); no suite wait, no hold window. Order: the panes, the jobs, the merge runners with work,
   then recorded panes that are not running and the jobs a restart lost (`recover_jobs`). Standard library only."""
 import contextlib
 import fcntl
@@ -31,7 +30,7 @@ import os
 import sys
 import time
 
-from . import brake_people, config, launchlog, pause, store_door_switch, tasks
+from . import brake_people, config, pause, store_door_switch, tasks
 from .stopall_items import KINDS, _add, _count, _empty, _ident, _iso, _key, _kinds, _seq
 
 NAME, LOCK, BUSY = "stopall.json", "stopall.lock", "restartall.lock"
@@ -186,7 +185,6 @@ def status():
     out = {"state": d["state"], "since": d.get("since"), "by": d.get("by"), "waiting": wait,
            "stopped": {k: [reqbg_stopall.public(x) if k == "bg" and isinstance(x, dict) else x for x in v]
                        for k, v in d["stopped"].items()}}          # bg: never its env / argv record (board GET)
-    out["notrec"] = launchlog.notrec(config.home())          # found, not in the launch log: never stopped
     if d["state"] == "stopping":
         out["stopping"] = stopall_safe.info(d)
     return out
@@ -202,21 +200,21 @@ def _log(cfg, text, level="info"):
 
 
 def _warn(errors):
-    """-> (errors, warnings): a VM look macOS refused (Automation, -1743), or jobs found without the store: a warning, never a failure."""
+    """-> (errors, warnings): jobs found without the store are a warning, never a failure."""
     from .jobbrake import NOTES
-    w = [e for e in errors if e in (getattr(_parts(), "AUTOMATION", None), *NOTES)]
+    w = [e for e in errors if e in NOTES]
     return [e for e in errors if e not in w], list(dict.fromkeys(w))
 
 
 # --- Stop all -----------------------------------------------------------------------------------------------------
-def _out(p, got, errors, warns, **more):          # notrec: launchd jobs found, not in the launch log: never stopped
+def _out(p, got, errors, warns, **more):
     return dict({"stopped": {k: [p.public(k, x) for x in got[k]] for k in KINDS}, "errors": errors,
-                 "warnings": warns, "notrec": launchlog.notrec(config.home())}, **more)
+                 "warnings": warns}, **more)
 
 
 @store_door_switch.brake()
 def stop_all(by, *, dry_run=False, mode="safe"):
-    """-> {"stopped": {jobs, panes, merge, vms, bg}, "errors": [str], "warnings"} (+ "stopping": `stopall_safe.info`
+    """-> {"stopped": {jobs, panes, merge, bg}, "errors": [str], "warnings"} (+ "stopping": `stopall_safe.info`
     while a safe stop waits). `mode` "safe" (the default, `stopall_safe`): the lock at once, what is at rest stops now,
     what is busy at the end of its turn or at the deadline; "now": everything at once (also cuts a safe stop's wait).
     `dry_run`: what it would stop ("busy": what a safe stop would wait for); changes nothing."""
@@ -308,7 +306,7 @@ def _step(p, cfg, by, first=False):
     n, held = _seq(d), {(k, _key(x)) for k, x, _ in busy}
     termed = {k for k, v in ((d.get("marks") or {}).get("bg") or {}).items() if v == n}
     ready = {k: [x for x in found[k] if (k, _key(x)) not in held] for k in KINDS}
-    soft = [x for x in found["bg"] if _key(x) not in termed]       # SIGTERM once (launchd: removed): time to save
+    soft = [x for x in found["bg"] if _key(x) not in termed]       # SIGTERM once: time to save
     got, errs = p.stop_everything(cfg, found=ready) if any(ready.values()) else (_empty(), [])
     got = _kinds(got)
     if soft:
@@ -346,8 +344,7 @@ def _stop_now(p, cfg, by, d, forced=False):
         return "waiting", got, errors, warns
     how = f" (safe stop: forced at its deadline{f', {len(left)} background killed' if left else ''})" if forced else ""
     _log(cfg, f"Stop all by {by}{how}: {_count(got)} stopped; nothing starts until Restart all"
-         + (f"; {len(errors)} error(s)" if errors else "") + ("; lab VMs not looked at: macOS Automation refused" if getattr(
-             p, "AUTOMATION", None) in warns else "; without the store" if warns else ""), "warn" if errors or warns else "info")
+         + (f"; {len(errors)} error(s)" if errors else "") + ("; without the store" if warns else ""), "warn" if errors or warns else "info")
     return "done", got, errors, warns
 
 
@@ -370,7 +367,7 @@ def _memory(cfg, over=None):
 
 
 def restart_all(by, *, dry_run=False):
-    """-> {"started": {jobs, panes, merge, vms}, "skipped": [{what, why}], "errors": [str]}. `dry_run`: what it
+    """-> {"started": {jobs, panes, merge}, "skipped": [{what, why}], "errors": [str]}. `dry_run`: what it
     would start; changes nothing. During a safe Stop all's wait (`stopping`) it CANCELS that stop: what it stopped
     starts again, what it had not stopped yet runs on ("cancelled": True)."""
     from . import pause_back, stopall_safe
@@ -417,7 +414,7 @@ def restart_all(by, *, dry_run=False):
                 state, why = pause_back.begin(p, kind, x, cfg, by, when)
             except Exception as e:  # noqa: BLE001 - one start failing never keeps the others stopped
                 state, why = "failed", f"{type(e).__name__}: {e}"
-            if state in ("failed", "kept"):        # kept: not started, not failed (macOS Automation): the next one tries
+            if state in ("failed", "kept"):        # kept: not started, not failed: the next one tries
                 (errors.append(f"{what}: {why}"[:300]) if state == "failed" else skipped.append({"what": what, "why": why}))
                 continue
             gone[kind].append(_ident(x))           # started, nothing to start or the pause's: not Stop all's any more

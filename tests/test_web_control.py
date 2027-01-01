@@ -223,7 +223,7 @@ function serve(srv, st) {
       if (b.action === "stop") { S.st.state = "stopped"; S.st.since = "2026-12-11T09:30:00+00:00";
         return { status: 200, body: { stopped: { jobs: [{ job: "j1", task: "t1" }], panes: [], merge: [], vms: ["kali"] }, errors: ["pane 3: could not look"] } }; }
       S.st.state = "running";
-      return { status: 200, body: { started: { jobs: [], panes: [{ repo: "/Users/ve/ccbridge", pane: 1 }], merge: [], vms: [] }, skipped: [], errors: [],
+      return { status: 200, body: { started: { jobs: [], panes: [{ repo: "/Users/ve/ccbridge", pane: 1 }], merge: [] }, skipped: [], errors: [],
         handoffs: b.adopt.map((p) => ({ plan: p, repo: "/Users/ve/mast", pane: 4, ok: true, why: "" })) } };
     }
     S.gets.push(p);
@@ -346,11 +346,11 @@ class ControlPage(unittest.TestCase):
         f = out["first"]
         self.assertEqual((f["role"], f["modal"], f["title"], f["focus"]), ("dialog", "true", "Do you want to stop all?", "Cancel"))
         self.assertEqual(f["gets"], ["/api/term/control?preview=stop"])
-        self.assertIn("It stops 2 jobs, 2 Claude Code / Eureka panes, 1 merge batch, 1 lab VM", f["body"])
+        self.assertIn("It stops 2 jobs, 2 Claude Code / Eureka panes, 1 merge batch", f["body"])
         self.assertIn("ccbridge pane 1", f["body"])
         self.assertTrue(out["closed"] and out["cancelled"] and out["prevented"])
         self.assertEqual(out["posts"], [{"action": "stop"}])
-        self.assertIn("Stopped: 1 job, 1 lab VM.", out["res"])
+        self.assertIn("Stopped: 1 job.", out["res"])
         self.assertIn("pane 3: could not look", out["res"])
         self.assertTrue(out["close"])
         self.assertEqual((out["label"], out["stopDisabled"]), ("Stopped since 09:30", True))
@@ -358,7 +358,7 @@ class ControlPage(unittest.TestCase):
     def _names(self, panes, waiting, key="stopped", act="Stop all"):
         return page("""
           const t = await start("#/plans", { state: "running", since: null, by: null, stopped: {}, waiting: %s });
-          t.S.pv = { %s: { jobs: [], panes: %s, merge: [], vms: [] }, errors: [] };
+          t.S.pv = { %s: { jobs: [], panes: %s, merge: [] }, errors: [] };
           t.btn(%s).click(); await H.settle();
           return { body: txt(t.dlg().byClass("ctlbody")[0]), tip: t.btn("Restart").getAttribute("title") };
         """ % (json.dumps(waiting), key, json.dumps(panes), json.dumps(act)))
@@ -405,7 +405,7 @@ class ControlPage(unittest.TestCase):
         self.assertEqual((f["checked"], f["types"]), ([True, False], ["checkbox", "checkbox"]))
         self.assertEqual(f["lines"][0], "Plan one · ccbridge · owner orch-a · last seen 11 Dec 08:00")
         self.assertEqual(f["lines"][1], "Plan two · mast · owner none · last seen never")
-        self.assertIn("It starts 1 job, 1 Claude Code / Eureka pane, 1 merge runner, 1 lab VM.", f["body"])
+        self.assertIn("It starts 1 job, 1 Claude Code / Eureka pane, 1 merge runner.", f["body"])
         self.assertIn("ccbridge pane 1: did not come back (memory guard)", f["body"])
         self.assertIn("mast pane 2: folder gone", f["body"])
         self.assertEqual(out["posts"], [{"action": "restart", "adopt": ["p-2"]}])
@@ -463,11 +463,11 @@ class ControlPage(unittest.TestCase):
         self.assertIn("the store is away", out["err"])
 
     def test_control_dialog_warnings_shown(self):
-        # a VM look macOS refused (Automation, -1743) is a warning, not an error: the dialog and the result still say it
+        # a look that failed for want of the store is a warning, not an error: the dialog and the result still say it
         out = page("""
-          const W = "lab VMs: macOS refused Automation (-1743) to the process running this; allow it in System Settings";
+          const W = "the store is down: jobs found without it; look again in System Settings";
           const t = await start("#/plans");
-          const pre = { stopped: { jobs: [], panes: [], merge: [], vms: [] }, errors: [], warnings: [W] };
+          const pre = { stopped: { jobs: [], panes: [], merge: [] }, errors: [], warnings: [W] };
           t.S.fail = { status: 200, body: Object.assign(clone(ST), { preview: pre }) };
           t.btn("Stop all").click(); await H.settle();
           const stopPre = txt(t.dlg().byClass("ctlbody")[0]);
@@ -484,7 +484,7 @@ class ControlPage(unittest.TestCase):
         """)
         for k in ("stopPre", "stopRes", "rsPre", "rsRes"):
             self.assertIn("Note:", out[k] or "", k)
-            self.assertIn("macOS refused Automation", out[k] or "", k)
+            self.assertIn("the store is down", out[k] or "", k)
             self.assertNotIn("Error", out[k] or "", k)
 
     SAFE = {"mode": "safe", "deadline": "2026-12-11T09:05:00+00:00", "running": [{"kind": "panes", "what": "ccbridge pane 2", "why": "turn running"}]}
@@ -492,8 +492,8 @@ class ControlPage(unittest.TestCase):
     def test_control_dialog_safe_stop_dialog_offers_safe_and_now(self):
         out = page("""
           const t = await start("#/plans");
-          t.S.pv = { stopped: { jobs: [{ job: "j1", task: "t1" }], panes: [], merge: [], vms: [],
-            bg: [{ kind: "launchd", what: "launchd job com.vahpem.req43-pipeline", label: "com.vahpem.req43-pipeline" }] },
+          t.S.pv = { stopped: { jobs: [{ job: "j1", task: "t1" }], panes: [], merge: [],
+            bg: [{ kind: "systemd", what: "systemd unit com.vahpem.req43-pipeline", label: "com.vahpem.req43-pipeline" }] },
             errors: [], grace_min: 3, busy: [{ kind: "jobs", what: "job j1 (task t1)", why: "1 tool call(s) running" }] };
           t.btn("Stop all").click(); await H.settle();
           const body = txt(t.dlg().byClass("ctlbody")[0]);
@@ -504,30 +504,11 @@ class ControlPage(unittest.TestCase):
         """)
         self.assertEqual(out["btns"], ["Cancel", "Stop now", "Stop all (safe, up to 3 min)"])
         self.assertIn("It stops 1 job, 1 background job", out["body"])
-        self.assertIn("launchd job com.vahpem.req43-pipeline", out["body"])
+        self.assertIn("systemd unit com.vahpem.req43-pipeline", out["body"])
         self.assertIn("A safe stop waits for:job j1 (task t1): 1 tool call(s) running", out["body"])
         self.assertIn("new starts are locked at once", out["body"])
         self.assertEqual(out["posts"], [{"action": "stop", "mode": "now"}])
         self.assertEqual(out["left"], ["Close"])
-
-    def test_stopall_launchlog_find_dialog_and_header_list_not_by_record(self):
-        out = page("""
-          const nr = [{ kind: "launchd", label: "com.vahpem.ve-own", what: "launchd job com.vahpem.ve-own (/bin/zsh)",
-            why: "found, not started by ccbridge by record: not stopped" }];
-          const st = clone(ST); st.notrec = nr;
-          const t = await start("#/plans", st);
-          const title = t.btn("Stop all").getAttribute("title");
-          t.S.pv = { stopped: { jobs: [], panes: [], merge: [], vms: [], bg: [] }, errors: [], grace_min: 5, busy: [], notrec: nr };
-          t.btn("Stop all").click(); await H.settle();
-          return { title, body: txt(t.dlg().byClass("ctlbody")[0]), none: C.notrecLines({}) };
-        """)
-        self.assertIn("Found, not started by ccbridge by record: not stopped", out["body"])
-        self.assertIn("a launchctl submit made inside a script is not recorded", out["body"])
-        self.assertIn("launchd job com.vahpem.ve-own (/bin/zsh)", out["body"])
-        self.assertIn("Nothing runs now.", out["body"])                     # it is not counted as stopped
-        self.assertIn("not stopped (a launchctl submit made inside a script", out["title"])
-        self.assertIn("launchd job com.vahpem.ve-own (/bin/zsh)", out["title"])
-        self.assertEqual(out["none"], [])
 
     def test_control_dialog_safe_header_countdown_and_running(self):
         out = page("""
@@ -567,14 +548,14 @@ class ControlPage(unittest.TestCase):
         out = page("""
           const t = await start("#/plans");
           t.btn("Stop all").click(); await H.settle();
-          t.S.fail = { status: 200, body: { stopped: { jobs: [], panes: [{ repo: "/Users/ve/ccbridge", pane: 1 }], merge: [], vms: [], bg: [] },
+          t.S.fail = { status: 200, body: { stopped: { jobs: [], panes: [{ repo: "/Users/ve/ccbridge", pane: 1 }], merge: [], bg: [] },
             errors: [], stopping: Object.assign(%s, { deadline_ts: clock / 1000 + 300 }) } };
           t.dbtn("Stop all (safe, up to 5 min)").click(); await H.settle();
           const stopRes = txt(t.dlg().byClass("ctlbody")[0]);
           t.dbtn("Close").click(); await H.settle();
           t.S.fail = null;
           t.btn("Restart").click(); await H.settle();
-          t.S.fail = { status: 200, body: { started: { jobs: [], panes: [], merge: [], vms: [], bg: [{ kind: "proc", what: "background process 500 (python long.py)" }] },
+          t.S.fail = { status: 200, body: { started: { jobs: [], panes: [], merge: [], bg: [{ kind: "proc", what: "background process 500 (python long.py)" }] },
             skipped: [], errors: [], cancelled: true, handoffs: [] } };
           t.dbtn("Restart all").click(); await H.settle();
           return { stopRes, rsRes: txt(t.dlg().byClass("ctlbody")[0]), posts: t.S.posts };

@@ -10,7 +10,7 @@ repo once Ve agreed the product's kebab-case name: refused while an open task or
 repo's own panes the stop + move + migrate run detached after this command returns (its panes stop once and resume
 the same conversations in the new path; the outcome is the repo's rename status, shown by `repo list` and the
 Terminal tab, and a line in ~/.ccbridge/term/rename.log). `repo delete <path-or-name> --confirm <name>` moves the
-folder to the macOS Trash (`termdelete`: refusals, panes stopped, registry and pane state cleaned; refused from one of
+folder to the Trash (`termdelete`: refusals, panes stopped, registry and pane state cleaned; refused from one of
 the repo's own panes), and moves the repo's task history too. `repo forget <path> [--confirm NAME]` moves the task
 history of a repo whose folder is gone (`termforget`; no --confirm: prints what would move). `repo restore <manifest>` takes either
 back (`termback`: every path of the manifest is checked, nothing is written over). `repo private <path-or-name>` and
@@ -24,7 +24,7 @@ import json
 import os
 import shlex
 
-from . import corehome, mergeq, mergeq_hand, orchestrator, orch_ident, proctree, repoid, store_people, termback, termdelete, termforget, termguard, termrepos
+from . import corehome, mergeq, mergeq_hand, orchestrator, orch_ident, repoid, store_people, termback, termdelete, termforget, termguard, termrepos
 from .cli_base import UsageError
 
 
@@ -78,7 +78,7 @@ def cmd_repo(args):
                 print(f"{p['name']}: {p['path']} ({p['unlisted'] or 'folder exists'}): {h['tasks']} dossier(s), "
                       f"{h['open']} open")
                 print(f"refused: {p['refusal']}" if p["refusal"] else
-                      f"would move to {'the Trash: ' if proctree._linux() else '~/.Trash/'}ccbridge history {p['name']} ...; repeat with --confirm {p['name']}")
+                      f"would move to the Trash: ccbridge history {p['name']} ...; repeat with --confirm {p['name']}")
                 return 0
             r = termforget.forget(args.path, confirm_name=args.confirm)
             print(f"forgot {r['name']}: {r['moved']} item(s) moved to {r['trashed_to']}\n  back again: ccbridge repo restore "

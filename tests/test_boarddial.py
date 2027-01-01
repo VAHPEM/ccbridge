@@ -22,10 +22,9 @@ sys.path[:0] = [str(ROOT), str(ROOT / "tests")]
 from board_http import on_thread  # noqa: E402
 from term_helpers import ServerBase, WSClient, wait_until  # noqa: E402
 
-from ccbridge import boarddial, boardsock, cli_app, orch_base, orchestrator, proctree, webask  # noqa: E402
+from ccbridge import boarddial, boardsock, cli_app, orch_base, orchestrator, webask  # noqa: E402
 from ccbridge.boarddial import CHUNK, CREDIT, DATA, END, HEAD, HELLO, OPEN, RESET, STREAMS, WINDOW  # noqa: E402
 
-LINUX = unittest.skipUnless(proctree._linux(), "the board's socket is Linux only")
 MAIN = [sys.executable, "-c", "import sys; from ccbridge import boarddial; sys.exit(boarddial.main())"]
 
 
@@ -192,7 +191,6 @@ class BadFrames(unittest.TestCase):
                 boarddial.ssh_argv(host)
 
 
-@LINUX
 class Dial(ServerBase):
     """`boarddial.main` as a process of its own, this process's board behind it."""
 
@@ -362,7 +360,6 @@ class SignalToAnotherThread(unittest.TestCase):
             p.stderr.close()
 
 
-@LINUX
 class Command(ServerBase):
     def dial(self):
         err, out = io.StringIO(), io.StringIO()

@@ -139,8 +139,8 @@ class Session:
     # ---- the start
     def _start(self):
         missing = [p for p in PROGRAMS if not os.access(p, os.X_OK)]
-        if missing or not sys.platform.startswith("linux"):
-            raise Trouble("the test window needs Linux with GNOME; missing: " + (", ".join(missing) or "Linux"))
+        if missing:
+            raise Trouble("the test window needs Linux with GNOME; missing: " + ", ".join(missing))
         tmp_owner.sweep()
         self.folder = tmp_owner.folder(PREFIX)
         home, run = self.folder + "/home", self.folder + "/run"

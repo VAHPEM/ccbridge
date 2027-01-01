@@ -51,7 +51,7 @@ def put(pid, cut=lambda: False):
     `cut`: true when the caller cannot wait any longer."""
     try:
         from . import config
-        if not sys.platform.startswith("linux") or not config.load()["front_weight"] or not weighed():
+        if not config.load()["front_weight"] or not weighed():
             return ""
         why = _put(pid, cut)
     except (Exception, SystemExit) as e:  # noqa: BLE001 - whatever it is (a broken config too), the pane starts

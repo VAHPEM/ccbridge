@@ -87,8 +87,7 @@ class MQBase(unittest.TestCase):
         self.suite = self.tmp / "fake_suite.py"
         self.suite.write_text(FAKE_SUITE)
         self.log = self.tmp / "suite.log"
-        env = {"CCBRIDGE_HOME": str(self.home), "CCBRIDGE_NO_NOTIFY": "1", "CCBRIDGE_NO_WINDOW": "1",
-               "CCBRIDGE_WORKTREES_DIR": str(self.tmp / "wt"), "FAKE_SUITE_LOG": str(self.log)}
+        env = {"CCBRIDGE_HOME": str(self.home), "CCBRIDGE_WORKTREES_DIR": str(self.tmp / "wt"), "FAKE_SUITE_LOG": str(self.log)}
         p = mock.patch.dict(os.environ, env)
         p.start()
         self.addCleanup(p.stop)

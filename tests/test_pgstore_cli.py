@@ -293,12 +293,6 @@ def test_pgstore_cli_an_empty_password_file_is_never_used(home):
         cli_store.make_password("barman")
 
 
-def test_pgstore_cli_setup_is_for_linux(home, docker, short, capsys, monkeypatch):
-    monkeypatch.setattr(cli_store.sys, "platform", "darwin")
-    code, out = run(capsys, "setup", "--dir", str(short / "s"))
-    assert code == 1 and "runs on Linux" in out and not (short / "s").exists()
-
-
 def test_pgstore_cli_start_fills_an_empty_database(home, docker, capsys):
     db = store_cluster.Database(home, empty=True)
     try:

@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Terminal: a repo that has gone **quiet** (done, waiting for Ve, or stopped with open work): one macOS
+"""Terminal: a repo that has gone **quiet** (done, waiting for Ve, or stopped with open work): one desktop
 notification per episode, and each repo's state for the Terminal tab's poll (`termpoll`: `states()`), and what **runs**
 per repo (`running()`).
 
@@ -298,7 +298,7 @@ class _Repo:
 
 class Watcher:
     def __init__(self, run=None, clock=time.time, mono=time.monotonic, panes=running_panes, work=Work):
-        self.run, self.clock, self.mono, self.panes, self.work = run or termnotify.osascript, clock, mono, panes, work
+        self.run, self.clock, self.mono, self.panes, self.work = run or termnotify.send, clock, mono, panes, work
         self.started, self.next = clock(), float("-inf")
         self.repos, self.clear = {}, {}    # identity -> _Repo; pane dir -> the hook record its background was clear at
         self.turns = None                  # {(pane, turn's time): when last seen}; no repo key: a rename changes it

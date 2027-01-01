@@ -15,11 +15,10 @@ Stop, pause, restart recovery, processes and the machine.
 
 ## `ccbridge/bootinfo.py`
 
-- restart recovery facts (`termrestore`, `recover`): `boot_ts` (ctypes `sysctlbyname` `kern.boottime`, no process; else `sysctl -n kern.boottime`, 5 s; cached 60 s; None = could not look), `read` /
-  `update` / `same_boot(a, b)` (two boot times < 60 s apart are one boot: macOS moves `kern.boottime` by fractions of a second when it adjusts the clock; every identity check in `termrestore`,
+- restart recovery facts (`termrestore`, `recover`): `boot_ts` (`btime` of `/proc/stat`, the first one of a boot; cached 60 s; None = could not look), `read` /
+  `update` / `same_boot(a, b)` (two boot times < 60 s apart are one boot; every identity check in `termrestore`,
   `recover`, `mergeq_yield`, `record_boot` uses it, never `==`), `record_boot` (`<home>/boot.json` under `boot.lock`, `jobs.write_json`, last 5 `boots`), `net_ok` (DNS of the API host only),
-  `suite_running` (None = `ps` failed), `loop_guard` (G1: boot gap, `clean_stop.json`, `last reboot shutdown`, DiagnosticReports names; unreadable = no information), `memory_ok` (G2: `vm.swapusage` +
-  `kern.memorystatus_level`; None = wait);
+  `suite_running` (None = `ps` failed), `loop_guard` (G1: boot gap, `clean_stop.json`; unreadable = no information), `memory_ok` (G2: `/proc/meminfo`; None = wait);
 - tests `tests/test_bootinfo.py`
 
 ## `ccbridge/procenv.py`
@@ -41,13 +40,13 @@ Stop, pause, restart recovery, processes and the machine.
 ## `ccbridge/health.py`
 
 - hold health checks before a resume (`recover`; `unchecked`: `doctor`): `check(hold, cfg)` (config `hold_health`: argv / `{"http"}` / `{"tcp"}`, 10 s, no shell, a timeout kills the tree via
-  `proctree.kill_tree`; defaults `utmctl status <hold_health_vm>` for VM holds, ollama `/api/tags`; none = `(True, "no check")`), `unchecked(cfg)` (for `doctor`);
-- docstring: `utmctl` -1743 risk, `tcp` fallback;
+  `proctree.kill_tree`; default: ollama `/api/tags`; none = `(True, "no check")`), `unchecked(cfg)` (for `doctor`);
 - tests `tests/test_hold_health.py`
 
 ## `ccbridge/recover.py` / `ccbridge/recover_jobs.py`
 
-- after a Mac restart the jobs it lost resume, once per boot (README "After a restart"): `recover.run(cfg, source, dry_run)` one idempotent pass under `<home>/recover.lock` (non-blocking; a second
+- after a restart of the machine the jobs it lost resume, once per boot (README "After a restart"): `recover.run(cfg, source, dry_run)` one idempotent pass under `<home>/recover.lock`
+  (non-blocking; a second
   caller: `recover: running`, exit 3);
 - `boot_ts` None -> nothing decided.
 - `recover_jobs.collect` (lost = last job starting / running, `Job.status()` lost, `started_ts` < `bootinfo.boot_ts()`; or `interrupted_before`: the job's end counts only when recorded `stopped`, why
@@ -68,7 +67,7 @@ Stop, pause, restart recovery, processes and the machine.
 - `board_items` -> `recover:capped|refused|waits|held:<task>` attention lines.
 - Tests `tests/test_recover_pass.py`, `tests/test_restart_sim.py` (`-k restart_sim`), `tests/test_recover_interrupted.py`
 
-## `ccbridge/stopall.py` / `ccbridge/stopall_parts.py` / `ccbridge/stopall_vms.py` / `ccbridge/cli_stopall.py`
+## `ccbridge/stopall.py` / `ccbridge/stopall_parts.py` / `ccbridge/cli_stopall.py`
 
 - Stop all / Restart all (plan stopall-1211 T1; pm2's stop vs delete, resurrect): `<home>/stopall.json` {state running|stopping|stopped|restarting, since, by, stopped {jobs, panes, merge, vms}} (one
   writer, `write_json` under `stopall.lock`).
@@ -77,13 +76,12 @@ Stop, pause, restart recovery, processes and the machine.
   unchanged); `termsess.start` (not pane 0), `termrestart.restart`, `eureka_pane.server_restart`, `eureka_sched.round` / `open_one`; `termrestore._gate` / `go`; `recover.run`, `ccbridge recover`).
 - `stop_all(by, dry_run)`: lock under `resources.lock()`, then in threads: live jobs (`jobs.stop`), Claude Code / Eureka panes (`termsess.stop`: kept in `intended.json`, sessions kept, mid-turn /
   armed noted), the running merge batch (only the suite `mergeq_patch.run_suite` records in `<queue>/suite.json` is killed, pid + start time checked; every re-run of a red batch goes through `halting`
-  too), started UTM VMs (`stopall_vms`: `utmctl stop --request`, 60 s, `--force`; a macOS Automation refusal, OSStatus -1743 with exit 0, is one `warnings` line naming the permission, never an error:
-  the rest stops, a VM Restart all cannot start stays listed);
+  too);
 - errors recorded.
 - `restart_all(by, dry_run)`: lock cleared first;
 - one start at a time `restart_all_spacing_s` (10 s) apart, `bootinfo.memory_ok` before each (waits `restart_all_mem_wait_s`, then skips the rest);
 - with more people each start also waits for its turn (`startturn`), without that limit, until a new Stop all or pause;
-- order VMs, panes (resume + the boot restore's first message), jobs (`task continue --note`, trigger `Restart all` in `decisions.md`; a bare claude job resumes its session), merge runners with work
+- order panes (resume + the boot restore's first message), jobs (`task continue --note`, trigger `Restart all` in `decisions.md`; a bare claude job resumes its session), merge runners with work
   (preview: queue, repo, `queued`), then recorded panes not running (`termrestore.start_pane`) and lost jobs (`recover_jobs`);
 - what failed stays listed;
 - an item a Stop all during the restart stopped again stays listed (`seq` / `marks`).
@@ -127,10 +125,10 @@ Stop, pause, restart recovery, processes and the machine.
 - stepped by a detached driver (`python -m ccbridge.stopall_safe`, no kill tag, drive flock) and by `status()` / `tick` (`expire`), so a dead driver never leaves it `stopping`;
 - a second Stop all with `now` cuts the wait;
 - Restart all during `stopping` cancels the stop (`cancelled`).
-- `stopall_bg.find` (the one finder REQ-44 may swap): launchd user jobs whose program / args / cwd lie under a known repo or `~/.ccbridge` (never `com.vahpem.ccbridge.*`, Apple's) and kill-tagged
-  process trees re-parented to launchd (never through a ccbridge process: `-m ccbridge...` or `ccbridge` as program / script, not a path argument);
-- recorded (argv, cwd, allowlisted env, label, plist args) in `stopall.json` 0600, `status()` showing only label / pid, stopped by `launchctl remove` / TERM->KILL by tree and group (pid + start time
-  checked; a failed ps is "could not look": no blind SIGKILL, no restart, reported), started again by Restart all (`submit` / `bootstrap` / detached spawn; a failure listed, never fatal).
+- `stopall_bg.find` (the one finder REQ-44 may swap): kill-tagged
+  process trees re-parented to init (never through a ccbridge process: `-m ccbridge...` or `ccbridge` as program / script, not a path argument);
+- recorded (argv, cwd, allowlisted env) in `stopall.json` 0600, `status()` showing only label / pid, stopped by TERM->KILL by tree and group (pid + start time
+  checked; a failed ps is "could not look": no blind SIGKILL, no restart, reported), started again by Restart all (a detached spawn; a failure listed, never fatal).
 - OS layer `osl` faked in tests.
 - CLI `stop-all --yes [--now] [--dry-run]`;
 - POST `{"action":"stop","mode":"safe"|"now"}`.
@@ -145,11 +143,4 @@ Stop, pause, restart recovery, processes and the machine.
 
 ## `ccbridge/launchlog.py`
 
-- Stop all's launch log (plan stopall-1211 T3, REQ-46 `tag_launchlog`): a Bash hook in every pane (`termlaunch.hooks()`) and worker (`worker_sandbox`, beside logfilter's) notes each
-  `launchctl submit -l` / `bootstrap` / `load` at PreToolUse (with the labels loaded then) and at PostToolUse / PostToolUseFailure appends only the labels the call newly loaded (a launchctl never run,
-  denied or failed records nothing) to `~/.ccbridge/launchlog.jsonl` (0600, O_APPEND + flock, never blocks, silent);
-- `stopall_bg.find_launchd` stops only recorded labels still loaded (one loaded from a plist only when plist, program, cwd or args lie under a ccbridge path: Ve's agent reloaded by a pane in two calls
-  stays listed), lists path-only matches as `notrec` ("found, not started by ccbridge by record: not stopped": dry run, dialog, `status()`), prunes unloaded entries older than 7 days;
-- Restart all re-records what it starts.
-- Known miss: a submit inside a script (python subprocess) is not recorded: it shows as not by record.
-- Tests `test_stopall_launchlog_*`
+- does nothing: panes and jobs started before 1 Jan 2027 still run this file as a hook, and a missing hook script refuses the call. It goes once they have been restarted.

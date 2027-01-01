@@ -375,7 +375,7 @@ def _logfilter(cfg, t, job):
     if co["problem"]:
         return _not_applied(t, "logfilter", co["problem"])
     path, logs = str(job.p("worker_settings.json")), os.path.join(co["home"], "logs", t.id)
-    line, why = worker_sandbox.logfilter_file(co, path, logs, runner.mcp_opt_in(job.meta))
+    line, why = worker_sandbox.logfilter_file(co, path, logs)
     if line is None:
         return _not_applied(t, "logfilter", why)
     job.update(settings_file=path, settings_hook=line)     # the runner rewrites the file from these at its start

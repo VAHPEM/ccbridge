@@ -123,15 +123,12 @@ def _entries(fd, most):
 def _opened(name, up):
     """A descriptor of the folder `name` in the open folder `up`, never through a link; also of one whose rights were taken away."""
     flags = os.O_DIRECTORY | os.O_NOFOLLOW
-    if hasattr(os, "O_PATH"):                   # Linux: hold it first, so that the rights are set on this folder and nothing else
-        ref = os.open(name, os.O_PATH | flags, dir_fd=up)
-        try:
-            os.chmod(f"/proc/self/fd/{ref}", 0o700)
-            fd = os.open(f"/proc/self/fd/{ref}", os.O_RDONLY | os.O_DIRECTORY)
-        finally:
-            os.close(ref)
-    else:
-        fd = os.open(name, os.O_RDONLY | flags, dir_fd=up)
+    ref = os.open(name, os.O_PATH | flags, dir_fd=up)       # held first, so that the rights are set on this folder and nothing else
+    try:
+        os.chmod(f"/proc/self/fd/{ref}", 0o700)
+        fd = os.open(f"/proc/self/fd/{ref}", os.O_RDONLY | os.O_DIRECTORY)
+    finally:
+        os.close(ref)
     try:
         yield fd
     finally:

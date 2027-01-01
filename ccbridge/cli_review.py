@@ -81,7 +81,7 @@ def add_review_parsers(sub, tsub):
     p.add_argument("--focus-file", help="the focus text from a file ('-' = stdin)")
     p.add_argument("--tests", help="related tests, space separated (\"tests/a.py tests/b.py\")")
     model_table.add_args(p, "the reviewer's model: opus for a risk diff, or in doubt; else sonnet or opus")
-    p.add_argument("--no-window", action="store_true", help="no viewer window")
+    p.add_argument("--no-window", action="store_true", help="accepted, does nothing")
     billing.add_arg(p, "the review's jobs")
     g = p.add_mutually_exclusive_group()
     g.add_argument("--base", metavar="COMMIT", help="review the joined change from COMMIT (an ancestor of IMPL's "
@@ -100,5 +100,5 @@ def add_review_parsers(sub, tsub):
     p.add_argument("--review", required=True, help="the review task id")
     p.add_argument("--skip", action="append", metavar="F<n>", help="a finding not to apply (needs its --why)")
     p.add_argument("--why", action="append", help="why the --skip before it is skipped")
-    p.add_argument("--no-window", action="store_true", help="no viewer window for the continued task")
+    p.add_argument("--no-window", action="store_true", help="accepted, does nothing")
     p.set_defaults(fn=cmd_review_apply)

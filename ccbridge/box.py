@@ -222,8 +222,6 @@ def popen(box, cmd, cwd=None, leader=False, keep=(), start=None, **kw):
     """`subprocess.Popen` of the list `cmd` in `box`, once the box stands; BoxError when it cannot. `leader`: `cmd` leads a session of its
     own (`pid(p)` is then also its process group); always so in a pid namespace of its own, where it would else be in session and group 0,
     whose leaders are outside. `keep`: open files the program gets. `start`: in place of `subprocess.Popen` (`suite_scope`)."""
-    if not sys.platform.startswith("linux"):
-        raise BoxError("the box needs Linux (bubblewrap): it is off with store=off and box=off")
     if not os.access(BWRAP, os.X_OK):
         raise BoxError(f"no {BWRAP}, and nothing starts without its box: sudo apt install bubblewrap")
     from .reqbg_bwrap import STARTS, say_again

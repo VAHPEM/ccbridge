@@ -1,6 +1,6 @@
 """Terminal: a stopped pane shows the last screen its program drew, not the empty main screen it left.
 
-Claude Code draws its whole UI on the alternate screen; on a clean exit (SIGTERM at a Mac shutdown, /exit) it leaves
+Claude Code draws its whole UI on the alternate screen; on a clean exit (SIGTERM at a system shutdown, /exit) it leaves
 it (`ESC[?1049l`, restoring the empty main screen) and turns its input modes off. Replayed faithfully, the page of a
 stopped pane then ends on that empty screen. `last_frame(data)` is applied only where a stopped pane's stored replay
 is sent to a page (`webterm.bridge`); the replay itself, a running pane's stream and the prelude a restart hands to the

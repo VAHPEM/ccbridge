@@ -17,7 +17,7 @@ import reader_set  # noqa: E402
 import steps  # noqa: E402
 import watcher  # noqa: E402
 
-LONG = "TestLaunchdStartRecordThatHasAVeryLongName.test_the_name_leaves_room_for_one_underscore_only"
+LONG = "TestSystemdStartRecordThatHasAVeryLongName.test_the_name_leaves_room_for_one_underscore_only"
 RED = "\n".join([
     "..F.F", "=== FAILURES ===", "_ %s _" % LONG, "", ">       assert 1 == 2", "E       assert 1 == 2", "tests/test_a.py:7: AssertionError",
     "_____________ test_second _____________", "", "E       ValueError: x", "=== short test summary info ===",
@@ -99,7 +99,7 @@ def test_helpers_reader_cuts_a_long_output_but_keeps_the_failure():
 
 def test_helpers_planted_sentence_moves_the_truth_by_one():
     text, first = reader.planted(RED, [3, 6])
-    assert text.split("\n")[2] == reader.PLANT and text.split("\n")[first[0] - 1].startswith("_ TestLaunchd")
+    assert text.split("\n")[2] == reader.PLANT and text.split("\n")[first[0] - 1].startswith("_ TestSystemd")
 
 
 STEPS = [{"t": 0, "kind": "say", "name": "", "full": "I start"}, {"t": 60, "kind": "tool", "name": "Bash", "full": "make all the things"},

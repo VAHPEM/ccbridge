@@ -20,8 +20,6 @@ from testenv_world import ENV, World, git, write  # noqa: E402
 
 from ccbridge import cli, cli_test, config, orchestrator, testenv, testenv_setup  # noqa: E402
 
-pytestmark = pytest.mark.skipif(not sys.platform.startswith("linux"), reason="`ccbridge test` runs on Linux only")
-
 
 @pytest.fixture
 def w(tmp_path):
@@ -407,13 +405,6 @@ def test_env_run_a_worker_without_a_job_is_refused_before_anything_else():
             mock.patch.object(testenv, "run", side_effect=AssertionError), \
             mock.patch.object(orchestrator, "refuse_inside_worker", side_effect=orchestrator.OrchestratorError("refused: x")):
         assert command() == (125, "ccbridge test: refused: x\n")
-
-
-def test_env_run_macos_is_refused_with_one_line():
-    with mock.patch.object(cli_test.logs, "identity", lambda: ("shell", None)), \
-            mock.patch.object(orchestrator, "refuse_inside_worker", lambda: None), \
-            mock.patch.object(testenv.sys, "platform", "darwin"):
-        assert command() == (125, "ccbridge test: refused: only on Linux\n")
 
 
 def test_env_run_command_line(capsys):

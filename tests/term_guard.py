@@ -234,7 +234,7 @@ def sockets(pid):
 def asked_by_claude_only(plain):
     """The pids in `plain` of command servers (`runs_commands`) that nobody but the Claude app above them can ask: stdin is
     a socket whose other end that app holds and no other process, and the server listens nowhere. So the suite cannot
-    have asked. Another client, a leaked end, no /proc (macOS): not in it, could not tell. Not seen: a holder that is root's
+    have asked. Another client, a leaked end, no /proc: not in it, could not tell. Not seen: a holder that is root's
     or hides its files (a browser's sandbox); a process of the suite does neither."""
     servers = [p for p, row in plain.items() if runs_commands(row[3])]
     if not servers:

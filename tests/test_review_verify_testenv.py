@@ -73,7 +73,6 @@ def test_review_verify_in_test_env_a_failing_test_fails_the_check(tmp_path, code
     assert (tmp_path / "said").read_text() == f"{tree} {IN[len('ccbridge '):]}\n"
 
 
-@pytest.mark.skipif(not sys.platform.startswith("linux"), reason="`ccbridge test` runs on Linux only")
 def test_review_verify_in_test_env_fits_the_readme_example(tmp_path):
     """The container runs env.json's `command` plus what follows `--`: with the README's env.json that is one pytest run,
     for the written check, for the worker's example and for every example the README gives."""

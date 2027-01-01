@@ -51,7 +51,7 @@ def coach_verify(script, digest, pid, cmd):
     missing or non-regular script (a FIFO or device is never read; a swap just between the test and the read can at
     worst time out the worker's own verify), or no `shasum`: `cmd` runs as is (the worker cannot change a verify's
     outcome through the wrapper, nor swap the file between the check and the run). `cmd` appears once, verbatim; one
-    holding both `'` and one of `"$\\`` goes in a here-document on fd 3 (bash 3.2, macOS's sh, cannot parse one inside
+    holding both `'` and one of `"$\\`` goes in a here-document on fd 3 (an old bash cannot parse one inside
     `$( )`; trailing newlines dropped)."""
     def run(c):
         return (f';t=$(f={q(script)};[ -f "$f" ]&&cat "$f");case $(printf %s "$t"|shasum -a256) in {digest[:20]}*)'

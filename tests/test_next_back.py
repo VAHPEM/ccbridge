@@ -15,7 +15,7 @@ from test_merge_queue import git, log_text  # noqa: E402
 from test_next_merge import SITE, Died, NextBase  # noqa: E402
 
 from ccbridge import (jobs, merge_checks, mergeq, mergeq_run, next_back, next_merge, next_step, orch_board, orch_owner,  # noqa: E402
-                      orch_trigger, orchestrator, pause, repoid, reqbg_stopall, review_need, review_steps, stopall, stopall_bg, stopall_parts, tasks)
+                      orch_trigger, orchestrator, pause, repoid, reqbg_stopall, review_need, review_steps, stopall, stopall_bg, tasks)
 from ccbridge.orch_base import OrchestratorError  # noqa: E402
 
 MINE, THEIRS = {"README.md": "hello\nmine\n"}, {"README.md": "hello\ntheirs\n"}
@@ -380,7 +380,7 @@ class TestProcess(BackBase):
     """The red tests' own run in a real detached process."""
     def setUp(self):
         super().setUp()
-        for m, name in ((stopall_bg, "find_procs"), (stopall_bg, "find_launchd"), (stopall_parts, "live_vms")):
+        for m, name in ((stopall_bg, "find_procs"),):
             p = mock.patch.object(m, name, return_value=[])         # never the machine's own
             p.start()
             self.addCleanup(p.stop)

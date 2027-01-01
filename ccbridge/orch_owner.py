@@ -256,7 +256,7 @@ def orphans(cfg, repo=None, now=None, pid=None, every=None, hosts=None, seen=Non
     pid = orch_ident.person() if pid is None else pid
     now = time.time() if now is None else now
     want = repoid.main(repo) if repo else None
-    boot, out = False, []       # looked up at the first open plan (no plan: no `sysctl`)
+    boot, out = False, []       # looked up at the first open plan (no plan: not read)
     for t in tasks.all_tasks() if every is None else every:
         d = t.data
         if d.get("mode") != "plan" or d.get("status") in tasks.FINAL:

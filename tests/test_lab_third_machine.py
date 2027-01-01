@@ -14,7 +14,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from test_resources import ResBase  # noqa: E402
 
-from ccbridge import ext, health, jobs, resources, runner, untrusted, webruns  # noqa: E402
+from ccbridge import ext, jobs, resources, runner, untrusted, webruns  # noqa: E402
 
 ALL = ["kali", "ubuntu-desktop", "windows-desktop"]
 PAIR = "kali,windows-desktop"
@@ -363,7 +363,7 @@ class TestNames(unittest.TestCase):
     def test_third_machine_is_in_every_list(self):
         lab = resources.LAB_MACHINES | {"utm"}
         self.assertIn("ubuntu-desktop", lab)
-        self.assertEqual([untrusted.LAB_HOLDS, runner.LAB_HOLDS, set(health.VM_HOLDS)], [lab] * 3)
+        self.assertEqual([untrusted.LAB_HOLDS, runner.LAB_HOLDS], [lab] * 2)
         self.assertLessEqual(lab, set(resources.WELL_KNOWN))
         self.assertEqual({h[-1] for h in untrusted.HOST_HOLDS.values()}, resources.LAB_MACHINES)
 

@@ -15,15 +15,8 @@ from test_ccbridge import Base  # noqa: E402
 import plugin_checkouts  # noqa: E402
 from mast_task_bases import Rev5Unit  # noqa: E402
 
-from ccbridge import desk, runner, worker_sandbox  # noqa: E402
+from ccbridge import runner, worker_sandbox  # noqa: E402
 mast_protect, mast_sandbox = plugin_checkouts.mast("mast_protect"), plugin_checkouts.mast("mast_sandbox")
-
-try:
-    import tomllib  # noqa: F401
-    TOMLLIB = True
-except ImportError:     # macOS /usr/bin/python3 (3.9): as in test_mast_auto, the fake mast CLI has no Python either
-    TOMLLIB = False
-WIRES = unittest.skipUnless(TOMLLIB, "the --mast wiring checks its policy copy with tomllib (Python 3.11+)")
 
 
 def _settings_of(cmd):
@@ -33,9 +26,7 @@ def _settings_of(cmd):
 def _assert_deny_only(tc, st):
     lean = {"syncClaudeAiSkills": False, "syncClaudeAiPlugins": False, "disableBundledSkills": True}    # leanstart
     tc.assertEqual({k: st[k] for k in st if k in lean}, lean)
-    tc.assertEqual([k for k in st if k != "hooks" and k not in lean], ["permissions"])        # T3: + the launch log's Bash hook only
-    tc.assertEqual(st.get("hooks", {}).get("PreToolUse", [])[-1:], [{"matcher": "Bash", "hooks": [
-        {"type": "command", "command": worker_sandbox.launchlog_hook("job")}]}])
+    tc.assertEqual([k for k in st if k not in lean], ["permissions"])
     tc.assertEqual(list(st["permissions"]), ["deny"])
 
 
@@ -50,7 +41,6 @@ class TermSecretDenyMast(Rev5Unit):
             for rule in (f"Read({r})", f"Read({r}/**)", f"Edit({r})", f"Edit({r}/**)"):
                 self.assertIn(rule, deny)
 
-    @WIRES
     def test_term_secret_deny_mast_sandbox_read_and_write(self):
         term = self.ccb / "term"
         (term / "overrides").mkdir(parents=True)
@@ -58,7 +48,6 @@ class TermSecretDenyMast(Rev5Unit):
         self.wire()
         self._check(str(term))
 
-    @WIRES
     def test_term_secret_deny_mast_before_the_dir_exists(self):
         # a job wired before the board's first login still denies the dir that login creates
         self.assertFalse((self.ccb / "term").exists())
@@ -123,8 +112,8 @@ class TermSecretDenyRunnerArgs(unittest.TestCase):
         self.assertTrue(set(rules) <= set(deny))
 
     def test_worker_mcp_deny_desktop_commander_every_job(self):
-        """R2 N1: desktop-commander's tools (user scope and plugin-provided, as this Mac names them) are denied
-        to every worker (single and beacon jobs); a job holding mac-desktop (`--allow-mac`) keeps them."""
+        """R2 N1: desktop-commander's tools (user scope and plugin-provided) are denied
+        to every worker (single and beacon jobs)."""
         want = ("mcp__desktop-commander", "mcp__desktop-commander__*",
                 "mcp__plugin_desktop-commander_desktop-commander",
                 "mcp__plugin_desktop-commander_desktop-commander__*")
@@ -134,10 +123,9 @@ class TermSecretDenyRunnerArgs(unittest.TestCase):
         for deny in (single, beacon):
             for rule in want:
                 self.assertIn(rule, deny)
-        for opted in (dict(self.META, allow_mac=True), dict(self.META, holds=["mac-desktop"])):
-            deny = _settings_of(runner.claude_command(opted, {}, "brief"))["permissions"]["deny"]
-            self.assertEqual([r for r in deny if r.startswith("mcp__")], desk.deny(None))     # the hidden desktop: only by its flag
-            self.assertIn("Bash(*board.secret*)", deny)                      # the term denies stay
+        old = dict(self.META, allow_mac=True, holds=["mac-desktop"])              # a meta.json of before 1 Jan 2027: denied all the same
+        deny = _settings_of(runner.claude_command(old, {}, "brief"))["permissions"]["deny"]
+        self.assertTrue(set(want) <= set(deny))
 
     def test_worker_mcp_deny_config_list_and_allow(self):
         rules = worker_sandbox.worker_mcp_rules({"worker_mcp_deny": ["x-files", "bad name;"],

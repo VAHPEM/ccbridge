@@ -15,8 +15,7 @@ from pathlib import Path
 import tmp_owner
 
 WEB = Path(__file__).resolve().parent.parent / "ccbridge" / "web"
-MAC = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
-CHROME = MAC if os.access(MAC, os.X_OK) else shutil.which("google-chrome") or shutil.which("chromium") or shutil.which("chrome")
+CHROME = shutil.which("google-chrome") or shutil.which("chromium") or shutil.which("chrome")
 
 
 @contextlib.contextmanager

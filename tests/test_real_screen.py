@@ -21,7 +21,7 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import box_world  # noqa: E402
 from box_world import KEY, cfg, real_box, world  # noqa: E402,F401
-from test_allow_desktop import FLAG, LINUX, NAME, Lab, make_labhand, register, servers  # noqa: E402
+from test_allow_desktop import FLAG, NAME, Lab, make_labhand, register, servers  # noqa: E402
 from test_ccbridge import Base  # noqa: E402
 from test_resources import ResBase  # noqa: E402
 from test_termlaunch import TermBase  # noqa: E402
@@ -89,7 +89,6 @@ class NewLab(Lab):
         register(self.cdir, self.exe)
 
 
-@unittest.skipUnless(LINUX, "the desktops are Linux only")
 class TestWorker(NewLab, ResBase):
     """Through the command line; the box is off."""
 
@@ -164,7 +163,7 @@ class TestWorker(NewLab, ResBase):
 
     def test_refused_together(self):
         for more, why in ((("--untrusted", "a sample"), "--untrusted"), (("--mast",), "--mast"), (("--allow-labhand",), "--allow-labhand"),
-                          (("--hold", "kali"), "the lab hold kali"), (("--req", "REQ-1"), "--req"), (("--allow-mac",), "")):
+                          (("--hold", "kali"), "the lab hold kali"), (("--req", "REQ-1"), "--req")):
             with self.subTest(more[0]):
                 t, p = self.task(FLAG, *HOLD, *more, check=False)
                 self.assertEqual((t, p.returncode), (None, 2), p.stdout)
@@ -196,7 +195,6 @@ class TestWorker(NewLab, ResBase):
         self.wait_job(first)
 
 
-@unittest.skipUnless(LINUX, "the desktops are Linux only")
 class TestNames(NewLab, Base):
     """Whatever a project or the user registered under the name."""
 
@@ -250,7 +248,6 @@ class TestNames(NewLab, Base):
             self.assertIn("no real screen", desk.doctor_row()[2])
 
 
-@unittest.skipUnless(LINUX, "the desktops are Linux only")
 class TestPane(NewLab, TermBase):
     def setUp(self):
         super().setUp()
@@ -702,7 +699,6 @@ def test_the_started_path_is_among_the_checked_ones(screen):
     assert started <= set(realscreen.code_paths())
 
 
-@unittest.skipUnless(LINUX, "the relay's side is Linux only")
 class TestRelayEnds(unittest.TestCase):
     """One session of `lab_relay` with a size for requests, and a server that ignores the end of its input."""
     DEAF = "import time\nprint('up', flush=True)\ntime.sleep(60)"

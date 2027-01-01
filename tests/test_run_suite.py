@@ -198,7 +198,7 @@ class TestStops(RunSuiteBase):
         while True:
             try:
                 os.killpg(p.pid, 0)
-            except (ProcessLookupError, PermissionError):       # macOS: PermissionError when only zombies are left
+            except (ProcessLookupError, PermissionError):       # PermissionError: only zombies are left
                 break
             self.assertLess(time.monotonic(), end, "something of the suite still runs")
             time.sleep(0.02)

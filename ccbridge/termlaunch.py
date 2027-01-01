@@ -222,10 +222,6 @@ def hooks():
         entry = {"hooks": [{"type": "command", "timeout": 10, "command":
                             f"{shlex.quote(sys.executable)} -I {shlex.quote(str(script))} {arg} {DIR_SLOT}"}]}
         out.setdefault(event, []).append(dict(entry, matcher=matcher) if matcher else entry)
-    from .worker_sandbox import launchlog_hook       # launchctl labels for Stop all (`launchlog`): never blocks
-    for event in ("PreToolUse", "PostToolUse", "PostToolUseFailure"):     # Pre notes, Post records the new jobs
-        out.setdefault(event, []).append({"matcher": "Bash", "hooks": [{"type": "command", "timeout": 10,
-                                                                        "command": launchlog_hook("pane", DIR_SLOT)}]})
     out["SessionStart"].append({"matcher": "compact", "hooks": [         # it forgets the cards (`cli_rules.caller`)
         {"type": "command", "timeout": 10, "command": f"touch {DIR_SLOT}/compacted"}]})
     return termrefused.hooks(out, sys.executable, DIR_SLOT)
@@ -364,13 +360,13 @@ def screen_env(env, cfg):
 
 def login_shell():
     """Pane 0's shell: the first that can be run of `$SHELL`, the account's own (the password file) and the system's
-    usual ones, as a full path. A `$SHELL` that is not there (a Mac's `/bin/zsh` carried to a Linux without zsh)
+    usual ones, as a full path. A `$SHELL` that is not there (`/bin/zsh` carried to a machine without zsh)
     opens no dead pane."""
     try:
         mine = pwd.getpwuid(os.getuid()).pw_shell
     except KeyError:
         mine = ""
-    usual = ("/bin/bash", "/bin/zsh") if proctree._linux() else ("/bin/zsh", "/bin/bash")
+    usual = ("/bin/bash", "/bin/zsh")
     for sh in (os.environ.get("SHELL"), mine, *usual):
         found = shutil.which(sh) if sh and os.path.basename(sh) not in ("nologin", "false") else None
         if found:

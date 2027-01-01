@@ -1,7 +1,6 @@
 # -*- coding: utf-8 -*-
-"""The suite never opens a real Terminal window (tests/no_real_terminal.py): osascript / open resolve to the shims in
-tests/no_terminal_bin for this process and every child, a test that reaches one fails, and `ccbridge cleanup` /
-a job's window in a test reach only the shims."""
+"""The suite never reaches the real desktop or systemd (tests/no_real_terminal.py): notify-send, systemctl and the others
+resolve to the shims in tests/no_terminal_bin for this process and every child, and a test that reaches one fails."""
 import os
 import shutil
 import subprocess
@@ -13,45 +12,31 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from test_ccbridge import ROOT, Base  # noqa: E402
 
 import no_real_terminal  # noqa: E402
-from mac_only import mac_only  # noqa: E402
 
 TESTS = Path(__file__).resolve().parent
 
 
 class TestNoRealTerminal(Base):
     def test_no_real_terminal_shims_first_on_path(self):
-        for name in ("osascript", "open"):
+        for name in ("notify-send", "systemctl", "systemd-run", "loginctl", "busctl", "claude"):
             self.assertEqual(shutil.which(name), os.path.join(no_real_terminal.BIN, name))
             self.assertEqual(shutil.which(name, path=self.env["PATH"]), os.path.join(no_real_terminal.BIN, name))
-        p = subprocess.run(["osascript", "-e", "beep"], capture_output=True, text=True)
+        p = subprocess.run(["systemctl", "beep"], capture_output=True, text=True)
         self.assertEqual(p.returncode, 1)
-        self.assertIn("blocked by the ccbridge test suite", p.stderr)
+        self.assertIn("refused in tests", p.stderr)
         log = os.environ[no_real_terminal.LOG_ENV]
-        self.assertEqual(no_real_terminal.calls(log), ["osascript -e beep"])
+        self.assertEqual(no_real_terminal.calls(log), ["systemctl beep"])
         open(log, "w").close()                   # this test reached the shim on purpose: the guard is not tripped
 
-    @mac_only("Terminal windows")
-    def test_no_real_terminal_cleanup_cli_reaches_only_the_shim(self):
-        p = self.cc("cleanup", check=False)
-        self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
-        self.assertIn("could not open the helper Terminal window", p.stdout + p.stderr)
-        log = os.environ[no_real_terminal.LOG_ENV]
-        [call] = no_real_terminal.calls(log)
-        self.assertEqual(call, "open -g -a Terminal %s" % (self.home / "ccbridge.terminal"))  # the shared settings
-        spool = self.home / "window-requests"    # a request was queued for the launcher, then removed: open failed
-        self.assertTrue(spool.is_dir())
-        self.assertEqual(sorted(spool.iterdir()), [])
-        open(log, "w").close()
-
-    def test_no_real_terminal_guard_fails_a_test_that_reaches_osascript_or_open(self):
+    def test_no_real_terminal_guard_fails_a_test_that_reaches_the_desktop_or_systemd(self):
         inner = self.tmp / "inner"
         inner.mkdir()
         (inner / "test_inner.py").write_text(textwrap.dedent("""
             import subprocess
-            def test_osascript():
-                subprocess.run(["osascript", "-e", "display notification \\"x\\""], capture_output=True)
-            def test_open_terminal():
-                subprocess.run(["open", "-a", "Terminal", "/tmp/x.command"], capture_output=True)
+            def test_logins():
+                subprocess.run(["loginctl", "list-sessions"], capture_output=True)
+            def test_unit():
+                subprocess.run(["systemctl", "--user", "stop", "x"], capture_output=True)
             def test_quiet():
                 pass
         """))
@@ -61,6 +46,6 @@ class TestNoRealTerminal(Base):
         out = p.stdout + p.stderr
         self.assertEqual(p.returncode, 1, out)
         self.assertIn("3 passed, 2 errors", out)
-        self.assertIn("reached osascript / open", out)
-        self.assertIn("osascript -e display notification", out)
-        self.assertIn("open -a Terminal /tmp/x.command", out)
+        self.assertIn("reached a real program", out)
+        self.assertIn("loginctl list-sessions", out)
+        self.assertIn("systemctl --user stop x", out)

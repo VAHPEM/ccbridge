@@ -90,7 +90,7 @@ def review_spec(impl, focus="", tests=(), base="", since=None, spec=None, steps=
         "if a test needs git).", "",
         "## Focus", (focus or "").strip() or "Correctness bugs against the implementer's spec: edge cases, refusals "
         "that change something, lost work, races, invariants of the project's CLAUDE.md, tests that pass without "
-        "the change, 3.9 compatibility.", "", *([steps] if steps else []),
+        "the change.", "", *([steps] if steps else []),
         f"## Related tests\n{tl}", ""])
 
 

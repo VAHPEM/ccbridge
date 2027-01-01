@@ -174,8 +174,6 @@ class TestStrayNoiseAttrReal(unittest.TestCase):
             got = [e["attr"] for e in jobstray.attribute(ents, tags={tag: "J"})]
             self.assertEqual(got[0], ("job", "J"))
             self.assertEqual(got[1], ("none",))
-            if sys.platform == "darwin":
-                self.assertEqual(got[2], ("hidden",))         # a platform binary: no environment shown
         finally:
             for p in procs:
                 p.kill()

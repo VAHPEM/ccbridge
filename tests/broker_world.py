@@ -13,7 +13,6 @@ import pytest
 from ccbridge import jobs, testenv, testenv_broker, testenv_setup, testenv_wire
 from testenv_world import ROOT, World, end, wait_for, write
 
-only_linux = pytest.mark.skipif(not sys.platform.startswith("linux"), reason="`ccbridge test` runs on Linux only")
 CLIENT = f"{ROOT}/bin/ccbridge test"
 DONE = "\necho '{\"type\": \"result\", \"subtype\": \"success\", \"is_error\": false, \"session_id\": \"s\", \"result\": \"ok\"}'\n"
 CREATED = "20260101-000000-x"
@@ -113,4 +112,4 @@ def w(tmp_path, monkeypatch):
     world.close()
 
 
-__all__ = ["CLIENT", "Jobs", "Path", "ROOT", "end", "only_linux", "w", "wait_for", "write"]
+__all__ = ["CLIENT", "Jobs", "Path", "ROOT", "end", "w", "wait_for", "write"]

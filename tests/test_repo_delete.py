@@ -1,9 +1,8 @@
 # -*- coding: utf-8 -*-
-"""`repo delete` (`ccbridge.termdelete`, `cli_repo`): the folder goes to the Trash (a fake mover, or the `~/.Trash`
-fallback of the temporary home), every refusal, panes stopped and their state set aside, registry / sessions cleaned,
+"""`repo delete` (`ccbridge.termdelete`, `cli_repo`): the folder goes to the Trash (a fake mover, or the Trash
+of the temporary home), every refusal, panes stopped and their state set aside, registry / sessions cleaned,
 the "deleting" mark. Hermetic: the temporary home of tests/test_termrepos.py's Base (HOME, CCBRIDGE_HOME,
-CLAUDE_CONFIG_DIR under /tmp); Finder (`osascript`) is never reached: every test passes a mover or patches
-`finder_trash`."""
+CLAUDE_CONFIG_DIR under /tmp)."""
 import contextlib
 import io
 import json
@@ -17,7 +16,6 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "tests"))
 from ccbridge import cli, config, jobs, tasks, termdelete, termlaunch, termrepos, termsess  # noqa: E402
-from mac_only import mac_branch  # noqa: E402
 from test_termrepos import Base  # noqa: E402
 
 
@@ -282,52 +280,21 @@ class TestRepoDeleteAliasState(DeleteBase):
         self.assertFalse(ov.exists())
 
 
-@mac_branch(termdelete)
 class TestRepoDeleteTrash(DeleteBase):
-    def refuse_finder(self):
-        return mock.patch.object(termdelete, "finder_trash", side_effect=termdelete.FinderRefused("not allowed"))
-
-    def test_repo_delete_home_trash_fallback_and_collisions(self):
-        trash = self.t / ".Trash"
-        trash.mkdir()
+    def test_repo_delete_home_trash_collisions(self):
+        trash = self.t / ".local/share/Trash/files"
+        trash.mkdir(parents=True)
         (trash / "new-repository").mkdir()                      # an empty folder of that name: never replaced
-        with self.refuse_finder():
-            out = termdelete.delete(self.path, confirm_name="new-repository")
+        out = termdelete.delete(self.path, confirm_name="new-repository")
         self.assertNotEqual(out["trashed_to"], str(trash / "new-repository"))
         self.assertTrue(out["trashed_to"].startswith(str(trash / "new-repository ")))
         self.assertTrue(os.path.isdir(os.path.join(out["trashed_to"], ".git")))
         self.assertEqual(os.listdir(trash / "new-repository"), [])
         b = termrepos.create(str(self.work))["path"]
-        with self.refuse_finder():
-            out2 = termdelete.delete(b, confirm_name="new-repository")
+        out2 = termdelete.delete(b, confirm_name="new-repository")
         self.assertNotIn(out2["trashed_to"], (out["trashed_to"], str(trash / "new-repository")))
         self.assertEqual(len(os.listdir(trash)), 3)
-        self.assertIn("Finder refused", (termrepos.term_dir() / "delete.log").read_text())
 
-    def test_repo_delete_finder_gets_path_as_argument(self):
-        calls = []
-
-        def run(argv, **kw):
-            calls.append(argv)
-            dst = self.trash / "x"
-            os.rename(argv[-1], dst)
-            return subprocess.CompletedProcess(argv, 0, f"{dst}/\n", "")
-        odd = self.work / 'we"ird name'
-        os.rename(self.path, odd)
-        with mock.patch.object(subprocess, "run", run):
-            self.assertEqual(termdelete.finder_trash(str(odd)), str(self.trash / "x"))
-        self.assertEqual(calls[0][:2], ["osascript", "-e"])
-        self.assertEqual(calls[0][-1], str(odd))                # passed as argv: no quoting in the script
-        self.assertNotIn(str(odd), calls[0][2])
-
-    def test_repo_delete_finder_failure_detected(self):
-        with mock.patch.object(subprocess, "run", return_value=subprocess.CompletedProcess([], 1, "", "-1743")):
-            with self.assertRaises(termdelete.FinderRefused):
-                termdelete.finder_trash(self.path)
-        self.assertTrue(os.path.isdir(self.path))
-
-
-@mac_branch(termdelete)
 class TestRepoDeleteCli(DeleteBase):
     def run_cli(self, *argv):
         out, err = io.StringIO(), io.StringIO()
@@ -348,11 +315,10 @@ class TestRepoDeleteCli(DeleteBase):
         self.assertTrue(os.path.isdir(self.path))
         rc, _, _ = self.run_cli("repo", "delete", "new-repository")              # --confirm required
         self.assertEqual(rc, 2)
-        with mock.patch.object(termdelete, "finder_trash", side_effect=termdelete.FinderRefused("no")):
-            rc, out, err = self.run_cli("repo", "delete", "new-repository", "--confirm", "new-repository")
+        rc, out, err = self.run_cli("repo", "delete", "new-repository", "--confirm", "new-repository")
         self.assertEqual(rc, 0, err)
         self.assertIn("moved to the Trash", out)
-        self.assertTrue((self.t / ".Trash" / "new-repository" / ".git").is_dir())
+        self.assertTrue((self.t / ".local/share/Trash/files" / "new-repository" / ".git").is_dir())
 
     def test_repo_delete_cli_refused_in_own_pane(self):
         with mock.patch.dict(os.environ, {"CCBRIDGE_TERM_PANE": "new-repository:1"}):

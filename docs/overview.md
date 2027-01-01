@@ -53,7 +53,7 @@ What exists and is reused. Nothing here changes unless a write set says so.
 - `plan priority PLAN high|normal|low --ve-words "..."` `orch_plans.plan_priority` `orch_plans.py:208-230`
   (`MIN_VE_WORDS` `:205`; refuse_inside_worker; words stored, no transcript check today); parser `cli_plans.py:161`.
 
-**Notifications**: `termnotify.py`: `osascript` with `on run argv` (`:23-24`, text as argv), `post` `:52` never
+**Notifications**: `termnotify.py`: `notify-send`, text as argv, `post` `:52` never
 raises, `enabled` `:60` (`term_notify`), `Notifier` `:69` (memory-only dedupe), `start_loop` `:101` (board server
 thread, `EVERY=5` s); `termidle.Watcher` `termidle.py:255`.
 
@@ -180,14 +180,14 @@ files; one `ps`. The 5 s cache keeps board polls (every 5 s) at one build per wi
     newest 500],"started":ts,"last":[the events of the last line],"last_line":str}`, written atomically before the
     line is printed. First start (no file): every current
     event counts as seen (no backlog flood), `last_wake = 0`.
-  - One per Mac: an exclusive `flock` on `~/.ccbridge/overview/watch.lock`; a second watch exits 2 "overview watch
+  - One per machine: an exclusive `flock` on `~/.ccbridge/overview/watch.lock`; a second watch exits 2 "overview watch
     already runs (pid N)". The pane's restart does not wait for it (same as `watch`).
   - `--once`: same loop and cursor, but exit 0 right after printing its first event line (no expiry, no output while
     nothing is pending). The cursor already marks printed events seen, so a new `--once` never repeats them; error
     exit 1 unchanged. The pane keeps ONE running in the background (Monitor caps at 30 min, and its expiry notice
     forced an empty turn); a wake with nothing new: start it again, reply only `·`; never "No question for Ve.".
   - Errors: like `cli_watch` (`watch: error: ...`, 10 in a row: exit 1).
-- **macOS notification** (`overview_watch.notify_round(cfg, now)`, called from `termnotify.start_loop`'s round, so it
+- **Desktop notification** (`overview_watch.notify_round(cfg, now)`, called from `termnotify.start_loop`'s round, so it
   works without the pane): for each event of a `NOTIFY` kind not in `~/.ccbridge/overview/notified.json` (`{"v":1,
   "ids":[newest 500],"started":ts}`, single writer: the board server thread), `termnotify.post` once with
   `Overview: <text>`; first run marks current events as notified. Off when `overview_notify` is false or
@@ -201,7 +201,7 @@ files; one `ps`. The 5 s cache keeps board polls (every 5 s) at one build per wi
 
 - **Slot**: not an int slot (8 would need ~9 `range(8)` sites widened and would exist per repo). The Overview pane
   is the string pane id `"ov"` of a fixed pseudo-repo: folder `~/.ccbridge/overview/home/` (plain folder, never git,
-  created 0700), key `overview_ids.key()` = `webterm.repo_key(<that folder>)`. One per Mac by construction.
+  created 0700), key `overview_ids.key()` = `webterm.repo_key(<that folder>)`. One per machine by construction.
 - New `ccbridge/overview_ids.py`: `PID = "ov"`, `home()`, `key()`, `pane_dir()` (= `termsess.pane_path(key(), PID)`),
   `is_overview_dir(d)` (name equals `pane_dir().name`), `caller(snapshot=None) -> True|False` (live host whose
   tag equals `orch_base.pane_host_ancestor(snapshot)` AND whose dir `is_overview_dir`; any doubt -> False).
@@ -340,7 +340,7 @@ Shared registration points: `cli_parser.py`, `cli.py`, `config.py`, `webapi.py` 
 ## Tests per task
 
 None of these keywords matches an existing test id (`rg -il "overview|relay|from_ve|ve_relay" tests` finds only a
-word in `test_runs_writer_delta.py`, no test name). Fakes: `tests/` home fixtures; no real `ps`, osascript or claude.
+word in `test_runs_writer_delta.py`, no test name). Fakes: `tests/` home fixtures; no real `ps`, `notify-send` or claude.
 
 - **feed** `tests/test_overview_feed.py` (class `OverviewFeed*`): T2 two repos, three plans (two running, one done)
   -> two cards with `steps.done/total`, `current`, `next`, `waiting`; T3 parametrized over the 11 kinds (one source

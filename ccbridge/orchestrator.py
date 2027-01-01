@@ -8,13 +8,13 @@ orch_problems, orch_review; Eureka: orch_goals, orch_reqs, eureka_role, eureka_s
 calls the orchestrator through this module (`orchestrator.X`), which is what tests patch."""
 from . import config, digest, jobs, ledgerio, resources, stream, tasks, view, worktree  # noqa: F401
 from .contract import beacon_prompt  # noqa: F401
-from .runner import beacon_command, beacon_env, display_command, notify  # noqa: F401
+from .runner import beacon_command, beacon_env, display_command  # noqa: F401
 from .orch_base import (  # noqa: F401
-    WIRED_FILES, WORKER_OPEN, OrchestratorError, OperationFailed, refuse_inside_worker, refuse_mac_access, beacon_paths, inside, identity, run_steps,
+    WIRED_FILES, WORKER_OPEN, OrchestratorError, OperationFailed, refuse_inside_worker, beacon_paths, inside, identity, run_steps,
     fail_job, NO_MODEL_SETS, APPROVAL_SETS, init_steps, write_graph, setup_step, ledger_state, ledger_op
 )
 from .orch_tasks import (  # noqa: F401
-    create_task, _queue, _new_task_job, start_task, NOTE_SEP, continue_task, set_holds, mac_leak, ask_ve
+    create_task, _queue, _new_task_job, start_task, NOTE_SEP, continue_task, set_holds, ask_ve
 )
 from .orch_labback import give_back_lab  # noqa: F401
 from .untrusted import check_mast  # noqa: F401,E402  (raises untrusted.MastRefused; Mast only through the plugin)

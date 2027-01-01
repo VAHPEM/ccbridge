@@ -36,7 +36,7 @@ class Base(unittest.TestCase):
         self.args_log = self.tmp / "claude-args.jsonl"
         self.beacon_log = self.tmp / "beacon-args.jsonl"
         self.env = dict(os.environ, CCBRIDGE_HOME=str(self.home), CCBRIDGE_CLAUDE=str(self.fake),
-                        CCBRIDGE_NO_WINDOW="1", CCBRIDGE_NO_NOTIFY="1", FAKE_CLAUDE_ARGS=str(self.args_log),
+                        FAKE_CLAUDE_ARGS=str(self.args_log),
                         CCBRIDGE_BEACON_HOME=str(TESTS / "fake_beacon"), CCBRIDGE_BEACON_PYTHON=sys.executable,
                         CCBRIDGE_BEACON_RUNS=str(self.tmp / "runs"), FAKE_BEACON_LOG=str(self.beacon_log),
                         PYTHONPATH=str(ROOT))

@@ -21,12 +21,11 @@ import struct
 import time
 from pathlib import Path
 
-from . import config, corehome, jobs, proctree
+from . import config, corehome, jobs
 
 BY_VAR, WHY_VAR = "CCBRIDGE_BOARD_BY", "CCBRIDGE_BOARD_WHY"      # from the starter to the record, never to a pane
 LOGIN = "X-CCB-Login"                                              # the header that carries a login (`termauth`)
 PERSON = "X-CCB-Person"            # from the board to a terminal server alone: whose request it hands on (`boardforward`)
-LINUX_ONLY = "Linux only: the run board and its app do not exist on this system."
 SETTLE = 0.5            # s that `connect` gives a board which listens but is not recorded yet
 CORE_WAIT = 30.0        # s that a person's `request` waits for the core while it starts anew (3 to 10 s, measured)
 STATE_WAIT = 2.0        # s that `state` waits for a board that takes no connection
@@ -63,11 +62,6 @@ class Listener(socket.socket):
         fd, self.lock = self.lock, None
         if fd is not None:
             os.close(fd)
-
-
-def _linux_only():
-    if not proctree._linux():
-        raise NotOwn(LINUX_ONLY)
 
 
 def run_dir():
@@ -137,8 +131,7 @@ def let_go(name="board"):
 
 
 def listen(name="board"):
-    """-> the listening socket. Busy: another process serves this home. NotOwn: not on this system. OSError: a full disk."""
-    _linux_only()
+    """-> the listening socket. Busy: another process serves this home. OSError: a full disk."""
     config.home().mkdir(parents=True, exist_ok=True, mode=0o700)
     os.chmod(run_dir(), 0o700)
     lock = _lock(name, LOCK_WAIT)
@@ -212,7 +205,7 @@ def _open(timeout, name):
         except (FileNotFoundError, ConnectionRefusedError):
             s.close()
             raise _stopped(name) from None
-        except (BlockingIOError, InterruptedError, TimeoutError, socket.timeout):
+        except (BlockingIOError, InterruptedError, TimeoutError):
             s.close()
             if end is not None and time.monotonic() >= end:
                 raise NotOwn(f"The board at {path(name)} takes no connection: see graph-server.log, then run "
@@ -228,7 +221,6 @@ def _open(timeout, name):
 
 def _prove(timeout, name):
     """-> (a connection to our own board, its record)."""
-    _linux_only()
     settled, owner = time.monotonic() + SETTLE, corehome.owner(name)
     while True:
         s = _open(timeout, name)
@@ -330,7 +322,7 @@ def request(method, path, headers=None, body=b"", login=None, timeout=None, conn
             return r.status, r.getheaders(), r.read()
         finally:
             r.close()
-    except (TimeoutError, socket.timeout):
+    except TimeoutError:
         raise TimeoutError(f"the board sent nothing for {timeout:g} s: {method} may have been done") from None
     except (OSError, http.client.HTTPException) as e:
         raise ConnectionError(f"the board's answer did not come whole ({type(e).__name__}): {method} may have been "

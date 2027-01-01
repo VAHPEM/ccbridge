@@ -17,7 +17,6 @@ import store_both
 import store_cluster
 from ccbridge import (cli, config, orch_base, orch_reqtasks, store, store_plans, store_tasks, tasks, termback, termdelete, termforget,
                       termguard, termrename, termrepos)
-from mac_only import mac_branch
 from timing_gate import sitecustomize
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -162,17 +161,6 @@ def test_store_restore_an_older_manifest(w):
     else:
         termback.restore(manifest(r))
         assert w.files() == before
-
-
-def test_store_forget_and_restore_with_the_macos_trash(w):
-    """The Mac's branch of the code on this system; a real Mac: untested."""
-    w.dossier("t-1", w.gone)
-    before = w.files()
-    with mac_branch(termforget, termback, termdelete):
-        r = forget(w)
-        assert Path(r["trashed_to"]).parent == w.tmp / ".Trash"
-        termback.restore(manifest(r))
-    assert w.files() == before and w.listed() == ["t-1"]
 
 
 def test_store_restore_a_repository_of_the_scratch_folder(w):

@@ -1,9 +1,8 @@
 # -*- coding: utf-8 -*-
-"""The sandbox of a REQ background run on Linux: bubblewrap (`reqbg_proc` runs ARGV through it there; macOS keeps
-`reqbg_proc.profile`). Limits at least as strict as that profile's (docs/ARCHITECTURE.md "REQ background runs"):
+"""The sandbox of a REQ background run: bubblewrap (`reqbg_proc` runs ARGV through it). Its limits (docs/ARCHITECTURE.md "REQ background runs"):
 
 - Files: the whole disk read-only, then an ALLOW-list for writes: /tmp, /var/tmp, `~/.cache`, the ccbridge home's
-  scratch/ (minus scratch/orchestrator/) and logs/. Order is precedence (the last mount wins), as in the profile: a home
+  scratch/ (minus scratch/orchestrator/) and logs/. Order is precedence (the last mount wins): a home
   inside a temp folder stays closed. TMPDIR adds nothing: the run's own caller sets it.
 - Unreadable: a home's term/, ~/.ssh (an empty folder without permissions over each), the gate file. What is missing
   when a run starts is made first (`create`): only what is there can be covered, and a run may live for days.
@@ -15,11 +14,11 @@
   filter (`bpf`) refuses every socket family but IPv4, IPv6 and netlink, and io_uring, which makes sockets unseen by it.
 - `no_new_privs` (always set by bwrap) and no capabilities: setuid / setgid programs (sudo, pkexec, at, crontab) gain
   nothing. No further user namespaces.
-- Network: the machine's own (as on macOS: TCP / UDP open, Ollama on localhost).
+- Network: the machine's own (TCP / UDP open, Ollama on localhost).
 
 Taken from Claude Code's sandbox (read-only root, binds for the writable folders, a socket filter by seccomp) and
 Flatpak (--unshare-pid, a filter for families and keyrings). Not taken: `--die-with-parent` (what a run leaves behind
-with `cmd &` lives on, as on macOS; `reqbg_proc._linger` waits for it: bwrap's own pid 1 stays in the wrapper's session
+with `cmd &` lives on; `reqbg_proc._linger` waits for it: bwrap's own pid 1 stays in the wrapper's session
 until the last one is gone) and `--new-session` (it would leave the process group a stop signals; the wrapper has no
 terminal to protect). Standard library only."""
 import glob

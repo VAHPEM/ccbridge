@@ -141,7 +141,7 @@ class TestPtyHost(TermBase):
         self.assertIsInstance(st["exit_code"], int)
 
     def test_stop_flood_child_exits_promptly_with_exit_code(self):
-        """A killed child whose output fills the PTY stays stuck in exit (macOS state `Es`) until the master is
+        """A killed child whose output fills the PTY stays stuck in exit until the master is
         drained: stop must keep draining while it reaps, so it ends fast and records the exit code."""
         termsess.pane_command = sh("echo flooding; exec yes flood-flood-flood-flood")
         self.start()
@@ -166,7 +166,7 @@ class TestPtyHost(TermBase):
         self.assertTrue(wait_until(lambda: not alive(child), timeout=60))
 
     def test_stop_kills_double_forked_descendant(self):
-        """A descendant re-parented to launchd (its parent exited) is found by the kill tag in its environment."""
+        """A descendant re-parented to init (its parent exited) is found by the kill tag in its environment."""
         termsess.pane_command = lambda p, n, fresh=False: {
             "argv": ["/bin/sh", "-c", f"( {sys.executable} -c 'import os,time; open(\"gc.pid\",\"w\").write(str(os.getpid())); time.sleep(300)' & ); exec cat"],
             "cwd": p, "env": {"PATH": "/usr/bin:/bin"}}

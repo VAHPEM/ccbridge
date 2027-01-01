@@ -439,7 +439,7 @@ the Map page: `map_counts(since, until, root, plan)` (shape: module docstring; N
 
 ## `ccbridge/machine_local.py`
 
-- what Prometheus does not know or cannot say while it is away: memory by program (`/proc/<pid>/status` `RssAnon`, macOS `ps`; grouped by `GROUPS`, else the short name's first word), RAM, disk, the
+- what Prometheus does not know or cannot say while it is away: memory by program (`/proc/<pid>/status` `RssAnon`; grouped by `GROUPS`, else the short name's first word), RAM, disk, the
   cards by `nvidia-smi` (power limit, whose memory), the next backup's time (`systemctl show`).
 - `Kept`: a command's last value, renewed by one background run;
 - older than 3 x its `ttl` it is not served.

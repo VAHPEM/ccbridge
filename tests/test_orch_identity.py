@@ -191,7 +191,7 @@ os.wait()
 
 
 def _detached(argv, env, cwd, tmp_path):
-    """Run `argv` DETACHED from this process tree (double fork + setsid: re-parented to launchd, a new session), as
+    """Run `argv` DETACHED from this process tree (double fork + setsid: re-parented to init, a new session), as
     the merge queue does: the job that may run this suite is not above it, so a refusal comes from the test's own
     `_runner` link only (P12). -> an object with stdout / stderr."""
     import time
@@ -206,7 +206,7 @@ def _detached(argv, env, cwd, tmp_path):
 
 
 def _as_runner(ccb, inner):
-    """argv of a kill-tagged `sh` (a platform binary: macOS hides its environment from `ps -E`, P10) that stands for a
+    """argv of a kill-tagged `sh` (a platform binary: its environment may be hidden, P10) that stands for a
     job runner of the scratch home: its command line ends as `jobs.spawn_runner`'s does (`_runner <jobs dir>/<id>`)."""
     (ccb / "jobs" / "j1").mkdir(parents=True, exist_ok=True)
     return ["sh", "-c", inner, "_runner", str(ccb / "jobs" / "j1")]
@@ -284,8 +284,8 @@ def test_worker_above_walks_the_ancestry(home, monkeypatch):
 
 
 def _snapshot(monkeypatch, chain, ppid=None):
-    """chain: [(pid, ppid, pgid, command)] above us; `ps -E` shows each with NO environment (macOS, platform binaries
-    such as /bin/sh), so a kill tag there is invisible: only a link that needs no environment can tell (P10)."""
+    """chain: [(pid, ppid, pgid, command)] above us; `ps -E` shows each with NO environment (another user's, or one just
+    starting), so a kill tag there is invisible: only a link that needs no environment can tell (P10)."""
     rows = {p: (pp, g, "start", cmd) for p, pp, g, cmd in chain}
     monkeypatch.setattr(os, "getppid", lambda: chain[0][0] if ppid is None else ppid)
     monkeypatch.setattr(proctree, "_ps", lambda cmd, until=None: dict(rows))
@@ -323,7 +323,7 @@ def test_unreadable_env_ancestor_under_a_job_runner(home, monkeypatch):
 
 
 def test_unreadable_env_ancestor_left_by_double_fork_keeps_the_session(home, monkeypatch):
-    """A worker's child that double-forked (parent: launchd) but kept the job child's session / group: the session
+    """A worker's child that double-forked (parent: init) but kept the job child's session / group: the session
     leader is the runner's child (`runner.py`: `start_new_session`)."""
     runner = _undo_stub(monkeypatch, home)
     chain = [(50, 1, 50, "sh -c x"), (30, 20, 30, "claude -p"), (20, 1, 20, runner)]

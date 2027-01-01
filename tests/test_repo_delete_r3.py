@@ -1,15 +1,13 @@
 # -*- coding: utf-8 -*-
 """Review R3 findings F1-F6, F9, F10 on `ccbridge repo delete` (termdelete / termguard / termrepos): identity checks
 right before the move, protected paths by identity, nested known repos, repos inside open tasks / live jobs, linked
-worktrees, a delete killed after the move, the macOS folder denylist, two deletes in one process, a Finder timeout.
-Hermetic: the temporary home of tests/test_termrepos.py's Base; Finder is never reached (movers, patched
-`subprocess.run`, or a stub `osascript` on PATH)."""
+worktrees, a delete killed after the move, the folder denylist, two deletes in one process, a Trash that fails.
+Hermetic: the temporary home of tests/test_termrepos.py's Base."""
 import json
 import os
 import subprocess
 import sys
 import threading
-import time
 from pathlib import Path
 from unittest import mock
 
@@ -17,7 +15,6 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "tests"))
 from ccbridge import jobs, termdelete, termguard, termlaunch, termrepos, termrename  # noqa: E402
-from mac_only import mac_branch  # noqa: E402
 from test_repo_delete import DeleteBase  # noqa: E402
 
 CHILD = r"""
@@ -136,26 +133,23 @@ class TestRepoDeleteNested(DeleteBase):
         self.assertIn("worktree", termdelete.preview(self.path)["refusal"] or "x worktree")
 
 
-@mac_branch(termguard)
 class TestRepoDeleteDenylist(DeleteBase):
-    """F6: the standard macOS folders and volume roots are never deleted; folders inside them are."""
-    def test_repo_delete_macos_folders_refused(self):
-        for n in ("Library", "Documents", "Desktop", "Downloads", "Movies", "Music", "Pictures", "Public",
-                  "Applications"):
+    """F6: the standard folders of a home and of the system are never deleted; folders inside them are."""
+    def test_repo_delete_standard_folders_refused(self):
+        for n in termguard.LINUX_USER_FOLDERS:
             p = self.t / n
-            p.mkdir()
+            p.mkdir(exist_ok=True)
             register(p)
-            self.refused(p, n, "macOS folder")
+            with self.assertRaises(ValueError, msg=n):
+                termdelete.delete(str(p), confirm_name=n, mover=self.mover)
+            self.assertTrue(p.is_dir())
         sub = self.t / "Documents" / "proj"
         sub.mkdir()
         self.assertIsNone(termguard.path_refusal(str(sub)))
-        for p in ("/Applications", "/System", "/Library", "/Users", "/Volumes"):
+        for p in termguard.LINUX_FOLDERS:
             if os.path.isdir(p):
                 self.assertIsNotNone(termguard.path_refusal(os.path.realpath(p)), p)
         self.assertIn("/", termguard.path_refusal("/"))
-        vols = [os.path.join("/Volumes", v) for v in os.listdir("/Volumes")] if os.path.isdir("/Volumes") else []
-        for v in vols[:3]:
-            self.assertIsNotNone(termguard.path_refusal(os.path.realpath(v)), v)
 
 
 class TestRepoDeleteKilled(DeleteBase):
@@ -250,63 +244,16 @@ class TestRepoDeleteSameProcess(DeleteBase):
         self.assertEqual(termrepos._read_status()[self.path]["reason"], "earlier")
 
 
-REAL_RUN = subprocess.run
-
-
-def osascript(result):
-    """subprocess.run stand-in: `osascript` -> `result` (raised when an exception), everything else runs."""
-    def run(cmd, *a, **k):
-        if cmd and cmd[0] == "osascript":
-            if isinstance(result, BaseException):
-                raise result
-            return result
-        return REAL_RUN(cmd, *a, **k)
-    return mock.patch.object(subprocess, "run", run)
-
-
-@mac_branch(termdelete)
-class TestRepoDeleteFinderTimeout(DeleteBase):
-    """F10: a Finder timeout never falls back to ~/.Trash; only a fast "not allowed" failure does."""
-    def assert_untouched(self):
-        self.assertTrue(os.path.isdir(self.path))
-        self.assertFalse((self.t / ".Trash").exists())
-        self.assertEqual([r["path"] for r in termrepos.extra_repos()], [self.path])
-        self.assertFalse(termrepos.renaming(self.path))
-
-    def test_repo_delete_finder_timeout_no_fallback(self):
-        boom = subprocess.TimeoutExpired(["osascript"], 1)
+class TestRepoDeleteTrashFails(DeleteBase):
+    def test_repo_delete_trash_failure_keeps_the_folder(self):
         termlaunch._write_json(termrepos.term_dir() / "sessions.json", {f"{self.path}#1": "sid-a"})
-        with osascript(boom):
-            with self.assertRaisesRegex(ValueError, "Finder did not answer, nothing was moved; check the Trash"):
-                termdelete.delete(self.path, confirm_name="new-repository")
-        self.assert_untouched()
-        self.assertEqual(termrepos._sessions(), {f"{self.path}#1": "sid-a"})   # set-aside undone
-
-    def test_repo_delete_finder_timeout_real_osascript_stub(self):
-        shim = self.t / "shim"
-        shim.mkdir()
-        (shim / "osascript").write_text("#!/bin/sh\nsleep 5\n")
-        os.chmod(shim / "osascript", 0o755)
-        env = {"PATH": f"{shim}{os.pathsep}{os.environ.get('PATH', '')}"}
-        with mock.patch.dict(os.environ, env), mock.patch.object(termdelete, "FINDER_TIMEOUT", 0.5):
-            t0 = time.time()
-            with self.assertRaisesRegex(ValueError, "Finder did not answer"):
-                termdelete.delete(self.path, confirm_name="new-repository")
-        self.assertLess(time.time() - t0, 5)
-        self.assert_untouched()
-
-    def test_repo_delete_finder_other_failure_no_fallback(self):
-        done = subprocess.CompletedProcess([], 1, "", "execution error: Finder got an error: -8003")
-        with osascript(done):
+        with mock.patch.object(termdelete, "trash", side_effect=OSError("on another disk")):
             with self.assertRaisesRegex(ValueError, "still at"):
                 termdelete.delete(self.path, confirm_name="new-repository")
-        self.assert_untouched()
-
-    def test_repo_delete_finder_not_allowed_falls_back(self):
-        done = subprocess.CompletedProcess([], 1, "", "Not authorized to send Apple events to Finder. (-1743)")
-        with osascript(done):
-            out = termdelete.delete(self.path, confirm_name="new-repository")
-        self.assertEqual(out["trashed_to"], str(self.t / ".Trash" / "new-repository"))
+        self.assertTrue(os.path.isdir(self.path))
+        self.assertEqual([r["path"] for r in termrepos.extra_repos()], [self.path])
+        self.assertFalse(termrepos.renaming(self.path))
+        self.assertEqual(termrepos._sessions(), {f"{self.path}#1": "sid-a"})   # set-aside undone
 
 
 class TestRepoDeleteSetAsideFailure(DeleteBase):

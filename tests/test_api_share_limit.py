@@ -9,11 +9,10 @@ import signal
 import subprocess
 import sys
 import time
-import unittest
 from unittest import mock
 
 from model_args import GIVEN
-from test_api_billing import ChoiceBase, fake_security
+from test_api_billing import ChoiceBase, fake_key
 from ccbridge import (apiday, billing, config, jobs, localmodel, orch_board, orch_merge, orch_tasks, pause_step, proctree,
                       tasks)
 from test_ccbridge import DETACH, Base as RunBase
@@ -125,7 +124,7 @@ class Share(ChoiceBase):
 
 class ShareNewTask(RunBase):
     def test_api_share_create_task_writes_the_choice(self):
-        env = dict(self.env, **{billing.TEST_SECURITY: fake_security(self.tmp)})
+        env = dict(self.env, **fake_key(self.tmp))
         self.home.mkdir(exist_ok=True)
         (self.home / "config.json").write_text(json.dumps({"api_billing": True, "api_share": 50}))
         with mock.patch.dict(os.environ, env), mock.patch.object(orch_tasks, "refuse_inside_worker"):
@@ -139,7 +138,7 @@ class ShareNewTask(RunBase):
         (self.tmp / "a-file").write_text("")
         for a in (["init", "-q"], ["-c", "user.name=T", "-c", "user.email=t@example.invalid", "commit", "-q", "--allow-empty", "-m", "x"]):
             subprocess.run(["git", *a], cwd=self.project, check=True)
-        env, got = dict(self.env, **{billing.TEST_SECURITY: fake_security(self.tmp)}), []
+        env, got = dict(self.env, **fake_key(self.tmp)), []
         with mock.patch.dict(os.environ, env), mock.patch.object(orch_tasks, "refuse_inside_worker"):
             for i, where in enumerate(("a-file", "wt") * 3):            # the worktree cannot be made; then the retry
                 (self.home / "config.json").write_text(json.dumps({"api_billing": True, "api_share": 50,
@@ -226,8 +225,8 @@ class DayLimit(ChoiceBase):
         self.config(api_day_usd_max=10, api_job_usd_max=10)
         job = self.task_job(self.task(billing="api"))
         self.assertIsNone(apiday.reserve(config.load()))
-        with mock.patch.object(billing, "read_key", return_value=None):
-            billing.helper_meta(job, job.meta, {})
+        with mock.patch.dict(os.environ, fake_key(self.tmp.name, False)):
+            billing.helper_meta(job, job.meta, {"cfg": config.load()})
         self.assertIsNotNone(apiday.reserve(config.load()))
 
     def test_api_day_limit_cost_leaves_out_earlier_jobs_and_prices_an_unknown_model(self):
@@ -251,7 +250,7 @@ class DayLimitRace(RunBase):
     def test_api_day_limit_two_starts_at_once_take_one_room(self):
         self.home.mkdir(exist_ok=True)
         (self.home / "config.json").write_text(json.dumps({"api_day_usd_max": 10, "api_job_usd_max": 10}))
-        env = dict(self.env, **{billing.TEST_SECURITY: fake_security(self.tmp)})
+        env = dict(self.env, **fake_key(self.tmp))
         ps = []
         for i in range(4):
             (self.tmp / f"p{i}").mkdir()
@@ -294,7 +293,7 @@ class Ceiling(RunBase):
         job.p("brief.md").write_text("x")
         t.add_job(job)
         t.update(status="active")
-        env = dict(self.env, CLAUDE_CONFIG_DIR=str(self.tmp / "cc"), **{billing.TEST_SECURITY: fake_security(self.tmp)})
+        env = dict(self.env, CLAUDE_CONFIG_DIR=str(self.tmp / "cc"), **fake_key(self.tmp))
         if not tasks.on():
             subprocess.run([*DETACH, sys.executable, "-m", "ccbridge", "_runner", str(job.dir)], env=env, timeout=100, check=True,
                            cwd=str(self.tmp))
@@ -401,7 +400,6 @@ class RunnerDied(ChoiceBase):
             self.assertEqual(apiday.end_orphans(), [])              # could not look: asked again
         self.assertNotIn("api_orphan", job.meta)
 
-    @unittest.skipUnless(sys.platform.startswith("linux"), "the parent-death signal is Linux's")
     def test_api_job_ceiling_runner_died_the_kernel_ends_the_child(self):
         job = jobs.new_job("x", "claude", cwd=self.tmp.name, billing="api")
         code = ("import os, subprocess, sys, time\nfrom ccbridge import apiday, jobs\n"

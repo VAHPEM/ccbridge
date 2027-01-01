@@ -23,7 +23,6 @@ from box_world import cfg, real_box, world  # noqa: F401  (world: a fixture)
 from ccbridge import (box, config, jobs, jobunit, merge_checks, mergeq, mergeq_outside, mergeq_patch as mp, mergeq_run, orch_finish, pause, stopall_merge,
                       stopall_parts, store, suite_scope)
 
-pytestmark = pytest.mark.skipif(not sys.platform.startswith("linux"), reason="Linux only")
 ROOT = Path(__file__).resolve().parents[1]
 NOT_USED = "merge queue: suite_weight 300 not used, this run starts without a scope: "
 # a child in a session of its own whose parent has ended: no walk down from the suite finds it, nor a kill of its group
@@ -339,12 +338,6 @@ def test_suite_weight_no_systemd_starts_as_today_and_says_so(case, monkeypatch):
     monkeypatch.setenv("CCBRIDGE_SYSTEMD_RUN", "/nonexistent/systemd-run")
     (ok, _), out = case.run("print('ran')")
     assert ok and out.count(NOT_USED) == 1 and out.count("ran\n") == 1 and "/nonexistent/systemd-run" in out
-
-
-def test_suite_weight_no_systemd_starts_as_today_and_says_so_on_another_system(plain, monkeypatch):
-    monkeypatch.setattr(suite_scope, "sys", mock.Mock(platform="darwin"))
-    (ok, _), out = plain.run("print('ran')")
-    assert ok and out == NOT_USED + "this system has no systemd\nran\n" and not si.calls(plain.top)
 
 
 @real_box

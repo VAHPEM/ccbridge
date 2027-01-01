@@ -5,7 +5,7 @@ It fetches, takes what the current branch has beyond its upstream (commit texts,
 scans exactly that: secrets with Betterleaks (pinned, its check against services off), private data with the patterns
 below. It writes nothing to the repository but the fetch. A finding is printed without its value.
 
-Exit codes: 0 clean, 1 findings, 2 could not scan. README.md has the details. Standard library only, Python 3.9."""
+Exit codes: 0 clean, 1 findings, 2 could not scan. README.md has the details. Standard library only, Python 3.12."""
 import argparse
 import getpass
 import grp

@@ -236,8 +236,8 @@ class TestSign(Case):
 
     def test_suite_guard_owner_a_service_manager_is_no_sign(self):
         for command in ("/usr/lib/systemd/systemd --user", "tmux new -s x", "/usr/libexec/gnome-terminal-server",
-                        "/System/Applications/Utilities/Terminal.app/Contents/MacOS/Terminal", "sshd: ve@pts/0",
-                        "/usr/bin/python3 /usr/bin/terminator", "/Applications/iTerm.app/Contents/MacOS/iTerm2", ""):
+                        "/usr/bin/konsole", "sshd: ve@pts/0",
+                        "/usr/bin/python3 /usr/bin/terminator", "/usr/bin/kitty", ""):
             # the suite run over ssh (21), so 50 is older and not above it; 5: what started 50, no server by its name
             plain = {1: (0, 1, "s1", "init"), 5: (1, 5, "s5", "a login"), 50: (5, 50, "s50", command),
                      21: (1, 21, "s21", "bash"), 40: (21, 40, "s40", "pytest"), 60: (50, 60, "s60", "bash")}
@@ -257,11 +257,11 @@ class TestSign(Case):
     def test_suite_guard_owner_an_unknown_server_is_no_sign(self):
         for command in ("/usr/bin/urxvtd -q -f", "kdeinit5: Running...", "/usr/bin/xfce4-session",
                         "/usr/sbin/anacron -s",
-                        "/Applications/Visual Studio Code.app/Contents/MacOS/Electron", "a program nobody knows",
+                        "/usr/share/code/code", "a program nobody knows",
                         "/usr/bin/python3 -u /usr/bin/terminator", "/usr/bin/python3 -m supervisor.supervisord",
                         "python3 /x/server.py -m ccbridge.graphserver", "python3 -c x -m ccbridge",
                         "python3 -m ccbridgex",
-                        "/bin/sh /x/serve.sh", "bash -c serve", "/Applications/Claude.app/Contents/MacOS/Claude",
+                        "/bin/sh /x/serve.sh", "bash -c serve", "/opt/Claude/claude-desktop",
                         "node /x/server.js claude", "node"):
             plain = {1: (0, 1, "s1", "init"), 50: (1, 50, "s50", command), 21: (1, 21, "s21", "bash"),
                      40: (21, 40, "s40", "pytest")}

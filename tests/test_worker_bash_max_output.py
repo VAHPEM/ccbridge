@@ -65,7 +65,7 @@ class BashMaxOutput(Base):
                         self.assertEqual(got, want, (trim, repo))
             for repo, want in ((str(self.proj), 8000), ("/elsewhere/other", None)):
                 path = str(self.proj / f"s{want}.json")
-                worker_sandbox.write_worker_settings(path, False, "hook", repo)
+                worker_sandbox.write_worker_settings(path, "hook", repo)
                 self.assertEqual(json.loads(Path(path).read_text()).get(KEY), want)
         finally:
             config.load = orig

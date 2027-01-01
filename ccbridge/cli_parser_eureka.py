@@ -98,7 +98,7 @@ def _req(rsub):
                         "budget, --until; else 24 h) opens a fresh Eureka with the handoff")
     p.add_argument("req")
     p.add_argument("--handoff-file", required=True, metavar="F", help="what a fresh Eureka needs to go on (at most 64 KB)")
-    p.add_argument("--until", metavar="TIME", help="wake at this ISO time at the latest (2027-01-03T09:00: this Mac's time)")
+    p.add_argument("--until", metavar="TIME", help="wake at this ISO time at the latest (2027-01-03T09:00: this machine's time)")
     p.set_defaults(fn=cmd_req_sleep)
     p = rsub.add_parser("reply", help="the Factory answers Eureka's question (-> working)")
     p.add_argument("req")
@@ -160,7 +160,7 @@ def _req(rsub):
 
 
 def _bg(bsub):
-    p = bsub.add_parser("start", help="Eureka: start ARGV detached for its working REQ (never launchd, never "
+    p = bsub.add_parser("start", help="Eureka: start ARGV detached for its working REQ (never "
                         "respawned); prints the stdout / stderr files")
     p.add_argument("req")
     p.add_argument("--name", help="the run's name (required; a running name is refused)")

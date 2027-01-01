@@ -133,7 +133,6 @@ def test_wait_max_min_rejects_nan(capsys):
 import subprocess, sys  # noqa: E402
 
 LAUNCHER = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "bin", "ccbridge")
-needs311 = pytest.mark.skipif(sys.version_info < (3, 11), reason="PYTHONSAFEPATH needs Python >= 3.11; 3.9 ignores it")
 
 
 def _launch(tmp_path, cwd, *args, **env):
@@ -142,7 +141,6 @@ def _launch(tmp_path, cwd, *args, **env):
     return subprocess.run([LAUNCHER, *args], cwd=cwd, env=e, capture_output=True, text=True, timeout=60)
 
 
-@needs311
 def test_launcher_runs_its_own_package_from_another_ccbridge_folder(tmp_path):
     w = tmp_path / "w"
     (w / "ccbridge").mkdir(parents=True)
@@ -157,7 +155,6 @@ def test_launcher_runs_its_own_package_from_another_ccbridge_folder(tmp_path):
     assert r.returncode == 0 and not (tmp_path / "marker").exists()
 
 
-@needs311
 def test_launcher_children_do_not_inherit_pythonsafepath(tmp_path):
     """`__main__` drops the launcher's own value (a child of ccbridge never sees it); a value the user set stays."""
     prog = ("import os, runpy, sys\nsys.argv = ['ccbridge', '--version']\n"

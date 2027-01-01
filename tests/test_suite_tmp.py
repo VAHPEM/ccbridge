@@ -32,8 +32,6 @@ HOST = [str(BWRAP), "--dev-bind", "/", "/", "--perms", "1777", "--tmpfs", "/tmp"
 
 
 def _why():
-    if not sys.platform.startswith("linux"):
-        return "Linux only"
     if not BWRAP:
         return "no bwrap"
     for _ in range(suite_tmp.STARTS):
@@ -334,21 +332,6 @@ run.main()
 """
     r = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=60)
     assert (r.returncode, r.stdout) == ((0, "ran True\n") if ignored else (-getattr(signal, name), "")), r.stderr
-
-
-def test_suite_tmp_fallback_not_linux():
-    with mock.patch.object(suite_tmp.sys, "platform", "darwin"):
-        assert suite_tmp.why_shared("/x/run_suite.sh") == "a private one needs Linux"
-
-
-@can
-def test_suite_tmp_fallback_python_without_pidfd():
-    with mock.patch.object(suite_tmp.os, "pidfd_open"):
-        del suite_tmp.os.pidfd_open
-        try:
-            assert suite_tmp.why_shared("/x/run_suite.sh") == "this Python has no pidfd"
-        finally:
-            suite_tmp.os.pidfd_open = None          # `patch` puts the real one back
 
 
 # --- starts and stops --------------------------------------------------------------------------------------------------

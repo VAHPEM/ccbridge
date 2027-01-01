@@ -16,11 +16,11 @@ import pytest
 
 from ccbridge import (cli_admin, config, eureka_store as store, orch_reqbg, orchestrator, reqbg_bwrap, reqbg_proc,
                       stopall_bg)
-from run_sandbox import linux_sandbox
+from run_sandbox import run_sandbox
 from test_req_bg import _CONNECT, _listen, alive, bgenv, start, state, wait_for  # noqa: F401  (bgenv: a fixture)
 from test_stopall import env  # noqa: F401  (the fixture)
 
-pytestmark = linux_sandbox
+pytestmark = run_sandbox
 UID = os.getuid()
 RUN = f"/run/user/{UID}"
 _WRITE = ("import os, sys\nfor p in sys.argv[1:]:\n    try:\n        os.makedirs(os.path.dirname(p), exist_ok=True)\n"
@@ -330,7 +330,7 @@ def test_bwrap_escape_other_processes_and_namespaces(user):
 
 
 def test_bwrap_escape_the_boards_login_secret(user):
-    """The board's port answers (as on macOS), its secret does not: not in term/, nor in a process's environment."""
+    """The board's port answers, its secret does not: not in term/, nor in a process's environment."""
     h = config.home()
     (h / "term").mkdir(parents=True)
     (h / "term" / "made-up").write_text("made-up-secret")
@@ -408,7 +408,7 @@ def test_bwrap_lifecycle_the_end_is_recorded(bgenv, script, code):  # noqa: F811
 
 
 def test_bwrap_lifecycle_what_a_run_leaves_behind_keeps_the_wrapper(bgenv):  # noqa: F811
-    """`setsid cmd &` outlives the run's end, as on macOS, and the wrapper stays above it until it is gone."""
+    """`setsid cmd &` outlives the run's end and the wrapper stays above it until it is gone."""
     rid, go = bgenv.req(), bgenv.repo.parent / "go"
     rec = start(bgenv, rid, "pipe", f"setsid sh -c 'until [ -e {go} ]; do sleep 0.1; done; echo late' & exit 3")
     assert wait_for(lambda: state(rid, "pipe") == "ended", 60) and store.read_bg(rid)["pipe"]["exit"] == 3

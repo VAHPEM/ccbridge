@@ -16,12 +16,9 @@ everything: never in a file, never across rounds). Outside it they look themselv
 read-modify-write (`jobs.locked`). Kills and `stop` never read a round (`ptyhost.proc_info`,
 `proctree.ps_table`, `jobs.pid_alive(fresh=True)`). Standard library only."""
 import contextlib
-import ctypes
-import errno
 import json
 import marshal
 import os
-import struct
 import threading
 import time
 
@@ -218,29 +215,11 @@ def load(path):
 
 
 # --- processes --------------------------------------------------------------------------------------------------------
-_BSDINFO, _BSDINFO_SIZE, _STARTED = 3, 136, 120     # <sys/proc_info.h>: PROC_PIDTBSDINFO, its size, pbi_start_tvsec
 
 
 def kernel_start(pid):
-    """When `pid` started (epoch seconds, from the kernel, no `ps`); False: no such process, or a zombie; None: it does
-    not say (another user's process, a sandbox)."""
-    if proctree._linux():
-        return _linux_start(pid)
-    buf = ctypes.create_string_buffer(_BSDINFO_SIZE)
-    try:
-        ask = ctypes.CDLL(None, use_errno=True).proc_pidinfo
-        ctypes.set_errno(0)
-        n = ask(int(pid), _BSDINFO, ctypes.c_uint64(0), buf, _BSDINFO_SIZE)
-    except (OSError, AttributeError, ValueError, ctypes.ArgumentError):
-        return None
-    if n != _BSDINFO_SIZE:
-        return False if ctypes.get_errno() == errno.ESRCH else None
-    sec, usec = struct.unpack_from("QQ", buf, _STARTED)
-    return sec + usec / 1e6
-
-
-def _linux_start(pid):
-    """`kernel_start` by /proc/<pid>/stat: btime + the start ticks, as Linux's `ps` counts; a thread's number: False."""
+    """When `pid` started (epoch seconds, from the kernel, no `ps`: /proc/<pid>/stat, btime + the start ticks, as `ps`
+    counts); False: no such process, a zombie or a thread's number; None: it does not say (a sandbox)."""
     from . import bootinfo
     try:
         with open(f"{proctree.PROC}/{int(pid)}/stat", "rb") as fh:
@@ -308,7 +287,7 @@ _BORN = os.getpid(), os.getppid()        # at import: a starter that dies while 
 
 class Starter:
     """The process that started this one. A watch whose starter died has nobody to wake: its output pipe may stay open,
-    so no SIGPIPE tells it. Started by launchd itself (parent 1 from the start): never `gone`."""
+    so no SIGPIPE tells it. Started by init itself (parent 1 from the start): never `gone`."""
 
     def __init__(self):
         self.pid = _BORN[1] if _BORN[0] == os.getpid() else os.getppid()

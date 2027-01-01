@@ -10,7 +10,7 @@ renamed repo began at `old` (`_since`; 0: not known). What the record lacks come
 - `rename_status.json`: a "renamed" status whose time (`at`, else `ts`) the record has not (an interrupt, a full disk, an
   older version), and a "renaming" one whose process died after the move (`_died_moved`); the next rename saves them;
 - `rename.log`'s `ok OLD -> NEW` lines, only while there is no record: local times without an offset (they shift with the
-  Mac's timezone), so a status' time goes before a line's and the first rename copies them into the record.
+  machine's timezone), so a status' time goes before a line's and the first rename copies them into the record.
 A failed or partial rename is in none of them.
 
 Time-aware: a rename moves only what was created in [since, ts), so a new repo at the old path, and one deleted there
@@ -23,7 +23,6 @@ import math
 import os
 import re
 import struct
-import sys
 import threading
 import time
 
@@ -162,15 +161,10 @@ def _statx_born(path):
 
 def _born(path):
     """-> (when the folder `path` was made, how old it says it is), epoch seconds; (None, None): not known. OSError when it
-    is not there. The two differ for a copy that kept its times: Linux tells when the copy was made, and its older mtime;
-    macOS sets the birth time back to the mtime, so there both are the mtime."""
+    is not there. The two differ for a copy that kept its times: Linux tells when the copy was made, and its older mtime."""
     st = os.stat(path)
-    born = getattr(st, "st_birthtime", None)
-    if born is None and sys.platform.startswith("linux"):
-        born = _statx_born(path)
-        if born is not None:
-            return born, min(born, st.st_mtime)
-    return born, born
+    born = _statx_born(path)
+    return (None, None) if born is None else (born, min(born, st.st_mtime))
 
 
 def _since(rows, i, coarse):
@@ -334,7 +328,7 @@ def origins(path, rows):
 
 # --- writing (`termrename` only; the caller holds the start lock and `termrepos._locked()`) -------
 def spellings(real, known):
-    """`known` plus every other path that leads to the folder `real` (by identity: APFS ignores case) and is, or is above,
+    """`known` plus every other path that leads to the folder `real` (by identity) and is, or is above,
     a path the board maps: of tasks, goals, REQs, ideas, logs, token audits, earlier renames. Call before the move. Never
     raises: an unreadable store must not stop a rename."""
     from . import eureka_store, ext, logs, tasks, termguard

@@ -492,7 +492,6 @@ def test_askq_ui_pane_with_a_valid_login_is_refused(b, monkeypatch, above, env):
 HIDE = "import ctypes, time\nif %d: ctypes.CDLL(None).prctl(4, 0, 0, 0, 0)\nprint('up', flush=True)\ntime.sleep(60)"     # 4: PR_SET_DUMPABLE
 
 
-@pytest.mark.skipif(sys.platform != "linux", reason="/proc")
 def test_askq_ui_hidden_environment_is_refused(monkeypatch):
     mark, sshd = orch_ident._WORKER_VARS[0], N + 30
     ours, hidden, environs, getsid = procenv.ours, procenv.hidden, procenv.environs, os.getsid

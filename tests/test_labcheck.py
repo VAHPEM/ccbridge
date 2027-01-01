@@ -14,7 +14,7 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import test_linux_doctor  # noqa: E402
-from mast_task_bases import MCP, SETTINGS, WHY, WIRES, AutoBase, git  # noqa: E402
+from mast_task_bases import MCP, SETTINGS, WHY, AutoBase, git  # noqa: E402
 from test_refresh_frozen import FrozenBase  # noqa: E402
 
 from ccbridge import labcheck, siblings, tasks  # noqa: E402
@@ -208,10 +208,6 @@ class TestDoctorShowsLabhand(test_linux_doctor.Base):
         self.assertEqual(self.doctor()[1]["labhand"][0], "WARN")
 
 
-class TestDoctorShowsLabhandMac(TestDoctorShowsLabhand):
-    platform = "darwin"
-
-
 class TestStartNeedsLabhand(AutoBase):
     OUT = ("--allow-labhand", "--no-mast", "--why", WHY)
 
@@ -341,7 +337,6 @@ class TestStartNeedsLabhand(AutoBase):
                 self.assertEqual(sorted(t.data["linked"]), sorted(kw["links"]))
                 self.wait_job(t)
 
-    @WIRES
     def test_labhand_start_with_mast_or_without_the_lab_is_unchanged(self):
         for more in (("--allow-labhand",), ("--allow-labhand", "--mast", str(self.policy))):
             t, p = self.task(*more)
@@ -415,8 +410,7 @@ class TestReadme(unittest.TestCase):
                       '"$HOME/venvs/lab/bin/labhand-mcp"', install)
         self.assertIn("ccbridge refresh-frozen", install.split("claude mcp add")[1])
         holds = text[text.index("- **Exclusive lab resources.**"):][:2500]
-        self.assertIn("libvirt domains on a Linux", holds)
-        self.assertIn("UTM machines on a Mac", holds)
+        self.assertIn("libvirt domains", holds)
 
 
 if __name__ == "__main__":

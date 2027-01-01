@@ -19,7 +19,7 @@ import os
 import stat
 from pathlib import Path
 
-from . import config, jobs, proctree, repoid, resources, store, store_people, tasks, termdelete, termforget, termguard as guard, termrepos as tr
+from . import config, jobs, repoid, resources, store, store_people, tasks, termdelete, termforget, termguard as guard, termrepos as tr
 
 HISTORY = "ccbridge history "
 
@@ -37,7 +37,7 @@ def _folder(p):
 
 
 def _trash():
-    return os.path.join(guard.linux_trash_dir(), "files") if proctree._linux() else os.path.join(os.path.expanduser("~"), ".Trash")
+    return os.path.join(guard.linux_trash_dir(), "files")
 
 
 def _read(manifest):
@@ -235,7 +235,7 @@ def restore(manifest):
                 _refuse(f"{there[0]} exists")
             notes += [f"{at} is not in the Trash any more" for at, to in folder + history if not os.path.lexists(at) and not os.path.lexists(to)]
             _move(todo)
-            for at, _to in folder if folder and folder[0] in todo and proctree._linux() else []:
+            for at, _to in folder if folder and folder[0] in todo else []:
                 if os.path.dirname(at) == os.path.join(guard.linux_trash_dir(), "files"):       # the Trash's own note about a folder that left it
                     Path(guard.linux_trash_dir(), "info", os.path.basename(at) + ".trashinfo").unlink(missing_ok=True)
             back = [tasks.Task(config.tasks_dir() / i) for i in ids if _folder(config.tasks_dir() / i)]

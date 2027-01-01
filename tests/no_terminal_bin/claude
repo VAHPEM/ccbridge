@@ -1,6 +1,6 @@
 #!/bin/sh
 # Test shim (tests/no_real_terminal.py puts this directory first on PATH): a test never starts the real claude; one that
-# needs a pane or a job sets a fake (CCBRIDGE_CLAUDE). The call is logged and fails the test, as for osascript / open;
+# needs a pane or a job sets a fake (CCBRIDGE_CLAUDE). The call is logged and fails the test, as for the system programs here;
 # only a bare `--help` (ccbridge/autocompact.py asks it to build a pane's command line; no session) is not logged.
 if [ -n "$CCBRIDGE_TEST_TERMINAL_LOG" ] && [ "$*" != "--help" ]; then
     printf '%s %s\n' "$(basename "$0")" "$*" >> "$CCBRIDGE_TEST_TERMINAL_LOG"

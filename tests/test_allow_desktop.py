@@ -23,7 +23,6 @@ from test_termlaunch import TermBase  # noqa: E402
 from ccbridge import box, config, desk, digest, jobs, resources, runner, tasks, worker_sandbox  # noqa: E402
 
 NAME, FLAG = "labhand-desktop", "--allow-desktop"
-LINUX = sys.platform.startswith("linux")
 
 
 def make_labhand(top, desktop=True, at_root=False, base=os.path.realpath(sys.executable), system=False):
@@ -75,7 +74,6 @@ class Lab:
         self.addCleanup(p.stop)
 
 
-@unittest.skipUnless(LINUX, "the hidden desktop is Linux only")
 class TestFlag(Lab, ResBase):
     def setUp(self):
         super().setUp()
@@ -146,8 +144,7 @@ class TestFlag(Lab, ResBase):
     def test_refused_together(self):
         for more, why in ((("--untrusted", "a sample"), "--untrusted"), (("--mast",), "--mast"),
                           (("--allow-labhand",), "a lab job's worker must not act on this machine"),
-                          (("--hold", "kali"), "the lab hold kali"), (("--req", "REQ-1"), "--req"),
-                          (("--allow-mac",), "")):
+                          (("--hold", "kali"), "the lab hold kali"), (("--req", "REQ-1"), "--req")):
             with self.subTest(more[0]):
                 self.refused(FLAG, *more, why=why)
 
@@ -184,13 +181,6 @@ class TestFlag(Lab, ResBase):
 
 
 class TestRefusal(unittest.TestCase):
-    def test_linux_only(self):
-        with mock.patch("ccbridge.proctree._linux", lambda: False):
-            self.assertIn("Linux only", desk.refusal({"allow_desktop": True}, {}))
-            self.assertIsNone(desk.entry())
-            self.assertEqual(desk.pane_args(), [])
-            self.assertEqual(desk.doctor_row()[0], "INFO")
-
     def test_not_asked_without_the_flag(self):
         self.assertIsNone(desk.refusal({"allow_labhand": True}, {}))
 
@@ -202,7 +192,6 @@ class TestRefusal(unittest.TestCase):
         self.assertIn("real screen", resources.WELL_KNOWN["desktop"])
 
 
-@unittest.skipUnless(LINUX, "the hidden desktop is Linux only")
 class TestServers(Lab, Base):
     def setUp(self):
         super().setUp()
@@ -220,8 +209,6 @@ class TestServers(Lab, Base):
         for cfg in ({"worker_mcp_trim": False}, {"worker_claudeai_connectors": True}):
             with self.assertRaises(desk.Refused):
                 worker_sandbox.mcp_args(self.meta, cfg)
-        with self.assertRaises(desk.Refused):
-            worker_sandbox.mcp_args(dict(self.meta, holds=["mac-desktop"]), {})
         (self.project / (".mcp" + ".json")).unlink()
         with self.assertRaises(desk.Refused):                    # `watch_mcp` would drop the whole list
             runner.watch_mcp(self.meta, {})
@@ -351,7 +338,6 @@ def test_the_server_starts_inside_the_workers_box(world, layout):
     assert code, "a worker without the flag is not shown it"
 
 
-@unittest.skipUnless(LINUX, "the hidden desktop is Linux only")
 class TestPane(Lab, TermBase):
     def setUp(self):
         super().setUp()

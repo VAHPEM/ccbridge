@@ -5,7 +5,7 @@
 and pid namespace. It goes at the end of the process; when a signal skips that, the next `sweep` takes it. `sweep` removes
 a folder only when it is this user's and its record proves the owner dead: read in the owner's own pid namespace (a process
 elsewhere sees every pid of ours as gone), no process of that pid, or one that started at another time. Anything else (no
-record, another namespace, no `/proc` as on macOS) means "unknown", and the folder stays.
+record, another namespace, no `/proc`) means "unknown", and the folder stays.
 
 `own_basetemp` puts pytest's own folders into the run's folder (`RUN`). pytest alone keeps a killed run's folder for 3 days,
 and gives its number to a new run once it is gone, so another process could not remove it safely. After failed tests
@@ -35,7 +35,7 @@ _SESSION = []       # pytest's session: did tests fail?
 
 
 def namespace():
-    """This process's pid namespace as text; None when that cannot be told (macOS; a /proc of another namespace)."""
+    """This process's pid namespace as text; None when that cannot be told (a /proc of another namespace)."""
     try:
         return os.readlink("/proc/self/ns/pid") if os.readlink("/proc/self") == str(os.getpid()) else None
     except OSError:
@@ -149,10 +149,10 @@ def _marked(pid, marks):
 
 def end_runs(marks):
     """SIGKILL what runs of a dead owner left running, known by the run's marker. Through a pidfd, with the environment read
-    again once it is held: a reused pid is never hit. Without pidfds nothing is killed."""
+    again once it is held: a reused pid is never hit."""
     marks = {os.fsencode(m) for m in marks if isinstance(m, str) and m}
     spare = _family() if marks and namespace() else None
-    if spare is None or not hasattr(os, "pidfd_open") or not hasattr(signal, "pidfd_send_signal"):
+    if spare is None:
         return
     for _ in range(20):                 # a killed one's parent may have started another meanwhile
         left = [p for p in map(int, filter(str.isdigit, _names("/proc"))) if p not in spare and _marked(p, marks)]
@@ -247,7 +247,7 @@ def sweep(where=None):
 
 def folder(prefix, dir=None):
     """A new folder of this process, removed at its end at the latest (`remove` does it earlier). Its path is `mkdtemp`'s, links
-    not resolved: macOS's /private/tmp would make a socket's path longer."""
+    not resolved: a linked /tmp would make a socket's path longer."""
     if not prefix.startswith(PREFIXES):
         raise ValueError(f"{prefix!r} is not in tmp_owner.PREFIXES: no sweep would find the folder")
     path = tempfile.mkdtemp(prefix=prefix, dir=dir)

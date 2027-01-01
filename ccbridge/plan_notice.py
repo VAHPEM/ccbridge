@@ -110,14 +110,14 @@ def notify_round(root=None, now=None, post=None, on=True):
     sent = []
     for text, run, repo in new:
         msg = f"{termnotify.clean(run['project'])}: {text}"
-        (post or termnotify.post)(termnotify.osascript, msg, webparts.route_of(run["project"], "plan", run["id"]) if repo is None else question_route(repo))
+        (post or termnotify.post)(termnotify.send, msg, webparts.route_of(run["project"], "plan", run["id"]) if repo is None else question_route(repo))
         sent.append(msg)
     for name in [n for i, n in hosts if i not in told]:
         sent.append(f"{termnotify.clean(name)}: a change of the host waits for your approval")
-        (post or termnotify.post)(termnotify.osascript, sent[-1], "#/")
+        (post or termnotify.post)(termnotify.send, sent[-1], "#/")
     for name, task in [m[1:] for m in merges if m[0] not in told]:
         sent.append(f"{termnotify.clean(name)}: {task} waits for your approval")
-        (post or termnotify.post)(termnotify.osascript, sent[-1], "#/")
+        (post or termnotify.post)(termnotify.send, sent[-1], "#/")
     return sent
 
 

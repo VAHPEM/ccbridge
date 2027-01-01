@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """The intended-running record of the Terminal panes (task t1210-165853; tmux-continuum's save): which panes should
-be running, read by `termrestore` after a Mac restart. `<home>/term/intended.json` {"<key>#<pane>": {"key", "repo",
+be running, read by `termrestore` after a machine restart. `<home>/term/intended.json` {"<key>#<pane>": {"key", "repo",
 "pane", "at", "watch", "unwatched", "woken" (`termasleep.note`)}}, written under `intended.lock` (atomic `jobs.write_json`).
 
 - Added by every `termsess.start` that leaves a host running (`note("add")`): the page's Start / Restart, the
@@ -14,7 +14,7 @@ be running, read by `termrestore` after a Mac restart. `<home>/term/intended.jso
   (no process is left to scan after a crash) and `unwatched`: since when, as sampled, no watch of it runs while a task
   of its own has ended or waits for it (`termwait.no_watch` shows it). Every writer here never raises.
   `start_sampling()`: its own thread, so a held, waiting or switched off restore never stops the samples.
-- `catch_up()`: the first message of a pane the Mac's restart ended, for the restore (`termrestore._claude`) and the
+- `catch_up()`: the first message of a pane the machine's restart ended, for the restore (`termrestore._claude`) and the
   page's Start before it (`page_catch_up`); owed until a start succeeded (`start_owing`). Standard library only."""
 import json
 import os
@@ -186,7 +186,7 @@ def seed():
                 st = termsess.read_state(d)
                 if st.get("state") == "running" and termsess._lives(termsess._host(st), d) is True:
                     found.append((key, st.get("repo") if isinstance(st.get("repo"), str) else p, pane, st, d))
-    try:                            # the Overview pane (one per Mac, its pseudo-repo is no Terminal repo)
+    try:                            # the Overview pane (one per machine, its pseudo-repo is no Terminal repo)
         from . import overview_ids
         key, d = overview_ids.key(), overview_ids.pane_dir()
         st = termsess.read_state(d)
@@ -371,7 +371,7 @@ def watch_left(d):
 
 
 def owed(d):
-    """What the Mac's restart still owes the pane in dir `d`, as `start_owing` left it: {"boot", "armed", "mid", "owns",
+    """What the machine's restart still owes the pane in dir `d`, as `start_owing` left it: {"boot", "armed", "mid", "owns",
     "asked"}; None: nothing, or a host of the pane ran since. Only times and yes / no are taken from the file."""
     doc = _left(d) or {}
     boot = _num(doc.get("boot"))

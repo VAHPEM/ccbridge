@@ -24,7 +24,6 @@ def cmd_task_new(args):
     except ValueError as e:
         raise UsageError(str(e))
     holds = _holds_arg(args.hold)       # a bad name is refused before anything is read or created
-    allow_mac = bool(getattr(args, "allow_mac", False))
     try:
         config.check_model(args.model or "")     # before a task is written
     except ValueError as e:
@@ -81,7 +80,7 @@ def cmd_task_new(args):
     t, lines = orchestrator.create_task(
         cfg, args.repo, title, spec, checklist, worktree_mode=args.worktree, links=args.link or [],
         model=args.model or "", model_why=model_why, mode=check_mode(args.permission_mode) if args.permission_mode else None,
-        sets=args.set or [], allow_labhand=args.allow_labhand, allow_mac=allow_mac, window=not args.no_window,
+        sets=args.set or [], allow_labhand=args.allow_labhand, window=not args.no_window,
         holds=args.hold, mast_policy=mast_policy, mast_auto=mast_rec, plan=plan, chrome=args.chrome,
         no_ab=bool(getattr(args, "no_ab", False)), open_model=model_route.open_model(args), extra=extra or None, **kind, **rq)
     print("\n".join(mast_lines + lines + (plan_ties.tie_new(cfg, t) if step.get("step_wanted") else [])))
@@ -197,7 +196,6 @@ def show_parts(cfg, t):
     many = d.get("hold_amounts") or {}
     say("holds " + (", ".join(f"{h}={many[h]}" if h in many else h for h in holds) if holds else "nothing") + " (exclusive resources, for each new job)")
     access = (["labhand (the lab VMs)"] if d.get("allow_labhand") else []) + \
-        (["mac: labhand-mac (this Mac's mouse, keyboard, screen)"] if d.get("allow_mac") else []) + \
         ([f"desktop: {desk.told(d)}"] if desk.given(d) else [])
     if d.get("mast"):
         access[0:1] = [f"labhand through Mast (policy {d['mast'].get('policy')}"

@@ -1,7 +1,6 @@
 """The model bake-off's rules without a model: what a task's record says, the decider's cost, the choice of a builder."""
 import json
 import pathlib
-import socket
 import sys
 import tempfile
 import types
@@ -216,14 +215,10 @@ class Rules(unittest.TestCase):
         self.assertEqual(rework(*["reject problem"] * 3), (0, "sonnet"))
         self.assertEqual(rework("reject", "reopen", "problem add", "accept problem", "verify"), (3, "opus"))
 
-    def test_model_bakeoff_a_slow_card_is_no_card_on_old_pythons(self):
-        class Old(OSError):
-            """socket.timeout as it was up to Python 3.9: no TimeoutError"""
+    def test_model_bakeoff_a_slow_card_is_no_card(self):
         item = {"spec": "x", "checklist": "y"}
-        for error in (Old, TimeoutError):
-            with mock.patch.object(socket, "timeout", Old), \
-                    mock.patch.object(decider.urllib.request, "urlopen", side_effect=error("timed out")):
-                self.assertIsNone(decider.card("http://127.0.0.1:9", "m", item, 5.0)[0])
+        with mock.patch.object(decider.urllib.request, "urlopen", side_effect=TimeoutError("timed out")):
+            self.assertIsNone(decider.card("http://127.0.0.1:9", "m", item, 5.0)[0])
         with mock.patch.object(decider.urllib.request, "urlopen", side_effect=ConnectionRefusedError()), \
                 self.assertRaises(ConnectionRefusedError):                          # a server that is gone is no slow card
             decider.card("http://127.0.0.1:9", "m", item, 5.0)

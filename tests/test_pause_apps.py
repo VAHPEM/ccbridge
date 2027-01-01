@@ -9,19 +9,17 @@ import types
 import pytest
 
 import store_both
-from ccbridge import (cli, cli_jobs, config, eureka_store as store, jobs, mergeq, mergeq_run, orch_board, orch_reqbg, orch_tasks,
+from ccbridge import (cli, cli_jobs, config, jobs, mergeq, mergeq_run, orch_board, orch_reqbg, orch_tasks,
                       pause, pause_step, recover, stopall, webruns)
-from ccbridge import proctree
 from ccbridge.orch_base import OrchestratorError
-from mac_only import mac_only
 from test_pause import bare, free, make, proc, quiet_parts
 from test_req_bg import bgenv, start, state  # noqa: F401  (bgenv: a fixture)
 from test_stopall import env  # noqa: F401  (the fixture)
 
 SPAWN = pause_step._spawn                       # the real one: the fixture counts calls instead
-GAME = "/Applications/Game.app/"
-EXE = GAME + "Contents/MacOS/Game Client"
-OTHER = ["/sbin/launchd", "/Applications/Gamer.app/Contents/MacOS/x", "zsh"]
+GAME = "/opt/Game/"
+EXE = GAME + "bin/Game Client"
+OTHER = ["/sbin/init", "/opt/Gamer/bin/x", "zsh"]
 
 
 @pytest.fixture
@@ -172,8 +170,8 @@ def test_failed_ps_real_call(monkeypatch):
         monkeypatch.setattr(pause, "subprocess", fake_subprocess(run=fake))
         return pause._ps()
     assert run(exc=OSError("no ps")) is None and run(exc=subprocess.TimeoutExpired("ps", 10)) is None
-    assert run(rc=1, out=b"  1 /sbin/launchd\n") is None and run(out=b"") is None
-    assert run(out=b"    1 /sbin/launchd\n  77 /A/Game Client\n") == ["/sbin/launchd", "/A/Game Client"]
+    assert run(rc=1, out=b"  1 /sbin/init\n") is None and run(out=b"") is None
+    assert run(out=b"    1 /sbin/init\n  77 /A/Game Client\n") == ["/sbin/init", "/A/Game Client"]
 
 
 def test_no_arguments_are_read_logged_or_stored(monkeypatch):
@@ -189,7 +187,7 @@ def test_no_arguments_are_read_logged_or_stored(monkeypatch):
         p.kill()
         p.wait()
     assert seen == [["/bin/ps", "-axo", "pid=,comm="]]
-    assert ("sleep" if proctree._linux() else "/bin/sleep") in comms      # Linux: the name alone
+    assert "sleep" in comms
     assert not any("30.0417" in c for c in comms)
     src = open(pause.__file__, encoding="utf-8").read() + open(pause_step.__file__, encoding="utf-8").read()
     assert "args=" not in src and "command=" not in src and "ps_snapshot" not in src
@@ -216,35 +214,6 @@ def test_running_batch_suite_halts_not_failed(g):
     with pytest.raises(stopall.Halt):
         stopall.halting(suite)
     assert pause.no_merge()
-
-
-@mac_only("sandbox-exec")
-def test_bg_runs_pause_and_only_those_resume(g, bgenv, monkeypatch):  # noqa: F811
-    rid = bgenv.req()
-    start(bgenv, rid, "mine", "sleep 60")
-    start(bgenv, rid, "owners", "sleep 60")
-    start(bgenv, rid, "later", "sleep 60")
-    start(bgenv, rid, "held", "sleep 60")
-    bgenv.factory()
-    orch_reqbg.control(rid, "pause", "owners", why="the GPU is needed")
-    g.at(1, g.open)
-    pause_step.step()
-    assert [state(rid, n) for n in ("mine", "owners", "later", "held")] == ["paused"] * 4
-    assert sorted(e["item"]["run"] for e in pause.read()["stopped"]["runs"]) == ["held", "later", "mine"]
-    ev = store.read_bg(rid)["mine"]["events"][-1]
-    assert ev["by"] == pause.HOLD_BY
-    orch_reqbg.control(rid, "stop", "later", why="not needed any more")     # its owner's stop meanwhile stays
-    orch_reqbg.control(rid, "pause", "held", why="wait for the new data")   # paused already; now its owner's too
-    g.at(1, OTHER)
-    pause_step.step()
-    assert state(rid, "mine") == "paused"                                 # the quiet time
-    g.at(10)
-    pause_step.step()
-    assert [state(rid, n) for n in ("mine", "owners", "later", "held")] == ["running", "paused", "stopped", "paused"]
-    assert pause.read()["stopped"]["runs"] == []
-    g.env["t"][0] += 120
-    pause_step.step()
-    assert state(rid, "owners") == "paused"
 
 
 # --- after it, without a pane ------------------------------------------------------------------------------------------------

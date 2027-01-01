@@ -136,7 +136,6 @@ class Backup(Base):
             self.assertEqual(self.run_script(*args).returncode, 2, args)
 
 
-@unittest.skipUnless(sys.platform.startswith("linux"), "systemd and GNU stat")
 class Timer(Base):
     def test_watch_nightly_install_runs_a_copy_and_uninstall_leaves_the_backups(self):
         r = self.run_script("--install", self.folder)

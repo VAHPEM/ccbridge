@@ -20,8 +20,6 @@ from box_world import World, real_box
 from ccbridge import api_relay, api_relay_bill, api_relay_server, apiday, apikey, billing, box, config, jobs, proctree, runner
 from test_box_starts import started
 
-pytestmark = pytest.mark.skipif(not sys.platform.startswith("linux"), reason="the relay is Linux's")
-
 
 @pytest.fixture
 def api(tmp_path):

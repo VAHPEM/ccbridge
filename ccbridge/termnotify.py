@@ -1,16 +1,14 @@
 # -*- coding: utf-8 -*-
-"""Terminal: a macOS notification when a Claude pane starts waiting for Ve's answer (`termwait`).
+"""Terminal: a notification when a Claude pane starts waiting for Ve's answer (`termwait`).
 
 The terminal server starts `start_loop()` next to termrestart's loop (`term_server`). Each round (every `EVERY`
 s, a few small files per pane) it posts ONE notification per waiting episode (a pane's `ask_at`), at most one per
 repo per `PER_REPO` s (an episode held back by that limit goes out on a later round if it still waits). Episodes
 already waiting when the server starts are taken as seen (a board restart never repeats them). The text is built
-ONLY from the repo folder's name and the pane number / owner, never from Claude's output, and reaches `osascript` as an
-argv item after `--` (no shell, no AppleScript source built from it: `on run argv`; without `--` a folder named
-`-e...` would be one more script for osascript). Config `term_notify` false turns it off. The same thread runs
+ONLY from the repo folder's name and the pane number / owner, never from Claude's output. Config `term_notify` false turns it off. The same thread runs
 `termidle`'s round (a repo gone quiet), which posts through `post`. Standard library only.
 
-On Linux the same text goes to `notify-send` (`linux_argv`) when it exists and a session bus is reachable (`bus`), else
+The text goes to `notify-send` (`linux_argv`) when it exists and a session bus is reachable (`bus`), else
 nowhere: the board may run before anyone has logged in. A click on it opens the app at the page that `post` was given
 (`Click`: a thread waits for it, at most `CLICKS` at a time, `CLICK_S` s each)."""
 import os
@@ -22,15 +20,13 @@ import sys
 import threading
 import time
 
-from . import config, deskapp, eureka_ids, ntfy, proctree, stopall, termrecord, termsess, termwait
+from . import config, deskapp, eureka_ids, ntfy, stopall, termrecord, termsess, termwait
 
 EVERY = 5.0                     # seconds between rounds
 PER_REPO = 60.0                 # at most one notification per repo per this many seconds
 GRACE = 20.0                    # a pane's host gone this long counts as closed (a restart brings it back sooner)
 FORGET = 900.0                  # an episode gone this long is forgotten (a restarting pane's comes back: termsess)
 CLICK_S, CLICKS = 600.0, 8      # s that a notice's click is waited for; so many at a time, the next have no click
-OSASCRIPT = "/usr/bin/osascript"
-SCRIPT = ("on run argv", 'display notification (item 1 of argv) with title "ccbridge"', "end run")
 LABEL = {"permission": "permission", "question": "question", "elicitation": "question", "asked": "question"}
 # C0, DEL, C1; bidi marks, embeddings, overrides, isolates (they reorder the text); line separators; lone surrogates
 _CTRL = re.compile("[\x00-\x1f\x7f-\x9f\u061c\u200e\u200f\u2028-\u202e\u2066-\u2069\ud800-\udfff]")
@@ -48,27 +44,21 @@ def text(name, pane, kind):
 
 
 class Argv(list):
-    route = None                         # the app's page for the click (Linux)
+    route = None                         # the app's page for the click
 
 
 def argv(msg, route=None):
-    out = Argv([OSASCRIPT])
+    out = Argv([msg])
     out.route = route
-    for line in SCRIPT:
-        out += ["-e", line]
-    out += ["--", msg]
-    return out                           # the end of osascript's options: the text is never one
+    return out
 
 
-def osascript(av):
-    if proctree._linux():
-        return notify_send(av[-1], getattr(av, "route", None))
-    subprocess.run(av, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=10,
-                   check=False)
+def send(av):
+    notify_send(av[-1], getattr(av, "route", None))
 
 
 def bus():
-    """The address of a session bus that answers (Linux): the environment's, else the one of the user's systemd, which a
+    """The address of a session bus that answers: the environment's, else the one of the user's systemd, which a
     board started at boot has; None without one."""
     run = os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}"
     for addr in (os.environ.get("DBUS_SESSION_BUS_ADDRESS"), f"unix:path={run}/bus"):
@@ -162,7 +152,7 @@ def linux_row():
 
 
 def post(runner, msg, route="#/"):
-    """Post `msg` with `runner` (`osascript`, a test's fake), its click opening the app's page `route`; a failure is logged, never raised. Also to ntfy
+    """Post `msg` with `runner` (`send`, a test's fake), its click opening the app's page `route`; a failure is logged, never raised. Also to ntfy
     (`ntfy.notify`, off without config `ntfy_topic`)."""
     ntfy.notify(msg)
     try:
@@ -187,7 +177,7 @@ def enabled(*keys):
 
 class Notifier:
     def __init__(self, run=None, clock=time.time, waiting=None):
-        self.run = run or osascript
+        self.run = run or send
         self.clock, self.waiting = clock, waiting or (lambda: termwait.all_waiting(names=True))
         self.seen = None        # {episode (pane, ask_at): last time it waited}: notified, or waiting at the first round
         self.last = {}          # repo key -> time of its last notification
@@ -222,7 +212,7 @@ class Closed:
     "pane N of <repo> closed". Never for Stop all (`stopall.stopped`), Ve's Stop / Close (they drop the record's
     entry), a pane already stopped when the board started, or a `ps` that failed (`termsess.status`: still running)."""
     def __init__(self, run=None, clock=time.time, status=None, record=None):
-        self.run, self.clock = run or osascript, clock
+        self.run, self.clock = run or send, clock
         self.status, self.record = status or termsess.status, record or termrecord.read_record
         self.live, self.gone = set(), {}
 
@@ -251,15 +241,12 @@ class Closed:
         return sent
 
 
-def start_loop(every=EVERY, notifier=None, idle=None, overview=None, awake=None, closed=None, plans=None):
+def start_loop(every=EVERY, notifier=None, idle=None, overview=None, closed=None, plans=None):
     """The terminal server's notification thread (daemon): the questions' round, the quiet repos' (`termidle`), then the
     Overview feed's (`overview_watch.notify_round`), the plans' (`plan_notice`); never raises. -> an Event: set it to end the loop."""
     from . import overview_watch, plan_notice, termidle    # they import this module
-    if not awake and sys.platform == "darwin":
-        from .macos import keepawake
-        awake = keepawake.Round()
     done, rounds = threading.Event(), (notifier or Notifier(), idle or termidle.Watcher(), overview or overview_watch.Round(),
-                    *([awake] if awake else []), closed or Closed(),
+                    closed or Closed(),
                     plans or plan_notice.Round())
 
     def loop():

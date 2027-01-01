@@ -5,7 +5,7 @@ found; `closed_port`: one that nothing answers on."""
 import random
 import socket
 
-# below the ports the kernel hands out itself (bind 0, outgoing connections): Linux from 32768, macOS from 49152
+# below the ports the kernel hands out itself (bind 0, outgoing connections): Linux from 32768
 LOW, HIGH = 20000, 30000
 _rand = random.SystemRandom()
 

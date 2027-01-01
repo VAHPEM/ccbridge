@@ -90,7 +90,6 @@ class Answer(http.server.BaseHTTPRequestHandler):
         pass
 
 
-@unittest.skipUnless(sys.platform.startswith("linux"), "the place for products is a Linux machine")
 class ShipCase(unittest.TestCase):
     def setUp(self):
         holder = tmp_owner.TemporaryDirectory()
@@ -623,7 +622,6 @@ class Telling(ShipCase):
         self.assertEqual(self.note()["result"], "runs")
 
 
-@unittest.skipUnless(sys.platform.startswith("linux"), "the place for products is a Linux machine")
 class Trees(unittest.TestCase):
     """Trees that git itself would hardly make."""
 

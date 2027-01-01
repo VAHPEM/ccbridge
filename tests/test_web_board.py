@@ -770,7 +770,7 @@ class Round3(unittest.TestCase):
         css = read("board.css")
         rule = lambda sel: re.search(r"(?:^|})" + re.escape(sel) + r"\{([^}]*)\}", css, re.M).group(1)
         self.assertIn("overflow-x:auto", rule(".graph"))               # every column reachable, never cut off
-        self.assertIn(".graph::-webkit-scrollbar{height:12px}", css)   # a visible scrollbar (macOS hides overlay ones)
+        self.assertIn(".graph::-webkit-scrollbar{height:12px}", css)   # a visible scrollbar (some systems hide overlay ones)
         self.assertIn("flex:0 0 240px", rule(".wcol"))                 # (sub-)columns keep their width instead of shrinking
         jn = rule(".job .jn,.job .js")
         self.assertIn("-webkit-line-clamp:2", jn)

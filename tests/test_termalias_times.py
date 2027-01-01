@@ -267,14 +267,9 @@ class TestRenameBoardRound3(AliasBase):
     def test_rename_board_reuse_delete_logged_late(self):
         """The folder that was renamed existed at its birth: a delete line that reads later was for the one before it."""
         now = time.time()
-        if sys.platform.startswith("linux"):                # nothing sets a birth time there
-            p = mock.patch.object(termalias, "_statx_born", return_value=now - 3600)
-            p.start()
-            self.addCleanup(p.stop)
-        else:
-            os.utime(self.x, (now - 3600, now - 3600))      # macOS moves the birth time back with it
-        if abs((termalias._born(self.x)[0] or 0) - (now - 3600)) > 1:
-            self.skipTest("cannot set a birth time here")
+        p = mock.patch.object(termalias, "_statx_born", return_value=now - 3600)      # nothing sets a birth time
+        p.start()
+        self.addCleanup(p.stop)
         self.run_at("t-deleted", self.x, created_ts=now - 7200)
         self.run_at("t-live", self.x, created_ts=now - 1800)
         (self.home / "term" / "delete.log").write_text(
@@ -309,9 +304,8 @@ class TestRenameBoardRound3(AliasBase):
         os.mkdir(d)
         born = termalias._born(d)[0]
         if born is None:                                    # only when the system's own tool has none either
-            if sys.platform.startswith("linux"):
-                out = subprocess.run(["stat", "-c", "%W", d], capture_output=True, text=True, check=True).stdout
-                self.assertIn(out.strip(), ("0", "-1", "?"), "there is a birth time, not read")
+            out = subprocess.run(["stat", "-c", "%W", d], capture_output=True, text=True, check=True).stdout
+            self.assertIn(out.strip(), ("0", "-1", "?"), "there is a birth time, not read")
             self.skipTest("this file system keeps no birth time")
         self.assertLess(abs(born - t0), 1)
         time.sleep(0.05)
@@ -322,13 +316,11 @@ class TestRenameBoardRound3(AliasBase):
         os.utime(d + "2", (t0 - 3600, t0 - 3600))           # a copy that kept its times
         made, age = termalias._born(d + "2")
         self.assertAlmostEqual(age, t0 - 3600, places=3)
-        self.assertEqual(made, born if sys.platform.startswith("linux") else age)
+        self.assertEqual(made, born)
         with self.assertRaises(OSError):
             termalias._born(d)
 
     def test_birth_time_as_the_system_tells_it(self):
-        if not sys.platform.startswith("linux"):
-            self.skipTest("Linux: statx(2); elsewhere Python has st_birthtime")
         for path in (self.x, str(self.work), "/proc"):      # /proc: none
             out = subprocess.run(["stat", "-c", "%W", path], capture_output=True, text=True, check=True).stdout
             with self.subTest(path):

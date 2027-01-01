@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """health: hold checks (argv / http / tcp), defaults, timeouts, unchecked holds.
 
-No real utmctl or ollama: argv checks run `true` / `false` / a python sleeper, http and tcp checks hit local
+No real ollama: argv checks run `true` / `false` / a python sleeper, http and tcp checks hit local
 servers bound on port 0."""
 import http.server
 import os
@@ -65,17 +65,9 @@ class TestDefaults(unittest.TestCase):
     def test_hold_health_unknown_hold_no_check(self):
         self.assertEqual(health.check("whatever", {}), (True, "no check"))
 
-    def test_hold_health_vm_default_needs_vm_name(self):
+    def test_hold_health_a_machine_has_no_default_check(self):
         self.assertEqual(health.check("kali", {}), (True, "no check"))
-        self.assertEqual(health.spec_for("kali", {"hold_health_vm": "Kali"}), ["utmctl", "status", "Kali"])
-        self.assertEqual(health.spec_for("windows-desktop", {"hold_health_vm": {"windows-desktop": "Win11"}}),
-                         ["utmctl", "status", "Win11"])
-        self.assertIsNone(health.spec_for("utm", {"hold_health_vm": {"kali": "Kali"}}))
-
-    def test_hold_health_vm_default_runs_utmctl(self):
-        with mock.patch.object(health, "_argv", return_value=(True, "x")) as a:
-            health.check("utm", {"hold_health_vm": "Kali"})
-        self.assertEqual(a.call_args[0][0], ["utmctl", "status", "Kali"])
+        self.assertIsNone(health.spec_for("kali", {"hold_health_vm": "Kali"}), "an earlier version's key")
 
     def test_hold_health_ollama_default_url(self):
         self.assertEqual(health.spec_for("ollama", {}), {"http": "http://127.0.0.1:11434/api/tags"})
@@ -91,7 +83,6 @@ class TestDefaults(unittest.TestCase):
 
     def test_hold_health_unchecked(self):
         self.assertEqual(health.unchecked({}), ["kali", "ubuntu-desktop", "utm", "windows-desktop"])
-        self.assertEqual(health.unchecked({"hold_health_vm": "Kali", "hold_health": {}}), [])
         self.assertEqual(health.unchecked({"hold_health": {"utm": {"tcp": "h:22"}}}),
                          ["kali", "ubuntu-desktop", "windows-desktop"])
 

@@ -17,9 +17,6 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from testenv_world import ENV, World, end, wait_for, write  # noqa: E402
 
 from ccbridge import cli, orchestrator, proctree, testenv  # noqa: E402
-from ccbridge.macos import windows  # noqa: E402
-
-pytestmark = pytest.mark.skipif(not sys.platform.startswith("linux"), reason="`ccbridge test` runs on Linux only")
 
 
 @pytest.fixture
@@ -146,8 +143,6 @@ def dead_owner():
 
 def test_env_gone_cleanup_touches_nothing_else(w, monkeypatch, capsys):
     monkeypatch.setattr(orchestrator, "refuse_inside_worker", lambda: None)
-    monkeypatch.setattr(windows, "cleanup", lambda dry_run=False: {})
-    monkeypatch.setattr(windows, "report_lines", lambda rep, dry: [])
     testenv.state_dir()
     me = f"{os.getpid()}:{testenv.started(os.getpid())}"
     here = proctree.pid_space()                     # "" but in a suite with a private /tmp

@@ -26,7 +26,7 @@ What ccbridge does about it (`jobkill.sweep`):
 
 The gap that remains (it needs root or a kernel-tracked job id the standard library cannot set): a daemon that
 also changes its working directory out of the job's directory is not killed, only listed, and only when it was
-started while the job ran and is not under /System, /Library, /Applications, /usr or an .app bundle."""
+started while the job ran and is not under /usr or /sbin."""
 import json
 import os
 import subprocess
@@ -34,7 +34,7 @@ import time
 
 from . import jobunit, proctree
 
-SYSTEM = ("/System/", "/Library/", "/Applications/", "/usr/", "/sbin/", "/private/var/", "/opt/homebrew/Caskroom/")
+SYSTEM = ("/usr/", "/sbin/")
 OWN = ("-m ccbridge", "ccbridge.graphserver", "ccbridge _runner")
 
 
@@ -47,24 +47,9 @@ def epoch(lstart):
 
 
 def cwds(pids=None):
-    """-> {pid: cwd} of this user's processes (`lsof -d cwd`, Linux: /proc), {} when lsof fails."""
-    if proctree._linux():
-        from . import procenv
-        return procenv.cwds(pids or None)
-    cmd = ["lsof", "-a", "-d", "cwd", "-Fpn"] + (["-p", ",".join(map(str, pids))] if pids else
-                                                  ["-u", str(os.getuid())])
-    try:
-        out = subprocess.run(cmd, capture_output=True, text=True, errors="replace", timeout=20,
-                             stdin=subprocess.DEVNULL).stdout
-    except (OSError, subprocess.SubprocessError):
-        return {}
-    res, pid = {}, None
-    for ln in out.splitlines():
-        if ln.startswith("p") and ln[1:].isdigit():
-            pid = int(ln[1:])
-        elif ln.startswith("n") and pid is not None:
-            res[pid] = ln[1:]
-    return res
+    """-> {pid: cwd} of this user's processes (/proc)."""
+    from . import procenv
+    return procenv.cwds(pids or None)
 
 
 def orphans(since, adopter=None, meta=None, unsure=None):
@@ -135,7 +120,7 @@ def _seen(others, pid, table):
     Linux: its parent takes everybody's orphans (`procenv.adopters`) or that job's: the parent its runner has in the same
     `table`, or the recorded one. What is not known (a process missing in `table`, a job without both) counts as seen."""
     from . import procenv
-    parent = table[pid][0] if pid in table and proctree._linux() else None
+    parent = table[pid][0] if pid in table else None
     if parent in table and parent not in procenv.adopters({parent: (table[parent][0], " ".join((procenv.args(parent) or [()])[0]))}):
         takes = {d: {(m.get("adopter") or [None])[0], (table.get(m.get("runner_pid")) or [None])[0]} - {None}
                  for d, m in others.items()}
@@ -146,7 +131,7 @@ def _seen(others, pid, table):
 def _theirs(path, start, tags, mine, others, tag):
     """Linux: is a process in `path` another running job's to judge, though this job's rule by folder could claim it? The
     deepest job folder around it counts. Not when it is older than that job, or carries this job's kill tag."""
-    if not proctree._linux() or tag in tags:
+    if tag in tags:
         return False
     own = max([len(d) for d in mine if _inside(path, [d])], default=0)
     return any(len(d) > own and _inside(path, [d]) and (others[d] is None or (epoch(start) or 0) >= others[d])
@@ -154,9 +139,7 @@ def _theirs(path, start, tags, mine, others, tag):
 
 
 def _shed(pid, tag):
-    """May the directory rule kill `pid`? macOS: yes (its environment may be hidden). Linux: module docstring."""
-    if not proctree._linux():
-        return True
+    """May the directory rule kill `pid`? See the module docstring."""
     from . import procenv
     env = procenv.whole(pid)
     return env is not None and (not env or tag in proctree._var_tags(env))
@@ -232,7 +215,7 @@ def strays(dirs, since, spare=(), tag=None, spared=None, adopter=None, meta=None
             continue                                        # as above
         if ours and spared is not None:
             spared.append((pid, st, cmd[:200]))
-        if shed or (not cmd.startswith(SYSTEM) and ".app/" not in cmd.split(" ", 1)[0]):
+        if shed or not cmd.startswith(SYSTEM):
             listed.append((pid, st, cmd[:200]))
     return kill, listed
 
@@ -431,7 +414,6 @@ def summary(entries=None):
     left = unacked(entries, acked)
     if not left:
         return None
-    why = "" if proctree._linux() else " (outside the job's dir)"
-    return (f"WARNING: {len(left)} process(es) left after a job ended, not killed{why}"
+    return (f"WARNING: {len(left)} process(es) left after a job ended, not killed"
             + (f" [{problem}]" if problem else "") + ": `ccbridge stray list` shows them (pid, jobs, whether a job's "
             "kill tag ties them to it); `ccbridge stray ack PID...` marks yours")

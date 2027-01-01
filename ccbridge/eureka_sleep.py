@@ -125,7 +125,7 @@ def next_req(rp, pid, docs=None, now=None):
 # --- the items that wake ----------------------------------------------------------------------------------------
 def present(cfg, r, since=None):
     """({item key: line}, could everything be read?) of REQ `r` now: what its Eureka's watch would print. `since`: changes
-    of background runs after it count however old they are (the Mac slept meanwhile)."""
+    of background runs after it count however old they are (the machine slept meanwhile)."""
     from . import orch_board, orch_reqbg, orch_reqitems, resources, tasks
     rid, out, sure = r["id"], {}, True
     for item in orch_reqitems.eureka_items(cfg, "eureka", repoid_now.of(r)):
@@ -221,7 +221,7 @@ def wake(d, what, now=None):
 
 
 def parse_until(value, now):
-    """--until (ISO; without an offset: this Mac's time) -> epoch seconds."""
+    """--until (ISO; without an offset: this machine's time) -> epoch seconds."""
     from . import eureka_pane
     v = str(value).strip()
     v = v[:-1] + "+00:00" if v[-1:] in ("Z", "z") else v

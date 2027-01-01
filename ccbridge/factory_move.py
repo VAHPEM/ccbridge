@@ -32,8 +32,8 @@ SHARED = ("merge_queue", "merge_suite", "merge_timeout", "merge_shortlist", "mer
           "log_max_per_min", "log_max_day_bytes", "log_keep_days", "log_lint", "review_min_lines", "review_risk_paths", "approvals", "approvals_host", "small_max_lines", "small_max_files")
 FOR_ALL = ("merge_queue", "merge_suite", "box")          # what a further person's settings begin with
 FIXED = {"store": "on", "door": "on", "core": CORE, "core_run": corehome.RUN, "beacon_home": f"{HOME}/app/beacon", "beacon_python": "",
-         "beacon_runs": f"{HOME}/beacon-runs", "worktrees_dir": f"{HOME}/worktrees", "window": False, "notify": False, "term_notify": False,
-         "overview_notify": False, "token_audit": False, "recover_after_boot": False, "keep_awake": False}
+         "beacon_runs": f"{HOME}/beacon-runs", "worktrees_dir": f"{HOME}/worktrees", "term_notify": False,
+         "overview_notify": False, "token_audit": False, "recover_after_boot": False}
 
 
 def _at(step):

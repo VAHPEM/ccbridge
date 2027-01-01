@@ -40,7 +40,6 @@ class TestFinishRestartsBoard(TaskBase):
         p.start()
         self.addCleanup(p.stop)
         for target, name, kw in ((orch_finish, "refuse_inside_worker", {}),      # the suite may run in a worker
-                                 (orch_finish, "notify", {}),
                                  (graphserver, "PKG", {"new": self.repo / "ccbridge"})):
             q = mock.patch.object(target, name, **kw)
             q.start()

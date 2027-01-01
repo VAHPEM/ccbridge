@@ -16,7 +16,6 @@ from test_linux_autostart import LinuxBase
 
 from ccbridge import autostart_linux, config, jobunit, pane_scope, termsess
 
-pytestmark = pytest.mark.skipif(not sys.platform.startswith("linux"), reason="Linux only")
 # writes down what it was asked and what the held process was at that moment, then answers as the file `mode` says
 BUSCTL = r'''#!%s -IS
 import json, os, sys, time

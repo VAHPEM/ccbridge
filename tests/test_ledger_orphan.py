@@ -127,7 +127,7 @@ class TestLedgerOrphan(unittest.TestCase):
 
 
 # R2 F1: the verify daemonizes: a child in a session of its own forks a grandchild into yet another session and
-# exits at once, so the grandchild (a python, whose environment macOS shows) is re-parented to pid 1 BEFORE the
+# exits at once, so the grandchild (a python, whose environment can be read) is re-parented to pid 1 BEFORE the
 # timeout and no ppid walk can find it; only the kill tag in its inherited environment can
 DAEMONIZE = textwrap.dedent("""\
     import os, subprocess, sys, time
@@ -179,7 +179,7 @@ class TestLedgerOrphanR2(unittest.TestCase):
         self.assertFalse(_stat(stranger.pid).startswith("T"))
 
     def test_ledger_orphan_r2_f1_tags_nest_and_show_in_ps(self):
-        """A tagged child of a tagged process keeps both tags, and ps shows them (a python: macOS shows its env)."""
+        """A tagged child of a tagged process keeps both tags, and ps shows them."""
         from ccbridge import proctree
         a, b = proctree.new_tag(), proctree.new_tag()
         env = proctree.tagged_env(proctree.tagged_env(dict(os.environ), a), b)

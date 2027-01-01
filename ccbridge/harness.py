@@ -21,7 +21,7 @@ BLOCK = re.compile(rb"(?:^[ \t]*\r?\n)?^" + re.escape(BEGIN) + rb"(?:(?!" + re.e
 
 
 def left_out(path):
-    """True for a harness file (CLAUDE.md apart) or a beacon backup of a wired file. Case ignored, like APFS."""
+    """True for a harness file (CLAUDE.md apart) or a beacon backup of a wired file. Case ignored."""
     p, files = path.lower(), [f.lower() for f in WIRED_FILES + (SETUP_RECORD,)]
     return any(p.startswith(f + ".beacon-bak") for f in files) or (p in files and p != RULES_FILE.lower())
 

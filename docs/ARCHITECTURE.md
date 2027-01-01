@@ -15,7 +15,6 @@ the `orch_*` group module of its part (lifecycle `orch_tasks`, finish / abandon 
 run config `orch_plans`, plan decision markers `orch_decisions`, board / attention / tick `orch_board`, ledger review `orch_problems`; shared helpers
 `orch_base`) and is re-exported from `orchestrator.py`. The CLI calls the orchestrator as `orchestrator.X`. Keep
 every `ccbridge/*.py` under 450 lines: split a group module that grows past it.
-The parts that only a Mac runs are in `ccbridge/macos/` (same limit), described in `docs/macos/ARCHITECTURE.md`.
 
 ## Machine page
 
@@ -37,7 +36,7 @@ model's `sleep` awake / asleep / null; else a `command` to copy), `programs`. Se
   the lines of one lasting `nvidia-smi -l 1` once a second, begun by a request, ended 5 s after the last one; a request takes what is there.
   However the board ends, `nvidia-smi` ends with its next line (SIGPIPE: the board holds the pipe's only reading end).
   One that hangs is killed after 10 s and replaced only once it has ended (`Slot`): a driver that holds it never gathers more of them. Nothing goes to the
-  disk; these requests are not in `graph-server.log`. No `/proc` (a Mac): `{"live": false}`, a missing or silent source: null or no card,
+  disk; these requests are not in `graph-server.log`. No `/proc`: `{"live": false}`, a missing or silent source: null or no card,
   and the page shows Prometheus' number. `window.ccbLive` asks once a second while Home, Machine or the Terminal is shown and can be seen,
   and lays the reading over machine.json's document (`merge`; `card` joins the cards of both): the last 60 s of a line are live points, older
   ones Prometheus', so its answer moves nothing. A mark says "live"; 5 s without a reading: "not live since 21:12:03" (the cards alone:
@@ -115,8 +114,8 @@ Eureka pane, however it starts, `CLAUDE_CODE_NO_FLICKER=1` and `CLAUDE_CODE_SCRO
 - In a fullscreen pane the wheel, a click, and a press with Ctrl, Alt or Meta go to Claude Code; xterm's own scrollback
   stays empty. A plain left drag is the page's selection, as Shift+drag, and Claude Code gets no press, motion or release
   of it (it copies its own selection at a release). `web/term_select.js`, called by the adapter's `create()`:
-  - The press reaches xterm with the modifier that forces a selection (Shift; on a Mac Option, with
-    `macOptionClickForcesSelection` for that event). If nothing was selected, or the hand moved at most 3 px, press and
+  - The press reaches xterm with the modifier that forces a selection (Shift; Option in the client's
+    window on a Mac, with `macOptionClickForcesSelection` for that event). If nothing was selected, or the hand moved at most 3 px, press and
     release go to the program at the button's release, at the cell of the press. A drag away and back sends nothing. Of a
     double or triple click (a word, a line) the program gets the first click only, never the second or third.
   - Only the `copy` event writes the clipboard, with the text highlighted at the release (`held`), whatever was printed
@@ -140,15 +139,14 @@ Eureka pane, however it starts, `CLAUDE_CODE_NO_FLICKER=1` and `CLAUDE_CODE_SCRO
   fullscreen`; they use `tests/fake_fullscreen.py`, which sets the modes recorded from the real program.
 
 ### `ptyhost` (one pane's PTY host)
-Detached (double fork, own session, re-parented to launchd), reads and deletes spec.json, `spawn` = `os.forkpty`
+Detached (double fork, own session, re-parented to init), reads and deletes spec.json, `spawn` = `os.forkpty`
 (child: own session, the PTY as controlling terminal, size set, kill tag `proctree.TAG_VAR` in its env). One
 selector loop: master output -> the 256 KiB replay ring (`RING`) + every client's queue (a client 8 MiB behind is
 dropped); client frames: input (to the PTY, `IN_MAX` backlog), resize (TIOCSWINSZ + SIGWINCH to the foreground
 group), stop. The end: the child reaped (`reap`) -> what it wrote last is read -> `finish` writes replay.bin and
 state.json (`state` exited / stopped, `exit_code`), sends the exit frame, removes the socket. `stop` kills the
 child's tree (`proctree.kill_tree`), then waits up to 5 s for it, polling `waitpid(WNOHANG)` while `drain()` reads
-the master in bounded rounds: on macOS a killed child whose output fills the PTY stays in exit (`Es`) until the
-master is read, so without the drain a flooding child made stop take 5 s and record `exit_code` null
+the master in bounded rounds, so a flooding child cannot hold the stop up
 (`test_stop_flood_child_exits_promptly_with_exit_code`). SIGTERM = stop, its handler installed in `main` before the
 fork and the spawn (flag `TERM`, acted on by the loop: no orphan child); SIGHUP ignored. R1 hardening
 (`tests/test_term_r1_fixes.py`): the child also gets `HOST_TAG_VAR` (`CCBRIDGE_TERM_HOST_TAG`) = the host's kill
@@ -160,7 +158,7 @@ is the one it bound (never a newer host's socket).
 
 ### `termsess` (session manager)
 (repo key, pane) -> pane dir `~/.ccbridge/term/<sha256(key, pane)[:16]>/` (0700: `s` socket 0600, state.json,
-replay.bin, host.log); the socket path is checked against macOS's 104-byte limit. No state in memory: `status`
+replay.bin, host.log); the socket path is checked against a 104-byte limit. No state in memory: `status`
 asks the socket, else reads state.json (`running` / `stopped` / `exited` + `exit_code`; a dead host that wrote no
 end reads `exited`, null). `start` holds a per-pane thread lock and the pane dir's flock: a pane that answers (or
 whose host is still alive) is left alone (`fresh` ignored), else the command comes from `pane_command`, i.e.
@@ -309,7 +307,7 @@ does not get it. **Panes 1-6 and Eureka**: the two sync settings, `disableBundle
 `--disallowedTools` (`leanstart.pane_args`; Eureka's `AskUserQuestion` first in the same option); Monitor, SendMessage, Agent,
 TaskStop, web and MCP tools, `--plugin-dir` and `--chrome` stay. A real pane's first request after this change: measured by the
 orchestrator (before: 50,937 tokens, `docs/token-costs.md`). **Kept**: the synced plugins for `--allow-labhand`,
-`--untrusted`, a lab hold, Mast (reverse-engineering tools) and `--allow-mac` (desktop plugin); a tool in a job's
+`--untrusted`, a lab hold and Mast (reverse-engineering tools); a tool in a job's
 `allowed_tools`; `--chrome`. The token audit's worker is unchanged. No set holds a deny rule, a hook or a mode:
 `tests/test_lean_start.py` compares them per role. **beacon's setup** gets `--supervised` (beacon writes only the ledger's rules,
 the rest comes from the role's pack) when the beacon that runs names it in `setup-project --help`, the task's role has a pack and
@@ -627,7 +625,7 @@ commits' merge (review round 2, F1: no second set of file rules).
   shows each queue, the running batch (tasks, base, since, output) and the last results. A task with a result
   has left its batch: its owner may `merge enqueue` it again at once (`mergeq.in_batch`; review round 3).
 - **Lost runner**: a live runner holds `runner.lock`; `tick` / `watch` / `enqueue` start one for a queue with work
-  when the lock is free, and a recorded running batch (its runner killed, a Mac restart) goes back to the front and
+  when the lock is free, and a recorded running batch (its runner killed, a restart of the machine) goes back to the front and
   re-runs from the start. A second runner finds the lock held and exits.
 - **Pane restore first** (`mergeq_yield`, W5-T8): before a batch STARTS (a re-run lost batch too) the runner waits
   while this boot's pane restore has panes pending and not held, 30 s re-checks, at most
@@ -1137,12 +1135,12 @@ REQ-19 could not decide on existing data whether restarting long panes saves mon
 art for the app hold: BOINC's `<exclusive_app>`). Unlike Stop all it never touches a pane, a pane's own helpers (its
 `ccbridge watch`), the board or a VM, and it needs no Restart all.
 
-- **State.** `<home>/pause.json` (0600, one writer `pause.py`, atomic under `pause.lock`), so it survives a Mac and a
-  board restart. Missing or broken: free. `on` / `off` pass `refuse_inside_worker`; `status` is open.
+- **State.** `<home>/pause.json` (0600, one writer `pause.py`, atomic under `pause.lock`), so it survives a restart of the
+  machine and of the board. Missing or broken: free. `on` / `off` pass `refuse_inside_worker`; `status` is open.
 - **`wait`** (`cli_pause.py`): a running job is never stopped or frozen by a hold (a freeze would fire the tools'
   timeouts), so a worker's heavy script waits itself: `pause wait` returns 0 at once when nothing holds work (no output),
   else prints the hold's line once, looks every `LOOK_S` (10 s) and returns 0 when it is over; `--max-min N` gives up
-  with exit 3 (`--max-min`: a finite number >= 0, else exit 2). A Stop all in force is waited for like a pause. It keeps the hold's record up to date like any look (no pause on/off), so a worker may run it. It never exits 1: when it could not look (`pause.json` or its lock not writable, `config.json` broken, `ps` failed) it keeps waiting once a hold was seen (`pause.peek`: reads only), else says so once on stderr and returns 0 after 1 minute. `bin/ccbridge` sets `PYTHONSAFEPATH=ccbridge` (Python >= 3.11; 3.9 ignores it, so there a folder with its own `ccbridge/` or `json.py` still shadows the bridge) so `-m ccbridge` runs its own code; `__main__` removes it again, so no child inherits it. A task with `--hold` resources gets one sentence in its contract
+  with exit 3 (`--max-min`: a finite number >= 0, else exit 2). A Stop all in force is waited for like a pause. It keeps the hold's record up to date like any look (no pause on/off), so a worker may run it. It never exits 1: when it could not look (`pause.json` or its lock not writable, `config.json` broken, `ps` failed) it keeps waiting once a hold was seen (`pause.peek`: reads only), else says so once on stderr and returns 0 after 1 minute. `bin/ccbridge` sets `PYTHONSAFEPATH=ccbridge` so `-m ccbridge` runs its own code; `__main__` removes it again, so no child inherits it. A task with `--hold` resources gets one sentence in its contract
   (`contract.PAUSE_WAIT_RULE`: call it between two items, save progress after each); one without: byte-identical.
   `board` and `pause status` add "N running job(s) that hold gpu go(es) on" to the hold's line (`line_with_count`);
   `pause.line()` itself never has it, so `watch`'s one line per hold does not repeat when the count changes.
@@ -1164,7 +1162,7 @@ art for the app hold: BOINC's `<exclusive_app>`). Unlike Stop all it never touch
   30 s and starts once it ended, also through Restart all; a REQ run's half-done stop is completed first. `off` killed
   before the new job's runner started: that job did not run, the entry stays. Restart all killed midway: the pause takes
   an item off `stopall.json` before it starts it and once it lists it (`_drop`), so one item never starts from both.
-- **A cut session is no used session of its REQ.** ccbridge cut it (a pause, Stop all) or a Mac restart lost it, and its
+- **A cut session is no used session of its REQ.** ccbridge cut it (a pause, Stop all) or a restart of the machine lost it, and its
   session file has no result event: the REQ's `sessions` leave it out, its dollars count, so repeated pauses still end
   at the dollar limit. Only the session that ran at the cut; earlier ones of the job, a plain `ccbridge stop`, a crash, a
   kill from outside and normal ends count as ever. `jobtokens.mark_cut` writes `cut_session` `{file, usd, by, at}` (usd: what no
@@ -1218,8 +1216,7 @@ Every start path, and what it does while paused or held:
 ## REQ background runs
 
 What an Eureka must keep running past its turn (an experiment pipeline, its guard) is a ccbridge-owned run of its
-REQ, never a launchd job: a launchd job outlived `kill -9` (respawned), needed Stop all's launchd finder, and its
-`launchctl submit` waited for Ve to approve it inside the Eureka pane, so the Factory could not pause or resume it.
+REQ, which the Factory can pause and resume.
 
 - **Commands.** `ccbridge req bg start REQ --name N [--cwd D] -- ARGV...` (the REQ's own Eureka by process ancestry,
   `eureka_role.caller_role_owner`, while the REQ is `working`; prints pid and the stdout / stderr paths);
@@ -1245,12 +1242,11 @@ REQ, never a launchd job: a launchd job outlived `kill -9` (respawned), needed S
   -i`) keeps no link, so ARGV runs in a sandbox (the wrapper stays outside and writes the
   record), inherited and never left. The home's gate file `.reqbg-gate` cannot be read there (`reqbg_proc.confined`: EPERM =
   inside a run, refused by `refuse_inside_worker`; a stat, never a write). Fail closed: `start` / `resume` / Restart all
-  first try it (`reqbg_proc.preflight`); no sandbox, nothing runs (the wrapper exits 127 the same way). The limits of the
-  macOS profile: `docs/macos/ARCHITECTURE.md`.
-- **The sandbox on Linux** (`reqbg_bwrap`; `reqbg_proc.popen` / `preflight` / `confined` choose by `proctree._linux()`):
-  `/usr/bin/bwrap`, the same limits or stricter. **Files:** `/` read-only, then writable binds in the profile's order
+  first try it (`reqbg_proc.preflight`); no sandbox, nothing runs (the wrapper exits 127 the same way).
+- **The sandbox** (`reqbg_bwrap`):
+  `/usr/bin/bwrap`. **Files:** `/` read-only, then writable binds in this order
   (temp, users' homes closed again, `~/.cache`, ccbridge homes closed again, `scratch/` and `logs/`,
-  `scratch/orchestrator/` closed). Stricter: only the run's own home is writable, not also the default `~/.ccbridge`;
+  `scratch/orchestrator/` closed). Only the run's own home is writable, not also the default `~/.ccbridge`;
   `$TMPDIR` outside `/tmp` and `/var/tmp` is not honoured (the run's caller sets it) but unset. `term/` and `~/.ssh` lie
   under an empty folder with mode 0000, the gate file under `/dev/null` on a mount without devices (EACCES). bwrap can only
   cover what exists, so a start first makes a missing `term/`, `~/.ssh`, `~/.cache`, `scratch/orchestrator/`, `logs/`
@@ -1267,12 +1263,12 @@ REQ, never a launchd job: a launchd job outlived `kill -9` (respawned), needed S
   machine: refused): `socket()` only for IPv4, IPv6 and netlink; `socketpair()` only stream / seqpacket (a datagram pair can
   be pointed at another socket); io_uring (it opens sockets unseen by seccomp) and the kernel keyrings EPERM; 32-bit and x32
   calls kill the program. So what makes a unix socket for itself (Python's `multiprocessing.Manager`, a tmux of its own)
-  fails, as on macOS, where the connect does. Own pid namespace and `/proc` (no other process's environment, no signal to
+  fails. Own pid namespace and `/proc` (no other process's environment, no signal to
   one), IPC, UTS, cgroup; no capabilities, `no_new_privs` (sudo, pkexec, at, crontab gain nothing: `crontab` cannot open its
   own table), no further user namespaces (no nested bwrap, no Chrome sandbox). `/dev` is bwrap's small one plus the
-  compute nodes of the GPUs (`GPUS`; macOS allows Metal too; no `/dev/kvm`, no `card*`, no `nvidia-modeset`).
-  **Network:** as the macOS profile: TCP / UDP open, the machine's own namespace (Ollama on localhost). The board has no port, and a
-  run cannot see its socket or its login records. The macOS residual risks above hold here too.
+  compute nodes of the GPUs (`GPUS`; no `/dev/kvm`, no `card*`, no `nvidia-modeset`).
+  **Network:** TCP / UDP open, the machine's own namespace (Ollama on localhost). The board has no port, and a
+  run cannot see its socket or its login records.
   **Inside / outside:** `confined()` looks for the marker, which only root could make in the machine's own `/run`; it does
   not depend on any home the environment names.
   **Processes:** the recorded pid stays the wrapper, outside bwrap: wrapper -> bwrap -> bwrap (pid 1 of the namespace) ->
@@ -1282,7 +1278,7 @@ REQ, never a launchd job: a launchd job outlived `kill -9` (respawned), needed S
   a bwrap in the wrapper's session until none is left (also when the wrapper itself was killed before). No
   `--die-with-parent`: when ARGV ends, it would kill what `cmd &` left; now pid 1
   stays in the session until the last one is gone, so `_linger` waits also for a `setsid` child. No `--new-session`: ARGV would
-  leave the group; there is no terminal to protect. A program killed by signal N is recorded as exit 128 + N (macOS: -N).
+  leave the group; there is no terminal to protect. A program killed by signal N is recorded as exit 128 + N.
   **Fail closed:** `preflight` is a real tiny run that looks from inside whether the limits hold (`probe`: marker, `/run`,
   the home, `term/`, `~/.ssh`, the gate, unix sockets), so a bwrap that runs but confines nothing is refused as well;
   no bwrap or no user namespaces (Ubuntu: AppArmor's profile `bwrap-userns-restrict` allows them to `/usr/bin/bwrap`) is
@@ -1313,7 +1309,7 @@ REQ, never a launchd job: a launchd job outlived `kill -9` (respawned), needed S
   recorded the new command line and environment: `ps` shows `[python3]`, `environ` is empty (seen for up to 14 ms). And a child
   between its fork and its exec shows its parent's command line and environment. So:
   - `procenv.named` reads the missing command lines again, all of a table together, for at most 0.25 s; after that the row says
-    `(python3)`, "cannot be read" (as macOS does), never a kernel thread's name. It is in `proctree._ps` (so in `ps_table`, `job_linked`,
+    `(python3)`, "cannot be read", never a kernel thread's name. It is in `proctree._ps` (so in `ps_table`, `job_linked`,
     `_is_reqbg`, `jobkill`, `stopall_bg`, `stopall_merge`), `jobs._ps_rows(["-p", ...])`, `jobs._runner_in_ps` (`jobfind`),
     `jobstray.orphans` and `ptyhost.proc_info` (None there: cannot tell). The board's own `ps -A` does not wait: it only draws, and
     a check of one pid asks again. With nothing starting it costs 1 to 3 ms and no wait.
@@ -1325,9 +1321,8 @@ REQ, never a launchd job: a launchd job outlived `kill -9` (respawned), needed S
   - A record that says `running` without a pid is a start on its way (store on, for `STARTING_S`): Stop all, Pause and Restart all use
     `orch_reqbg.state_of`, so a pause stops it (it waits for that start) and Restart all does not start it twice.
   - Start times are compared as text, as before: two looks at one process gave the same text in 216,837 of 216,837 rows.
-  - No gap: `jobstop`, `stopall_merge`'s stop by `pid,ppid,pgid,stat` and `helper_stop` read no command line. macOS keeps its way; it is untested.
-- **Eureka pane.** The block `eureka-waiting` sends long runs here; `eureka_launch.launchd_deny` denies Bash `launchctl
-  submit|bootstrap|load` (`remove` / `list` stay, to clean old jobs up). The orchestrator (block `while-paused`)
+  - No gap: `jobstop`, `stopall_merge`'s stop by `pid,ppid,pgid,stat` and `helper_stop` read no command line.
+- **Eureka pane.** The block `eureka-waiting` sends long runs here. The orchestrator (block `while-paused`)
   pauses / resumes on Ve's word with `--ve-words`, never asking Ve to type into the Eureka pane.
 
 ## Short names (P3 · T2, S<n>, C<n>)
@@ -1353,7 +1348,7 @@ realpath'd, and for a further clone the first one's (`repoid.main`), so a rename
 `b/foo`) never share a counter or a ref (review R2 F1); its basename is display only. Counters (`Alloc`) are the
 highest number ever given + 1: plans per repo, tasks per plan / REQ / repo
 (no plan: `P0.T<n>`), reviews per implementation; entries are never removed, so nothing is reused (an abandoned plan
-or a dossier moved to the Trash keeps its number). It survives a board restart, a Mac restart and a repo rename (a file
+or a dossier moved to the Trash keeps its number). It survives a board restart, a restart of the machine and a repo rename (a file
 under the home, names by path + alias record).
 
 **Writers.** `allocate(t, want=None)` at creation: `create_plan` (after the dossier exists), `create_task` (after
@@ -1397,7 +1392,7 @@ entry); `plansOf` orders a repo's plans by `plan_order` (`tests/test_web_board_n
 
 CLAUDE.md states in short each invariant that holds for every change, `.claude/rules/<area>.md` those of one area; this is the full text, with names, seams and tests.
 
-- **Standard library only.** It runs under the Mac's plain `python3`. beacon is reached through its
+- **Standard library only.** It runs under plain `python3`, 3.12 or newer. beacon is reached through its
   own python (`ledgerio`, `beacon -m …`), never imported.
 - **The orchestrator acts as `orchestrator`, never as `human`.** Every write to a ledger goes through
   `ledgerio` with that actor, and every orchestrator decision is logged in the task's `decisions.md`.
@@ -1446,7 +1441,7 @@ CLAUDE.md states in short each invariant that holds for every change, `.claude/r
   pid, `-m ccbridge.ptyhost <dir>`, start time = `host_start`), and no process on the chain (host included) with a
   kill tag in its env other than that host's `tag`; our own `CCBRIDGE_KILL_TAG` may hold only that tag. A worker
   job's claude carries its job's tag, so a job started from a pane is refused even when its command drops the tag
-  from its own env; a real host carries none (`termsess.start` drops it) and is double-forked (parent launchd), so
+  from its own env; a real host carries none (`termsess.start` drops it) and is double-forked (parent init), so
   no worker job has one as an ancestor. Not covered: a process of the user that daemonizes a fake PTY host of its
   own (README: only `--mast` has an OS boundary). beacon's markers still refuse; `ledgerio.helper_env` /
   `run_check` strip the pane variables (`PANE_VARS`) from the helper's and a verify's env (tests
@@ -1459,10 +1454,10 @@ CLAUDE.md states in short each invariant that holds for every change, `.claude/r
   `eureka_pane` and `app dial` only, each refused to a worker. The page's CSP keeps scripts `'self'` only.
   A login renews on use (exp = now + 30 d, at most once per 24 h); never a `ttl` login, an expired or a revoked record, and a
   renewal never creates one (`termauth.renew`). It ends when its window closes, or with `term logout`.
-- **Repo delete only moves to the macOS Trash** (`termdelete`, `repo delete` and `POST /api/term/repos/delete`; its
+- **Repo delete only moves to the Trash** (`termdelete`, `repo delete` and `POST /api/term/repos/delete`; its
   task history too, and `repo forget` / `POST /api/term/repos/forget`: `termforget`, `os.rename` only, one Trash folder):
   never `rm` of a repo. Refusals (`termguard.path_refusal`, `termrepos.in_use`, known repos inside it) compare
-  identities ((st_dev, st_ino) of the path and its ancestors), not only strings (like any name check: APFS ignores
+  identities ((st_dev, st_ino) of the path and its ancestors), not only strings (a disk may ignore
   case), and `same_folder` checks the folder
   again right before the move (tests `tests/test_repo_delete.py`, `tests/test_repo_delete_r3.py`).
 - **One job per working tree** (`active_job_in`); a second task on a repo gets a worktree. Checked under the start lock
@@ -1507,11 +1502,7 @@ CLAUDE.md states in short each invariant that holds for every change, `.claude/r
   `test_arbiter_*`). Waiting alone is not a tick signal. Plans hold nothing.
   `task hold --clear` leaves lab access as it is, and lab tools without a lab hold still count (`claims`); `--clear --no-lab`
   gives the access back too (`orch_labback`).
-  `--allow-mac` (the labhand-mac server: this Mac's one mouse / keyboard / screen) always comes with the hold
-  `mac-desktop`: `create_task` adds it, `set_holds` never drops it while the task has `allow_mac`, and a bare `beacon --allow-mac` job takes it under the same lock (refused, not queued, when taken).
-  A start without `allow_mac` in a directory already wired with `labhand-mac` (a bare `beacon --allow-mac` job is never
-  torn down) is refused, for tasks and single jobs alike (`mac_leak`), so no worker gets Mac control without the hold
-  (tests `tests/test_allow_mac.py`: `test_allow_mac_*`, `test_allow_mac_prewired_*`). Scheduling only: a worker can still
+  Scheduling only: a worker can still
   call a lab tool it did not declare.
 - **Single writer per file** (job: CLI at creation then the runner; `runner.pid` CLI; `child.pid`
   runner). Writes are atomic (`write_json`); every read-modify-write of `task.json` / `meta.json` (`Task.update`,
@@ -1550,8 +1541,7 @@ CLAUDE.md states in short each invariant that holds for every change, `.claude/r
   fast-forward to that tested commit, after its gate (main still the base, no refusal, branches and worktrees as
   prepared, tree = tested tree); any failure leaves main unchanged and re-tests the rest (`RETESTS` in a row: the
   tasks fail). Tests `tests/test_merge_queue.py` (`mq`, `TestMQRound2`).
-- **Only ccbridge's own Terminal windows are closed**, and that never needs a permission (macOS): `docs/macos/ARCHITECTURE.md`.
-- **A ledger op that runs a verify command is never cut off before it**: `propose` gets the run's `verify_timeout` + a margin, never a fixed limit; a timeout names the op and the limit, never the bare "could not run beacon's python", and kills the helper, its process group, every descendant still linked by ppid (also one in a session / process group of its own: beacon runs the verify with `start_new_session`) and every process of this user whose environment carries the helper's kill tag, re-parented ones included; each identity-checked (pid + start time) before any kill, anything stopped and then dropped resumed, a reaped helper never signalled. Residual: a process that re-parented to pid 1 before the timeout AND whose environment is not visible (cleared it, or a platform binary such as `/bin/sh` / `/bin/sleep`, whose environment macOS hides from `ps -E`) is not found; pid reuse within lstart's one second is not told apart (tests `test_ledger_orphan_*`, `*_r2_f1/2/3_*`). Its advice names commands that exist (`ccbridge config TASK verify_timeout=…`, `ccbridge verify`).
+- **A ledger op that runs a verify command is never cut off before it**: `propose` gets the run's `verify_timeout` + a margin, never a fixed limit; a timeout names the op and the limit, never the bare "could not run beacon's python", and kills the helper, its process group, every descendant still linked by ppid (also one in a session / process group of its own: beacon runs the verify with `start_new_session`) and every process of this user whose environment carries the helper's kill tag, re-parented ones included; each identity-checked (pid + start time) before any kill, anything stopped and then dropped resumed, a reaped helper never signalled. Residual: a process that re-parented to pid 1 before the timeout AND whose environment is not visible (it cleared it) is not found; pid reuse within lstart's one second is not told apart (tests `test_ledger_orphan_*`, `*_r2_f1/2/3_*`). Its advice names commands that exist (`ccbridge config TASK verify_timeout=…`, `ccbridge verify`).
 - **A verify the orchestrator sets must fail on the current code**: `problem add --verify` / `problem set-verify` run it
   once first, as beacon will (`sh -c`, the run's own `Ledger.workdir()` asked through the helper, never ccbridge's recorded
   cwd; the run's `verify_timeout`, its process tree killed on timeout (`_kill_group`), output tail kept; `check_env`: a task
@@ -1610,7 +1600,7 @@ CLAUDE.md states in short each invariant that holds for every change, `.claude/r
 - **`ccbridge read -- X` gives no right the worker lacks.** X is a child: same user, sandbox, environment (plus the mark `CCBRIDGE_READ_TAG`), folder; ccbridge's own commands behind it are
   refused as before (ancestry and kill tag stay). Rules that judge the text of a Bash call, and how each sees X: settings files (project, user, Mast's `BYPASS`)
   and hooks (beacon's guard): `helper_judge` checks them before X starts; the rules given with `--settings` (`worker_sandbox`): each Bash rule begins with `*`, a
-  test holds that; the launch record: `launchlog.parse` looks behind the prefix; Eureka and Overview panes: `read` is not in their tables, so refused as a whole.
+  test holds that; Eureka and Overview panes: `read` is not in their tables, so refused as a whole.
   Not seen: `--settings` of a session ccbridge did not start, and a rule inside a script, which no rule sees without the prefix either. Tests `tests/test_helper_read.py`.
 
 ### Rules moved from CLAUDE.md
@@ -1627,10 +1617,9 @@ Once moved here word for word to keep CLAUDE.md small; each is now also in the `
   while something else ends with a line of its own; the board and Ve's notices do not know the table.
 - **Repo delete / forget only move to the Trash** (never `rm`; `termforget`: task history too); refusals compare
   (st_dev, st_ino); the folder rechecked before the move.
-- **Plugins**: stdlib, Python 3.9, loaded only from config `plugins`; a core API change bumps `API_VERSION`.
+- **Plugins**: stdlib, Python 3.12, loaded only from config `plugins`; a core API change bumps `API_VERSION`.
 - **A pane is `stopped` only once its host is gone**; a failed `ps` is "could not look", never "gone".
 - **A board view reading more of runs.json lists it in `shownNow`**, else delta polls leave it stale.
-- **Only ccbridge's own Terminal windows are closed**, once their job stopped, never by title.
 - **A ledger op running a verify is never cut off before it** (`propose`: `verify_timeout` + margin); a timeout names
   op and limit, kills the helper's tree, identity-checked.
 
@@ -1645,7 +1634,7 @@ The full short form of rules that `.claude/rules/` (or CLAUDE.md) states with le
   login renews on use; closing its window or `term logout` ends it.
 - **Resource locks derive from live jobs, never stored** (store on: rows of `holds` that go with the job's end, `store_holds`); EVERY job start checks under `resources.lock()` until its
   meta is written. Lock order: start lock, a file's own flock. Arbiter: plan priority, aging 30 min, FIFO inside a level
-  (`priority_rr`, `fifo`: opt-in). No job gets Mac control without the hold `mac-desktop` (`mac_leak`).
+  (`priority_rr`, `fifo`: opt-in).
 - **An orchestrator-set verify must fail on current code** (`problem add --verify` / `set-verify` / `task new`'s
   checklist run it first unless `--allow-passing`).
 - **Automatic actions** (`auto_round`, off by default) are claimed once under the task's flock and never accept or
@@ -1753,8 +1742,7 @@ Tests: `tests/test_accounts.py`, `tests/test_account_panes.py`, `tests/test_acco
   - Key: until `ccbridge apikey set` stores one; one `needs-ve` line in the log says so.
   - `ccbridge apikey set` and `ccbridge config api_billing=true` end every rest. A named `--billing api` is tried all the same, after a line
     that says what is known. `ccbridge apikey status`, the board and doctor show the rest in one sentence.
-  - On macOS (no relay) nothing of this happens: a refused job ends in an error, as before.
-- **What can still go over.** On Linux about one request. The relay lets a new one pass only while what is spent, the most that those
+- **What can still go over.** About one request. The relay lets a new one pass only while what is spent, the most that those
   under way can still cost and the most that it can cost itself fit under the ceiling; with none under way it passes as long as the
   ceiling is not reached. Computed, not measured, for Opus 5.6: a request on a cached context of 150k tokens with 16k tokens of answer
   costs about $0.35; one that writes 200k tokens of context anew and answers with 32k about $2.24. So a job goes over by at most about
@@ -1762,13 +1750,11 @@ Tests: `tests/test_accounts.py`, `tests/test_account_panes.py`, `tests/test_acco
   names its real input. Text with more tokens than that, a document given by its address, searches, an advisor or a compaction
   can cost more than was held for them; what they did cost counts from the answer on. The day passes its limit only when jobs reach
   their ceilings with no room left: at the defaults at most five at a time, so one dear request in each makes about $11 over $50.
-  Whatever a job went over counts against the next one's room. On macOS (no relay) every request begun before the guard's next look and
-  during the soft end comes on top, as many as there are.
-- **When a runner dies**, its guard is gone, so its child must not work on. On Linux the kernel sends the child SIGINT at that
+  Whatever a job went over counts against the next one's room.
+- **When a runner dies**, its guard is gone, so its child must not work on. The kernel sends the child SIGINT at that
   moment (`apiday.bound`, `PR_SET_PDEATHSIG`): it ends as at a stop. Whoever is still there is ended by the next `tick`, the step
   after a pause or the next job start (`end_orphans`: the child by recorded pid and start, the rest by the job's kill tag; SIGINT,
-  after 5 s SIGKILL). On Linux nothing new can be spent meanwhile: the relay ends with the runner, and every request under way with it.
-  On macOS (no such signal, no relay; untested) the child spends until that next look, which has no bound of its own.
+  after 5 s SIGKILL). Nothing new can be spent meanwhile: the relay ends with the runner, and every request under way with it.
 - A job stopped by hand in the seconds of its ceiling is a stopped job: continued, it starts again on the API with a new ceiling;
   the day limit still holds.
 - **Store on** the day's jobs are one question to the table (`of_days`): everybody's, a hidden task's and those of another machine too. No
@@ -1816,12 +1802,10 @@ runner; the worker has a token that ends with the job.
 
 ## Linux
 
-One check decides: `proctree._linux()`. What macOS answers through `ps -E`, `sysctl` and `lsof` comes from `/proc`
-(`procenv.py`, `bootinfo.py`; a process's start in a watch round: `watch_round._linux_start`, btime + start ticks, which is
+What a process is comes from `ps` and `/proc`
+(`procenv.py`, `bootinfo.py`; a process's start in a watch round: `watch_round.kernel_start`, btime + start ticks, which is
 how `ps` computes `lstart`). File times move in steps of 4-10 ms there, so an equal mtime alone does not say "unchanged"
-(`logread._sig`). A part that exists only on a Mac refuses in words or does nothing, never a traceback:
-the notice at a job's end (the runner), Terminal windows (`winstart`, `windows`),
-`caffeinate`, the Keychain (`billing`; `apikey` keeps the API key on Linux), launchd's jobs (`stopall_bg`), `--allow-mac`. A REQ background run is
+(`logread._sig`). A REQ background run is
 sandboxed by bubblewrap (`reqbg_bwrap`) and refused without it (fail closed). Delete and forget use the freedesktop.org home Trash (`termforget.linux_trash`:
 a rename, never copy and remove); `termguard` also refuses a folder that holds that Trash, and any folder directly
 under `/home`. An orphan's parent is pid 1 or the user's own `systemd --user` (`procenv.adopters`), which also is the
@@ -1839,13 +1823,12 @@ alone, never by the wall clock: Linux's `ps` shows a start up to a second early,
 end it. One it found but did not kill stays noted until it is killed or a `ps` that worked no longer shows it: it is tried again, and
 however the looks end (at most `LOOKS`; a look whose `ps` failed sees nothing) the log names it (`LEFT`, meta `stray`). A terminal or
 editor the user opened there stays; one under a system path gets only a line in the job's runner.log. The
-app's window starts without kill tags and session wiring (`deskapp.clean_env`). `doctor` marks the Mac's rows "Mac
-only" and names each missing piece with its command (`cli_admin.linux_rows`).
+app's window starts without kill tags and session wiring (`deskapp.clean_env`). `doctor` names each missing piece with its command (`cli_admin.linux_rows`).
 
 **The board's service** (`autostart_linux`). `autostart install` writes `~/.config/systemd/user/ccbridge-board.service` (0644,
 atomic), then `daemon-reload`, `enable`, `restart` (which waits for `serve`; a failure is exit 1). The unit runs `<this checkout>/bin/ccbridge
 serve` with PATH (`agent_path`), CCBRIDGE_HOME when set (resolved) and `CCBRIDGE_BOARD_UNIT`, the mark of the service's own run
-(`under_service`; XPC_SERVICE_NAME's part, taken out of the server's environment). The choice:
+(`under_service`, taken out of the server's environment). The choice:
 - `Type=oneshot` + `RemainAfterExit=yes`: `serve` detaches the server and exits. `simple` would count the service as ended
   then, `forking` would tie its state to the server's pid, which `ensure_server` owns. The control group stays the service's.
 - `KillMode=process`: a new session does not leave the control group, so the default (`control-group`) would kill the server
@@ -1927,7 +1910,7 @@ environment, folder, umask, session, output, files and the limit of open files (
   box off it can**, as any program of this user: `systemd-run --user` starts a program outside the job, which its stop does not find
   unless it kept the kill tag or works in the job's folder; and it can stop other units.
 `doctor` ("job units") says whether units are used, why not, and whether lingering is on. Tests: `tests/test_job_units.py` on a private
-`systemd --user` in a delegated scope of its own; skipped with a reason where there is none. Not yet seen: a real reboot; macOS untested.
+`systemd --user` in a delegated scope of its own; skipped with a reason where there is none. Not yet seen: a real reboot.
 
 **Notices** (`termnotify.notify_send`): `notify-send --app-name=ccbridge -- ccbridge TEXT`, only when it is on PATH and a session
 bus accepts a connection (`bus`: DBUS_SESSION_BUS_ADDRESS, else `$XDG_RUNTIME_DIR/bus`). TEXT has markup and backslashes
@@ -1939,8 +1922,6 @@ untracked ones only with a source file's ending; nothing named like a key, token
 `--platform linux/amd64` on an ARM64 machine is emulated: only there the image's `ps` leaves out the emulator's path, which
 else stands first in every command line (`tests/run_linux.Dockerfile`). x86-64 was run only so: the process, pane host,
 pane restart, board server and job tests (20 Dec 2026), not the whole suite and not on a real x86-64 machine.
-`mac_only("<the Mac part>")` (`tests/mac_only.py`) skips a test off macOS, with that part as the reason: only for a test
-that runs a Mac-only part for real; one that fakes the Mac's program runs everywhere under `mac_branch(<modules>)`.
 Tests of panes, the board, jobs, locks, git and the merge queue are never skipped. `run_sandbox` / `linux_sandbox`
 (`tests/run_sandbox.py`) skip a real background run on Linux only where bubblewrap cannot run, with its reason.
 Live on a Kali desktop (20 Dec 2026, ARM64 VM, Xfce on a virtual screen, not logged in at the screen, a real
@@ -1948,9 +1929,7 @@ Live on a Kali desktop (20 Dec 2026, ARM64 VM, Xfce on a virtual screen, not log
 job's end, by `stop` and by `stop-all --yes`; programs without a kill tag that were open in the repository (Firefox,
 Chromium, which overwrites its environment, mousepad, qterminal with its children) kept pid and start time through all
 three; `gio trash --restore` put a deleted repo back; a repo on a tmpfs was refused and unchanged. Not seen: a GitHub clone, a Claude login, a real x86-64 machine.
-Skipped in the container (20 Dec 2026, ARM64): REQ background runs, `sandbox-exec` (37); `--allow-mac`, labhand-mac (19); the
-LaunchAgent (9); Terminal windows (6); Finder's Locked flag (3); `osascript` (1); `sysctl kern.boottime` (1). Not Mac-only,
-but missing in the container: a disk that ignores case (22), Google Chrome (3), beacon's checkout (3), a file's birth
+Missing in the container (20 Dec 2026, ARM64): a disk that ignores case (22), Google Chrome (3), beacon's checkout (3), a file's birth
 time (1).
 
 ## The user's real screen beside the box
@@ -2035,7 +2014,7 @@ and it can change neither the server's code nor a step of a path to it (`exposed
 Two ways, the same tests (fake claude/beacon, needs git):
 - **Parallel (the fast one):** `python3 tests/run_parallel.py` (`-j N`, default the CPU count; `-v` lists each unit;
   pytest args after `--`). About 45 s: 386 tests in 44.2 s, 44.3 s and 44.5 s on 2026-11-22, three runs in a row,
-  measured on this Mac (macOS arm64, 10 cores) with `/usr/bin/time`, no other suite running (the runs themselves
+  measured on an ARM64 machine (10 cores) with `/usr/bin/time`, no other suite running (the runs themselves
   load it to ~10). Standard library only, pytest stays the engine, no xdist: a unit is a test class, one
   `python3 -m pytest` per unit with its own TMPDIR and no shared `.pytest_cache`; it exits 1 on any failure, error,
   crashed unit or test missing from a unit's report. Every test is parallel-safe (scratch homes, free ports, per-test
@@ -2059,7 +2038,7 @@ Two ways, the same tests (fake claude/beacon, needs git):
   one switches the user site off, so the plugins are not found and tests fail that should pass.
 - **Hermetic against what ccbridge / beacon set for their children**: `tests/conftest.py` (`tests/hermetic_env.py`) removes `CCBRIDGE_KILL_TAG`, every other `CCBRIDGE_*`, `BEACON_RUN` / `BEACON_WATCHDOG` / `CLAUDECODE`, `BEACON_CANDIDATE` / `BEACON_API_URL` / `BEACON_API_KEY(_FILE)`, the API keys and a beacon_home on PYTHONPATH before any test, so the suite passes as a verify or inside a worker (tests `tests/test_env_hermetic.py`: `test_env_hermetic_*`).
 - **Never what is installed on the machine**: the suite and its children run with a temporary HOME and without the
-  `XDG_*_HOME` variables (`hermetic_env.user_home`), so no test finds the real user's systemd unit, LaunchAgent or desktop files.
+  `XDG_*_HOME` variables (`hermetic_env.user_home`), so no test finds the real user's systemd unit or desktop files.
   `hermetic_env.LINKED` names what of the real home stays reachable (checkouts, Pythons); git's settings are copied
   (`tests/test_suite_hides_units.py`).
 - **Never the real homes**: config writes, pane state and Eureka state are refused under every home in
@@ -2079,7 +2058,7 @@ verifies run only related tests; the orchestrator runs the whole suite once, ser
 `task finish`. After changing stream parsing,
 the ledger helper or the beacon wiring, also run one real task on a scratch repo
 (`ccbridge task new …`, `tick --wait 170`, answer, finish) and read the digest. Say which targets
-you ran (macOS arm64 and/or Linux); never infer an untested one.
+you ran; never infer an untested one.
 
 ## Temporary folders
 /tmp is shared by every job and is often a tmpfs with a fixed number of inodes. When those are used up, every program on
@@ -2098,7 +2077,7 @@ the machine fails with "No space left on device". Two ways keep the tests from f
   `.ccb-owner` in the folder names the owner's pid, start time and pid namespace. Swept is only a folder of this user whose
   record comes from the sweeper's own pid namespace and whose process is gone (no such pid, or one that started at
   another time). REQ background runs share /tmp but not the pids, so each side leaves the other's folders alone. No
-  record, or no `/proc` (macOS): the owner is unknown, the folder stays.
+  record, or no `/proc`: the owner is unknown, the folder stays.
 - **pytest's own numbered folders are not used**: a killed run's lock counts for 3 days, and a number that was freed goes to
   the next run, so another process could remove a live run's folder.
 - A test that needs a folder outside `tmp_path` takes `tmp_owner.folder(prefix)` with a prefix of `PREFIXES`, and
@@ -2124,7 +2103,7 @@ IPC are private too (1 GB; not part of that measurement): the tests' PostgreSQL 
 - **No second one inside a private /tmp.** The sign (`suite_tmp.is_private`): /tmp is a mount of its own, belongs to this user, and nobody else may
   write to it. So bwrap makes it (the box, a suite around this one); a machine's is root's and 1777, a tmpfs too or not. The variable
   `CCBRIDGE_SUITE_TMP_STARTED` only tells the script that it was started from there; it does not reach the tests.
-- **Back to the shared one, one line on stderr:** not Linux (macOS: as before, untested), no bwrap, bwrap refused, a Python built without pidfd, or the tree, a plugin checkout, `TMPDIR`
+- **Back to the shared one, one line on stderr:** no bwrap, bwrap refused, a Python built without pidfd, or the tree, a plugin checkout, `TMPDIR`
   or the Python below /tmp, where the new mount would hide it.
 - **A start that fails** (Docker changes a mount meanwhile) is made again, 5 in all. The last step inside says that it stands and begins only at the
   parent's word; after that nothing is started twice, and the suite's exit code is the run's.

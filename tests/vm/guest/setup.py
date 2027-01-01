@@ -60,7 +60,7 @@ def repository(person, name):
 
 
 def settings(person, *repos):
-    d = {"person": person, "window": False, "notify": False, "term_notify": False, "token_audit": False, "ask_queue": "on", "keep_awake": False, "plugins": {},
+    d = {"person": person, "term_notify": False, "token_audit": False, "ask_queue": "on", "plugins": {},
          "next_step": "off", "max_parallel": 4, "beacon_home": f"{LIB}/beacon-home", "beacon_python": "/usr/bin/python3", "claude": "/usr/local/bin/claude",
          "merge_queue": {r: True for r in repos}, "merge_suite": {r: SUITES[r] for r in repos}}
     return [f"{k}={json.dumps(v)}" for k, v in d.items()]

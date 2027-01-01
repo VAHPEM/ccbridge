@@ -47,7 +47,6 @@ time.sleep(max(0, end - time.time()))
 SERVER = 'while read -r line; do /bin/sh -c "$line"; done\n'
 
 
-@unittest.skipUnless(sys.platform.startswith("linux"), "who holds the other end of a socket is asked of Linux")
 class TestAppChat(owner.Case):
     def app(self, how="", client="claude-desktop", server="desktop-commander"):
         """A running app -> the pid of its command server."""

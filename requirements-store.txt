@@ -1,5 +1,5 @@
 # The store's client (docs/design/STORE.md 6.3): `ccbridge store setup` installs it with pip --require-hashes into a folder of its own.
-# The hashes are PyPI's for the binary wheels of this version (Linux, macOS; Python 3.10 and newer).
+# The hashes are PyPI's for the binary wheels of this version (Linux and others; Python 3.12 and newer).
 psycopg2-binary==2.9.13 \
     --hash=sha256:0405dd4d97720e7ab177aa02e493f524907c4cb3c445ac173e2627948d3d0528 \
     --hash=sha256:0463c00f946517f3e69192a59e6601e023ff9de45ad0a875eda3d6b1bebeb7ce \

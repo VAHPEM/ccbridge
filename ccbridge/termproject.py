@@ -33,7 +33,6 @@ from . import termdelete, termguard, termrepos as tr
 
 KEY_MAX = 200
 NAMES_SHOWN = 5
-LOCKS = stat.UF_IMMUTABLE | stat.UF_APPEND                # Finder's "Locked" (uchg), append-only (uappnd)
 
 
 def key(path):
@@ -73,7 +72,7 @@ def _ours(cwd, aliases):
 
 
 def _shared(src, aliases, others):
-    """Another repo uses the key folder `src` too: a known one (by identity: APFS ignores case), or a folder ccbridge
+    """Another repo uses the key folder `src` too: a known one (by identity), or a folder ccbridge
     does not know that a transcript in `src` was started in. Only an existing folder counts: a finished task keeps the
     path it was made with, which may be this repo's own older name."""
     proj = src.parent
@@ -104,21 +103,8 @@ def _own_items(src, aliases, dest):
 class _Result:
     def __init__(self):
         self.done, self.kept, self.failed = 0, [], []
-        self.blocked, self.locked = [], []                   # not copied: its place is taken; copied with its lock
+        self.blocked = []                                    # not copied: its place is taken
         self.differ, self.updated = [], []                   # kept and not the same; a longer transcript took its place
-
-
-def _flags(st):
-    return getattr(st, "st_flags", 0)                        # Linux's stat has none: nothing there is locked so
-
-
-def _unlock(path):
-    """Clear `path`'s lock flags (a locked file can be neither linked nor removed). -> its flags when it had any."""
-    flags = _flags(os.lstat(path))
-    if flags & LOCKS:
-        os.chflags(path, flags & ~LOCKS)
-        return flags
-    return 0
 
 
 def _stamp(p):
@@ -147,13 +133,12 @@ def _whole_lines(p):
 
 
 def _outdated(a, b, rel):
-    """Is `b` an earlier state of the transcript `a`? Claude Code only appends to a transcript (memory is edited); a
-    locked `b` is left alone."""
+    """Is `b` an earlier state of the transcript `a`? Claude Code only appends to a transcript (memory is edited)."""
     if not rel.endswith(".jsonl") or rel.split(os.sep)[0] == "memory":
         return False
     try:
         sa, sb = os.lstat(a), os.lstat(b)
-        return stat.S_ISREG(sa.st_mode) and stat.S_ISREG(sb.st_mode) and not _flags(sb) & LOCKS and _prefix(b, a)
+        return stat.S_ISREG(sa.st_mode) and stat.S_ISREG(sb.st_mode) and _prefix(b, a)
     except OSError:                                          # unreadable: kept, and not known to be equal
         return False
 
@@ -161,16 +146,14 @@ def _outdated(a, b, rel):
 def _copy_file(a, b, over=False):
     """Copy `a` to the free name `b`: complete or not at all, never over a file made meanwhile (FileExistsError).
     `over`: replace the transcript `b`, if it still is the beginning of `a`'s copy and that ends with a whole line
-    (else FileExistsError).
-    -> True when `a` is locked (its copy then is too)."""
+    (else FileExistsError)."""
     if os.path.islink(a):
         os.symlink(os.readlink(a), b)
-        return False
+        return
     fd, tmp = tempfile.mkstemp(prefix=".ccbridge-", dir=os.path.dirname(b))
     try:
         os.close(fd)
-        shutil.copy2(a, tmp)                                 # copies the lock flags too
-        flags = _unlock(tmp)
+        shutil.copy2(a, tmp)
         if over:
             was = _stamp(b)
             if not _prefix(b, tmp) or not _whole_lines(tmp) or _stamp(b) != was:
@@ -180,11 +163,7 @@ def _copy_file(a, b, over=False):
             os.link(tmp, b)
     finally:
         if os.path.lexists(tmp):
-            _unlock(tmp)
             os.unlink(tmp)
-    if flags:
-        os.chflags(b, flags)
-    return bool(flags)
 
 
 def _real_dir(p):
@@ -226,12 +205,10 @@ def _copy_missing(a, b, res, rel):
             if made:
                 shutil.copystat(a, b)
         elif not os.path.lexists(b):
-            if _copy_file(a, b):
-                res.locked.append(rel)
+            _copy_file(a, b)
             res.done += 1
         elif _outdated(a, b, rel):
-            if _copy_file(a, b, over=True):
-                res.locked.append(rel)
+            _copy_file(a, b, over=True)
             res.updated.append(rel)
         else:
             _taken(a, b, res, rel)
@@ -257,7 +234,7 @@ def _snapshot(d):
 def _away_path(src):
     """A free place for the old key folder, where no path's key leads (keys hold no `.`): `.renamed-<time>/<old key>`,
     so that it keeps its name in the Trash. A link stays beside its old name: its target may be relative."""
-    for d in src.parent.glob(".renamed-*"):                  # emptied since: Finder moved the folder late
+    for d in src.parent.glob(".renamed-*"):                  # emptied since
         _rmdir(d)
     link, stamp = os.path.islink(src), f".renamed-{time.strftime('%Y%m%dT%H%M%SZ', time.gmtime())}"
     base = f"{src}{stamp}" if link else str(src.parent / stamp)
@@ -290,7 +267,6 @@ def _catch_up(away, dst, seen, res):
         res.kept = [n for n in res.kept if n not in late.updated]      # what the text says of a name: its last state
         res.kept += [n for n in late.differ if n not in res.kept]
         res.updated = [n for n in res.updated if n not in late.differ]
-        res.locked += [n for n in late.locked if n not in res.locked]
         res.updated += [n for n in late.updated if n not in res.updated]
         res.differ, res.failed, res.blocked = late.differ, late.failed, late.blocked
         if _snapshot(away) != now:
@@ -299,12 +275,12 @@ def _catch_up(away, dst, seen, res):
         return "what was written to it meanwhile could not be copied"
     if res.differ:
         return f"it has another version of {_names(sorted(res.differ))}"
-    return "it is a link" if os.path.islink(away) else None   # Finder may take the folder a link leads to
+    return "it is a link" if os.path.islink(away) else None
 
 
 def _put_away(src, dst, seen, res):
     """Take the old key folder, all of it now under the new key, off its key in one rename, and only then ask for the
-    Trash (`termdelete.trash`; Finder may take a minute, or act after its timeout): whatever happens meanwhile, the
+    Trash (`termdelete.trash`): whatever happens meanwhile, the
     folder is not under its key and the request names no live one. -> what happened."""
     away, asked = None, False
     try:
@@ -319,9 +295,9 @@ def _put_away(src, dst, seen, res):
             asked = True
             return f"the old folder is in the Trash: {termdelete.trash(away)}"
     except BaseException as e:  # noqa: BLE001 - Ctrl-C too: the text must say where the folder is
-        why = "Finder did not answer" if isinstance(e, termdelete.FinderTimeout) else f"{type(e).__name__}: {e}"
-        if asked and (isinstance(e, termdelete.FinderTimeout) or not isinstance(e, Exception)):
-            why += "; Finder may still move it: if it is not there, check the Trash"
+        why = f"{type(e).__name__}: {e}"
+        if asked and not isinstance(e, Exception):
+            why += "; if it is not there, check the Trash"
     finally:
         if away and os.path.dirname(away) != str(src.parent):
             _rmdir(os.path.dirname(away))                    # only when the folder is not in it (any more)
@@ -368,7 +344,7 @@ def _follow_one(src, dst, aliases, dest, others):
     for what, items in (("replaced by the old folder's longer copy", res.updated),
                         ("not overwritten", sorted(res.kept, key=lambda n: not n.startswith("memory"))),
                         ("not copied, a link or another kind of file is in its place", res.blocked),
-                        ("locked, the copy too", res.locked), ("FAILED", res.failed)):
+                        ("FAILED", res.failed)):
         if items:
             text += f"; {what}: {_names(items)}"
     return text, True

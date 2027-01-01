@@ -31,7 +31,7 @@ def run(tmp_path, by, job):
     h.mkdir()
     repo.mkdir()
     env = {k: v for k, v in os.environ.items() if not k.startswith(("BEACON", "CCBRIDGE", "CLAUDE"))}
-    env.update(CCBRIDGE_HOME=str(h), PYTHONPATH=store_cluster.ROOT, CCBRIDGE_NO_NOTIFY="1", CCBRIDGE_NO_WINDOW="1")
+    env.update(CCBRIDGE_HOME=str(h), PYTHONPATH=store_cluster.ROOT)
     p = subprocess.run([sys.executable, "-c", CODE, str(repo), by, job], env=env, cwd=str(repo), capture_output=True, text=True, timeout=100)
     assert p.returncode == 0, p.stdout[-1500:] + p.stderr[-1500:]
     return h, repo

@@ -133,7 +133,7 @@ class Repos:
             cur = cur or p
             if cur not in self.real:
                 try:
-                    self.real[cur] = true_case(os.path.realpath(cur))  # /var vs /private/var, Work vs work: one key
+                    self.real[cur] = os.path.realpath(cur)  # a link and its target: one key
                 except (OSError, ValueError):
                     self.real[cur] = os.path.normpath(cur)
             self.memo[k] = repoid.main(self.real[cur])      # all clones of a repository count as its first one
@@ -141,35 +141,6 @@ class Repos:
 
     def name(self, p, created=None):
         return repoid.name(self.key(p, created)) if p else ""
-
-
-def _getpath(p):
-    """The path as the file system spells it (macOS F_GETPATH), else None."""
-    import fcntl
-    try:
-        fd = os.open(p, os.O_RDONLY)
-    except OSError:
-        return None
-    try:
-        out = fcntl.fcntl(fd, getattr(fcntl, "F_GETPATH", 50), b"\0" * 1024)
-        return os.fsdecode(out.split(b"\0", 1)[0]) or None
-    except (OSError, ValueError):
-        return None
-    finally:
-        os.close(fd)
-
-
-def true_case(p):
-    """`p` in the case stored on disk (case-insensitive APFS: /x/work/foo -> /x/Work/Foo): the longest existing
-    prefix is canonicalised, a missing tail kept as given."""
-    head, tail = p, []
-    while head and head != os.path.dirname(head):
-        got = _getpath(head)
-        if got and os.path.normcase(got).lower() == os.path.normcase(head).lower():
-            return os.path.join(got, *reversed(tail)) if tail else got
-        head, base = os.path.dirname(head), os.path.basename(head)
-        tail.append(base)
-    return p
 
 
 def created_of(tid, d):

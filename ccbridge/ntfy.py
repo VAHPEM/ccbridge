@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
-"""ntfy push: the same short notices `termnotify` posts to macOS also go to `<ntfy_server>/<ntfy_topic>` (config; an
-empty topic is off). Only what the caller built leaves the Mac: a title, a text made of the repo folder's name, a pane
+"""ntfy push: the same short notices `termnotify` posts to the desktop also go to `<ntfy_server>/<ntfy_topic>` (config; an
+empty topic is off). Only what the caller built leaves the machine: a title, a text made of the repo folder's name, a pane
 number and a fixed phrase (never Claude's output, task text, code or secrets); no link: the board is the app's alone. The POST runs in a daemon thread (timeout `TIMEOUT` s): a slow or dead network never
 holds a round; a failure is printed at most once per `LOG_EVERY` s, never raised. Standard library only."""
 import atexit
@@ -16,7 +16,7 @@ from . import config
 
 TIMEOUT = 5.0
 LOG_EVERY = 60.0
-FALLBACK_CA = "/etc/ssl/cert.pem"       # macOS's CA list, for a Python (python.org build) that has none of its own
+FALLBACK_CA = "/etc/ssl/cert.pem"       # a CA list some systems keep there, for a Python that has none of its own
 _verify_paths = ssl.get_default_verify_paths    # tests replace it
 _last_log = [float("-inf")]
 _threads = []
@@ -66,7 +66,7 @@ def doctor_row():
         return None
     src = ca_source()
     if src is None:
-        return "WARN", "phone notices cannot leave the Mac: no CA list found (Python has none, " + FALLBACK_CA + " is missing)"
+        return "WARN", "phone notices cannot leave the machine: no CA list found (Python has none, " + FALLBACK_CA + " is missing)"
     return "OK", "phone notices verify against " + ("Python's CA list" if src == "default" else FALLBACK_CA)
 
 

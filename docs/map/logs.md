@@ -268,12 +268,12 @@
 - A signal to the whole group may end CMD before the loop looked: `end` handles it then.
 - The same signal within `AGAIN_S` is a repeat (`timeout` sends two), later it means now;
 - another signal is passed on too, within the grace of the first.
-- What CMD started: its descendants, and an orphan that was seen as one (every `LOOK_S`) or is younger than the call and carries the mark (`/proc/<pid>/environ`; macOS: `ps -E`) or holds CMD's output
+- What CMD started: its descendants, and an orphan that was seen as one (every `LOOK_S`) or is younger than the call and carries the mark (`/proc/<pid>/environ`) or holds CMD's output
   pipe (`/proc/<pid>/fd`).
 - One rule for all of them, by session, whether the parent lives or not (`_find`): in the session of `ccbridge read`, or in CMD's when CMD itself called setsid, it is ended;
 - one in another session was detached on purpose (the runner of a job that CMD started), gets no signal, goes on with its children there, and the answer names it (`spared`).
 - Nothing is lost by that: without the prefix a signal to the group or a Ctrl-C does not reach it either.
-- Exception: what holds CMD's output pipe is ended in any session, with its children in the same one (macOS has no `/proc`: spared there).
+- Exception: what holds CMD's output pipe is ended in any session, with its children in the same one.
 - The process group is no proof, a script's other commands share it.
 - The mark: `CCBRIDGE_READ_TAG=<random>`, the one variable that CMD's environment has more than the caller's;
 - not proctree's kill tag, by which ccbridge would take CMD for a worker's job.

@@ -66,11 +66,11 @@ def on_signal(signum, frame):
 
 def sweep(mark, rounds=50):
     """SIGKILL every process that names the folder `mark` in its command line or environment (each unit's TMPDIR is in
-    the run's folder, so whatever its tests started carries it, however far detached), and their descendants (macOS
-    shows no environment of a system program). Until none is left: a killed one's parent may have started another."""
+    the run's folder, so whatever its tests started carries it, however far detached), and their descendants.
+    Until none is left: a killed one's parent may have started another."""
     for _ in range(rounds):
         try:
-            out = subprocess.run(["ps", "-axEww" if sys.platform == "darwin" else "axeww", "-o",
+            out = subprocess.run(["ps", "axeww", "-o",
                                   "pid=,ppid=,stat=,command="], capture_output=True, text=True,
                                  errors="replace").stdout
         except OSError:

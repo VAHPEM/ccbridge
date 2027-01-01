@@ -94,7 +94,7 @@ def proc_info(pid, until=None):
     """-> (start time as `ps lstart`, command) of `pid`, or None: a host's identity (pane dir in argv + start)."""
     try:
         r, fix = proctree.steady(lambda: subprocess.run(
-            [proctree.PS, "-ww", "-o", "lstart=,command=", "-q" if sys.platform.startswith("linux") else "-p", str(int(pid))], stdin=subprocess.DEVNULL, text=True,  # `-q`: this process only (Linux); macOS has no `-q`
+            [proctree.PS, "-ww", "-o", "lstart=,command=", "-q", str(int(pid))], stdin=subprocess.DEVNULL, text=True,  # `-q`: this process only
             capture_output=True, errors="replace", timeout=proctree.ps_timeout(until), env=dict(proctree.PS_ENV)))
     except (OSError, subprocess.SubprocessError, ValueError):
         return None
@@ -330,8 +330,8 @@ class Host:
                 time.sleep(0.02)
 
     def drain(self, rounds=16):
-        """Read a bounded amount of pending PTY output (a killed child whose output fills the PTY stays stuck in
-        exit on macOS until the master is read). -> True when something was read."""
+        """Read a bounded amount of pending PTY output (a killed child whose output fills the PTY can stay stuck in
+        exit until the master is read). -> True when something was read."""
         got = False
         for _ in range(rounds):
             if self.master is None:

@@ -18,7 +18,6 @@ from test_store_tasks_core import on  # noqa: F401  (a fixture)
 from test_store_tasks_off import asked, poll  # noqa: F401  (`asked` is a fixture)
 
 from ccbridge import cli, cli_watch, config, jobs, jobtokens, otlp_usage, overview_feed, repoid, resources, store, store_jobs, store_tasks, tasks, termidle, traceon, watch_round
-from ccbridge.macos import keepawake
 
 OLD = """INSERT INTO jobs (id, task_id, kind, state, wants, host, cwd, spool_key, doc, result, person, created, claimed, ended)
 SELECT '20250101-' || lpad(i::text, 6, '0') || '-old', CASE WHEN i %% 10 = 0 THEN %s END, 'beacon', 'done', '{}', 'h', '/w/' || i, '\\x00',
@@ -72,7 +71,7 @@ def looks(fn):
 
 ROUNDS = {"board": lambda a: poll(a, "board")[0], "tick": tick, "watch": watch_once,
           "quiet repos": looks(termidle.Work), "slots": looks(jobs.active_jobs), "holds": looks(resources.holders),
-          "sleep": looks(keepawake.busy), "queue order": looks(lambda: resources.owner_last_starts({t.id: t.data for t in tasks.all_tasks()})),
+          "queue order": looks(lambda: resources.owner_last_starts({t.id: t.data for t in tasks.all_tasks()})),
           "news": looks(lambda: overview_feed.job_events(time.time() - 3600, set()))}
 
 
@@ -168,7 +167,7 @@ BOTH = {"jobs", "boardrows", "termback", "termforget", "termidle", "termpoll", "
 
 def test_store_jobs_read_nobody_else_reads_a_jobs_record_from_its_files():
     found, src = {}, config.repo_root() / "ccbridge"
-    for p in sorted([*src.glob("*.py"), *src.glob("macos/*.py")]):
+    for p in sorted(src.glob("*.py")):
         code = re.sub(r'""".*?"""', "", p.read_text(encoding="utf-8"), flags=re.S)
         for ln in code.splitlines():
             ln = re.sub(r"\s#.*", "", ln)

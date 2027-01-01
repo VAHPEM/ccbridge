@@ -6,7 +6,7 @@ import pytest
 
 from ccbridge import config
 
-KEYS = ("CCBRIDGE_NO_WINDOW", "CCBRIDGE_NO_NOTIFY", "CCBRIDGE_MAX_PARALLEL")
+KEYS = ("CCBRIDGE_MAX_PARALLEL",)
 
 
 def _base_load():
@@ -15,10 +15,6 @@ def _base_load():
     for var, key in config._ENV.items():
         if os.environ.get(var):
             cfg[key] = os.environ[var]
-    if os.environ.get("CCBRIDGE_NO_WINDOW"):
-        cfg["window"] = False
-    if os.environ.get("CCBRIDGE_NO_NOTIFY"):
-        cfg["notify"] = False
     if os.environ.get("CCBRIDGE_MAX_PARALLEL"):
         cfg["max_parallel"] = os.environ["CCBRIDGE_MAX_PARALLEL"]
     return config.validate(cfg)
@@ -39,8 +35,7 @@ def env(tmp_path, monkeypatch):
     return monkeypatch
 
 
-VALUES = {"CCBRIDGE_NO_WINDOW": ["1", "0", "no", ""], "CCBRIDGE_NO_NOTIFY": ["1", "0", "no", ""],
-          "CCBRIDGE_MAX_PARALLEL": ["5", "0", "abc", ""]}
+VALUES = {"CCBRIDGE_MAX_PARALLEL": ["5", "0", "abc", ""]}
 
 
 @pytest.mark.parametrize("var,val", [(k, v) for k, vs in VALUES.items() for v in vs] + [(None, None)])
@@ -51,11 +46,11 @@ def test_env_key_same_as_base(env, var, val):
 
 
 def test_env_keys_all_set_and_effective(env):
-    for k, v in zip(KEYS, ("1", "1", "5")):
+    for k, v in zip(KEYS, ("5",)):
         env.setenv(k, v)
     cfg = config.load()
     assert cfg == _base_load()
-    assert (cfg["window"], cfg["notify"], cfg["max_parallel"]) == (False, False, 5)
+    assert cfg["max_parallel"] == 5
 
 
 def test_env_keys_invalid_refused_like_base(env):
@@ -72,3 +67,14 @@ def test_config_keys_of_the_port_and_the_phone_are_read_and_ignored(env, tmp_pat
         env.setenv("CCBRIDGE_GRAPH_PORT", "9000")
         assert config.load() == plain
     assert not {"graph_port", "remote_host"} & set(config.DEFAULTS)
+
+
+def test_removed_key_is_ignored_with_one_line(env, tmp_path, capsys):
+    (tmp_path / "home").mkdir()
+    (tmp_path / "home" / "config.json").write_text('{"window": true, "keep_awake": false, "max_parallel": 4}', encoding="utf-8")
+    env.setattr(config, "_TOLD", [])
+    cfg = config.load()
+    config.load()
+    err = capsys.readouterr().err
+    assert cfg["max_parallel"] == 4 and not {"window", "keep_awake"} & set(cfg)
+    assert err.count("\n") == 1 and "ignored: keep_awake, window" in err

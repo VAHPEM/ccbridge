@@ -6,7 +6,7 @@ Every process a test starts inherits `PYTEST_CCBRIDGE_RUN` (a value of this run 
 carry the run's value get `GRACE` seconds to end by themselves (a watch notices within its interval that its starter is
 gone). One that stays is killed, the run fails, and an `ERROR <test id>` line names the test that started it (the merge
 queue reads those lines). Not seen: a process started with an environment built from nothing (`term_guard` finds pane
-hosts by their folder). macOS: there is no `/proc`, nothing is checked."""
+hosts by their folder). Without `/proc` nothing is checked."""
 import os
 import re
 import secrets

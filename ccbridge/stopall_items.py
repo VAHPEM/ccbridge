@@ -6,7 +6,7 @@ import json
 
 from . import brake_people
 
-KINDS = ("jobs", "panes", "merge", "vms", "bg")       # bg: detached background work (`stopall_bg`)
+KINDS = ("jobs", "panes", "merge", "bg")       # bg: detached background work (`stopall_bg`)
 
 
 def _empty():
@@ -38,8 +38,8 @@ def _seq(d):
 def _ident(x):
     if isinstance(x, str) or not isinstance(x, dict):
         return x
-    if x.get("kind") in ("launchd", "proc"):       # background work: its launchd label, else pid + start
-        return ("bg", x.get("label") if x["kind"] == "launchd" else f"{x.get('pid')}:{x.get('start')}")
+    if x.get("kind") == "proc":                    # background work: pid + start
+        return ("bg", f"{x.get('pid')}:{x.get('start')}")
     if x.get("job"):
         return x["job"]
     if "batch" in x:                               # a merge queue: by its name (a plan entry has no batch)

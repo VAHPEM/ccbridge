@@ -10,7 +10,7 @@ from unittest import mock
 sys.path[:0] = [os.path.dirname(os.path.dirname(os.path.abspath(__file__))), os.path.dirname(os.path.abspath(__file__))]
 
 import tmp_owner  # noqa: E402
-from ccbridge import boardsock, deskapp, deskapp_win, proctree  # noqa: E402
+from ccbridge import boardsock, deskapp, deskapp_win  # noqa: E402
 
 ENSURE = deskapp.ensure_board            # with its real arguments also when a test opens two windows
 FULL, MAX, CTRL, SHIFT, F11, F5, BACK = 16, 4, 4, 1, 0xffc8, 0xffc2, 0xff08
@@ -28,7 +28,6 @@ class Case(unittest.TestCase):
         env = {k: v for k, v in os.environ.items() if not k.startswith("XDG_")}
         env.update(HOME=str(self.home), CCBRIDGE_HOME=str(self.tmp / "cc"))
         self.patch(mock.patch.dict(os.environ, env, clear=True))
-        self.patch(mock.patch.object(proctree, "_linux", lambda: True))
 
     def patch(self, p):
         self.addCleanup(p.stop)

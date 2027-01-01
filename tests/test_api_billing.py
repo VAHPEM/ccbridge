@@ -1,10 +1,10 @@
 # -*- coding: utf-8 -*-
-"""API billing (`ccbridge/billing.py`): with a FAKE `security` (CCBRIDGE_TEST_SECURITY; never the real Keychain, never
-the real `security`, never a real claude) a worker / Eureka child whose billing is api gets the Keychain read command
-as `apiKeyHelper` in its --settings (P59 T2), the key in no env; it is in no file, log, output or board document; a
-missing key falls back to the subscription with
-the reason recorded; untrusted / Mast / Chrome work and panes 0-6 never get it; the orchestrator's per-task choice.
+"""API billing (`ccbridge/billing.py`) with a FAKE `systemd-creds` (never the real one, never a real claude): a job
+whose billing is api gets its relay's token as `apiKeyHelper` in its --settings, an Eureka pane the decrypt command, the
+key in no env; it is in no file, log, output or board document; a missing key falls back to the subscription with the
+reason recorded; untrusted / Mast / Chrome work and panes 0-6 never get it; the orchestrator's per-task choice.
 `test_api_billing_env_*`: P1 (the key's path); `test_api_billing_choice_*`: P2 (choice, refusals, views)."""
+import base64
 import contextlib
 import io
 import json
@@ -19,9 +19,8 @@ from unittest import mock
 TESTS = Path(__file__).resolve().parent
 sys.path.insert(0, str(TESTS.parent))
 sys.path.insert(0, str(TESTS))
-from ccbridge import (billing, cli_admin, cli_parser, cli_review, cli_tasks, config, jobs, orch_board,  # noqa: E402
+from ccbridge import (apikey, billing, cli_admin, cli_parser, cli_review, cli_tasks, config, jobs, orch_board,  # noqa: E402
                       orch_tasks, ptyhost, runner, tasks, termlaunch, termsess, webruns)
-from mac_only import mac_branch  # noqa: E402
 import tmp_owner  # noqa: E402
 from model_args import named  # noqa: E402
 from term_helpers import TermBase, key_of, wait_until  # noqa: E402
@@ -31,15 +30,43 @@ from test_eureka_pane import REAL_PANE_COMMAND, FakeMixin  # noqa: E402
 KEY = "sk-ant-api03-FAKE-billing-test-key-7f3a9c"
 
 
-def fake_security(d, present=True):
-    """A stand-in for /usr/bin/security: prints KEY for `find-generic-password -s ccbridge-anthropic-api -w`, or
-    fails like a missing item (exit 44)."""
-    p = Path(d) / ("security-ok" if present else "security-missing")
-    body = (f'[ "$1 $2 $3 $4" = "find-generic-password -s {billing.SERVICE} -w" ] || exit 2\necho "{KEY}"\n'
-            if present else 'echo "security: The specified item could not be found in the keychain." >&2\nexit 44\n')
-    p.write_text("#!/bin/sh\n" + body)
+# encrypt: a mark and the text in base64, backwards; decrypt: only a text with that mark. Every call: argv and env names.
+FAKE = """#!%s
+import base64, json, os, sys
+a = sys.argv[1:]
+with open(%r, "a") as f:
+    f.write(json.dumps({"argv": a, "env": dict(os.environ)}) + "\\n")
+if a == ["--version"]:
+    print("systemd %s (fake)")
+    raise SystemExit
+assert a[:2] == ["--user", "--name=ccbridge-anthropic-api"] and a[-1] == "-", "wrong call"
+text = sys.stdin.read() if a[3] == "-" else open(a[3]).read()
+if a[2] == "encrypt" and a[3] == "-":
+    print("FAKE" + base64.b64encode(text.encode()).decode()[::-1])
+elif a[2] == "decrypt" and text.startswith("FAKE"):
+    sys.stdout.write(base64.b64decode(text.strip()[4:][::-1]).decode())
+else:
+    sys.stderr.write("bad credential " + text)
+    raise SystemExit(1)
+"""
+
+
+def fake_creds(d, version="259", body=None):
+    p = Path(d) / f"creds-{version}"
+    p.write_text(body or FAKE % (sys.executable, str(Path(d) / "calls.jsonl"), version))
     p.chmod(p.stat().st_mode | stat.S_IXUSR)
     return str(p)
+
+
+def fake_key(d, present=True, home=None):
+    """The environment with a fake `systemd-creds`, and KEY stored in ccbridge's home (`present`), or no stored key."""
+    tool, file = fake_creds(d), Path(home or config.home()) / f"{apikey.NAME}.cred"
+    if present:
+        file.parent.mkdir(parents=True, exist_ok=True)
+        file.write_text("FAKE" + base64.b64encode(KEY.encode()).decode()[::-1])
+    elif file.exists():
+        file.unlink()
+    return {apikey.TEST_CREDS: tool}
 
 
 def files_with_key(*roots):
@@ -62,7 +89,7 @@ class TestApiBillingEnvRun(RunBase):
 
     def run_job(self, *extra, sec=True, env=None):
         log = self.tmp / f"env-{time.time_ns()}.jsonl"
-        e = {"FAKE_CLAUDE_ENV": str(log), billing.TEST_SECURITY: fake_security(self.tmp, sec), **(env or {})}
+        e = {"FAKE_CLAUDE_ENV": str(log), **fake_key(self.tmp, sec), **(env or {})}
         p = self.cc_done("run", "--cwd", str(self.project), "--prompt", "x", *extra, extra_env=e)
         names = json.loads(log.read_text().splitlines()[-1])["names"]
         return p, jobs.resolve(), names
@@ -74,19 +101,18 @@ class TestApiBillingEnvRun(RunBase):
 
     def assert_helper(self, names, on):
         """P59 T2: never the key or the scrub in the env (the scrub forced permission mode default: no tool in a -p
-        job); billing api with a key: the Keychain read command as `apiKeyHelper` in the settings it got."""
+        job); billing api with a key: its relay's token as `apiKeyHelper` in the settings it got."""
         self.assertNotIn(billing.KEY_VAR, names)
         self.assertNotIn(billing.SCRUB_VAR, names)
         settings = self.settings()
         if on:
-            self.assertEqual(settings.get("apiKeyHelper"), billing.key_helper())
-            self.assertIn(f"find-generic-password -s {billing.SERVICE} -w", settings["apiKeyHelper"])
+            self.assertRegex(settings.get("apiKeyHelper"), "^cat .*/token'?$")
             self.assertIn("deny", settings["permissions"])          # the worker settings it always had, kept
         else:
             self.assertNotIn("apiKeyHelper", settings)
 
     def test_api_billing_bare_job_uses_helper(self):
-        with mock.patch.dict(os.environ, {billing.TEST_SECURITY: fake_security(self.tmp)}):
+        with mock.patch.dict(os.environ, fake_key(self.tmp)):
             p, job, names = self.run_job("--billing", "api", env={"ANTHROPIC_API_KEY": "sk-inherited"})
             self.assert_helper(names, True)
         argv = json.loads(self.args_log.read_text().splitlines()[-1])
@@ -101,7 +127,7 @@ class TestApiBillingEnvRun(RunBase):
 
     def test_api_billing_env_run_gets_the_key_only_when_api(self):
         p, job, names = self.run_job("--billing", "api")
-        with mock.patch.dict(os.environ, {billing.TEST_SECURITY: fake_security(self.tmp)}):
+        with mock.patch.dict(os.environ, fake_key(self.tmp)):
             self.assert_helper(names, True)
         self.assertEqual((job.meta["billing"], job.meta["billing_why"]), ("api", "job"))
         self.assertEqual(job.status(), "done")
@@ -119,7 +145,7 @@ class TestApiBillingEnvRun(RunBase):
         self.assertNotIn(KEY, (self.tmp / "claude-args.jsonl").read_text())       # argv: never
         self.assertNotIn(KEY, json.dumps(job.meta))
         outs = [p.stdout + p.stderr]
-        e = {billing.TEST_SECURITY: fake_security(self.tmp)}
+        e = {**fake_key(self.tmp)}
         for args in (("status", job.id), ("result", job.id), ("board",), ("list",)):
             r = self.cc(*args, check=False, extra_env=e)
             outs.append(r.stdout + r.stderr)
@@ -138,7 +164,7 @@ class TestApiBillingEnvRun(RunBase):
         self.configure("api_billing=true")
         self.assertIs(json.loads((self.home / "config.json").read_text())["api_billing"], True)
         _p, job, names = self.run_job()
-        with mock.patch.dict(os.environ, {billing.TEST_SECURITY: fake_security(self.tmp)}):
+        with mock.patch.dict(os.environ, fake_key(self.tmp)):
             self.assert_helper(names, True)
         self.assertEqual((job.meta["billing"], job.meta["billing_why"]), ("api", "config"))
         self.configure("api_billing=false")
@@ -150,11 +176,11 @@ class TestApiBillingEnvRun(RunBase):
         """Restart all / the recover pass resume a bare job via an internal Namespace (no `billing` attribute
         before the fix: refused). The resumed job keeps the parent's own --billing api choice."""
         from ccbridge import stopall_parts
-        sec = fake_security(self.tmp)
+        sec = fake_key(self.tmp)
         _p, parent, _n = self.run_job("--billing", "api")
         self.assertTrue(parent.meta.get("session_id"))
         log = self.tmp / "env-resume.jsonl"
-        with mock.patch.dict(os.environ, dict(self.env, FAKE_CLAUDE_ENV=str(log), **{billing.TEST_SECURITY: sec})):
+        with mock.patch.dict(os.environ, dict(self.env, FAKE_CLAUDE_ENV=str(log), **sec)):
             self.assertEqual(stopall_parts._resume_bare(parent)[0], "started")
             child = [x for x in jobs.all_jobs() if x.meta.get("parent") == parent.id][-1]
             self.assertTrue(wait_until(lambda: child.status() not in jobs.ACTIVE, 30))
@@ -167,24 +193,17 @@ class TestApiBillingEnvUnit(unittest.TestCase):
         self.tmp = tmp_owner.TemporaryDirectory()
         self.d = self.tmp.name
         p = mock.patch.dict(os.environ, {"CCBRIDGE_HOME": os.path.join(self.d, "h"),
-                                         billing.TEST_SECURITY: fake_security(self.d)})
+                                         **fake_key(self.d, home=Path(self.d) / "h")})
         p.start()
         self.addCleanup(p.stop)
         self.addCleanup(self.tmp.cleanup)
 
-    def test_api_billing_env_reader_calls_security_find_generic_password(self):
-        self.assertEqual(billing.SECURITY, "/usr/bin/security")
+    def test_api_billing_env_reader(self):
         self.assertEqual(billing.read_key(), KEY)
-        with mock.patch.object(billing.subprocess, "run") as run:
-            run.return_value = mock.Mock(returncode=0, stdout=KEY + "\n")
-            with mock.patch.dict(os.environ, {billing.TEST_SECURITY: ""}):
-                self.assertEqual(billing.read_key(), KEY)
-        self.assertEqual(run.call_args.args[0], ["/usr/bin/security", "find-generic-password", "-s",
-                                                 "ccbridge-anthropic-api", "-w"])
-        for bad in (mock.Mock(returncode=44, stdout=""), mock.Mock(returncode=0, stdout="  \n")):
-            with mock.patch.object(billing.subprocess, "run", return_value=bad):
+        for bad in (mock.Mock(returncode=1, stdout=""), mock.Mock(returncode=0, stdout="  \n")):
+            with mock.patch.object(apikey.subprocess, "run", return_value=bad):
                 self.assertIsNone(billing.read_key())
-        with mock.patch.object(billing.subprocess, "run", side_effect=OSError("no security")):
+        with mock.patch.object(apikey.subprocess, "run", side_effect=OSError("no systemd-creds")):
             self.assertIsNone(billing.read_key())
         self.assertFalse(hasattr(billing, "child_key"))     # P59 T2: no code path puts the key into an env
 
@@ -211,15 +230,15 @@ class TestApiBillingEnvUnit(unittest.TestCase):
         jd.mkdir()
         job = jobs.Job(jd)
         jobs.write_json(jd / "meta.json", {"billing": "api", "billing_why": "task"})
-        with mock.patch.dict(os.environ, {billing.TEST_SECURITY: fake_security(self.d, False)}):
-            meta = billing.helper_meta(job, job.meta, {})
+        with mock.patch.dict(os.environ, fake_key(self.d, False)):
+            meta = billing.helper_meta(job, job.meta, {"cfg": config.load()})
         self.assertNotIn("api_key_helper", meta)
         self.assertEqual(job.meta["billing"], "subscription")
         self.assertEqual(job.meta["billing_why"], billing.MISSING)
 
     def check_env_beacon_supervisor_never_gets_the_key(self):
         """F1: a beacon-kind job's child is beacon's `watch` supervisor (lighthouse, notify_cmd): it never gets the key;
-        Claude Code gets the Keychain read command as `apiKeyHelper` in its --settings (the command, never the key)."""
+        Claude Code gets the relay's token as `apiKeyHelper` in its --settings (the command, never the key)."""
         out = Path(self.d) / "sup.json"
         bpy = Path(self.d) / "fake-beacon-python"
         bpy.write_text("#!/bin/sh\n/usr/bin/python3 -c 'import os,json,sys; json.dump({\"argv\": sys.argv[1:], "
@@ -232,8 +251,11 @@ class TestApiBillingEnvUnit(unittest.TestCase):
                                                "beacon_python": str(bpy), "beacon_home": self.d,
                                                "beacon_run": str(Path(self.d) / "run"), "cwd": self.d})
             job = jobs.Job(jd)
-            with mock.patch.dict(os.environ, {billing.TEST_SECURITY: fake_security(self.d, present)}):
-                meta, want = billing.helper_meta(job, job.meta, {}), billing.key_helper()
+            with mock.patch.dict(os.environ, fake_key(self.d, present)):
+                api = {"cfg": config.load()}
+                meta = billing.helper_meta(job, job.meta, api)
+                if api.get("api"):
+                    self.addCleanup(api["api"].stop)
                 cmd = runner.beacon_command(meta, None, config.load())
                 state = {"tag": None}
                 with open(Path(self.d) / "err", "w") as err:
@@ -248,8 +270,7 @@ class TestApiBillingEnvUnit(unittest.TestCase):
             self.assertNotIn(KEY, json.dumps(r))
             settings = json.loads(r["argv"][r["argv"].index("--settings") + 1])
             if present:
-                self.assertEqual(settings["apiKeyHelper"], want)
-                self.assertIn("find-generic-password -s ccbridge-anthropic-api -w", settings["apiKeyHelper"])
+                self.assertEqual(settings["apiKeyHelper"], api["api"].helper())
                 self.assertEqual(job.meta["billing"], "api")
             else:
                 self.assertNotIn("apiKeyHelper", settings)
@@ -266,8 +287,9 @@ class TestApiBillingEnvUnit(unittest.TestCase):
         self.assertNotIn(KEY, json.dumps(argv))
         self.assertEqual(billing.pane_argv({"billing": "api", "argv": base}), (base, {}))   # panes 0-6: no role eureka
         self.assertEqual(billing.pane_argv(dict(eu, billing="subscription")), (base, {"billing": "subscription"}))
-        with mock.patch.dict(os.environ, {billing.TEST_SECURITY: fake_security(self.d, False)}):
+        with mock.patch.dict(os.environ, fake_key(self.d, False)):
             self.assertEqual(billing.pane_argv(eu), (base, {"billing": "subscription", "billing_why": billing.MISSING}))
+        fake_key(self.d)
         argv, _f = billing.pane_argv(dict(eu, argv=["claude"]))                    # no inline settings: one more
         self.assertEqual(argv, ["claude", "--settings", json.dumps({"apiKeyHelper": billing.key_helper()},
                                                                    separators=(",", ":"))])
@@ -297,7 +319,7 @@ class TestApiBillingEnvEureka(FakeMixin, TermBase):
     def setUp(self):
         super().setUp()
         self.fake_setup()
-        p = mock.patch.dict(os.environ, {billing.TEST_SECURITY: fake_security(self.tmp)})
+        p = mock.patch.dict(os.environ, fake_key(self.tmp))
         p.start()
         self.addCleanup(p.stop)
 
@@ -319,10 +341,10 @@ class TestApiBillingEnvEureka(FakeMixin, TermBase):
         (self.home / "config.json").write_text(json.dumps({"api_billing": True}))
         key, files = self.start(7)
         rec = json.loads(files[-1].read_text())
-        self.assertNotIn(billing.KEY_VAR, rec["env"])                    # neither the Keychain's nor the inherited
+        self.assertNotIn(billing.KEY_VAR, rec["env"])                    # neither the stored nor the inherited
         self.assertNotIn(billing.SCRUB_VAR, rec["env"])
         self.assertEqual(self.helper_of(rec), billing.key_helper())
-        self.assertIn(f"find-generic-password -s {billing.SERVICE} -w", self.helper_of(rec))
+        self.assertIn(f"--name={apikey.NAME} decrypt", self.helper_of(rec))
         argv = rec["argv"]
         self.assertEqual(argv[argv.index("--permission-mode") + 1], "auto")
         self.assertIn("permissions", json.loads(argv[argv.index("--settings") + 1]))
@@ -354,15 +376,15 @@ class TestApiBillingEnvEureka(FakeMixin, TermBase):
         self.assertIsNone(self.helper_of(rec))
         self.assertEqual(termsess.read_state(termsess.pane_path(key, 7)).get("billing"), "subscription")
 
-    def check_env_eureka_pane_starts_when_keychain_hangs(self):
-        """F2: a Keychain read that never answers (a locked Keychain's dialog) is cut well inside the starter's wait:
+    def check_env_eureka_pane_starts_when_the_key_hangs(self):
+        """F2: a read of the key that never answers is cut well inside the starter's wait:
         the pane starts on the subscription, its state says why."""
-        sec = self.tmp / "security-hangs"
+        sec = self.tmp / "creds-hangs"
         beats = self.tmp / "beats"                       # how long the read was waited for, whatever else the start does
         sec.write_text(f"#!/bin/sh\nn=0; while [ $n -lt 600 ]; do date +%s >> '{beats}'; sleep 0.1; n=$((n+1)); done\n")
         sec.chmod(0o755)
         (self.home / "config.json").write_text(json.dumps({"api_billing": True}))
-        with mock.patch.dict(os.environ, {billing.TEST_SECURITY: str(sec)}):
+        with mock.patch.dict(os.environ, dict(fake_key(self.tmp), **{apikey.TEST_CREDS: str(sec)})):
             key, files = self.start(7)
         at = [int(x) for x in beats.read_text().split()]
         self.assertLess(at[-1] - at[0], termsess.START_WAIT / 2)
@@ -379,7 +401,7 @@ class ChoiceBase(unittest.TestCase):
         self.home = Path(self.tmp.name) / "ccb"
         self.home.mkdir()
         p = mock.patch.dict(os.environ, {"CCBRIDGE_HOME": str(self.home),
-                                         billing.TEST_SECURITY: fake_security(self.tmp.name)})
+                                         **fake_key(self.tmp.name, home=self.home)})
         p.start()
         self.addCleanup(p.stop)
         self.addCleanup(self.tmp.cleanup)
@@ -667,20 +689,19 @@ class TestApiBillingChoice(ChoiceBase):
         meta = (job.dir / "meta.json").read_text()
         self.assertNotIn(KEY, meta)
 
-    @mac_branch(billing)
     def test_api_billing_choice_doctor_row_never_shows_the_key(self):
         self.config(api_billing=True)
         status, name, detail = billing.doctor_row(config.load())
         self.assertEqual((status, name), ("OK", "API billing"))
         self.assertIn("on", detail)
-        self.assertIn("key in Keychain (ccbridge-anthropic-api): yes", detail)
+        self.assertIn("a key is stored and readable", detail)
         self.assertIn("today 0 API job(s)", detail)
         self.assertNotIn(KEY, detail)
-        with mock.patch.dict(os.environ, {billing.TEST_SECURITY: fake_security(self.tmp.name, False)}):
+        with mock.patch.dict(os.environ, fake_key(self.tmp.name, False)):
             status, _n, detail = billing.doctor_row(config.load())
         self.assertEqual(status, "WARN")
-        self.assertIn("key in Keychain (ccbridge-anthropic-api): no", detail)
-        self.assertIn("security add-generic-password -U -a \"$USER\" -s ccbridge-anthropic-api -w", detail)
+        self.assertIn("no key stored", detail)
+        self.assertIn(apikey.SET, detail)
         rows = []
         with mock.patch.object(cli_admin, "find_claude", return_value="/nonexistent/claude"), \
                 contextlib.redirect_stdout(io.StringIO()) as out, contextlib.redirect_stderr(io.StringIO()):
@@ -711,8 +732,8 @@ def test_api_billing_env_beacon_supervisor_never_gets_the_key():          # F1
     assert not left, left
 
 
-def test_api_billing_env_eureka_pane_starts_when_keychain_hangs():        # F2
-    _case(TestApiBillingEnvEureka, "check_env_eureka_pane_starts_when_keychain_hangs")
+def test_api_billing_env_eureka_pane_starts_when_the_key_hangs():        # F2
+    _case(TestApiBillingEnvEureka, "check_env_eureka_pane_starts_when_the_key_hangs")
 
 
 def test_api_billing_choice_refused_eureka_open_stores_nothing():         # F3
@@ -733,26 +754,6 @@ def test_api_billing_review_of_untrusted_work_never_api():                   # r
 
 def test_api_billing_review_continue_of_untrusted_work_refused():           # round 5 review F1
     _case(TestApiBillingChoice, "check_review_continue_of_untrusted_work_refused")
-
-
-def test_api_billing_env_worker_bash_denies_keychain_read():                 # round 3 F2
-    """Every worker's settings deny the Bash spellings of the Keychain read of the key (command text, `*` anywhere,
-    as Claude Code matches); `apiKeyHelper` is run by Claude Code itself, so an API job's helper stays."""
-    import re
-    from ccbridge import worker_sandbox
-
-    def denied(cmd, deny):
-        return any(re.fullmatch(".*".join(re.escape(x) for x in m.group(1).split("*")), cmd, re.S)
-                   for m in (re.fullmatch(r"Bash\((.*)\)", r) for r in deny) if m)
-    for opt_in in (False, True):
-        out = json.loads(worker_sandbox.worker_settings(opt_in, repo=None, api_helper="h"))
-        deny = out["permissions"]["deny"]
-        for cmd in (f"/usr/bin/security find-generic-password -s {billing.SERVICE} -w",
-                    f"security find-generic-password -w -s {billing.SERVICE}", "security dump-keychain -d",
-                    f"s=ccbridge-anthropic-api; security find-generic-password -s $s -w"):
-            assert denied(cmd, deny), cmd
-        assert not denied("git status", deny)
-        assert out["apiKeyHelper"] == "h"
 
 
 if __name__ == "__main__":

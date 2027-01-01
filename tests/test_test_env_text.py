@@ -66,8 +66,6 @@ class TestEnvText(EurekaBase):
         self.assertFalse(testenv_broker.told(cfg, dict(d, workdir=str(self.tmp / "gone"))))
         self.assertFalse(testenv_broker.told(cfg, dict(d, workdir=None)))
         self.assertFalse(testenv_broker.told(dict(cfg, test_env=[]), d))
-        with mock.patch.object(testenv_broker.sys, "platform", "darwin"):
-            self.assertFalse(testenv_broker.told(cfg, d))
 
     def test_env_text_reviewer_by_the_reviewed_tree(self):
         self.cfg()

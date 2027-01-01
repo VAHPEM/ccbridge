@@ -17,7 +17,7 @@ def add_overview_parsers(sub):
     p.set_defaults(fn=cmd_overview)
     osub = p.add_subparsers(dest="overview_cmd")
     w = osub.add_parser("watch", help="one line when something needs Ve or went wrong (at once) or stages completed "
-                        "(at most once per overview_batch_min), silent otherwise; one per Mac; --once: exit after "
+                        "(at most once per overview_batch_min), silent otherwise; one per machine; --once: exit after "
                         "that line")
     w.add_argument("--once", action="store_true",
                    help="exit 0 right after the first line (the cursor marks it seen, so a new --once never "

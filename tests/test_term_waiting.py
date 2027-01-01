@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """Round 2: which Claude panes wait for Ve. The hook's states (`termhook`: question / permission / elicitation /
-asked at a turn's end), the reader (`termwait`: cleared when Ve types), the macOS notifier (`termnotify`: argv, no
+asked at a turn's end), the reader (`termwait`: cleared when Ve types), the notifier (`termnotify`: argv, no
 shell, one per episode, one per repo per minute, `term_notify` off switch, no Claude text)."""
 import io
 import json
@@ -10,7 +10,6 @@ import sys
 import time
 from unittest import mock
 
-from mac_only import mac_branch
 from term_helpers import TermBase
 
 from ccbridge import config, termhook, termlaunch, termnotify, termsess, termwait
@@ -167,21 +166,17 @@ class TestWaitingNotify(WaitBase):
         n.round()                                                       # first round: seeds
         n.waiting = lambda: w
         self.assertEqual(len(n.round()), 1)
-        a = self.calls[0]
-        self.assertEqual(a[0], "/usr/bin/osascript")
-        self.assertEqual(a[1:7], ["-e", "on run argv", "-e",
-                                  'display notification (item 1 of argv) with title "ccbridge"', "-e", "end run"])
-        self.assertEqual(a[7], "--")
-        self.assertEqual(a[8], 'evil" & do shell script "x: pane 2 is waiting for you (permission)')
-        self.assertEqual(len(a), 9)                                     # the text only as an argv item
+        a = termnotify.linux_argv("/usr/bin/notify-send", self.calls[0][-1])
+        self.assertEqual(a[-3:], ["--", "ccbridge",                     # the text only as an argv item
+                                  'evil" &amp; do shell script "x: pane 2 is waiting for you (permission)'])
 
-    @mac_branch(termnotify)
     def test_term_waiting_notify_real_run_uses_no_shell(self):
         n = termnotify.Notifier(waiting=lambda: {})
-        with mock.patch.object(subprocess, "run") as run:
-            n.run(["/usr/bin/osascript", "x"])
+        with mock.patch.object(subprocess, "run") as run, mock.patch.object(termnotify, "bus", lambda: "unix:path=/x"), \
+                mock.patch.object(termnotify.shutil, "which", lambda name: "/usr/bin/" + name):
+            n.run(termnotify.argv("x"))
         self.assertNotIn("shell", run.call_args.kwargs)
-        self.assertEqual(run.call_args.args[0], ["/usr/bin/osascript", "x"])
+        self.assertEqual(run.call_args.args[0], termnotify.linux_argv("/usr/bin/notify-send", "x"))
 
     def test_term_waiting_notify_text_from_name_and_pane_only(self):
         d = self.pane("k1", 4, repo="/x/proj")
@@ -235,7 +230,7 @@ class TestWaitingNotify(WaitBase):
                 raise RuntimeError("one failing round never stops the loop")
         err = io.StringIO()
         with mock.patch.object(sys, "stderr", err):
-            done = termnotify.start_loop(every=0.01, notifier=N(), awake=mock.Mock(), closed=mock.Mock())
+            done = termnotify.start_loop(every=0.01, notifier=N(), closed=mock.Mock())
             end = time.time() + 60
             while N.count < 3 and time.time() < end:
                 time.sleep(0.01)

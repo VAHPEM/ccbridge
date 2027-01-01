@@ -28,7 +28,6 @@ while True:
 valid = termauth.still_valid
 
 
-@unittest.skipUnless(sys.platform.startswith("linux"), "the window is Linux only")
 class Proof(f.Case):
     """Another program of this account on the board's socket."""
 

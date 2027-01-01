@@ -1,14 +1,13 @@
 # -*- coding: utf-8 -*-
 """CLI: `stop-all --yes [--now] [--dry-run]` (safe by default: `stopall_safe`) and `restart-all [--dry-run] [--adopt PLAN ...]` (`stopall`, `orch_handoff`).
 Both are the orchestrator's (refused inside a worker); `stop-all` without `--yes` refuses, nothing stopped. Exit 0,
-1 when something failed (each error listed), 2 when an `--adopt` plan was refused (not an orphan). A VM look macOS
-refused (Automation) is a `warning:` line, never a failure."""
+1 when something failed (each error listed), 2 when an `--adopt` plan was refused (not an orphan)."""
 from . import orchestrator, stopall, store_door_switch
 from .cli_base import UsageError
 
 
 def add_parsers(sub):
-    p = sub.add_parser("stop-all", help="stop every job, Claude Code / Eureka pane, merge batch, started UTM VM and "
+    p = sub.add_parser("stop-all", help="stop every job, Claude Code / Eureka pane, merge batch and "
                        "detached background work (files and sessions kept; shells run on); safe: new starts locked at "
                        "once, each stops at the end of its turn, forced after `stopall_grace_min` (5); nothing starts "
                        "until `restart-all`")
@@ -45,7 +44,7 @@ def _lines(head, got):
 def cmd_stop_all(args):
     orchestrator.refuse_inside_worker()
     if not args.yes:
-        raise UsageError("stop-all stops every job, Claude Code / Eureka pane, merge batch and lab VM: add --yes")
+        raise UsageError("stop-all stops every job, Claude Code / Eureka pane and merge batch: add --yes")
     res = stopall.stop_all("cli", dry_run=args.dry_run, mode="now" if args.now else "safe")
     lines = _lines("would stop" if args.dry_run else "stopped", res["stopped"]) or ["nothing runs"]
     if args.dry_run and res.get("busy"):
@@ -55,7 +54,6 @@ def cmd_stop_all(args):
         lines.append(f"stopping: {len(s.get('running') or [])} still running, each stopped at the end of its turn; "
                      f"forced at {(s.get('deadline') or '?')[11:16]} (`ccbridge stop-all --yes --now` cuts the wait)")
     lines += [f"  {r['what']}: {r['why']}" for r in (res.get("busy") if args.dry_run else s.get("running")) or []]
-    lines += [f"{x.get('what')}: {x.get('why')}" for x in res.get("notrec") or []]     # never stopped (launchlog)
     lines += [f"error: {e}" for e in res["errors"]] + [f"warning: {w}" for w in res.get("warnings") or []]
     if not args.dry_run:
         lines.append(stopall.line() or "")

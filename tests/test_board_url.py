@@ -46,8 +46,6 @@ class TestBoardUrl(BoardUrlBase):
         for task in ("t-a", SimpleNamespace(id="t-a")):
             self.assertEqual(orchestrator.board_open(self.cfg, task), "ccbridge app open t-a")
         self.assertEqual(orchestrator.board_open(self.cfg, "a b;c"), "ccbridge app open 'a b;c'")      # it is pasted
-        with mock.patch.object(sys, "platform", "darwin"):                     # no app there: the one that prints it
-            self.assertEqual(orchestrator.board_open(self.cfg, "t-a"), "ccbridge task show t-a")
 
     def test_board_url_project_naming_matches_runs_json(self):
         """project: basename of repo (a trailing slash dropped), "other" without one, URL-quoted; id: the run's

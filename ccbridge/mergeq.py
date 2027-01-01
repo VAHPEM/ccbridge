@@ -378,7 +378,7 @@ def spawn(name, module="mergeq_run", kind="runner"):
 
 
 def ensure_runner(name):
-    """A runner for `name` when its queue holds work and none runs (also a batch whose runner died, Mac restart
+    """A runner for `name` when its queue holds work and none runs (also a batch whose runner died, machine restart
     included: the new runner re-runs it from the start). Two callers at once: the second runner finds the lock
     held and exits. -> output lines."""
     from . import pause, stopall

@@ -52,10 +52,10 @@ def plugin_files(dirs=None):
 
 
 def fingerprint(pkg=PKG, plugin_dirs=None):
-    """sha256 (16 hex) over every `ccbridge/*.py`, `ccbridge/macos/*.py` and the `.py` files of the plugin packages ext loads
+    """sha256 (16 hex) over every `ccbridge/*.py` and the `.py` files of the plugin packages ext loads
     (`plugin_files`) (name + bytes): any change in the package or a plugin changes it."""
     h = hashlib.sha256()
-    files = [(f.relative_to(pkg).as_posix(), f) for d in ("*.py", "macos/*.py") for f in sorted(Path(pkg).glob(d))]
+    files = [(f.relative_to(pkg).as_posix(), f) for f in sorted(Path(pkg).glob("*.py"))]
     files += plugin_files(plugin_dirs)
     for name, f in files:
         try:
@@ -70,8 +70,7 @@ def current_code():
     """`fingerprint()` as a fresh process from this checkout computes it, i.e. what a board started now would
     answer with: a long-lived caller (the merge runner) holds ccbridge code imported before a fast-forward, whose
     `fingerprint` / `ext` / `config.DEFAULTS` may differ from the checkout's (a config key it does not know: its
-    `config.load` refuses, the plugins drop out), so its own `fingerprint()` never matches a new board (stale
-    launchd run, docs/LESSONS.md). The fresh process failing: this process's `fingerprint()`."""
+    `config.load` refuses, the plugins drop out), so its own `fingerprint()` never matches a new board (docs/LESSONS.md). The fresh process failing: this process's `fingerprint()`."""
     import subprocess
     env = dict(os.environ, PYTHONPATH=os.pathsep.join(x for x in (str(PKG.parent), os.environ.get("PYTHONPATH")) if x))
     try:

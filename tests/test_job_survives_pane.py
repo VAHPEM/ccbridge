@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""A ccbridge job started from a Terminal pane outlives the pane (`jobs.spawn_runner`: launchd's child, without the pane
+"""A ccbridge job started from a Terminal pane outlives the pane (`jobs.spawn_runner`: init's child, without the pane
 host's kill tag), and the role gate still refuses its runner and its worker. A real job (the real runner, a stand-in
 for claude) started inside a real PTY host on a temporary home."""
 import contextlib
@@ -78,7 +78,7 @@ class TestJobSurvivesPane(RestartBase):
                 _, job = self.job_in_pane(starter)
                 table = proctree.ps_table()
                 plain = proctree._ps(proctree.PS_NOENV)
-                self.assertIn(plain[job.runner_pid][0], procenv.adopters(plain), "launchd's / systemd's child")
+                self.assertIn(plain[job.runner_pid][0], procenv.adopters(plain), "systemd's child")
                 self.assertEqual(table[job.runner_pid][1], job.runner_pid, "leads its own group")
                 termsess.stop(self.key, 1)
                 time.sleep(0.3)

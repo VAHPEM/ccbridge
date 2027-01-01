@@ -14,7 +14,6 @@ from ccbridge import config, runner, termhandoff  # noqa: E402
 
 BEACON = {"command": "py", "args": ["-m", "beacon.mcp_server"], "env": {"BEACON_RUN": "${BEACON_RUN}"}}
 MAST = {"command": "/bin/mast", "args": ["serve", "--config", "/r/mast/policy.toml"]}
-MACS = {"command": "cua-driver", "args": ["mcp"]}
 LAB = {"type": "stdio", "command": "python3", "args": ["-m", "labhand.mcp_server"], "env": {}}
 OTHER = {"command": "other-server"}
 SETUP_DENY = ["Edit(**/ledger.db*)", "Edit(**/.claude/settings.local.json)", "Edit(**/.mcp.json)"]
@@ -46,7 +45,7 @@ class Base(unittest.TestCase):
 
     def project(self, servers, enabled=()):
         """The real setup shape (beacon's project.py): settings.local.json allows mcp__beacon, enables no beacon;
-        `enabled` = what mast.py / project.py enable for their own servers (mast, labhand-mac)."""
+        `enabled` = what mast.py / project.py enable for their own servers (mast)."""
         self.write(self.proj / ".mcp.json", {"mcpServers": servers})
         local = {"hooks": {"Stop": [{"hooks": [{"type": "command", "command": "py -m beacon.hooks stop"}]}]},
                  "permissions": {"allow": ["mcp__beacon"], "deny": SETUP_DENY}}
@@ -185,15 +184,7 @@ class Kinds(Base):
         for argv in self.argvs(meta):
             self.assertEqual(self.servers(argv), ["beacon", "mast"])
 
-    def test_mcptrim_mac_allow_mac_and_hold_are_not_strict(self):
-        self.project({"beacon": BEACON, "labhand-mac": MACS}, ["labhand-mac"])
-        for meta in (self.meta(allow_mac=True), self.meta(holds=["mac-desktop"])):
-            for argv in self.argvs(meta):
-                self.assertIsNone(self.servers(argv))     # the desktop plugin needs a non-strict session
-            env = runner.mcp_env(meta, config.load())
-            self.assertEqual(env, {"ENABLE_TOOL_SEARCH": "true", "ENABLE_CLAUDEAI_MCP_SERVERS": "false"})
-
-    def test_mcptrim_mac_other_hold_is_trimmed(self):
+    def test_mcptrim_a_lab_hold_is_trimmed(self):
         self.assertEqual(self.servers(self.argvs(self.meta(holds=["kali"]))[1]), ["beacon"])
 
     def test_mcptrim_chrome_keeps_flag_and_trim(self):
@@ -217,7 +208,7 @@ class Kinds(Base):
 class Defer(Base):
     def test_mcptrim_defer_tool_search_env_for_workers(self):
         cfg = config.load()
-        for meta in (self.meta(), self.meta(allow_labhand=True), self.meta(allow_mac=True)):
+        for meta in (self.meta(), self.meta(allow_labhand=True)):
             self.assertEqual(runner.mcp_env(meta, cfg).get("ENABLE_TOOL_SEARCH"), "true")
 
     def test_mcptrim_defer_env_reaches_the_child(self):

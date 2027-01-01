@@ -24,7 +24,7 @@ from ccbridge import cli_admin, config, contract, orch_board, orch_quiet, rulepa
 ROOT = Path(__file__).resolve().parents[1]
 PYTEST_DIR = str(Path(pytest.__file__).resolve().parents[1])     # may be the user's own site, which another HOME hides
 LIMIT = 120
-PROC = pytest.mark.skipif(not os.path.exists("/proc/self/stat"), reason="no /proc here (macOS): no owner can be told dead, so a "
+PROC = pytest.mark.skipif(not os.path.exists("/proc/self/stat"), reason="no /proc here: no owner can be told dead, so a "
                           "sweep keeps every folder")
 SAMPLE = '''
 import os, time
@@ -377,11 +377,10 @@ import deskapp_fakes, test_suite_guard_owner, test_term_pane_names, test_webusag
 from test_handoff_mine_pane import short
 from test_pane_restore import env
 sys.path.insert(0, os.path.join(os.path.dirname(tmp_owner.__file__), "tools", "model_bakeoff"))
-sys.path.insert(0, os.path.join(os.path.dirname(tmp_owner.__file__), "macos"))
-import relay, test_windows
+import relay
 ALL = [mast_task_bases.Rev3Unit, term_helpers.TermBase, test_ccbridge.Base, test_merge_queue.MQBase, test_names.NamesBase,
        test_names_backfill.BackfillBase, test_overview_wake.Base, test_overview_watch.Base, test_stray_noise.StrayBase,
-       test_termlaunch.TermBase, test_watch_cursor.Base, test_webapi.WebBase, test_windows.WinBase, test_worker_mcp.Base,
+       test_termlaunch.TermBase, test_watch_cursor.Base, test_webapi.WebBase, test_worker_mcp.Base,
        deskapp_fakes.Case, test_suite_guard_owner.Case, test_term_pane_names.Base, test_webusage.UsageBase]
 SEEN = []
 def check(self):
@@ -453,7 +452,7 @@ def test_a_killed_run_with_a_shared_base_leaves_nothing_after_the_next(temp, sig
         until(ready.exists, p)
         left = owned_by(p.pid, temp)
         inside = {d for d in left if d.startswith(str(temp))}
-        assert (len(inside), len(left)) == (20, 24), left
+        assert (len(inside), len(left)) == (19, 23), left
         p.send_signal(sig)
         p.wait(timeout=LIMIT)
         assert all(map(os.path.isdir, inside))                   # what the signal skipped; those in /tmp any other run may sweep
@@ -616,7 +615,7 @@ def test_shared_base_servers_that_are_not_of_a_dead_run_stay(temp, server):
 
 
 @PROC
-@pytest.mark.parametrize("why", ["no marker", "empty marker", "no pidfd", "refused pidfd", "another process by then", "another namespace",
+@pytest.mark.parametrize("why", ["no marker", "empty marker", "refused pidfd", "another process by then", "another namespace",
                                  "another user", "an ancestor"])
 def test_shared_base_nothing_is_killed_when_in_doubt(temp, server, monkeypatch, why):
     mark = os.urandom(16).hex()
@@ -624,9 +623,7 @@ def test_shared_base_nothing_is_killed_when_in_doubt(temp, server, monkeypatch, 
     p = server(d, mark)
     o, readlink, stat_, marked, asked = tmp_owner, os.readlink, os.stat, tmp_owner._marked, []
     with monkeypatch.context() as m:
-        if why == "no pidfd":
-            m.delattr(o.os, "pidfd_open")
-        elif why == "refused pidfd":
+        if why == "refused pidfd":
             m.setattr(o.os, "pidfd_open", lambda pid: (_ for _ in ()).throw(PermissionError()))
         elif why == "another process by then":              # the second look, with the pidfd held, finds another one
             m.setattr(o, "_marked", lambda pid, marks: marked(pid, marks) and pid == p.pid and asked.append(pid) is None and len(asked) % 2 == 1)

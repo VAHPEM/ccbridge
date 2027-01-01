@@ -1,8 +1,8 @@
 # -*- coding: utf-8 -*-
 """REQ background runs (`orch_reqbg`, `reqbg_proc`, `reqbg_stopall`, `cli_reqbg`): Eureka starts a long run through
-ccbridge (detached, own session, never launchd, never respawned), the Factory pauses / resumes / stops it, Stop all /
+ccbridge (detached, own session, never respawned), the Factory pauses / resumes / stops it, Stop all /
 Restart all go through its record. Real short child processes (`/bin/sh`, `sleep`) in a scratch CCBRIDGE_HOME (the
-`env` fixture of test_stopall), all killed at teardown; never a real launchctl (conftest's refuses everything), never
+`env` fixture of test_stopall), all killed at teardown; never
 the real ~/.ccbridge. Who calls is patched at `orch_reqbg.caller` (process ancestry) and `orch_ident.whoami`."""
 import contextlib
 import io
@@ -91,7 +91,7 @@ def run_cli(*argv):
 
 # --- P1: start / list / exit ------------------------------------------------------------------------------------------
 @run_sandbox
-def test_start_detached_own_session_no_launchd_output_readable(bgenv, monkeypatch):
+def test_start_detached_own_session_output_readable(bgenv, monkeypatch):
     monkeypatch.setenv("MY_API_TOKEN", "s3cret")
     monkeypatch.setenv("HF_HOME", "/h")
     assert reqbg_proc.run_env({proctree.TAG_VAR: "ab" * 16, "HF_HOME": "/h", "CLAUDECODE": "1"}) == {"HF_HOME": "/h"}
@@ -101,7 +101,7 @@ def test_start_detached_own_session_no_launchd_output_readable(bgenv, monkeypatc
     assert alive(pid, rec["start"]) and rec["state"] == "running" and rec["argv"][-1].startswith("echo started")
     assert os.getsid(pid) == pid and os.getpgid(pid) == pid           # its own session and process group
     t = reqbg_proc.table()
-    assert t[pid][0] in procenv.adopters(t)                           # double fork: no parent of ours (nor launchd's job)
+    assert t[pid][0] in procenv.adopters(t)                           # double fork: no parent of ours
     assert "MY_API_TOKEN" not in rec["env"] and proctree.TAG_VAR not in rec["env"] and rec["env"]["HF_HOME"] == "/h"
     out = rec["out"]
     assert out.startswith(str(config.home() / "scratch" / "eureka")) and "/eureka/reqs" not in out
@@ -328,7 +328,6 @@ def _parts_bg_only(monkeypatch, anon=()):
     monkeypatch.setattr(stopall, "parts", None)
     for name in ("live_jobs", "live_panes", "live_merge"):
         monkeypatch.setattr(sp, name, lambda: [])
-    monkeypatch.setattr(sp, "live_vms", lambda cfg: [])
     monkeypatch.setattr(stopall_bg, "find", lambda cfg=None: [dict(x) for x in anon])
     spawned = []
     monkeypatch.setattr(stopall_bg, "start", lambda x, cfg, by, when: spawned.append(x) or ("started", "pid 1"))
@@ -373,16 +372,6 @@ def test_stopall_never_lists_a_run_as_an_anonymous_proc(bgenv, monkeypatch):
     assert [x["kind"] for x in found] == ["proc", "reqbg"] and found[0]["pid"] == 4242
     pre = stopall.stop_all("cli", dry_run=True)
     assert [b["what"] for b in pre["stopped"]["bg"]].count(f"background run pipe of {rid}") == 1
-
-
-# --- P4: the Eureka pane may not start a launchd job ------------------------------------------------------------------
-def test_eureka_settings_deny_launchctl_submit_bootstrap_load_not_remove(env):  # noqa: F811
-    from ccbridge import eureka_launch
-    deny = eureka_launch.settings()["permissions"]["deny"]
-    for sub in ("submit", "bootstrap", "load"):
-        assert f"Bash(launchctl {sub}:*)" in deny and f"Bash(*launchctl {sub} *)" in deny, sub
-    assert not [r for r in deny if "launchctl remove" in r or "launchctl list" in r]   # old jobs can be cleaned up
-    assert not [r for r in deny if "unload" in r]
 
 
 # --- P5: a run's processes never pass the caller gates (no kill tag, no pane host, yet a Eureka chose their argv) ----

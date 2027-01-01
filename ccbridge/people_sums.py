@@ -87,7 +87,7 @@ def show(post=None, now=None):
         jobs.write_json(_file(), {"n": newest})
     texts = [text for _, at, text in got if now - at < OLDEST] if termnotify.enabled() else []
     for text in texts:
-        (post or termnotify.post)(termnotify.osascript, text, "#/people")
+        (post or termnotify.post)(termnotify.send, text, "#/people")
     return texts
 
 

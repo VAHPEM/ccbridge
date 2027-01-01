@@ -90,7 +90,7 @@ def claude_command(meta, cfg, prompt):
         cmd += ["--allowedTools", ",".join(meta["allowed_tools"])]
     cmd += leanstart.tool_args(meta, cfg)        # its own `disallowed_tools` and what its role never uses
     cmd.append(chrome_flag(meta))
-    cmd += ["--settings", worker_sandbox.worker_settings(mcp_opt_in(meta), repo=meta.get("repo") or meta.get("cwd"),
+    cmd += ["--settings", worker_sandbox.worker_settings(repo=meta.get("repo") or meta.get("cwd"),
                                                          api_helper=meta.get("api_key_helper"), meta=meta)]   # deny-only (+ helper, lean)
     if meta.get("contract", True):
         cmd += ["--append-system-prompt", job_contract()]
@@ -120,7 +120,7 @@ def beacon_command(meta, append_prompt=None, cfg=None):
     # the Terminal secrets dir and desktop / file MCP tools (`worker_sandbox.worker_settings`); it passes none.
     # A task with the A/B feature `logfilter` has them in a file with its hook (`meta.settings_file`, orch_problems).
     cmd += ["--extra", "--settings", meta.get("settings_file") or
-            worker_sandbox.worker_settings(mcp_opt_in(meta), repo=meta.get("repo") or meta.get("cwd"),
+            worker_sandbox.worker_settings(repo=meta.get("repo") or meta.get("cwd"),
                                            api_helper=meta.get("api_key_helper"), meta=meta),
             *leanstart.tool_args(meta, cfg), chrome_flag(meta), *turns]
     cmd += watch_mcp(meta, cfg)[0]
@@ -129,7 +129,7 @@ def beacon_command(meta, append_prompt=None, cfg=None):
     return cmd
 
 
-mcp_opt_in = worker_sandbox.mcp_opt_in   # orch_problems calls it here
+
 
 
 def mcp_args(meta, cfg=None):
@@ -214,19 +214,6 @@ def last_json_object(text):
         if isinstance(obj, dict):
             return obj
     return None
-
-
-def notify(cfg, title, message):
-    if not cfg.get("notify") or sys.platform != "darwin":
-        return
-
-    def q(s):
-        return '"' + str(s).replace("\\", "\\\\").replace('"', '\\"') + '"'
-    try:
-        subprocess.run(["osascript", "-e", f"display notification {q(message[:200])} with title {q(title)}"],
-                       capture_output=True, timeout=10)
-    except (OSError, subprocess.SubprocessError):
-        pass
 
 
 def _tail(path, n=3000):
@@ -336,7 +323,7 @@ def fresh_settings(meta):
     Bash), so an edit never carries over -> meta; when it cannot be written, meta without it (inline, no hook)."""
     if meta.get("settings_file"):
         try:
-            worker_sandbox.write_worker_settings(meta["settings_file"], mcp_opt_in(meta), meta.get("settings_hook"),
+            worker_sandbox.write_worker_settings(meta["settings_file"], meta.get("settings_hook"),
                                                 meta.get("repo") or meta.get("cwd"), meta.get("api_key_helper"), meta)
         except OSError:
             return dict(meta, settings_file=None)
@@ -440,7 +427,6 @@ def main(job_dir):
     job.end(status, result, exit_code=result.get("exit_code"), session_id=result.get("session_id") or meta.get("session_id"), **ran)
     apiday.go_on(job, result)       # at its API ceiling: the task goes on with the subscription
     cost = result.get("cost_usd")
-    notify(cfg, f"ccbridge: {status}", f"{meta.get('title', job.id)}" + (f" (${cost:.2f})" if isinstance(cost, (int, float)) else ""))
     traceon.end_job(state.get("relay"), job, status)       # nothing waits for Prometheus or Langfuse
     card_slot.leave(job, cfg)       # last: the job has its result, the card's model comes back
     return 0

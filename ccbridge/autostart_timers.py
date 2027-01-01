@@ -11,7 +11,7 @@ import os
 import re
 import sys
 
-from . import autostart_linux as al, proctree
+from . import autostart_linux as al
 
 TIMERS = {"backup": ("*-*-* 02:30:00", "a base backup of ccbridge's store"),
           "dump": ("*-*-* 03:00:00", "a dump of ccbridge's store for the nightly restic run"),
@@ -49,9 +49,6 @@ def texts(name):
 def install():
     """Write the six files, turn the timers on. -> exit code."""
     from . import cli_autostart as ca
-    if not proctree._linux():
-        print("ccbridge: refused: the store and its timers are for Linux with systemd", file=sys.stderr)
-        return 2
     if not ca._program_ok():
         return 2
     try:

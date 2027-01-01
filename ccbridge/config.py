@@ -3,6 +3,7 @@
 import json
 import os
 import re
+import sys
 from pathlib import Path
 
 from . import mergeq_guards, siblings
@@ -21,7 +22,6 @@ DEFAULTS = {       # a `~/<repo>` of siblings.REPOS: the folder beside the main 
     "coach_root": "~/agent-usage-coach",    # its checkout (holds agent_usage_coach/); coach_python "" = python3 / 3.1x >= 3.12 on PATH
     "coach_python": "", "coach_home": "~/.agent-usage-coach",   # logs/<task id> (logfilter), handoff/<task id> (handoff records)
     "handoff_verify_margin": 60,        # seconds added to a handoff task's verify_timeout (the coach's snapshot)
-    "window": True, "notify": True,     # a Terminal window that follows each job; a notification when a job / task ends
     "claude": "",                       # "" = `claude` on PATH, else ~/.local/bin/claude
     "beacon_home": "~/beacon-frozen",   # directory containing the beacon package to run
     "beacon_python": "~/beacon-frozen/py",  # python (with `mcp`) for beacon's CLI, hooks and MCP server
@@ -38,7 +38,7 @@ DEFAULTS = {       # a `~/<repo>` of siblings.REPOS: the folder beside the main 
     "frozen_source": "~/labhand",       # repo whose beacon/ and labhand/ `ccbridge refresh-frozen` copies
     "term_chrome": True, "pane_fullscreen": True, "pane_scroll_speed": 6,   # Claude panes start with `--chrome` (Claude in Chrome); in the fullscreen renderer (termlaunch.SCREEN); lines per wheel notch there (termscroll)
     "pane_auto_restart": True, "pane_usage_probe": True,   # a Claude pane whose rules changed restarts by itself once idle (termrestart); one at the usage limit: a small probe asks if usage is back (termlimit)
-    "term_notify": True,                # a macOS notification when a Claude pane waits for Ve's answer (termnotify)
+    "term_notify": True,                # a desktop notification when a Claude pane waits for Ve's answer (termnotify)
     "term_notify_idle": True,           # ... and when a repo has gone quiet (termidle); term_notify false: neither
     "pane_resume_max_tokens": 150_000,  # ... resuming its conversation below this context, else a handoff summary
     "pane_ctx_restart": {}, "pane_autocompact": "183k",   # REQ-22: repo / <repo>:<pane> -> tokens: idle summary restart (termctxrestart); the panes' `--autocompact`: they compact at about 150k (autocompact)
@@ -102,10 +102,10 @@ DEFAULTS = {       # a `~/<repo>` of siblings.REPOS: the folder beside the main 
         "labhand": ["labhand/remote.py", "labhand/jobs.py", "labhand/safety.py", "labhand/output.py", "beacon/gate.py", "beacon/hooks.py", "beacon/ledger.py"]},
     "orphan_app_silence_min": 60, "orphan_boot_grace_min": 45, "orphan_pane_silence_min": 120, "pane_next_plan": True, "next_plan_quiet_min": 30,  # orch_owner (REQ-35), orch_nextplan
     "recover_after_boot": True, "recover_max_in_row": 1, "recover_net_wait_s": 600,  # restart recovery: recover pass
-    "recover_interrupt_window_s": 600, "hold_health": {}, "hold_health_vm": {}, "boot_panes_max": 2, "boot_min_gap_min": 30, "boot_crash_resume_max": 1,
+    "recover_interrupt_window_s": 600, "hold_health": {}, "boot_panes_max": 2, "boot_min_gap_min": 30, "boot_crash_resume_max": 1,
     "boot_swap_free_min_mb": 2048, "boot_mem_free_min_pct": 15, "boot_start_spacing_s": 120, "boot_hold_min": 3, "boot_wake_plan_h": 24,
     "plugins": {"mast": "~/ccbridge-mast", "tokaudit": "~/ccbridge-tokaudit"},   # dirs of ccbridge_<name>/ (ext.py); never env
-    "person": "", "ask_queue": "off", "store": "off", "store_off": "", "door": "off", "core": "", "core_run": "/run/factory", "box": "off", "job_units": "off", "box_tools": [], "test_env": [], "ntfy_topic": "", "ntfy_server": "https://ntfy.sh", "keep_awake": True, "prometheus_url": "http://127.0.0.1:9090", "people_page": True, "people_events": "", "person_home_metric": "person_home_bytes", "person_limit_metric": "", "person_limit_command": "", "support_model_url": "", "metrics_otlp_url": "", "traces_otlp_url": "", "traces_page_url": "",   # webmachine; store.py: on = PostgreSQL, off = files; store_off: written by `ccbridge store off` alone (store_back.last); the last three: `otlp` ("" = off, loopback only), the board's link; G-16 C ntfy ("" = off), Mac kept awake
+    "person": "", "ask_queue": "off", "store": "off", "store_off": "", "door": "off", "core": "", "core_run": "/run/factory", "box": "off", "job_units": "off", "box_tools": [], "test_env": [], "ntfy_topic": "", "ntfy_server": "https://ntfy.sh", "prometheus_url": "http://127.0.0.1:9090", "people_page": True, "people_events": "", "person_home_metric": "person_home_bytes", "person_limit_metric": "", "person_limit_command": "", "support_model_url": "", "metrics_otlp_url": "", "traces_otlp_url": "", "traces_page_url": "",   # webmachine; store.py: on = PostgreSQL, off = files; store_off: written by `ccbridge store off` alone (store_back.last); the last three: `otlp` ("" = off, loopback only), the board's link; G-16 C ntfy ("" = off), Mac kept awake
 }
 
 USAGE_KEYS = tuple(k for k in DEFAULTS if k.startswith("usage_"))
@@ -113,8 +113,8 @@ PERMISSION_MODES = ("default", "acceptEdits", "plan", "auto", "dontAsk", "bypass
 CTX_MIN = 50_000    # pane_ctx_restart's floor: above a fresh conversation with a handoff (termctxrestart, F1)
 CTX_DAY_START_HOUR = 6    # a pane-day starts at 06:00 local; pane_ctx_restart schedules are keyed by its date (ctxsched)
 COACH_MIN = (3, 12)     # agent-usage-coach's interpreter floor (`coach`)
-
-GONE = ("graph_port", "remote_host")      # settings of earlier versions: a file that has them loads, they do nothing
+_TOLD = []      # the line about ignored keys is said once a process
+GONE = ("graph_port", "remote_host", "window", "notify", "keep_awake", "hold_health_vm", "stop_all_vms", "utmctl")   # earlier versions' keys: ignored
 _ENV = {
     "CCBRIDGE_CLAUDE": "claude", "CCBRIDGE_PERMISSION_MODE": "permission_mode", "CCBRIDGE_MODEL": "model", "CCBRIDGE_WORKER_MODEL": "worker_model",
     "CCBRIDGE_BEACON_HOME": "beacon_home", "CCBRIDGE_BEACON_PYTHON": "beacon_python", "CCBRIDGE_MAST_TIMEOUT": "mast_timeout",
@@ -171,11 +171,14 @@ def _file():
         raise SystemExit(f"ccbridge: cannot read {p}: {e}")
     if not isinstance(user, dict):
         raise SystemExit(f"ccbridge: {p} must hold a JSON object")
-    user = {k: v for k, v in user.items() if k not in GONE}
-    unknown = sorted(set(user) - set(DEFAULTS))
+    gone = sorted(set(user) & set(GONE))
+    if gone and not _TOLD:
+        _TOLD.append(p)
+        print(f"ccbridge: unknown key(s) in {p}, ignored: {', '.join(gone)}", file=sys.stderr)
+    unknown = sorted(set(user) - set(DEFAULTS) - set(GONE))
     if unknown:
         raise SystemExit(f"ccbridge: unknown key(s) in {p}: {', '.join(unknown)}")
-    return user
+    return {k: v for k, v in user.items() if k not in GONE}
 
 
 def _merge(cfg, more):
@@ -291,7 +294,7 @@ def validate(cfg):
         raise SystemExit(f"ccbridge: pane_ctx_restart{' key ' + repr(bad) if bad else ''} must be an object: repo or "
                          f"<repo>:<pane> -> tokens >= {CTX_MIN} | false | a non-empty {{\"YYYY-MM-DD\": tokens | false}}")
     for key in ("term_chrome", "pane_fullscreen", "worker_chrome", "pane_auto_restart", "pane_usage_probe", "term_notify", "term_notify_idle", "review_late_rounds",
-                "worker_mcp_trim", "worker_claudeai_connectors", "log_lint", "helpers_read", "api_billing", "keep_awake", "lab_free_mode", "lean_starts", "pane_next_plan"):
+                "worker_mcp_trim", "worker_claudeai_connectors", "log_lint", "helpers_read", "api_billing", "lab_free_mode", "lean_starts", "pane_next_plan"):
         if not isinstance(cfg[key], bool):
             raise SystemExit(f"ccbridge: {key} must be true or false")
     for key in ("frozen_source", "mast_bin", "mast_policy", "coach_root", "coach_python", "coach_home", "ntfy_topic", "ntfy_server"):
@@ -423,10 +426,7 @@ def coach_lacks(co, sub):
 def load() -> dict:
     cfg = siblings.apply(_merge(dict(DEFAULTS), _file()), DEFAULTS)
     cfg.update({key: os.environ[var] for var, key in _ENV.items() if os.environ.get(var)})
-    for var, key, val in (("CCBRIDGE_NO_WINDOW", "window", False), ("CCBRIDGE_NO_NOTIFY", "notify", False),
-                          ("CCBRIDGE_MAX_PARALLEL", "max_parallel", None)):
-        if os.environ.get(var):
-            cfg[key] = os.environ[var] if val is None else val
+    cfg["max_parallel"] = os.environ.get("CCBRIDGE_MAX_PARALLEL") or cfg["max_parallel"]
     GOOD[str(path())] = validate(cfg)["store"]
     return cfg
 

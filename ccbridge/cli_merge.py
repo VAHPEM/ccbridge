@@ -51,7 +51,7 @@ def add_join(tsub):
                         "its worker only on a conflict; then `merge enqueue`")
     p.add_argument("task")
     p.add_argument("--note", help="more for the worker, after the files in conflict")
-    p.add_argument("--no-window", action="store_true")
+    p.add_argument("--no-window", action="store_true", help="accepted, does nothing")
     p.set_defaults(fn=cmd_task_join_main)
 
 

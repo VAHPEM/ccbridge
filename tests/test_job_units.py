@@ -22,7 +22,6 @@ from ccbridge import autostart_linux, box, config, jobs, jobstray, jobunit, reco
 ROOT = Path(__file__).resolve().parents[1]
 WHY = box_hides.why(private_systemd.why_not())
 units = pytest.mark.skipif(bool(WHY), reason=f"no private systemd --user here: {WHY}")
-linux = pytest.mark.skipif(not sys.platform.startswith("linux"), reason="Linux only: control groups")
 SECRET = "made-up-secret-7f3a"
 
 WORKER = r"""#!%s
@@ -84,7 +83,7 @@ class World:
         self.mp.setenv(f"CCBRIDGE_{name}", str(p))
 
     def set(self, **cfg):
-        (self.home / "config.json").write_text(json.dumps(dict({"window": False}, **cfg)))
+        (self.home / "config.json").write_text(json.dumps(cfg))
 
     def new(self, title="unit", **meta):
         job = jobs.new_job(title, "claude", **dict({"cwd": str(self.repo), "claude": str(self.worker), "permission_mode": "auto",
@@ -353,7 +352,7 @@ def test_a_restart_of_the_starters_service_leaves_the_job_running(world, sd):
     code = ("import sys, time; from ccbridge import jobs; j = jobs.Job(sys.argv[1]); j.runner_pid or jobs.spawn_runner(j); "
             "time.sleep(600)")
     env = dict(sd.env, PYTHONPATH=str(ROOT), CCBRIDGE_HOME=str(world.home), HOME=os.environ["HOME"], PATH=os.environ["PATH"],
-               CCBRIDGE_LOGINCTL=os.environ["CCBRIDGE_LOGINCTL"], CCBRIDGE_NO_NOTIFY="1")
+               CCBRIDGE_LOGINCTL=os.environ["CCBRIDGE_LOGINCTL"])
     sd.start("starter.service", sys.executable, "-c", code, job.dir, **env)
     w = world.working(job)
     first, runner = sd.show("starter.service", "MainPID")["MainPID"], job.runner_pid
@@ -408,7 +407,6 @@ def runs_the_old_way(world, words):
     assert until(lambda: job.status() == "done"), world.log(job)
 
 
-@linux
 @pytest.mark.parametrize("name, line, words", (
     ("LOGINCTL", "echo Linger=no", "lingering is off"),
     ("LOGINCTL", "echo nobody home; exit 1", "lingering is not on"),
@@ -425,7 +423,6 @@ def test_no_unit_means_the_old_way_and_one_line(world, monkeypatch, tmp_path, na
     assert not [p for p in tmp_path.glob("ccbridge-jobs/*")]
 
 
-@linux
 def test_no_program_no_folder_no_answer(world, monkeypatch, tmp_path):
     if not os.path.exists(jobunit.CGROUP + "/cgroup.controllers"):
         pytest.skip("no cgroup v2")
@@ -439,7 +436,6 @@ def test_no_program_no_folder_no_answer(world, monkeypatch, tmp_path):
     runs_the_old_way(world, "Not a directory")
 
 
-@linux
 def test_a_start_removes_old_launch_files(world, monkeypatch, tmp_path):
     """The starter was killed and no unit took the file: a later start removes it, but not one of a start under way."""
     if not os.path.exists(jobunit.CGROUP + "/cgroup.controllers"):
@@ -455,16 +451,6 @@ def test_a_start_removes_old_launch_files(world, monkeypatch, tmp_path):
         os.utime(where / name, (now - age,) * 2)
     runs_the_old_way(world, "exit 1")
     assert sorted(p.name for p in where.iterdir()) == ["folder", "fresh"]
-
-
-def test_another_system_starts_the_old_way(world, monkeypatch):
-    """macOS, with the switch on: nobody is asked."""
-    said = []
-    monkeypatch.setattr("ccbridge.proctree._linux", lambda: False)
-    monkeypatch.setattr("ccbridge.jobkill.log", lambda job, lines: said.extend(lines))
-    monkeypatch.setattr(autostart_linux, "_run", lambda *a: pytest.fail("asked"))
-    assert jobunit.start(world.new(), ["x"], {}) is False
-    assert said == ["no unit of its own, started the old way: this system has no systemd"]
 
 
 @units
@@ -513,7 +499,6 @@ def test_an_interrupt_while_the_unit_starts(world, sd, monkeypatch):
     assert fired and bool(job.runner_pid) == (world.tmp / "worker.json").exists() == bool(sd.jobs())
 
 
-@linux
 def test_doctor_says_what_is_used(world, monkeypatch):
     def rows(**cfg):
         out = []

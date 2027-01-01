@@ -1,7 +1,6 @@
 # -*- coding: utf-8 -*-
 """CLAUDE.md holds only what every session needs: at most 3,800 characters without beacon's worker-rules block. Every
-module is in the file map (docs/MAP.md) and has one heading in docs/map/<area>.md (those of macos/: a row in
-docs/macos/ARCHITECTURE.md), no line there is over 200 characters, and every repo path CLAUDE.md or the map names
+module is in the file map (docs/MAP.md) and has one heading in docs/map/<area>.md, no line there is over 200 characters, and every repo path CLAUDE.md or the map names
 exists. The area rules (.claude/rules/): tests/test_area_rules.py."""
 import collections
 import glob
@@ -37,22 +36,21 @@ def read(rel):
 
 
 def map_names(text):
-    """Files in a markdown table's first column, by their path in ccbridge/ (`ccbridge/a.py` / `b.py` / `macos/c.py` ->
-    a.py, b.py, macos/c.py: a file of the subfolder is not the one of the same name above it)."""
+    """Files in a markdown table's first column, by their path in ccbridge/ (`ccbridge/a.py` / `b.py` -> a.py, b.py)."""
     names = set()
     for line in text.splitlines():
         if line.startswith("| `"):
             first = line.split("|")[1]
             for n in re.findall(r"`([^`]+\.py)`", first):
                 n = n[len("ccbridge/"):] if n.startswith("ccbridge/") else n
-                names.add(n if n.startswith("macos/") else os.path.basename(n))
+                names.add(os.path.basename(n))
     return names
 
 
 def modules():
-    """Every module by its path in ccbridge/, those of `macos/` too."""
+    """Every module by its path in ccbridge/."""
     code = os.path.join(ROOT, "ccbridge")
-    return sorted(os.path.relpath(p, code).replace(os.sep, "/") for d in ("", "macos")
+    return sorted(os.path.relpath(p, code).replace(os.sep, "/") for d in ("",)
                   for p in glob.glob(os.path.join(code, d, "*.py")))
 
 
@@ -77,7 +75,7 @@ def file_map_problems(root, mods):
                         and not os.path.exists(os.path.join(root, name)):
                     bad.append(f"docs/map/{area}.md has a heading for {name}, which is gone")
     for m in mods:
-        if not m.startswith("macos/") and count[os.path.basename(m)] != 1:
+        if count[os.path.basename(m)] != 1:
             bad.append(f"{m} has {count[os.path.basename(m)]} headings in docs/map/ (exactly one)")
     with open(os.path.join(root, filemap_split.ARCH), encoding="utf-8") as f:
         if filemap_split.rows(f.read()):
@@ -119,16 +117,6 @@ class ClaudeMd(unittest.TestCase):
                 if len(ln) > 200 and len(re.sub(r"^(## |- | +)", "", ln).split()) > 1]
         self.assertEqual(long, [])
 
-    def test_filemap_every_macos_module_in_its_table(self):
-        have = map_names(read("docs/macos/ARCHITECTURE.md"))
-        missing = [m for m in modules() if m.startswith("macos/") and m not in have]
-        self.assertEqual(missing, [], "modules missing from docs/macos/ARCHITECTURE.md's map")
-
-    def test_claude_md_a_file_of_the_subfolder_needs_its_own_row(self):
-        self.assertIn("macos/windows.py", modules())
-        self.assertEqual(map_names("| `ccbridge/a.py` `windows.py` `macos/b.py` `ccbridge/macos/c.py` | x |"),
-                         {"a.py", "windows.py", "macos/b.py", "macos/c.py"})
-
     def test_claude_md_names_the_docs(self):
         for doc in ("docs/MAP.md", "docs/map/", "docs/ARCHITECTURE.md", "docs/LESSONS.md"):
             self.assertIn(f"`{doc}`", self.text.replace("rg -n NAME ", ""))
@@ -165,7 +153,7 @@ class MadeUpFileMap(unittest.TestCase):
 
     def test_filemap_made_up_tree_right(self):
         area = "## `ccbridge/a.py` / `b.py`\n\ntext\n\n" + "x" * 300 + "\n- " + "y" * 300 + "\n"
-        self.assertEqual(self.problems(area, ["a.py", "b.py", "macos/c.py"]), [])
+        self.assertEqual(self.problems(area, ["a.py", "b.py"]), [])
 
     def test_filemap_missing_module_is_named(self):
         self.assertEqual(self.problems("## `ccbridge/a.py`\n\ntext `b.py`\n", ["a.py", "b.py"]),

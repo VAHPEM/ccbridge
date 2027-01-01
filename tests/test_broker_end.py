@@ -10,11 +10,9 @@ from pathlib import Path
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from broker_world import CLIENT, ROOT, end, only_linux, w, wait_for, write  # noqa: E402,F401
+from broker_world import CLIENT, ROOT, end, w, wait_for, write  # noqa: E402,F401
 
 from ccbridge import jobs, pause, stopall_parts, testenv  # noqa: E402
-
-pytestmark = only_linux
 
 
 # Like Claude Code it ends at a SIGINT, else each stop waits 20 s for it.

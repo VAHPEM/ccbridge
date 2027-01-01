@@ -89,7 +89,7 @@ class Case(unittest.TestCase):
         return r
 
     def cfg(self, url="", **kw):
-        self.put("config.json", dict({"traces_otlp_url": url, "notify": False}, **kw))
+        self.put("config.json", dict({"traces_otlp_url": url}, **kw))
 
     def put(self, path, doc):
         path = self.tmp / "home" / path

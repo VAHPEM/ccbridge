@@ -6,7 +6,7 @@ malformed or half-written file is skipped and never raises: `eureka_store` owns 
 
 A REQ's usage is what its `--req` tasks spent, counted the way beacon's budget counts it. sessions = the session
 files of their beacon runs, without those that ended on a usage / rate limit and the cut sessions (`jobtokens.mark_cut`:
-a pause, Stop all or a Mac restart cut them; what they spent is added). usd = per run the finished sessions'
+a pause, Stop all or a machine restart cut them; what they spent is added). usd = per run the finished sessions'
 `total_cost_usd` (also known while a job runs): a resumed session reports its conversation's running total, so the
 largest per session id counts, once. A run's jobs' `result.json` `cost_usd` (written when a job ends) may repeat a
 resumed session too, so it is not added on top: the run costs the larger of its sessions' sum and its largest job's

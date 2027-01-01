@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """Which detached process tree Stop all and pause take on Linux, and which orphans a job's sweep sees there. An orphan
 is adopted by pid 1 or by the user's own `systemd --user`, which is also the parent of the whole login session. Fake
-process tables; the same tables on macOS keep what they gave."""
+process tables."""
 import os
 import subprocess
 import sys
@@ -51,28 +51,21 @@ class Base(unittest.TestCase):
         (self.proc / str(pid)).mkdir(exist_ok=True)
         (self.proc / str(pid) / "status").write_text(f"Name:\tx\nUid:\t{uid}\t{uid}\t{uid}\t{uid}\n")
 
-    def on(self, platform):
-        return mock.patch.object(sys, "platform", platform)
-
-    def found(self, procs, platform="linux"):
+    def found(self, procs):
         """-> {top: the pids of its tree} of what Stop all would stop."""
         procs = {**SESSION, **procs}
         plain = {p: (pp, p, START, cmd) for p, (pp, cmd, _) in procs.items()}
         table = {p: (pp, p, START, f"{cmd} HOME=/h {tag}".rstrip()) for p, (pp, cmd, tag) in procs.items()}
-        with self.on(platform):
-            return {x["pid"]: {p for p, _ in x["tree"]} for x in stopall_bg.find_procs(table, plain)}
+        return {x["pid"]: {p for p, _ in x["tree"]} for x in stopall_bg.find_procs(table, plain)}
 
 
 class TestStopAll(Base):
     def test_orphan_under_pid_1(self):
-        for platform in ("linux", "darwin"):
-            with self.subTest(platform):
-                self.assertEqual(self.found(WORK, platform), {50: {50, 51}})
+        self.assertEqual(self.found(WORK), {50: {50, 51}})
 
     def test_orphan_under_the_session_manager(self):
         work = {**WORK, 50: (MANAGER, WORK[50][1], TAG)}
         self.assertEqual(self.found(work), {50: {50, 51}})
-        self.assertEqual(self.found(work, "darwin"), {MANAGER: (set(SESSION) | {50, 51}) - {1}}, "macOS: as before")
 
     def test_every_way_the_manager_is_written(self):
         for cmd in ("/lib/systemd/systemd --user", "systemd --user --deserialize=33",
@@ -93,9 +86,6 @@ class TestStopAll(Base):
             with self.subTest(parent=parent, rows=rows):
                 self.assertEqual(self.found({**WORK, 50: (parent, "a", TAG), **rows}), {})
 
-    def test_the_same_on_macos_takes_the_untagged_top(self):
-        self.assertEqual(self.found({50: (60, "a", TAG), 60: (1, "/bin/zsh -c x", "")}, "darwin"), {60: {50, 60}})
-
     def test_a_gap_in_the_chain_stops_the_climb(self):
         """sudo drops the tag: what runs under it is not a top, the tagged starter above it is."""
         procs = {50: (1, "sh", TAG), 51: (50, "sudo x", ""), 52: (51, "x", TAG)}
@@ -110,33 +100,30 @@ class TestStopAll(Base):
             for own in ("/usr/bin/python3 -m ccbridge.ptyhost /x", "/usr/bin/python3 -m ccbridge _runner /j",
                         "/usr/bin/python3 /home/ve/ccbridge/bin/ccbridge serve"):
                 for tag in (TAG, ""):
-                    for platform in ("linux", "darwin"):
-                        with self.subTest(own, parent=parent, tag=bool(tag), platform=platform):
-                            procs = {60: (parent, own, tag), 61: (60, "node x", TAG), 62: (61, "/bin/bash", TAG)}
-                            self.assertEqual(self.found(procs, platform), {})
+                    with self.subTest(own, parent=parent, tag=bool(tag)):
+                        procs = {60: (parent, own, tag), 61: (60, "node x", TAG), 62: (61, "/bin/bash", TAG)}
+                        self.assertEqual(self.found(procs), {})
 
     def test_this_process(self):
         self.assertEqual(self.found({os.getpid(): (1, "x", TAG), 49: (os.getpid(), "y", TAG)}), {})
 
 
 class TestOrphans(Base):
-    def orphans(self, platform):
+    def orphans(self):
         rows = {**SESSION, 50: (1, "/opt/a", ""), 51: (MANAGER, "/opt/b", ""), 52: (51, "/opt/c", ""),
                 OTHERS: (1, "/usr/lib/systemd/systemd --user", ""), 53: (OTHERS, "/opt/d", "")}
         out = "".join(f"{p} {os.getuid()} {pp} S {START} {cmd}\n" for p, (pp, cmd, _) in rows.items())
         done = subprocess.CompletedProcess([], 0, out, "")
-        with self.on(platform), mock.patch.object(proctree, "steady", lambda run: (done, " ".join)):
+        with mock.patch.object(proctree, "steady", lambda run: (done, " ".join)):
             return {p for p, _, _ in jobstray.orphans(0)}
 
     def test_orphans_of_both_adopters(self):
-        self.assertEqual(self.orphans("linux"), {50, OTHERS, 51, 1001, 1002, 1004})
-        self.assertEqual(self.orphans("darwin"), {50, OTHERS, MANAGER}, "macOS: as before")
+        self.assertEqual(self.orphans(), {50, OTHERS, 51, 1001, 1002, 1004})
 
     def test_a_manager_whose_owner_cannot_be_read(self):
         (self.proc / str(MANAGER) / "status").unlink()
         table = {p: (pp, cmd) for p, (pp, cmd, _) in SESSION.items()}
-        with self.on("linux"):
-            self.assertEqual(procenv.adopters(table), {1})
+        self.assertEqual(procenv.adopters(table), {1})
 
 
 if __name__ == "__main__":

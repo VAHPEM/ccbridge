@@ -77,9 +77,6 @@ class Scope:
         """-> the program's process, or None: nothing was started, and `why` says why not. OSError: there is no such program."""
         from . import autostart_linux
         import socket
-        if not sys.platform.startswith("linux"):
-            self.why = "this system has no systemd"
-            return None
         env = dict(os.environ if kw.get("env") is None else kw["env"])
         both = kw.get("stderr") == subprocess.STDOUT
         unit = f"ccb-suite-{os.getpid()}-{os.urandom(6).hex()}.scope"

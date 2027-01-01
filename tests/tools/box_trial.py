@@ -44,7 +44,7 @@ class Trial:
         self.set("off")
 
     def set(self, box, **more):
-        (self.H / "config.json").write_text(json.dumps(dict({"box": box, "window": False, "notify": False, "token_audit": False, "plugins": self.plugins,
+        (self.H / "config.json").write_text(json.dumps(dict({"box": box, "token_audit": False, "plugins": self.plugins,
                                             "beacon_runs": str(self.top / "runs"), "worktrees_dir": str(self.H / "worktrees")}, **more)))
 
     def say(self, what, off, on, same=None):

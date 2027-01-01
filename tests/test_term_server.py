@@ -199,7 +199,6 @@ class Down(TermBase):
         self.assertEqual(WSClient("/api/term/ws?repo=x&pane=1", {boardsock.LOGIN: self.login}).status, 503)
 
 
-@unittest.skipUnless(sys.platform.startswith("linux"), "the board is Linux only")
 class Processes(TermBase):
     """The real two processes."""
 

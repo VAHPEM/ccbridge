@@ -141,7 +141,7 @@
     }
     return out;
   }
-  /** A quiet repo's marker text (the macOS notification's words: `termidle.words`), or "". */
+  /** A quiet repo's marker text (the notification's words: `termidle.words`), or "". */
   function quietText(x) {
     if (!x) return "";
     if (x.kind === "done") return "done, nothing left running";

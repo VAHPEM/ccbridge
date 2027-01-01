@@ -14,7 +14,7 @@ import sys
 import time
 from urllib.parse import urlsplit
 
-from . import accountlimit, accounts, config, orch_ident, proctree, repoid
+from . import accountlimit, accounts, config, orch_ident, repoid
 from .cli_base import UsageError
 from .orch_base import OrchestratorError, refuse_inside_worker
 
@@ -253,8 +253,6 @@ def _make(name):
 def cmd_add(args):
     only_ve()
     name = _name(args.name)
-    if not proctree._linux():
-        raise OrchestratorError("refused: a second Claude account is for Linux only")
     st, at = accounts.state(), os.environ.get(accounts.VAR) or None
     if name in accounts.names(st):
         raise UsageError(f"the account {name} is there already")
@@ -395,7 +393,7 @@ def cmd_remove(args):
 
 
 # --- doctor -------------------------------------------------------------------------------------------------------------------
-def doctor_rows(claude, row, linux):
+def doctor_rows(claude, row):
     """One login row per account; without a second one the row there always was."""
     try:
         st = accounts.state()
@@ -419,7 +417,7 @@ def doctor_rows(claude, row, linux):
             fix = accounts.sign_in(name) if accounts.several(st) else "claude auth login"
             row("OK" if d.get("loggedIn") else "FAIL", what,
                 f"{d.get('authMethod')} · {d.get('subscriptionType') or ''} · expires {d.get('loginExpiresAt')}"
-                + (f": {fix}" if linux and not d.get("loggedIn") else ""))
+                + (f": {fix}" if not d.get("loggedIn") else ""))
         except (ValueError, AttributeError):
             row("WARN", what, "could not read `claude auth status`")
 

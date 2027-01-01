@@ -18,12 +18,6 @@ from test_resources import ResBase  # noqa: E402
 import tmp_owner  # noqa: E402
 from ccbridge import config, jobs, tasks  # noqa: E402
 
-try:
-    import tomllib  # noqa: F401
-    TOMLLIB = True
-except ImportError:     # macOS /usr/bin/python3 (3.9): the fake mast CLI has no Python either, so no wiring here
-    TOMLLIB = False
-WIRES = unittest.skipUnless(TOMLLIB, "the --mast wiring checks its policy copy with tomllib (Python 3.11+)")
 WHY = "the test checks the direct lab wiring"
 
 MCP = ".mcp" + ".json"

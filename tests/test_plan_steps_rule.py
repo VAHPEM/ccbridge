@@ -52,11 +52,9 @@ class TestPlanStepsClose(World):
         for queued in (False, True):
             p = self.plan(title=f"Plan {queued}")
             first, t = self.task(p, "P1"), self.task(p, "P1")
-            with mock.patch.object(orch_finish, "notify"):
-                orch_finish.finish_close(first, self.cfg, [], {"commit": None, "merged": False}, queued=queued)
+            orch_finish.finish_close(first, self.cfg, [], {"commit": None, "merged": False}, queued=queued)
             self.assertEqual(self.status(p, "P1"), "todo")
-            with mock.patch.object(orch_finish, "notify"):
-                out = orch_finish.finish_close(t, self.cfg, [], {"commit": None, "merged": False}, queued=queued)
+            out = orch_finish.finish_close(t, self.cfg, [], {"commit": None, "merged": False}, queued=queued)
             self.assertIn("P1 closed", "\n".join(out))
             self.assertEqual(self.status(p, "P1"), "done")
 
@@ -313,7 +311,7 @@ class TestPlanStepsNotTooMuch(World):
         t = self.task(p, "P1", worktree=True, base_branch=None, base_commit=head, branch=br, workdir=str(wt))
         t.update(status="ended")
         (wt / "work.txt").write_text("the work\n")
-        with mock.patch.object(orch_finish, "notify"), mock.patch.object(orch_finish, "teardown", return_value=[]):
+        with mock.patch.object(orch_finish, "teardown", return_value=[]):
             with mock.patch.object(orch_finish, "finish_close", side_effect=KeyboardInterrupt), self.assertRaises(KeyboardInterrupt):
                 orch_finish.finish_task(t, self.cfg, force=True)
             orch_finish.finish_task(t, self.cfg, force=True)

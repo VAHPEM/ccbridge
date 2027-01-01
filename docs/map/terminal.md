@@ -8,7 +8,7 @@ Terminal panes, ptys, pane restart and sleep, notifications.
   PANE_DIR/spec.json (argv, cwd, complete env, cols, rows, sock), spawns the child in a new PTY (own session, kill tag `proctree.TAG_VAR`), serves clients on the Unix socket (0600, pane dir 0700,
   short hashed names for the 104-byte limit), 256 KiB replay ring buffer sent on attach (each part after the size it was drawn at, `b"s"`, G-16 K), resize = TIOCSWINSZ + SIGWINCH + `b"s"` to every
   client (G-16 J), exit code recorded in state.json, stop kills the child's whole tree (`proctree`), then `reap(block=True)` polls `waitpid(WNOHANG)` up to 5 s while `drain()` reads the master
-  (bounded per round: on macOS a killed child whose output fills the PTY stays in exit, state `Es`, until the master is read; test `test_stop_flood_*`);
+  (bounded per round; test `test_stop_flood_*`);
 - survives the board server's restart;
 - tests `tests/test_term_ptyhost.py`
 
@@ -102,7 +102,6 @@ Terminal panes, ptys, pane restart and sleep, notifications.
 - a task that waits with none of these any more is a new episode, an event on top of one of them is not;
 - `termrecord.save_watch` drops what no longer waits (`marked`, `still`; not in a pause).
 - Two repos with one folder name share an identity: each one's pane counts as owner of its tasks.
-- macOS untested.
 - Tests `tests/test_pane_asleep.py` (`-k turn_end_unwatched`, `asleep_restart`)
 
 ## `ccbridge/termlimit.py`
@@ -329,12 +328,12 @@ Terminal panes, ptys, pane restart and sleep, notifications.
 
 ## `ccbridge/termnotify.py`
 
-- `Notifier.round()` (thread `start_loop`, every 5 s, started by `term_server`): one `/usr/bin/osascript -e 'on run argv' ...` per waiting episode (pane + `ask_at`), the text only "<repo folder>: pane
-  N (or: Eureka of <owner>) is waiting for you (question|permission)" as an argv item after `--` (no shell, not AppleScript source, never an osascript option), none for a Eureka's question
+- `Notifier.round()` (thread `start_loop`, every 5 s, started by `term_server`): one `notify-send` (`notify_send`, see "Linux") per waiting episode (pane + `ask_at`), the text only "<repo
+  folder>: pane
+  N (or: Eureka of <owner>) is waiting for you (question|permission)" as an argv item after `--` (no shell), none for a Eureka's question
   (`termwait.for_ve`), at most one per repo per 60 s, episodes waiting at the first round are seen, `term_notify` false: off.
 - The thread then runs `termidle`'s round;
 - `clean` / `post` / `enabled(*keys)` are shared with it.
-- Linux: `notify_send` (see "Linux").
 - Tests `tests/test_term_waiting.py -k notify`
 
 ## `ccbridge/plan_notice.py`
@@ -354,7 +353,7 @@ Terminal panes, ptys, pane restart and sleep, notifications.
 - `notify(msg, tags)` (called by `termnotify.post` and `mergeq.add_result`: merge done / failed / conflict, text = fixed phrase + repo folder name) carries no link: only the app shows the board;
 - `random_topic()`, `send_test()`.
 - The POST always verifies (`ssl_context`: CERT_REQUIRED + hostname);
-- a Python without a CA file or folder (the python.org build) loads macOS's `/etc/ssl/cert.pem`, never an unverified connection;
+- a Python without a CA file or folder loads `/etc/ssl/cert.pem`, never an unverified connection;
 - `ccbridge doctor` shows a `phone notices` row only when a topic is set (no network call, no topic printed).
 - Tests `tests/test_ntfy.py`, `tests/test_ntfy_ca.py`
 

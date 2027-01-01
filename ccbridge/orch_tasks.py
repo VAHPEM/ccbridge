@@ -6,12 +6,12 @@ import json
 import os
 import time
 
-from . import ab_experiment, apiday, billing, box, config, ext, gitsafe, jobhand, jobs, leanstart, ledgerio, model_table, pause, resources, stopall, tasks, untrusted, view
+from . import ab_experiment, apiday, billing, box, config, ext, gitsafe, jobhand, jobs, leanstart, ledgerio, model_table, pause, resources, stopall, tasks, untrusted
 from .contract import beacon_prompt, task_node
 from .runner import beacon_command, beacon_env, display_command
 from .orch_base import (
     OperationFailed, OrchestratorError, WORKER_OPEN, beacon_paths, fail_job, init_steps, inside, ledger_state,
-    refuse_inside_worker, refuse_mac_access, run_steps, setup_step, write_graph)
+    refuse_inside_worker, run_steps, setup_step, write_graph)
 from .orch_finish import backups_in, is_wired
 from .untrusted import auto_log, kept_on_failure
 from . import askq_phase, desk, eureka_pane, labcheck, localmodel, model_route, names_store, orch_labback, orch_person, orch_problems, orch_reqtasks, orch_trigger, queue_round, store_routes, task_kinds, testenv_broker, watch_round, worktree
@@ -39,10 +39,10 @@ def _mast_hook(why, name, *a):
 # --- tasks ---------------------------------------------------------------------------------------
 def create_task(cfg, repo, title, spec_text, checklist_text, worktree_mode="auto", links=(), model="",
                 mode=None, sets=(), allow_labhand=False, window=True, holds=(), task_id=None, extra=None,
-                allow_mac=False, mast_policy=None, plan=None, chrome=None, req=None, after=None, base=None,
+                mast_policy=None, plan=None, chrome=None, req=None, after=None, base=None,
                 mast_auto=None, start=True, no_ab=False, model_why="", kind=None, no_req=None, open_model=False):
     """-> (task, list of lines describing what happened). `holds`: the exclusive resources its jobs hold.
-    `allow_mac`: setup-project --allow-mac (the labhand-mac server); implies the hold `mac-desktop`.
+    `window`: accepted and ignored (ccbridge-tokaudit passes it).
     `task_id` / `extra`: an exact task id and extra task.json fields (a token-audit follow-up). `plan`: its plan's id.
     `mast_policy`: None = no Mast; "" = config `mast_policy`; else a policy path (needs `allow_labhand`).
     `mast_auto`: the automatic Mast decision (`untrusted.auto_decide`), kept in task.json and logged in decisions.md.
@@ -53,7 +53,7 @@ def create_task(cfg, repo, title, spec_text, checklist_text, worktree_mode="auto
     if start:
         stopall.refuse()         # Stop all: no task starts (nothing is created) until Restart all
     in_ab = ab_experiment.eligible(cfg, model, sets, req, after, extra, no_ab, kind, open_model)      # before defaults fill them
-    allow_mac, asked, model = refuse_mac_access(allow_mac), model, _worker_model(cfg, model)
+    asked, model = model, _worker_model(cfg, model)
     why_mast = "; ".join((mast_auto or {}).get("reasons") or []) or "--mast"
     try:
         mast_info = untrusted.check_mast(cfg, mast_policy, allow_labhand, why_mast)
@@ -61,7 +61,7 @@ def create_task(cfg, repo, title, spec_text, checklist_text, worktree_mode="auto
     except untrusted.MastRefused as e:
         raise OrchestratorError(str(e)) from e
     try:
-        holds, added = resources.asked(list(holds or ()) + ([resources.MAC] if allow_mac else []))
+        holds, added = resources.asked(list(holds or ()))
     except resources.ResourceError as e:
         raise OrchestratorError(str(e))
     bhome, _ = beacon_paths(cfg)
@@ -91,7 +91,7 @@ def create_task(cfg, repo, title, spec_text, checklist_text, worktree_mode="auto
         # after every refusal: a refused task uses up no draw; one arm per experiment, each from its own blocks
         model, sets, ab_all = ab_experiment.assign([x for x in in_ab if ab_experiment.in_repos(x, top)], model, sets)
         t = tasks.new_task(title, task_id=task_id, repo=top, mode="beacon", permission_mode=mode, worktree=use_wt, model=model, model_why=model_table.stored(cfg, asked, model, model_why, ab_all, extra, open_model),
-                           sets=list(sets or []), allow_labhand=allow_labhand, draft=True, allow_mac=allow_mac, holds=holds, **resources.given(holds), mast=mast_info,
+                           sets=list(sets or []), allow_labhand=allow_labhand, draft=True, holds=holds, **resources.given(holds), mast=mast_info,
                            want_chrome=chrome, **with_share(cfg, extra, mast=mast_info, allow_labhand=allow_labhand, holds=holds, want_chrome=chrome, model=model), **({"plan": plan} if plan else {}),
                            **({"mast_auto": mast_auto} if mast_auto else {}), **ab_experiment.fields(ab_all), **task_kinds.fields(kind, no_req, req, extra))
         if use_wt or t.draft is None:       # else (store on) held until a pane can see the task
@@ -101,7 +101,7 @@ def create_task(cfg, repo, title, spec_text, checklist_text, worktree_mode="auto
         auto_log(t, mast_auto)
         t.write("spec.md", spec_text)
         t.write("checklist.md", checklist_text)
-        lines = [f"task {t.id} created" + (f" · holds {', '.join(holds)}" if holds else "") + (" · Mac access (labhand-mac)" if allow_mac else "") + (f" · {desk.told(dict(extra or {}, holds=holds))}" if desk.given(extra) else "")
+        lines = [f"task {t.id} created" + (f" · holds {', '.join(holds)}" if holds else "") + (f" · {desk.told(dict(extra or {}, holds=holds))}" if desk.given(extra) else "")
                  + (f" · lab tools through Mast ({mast_info['policy']})" if mast_info else "")] + added + desk.hint(holds, extra)
         if ab_all:
             lines += [ab_experiment.line(a) for a in ab_all] + [f"  {ab_experiment.HINT}"]
@@ -239,9 +239,7 @@ def start_task(t, cfg, window=True):
         wires = not orch_labback.unwire(cfg, t)
         if wires:
             # with Mast in front, setup does not pre-approve the direct labhand tools (the Mast wiring denies them)
-            steps.append(setup_step(bpy, wd, d.get("allow_labhand") and not d.get("mast"), d.get("allow_mac")))
-        else:
-            _refuse_mac_leak(t, job, wd)      # setup skipped: nothing would re-wire the directory
+            steps.append(setup_step(bpy, wd, d.get("allow_labhand") and not d.get("mast")))
         with t.as_file("checklist.md") as path:
             if first:
                 steps.insert(0, init_steps(bpy, run, path, wd, d["title"], d.get("permission_mode"), localmodel.sets(cfg, d),
@@ -253,10 +251,6 @@ def start_task(t, cfg, window=True):
                 raise
         if wires:
             t.update(wired=True)
-            _refuse_mac_leak(t, job, wd)      # a setup-project that kept a labhand-mac server it found
-        elif d.get("allow_mac") and d.get("pre_wired") and not _has_mac_server(wd):
-            out.append("WARNING: --allow-mac not applied: the project was wired before this task (setup-project "
-                       "skipped) and its .mcp.json has no labhand-mac server")
         orch_labback.refuse_leak(t, job, wd)
         out += orch_problems.features_start(cfg, t, job, first)     # A/B features logfilter / handoff
         if "logfilter" in (d.get("features") or []) and job.meta.get("settings_hook"):     # the hook is in place
@@ -278,40 +272,7 @@ def start_task(t, cfg, window=True):
     out.append(f"job {job.id} started (runner pid {pid}) · cwd {wd} · run {run}"
                + (f" · holds {', '.join(resources.told(job.meta))}" if job.meta.get("holds") else ""))
     out += [f"run board: {url}"] if url else []
-    if cfg.get("window") and window:
-        ok, why = view.open_window(job)
-        out.append("Terminal window opened" if ok else f"(no Terminal window: {why})")
     return job, out
-
-
-def mac_leak(wd, allow_mac):
-    """The refusal text when the directory's MCP config names labhand-mac (Mac control) while the job has no
-    `--allow-mac` (so it holds no `mac-desktop`), else None."""
-    if allow_mac or not _has_mac_server(wd):
-        return None
-    return (f"{os.path.join(wd, MCP_CONFIG)} names the labhand-mac server (Mac control), wired before without --allow-mac: run `beacon teardown-project` on {wd}, or start with --allow-mac (a task: recreate it "
-            "with --allow-mac)")
-
-
-def _refuse_mac_leak(t, job, wd):
-    """Refuse the start (the job failed, the task `failed_to_start`) when `mac_leak` finds labhand-mac."""
-    why = mac_leak(wd, t.data.get("allow_mac"))
-    if why:
-        fail_job(job, why)
-        t.update(status="failed_to_start", error=why, queued_reason=None, waiting_for=None)
-        raise OrchestratorError(why)
-
-
-MCP_CONFIG = ".mcp.json"     # the project's MCP config, where beacon's setup-project wires its servers
-
-
-def _has_mac_server(wd):
-    """Whether the project's MCP config (beacon's wiring) names the labhand-mac server."""
-    try:
-        with open(os.path.join(wd, ".mcp.json"), encoding="utf-8") as fh:
-            return "labhand-mac" in (json.load(fh).get("mcpServers") or {})
-    except (OSError, ValueError, AttributeError, TypeError):
-        return False
 
 
 NOTE_SEP = "\n\n"   # between the notes of several `task continue --note` that reach the same next job
@@ -415,9 +376,6 @@ def set_holds(t, holds=(), clear=False, why="", no_mast=False):
     st = t.status()
     if st in tasks.FINAL:
         raise OrchestratorError(f"task {t.id} is {st}")
-    kept = d.get("allow_mac") and resources.MAC not in new
-    if kept:     # --allow-mac implies mac-desktop for as long as the task has Mac access: never dropped silently
-        new = sorted(new + [resources.MAC])
     old = list(d.get("holds") or [])
     model_table.hold(d, new)
     try:
@@ -428,8 +386,6 @@ def set_holds(t, holds=(), clear=False, why="", no_mast=False):
         t.update(holds=new, **model_table.gave_back(t), **({"hold_amounts": resources.amounts(new) or None} if tasks.on() else {}))
         t.log_decision("hold", t.id, f"holds: {', '.join(map(resources.shown, new)) or '(none)'} (was {', '.join(old) or '(none)'})", why)
     out = [f"task {t.id} holds {', '.join(map(resources.shown, new)) or 'nothing'} (was {', '.join(old) or 'nothing'})"] + added + mast_lines
-    if kept:
-        out.append(f"{resources.MAC} kept: the task was created with --allow-mac (the labhand-mac tools drive this Mac's one mouse and keyboard)")
     j = t.last_job
     if st == "running" and j is not None:
         now = jobs.holds_now(j)

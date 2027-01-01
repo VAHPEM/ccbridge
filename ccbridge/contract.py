@@ -45,7 +45,7 @@ LOG_RULE_ON = """\
 # Only a `--mast` run meets that refusal: beacon_prompt adds it when `mast` is set.
 MAST_LOG_LINE = "  Not in a `--mast` task: its sandbox refuses the write (by design; its calls are in the log's Mast stream).\n"
 
-# Tests (3 Dec: whole suites in every worker and reviewer ran the Mac hot). Always loaded, beside the token rule.
+# Tests (3 Dec: whole suites in every worker and reviewer ran the machine hot). Always loaded, beside the token rule.
 TEST_RULE = """\
 - Tests, worker or reviewer: run only those related to the change (-k, the touched test files, the tests the
   brief names; a reviewer: its demos too), never the whole suite: the orchestrator runs it once, before merge.

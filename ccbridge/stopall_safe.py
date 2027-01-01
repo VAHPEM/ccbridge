@@ -9,8 +9,7 @@ at once and leaves what is busy until it comes to rest or the deadline (config `
   Restart all resumes it;
 - a running merge batch is busy until it ends (its runner takes no new batch: `stopall.stopped`; `stopall.halting`
   cuts it only once `cutting`);
-- detached background work (`stopall_bg`) got SIGTERM at the lock (launchd jobs removed) and is busy until it exits;
-- the lab VMs wait for all of the above (a job's test may use one).
+- detached background work (`stopall_bg`) got SIGTERM at the lock and is busy until it exits.
 
 `step` (one look: what came to rest is stopped and recorded; nothing busy left or the deadline passed: the rest is
 stopped exactly as `mode="now"` does, background work still alive is killed, state `stopped`) runs in a detached
@@ -120,8 +119,6 @@ def busy(cfg, found):
                 out.append((kind, x, why))
     out += [("merge", x, "its batch runs") for x in found.get("merge") or []]
     out += [("bg", x, "got SIGTERM, may be saving") for x in found.get("bg") or []]
-    if out:
-        out += [("vms", x, "waits for the work above") for x in found.get("vms") or []]
     return out
 
 

@@ -14,7 +14,6 @@ import time
 from pathlib import Path
 from unittest import mock
 
-import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from board_http import allow_board, stop_board  # noqa: E402
@@ -23,7 +22,6 @@ from test_ccbridge import DETACH, Base  # noqa: E402
 from ccbridge import autostart_linux as al  # noqa: E402
 from ccbridge import boardserver, boardsock, cli_autostart, config, graphserver  # noqa: E402
 
-pytestmark = pytest.mark.skipif(not sys.platform.startswith("linux"), reason="Linux only: a systemd user service")
 ROOT = Path(__file__).resolve().parent.parent
 UNIT = "ccbridge-board.service"
 FAKE_SYSTEMCTL = """#!/usr/bin/env python3

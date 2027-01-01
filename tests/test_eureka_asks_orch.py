@@ -2,7 +2,7 @@
 """Eureka talks only to its orchestrator (Ve, 15 Dec 2026): its pane has no AskUserQuestion tool, its Stop hook sends
 a turn that asks in plain text back once to `ccbridge req ask`, its questions never notify Ve (Claude Code's own
 prompts still do), and its rules, their fallback and the orchestrator's `req` card say so. Hermetic: temp home, no
-real CLI, no real osascript / ntfy."""
+real CLI, no real notification / ntfy."""
 import json
 import os
 import re
@@ -21,8 +21,8 @@ from ccbridge import config, eureka_ids, eureka_launch, leanstart, rulepack, ter
 HOOK = str(Path(termhook.__file__).resolve())
 OWNER = "my-repo/p3"
 QUESTION = "Both arms tie on cost.\n\nShould I run ten more sessions, or stop here?"
-CAN_VE = "REQ-55 is paused.\n\nCan Ve run launchctl for the guard?"
-WAITS = "The pipeline is ready.\n\nWaiting for Ve:\n- approve launchctl in this pane"
+CAN_VE = "REQ-55 is paused.\n\nCan Ve run systemctl for the guard?"
+WAITS = "The pipeline is ready.\n\nWaiting for Ve:\n- approve systemctl in this pane"
 STATUS = "REQ-55: asked my orchestrator whether to add an arm; the default is to stop after look 2."
 
 

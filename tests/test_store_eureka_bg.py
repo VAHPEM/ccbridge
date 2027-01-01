@@ -16,7 +16,7 @@ from test_req_bg import (bgenv, start, state, wait_for, test_cli_start_prints_lo
                          test_pause_resume_stop_refused_for_worker_other_owner_and_other_eureka, test_pause_signals_only_a_pid_whose_start_time_matches,
                          test_refused_by_the_gate_for_another_owners_eureka, test_resume_every_run_skips_a_stopped_one_and_resumes_the_paused,
                          test_resume_or_start_during_pause_never_leaves_untracked_process,
-                         test_start_detached_own_session_no_launchd_output_readable, test_start_refused_unless_its_own_eureka_and_working,
+                         test_start_detached_own_session_output_readable, test_start_refused_unless_its_own_eureka_and_working,
                          test_start_refuses_a_name_already_running, test_stop_is_final_and_resume_refused,
                          test_stopall_never_lists_a_run_as_an_anonymous_proc, test_stopall_stops_through_the_record_and_restart_all_starts_exactly_one,
                          test_unseen_start_time_never_signals_by_pid_alone)

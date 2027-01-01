@@ -19,7 +19,7 @@ import subprocess
 import sys
 import time
 
-from . import autostart_linux, boardsock, config, graphserver, jobs, proctree
+from . import autostart_linux, boardsock, config, graphserver, jobs
 
 SPAWN_WAIT = 15.0                # s for a started server to answer
 OTHER_CODE = "the board runs other code; only the main ccbridge checkout replaces it, not {}: left alone"
@@ -138,8 +138,6 @@ def ensure_server(cfg):
     (`graphserver.main_checkout`: never a task worktree or a copy). Under `graph-server.lock`, so two callers never both
     start or stop one; the wait for the service's start is outside it. -> what happened, one line; "not started" is in
     it when no board runs."""
-    if not proctree._linux():
-        return f"not started: {boardsock.LINUX_ONLY}"
     from . import factory_move                  # late: it imports the store, whose modules import this one
     if why := factory_move.no_board():
         return why

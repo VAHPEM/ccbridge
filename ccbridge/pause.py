@@ -385,7 +385,7 @@ def _pause(p, cfg, by, words):
             break
         seen |= {(k, _ident(x)) for k, v in found.items() for x in v}
         listing = dict(found, bg=[dict(x, stopping=_now()) for x in found["bg"]])
-        update(lambda d, f=listing: _add(d, p, f), late=True)       # listed before it is stopped: the Mac may die in between
+        update(lambda d, f=listing: _add(d, p, f), late=True)       # listed before it is stopped: the machine may die in between
         got, errs = p.stop_everything(cfg, found={k: [dict(x, why=WHY, by=SHOWN) if x.get("kind") == "reqbg" else x for x in v]
                                                   for k, v in found.items()})
         errors += errs

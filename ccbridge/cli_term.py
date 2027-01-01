@@ -6,7 +6,7 @@
 environment variables it removes / adds (never a value). It writes the pane's session state, so it is guarded like
 every orchestrator command that writes state.
 `term logout` revokes every login (`termauth.revoke_all`): open terminals close.
-`term restore --dry-run | --status | --hold | --go`: the panes that come back after a Mac restart (`termrestore`).
+`term restore --dry-run | --status | --hold | --go`: the panes that come back after a machine restart (`termrestore`).
 """
 import json
 import sys

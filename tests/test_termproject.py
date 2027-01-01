@@ -1,11 +1,10 @@
 # -*- coding: utf-8 -*-
 """Claude Code's project data (transcripts, auto memory) follows a renamed repo to its new path's key
 (`ccbridge/termproject.py`). Hermetic: a fake `~/.claude` under the temporary HOME of tests/test_termrepos.py's Base,
-its `~/.Trash` too; Finder is never reached (`termdelete.finder_trash` is patched to refuse)."""
+its Trash too."""
 import json
 import os
 import signal
-import stat
 import sys
 import unicodedata
 from pathlib import Path
@@ -15,11 +14,13 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "tests"))
 from ccbridge import termdelete, termlaunch, termproject, termrename, termrepos, termrestart  # noqa: E402
-from mac_only import mac_branch, mac_only  # noqa: E402
 from term_helpers import rewrite  # noqa: E402
 from test_termrepos import Base  # noqa: E402
 
 SID = "aaaaaaaa-2222-4333-8444-555555555555"
+
+
+TRASH = termdelete.trash
 
 
 def tree(d):
@@ -33,12 +34,11 @@ class ProjectBase(Base):
         os.environ.pop("CLAUDE_CONFIG_DIR")                  # Base's patch restores it: the fake HOME's ~/.claude counts
         self.proj = self.t / ".claude" / "projects"
         self.old, self.new = self.repo("app"), str(self.work / "product")
-        self.trash = self.t / ".Trash"
-        self.finder(termdelete.FinderRefused("test: no Finder"))
+        self.trash = self.t / ".local/share/Trash/files"
 
-    def finder(self, effect):
-        """Finder's answer from now on: an exception to raise, or a function of the folder."""
-        p = mock.patch.object(termdelete, "finder_trash", side_effect=effect)
+    def mover(self, effect):
+        """What moving to the Trash does from now on: an exception to raise, or a function of the folder."""
+        p = mock.patch.object(termdelete, "trash", side_effect=effect)
         self.addCleanup(p.stop)
         return p.start()
 
@@ -341,7 +341,6 @@ class TestReviewFindings(ProjectBase):
         self.assertEqual(termrepos.rename_status(self.new)["state"], "renamed")
         self.assertIsNone(termrepos.rename_status(self.old))
 
-    @mac_branch(termdelete)
     def test_rename_project_rename_back(self):
         """F03: app -> product (merge) -> app finds the current conversation and memory, not the first copies."""
         (self.home / "term").mkdir(exist_ok=True)
@@ -359,9 +358,8 @@ class TestReviewFindings(ProjectBase):
         self.assertEqual(termlaunch.session_for(self.old, 1), (SID, True))
         self.assertEqual(tree(self.trash / src.name), first)
 
-    @mac_branch(termdelete)
     def test_rename_project_rename_back_aside_name_taken(self):
-        self.finder(termdelete.FinderFailed("no"))
+        self.mover(OSError("no"))
         self.data(self.old)
         self.put(self.new, **{"n.jsonl": "n"})
         key = termproject.key(self.old)
@@ -373,7 +371,7 @@ class TestReviewFindings(ProjectBase):
         self.assertEqual(len(tree(self.proj / ".renamed-S-2" / key)), 4)
 
     def test_rename_project_rename_back_aside_fails(self):
-        self.finder(termdelete.FinderFailed("no"))
+        self.mover(OSError("no"))
         src = self.data(self.old)
         self.put(self.new, **{"n.jsonl": "n"})
         real = os.rename
@@ -430,21 +428,7 @@ class TestReviewFindings(ProjectBase):
         self.assertTrue((src / "memory" / "topic.md").exists())
         self.assertIn("in its place: memory/topic.md", self.log())
 
-    @mac_only("Finder's Locked flag (chflags)")
-    def test_rename_project_locked_file(self):
-        """F05: Finder's "Locked" (uchg): the copy follows, locked as well, reported, and no temp copy stays."""
-        src = self.data(self.old)
-        dst = self.put(self.new, **{"n.jsonl": "n"})
-        self.addCleanup(lambda: [os.chflags(p, 0) for p in self.t.rglob("*") if not p.is_symlink()])
-        os.chflags(src / "memory" / "topic.md", stat.UF_IMMUTABLE)
-        before = tree(src)
-        termrepos.rename(self.old, "product", detach=False)
-        self.assertEqual(tree(dst), dict(before, **{"n.jsonl": "n"}))      # all of it, no .ccbridge-*
-        self.assertTrue((dst / "memory" / "topic.md").stat().st_flags & stat.UF_IMMUTABLE)
-        self.assertIn("locked, the copy too: memory/topic.md", self.log())
 
-
-@mac_branch(termdelete)
 class TestTrash(ProjectBase):
     """After a complete merge the old key folder goes to the Trash; F03 (no stale conversation) holds when it cannot."""
 
@@ -461,22 +445,22 @@ class TestTrash(ProjectBase):
     def test_rename_project_trash_moves(self):
         seen = []
 
-        def finder(real):
+        def move(real):
             seen.append((os.path.basename(real), real.startswith(f"{self.proj}/.renamed-"), os.path.lexists(src)))
-            self.trash.mkdir()
+            self.trash.mkdir(parents=True)
             os.rename(real, self.trash / os.path.basename(real))
             return str(self.trash / os.path.basename(real))
-        self.finder(finder)
+        self.mover(move)
         src = self.proj / termproject.key(self.old)
         _, before, text = self.merge()
-        self.assertEqual(seen, [(src.name, True, False)])                  # off its key before Finder is asked
+        self.assertEqual(seen, [(src.name, True, False)])                  # off its key before the Trash is asked
         self.assertEqual(tree(self.trash / src.name), before)
         self.assertFalse(os.path.lexists(src))
         self.assertEqual(self.holders(), [])
         self.assertIn(f"the old folder is in the Trash: {self.trash / src.name}", text)
         self.assertIn(f"the old folder is in the Trash: {self.trash / src.name}", self.log())
 
-    def test_rename_project_trash_moves_without_finder_never_over_an_earlier_one(self):
+    def test_rename_project_trash_moves_never_over_an_earlier_one(self):
         key = termproject.key(self.old)
         (self.trash / key).mkdir(parents=True)
         src, before, text = self.merge()
@@ -488,24 +472,23 @@ class TestTrash(ProjectBase):
         self.assertEqual(self.holders(), [])
         self.assertIn(str(second), text)
 
-    def test_rename_project_trash_moves_but_finder_does_not_say_where(self):
-        def finder(real):
-            self.trash.mkdir()
+    def test_rename_project_trash_moves_but_then_fails(self):
+        def move(real):
+            self.trash.mkdir(parents=True)
             os.rename(real, self.trash / "x")
-            raise termdelete.FinderFailed("no answer text")
-        self.finder(finder)
+            raise OSError("no answer text")
+        self.mover(move)
         src, _, text = self.merge()
         self.assertFalse(os.path.lexists(src))
         self.assertEqual(self.holders(), [])
         self.assertIn(f"look in the Trash for {src.name}", text)
 
     def test_rename_project_trash_fallback(self):
-        late = "; Finder may still move it: if it is not there, check the Trash"
-        for effect, why in ((termdelete.FinderFailed("busy"), "FinderFailed: busy)"),
-                            (termdelete.FinderTimeout(termdelete.TIMEOUT_MSG), f"Finder did not answer{late})"),
+        late = "; if it is not there, check the Trash"
+        for effect, why in ((OSError("busy"), "OSError: busy)"),
                             (KeyboardInterrupt(), f"KeyboardInterrupt: {late})")):
             with self.subTest(why):
-                self.finder(effect)
+                self.mover(effect)
                 src, before, text = self.merge()
                 self.assertFalse(os.path.lexists(src))
                 aside, = self.asides(self.old)
@@ -516,16 +499,16 @@ class TestTrash(ProjectBase):
                 self.assertIn("n.jsonl", tree(src))
                 for d in (aside, src):
                     termproject.shutil.rmtree(d)
-                self.assertEqual(self.holders(), [aside.parent.name])      # empty now, as after a late Finder
+                self.assertEqual(self.holders(), [aside.parent.name])      # empty now
         termrepos.rename(self.old, "gone", detach=False)
         self.data(str(self.work / "gone"))
         self.put(self.new, **{"n.jsonl": "n"})
-        self.finder(termdelete.FinderRefused("no"))
+        self.mover(TRASH)
         termrepos.rename(str(self.work / "gone"), "product", detach=False)
         self.assertEqual(self.holders(), [])                               # the next one clears it
 
-    def test_rename_project_trash_fallback_home_trash_refused(self):
-        with mock.patch.object(termdelete, "home_trash", side_effect=PermissionError("no access")):
+    def test_rename_project_trash_fallback_trash_refused(self):
+        with mock.patch.object(termdelete, "trash", side_effect=PermissionError("no access")):
             src, before, text = self.merge()
         aside, = self.asides(self.old)
         self.assertEqual(tree(aside), before)
@@ -533,15 +516,15 @@ class TestTrash(ProjectBase):
         self.assertIn("not moved to the Trash: PermissionError: no access", text)
 
     def test_rename_project_trash_fallback_linked_folder(self):
-        """A key folder that is a link: Finder could take the folder it leads to."""
-        finder, out = self.finder(AssertionError("reached")), self.t / "kept-elsewhere"
+        """A key folder that is a link: the Trash could take the folder it leads to."""
+        mover, out = self.mover(AssertionError("reached")), self.t / "kept-elsewhere"
         src = self.data(self.old)
         os.rename(src, out)
         src.symlink_to(out)
         before = tree(out)
         self.put(self.new, **{"n.jsonl": "n"})
         termrepos.rename(self.old, "product", detach=False)
-        finder.assert_not_called()
+        mover.assert_not_called()
         self.assertEqual(tree(out), before)
         self.assertFalse(os.path.lexists(src))
         self.assertEqual([os.readlink(d) for d in self.asides(self.old)], [str(out)])
@@ -556,14 +539,14 @@ class TestTrash(ProjectBase):
             return real(a, b, **kw)
         for name, taken in (("failed", False), ("blocked", True)):
             with self.subTest(name):
-                finder = self.finder(AssertionError("reached"))
+                mover = self.mover(AssertionError("reached"))
                 old = self.repo(f"app-{name}")
                 src, new = self.data(old), str(self.work / f"to-{name}")
                 before = tree(src)
                 self.put(new, **({"memory": "a file"} if taken else {"n.jsonl": "n"}))
                 with mock.patch.object(termproject.shutil, "copy2", real if taken else copy2):
                     out = termrepos.rename(old, f"to-{name}", detach=False)
-                finder.assert_not_called()
+                mover.assert_not_called()
                 self.assertEqual(tree(src), before)
                 self.assertEqual(self.asides(old), [])
                 self.assertFalse(self.trash.exists())
@@ -573,7 +556,6 @@ class TestTrash(ProjectBase):
         """P3: only a folder whose every file is at the new key goes to the Trash; links count by their target."""
         for name, same in (("same", True), ("bytes", False), ("link", False), ("same-link", True), ("to-file", False)):
             with self.subTest(name):
-                self.finder(termdelete.FinderRefused("no"))
                 old, new = self.repo(f"a-{name}"), str(self.work / f"b-{name}")
                 src, dst = self.data(old), self.put(new, **{"memory__x.md": "xx"})
                 a, b = src / "memory" / "x.md", dst / "memory" / "x.md"
@@ -615,7 +597,7 @@ class TestTrash(ProjectBase):
 
     def test_rename_project_trash_late_change_that_cannot_follow_is_set_aside(self):
         real, src = termproject._away_path, self.proj / termproject.key(self.old)
-        finder = self.finder(AssertionError("reached"))
+        mover = self.mover(AssertionError("reached"))
 
         def late(d):
             (src / "memory" / "topic.md").write_text("edited")
@@ -624,7 +606,7 @@ class TestTrash(ProjectBase):
         dst = self.put(self.new, **{"n.jsonl": "n"})
         with mock.patch.object(termproject, "_away_path", late):
             out = termrepos.rename(self.old, "product", detach=False)
-        finder.assert_not_called()
+        mover.assert_not_called()
         aside, = self.asides(self.old)
         self.assertEqual((aside / "memory" / "topic.md").read_text(), "edited")
         self.assertEqual((dst / "memory" / "topic.md").read_text(), "topic")
@@ -632,7 +614,7 @@ class TestTrash(ProjectBase):
 
     def test_rename_project_trash_still_written_to_is_set_aside(self):
         real, n = termproject._snapshot, []
-        finder = self.finder(AssertionError("reached"))
+        mover = self.mover(AssertionError("reached"))
 
         def snapshot(d):
             n.append(1)
@@ -643,15 +625,15 @@ class TestTrash(ProjectBase):
         self.put(self.new, **{"n.jsonl": "n"})
         with mock.patch.object(termproject, "_snapshot", snapshot):
             out = termrepos.rename(self.old, "product", detach=False)
-        finder.assert_not_called()
+        mover.assert_not_called()
         self.assertEqual(len(self.asides(self.old)), 1)
         self.assertIn("it is still being written to", "; ".join(out["kept"]))
 
     def test_rename_project_trash_folder_gone_before_the_rename(self):
-        """P6: an earlier, late Finder request took it: the text must not say that it stays."""
+        """P6: somebody else moved it: the text must not say that it stays."""
         real, src = os.rename, self.data(self.old)
         self.put(self.new, **{"n.jsonl": "n"})
-        self.trash.mkdir()
+        self.trash.mkdir(parents=True)
 
         def rename(a, b, **kw):
             if str(a) == str(src):
@@ -665,15 +647,15 @@ class TestTrash(ProjectBase):
         self.assertEqual(self.holders(), [])
 
     def test_rename_project_trash_interrupt_right_after_the_rename(self):
-        finder, src = self.finder(AssertionError("reached")), self.data(self.old)
+        mover, src = self.mover(AssertionError("reached")), self.data(self.old)
         self.put(self.new, **{"n.jsonl": "n"})
         with mock.patch.object(termproject, "_catch_up", side_effect=KeyboardInterrupt):
             out = termrepos.rename(self.old, "product", detach=False)
-        finder.assert_not_called()
+        mover.assert_not_called()
         aside, = self.asides(self.old)
         self.assertFalse(os.path.lexists(src))
         self.assertIn(f"the old folder is now {aside}", "; ".join(out["kept"]))
-        self.assertNotIn("Finder may still", "; ".join(out["kept"]))
+        self.assertNotIn("check the Trash", "; ".join(out["kept"]))
 
     def late(self, old, new, after):
         """Merge where the transcript is `old` / `new` at the two keys and the old one becomes `after` before its folder
@@ -738,7 +720,6 @@ class TestPrefix(ProjectBase):
         self.assertEqual([f for f in tree(dst) if ".ccbridge-" in f], [])
         return dst, "; ".join(out["kept"])
 
-    @mac_branch(termdelete)
     def test_rename_project_prefix_newer_replaces(self):
         dst, text = self.both("1\n2\n", "1\n")
         self.assertEqual((dst / f"{SID}.jsonl").read_text(), "1\n2\n")
@@ -764,20 +745,6 @@ class TestPrefix(ProjectBase):
                 self.assertIn("not overwritten", "; ".join(out["kept"]))
                 self.assertEqual(len(self.asides(self.old)), 1)
 
-    @mac_only("Finder's Locked flag (chflags)")
-    def test_rename_project_prefix_newer_not_through_a_link_nor_over_a_locked_file(self):
-        self.addCleanup(lambda: [os.chflags(p, 0) for p in self.t.rglob("*") if not p.is_symlink()])
-        src = self.put(self.old, **{"a.jsonl": "1\n2\n", "b.jsonl": "1\n2\n"})
-        dst, out = self.put(self.new, **{"b.jsonl": "1\n"}), self.t / "elsewhere.jsonl"
-        out.write_text("1\n")
-        (dst / "a.jsonl").symlink_to(out)
-        os.chflags(dst / "b.jsonl", stat.UF_IMMUTABLE)
-        termrepos.rename(self.old, "product", detach=False)
-        self.assertEqual(out.read_text(), "1\n")
-        self.assertEqual((dst / "b.jsonl").read_text(), "1\n")
-        self.assertFalse(os.path.lexists(src))
-        self.assertEqual(len(self.asides(self.old)), 1)
-
     def test_rename_project_prefix_newer_written_to_meanwhile_is_kept(self):
         real = termproject.shutil.copy2
         dst = self.proj / termproject.key(self.new) / f"{SID}.jsonl"
@@ -801,14 +768,3 @@ class TestPrefix(ProjectBase):
     def test_rename_project_prefix_newer_finishes_an_unfinished_line(self):
         dst, _ = self.both("1\n22\n", "1\n2")
         self.assertEqual((dst / f"{SID}.jsonl").read_text(), "1\n22\n")
-
-    @mac_only("Finder's Locked flag (chflags)")
-    def test_rename_project_prefix_newer_locked_source(self):
-        self.addCleanup(lambda: [os.chflags(p, 0) for p in self.t.rglob("*") if not p.is_symlink()])
-        src = self.put(self.old, **{f"{SID}.jsonl": "1\n2\n"})
-        os.chflags(src / f"{SID}.jsonl", stat.UF_IMMUTABLE)
-        dst = self.put(self.new, **{f"{SID}.jsonl": "1\n"}) / f"{SID}.jsonl"
-        text = "; ".join(termrepos.rename(self.old, "product", detach=False)["kept"])
-        self.assertEqual(dst.read_text(), "1\n2\n")
-        self.assertTrue(dst.stat().st_flags & stat.UF_IMMUTABLE)
-        self.assertIn("locked, the copy too", text)

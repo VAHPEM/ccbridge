@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """`ccbridge overview watch` and the Overview notification (docs/overview.md "Contract: feed", T4): a fake clock and
-a fake `build`; a scratch CCBRIDGE_HOME; no real osascript, no real `ps`."""
+a fake `build`; a scratch CCBRIDGE_HOME; no real notification, no real `ps`."""
 import json
 import os
 import subprocess
@@ -204,7 +204,7 @@ class OverviewWatchNotify(Base):
         sent, posted = self.notify(T0 + 5)
         self.assertEqual(sent, ["Overview: r: event 2 (merge_conflict)"])       # a plan's finish is plan_notice's
         self.assertEqual(len(posted), 1)
-        self.assertEqual(posted[0][-2:], ["--", "Overview: r: event 2 (merge_conflict)"])   # argv after --
+        self.assertEqual(posted[0], ["Overview: r: event 2 (merge_conflict)"])
         self.assertEqual(self.notify(T0 + 10), ([], []))       # never twice
         st = self.saved("notified")
         self.assertEqual(st["v"], 1)
@@ -239,7 +239,7 @@ class OverviewWatchNotify(Base):
                 calls.append(1)
         idle = mock.Mock()
         done = termnotify.start_loop(every=0.01, notifier=mock.Mock(), idle=idle, overview=R(),
-                                   awake=mock.Mock(), closed=mock.Mock())
+                                   closed=mock.Mock())
         try:
             deadline = time.time() + 5
             while not calls and time.time() < deadline:

@@ -1074,15 +1074,15 @@ def test_commands_token_reported(w, capsys):
 
 def test_commands_doctor_rows(w):
     rows = []
-    cli_account.doctor_rows(w.claude, lambda *r: rows.append(r), True)
+    cli_account.doctor_rows(w.claude, lambda *r: rows.append(r))
     assert [r[1] for r in rows] == ["login"] and "· conf ·" in rows[0][2]
     w.two()
     rows.clear()
-    cli_account.doctor_rows(w.claude, lambda *r: rows.append(r), True)
+    cli_account.doctor_rows(w.claude, lambda *r: rows.append(r))
     assert [(r[0], r[1]) for r in rows] == [("OK", "login main"), ("OK", "login work")] and "· work ·" in rows[1][2] and "@" not in str(rows)
     (w.home / "accounts.json").write_text("{")
     rows.clear()
-    cli_account.doctor_rows(w.claude, lambda *r: rows.append(r), True)
+    cli_account.doctor_rows(w.claude, lambda *r: rows.append(r))
     assert [r[0] for r in rows] == ["FAIL"]
 
 

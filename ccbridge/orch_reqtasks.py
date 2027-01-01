@@ -63,7 +63,7 @@ def mark_lost(req_id) -> None:
     for t in req_tasks(req_id):
         j = t.last_job
         if j is not None and recover_jobs.cut_before(j, bt, window=window):
-            jobtokens.mark_cut(j, "a Mac restart", bt)
+            jobtokens.mark_cut(j, "a machine restart", bt)
 
 
 def remaining(req: dict) -> dict:

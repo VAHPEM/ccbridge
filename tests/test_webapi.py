@@ -130,7 +130,7 @@ class TestRuns(WebBase):
         self.assertEqual((a["kind"], a["links"], a["done"], a["q"], a["job"], a["ctx"], a["labels"]),
                          ("task", {}, None, None, None, None, ["checkout"]))
         self.assertEqual((a["project"], a["repo"], a["plan"], a["inferred_plan"]), ("repo", "/x/repo", "t-plan", None))
-        self.assertEqual(runs["t-b"]["labels"], ["worktree", "labhand", "mast", "mac"])   # an old race field: no label
+        self.assertEqual(runs["t-b"]["labels"], ["worktree", "labhand", "mast"])   # an old race or Mac field: no label
         self.assertEqual(runs["t-c"]["plan"], "t-plan")
 
     def test_v2_finished_runs_listed_no_history(self):
@@ -566,7 +566,7 @@ class TestRuns(WebBase):
             return n
 
         def cpu(fn):                      # thread_time: this thread's CPU only (process_time misses the server
-            t0 = time.thread_time()       # thread's time now and then on macOS), so build runs_doc right here
+            t0 = time.thread_time()       # thread's time now and then), so build runs_doc right here
             fn()
             return time.thread_time() - t0
 

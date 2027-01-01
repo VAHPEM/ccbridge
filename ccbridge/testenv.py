@@ -18,7 +18,6 @@ import secrets
 import shutil
 import signal
 import subprocess
-import sys
 import tempfile
 import time
 from pathlib import Path
@@ -371,8 +370,6 @@ def _signals():
 
 def run(path=None, argv=(), env_from_tree=False):
     """The whole command for a caller that may use Docker -> the exit code: the test command's own, else SetupError."""
-    if not sys.platform.startswith("linux"):
-        raise SetupError("refused: only on Linux")
     return stoppable(_run, path, list(argv), env_from_tree)
 
 

@@ -161,8 +161,10 @@ def test_pause_on_the_answer_to_a_commit_is_lost(w, home, monkeypatch, n, saved)
     ts, seen = [w.task(f"t{i}") for i in range(2)], []
 
     def when(tx):
-        if (tx.one("SELECT doc->>'paused' AS s FROM kv WHERE key LIKE '%%/pause'") or {}).get("s") == "true":
-            seen.append(1)
+        row = tx.one("SELECT doc->>'paused' AS s, doc::text AS whole FROM kv WHERE key LIKE '%%/pause'") or {}
+        if row.get("s") != "true" or row["whole"] in seen[-1:]:             # not a job's own record in between
+            return False
+        seen.append(row["whole"])
         return len(seen) == n
     with store_both.answer_lost(home, when, saved) as lost:
         pause.pause("cli")

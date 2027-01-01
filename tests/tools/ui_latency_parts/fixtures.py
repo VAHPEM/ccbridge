@@ -121,8 +121,8 @@ class Answers:
     @staticmethod
     def control():
         """`webterm_control`'s answer to a GET: nothing is stopped or paused, so the header's buttons can be used."""
-        return {"state": "running", "since": None, "by": None, "waiting": [], "notrec": [], "orphans": [],
-                "stopped": {"jobs": [], "panes": [], "merge": [], "vms": [], "bg": []},
+        return {"state": "running", "since": None, "by": None, "waiting": [], "orphans": [],
+                "stopped": {"jobs": [], "panes": [], "merge": [], "bg": []},
                 "pause": {"paused": False, "since": None, "by": None, "words": None, "stopped": {"jobs": [], "merge": [], "bg": []},
                           "app": None, "held": None}}
 

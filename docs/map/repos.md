@@ -34,7 +34,7 @@ Repositories and projects: ids, clones, adding, renaming, deleting.
 - `delete(path, *, confirm_name, mover=None, from_cli=False)`: `termrepos._finish_stale()`, then `check` (`termrepos.resolve`, `confirm_name` == the real folder's basename, `refusal`, and the folder's
   (dev, ino) from `termguard.folder_ident`, opened `O_NOFOLLOW`).
 - `refusal(real, *, from_cli, token)`: not an existing directory;
-- `termguard.path_refusal` (`/`, `$HOME` and its ancestors, volume roots, the macOS folders, the `protected()` paths, all by identity);
+- `termguard.path_refusal` (`/`, `$HOME` and its ancestors, volume roots, the system's and the home's own folders, the `protected()` paths, all by identity);
 - `busy` (a live renaming / deleting record, this process included, unless it carries this call's token: R3 F9);
 - `from_cli` and `own_pane`;
 - `termrepos.in_use` (both directions);
@@ -45,11 +45,9 @@ Repositories and projects: ids, clones, adding, renaming, deleting.
 - `_stop_panes` (termrename's: panes 0..7, both key forms) outside the locks;
 - under both locks re-check, stop the panes again, `termguard.same_folder` (no symlink, realpath unchanged, same lstat dev/ino: R3 F1), `_set_aside` BEFORE the move (pane dirs and `sessions.json`
   entries under every recorded spelling of the folder (`termrename.spellings_of`, kept in the record as `aliases` for `finish_stale`) and, unless another known repo shares the file
-  (`termrename.namesake_of`: only a folder that differs by identity counts, as APFS ignores case), the per-name override / reports / notes go to `term/deleted/<stamp>-<name>-XXXX/`, planned moves
-  first in its `manifest.json`; R3 F5), `kept` written into the record, `mover(real)` (default `trash`: `finder_trash` = `osascript` Finder `delete` with the path as argv, checked: source gone and the
-  returned Trash path exists; `FinderRefused` only for a fast recognised "not allowed" error (`NOT_ALLOWED`, e.g. -1743) -> `home_trash`: `~/.Trash/<name>`, `<name> <H.M.S>`, `<name> <H.M.S>-N`, by
-  `renamex_np(RENAME_EXCL)`; `FinderTimeout` (`FINDER_TIMEOUT`) -> no fallback, "Finder did not answer, nothing was moved; check the Trash, then retry" (R3 F10); `FinderFailed` otherwise, no
-  fallback);
+  (`termrename.namesake_of`: only a folder that differs by identity counts), the per-name override / reports / notes go to `term/deleted/<stamp>-<name>-XXXX/`, planned moves
+  first in its `manifest.json`; R3 F5), `kept` written into the record, `mover(real)` (default `trash` -> `termforget.linux_trash`: one rename into the home Trash; another disk is refused,
+  nothing moved);
 - a failed move runs `_restore(kept)` (idempotent);
 - after the move the registry rows go and the record is dropped.
 - Every write to the record is checked against the call's token (`_own`);
@@ -60,7 +58,7 @@ Repositories and projects: ids, clones, adding, renaming, deleting.
 - `dirty(real)`: `git status --porcelain` (timeout `DIRTY_TIMEOUT`) -> True / False / None;
 - `preview(path)` -> {name, path, dirty, refusal} for the page's dialog.
 - Every outcome in `~/.ccbridge/term/delete.log`.
-- Tests `tests/test_repo_delete.py`, `tests/test_repo_delete_r3.py` (`repo_delete`, `finder_timeout`)
+- Tests `tests/test_repo_delete.py`, `tests/test_repo_delete_r3.py`
 
 ## `ccbridge/termguard.py`
 
@@ -118,7 +116,7 @@ Repositories and projects: ids, clones, adding, renaming, deleting.
 - All checks precede the first move;
 - a failed move undoes those before it;
 - the rows are shown last, and the same command finishes a killed run.
-- Tests `tests/test_store_hidden.py` (Linux; a real Mac is untested)
+- Tests `tests/test_store_hidden.py`
 
 ## `ccbridge/repoid.py`
 
@@ -186,10 +184,10 @@ one merge queue for several clones of one account: `first`, `head` (fetches a ta
 - A transcript (`.jsonl` outside `memory/`) at the new key that is a strict byte prefix of the old folder's copy is its earlier state: the longer one replaces it (`_outdated`, `os.replace`; not a
   link, not a locked file, not when its last line is unfinished).
 - With every file there, and the folder wholly this repo's, `_put_away` takes the old folder off its key FIRST, in one rename to `.renamed-<UTC stamp>/<old key>` (renaming the repo back must not
-  resume its old state, even if this process is killed or Finder acts late; a link: `<old key>.renamed-<UTC stamp>`, its target may be relative), logs that place at once (a kill leaves no other
-  record), then `_catch_up` copies what was written since the `_snapshot` taken before the copy, then `termdelete.trash` (Finder, else `~/.Trash`) moves it and the empty helper folder goes.
+  resume its old state, even if this process is killed ; a link: `<old key>.renamed-<UTC stamp>`, its target may be relative), logs that place at once (a kill leaves no other
+  record), then `_catch_up` copies what was written since the `_snapshot` taken before the copy, then `termdelete.trash` moves it and the empty helper folder goes.
 - It stays set aside, with the reason in the text, when a kept file is not equal to the one at the new key (`_equal`: bytes; links: target), when it is a link or still written to, or when the Trash
-  fails, times out or is interrupted (then Finder may still act: the text says to check the Trash);
+  fails or is interrupted;
 - after an incomplete copy it stays.
 - Nothing is deleted.
 - Folder shared with another repo (`_shared`, existing folders only: a known repo's key is the same folder by identity, or a transcript's `cwd` is another existing folder with this key): only

@@ -26,7 +26,7 @@ class Over(BaseException):
 
 
 def _age():
-    """Seconds since this process started; 0 where that cannot be read (macOS)."""
+    """Seconds since this process started; 0 where that cannot be read."""
     try:
         with open("/proc/self/stat") as f:
             ticks = int(f.read().rpartition(")")[2].split()[19])

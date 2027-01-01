@@ -147,7 +147,7 @@ def _runs_only_helpers(command):
 
 
 def _prog(c):
-    """The program's basename of command line `c`; a bare `(name)` (macOS `ps`: a zombie, or arguments it cannot read)
+    """The program's basename of command line `c`; a bare `(name)` (`ps`: a zombie, or arguments it cannot read)
     is `name`. Anything else in parentheses (`(sleep 5)`, `((sleep))`, `()`) stays as it is: no `_SHORT` name."""
     m = re.fullmatch(r"\(([^()/\s]+)\)", c)
     return m.group(1) if m else (c.split(None, 1) or [""])[0].rsplit("/", 1)[-1]

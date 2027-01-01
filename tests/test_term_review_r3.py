@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Round 3 of the Terminal tab (independent review F01-F12): the notification's text is never an osascript option; the
+"""Round 3 of the Terminal tab (independent review F01-F12): the notification's text is never an option; the
 PTY host is the only authority for a pane's modes (scrollback kept, nothing stale, bounded numbers, long sequences split
 across reads); who waits for Ve (dead hosts, answer keys, xterm's own replies, one episode per question, kept over an
 automatic restart); a rename read half-way is followed; the tab title's count is current on every tab."""
@@ -10,7 +10,6 @@ import time
 import unittest
 from unittest import mock
 
-from mac_only import mac_only
 from term_helpers import ServerBase, TermBase
 from test_term_ptyhost import Reader
 from test_term_waiting import WaitBase, act, stand_in
@@ -37,23 +36,9 @@ def xterm(js):
 
 
 class TestNotify(WaitBase):
-    @mac_only("osascript")
-    @unittest.skipUnless(os.path.exists(termnotify.OSASCRIPT), "macOS only")
-    def test_term_notify_no_injection_real_osascript(self):
-        names = ('-eproperty p:(do shell script "touch pwned")--', "-foo", "-", "--", "-l", "-i",
-                 '" & (do shell script "touch pwned") & "', "$(touch pwned)`touch pwned`", "plain")
-        for name in names:
-            with self.subTest(name=name):
-                msg = termnotify.text(name, 1, "permission")
-                # the notifier's own argv; only what it displays is returned instead (nothing pops up)
-                av = ["return (item 1 of argv)" if a.startswith("display notification") else a for a in termnotify.argv(msg)]
-                r = subprocess.run(av, cwd=self.tmp, capture_output=True, text=True, timeout=30)
-                self.assertEqual((r.returncode, r.stdout.rstrip("\n")), (0, msg), r.stderr)
-                self.assertFalse((self.tmp / "pwned").exists())
-
     def test_term_notify_no_injection_options_end_before_the_text(self):
-        av = termnotify.argv("-e boom")
-        self.assertEqual(av[-2:], ["--", "-e boom"])
+        av = termnotify.linux_argv("notify-send", "-e boom")
+        self.assertEqual(av[-3:], ["--", "ccbridge", "-e boom"])
         self.assertNotIn("boom", " ".join(av[:-1]))
 
     def test_term_notify_once_per_question(self):

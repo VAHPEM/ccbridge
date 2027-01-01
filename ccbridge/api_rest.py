@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """When the API refuses the account or its key, not one request: the API rests, and tasks go on with the subscription (26 Dec 2026).
 
-The kind of refusal comes from the job's relay as one of KINDS (`api_relay_bill.refusal`), so there is a rest on Linux only. `heard` is asked by
+The kind of refusal comes from the job's relay as one of KINDS (`api_relay_bill.refusal`), so there is a rest only with a relay. `heard` is asked by
 the job's guard (`apiday.Guard`): it writes the rest down and says why the job ends; the task is then queued again (`apiday.go_on`).
 
 One record, `api_rest.json`: `kind`, `since` (the first refusal), `at` (the last one, and the record's name) and for the credit and the limit `next`. It

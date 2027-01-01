@@ -131,7 +131,7 @@ def test_log_write_cli_by_from_ancestry(home, monkeypatch, tmp_path):
     real, forged = "11" * 16, "22" * 16
     fake_job(home, "j-real", real, task="t1")
     fake_job(home, "j-other", forged, task="t2")
-    # top-down: launchd(1) -> 50 (job's claude, real tag) -> me (forged tag on myself): the ancestor wins
+    # top-down: init(1) -> 50 (job's claude, real tag) -> me (forged tag on myself): the ancestor wins
     table = {50: (1, 50, "S50", (real,), "claude"), me: (50, me, "Sme", (forged, real), "python")}
     assert logs.writer(lambda: table) == "t1/j-real"
     pane_dir = tmp_path / "pane"
@@ -192,10 +192,7 @@ def test_log_write_cli_validation(home, repo):
 
 def test_log_write_cli_cleanup_old_days(home, repo, tmp_path, monkeypatch, capsys):
     import plugin_checkouts
-    from ccbridge.macos import windows
     mast_guard = plugin_checkouts.mast("mast_guard")
-    monkeypatch.setattr(windows, "cleanup", lambda dry_run=False: {})      # no Terminal window helper in a test
-    monkeypatch.setattr(windows, "report_lines", lambda rep, dry: [])
     monkeypatch.setattr(mast_guard, "ended_bare", lambda: [])
     logs.write("today", repo=str(repo), cfg=CFG, by="shell")
     d = home / "logs" / logs.repo_key(str(repo))

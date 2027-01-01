@@ -13,12 +13,11 @@ lost job, or a killed one, keeps the larger of what can be measured and what its
 whole ceiling. A job counts on the day it started (`api_day`).
 
 Ceiling: `Guard` looks at the job's live cost every LOOK_EVERY_S seconds and ends it at the ceiling, softly first. Its
-task is then queued again on the subscription (`go_on`), same worktree, same ledger. On Linux the cost is the larger of the
+task is then queued again on the subscription (`go_on`), same worktree, same ledger. The cost is the larger of the
 transcripts' and what the job's relay counted (`api_relay`), and the relay lets no new request through from the ceiling on:
-only the requests under way at that moment can still go over (macOS: those begun within one look and the soft end's
-GRACE_S too); their cost is known only once they answer. docs/ARCHITECTURE.md "API billing: share and limit" has the numbers.
+only the requests under way at that moment can still go over; their cost is known only once they answer. docs/ARCHITECTURE.md "API billing: share and limit" has the numbers.
 
-A runner that dies takes the guard along, so its child must not work on: on Linux the kernel sends it SIGINT then (`bound`),
+A runner that dies takes the guard along, so its child must not work on: the kernel sends it SIGINT then (`bound`),
 and `end_orphans` (every `tick`, the step after a pause, each job start) ends what is still there.
 
 Config `store` on: the day's jobs come from their table in one question, everybody's, those on another machine too
@@ -242,7 +241,7 @@ def spend(days=1, now=None):
 # --- while a job runs, and after its ceiling ------------------------------------------------------------------------
 class Guard(localmodel.Guard):
     """Ends an API job at its ceiling, or when the API refuses the account (`refused`: the kind): SIGINT, then SIGTERM to its group, then
-    SIGKILL. `why`: the sentence. `relay`: the job's `api_relay.Relay`, None on macOS."""
+    SIGKILL. `why`: the sentence. `relay`: the job's `api_relay.Relay`, None without one."""
     refused = ""
 
     def __init__(self, job, cfg, child, relay=None):
@@ -322,9 +321,9 @@ _BIND = ("import ctypes, os, signal, sys\n"
 
 
 def bound(job, cmd, env):
-    """An API job's command, so that the kernel sends the child SIGINT when its runner dies (Linux). A program that is not
+    """An API job's command, so that the kernel sends the child SIGINT when its runner dies. A program that is not
     there stays as it is: `Popen` then names it. Call it in the runner's main thread: the signal goes by the thread."""
-    if job.meta.get("billing") != API or not proctree._linux() or not shutil.which(cmd[0], path=env.get("PATH")):
+    if job.meta.get("billing") != API or not shutil.which(cmd[0], path=env.get("PATH")):
         return cmd
     return [sys.executable, "-I", "-S", "-c", _BIND, str(os.getpid()), *cmd]
 

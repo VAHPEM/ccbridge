@@ -8,7 +8,6 @@ import itertools
 import os
 import signal
 import subprocess
-import sys
 import time
 from pathlib import Path
 
@@ -30,8 +29,6 @@ def _real_env():
 
 def why_not():
     """Why no private instance can run here, "" when one can."""
-    if not sys.platform.startswith("linux"):
-        return "not Linux"
     if not os.access(PROGRAM, os.X_OK):
         return "no systemd on this machine"
     if not os.path.exists(CGROUP + "/cgroup.controllers"):

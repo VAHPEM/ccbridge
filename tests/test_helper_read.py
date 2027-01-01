@@ -17,7 +17,7 @@ from unittest import mock
 
 import pytest
 
-from ccbridge import cli_read, config, eureka_role, helper_judge, helper_read, helper_stop, launchlog, worker_sandbox
+from ccbridge import cli_read, config, eureka_role, helper_judge, helper_read, helper_stop, worker_sandbox
 
 ROOT = Path(__file__).resolve().parent.parent
 PY = sys.executable
@@ -369,8 +369,6 @@ def test_helper_read_passes_a_signal_on_and_leaves_no_process(box, sig, deaf):
 @pytest.mark.parametrize("own_session, wait", [(False, 0), (True, 1.5)])
 def test_helper_read_a_signal_finds_a_process_whose_parent_ended(box, own_session, wait):
     """It holds CMD's output pipe, so it is CMD's in a session of its own too."""
-    if own_session and not sys.platform.startswith("linux"):
-        pytest.skip("no /proc: who holds the pipe is not seen, and one in a session of its own is spared (docs/ARCHITECTURE.md)")
     code = ("import os, subprocess, time\n"
             "if os.fork() == 0:\n    p = subprocess.Popen(['sleep', '300'], start_new_session=%s)\n    time.sleep(%s)\n"
             "    open('q', 'w').write(str(p.pid)); os.rename('q', 'p'); os._exit(0)\n"
@@ -649,7 +647,6 @@ def test_helper_read_a_stop_tells_the_parent_before_its_child(box, monkeypatch, 
         assert cli_read.read_command(["sh", "-c", "sleep 300 > /dev/null 2>&1 & echo up > up; wait"]) == 143
 
 
-@pytest.mark.skipif(not sys.platform.startswith("linux"), reason="who holds the pipe is seen by /proc")
 def test_helper_read_own_session_parent_lives_but_it_holds_the_pipe(box):
     """It writes into this output, so it is CMD's, with its child whose output is elsewhere."""
     kid_code = "sleep 300 > /dev/null 2>&1 & echo $! > sub; echo up > up; wait"
@@ -710,7 +707,6 @@ OLDER = ("import array, os, signal, socket, time\nsignal.signal(signal.SIGPIPE, 
          "while not os.path.exists('go'): time.sleep(0.05)\nos.write(fd, b'line\\n'); open('lived', 'w').write('x\\n')\n")
 
 
-@pytest.mark.skipif(not sys.platform.startswith("linux"), reason="descriptors by /proc")
 def test_helper_read_a_signal_spares_an_older_process_with_the_pipe(box):
     """It was handed CMD's pipe over a socket, like a tmux server: the pipe must have a reader after the signal too."""
     old = subprocess.Popen([PY, "-c", OLDER], start_new_session=True)
@@ -887,12 +883,6 @@ def test_helper_read_the_rules_given_with_the_session_see_the_command_behind_the
     assert len(bash) > 20 and all(r.startswith("Bash(*") for r in bash)
     rule = next(r for r in bash if "board.secret" in r)
     assert helper_judge.matches(rule[5:-1], ["ccbridge read -- cat board.secret"])
-
-
-def test_helper_read_the_launch_record_sees_the_command_behind_the_prefix():
-    want = [{"how": "submit", "label": "a.b", "plist": None}]
-    for line in ("ccbridge read -- launchctl submit -l a.b -- x", "cd /; /opt/bin/ccbridge read -- sh -c 'launchctl submit -l a.b -- x'"):
-        assert launchlog.parse(line) == want
 
 
 @pytest.mark.parametrize("who", ["eureka", "eureka?", "overview"])

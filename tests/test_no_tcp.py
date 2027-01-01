@@ -17,7 +17,7 @@ sys.path[:0] = [str(ROOT), str(ROOT / "tests")]
 import tmp_owner  # noqa: E402
 from term_helpers import wait_until  # noqa: E402
 
-from ccbridge import boardsock, proctree  # noqa: E402
+from ccbridge import boardsock  # noqa: E402
 
 PKG = ROOT / "ccbridge"
 NAMES = re.compile(r"\bAF_INET6?\b|\w*HTTPServer\(\(|\bTCPServer\b|\b8765\b|\bcreate_server\(|\bThreadingHTTPServer\b")
@@ -78,7 +78,6 @@ class NoTcp(unittest.TestCase):
                                     r"urllib\.request|HTTPConnection\(|create_connection|127\.0\.0\.1|localhost|webbrowser")
 
 
-@unittest.skipUnless(proctree._linux(), "the board is Linux only")
 class StartedBoard(unittest.TestCase):
     def setUp(self):
         self.tmp = Path(tmp_owner.folder("ccbridge-no-tcp-"))

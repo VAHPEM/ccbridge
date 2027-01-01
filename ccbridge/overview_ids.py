@@ -1,8 +1,8 @@
 # -*- coding: utf-8 -*-
-"""Who the Overview pane is (docs: Overview tab design, "Contract: pane"). One Claude Code pane per Mac: the string
+"""Who the Overview pane is (docs: Overview tab design, "Contract: pane"). One Claude Code pane per machine: the string
 pane id `"ov"` (`eureka_ids.OVERVIEW`, kind "overview") of a fixed pseudo-repo, the plain folder
 `<CCBRIDGE_HOME>/overview/home/` (never git, made 0700 by `home(create=True)`), key `key()` = `webterm.repo_key` of
-that folder. Its pane dir `pane_dir()` = `termsess.pane_path(key(), "ov")`: one per Mac by construction.
+that folder. Its pane dir `pane_dir()` = `termsess.pane_path(key(), "ov")`: one per machine by construction.
 
 Role by process ancestry only, never env (`CCBRIDGE_TERM_PANE`, `CCBRIDGE_ORCH` are labels): `caller()` is true when
 the live PTY host above this process (`orch_base.pane_host_ancestor`: pid + start time checked against the pane's

@@ -9,10 +9,9 @@ variables ccbridge and beacon set for their children; a test that copies `os.env
   config env block): `BEACON_CANDIDATE`, `BEACON_API_URL`, `BEACON_API_KEY`, `BEACON_API_KEY_FILE`, and PYTHONPATH =
   beacon_home (an entry that holds a `beacon` package is dropped, the rest of PYTHONPATH stays),
 - the API keys `runner.child_env` strips (`runner.API_KEYS`), and an API job's way to its relay (`api_relay.Relay.env`),
-- every `CCBRIDGE_*` variable: ccbridge's own configuration (`config._ENV`, `CCBRIDGE_HOME`, `CCBRIDGE_NO_WINDOW`,
+- every `CCBRIDGE_*` variable: ccbridge's own configuration (`config._ENV`, `CCBRIDGE_HOME`,
   `CCBRIDGE_MAX_PARALLEL`, `CCBRIDGE_LEDGER_TIMEOUT`, ...) and the test seams
-  (`CCBRIDGE_TEST_RACE_DIR`, `timing_gate`'s `CCBRIDGE_TEST_*`); each test sets the ones it needs itself,
-- `XPC_SERVICE_NAME` (launchd's job label: equal to the board agent's, `boardserver.under_launchd` would hold).
+  (`CCBRIDGE_TEST_RACE_DIR`, `timing_gate`'s `CCBRIDGE_TEST_*`); each test sets the ones it needs itself.
 `user_home` then gives the suite a HOME of its own, so no test and no child finds what is installed for the real user.
 Standard library only, no ccbridge import (conftest runs before the tests put ccbridge on sys.path)."""
 import os
@@ -22,7 +21,7 @@ PREFIXES = ("CCBRIDGE_",)
 NAMES = ("BEACON_RUN", "BEACON_WATCHDOG", "CLAUDECODE",
          "BEACON_CANDIDATE", "BEACON_API_URL", "BEACON_API_KEY", "BEACON_API_KEY_FILE",
          "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_UNIX_SOCKET", "ANTHROPIC_BASE_URL",
-         "_CLAUDE_CODE_ASSUME_FIRST_PARTY_BASE_URL", "XPC_SERVICE_NAME")
+         "_CLAUDE_CODE_ASSUME_FIRST_PARTY_BASE_URL")
 CLAUDE_DIR = "claude-config"     # conftest: the suite's CLAUDE_CONFIG_DIR, in the run's temporary folder
 # the desktop's own folders: with one set, ccbridge and xdg-user-dir look there instead of under HOME
 USER_DIRS = ("XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME", "XDG_CACHE_HOME", "XDG_DESKTOP_DIR")
@@ -65,7 +64,7 @@ def scrub(environ=None, path=None):
 
 def user_home(environ, home):
     """`home` (an empty folder) becomes the HOME of this process and its children. The real one holds what is installed
-    on this machine: the board's systemd unit, its LaunchAgent, the app's desktop files. In-process patches do not
+    on this machine: the board's systemd unit, the app's desktop files. In-process patches do not
     reach a child (`ccbridge doctor`); HOME does, and a test that sets its own HOME still finds what it puts there.
     git's settings are copied (commits need a name), `LINKED` is linked."""
     real = os.path.abspath(environ.get("HOME") or os.path.expanduser("~"))

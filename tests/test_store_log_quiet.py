@@ -64,8 +64,7 @@ def test_store_log_quiet_a_background_runs_line_is_in_the_requests_history(quiet
 def test_store_log_quiet_a_stop_and_a_restart_are_in_the_state_files(quiet, monkeypatch):
     stopall._stop_now(FakeParts(), config.load(), "ve", stopall.read())
     d = stopall.read()
-    assert d["stopped"]["jobs"] and any("kali-2" in e for e in d["errors"])
-    monkeypatch.setattr(recover, "_notify", lambda cfg, text: None)
+    assert d["stopped"]["jobs"] and any("j2: forced stop failed" in e for e in d["errors"])
     said = recover._record(config.load(), 1_765_000_000, {"t1": {"task": "t1", "lost_job": "j1", "result": "capped"}})
     assert "1 capped" in said[0] and bootinfo.read()["recover"]["jobs"][0]["result"] == "capped"       # also what the pass prints
 
@@ -101,9 +100,8 @@ def test_store_log_quiet_a_failed_heads_up_round_is_said_on_stderr(quiet, monkey
 
 
 def test_store_log_quiet_a_restart_without_network_is_said(quiet, monkeypatch):
-    told = []
     monkeypatch.setattr(recover, "_net", lambda cfg: False)
-    monkeypatch.setattr(recover, "_notify", lambda cfg, text: told.append(text))
     said = recover._pass(config.load(), 1_765_000_000, "boot")          # printed into recover.log
-    assert told == [quiet["dropped"][0][0]] and said == [f"recover: {told[0]}"]
+    told = [quiet["dropped"][0][0]]
+    assert said == [f"recover: {told[0]}"]
     assert "the network is still down" in told[0] and "next tick / watch" in told[0]

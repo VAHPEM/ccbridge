@@ -30,7 +30,7 @@ def _of(tx):
 
 
 def _boot():
-    """The kernel's name for this start of the machine; "": it has none (macOS), then no note is ever `restarted`."""
+    """The kernel's name for this start of the machine; "": it cannot be read, then no note is ever `restarted`."""
     return (bootinfo._proc("sys/kernel/random/boot_id") or "").strip()
 
 

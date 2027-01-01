@@ -5,14 +5,13 @@ Jobs, the start lock, holds, billing, traces, the test environment.
 ## `ccbridge/cli_jobs.py`
 
 single jobs (`run`, `resume`, `beacon`; `launch`; `_model` (`--model`, else for `resume` the parent job's stored model, else `config.worker_model`; a bad name a `UsageError`); bare `beacon`'s init
-gets `defaults=config.beacon_default_sets(cfg)`; `_new_job`: every single-job start (`run`, `resume`, bare `beacon`) checks one job per working tree (and with `beacon --allow-mac` the hold
-`mac-desktop`: refused, no queue, while taken) and writes its meta (with `starter_pid` / `starter_start`) under the start lock `resources.lock()`; `_refuse_mac_leak`: `run` / `resume` /
-`beacon --no-setup` without `--allow-mac` in a directory whose MCP config names `labhand-mac` are refused before a job exists, `beacon` with setup checks again after it (`orchestrator.mac_leak`)) and
-the job readers (`status`, `wait`, `digest`, `result`, `tail`, `view`, `window`, `stop`, `list`)
+gets `defaults=config.beacon_default_sets(cfg)`; `_new_job`: every single-job start (`run`, `resume`, bare `beacon`) checks one job per working tree
+and writes its meta (with `starter_pid` / `starter_start`) under the start lock `resources.lock()`) and
+the job readers (`status`, `wait`, `digest`, `result`, `tail`, `view`, `stop`, `list`)
 
 ## `ccbridge/resources.py`
 
-- exclusive lab resources (`--hold`, scheduling only): `parse` (`NAME_RE`, `WELL_KNOWN` incl. `mac-desktop` and `desktop`, the user's real screen; `MAC` = `mac-desktop`, implied by `--allow-mac`),
+- exclusive lab resources (`--hold`, scheduling only): `parse` (`NAME_RE`, `WELL_KNOWN` incl. `desktop`, the user's real screen),
   `lock()` (exclusive `fcntl.flock` on `<home>/resources.lock`: THE start lock, taken by every job start, task (`orch_tasks.start_task`) or single (`cli_jobs._new_job`), from its checks until the
   job's meta is written; `_race_hook` = the race tests' FIFO seam, "checked" called by every start), `reach` (THE place for what a name stands for, files and rows), `holders` (from live jobs:
   `jobs.holds_now`; store on: the rows of `holds`), `blockers` (live holders + reservations by queued tasks ahead in `arbiter_order`) / `reason` ("waiting for R (held by TASK, job JOB)" / "waiting for
@@ -36,7 +35,7 @@ the job readers (`status`, `wait`, `digest`, `result`, `tail`, `view`, `window`,
   kills a job started from it while `refuse_inside_worker` still refuses the runner, tests `tests/test_job_survives_pane.py`), `resolve()`, liveness (`pid_alive(pid, expect=job id, fresh=)`),
   `ps_snapshot()` (one lazy `ps -A -ww -o pid,stat,lstart,command` (LC_ALL=C) per command / tick round serves `pid_alive` / `proc_start` / `_runner_in_ps`, only for pids `os.kill(pid, 0)` finds; a pid
   it lacks or whose row does not match `expect` gets its own `ps` (`_row`); only a row whose arguments ps could read is memoised (`fresh`: a readable mismatch = pid reused), a `(name)` row
-  (`_unreadable`: macOS right after exec) is asked again up to `UNREADABLE_TRIES`, then "cannot say" (alive by `os.kill`), never stored; with `expect`, another user's process (EPERM) is no job's;
+  (`_unreadable`: right after its exec) is asked again up to `UNREADABLE_TRIES`, then "cannot say" (alive by `os.kill`), never stored; with `expect`, another user's process (EPERM) is no job's;
   `_runner_in_ps` falls back to a fresh `ps -A`; `stop` / `_wait_gone` never use it (`fresh=True`)), `Job.status(m=)` (a runner found gone: the meta is read once more, so a job whose runner recorded
   its end and exited after `m` was read is never `lost`, tests `tests/test_status_lost_race.py`; `starting` while younger than 20 s, or while it has no runner and its starter lives: `starter_alive` =
   `starter_pid` + `starter_start` (`proc_start` = lstart, blanks normalised)), `holds_now` (a job's `holds` while it is live: runner alive, or starting while its starter lives (`starter_alive`,
@@ -150,7 +149,7 @@ those sums read back: `annotate` (runs.json's `live`, only while a job runs), `d
 
 - the detached runner: builds `claude -p` / `beacon watch` (+ `--extra --settings <deny-only JSON> --append-system-prompt`; both commands get
   `--settings mast_sandbox.worker_settings(mcp_opt_in(meta))`: Read / Edit / Bash denies of `<CCBRIDGE_HOME>/term` (`mast_protect.term_bash_rules`, R2 A03, best effort) and the desktop / file MCP
-  servers' tools (`mast_protect.worker_mcp_rules`, R2 N1: `WORKER_MCP_DENY` or config `worker_mcp_deny`, minus config `worker_mcp_allow`; none for a job holding `mac-desktop`), tests
+  servers' tools (`mast_protect.worker_mcp_rules`, R2 N1: `WORKER_MCP_DENY` or config `worker_mcp_deny`, minus config `worker_mcp_allow`), tests
   `tests/test_term_secret_deny.py` (`test_worker_mcp_deny_*`)), runs it in its own process group (`spawn_child`), writes `result.json`;
 - a stop before the child exists wins (`stop.requested` or the runner signalled: `state["stop"]`): checked before the spawn (no child; `result.json` `stopped`, `stopped_before_start`) and right after
   `child.pid` is written (the child's group SIGKILLed at once; `jobs.stop` writes `stop.requested` then reads `child.pid`, the runner the reverse, so one sees the other; tests
@@ -194,14 +193,12 @@ status line and digest / live viewer and the Terminal window (`window_script`: v
 - `with_chrome(cfg, src)` -> the job meta's `chrome*` fields plus `billing` api|subscription and `billing_why` (config / task / job, `untrusted: subscription` for lab / Mast work,
   `chrome: subscription`);
 - `check` refuses `--billing api` for `--mast` / `--untrusted` / `--allow-labhand` / a lab hold / `--chrome` before anything exists (`Refused`, exit 2).
-- The key: on Linux `apikey` (next row; `read_key` / `key_helper` branch on `keychain()`);
-- macOS login Keychain, generic password `ccbridge-anthropic-api` (Ve: `security add-generic-password -U -a "$USER" -s ccbridge-anthropic-api -w`), checked by `read_key`
-  (`/usr/bin/security find-generic-password -s ... -w`; tests: `CCBRIDGE_TEST_SECURITY`, a fake).
-- **A job on Linux gets no read command: `helper_meta` starts its relay (`api_relay`), whose token is its `apiKeyHelper`.** What follows is macOS, and Eureka panes on both.
+- The key: `apikey` (next row), through `read_key` / `key_helper`.
+- **A job gets no read command: `helper_meta` starts its relay (`api_relay`), whose token is its `apiKeyHelper`.** An Eureka pane gets the command that decrypts the key.
 - Checked only when the child starts: the runner (`helper_meta`: bare jobs in `run_claude`, beacon jobs in `run_beacon`) and the PTY host (`ptyhost.Host.start` via `pane_argv`, Eureka specs only:
   `termlaunch.describe` puts just `billing` into spec.json).
 - No env ever gets the key (P59 T2: ANTHROPIC_API_KEY with CLAUDE_CODE_SUBPROCESS_ENV_SCRUB=1 made Claude Code force permission mode default, so a `-p` job could use no tool and an Eureka pane would
-  prompt): that child's Claude Code gets `apiKeyHelper` = the `security find-generic-password` command (`key_helper`) in the `--settings` it already receives (bare job: `worker_settings(api_helper=)`
+  prompt): that child's Claude Code gets `apiKeyHelper` (an Eureka pane: `key_helper`) in the `--settings` it already receives (bare job: `worker_settings(api_helper=)`
   in `claude_command`; beacon job: the same after `--extra`, or its 0600 settings file; Eureka pane: `with_helper` adds it to the inline `--settings` JSON of its argv), and runs it itself, so beacon's
   `watch` supervisor (beacon's own API roles stay off, review F1), hooks, MCP servers and the worker's Bash never hold it;
 - never a file, argv, log or board field.
@@ -211,7 +208,7 @@ status line and digest / live viewer and the Terminal window (`window_script`: v
 - Spend: `apiday.spend` / `summary`: what the API jobs cost per day, live ones included, on the day they started;
 - `board` prints `line`, runs.json `usage.api` (the usage box), `_job` rows carry `billing`;
 - `doctor_row`: on/off, key present yes/no (never the key), today's API jobs.
-- Residual: a worker's Bash running the Keychain read itself is denied by command text only (`worker_sandbox`).
+- Residual: a worker's Bash running the decrypt command itself is denied by command text only (`worker_sandbox`).
 - Tests `tests/test_api_billing.py`
 
 ## `ccbridge/apikey.py`

@@ -63,7 +63,7 @@ def docker(*a):
 
 def ready():
     try:
-        return sys.platform.startswith("linux") and bool(docker("image", "ls", "-q", BASE))
+        return bool(docker("image", "ls", "-q", BASE))
     except (OSError, subprocess.SubprocessError):
         return False
 

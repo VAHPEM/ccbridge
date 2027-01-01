@@ -246,7 +246,7 @@ def trial(a, program, home):
     work.mkdir()
     (work / f"{word}.txt").write_text("a small file\n")
     tee = Tee(a.traces, lf.head if lf and a.key_traces else {})
-    (home / "config.json").write_text(json.dumps({"traces_otlp_url": tee.url, "traces_page_url": a.page, "notify": False}))
+    (home / "config.json").write_text(json.dumps({"traces_otlp_url": tee.url, "traces_page_url": a.page}))
     t = task()
     print("two small jobs run, about a minute ...", flush=True)
     one = run(a, program, work, t, f"Run this one shell command and nothing else, then answer with one word: cat {word}.txt")

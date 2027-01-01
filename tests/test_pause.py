@@ -88,7 +88,6 @@ def make(env, mp):  # noqa: F811
         mp.setattr(m, "start_task", x.start)
     mp.setattr(orch_tasks, "beacon_paths", lambda cfg: (None, None))
     mp.setattr(recover, "_log", lambda cfg, text: None)
-    mp.setattr(recover, "_notify", lambda cfg, text: None)
     mp.setattr(recover, "_sleep", lambda s: None)
     recover._last.clear()
     mp.setattr(mergeq, "names", lambda: ["q"])
@@ -144,9 +143,9 @@ def test_pause_on_state_first_then_stops_jobs_merge_and_background(w, monkeypatc
     assert again["pause"]["stopped"] == st["stopped"] and len(w.env["logs"]) == 1             # one Log line
 
 
-def test_pause_on_leaves_panes_vms_and_their_helpers(w, monkeypatch):
+def test_pause_on_leaves_panes_and_their_helpers(w, monkeypatch):
     looked = []
-    for name in ("live_panes", "live_vms", "stop_pane", "stop_vm"):
+    for name in ("live_panes", "stop_pane"):
         monkeypatch.setattr(sp, name, lambda *a, n=name: looked.append(n) or [])
     pause.pause("cli")
     assert looked == []
@@ -484,7 +483,7 @@ def proc(w, mp, table=None, pid=4194000):  # noqa: F811
     spawned = []
     item = {"kind": "proc", "pid": pid, "start": "x", "pgid": pid, "argv": ["/usr/bin/train"], "cwd": "/", "env": {},
             "out": None, "err": None, "tree": [[pid, "x"]]}
-    mp.setattr(stopall_bg.osl, "ps", lambda env=True: table or {1: (0, 1, "s", "launchd")}, raising=False)
+    mp.setattr(stopall_bg.osl, "ps", lambda env=True: table or {1: (0, 1, "s", "systemd")}, raising=False)
     mp.setattr(stopall_bg.osl, "spawn", lambda *a: spawned.append(a[0]) or 777, raising=False)
     pause.update(lambda d: (d.update(paused=True, since_ts=1.0, by="cli", seq=1),
                             d["stopped"].update(bg=[{"item": item, "name": "train", "n": 1}])))
@@ -682,7 +681,7 @@ def cut_on(mp, signalled=lambda: None):
 
 def live_proc(w, mp):  # noqa: F811
     """A detached process that runs, not listed yet. -> (its ps table, what was spawned)"""
-    table = {1: (0, 1, "s", "launchd"), 4194000: (1, 4194000, "x", "/usr/bin/train")}
+    table = {1: (0, 1, "s", "systemd"), 4194000: (1, 4194000, "x", "/usr/bin/train")}
     spawned = proc(w, mp, table)
     item = pause.read()["stopped"]["bg"][0]["item"]
     store_both.put_doc(pause.path(), None)
@@ -825,7 +824,6 @@ def test_restart_all_cut_off_leaves_one_list(w, monkeypatch, where):
 def quiet_parts(mp):
     for name in ("live_panes", ):
         mp.setattr(sp, name, lambda: [])
-    mp.setattr(sp, "live_vms", lambda cfg: [])
     mp.setattr(sp, "waiting", lambda d: [])
     mp.setattr(sp, "lost_jobs", lambda: [])
 

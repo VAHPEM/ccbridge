@@ -16,7 +16,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import deskapp_fakes as f  # noqa: E402
 import test_deskapp_scheme as scheme  # noqa: E402
-from ccbridge import cli_app, deskapp, deskapp_route, deskapp_win, orch_base, proctree, tasks, webruns  # noqa: E402
+from ccbridge import cli_app, deskapp, deskapp_route, deskapp_win, orch_base, tasks, webruns  # noqa: E402
 from ccbridge.cli_base import UsageError  # noqa: E402
 
 BOARD = "ccbridge://board"
@@ -439,8 +439,6 @@ class Command(f.Case):
             self.app()
         with self.in_worker(), self.assertRaises(orch_base.OrchestratorError):
             self.app()
-        with mock.patch.object(proctree, "_linux", lambda: False), self.assertRaisesRegex(UsageError, "Linux only"):
-            self.app()
 
     def test_desktop_app_window_main_sets_the_options_of_its_own_process(self):
         os.environ["XDG_ACTIVATION_TOKEN"] = "tok"
@@ -512,8 +510,6 @@ class Pages(f.Case):
         args = argparse.Namespace(op="open", what="t1")
         with mock.patch.object(deskapp, "start_window") as started:
             with self.in_worker(), self.assertRaises(orch_base.OrchestratorError):
-                cli_app.cmd_app(args)
-            with mock.patch.object(proctree, "_linux", lambda: False), self.assertRaisesRegex(UsageError, "Linux only"):
                 cli_app.cmd_app(args)
         started.assert_not_called()
 

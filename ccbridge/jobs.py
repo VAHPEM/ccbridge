@@ -25,7 +25,6 @@ import json
 import os
 import re
 import subprocess
-import sys
 import time
 from pathlib import Path
 
@@ -132,7 +131,7 @@ def snapshot_row(pid):      # `watch_round.host_info`
 
 
 def _unreadable(row):
-    """macOS `ps` shows `(name)` when it cannot read a process's arguments (right after its exec, while it exits):
+    """`ps` shows `(name)` when it cannot read a process's arguments (right after its exec, while it exits):
     such a row cannot say whose process it is."""
     return row[2].strip().startswith("(") and row[2].strip().endswith(")")
 
@@ -148,7 +147,7 @@ def _row(pid, expect=None, fresh=False):
         return table[pid]                # still that process: not ended, not a zombie, its pid not reused
     at = time.time()
     for attempt in range(UNREADABLE_TRIES):
-        rows = _ps_rows(["-q" if sys.platform.startswith("linux") else "-p", str(pid)])  # Linux procps reads every process for `-p`; `-q` asks for this one only (macOS has no `-q`)
+        rows = _ps_rows(["-q", str(pid)])  # Linux procps reads every process for `-p`; `-q` asks for this one only
         if rows is None:
             return False
         row = rows.get(pid)

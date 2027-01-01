@@ -27,6 +27,7 @@ ever held across a subprocess, a network call or a sleep.**
 | `tasks/<id>/decisions.lock` | orch_decisions | - | each RMW | 0 | for ever | dropped: transaction |
 | `orch/adopt.lock` | orch_adopt, orch_give | - | each adopt, each handoff by an owner | 0 | for ever | file: held while a pane starts; the move itself is one transaction |
 | `tasks/<id>/review.lock` | orch_review, orch_round | - | held over a review apply (git, copies) | 0 | for ever | file: held across subprocesses |
+| `tasks/<id>/tree.lock` | review_trees | - | held while a finished review's worktree is checked and removed | 0 | for ever | file: held across subprocesses |
 | `tasks/<id>/step.want`, `step.lock` | next_step | next_step | each command by hand on the task, each step by rule | 0 | for ever | file: flocks held across subprocesses (a review's start, a verify), the kernel drops them with their process |
 | `tasks/<id>/merge-checks.log` | next_merge | people, after a check run that ended without a word | each check run before a merge by rule, overwritten | 1k | for ever | file: a detached process's output |
 | `tasks/<id>/verify-all.json` | merge_checks | verify_all (merge_rule, orch_merge) | each `verify-all`, each check run before a merge by rule, overwritten | 2k | for ever | file: a copy of what ran, made again at any time |

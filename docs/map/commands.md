@@ -40,7 +40,7 @@ shared CLI helpers: `UsageError`, `EXIT_RUNNING`, `find_claude`, `read_text_arg`
 `config` (ccbridge's file, its writes refused inside a worker; with a task id first `cmd_run_config`: that run's beacon config, shown or set), `doctor` (`_mac_row`: OK / INFO only, never FAIL:
 `mac_command()` = beacon's labhand-mac argv, `$LABHAND_MAC_MCP_COMMAND` (JSON array; program made absolute when a path, `~` expanded; malformed → `(None, why)`) else `~/.local/bin/cua-driver mcp`;
 program exists / executable, `_version_of`: `--version` within `MAC_VERSION_TIMEOUT` = 5 s, output to a file, own session killed on timeout; `frozen copy` INFO row = `cli_frozen.frozen_row`; `labhand`
-row = `labcheck.doctor_row`; `board started by systemd` row = `boardserver.service_row`), `cleanup`, hidden `_window` (`cmd_window_internal`)
+row = `labcheck.doctor_row`; `board started by systemd` row = `boardserver.service_row`), `cleanup` (`--worktrees`: `review_trees.listing`), hidden `_window` (`cmd_window_internal`)
 
 ## `ccbridge/cli_stray.py`
 

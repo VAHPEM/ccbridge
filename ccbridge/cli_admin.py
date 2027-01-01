@@ -11,7 +11,28 @@ from .orchestrator import OrchestratorError
 from .cli_base import UsageError, _executable, find_claude
 
 
+def cleanup_args(p):
+    p.add_argument("--dry-run", action="store_true", help="only list what would be closed")
+    p.add_argument("--worktrees", action="store_true", help="instead: list the worktrees of finished reviews, how large they are, "
+                   "and which stay and why; changes nothing without --apply")
+    p.add_argument("--apply", action="store_true", help="with --worktrees: remove those that can go, with their branches")
+    p.set_defaults(fn=cmd_cleanup)
+
+
+def cleanup_worktrees(args):
+    """`cleanup --worktrees [--apply]`: one line per tree as soon as it is known; hundreds take minutes. A tree that stays is no error."""
+    orchestrator.refuse_inside_worker()
+    from . import review_trees
+    for line in review_trees.listing(config.load(), apply=args.apply and not args.dry_run):
+        print(line, flush=True)
+    return 0
+
+
 def cmd_cleanup(args):
+    if args.apply and not args.worktrees:
+        raise UsageError("--apply goes with --worktrees")
+    if args.worktrees:
+        return cleanup_worktrees(args)
     if not args.dry_run:
         orchestrator.refuse_inside_worker()     # closing windows acts for Ve
     from .macos import windows      # at the command's start: Linux loads it for `cleanup` only

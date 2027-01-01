@@ -163,7 +163,7 @@ class TestTermE2E(unittest.TestCase):
         self.assertEqual(self.srv.poll(), None)            # the board server itself kept running
 
         log = (self.tmp / "server.log").read_text() + (self.home / "graph-server.log").read_text()     # board, terminal server
-        self.assertIn("/api/term/ws?-", log)
+        self.assertNotIn("/api/term/ws", log)              # no request log
         for leak in (secret, "repo=" + key, "pane=0"):
             self.assertNotIn(leak, log)
 

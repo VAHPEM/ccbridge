@@ -84,6 +84,11 @@ set-verify refuses done / abandoned first; partial failure -> what exists + `_fi
 - `_review` (a settled review -> `orchestrator.review_apply`, claim `auto_review`), `continue_ready` / `_continue` (only `continue` left -> `orchestrator.continue_task`, claim `auto_continue` = the
   job id).
 
+## `ccbridge/review_trees.py`
+
+a finished review's worktree and branch go (`docs/ARCHITECTURE.md`, "Finished review worktrees"): `closed` (end of `finish_close` and `abandon_task`), `listing` (`cleanup --worktrees`),
+`take` (one tree), `stays` (why one stays), `keep` / `unkept` (review/ in the dossier), `used_by`, `changed`, `own_commits`
+
 ## `ccbridge/review_steps.py`
 
 steps without a check command, judged by the independent review (section "Automatic round", "Steps without a check command"): `steps` / `without` / `asked` (which), `ask` (the review's spec), `read`

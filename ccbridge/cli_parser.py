@@ -3,7 +3,7 @@
 import argparse
 
 from . import __version__, apikey, billing, cli_ab, cli_account, cli_approval, cli_ask, cli_factory, cli_find, cli_log, cli_merge, cli_names, cli_next, cli_orch, cli_parser_overview, cli_people, cli_read, cli_reader, cli_rules, cli_store, cli_test, desk, ext, model_table, orch_vlint, orchestrator, small_path, task_kinds, untrusted
-from .cli_admin import cmd_cleanup, cmd_config, cmd_doctor, cmd_window_internal
+from .cli_admin import cleanup_args, cmd_config, cmd_doctor, cmd_window_internal
 from .cli_parser_eureka import add_eureka_parsers, add_task_req_args
 from .cli_app import app_parser
 from .cli_autostart import cmd_autostart, cmd_serve
@@ -383,8 +383,7 @@ def build_parser():
 
     app_parser(sub)
     p = sub.add_parser("cleanup", help="close the Terminal windows of jobs that are no longer running")
-    p.add_argument("--dry-run", action="store_true", help="only list what would be closed")
-    p.set_defaults(fn=cmd_cleanup)
+    cleanup_args(p)
 
     p = sub.add_parser("refresh-frozen", help="copy the source repo's beacon/ and labhand/ into beacon_home "
                        "(rsync, no --delete) and write FROZEN.json; refused while any job is live")

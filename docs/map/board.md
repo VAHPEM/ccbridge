@@ -54,7 +54,8 @@ The run board's server and page.
 - every other method answers 405 with `Allow: GET, HEAD` (`__getattr__` maps any `do_<METHOD>` to `not_allowed`, so no 501).
 - `fingerprint()` (sha256 over every `ccbridge/*.py` and the `.py` files of the plugin packages `ext` would load, `plugin_files`), taken at start, is the `code` in the socket's record: `ensure_server`
   compares it with the checkout's;
-- request log (R1 F2): `log_message` writes `scrub(...)` (every `?...` up to whitespace / quote replaced by `?-`, so no query string, which may hold a secret, ever reaches the log) with control
+- no request log: `log_request` writes an answer of 500 or above alone (`test_board_no_request_log.py`);
+- `log_message` (R1 F2) writes `scrub(...)` (every `?...` up to whitespace / quote replaced by `?-`, so no query string, which may hold a secret, ever reaches the log) with control
   characters escaped (`CONTROL`);
 - `open_log(path)` (used by `boardserver._spawn` for `graph-server.log`): `O_APPEND|O_CREAT` 0600 + `fchmod` 0600 (an existing file's mode fixed too);
 - tests `tests/test_term_auth.py` `test_log_query_*`;

@@ -59,11 +59,13 @@ def _alone():
 
 
 def _store(home, t, text, **more):
-    """An entry for task or plan `t` without a look at who asks. -> (entry, is it new). ValueError for a text that cannot be kept."""
+    """An entry for task or plan `t` without a look at who asks. `more`: its `options` and further fields. -> (entry, is it new).
+    ValueError for a question that cannot be kept."""
     d, me = t.data, orch_ident.identity()
     asker = me if orch_ident.is_pane(me) or orch_ident.is_app(me) else orch_owner.effective_owner(t) or me
     plan = t.id if d.get("mode") == "plan" else orch_owner.plan_id_of(d) or ""
-    q = dict(askq_file.clean({"question": text}), **more)
+    options = more.pop("options", None)
+    q = dict(askq_file.clean({"question": text, "options": options}), **more)
     with askq_file.locked(home):
         got, made = askq_file.store(home, [q], repo=d.get("repo") or d.get("workdir") or "", pane=int(asker[-1]) if orch_ident.is_pane(asker) else None,
                                     plan=plan, task=t.id, asked_by=asker, parks="")
@@ -84,7 +86,7 @@ def _carry(home, c):
             if c.get("state") not in WAITS:
                 return
             q = askq_file.clean({"question": c["text"], "header": c.get("header"), "options": c.get("options"), "multiSelect": c.get("multi")})
-            keep = {k: c[k] for k in ("asked_at", "asked_ts", "parks", *FATE) if k in c}
+            keep = {k: c[k] for k in ("asked_at", "asked_ts", "parks", "rounds", *FATE) if k in c}
             got, made = askq_file.store(home, [dict(q, **keep)], repo=c.get("repo") or "", plan=c.get("plan") or "", task=c.get("task") or "",
                                         asked_by=c.get("asked_by") or "")
             if made:
@@ -240,9 +242,10 @@ def settle():
 
 
 # --- `task ask-ve`, `log --done` --------------------------------------------------------------------------------------
-def ask(t, question=None, clear=False):
+def ask(t, question=None, clear=False, **more):
     """`Task.ask_ve`: put a question about `t` into the queue, beside those that wait, or withdraw the open ones. Never an answer.
-    ValueError for a bad call. -> lines."""
+    `more`: the entry's `options`, `parks`, `rounds`; while a question of that many review rounds waits, it is kept instead of a
+    new one, whatever the new one says. ValueError for a bad call. -> lines."""
     q = _line(question)
     if clear == bool(q):
         raise ValueError("give a question or --clear, not both" if clear else "give a question, or --clear")
@@ -250,9 +253,15 @@ def ask(t, question=None, clear=False):
         return _clear(t)
     if t.status() in tasks.FINAL:
         raise ValueError(f"task {t.id} is {t.status()}: nothing waits for Ve's decision")
+    rounds = more.get("rounds")
+    if rounds:
+        renew(t.id)                                                # another person's question comes along first
     with _alone() as home:
-        e, new = _store(home, t, q)
+        e, new = next((x for x in _naming(t.id) if rounds and x.get("rounds") == rounds), None), False
+        if e is None:
+            e, new = _store(home, t, q, **more)
     renew(t.id)
+    q = _line(e["text"])
     if new:
         t.log_decision("ask-ve", t.id, f"Ve decides: {q}", f"a stop condition: only Ve decides ({e['id']})")
     others = [x["id"] for x in _naming(t.id) if x["id"] != e["id"]]

@@ -195,8 +195,12 @@ told. Only 0 lets a merge go on.
 - **MERGE-19** After a review only what changed since SHALL count for the next one, and what came in from main not.
   Seen by: merge 500 lines of main into the task: no new review.
 - **MERGE-20** After `review_rounds_max` rounds no further review SHALL start by rule, and both the next step and the merge use the same comparison
-  (differs from Python: one counts the last round as allowed, the other not).
-  Seen by: with 3, three reviews are made and the third one's clean result can merge.
+  (differs from Python: one counts the last round as allowed, the other not). The next step asks the person once per number of rounds instead, in
+  Vietnamese, with the title, the rounds and the last review's findings by severity (never a finding's words), and three options: one more review,
+  the merge as it is, the stop of the task. Exactly one is recommended and first: one more review when that review left a high or medium finding, the
+  change is on a risk path or either cannot be told, else the merge.
+  Seen by: with 3, three reviews are made and the third one's clean result can merge; with 1, let the review leave a low finding and change a file
+  on no risk path: the merge stands first; put a file on a risk path into the change before the question: one more review does.
 - **MERGE-21** A skip SHALL need a reason of at least 8 characters and hold only for the tree it was given for.
   Seen by: skip, then change 100 lines: a review is needed.
 

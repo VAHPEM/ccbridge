@@ -30,7 +30,7 @@ import subprocess
 import tempfile
 import time
 
-from . import gitsafe, jobs, model_table, repoid, review_delta, small_path, tasks, workflow_file
+from . import gitsafe, jobs, model_table, repoid, review_check, review_delta, small_path, tasks, workflow_file
 
 WIRING = (".claude", ".mcp.json", "CLAUDE.md.beacon-bak", "AGENTS.md", ".codex", ".agents")
 GIT_TIMEOUT = 120
@@ -273,13 +273,10 @@ def reviews_of(tid, all_t=None):
 
 def left_severe(t, rid):
     """Why review `rid`'s findings still ask for another round, or "" (only low ones, or none, became problems):
-    the worst high / medium finding that `review apply` turned into a problem. What cannot be read (no or a broken
-    `findings.json`, an unknown severity, a finding not applied yet) counts as medium: never less review for it."""
-    try:
-        found = jobs.read_json(t.p("reviews") / rid / "findings.json", None)
-    except OSError:
-        found = None
-    if not isinstance(found, list) or not all(isinstance(f, dict) and isinstance(f.get("id"), str) for f in found):
+    the worst high / medium finding that `review apply` turned into a problem. What cannot be read (`review_check.listed`,
+    an unknown severity, a finding not applied yet) counts as medium: never less review for it."""
+    found = review_check.listed(t.p("reviews") / rid)
+    if found is None:
         return "the last review's findings are unreadable, counted as medium"
     rec = (t.data.get("reviews") or {}).get(rid)
     done = rec.get("findings") if isinstance(rec, dict) else None
@@ -294,7 +291,7 @@ def left_severe(t, rid):
     return "the last review left a finding of unknown severity, counted as medium" if "unknown" in worst else ""
 
 
-def late_round(t, reviews):
+def late_round(t, reviews, least=2):
     """None before the late rounds, else (the last finished review, why another one is needed or ""). A round is one
     reviewed tree: finished reviews of the same tree (two focuses) count once and the worst of their findings decides;
     an unfinished or abandoned review is no round. Unreadable snapshots count as one tree together."""
@@ -304,7 +301,7 @@ def late_round(t, reviews):
             taken = t.p("reviews") / r.id / "pre" / "TAKEN"
             when = taken.stat().st_mtime if taken.is_file() else 0
             trees.setdefault(pre_tree(t, r.id), []).append((when, r.id))
-    if len(trees) < 2:
+    if len(trees) < least:      # 2: the late rounds begin
         return None
     last = max(trees.values(), key=max)
     whys = [left_severe(t, rid) for _when, rid in last]

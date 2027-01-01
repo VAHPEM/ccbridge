@@ -708,7 +708,11 @@ commits' merge (review round 2, F1: no second set of file rules).
   when the box was switched off after the command was chosen.
 - **Untrusted and lab work** is decided before the file is asked (`model_table.restricted` in `pick`); Mast and billing never ask it.
 - **Rounds**: `rounds_over` counts as `merge_rule` does (trees of closed reviews). Past the limit `next_step._ask` puts one question per number of
-  rounds through `Task.ask_ve`; its mark `needs_ve` holds every rule until it is settled.
+  rounds through `Task.ask_ve`; its mark `needs_ve` holds every rule until it is settled. `rounds_ask` makes it: Vietnamese
+  (`askq_text.rounds_question`), three options (one more review, merge as it is, stop the task), the recommended one first: one more review when
+  the last round left a high or medium finding (`review_need.late_round`), the change is on a risk path (`merge_rule.risky`) or either cannot be
+  read, else the merge. The entry keeps `rounds`: while it waits, a repeated step writes no second one, whatever it would recommend. Nothing acts
+  on the answer by itself.
 - **An answer that is kept** holds `stamp(repo)` among its inputs (`next_merge._inputs`, `review_need`, `model_table`).
 - **A core with an account of its own** has bare copies and reads no such file: `factory_move._by_file` writes the queue and suite into its
   settings at the move, `factory repo DIR` sends the suite.

@@ -218,6 +218,7 @@ Terminal panes, ptys, pane restart and sleep, notifications.
 ## `ccbridge/askq_text.py`
 
 - `without_queued`: a turn's last message without the sentences that only name waiting questions (`only_names`: one with any other word stays);
+- `rounds_question`: text, options and `parks` of the question at the review cap (`workflow_file.rounds_ask`);
 - loaded by `termhook` by its path, imports nothing of ccbridge
 
 ## `ccbridge/askq_phase.py`
@@ -245,7 +246,7 @@ Terminal panes, ptys, pane restart and sleep, notifications.
 ## `ccbridge/askq_mark.py`
 
 - `needs_ve`, derived from the queue (`mark`, `renew`, `after`, `settle`), its rows and copies with the store on;
-- `ask` (`Task.ask_ve`), `line_done` (`log --done`)
+- `ask` (`Task.ask_ve`; `more`: `options`, `parks`, `rounds`, the last keeping the question of that round that waits), `line_done` (`log --done`)
 - Tests `tests/test_askq_answer.py`
 
 ## `ccbridge/termask.py`

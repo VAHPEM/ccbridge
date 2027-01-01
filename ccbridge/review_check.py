@@ -20,6 +20,18 @@ def _test_ok(x):
     return isinstance(x, str) and x.strip() == x and x and not x.startswith("-") and not re.search(r"\s", x)
 
 
+def listed(review_dir):
+    """The findings of a review already taken, or None when they cannot be read: no file, not JSON, or not a list of
+    findings with an id. Looser than `check`: what is missing beside them does not hide them."""
+    try:
+        with open(os.path.join(review_dir, "findings.json"), encoding="utf-8") as fh:
+            found = json.load(fh)
+    except (OSError, ValueError):
+        return None
+    ok = isinstance(found, list) and all(isinstance(f, dict) and isinstance(f.get("id"), str) for f in found)
+    return found if ok else None
+
+
 def check(review_dir):
     """-> (findings list, list of what is wrong). An empty error list: the folder keeps the contract."""
     errs = []

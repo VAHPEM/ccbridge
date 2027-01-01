@@ -5,7 +5,7 @@ Run by every Factory `tick` (so by every pane's `watch` round), the place that a
 model. For a task whose last job ended by itself with every problem settled and no question, candidate or proposed
 problem open (`_calm`; a step without a check command waits for its review, not the other way round: `review_steps`):
   1. it needs a review (`review_need.check`): `review_new` with the focus given at creation (`task new --review-focus`);
-     a fix round gets `--since-review`; past `review_rounds_max` of the repository's WORKFLOW.md a question for Ve instead (`_ask`).
+     a fix round gets `--since-review`; past `review_rounds_max` of the repository's WORKFLOW.md a question for Ve with three options instead (`_ask`).
      Never for a task of the short path (`small_path`): it has no separate review.
   2. its review ended with nothing that counts: closed. No finding: `review_apply` (it only finishes the review). From
      the third reviewed tree on (`review_late_rounds`) only low findings: finished, the findings listed in decisions.md,
@@ -193,7 +193,7 @@ def next_of(cfg, t, ts, s=None):
         step = None
         if need and need["kind"] != "none":
             n = workflow_file.rounds_over(t, reviews)
-            step = _ask(t, n) if n else _review(cfg, t, need)
+            step = _ask(cfg, t, n) if n else _review(cfg, t, need)
     if step is None or taken((step.locks[0] if step.locks else t).data, step.key):
         return None
     return step._replace(when=quiet_from(cfg, t))
@@ -220,11 +220,14 @@ def _review(cfg, t, need):
                 f"`{cmd}`", go)
 
 
-def _ask(t, n):
-    """After `n` review rounds, the most the repository's WORKFLOW.md allows: one question for Ve instead of one more review."""
-    def go(again, window):          # again: a question that waits already is not asked twice (`askq_file.store`)
+def _ask(cfg, t, n):
+    """After `n` review rounds, the most the repository's WORKFLOW.md allows: one question for Ve instead of one more review, with
+    options and a recommendation (`workflow_file.rounds_ask`)."""
+    def go(again, window):          # again: the question of this round that waits is kept, whatever it recommends (`askq_mark.ask`)
         from . import orchestrator
-        return f"no further review after {n} round{'s' * (n != 1)}: " + orchestrator.ask_ve(t, workflow_file.rounds_question(t, n))[0]
+        text, options, parks = workflow_file.rounds_ask(cfg, t, n, review_need.reviews_of(t.id))
+        line = orchestrator.ask_ve(t, text, options=options, parks=parks, rounds=n)[0]
+        return f"no further review after {n} round{'s' * (n != 1)}: {line}"
     return Step(f"rounds:{n}", f"Ve is asked: it has had {n} review round{'s' * (n != 1)}, the most {workflow_file.NAME} allows",
                 "`ccbridge ask new`", go)
 

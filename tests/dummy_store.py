@@ -5,14 +5,13 @@ question, `refuse` refuses the login."""
 import contextlib
 import json
 import os
-import shutil
 import socket
 import struct
 import subprocess
 import sys
-import tempfile
 
 import store_cluster
+import tmp_owner
 from ccbridge import store, store_limit
 
 
@@ -43,7 +42,7 @@ def home(monkeypatch, mode="mute", limit=0.2):
     """The psycopg2 module, `store_limit`'s callback in place, its limits `limit` s, and this home's store the dummy."""
     store_cluster.client()
     pg = store.client()
-    d = tempfile.mkdtemp(prefix="ccb-", dir=store_cluster.BASE)        # short: a socket's path
+    d = tmp_owner.folder("ccbt", dir=store_cluster.BASE)                 # short: a socket's path
     proc = None
     try:
         os.mkdir(os.path.join(d, "store"), 0o700)
@@ -68,7 +67,7 @@ def home(monkeypatch, mode="mute", limit=0.2):
             proc.kill()
             proc.wait()
             proc.stdout.close()
-        shutil.rmtree(d, ignore_errors=True)
+        tmp_owner.remove(d)
 
 
 if __name__ == "__main__":

@@ -21,7 +21,8 @@ runs.json comes from plain file reads only (`webruns`: incremental, no subproces
 reads as missing: null fields, never a 500). While a tab polls, one background thread builds it (`webwriter`) and a
 runs.json or runs-delta request only serves what that thread made; with no poll for a minute the thread stops.
 Every /api answer: JSON, no-cache, nosniff, strong ETag (304 on If-None-Match), gzipped when Accept-Encoding allows it
-and it is worth it (`webcache.GZIP_MIN`..`GZIP_MAX`), so `Vary: Accept-Encoding`; / and /web/: CSP + nosniff."""
+and it is worth it (`webcache.GZIP_MIN`..`GZIP_MAX`), so `Vary: Accept-Encoding`; / and /web/: CSP + nosniff. The runs
+answers and index.html say the version of the page's files (`webversion`)."""
 import json
 import os
 import re
@@ -31,7 +32,7 @@ import urllib.parse
 from pathlib import Path
 
 from . import (boardpages, boardpeople, boardrows, config, eureka_store, orch_decisions, tasks, webcache, webclicks, webdelta, webeureka, webmachine,
-               webparts, webpeople, webplans, webread, webruns, webwriter)
+               webparts, webpeople, webplans, webread, webruns, webversion, webwriter)
 from .webruns import RUN_ID, read_json, runs_doc  # noqa: F401 - re-exported for callers and tests
 
 WEB_NAME = re.compile(r"[a-z0-9_-]+\.(html|js|css|svg|png)")
@@ -324,6 +325,10 @@ def vendor_file(web_dir, name):
         return 404, b"not found\n", "text/plain; charset=utf-8"
 
 
+def _version(web):
+    return webversion.of(web, WEB_NAME.fullmatch, VENDOR)
+
+
 def _send(h, status, body, ctype, headers, head):
     """`body`: bytes or a `webcache.Encoded`. JSON goes out gzipped when the request allows it and it is worth it; the
     two forms have their own ETag, and If-None-Match with either one means the client has this content."""
@@ -383,6 +388,8 @@ def _route(h, person, head):
                 st, body, more = _page(root, path, lambda: (200, (eureka_body if path == "/api/eureka.json" else home_body)(root, person)), person)
         except Exception as e:  # noqa: BLE001 - never a traceback page: the board shows the error
             body, st, more = json.dumps({"error": f"{path[5:]} failed: {type(e).__name__}"}).encode(), 500, ()
+        if path.startswith("/api/runs"):             # every page polls it: is what it was loaded from still served?
+            more = (*more, (webversion.HEADER, _version(web)))
         _send(h, st, body, JSON_TYPE, more, head)
         return True
     one = ONE.fullmatch(path)
@@ -433,7 +440,11 @@ def _route(h, person, head):
         _send(h, st, body, ctype, (("Content-Security-Policy", CSP),), head)
         return True
     if path == "/" or path.startswith("/web/"):
-        st, body, ctype = web_file(web, "index.html" if path == "/" else path[len("/web/"):])
+        name = "index.html" if path == "/" else path[len("/web/"):]
+        stamp = _version(web) if name == "index.html" else ""    # before the read: a change in between is then noticed
+        st, body, ctype = web_file(web, name)
+        if st == 200:
+            body = webversion.stamp(body, stamp)
         _send(h, st, body, ctype, (("Content-Security-Policy", CSP),), head)
         return True
     return False

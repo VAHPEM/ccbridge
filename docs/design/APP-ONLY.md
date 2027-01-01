@@ -167,6 +167,7 @@ What depends on the reader has the person in its key. An `ETag` is a hash of the
 | `boardsock.py:30` | `_started` | same for all: who started this process |
 | `webcache.py:25` | `_lists` | same for all: per folder |
 | `webread.py:16` | `_cache` | same for all: per file |
+| `webversion.py:12` | `_seen` | same for all: per served file of the page: its digest |
 | `webparts.py:167` | `_boards` | same for all: per runs root: parts of files, compared by identity; its `names` are made again for another reader's index |
 | `webusage.py:50` | `_cache` | same for all: per session file |
 | `webusage.py:51` | `_panes` | same for all: per transcript |

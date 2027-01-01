@@ -8,8 +8,10 @@
   "use strict";
   // "//host" and "/\host" would leave the board; so would "/<tab>/host": the browser drops tabs and line breaks
   const PATH_RE = /^\/(?![/\\])[^\u0000-\u001f\u007f-\u009f]*$/;
+  const RUNS_RE = /^\/api\/runs(-delta)?\.json(\?|$)/;
 
-  /** env: fetch, shell ({post(string)}), random() (the id's part of this page load), atob, console. */
+  /** env: fetch, shell ({post(string), reloads}), random() (the id's part of this page load), atob, console, version(v) (what
+   *  the board serves now, "" when it does not say), reload() (the page alone). */
   function create(env) {
     const streams = new Map();                          // id -> receive(kind, data): the open ones
     let load = "", count = 0, away = null;
@@ -25,7 +27,12 @@
         502 and 504 for a page are the window's own words: no board answered (deskapp_scheme.py), so nothing is known of its store. */
     function heard(path, r) {
       const headers = r.headers;
-      const said = headers && typeof headers.get === "function" ? headers.get("X-Ccbridge-Store") : null;
+      const readable = headers && typeof headers.get === "function";
+      // only the runs poll speaks of the page's files (webversion.py), on a 304 too; a board that gave no answer says nothing
+      if (env.version && (r.status === 200 || r.status === 304) && RUNS_RE.test(path)) {
+        try { env.version((readable && headers.get("X-Ccbridge-Web")) || ""); } catch (e) { complain(e); }
+      }
+      const said = readable ? headers.get("X-Ccbridge-Store") : null;
       if (!said) {
         if ((r.status === 502 || r.status === 504) && !path.startsWith("/api/term/")) away = null;
         return;
@@ -130,11 +137,22 @@
       }
     }
 
-    return { request, openPane, deliver, store: () => away };
+    /** Load the page again, by a person's click only. The app's window does it as its Reload button does, which starts the
+        board and logs in again; a shell that cannot (an older window) and a page without one load themselves. */
+    function reload() {
+      const shell = env.shell;
+      if (shell && shell.reloads) {
+        try { shell.post(JSON.stringify({ op: "reload" })); return; } catch (e) { complain(e); }
+      }
+      env.reload();
+    }
+
+    return { request, openPane, deliver, reload, store: () => away };
   }
 
   if (typeof module !== "undefined" && module.exports) { module.exports = { create }; return; }
   window.ccbTransport = create({ fetch: (path, opts) => window.fetch(path, opts), shell: window.ccbShell,
-    atob: (s) => window.atob(s), console: window.console,
+    atob: (s) => window.atob(s), console: window.console, reload: () => window.location.reload(),
+    version: (v) => { if (window.ccbNewVersion) window.ccbNewVersion.heard(v); },
     random: () => Array.from(window.crypto.getRandomValues(new Uint8Array(8)), (b) => b.toString(16).padStart(2, "0")).join("") });
 })();

@@ -495,6 +495,8 @@ flag), `pane_args` (for `termlaunch.describe` and `eureka_launch.command`, new a
 ## `ccbridge/web/transport.js`
 
 - the page's one way to the board, first in `index.html`: `ccbTransport.request` (as `fetch`), `openPane` (a pane's stream), `deliver` (called by the window).
+- `reload()`: asks the window (`{op: "reload"}`, its Reload button's way, `deskapp_panes.message`)
+  when `ccbShell.reloads`, else reloads the page. The runs polls' `X-Ccbridge-Web` header goes to `newversion.js`.
 - With `window.ccbShell` messages, else `fetch` and a `WebSocket`;
 - no other page file names those (`test_transport.py`)
 

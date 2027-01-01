@@ -60,7 +60,7 @@ class App:
         self.down = set()                 # F5 and Backspace while held, by hardware code
         self.scheme = deskapp_scheme.Scheme(g, self.headers, self.soon)
         self.panes = deskapp_panes.Panes(boardsock.connect, self.headers, self.soon,
-                                         lambda script, done: deskapp_scheme.in_page(self.web, script, done))
+                                         lambda script, done: deskapp_scheme.in_page(self.web, script, done), self.reload)
         self.untaken, self.sent_at = 0, 0.0         # Backspaces the page has not taken yet, when the last one went
         self.app = g.Gtk.Application(application_id=deskapp.bus_name())
         self.app.connect("activate", self.on_activate)

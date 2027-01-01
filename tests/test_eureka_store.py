@@ -108,7 +108,7 @@ def test_ids_never_reused_when_ids_json_is_lost(home):
 def test_root_is_0700_and_refuses_the_forbidden_home(home, monkeypatch):
     r = store.root()
     assert stat.S_IMODE(os.stat(r).st_mode) == 0o700
-    monkeypatch.setenv(store.FORBID_VAR, str(home))
+    monkeypatch.setenv("CCBRIDGE_TEST_FORBID_HOME", str(home))
     with pytest.raises(OrchestratorError, match="never uses the real home"):
         store.root()
 

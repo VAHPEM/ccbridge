@@ -89,11 +89,11 @@ def child_env(env=None):
     return dict(out, PATH=os.pathsep.join(paths if local in paths else paths + [local]))
 
 
-def desktop_env(env=None):
+def desktop_env():
     """`window_env` for a caller outside the desktop (a pane of a board that the service started, that board itself): the
     display and the session bus as the user's systemd knows them."""
     from . import termnotify
-    env = window_env(env)
+    env = window_env()
     if not (env.get("WAYLAND_DISPLAY") or env.get("DISPLAY")):
         try:
             said = subprocess.run(["systemctl", "--user", "show-environment"], stdin=subprocess.DEVNULL, timeout=10, text=True,

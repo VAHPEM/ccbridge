@@ -74,10 +74,10 @@ def known_repos():
     return sorted(p for p in real if os.path.isdir(p))
 
 
-def transcripts(repo_path, sid, config_dir=None):
+def transcripts(repo_path, sid):
     """The conversation's files: its transcript, then its subagents' (`<sid>/subagents/*.jsonl`); [] when Claude
     Code has not written it."""
-    first = transcript(repo_path, sid, config_dir)
+    first = transcript(repo_path, sid)
     return with_subagents(first) if first else []
 
 

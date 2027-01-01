@@ -47,11 +47,11 @@ def clip(line, n):
     return line if len(line) <= n else line[:n - 1].rstrip() + "…"
 
 
-def fit(must, more, left, command, budget=BUDGET):
+def fit(must, more, left, command):
     """`must` whole, then `more` while they fit; `left` lines are already gone. -> text, with the pointer if any."""
     out, size = list(must), sum(len(x) + 1 for x in must)
     for i, line in enumerate(more):
-        if size + len(line) + 1 > budget:
+        if size + len(line) + 1 > BUDGET:
             left += len(more) - i
             break
         out.append(line)

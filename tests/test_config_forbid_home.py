@@ -35,8 +35,6 @@ class TestConfigForbidHome(unittest.TestCase):
 
     def test_one_variable_shared(self):
         self.assertEqual(config.FORBID_VAR, "CCBRIDGE_TEST_FORBID_HOME")
-        self.assertIs(termsess.FORBID_VAR, config.FORBID_VAR)
-        self.assertIs(eureka_store.FORBID_VAR, config.FORBID_VAR)
 
     def test_save_refused_under_forbidden_home(self):
         for forbid in (str(self.home), str(self.other) + os.pathsep + str(self.home),

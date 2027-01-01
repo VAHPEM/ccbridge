@@ -280,7 +280,7 @@ def test_store_eureka_texts_evidence_stays_a_file_and_the_output_of_a_run_is_no_
     orch_reqs.req_rule(rid, json.dumps(dict({k: RULE[k] for k in ("arms", "baseline_arm", "hypotheses")}, method="judgment")))
     orch_reqs.req_result(rid, "adopt", "B it is", evidence="shown to Ve: he took B")
     p = store.req_dir(rid) / "evidence" / "judgment.md"
-    assert p.read_text() == "shown to Ve: he took B" and store.read_req(rid)["judgment_sha256"] == store.sha256_file(p)
+    assert p.read_text() == "shown to Ve: he took B" and store.read_req(rid)["judgment_sha256"] == hashlib.sha256(p.read_bytes()).hexdigest()
     assert "evidence" in store.files(rid) and "result.md" in store.files(rid)
     out = store.req_dir(rid) / "out.log"
     out.write_text("SECRET-OUTPUT")

@@ -13,8 +13,8 @@ _held = set()                   # what `merges` said last
 _failed = {}                    # repository -> (when it may be tried again, what was said)
 
 
-def pushes(now=None):
-    now = time.monotonic() if now is None else now
+def pushes():
+    now = time.monotonic()
     for r in mergeq_bare.table().values():
         d = config.home() / "repos" / r["dir"]
         until, said = _failed.get(r["dir"], (0, None))

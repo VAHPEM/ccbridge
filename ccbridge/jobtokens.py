@@ -312,7 +312,6 @@ def clean(u):
     return localmodel.keep(u, out)
 
 
-_files = files          # its earlier name
 
 
 def of_job(job, st=None):

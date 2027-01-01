@@ -33,8 +33,8 @@ border-radius:6px;padding:6px 14px;cursor:pointer;white-space:nowrap}
 .mach-parts span{min-width:3px;border-radius:2px;flex:0 1 auto}
 .mach-keys{display:flex;flex-wrap:wrap;gap:6px 22px;font-size:.93em;color:var(--m-soft)}
 .mach-keys span{display:flex;align-items:center;gap:8px}.mach-keys i{width:12px;height:12px;border-radius:2px;flex:none}
-.mach-c0{background:#17a394}.mach-c1{background:#8fd9cf}.mach-c2{background:#4f7f86}
-.mach-g1 .mach-c0{background:#d9774a}.mach-g1 .mach-c1{background:#f0b899}.mach-g1 .mach-c2{background:#8d6350}
+.mach-c0{background:#17a394}.mach-c1{background:#8fd9cf}
+.mach-g1 .mach-c0{background:#d9774a}.mach-g1 .mach-c1{background:#f0b899}
 .mach-parts .mach-free,.mach-keys .mach-free{background:var(--m-free)}
 .mach-three{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:32px;flex:1 0 auto}
 /* charts */
@@ -78,7 +78,6 @@ background:#1c2535;color:var(--m-hi);font:.87em/1.4 var(--m-mono);white-space:no
 .mach-msg{font-size:.93em;color:var(--m-warn)}
 /* a wide window: two columns, so that five services are seen without scrolling */
 @media (min-width:2200px){.mach-svc>div{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));column-gap:48px}}
-.mach-sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
 @media (prefers-reduced-motion:no-preference){.mach-parts span,.mach-track i{transition:width .3s}}
 @media (min-width:3000px) and (min-height:1700px){.mach{font-size:20px;gap:18px;padding:0 32px 32px}.mach-gpus,.mach-host,.mach-tables{gap:18px}}
 @media (max-width:1500px){.mach-tables{grid-template-columns:minmax(0,1fr)}.mach-host{grid-template-columns:repeat(2,minmax(0,1fr))}

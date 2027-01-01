@@ -102,8 +102,8 @@ DEFAULTS = {       # a `~/<repo>` of siblings.REPOS: the folder beside the main 
         "labhand": ["labhand/remote.py", "labhand/jobs.py", "labhand/safety.py", "labhand/output.py", "beacon/gate.py", "beacon/hooks.py", "beacon/ledger.py"]},
     "orphan_app_silence_min": 60, "orphan_boot_grace_min": 45, "orphan_pane_silence_min": 120, "pane_next_plan": True, "next_plan_quiet_min": 30,  # orch_owner (REQ-35), orch_nextplan
     "recover_after_boot": True, "recover_max_in_row": 1, "recover_net_wait_s": 600,  # restart recovery: recover pass
-    "recover_interrupt_window_s": 600, "hold_health": {}, "boot_panes_max": 2, "boot_min_gap_min": 30, "boot_crash_resume_max": 1,
-    "boot_swap_free_min_mb": 2048, "boot_mem_free_min_pct": 15, "boot_start_spacing_s": 120, "boot_hold_min": 3, "boot_wake_plan_h": 24,
+    "recover_interrupt_window_s": 600, "hold_health": {}, "boot_min_gap_min": 30, "boot_crash_resume_max": 1,
+    "boot_swap_free_min_mb": 2048, "boot_mem_free_min_pct": 15, "boot_start_spacing_s": 120, "boot_hold_min": 3,
     "plugins": {"mast": "~/ccbridge-mast", "tokaudit": "~/ccbridge-tokaudit"},   # dirs of ccbridge_<name>/ (ext.py); never env
     "person": "", "ask_queue": "off", "store": "off", "store_off": "", "door": "off", "core": "", "core_run": "/run/factory", "box": "off", "job_units": "off", "box_tools": [], "test_env": [], "ntfy_topic": "", "ntfy_server": "https://ntfy.sh", "prometheus_url": "http://127.0.0.1:9090", "people_page": True, "people_events": "", "person_home_metric": "person_home_bytes", "person_limit_metric": "", "person_limit_command": "", "support_model_url": "", "metrics_otlp_url": "", "traces_otlp_url": "", "traces_page_url": "",   # webmachine; store.py: on = PostgreSQL, off = files; store_off: written by `ccbridge store off` alone (store_back.last); the last three: `otlp` ("" = off, loopback only), the board's link; G-16 C ntfy ("" = off), Mac kept awake
 }
@@ -114,7 +114,7 @@ CTX_MIN = 50_000    # pane_ctx_restart's floor: above a fresh conversation with 
 CTX_DAY_START_HOUR = 6    # a pane-day starts at 06:00 local; pane_ctx_restart schedules are keyed by its date (ctxsched)
 COACH_MIN = (3, 12)     # agent-usage-coach's interpreter floor (`coach`)
 _TOLD = []      # the line about ignored keys is said once a process
-GONE = ("graph_port", "remote_host", "window", "notify", "keep_awake", "hold_health_vm", "stop_all_vms", "utmctl")   # earlier versions' keys: ignored
+GONE = ("graph_port", "remote_host", "window", "notify", "keep_awake", "hold_health_vm", "stop_all_vms", "utmctl", "boot_panes_max", "boot_wake_plan_h")   # earlier versions' keys: ignored
 _ENV = {
     "CCBRIDGE_CLAUDE": "claude", "CCBRIDGE_PERMISSION_MODE": "permission_mode", "CCBRIDGE_MODEL": "model", "CCBRIDGE_WORKER_MODEL": "worker_model",
     "CCBRIDGE_BEACON_HOME": "beacon_home", "CCBRIDGE_BEACON_PYTHON": "beacon_python", "CCBRIDGE_MAST_TIMEOUT": "mast_timeout",

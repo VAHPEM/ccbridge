@@ -181,7 +181,7 @@ def _limit(rp, n, mx):
 
 
 # --- the read-only reason -------------------------------------------------------------------------------------
-def why(cfg, repo, owner, docs=None, live=None, memory=None, dead=None):
+def why(cfg, repo, owner, docs=None, live=None, memory=None):
     """Why the Eureka of `owner` (None = shared) for `repo` does not run now, or None (it runs, has no open REQ, or
     may open): "wiring (<text>)", "limit (N/M Eurekas of <repo>)" (the owners ahead of it in FIFO order take the free
     slots first), "pane restore (<why>)" (its host is gone and this boot's restore waits: `_restore_hold`),
@@ -204,7 +204,7 @@ def why(cfg, repo, owner, docs=None, live=None, memory=None, dead=None):
     if len(have) + len(ahead) >= mx:
         return f"limit ({len(have)}/{mx} Eurekas of {_name(real)})"
     hold = _restore_hold()
-    if hold and eureka_ids.of_owner(owner) in (_panes(real)[1] if dead is None else dead).get(real, {}):
+    if hold and eureka_ids.of_owner(owner) in _panes(real)[1].get(real, {}):
         return hold
     return (memory or _memory)(cfg)
 

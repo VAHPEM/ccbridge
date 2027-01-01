@@ -12,9 +12,7 @@ from . import (askq_phase, boardserver, commit_author, ext, graphserver, jobs, j
                worktree)
 from .runner import beacon_env
 from .orch_base import OperationFailed, OrchestratorError, WIRED_FILES, beacon_paths, ledger_state, refuse_inside_worker
-from .orch_trailers import (  # noqa: F401 - re-exported (orchestrator, tests)
-    TRAILER_RE, _default_message, _ends_in_trailer_block, _trailer_key, dedupe_trailers, tilde, with_trailers
-)
+from .orch_trailers import _default_message, dedupe_trailers, tilde, with_trailers  # noqa: F401 - re-exported (orchestrator, tests)
 from . import approvals, plan_rule, review_trees, store_freeze
 
 

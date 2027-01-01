@@ -531,7 +531,7 @@ class SplitLayout(unittest.TestCase):
           t.split()[5].close.click(); await t.settle(); await t.answerDialog(true);
           t.add(); await t.settle();
           return {first, after: [t.layout(), t.split().map((x) => x.k)], starts: sent("start"), stops: sent("stop"),
-                  state: t.ts.panes.mast[4].state, line: t.page().byClass("thidden").length};
+                  state: t.ts.panes.mast[4].state};
         """)
         self.assertEqual(out["first"]["layout"], "tgrid n6")
         self.assertEqual(out["first"]["cards"], ["pane0", "pane1", "pane3", "pane4", "pane5", "pane6"])
@@ -540,15 +540,7 @@ class SplitLayout(unittest.TestCase):
         self.assertEqual(out["first"]["starts"], [])
         self.assertEqual(out["after"], ["tgrid n6", ["pane0", "pane1", "pane2", "pane3", "pane4", "pane5"]])
         self.assertEqual((out["starts"], out["stops"]), ([2], []))              # opening the page stops nothing
-        self.assertEqual((out["state"], out["line"]), ("running", 0))
-
-    def test_split_layout_none_hidden_no_notice(self):
-        out = run_node("""
-          const t = await H.boot({hash: "#/terminal/mast"});
-          await t.settle();
-          return {n: t.page().byClass("thidden").length, stops: t.ts.log.filter((l) => l.path === "/api/term/stop").length};
-        """)
-        self.assertEqual(out, {"n": 0, "stops": 0})
+        self.assertEqual(out["state"], "running")
 
     def test_split_layout_maximize_per_pane(self):
         out = run_node("""
@@ -995,7 +987,7 @@ class Fallback(unittest.TestCase):
           const none = [T.makeAdapter({}), T.makeAdapter({Terminal}), T.makeAdapter({FitAddon: {FitAddon}})];
           const a = T.makeAdapter({Terminal, FitAddon: {FitAddon}});
           const x = a.create({id: "e"}, {background: "#000"}, "Menlo");
-          const off = x.onData(() => {}); const sz = x.fit(); off(); x.setTheme({background: "#fff"}); x.dispose();
+          const off = x.onData(() => {}); const sz = x.fit(); off(); x.dispose();
           return {none, calls, sz};
         """)
         self.assertEqual(out["none"], [None, None, None])

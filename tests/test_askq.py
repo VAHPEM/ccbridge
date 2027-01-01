@@ -887,7 +887,7 @@ def test_askq_answered_cannot_be_withdrawn(q):
 def test_askq_take_twice_says_so(q):
     words = "yes, but " + "x" * 900 + " END"
     askq.answer("Q1", ["1"], words)
-    assert [e["id"] for e in askq.untaken(ME)] == ["Q1"] and askq.open_for("ve") == []
+    assert [e["id"] for e in askq.untaken(ME)] == ["Q1"] and [e for e in askq.every() if e["state"] == askq.OPEN and askq.person_of(e) == "ve"] == []
     q.be(OTHER)
     assert "repoA/p1's" in refused(askq.take, "Q1")
     q.be(ME)

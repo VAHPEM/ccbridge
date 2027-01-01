@@ -14,20 +14,20 @@ from unittest import mock
 import term_guard
 from term_helpers import ROOT, TermBase, alive, sh, wait_until
 
-from ccbridge import termsess
+from ccbridge import config, termsess
 
 
 class TestRealHomeGuard(TermBase):
     def test_real_home_guard_installed_for_the_real_home(self):
-        self.assertEqual(term_guard.ENV, termsess.FORBID_VAR)
+        self.assertEqual(term_guard.ENV, config.FORBID_VAR)
         real = os.path.realpath(os.path.join(pwd.getpwuid(os.getuid()).pw_dir, ".ccbridge"))
-        self.assertIn(real, os.environ[termsess.FORBID_VAR].split(os.pathsep))
+        self.assertIn(real, os.environ[config.FORBID_VAR].split(os.pathsep))
 
     def test_real_home_guard_refuses_forbidden_home(self):
         fake = Path(tempfile.mkdtemp(prefix="ccbf", dir="/tmp"))
         self.addCleanup(lambda: __import__("shutil").rmtree(fake, True))
         with mock.patch.dict(os.environ, {"CCBRIDGE_HOME": str(fake),
-                                          termsess.FORBID_VAR: os.environ[termsess.FORBID_VAR] + os.pathsep + str(fake)}):
+                                          config.FORBID_VAR: os.environ[config.FORBID_VAR] + os.pathsep + str(fake)}):
             for call in (lambda: termsess.start("k", str(self.repo), 0, command=sh("exec /bin/cat")),
                          lambda: termsess.status("k", 0), lambda: termsess.stop("k", 0),
                          lambda: termsess.pane_dir("k", 1)):
@@ -40,9 +40,9 @@ class TestRealHomeGuard(TermBase):
     def test_real_home_guard_children_inherit_it(self):
         fake = tempfile.mkdtemp(prefix="ccbf", dir="/tmp")
         self.addCleanup(lambda: __import__("shutil").rmtree(fake, True))
-        env = dict(os.environ, CCBRIDGE_HOME=fake, **{termsess.FORBID_VAR: os.environ[termsess.FORBID_VAR]
+        env = dict(os.environ, CCBRIDGE_HOME=fake, **{config.FORBID_VAR: os.environ[config.FORBID_VAR]
                                                       + os.pathsep + fake})
-        code = ("import sys; sys.path.insert(0, sys.argv[1]); from ccbridge import termsess\n"
+        code = ("import sys; sys.path.insert(0, sys.argv[1]); from ccbridge import config, termsess\n"
                 "try:\n    termsess.term_dir(); print('CREATED')\nexcept termsess.TermError: print('REFUSED')")
         r = subprocess.run([sys.executable, "-c", code, str(ROOT)], env=env, capture_output=True, text=True,
                            timeout=30)

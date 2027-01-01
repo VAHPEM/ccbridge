@@ -46,10 +46,10 @@ USERNS = ("; user namespaces may be refused here: on Ubuntu AppArmor lets only p
           "(`sudo aa-status | grep bwrap`, `sysctl kernel.apparmor_restrict_unprivileged_userns`)")
 
 
-def bpf(machine=None, families=FAMILIES):
-    """The seccomp filter (classic BPF, `struct sock_filter[]`) for `machine`; RuntimeError when it is not known. `families`: the sockets it
+def bpf(families=FAMILIES):
+    """The seccomp filter (classic BPF, `struct sock_filter[]`) for this machine; RuntimeError when it is not known. `families`: the sockets it
     leaves (`realscreen`: unix ones only)."""
-    machine = machine or os.uname().machine
+    machine = os.uname().machine
     if machine not in ARCHES:
         raise RuntimeError(f"no socket filter for a {machine} machine")
     arch, sock, pair, keys = ARCHES[machine]

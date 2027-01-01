@@ -152,7 +152,7 @@ class TestWaiting(WaitBase):
                 termwait._ids.clear()
                 (d / "state.json").write_text(json.dumps({"state": "running", "host_pid": pid, "host_start": start}))
                 self.assertEqual(bool(termwait.all_waiting()), want)
-                self.assertEqual(termwait.repo_count(), int(want))   # runs.json: from that check, without a ps
+                self.assertEqual(len(termwait.all_waiting(ps=False)), int(want))   # runs.json: from that check, without a ps
 
     def test_term_waiting_dead_host_identity_checked_once_a_minute(self):
         d = self.pane()
@@ -161,7 +161,7 @@ class TestWaiting(WaitBase):
         (d / "state.json").write_text(json.dumps({"state": "running", "host_pid": stand_in(self), "host_start": me[0]}))
         termwait._ids.clear()
         with mock.patch.object(ptyhost, "proc_info", return_value=me) as ps:
-            self.assertEqual(termwait.repo_count(), 1)
+            self.assertEqual(len(termwait.all_waiting(ps=False)), 1)
             self.assertEqual(ps.call_count, 0)
             for _ in range(5):
                 self.assertTrue(termwait.all_waiting())

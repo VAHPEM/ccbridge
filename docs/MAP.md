@@ -118,4 +118,5 @@ A new `ccbridge/*.py` gets a row here and a heading there (`tests/test_claude_md
 | `ccbridge/web/redraw.js` | a click under way outlives a redraw; lists patched in place |
 | `ccbridge/web/term_select.js` | drag to select and the copy key in a pane |
 | `tests/` | fakes, tests |
+| `tests/tools/dead_code.py` | names in `ccbridge/` that nothing uses; exceptions: `ALIVE` |
 | `docs/LESSONS.md` | traps: read before tests |

@@ -46,8 +46,8 @@ class TestRenamePanes(RenameBase):
         self.assertIn((key, 6), stopped)
         nkey = termrepos.pane_keys(self.new)[0]
         for p in (1, 6):
-            self.assertTrue(termrepos.pane_dir_path(nkey, p).is_dir(), p)
-            self.assertEqual(json.loads((termrepos.pane_dir_path(nkey, p) / "state.json").read_text())["repo"],
+            self.assertTrue(termsess.pane_path(nkey, p).is_dir(), p)
+            self.assertEqual(json.loads((termsess.pane_path(nkey, p) / "state.json").read_text())["repo"],
                              self.new)
 
     def test_termrename_moves_notes_of_pane_5(self):
@@ -210,7 +210,7 @@ class TestRenameAliasSpelling(RenameBase):
         dst = termrepos.claude_projects() / termproject.key(self.new)
         self.assertTrue((dst / f"{SID_B}.jsonl").exists())
         self.assertEqual(json.loads(self.sessions.read_text()), {f"{self.new}#1": SID_A, f"{self.new}#2": SID_B})
-        moved = termrepos.pane_dir_path(termrepos.pane_keys(self.new)[0], 2) / "state.json"
+        moved = termsess.pane_path(termrepos.pane_keys(self.new)[0], 2) / "state.json"
         self.assertEqual(json.loads(moved.read_text())["repo"], self.new)
         self.assertEqual(termrepos.known_paths() & {self.old, self.alias}, set())
 
@@ -295,11 +295,11 @@ class TestRenameNamesake(Base):
         key, nkey = termrepos.pane_keys(old)[key], termrepos.pane_keys(new)[key]
         dirs = {}
         for pane in (1, 2):
-            d = termrepos.pane_dir_path(key, pane)
+            d = termsess.pane_path(key, pane)
             d.mkdir(parents=True)
             (d / "state.json").write_text(json.dumps({"repo": old}))
             (d / "spec.json").write_text(json.dumps({"repo": old}))
-            dirs[d] = termrepos.pane_dir_path(nkey, pane)
+            dirs[d] = termsess.pane_path(nkey, pane)
         return dirs
 
     def _assert_panes_back(self, dirs):
@@ -472,7 +472,7 @@ class TestRenameStatus(RenameBase):
 
     def test_termrepos_rename_status_helper_refusal(self):
         (self.work / "p").mkdir()
-        self.assertEqual(termrepos.helper_main(0, self.old, "p", wait=0, grace=0), 1)
+        self.assertEqual(termrename.helper_main(0, self.old, "p", wait=0, grace=0), 1)
         st = termrepos.rename_status(self.old)
         self.assertEqual(st["state"], "failed")
         self.assertIn("destination exists", st["reason"])

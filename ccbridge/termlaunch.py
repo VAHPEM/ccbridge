@@ -232,11 +232,11 @@ def _claude_config_dir(env=None):
     return accounts.main_dir() if env is None else accounts.session_dir(env)
 
 
-def conversation_exists(sid, env=None):
+def conversation_exists(sid):
     """Claude Code stores a conversation as `<config dir>/projects/<cwd slug>/<session id>.jsonl` once it has one."""
     if not _UUID.fullmatch(sid or ""):
         return False
-    return any((_claude_config_dir(env) / "projects").glob(f"*/{sid}.jsonl"))
+    return any((_claude_config_dir() / "projects").glob(f"*/{sid}.jsonl"))
 
 
 def _write_json(path, data):
@@ -295,7 +295,7 @@ def write_sessions(d, data):
         _record_owner(d, "sessions.json", owner)
 
 
-def session_for(repo_path, pane, fresh=False, env=None):
+def session_for(repo_path, pane, fresh=False):
     """(session id, resume?) of a repo's pane: one stable id per (real repo path, pane), kept in sessions.json under
     its flock; `fresh` makes a new id. resume = Claude Code already stored that conversation."""
     repo = _check(repo_path, pane, panes=SESSION_PANES)
@@ -313,7 +313,7 @@ def session_for(repo_path, pane, fresh=False, env=None):
             sid = str(uuid.uuid4())
             data[key] = sid
             write_sessions(d, data)
-    return sid, conversation_exists(sid, env)
+    return sid, conversation_exists(sid)
 
 
 # --- the launch ---------------------------------------------------------------------------------

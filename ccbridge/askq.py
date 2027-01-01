@@ -65,11 +65,6 @@ def person_of(e):
     return orch_person.of(p) if p else orch_ident.person_of(e.get("asked_by"))
 
 
-def open_for(person):
-    """The open questions of `person`, the oldest first."""
-    return [e for e in every() if e["state"] == OPEN and person_of(e) == person]
-
-
 def untaken(owner):
     """The answers the orchestrator `owner` has not taken yet, the oldest question first."""
     return [e for e in every() if e["state"] == ANSWERED and owner_of(e) == owner]

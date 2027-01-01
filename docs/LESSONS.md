@@ -118,6 +118,9 @@ A new lesson goes into the section of the same subject in `docs/LESSONS.md`; a n
   run inside a ccbridge job read the job's tag as "not a pane".
 - **Rule:** test such rules under a real PTY host too (`tests/test_term_pane_exemption.py`). A script that simulates a
   pane from inside a job removes `CCBRIDGE_KILL_TAG` first.
+- **Trap:** a check that says "the new test file passes" fails on the old code only because the file is missing there.
+- **Rule:** to know that a test catches the fault, run it against the old code. A shared test helper that makes a folder takes it from
+  `tests/tmp_owner.py` (`tests/test_tmp_leaks.py` refused a merge over one): run that test when you add a helper.
 
 ## One recording of a program does not say how the running ones behave (26 Dec 2026)
 - **Trap:** Claude Code, started once for a recording, came up in its fullscreen renderer. We took that for every pane and
@@ -172,6 +175,15 @@ A new lesson goes into the section of the same subject in `docs/LESSONS.md`; a n
   and the loser restored a "deleting" mark for ever.
 - **Rule:** a per-call token proves ownership; pid + start time only tells whether the owner process lives
   (`termguard.owner_fields` / `owner_alive`).
+- **Trap:** leaving a failed connection to be closed when its object goes. An error, its traceback, a frame and the connection can form a
+  reference cycle: then only the garbage collector closes the socket, and a server that allocates little runs it rarely.
+- **Showed up:** a slow store; the Terminal tab without repositories, `[Errno 24] Too many open files`, about 1,000 dead client sockets.
+- **Rule:** close what fails where it fails (`store_limit.install`: a new connection, however it fails), and test it with the collector off
+  (`tests/test_store_fd_leak.py`). A page whose waiting time is used up opens nothing more (`store_limit.spent`, asked by
+  `store.open_connection`): the pane list asks for each Claude pane's name in turn and swallows the error.
+- **Trap:** taking a server that can be connected to for one that serves. `connect` to a Unix socket succeeds while the listener's queue has
+  room, even when nobody calls `accept`. And an `accept` without a free descriptor leaves the socket readable, so the server's loop spins.
+- **Rule:** a health look asks for an answer (`term_start._state`); `accept` waits a moment after running out (`boardsock.accept`).
 
 ## PTY handling
 - **Trap:** waiting for a killed child without reading its PTY.

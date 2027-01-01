@@ -81,10 +81,10 @@ class World:
         self.pg, client = _programs()
         self.shown, self._words = [self.pg, client], None
         self.cell = cell.Cell(tree=self.tree, shown=self.shown)
-        self.env = {"PATH": HOME + "/bin:/usr/bin:/bin", "HOME": HOME, "LANG": "C.UTF-8", "USER": "ve", "CCBRIDGE_HOME": STATE, "CCBRIDGE_PYTHON": sys.executable,
+        self.env = {"PATH": HOME + "/bin:/usr/bin:/bin", "HOME": HOME, "LANG": "C.UTF-8", "USER": "ve", "CCBRIDGE_HOME": STATE, "CCBRIDGE_PYTHON": cell.PYTHON,
                     "PYTHONDONTWRITEBYTECODE": "1", "CCBRIDGE_OLLAMA_URL": "off", "CCBRIDGE_TMP_CHECK": "off",
                     "CCBRIDGE_NET_HOST": "127.0.0.1", "CCBRIDGE_CLAUDE": self.tree + "/tests/fake_claude.py",
-                    "CCBRIDGE_BEACON_HOME": self.tree + "/tests/fake_beacon", "CCBRIDGE_BEACON_PYTHON": sys.executable,
+                    "CCBRIDGE_BEACON_HOME": self.tree + "/tests/fake_beacon", "CCBRIDGE_BEACON_PYTHON": cell.PYTHON,
                     "FAKE_BEACON_WAIT_FILE": "{run}.go", "FAKE_BEACON_FILE": "", "CLAUDE_CONFIG_DIR": HOME + "/.claude", **(env or {})}
         self._n, self._client = 0, client
         try:
@@ -418,7 +418,7 @@ for _name in ("cc", "new", "queued", "tick"):
 
 # --- the start of every world, made once by each test process and kept in its memory ---------------------------------------
 _LOCK = threading.RLock()
-_GIT = f"""mkdir -p -m 700 {HOME} {STATE} {TOP}/specs
+_GIT = f"""mkdir -p -m 700 {HOME} {STATE} {TOP}/specs; mkdir {HOME}/bin; ln -s {cell.PYTHON} {HOME}/bin/python3
 git config --global user.name Ve; git config --global user.email ve@example.org; git config --global init.defaultBranch main
 git init -q --bare {TOP}/remote.git; git init -q {REPO}; cd {REPO}
 echo one > a.py; echo "*.go*" > .gitignore; git add .; git commit -qm one; git remote add origin {TOP}/remote.git; git push -qu origin main"""
@@ -443,7 +443,7 @@ def _start(tree):
     with _LOCK, World(store=True, tree=tree, _bare=True) as w:
         w.sh(_GIT + f"\nmkdir -p {HOME}/.local/share/ccbridge; ln -s {w._client} {HOME}/.local/share/ccbridge/; mkdir -m 700 {PG} {STATE}/store")
         born = w.sh("cut -d' ' -f22 /proc/1/stat").strip()
-        keeper = w.spawn([sys.executable, w.tree + "/tests/store_cluster.py", PG, "1", born, w.pg, "suite"], TOP + "/keeper.log",
+        keeper = w.spawn([cell.PYTHON, w.tree + "/tests/store_cluster.py", PG, "1", born, w.pg, "suite"], TOP + "/keeper.log",
                          env={"PYTHONPATH": w.tree + ":" + w._client})
         up = w.path(PG + "/up.json")
 

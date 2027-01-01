@@ -50,7 +50,7 @@ def test_a_cell_has_no_network_no_real_home_and_no_service_manager(room):
     home = pwd.getpwuid(os.getuid()).pw_dir
     look = "import os, sys; print(sorted(os.listdir('/sys/class/net')) and [l.split(':')[0].strip() for l in open('/proc/net/dev')][2:], " \
            "os.path.exists(sys.argv[1] + '/.ccbridge/config.json'), os.path.exists(sys.argv[1] + '/.claude'), os.listdir('/run'))"
-    a = room.get("run", argv=[sys.executable, "-c", look, home], env=ENV, cwd="/mnt/w", limit=30)
+    a = room.get("run", argv=[cell.PYTHON, "-c", look, home], env=ENV, cwd="/mnt/w", limit=30)
     assert (a["code"], a["out"].strip()) == (0, "['lo'] False False []"), a
 
 
@@ -61,6 +61,35 @@ def test_closing_a_cell_ends_what_has_left_its_session(room):
     until(lambda: marked(mark), 30, "the detached process is there")
     room.close()
     until(lambda: not marked(mark), 10, "the detached process is gone")
+
+
+FROM_OUTSIDE = f"""import json, os, sys
+sys.path.insert(0, {cell.HERE!r})
+import world
+with world.World() as w:
+    t, _ = w.new("Alpha")
+    w.working(t)
+    w.let_go(t)
+    w.ended(t)
+    job, = w.jobs().values()
+    look = "import os, sys; print(os.path.exists(sys.argv[1]), sys.prefix == sys.base_prefix)"
+    print(json.dumps([sys.prefix != sys.base_prefix, job["state"], w.sh(f"python3 -c '{{look}}' {{sys.prefix}}").split()]))
+"""
+
+
+def test_a_world_starts_when_the_python_of_the_suite_is_hidden_inside(tmp_path):
+    """The suite's python is a virtual environment in a folder that the room does not show."""
+    venv = tmp_path / "environment"
+    subprocess.run([cell.PYTHON, "-m", "venv", "--without-pip", str(venv)], check=True, timeout=120)
+    env = {**os.environ, "PYTHONPATH": os.pathsep.join(filter(None, sys.path))}        # pytest for `world.py`, outside only
+    r = subprocess.run([venv / "bin/python3", "-c", FROM_OUTSIDE], env=env, capture_output=True, text=True, timeout=1200)
+    assert r.returncode == 0, r.stderr[-3000:]
+    assert json.loads(r.stdout) == [True, "done", ["False", "True"]], "the environment was to be seen inside, or was not what ran the suite"
+
+
+def test_a_cell_that_ends_before_it_is_ready_says_why():
+    with pytest.raises(cell.CellError, match="the cell has ended: bwrap: .*/nowhere.*No such file"):
+        cell.Cell(shown=["/nowhere"])
 
 
 @pytest.mark.parametrize("anew", [False, True], ids=["first", "restarted"])

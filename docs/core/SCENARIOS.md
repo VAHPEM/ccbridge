@@ -108,6 +108,10 @@ a source name of ccbridge (also in a text that is run, or put together from part
 
 There is no systemd, Docker, graphics card or Temporal in the room.
 
+Programs in the room come from the system (`/usr/bin`), never from your PATH: your home folder is hidden there. `python3` in it is the interpreter
+your own python rests on (`cell.PYTHON`), also when you run the suite in a virtual environment. That one must not lie below `/tmp`: a job's own box
+hides that folder. In a scenario never use `sys.executable` for the room.
+
 ## Races that were seen red
 
 Each on a copy of the tree with the named thing taken out; the same scenario holds with it in place.

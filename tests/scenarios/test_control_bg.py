@@ -115,7 +115,7 @@ def test_a_run_that_is_paused_as_it_ends_is_paused_or_has_its_exit_code():
 def test_nothing_below_a_run_may_change_anything():
     with panes.panes_world(config=NOW) as w:
         rid = panes.request(w)
-        me = f"env -i HOME={world.HOME} CCBRIDGE_HOME={world.STATE} PATH=/usr/bin:/bin {w.tree}/bin/ccbridge"
+        me = f"env -i HOME={world.HOME} CCBRIDGE_HOME={world.STATE} PATH={world.HOME}/bin:/usr/bin:/bin {w.tree}/bin/ccbridge"
         new = shlex.join(["task", "new", "--kind", "build", "--repo", world.REPO, "--title", "From below", "--small", "--do", "Change a file.", "--verify", "true"])
         begun(w, rid, "A", f"(setsid sh -c '{me} pause on; echo code $?'; setsid {me} {new}; echo code $?) 2>&1 & wait")
         world.until(lambda: panes.runs(w, rid)["A"]["state"].startswith("ended"), "the run has ended")

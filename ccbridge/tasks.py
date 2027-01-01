@@ -271,11 +271,11 @@ class Task:
         if on():
             store_plans().finding(self, rev, f, res)
 
-    def ask_ve(self, question=None, clear=False):
+    def ask_ve(self, question=None, clear=False, **more):
         """`needs_ve` is a mark that follows the queue of questions (`askq_mark`): put one in it, or withdraw the open ones. ValueError
         for a bad call. -> lines. The orchestrator's `ask_ve` guards it."""
         from . import askq_mark
-        return askq_mark.ask(self, question, clear)
+        return askq_mark.ask(self, question, clear, **more)
 
     def note(self, text):
         self.append("progress.md", f"\n## {jobs.now_iso()}\n{text.strip()}\n")

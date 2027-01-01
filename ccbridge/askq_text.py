@@ -139,3 +139,26 @@ def without_queued(text, head, waiting):
         return "\n".join(lines)
     except Exception:  # noqa: BLE001 - judged whole
         return text
+
+
+# --- the question at the review cap (`workflow_file.rounds_ask`) -------------------------------------------------------
+def rounds_question(title, n, found, more):
+    """(text, options, parks) for Ve after `n` review rounds. `found`: {"high" | "medium" | "low": findings of the last one}, None:
+    not readable. `more`: one more review is recommended and first, else the merge."""
+    if found is None:
+        said = "Không đọc được lần review cuối đã tìm thấy gì."
+    elif not sum(found.values()):
+        said = "Lần review cuối không tìm thấy lỗi nào."
+    else:
+        said = (f"Lần review cuối tìm thấy {found.get('high', 0)} lỗi nghiêm trọng, {found.get('medium', 0)} lỗi trung bình, "
+                f"{found.get('low', 0)} lỗi nhẹ.")
+    text = (f"Task \"{title}\" đã qua {n} vòng review, mức tối đa repo cho phép khi chưa hỏi bạn, mà những thay đổi cuối vẫn cần "
+            f"thêm một lần review. {said} Bạn muốn làm gì?")
+    options = [{"label": "Review thêm một lần", "description": "Một lượt review nữa rồi mới merge; tốn thêm thời gian, có thể "
+                                                              "phát sinh thêm lượt sửa."},
+               {"label": "Merge như hiện tại", "description": "Merge mà không review những thay đổi cuối; lỗi còn sót sẽ vào main."},
+               {"label": "Dừng task tại đây", "description": "Không merge; phần đã làm không vào main, mục tiêu của task chưa đạt."}]
+    if not more:
+        options[:2] = options[1::-1]
+    options[0]["label"] += " (Recommended)"
+    return text, options, "Việc merge của task này đang chờ câu trả lời."

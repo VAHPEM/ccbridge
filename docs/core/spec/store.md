@@ -235,7 +235,7 @@ QUEUE and RUN say when these steps happen; the store holds the rules.
 - **STORE-28** The intake SHALL look for files at least once a second while `factoryd` runs, and before every recovery of a job.
   Seen by: put a file there: taken within 2 s; kill a runner that has an unread end: the job is not called lost.
 - **STORE-29** A spool file SHALL be at most 3 MiB, and a runner cut what is longer with a mark and keep the whole in a file of the job (differs from
-  Python: 16 MiB in the spool, 4 MiB through the door, so that a record between them never arrives).
+  Python: a file may be as large as one message of 4 MiB carries, and what an end leaves out is kept nowhere else).
   Seen by: end a job with a result of 20 MiB: the job ends, its record says what was cut and where the whole is.
 
 ### Away, frozen, old

@@ -432,9 +432,9 @@ def queued_view(ts=None, statuses=None, cfg=None, now=None):
     return [w["task"] for w in order], {w["task"].id: w for w in order}
 
 
-def queued_ordered(ts=None, statuses=None, cfg=None, now=None):
+def queued_ordered(cfg=None, now=None):
     """Queued tasks in the order they get a job slot or a hold (`arbiter_order`; arbiter fifo: queued first first)."""
-    return queued_view(ts, statuses, cfg, now)[0]
+    return queued_view(cfg=cfg, now=now)[0]
 
 
 def explain(tid, blocked, info, cfg, now):

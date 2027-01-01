@@ -26,7 +26,7 @@ A new `ccbridge/*.py` gets a row here and a heading there (`tests/test_claude_md
 | `orch_person.py` `commit_author.py` `cli_people.py` | whose a plan or task is; `plan give`; the author of its commits, `person`; `usage` |
 | `names.py` `names_store.py` `cli_names.py` | short names (P3 · T2), `rename` |
 | `orch_board.py` `orch_quiet.py` | board, signals, tick, quiet |
-| `orch_problems.py` `workercheck.py` `orch_review.py` `orch_round.py` `cli_review.py` `review_check.py` `review_snap.py` `review_need.py` `review_delta.py` `review_steps.py` `review_trees.py` | ledger review, `problem`; `review`; steps the reviewer judges; finished reviews' worktrees go |
+| `orch_problems.py` `workercheck.py` `orch_review.py` `demo_room.py` `orch_round.py` `cli_review.py` `review_check.py` `review_snap.py` `review_need.py` `review_delta.py` `review_steps.py` `review_trees.py` | ledger review, `problem`; `review`; steps the reviewer judges; finished reviews' worktrees go |
 | `orch_auto.py` `orch_trigger.py` `orch_vlint.py` `next_step.py` `cli_next.py` | auto round, `continue` log, verify lint; next step by rule |
 | `resources.py` `arbiter.py` `holdroom.py` `card_slot.py` `store_slots.py` | `--hold`, THE start lock `lock()`; `arbiter_order`; amounts and room, a card's time slot (store on) |
 | `tasks.py` `ledgerio.py` | task dossier; channel into beacon's ledger |
@@ -115,7 +115,9 @@ A new `ccbridge/*.py` gets a row here and a heading there (`tests/test_claude_md
 | `approvals.py` `approval_paths.py` `store_approvals.py` `store_schema_approvals.py` `webapproval.py` `cli_approval.py` `web/approvals.js` | approvals: the queue's stop, the files that always need one, the rows, schema 6, the click, `approval`, the panel |
 | `box.py` `box_bind.py` `box_check.py` `box_job.py` `box_login.py` `box_seal.py` `labside.py` `lab_relay.py` `realscreen.py` `real_seal.py` | the box: workers, verifies, suites; lab, real screen beside it; off |
 | `ccbridge/web/` | board; pages `home.js` `plans.js` `term.js` `eureka.js` `map.js` `machine.js` `people.js`; Ctrl K `finder.js` |
+| `webversion.py`, `ccbridge/web/newversion.js` | the version of the page's files; the "new version" line |
 | `ccbridge/web/redraw.js` | a click under way outlives a redraw; lists patched in place |
 | `ccbridge/web/term_select.js` | drag to select and the copy key in a pane |
 | `tests/` | fakes, tests |
+| `tests/tools/dead_code.py` | names in `ccbridge/` that nothing uses; exceptions: `ALIVE` |
 | `docs/LESSONS.md` | traps: read before tests |

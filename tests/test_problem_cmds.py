@@ -426,7 +426,9 @@ class TestCheckRound2(ProblemBase):
             worker = runner.child_env()
         added = {"PYTHONPATH", "BEACON_RUN", "BEACON_WATCHDOG", "BEACON_API_KEY", "BEACON_API_KEY_FILE",
                  "BEACON_API_URL", "BEACON_CANDIDATE", "PWD", "SHLVL", "_", "OLDPWD",
-                 "CCBRIDGE_KILL_TAG"}   # ledgerio.run_check's own kill tag
+                 "CCBRIDGE_KILL_TAG",   # ledgerio.run_check's own kill tag
+                 "CCB_ROOM"}            # its folder on the disk (`demo_room`), as the worker's box has one of its own
+        self.assertTrue(seen["CCB_ROOM"])
         self.assertEqual({k: v for k, v in seen.items() if k not in added},
                          {k: v for k, v in worker.items() if k not in added and "\n" not in v})
         p = self.add(t, "the api url is passed on", "--verify", f"env > '{out}'; false", "--why", "F2",
@@ -479,6 +481,7 @@ class TestCheckRound2(ProblemBase):
         self.assertEqual(ours.pop("BEACON_CANDIDATE"), "")
         for env_seen in (theirs, ours):
             env_seen.pop("CCBRIDGE_KILL_TAG", None)                      # each op's own kill tag (ledgerio)
+            self.assertTrue(env_seen.pop("CCB_ROOM", ""))                # both have a folder, each run its own (`demo_room`)
         self.assertEqual(ours, theirs)
         self.assertEqual((wd / "env-beacon.txt").read_text().splitlines()[-1],
                          (wd / "env-check.txt").read_text().splitlines()[-1])

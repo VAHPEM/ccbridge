@@ -21,7 +21,7 @@ import time
 
 from . import config, logs, logwho, repoid, tasks, termalias, termctx
 from .logfile import LINE_MAX, _open, _size, count_lines, read_back  # noqa: F401  (re-exported)
-from .logrow import FIELD_MAX, NO_MAST, mast_hook, parsed, text  # noqa: F401  (re-exported for the Mast plugin)
+from .logrow import NO_MAST, mast_hook, parsed, text  # noqa: F401  (re-exported for the Mast plugin)
 
 READ_MAX = 512 * 1024
 CHUNK = 128 * 1024
@@ -38,7 +38,6 @@ _split = {}                        # day file -> (signature, `_stretches`' answe
 TTL = 10.0                # seconds a value derived from the task.json files is kept at most (`kept`)
 _kept, _kept_lock = {}, threading.Lock()  # name -> (inputs' signature, made at (monotonic), value)
 MSG_MAX = 4400            # a message is at most logs.MAX_MSG bytes plus its cut mark
-STREAMS = ("claude", "mast")
 SNAP_KEEP, _snaps, _snap_lock = 256, {}, threading.Lock()   # windows kept: token -> ((file id, end, skip), ...)
 
 
@@ -46,12 +45,12 @@ class BadRequest(ValueError):
     """A malformed stream, key or cursor: 400 / 404 (nothing read)."""
 
 
-def page(files, cursor, parse, match, show_markers=True, budget=READ_MAX, number=1, hide=None):
+def page(files, cursor, parse, match, show_markers=True, number=1, hide=None):
     """Page `number` (PAGE lines) of a window of a stream: `files` = [(file id, path, keep)] newest first (`keep(row)` ->
     whether the line belongs to the stream's repo, row None: one too long to parse; None: all do), `cursor` = None or
     "<id>|<end>|<skip>" where the window starts, `parse(raw)` -> row dict, `match(row, raw)` -> bool, `hide(row)` ->
     None or why a matching line (a too-long marker too) is hidden, never paged: "progress" (counted in
-    "hidden_progress") or else (counted in "hidden"). The window holds at most WINDOW matching lines, `budget` bytes and FILES_MAX files; filters apply before
+    "hidden_progress") or else (counted in "hidden"). The window holds at most WINDOW matching lines, `READ_MAX` bytes and FILES_MAX files; filters apply before
     paging. -> {"lines", "older" (the next window's cursor + `@<token>`: the rest of this window's file order and ends,
     then the files listed after them; None at the stream's start), "start" (this window's own
     cursor + `@<token>`: pages 2..N sent with it read the same files to the same ends, whatever is logged meanwhile;
@@ -84,6 +83,7 @@ def page(files, cursor, parse, match, show_markers=True, budget=READ_MAX, number
         seq = [(byid[f], e, s) for f, e, s in snap if f in byid]
         end, skip = seq[0][1], seq[0][2]
         anchor = f"{seq[0][0][0]}|{-1 if end is None else end}|{int(skip)}@{tok}"
+    budget = READ_MAX
     out, start, touched, older, total, hidden, j, lo = [], budget, 1, None, 0, 0, 0, (max(1, number) - 1) * PAGE
     progress = 0
     while j < len(seq):

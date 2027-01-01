@@ -206,7 +206,7 @@ def signal_pid(pid, sig, group=False):
         pass
 
 
-def freeze(root, tag, snapshot, rounds=20, find=None):
+def freeze(root, tag, snapshot, find=None):
     """SIGSTOP root's group (root not None) and every member, in rounds of fresh snapshots until one finds nothing
     new (or the bound). -> ({pid: start when seen as a member and stopped}, the last snapshot, taken after every
     stop; None when ps failed). `find(table)`: the members instead of `members(table, root, tag)`."""
@@ -216,13 +216,13 @@ def freeze(root, tag, snapshot, rounds=20, find=None):
         signal_pid(root, signal.SIGSTOP, group=True)
     find = find or (lambda t: members(t, root, tag))
     stopped, table = {}, None
-    for i in range(rounds + 1):
+    for i in range(21):
         table = snapshot()
         if table is None:
             return stopped, None
         new = {pid: _start(table[pid]) for pid in find(table) if pid in table
                if pid not in stopped or stopped[pid] != _start(table[pid])}
-        if not new or i == rounds:   # the last round only checks (its snapshot follows every stop)
+        if not new or i == 20:   # the last round only checks (its snapshot follows every stop)
             return stopped, table
         for pid, st in new.items():
             signal_pid(pid, signal.SIGSTOP)

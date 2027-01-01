@@ -145,7 +145,7 @@ def run_config(cfg, t, sets=(), why=""):
 
 
 # --- plan <-> task links: `plan_ties` (the run board shows a plan's tasks under it) ----------------------
-from .plan_ties import STEP as SLOT, link_plan  # noqa: E402,F401 - re-exported (orchestrator, tests)
+from .plan_ties import link_plan  # noqa: E402,F401 - re-exported (orchestrator, tests)
 
 
 def plan_of(ref):

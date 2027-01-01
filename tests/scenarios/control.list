@@ -11,13 +11,14 @@ CTRL-8 outside: | needs a process that outlives SIGKILL: one of another Linux ac
 CTRL-9 test_control_merge.py::test_a_merge_lands_whole_or_goes_back_to_the_front
 CTRL-10 differs: test_control_stopall.py::test_a_stop_record_nobody_can_read_counts_as_stopped | an unreadable record counts as running
 CTRL-11 test_control_reach.py::test_it_touches_only_the_work_of_the_person_who_gave_it | jobs of two persons; that the other one's entry still merges is not shown
-CTRL-12 differs: test_control_stopall.py::test_a_restart_starts_one_after_the_other_at_the_distance_that_was_set | the distance is fixed at 10 s, the key is refused
-CTRL-13 differs: test_control_stopall.py::test_a_restart_without_free_memory_names_what_it_did_not_start | the wait is fixed at 120 s, the key is refused
+CTRL-12 test_control_stopall.py::test_a_restart_starts_one_after_the_other_at_the_distance_that_was_set test_control_bg.py::test_a_restart_starts_the_panes_then_the_jobs_then_the_background_runs | the place of lost things in the order is not shown
+CTRL-12 differs: test_control_bg.py::test_a_restart_starts_the_merge_queue_before_the_background_runs | the merge queue starts after the background work
+CTRL-13 test_control_stopall.py::test_a_restart_without_free_memory_names_what_it_did_not_start
 CTRL-14 test_control_stopall.py::test_restarts_that_race_and_are_cut_off_bring_each_job_back_once
 CTRL-15 test_control_pause.py::test_a_pause_outlives_a_restart_of_the_machine
 CTRL-16 test_control_bg.py::test_a_pause_leaves_the_panes_and_the_board_alone
 CTRL-17 test_control_pause.py::test_what_a_pause_stopped_goes_on_in_its_own_run
-CTRL-17 differs: test_control_pause.py::test_two_jobs_a_pause_stopped_both_go_on_before_what_waited | the two start 10 s apart, and a task from the queue takes the slot in between
+CTRL-17 differs: test_control_pause.py::test_two_jobs_a_pause_stopped_both_go_on_before_what_waited | the two start `restart_all_spacing_s` apart, and a task from the queue takes the slot in between
 CTRL-18 differs: test_control_pause.py::test_an_open_program_holds_new_work_and_lets_running_jobs_go_on | the path is compared with the program's short name, so nothing is ever held
 CTRL-19 test_control_pause.py::test_the_arguments_of_an_open_program_are_kept_nowhere | Python has no finer log level to set
 CTRL-20 test_control_pause.py::test_a_worker_may_wait_for_the_end_of_a_pause

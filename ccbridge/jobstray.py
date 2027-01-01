@@ -228,14 +228,14 @@ def alive(stray, starts=None):
     return [s for s in stray or [] if len(s) >= 2 and starts.get(s[0]) == s[1]]
 
 
-def leftovers(last=50, starts=None):
-    """-> [{"pid", "start", "cmd", "jobs"}]: the strays of the last `last` ended jobs that still run as the same
+def leftovers(starts=None):
+    """-> [{"pid", "start", "cmd", "jobs"}]: the strays of the last 50 ended jobs that still run as the same
     process (pid AND start), ONE entry per process with every job that listed it (a daemon started while two jobs
     ran is listed by both: one entry, jobs [A, B]). `starts`: {pid: start text} (default: the board's snapshot or
     one `ps`). A job still running is skipped (its sweep has not decided yet)."""
     from . import jobfind, jobs
     found = {}
-    for j in jobfind.shown()[-last:]:
+    for j in jobfind.shown()[-50:]:
         meta = j.meta
         stray = meta.get("stray")
         if not stray or meta.get("status") in ("running", "starting"):

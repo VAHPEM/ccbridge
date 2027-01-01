@@ -67,9 +67,9 @@ def cmd_plan_propose(args):
     return 0 if r.get("status") in ("done", "pending_verification") else 1
 
 
-def stream_one_line(text, n=600):
+def stream_one_line(text):
     from . import stream
-    return stream.one_line(text, n)
+    return stream.one_line(text, 600)
 
 
 def cmd_graph(args):

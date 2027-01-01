@@ -135,8 +135,10 @@ def _review(cfg, rev, window):
             out = orchestrator.review_apply(cfg, impl, rev, window=window)
         got = ((tasks.resolve(impl.id).data.get("reviews") or {}).get(rev.id) or {}).get("findings") or {}
         lost = [fid for fid, res in got.items() if str(res).startswith("not reproduced")]
+        open_ = [fid for fid, res in got.items() if str(res).startswith("undecided")]
         line = f"auto: applied review {rev.id} to {impl.id}: " + "; ".join(
-            ([f"{', '.join(lost)} not reproduced, no problem made of it: is the demo or the finding wrong?"] if lost else []) + out[-2:])
+            ([f"{', '.join(lost)} not reproduced, no problem made of it: is the demo or the finding wrong?"] if lost else [])
+            + ([f"{', '.join(open_)} undecided, yours: apply again or --skip"] if open_ else []) + out[-2:])
     except OrchestratorError as e:      # OperationFailed included: its text names the next step
         line = f"auto: review apply {impl.id} --review {rev.id} did not finish: {' '.join(str(e).split())[-300:]}"
     except Exception as e:  # noqa: BLE001 - the claim says what happened, then auto_round's watch line

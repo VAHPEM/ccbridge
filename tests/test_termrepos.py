@@ -261,11 +261,6 @@ class TestTermreposRename(Base):
         with self.assertRaisesRegex(ValueError, "worktree"):
             termrepos.rename(self.old, "p", detach=False)
 
-    def test_termrepos_pane_dir_path_matches_termsess(self):
-        for key in termrepos.pane_keys(self.old):
-            for pane in range(4):
-                self.assertEqual(termrepos.pane_dir_path(key, pane), termsess.pane_dir(key, pane))
-
     def test_termrepos_rename_migrates_sessions_panes_and_conversation(self):
         sid, _ = termlaunch.session_for(self.old, 1)
         other, _ = termlaunch.session_for(str(self.work), 2)      # another repo's entry stays
@@ -291,11 +286,11 @@ class TestTermreposRename(Base):
         self.assertTrue((proj / termproject.key(new) / f"{sid}.jsonl").is_file())
         self.assertFalse(conv.exists())
         for key in termrepos.pane_keys(new):
-            d = termrepos.pane_dir_path(key, 0)
+            d = termsess.pane_path(key, 0)
             self.assertEqual((d / "replay.bin").read_bytes(), b"hello")
             self.assertEqual(json.loads((d / "state.json").read_text())["repo"], new)
         self.assertEqual(termrepos.pane_keys(self.old)[0], termrepos.pane_keys(new)[0])     # the repo's id stays
-        self.assertFalse(termrepos.pane_dir_path(self.old, 0).exists())
+        self.assertFalse(termsess.pane_path(self.old, 0).exists())
         self.assertEqual((ov / "my-product.md").read_text(), "override")
 
     def test_termrepos_rename_merges_into_existing_conversation_folder(self):
@@ -420,7 +415,7 @@ class TestTermreposRename(Base):
         reaper = threading.Thread(target=p.wait)              # reaped at once: no zombie keeps the pid alive
         reaper.start()
         t0 = time.time()
-        rc = termrepos.helper_main(p.pid, self.old, "p", wait=10, grace=0)
+        rc = termrename.helper_main(p.pid, self.old, "p", wait=10, grace=0)
         reaper.join()
         self.assertEqual(rc, 0)
         self.assertGreaterEqual(time.time() - t0, 0.4)
@@ -428,7 +423,7 @@ class TestTermreposRename(Base):
 
     def test_termrepos_helper_logs_refusal(self):
         (self.work / "p").mkdir()
-        self.assertEqual(termrepos.helper_main(0, self.old, "p", wait=0, grace=0), 1)
+        self.assertEqual(termrename.helper_main(0, self.old, "p", wait=0, grace=0), 1)
         self.assertIn("destination exists", (self.home / "term" / "rename.log").read_text())
 
 

@@ -12,6 +12,7 @@ group of its folder may connect, and `connect()` wants the user id of the accoun
 A path in the kernel's address holds 107 bytes, a home can be longer: both ends go through `/proc/self/fd/<the folder>`.
 Linux only; elsewhere every call says so (`NotOwn`), and there is no board. Standard library only."""
 import contextlib
+import errno
 import fcntl
 import http.client
 import json
@@ -43,6 +44,10 @@ class Stopped(NotOwn):
 
 class Unrecorded(NotOwn):
     """Our account's process listens, but the record does not name it (it just starts, or the disk is full)."""
+
+
+class Deaf(NotOwn):
+    """It takes no connection: its queue is full, or it is stuck (`boardserver.end_deaf`)."""
 
 
 class Barred(NotOwn):
@@ -155,6 +160,37 @@ def listen(name="board"):
     return s
 
 
+NO_FILES = errno.EMFILE, errno.ENFILE, errno.ENOBUFS, errno.ENOMEM
+BREATH = 0.1            # s that `accept` waits after one of those
+
+
+def accept(listening):
+    """`listening.accept()`'s connection. Out of open files the one who waits stays in the queue and the socket stays readable: the
+    server's loop asked again at once, for ever, at a whole CPU; so this waits a moment before it raises."""
+    try:
+        return listening.accept()[0]
+    except OSError as e:
+        if e.errno in NO_FILES:
+            time.sleep(BREATH)
+        raise
+
+
+def holds_lock(pid, name):
+    """Does the process `pid` itself hold the lock of this home's server `name`? The kernel says so (`/proc/<pid>/fdinfo`); no: also when
+    it cannot be looked at."""
+    try:
+        want = os.stat(path(name).with_suffix(".lock"))
+        for n in os.listdir(f"/proc/{pid}/fd"):
+            with contextlib.suppress(FileNotFoundError):           # closed meanwhile
+                if os.path.samestat(os.stat(f"/proc/{pid}/fd/{n}"), want):
+                    with open(f"/proc/{pid}/fdinfo/{n}", encoding="ascii") as fh:
+                        if any(x.startswith("lock:") and "FLOCK" in x and "WRITE" in x for x in fh):
+                            return True
+    except OSError:
+        pass
+    return False
+
+
 def take_start():
     """What the starter said ({by, why}), taken out of the environment: a pane must not inherit it."""
     by, why = os.environ.pop(BY_VAR, None), os.environ.pop(WHY_VAR, None)
@@ -208,7 +244,7 @@ def _open(timeout, name):
         except (BlockingIOError, InterruptedError, TimeoutError):
             s.close()
             if end is not None and time.monotonic() >= end:
-                raise NotOwn(f"The board at {path(name)} takes no connection: see graph-server.log, then run "
+                raise Deaf(f"The board at {path(name)} takes no connection: see graph-server.log, then run "
                              "`ccbridge serve`.") from None
             time.sleep(0.02)
         except OSError as e:

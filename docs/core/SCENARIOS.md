@@ -41,7 +41,7 @@ In the room are a ccbridge home, a repository whose remote is a folder, a Postgr
 | `w.processes(*words)`, `w.cell.ps()`, `w.cell.kill(pid)` | the processes of the room |
 | `w.reboot(orderly=)` | the machine restarts: every process ends, the files stay, the boot has another identity and time |
 | `w.person("bo")` | a second person with a home and a repository of their own, on the same database |
-| `w.settings(key=value)` | edits `config.json` as a person's editor does |
+| `w.settings(key=value)` | edits `config.json` as a person's editor does; the memory checks are off, `**world.MEMORY_SHORT` makes memory too short |
 | `world.until(look, what, limit)` | waits for the thing itself |
 | `before=w.blind()`, `w.sure(PREFIX, TEST)` | a command that cannot look at any process; any prefix, after a look that it works in this room |
 

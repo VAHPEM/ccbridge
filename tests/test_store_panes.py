@@ -131,7 +131,7 @@ def test_store_panes_the_index_asks_for_no_document(asked, repo):
     del asked[:]
     names.index()
     assert len(asked) <= 5, asked
-    assert [t for t, _d in names.work_of(p.id)] == sorted(t.id for t in ts)
+    assert [t for t, _d in names.works_of([p.id])[p.id]] == sorted(t.id for t in ts)
 
 
 def test_store_panes_work_of_leaves_out_hidden_released_and_others(on, repo):
@@ -145,7 +145,7 @@ def test_store_panes_work_of_leaves_out_hidden_released_and_others(on, repo):
     assert {p: [i for i, _d in w] for p, w in got.items()} == {a.id: sorted([t.id, rev.id]), b.id: [other.id]}
     assert dict(got[a.id])[t.id]["plan"] == a.id and rev2.id not in dict(got[a.id])
     tasks.store_plans().show(gone)
-    assert gone.id in dict(names.work_of(a.id))         # shown again: no number changed, the index is the old one
+    assert gone.id in dict(names.works_of([a.id])[a.id])         # shown again: no number changed, the index is the old one
 
 
 def test_store_panes_a_look_sees_this_threads_own_number(on, repo):
@@ -203,8 +203,8 @@ def test_store_panes_waiting_work_is_what_ended(setting, on, repo, pane, monkeyp
     theirs = make(repo, "theirs", job="done", owner="repo/p2")
     boardfacts.mergeq.update("repo", lambda st: st.update(queue=[{"task": queued.id}]))
     d2 = pane.with_name("p2")
-    assert termwait.waiting_work([pane, d2]) == {pane: sorted([ended.id, failed.id]), d2: [theirs.id]}
-    assert termwait.waiting_work([pane.with_name("p4")]) == {}
+    assert {d: list(w) for d, w in termwait.waiting_events([pane, d2]).items()} == {pane: sorted([ended.id, failed.id]), d2: [theirs.id]}
+    assert {d: list(w) for d, w in termwait.waiting_events([pane.with_name("p4")]).items()} == {}
     jid = {t.id: t.data["jobs"][-1] for t in (tasks.Task(config.tasks_dir() / i) for i in (ended.id, failed.id))}
     got = termwait.waiting_events([pane])[pane]
     assert {i: [e.split()[1] for e in events] for i, events in got.items()} == {i: [j] for i, j in jid.items()}
@@ -219,7 +219,7 @@ def test_store_panes_waiting_work_without_hidden_ones_in_few_questions(asked, on
 
     def cost():
         del asked[:]
-        assert termwait.waiting_work([pane]) == {pane: [a.id]}
+        assert {d: list(w) for d, w in termwait.waiting_events([pane]).items()} == {pane: [a.id]}
         return len(asked)
     few = cost()                             # the board's own list, with all it asks; the first one also gives the tasks their numbers
     for i in range(30):

@@ -290,7 +290,7 @@ def low_left(d):
     """`N low findings left (...)`: the ones a review closed by rule left, without those decided since; or ""."""
     done, n, revs = d.get("reviews") or {}, 0, []
     for rid, k in (d.get(LOW) or {}).items():
-        if left := max(0, k - len((done.get(rid) or {}).get("findings") or {})):
+        if left := max(0, k - sum(not str(v).startswith("undecided") for v in ((done.get(rid) or {}).get("findings") or {}).values())):
             n, revs = n + left, revs + [rid]
     return f"{n} low finding{'s' * (n != 1)} left (in decisions.md; review {', '.join(revs)})" if n else ""
 

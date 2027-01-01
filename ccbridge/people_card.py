@@ -23,7 +23,7 @@ HEAD = re.compile(r"^## \S+ · ", re.M)
 BOOK = re.compile(r"(reject|reopen|ask-ve) (?!problem )")
 ASKED = re.compile(r"^(Ve decides|cleared): (.*)$", re.M)            # as `askq_mark` writes them
 QUEUED = re.compile(r"^Why: .*\((Q\w+)\)\s*$", re.M)
-NOT_TAKEN = ("skipped", "not reproduced")
+NOT_TAKEN = ("skipped", "not reproduced", "undecided")
 _done = {}                      # (home, task) -> (task.json as read, its reviews', what its book changes with, the change): made again when one is another
 
 

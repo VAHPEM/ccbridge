@@ -63,10 +63,6 @@ class NtfyTest(unittest.TestCase):
         self.assertEqual(len(self.fake.reqs), 2)
         self.assertEqual(err.write.call_count, 2)   # one message: text + newline
 
-    def test_random_topic(self):
-        self.assertTrue(ntfy.random_topic().startswith("ccb-"))
-        self.assertNotEqual(ntfy.random_topic(), ntfy.random_topic())
-
     def test_merge_result_notifies(self):
         self.cfg(ntfy_topic="ccb-x")
         for state, phrase in (("done", "merge done"), ("failed", "merge failed"), ("conflict", "merge conflict")):

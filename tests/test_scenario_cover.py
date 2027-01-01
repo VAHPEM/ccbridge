@@ -17,8 +17,9 @@ COVERED = ("queue", "control")                          # a part that has scenar
 REASONS = ("differs", "not built", "outside", "slow")
 DEFINES = re.compile(r"^- \*\*([A-Z]+-\d+)\*\* ", re.M)
 NAME = re.compile(r"(test_\w+\.py)::(test_\w+)")
-SOURCE = re.compile(r"(?<!bin/)(?<!\.)\bccbridge(/\w|\.\w+\b(?! ))"        # a file or a module of the product in a text
-                    r"|\bfrom\s+ccbridge\b(?=[\w.]*\s+import\b)|\bimport\s+(?:[\w.]+(?:\s+as\s+\w+)?\s*,\s*)*ccbridge\b(?=\s*(?:[;,.\n]|as\b|$))")
+SOURCE = re.compile(r"(?<!bin/)(?<!\.)\bccbridge(/[\w{%$*]|\.\w+\b(?! ))"        # a file or a module of the product in a text
+                    r"|\bfrom\s+ccbridge\b(?=[\w.]*\s+import\b)|\bimport\s+(?:[\w.]+(?:\s+as\s+\w+)?\s*,\s*)*ccbridge\b(?=\s*(?:[;,.\n'\")]|as\b|$))")
+FOLDER = re.compile(r"(?<!bin)(?<!share)(?<!\.cache)/ccbridge/?$|^ccbridge/$")      # a text that ends in the product's folder, before the next part
 HIDES = ("skip", "xfail", "skipif", "importorskip")
 LOOSE = {"importlib", "imp", "runpy", "mock", "unittest"}
 CALLS = {"__import__", "exec", "eval", "compile"}
@@ -96,6 +97,15 @@ def _product(x):
     return isinstance(x, ast.Constant) and isinstance(x.value, str) and x.value.strip("/") == "ccbridge"
 
 
+def _joined(x):
+    """The parts of a text that is put together here: with `+`, `+=` or an f-string."""
+    if isinstance(x, ast.BinOp) and isinstance(x.op, ast.Add):
+        return [x.left, x.right]
+    if isinstance(x, ast.AugAssign) and isinstance(x.op, ast.Add):
+        return [x.value]
+    return x.values if isinstance(x, ast.JoinedStr) else []
+
+
 def knows(tree, siblings, story):
     """What in a file of the suite knows the implementation, or hides a result; `story`: a part's scenarios, not the frame."""
     for x in ast.walk(tree):
@@ -112,9 +122,12 @@ def knows(tree, siblings, story):
                 yield line, f"`{name}` patches or loads code"
             if story and owner == "time" and name == "sleep":
                 yield line, "a fixed sleep: wait with `until`"
-            if name in PATHS and any(map(_product, x.args)):
+            parts = [e for a in x.args for e in (a.elts if isinstance(a, (ast.List, ast.Tuple)) else [a])]
+            if name in PATHS and any(map(_product, parts)):
                 yield line, "puts a path into ccbridge together"
         if isinstance(x, ast.BinOp) and isinstance(x.op, ast.Div) and (_product(x.left) or _product(x.right)):
+            yield line, "puts a path into ccbridge together"
+        if any(isinstance(e, ast.Constant) and isinstance(e.value, str) and FOLDER.search(e.value) for e in _joined(x)):
             yield line, "puts a path into ccbridge together"
         named = [a.name for a in x.names] if isinstance(x, ast.ImportFrom) else [getattr(x, "attr", "") or getattr(x, "id", "")]
         for name in set(named) & set(HIDES) if story else ():
@@ -246,6 +259,15 @@ def test_the_made_up_tree_is_green(tmp_path):
     (TEST, "    pass", "    world.x(['python3', '-c', 'import os, ccbridge as c; c'])", "names a source file or module"),
     (TEST, "    pass", "    open(world.os.path.join('/t', 'ccbridge', 'jobs.py'))", "puts a path into ccbridge together"),
     (TEST, "    pass", "    (world.TREE / 'ccbridge' / 'jobs.py').read_text()", "puts a path into ccbridge together"),
+    (TEST, "    pass", """    world.x("python3 -c 'import ccbridge'")""", "names a source file or module"),
+    (TEST, "    pass", """    world.x('python3 -c "import ccbridge"')""", "names a source file or module"),
+    (TEST, "    pass", """    world.x("python3 -c 'import sys, ccbridge'")""", "names a source file or module"),
+    (TEST, "    pass", "    open(world.tree + '/ccbridge/' + 'jobs.py')", "puts a path into ccbridge together"),
+    (TEST, "    pass", "    open(world.tree + '/ccbridge' + '/jobs.py')", "puts a path into ccbridge together"),
+    (TEST, "    pass", "    p = world.tree\n    p += '/ccbridge/'", "puts a path into ccbridge together"),
+    (TEST, "    pass", "    open(f'{world.tree}/ccbridge/{world.n}.py')", "puts a path into ccbridge together"),
+    (TEST, "    pass", "    open('%s/ccbridge/%s.py' % (world.tree, world.n))", "names a source file or module"),
+    (TEST, "    pass", "    open('/'.join([world.tree, 'ccbridge', 'jobs.py']))", "puts a path into ccbridge together"),
     (TEST, "    pass", "    world.x(['-m', 'ccbridge'])", "starts a module of ccbridge"),
     (TEST, "    pass", "    open('ccbridge/jobs.py')", "names a source file or module"),
     (TEST, "    pass", "    world.x('import x; ccbridge.jobs')", "names a source file or module"),
@@ -258,6 +280,13 @@ def test_each_rule_is_red(tmp_path, file, old, new, says):
     (root / file).write_text(text.replace(old, new, 1))
     bad = faults(root, ("queue",))
     assert any(says in b for b in bad), bad
+
+
+@pytest.mark.parametrize("line", ["world.x(world.tree + '/bin/ccbridge', 'tick')", "world.x(f'{world.tree}/bin/ccbridge tick')",
+                                  "world.x(world.HOME + '/.cache/ccbridge')", "world.x(f'{world.HOME}/.local/share/ccbridge/')",
+                                  "print(f'ccbridge {world.n}: exit code')"])
+def test_the_command_and_the_data_folders_are_no_source(line):
+    assert not list(knows(ast.parse(line), set(), "queue"))
 
 
 def test_files_that_are_missing_or_named_wrongly_are_red(tmp_path):

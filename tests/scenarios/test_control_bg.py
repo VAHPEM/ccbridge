@@ -5,9 +5,10 @@ import shlex
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import merges  # noqa: E402
 import panes  # noqa: E402
 import world  # noqa: E402
-from marks import checks  # noqa: E402
+from marks import checks, differs  # noqa: E402
 
 NOW = {"boot_hold_min": 0, "boot_start_spacing_s": 0}
 WHY = ("--why", "the scenario asks for it")
@@ -50,6 +51,43 @@ def test_restart_all_brings_back_the_runs_and_panes_that_stop_all_stopped_and_no
         w.cc("restart-all", code=None)
         world.until(lambda: panes.hosts(w), "the pane is back", 120 + w.slack())
         assert not alive(w, "mark"), "a run that was stopped by command began again"
+
+
+@checks("CTRL-12")
+def test_a_restart_starts_the_panes_then_the_jobs_then_the_background_runs():
+    with panes.panes_world(config=dict(NOW, restart_all_spacing_s=4)) as w:
+        rid = panes.request(w)
+        begun(w, rid, "B", f": markB; {GOES_ON}")
+        a, _ = w.new("Alpha")
+        w.working(a)
+        w.cc("stop-all", "--yes", "--now")
+        assert not w.live() and not alive(w, "markB") and not panes.hosts(w)
+        back, came = w.begin("restart-all"), []
+
+        def look():
+            for kind, there in (("run", alive(w, "markB")), ("job", w.live()), ("pane", panes.hosts(w))):      # the last first: two in one look come out wrong
+                if there and kind not in came:
+                    came.append(kind)
+            return len(came) == 3
+        world.until(look, "all three are back", 120 + w.slack())
+        back.result()
+        assert came == ["pane", "job", "run"], came
+
+
+@differs("CTRL-12", "control", "a background run went first")
+def test_a_restart_starts_the_merge_queue_before_the_background_runs():
+    with panes.panes_world(config=dict(NOW, restart_all_spacing_s=10, **merges.CONFIG)) as w:
+        merges.suite(w)
+        rid = panes.request(w)
+        begun(w, rid, "B", f": markB; {GOES_ON}")
+        merges.merging(w, "Alpha")
+        w.cc("stop-all", "--yes", "--now")
+        assert not alive(w, "markB") and "runner none" in w.cc("merge", "status").out
+        back = w.begin("restart-all")
+        world.until(lambda: alive(w, "markB"), "the run is back", 120 + w.slack())
+        said = w.cc("merge", "status").out              # its batch stays at its tests, so its runner lives on
+        assert "runner none" not in said, f"a background run went first\n{said}"
+        back.result()
 
 
 @checks("CTRL-33")

@@ -97,7 +97,7 @@
 - `check(text, to)` -> (ok, why, turn), all must hold, else the message goes out as plain information and the sender reads `not marked as Ve's: <why>`: (1) `_caller()`: `overview_ids.caller()`
   imported lazily (absent / raising -> False; env and `--as` never count);
 - (2) the pane conversation `termctx.session_id(overview_ids.home(), "ov")` in that home's own project folder only (`_transcript`);
-- (3) a typed turn (`typed_text`: `type` user, role user, not `isMeta` / `isSidechain` / `isCompactSummary`, no `toolUseResult`, no `tool_result` block, `<system-reminder>` / `<task-notification>`
+- (3) a typed turn (`_typed`: `type` user, role user, not `isMeta` / `isSidechain` / `isCompactSummary`, no `toolUseResult`, no `tool_result` block, `<system-reminder>` / `<task-notification>`
   spans removed (Monitor / watch output arrives as a task-notification user turn, checked on real transcripts), `<command-` / `<local-command` / `<bash-` skipped; ccbridge's own argv first messages
   too: a turn naming `[ccbridge]` (handoffs, plan titles) or holding `overview_pane.FIRST`) of which the normalised words (>= `orch_plans.MIN_VE_WORDS`) equal, punctuation kept as typed, the whole
   turn, one whole line of it or the inside of a matching quote pair (`"..."`, `'...'` not inside a word, `“...”`) (`units` / `whole`; no sentence, `:` or `;` edges, so no cut-out "do not" or condition

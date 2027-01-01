@@ -12,7 +12,7 @@ import time
 
 from . import eureka_owner, eureka_role, eureka_sleep, eureka_store as store, jobs, orch_reqchain, repoid, repoid_now, req_fast, req_plan, req_titles, tasks, worktree
 from .orch_base import OperationFailed, OrchestratorError
-from .eureka_store import RULE_KEYS, check_rule  # noqa: F401 - the pure rule schema lives in the store
+from .eureka_store import check_rule  # noqa: F401 - the pure rule schema lives in the store
 from .orch_problems import MIN_REASON
 from .orch_trigger import label as _label    # the caller's pane in history / ack rows (G-11 F)
 

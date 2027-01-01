@@ -7,7 +7,7 @@ import os
 
 from . import orch_base, store, store_door_client, store_freeze, store_spool
 from .store_door_switch import away
-from .store_door_wire import pack
+from .store_door_wire import ASK, pack
 from .store import JOB_MAY, WAIT, Duplicate, StoreError, _Writer, host
 
 
@@ -114,6 +114,8 @@ class RunnerWriter:
     def record(self, rec, ref):
         if away():
             text = json.dumps(rec)
+            if (size := store_spool.at_door(text)) > ASK:       # an older file: it stays, and the ones behind it go on
+                raise store_spool.Large(f"too large for the store's door: {size} bytes, the limit is {ASK}")
             self._send("record", text, store_spool.sign(self.key, text))
         else:
             self._direct().record(rec, ref)

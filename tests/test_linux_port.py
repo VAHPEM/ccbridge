@@ -727,7 +727,7 @@ class TestNotUtf8(Base):
             for what, key in {"waiting marker": eureka_guard._marker, "log": logs.repo_key,
                               "request": lambda r: orch_reqs.req_key("idea", r, None, "q", "b"),
                               "pane": lambda r: termsess.pane_path(r, 1),
-                              "pane, listed": lambda r: termrepos.pane_dir_path(r, 1)}.items():
+                              "pane, listed": lambda r: termsess.pane_path(r, 1)}.items():
                 with self.subTest(what):
                     self.assertNotEqual(key(repo), key(str(self.tmp / plain)))
             with termclose._close_lock(repo):

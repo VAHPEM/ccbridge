@@ -29,6 +29,8 @@ tests/test_stdlib_only.py
 tests/test_ports.py
 tests/test_public_text.py
 tests/test_old_pages_gone.py
+tests/test_core_spec.py
+tests/test_store_freeze_guard.py::test_every_write_is_behind_the_freeze_or_named_here
 tests/test_linux_port.py::TestLinuxTid::test_linux_tid_no_bare_liveness_kill_left
 tests/test_mast_fail_closed.py::TestPluginGates::test_api_v1_plugin_imports_core_only_frozen
 tests/test_mast_fail_closed.py::TestPluginGates::test_plugin_single_writer_no_state_files_no_start_lock

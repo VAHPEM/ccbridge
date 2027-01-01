@@ -23,6 +23,8 @@ TOP = cell.INSIDE
 HOME, STATE, REPO, PG = (f"{TOP}/{x}" for x in ("user", "state", "repo", "pg"))
 CACHE = os.path.join(pwd.getpwuid(os.getuid()).pw_dir, ".cache/ccbridge")       # PostgreSQL's programs and its client, as the suite keeps them
 PARTS = ("store", "door", "dispatcher", "queue", "merge", "runner", "terminal", "control", "ledger", "plugins")
+MEMORY_OFF = {"boot_mem_free_min_pct": 0, "boot_swap_free_min_mb": 0}      # no scenario waits for the machine's free memory ...
+MEMORY_SHORT = {"boot_mem_free_min_pct": 100, "boot_swap_free_min_mb": 10 ** 9}      # ... but where it is the point, with and without swap
 SWITCH = "CCBRIDGE_SCENARIO_PARTS"      # queue=rust,control=shadow: config `core_parts` of every world; a part not named is python
 BLIND = ["unshare", "--user", "--map-current-user", "--keep-caps", "--mount", "sh", "-c", 'mount -t tmpfs none /proc && exec "$@"', "sh"]      # by `World.blind`
 Done = namedtuple("Done", "code out err")
@@ -92,11 +94,10 @@ class World:
             self._unpack(archive)
             if store:
                 self._postgres(words)
-            settings = dict({"store": "on", "queue_round": "on"} if store else {}, **(config or {}))      # `on`: the service looks at the queue
+            settings = {**MEMORY_OFF, **({"store": "on", "queue_round": "on"} if store else {}), **(config or {})}      # `on`: the service looks at the queue
             if self.parts:
                 settings["core_parts"] = self.parts
-            if settings:
-                self.settings(**settings)
+            self.settings(**settings)
             self._core()
         except BaseException:
             self.close()

@@ -22,7 +22,7 @@ import tempfile
 import time
 from pathlib import Path
 
-from . import config, proctree, repoid, testenv_files as files
+from . import config, demo_room, proctree, repoid, testenv_files as files
 from .testenv_setup import (DOCKERFILE, ENV_JSON, ENV_MAX, FOLDER, REFUSED, TIMEOUT, USAGE, Setup, SetupError, differs, doctor_rows,
                             locate, main_commit, parse, run_git, say, tell)  # noqa: F401 - doctor_rows: called here
 
@@ -63,11 +63,11 @@ def state_dir():
 
 
 # --- docker ---------------------------------------------------------------------------------------------------------------
-def _docker(*args, timeout=CALL_S):
+def _docker(*args):
     """One short docker call -> its CompletedProcess; one that hangs or cannot start counts as failed."""
     try:
         return subprocess.run(["docker", *args], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                              universal_newlines=True, errors="replace", timeout=timeout, start_new_session=True)
+                              universal_newlines=True, errors="replace", timeout=CALL_S, start_new_session=True)
     except (OSError, subprocess.TimeoutExpired) as e:
         return subprocess.CompletedProcess(args, 1, "", type(e).__name__)
 
@@ -116,22 +116,28 @@ def sweep(dry_run=False):
         owner, at, space = owner.partition("@")         # another pid namespace's: its pids say nothing here
         if ident and at + space == proctree.pid_space() and gone(owner) and (dry_run or _docker(*REMOVE, ident).returncode == 0):
             out.append(f"{'would remove' if dry_run else 'removed'} the test container {ident[:12]} of {repo}: its run is gone")
-    for d in sorted((config.home() / "testenv").glob("run-*-*-*")) + sorted(config.home().glob("testsock-*-*-*")):
+    return out + folders(dry_run)
+
+
+def folders(dry_run=False):
+    """`sweep`'s part without Docker: snapshots, sockets and demonstrations' folders (`demo_room`) whose owner is gone."""
+    out, home = [], config.home()
+    for d in sorted((home / "testenv").glob("run-*-*-*")) + sorted(home.glob("testsock-*-*-*")) + sorted(home.glob("demo/*-*-*-*")):
         kind, owner = d.name.split("-", 1)              # <kind>-<owner's pid>-<its start>-x
         if gone(owner.rpartition("-")[0].replace("-", ":")):
             if not dry_run:
-                shutil.rmtree(str(d), ignore_errors=True)
-            what = "snapshot" if kind == "run" else "socket"
-            out.append(f"{'would remove' if dry_run else 'removed'} the test {what} {d.name}: its run is gone")
+                demo_room.drop(str(d))
+            what = {"run": "test snapshot", "testsock": "test socket"}.get(kind, "demonstration folder")
+            out.append(f"{'would remove' if dry_run else 'removed'} the {what} {d.name}: its run is gone")
     return out
 
 
 def cleanup(dry_run=False):
     """`ccbridge cleanup`'s part; Docker is not asked where this feature never ran."""
     if not (config.home() / "testenv").is_dir():
-        return []
+        return folders(dry_run)
     why = docker_problem()
-    return sweep(dry_run) + ([f"containers of `ccbridge test` not looked at: {why}"] if why else [])
+    return folders(dry_run) + [f"containers of `ccbridge test` not looked at: {why}"] if why else sweep(dry_run)
 
 
 def _used(tag):

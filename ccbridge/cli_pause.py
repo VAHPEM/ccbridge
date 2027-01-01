@@ -55,9 +55,9 @@ def count_text():
     return f"{n} running job{'s' if n > 1 else ''} that {'hold' if n > 1 else 'holds'} {res} go{'' if n > 1 else 'es'} on"
 
 
-def line_with_count(cfg=None):
+def line_with_count():
     """`pause.line` plus the count, for a human (board, pause status); None: free."""
-    msg = pause.line(cfg)
+    msg = pause.line()
     if msg:
         extra = count_text()
         return f"{msg}; {extra}" if extra else msg

@@ -176,9 +176,10 @@ what it does with a "no":
 
 ### Restart all
 
-- **CTRL-12** Restart all SHALL start one thing at a time, config `restart_all_spacing_s` (new) seconds apart, in the order panes, jobs, merge queue, background work, lost things (differs from Python: 10 s, the key is refused as unknown).
+- **CTRL-12** Restart all SHALL start one thing at a time, config `restart_all_spacing_s` seconds apart, in the order panes, jobs, merge queue, background work, lost things
+  (differs from Python: the merge queue starts after the background work).
   Seen by: list the start times after a stop with two of each: this order and at least this distance.
-- **CTRL-13** Before each start it SHALL wait for free memory at most config `restart_all_mem_wait_s` (new) seconds and then list the rest as not started (differs from Python: 120 s, the key is refused as unknown).
+- **CTRL-13** Before each start it SHALL wait for free memory at most config `restart_all_mem_wait_s` seconds and then list the rest as not started.
   Seen by: hold the memory: the rest is listed with the reason, and nothing more starts.
 - **CTRL-14** Given twice or after a crash, Restart all SHALL start each listed thing at most once.
   Seen by: give it from 10 clients and kill the service in the middle: every job and pane runs once.
@@ -190,7 +191,7 @@ what it does with a "no":
 - **CTRL-16** A pause SHALL never stop, start or write to a pane, the board or another person's work.
   Seen by: pause with two panes open: both take input, same process numbers.
 - **CTRL-17** After a pause each job it stopped SHALL go on in its own session, before what was queued meanwhile
-  (differs from Python: it starts them 10 s apart, and a task from the queue takes the slot in between).
+  (differs from Python: it starts them `restart_all_spacing_s` seconds apart, and a task from the queue takes the slot in between).
   Seen by: pause with two running and two waiting tasks: after the end the two go on first, none begins anew.
 - **CTRL-47** The end of a pause SHALL be written in one change with `owed`, the list of what is still to start, which the service works off after
   any crash, each thing once.
@@ -300,8 +301,8 @@ Order after a boot: PostgreSQL, Temporal, `factoryd`, then one recovery pass, th
 | config key | default | meaning |
 |---|---|---|
 | `stopall_grace_min` | 5 | minutes a safe stop waits |
-| `restart_all_spacing_s` (new) | 10 | seconds between two starts |
-| `restart_all_mem_wait_s` (new) | 120 | seconds to wait for memory |
+| `restart_all_spacing_s` | 10 | seconds between two starts |
+| `restart_all_mem_wait_s` | 120 | seconds to wait for memory |
 | `pause_apps` | none | programs that hold work: `name`, `path` |
 | `pause_app_quiet_min` | 10 | minutes after such a program closed |
 | `pause_unload_models` | true | free the local model server's memory in a pause |

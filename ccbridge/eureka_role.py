@@ -108,22 +108,22 @@ def may_be_under_one():
     return eureka_alive() or bool(orch_base.perhaps_above(_maybe_eureka))
 
 
-def caller_role(snapshot=None):
+def caller_role():
     """(role, repo) of `caller_role_owner()`, its owner carried as `.owner` (`Owned`): the seam `_role` reads."""
-    role, repo, owner = caller_role_owner(snapshot)
+    role, repo, owner = caller_role_owner()
     return with_owner((role, repo), owner)
 
 
-def caller_role_owner(snapshot=None):
+def caller_role_owner():
     """-> ("eureka", repo realpath, owner) under a live Eureka pane host (owner None = the shared Eureka);
     ("factory", None, None) under no pane host or a Claude / shell pane's; ("eureka?", None, None) when the host
     maps to >= 2 dirs or to a dir that cannot be told, or when a failed look (`ps`) leaves open whether an Eureka's
     host is above (`orch_base.perhaps_above`): a Eureka owning nothing (reads and `log` only)."""
     with watch_round.one():                  # one look for all its questions
-        tag = orch_base.pane_host_ancestor(snapshot)
+        tag = orch_base.pane_host_ancestor()
         dirs = [d for d, t, _start in orch_base._known_pane_hosts().values() if t == tag] if tag else []
         if not dirs:
-            return UNSURE if orch_base.perhaps_above(_maybe_eureka, snapshot) else "factory", None, None
+            return UNSURE if orch_base.perhaps_above(_maybe_eureka) else "factory", None, None
     if len(dirs) > 1:
         return UNSURE, None, None
     role, repo, owner = _pane_role_owner(dirs[0])

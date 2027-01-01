@@ -63,7 +63,7 @@ class TestRepoDelete(DeleteBase):
         self.assertIn((key, 6), stopped)
         self.assertEqual(termrepos.extra_repos(), [])
         for p in (0, 1, 6):
-            self.assertFalse(termrepos.pane_dir_path(key, p).exists(), p)
+            self.assertFalse(termsess.pane_path(key, p).exists(), p)
         self.assertEqual(json.loads((termrepos.term_dir() / "sessions.json").read_text()), {"/elsewhere#1": "sid-b"})
         self.assertFalse(notes.exists())
         kept = list((termrepos.term_dir() / "deleted").iterdir())
@@ -75,7 +75,7 @@ class TestRepoDelete(DeleteBase):
         again = termrepos.create(str(self.work))                 # a later repo at the same path starts fresh
         self.assertEqual(again["path"], self.path)
         self.assertEqual(termsess.listed(key), [1])
-        self.assertFalse(termrepos.pane_dir_path(key, 6).exists())
+        self.assertFalse(termsess.pane_path(key, 6).exists())
         self.assertNotIn(f"{self.path}#1", termrepos._sessions())
         self.assertFalse(termrepos.renaming(self.path))
 
@@ -233,7 +233,7 @@ class TestRepoDeleteAliasState(DeleteBase):
         self.key = termrepos.pane_keys(self.alias)[0]
         (termsess.pane_dir(self.key, 1) / "state.json").write_text(
             json.dumps({"state": "exited", "repo": self.alias}))
-        self.pane = termrepos.pane_dir_path(self.key, 1)
+        self.pane = termsess.pane_path(self.key, 1)
 
     def assert_gone(self):
         self.assertEqual(json.loads(self.sessions.read_text()), {"/elsewhere#1": "sid-b"})

@@ -566,8 +566,8 @@ class TestReviewDemoEnv(TaskBase):
                 'echo "DEFECT clean"\nexit 0\n')
             demo.chmod(0o755)
             with mock.patch.dict(os.environ, PYTHONPATH=root):
-                yes, said = run_demo(str(demo), str(tree))
-        self.assertTrue(yes)
+                verdict, said = run_demo(str(demo), str(tree))
+        self.assertEqual(verdict, "defect")
         self.assertEqual(said, "DEFECT clean")
 
 

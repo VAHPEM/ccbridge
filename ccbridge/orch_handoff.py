@@ -214,9 +214,9 @@ def new_pane(rows, givers):
     return min(unused or stopped, key=lambda r: bool(r["plans"] or r["tasks"]), default=None)
 
 
-def _owns(row, n=3):
+def _owns(row):
     ps = [f'plan {p.id} "{_clean(p.data.get("title") or "", 60)}"' for p in row["plans"]]
-    out = ps[:n] + ([f"{len(ps) - n} more plans"] if len(ps) > n else [])
+    out = ps[:3] + ([f"{len(ps) - 3} more plans"] if len(ps) > 3 else [])
     return ", ".join(out + ([f"{len(row['tasks'])} open task(s)"] if row["tasks"] else []))
 
 
@@ -227,12 +227,12 @@ def slot_lines(row):
     return out + ([f"  the name {row['who']} already owns {_owns(row)}: that is the new pane's too"] if _owns(row) else [])
 
 
-def left_lines(row, n=20):
+def left_lines(row):
     """For the new pane's first message: what its name owns already, left by the pane that was in the slot before."""
     out = [f'- plan {p.id} "{_clean(p.data.get("title") or "", 80)}"' for p in row["plans"]]
     out += [f'- open task {t.id} ({t.status()}) "{_clean(t.data.get("title") or "", 80)}"' for t in row["tasks"]]
-    if len(out) > n:
-        out[n:] = [f"- and {len(out) - n} more: `ccbridge orch list`"]
+    if len(out) > 20:
+        out[20:] = [f"- and {len(out) - 20} more: `ccbridge orch list`"]
     return out and [f"You are {row['who']}, and that name already owns what the pane here before you left open. It is yours now, "
                     "without an adopt: read each (`ccbridge plan show <plan>`, `ccbridge task show <task>`) and go on with it "
                     "too:"] + out

@@ -205,7 +205,7 @@ Terminal panes, ptys, pane restart and sleep, notifications.
 
 ## `ccbridge/askq.py`
 
-- the queue of questions for Ve: `add`, `note`, `open_for`, `answer`, `board_answer` (the board's), `record_answer`, `withdraw`, `take`, `untaken`;
+- the queue of questions for Ve: `add`, `note`, `answer`, `board_answer` (the board's), `record_answer`, `withdraw`, `take`, `untaken`;
 - `holds` (such a pane is not free: `orch_take`, `termnext`);
 - who may do what (section "Questions during a run").
 - Tests `tests/test_askq.py`
@@ -299,7 +299,7 @@ Terminal panes, ptys, pane restart and sleep, notifications.
 
 ## `ccbridge/termframe.py`
 
-- `last_frame(data)`: applied only by `webterm.bridge` to a STOPPED pane's replay.
+- `_cut(data)` (the last alternate-screen frame): applied only by `webterm.bridge` to a STOPPED pane's replay.
 - When the stream's last leave of the alternate screen (1049/1047/47) follows its last enter and only control bytes follow it (an exit sequence, e.g. Claude Code's on SIGTERM at shutdown), the stream
   is cut before the leave and `INPUT_OFF` appended (mouse, focus, paste, kitty keyboard off, cursor on): the page shows the last frame, not the empty main screen.
 - Else, a running pane's stream and the restart prelude (`termsess.replay`): unchanged.
@@ -315,12 +315,11 @@ Terminal panes, ptys, pane restart and sleep, notifications.
 - `pane_ask(dir)` -> (kind, at): activity.json's `ask` (question / permission / elicitation / asked, written by `termhook`) while its host lives (`alive`: pid + `host_start`, one `ps` a minute per
   waiting pane) and no answering key came since (`ANSWERS`: question none, its hooks end it; permission Enter / digit / Esc; elicitation Enter / Esc; asked Enter);
 - `open_ask` the same without the host (termrestart carries "asked" over a restart: `termsess.start(asked=)`);
-- `repo_count()` for runs.json `terminal_waiting`, starts no process;
 - `all_waiting(names=, ps=)` over every pane dir's started.json (key, pane: an int or `e:<owner>`), only what waits for Ve: `for_ve(pane, kind)` is false for a Eureka's "question" / "asked" (its
   orchestrator answers), so no notification, title count or repo marker shows one;
 - its permission / MCP prompts count and notify.
 - Carried by the panes poll (`termpoll`, ~1.3 ms for 30 panes).
-- `no_watch()`: the panes 1-6 with an ended or waiting task of their own (`waiting_work`, with what each waits for: `waiting_events`; runs.json `needs` of the orchestrator; no plan, held follow-up or
+- `no_watch()`: the panes 1-6 with an ended or waiting task of their own (`waiting_events`: with what each waits for; runs.json `needs` of the orchestrator; no plan, held follow-up or
   queued merge) and no watch for more than `NO_WATCH_S` (5 min, from intended.json `unwatched`, the pane's start or its watch's last line, whichever is latest), looked at again before it is said: the
   pane entry's `no_watch` ("no watch armed" in the card's rules line, `term_poll.paintRules`) and one line in `ccbridge board` (`no_watch_lines`);
 - no "Needs you" item, no notification.
@@ -351,7 +350,6 @@ Terminal panes, ptys, pane restart and sleep, notifications.
 
 - `send(title, body, tags=())` POSTs to `<ntfy_server>/<ntfy_topic>` (empty topic: off) from a daemon thread, 5 s timeout, failures printed once per 60 s;
 - `notify(msg, tags)` (called by `termnotify.post` and `mergeq.add_result`: merge done / failed / conflict, text = fixed phrase + repo folder name) carries no link: only the app shows the board;
-- `random_topic()`, `send_test()`.
 - The POST always verifies (`ssl_context`: CERT_REQUIRED + hostname);
 - a Python without a CA file or folder loads `/etc/ssl/cert.pem`, never an unverified connection;
 - `ccbridge doctor` shows a `phone notices` row only when a topic is set (no network call, no topic printed).
@@ -406,7 +404,7 @@ Terminal panes, ptys, pane restart and sleep, notifications.
 - none runs: the one whose task or review changed last (task.json `updated`, or its job's end);
 - nothing known: the lowest P.
 - The last answer stays until another plan is strictly ahead (kept in the server's memory, `_shown`).
-- A task is a plan's by its task.json `plan` (a review: its task's), not by its number: a `--req` task counts, a released one does not (`names.work_of`).
+- A task is a plan's by its task.json `plan` (a review: its task's), not by its number: a `--req` task counts, a released one does not (`names.works_of`).
 - Read for it: the index's plan -> possible tasks and reviews map (every plan a task was numbered in; a `--req` task's by its `plan` when the index is built), their task.json and each open one's last
   job's meta.json, all cached by stat;
 - a runner is looked for by pid (`proctree.probe`), never `ps`, no ledger (a pid the system gave to another process still counts).
@@ -435,6 +433,7 @@ Terminal panes, ptys, pane restart and sleep, notifications.
 
 - the board starts and watches it (`watch`, from `graphserver.serve`; a look every 2 s): ended = started again, ever later when it ends at once;
 - replaced at a board's start, from the main checkout only: other code, and by the systemd service's board one that no board of the service started (`by`, handed on from the board).
+- a server that lives but answers no request for `DEAF` = 60 s is ended and another started, by the main checkout's board or the one that started it; the panes' hosts go on.
 - `reach(at)`: a connection to somebody's terminal server for the board, which waits for one that is just coming up; in the core also for another
   person's within `GONE` s of its last answer or of the core's own start (`BACK_WAIT`): `factory update` replaces those programs too. Nothing was sent.
 - `doctor_row`.
@@ -497,6 +496,8 @@ flag), `pane_args` (for `termlaunch.describe` and `eureka_launch.command`, new a
 ## `ccbridge/web/transport.js`
 
 - the page's one way to the board, first in `index.html`: `ccbTransport.request` (as `fetch`), `openPane` (a pane's stream), `deliver` (called by the window).
+- `reload()`: asks the window (`{op: "reload"}`, its Reload button's way, `deskapp_panes.message`)
+  when `ccbShell.reloads`, else reloads the page. The runs polls' `X-Ccbridge-Web` header goes to `newversion.js`.
 - With `window.ccbShell` messages, else `fetch` and a `WebSocket`;
 - no other page file names those (`test_transport.py`)
 

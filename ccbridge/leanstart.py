@@ -82,27 +82,27 @@ def tool_args(meta, cfg=None):
     return ["--disallowedTools", ",".join(tools)] if tools else []
 
 
-def job_settings(meta, cfg=None):
+def job_settings(meta):
     """The `--settings` keys a job adds."""
-    lean = _job_set(meta, cfg)
+    lean = _job_set(meta, None)
     if not lean:
         return {}
     out = dict(lean["settings"])
     if keeps_plugins(meta):
         out.pop("syncClaudeAiPlugins", None)
-    if "Workflow" not in job_tools(meta, cfg):
+    if "Workflow" not in job_tools(meta):
         out.pop(BUNDLED, None)
     return out
 
 
-def supervised_args(meta, cmd, env, cwd=None, cfg=None):
+def supervised_args(meta, cmd, env, cwd=None):
     """`["--supervised"]` for beacon's setup step `cmd` (beacon then writes only the ledger's rules into the project),
     else []. Only for a job whose session gets its role's whole rule pack (`node` in its meta, `rulepack.rules`): the
     built-in fallback does not replace the rules beacon leaves out. The beacon that runs is asked by its `--help`: an older copy
     refuses an option it does not know."""
     from . import rulepack
     node = meta.get("node")
-    if not on(cfg) or node not in rulepack.FALLBACK or not rulepack.rules(node)[1]:
+    if not on() or node not in rulepack.FALLBACK or not rulepack.rules(node)[1]:
         return []
     try:
         p = subprocess.run(cmd[:4] + ["--help"], cwd=cwd, env=env, capture_output=True, text=True, timeout=60,

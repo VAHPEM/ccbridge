@@ -15,7 +15,7 @@ from unittest import mock
 
 from term_helpers import ROOT, PATH, ServerBase, TermBase, key_of, wait_until
 
-from ccbridge import (config, eureka_launch, eureka_pane, proctree, rulepack, termauth, termctx, termlaunch,
+from ccbridge import (config, eureka_launch, eureka_guard, eureka_pane, proctree, rulepack, termauth, termctx, termlaunch,
                       termrepos, termsess, webterm)
 
 
@@ -673,9 +673,9 @@ class Endpoint(FakeMixin, ServerBase):
         self.checkout_task("t-b")
         with mock.patch("ccbridge.boardserver.ensure_server", return_value=""):
             self.assertTrue(eureka_pane.ensure_open(self.cfg(), str(self.repo)).startswith("waiting: "))
-            self.assertEqual(len(eureka_pane.waiting_panes()), 1)
+            self.assertEqual(len(eureka_guard.waiting_pids()), 1)
             self.assertEqual(eureka_pane.close(self.cfg(), str(self.repo)), "not open")
-            self.assertEqual(eureka_pane.waiting_panes(), [])
+            self.assertEqual(eureka_guard.waiting_pids(), [])
             self.checkout_task("t-b", status="done")
             self.assertEqual(eureka_pane.reap(self.cfg()), [])                # nothing opened after a close
         self.assertNotIn(7, termsess.listed(self.key))
@@ -777,14 +777,13 @@ class PaneGuardRound2(TermBase):
         items = eureka_pane.wiring_items()
         self.assertEqual([(i["signals"], i["from_task"]) for i in items], [(["req:wiring"], "")])
         self.assertIn("sub: req_wiring: the checkout", items[0]["lines"]["req:wiring"])
-        self.assertEqual(eureka_pane.retry_waiting({}), [])     # still wired: still waits, wiring untouched
+        self.assertIsNotNone(eureka_pane.wait_reason(self.sub))  # still wired: still waits, wiring untouched
         self.assertTrue(os.path.exists(mcp))
-        self.assertEqual(self.posts, [])
         os.unlink(mcp)                                          # the Factory cleaned it up
-        self.assertEqual(eureka_pane.retry_waiting({}),
-                         ["Eureka pane of sub: running (the leftover wiring is gone)"])
+        self.assertIsNone(eureka_pane.wait_reason(self.sub))
+        self.assertEqual(eureka_pane.ensure_open({}, self.sub), "running")
         self.assertEqual(self.posts, [(self.sub, "open")])
-        self.assertEqual(eureka_pane.waiting_panes(), [])
+        self.assertEqual(eureka_guard.waiting_pids(), [])
 
     def test_pane_waits_for_leftover_wiring_claude_beacon_dir_and_after_task_ends(self):
         self.open_req(self.top)
@@ -792,14 +791,9 @@ class PaneGuardRound2(TermBase):
         self.assertIn(t.id, eureka_pane.ensure_open({}, self.top))
         os.makedirs(os.path.join(self.top, ".claude", "beacon"))
         t.update(status="abandoned")                            # teardown failed: the wiring stays
-        self.assertEqual(eureka_pane.retry_waiting({}), [])
+        self.assertIsNotNone(eureka_pane.wait_reason(self.top))
         self.assertIn("holds beacon wiring no open task explains", eureka_pane.wiring_items()[0]["attention"])
         self.assertEqual(self.posts, [])
-
-    def test_waiting_marker_dropped_without_req_in_retry_waiting(self):
-        eureka_pane.mark_waiting(self.top, "t-gone")
-        self.assertEqual(eureka_pane.retry_waiting({}), ["Eureka pane of repo: no longer waits (no open REQ)"])
-        self.assertEqual((self.posts, eureka_pane.waiting_panes()), ([], []))
 
     def test_waiting_marker_dropped_without_req_in_wiring_items(self):
         self.checkout_task()
@@ -809,7 +803,7 @@ class PaneGuardRound2(TermBase):
         (self.home / "eureka" / "reqs" / "REQ-2" / "req.json").write_text(
             json.dumps(req_doc("REQ-2", self.sub, "done", iso(time.time()))))
         self.assertEqual(eureka_pane.wiring_items(), [])
-        self.assertEqual(eureka_pane.waiting_panes(), [])
+        self.assertEqual(eureka_guard.waiting_pids(), [])
 
 
 # ---------------------------------------------------------------------------------------------- auth, repos

@@ -478,6 +478,17 @@ the Map page: `map_counts(since, until, root, plan)` (shape: module docstring; N
 - A new file: `index.html`, `board.js`'s node list, `BOARD_JS` in `tests/test_web_board.py`.
 - Tests `tests/test_board_split.py`
 
+## `ccbridge/webversion.py`
+
+- The version of the page's files: a hash of the names and contents of what `webapi` serves from `web/` (and the vendored xterm). A file is read again only when its stat changed.
+- `webapi` puts it into `index.html` (`stamp`, meta `ccb-version`) and on every runs.json / runs-delta.json answer, a 304 too (header `X-Ccbridge-Web`).
+
+## `ccbridge/web/newversion.js`
+
+- The button "New version. Click to reload" in `#newver` (foot of the rail):
+  shown while the board names another version than the page's own; no version, nothing. Only its click reloads (`transport.reload`).
+- Tests `tests/test_page_version.py`.
+
 ## `ccbridge/web/redraw.js`
 
 - What a redraw must not take from the person. WebKit makes a click only when the pressed node still stands where it was: none after it was replaced, taken out and put back, or got a new `textContent`

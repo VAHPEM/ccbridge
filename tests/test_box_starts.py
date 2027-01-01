@@ -157,7 +157,10 @@ def test_review_demo(world, monkeypatch):  # noqa: F811
     demo = world.file(world.task("t-impl") / "reviews" / "r1" / "demos" / "F1.sh",
                       f'#!/bin/sh\n[ "$({mark(world)})" = inside ] && echo "DEFECT seen inside"; exit 0\n')
     demo.chmod(0o755)
-    assert orch_review.run_demo(str(demo), str(world.wt)) == (True, "DEFECT seen inside")
+    assert orch_review.run_demo(str(demo), str(world.wt)) == ("defect", "DEFECT seen inside")
+    demo.write_text('#!/bin/sh\necho x > "$TMPDIR/build" && case "$1:$TMPDIR" in */demo/*/c:*/demo/*/t) echo "DEFECT on the disk";; '
+                    '*) echo "$1 $TMPDIR";; esac\n')
+    assert orch_review.run_demo(str(demo), str(world.wt)) == ("defect", "DEFECT on the disk")
     no_bwrap(monkeypatch)
     with pytest.raises(OSError):
         orch_review.run_demo(str(demo), str(world.wt))

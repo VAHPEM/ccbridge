@@ -27,6 +27,12 @@ set-verify refuses done / abandoned first; partial failure -> what exists + `_fi
   `finish_task(commit=False)`);
 - tests `tests/test_review_loop.py` (`test_rl_*`)
 
+## `ccbridge/demo_room.py`
+
+- where a demonstration runs and what it said: `on_copy` (the copy with every tracked file; refuses a tree that cannot be a candidate), `run_demo` (`defect` / `fixed` / `undecided`), the folder
+  below `~/.ccbridge/demo/` (`held`, `Room`; `testenv.folders` removes a dead owner's);
+- tests `tests/test_review_demo_room.py` (`test_dr_*`), `tests/test_review_undecided.py` (`test_ud_*`)
+
 ## `ccbridge/task_kinds.py`
 
 - the kind of a task: `KINDS` (the one table), `asked` (`task new`, before anything exists: missing or unknown refused with the list; `measure` / `compare` need `--req`, `--no-req`

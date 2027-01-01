@@ -25,10 +25,10 @@ REASONS = 64                               # how many addresses without an answe
 PERHAPS = " The action may have been done: look before you repeat it."
 
 
-# `window.ccbShell`, there before any script of the page
+# `window.ccbShell`, there before any script of the page; `reloads`: this window takes {"op": "reload"} (`deskapp_panes`)
 SHELL_JS = """
 const handler = window.webkit.messageHandlers.pane;
-Object.defineProperty(window, "ccbShell", { value: Object.freeze({ post: (text) => handler.postMessage(text) }) });
+Object.defineProperty(window, "ccbShell", { value: Object.freeze({ post: (text) => handler.postMessage(text), reloads: true }) });
 """
 
 

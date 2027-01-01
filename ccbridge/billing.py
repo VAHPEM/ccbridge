@@ -22,8 +22,6 @@ from . import api_relay, api_rest, apiday, apikey, store_freeze
 from .apiday import API, CHOICES, SUB
 LOCAL = "local"         # a `--model local` job (`localmodel`): a label only, never a choice
 SERVICE = apikey.NAME
-KEY_VAR = "ANTHROPIC_API_KEY"                   # never set by ccbridge: only stripped (`termlaunch.API_KEYS`)
-SCRUB_VAR = "CLAUDE_CODE_SUBPROCESS_ENV_SCRUB"  # never set either: it forces permission mode default (P59 T2)
 MISSING = "api requested, key missing: subscription"
 NO_CREDS = f"api requested, no systemd-creds of systemd {apikey.SINCE} or newer: subscription"
 NO_INLINE ="api requested, --settings not inline JSON: subscription"
@@ -65,11 +63,6 @@ def helper_meta(job, meta, state):
             why = NO_CREDS if apikey.trouble() else MISSING
     job.update(billing=SUB, billing_why=why)
     return dict(meta, billing=SUB, billing_why=why)
-
-
-def key_present():
-    """`doctor`, `apikey status`: whether a key can be read (never the key)."""
-    return read_key() is not None
 
 
 def check(choice, *, mast=False, labhand=False, holds=(), chrome=None, what="--billing api", cfg=None):
@@ -180,13 +173,13 @@ def task_check(t, choice):
             raise Refused("refused: --billing api for a review of untrusted work: it runs on the subscription only")
 
 
-def task_set(t, choice, why=""):
+def task_set(t, choice):
     """`task continue --billing`: the task's next jobs bill `choice` (`task_check` first). -> a line."""
     task_check(t, choice)
     if t.data.get("billing") == choice and not t.data.get("billing_why"):
         return "\n".join(filter(None, (f"billing stays {choice}", api_rest.known(choice))))
     t.update(billing=choice, billing_why=None)          # named now: no longer the share's
-    t.log_decision("task billing", t.id, f"billing={choice}", why or "task continue --billing")
+    t.log_decision("task billing", t.id, f"billing={choice}", "task continue --billing")
     return "\n".join(filter(None, (f"billing: {choice} for the next jobs", api_rest.known(choice))))
 
 

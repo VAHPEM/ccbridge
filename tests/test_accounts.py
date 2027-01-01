@@ -919,7 +919,7 @@ def logins(w):
 def test_box_login_of_the_jobs_account(w, logins):
     got = {}
 
-    def worker(job, meta, cfg, login, lab):
+    def worker(job, meta, cfg, login, lab, room):
         got[meta["account"]] = Path(login.folder, box_login.NAME).read_text()
         raise box.BoxError("far enough")
     w.mp.setattr(box, "worker", worker)

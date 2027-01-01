@@ -3,6 +3,7 @@
 import json
 import os
 import sys
+import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import world  # noqa: E402
@@ -76,7 +77,7 @@ def test_only_a_reset_opens_a_stop_whose_record_nobody_can_read():
         assert any(p.read_text() == "{broken" for p in w.path(world.STATE).glob("stopall*"))
 
 
-@differs("CTRL-12", "control", "restart_all_spacing_s")
+@checks("CTRL-12")
 def test_a_restart_starts_one_after_the_other_at_the_distance_that_was_set():
     with world.World(config=NOW) as w:
         begun(w, "One", "Two", "Three")
@@ -88,12 +89,17 @@ def test_a_restart_starts_one_after_the_other_at_the_distance_that_was_set():
         assert len(at) == 3 and all(4 <= b - a <= 9 + w.slack() for a, b in zip(at, at[1:])), at
 
 
-@differs("CTRL-13", "control", "restart_all_mem_wait_s")
+@checks("CTRL-13")
 def test_a_restart_without_free_memory_names_what_it_did_not_start():
     with world.World(config=NOW) as w:
-        begun(w, "One", "Two")
+        ids = begun(w, "One", "Two")
         w.cc("config", "restart_all_mem_wait_s=3")
         w.cc("stop-all", "--yes", "--now")
-        w.settings(boot_mem_free_min_pct=100)
+        w.settings(**world.MEMORY_SHORT)
+        t, slack = time.monotonic(), w.slack()
         said = w.cc("restart-all", code=None)
-        assert not w.live() and "One" in said.out and "Two" in said.out and "memory" in said.out, said
+        took = time.monotonic() - t
+        assert not w.live() and len(w.jobs()) == 2, "a job started"
+        for task in ids:
+            assert any(task in line and "memory" in line for line in said.out.lower().splitlines()), f"{task} is not listed with the reason\n{said.out}"
+        assert took < 60 + slack, f"{took:.0f} s: it did not wait as long as was set, 3 s"

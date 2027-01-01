@@ -5,12 +5,13 @@ Runs a short script with beacon's own python (beacon_python + PYTHONPATH=beacon_
 stays stdlib-only and uses beacon's rules unchanged. Every write is made as actor `orchestrator`
 (beacon's HUMAN_ACTORS): allowed what the human may do, recorded under its own name.
 """
+import contextlib
 import json
 import os
 import subprocess
 import time
 
-from . import box, config, proctree, rustpath, termlaunch, testenv_broker
+from . import box, config, demo_room, proctree, rustpath, termlaunch, testenv_broker
 
 HELPER = r'''
 import json, sys
@@ -273,15 +274,15 @@ def run_check(cmd, cwd, timeout, env=None, tree=None, run=None):
     With the box on it runs in one that writes only `tree` (default: `cwd`); no box: BoxError (an OSError), nothing ran.
     `ccbridge test` works in it: its broker, for `tree` (`run`: the beacon run it belongs to), is up before the clock starts.
     -> {"exit": int or None, "timed_out": bool, "tail": last CHECK_TAIL lines, "seconds": float}."""
-    with testenv_broker.beside(config.load(), tree or cwd, run) as broker:
-        return _check(cmd, cwd, timeout, env, tree, broker)
+    with testenv_broker.beside(config.load(), tree or cwd, run) as broker, demo_room.held() as room:
+        return _check(cmd, cwd, timeout, env, tree, broker, room)
 
 
-def _check(cmd, cwd, timeout, env, tree, broker):
+def _check(cmd, cwd, timeout, env, tree, broker, room):
     env = {k: v for k, v in (os.environ if env is None else env).items() if k not in PANE_VARS}
-    env["BEACON_CANDIDATE"] = ""
+    env["BEACON_CANDIDATE"], env[demo_room.ENV] = "", room
     cfg = config.load()
-    inside = box.checked(cfg, tree or cwd, cwd) if box.on(cfg) else None
+    inside = box.checked(cfg, tree or cwd, cwd, room) if box.on(cfg) else None
     testenv_broker.give(broker, env, inside)
     t0 = time.monotonic()
     p = _popen_tagged(["/bin/sh", "-c", cmd] if inside else cmd, env, inside, shell=not inside, cwd=cwd,
@@ -305,17 +306,19 @@ def _check(cmd, cwd, timeout, env, tree, broker):
 def _run(beacon_python, beacon_home, run, op, args, timeout, vt=None, task=None):
     cfg = config.load() if op in VERIFY_OPS else None
     tree = box.run_tree(run) if cfg and cfg.get("test_env") else ""
-    with testenv_broker.beside(cfg, tree, run) as broker:       # for a verify with `ccbridge test`
-        return _helper(beacon_python, beacon_home, run, op, args, timeout, vt, task, cfg, broker)
+    with testenv_broker.beside(cfg, tree, run) as broker, demo_room.held() if cfg else contextlib.nullcontext("") as room:
+        return _helper(beacon_python, beacon_home, run, op, args, timeout, vt, task, cfg, broker, room)       # broker: `ccbridge test`
 
 
-def _helper(beacon_python, beacon_home, run, op, args, timeout, vt, task, cfg, broker):
+def _helper(beacon_python, beacon_home, run, op, args, timeout, vt, task, cfg, broker, room):
     env = helper_env(beacon_home)
+    if room:
+        env[demo_room.ENV] = room
     payload = json.dumps(dict(args, op=op, run=run))
     try:
         # its own session, so its own process group, and a kill tag: a timeout kills everything it started. An op that runs
         # a verify command runs what a worker wrote: with the box on the whole helper goes in one
-        inside = box.helper(cfg, box.run_tree(run), run) if cfg and box.on(cfg) else None
+        inside = box.helper(cfg, box.run_tree(run), run, room) if cfg and box.on(cfg) else None
         testenv_broker.give(broker, env, inside)
         p = _popen_tagged([beacon_python, "-c", HELPER, payload], env, inside, stdin=subprocess.DEVNULL,
                           stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, cwd=run)

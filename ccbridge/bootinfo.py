@@ -5,7 +5,7 @@
   cached 60 s.
 - `read()` / `update(fn)`: `<home>/boot.json` (recover's state), read-modify-write under `boot.lock`.
 - `record_boot(ts, clean)`: keeps the last `BOOTS_KEEP` boots `{boot_ts, clean}` in boot.json `boots`.
-- `net_ok()`: DNS of the API host only (no model API, no HTTP). `suite_running()`: a whole test suite in `ps`.
+- `net_ok()`: DNS of the API host only (no model API, no HTTP).
 - `loop_guard(cfg)` (G1): this boot looks like a crash / overload loop: a short gap since the previous boot, or the
   previous run ended unclean (ccbridge's `clean_stop.json`). A
   signal that cannot be read is "no information", never "clean".
@@ -216,24 +216,6 @@ def net_ok(timeout=5):
     th.start()
     th.join(timeout)
     return bool(res.get("ok"))
-
-
-def _suite_line(line):
-    toks = line.split()
-    if any(t.endswith("tests/run_parallel.py") for t in toks):
-        return True
-    if not any(os.path.basename(t) in ("pytest", "py.test") for t in toks):
-        return False
-    return any(os.path.basename(t.rstrip("/")) in ("tests", "plugins") for t in toks)
-
-
-def suite_running():
-    """True when `ps` shows a pytest run over a `tests` / `plugins` directory or `tests/run_parallel.py`; False
-    when it shows none; None when `ps` failed ("could not look", never "no")."""
-    out = _run([PS, "-A", "-o", "command="], timeout=10.0)
-    if out is None:
-        return None
-    return any(_suite_line(line) for line in out.splitlines())
 
 
 def _cfg(cfg, key):

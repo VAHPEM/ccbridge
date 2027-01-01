@@ -167,9 +167,9 @@ def label(x):
     return f"background process {x.get('pid')} ({cmd[:120]})"
 
 
-def _alive(x, table=None):
+def _alive(x):
     """[pid] of `x`'s tree still running as seen (pid + start); None when ps failed (could not look)."""
-    t = osl.ps(False) if table is None else table
+    t = osl.ps(False)
     if t is None:
         return None
     return [p for p, s in x.get("tree") or [] if p in t and t[p][2] == s]

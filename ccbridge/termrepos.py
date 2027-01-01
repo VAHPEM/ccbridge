@@ -323,11 +323,6 @@ def pane_keys(real):
     return [repoid.pane_id(real), real]
 
 
-def pane_dir_path(key, pane):
-    """= termsess.pane_dir's path, without creating it (tests/test_termrepos.py checks they agree)."""
-    return term_dir() / hashlib.sha256(f"{key}\0{int(pane)}".encode("utf-8", "surrogateescape")).hexdigest()[:16]
-
-
 def claude_projects():
     return accounts.main_dir() / "projects"
 
@@ -440,8 +435,3 @@ def renaming(path):
 def rename(path, new_name, *, detach=None):
     from . import termrename
     return termrename.rename(path, new_name, detach=detach)
-
-
-def helper_main(caller, real, new_name, wait=HELPER_WAIT, grace=HELPER_GRACE):
-    from . import termrename
-    return termrename.helper_main(caller, real, new_name, wait=wait, grace=grace)

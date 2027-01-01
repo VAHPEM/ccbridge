@@ -1,5 +1,6 @@
 # -*- coding: utf-8 -*-
 """The frame itself: what a scenario starts from is closed off, and nothing of it stays."""
+import json
 import os
 import pwd
 import signal
@@ -126,6 +127,13 @@ def test_a_task_runs_in_a_world(store):
         w.let_go(t)
         w.ended(t)
         assert w.jobs()[job["id"]]["state"] == "done"
+
+
+@pytest.mark.parametrize("store", [True, False], ids=["store", "files"])
+def test_no_world_waits_for_the_memory_of_this_machine(store):
+    with world.World(store=store, config={"max_parallel": 2}) as w:
+        now = json.loads(w.path(world.STATE + "/config.json").read_text())
+        assert (now["boot_mem_free_min_pct"], now["boot_swap_free_min_mb"], now["max_parallel"]) == (0, 0, 2)
 
 
 def test_a_restart_of_the_machine_keeps_the_files_and_nothing_else():

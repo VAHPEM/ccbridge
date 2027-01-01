@@ -122,6 +122,14 @@ class Window(f.Case):
         self.assertFalse(a.on_key(None, f.key(f.F5, f.SHIFT)))
         self.assertFalse(a.on_key(None, f.key(ord("r"), f.CTRL)))       # the shell's history search
 
+    def test_desktop_app_window_the_pages_new_version_line_takes_the_reload_buttons_way(self):
+        a = self.opened()
+        self.ensure.reset_mock()
+        a.panes.message('{"op": "reload"}')                 # web/newversion.js, through transport.js
+        self.assertEqual(self.ensure.call_count, 1)         # the board and the login first
+        a.web.reload.assert_called_once_with()
+        self.assertIn("reloads: true", scheme.ds.SHELL_JS)
+
     def test_desktop_app_window_a_held_backspace_waits_for_the_page(self):
         a = self.opened()
         now, js = [100.0], a.web.call_async_javascript_function

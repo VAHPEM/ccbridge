@@ -440,10 +440,10 @@ def touch(me=None):
         return False
 
 
-def line_of(m, n=160):
+def line_of(m):
     """`msg <from> -> you: <first n chars>` (urgent marked); `Ve via Overview: ...` for a proven relay (`ve_marked`)."""
     text = " ".join(m.get("text", "").split())
-    text = text if len(text) <= n else text[:n - 3] + "..."
+    text = text if len(text) <= 160 else text[:157] + "..."
     if ve_marked(m):
         return f"Ve via Overview: {'URGENT ' if m.get('urgent') else ''}{text} (ccbridge orch inbox)"
     return f"msg {m.get('from')} -> you{' URGENT' if m.get('urgent') else ''}: {text} (ccbridge orch inbox)"

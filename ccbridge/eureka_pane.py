@@ -356,6 +356,7 @@ def reap(cfg, now=None):
 
 
 # --- worker wiring: never in the pane's checkout (eureka_guard) ---------------------------------------
-from .eureka_guard import (checkout_id, checkout_of, clear_waiting, decide_worktree, guard_lock,  # noqa: E402,F401
-                           leftover_wiring, mark_waiting, pane_listed, retry_waiting, wait_reason, wait_text,
-                           waiting_panes, wiring_blocker, wiring_items)
+from .eureka_guard import (  # noqa: E402,F401
+    clear_waiting, decide_worktree, guard_lock, leftover_wiring, mark_waiting, pane_listed, wait_reason,
+    wait_text, wiring_items
+)

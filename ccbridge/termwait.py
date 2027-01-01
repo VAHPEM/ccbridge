@@ -10,7 +10,7 @@ selection or typing answers nothing, and an open question ends only by its hooks
 have no `ask`: they show nothing. Reads a few small files per pane, never Claude's text; one `ps` a minute for a pane
 that waits (none with `ps=False`: runs.json starts no process).
 
-`no_watch`: the Claude panes (1-6) whose own task has ended or waits for them (`waiting_work`: the board's own list of what
+`no_watch`: the Claude panes (1-6) whose own task has ended or waits for them (`waiting_events`: the board's own list of what
 waits for an orchestrator) while no `ccbridge watch` of theirs runs, for more than `NO_WATCH_S`: nothing wakes such a
 pane. Since when: `termrecord.save_watch`'s samples (intended.json `unwatched`, every 2 min in the board server), or
 later: the pane's start, the last line its watch printed (`watch_cursor`). Standard library only."""
@@ -94,11 +94,6 @@ def for_ve(pane, kind):
     return kind not in EUREKA_OWN or eureka_ids.kind(pane) != "eureka"
 
 
-def repo_count():
-    """How many repos wait for Ve (runs.json `terminal_waiting`: the tab title); starts no process, never raises."""
-    return len(all_waiting(ps=False))
-
-
 def all_waiting(names=False, ps=True):
     """{repo key: [{"pane": N, "kind": K, "at": T}, ...] (by pane)} of every pane that waits for Ve (`for_ve`:
     not a Eureka's question); N: an int, or a per-owner Eureka's "e:<owner>" (after the ints). `names`: + "name", the
@@ -127,11 +122,6 @@ def all_waiting(names=False, ps=True):
     for v in out.values():
         v.sort(key=lambda w: (type(w["pane"]) is not int, w["pane"]))
     return out
-
-
-def waiting_work(dirs):
-    """{pane dir: [task ids]} of `waiting_events`. May raise."""
-    return {d: list(work) for d, work in waiting_events(dirs).items()}
 
 
 def _handed_in(root, run, needs):
@@ -238,10 +228,10 @@ def no_watch(key=None, now=None):
     return [dict(w, tasks=list(work[d]), events=work[d]) for d, w in found.items() if work.get(d)]
 
 
-def no_watch_lines(now=None):
+def no_watch_lines():
     """`ccbridge board`: one line per such pane."""
     from . import orch_board, orch_ident
-    now = time.time() if now is None else now
+    now = time.time()
     return [f"{orch_ident.pane_name(os.path.basename(w['repo']), w['pane'])}: no watch armed for {int((now - w['since']) // 60)} min; ended or "
             "waiting: " + ", ".join(orch_board.named(t) for t in w["tasks"][:3])
             + (f" and {len(w['tasks']) - 3} more" if len(w["tasks"]) > 3 else "") for w in no_watch(now=now)]

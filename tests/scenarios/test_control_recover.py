@@ -120,8 +120,8 @@ def test_no_lost_job_starts_while_memory_is_short():
     with world.World(config=AT_ONCE) as w:
         a, = begun(w, "Alpha")
         restarted(w, a)
-        w.settings(boot_mem_free_min_pct=100, boot_swap_free_min_mb=10 ** 9)
+        w.settings(**world.MEMORY_SHORT)
         said = w.cc("recover", code=None).out
         assert len(w.jobs_of(a)) == 1 and "waiting" in said and "memory" in said, said
-        w.settings(boot_mem_free_min_pct=0, boot_swap_free_min_mb=0)
+        w.settings(**world.MEMORY_OFF)
         world.until(lambda: w.cc("recover", code=None) and len(w.jobs_of(a)) == 2, "it goes on", 120 + w.slack())

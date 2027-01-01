@@ -44,7 +44,7 @@ The PostgreSQL store.
 - `finish_rename`: rows and tasks of a renamed repository.
 - `looking` (around a poll, by `names.looking`): stamp and plan states asked once;
 - `works`: the tasks of several plans in one question;
-- `open_docs`: every open task, for `termwait.waiting_work`.
+- `open_docs`: every open task, for `termwait.waiting_events`.
 - Tests `tests/test_store_names.py`, `tests/test_store_panes.py`
 
 ## `ccbridge/store_eureka.py`
@@ -197,6 +197,7 @@ The PostgreSQL store.
 - `statement_timeout` and `lock_timeout` end the question in the server `BEHIND` = 1 s later, never first.
 - The Terminal's lists (`watch_round.listing`) have the same limit, but an error does not end them.
 - Commands and writers: no limit
+- A page or list whose time is used up (`spent`) opens no further connection, and the wait function closes a new connection that fails.
 
 ## `ccbridge/store_live.py`
 
@@ -266,7 +267,7 @@ The PostgreSQL store.
 
 ## `ccbridge/store_door_runner.py` / `store_door_panes.py` / `store_door_end.py`
 
-- `store_door_runner`: a job's runner has a line for the one job it runs (pid and start from the kernel) and three functions of its own, `begin`, `fields`, `record`;
+- `store_door_runner`: a job's runner has a line for the one job it runs (pid and start from the kernel) and four functions of its own, `begin`, `fields`, `slot`, `record`;
 - its other side is `store_jobwriter.RunnerWriter`, which goes the way that the switch says at each step.
 - `store_door_switch.brake`: Stop all and pause wait for a core that is away 5 s at most and once, not 30 s for each question (`patience`, `waiting`);
 - `store_door_panes`: the terminal server tells the core the person's pane hosts on a line that it holds open (`start_loop`);
@@ -309,6 +310,7 @@ The PostgreSQL store.
 - `factory_move` = the first person's half (freeze, pack, `--back`, `join`); `factory_core` = the core's steps, called by `deploy/factory/switch.sh` as `factory`, never as root;
 - `factory_update` = `factory update` and `--back` in the core; `factory_repo` = one more bare copy, with the command that tests it; `factory_loops` = the core's rounds: the queue's runner, the push;
 - `store_spoolhand` = a person's spool goes through the door, since the core cannot read a home;
+- a file too large for the door stays, holds up nothing and is told to the orchestrator once (`too_large`);
 - `deploy/factory/ccb-helper.py` = root's fixed verbs for lab machines and models; it imports nothing of ccbridge's.
 - Tests `tests/test_factory_*.py`; two real accounts: `tests/vm/`
 - `tests/vm/temporal/`, `tests/test_temporal_trial.py` = the trial of Temporal: passed, it is built, on after a week in shadow (`docs/design/TEMPORAL-TRIAL.md`)

@@ -82,7 +82,7 @@ def test_a_verify_command_and_a_demo_run_as_they_did(off, calls):
     assert kw["shell"] is True and kw["start_new_session"] and kw["cwd"] == str(off.wt) and "pass_fds" not in kw
     demo = off.file(off.tmp / "demos" / "F1.sh", f'#!/bin/sh\n{off.look}\necho "DEFECT seen"\n')
     demo.chmod(0o755)
-    assert orch_review.run_demo(str(demo), str(off.wt)) == (True, "DEFECT seen")
+    assert orch_review.run_demo(str(demo), str(off.wt)) == ("defect", "DEFECT seen")
 
 
 def test_beacons_helper_starts_as_it_did(off, calls):

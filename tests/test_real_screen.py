@@ -320,9 +320,17 @@ def bye(p):
     p.stdout.close()
 
 
+def runs(pid):
+    """Is the process there and not only waiting to be reaped? It can end while its status is read: then it is gone."""
+    try:
+        return "\nState:\tZ" not in Path(f"/proc/{pid}/status").read_text()
+    except (FileNotFoundError, ProcessLookupError):
+        return False
+
+
 def gone(*pids, within=20):
     end = time.monotonic() + within
-    while any(os.path.exists(f"/proc/{p}") and "\nState:\tZ" not in Path(f"/proc/{p}/status").read_text() for p in pids):
+    while any(runs(p) for p in pids):
         if time.monotonic() > end:
             return False
         time.sleep(0.05)
@@ -333,6 +341,14 @@ def boxed(f):
     for m in needs_box:
         f = m(f)
     return f
+
+
+@pytest.mark.parametrize("error", [FileNotFoundError, ProcessLookupError])
+def test_a_process_that_ends_while_its_status_is_read_is_gone(monkeypatch, error):
+    def read_text(self, *a, **k):
+        raise error(str(self))
+    monkeypatch.setattr(Path, "read_text", read_text)
+    assert gone(os.getpid(), within=0)
 
 
 @boxed

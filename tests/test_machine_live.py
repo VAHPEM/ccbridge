@@ -261,9 +261,8 @@ class Reading(Fakes, ServerBase):
             self.ask()
             self.ask("?since=1")
             self.assertEqual(self.req(API + "?since=x")[0], 400)
-            self.req("/api/machine.json?range=nope")
-        lines = err.getvalue().splitlines()
-        self.assertEqual([" 400 " in x for x in lines], [True, True], lines)
+            self.assertEqual(self.req("/api/machine.json?range=nope")[0], 400)
+        self.assertEqual(err.getvalue(), "")        # the refused ones too: only an answer of 500 or above is written
 
 
 @unittest.skipUnless(os.path.isdir("/proc/self"), "no /proc")

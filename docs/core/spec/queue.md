@@ -118,11 +118,13 @@ A card whose model fills it can be given whole to one job: the model stops for i
 
 ### The queue
 
-- **QUEUE-1** A start that has to wait SHALL leave the task queued with a reason a person can read, and end with exit code 0.
+- **QUEUE-1** A start that has to wait SHALL leave the task queued with a reason a person can read, and end with exit code 0
+  (differs from Python: behind a full house the record has no reason, and `ccbridge task show` words its own).
   Seen by: start one task more than `max_parallel`: exit 0, a line beginning `queued: `, and `ccbridge task show` gives the same reason.
 - **QUEUE-2** A task that is queued already SHALL keep its first `queued_ts` at every further try.
   Seen by: try 20 times while it must wait: the time is unchanged and its place too.
-- **QUEUE-3** A queued task SHALL start within 10 s after the slot and the things it waits for are free, without any command or open pane.
+- **QUEUE-3** A queued task SHALL start within 10 s after the slot and the things it waits for are free, without any command or open pane
+  (differs from Python: after the end of a job that began since the last look it can take 60 s).
   Seen by: close all panes, end the job in its way: its job is there within 10 s.
 - **QUEUE-4** Besides, the whole queue SHALL be looked at at least every 60 s.
   Seen by: free a thing by changing the settings, with no job ending: the task starts within 60 s.
@@ -145,7 +147,8 @@ A card whose model fills it can be given whole to one job: the model stops for i
 - **QUEUE-13** A task whose every open problem is `blocked` SHALL get neither a job nor a place in the queue, and the refusal name those problems and
   `ccbridge reopen` (differs from Python: it starts a job that ends at once).
   Seen by: block the last problem and continue the task: exit 2, both are named, no job was made.
-- **QUEUE-14** A task that waits for an account's usage limit SHALL hold up only tasks that would use the same account and the same way of billing.
+- **QUEUE-14** A task that waits for an account's usage limit SHALL hold up only tasks that would use the same account and the same way of billing
+  (differs from Python: a start by command does not ask for the limit, only the pass over the queue does).
   Seen by: bring one account to its limit: a task on another account starts past it.
 
 ### Slots
@@ -154,7 +157,8 @@ A card whose model fills it can be given whole to one job: the model stops for i
   Seen by: start 50 tasks from several programs at once and watch the records: the number never passes the limit.
 - **QUEUE-16** A person SHALL always get the slots that are theirs, even when others wait.
   Seen by: with `ve=2 bo=2`, one person queues ten: the other's first two start as soon as a slot is free.
-- **QUEUE-17** A person SHALL get a slot beyond their own only when no person who was seen in the last minute has a startable task for it.
+- **QUEUE-17** A person SHALL get a slot beyond their own only when no person who was seen in the last minute has a startable task for it
+  (differs from Python: a task that waits in the queue does not count there, so a lent slot can go to the same person again; QUEUE-16 breaks with it).
   Seen by: the same with the other person idle: all four go to the first; then the other queues one: the next free slot is theirs.
 - **QUEUE-18** Lowering a limit SHALL stop no job.
   Seen by: set `max_parallel` from 5 to 2 with five running: all run on, none starts until one is left.
@@ -162,8 +166,8 @@ A card whose model fills it can be given whole to one job: the model stops for i
   Seen by: give both: exit 1 or 2, the slots are as before.
 - **QUEUE-20** A job without a task SHALL start at once or be refused with the reason, never queued.
   Seen by: call `ccbridge beacon` with its hold taken: a refusal, and no job and no task.
-- **QUEUE-21** A job without a task SHALL count as a live job for QUEUE-15 and need a free slot (differs from Python: with the store off it starts
-  beyond the limit).
+- **QUEUE-21** A job without a task SHALL count as a live job for QUEUE-15 and need a free slot (differs from Python: it asks for a
+  slot of the person, but not for `max_parallel`, and with the store off for none).
   Seen by: fill all slots, then call `ccbridge run`: refused.
 
 ### The order
@@ -187,14 +191,16 @@ A card whose model fills it can be given whole to one job: the model stops for i
 
 - **QUEUE-29** The sum of what live jobs hold of a thing SHALL never pass its capacity.
   Seen by: race 50 starts for a thing of 24000 with amounts from 1000 to 24000: the sum is never above.
-- **QUEUE-30** A hold SHALL come from the record of a live job alone, and be free when that job has ended, however it ended.
+- **QUEUE-30** A hold SHALL come from the record of a live job alone, and be free when that job has ended, however it ended
+  (differs from Python: `ccbridge resources` leaves out what a job holds while its runner is only just starting).
   Seen by: kill runner and worker: the thing is free within 60 s, without any clean-up command.
 - **QUEUE-52** From the merge worker's last look at a task until its entry has left the batch, or after landing until its worktree is gone or kept by
   MERGE-41, no start SHALL give the task a job; each side checks the other's fact and writes its own in one change of the store (CORE-56; differs
   from Python: only under the start lock, which is one file per person).
   Seen by: ask for a start at every step of a merge: refused with the batch, or the merge puts the task back; no worker loses its folder; a task that came back red is continued at once.
 - **QUEUE-53** A job's end SHALL be recorded, and its holds and folder freed with it, only when every known process of it is certainly gone, the recording
-  runner excepted; `lost` only when the runner is gone too.
+  runner excepted; `lost` only when the runner is gone too (differs from Python: with the runner gone the job counts as ended, whatever of it still
+  lives).
   Seen by: kill the runner of a job with a lab machine and keep its worker for 20 s: nobody else gets the machine before.
 - **QUEUE-31** While it cannot be told whether a holder lives, its things SHALL count as held.
   Seen by: make the process list or the store unreadable: no job starts that wants them.
@@ -223,7 +229,8 @@ For every other name a hold is an agreement: nobody notices here when a worker u
 
 ### Time slots
 
-- **QUEUE-42** A card SHALL be owed back in the store before its model is first asked to stop.
+- **QUEUE-42** A card SHALL be owed back in the store before its model is first asked to stop
+  (differs from Python: it is owed, but where `ccbridge serve` is the only service nothing brings the model back until the next `ccbridge tick`).
   Seen by: kill everything at any moment of a time slot: the model runs again within 20 minutes, without a command.
 - **QUEUE-43** The worker of a time slot SHALL start only after the model was seen stopped.
   Seen by: let the stop fail: the job ends as `failed` with that reason and its worker never ran.

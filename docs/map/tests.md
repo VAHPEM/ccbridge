@@ -4,6 +4,9 @@ The tests and their fakes.
 
 ## `tests/`
 
+- `scenarios/`: the black-box suite of the core, which never imports ccbridge (`docs/core/SCENARIOS.md`): `cell.py` (the closed room),
+  `agent.py` in it, `world.py` (home, repository, database, stand-ins, the switch per part), `marks.py` (`@checks`, `@differs`),
+  `panes.py` + `pane_agent.py`, `merges.py`, one `<part>.list` and `test_<part>_*.py` per part; its guard: `test_scenario_cover.py`;
 - Eureka: `test_eureka_{store,cli,analyze,pane,roles,tasks,watch,flows,rules,integration}.py`, `test_term_eureka_layout.py`, `test_webeureka.py`, `test_web_eureka.py`;
 - `fake_claude.py`, `fake_beacon/` (JSON ledger incl. `config`; one writer at a time like beacon's sqlite transactions: `ledger.transaction` = a flock on `ledger.lock`, every writing op re-reads under
   it, `propose_done` pending and verdict in two, seam `FAKE_BEACON_TX_HOLD`; `propose_problem` / `accept_problem` / `proposed`; setup/teardown (setup adds the `labhand` server for

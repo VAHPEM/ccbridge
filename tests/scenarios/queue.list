@@ -1,0 +1,62 @@
+# The part `queue` (docs/core/spec/queue.md): which scenario shows each requirement, or why none does. Form: docs/core/SCENARIOS.md
+QUEUE-1 test_queue_start.py::test_a_task_that_has_to_wait_keeps_its_place_and_starts_when_the_slot_is_free
+QUEUE-1 differs: test_queue_start.py::test_the_record_gives_the_reason_the_start_gave | behind a full house the record has no reason, `task show` words its own
+QUEUE-2 test_queue_start.py::test_a_task_that_has_to_wait_keeps_its_place_and_starts_when_the_slot_is_free
+QUEUE-3 test_queue_service.py::test_the_service_starts_what_waits_when_a_limit_rises_and_when_a_job_ends
+QUEUE-3 differs: test_queue_service.py::test_the_end_of_a_job_that_no_look_saw_running_frees_its_slot_at_once | the end of a job that began since the last look is seen only at the next one, up to 60 s later
+QUEUE-4 test_queue_service.py::test_the_service_starts_what_waits_when_a_limit_rises_and_when_a_job_ends
+QUEUE-9 test_queue_race.py::test_racing_starts_never_pass_the_limit_and_give_a_task_one_job test_queue_race.py::test_one_task_asked_for_by_all_gets_one_job
+QUEUE-15 test_queue_race.py::test_racing_starts_never_pass_the_limit_and_give_a_task_one_job
+QUEUE-20 test_queue_holds.py::test_what_can_never_start_is_refused_and_leaves_nothing
+QUEUE-21 differs: test_queue_holds.py::test_a_job_without_a_task_needs_a_free_slot | `ccbridge run` starts beyond `max_parallel`: it is counted against the person's slots alone
+QUEUE-22 test_queue_order.py::test_the_waiting_start_by_level_then_by_time_and_stop_nobody
+QUEUE-23 test_queue_order.py::test_a_level_follows_the_plan_and_the_time_and_resources_says_so
+QUEUE-24 test_queue_order.py::test_a_level_follows_the_plan_and_the_time_and_resources_says_so
+QUEUE-25 test_queue_order.py::test_the_waiting_start_by_level_then_by_time_and_stop_nobody
+QUEUE-26 test_queue_order.py::test_the_waiting_start_by_level_then_by_time_and_stop_nobody
+QUEUE-27 test_queue_order.py::test_a_level_follows_the_plan_and_the_time_and_resources_says_so
+QUEUE-28 test_queue_order.py::test_a_level_follows_the_plan_and_the_time_and_resources_says_so
+QUEUE-29 test_queue_race.py::test_racing_new_tasks_never_get_a_thing_twice test_queue_race.py::test_racing_holds_never_pass_what_there_is_and_come_together_or_not_at_all
+QUEUE-30 test_queue_holds.py::test_what_is_kept_for_who_waits_first_and_when_a_change_counts test_queue_holds.py::test_a_killed_job_frees_its_things
+QUEUE-32 test_queue_holds.py::test_what_is_kept_for_who_waits_first_and_when_a_change_counts test_queue_holds.py::test_an_amount_that_fits_beside_the_first_starts
+QUEUE-33 test_queue_holds.py::test_what_is_kept_for_who_waits_first_and_when_a_change_counts
+QUEUE-34 test_queue_race.py::test_racing_new_tasks_never_get_a_thing_twice test_queue_race.py::test_racing_holds_never_pass_what_there_is_and_come_together_or_not_at_all
+QUEUE-35 test_queue_holds.py::test_what_can_never_start_is_refused_and_leaves_nothing
+QUEUE-36 test_queue_holds.py::test_what_can_never_start_is_refused_and_leaves_nothing
+QUEUE-37 test_queue_holds.py::test_the_whole_lab_is_for_one
+QUEUE-38 test_queue_holds.py::test_the_whole_lab_is_for_one
+QUEUE-39 test_queue_holds.py::test_what_is_kept_for_who_waits_first_and_when_a_change_counts
+QUEUE-40 test_queue_holds.py::test_what_is_kept_for_who_waits_first_and_when_a_change_counts
+QUEUE-12 test_queue_brakes.py::test_a_pause_starts_nobody_and_keeps_the_order
+QUEUE-18 test_queue_brakes.py::test_a_lower_limit_stops_nobody_and_starts_nobody
+QUEUE-19 test_queue_brakes.py::test_slots_of_nobody_and_a_bad_name_of_a_container_are_refused
+QUEUE-51 test_queue_brakes.py::test_slots_of_nobody_and_a_bad_name_of_a_container_are_refused
+QUEUE-53 differs: test_queue_holds.py::test_a_killed_runner_leaves_its_things_held_until_its_worker_is_gone | with the runner gone the job ends and its things are free, whatever of it still lives
+QUEUE-5 test_queue_faults.py::test_a_look_with_nothing_to_start_writes_nothing
+QUEUE-6 test_queue_faults.py::test_a_task_that_cannot_start_leaves_the_queue_and_holds_up_nobody
+QUEUE-7 test_queue_faults.py::test_a_task_that_cannot_start_leaves_the_queue_and_holds_up_nobody
+QUEUE-47 test_queue_faults.py::test_a_worker_reads_the_queue_and_changes_nothing
+QUEUE-42 test_queue_slots.py::test_a_card_is_owed_until_its_model_answers
+QUEUE-43 test_queue_slots.py::test_a_model_that_does_not_stop_fails_the_job_before_its_worker
+QUEUE-44 test_queue_slots.py::test_a_card_is_owed_until_its_model_answers
+QUEUE-45 test_queue_slots.py::test_a_card_is_owed_until_its_model_answers
+QUEUE-10 test_queue_people.py::test_a_pass_starts_its_persons_tasks_and_everybody_gets_their_own_slots
+QUEUE-16 test_queue_people.py::test_a_pass_starts_its_persons_tasks_and_everybody_gets_their_own_slots
+QUEUE-17 test_queue_people.py::test_an_idle_persons_slots_are_lent
+QUEUE-17 differs: test_queue_people.py::test_a_slot_that_was_lent_goes_back_to_its_person | a task that waits in the queue does not count as waiting, so the next pass of the borrower takes the slot again
+QUEUE-49 test_queue_people.py::test_another_person_sees_only_that_a_thing_is_taken
+QUEUE-42 slow: | that the service alone brings the model back takes up to 20 minutes; measured once on Python: not back after 1260 s, only `ccbridge tick` does it
+QUEUE-13 differs: test_queue_faults.py::test_a_task_with_only_blocked_problems_gets_no_job | it starts a job that ends at once
+QUEUE-8 test_queue_away.py::test_a_start_that_broke_leaves_the_task_in_its_place test_queue_pause.py::test_a_start_a_pause_broke_leaves_the_task_in_its_place
+QUEUE-11 test_queue_away.py::test_after_a_restart_the_lost_job_goes_on_before_the_queue
+QUEUE-12 test_queue_away.py::test_nothing_starts_while_the_store_is_away_and_what_is_held_stays_held
+QUEUE-31 test_queue_away.py::test_nothing_starts_while_the_store_is_away_and_what_is_held_stays_held
+QUEUE-14 test_queue_worker.py::test_a_usage_limit_holds_up_only_its_own_account
+QUEUE-25 test_queue_order.py::test_equal_levels_take_turns_between_the_owners
+QUEUE-41 test_queue_worker.py::test_a_job_without_the_hold_gets_no_way_to_the_screen
+QUEUE-46 test_queue_slots.py::test_a_brake_does_not_keep_the_model_from_coming_back
+QUEUE-46 slow: | the board names a card only 15 minutes after the model's first start, and no setting shortens that
+QUEUE-48 not built: | the messages a program asks with are version 2 of the door, which Python does not have; version 1 calls its functions by name
+QUEUE-50 outside: | needs a second Linux account without the store's password; it takes root to make one, so it is not in tests/OUTSIDE_BOX either
+QUEUE-14 differs: test_queue_worker.py::test_a_new_task_waits_for_the_limit_of_its_account | `ccbridge task new` starts a job although a live one waits for the limit of the same account; only the pass over the queue asks
+QUEUE-52 test_queue_merge.py::test_a_start_during_a_merge_is_refused_or_the_merge_puts_the_task_back

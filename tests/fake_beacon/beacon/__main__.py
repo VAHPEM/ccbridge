@@ -80,8 +80,9 @@ def main(argv):
             fh.write(json.dumps({"type": "user", "beacon": "prompt", "message": {"role": "user", "content": "go"}}) + "\n")
             fh.write(json.dumps({"type": "assistant", "message": {"usage": {"input_tokens": 10, "cache_read_input_tokens": 41990},
                                                                    "content": [{"type": "tool_use", "id": "x", "name": "mcp__beacon__ledger_view", "input": {}}]}}) + "\n")
-            fh.write(json.dumps({"type": "result", "subtype": "success", "result": "worked", "num_turns": 2,
-                                 "total_cost_usd": 0.5}) + "\n")
+            if not os.environ.get("FAKE_BEACON_OPEN_CALL"):     # set: the tool call stays open, the job is busy
+                fh.write(json.dumps({"type": "result", "subtype": "success", "result": "worked", "num_turns": 2,
+                                     "total_cost_usd": 0.5}) + "\n")
         print(f"[beacon watch] session {n} (fresh)", flush=True)
         scenario = os.environ.get("FAKE_BEACON_SCENARIO", "work")
         if scenario == "propose":      # the worker finds a problem the checklist lacks, then keeps working
@@ -122,6 +123,9 @@ def main(argv):
             elif scenario == "ask" and not answered and not data["questions"]:
                 data["questions"].append({"id": 1, "node_id": "P1", "kind": "need_info", "question": os.environ.get("FAKE_BEACON_QUESTION", "Which name?"),
                                           "options": "[]", "status": "open", "answer": ""})
+                p1["status"] = "blocked"
+                why = "gate_awaiting_human"
+            elif scenario == "blocked":         # the worker can do nothing more, and asks nothing
                 p1["status"] = "blocked"
                 why = "gate_awaiting_human"
             elif scenario == "propose" and any(p["status"] == "proposed" for p in data["problems"]):

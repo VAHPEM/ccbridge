@@ -641,6 +641,12 @@ and no link or password to keep. The login belongs to the window and ends when y
 programs go on. The tab then says "Press F5 to log in again"; F5 (or "Reload") in the window logs in anew. More, also
 for a board that does not answer: "The run board as a desktop app" below.
 
+**New version.** A window can stay open for days. When the files of the board's page change on disk (a merge, say), a
+button "New version. Click to reload" shows at the foot of the left rail, on every tab. Nothing reloads by itself; the
+click does what "Reload" does: the tab and repository stay, the panes' programs go on, and a half-written answer to a
+question is still there. A window started before this feature reloads the page only; if the Terminal then asks for a
+login, press F5.
+
 - **Terminal** (pane 0, only via **+** → **Terminal**): your login shell (`$SHELL -l`; when it is not installed, your account's shell or bash) in the repo.
 - **Claude Code 1-3** (panes 1-3): interactive Claude Code sessions in the repo that act as **orchestrators**:
   they replace the Claude-app ("Cowork") orchestrator. You talk to them in the pane; they plan, hand work to Claude

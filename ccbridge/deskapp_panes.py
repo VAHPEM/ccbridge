@@ -282,8 +282,9 @@ class Panes:
     beside the WebSocket's own; run(fn): do fn soon where `call` may be used (GTK's main loop); call(script, done): run it in
     the page and call done() at its end, whatever it was."""
 
-    def __init__(self, connect, headers, run, call):
+    def __init__(self, connect, headers, run, call, reload=None):
         self.connect, self.headers, self.run, self.call = connect, headers, run, call
+        self.reload = reload                             # the window's Reload, for the page's "new version" line
         self.lock = threading.Lock()
         self.work = threading.Condition(self.lock)       # `_make` has something to do
         self.streams = {}                                # id -> Stream, until its "c" is in a call or the page closed it
@@ -297,6 +298,10 @@ class Panes:
         try:
             m = json.loads(text)
         except (ValueError, TypeError, RecursionError):
+            return
+        if isinstance(m, dict) and m.get("op") == "reload":     # about the page, not about a stream
+            if self.reload:
+                self.reload()
             return
         ident = m.get("id") if isinstance(m, dict) else None
         if not isinstance(ident, str) or not ID.fullmatch(ident):

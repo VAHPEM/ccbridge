@@ -14,6 +14,7 @@ sys.path.insert(0, str(ROOT / "tests/scenarios"))
 import cell  # noqa: E402
 
 COVERED = ("queue", "control")                          # a part that has scenario files needs its list too, without standing here
+FRAME = ("test_frame.py", "test_merge_gate.py")           # tests of the frame itself, no scenarios of a part
 REASONS = ("differs", "not built", "outside", "slow")
 DEFINES = re.compile(r"^- \*\*([A-Z]+-\d+)\*\* ", re.M)
 NAME = re.compile(r"(test_\w+\.py)::(test_\w+)")
@@ -145,11 +146,11 @@ def faults(root, covered=COVERED):
     trees = {p.name: ast.parse(p.read_text(encoding="utf-8")) for p in sorted(there.glob("*.py"))}
     siblings = {n[:-3] for n in trees}
     parts = sorted(set(ids.values()))
-    of = {n: next((p for p in parts if re.match(rf"test_{p}(_|\.)", n)), None) for n in trees if n.startswith("test_")}
+    of = {n: next((p for p in parts if n not in FRAME and re.match(rf"test_{p}(_|\.)", n)), None) for n in trees if n.startswith("test_")}
     marks = {f"{n}::{t}": said for n, part in of.items() if part for t, said in scenarios(trees[n]).items()}
     for n, tree in trees.items():
         bad += [f"{n}:{line}: {what}" for line, what in knows(tree, siblings, of.get(n))]
-        if n in of and not of[n] and n != "test_frame.py":
+        if n in of and not of[n] and n not in FRAME:
             bad.append(f"{n}: no part of the specification has this name")
         if n in of and (root / "tests" / n).exists():
             bad.append(f"{n}: tests/ has a file of this name, pytest cannot load both")
@@ -186,7 +187,7 @@ def test_the_scenarios_cover_the_specification_and_do_not_know_the_implementatio
     assert not bad, "\n" + "\n".join(bad)
 
 
-RESTARTS = [f"{p.name}::{t}" for p in sorted((ROOT / "tests/scenarios").glob("test_*.py")) if p.name != "test_frame.py"     # a part's, not the frame's
+RESTARTS = [f"{p.name}::{t}" for p in sorted((ROOT / "tests/scenarios").glob("test_*.py")) if p.name not in FRAME     # a part's, not the frame's
             for t in restarts(ast.parse(p.read_text(encoding="utf-8")))]
 
 

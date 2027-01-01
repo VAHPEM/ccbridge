@@ -18,6 +18,9 @@ import pytest
 
 import cell
 
+NOW = "\n--- what the world did then ---\n"      # from here on an error of `until` tells the state, no longer what was wrong (`marks.differs`)
+TELL_S = 20                             # s: for each command that asks for it
+STATE_MOST = 5800                       # characters of it
 LIMIT = 240                             # s: for one command and for one wait, on a machine under load (`ccbridge serve` once took over 90)
 TOP = cell.INSIDE
 HOME, STATE, REPO, PG = (f"{TOP}/{x}" for x in ("user", "state", "repo", "pg"))
@@ -34,15 +37,24 @@ class WorldError(RuntimeError):
     pass
 
 
-def until(look, what, limit=LIMIT, every=0.05):
-    """Waits for the thing itself: what `look` gives as soon as it is true."""
+_open = []                              # the worlds of this process that have begun and not ended
+
+
+def _states():
+    """What every open world does just now. Never an error: the one that is being told counts."""
+    worlds = list(_open)
+    return "".join(NOW + w.state()[:STATE_MOST // len(worlds)] for w in worlds)
+
+
+def until(look, what, limit=LIMIT, every=0.05, tell=True):
+    """Waits for the thing itself: what `look` gives as soon as it is true. When the limit is over, the error holds the state of the world (`tell`)."""
     end = time.monotonic() + limit
     while True:
         seen = look()
         if seen:
             return seen
         if time.monotonic() > end:
-            raise AssertionError(f"not within {limit} s: {what}")
+            raise AssertionError(f"not within {limit} s: {what}" + (_states() if tell else ""))
         time.sleep(every)
 
 
@@ -99,6 +111,7 @@ class World:
                 settings["core_parts"] = self.parts
             self.settings(**settings)
             self._core()
+            _open.append(self)
         except BaseException:
             self.close()
             raise
@@ -118,18 +131,21 @@ class World:
 
     def proved(self, part, limit=LIMIT):
         """A core program holds the part's lock (CORE-50): the kernel's list of locks says who. Anything else is an error, not a run on Python."""
-        lock = self.path(f"{STATE}/run/part-{part}.lock")
-
         def holds():
-            if not lock.exists():
-                return False
-            inode, rows = str(lock.stat().st_ino), [ln.split() for ln in self.path("/proc/locks").read_text().splitlines()]
-            pids = {int(r[4]) for r in rows if "->" not in r and r[1] == "FLOCK" and r[5].rpartition(":")[2] == inode}
-            return any(p["pid"] in pids and p["exe"].startswith(self.tree + "/core/") for p in self.cell.ps())
+            return any(p["exe"].startswith(self.tree + "/core/") for p in self.holders(f"{STATE}/run/part-{part}.lock"))
         try:
-            until(holds, "", limit)
+            until(holds, "", limit, tell=False)
         except AssertionError:
             raise WorldError(f"{SWITCH}: no program of core/ holds part-{part}.lock within {limit} s, so nothing proves that {part} runs on Rust") from None
+
+    def holders(self, lock):
+        """The live processes that hold this lock file, by the kernel's list of locks."""
+        lock = self.path(lock)
+        if not lock.exists():
+            return []
+        inode, rows = str(lock.stat().st_ino), [ln.split() for ln in self.path("/proc/locks").read_text().splitlines()]
+        pids = {int(r[4]) for r in rows if "->" not in r and r[1] == "FLOCK" and r[5].rpartition(":")[2] == inode}
+        return [p for p in self.cell.ps() if p["pid"] in pids]
 
     # --- acting ---
     def begin(self, *argv, cwd=REPO, env=None, limit=LIMIT, input="", before=()):
@@ -245,10 +261,39 @@ class World:
     def path(self, inside):
         return self.cell.path(inside)
 
-    def sql(self, query):
+    def state(self):
+        """What goes on in the room, in a few thousand characters, for the error of a wait that ran out: its processes, `merge status`, the newest lines
+        of the merge queue's log and of its runner's. A part that cannot be had says why in its place."""
+        def logs(name):
+            return "\n".join(p.read_text(errors="replace")[-3000:] for p in sorted(self.path(STATE + "/mergeq").glob("*/" + name)))
+
+        def lines():
+            if not self.store:
+                return logs("events.log")
+            return "\n".join(r["line"] for r in reversed(self.sql("SELECT at || ' ' || text AS line FROM events WHERE kind = 'merge' ORDER BY id DESC LIMIT 15", TELL_S)))
+
+        def processes():
+            rows = [(p, " ".join(p["argv"])) for p in self._others()]
+            return "\n".join(f"{p['pid']} (of {p['parent']}) {' '.join(said.split())[:160]}" for p, said in rows if "postgres" not in said)
+
+        def status():
+            r = self.begin("merge", "status", limit=TELL_S).result()
+            return f"{r.out}{r.err}"
+        told = []
+        for name, look, most in (("processes", processes, 1800), ("merge status", status, 1200), ("merge log", lines, 1400), ("runner.log", lambda: logs("runner.log"), 1200)):
+            try:
+                said = look().strip()
+            except Exception as e:  # noqa: BLE001 - this tells of another error and must not take its place
+                said = f"not to be had: {type(e).__name__}: {e}"[:300]
+            if len(said) > most:            # a log's end counts, of the others the beginning
+                said = "... " + said[-most:] if name.endswith("log") else said[:most] + " ..."
+            told.append(f"[{name}]\n{said or '-'}")
+        return "\n".join(told)
+
+    def sql(self, query, limit=LIMIT):
         """The rows of a query, each a dict, read as the database's administrator."""
         r = self._ask([self.pg + "/usr/lib/postgresql/18/bin/psql", "-X", "-q", "-At", "-v", "ON_ERROR_STOP=1", "-h", PG + "/run", "-U", "postgres", "-d",
-                       "factory", "-c", f"SELECT coalesce(json_agg(q), '[]') FROM ({query}) q" if query.startswith("SELECT") else query], TOP, {"LD_LIBRARY_PATH": self._libs}, LIMIT).result()
+                       "factory", "-c", f"SELECT coalesce(json_agg(q), '[]') FROM ({query}) q" if query.startswith("SELECT") else query], TOP, {"LD_LIBRARY_PATH": self._libs}, limit).result()
         if r.code:
             raise WorldError(f"{query}: {r.err[-1500:]}")
         return json.loads(r.out) if r.out.strip() else []
@@ -363,6 +408,8 @@ class World:
         self.sh(f"tar -xf {TOP}/start.tar -C {TOP} && rm {TOP}/start.tar")
 
     def close(self):
+        if self in _open:
+            _open.remove(self)
         self.cell.close()
 
     def __enter__(self):

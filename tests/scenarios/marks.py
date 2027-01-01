@@ -26,7 +26,7 @@ def differs(ident, part, sees):
             try:
                 f(*args, **kw)
             except AssertionError as e:
-                if re.search(sees, str(e)):
+                if re.search(sees, str(e).partition(world.NOW)[0]):      # not in the state told behind it
                     return None
                 raise
             raise AssertionError(f"{ident} holds on Python now: take `differs` from the scenario, the list and the specification")

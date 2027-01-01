@@ -42,10 +42,12 @@ In the room are a ccbridge home, a repository whose remote is a folder, a Postgr
 | `w.reboot(orderly=)` | the machine restarts: every process ends, the files stay, the boot has another identity and time |
 | `w.person("bo")` | a second person with a home and a repository of their own, on the same database |
 | `w.settings(key=value)` | edits `config.json` as a person's editor does; the memory checks are off, `**world.MEMORY_SHORT` makes memory too short |
-| `world.until(look, what, limit)` | waits for the thing itself |
+| `world.until(look, what, limit)` | waits for the thing itself; when the limit is over, the error tells the processes, `merge status` and the merge queue's logs |
 | `before=w.blind()`, `w.sure(PREFIX, TEST)` | a command that cannot look at any process; any prefix, after a look that it works in this room |
 
-`panes.py` opens real panes with a stand-in in them, `merges.py` brings a task to the merge queue.
+`panes.py` opens real panes with a stand-in in them, `merges.py` brings a task to the merge queue and
+holds its batch at the tests until `gate.answer(code)`. The answer belongs to the task's work, not to the batch's folder or number: the product may
+test a batch again for good reasons, and the repeat gets the same answer. `gate.runs()` counts the test runs, `merges.over(w)` says that none is left.
 
 ## Write a scenario
 

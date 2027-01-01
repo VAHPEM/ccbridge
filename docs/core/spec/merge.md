@@ -188,8 +188,9 @@ told. Only 0 lets a merge go on.
   the other).
   Seen by: abandon it: a new one starts while rounds are left.
 - **MERGE-16** A finding SHALL become a problem only when its demonstration shows the defect on the task's present tree.
-  One whose demonstration shows nothing either way SHALL stay undecided: run again by the next apply, no merge by rule, its orchestrator woken.
-  Seen by: give one that shows no defect: it is listed as not reproduced, no problem is made. Give one that crashes: it is listed as undecided.
+  Seen by: give one that shows no defect: it is listed as not reproduced, no problem is made.
+- **MERGE-54** A finding whose demonstration shows neither the defect nor its absence SHALL stay undecided: no merge by rule, its orchestrator woken.
+  Seen by: give one that crashes: it is listed as undecided, and the next apply runs it again.
 - **MERGE-17** Applying a review twice, or a review that broke off in the middle, SHALL give each finding one fate.
   Seen by: kill it after the first of three findings and repeat it: three fates, no problem twice.
 - **MERGE-18** A `findings.json` that cannot be read, or has a finding without a demonstration, SHALL never count as "no findings".

@@ -158,8 +158,11 @@ def down_text(at, why=None):
 
 
 def open_connection(role, db=None, wait=WAIT):
-    """A new connection of `role`; waits up to `wait` seconds for a server that is away or starting."""
+    """A new connection of `role`; waits up to `wait` seconds for a server that is away or starting. In a page or list that has used up its
+    waiting time (`store_limit.spent`): `Down` at once, nothing is opened."""
     store_door_switch.refuse_direct()
+    if store_limit.spent():
+        raise watch_round.noted(Down(down_text(place())))
     end = time.monotonic() + (0 if watch_round.hurried() or wait == WAIT and time.monotonic() < _away.get(place()["run"], 0) else wait)
     while True:
         at, pg, secret = place(), client(), password(role)

@@ -737,7 +737,8 @@ The orchestrator's independent review of a task in two commands. Owner orchestra
   copied once to `~/.ccbridge/tasks/IMPL/reviews/REV/` (the copy every verify uses; a later apply reads that copy);
   each finding not yet in task.json `reviews.REV.findings` runs its demo copy with a throw-away rsync copy of IMPL's workdir as `$1` (`on_copy`: the
   copy and the demo's `TMPDIR` lie in a folder of this run below `~/.ccbridge/demo/`, removed at every end, `demo_room`; every
-  tracked file is there, the worker's wiring and an untracked `target/` are not; a demo may write into `$1`, never into IMPL's tree) (`ledgerio.run_check` with
+  tracked file is there, the worker's wiring and an untracked `target/` are not; a demo may write into `$1`, never into IMPL's tree;
+  before the first byte it refuses, exit 2, a tree that holds that folder, and one that is neither a work tree's top nor the candidate) (`ledgerio.run_check` with
   `env=child_env()`, so ccbridge's own checkout is off `PYTHONPATH`, `DEMO_TIMEOUT` 600 s, its process group killed):
   `DEFECT` + exit 0 -> `add_problem` (title `F<n> (<severity>):
   <title>`, rationale from `F<n>.md`, verify `<demo copy> <rsync copy of "${BEACON_CANDIDATE:-$PWD}"> | grep -q '^FIXED'` then

@@ -274,7 +274,8 @@ class BoardServer(http.server.ThreadingHTTPServer):
         """Bound by `boardsock.listen`; the inherited one looks up a host name."""
 
     def get_request(self):
-        return self.socket.accept()[0], ("local", 0)
+        from . import boardsock
+        return boardsock.accept(self.socket), ("local", 0)
 
     def caller(self, uid):
         from . import boardsock

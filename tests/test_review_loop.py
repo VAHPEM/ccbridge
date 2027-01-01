@@ -223,6 +223,7 @@ class TestReviewApply(ReviewBase):
         tree = self.tmp / "tree"
         (tree / "tests").mkdir(parents=True)
         (tree / "tests" / "test_t.py").write_text("def test_a():\n    assert OK\n")
+        subprocess.run(["git", "init", "-q", str(tree)], check=True)    # a check with no candidate runs in a work tree only
         cmd = verify_cmd(str(demo), ["tests/test_t.py::test_a"])
         run = lambda: subprocess.run(["/bin/sh", "-c", cmd], cwd=str(tree), capture_output=True,  # noqa: E731
                                      env=dict(os.environ, BEACON_CANDIDATE="")).returncode

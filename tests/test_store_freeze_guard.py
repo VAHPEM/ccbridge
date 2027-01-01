@@ -29,6 +29,7 @@ MODULES = {
 }
 # `module.function`: each writes only a file whose fate is `file` or `dropped` (its names are checked against section 1), or a temporary one.
 FUNCTIONS = {
+    "a demonstration's scratch folder, made for one run and removed with it": "demo_room.drop",
     "a lock held for a process's life or across a start": """boardsock._lock boardsock.listen eureka_guard.guard_lock eureka_sched.lock jobkill.run
         mergeq.hold_runner_lock mergeq.runner_free mergeq_store.sign next_merge._slot next_step._open orch_headsup._locked_round overview_watch.lock
         recover._locked review_trees._alone resources.lock resources._race_hook stopall._flock""",

@@ -71,14 +71,30 @@ _LEFT_OUT = [".git", "*.beacon-bak*", "/.claude/worktrees/", "/target/"] + ["/" 
 _TRACKED = sorted({f.split("/")[0] for f in _WIRING}) + ["*.beacon-bak*", "target"]    # where _LEFT_OUT can hit
 
 
-def on_copy(demo, tree):
+def _refusal(tree, handed_in):
+    """sh before the copy: exit 2 with one line unless `tree` can be a candidate. It must not hold the folder the copy goes
+    to (a home folder, `/`), and it is a work tree's top, or the folder in $BEACON_CANDIDATE (`handed_in`: the caller's
+    own word for it)."""
+    no = 'no() { echo "ccbridge: not copied: $*" >&2; exit 2; }; '
+    real = '$(cd {} 2>/dev/null && pwd -P)'
+    out = (f'{no}t={real.format(tree)}; [ -n "$t" ] || no "no such folder:" {tree}; '
+           f'q=${{{ENV}:-{shlex.quote(os.path.realpath(root()))}}}; mkdir -p "$q" && q={real.format(chr(34) + "$q" + chr(34))} '
+           '|| no "no folder for the copy"; case "$q/" in "${t%/}"/*) no "$t holds the folder the copy goes to";; esac; ')
+    if handed_in:
+        return out
+    return out + ('[ -e "$t/.git" ] || { [ -n "$BEACON_CANDIDATE" ] && [ "$t" = "$(cd "$BEACON_CANDIDATE" 2>/dev/null && pwd -P)" ]; } '
+                  '|| no "$t is neither the top of a git work tree nor the candidate"; ')
+
+
+def on_copy(demo, tree, handed_in=False):
     """sh, to run in a subshell: `demo` with a throw-away copy of `tree` (a shell word) as $1, never the tree itself (a
     demo may write into $1), its temporary files beside the copy; exits with the demo's code (2: no copy). The copy has
-    every file the repository tracks. An untracked `target/` is not copied: a demonstration has to work on a fresh copy."""
+    every file the repository tracks. An untracked `target/` is not copied: a demonstration has to work on a fresh copy.
+    A tree that cannot be a candidate is refused before anything is copied (`_refusal`)."""
     out = " ".join("--exclude=" + shlex.quote(x) for x in _LEFT_OUT)
     tracked = " ".join(map(shlex.quote, _TRACKED))
     # a room handed in names its owner: a short name in it, as a unix socket's path below TMPDIR has about 107 bytes
-    return (f'if [ -n "${ENV}" ]; then c=$(mktemp -d "${ENV}/XXXXXX"); else r={shlex.quote(str(root()))}; '
+    return (_refusal(tree, handed_in) + f'if [ -n "${ENV}" ]; then c=$(mktemp -d "${ENV}/XXXXXX"); else r={shlex.quote(str(root()))}; '
             'mkdir -p "$r" && s=$(cut -d" " -f22 /proc/$$/stat) && c=$(mktemp -d "$r/d-$$-$s-XXXXXX"); fi || exit 2; '
             'trap \'chmod -R u+w "$c" 2>/dev/null; rm -rf "$c"\' EXIT; trap "exit 130" HUP INT TERM; '
             f'mkdir "$c/c" "$c/t" && rsync -a {out} {tree}/ "$c/c"/ && '
@@ -102,7 +118,7 @@ def run_demo(demo, tree):
     with DEFECT or FIXED (grep, like verify_cmd's check), not just run_check's last lines."""
     from . import ledgerio
     from .runner import child_env
-    cmd = (f'o=$(mktemp "${ENV}/out.XXXXXX") || exit 2; ( {on_copy(demo, shlex.quote(tree))} ) > "$o" 2>&1; r=$?; '
+    cmd = (f'o=$(mktemp "${ENV}/out.XXXXXX") || exit 2; ( {on_copy(demo, shlex.quote(tree), handed_in=True)} ) > "$o" 2>&1; r=$?; '
            'tail -n 10 "$o"; echo; ' + _first(MISS, "FIXED") + _first(HIT, "DEFECT") + 'rm -f "$o"; exit $r')
     r = ledgerio.run_check(cmd, os.path.dirname(demo), DEMO_TIMEOUT, env=child_env(), tree=tree)
     if r["timed_out"]:

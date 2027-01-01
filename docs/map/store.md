@@ -197,6 +197,7 @@ The PostgreSQL store.
 - `statement_timeout` and `lock_timeout` end the question in the server `BEHIND` = 1 s later, never first.
 - The Terminal's lists (`watch_round.listing`) have the same limit, but an error does not end them.
 - Commands and writers: no limit
+- A page or list whose time is used up (`spent`) opens no further connection, and the wait function closes a new connection that fails.
 
 ## `ccbridge/store_live.py`
 

@@ -8,6 +8,10 @@ were: `watch(root)` in `graphserver.serve`, a daemon thread.
   the rules of `boardserver.ensure_server`: only from the main checkout; and the systemd service's board also replaces one that no
   board of the service started, so that new panes live in the service's control group and not in some caller's. A running
   board never replaces it: the merge's restart of the board does.
+- One lives but takes no connection for `DEAF` s on end (out of open files, stuck; seen by a request that gets no answer for `ANSWER` s,
+  as a connection succeeds without being taken): it is ended (`boardserver.end_deaf`: only the process
+  proven to be this home's terminal server) and another one started; the panes' hosts go on. By the main checkout's board, or the one
+  that started it.
 
 The kernel's lock of `boardsock.listen("term")` keeps it at one per home. Standard library only."""
 import os
@@ -21,6 +25,10 @@ from . import boardserver, boardsock, config, corehome, graphserver
 EVERY = 2.0                      # s between looks
 START_WAIT = 10.0                # s that a request waits for one that is just starting
 SLOWEST = 30.0                   # s between starts of one that ends right away
+DEAF = 60.0                      # s without one connection taken: a start listens within seconds, a loaded machine takes one now and then
+ANSWER = 3.0                     # s that a look waits for any answer to its request: `connect` succeeds while the queue has room
+GAP = 15.0                       # s between two looks that found it deaf, more: this board stood still itself, the time starts anew
+MODULE = "ccbridge.term_server"
 BACK_WAIT = 20.0                 # s that the core waits for another person's, which its unit starts again (up to 10 s, `RestartSec` among them)
 GONE = 30.0                      # s after its last connection, or after the core's own start, that another person's terminal server counts as being replaced, not as away
 _began, _met = time.monotonic(), {}     # when this process began; socket -> when it last took a connection of the core's
@@ -60,15 +68,36 @@ def _spawn(root, by="direct"):
     env = dict(os.environ, PYTHONPATH=str(config.repo_root()))
     env[boardsock.BY_VAR], env[boardsock.WHY_VAR] = by, "started by the board"
     with graphserver.open_log(config.home() / "graph-server.log") as log:
-        return subprocess.Popen([sys.executable, "-m", "ccbridge.term_server", str(root)], stdin=subprocess.DEVNULL, stdout=log,
+        return subprocess.Popen([sys.executable, "-m", MODULE, str(root)], stdin=subprocess.DEVNULL, stdout=log,
                                 stderr=log, env=env, start_new_session=True, close_fds=True, cwd=str(config.repo_root()))
+
+
+def _state():
+    """`boardsock.state("term")`, and Deaf too when the server takes no connection: one short request, any status will do."""
+    rec = boardsock.state("term")
+    if rec:
+        try:
+            boardsock.request("GET", "/", timeout=ANSWER, connect=lambda: boardsock.connect(boardsock.STATE_WAIT, "term"))
+        except TimeoutError:
+            raise boardsock.Deaf(f"pid {rec['pid']} takes no connection.") from None
+        except (ConnectionError, boardsock.Stopped):
+            pass                                          # closed or ended since `state`: the next look sees which
+    return rec
 
 
 def doctor_row():
     """`ccbridge doctor`'s row: -> (level, name, detail) on the terminal server beside the board."""
     name = "terminal server"
     try:
-        board, rec = boardsock.state(), boardsock.state("term")
+        board = boardsock.state()
+        try:
+            rec = _state()
+        except boardsock.Deaf:
+            pid = boardserver.deaf_server("term", MODULE)
+            if not board or pid is None:
+                raise
+            return "WARN", name, (f"pid {pid} takes no connection: the Terminal tab does not work; after {DEAF:g} s of that the board ends it "
+                                  f"and starts another (main checkout only), the panes go on; see {config.home() / 'graph-server.log'}")
     except boardsock.NotOwn as e:
         return "WARN", name, f"{e} The Terminal tab may not work; the other pages do"
     if not board:
@@ -89,6 +118,7 @@ class Watch:
         self.root, self.code, self.by = root, code, by       # `by`: who started this board
         self.checked = False             # did one that may stay answer since our start?
         self.child, self.next, self.pause = None, 0.0, EVERY
+        self.deaf = None                 # (pid, since, last look) while it takes no connection
 
     def _stays(self, rec):
         """Is the running one (its record) left alone?"""
@@ -99,13 +129,18 @@ class Watch:
         return not graphserver.main_checkout(config.load())
 
     def look(self):
-        """One look -> what was done: "runs", "replaced", "started", "waits" (for a start under way, or before the next one)."""
+        """One look -> what was done: "runs", "replaced", "started", "ended" (a deaf one; the next look starts another), "waits" (for a start
+        under way, or before the next one)."""
         if self.child is not None:
             self.child.poll()                             # an ended one is no zombie
         try:
-            rec = boardsock.state("term")
-        except boardsock.NotOwn:                          # it has no record yet, or hangs: never a second one beside it
+            rec = _state()
+        except boardsock.Deaf:
+            return self._deaf()
+        except boardsock.NotOwn:                          # it has no record yet: never a second one beside it
+            self.deaf = None
             return "waits"
+        self.deaf = None
         if rec and self._stays(rec):
             self.checked, self.pause = True, EVERY
             _since["at"] = None
@@ -123,6 +158,26 @@ class Watch:
         self.next, self.pause = now + self.pause, min(SLOWEST, self.pause * 2)
         self.child = _spawn(self.root, self.by)
         return "replaced" if rec else "started"
+
+    def _deaf(self):
+        """It takes no connection: ended once that has lasted `DEAF` s, looked at all along."""
+        pid, now = boardserver.deaf_server("term", MODULE), time.monotonic()
+        if pid is None:
+            self.deaf = None
+            return "waits"
+        if self.deaf is None or self.deaf[0] != pid or now - self.deaf[2] > GAP:
+            self.deaf = pid, now, now
+        self.deaf = pid, self.deaf[1], now
+        ours = self.child is not None and self.child.pid == pid
+        if now - self.deaf[1] < DEAF or not (ours or graphserver.main_checkout(config.load())):
+            return "waits"
+        why = boardserver.end_deaf(pid, "term", MODULE)
+        graphserver._say(f"the terminal server (pid {pid}) took no connection for {now - self.deaf[1]:.0f} s: " + (why or "ended"))
+        self.deaf = None
+        if why:
+            return "waits"
+        self.next = 0.0
+        return "ended"
 
 
 def watch(root, code, by="direct"):

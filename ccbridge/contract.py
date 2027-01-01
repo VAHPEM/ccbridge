@@ -126,7 +126,7 @@ ADVICE_HEADING = "# Pre-task advice (A/B arm)"
 HANDOFF_LIMIT = 3000
 
 
-def handoff_section(text, keep=None, where="", limit=HANDOFF_LIMIT):
+def handoff_section(text, keep=None, where=""):
     """The coach's `handoff status` output for the prompt: only the blocks (from a line `P<n> round ...` to the next)
     of problems in `keep` (None: all), cut at `limit` characters, the cut naming the records' folder `where`."""
     import re
@@ -137,9 +137,9 @@ def handoff_section(text, keep=None, where="", limit=HANDOFF_LIMIT):
             blocks.append((m.group(1) if m else None, []))
         blocks[-1][1].append(ln)
     out = "\n".join(ln for pid, lines in blocks if keep is None or pid is None or pid in keep for ln in lines)
-    if len(out) > limit:
+    if len(out) > HANDOFF_LIMIT:
         where = where or "the coach's records"
-        out = out[:limit].rsplit("\n", 1)[0] + f"\n… (cut at {limit} characters; every record is in {where})"
+        out = out[:HANDOFF_LIMIT].rsplit("\n", 1)[0] + f"\n… (cut at {HANDOFF_LIMIT} characters; every record is in {where})"
     return out
 
 

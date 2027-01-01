@@ -63,11 +63,11 @@ def state_dir():
 
 
 # --- docker ---------------------------------------------------------------------------------------------------------------
-def _docker(*args, timeout=CALL_S):
+def _docker(*args):
     """One short docker call -> its CompletedProcess; one that hangs or cannot start counts as failed."""
     try:
         return subprocess.run(["docker", *args], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                              universal_newlines=True, errors="replace", timeout=timeout, start_new_session=True)
+                              universal_newlines=True, errors="replace", timeout=CALL_S, start_new_session=True)
     except (OSError, subprocess.TimeoutExpired) as e:
         return subprocess.CompletedProcess(args, 1, "", type(e).__name__)
 

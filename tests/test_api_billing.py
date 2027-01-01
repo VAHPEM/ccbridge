@@ -102,8 +102,8 @@ class TestApiBillingEnvRun(RunBase):
     def assert_helper(self, names, on):
         """P59 T2: never the key or the scrub in the env (the scrub forced permission mode default: no tool in a -p
         job); billing api with a key: its relay's token as `apiKeyHelper` in the settings it got."""
-        self.assertNotIn(billing.KEY_VAR, names)
-        self.assertNotIn(billing.SCRUB_VAR, names)
+        self.assertNotIn("ANTHROPIC_API_KEY", names)
+        self.assertNotIn("CLAUDE_CODE_SUBPROCESS_ENV_SCRUB", names)
         settings = self.settings()
         if on:
             self.assertRegex(settings.get("apiKeyHelper"), "^cat .*/token'?$")
@@ -139,7 +139,7 @@ class TestApiBillingEnvRun(RunBase):
 
     def test_api_billing_env_key_in_no_file_log_output_or_command_line(self):
         p, job, names = self.run_job("--billing", "api")
-        self.assertNotIn(billing.KEY_VAR, names)
+        self.assertNotIn("ANTHROPIC_API_KEY", names)
         self.assertIn("apiKeyHelper", self.settings())
         self.assertEqual(files_with_key(self.home, self.tmp / "runs", self.project), [])
         self.assertNotIn(KEY, (self.tmp / "claude-args.jsonl").read_text())       # argv: never
@@ -221,8 +221,8 @@ class TestApiBillingEnvUnit(unittest.TestCase):
                 runner.spawn_child(job, ["x"], self.d, None, {"tag": None})
                 env = popen.call_args.kwargs["env"]
                 self.assertNotIn(KEY, json.dumps(popen.call_args.args))
-            self.assertNotIn(billing.KEY_VAR, env, bill)      # nor the inherited one
-            self.assertNotIn(billing.SCRUB_VAR, env, bill)
+            self.assertNotIn("ANTHROPIC_API_KEY", env, bill)      # nor the inherited one
+            self.assertNotIn("CLAUDE_CODE_SUBPROCESS_ENV_SCRUB", env, bill)
             self.assertNotIn(KEY, (jd / "meta.json").read_text())
 
     def test_api_billing_env_runner_missing_key_records_the_reason(self):
@@ -341,8 +341,8 @@ class TestApiBillingEnvEureka(FakeMixin, TermBase):
         (self.home / "config.json").write_text(json.dumps({"api_billing": True}))
         key, files = self.start(7)
         rec = json.loads(files[-1].read_text())
-        self.assertNotIn(billing.KEY_VAR, rec["env"])                    # neither the stored nor the inherited
-        self.assertNotIn(billing.SCRUB_VAR, rec["env"])
+        self.assertNotIn("ANTHROPIC_API_KEY", rec["env"])                    # neither the stored nor the inherited
+        self.assertNotIn("CLAUDE_CODE_SUBPROCESS_ENV_SCRUB", rec["env"])
         self.assertEqual(self.helper_of(rec), billing.key_helper())
         self.assertIn(f"--name={apikey.NAME} decrypt", self.helper_of(rec))
         argv = rec["argv"]
@@ -360,7 +360,7 @@ class TestApiBillingEnvEureka(FakeMixin, TermBase):
         key, files = self.start(7)
         rec = json.loads(files[-1].read_text())
         self.assertNotIn("ANTHROPIC_API_KEY", rec["env"])               # apiKeyHelper instead (P59 T2)
-        self.assertNotIn(billing.SCRUB_VAR, rec["env"])
+        self.assertNotIn("CLAUDE_CODE_SUBPROCESS_ENV_SCRUB", rec["env"])
         self.assertEqual(self.helper_of(rec), billing.key_helper())
         self.assertNotIn(KEY, json.dumps(rec["argv"]))
         for f in files:

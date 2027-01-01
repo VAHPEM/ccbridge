@@ -70,10 +70,6 @@ def doctor_row():
     return "OK", "phone notices verify against " + ("Python's CA list" if src == "default" else FALLBACK_CA)
 
 
-def random_topic():
-    return "ccb-" + secrets.token_urlsafe(18)
-
-
 def _cfg():
     try:
         return config.load()
@@ -101,7 +97,7 @@ def _post(url, title, body, tags):
 
 
 def send(title, body, tags=(), wait=False):
-    """POST a notice when `ntfy_topic` is set; -> the thread (None when off). `wait`: join it (a test, `send_test`)."""
+    """POST a notice when `ntfy_topic` is set; -> the thread (None when off). `wait`: join it (a test)."""
     cfg = _cfg()
     topic = str(cfg.get("ntfy_topic") or "").strip().strip("/")
     if not topic:
@@ -115,10 +111,6 @@ def send(title, body, tags=(), wait=False):
     return t
 
 
-def send_test():
-    return send("ccbridge", "test notification from ccbridge", ("white_check_mark",), wait=True)
-
-
-def notify(msg, tags=()):
+def notify(msg):
     """A `termnotify` text, also to ntfy: title "ccbridge"."""
-    return send("ccbridge", msg, tags)
+    return send("ccbridge", msg)

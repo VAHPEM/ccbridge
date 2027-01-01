@@ -111,13 +111,6 @@ def _ended(r):
     return str(at or r.get("updated") or "")
 
 
-def reqs_of(repo, owner, reqs=None):
-    """(the REQ it works, the last REQ it finished) of the Eureka of `owner` (None: shared) in `repo` (path or name);
-    either None. Working: the oldest by creation (`webterm_eurekas` "current")."""
-    work, _sleeping, _woken, done = reqs_state(repo, owner, reqs)
-    return work, done
-
-
 def reqs_state(repo, owner, reqs=None):
     """(working, asleep, woken, last finished) REQs of that Eureka, each a doc or None; asleep: the oldest that sleeps;
     woken: the oldest that woke (by time or event) and still waits for its pane."""

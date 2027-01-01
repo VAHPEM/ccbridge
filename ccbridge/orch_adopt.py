@@ -384,12 +384,12 @@ def plan_next(plan_ref, text):
     return [f"plan {p.id} next (by {me}): \"{clean}\""]
 
 
-def next_line(d, now=None):
+def next_line(d):
     n = d.get("next")
     if not isinstance(n, dict) or not clean_text(n.get("text")):
         return "next: none (set it: ccbridge plan next <plan> \"<text>\")"
     ts = _own().epoch(n.get("ts"))
-    ago = _own().age((time.time() if now is None else now) - ts) + " ago" if ts else "?"
+    ago = _own().age(time.time() - ts) + " ago" if ts else "?"
     return f"next (by {n.get('by')}, {ago}): \"{clean_text(n.get('text'))}\""
 
 

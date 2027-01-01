@@ -39,7 +39,7 @@ def _build(doc):
     from . import tasks
     items, repos, files = doc["items"], names_store.Repos(), not tasks.on()
     info, keys, rnames = {}, {}, {}
-    kids, plans_of = {}, {}         # plan id -> the tasks and reviews that may be its own (`work_of` decides)
+    kids, plans_of = {}, {}         # plan id -> the tasks and reviews that may be its own (`_work` decides)
 
     def repo_of(e):
         """(display name, identity: the root path now); refs are keyed by the identity, never the name alone."""
@@ -416,19 +416,14 @@ def looking():
 
 
 def works_of(plans):
-    """{plan id: `work_of`}. Store on: one question for all of them, of each task what a pane's name asks (`store_names.WORK`)."""
+    """{plan id: [(id, task.json)] of its tasks and their reviews}, each dossier re-read only when it changed. The plan is the
+    dossier's `plan` (a release takes it away, no number changes); a review has its task's (`orch_owner`). Store on: one question for all of them, of each task what a pane's name asks (`store_names.WORK`)."""
     from . import tasks
     if not tasks.on():
         ix, root = index(), str(config.tasks_dir())
         return {p: _work(p, ix, root) for p in plans}
     from . import store_names
     return store_names.works(plans)
-
-
-def work_of(plan_id):
-    """[(id, task.json)] of a plan's tasks and their reviews, each dossier re-read only when it changed. The plan is
-    the dossier's `plan` (a release takes it away, no number changes); a review has its task's (`orch_owner`)."""
-    return works_of([plan_id])[plan_id]
 
 
 def _work(plan_id, ix, root):

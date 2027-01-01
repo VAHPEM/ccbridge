@@ -436,8 +436,8 @@ def needs_you(root=None, now=None):
     return Facts(root, now).needs_you()
 
 
-def just_finished(root=None, now=None):
-    return Facts(root, now).just_finished()
+def just_finished(root=None):
+    return Facts(root).just_finished()
 
 
 def map_counts(since, until, root=None):

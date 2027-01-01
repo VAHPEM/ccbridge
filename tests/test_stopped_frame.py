@@ -16,6 +16,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from ccbridge import ptyhost, termframe, termsess, webterm  # noqa: E402
 from test_web_terminal import NODE, run_node  # noqa: E402
 
+def last_frame(data):
+    return termframe._cut(data)[0]
+
+
 E = b"\x1b"
 ENTER = E + b"[?1049h"
 LEAVE = E + b"[?1049l"
@@ -104,7 +108,7 @@ class StoppedFrame(unittest.TestCase):
         self.assertEqual(ws.closed, 1000)
 
     def test_stopped_frame_input_modes_off_cursor_visible(self):
-        sent = termframe.last_frame(START + FRAME2 + EXIT)
+        sent = last_frame(START + FRAME2 + EXIT)
         on, kitty = modes_after(sent)
         for m in INPUT_MODES:
             self.assertFalse(on.get(m), m)
@@ -113,13 +117,13 @@ class StoppedFrame(unittest.TestCase):
         self.assertTrue(sent.endswith(termframe.INPUT_OFF))
 
     def test_stopped_frame_kitty_pushed_several_times_is_off(self):
-        sent = termframe.last_frame(START + E + b"[>1u" + E + b"[>3u" + FRAME2 + LEAVE)
+        sent = last_frame(START + E + b"[>1u" + E + b"[>3u" + FRAME2 + LEAVE)
         self.assertEqual(modes_after(sent)[1], 0)
 
     def test_stopped_frame_other_leaves(self):
         for enter, leave in ((b"1047h", b"1047l"), (b"47h", b"47l"), (b"1049;1000h", b"1000;1049l")):
             data = b"x" + E + b"[?" + enter + FRAME2 + E + b"[?" + leave + E + b"[?2004l"
-            sent = termframe.last_frame(data)
+            sent = last_frame(data)
             self.assertTrue(sent.startswith(b"x" + E + b"[?" + enter + FRAME2), leave)
             self.assertTrue(alt_on(sent), leave)
             self.assertFalse(modes_after(sent)[0].get(b"1000"), leave)
@@ -129,14 +133,14 @@ class StoppedFrame(unittest.TestCase):
         data = START + FRAME2 + EXIT
         cut = data.index(LEAVE) + 3
         chunks = [data[:cut], data[cut:]]
-        self.assertEqual(termframe.last_frame(b"".join(chunks)), termframe.last_frame(data))
-        self.assertTrue(alt_on(termframe.last_frame(b"".join(chunks))))
+        self.assertEqual(last_frame(b"".join(chunks)), last_frame(data))
+        self.assertTrue(alt_on(last_frame(b"".join(chunks))))
 
     def test_stopped_frame_several_enter_leave_pairs(self):
         # a session that opened and left the alternate screen twice before, then exited from a third one
         data = (START + FRAME1 + EXIT + b"$ again\r\n" + START + FRAME1 + EXIT + b"$ third\r\n"
                 + START + FRAME2 + EXIT)
-        sent = termframe.last_frame(data)
+        sent = last_frame(data)
         last = data.rindex(LEAVE)
         self.assertEqual(sent, data[:last] + termframe.INPUT_OFF)
         self.assertTrue(sent[:last].endswith(FRAME2 + EXIT[:EXIT.index(LEAVE)]))
@@ -145,47 +149,47 @@ class StoppedFrame(unittest.TestCase):
     def test_stopped_frame_ring_cut_mid_sequence_at_start(self):
         # the 262144-byte cut fell inside an earlier sequence: only the stream's end matters
         data = b"049h junk" + START + FRAME2 + EXIT
-        self.assertTrue(alt_on(termframe.last_frame(data)))
+        self.assertTrue(alt_on(last_frame(data)))
 
     # criterion 3: unchanged byte for byte
     def test_stopped_frame_killed_mid_turn_unchanged(self):
         data = START + FRAME1 + FRAME2[:20]                 # SIGKILL: no exit sequence, no leave
-        self.assertIs(termframe.last_frame(data), data)
+        self.assertIs(last_frame(data), data)
         self.assertEqual(b"".join(stopped_bridge(data).out), data)
 
     def test_stopped_frame_leave_then_enter_unchanged(self):
         data = START + FRAME1 + EXIT + START + FRAME2       # last enter after the last leave
-        self.assertEqual(termframe.last_frame(data), data)
+        self.assertEqual(last_frame(data), data)
 
     def test_stopped_frame_plain_shell_unchanged(self):
         data = b"ve@mac ~ % ls\r\na b c\r\nve@mac ~ % exit\r\n" + E + b"[?2004l\r\n"
-        self.assertEqual(termframe.last_frame(data), data)
+        self.assertEqual(last_frame(data), data)
         self.assertEqual(b"".join(stopped_bridge(data).out), data)
 
     def test_stopped_frame_text_after_leave_unchanged(self):
         # a shell that ran vim and printed a prompt afterwards; the restart separator (RESET then a line of text)
         vim = b"% vim f\r\n" + ENTER + FRAME2 + LEAVE + b"% exit\r\n"
-        self.assertEqual(termframe.last_frame(vim), vim)
+        self.assertEqual(last_frame(vim), vim)
         from ccbridge import termrestart
         sep = START + FRAME2 + termrestart._sep("Restart", "same conversation")
-        self.assertEqual(termframe.last_frame(sep), sep)
+        self.assertEqual(last_frame(sep), sep)
 
     def test_stopped_frame_long_session_ends_on_last_frame(self):
         ring = (FRAME1 + FRAME2) * 3000                      # the enter lay before the ring's first byte
         data = ring[-(262144 - len(EXIT)):] + EXIT
         self.assertNotIn(ENTER, data)
-        self.assertEqual(termframe.last_frame(data), data[:-len(EXIT)] + EXIT[:EXIT.index(LEAVE)] + termframe.INPUT_OFF)
+        self.assertEqual(last_frame(data), data[:-len(EXIT)] + EXIT[:EXIT.index(LEAVE)] + termframe.INPUT_OFF)
         shell = b"x" * 1000 + FRAME2 + LEAVE + b"% exit\r\n"  # a shell's vim enter fell out: prompt after the leave
-        self.assertEqual(termframe.last_frame(shell), shell)
+        self.assertEqual(last_frame(shell), shell)
 
     def test_stopped_frame_empty_and_garbage(self):
-        self.assertEqual(termframe.last_frame(b""), b"")
+        self.assertEqual(last_frame(b""), b"")
         self.assertEqual(b"".join(stopped_bridge(b"").out), b"")
         junk = bytes(range(256)) * 50 + ENTER + FRAME2 + LEAVE + E + b"[" * 3000   # printable "[" after the leave
-        self.assertEqual(termframe.last_frame(junk), junk)
+        self.assertEqual(last_frame(junk), junk)
         for cut in (E, E + b"[?20", E + b"]0;title"):        # a sequence cut by the end of the stream
             data = START + FRAME2 + LEAVE + cut
-            self.assertEqual(termframe.last_frame(data), START + FRAME2 + termframe.INPUT_OFF, cut)
+            self.assertEqual(last_frame(data), START + FRAME2 + termframe.INPUT_OFF, cut)
 
     def test_stopped_frame_running_pane_unchanged(self):
         data = START + FRAME2 + EXIT                         # live output passes through as is
@@ -233,7 +237,7 @@ class StoppedFrame(unittest.TestCase):
         self.assertEqual(out["same"], [True, True])          # on the same terminals
         self.assertEqual(out["steps"], [["", ""], ["LIVE", "FRAME"], ["LIVE", "FRAME"], ["", ""], ["AGAIN", "RESUMED"]])
         # and nothing of the trim is left on: alternate screen aside, every input mode is off
-        on, kitty = modes_after(termframe.last_frame(data))
+        on, kitty = modes_after(last_frame(data))
         self.assertEqual([m for m in INPUT_MODES if on.get(m)], [])
         self.assertEqual(kitty, 0)
 

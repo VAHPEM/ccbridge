@@ -53,7 +53,7 @@ class TestTermReposHome(Base):
         for p in got:
             self.assertNotIn(os.path.realpath(p),
                              (os.path.realpath(home), "/", os.path.realpath(os.path.dirname(home))))
-            self.assertFalse(termguard.never_listed(p), p)
+            self.assertTrue(termguard.listable(p), p)
 
     def test_term_repos_home_other_case_never_listed(self):
         home = str(self.t)
@@ -62,14 +62,3 @@ class TestTermReposHome(Base):
             self.skipTest("case-sensitive file system")
         self.task("t-up", up)
         self.assertEqual(self.paths(), [])
-
-    def test_term_repos_never_listed_helper(self):
-        home = str(self.t)
-        self.assertTrue(termguard.never_listed("/"))
-        self.assertTrue(termguard.never_listed(home))
-        self.assertTrue(termguard.never_listed(home + "/"))
-        self.assertTrue(termguard.never_listed(os.path.dirname(home)))
-        self.assertFalse(termguard.never_listed(self.repo("b")))
-        self.assertFalse(termguard.never_listed(str(self.home)))          # ccbridge's home: a folder inside ~
-        self.assertFalse(termguard.never_listed(""))
-        self.assertFalse(termguard.never_listed(None))

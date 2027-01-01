@@ -17,7 +17,7 @@ ROOT = Path(__file__).resolve().parent.parent
 WORD = re.compile(r"macos|darwin|osascript|applescript|launchd|launchctl|Terminal\.app", re.I)
 # what may name the Mac, and why
 ALLOWED = {
-    "docs/LESSONS.md": "history", "README.md": "two dated measurements",
+    "docs/LESSONS.md": "history", "docs/ARCHITECTURE.md": "two dated measurements",
     "docs/MAP.md": "client/, which runs on Windows, macOS and Linux",
     "ccbridge/store_export.py": "the import of an old home", "ccbridge/store_load_more.py": "the import of an old home",
     "tests/store_home.py": "such an old home", "tests/test_store_import_trip.py": "such an old home",

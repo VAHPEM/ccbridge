@@ -2,7 +2,7 @@
 """The suite's guard for the Terminal tab (orchestrator finding L1: a test once left 12 pane hosts in the REAL
 `~/.ccbridge/term/`, and a running pane is left alone by `start`, so Ve saw shells instead of Claude Code).
 
-- `install(environ)`: `termsess.FORBID_VAR` = the real ccbridge homes (the user's `~/.ccbridge` from the password
+- `install(environ)`: `config.FORBID_VAR` = the real ccbridge homes (the user's `~/.ccbridge` from the password
   database, not $HOME, plus a CCBRIDGE_HOME this pytest inherited), so `termsess.term_dir` refuses them (TermError)
   in this process and in every child that inherits the environment.
 - `real_entries()`: the names in the real `~/.ccbridge/term/` that this code writes (pane dirs = 16 hex, termlaunch's
@@ -43,7 +43,7 @@ import subprocess
 import time
 from pathlib import Path
 
-ENV = "CCBRIDGE_TEST_FORBID_HOME"            # = ccbridge.termsess.FORBID_VAR (no ccbridge import at conftest load)
+ENV = "CCBRIDGE_TEST_FORBID_HOME"            # = ccbridge.config.FORBID_VAR (no ccbridge import at conftest load)
 
 
 def real_homes(inherited=None):

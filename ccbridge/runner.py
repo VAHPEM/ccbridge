@@ -241,9 +241,9 @@ def is_review_task(task_id):
     return bool(d.get("review_of")) or title.startswith(("review", "independent review"))
 
 
-def review_ttl_env(meta, env, cfg=None):
+def review_ttl_env(meta, env):
     """REQ-51: `{TTL_VAR: <review_prompt_cache_ttl>}` for a review task's job, else {}; Ve's own value stays; "" = off."""
-    ttl, task = (config.load() if cfg is None else cfg).get("review_prompt_cache_ttl"), meta.get("task")
+    ttl, task = config.load().get("review_prompt_cache_ttl"), meta.get("task")
     if not isinstance(ttl, str) or not ttl.strip() or env.get(TTL_VAR) or not isinstance(task, str) or not task:
         return {}
     return {TTL_VAR: ttl.strip()} if is_review_task(task) else {}

@@ -17,7 +17,7 @@ import traceback
 from . import approvals, brake_people, commit_author, config, corehome, merge_gate, mergeq, mergeq_bare, mergeq_outside, mergeq_store, mergeq_yield, orchestrator, pause, stopall, store_door_switch, store_freeze, suite_scope, tasks, worktree
 from . import mergeq_clones as clones, mergeq_patch as mp
 from .mergeq import requeue_front
-from .mergeq_take import _arbiter, take  # noqa: F401 - the tests' names for them
+from .mergeq_take import take  # noqa: F401 - the tests' names for them
 
 RETESTS = 5         # re-tests of one batch (main moved, a patch changed, a refusal) before it goes back to the queue
 

@@ -23,6 +23,10 @@ from ccbridge import proctree, ptyhost, termframe, termsess, webterm  # noqa: E4
 from test_stopped_frame import EXIT, FakeWS, H  # noqa: E402
 from test_web_terminal import run_node  # noqa: E402
 
+def last_frame(data):
+    return termframe._cut(data)[0]
+
+
 E = b"\x1b"
 ENTER = E + b"[?1049h"
 
@@ -138,7 +142,7 @@ class Sent(unittest.TestCase):
         data = b"$ claude\r\n" + ENTER + f1 + f2 + EXIT
         sizes = [[0, 120, 40], [len(data) - len(EXIT) - len(f2), 100, 30], [len(data) - 3, 80, 24]]
         ws = bridge_parts(data, {"state": "stopped", "sizes": sizes})
-        self.assertEqual(b"".join(ws.out), termframe.last_frame(data))   # the same bytes as before, cut
+        self.assertEqual(b"".join(ws.out), last_frame(data))   # the same bytes as before, cut
         texts = [json.loads(t) for t in ws.text]
         self.assertEqual(texts[:2], [{"type": "size", "cols": 120, "rows": 40},
                                      {"type": "size", "cols": 100, "rows": 30}])
@@ -149,7 +153,7 @@ class Sent(unittest.TestCase):
         data = ENTER + claude_frame(120, 40, 1) + EXIT
         for st in ({}, {"sizes": "junk"}):
             ws = bridge_parts(data, st)
-            self.assertEqual(b"".join(ws.out), termframe.last_frame(data))
+            self.assertEqual(b"".join(ws.out), last_frame(data))
             self.assertEqual([json.loads(t)["type"] for t in ws.text], ["exit"])
 
     def test_stopped_view_size_cut_ring_starts_at_last_enter(self):
@@ -163,10 +167,10 @@ class Sent(unittest.TestCase):
         self.assertEqual(parts[0], json.dumps({"type": "size", "cols": 120, "rows": 40}))
         self.assertEqual(parts[1], ENTER)                              # from the last enter, nothing before
         self.assertEqual(json.loads(parts[2])["cols"], 100)
-        self.assertEqual(b"".join(p for p in parts if isinstance(p, bytes)), termframe.last_frame(data)[at:])
+        self.assertEqual(b"".join(p for p in parts if isinstance(p, bytes)), last_frame(data)[at:])
         # not cut (the whole session is in the ring): all of it, as before
         short = b"$ claude\r\n" + ENTER + f2 + EXIT
-        self.assertEqual(termframe.view_parts(short, [], cut_ring=False), [termframe.last_frame(short)])
+        self.assertEqual(termframe.view_parts(short, [], cut_ring=False), [last_frame(short)])
 
 
 class Prelude(unittest.TestCase):

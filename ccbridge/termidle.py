@@ -297,8 +297,8 @@ class _Repo:
 
 
 class Watcher:
-    def __init__(self, run=None, clock=time.time, mono=time.monotonic, panes=running_panes, work=Work):
-        self.run, self.clock, self.mono, self.panes, self.work = run or termnotify.send, clock, mono, panes, work
+    def __init__(self, run=None, clock=time.time, mono=time.monotonic):
+        self.run, self.clock, self.mono, self.work = run or termnotify.send, clock, mono, Work
         self.started, self.next = clock(), float("-inf")
         self.repos, self.clear = {}, {}    # identity -> _Repo; pane dir -> the hook record its background was clear at
         self.turns = None                  # {(pane, turn's time): when last seen}; no repo key: a rename changes it
@@ -379,7 +379,7 @@ class Watcher:
         self.next = now + EVERY
         on = termnotify.enabled("term_notify", "term_notify_idle")
         live = [(d, rec, termwait._json(os.path.join(d, "activity.json")), identity(rec["repo"]))
-                for d, rec in self.panes()]
+                for d, rec in running_panes()]
         new = self._new_turns(live, now)
         found, read = {}, []
         for d, rec, act, who in live:

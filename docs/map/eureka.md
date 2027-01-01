@@ -198,7 +198,7 @@ words; siblings count inside it; the refusal names chain, count, limit), `next_a
 - `wiring_blocker` = newest open `worktree: False` task of the checkout;
 - `leftover_wiring` = `orch_finish.is_wired` files with no such task.
 - Waiting marker <home>/eureka/pane_wait/<hash>.json {repo, task ("" = leftover), since};
-- the scheduler's round (`eureka_sched`) opens once neither holds (`retry_waiting`: direct callers);
+- the scheduler's round (`eureka_sched`) opens once neither holds;
 - it and `wiring_items` (the Factory's `req:wiring`) drop a marker whose repo is gone or has no open REQ.
 - Never edits wiring.
 - Tests: `tests/test_eureka_pane.py` (`PaneGuardRound2`), `test_eureka_tasks.py`, `test_eureka_watch.py`.
@@ -234,7 +234,7 @@ words; siblings count inside it; the refusal names chain, count, limit), `next_a
   (`termrestore.status()` held, hold window or waiting -> `pane restore (<why>)`);
 - a first open and `eureka open` do not wait for restore.
 - Wiring: the first owner past those checks gets the repo's one marker (`ensure_open`), nobody opens;
-- once the wiring is gone the marked Eurekas open through the same checks (the round, not `retry_waiting`, decides; a marker whose owner has no open REQ is dropped).
+- once the wiring is gone the marked Eurekas open through the same checks (the round decides; a marker whose owner has no open REQ is dropped).
 - One `logs.write` line per (repo, owner) reason kind change (`memory`, `memory: could not look`, the limit text; <home>/eureka/sched.json), not per tick.
 - Owners count only once `eureka_ids.gate_ready()`;
 - until then every REQ is the shared Eureka's.

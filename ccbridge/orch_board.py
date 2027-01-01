@@ -19,13 +19,13 @@ def named(tid, tail=False):  # CLI lines: `P5 · T3 · <id>` keeps `<id>: ...` p
 
 
 # --- board / tick --------------------------------------------------------------------------------
-def verifying(s, now=None):
+def verifying(s):
     """Candidates beacon's verify may still check (a verify, proposed < verify_timeout + margin ago): not ours yet."""
     try:
         window = float(s.get("verify_timeout")) + ledgerio.verify_margin()
     except (TypeError, ValueError):
         window = ledgerio.BEACON_VERIFY_TIMEOUT + ledgerio.verify_margin()
-    now = time.time() if now is None else now
+    now = time.time()
     return [p for p in s.get("pending") or () if p.get("verify_cmd")
             and isinstance(p.get("pending_ts"), (int, float)) and now - p["pending_ts"] < window]
 

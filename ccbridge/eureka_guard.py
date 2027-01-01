@@ -9,7 +9,7 @@ settings); the pane must never see that. Both orders hold ONE flock (`guard_lock
 their git toplevel, as repo delete compares folders. The pane waits while an open checkout-mode task is on its
 checkout, or while the checkout is wired with no such task (`orch_finish.is_wired`: a teardown that failed, a bare
 `ccbridge beacon --cwd` job, a pre-wired checkout): marker <home>/eureka/pane_wait/<hash>.json {repo, task ("" =
-leftover wiring), since}, the Factory's `req:wiring` items, and tick (`reap` -> `retry_waiting`) opens it once
+leftover wiring), since}, the Factory's `req:wiring` items, and tick (`reap` -> `eureka_sched`) opens it once
 neither holds. A marker whose repo has no open REQ any more is dropped. Wiring is never edited or removed here, no
 Claude Code prompt is answered. Lock order: this lock, a task's own flock; never the start lock under it."""
 import contextlib
@@ -211,11 +211,6 @@ def clear_waiting(real, pid=7) -> None:
         pass
 
 
-def waiting_panes() -> list:
-    """[(real repo, task id or "")] of every pane that waits (malformed markers skipped)."""
-    return [(real, tid) for real, tid, _pid in waiting_pids()]
-
-
 def waiting_pids(strict=False) -> list:
     """[(real repo, task id or "", pid)] of every Eureka that waits (malformed markers skipped). Config `store` on: the rows
     (`eureka_docs`); a store that is away: none, so none is opened (`strict`: raises)."""
@@ -248,27 +243,6 @@ def _stale(real) -> str:
     if not os.path.isdir(real):
         return f"{real} is gone"
     return "" if has_open_req(real) else "no open REQ"
-
-
-def retry_waiting(cfg) -> list:
-    """Open every waiting pane whose checkout neither holds an open checkout-mode task nor is wired (tick). -> lines."""
-    from . import eureka_pane
-    lines = []
-    for real, tid, pid in waiting_pids():
-        name = (os.path.basename(real) or real) + ("" if pid == 7 else f" ({pid})")
-        gone = _stale(real)
-        if gone:
-            clear_waiting(real, pid)
-            lines.append(f"Eureka pane of {name}: no longer waits ({gone})")
-            continue
-        if wait_reason(real) is not None:
-            continue
-        was = f"task {tid} ended or moved" if tid else "the leftover wiring is gone"
-        try:
-            lines.append(f"Eureka pane of {name}: {eureka_pane.ensure_open(cfg, real, pid)} ({was})")
-        except eureka_pane.PaneError as e:
-            lines.append(f"Eureka pane of {name}: not opened: {e}")
-    return lines
 
 
 def wiring_items() -> list:

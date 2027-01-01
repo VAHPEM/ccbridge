@@ -18,7 +18,7 @@ Stop, pause, restart recovery, processes and the machine.
 - restart recovery facts (`termrestore`, `recover`): `boot_ts` (`btime` of `/proc/stat`, the first one of a boot; cached 60 s; None = could not look), `read` /
   `update` / `same_boot(a, b)` (two boot times < 60 s apart are one boot; every identity check in `termrestore`,
   `recover`, `mergeq_yield`, `record_boot` uses it, never `==`), `record_boot` (`<home>/boot.json` under `boot.lock`, `jobs.write_json`, last 5 `boots`), `net_ok` (DNS of the API host only),
-  `suite_running` (None = `ps` failed), `loop_guard` (G1: boot gap, `clean_stop.json`; unreadable = no information), `memory_ok` (G2: `/proc/meminfo`; None = wait);
+  `loop_guard` (G1: boot gap, `clean_stop.json`; unreadable = no information), `memory_ok` (G2: `/proc/meminfo`; None = wait);
 - tests `tests/test_bootinfo.py`
 
 ## `ccbridge/procenv.py`

@@ -156,7 +156,7 @@ def test_askq_task_ask_ve_is_the_same_list(w):  # noqa: F811
     assert t.data["needs_ve"]["question"] == "Which port?"
     said = t.ask_ve("Push it?")
     assert "Q2" in said[0] and first in said[0]                        # beside the first, which stays
-    assert [(e["id"], e["plan"], e["task"], e["text"]) for e in askq.open_for("ve")] == [
+    assert [(e["id"], e["plan"], e["task"], e["text"]) for e in [e for e in askq.every() if e["state"] == askq.OPEN and askq.person_of(e) == "ve"]] == [
         ("Q1", p.id, t.id, "Which port?"), ("Q2", p.id, t.id, "Push it?")]
     assert t.ask_ve("Push it?")[0].count("in the queue already") == 1 and len(askq.every()) == 2
     assert [a["id"] for a in t.data["needs_ve"]["asks"]] == ["Q1", "Q2"]
@@ -241,7 +241,7 @@ def test_askq_given_plan_keeps_every_question(w, monkeypatch, capsys):  # noqa: 
                                ("Which port?", "answered", "Port 2")]
     of = {e["text"]: e for e in askq.every()}
     assert [o["label"] for o in of["Delete it?"]["options"]] == ["Yes", "No"] and of["Delete it?"]["parks"] == "the merge"
-    assert u.data["needs_ve"]["answered"] is True and len(askq.open_for("ana")) == 3
+    assert u.data["needs_ve"]["answered"] is True and len([e for e in askq.every() if e["state"] == askq.OPEN and askq.person_of(e) == "ana"]) == 3
     p.update(owner="ana:repoA/p1")
     assert [e["text"] for e in askq.untaken("ana:repoA/p1")] == ["Which port?"]
 

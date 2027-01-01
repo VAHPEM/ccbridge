@@ -14,7 +14,7 @@ from unittest import mock
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "tests"))
-from ccbridge import jobs, termdelete, termguard, termlaunch, termrepos, termrename  # noqa: E402
+from ccbridge import jobs, termdelete, termguard, termlaunch, termrepos, termsess, termrename  # noqa: E402
 from test_repo_delete import DeleteBase  # noqa: E402
 
 CHILD = r"""
@@ -157,7 +157,7 @@ class TestRepoDeleteKilled(DeleteBase):
     def test_repo_delete_killed_after_move_finished_later(self):
         key = termrepos.pane_keys(self.path)[0]
         sid, _ = termlaunch.session_for(self.path, 1)
-        d = termrepos.pane_dir_path(key, 1)
+        d = termsess.pane_path(key, 1)
         d.mkdir(parents=True, exist_ok=True)
         (d / "state.json").write_text(json.dumps({"state": "exited", "repo": self.path}))
         p = subprocess.run([sys.executable, "-c", CHILD, str(ROOT), self.path, str(self.trash)],
@@ -177,7 +177,7 @@ class TestRepoDeleteKilled(DeleteBase):
 
     def test_repo_delete_killed_before_move_rolled_back(self):
         termlaunch._write_json(termrepos.term_dir() / "sessions.json", {f"{self.path}#1": "sid-a"})
-        d = termrepos.pane_dir_path(termrepos.pane_keys(self.path)[0], 1)
+        d = termsess.pane_path(termrepos.pane_keys(self.path)[0], 1)
         d.mkdir(parents=True)
         kept = termdelete._set_aside(self.path, "new-repository", set())
         termrepos.set_status(self.path, state="deleting", pid=999999, path=self.path, kept=str(kept),
@@ -260,7 +260,7 @@ class TestRepoDeleteSetAsideFailure(DeleteBase):
     """Review: a set-aside that fails half-way puts back what it moved (the folder stays, nothing is lost)."""
     def test_repo_delete_set_aside_failure_restored(self):
         key = termrepos.pane_keys(self.path)[0]
-        dirs = [termrepos.pane_dir_path(key, p) for p in (0, 1)]
+        dirs = [termsess.pane_path(key, p) for p in (0, 1)]
         for d in dirs:
             d.mkdir(parents=True)
         real_rename, n = os.rename, []

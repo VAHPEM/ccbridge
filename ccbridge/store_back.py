@@ -35,10 +35,10 @@ def rows(r):
     return out
 
 
-def imports(r, source=HOME):
+def imports(r):
     """{path: the newest `imports` row}, also of the paths that are gone."""
     return {x["path"]: x for x in r.all("SELECT DISTINCT ON (path) path, rev, sha256, bytes, rows, target FROM imports WHERE source = %(s)s ORDER BY path, rev DESC",
-                                        {"s": source})}
+                                        {"s": HOME})}
 
 
 def halves():

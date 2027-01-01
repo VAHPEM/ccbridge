@@ -41,7 +41,6 @@ PANE = "ov"
 MAX_AGE_MIN = 240
 FUTURE_SLACK = 300                # seconds a turn's timestamp may lie ahead of this clock
 KEEP = 500
-PREFIX = "Ve via Overview: "
 _SPANS = re.compile(r"<(system-reminder|task-notification)>.*?(</\1>|\Z)", re.S)
 _SKIP = ("<command-", "<local-command", "<bash-")
 _QUOTES = (re.compile(r'(?<!\w)"([^"]+)"(?!\w)'), re.compile(r"(?<!\w)'([^']+)'(?!\w)"),   # quote pairs Ve typed
@@ -85,12 +84,6 @@ def _epoch(ts):
     except ValueError:
         return None
     return t.timestamp() if t.tzinfo else None
-
-
-def typed_text(e):
-    """One transcript entry -> the text Ve typed in it (spans removed, normalised), or None when it is no typed turn."""
-    raw = _typed(e)
-    return None if raw is None else norm(raw)
 
 
 def _typed(e):
@@ -167,9 +160,9 @@ def turns(path):
     return out
 
 
-def max_age_min(cfg=None):
+def max_age_min():
     try:
-        v = (config.load() if cfg is None else cfg).get("overview_relay_max_age_min", MAX_AGE_MIN)
+        v = config.load().get("overview_relay_max_age_min", MAX_AGE_MIN)
     except Exception:  # noqa: BLE001 - an unreadable config: the default
         v = MAX_AGE_MIN
     return v if type(v) in (int, float) and 0 < v <= 7 * 24 * 60 else MAX_AGE_MIN
@@ -404,10 +397,10 @@ def marked(m):
         return False
 
 
-def priority_words(ve_words, now=None):
+def priority_words(ve_words):
     """`plan priority` from the Overview pane: the words must pass steps 2-4. -> why refused, or "" (other callers:
     always "")."""
     if not _caller():
         return ""
-    ok, why, _fresh = words(ve_words, now)
+    ok, why, _fresh = words(ve_words)
     return "" if ok else why

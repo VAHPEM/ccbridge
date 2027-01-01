@@ -18,7 +18,7 @@ Repositories and projects: ids, clones, adding, renaming, deleting.
 - `worktree_refusal(real, what)` (other git worktrees: rename and delete, R3 F4);
 - `_finish_stale()` (`termdelete.finish_stale` at the top of `extra_repos` and `create`, never raises);
 - `_log_to(file, line)` (`rename.log`, `delete.log`);
-- `pane_keys` (sha256(real path)[:12] and the real path), `pane_dir_path` (= `termsess.pane_dir` without creating it), `from_pane`, `helper_env` (no kill tag / host tag / token / pane var).
+- `pane_keys` (sha256(real path)[:12] and the real path), `from_pane`, `helper_env` (no kill tag / host tag / token / pane var).
 - Rename status (N2): `term/rename_status.json` keyed by real path, `put_status` (caller holds the flock) / `set_status`;
 - `rename_status(path)`: renaming | renamed | failed | partial + reason, a "renaming" whose owner is dead (`termguard.owner_alive`: pid + start time) reads as failed ("died mid-rename"), a "renamed"
   older than `STATUS_KEEP` (1 day) is dropped;
@@ -70,7 +70,7 @@ Repositories and projects: ids, clones, adding, renaming, deleting.
 - `path_refusal(real)` (those, `/`, `$HOME` and its ancestors, `os.path.ismount`);
 - `folder_ident` (`O_DIRECTORY|O_NOFOLLOW` + fstat), `same_folder(real, want)`.
 - `owner_fields()` (pid, `pstart` = `jobs.proc_start`, cached for this process, uuid token), `owner_alive(rec)` (pid alive and, when recorded and ps can tell, the same start time).
-- `listable(path)` (existing directory and not `never_listed`: the Terminal tab's rule), `unlisted_why`, `repo_key(path)` (sha256 of the real path, 12 hex; `webterm.repo_key` calls it).
+- `listable(path)` (existing directory, not `/`, home or a parent of it: the Terminal tab's rule), `unlisted_why`, `repo_key(path)` (sha256 of the real path, 12 hex; `webterm.repo_key` calls it).
 - Tests `tests/test_repo_delete_r3.py`
 
 ## `ccbridge/termforget.py`

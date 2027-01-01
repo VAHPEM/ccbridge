@@ -16,7 +16,7 @@ def _state():
     return d if isinstance(d, dict) else {}
 
 
-def cmd_update(back=False, say=print, wait=None):
+def cmd_update(back=False):
     """The order goes into the first person's folder: the door is shut meanwhile (`factory_update.asked`)."""
     from . import mergeq_hand
     if not corehome.is_person():
@@ -26,7 +26,7 @@ def cmd_update(back=False, say=print, wait=None):
         raise store.StoreError(f"{p.parent} is not there: this account is no person of the core's")
     jobs.write_json(p, {"op": "back" if back else "update", "n": n})
     os.chmod(p, 0o640)
-    end, step = time.monotonic() + (WAIT if wait is None else wait), None
+    end, step = time.monotonic() + WAIT, None
     while time.monotonic() < end:
         st = _state()
         if st.get("n") == n:
@@ -35,12 +35,12 @@ def cmd_update(back=False, say=print, wait=None):
                 if not said.get("ok"):
                     raise orch_base.OperationFailed(said.get("text") or "the update failed")
                 if st.get("step") != "link":                    # `link`: the core is just starting again with it
-                    say(said.get("text"))
+                    print(said.get("text"))
                     return 0
             if st.get("step") != step:
                 step = st.get("step")
-                say(f"  {step}")
-        elif time.monotonic() > end - (WAIT if wait is None else wait) + 30 and st.get("n") != n:
+                print(f"  {step}")
+        elif time.monotonic() > end - WAIT + 30 and st.get("n") != n:
             raise orch_base.OperationFailed("the core did not take the order: it is down, or this account is not the first person's (`ccbridge factory status`)")
         time.sleep(0.5)
     raise orch_base.OperationFailed("the core has not said how it ended: `ccbridge factory status`")

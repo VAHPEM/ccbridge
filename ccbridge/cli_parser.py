@@ -7,7 +7,7 @@ from .cli_admin import cleanup_args, cmd_config, cmd_doctor
 from .cli_parser_eureka import add_eureka_parsers, add_task_req_args
 from .cli_app import app_parser
 from .cli_autostart import cmd_autostart, cmd_serve
-from .cli_board import add_board_parsers, add_recover_parser, cmd_board, cmd_resources, cmd_tick
+from .cli_board import add_board_parsers, add_recover_parser, cmd_resources
 from .cli_frozen import cmd_refresh_frozen
 from .cli_stray import cmd_stray
 from .cli_term import cmd_term

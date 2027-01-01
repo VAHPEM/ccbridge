@@ -157,11 +157,6 @@ def scratch_repo(real, home, lies=None):
         and not any(related(real, os.path.join(root, n)) for n in SCRATCH_OWN)
 
 
-def never_listed(path):
-    """The Terminal tab never lists `/`, the home folder or a parent of it (identity, like `path_refusal`)."""
-    return isinstance(path, str) and bool(path) and (same(path, os.sep) or inside(_real("~"), path))
-
-
 _HOME = {}      # {"key": expanded home, "at": monotonic time, "ids": set of (dev, ino) of home and its ancestors}
 _SEEN = {}      # path -> (identity of its folder, "ok" | "home") from the last `listable`; path -> key in `_KEYS`
 _KEYS = {}
@@ -186,7 +181,7 @@ def _home_ids():
 
 
 def listable(path):
-    """The Terminal tab lists a repo path: an existing directory that `never_listed` does not exclude.
+    """The Terminal tab lists a repo path: an existing directory that is not `/`, the home folder or a parent of it.
     One `os.stat` of the path (its identity against home's cached ancestor identities: `/`, home, its parents)."""
     if not isinstance(path, str) or not path or "\0" in path:
         return False

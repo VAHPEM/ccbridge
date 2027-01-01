@@ -51,11 +51,11 @@ def _key_pairs(aliases, dest):
     return out
 
 
-def transcript_cwd(path, lines=40):
+def transcript_cwd(path):
     """The working directory a Claude Code transcript records (its first `cwd`), or None."""
     try:
         with open(path, encoding="utf-8", errors="replace") as f:
-            for _, line in zip(range(lines), f):
+            for _, line in zip(range(40), f):
                 try:
                     doc = json.loads(line)
                 except ValueError:

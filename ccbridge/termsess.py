@@ -44,7 +44,6 @@ TERM_WAIT = 5.0                    # stop: then SIGTERM to the host, then (KILL_
 KILL_WAIT = 5.0
 END_WAIT = 5.0                     # start: for a host that recorded its end (it still drains slow clients) to be gone
 OWN_HOME = os.path.realpath(os.path.join(pwd.getpwuid(os.getuid()).pw_dir, ".ccbridge"))   # tests stand in one
-FORBID_VAR = config.FORBID_VAR     # homes (os.pathsep list) refused for pane state: tests/conftest.py (L1)
 _locks = {}
 _locks_guard = threading.Lock()
 

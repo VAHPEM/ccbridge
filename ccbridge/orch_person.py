@@ -46,11 +46,11 @@ def refuse(t, pid=None):
                             f"works for {pid}: only {whose} changes it, or gives the plan away (`ccbridge plan give`); nothing was changed")
 
 
-def item_is_mine(item, pid=None):
+def item_is_mine(item):
     """Does a board item (its `id` or `task` a task's) belong to this person? One that names no task is everybody's."""
     tid = item.get("task") or item.get("id")
     d = orch_owner.data_of(str(tid).split(":")[0]) if tid else {}
-    return not d or mine(tasks.Task(config.tasks_dir() / str(tid).split(":")[0]), pid)
+    return not d or mine(tasks.Task(config.tasks_dir() / str(tid).split(":")[0]))
 
 
 # --- plan give ----------------------------------------------------------------------------------------------------------

@@ -329,11 +329,11 @@ class Host:
             if not (block and self.drain()):
                 time.sleep(0.02)
 
-    def drain(self, rounds=16):
+    def drain(self):
         """Read a bounded amount of pending PTY output (a killed child whose output fills the PTY can stay stuck in
         exit until the master is read). -> True when something was read."""
         got = False
-        for _ in range(rounds):
+        for _ in range(16):
             if self.master is None:
                 break
             try:

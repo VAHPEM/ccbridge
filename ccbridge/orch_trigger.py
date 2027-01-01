@@ -177,13 +177,13 @@ def attribution():
     return f"pane={orch_ident.join(orch_ident.person(), name)}:{'?' if num is None else num}; pane_id={pid}"
 
 
-def capture(t, auto=False, trigger=None):
+def capture(t):
     """Before the continue starts anything: what it will log. -> a Logger (`.log(job, lines)` after the start).
-    No job end (never ran, held, lost without an end time): no trigger, unless one is given (`trigger` = (text,
-    {fields}) or `given(...)`: automatic). A manual continue also claims the job end (`CLAIM`, under the task's
+    No job end (never ran, held, lost without an end time): no trigger, unless one is given (`given(...)`:
+    automatic). A manual continue also claims the job end (`CLAIM`, under the task's
     flock) so the automatic round leaves it alone."""
-    trigger = trigger or getattr(_auto, "given", None)
-    auto = auto or bool(trigger) or getattr(_auto, "on", False)
+    trigger = getattr(_auto, "given", None)
+    auto = bool(trigger) or getattr(_auto, "on", False)
     ended, j = job_end(t), t.last_job
     if j is not None and not auto:
         busy = []
@@ -208,11 +208,11 @@ def capture(t, auto=False, trigger=None):
     return Logger(t, auto, ended, _since(t, ended) if ended is not None else (None, None))
 
 
-def in_flight(claim, now=None):
+def in_flight(claim):
     """An automatic claim whose process is still at work: no result yet, its pid alive, under IN_FLIGHT s old."""
     if claim.get("manual") or "result" in claim:
         return False
-    if (time.time() if now is None else now) - float(claim.get("ts") or 0) > IN_FLIGHT:
+    if time.time() - float(claim.get("ts") or 0) > IN_FLIGHT:
         return False
     try:
         proctree.probe(int(claim.get("pid") or 0))

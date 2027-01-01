@@ -44,7 +44,7 @@ The PostgreSQL store.
 - `finish_rename`: rows and tasks of a renamed repository.
 - `looking` (around a poll, by `names.looking`): stamp and plan states asked once;
 - `works`: the tasks of several plans in one question;
-- `open_docs`: every open task, for `termwait.waiting_work`.
+- `open_docs`: every open task, for `termwait.waiting_events`.
 - Tests `tests/test_store_names.py`, `tests/test_store_panes.py`
 
 ## `ccbridge/store_eureka.py`

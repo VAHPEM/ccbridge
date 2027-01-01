@@ -146,11 +146,11 @@ class Box:
     """What one box shows: `read` / `write` paths, `trees` (working trees: their git is read-only), `hide` (folders inside `write` that
     stay empty), `files` ({path inside: text}), `at` ([(outside, inside)] read-only binds to another place), `links` ({path: target})."""
 
-    def __init__(self, cfg, read=(), write=(), trees=(), hide=(), files=None, at=(), symlinks=None, sockets=(), tool_paths=None, strict=False,
+    def __init__(self, cfg, read=(), write=(), trees=(), hide=(), at=(), sockets=(), tool_paths=None, strict=False,
                  pids=False):
         self.tools = list(tools(cfg) if tool_paths is None else tool_paths)
         self.read, self.write, self.trees, self.hide = list(read), list(write), list(trees), list(hide)
-        self.files, self.at, self.symlinks = dict(files or {}), list(at), dict(symlinks or {})
+        self.files, self.at, self.symlinks = {}, list(at), {}
         self.sockets, self.strict = list(sockets), strict       # strict: a REQ run, today's limits on top (`reqbg_bwrap`)
         self.pids = pids        # a pid namespace of its own: the kernel ends every process with the box, detached ones too (`ended`)
 

@@ -18,9 +18,6 @@ from .orch_reqs import link_task  # noqa: F401 - a REQ's record; re-exported for
 
 SETTLED_EXTRA = ("inconclusive",)    # beacon's problem status on budget exhaustion: settled (not done) for finish
 WAITING = "waiting_req"
-NOPANE_AFTER = 300                   # s without an Eureka pane while a REQ is open -> req:nopane (Factory)
-UNTAKEN_AFTER = 300                  # s submitted, its Eureka pane running (and not busy with a REQ) -> req:untaken
-GOAL_FRESH = 86400                   # s: a locked goal is announced (goal:locked) for a day at most
 BUDGET_KEYS = ("experiment_mode", "budget_sessions", "budget_usd", "budget_tokens")
 
 
@@ -360,6 +357,4 @@ def reap_panes(cfg) -> list:
     except Exception as e:  # noqa: BLE001 - a pane problem must not stop tick from starting tasks
         return [f"eureka: reap failed: {type(e).__name__}: {e}"]
 
-from .orch_reqitems import (  # noqa: E402,F401 - watch / board items; moved, re-exported (tests patch `orch_reqtasks.X`)
-    GOAL_FRESH, NOPANE_AFTER, UNTAKEN_AFTER, _age, _done_line, _goal_items, _next_step, _q, _waiting, eureka_items,
-    nopane_reqs, pane_alive)
+from .orch_reqitems import UNTAKEN_AFTER, _age, _next_step, _q, _waiting, eureka_items, nopane_reqs, pane_alive  # noqa: E402,F401 - watch / board items; moved, re-exported (tests patch `orch_reqtasks.X`)

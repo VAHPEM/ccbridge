@@ -113,7 +113,6 @@ def test_pgstore_off_no_other_module_uses_the_store():
         "boardvouch.py",
         "brake_people.py",
         "card_slot.py",
-        "cli.py",
         "cli_admin.py",
         "cli_log.py",
         "cli_parser.py",

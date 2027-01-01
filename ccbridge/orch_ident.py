@@ -324,11 +324,11 @@ def pane_of_dir(d, pid=None):
     return None
 
 
-def live_panes(pid=None):
+def live_panes():
     """{identity: repo realpath} of every live pane host's pane 1-7 (a glob of pane states, no `ps`)."""
     out = {}
     for d, _tag, _start in orch_base._known_pane_hosts().values():
-        hit = pane_of_dir(d, pid)
+        hit = pane_of_dir(d)
         if hit:
             out[hit[0]] = hit[1]
     return out

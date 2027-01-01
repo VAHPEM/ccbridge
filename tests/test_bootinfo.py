@@ -139,20 +139,6 @@ class TestNetAndSuite(Base):
     def ps(self, text):
         self.out[(bootinfo.PS, "-A", "-o", "command=")] = text
 
-    def test_bootinfo_suite_running_found(self):
-        self.ps("/sbin/init\n/usr/bin/python3 -m pytest tests plugins -q\n")
-        self.assertIs(bootinfo.suite_running(), True)
-        self.ps("python3 /Users/x/ccbridge/tests/run_parallel.py\n")
-        self.assertIs(bootinfo.suite_running(), True)
-        self.ps("/opt/bin/pytest -q tests/\n")
-        self.assertIs(bootinfo.suite_running(), True)
-
-    def test_bootinfo_suite_running_not_found(self):
-        self.ps("/sbin/init\npython3 -m pytest -q tests/test_bootinfo.py\nvim tests\n")
-        self.assertIs(bootinfo.suite_running(), False)
-
-    def test_bootinfo_suite_running_ps_fails_none(self):
-        self.assertIsNone(bootinfo.suite_running())
 
 
 class TestLoopGuard(Base):

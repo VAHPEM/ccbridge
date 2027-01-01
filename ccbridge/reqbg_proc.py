@@ -49,8 +49,8 @@ def homes(home=None):
     return sorted({x for h in hs for x in _both(h)})
 
 
-def gate_file(home=None):
-    return Path(home or config.home()) / GATE
+def gate_file():
+    return Path(config.home()) / GATE
 
 
 def confined():
@@ -76,9 +76,9 @@ def preflight(home=None):
         raise RuntimeError(why)
 
 
-def make_gate(home=None):
+def make_gate():
     """The (empty) gate file in the home, made before a run starts (by the wrapper: outside the sandbox)."""
-    g = gate_file(home)
+    g = gate_file()
     g.parent.mkdir(parents=True, exist_ok=True)
     if not g.exists():
         g.touch()

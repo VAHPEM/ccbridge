@@ -131,7 +131,6 @@
     }
     // ---- shared by the parts after this one: pane lookups, the clipboard
     function alive(p) { return !p.dead && p.gen === S.gen; }
-    function claudePanes() { return S.panes.filter((p) => p.def.kind === "claude"); }
     function paneBy(n) { return S.panes.find((p) => p.def.pane === n) || null; }
     /** Copy a text to the clipboard (never typed into a pane); the button says "Copied" once it worked. */
     function copyText(text, btn) {

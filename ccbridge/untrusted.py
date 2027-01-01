@@ -15,7 +15,7 @@ import subprocess
 import sys
 
 from . import ext, labcheck
-from .ext import MastRefused, MastUnavailable  # noqa: F401  (MastRefused: the one class every refusal shares)
+from .ext import MastRefused  # noqa: F401  (MastRefused: the one class every refusal shares)
 
 # Untrusted: `--allow-labhand` (lab tools on hostile samples), a lab hold (`LAB_HOLDS`) or
 # `--untrusted "<what>"` (foreign data: samples, files from a USB drive, downloaded archives, web content to analyse).

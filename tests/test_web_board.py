@@ -43,10 +43,11 @@ BOARD_JS = ["transport.js", "board_base.js", "board_data.js", "board_model.js", 
             "control.js",
             "board_plan.js", "board_dialog.js", "machine_live.js", "home_model.js", "home.js", "board.js"]
 BOARD_JS.insert(1, "redraw.js")        # before every file that draws
+BOARD_JS.insert(1, "newversion.js")    # the "new version" line, right after the way to the board
 # the Terminal tab's parts in load order: board.js loads term.js on the tab's first visit, which loads these
 # add-ons among BOARD_JS: listed and small like the board's files, but the board boots without them (board.js uses
 # window.ccbControl only when present): control.js is the header's Stop all / Restart all on every tab
-ADDON_JS = ["accounts.js", "control_people.js", "control.js", "machine_live.js", "home_model.js", "approvals.js", "home.js"]
+ADDON_JS = ["newversion.js", "accounts.js", "control_people.js", "control.js", "machine_live.js", "home_model.js", "approvals.js", "home.js"]
 BOARD_JS.insert(BOARD_JS.index("home.js"), "approvals.js")
 TERM_PARTS = ["term_base.js", "term_select.js", "term_core.js", "term_menu.js", "term_accounts.js", "term_repos.js", "term_top.js", "term_conn.js", "term_keys.js",
               "term_pace.js", "term_card.js", "term_poll.js", "term_keep.js"]

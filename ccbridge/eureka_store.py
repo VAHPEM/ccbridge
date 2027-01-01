@@ -18,7 +18,7 @@ import re
 from pathlib import Path
 
 from . import config, corehome, jobs, store_freeze
-from .eureka_rule import METHODS, RULE_KEYS, check_rule, rule_defaults  # noqa: F401 - the pure rule schema
+from .eureka_rule import METHODS, check_rule, rule_defaults  # noqa: F401 - the pure rule schema
 from .orch_base import OrchestratorError
 
 OPEN = ("submitted", "working", "input_required")
@@ -29,11 +29,8 @@ TRANSITIONS = {
     "input_required": ("working", "completed", "failed", "canceled"),
 }
 ACTORS = ("factory", "eureka", "ccbridge")
-GOAL_STATES = ("drafting", "locked", "superseded")
-FORBID_VAR = config.FORBID_VAR     # the suite's real homes (tests/conftest.py): never written here
 _PREFIX = {"goal": "G", "req": "REQ", "idea": "I"}
 _SUBDIR = {"goal": "goals", "req": "reqs", "idea": "ideas"}
-IDEA_STATES = ("parked", "promoted", "dropped")
 
 
 def on():
@@ -79,10 +76,6 @@ def idea_dir(iid) -> Path:
 
 def sha256_text(text) -> str:
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
-
-
-def sha256_file(path) -> str:
-    return hashlib.sha256(Path(path).read_bytes()).hexdigest()
 
 
 # --- ids ----------------------------------------------------------------------------------------
@@ -416,9 +409,9 @@ def observe(rid, line):
         _append(req_dir(rid) / "observations.jsonl", line)
 
 
-def observations(rids, most=None) -> dict:
-    """Store on: {REQ id: [its lines, oldest first, the newest `most`]}, in one question."""
-    return _st().notes(rids, most)
+def observations(rids) -> dict:
+    """Store on: {REQ id: [its lines, oldest first]}, in one question."""
+    return _st().notes(rids)
 
 
 def files(rid) -> list:

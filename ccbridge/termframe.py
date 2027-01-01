@@ -2,7 +2,7 @@
 
 Claude Code draws its whole UI on the alternate screen; on a clean exit (SIGTERM at a system shutdown, /exit) it leaves
 it (`ESC[?1049l`, restoring the empty main screen) and turns its input modes off. Replayed faithfully, the page of a
-stopped pane then ends on that empty screen. `last_frame(data)` is applied only where a stopped pane's stored replay
+stopped pane then ends on that empty screen. `_cut(data)` is applied only where a stopped pane's stored replay
 is sent to a page (`webterm.bridge`); the replay itself, a running pane's stream and the prelude a restart hands to the
 new host stay untouched. The stream is untrusted: matched as bytes, never parsed as numbers; it never raises.
 
@@ -56,7 +56,8 @@ def _alts(data):
 
 
 def _cut(data):
-    """-> (frame, end): `last_frame(data)` and how many of `data`'s bytes it keeps."""
+    """-> (frame, end): `data` (a stopped pane's replay) up to its last alternate-screen frame when it ends by
+    leaving it, else `data` itself, and how many of `data`'s bytes it keeps."""
     try:
         enter, leave = _alts(data)
         if leave < 0 or leave < enter or not _CONTROL.match(data, leave):
@@ -64,12 +65,6 @@ def _cut(data):
         return bytes(data[:leave]) + INPUT_OFF, leave
     except (TypeError, ValueError, RecursionError):
         return data, len(data or b"")
-
-
-def last_frame(data):
-    """`data` (a stopped pane's replay, bytes) ending on its last alternate-screen frame when it ends by leaving
-    it; else `data` itself, unchanged."""
-    return _cut(data)[0]
 
 
 def _clamp(v, default):
@@ -195,7 +190,7 @@ def sizes_of(doc):
 
 
 def view_parts(data, sizes, cut_ring=False):
-    """A stopped pane's replay `data` with its `sizes` -> [str (a size text frame) | bytes, ...]: `last_frame`, from
+    """A stopped pane's replay `data` with its `sizes` -> [str (a size text frame) | bytes, ...]: `_cut`, from
     the last alternate-screen enter when `cut_ring` (the ring overflowed) and the frame ends on that screen."""
     frame, end = _cut(data)
     start = 0

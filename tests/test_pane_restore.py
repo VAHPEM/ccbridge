@@ -28,7 +28,7 @@ class Stop(Exception):
 
 
 class FakeBoot:
-    """bootinfo's contract (W1-T1): boot_ts, read, update, suite_running, loop_guard, memory_ok, record_boot."""
+    """bootinfo's contract (W1-T1): boot_ts, read, update, loop_guard, memory_ok, record_boot."""
 
     def __init__(self, home):
         self.p, self.bt = Path(home) / "boot.json", BOOT
@@ -49,9 +49,6 @@ class FakeBoot:
         d = d if out is None else out
         self.p.write_text(json.dumps(d))
         return d
-
-    def suite_running(self):
-        return self.suite
 
     def loop_guard(self, cfg):
         return self.loop
@@ -637,7 +634,6 @@ def test_pane_restore_guard_real_bootinfo(env, monkeypatch, clean):
     monkeypatch.setattr(bootinfo, "boot_ts", lambda: BOOT)
     monkeypatch.setattr(bootinfo, "loop_guard", lambda cfg: (False, "normal"))
     monkeypatch.setattr(bootinfo, "memory_ok", lambda cfg: (True, "plenty"))
-    monkeypatch.setattr(bootinfo, "suite_running", lambda: False)
     if clean != "unlisted":
         bootinfo.record_boot(BOOT, clean)
     rp = repo(env)

@@ -24,15 +24,15 @@ RESERVED = ("postgres", "template0", "template1", "factory_owner", "all", "none"
             "samegroup", "user", store_schema_door.ROLE) + store_schema.LOGINS
 
 
-def verifier(password, salt=None, rounds=4096):
+def verifier(password, salt=None):
     """The SCRAM-SHA-256 verifier PostgreSQL keeps for a password (RFC 5803): made here, so the password itself is in no statement
     and no server log. `password`: ASCII (ours are hex)."""
     salt = salt or secrets.token_bytes(16)
-    salted = hashlib.pbkdf2_hmac("sha256", password.encode("ascii"), salt, rounds)
+    salted = hashlib.pbkdf2_hmac("sha256", password.encode("ascii"), salt, 4096)
     stored = hashlib.sha256(hmac.new(salted, b"Client Key", "sha256").digest()).digest()
     server = hmac.new(salted, b"Server Key", "sha256").digest()
     b64 = [base64.b64encode(x).decode("ascii") for x in (salt, stored, server)]
-    return f"SCRAM-SHA-256${rounds}:{b64[0]}${b64[1]}:{b64[2]}"
+    return f"SCRAM-SHA-256$4096:{b64[0]}${b64[1]}:{b64[2]}"
 
 
 def statements(block):

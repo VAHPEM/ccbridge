@@ -263,8 +263,8 @@ def _dicts(v, most=20):
     return [x for x in v if isinstance(x, dict)][:most] if isinstance(v, list) else []
 
 
-def _strs(v, most=20):
-    return [_cut(x) for x in v if _text(x)][:most] if isinstance(v, list) else []
+def _strs(v):
+    return [_cut(x) for x in v if _text(x)][:20] if isinstance(v, list) else []
 
 
 def _rule(d, rule):

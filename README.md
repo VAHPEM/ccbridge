@@ -26,7 +26,7 @@ never calls the Anthropic API, and the runner strips `ANTHROPIC_API_KEY`, `ANTHR
 the subscription login, unless the orchestrator bills a worker job or an Eureka pane to the API (config
 `api_billing`, `--billing api`; the key is where `ccbridge apikey set` put it.
 A relay beside the job's runner uses it and the worker never gets it; in an Eureka pane Claude Code reads
-it itself; never through an env, never orchestrator panes or untrusted work; `ccbridge/billing.py`). What beacon's lighthouse / decider / classifier would have done reaches the
+it itself; never through an env, never orchestrator panes or untrusted work). What beacon's lighthouse / decider / classifier would have done reaches the
 orchestrator instead: questions to answer, candidates to verify, and stalls where it adds the next lead.
 
 ## Tasks (the normal path)
@@ -76,10 +76,8 @@ ccbridge board                    # every task and job, and what needs the orche
   meanwhile, and never turns a sub-step of an existing problem into a problem (that is an `add_node`).
   Tasks start with `problem_approval=human`, so a proposal waits as `proposed` until the orchestrator
   reviews it: `ccbridge problems` lists them with their rationale, `accept` makes one part of the run,
-  `reject` turns it down (`--why` of at least 8 characters, beacon's `MIN_REASON`, checked before
-  beacon is called). Both go through beacon's `accept_problem` as actor `orchestrator` and are logged in
-  `decisions.md`. `board` counts them (`p`), they are listed under NEEDS YOU, `tick --wait` returns when
-  a new one appears (one already undecided when the tick began is listed, not woken on), and `task continue` / `task finish` refuse while only proposed problems are left.
+  `reject` turns it down (`--why` of at least 8 characters). Both are logged in `decisions.md`. `board` counts them (`p`) and lists
+  them under NEEDS YOU, and `task continue` / `task finish` refuse while only proposed problems are left.
   `--set problem_approval=auto` of your own opens them at once instead.
 - **A new round: findings become new problems.** When an independent review finds defects in work
   beacon already accepted, reopening the old problems is not enough: their verify commands already pass
@@ -87,31 +85,12 @@ ccbridge board                    # every task and job, and what needs the orche
   problem with a verify that fails today: findings -> `ccbridge problem add TASK TITLE --rationale TEXT
   --verify CMD --why WHY` (one per finding) -> `ccbridge task continue TASK --note "round 2: P4-P6 are
   the review's findings"`. `ccbridge review new TASK` / `ccbridge review apply TASK --review REVIEW` do
-  this loop in two commands (the findings contract and every step: docs/ARCHITECTURE.md "Review loop"). `problem add` (a task or a plan) first runs CMD once on the current code, the
-  way beacon will run it: through `/bin/sh -c`, from the run's own working directory (asked from the
-  run: beacon's `Ledger.workdir()`, set at beacon init; for a task that is its worktree or the checkout,
-  for an adopted plan wherever the run was initialised, not the directory `plan new` ran in),
-  `BEACON_CANDIDATE` empty, limited by the run's `verify_timeout`, in its own process group (killed on
-  timeout), with the environment beacon's verify gets. For a task that is the worker's (beacon's MCP
-  server runs the verify): the runner's environment without ccbridge on `PYTHONPATH` and without API
-  keys, plus `BEACON_RUN` / `BEACON_WATCHDOG=1` (beacon watch) and the MCP config's `PYTHONPATH` =
-  beacon_home, `BEACON_API_KEY` / `BEACON_API_KEY_FILE` empty, `BEACON_API_URL`; whatever Claude Code
-  itself adds to an MCP server's environment is not reproduced. For a plan it is ledgerio's helper's
-  (`plan propose` runs the verify there): ccbridge's environment with `PYTHONPATH` = beacon_home, without API
-  keys, a Terminal pane's variables or a parent Claude Code session's.
-  Exit 0 is refused and nothing is added ("this verify already
-  passes on the current code: it cannot tell done from not done"; `--allow-passing` when that is
-  intended); a timeout counts as not passing and is reported with its output so far (beacon would time
-  it out too: make it faster or raise `ccbridge config TASK verify_timeout=`). The output names the
-  directory it ran in and the tail of its output. A title beacon would take for an existing problem
-  (beacon's rule: lowercase, only letters and digits compared) is refused before CMD runs. Then one
-  helper call adds the problem as actor `orchestrator`
-  (`propose_problem`; under `problem_approval=human` it comes back `proposed` and is accepted at once,
-  the orchestrator being the approver) and sets its verify (`set_verify_cmd`). If the problem was added
-  but a later step failed, the error says what exists now and prints the command that finishes it.
-  `ccbridge problem set-verify TASK P<n> CMD --why WHY` replaces one problem's verify with the same
-  check (an unknown problem, and a done or abandoned one, which beacon would refuse ("reopen it first"),
-  are refused before CMD runs; beacon's own refusals are shown). Both are logged in `decisions.md` and refused inside a worker.
+  this loop in two commands (the findings contract and every step: docs/ARCHITECTURE.md "Review loop"). `problem add` (a task or a plan)
+  first runs CMD once on the current code, the way beacon will run it (docs/ARCHITECTURE.md "How `problem add` runs a verify").
+  Exit 0 is refused and nothing is added ("this verify already passes on the current code: it cannot tell done from not
+  done"; `--allow-passing` when that is intended); a timeout counts as not passing (make it faster or raise
+  `ccbridge config TASK verify_timeout=`). `ccbridge problem set-verify TASK P<n> CMD --why WHY` replaces one problem's
+  verify with the same check. Both are logged in `decisions.md` and refused inside a worker.
 - A checklist item with `check: worker` instead of `verify:` leaves the command to the worker: it proposes one as a question that starts with `CHECK:`.
   It counts once you take it (`ccbridge problem set-verify TASK P<n> <question id> --proposed --why WHY`) or set another; your own check is never replaced.
 - **The orchestrator's answers** go into beacon's ledger as actor `orchestrator` (beacon's
@@ -125,48 +104,26 @@ ccbridge board                    # every task and job, and what needs the orche
   yes|no` forces it. One job per working tree, always.
 - **Finish.** First checks that a worktree's branch can be merged (the checkout is on the base branch
   with no tracked changes); if not, it refuses and changes nothing, so the task can be continued or
-  finished again. Then it removes the beacon wiring the task added (never wiring that was there
-  before) and, of beacon's backups, only a `<file>.beacon-bak` that is byte for byte its file (an old
-  beacon leaves such redundant ones). A backup that differs from its file (Ve edited the file during the
-  run) or whose file is gone, a backup that was there before the task, and every `*.beacon-bak.old*`
-  (an older run's backup) may hold the only copy of Ve's content: it is kept, named in the output with
-  the reason ("kept: CLAUDE.md.beacon-bak: differs from CLAUDE.md; it may hold the only copy"), never
-  committed, and a worktree that still holds one, or any `*.beacon-bak*` file even one the repo ignores
-  (`git status` does not show ignored files, but removing a worktree deletes them), is never removed: it is
-  kept with its branch after the merge or with `--no-commit`, and the output names the backups. `task abandon` names kept backups the same way. Then it commits with `git_name`/`git_email` and
-  `commit_trailers` (plus `--trailer`; a trailer the message already holds as a line, ignoring case
-  and spacing, also `Key:value` without a space, is not added again; new ones go into the message's own
-  trailer block when it ends in one, else into a new last paragraph). Paths below the home folder are
-  written `~/` in every message (and in `--no-commit`'s output): the repositories may be public. For a worktree it merges `ccbridge/<id>` into the branch the checkout was on
-  (fast-forward, else a merge commit; a conflict aborts and keeps the branch). In checkout mode,
-  changes that were already in the checkout when the task started are never swept into the task's
-  commit (the task's changes are then left uncommitted). Before anything is torn down, a checkout-mode
-  finish that would commit also refuses (changing nothing) when the checkout is no longer on the branch
-  the task started on, and when a change it would commit was made after the task's last job ended (its
-  mtime or its ctime, or for a deleted file its directory's, is later than the job's end: the worker had
-  stopped, so it is Ve's or another tool's); it names those files: commit, move or revert them yourself, then
-  finish again. The ctime is set by the kernel on every write, rename, chmod and new file, so a file moved in
-  (`mv`) or restored with its old mtime (`cp -p`, `rsync -a`, `tar x`, `unzip`, `touch -t`) after the job
-  still counts as late. Gaps: an edit Ve makes (or a file Ve moves in) while the job runs cannot be told from
-  the worker's (give the task a worktree), nor one made with the system clock set back; and a chmod or xattr
-  on a worker's file after the job makes the finish refuse it (the safe side).
+  finished again. Then it removes the beacon wiring the task added (never wiring that was there before). A backup
+  (`*.beacon-bak*`) that may hold the only copy of Ve's content is kept, named in the output and never committed, and a
+  worktree that still holds one is never removed; `task abandon` names kept backups the same way. Then it commits with
+  `git_name`/`git_email` and `commit_trailers` (plus `--trailer`; one the message already holds is not added again). Paths
+  below the home folder are written `~/` in every message: the repositories may be public. For a worktree it merges
+  `ccbridge/<id>` into the branch the checkout was on (fast-forward, else a merge commit; a conflict aborts and keeps the
+  branch). In checkout mode, changes that were already in the checkout when the task started are never swept into the task's
+  commit (the task's changes are then left uncommitted). A checkout-mode finish also refuses (changing nothing) when the
+  checkout is no longer on the branch the task started on, and when a change it would commit was made after the task's last
+  job ended (so it is Ve's or another tool's): it names those files; commit, move or revert them yourself, then finish again.
+  An edit Ve makes while the job runs cannot be told from the worker's: give the task a worktree.
   Untracked files other tools drop into a checkout (`finish_exclude`, default `.codex/`, `AGENTS.md`,
-  `.agents/`: Codex and multi-agent tools) are never staged by a finish commit, in either mode, and are
-  named ("not committed (finish_exclude, ...)"); they are left where they are (a worktree holding only
-  such files besides its committed work is still removed after the merge). A tracked file of the same
-  name, or a directory holding a tracked file, is committed as usual. `--no-commit --in COMMIT` (a commit on the base branch) records that the content came there inside that commit, and the board says "merged with ..." instead of "closed without a change". `--no-commit` never creates a commit in either
-  mode, not even a merge commit: in the checkout the changes stay uncommitted; a worktree task is not
-  merged and its symlinked links are removed; when nothing is left to lose (no uncommitted change,
-  tracked or untracked, no commit of the branch's own, as after a read-only review, and no backup in it,
-  ignored or not) the worktree
-  is removed and the branch deleted, otherwise both are kept for Ve (the output says which, with the
-  count of uncommitted changes and commits not yet in the base branch). Nothing is ever pushed.
+  `.agents/`) are never staged by a finish commit; they are named and left where they are.
+  `--no-commit` never creates a commit, not even a merge commit: in the checkout the changes stay uncommitted; a worktree
+  task is not merged, and its worktree and branch are removed only when nothing is left to lose in them, else kept for Ve
+  (the output says which). `--no-commit --in COMMIT` (a commit on the base branch) records that the content came there
+  inside that commit, and the board says "merged with ..." instead of "closed without a change". Nothing is ever pushed.
 - **Continue / abandon.** `task continue` re-creates the worktree's symlinks if they are gone.
-  `--note TEXT` is written to `progress.md` and appended to the next session's system prompt under
-  "# Note from the orchestrator for this session". It is part of the next job's appended prompt, so
-  every session of that job gets it (beacon may rotate sessions within a job, and a rotated session
-  still needs it); jobs after that do not. A queued task gets it when `tick` starts it; retrying
-  `task continue --note` with the same note after a refused start keeps it once.
+  `--note TEXT` is written to `progress.md` and appended to the next job's system prompt under
+  "# Note from the orchestrator for this session"; jobs after that do not get it. A queued task gets it when `tick` starts it.
   `task abandon` stops the job and removes the beacon wiring from the working tree; a worktree and its
   branch stay for inspection.
 - **Main moved and conflicts.** `ccbridge task join-main TASK [--note TEXT]` commits the worker's work on the task's branch,
@@ -185,8 +142,7 @@ ccbridge board                    # every task and job, and what needs the orche
   8+ characters; recorded in the plan and its `decisions.md`) sets the level its tasks (and their
   review tasks) take when scheduled; no plan: normal. Queued tasks and merge-queue entries go high first, one
   level up per `arbiter_aging_min` (30) minutes waited (a low task is high after 60 min), then first come
-  first served inside a level (default `arbiter=priority`; opt-in `arbiter=priority_rr`: equal levels
-  round-robin across owners first; Eureka REQ-38 measured round-robin slower for high work under load).
+  first served inside a level (`arbiter=priority`; `arbiter=priority_rr`: equal levels round-robin across owners first, slower for high work under load in Eureka REQ-38).
   Nothing running is stopped. `board` shows `prio
   high|low` and, on a queued row, who is ahead and when aging lifts it (`behind t... (high); normal -> high in
   12 min`). `arbiter=fifo` restores plain FIFO. `board` shows each task's problems done, open questions (`q`), candidates to verify
@@ -199,27 +155,20 @@ ccbridge board                    # every task and job, and what needs the orche
   `desktop=True`), `utm` (the lab VMs' power control, `labhand.utm`), `kali` (a long job that occupies Kali),
   `ubuntu-desktop` (the Ubuntu machine with its GNOME desktop, labhand host `ubuntu`),
   `desktop` (the user's real screen on this machine: with `--allow-desktop`, below); any other name works the same. The lab's machines are libvirt domains
-  (`virsh`, labhand's `docs/LIBVIRT.md`); the hold of their power control is still called `utm`.
+  (`virsh`, labhand's docs/LIBVIRT.md); the hold of their power control is still called `utm`.
   Free lab mode needs the holds of all three machines, because they share one network: `--hold kali,windows-desktop` gets
   `ubuntu-desktop` added and says so. While such a task runs, no other task gets a lab machine or `utm`, and
   no task or `ccbridge beacon` job with `--allow-labhand` that names no lab hold starts; one that already runs is waited for
   ("waiting for lab tools"). A task with one or
   two of them (any but that pair) gets strict mode, with the reason in `task show`. With config `store` on, a
   resource set up in config `resources` can be shared: `--hold card=8000` takes that much of it, without a number the job takes the whole. More than there is beside a card's model, but not more than the card has, is a time slot if config `card_models` names that model: the job waits until nobody uses the card or its model, the model stops for this job and comes back by itself. Until it is back, a task on `--model local` waits, and a `run --model local` takes the fallback model. The holds are stored in `task.json` and shown by `task show` and `board`.
-  A resource is held by a **live job** of a task that holds it (its runner alive, or a job still
-  starting), never by a lock file: a job that ended however it ended (done, failed, stopped, lost, a
-  killed runner, a reboot) holds nothing, and a job that ended needing the orchestrator holds nothing
-  either (`task continue` takes the resources again). Starting a job (`task new`, `task continue`,
-  `tick`) checks under an exclusive lock on `~/.ccbridge/resources.lock`, so two ccbridge processes
-  never both start a holder of the same resource; if another task's live job holds one, the task is
+  A resource is held by a **live job** of a task that holds it, never by a lock file: a job that ended, however it ended,
+  holds nothing (`task continue` takes the resources again). If another task's live job holds one, the task is
   queued with "waiting for R (held by TASK, job JOB)". The queue goes in the arbiter's order per
-  resource (below; first come, first served among equals): a task starts only when none of its resources is
-  held by a live job **and** no task ahead of it waits for any of them (the first waiter reserves what it
-  waits for, so neither a new `task new` / `task continue` nor a waiter behind overtakes it, and a task
-  waiting for two resources is not starved by one-resource tasks); such a task is queued with "waiting for R:
-  behind TASK (high)". `tick` starts waiting tasks as soon as they may start, in that order, within
-  `max_parallel`; waiting alone does not end `tick --wait`,
-  the start does. `ccbridge task hold TASK R [R ...]` / `--clear` changes a task's holds from its next
+  resource: a task starts only when none of its resources is held by a live job **and** no task ahead of it waits for any of
+  them; else it is queued with "waiting for R: behind TASK (high)". `tick` starts waiting tasks as soon as they may start,
+  in that order, within `max_parallel`; waiting alone does not end `tick --wait`, the start does.
+  `ccbridge task hold TASK R [R ...]` / `--clear` changes a task's holds from its next
   job on (a running job keeps what it holds). With `--clear --no-lab --why W` a task made with
   `--allow-labhand --no-mast` also gives back its lab access: its next jobs get no lab tools and do not wait
   for the lab. Refused while a job of it runs, with Mast and for untrusted work; it stays barred from the
@@ -235,65 +184,27 @@ ccbridge board                    # every task and job, and what needs the orche
   Refused, before anything is made, with `--untrusted`, `--mast`, `--allow-labhand`, a lab hold, `--req`, with
   `worker_mcp_trim=false` or claude.ai connectors, and when labhand is not registered or has no hidden desktop;
   `ccbridge doctor`, row `labhand-desktop`, says which. Tested on x86-64; ARM64 is untested.
-  **Your real screen** (labhand's `docs/DESKTOP-REAL.md`), when the installed labhand has it: panes get it in the same server
-  (`--real`, `screen="real"`). A worker gets it only with `--allow-desktop --hold desktop` (one mouse and keyboard: one job at a
-  time), as a second server, `labhand-real` (`--real-only`: no tool that starts a program or names a file); an older labhand is
+  **Your real screen**, when the installed labhand has it: panes get it in the same server.
+  A worker gets it only with `--allow-desktop --hold desktop` (one mouse and keyboard: one job at a
+  time), as a second server, `labhand-real` (no tool that starts a program or names a file); an older labhand is
   refused. It loses it at its next start once the hold is given back; the hold without the flag gives nothing, and `task new` says so.
   Every refusal above holds for it too. It is for work that needs an application or a login open there: the worker sees all that is on
-  your screen and can use the programs open there. The box does not contain what it can click: give it to trusted work only. It stops when you touch mouse or keyboard, and a halt is
-  ended only by you. With the box on this server runs outside the worker's box, which has one socket to it and none of your session's socket files
-  (the box hides neither your process list nor abstract socket names, but refuses a connection to those sockets, see below). It has
-  no box of its own, as labhand could not tell a password manager's window from another there: it has no network and no new privileges
-  and ends with the job, but it runs as you and your files are not hidden from it. The doctor's row also says whether your shell
-  extension is installed (`labhand-desktop-real install` is yours to run).
-  **The shortest job that worked** (a `--allow-desktop` worker, x86-64 Linux; MCP tool calls, no shell):
-
-  ```
-  desktop_start()
-  app_open(argv=["gnome-text-editor", "/full/path/note.txt"])
-  ui_tree()                                   # the text box's ref, here a3
-  ui_set_text(ref="a3", text="Xin chào")
-  ui_key(keys="Ctrl+S")                       # answers "unverified": check the file
-  desktop_stop()
-  ```
-
-  The file holds the text and the editor's final newline, byte for byte. A saved workflow (13 steps: the note, `12*34` in
-  the calculator, a window moved and resized) ran again with another text in 7.9 s. Token costs: `docs/token-costs.md`.
-  An orchestrator pane did the short example too (text saved byte for byte, nothing left behind), checked by the orchestrator on
-  2026-12-30.
-  **What did not work** (measured 2026-12-30):
-  - OCR (`ui_read`) did not run in this job: `tesseract` was missing and the tool refused with "an administrator can install it:
-    `sudo apt install tesseract-ocr tesseract-ocr-eng tesseract-ocr-vie`" (labhand's own tests cover OCR).
-  - `ui_click` by ref was refused on all six calculator buttons tried (the program does not tell their place exactly);
-    `ui_act` pressed them.
-  - A saved step finds a window by its whole title, which held the file name: a run with another file name stopped at
-    that step. Keep the name, change only the text.
-  - With the box on, a worker still sees the host's process list with arguments and the names of abstract sockets, the X
-    server's among them. A connection from the box to such a socket is refused (a Landlock scope, Linux 6.12; `ccbridge/box_seal.py`).
+  your screen and can use the programs open there. The box does not contain what it can click: give it to trusted work only. It stops
+  when you touch mouse or keyboard, and a halt is ended only by you. Its server has no network and ends with the job, but it runs as
+  you and your files are not hidden from it. The doctor's row also says whether your shell
+  extension is installed (`labhand-desktop-real install` is yours to run). An example job, what did not work and what the box
+  leaves visible: docs/ARCHITECTURE.md "The hidden desktop and the real screen: what was measured"; token costs: `docs/token-costs.md`.
 - **`tick --wait N`** returns when something needs the orchestrator, when nothing runs, or after N
-  seconds (exit 3). What already needed the orchestrator before the tick began (a task waiting for
-  `task finish`, an undecided proposed problem, an open question or candidate, a job that had ended) is
-  listed but does not end the wait while another job runs: the tick returns when a job needs the
-  orchestrator or ends during the tick, or a new question, candidate or proposed problem appears. The
-  snapshot is taken before the first round, so nothing that changes during the tick counts as old. The
-  Factory's `tick` also lists under NEEDS YOU every REQ and goal signal `watch` delivers (`req_input`, `req_done`
+  seconds (exit 3). What already needed the orchestrator before the tick began is listed but does not end the wait while
+  another job runs. The Factory's `tick` also lists under NEEDS YOU every REQ and goal signal `watch` delivers (`req_input`, `req_done`
   until `req ack`, `req_budget_exhausted`, `req_nopane`, `req_untaken`, `req_wiring`, `goal_locked`), and
   `tick --wait` returns for a new one; an Eureka pane's `tick` and `board` list none of them.
 - **Usage limit.** When the subscription's usage limit stops a session, beacon waits for the reset inside
-  the job (its watch logs `{"event": "wait", "kind": "rate_limit", "seconds": N, "until": EPOCH, "reset":
-  "12pm (Asia/Saigon)"}`; older beacons omit `until` and `reset`, and ccbridge takes the event's time +
-  `seconds`). While a live job is in such a wait, `board` says so on the task's line ("waiting for the
-  usage limit, resets HH:MM", local time, beacon's reset text in brackets), lists it once under NEEDS YOU
-  (nothing to do: the job resumes by itself), and its header warns: "WARNING: N job(s) waiting for the
-  usage limit (...): new jobs would hit the same limit, start none before then"; `ccbridge doctor`
-  prints the same warning, and `digest` a `USAGE LIMIT:` line. `tick --wait` returns once when a job
-  enters the wait (one signal per wait, keyed by its job and reset time), not while it lasts; a new wait
-  after another failed attempt signals again. While any live job waits, `tick` starts no queued task (each
-  stays queued: "still queued TASK: waiting for the usage limit, resets HH:MM"; no start signal) and starts
-  them again, oldest first, once the wait is over. The wait is over when its reset time has passed or a
-  session ended after it. A run that would wait more than 6 hours ends with the reason `usage_limit`:
-  the task then needs the orchestrator, and `board` says "ended at the usage limit (resets HH:MM):
-  `ccbridge task continue TASK` after the reset resumes it" (the same beacon run goes on).
+  the job. Meanwhile `board` says so on the task's line ("waiting for the usage limit, resets HH:MM") and once under NEEDS YOU
+  (nothing to do: the job resumes by itself), `ccbridge doctor` and `digest` warn too, `tick --wait` returns once per wait, and
+  `tick` starts no queued task until the wait is over. A run that would wait more than 6 hours ends with the reason
+  `usage_limit`: `board` then says "ended at the usage limit (resets HH:MM): `ccbridge task continue TASK` after the reset
+  resumes it" (the same beacon run goes on).
 
 ### The short path (a typo, one line of configuration)
 
@@ -343,20 +254,12 @@ ccbridge plan decisions PLAN [--md] # each step's marker, its REQ's state / verd
 ccbridge plan priority PLAN high --ve-words "<Ve's words>"   # high|normal|low: the order its tasks get slots, holds, merges
 ```
 
-- **Graph.** Every ledger write (plans and tasks, through `ledgerio`) rewrites the run's
-  `graph.json` (beacon's `write_board`), which the run board reads. `graph` / `plan new` / `task new`
-  run `beacon graph --run RUN --no-open`, start the board's server when it is not up (`python3 -m ccbridge.graphserver`,
-  reading `beacon_runs`) and print the command that shows the run in the app; `task.json` keeps that text as `graph_url`.
+- **Graph.** Every ledger write rewrites the run's `graph.json`, which the run board reads. `graph` / `plan new` / `task new`
+  start the board's server when it is not up and print the command that shows the run in the app.
   The server has no network port. It listens on a private Unix socket, `~/.ccbridge/run/board.sock` (0600 in a folder
-  0700), and takes connections of your own account only. It serves only the run board (`/`, `/web/<name>`,
-  `/api/...`); every other path answers 404 with `X-Content-Type-Options: nosniff`: no run file, no directory listing, no
-  symlink under the runs directory. Only GET and HEAD (anything else: 405), but for the Terminal tab's own requests
-  (`/api/term/*`, see "Security" there); nothing else on the server changes state. `~/.ccbridge/run/board.json` names the
-  server's pid and the fingerprint of the code it started from: when the checkout's code differs (an update), the next
-  `graph` / `plan new` / `task new` stops that server and starts the new one, but only when run from the main ccbridge
-  checkout (a `.git` directory, as in `~/ccbridge`, which `bin/ccbridge` runs; never a task worktree, a copy or a checkout
-  under `worktrees_dir`). Something else on the socket is left alone and reported. `graph` is refused inside a worker
-  session, like every command that writes or starts.
+  0700), takes connections of your own account only, and serves only the run board. After an update the next
+  `graph` / `plan new` / `task new` from the main ccbridge checkout (never a task worktree) starts the new one. Something else on
+  the socket is left alone and reported.
 - **The run board** (`ccbridge app`, see "The run board as a desktop app") has a rail on the left: Home, Plans, Terminal,
   Eureka, Map, Machine. **Home** shows the machine (memory, graphics cards, CPU, power, disk), the open plans
   with a cell per task, machine and tasks on one time axis (30 min, 2 hours, today, 7 days), what needs you, what just
@@ -366,91 +269,24 @@ ccbridge plan priority PLAN high --ve-words "<Ve's words>"   # high|normal|low: 
   each repository's whole run history, plans with their tasks, tasks with their problems, live (the page
   is `ccbridge/web/`); `task new`, `plan new`, `task show` and `graph` print the command that shows a run in the app:
   `ccbridge app open <id>`. The page's own address of it is `#/r/<project>/plan/<id>` for a plan, `#/r/<project>/run/<id>` for
-  a task (project and id as runs.json names them: the repo's basename, the run's directory). It is read-only: decisions still go through the ledger commands.
-  A plan's Summary lays out its steps by their titles' `P<n>: wave <k>:` labels. With waves: one column per
-  wave, and a wave of more than 6 boxes wraps into sub-columns (no column is taller than 6); steps without a
-  wave label go into a wrapped row "Steps without a wave" below the graph, never a column. Without any wave
-  label: the steps flow left to right in plan order (P1, P2, ...) in a wrapping grid of cards about 260 px
-  wide, the same cards (status, the linked task's title or "waits", duration). A plan without `graph.json`
-  shows one "Tasks" column of its tasks (wrapped the same way).
-  The plan's tasks that no step links are listed under "Not linked to a step", 20 per page with the same
-  numbered pager as the run lists.
-  Every page keeps the rail (Plans selected on a repository's pages);
-  a repository's views (All runs, Running, Needs you, Waiting on Claude, its plans, Tasks without a plan) are
-  in its left column. The old `#/r/<project>/plans` and `#/r/<project>/needs` links still open the plans list
-  and the repository's "Needs you" items.
+  It is read-only: decisions still go through the ledger commands.
+  A plan's Summary lays out its steps by their titles' `P<n>: wave <k>:` labels, one column per wave; without any wave
+  label the steps flow left to right in plan order. The plan's tasks that no step links are listed under "Not linked to a step".
   The page reads a JSON API, which you can also read yourself, over the socket
-  (`curl --unix-socket ~/.ccbridge/run/board.sock http://board/api/runs.json`):
-  - `GET /api/runs.json` (Contract B v2): `{"schema": "ccbridge.runs/2", "generated", "slots":
-    {"running", "max"}, "repos": [...], "runs": [...], "needs": [...]}`.
-    `runs`: every run with a task dossier (plans, tasks, reviews; open and finished), newest `created`
-    first, at most 5000, each with `id`, `kind` (plan / task / review: a title starting "Independent
-    review"), `title`, `status` (as `board` shows it), `open`, `project` (the repo's basename, "other"
-    when unknown), `repo`, `worktree`, `labels` (worktree / checkout, labhand, mast), `plan`,
-    `inferred_plan` (without a `plan`: the one plan on the same repo created before the task and not
-    finished before it, else null), `links`, `done` / `total` (checklist problems), `q` / `v` / `p`
-    (open questions / candidates to verify / proposed problems), `job` (`id`, `state`, `elapsed_s`),
-    `ctx` (null for now), `queued_reason`, `created` / `updated` / `finished` (from `task.json`, never
-    file times), `duration_s` (finished, or now, minus created), `graph` (the run's board route,
-    `#/r/<project>/plan|run/<id>`), `data`. For an open run
-    `duration_s` and `job.elapsed_s` are rounded down to whole minutes, so the document (and its ETag)
-    changes at most once a minute while nothing on disk changes; finished runs keep exact seconds (a job
-    that died without recording its end, in a closed run, ended when it last wrote to its output, activity
-    log or session files; one still live there counts in whole minutes). The counts are null for a run without `graph.json` (an
-    older beacon). `repos`: the repos the Terminal tab lists too (`webruns.listed_repos`): one per project, a
-    project whose folder moved shown on the registered repo of its name, plus one row (0 runs, no last run) per
-    registered repo or other folder of a project's name without runs of its own; a folder gone with no registered match
-    is the only row on this tab alone (marked missing). Newest activity first, with `listable` (the folder is an existing directory
-    the Terminal tab lists), `unlisted` (`"missing"` or `"home"`, when not listable), `term_key` (the Terminal tab's repo
-    key, when listable; `POST /api/term/repos/delete {repo: term_key}`; a missing folder's history goes with
-    `POST /api/term/repos/forget {path, confirm?}`, same auth, a preview without `confirm`), its run / running counts,
-    `needs` (items for you only: `who` "ve"), `waiting_on_orchestrator` (items for the orchestrator),
-    open plans, last run and runs created per day over the last 14 days. `needs`: what waits on an open
-    run, each with `run`, `project`, `kind`, `node`, a short `text` and `who`: `"orchestrator"` for
-    `question`, `verify`, `proposal`, `finish` (all problems settled) and `job_ended` (the orchestrator
-    answers, verifies and merges all of these) and for a `held` token-audit follow-up (kind `audit_followup`), `"ve"` only
-    for the `decision` flagged by `ccbridge task ask-ve` (below) or asked with `ccbridge ask`; these also have `since` and `term_key` (the
-    Terminal tab's key of the question's repository, null when that tab does not list it). A client that finds no `who` treats the item as the orchestrator's.
-  - `GET /api/runs-delta.json[?since=<version>]` (what the page polls): only what changed in `runs.json` since a
-    version the caller holds. The version is also the ETag (send it as `If-None-Match`; 304: still current). A delta is
-    `{"version", "since", "runs" (new or changed runs, whole), "parts" (new or changed top-level parts, whole),
-    "gone", "order" (all run ids; only when runs came, went or moved)}`. Without `since`, for a version the server no
-    longer keeps (more than 8 versions ago, or another server process), or when a delta would not be smaller, it answers
-    `{"version", "doc": <runs.json>}`. The page fetches everything again when a delta does not fit what it holds.
-    `/api/runs.json` is unchanged. While a tab polls, one background thread of the server rebuilds runs.json every
-    0.4 s (up to 1.2 s while nothing changes) and readies the deltas, so a poll only sends what is ready (a change shows within about one period plus the
-    next poll); after a minute without a poll the thread stops and the next poll builds once and starts it again. If
-    the thread fails, polls build the answer themselves, as before.
-  - `GET /api/run/<id>.json`: the run's `graph.json` (beacon writes it in the run's directory) unchanged;
-    404 `{"error": "no graph.json yet"}` without one; 413 with a JSON error when it is larger than
-    16 MB (`webread.JSON_MAX`; runs.json then shows null counts for that run).
-  - JSON answers are `no-cache` with a strong `ETag` (`If-None-Match` -> 304); no CORS headers. `/` and
-    `/web/*` carry a strict `Content-Security-Policy`. Built from plain file reads, cached per file: no
-    subprocess per request; of a `graph.json` only what runs.json uses (counts, open questions, problem
-    statuses) stays in memory.
-    Token usage (see **Token use**): in `runs.json` each run has `tokens`; each repo `tokens` (all time),
-    `tokens_7d`, `tokens_24h`, `tokens_1h`, `panes`, `panes_7d` and `alerts`; the top level `usage` =
-    `{"total_7d", "total_24h", "total_1h", "by_repo", "other_repos"}` (`other_repos`: known repos with interactive usage
-    and no runs; they are in the totals and `by_repo`, not in `repos`); with more than one person known also `people`:
-    `[{"person", "total_7d", "total_24h", "total_1h", "repos": [{"repo": id, "name", the same three}]}]`.
+  (`curl --unix-socket ~/.ccbridge/run/board.sock http://board/api/runs.json`): every run, repository and open item;
+  `/api/run/<id>.json` is one run's graph. Its fields: docs/ARCHITECTURE.md "The run board's plan view and its JSON API".
 - **"Needs you" means you.** The page's "Needs you" (purple: its header count, the tab title
-  "(N) ccbridge", a repository's "Needs you" sidebar entry, the "N needs you" badge on runs) counts
-  and lists only `who == "ve"` items; with none it says "Nothing needs your decision." Everything the
-  orchestrator (Claude, in its own session) is working through sits in a quiet panel under it on the home
+  "(N) ccbridge", a repository's sidebar entry, the badge on runs) counts
+  and lists only what waits for you; with none it says "Nothing needs your decision." Everything the
+  orchestrator is working through sits in a quiet panel under it on the home
   page, "Claude is handling (N)", in neutral colours with plain sentences ("Ready to merge — Claude is
-  checking it", "Claude answers a worker question", "Claude verifies P3", "Proposed problem P5 waits for
-  Claude", "Job ended — Claude decides the next step") and the run's title; a click opens the run. A
-  repository's sidebar has "Waiting on Claude (N)" next to "Needs you", and a run row whose open items are
-  all the orchestrator's shows a small neutral chip ("ready to merge", "Claude reviewing") instead of the
-  purple badge.
+  checking it", "Claude answers a worker question"); a click opens the run.
 - **`ccbridge task ask-ve TASK "QUESTION"`** flags a decision only you can make (a stop condition: push or
   publish, spending money, deleting data outside a repo, a change of the agreed scope, an irreversible
-  either-way choice): `task.json` gets `needs_ve` = `{"question", "since"}` (under the task.json flock), the
-  run board lists it under "Needs you" (kind `decision`, `who` "ve"), `task show` prints it as `NEEDS VE:`,
+  either-way choice): the run board lists it under "Needs you", `task show` prints it as `NEEDS VE:`,
   and the task's `decisions.md` logs it. It goes into the queue of "Questions during a run" (below), beside any
   question that already waits. `ccbridge task ask-ve TASK --clear` withdraws the task's open questions once you
-  have decided (logged too; nothing to clear changes nothing). Refused inside
-  a worker, like every command that writes; refused for a finished task.
+  have decided. Refused inside a worker and for a finished task.
 - **Plan links.** `task new --plan PLAN --step P<n>[,P<n>...]` ties the new task to the plan's step(s); an unknown,
   abandoned or malformed step is refused, and so is `--plan` without `--step` (the message lists the open steps); nothing is
   created then. Work that belongs to no step: `--step none --step-why "<reason>"` (`task show` prints it). A plan without
@@ -469,56 +305,34 @@ ccbridge plan priority PLAN high --ve-words "<Ve's words>"   # high|normal|low: 
   refused while a task of the step is open). A new open task on a closed step opens it again.
   Left alone: a paused, orphan or other person's plan, one whose run is on another machine, a step of a REQ that nobody has
   acknowledged, and what a person closed, reopened or abandoned, until a new task is tied to it.
-- **Decision markers** (`orch_decisions`). A step that settles a decision says how, on an optional line
-  under it, indented like `verify:` / `note:` (at most one per step; two, a bad one, an unknown REQ or a
-  no-req reason under `MIN_REASON` characters: `plan new` refuses, exit 2, nothing created):
+- **Decision markers.** A step that settles a decision says how, on an optional line
+  under it, indented like `verify:` / `note:` (at most one per step; a bad one or an unknown REQ: `plan new` refuses):
   ```
   - [ ] P3 choose the cache size
     decision: REQ-12                 # Eureka's REQ-12 settles it (the REQ must exist)
     decision: no-req: <reason>       # decided without Eureka, and why
     decision: build                  # not a decision (silences the warning)
   ```
-  beacon never sees these lines (it would append them to the step's note): the plan's `checklist.md` is the
-  checklist without them. Markers live in the plan's dossier as `decisions.json` (`{"v": 1, "steps": {"P3":
-  {"kind": "req"|"no_req"|"build", "req", "reason", "by": "orchestrator", "at", "why"}}}`, atomic, under
-  its flock); `plan decide PLAN P<n> (--req REQ-<n> | --no-req "<reason>" | --build) --why "..."` sets or
-  replaces one (a step added with `problem add`, a changed decision; logged in `decisions.md`; refused inside
-  a worker and for Eureka). Warnings, never refusals: `unmarked` (no marker, and the title or note, never
-  the verify command, has a decision word: measure, compare, choose, cache, lock, p95, ms, ...:
-  `orch_decisions.DECISION_WORDS`), `req_canceled` / `req_failed` (its REQ ended so, with the REQ's reason).
-  `plan new` and `problem add` print the new steps' warnings, `req cancel` the open plans' steps marked
-  with that REQ; `tick` and `watch` emit one line per warning once (signal
-  `decision:<plan>:<step>:<warning>`, open plans and steps not done), `board` one NEEDS YOU line per plan
-  (the count and `ccbridge plan decisions PLAN`). They read `decisions.json` and the REQ store only.
-  Decision badges on the run board's plan view: each wave step shows its marker (`REQ-12 · adopt`, `no-req`
-  with the reason on hover, a faint `build`) and, while not done, a ⚠ warning (the full line on hover); the
-  plan's header counts the warnings (`ccbridge_decisions` on `/api/run/<plan>.json`, cached by file stats). A step note beacon's graph.json cut at 1500 chars is read in full from the plan's
-  `checklist.md`; a step added mid-run (`problem add`) has no checklist line, so only its cut text is checked.
+  `plan decide PLAN P<n> (--req REQ-<n> | --no-req "<reason>" | --build) --why "..."` sets or
+  replaces one later (logged in `decisions.md`; refused inside a worker and for Eureka). Warnings, never refusals: `unmarked` (no
+  marker, and the title or note has a decision word: measure, compare, choose, cache, lock, ...), `req_canceled` / `req_failed`
+  (its REQ ended so). `plan new`, `problem add`, `tick`, `watch` and `board` show them, and the run board's plan view has each
+  step's marker with its warning (docs/ARCHITECTURE.md "Decision markers in detail").
 - **Plans never touch a checkout**: no worktree, no wiring, no commit; `task finish PLAN` just closes
   it, and an open plan does not push a task on the same repo into a worktree.
-- **Verify commands of a plan get 600 s.** `plan propose` runs the problem's verify command at once,
-  inside beacon's `propose_done`. beacon's default `verify_timeout` (100 s) keeps a worker's
-  `propose_done` under Claude Code's 2-minute tool limit; a plan's verify runs from the orchestrator's
-  shell, so `plan new` sets `verify_timeout=600` unless you `--set verify_timeout=<seconds>` yourself.
-  Tasks keep beacon's default. `plan new --run R` (adopting an existing run) applies your `--set`
-  values to that run (beacon's `set_config`, actor `orchestrator`, logged in `decisions.md`) and the
-  600 s default only when the run has no `verify_timeout` of its own; it prints what it applied.
+- **Verify commands of a plan get 600 s.** `plan propose` runs the problem's verify command at once. A plan's verify runs from
+  the orchestrator's shell, so `plan new` sets `verify_timeout=600` unless you `--set verify_timeout=<seconds>` yourself;
+  tasks keep beacon's default (100 s). `plan new --run R` (adopting an existing run) applies your `--set`
+  values to that run and prints what it applied.
 - **A run's config later: `ccbridge config TASK [KEY=VALUE ...]`.** With a task or plan id first,
   `config` shows that run's beacon config, or changes it (`ccbridge config PLAN verify_timeout=900
   --why "the suites take 12 minutes"`): beacon's `set_config` as `orchestrator`, beacon checks the
   keys and values and its refusals are shown, the change is logged in `decisions.md`. Refused inside
   a worker.
-- **Ledger op timeouts.** Each ledger op runs in a helper under beacon's python. A `propose` may take
-  the run's `verify_timeout` + 60 s (it waits for the verify command); every other op 90 s. A timeout
-  says which op it was and how long it was allowed. The helper runs in its own process group, and a
-  timeout (or Ctrl-C) kills the whole group, so beacon's verify command does not keep running
-  orphaned. For a `propose` (also under a limit you forced) it says that the verify command may still
-  have been running and that the problem is probably left `pending_verification` (beacon records the
-  candidate before it runs the verify): look at it (`ccbridge board`, the run board), then either check it
-  yourself and `ccbridge verify TASK P<n> --accept|--reject R --why ...`, or raise the limit with
-  `ccbridge config TASK verify_timeout=<seconds>` and propose again (beacon accepts a new propose while
-  the problem is pending). Tests can change both limits with `CCBRIDGE_LEDGER_TIMEOUT` /
-  `CCBRIDGE_LEDGER_VERIFY_MARGIN` (seconds).
+- **Ledger op timeouts.** A `propose` may take the run's `verify_timeout` + 60 s (it waits for the verify command); every
+  other op 90 s. After a timed-out `propose` the problem is probably left `pending_verification`: look at it (`ccbridge board`),
+  then either check it yourself and `ccbridge verify TASK P<n> --accept|--reject R --why ...`, or raise the limit with
+  `ccbridge config TASK verify_timeout=<seconds>` and propose again.
 
 ## Terminal tab (run board)
 
@@ -548,59 +362,34 @@ setting in Claude Code).
 
 **Split view (no tabs).** Click **+** (right of the repo's name) and choose **Claude Code** (the next Claude Code
 pane) or **Terminal** (your login shell in the repo). Keyboard: the arrow keys move, Enter chooses, Escape closes the
-menu; so does a click outside it. The view splits by itself: **1 pane** fills the area; **2 panes** are side by side;
+menu. The view splits by itself: **1 pane** fills the area; **2 panes** are side by side;
 **3 panes** = the first on the left, the other two stacked on the right; **4 panes** = a 2x2 grid. At most 4 panes
-(one Terminal + 3 Claude Code): a choice at its limit is greyed out and says why, and **+** itself is when neither
-is possible. The Terminal's card shows only while its shell runs: **Stop** (or **x**, which asks first) ends it and
-removes the card; after `exit` the card stays with its last output until you close it or leave the repo. A shell
-that was already running before this change stays until you stop it. An **Eureka** pane can appear besides them (see "Eureka" below). Every Claude Code pane, the first included, has a **x** in its header while the repo has another one (the last one cannot be closed): it asks first (in the page; the question names a model / effort choice that goes with the pane), then stops that pane,
-forgets it (its number becomes free again: **+** takes the lowest free one) and the layout shrinks back. Every layout change resizes the terminals to
-fit. Opening the repo again shows every Claude Code pane 1-3 that runs or has exited and was not closed with **x**.
-(Panes 4-6 from the older six-tab layout are not shown and the server refuses to start them; one still running when
-the repo opens is stopped, and a one-line notice beside the repo's name says so, with a **Stop** button if the stop
-failed.)
+(one Terminal + 3 Claude Code): a choice at its limit is greyed out and says why. The Terminal's card shows only while its
+shell runs: **Stop** (or **x**, which asks first) ends it and removes the card. An **Eureka** pane can appear besides them (see
+"Eureka" below). Every Claude Code pane has a **x** in its header while the repo has another one (the last one cannot be
+closed): it asks first, then stops that pane and forgets it (its number becomes free again: **+** takes the lowest free one).
+Opening the repo again shows every Claude Code pane 1-3 that runs or has exited and was not closed with **x**.
 
 **A repo's plans.** The plans button at the right edge of a repo's row in the sidebar (a small board icon, with
-a badge counting its open / running plans) opens a dialog "<repo> · Plans" in the middle of the page, without
-selecting the repo or starting panes: "Running / open" plans, then the 10 most recent "Finished" ones, each with
-its status, title, steps done, start and duration (most recent first). Click a plan for its wave board in the same
-dialog, the same as the plan page's Summary (stats row, one column per wave, the "Not linked to a step" list;
-many waves scroll sideways); "‹ Plans" goes back, a task card opens that task's page under Plans. The dialog
-updates with the board's polling; Escape (or a click outside) closes it and the focus returns to the button.
+a badge counting its open plans) opens a dialog "<repo> · Plans" without
+selecting the repo or starting panes: "Running / open" plans, then the 10 most recent "Finished" ones. Click a plan for its
+wave board in the same dialog; "‹ Plans" goes back, a task card opens that task's page under Plans.
 
 **Delete a repo (to the Trash).** Click the trash can at the left of a repo's row in the sidebar. A dialog in the page
 names the folder, says it goes to the **Trash** (a file manager can restore it; nothing is ever deleted for
-good), warns when the repo has uncommitted changes, and asks for one click on **Move to Trash** (no name to type).
-Every pane of the repo (0-6) stops, the folder goes to the Trash, the repo leaves the list and the view moves to the
-next repo; its pane state (conversations, notes, override) is set aside under `~/.ccbridge/term/deleted/`, so a new
-repo at the same path starts fresh. In the dialog the focus starts on **Cancel** (a stray Enter deletes nothing),
-Escape cancels, Enter presses the focused button, and Tab stays inside it. When the repo has task history (dossiers, ledger
-runs, job folders, leftover worktrees), the dialog adds "Its N runs' history goes to the Trash too." and the delete moves it
-there as well.
-The **Plans page** has the same control on every row: a trash can ("Delete <name>…", the same dialog;
-it needs the app's login, else it says to press F5; it never opens the Terminal tab or a pane).
+good), warns when the repo has uncommitted changes, and asks for one click on **Move to Trash**.
+Every pane of the repo stops, the folder goes to the Trash with the repo's task history (dossiers, ledger runs, job folders,
+leftover worktrees), and the repo leaves the list; its pane state is set aside under `~/.ccbridge/term/deleted/`, so a new
+repo at the same path starts fresh. The **Plans page** has the same control on every row.
 A repo whose folder is gone (or the home folder, which is not a repo) shows "folder missing" / "home folder, not a repo"
-and **Remove from list…**: the dialog previews `/api/term/repos/forget` ("N runs' history moves to the Trash"), asks for one
-click, and the row leaves the list.
-From a terminal: `ccbridge repo delete <path-or-name> --confirm <name>`; it also moves the repo's task history
-(dossiers, run dirs, job dirs, leftover worktrees) into one folder of the Trash, `ccbridge history <name>
-<date time>` with a `manifest.json`; `ccbridge repo restore <that manifest.json>` moves everything back
-(refused when a target exists or the manifest names a place the delete did not take it from); a failed history move never undoes the folder's
-(`history_error`). A repo whose folder is gone (or the home folder's old tasks) is removed with `ccbridge repo forget
-<path> [--confirm <name>]` (no `--confirm`: shows what would move), refused while a task is open or a job live or when
-the folder still exists; nothing is ever removed for good. Refused (with the reason): `/`, your home
-folder or a folder above it, any volume root; `~/Desktop`, `~/Documents`, `~/Downloads`, `~/Music`, `~/Pictures`, `~/Public`,
-`~/Templates`, `~/Videos`, `~/.config`, `~/.local`, the system's folders (`/etc`, `/home`, `/usr`, `/var` and the like), or a folder containing one (a repo *inside* `~/Documents` is fine); ccbridge's own
-checkout, its frozen source (`labhand` beside it, `~/labhand`), its plugins, `~/beacon-frozen`, `~/.ccbridge` (and its tasks / worktrees / jobs),
-`~/.claude`, or a folder that is, contains or lies inside one of them (one exception: a known git repo strictly inside
-`~/.ccbridge/scratch/`, with its own `.git` at its top, as tasks' throwaway repos, can be trashed; `scratch` itself,
-`scratch/orchestrator`, `scratch/eureka` and the rest of `~/.ccbridge` cannot); a repo that contains another known repo; a
-repo with other git worktrees (as rename); a repo an open ccbridge task or a live job uses, or one inside such a
-task's repo / job's folder; a repo being renamed or deleted (also a second delete from another tab); from inside one
-of that repo's own panes (CLI). These checks compare folders by identity, so another letter case (`~/.CLAUDE`) is
-caught too, and right before the move the folder must still be the one checked (no symlink swapped in).
-A folder on another disk than the Trash is refused, nothing moved. A delete killed half-way (server restart) is finished, or undone, on the next listing or
-`repo new`. The log is `~/.ccbridge/term/delete.log`.
+and **Remove from list…**, which moves its runs' history to the Trash.
+From a terminal: `ccbridge repo delete <path-or-name> --confirm <name>`; `ccbridge repo restore <manifest.json>` (in the Trash's
+folder "ccbridge history <name> <date time>") moves the history back. A repo whose folder is gone is removed with
+`ccbridge repo forget <path> [--confirm <name>]` (no `--confirm`: shows what would move). Nothing is ever removed for good.
+Refused (with the reason): your home folder and its standard folders, the system's folders, ccbridge's own checkout, its
+plugins and `~/.ccbridge`, `~/.claude`, a folder that contains one of them or another known repo, a repo with other git
+worktrees, one that an open task or a live job uses, and a folder on another disk than the Trash (the whole list:
+docs/ARCHITECTURE.md "Deleting a repository: what is refused"). The log is `~/.ccbridge/term/delete.log`.
 
 **Several clones of one repository.** ccbridge knows a repository by a fixed id, not by its folder: a rename keeps it, and a second
 clone with the same `origin` is the same repository, with one merge queue and one set of short names. `ccbridge repo clones` shows the ids
@@ -613,33 +402,27 @@ deleted the repository keeps its name, so the settings still count for the other
 home folder, named `new-repository` (`new-repository-2`, ... when that name is taken), with `git init` and an empty
 first commit, and opens it at once (Claude Code 1 starts). Repositories made this way are listed first,
 newest first, then the board's repositories. Rename it later with `ccbridge repo rename <path-or-name> <new-name>`
-(kebab-case; refused while an open task or a live job uses it). Run from one of the repo's own panes, the rename
-happens after the command returns: every pane of the repo (0-6) stops, the folder moves, and the panes' conversations,
-notes, override and reports follow (a file another repo of the same name also uses is copied, not taken).
-Claude Code's sessions and auto memory (`~/.claude/projects/<key>`) follow too; if the new path has some, only what is missing (or the longer copy of a transcript) is copied and the old folder goes to the Trash
-(set aside as `.renamed-<UTC time>/<key>` when that fails or it has another version of a file; it stays if something could not be copied). A
-successful rename shows nothing under the repo (its details are in the log `~/.ccbridge/term/rename.log` and in
-`ccbridge repo list`); while it runs the repo shows `renaming…`; a failure shows one short red line (`rename failed`,
-or `rename partly rolled back` when an undo step failed too) with the reason in its tooltip, gone once you open that
-repo or a later rename succeeds. The list follows renames, new and deleted repos without a reload: the Terminal tab's
-existing 15 s poll (while a repo is open) carries a fingerprint of the repo registry files and the list is read again
-only when it changes, and once when the page or window comes back to the front; nothing runs while the page is hidden.
-An open repo that is renamed stays open under its new name. The panes that
-ran start again by themselves in the new path, resuming their conversations, their earlier output shown first, an armed `ccbridge watch` armed again as after a rules restart (after
-a failure they stay stopped: start them again in the old path). While a rename runs, the repo's
-panes cannot be started. (Needs the `termrepos` module; without it the button shows `termrepos missing`.)
+(kebab-case; refused while an open task or a live job uses it). Every pane of the repo stops, the folder moves, and the panes'
+conversations, notes, override and reports follow, with Claude Code's sessions and auto memory (`~/.claude/projects/<key>`).
+While it runs the repo shows `renaming…`; a failure shows one short red line (`rename failed`) with the reason in its tooltip
+(the log: `~/.ccbridge/term/rename.log`). The panes that ran start again by themselves in the new path, resuming their
+conversations (after a failure they stay stopped: start them again in the old path).
 
 **A renamed repo on the board.** The Plans page shows only the new name: runs, plans, Eureka items,
-token usage, token audits and log lines from before the rename appear under it (no run, task or log is rewritten; the record is
-`~/.ccbridge/term/renames.json`, older renames come from the rename status and `rename.log`). Only what began with the
-renamed repo moves: a new repo made later at the old path, or one deleted there before, keeps its own under that name.
-The token audit's state file moves with the repo: its cooldown and an automatic switch-off hold under the new name.
+token usage, token audits and log lines from before the rename appear under it (none is rewritten; the record is
+`~/.ccbridge/term/renames.json`). A new repo made later at the old path keeps its own under that name.
 
 **Open it with `ccbridge app`**, or a click on its icon: the window opens on this tab, logged in. There is no other way in,
 and no link or password to keep. The login belongs to the window and ends when you close it. **Log out:**
 `ccbridge term logout` ends every login at once, and every open terminal connection closes within seconds; the panes'
 programs go on. The tab then says "Press F5 to log in again"; F5 (or "Reload") in the window logs in anew. More, also
 for a board that does not answer: "The run board as a desktop app" below.
+
+**New version.** A window can stay open for days. When the files of the board's page change on disk (a merge, say), a
+button "New version. Click to reload" shows at the foot of the left rail, on every tab. Nothing reloads by itself; the
+click does what "Reload" does: the tab and repository stay, the panes' programs go on, and a half-written answer to a
+question is still there. A window started before this feature reloads the page only; if the Terminal then asks for a
+login, press F5.
 
 - **Terminal** (pane 0, only via **+** → **Terminal**): your login shell (`$SHELL -l`; when it is not installed, your account's shell or bash) in the repo.
 - **Claude Code 1-3** (panes 1-3): interactive Claude Code sessions in the repo that act as **orchestrators**:
@@ -658,61 +441,38 @@ instead of resuming; asks first in the page).
   `--model` / `--effort` at each start (a **resumed** conversation with Model `default` is passed `--model default`,
   or it would keep its old model). Changing it for a **running** pane asks in the page "Restart Claude Code N
   with <model>? The conversation continues.": **Restart** stops the pane (a turn in progress is interrupted) and
-  starts it again resuming the same conversation; **Cancel** keeps the choice for the next start, and the card says
-  so, with the command to type yourself (`/model <x>` or `/effort <x>`, **Copy** button; the page never types into a
-  pane). A stopped pane simply starts with it. The choice is
-  kept across Stop / Start, New conversation, a pane that died, and restarts of the board or the machine; **Close** (a `+` pane)
-  forgets it, and its confirm says so (a repo rename moves it, a repo delete sets it aside with the pane).
-- **runs: `<model>`** in a running pane's header is what that session was started with (`default` = no model chosen;
-  an effort follows when one was passed). It is highlighted when the menu's choice differs, and reads `unknown` for
-  a session started before this was recorded. A `/model` typed inside the pane is not reflected.
+  starts it again resuming the same conversation; **Cancel** keeps the choice for the next start, and the card shows the
+  command to type yourself (`/model <x>` or `/effort <x>`). The choice is kept until you **Close** the pane.
+- **runs: `<model>`** in a running pane's header is what that session was started with (`default` = no model chosen). It is
+  highlighted when the menu's choice differs. A `/model` typed inside the pane is not reflected.
 - **Context meter** `ctx 84k`: how full the pane's conversation is (from its Claude Code transcript: the last
   answer's input + cache tokens), with today's total tokens in the tooltip. It turns amber from 150k and red from
   300k: then `/compact`, or New conversation with a short handoff. **Copy /compact** copies `/compact` and shows it
-  on the card: paste it into the pane yourself when Claude Code waits for you. Messages without real usage (API
-  errors, interruptions) and subagent turns do not move the meter.
-  Refreshed every 15 s while the repo is open (not while the page is hidden).
-- **Scrolling after a repo switch.** Claude Code's fullscreen renderer turns on the alternate screen and mouse
-  tracking once, at its start; a pane's replay holds only its last 256 KiB of output. The PTY host remembers which of
-  those modes are on and sends them before the replay, so the wheel / trackpad still scrolls the chat after switching
-  repos, a reload or a board restart (panes started before this change: restart them once).
+  on the card: paste it into the pane yourself when Claude Code waits for you.
 - **Questions come as dialogs.** When a Claude pane (1-6) is about to end its turn with a question or a choice for you
-  in plain text (Vietnamese or English, "?" or not), its Stop hook refuses once and tells Claude to ask with
-  AskUserQuestion, so the pane shows as waiting. If it still ends without that dialog, the pane is marked waiting anyway,
-  unless its last line is `No question for Ve.` (how Claude says the refusal was a mistake). That line
-  does not count when the refused message had a list of things waiting for you ("Việc chờ Ve:", "Waiting for Ve:" and
-  items), or when its own message has one: the pane is then marked waiting; a turn that ends with such a list is refused
-  like a question. The check is a set of text rules: it can miss an unusual wording. A turn is refused at most once, and not at all when it
-  already used AskUserQuestion. The Eureka pane is only marked, never refused.
+  in plain text, its Stop hook refuses once and tells Claude to ask with AskUserQuestion, so the pane shows as waiting. If it
+  still ends without that dialog, the pane is marked waiting anyway, unless its last line is `No question for Ve.` (how Claude
+  says the refusal was a mistake). The check is a set of text rules: it can miss an unusual wording. The Eureka pane is only
+  marked, never refused.
 - **Waiting for you.** When a Claude pane asks you something (an AskUserQuestion dialog, a permission prompt, an
   input dialog, or a turn that ended with a question), its repo row shows "waiting for you: pane 1 permission" and the
-  pane header "waiting for you: question". Moving the selection or typing keeps the marker; answering (or Esc) ends it, and a pane that
-  ccbridge restarts by itself keeps its unanswered question. The board server also posts one desktop notification per waiting episode ("<repo>: pane N is
-  waiting for you (question)", at most one per repo per minute; a click on it shows the pane in the app; `ccbridge config` key `term_notify: false` turns
-  it off). Typing into the pane, or Claude going on, clears it. Panes started before this change show nothing
-  until their next start.
+  pane header "waiting for you: question". Answering (or Esc) ends it. The board server also posts one desktop notification per
+  waiting episode (at most one per repo per minute; a click on it shows the pane in the app; `ccbridge config
+  term_notify=false` turns it off).
 - **Still running.** A repo row also says what still runs there, even when no orchestrator pane is doing anything
   (it ended its turn and waits for workers, or there is no pane): "running: pane working, 2 jobs". The parts: "pane
   working" (a Claude pane's turn runs), "pane in background work" (no turn, but a subagent or background command of the
-  pane is still running), jobs, queued tasks, and requests (Eureka REQs being worked on). With only queued tasks it
-  reads "queued: 3". The counts are refreshed about every 15 s, also while no repo is open. What cannot be read (a
+  pane is still running), jobs, queued tasks, and requests (Eureka REQs being worked on). What cannot be read (a
   failed `ps`) is not counted, so no marker is not proof that nothing runs.
 - **A repo gone quiet.** When nothing has run in a repo for 2 minutes, the board server posts one desktop notification:
   "<repo>: done, nothing left running"; "<repo>: waiting for you (a question is open, nothing running)" when a question
   or dialog for you is open; or, with only open tasks or requests left, "<repo>: nothing runs and the orchestrator has
   not continued (2 open tasks, 1 open request): type "tiếp tục" in its pane": nobody asked you anything, the pane has
-  to be woken. Quiet means: at least one Claude pane (1-6, Eureka) is running, every one of them has
-  ended its turn (or has a dialog open for you) with no subagent or background command left (its own `ccbridge watch`
-  does not count), no task is running or queued, no job runs in the repo and no REQ is `working`. Text you typed but
-  did not send does not count as activity.
-  One notification per quiet spell: the next one needs a new turn or job first, so a pane or board restart, a rename
-  or a pane you just opened repeats nothing. The first turn of a pane ccbridge restarted (it catches up and arms its
-  watch again) counts only when it changed a task, a job or a REQ, or used a subagent or a background command. A spell
-  not yet announced when you stop the repo's last pane for more than 2 minutes is dropped. `ccbridge config term_notify_idle=false` turns only this one off,
-  `term_notify=false` both. On the board such a repo's row shows the same words for as long as it is quiet (also with the notifications off, and after a board restart),
-  and the tab's title counts it: "[1 waiting, 2 quiet]". A repo with an open question shows and counts only as that.
-  A repo driven only from the app chat (no pane) is not watched. A pane started before
-  ccbridge recorded its turns keeps its repo out until its next start.
+  to be woken. One notification per quiet spell: the next one needs a new turn or job first. Text you typed but
+  did not send does not count as activity. `ccbridge config term_notify_idle=false` turns only this one off,
+  `term_notify=false` both. On the board such a repo's row shows the same words for as long as it is quiet,
+  and the tab's title counts it: "[1 waiting, 2 quiet]".
+  A repo driven only from the app chat (no pane) is not watched.
 
 **Instructions, without maintaining them per repo.** A Claude Code pane gets its instructions at every start,
 assembled by plain code (no model call) from:
@@ -741,66 +501,43 @@ board server restart, leaves them running; opening the repo again re-attaches an
 pane's output. After a restart of the machine the processes are gone: opening the repo starts them again, and each Claude Code
 pane resumes its previous conversation (each pane of each repo keeps its own) unless you pick New conversation.
 
-**Rules updated: restarts when idle.** Each Claude Code pane (1-6, and the Eureka pane) records a fingerprint of the
-rules it loaded (its role's pack from `orchestrator_rules/src/`, the repo's override). When they
-change, only the affected panes show "rules updated: restarts when idle" and the board server restarts each one by
-itself once it is idle: its turn has ended (Claude Code hooks in the pane's `--settings`), no permission or other prompt
-waits for you, no subagent or background command runs (its own `ccbridge watch` does not count), nobody typed into it
-for 3 minutes, nothing you typed is still unsent, and no worker's wiring is in the checkout. A pane that had its watch
-armed gets one first message at start-up: catch up with `ccbridge tick --wait 0`, arm the watch again, continue. Jobs
-started from the pane run on through its restart or stop (only a job started by ccbridge before this was so is waited
-for). A busy pane is checked again every 15 s; ccbridge never types into a pane, interrupts a turn or answers a prompt
-(a turn you stopped with Esc counts as ended once Claude Code reports it idle). A conversation below
-`pane_resume_max_tokens` (150000) is resumed with the new rules; for a longer one a separate headless Claude Code works
-on a fork of the conversation (the pane is untouched) and writes a handoff into the pane's own state dir, which workers
-cannot reach; the pane then starts a new conversation with that handoff as its first message (no API key: one extra
-request on your subscription; if the fork fails or times out after 10 minutes, the pane resumes instead). Either way the
-pane shows its earlier output again, above one separator line. Restarts are logged in `~/.ccbridge/term/restarts.jsonl`
-(the pane header shows the last one for 10 minutes); `ccbridge config pane_auto_restart=false` turns it off. A pane
-started before this feature shows "rules updated: Restart to apply (keeps the conversation)" and is never restarted by
-itself.
+**Rules updated: restarts when idle.** When the rules a Claude Code pane loaded change (its role's pack from
+`orchestrator_rules/src/`, the repo's override), the pane shows "rules updated: restarts when idle" and the board server
+restarts it by itself once it is idle: its turn has ended, no prompt waits for you, no subagent or background command runs (its
+own `ccbridge watch` does not count), nobody typed into it for 3 minutes, nothing you typed is still unsent, and no worker's
+wiring is in the checkout. A pane that had its watch armed gets one first message at start-up: catch up with `ccbridge tick
+--wait 0`, arm the watch again, continue. Jobs started from the pane run on. ccbridge never types into a pane, interrupts a
+turn or answers a prompt. A conversation below `pane_resume_max_tokens` (150000) is resumed with the new rules; for a longer
+one a separate headless Claude Code writes a handoff from a fork of the conversation, and the pane starts a new conversation
+with it (one extra request on your subscription; if that fails, the pane resumes instead). Restarts are logged in
+`~/.ccbridge/term/restarts.jsonl`; `ccbridge config pane_auto_restart=false` turns it off.
 
 **Cut by the usage limit.** A Claude or Eureka pane whose turn the usage limit cut is started again by itself, once per
 failure, when usage is back; until then no restart is spent on it and the board says "waits for usage". Usage counts as
 back when a later turn of another pane ended well, or when a small probe gets an answer: the smallest Claude model says
 one word, on your subscription, at most every 5 minutes and only while a pane stands at the limit
 (`ccbridge config pane_usage_probe=false` turns the probe off, `pane_auto_restart=false` all of it). The reset time in
-the message is not trusted: usage can come back earlier (bought credit). The rules of a restart hold (idle, no unsent
-text, no open question, no pause); a background command of the pane blocks it and is never killed, and the board's line
-says so. By hand: Stop, then Start, in the Terminal tab; an owner's Eureka: `ccbridge eureka restart --repo R --owner O`.
+the message is not trusted: usage can come back earlier (bought credit). The rules of a restart hold; a background command of
+the pane blocks it and is never killed, and the board's line says so. By hand: Stop, then Start, in the Terminal tab; an
+owner's Eureka: `ccbridge eureka restart --repo R --owner O`.
 
-**Restart at a context size (`pane_ctx_restart`, off by default).** For REQ-22's measurement a pane can also restart
+**Restart at a context size (`pane_ctx_restart`, off by default).** A pane can also restart
 when its conversation gets long, rules unchanged: `ccbridge config 'pane_ctx_restart={"ccbridge": 150000}'` (a repo
-name, or `"ccbridge:2"` for one pane; a number of tokens, at least 50000, or false; `{}` = off everywhere, the default). Panes 1-6 only,
-never the shell pane or Eureka's. A value may also be a schedule by pane-day, `{"2026-12-11": 150000, "2026-12-12": false}` (`YYYY-MM-DD`; a pane-day runs 06:00 to 06:00 local time, so 05:59 on 12 Dec is 11 Dec; a date not listed = off; ccbridge applies it by itself). Same rules as above: only once the pane is idle, never typed into; it restarts with a
-handoff summary into a new conversation and its watch re-armed, logged in `restarts.jsonl` with reason
-`context >= 150000`. If the handoff fails the pane resumes the same conversation, and that conversation is never
-restarted for its size again (no loop); nor is a handoff's new conversation that already starts at or above the
-threshold (only one that grows past it itself). Every orchestrator decision in a task's `decisions.md` (and the Factory's REQ
-history rows) names the Terminal pane that made it (`pane=ccbridge:3`, or `pane=-`); docs/ARCHITECTURE.md "Context-
-threshold restart and pane attribution".
+name, or `"ccbridge:2"` for one pane; a number of tokens, at least 50000, or false; `{}` = off everywhere). Panes 1-6 only. A value
+may also be a schedule by day, `{"2026-12-11": 150000, "2026-12-12": false}`. Same rules as above; it restarts with a handoff
+into a new conversation. In full: docs/ARCHITECTURE.md "Context-threshold restart and pane attribution".
 
-**The Restart button, and why `/restart` does not help.** Beside either yellow "rules updated" line there is a
-**Restart** button: it stops the pane and starts it again with the same conversation (what Stop, then Start does), and
-the yellow line goes away. When its repository uses another Claude account since then, a new conversation begins, and the
-question says so. It always asks first, at once, with what the page knows: a turn, subagents or a background
-command that runs, a question that waits for your answer, something you typed and did not send. The pane's state is
-read again behind the question and its text follows; after your answer it is read once more, and a new reason is asked
-about again. A pane whose `ccbridge watch` was armed gets the same first message as after an automatic restart (also
-after Stop, then Start; not for New conversation). If ccbridge restarts the pane itself while
-the question is open, the question goes away and nothing is stopped. A pane from before this feature does not report
-its turns or prompts (a running command or unsent input is still seen), so there the question says that ccbridge cannot
-see what it does. Claude Code's own `/restart`
-(offered after a Claude Code update) starts Claude Code again inside the same pane with the same arguments: ccbridge's
-new rules are not loaded, so the yellow line rightly stays. The Eureka pane's
-card always has the button (it has no Stop or Start: ccbridge opens and closes it); its question names the REQ it works
-on, and the restart keeps its conversation, its role and its card. It is refused while a worker's wiring is in the checkout.
+**The Restart button, and why `/restart` does not help.** Beside the yellow "rules updated" line there is a
+**Restart** button: it stops the pane and starts it again with the same conversation (when its repository uses another Claude
+account since then, a new conversation begins, and the question says so). It always asks first and names what it would
+interrupt: a turn, subagents or a background command that runs, a question that waits for your answer, something you typed and
+did not send. Claude Code's own `/restart` (offered after a Claude Code update) starts Claude Code again inside the same pane
+with the same arguments: ccbridge's new rules are not loaded, so the yellow line rightly stays. The Eureka pane's
+card always has the button (it has no Stop or Start: ccbridge opens and closes it). It is refused while a worker's wiring is in the checkout.
 
 **Stopping.** Stop kills the pane's whole process tree (the shell or Claude Code and everything it started) and
 shows the pane `stopped`; typing `exit` in the shell ends it as `exited (0)`. `stopped` is only said once the pane's
-host process is really gone: one that does not end when asked gets SIGTERM, then its process tree SIGKILL. If it is
-still there, or `ps` cannot tell, Stop fails with an error and the pane stays as it was (a failed `ps` never counts as
-"gone"). The same check keeps a pane `running`, and keeps Start from making a second host. Panes never stop by
+host process is really gone; if it cannot be ended, Stop fails with an error and the pane stays as it was. Panes never stop by
 themselves when you leave the page.
 
 **Security.** The panes run as you, with your rights (pane 0 is your login shell), so only your own app may reach them:
@@ -809,41 +546,24 @@ themselves when you leave the page.
   another account is closed unread. The app and the commands ask the kernel the other way round too: they send nothing to a
   program on that socket that `~/.ccbridge/run/board.json` does not name.
 - **A login for the Terminal.** ccbridge's own workers run under your account, so the socket alone does not keep them out.
-  Every Terminal request (the pane list, start / stop / close, model / effort choices, New repository, Delete, Forget, a
-  pane's connection) therefore needs a login, 64 random hex in the header `X-CCB-Login`, and answers 401
-  `{"error": "locked"}` without one. Only the repo list (`/api/term/repos`, read-only like the rest of the board) needs none.
-  Three things make a login, and each is refused to a worker: the app's window, the command line for a moment when it opens
-  or closes a Eureka pane, and `ccbridge app dial` for its client on another machine. The window keeps its login in its own memory:
-  the page never sees it, and it is in no address, command line, log or file. The board's record of it, `logins.json`, holds only its
-  SHA-256 and its expiry: 30 days, moved on while it is used. Closing the window ends its login; `ccbridge term logout`
-  ends every login, and every open pane connection closes within about a second (the server looks again every second and
-  before each keystroke it forwards).
-- **Timeouts**: a request that stalls (half sent, never read) ends after 30 s; the long-lived WebSocket of a pane is
-  pinged every 30 s and closed when nothing (not even a pong) comes back for 75 s, and a send that blocks gives up
-  after a bounded time, so a stuck client cannot hold the server. The page reconnects by itself.
-- **Logs**: the board server writes no request log, only errors (an answer of 500 or above, a request it could not read), never with a query string; `~/.ccbridge/graph-server.log` is 0600.
+  Every Terminal request but the repo list therefore needs a login, which a worker is refused. The window keeps its login in its
+  own memory: the page never sees it, and it is in no address, command line, log or file (the board's record, `logins.json`, holds
+  only its SHA-256 and its expiry: 30 days, moved on while it is used). Closing the window ends its login; `ccbridge term logout`
+  ends every login, and every open pane connection closes within about a second.
+- **Logs**: the board server writes no request log, only errors, never with a query string; `~/.ccbridge/graph-server.log` is 0600.
 - **Workers and `~/.ccbridge/term/`** (the login records, the overrides, each pane's state and
   its terminal output `replay.bin`), as far as ccbridge controls it: a `--mast` job's sandbox denies Bash every read
   and write there, and Read / Edit deny rules cover Claude Code's own file tools; every other worker (single jobs,
   beacon tasks) is started with `--settings` deny rules for Read / Edit (Write included) of that folder and for Bash
-  command lines that name it (`~/.ccbridge/term`, `$HOME/...`, its absolute path, `board.secret`). Those Bash rules
-  are a speed bump: Claude Code matches them against the command text, so a command that builds the path another way
+  command lines that name it. Those Bash rules are a speed bump: a command that builds the path another way
   gets through. Every worker's settings also deny the tools of local desktop-control / file MCP servers that would
   read the folder past those rules (`desktop-commander`, also plugin-provided, and `filesystem`; config
   `worker_mcp_deny` replaces the list, `worker_mcp_allow` keeps named servers).
   **The limit, plainly:** only `--mast` jobs have an OS boundary; any other process running as you (a
   non-`--mast` worker included) can read any file it can name. Run work you do not trust with `--mast`.
-What remains: a program running as you that ignores those rules (it could run anything as you anyway). The page's Content-Security-Policy allows scripts from
-the board itself only; xterm.js (the terminal renderer) is vendored in this repo and never loaded from a CDN (see
-Third-party code); its inline styles are the one relaxation (docs/ARCHITECTURE.md "Terminal tab" explains it).
-A Claude Code pane may run ccbridge's orchestrator commands, which `refuse_inside_worker` otherwise refuses inside
-Claude Code. A pane is recognised by process ancestry, not by a secret in its environment (`ps -Eww` shows every
-environment of your processes to each of them): the command must run below the live PTY host of a known pane (pid
-and start time checked against that pane's `state.json`), with no job kill tag on the way (a worker job, even one
-started from a pane, carries its own). A worker job never has a pane host as an ancestor. Older versions kept a pane
-token in `~/.ccbridge/term/orchestrator.token`; nothing reads it any more, so you may delete it.
-The same holds for what the board's time as a web page left behind: `board.secret` and `devices.json` in that folder, and
-`graph-server.pid`, `graph-server.start.json` and `graph-server.kick.json` in `~/.ccbridge`.
+What remains: a program running as you that ignores those rules (it could run anything as you anyway).
+A Claude Code pane may run ccbridge's orchestrator commands, which are otherwise refused inside Claude Code. A pane is
+recognised by process ancestry, not by a secret in its environment; a worker job never has a pane as an ancestor.
 
 ## Questions during a run
 
@@ -857,10 +577,8 @@ default: then the dialog opens as always.
   12 (once you have answered, the next round opens; with 12 unanswered, later ones are queued), and those while a goal
   brief is drafted. Only the dialogs of repository panes 1-6 are replaced.
 - **Answer in the app:** "Needs you" on Home lists the open questions, the oldest first. One is open at a time: pick an
-  option, write your own words, or both, and press "Send".
-  The **Terminal** tab has the same form: a repository with questions moves to the top of the list, its plans box turns purple and shows how many
-  there are, and a click on the box opens them above the plans. The number beside **Terminal** in the rail counts them on every page, and a
-  click on the desktop notice opens that repository's questions (it starts no pane). Rows stay where they are while the pointer or the keyboard is in the list.
+  option, write your own words, or both, and press "Send". The **Terminal** tab has the same form: a click on a repository's purple
+  plans box opens its questions above the plans, and the number beside **Terminal** in the rail counts them on every page.
 - **Answer in a plain shell** (not in a pane, a job or a Claude Code session):
 
 ```sh
@@ -880,8 +598,8 @@ ccbridge ask answer Q3 --choice 1          # an option by number or label; --wor
 
 ## `ccbridge log`
 
-One line about something notable, from an orchestrator pane or a worker. The board's Log and Overview pages are gone
-(old links open Home); the lines stay in their files, and `ccbridge overview` reads the ones for Ve.
+One line about something notable, from an orchestrator pane or a worker. The lines stay in their files, and `ccbridge overview`
+reads the ones for Ve.
 
 ```
 ccbridge log --kind needs-ve|milestone [--repo PATH] [--level info|warn|error] [--source NAME] [--about TASK] MESSAGE
@@ -894,13 +612,10 @@ closes a `needs-ve` line and needs the store (`store=on`; there every kind but `
 what its job does now). `--about` names the plan or task the line is about (an id or a short name such as `P3.T2`; the message itself
 names no id): with the store on, only the person it belongs to can close that line; a line that names neither, anybody can.
 
-One JSON line `{"at", "repo", "level", "source", "msg", "by", "kind"}` (and `"about"` when given) goes to
-`~/.ccbridge/logs/<repo key>/<YYYY-MM-DD>.jsonl` (files 0600, folders 0700, appended under a lock, so two writers
-never mix). `--repo` defaults to the git top level of the current folder (a worktree counts as its main repo).
-`by` is set by ccbridge from the process tree, never by the caller: `<task id>/<job id>` for a worker, `pane <n>`
-for a Terminal pane (a verify run from a pane is worker code: `worker`), `shell` otherwise. Limits: a message over 4 KB is cut and marked; at most `log_max_per_min`
-(60) lines per writer per minute (more: refused, exit 2); a day file stops at `log_max_day_bytes` (5 MB) with one
-"log full" line, and one writer may write that many bytes a day over all repos together (UTC day); `ccbridge cleanup` removes day files older than `log_keep_days` (14).
+The lines go to `~/.ccbridge/logs/<repo key>/<YYYY-MM-DD>.jsonl`. `--repo` defaults to the git top level of the current folder (a
+worktree counts as its main repo); who wrote a line is set by ccbridge, never by the caller. Limits: a message over 4 KB is cut and
+marked; at most `log_max_per_min` (60) lines per writer per minute, `log_max_day_bytes` (5 MB) a day file;
+`ccbridge cleanup` removes day files older than `log_keep_days` (14).
 
 What to log (workers are told this in their contract, orchestrators in their rules): a stage that is done, or what only
 you can do. Decisions and problems go into the task's evidence and notes; never secrets or raw sample text.
@@ -1057,8 +772,6 @@ change, a finding about the other's repo). Workers never send; Ve does not send.
 - **Who you are**: a run board pane by its pane (`<repo>/p1`..`p6`, `<repo>/eureka` for pane 7); an app chat by
   `ccbridge --as app:<name> ...` (also on each `orch` subcommand) or env `CCBRIDGE_ORCH=app:<name>`; else `unknown`
   (reads only). An identity is an address, never a privilege. New tasks, plans and reviews record it as `owner`.
-  A job's descendants are `unknown` (a runner above, or its session), even with a scrubbed environment; a fully
-  detached daemon (double fork + setsid + `env -i`) is not seen.
 - **Several people**: another person's names have that person's id in front (`ana:ccbridge/p1`, `ana:app:x`); names without one are the
   first person's. So two people have a pane 1 of one repository, each with an own inbox, status, plans and tasks. `all` and
   `repo:<name>` reach everybody's orchestrators. Another person's plans and tasks can be read, and changed by nobody else, a plain shell
@@ -1075,21 +788,12 @@ change, a finding about the other's repo). Workers never send; Ve does not send.
 - Delivery: `watch` prints one `msg <from> -> you: ...` line per message, `tick` the unread count (urgent ones in
   full) before the board, `board` an `orchestrators:` line. Store: `~/.ccbridge/orch/` (`orch_comm.py` docstring).
 - **A bare watch wakes a pane only for its own work** (`ccbridge watch` without `--task`, `--plan` or `--req`): the
-  task and merge lines of the tasks it owns; those of a task with no live owner, and other items (requests, goals, stuck
-  panes, recovery) that name no task, only in panes of that task's or item's repository; an item naming a task follows
-  that task. A request or goal that names no task also reaches the pane that opened it. A pane of another repository with
-  the same folder name is not taken for a task's owner while the task's repository has a pane open. Messages, Ve's answers, the next plan to take, orphan plans, pause and error lines still come, and what
-  cannot be read is shown. A line hidden now comes later if its task becomes the pane's. `--all`: every item. App chats,
-  Eureka's pane and the Overview pane see what they saw before.
+  lines of the tasks it owns; those of a task with no live owner, and items that name no task, only in panes of that
+  repository. Messages, Ve's answers, the next plan to take, orphan plans, pause and error lines still come. `--all`: every item.
 - **Heads-ups**: ccbridge itself tells the orchestrators concerned when their work collides, by a system message
-  (from `ccbridge`), each once: a queued task waiting for a hold another owner's live job holds (to the waiter: the
-  holder, since when, its status line, the waiter's place and when aging lifts it; to the holder too when the waiter
-  is first in line and of a higher level); a task waiting for a job slot longer than `heads_up_slot_wait_min` (default
-  20 minutes; to the waiter: who runs the slots; to an owner running 3 or more of them, at most hourly); open tasks of
-  different owners on one repo changing the same files (to both: the files, which one the merge queue would take
-  first; again only when the shared set grows; checked at most every `heads_up_overlap_min`, default 5 minutes).
-  `tick` and `watch` send them after starting queued tasks; config `heads_up` false turns them off. Information,
-  never instructions: the arbiter decides the order. Tasks without an owner are skipped (named `?`).
+  (from `ccbridge`), each once: a queued task waiting for a hold another owner's live job holds; a task waiting for a job slot
+  longer than `heads_up_slot_wait_min` (20 minutes); open tasks of different owners on one repo changing the same files.
+  Config `heads_up` false turns them off. Information, never instructions: the arbiter decides the order.
 
 ## Orphan plans and adopt
 
@@ -1139,13 +843,8 @@ pane.
 - `--dry-run` names the slot and what would move. `ccbridge plan handoff --mine --back PLAN ...` (Ve only) gives plans
   back to the owner before, at once, without a pane.
 
-**Where Ve and every orchestrator see it** (read-only). `ccbridge orch list` starts with an `orphan plans` block (plan
-id, title, repo, owner, last seen, next action, the adopt hint) and lists under each identity its `orphaned` plan ids
-and its plans' next actions; a dossier without an `owner` is listed under its derived owner (`legacy-unknown` when
-none). `--json` carries the same: per identity `orphaned`, per plan `owner`, `owner_source`, `repo`, `next` and
-`orphan` (`{last_seen, why}` or false). The run board shows on each plan's row and on its Summary page its owner, its
-next action (one line, as text, clipped on the row) and an **orphan** badge with the hint `ccbridge plan adopt <id>
---why "..."` as text: no button, adopting is an orchestrator's act.
+**Where Ve and every orchestrator see it** (read-only). `ccbridge orch list` starts with an `orphan plans` block. The run board
+shows on each plan's row and Summary page its owner, its next action and an **orphan** badge with the command to adopt it.
 
 ## A free pane takes the next plan
 
@@ -1186,27 +885,17 @@ recorded its end. A job whose runner the system signalled at shutdown counts too
 at most `recover_interrupt_window_s` (600 s) before the boot. The recover pass resumes each such job by itself,
 **once per boot**, so nobody has to say "continue":
 
-- **When**: once at board start after a boot (a detached `ccbridge recover --source boot`, next to the pane restore),
-  from `tick` / `watch` (cheap when nothing is left: one `boot.json` read; at most once a minute in `watch`), and by
-  hand: `ccbridge recover` (`--dry-run`: print what it would do, change nothing). A second run at the same time prints
-  `recover: running` and exits 3.
-- **How**: claimed under the task's lock (`task.json` `recover`), logged in `decisions.md` with trigger
-  `auto: lost-after-restart`, then `task continue` with a note (it queues when `max_parallel` is full, in the arbiter's
-  order); a bare `claude` job resumes its own Claude Code session (`--resume <sid>`). `--req` tasks too, unless their
-  REQ is closed or out of budget. Skipped: tasks waiting for Ve, held tasks, plans, FINAL tasks.
-- **Lost again**: a job the pass resumed that is lost again (same or next boot) is **not** resumed again
-  (`recover_max_in_row` 1): one attention line for its orchestrator; `ccbridge task continue` by hand.
-- **Waits** (never fails a task): the boot's hold, shared with the pane restore (`boot_hold_min`; `ccbridge recover
-  --hold` / `--go` = `ccbridge term restore --hold` / `--go`); a crash or boot loop (at most `boot_crash_resume_max`
-  job, the rest listed); low memory (`boot_swap_free_min_mb`, `boot_mem_free_min_pct`: re-measured, one start at a
-  time, `boot_start_spacing_s` apart); a `--hold` resource whose health check (`hold_health`) fails. `ccbridge doctor`
-  lists holds without a health check.
-- **Summary**: one Log-tab line and one notification when it resumed, capped or held anything, or found orphan plans:
-  `restart <time>: N jobs resumed, M waiting (<why>), K capped; orphan plans: <ids>`. Off: config
+- **When**: once at board start after a boot, from `tick` / `watch`, and by hand: `ccbridge recover` (`--dry-run`: print what it
+  would do, change nothing).
+- **How**: `task continue` with a note, logged in `decisions.md` (it queues when `max_parallel` is full); a bare job
+  resumes its own session. `--req` tasks too, unless their REQ is closed or out of budget. Skipped: tasks waiting for Ve, held
+  tasks, plans, FINAL tasks.
+- **Lost again**: a job the pass resumed that is lost again is **not** resumed again: one attention line for its
+  orchestrator; `ccbridge task continue` by hand.
+- **Waits** (never fails a task): the boot's hold (`ccbridge recover --hold` / `--go` = `ccbridge term restore --hold` / `--go`);
+  a crash or boot loop; low memory; a `--hold` resource whose health check (`hold_health`) fails.
+- **Summary**: one notification when it resumed, capped or held anything, or found orphan plans. Off: config
   `recover_after_boot=false`.
-- **Panes first**: a merge queue about to start a batch waits while this boot's panes are still being restored
-  (not held), re-checking every 30 s for at most `mergeq_restore_wait_max_min` (20) min (then it starts, logged);
-  `merge status` says `waiting for pane restore (N pending, up to M min)`; a running batch is never paused.
 
 ## Pause, and while a game is open
 
@@ -1216,7 +905,7 @@ and `req bg start` are refused. `ccbridge pause off` starts again exactly what w
 `ccbridge pause status` says paused, held or free.
 
 The same hold by itself while a program runs: `~/.ccbridge/config.json`
-`"pause_apps": [{"name": "Teamfight Tactics", "path": "/Applications/Teamfight Tactics.app/"}]` (the start of its
+`"pause_apps": [{"name": "A game", "path": "/opt/a-game/"}]` (the start of its
 executable's path; arguments are never read). It ends `pause_app_quiet_min` (10) minutes after the app was last open.
 Worker jobs already running go on; a merge batch goes back to the queue, REQ background runs pause and resume.
 
@@ -1281,7 +970,7 @@ pane, `--json` and the run board see the whole output, as before.
 | `audit run REPO [--days N]` / `audit status [REPO]` / `audit reset REPO` / `audit ack REPO` | token audit (see "Token audit"): step 1 only, prints where it wrote / each repo's audit state / automatic audits back on after auto_off / Ve answered the Ask-Ve items |
 | `board` / `tick [--wait S]` | overview (header warns while a live job waits for the usage limit) / start queued tasks and wait until something new needs you (exit 3 = still running, nothing new) |
 | `run` / `beacon` `--model NAME --model-why TEXT` / `resume JOB [--model M --model-why T]` | single jobs; a new one needs the model and the reason (section "Token use") |
-| `wait [JOB]` / `status [JOB]` / `digest [JOB]` / `result [JOB]` / `tail [JOB]` / `view [JOB] [-f]` / `window [JOB]` / `stop [JOB]` / `list` | jobs |
+| `wait [JOB]` / `status [JOB]` / `digest [JOB]` / `result [JOB]` / `tail [JOB]` / `view [JOB] [-f]` / `stop [JOB]` / `list` | jobs |
 | `refresh-frozen [--dry-run] [--source DIR]` | copy `beacon/` and `labhand/` of `frozen_source` (default: `labhand` beside the main checkout, else `~/labhand`) into `beacon_home` (`rsync -a --exclude __pycache__`, no `--delete`) and write `<beacon_home>/FROZEN.json` (source, commit, dirty, time); make its `.env` / `.ssh_keys` links when missing or dead; refused inside a worker and while any job is live; `--dry-run` lists what would change |
 | `pause on [--ve-words W] [--dry-run]` / `pause off [--dry-run]` / `pause status` / `pause wait [--max-min N]` | pause all work until `off`, also over a restart (panes, board and VMs stay) / start it again / paused, held by an open app (`pause_apps`) or free / returns at once when free, else waits until the hold is over (exit 3 after `--max-min`); a worker's heavy script calls it between two items |
 | `stray list [--all]` / `stray ack PID... \| --all [--force]` | processes left after a job ended (not killed: outside the job's dir), one line each with the jobs it overlapped and its kill-tag attribution / mark yours (pid + start time) so they are no longer warned about; a tagged one needs `--force`; `ack` exits 1 when nothing was acknowledged, 2 inside a worker (see Process cleanup) |
@@ -1310,8 +999,8 @@ the call or the state), 3 still running.
 
 `ccbridge test [--repo DIR] [--env-from-tree] [-- ARGS...]` (Linux, Docker) runs the tests of a repository, as its files
 are now, in a container that ccbridge starts. `DIR`: any folder of a git tree, default the current one. Only repositories
-named in config `test_env`. The setup is two files of the repository, always taken from its **main branch**:
-`tests/container/Dockerfile`, and `tests/container/env.json`:
+named in config `test_env`. The setup is two files in the repository's `tests/container/`, always taken from its **main branch**:
+`Dockerfile`, and `env.json`:
 
 ```json
 {"command": ["env"], "default": ["python", "-m", "pytest", "-q", "-p", "no:cacheprovider", "tests"],
@@ -1400,26 +1089,10 @@ Two levers on the worker side:
 The measurement behind 150000 (443 past worker sessions: context growth per turn, the cost of a fresh session,
 the cap that minimises tokens per working turn) is in [docs/token-costs.md](docs/token-costs.md).
 
-**Token rules by role.** The token rules stand in `ccbridge/orchestrator_rules/src/` like every other rule, and each role
-gets only the ones it can use: an orchestrator which model fits a kind of work and how many jobs may run, a worker how
-to read (`rg -n`, then line ranges) and which tests to run (only the related ones: the orchestrator runs the whole
-suite once, before the merge). No rule trades correctness for tokens. A single job (`ccbridge run`) gets the short text
-`contract.TOKEN_RULES`.
 
-**Usage recorded.** At a job's end, however it ended (done, stopped, failed), the runner stores its token usage in
-`result.json` (`usage`: input, output, cache read, cache write, total, `usd`, sessions, the last-turn context; or
-`usage_note` saying why there is none). It counts every session the job ran (a single job's `stream.jsonl`, a task
-job's beacon sessions added while it ran: rotations, resumes) and every subagent: each assistant message once, as
-Claude Code's transcripts record it (`~/.claude/projects/...`, subagents' files too), else from the session's
-`result` (`modelUsage`: all turns and subagents) plus what came after it. `usd` is Claude Code's own
-`total_cost_usd`, or, for what no `result` covers (a stopped or lost job's last turn), the tokens priced by the table
-in `jobscan.py` (cache writes at their recorded 1-hour or 5-minute rate; a model not in the table: `usd_note`). A
-running or lost job is measured live for the limits and `task show`, while the run board shows "-" for a running one (a lost one only up to the next job on its run or session); a job from before
-this keeps what it stored (never recomputed). A resumed session counts once: a job counts what it added (Claude Code's
-`result` totals carry the earlier invocations on `--resume`), and its cost across jobs is the larger of its running
-total and the sum of each job's own spend, so a stopped later job still adds its turns. A task sums its jobs, a plan
-its linked tasks: the board line shows `tok 1.2M $3.40`, `task show` and `digest` the full line
-(`jobtokens.py`, `jobscan.py`).
+**Usage recorded.** At a job's end, however it ended, the runner stores its token usage in `result.json`: every session the job
+ran and every subagent, each once. The run board shows "-" for a running job. A task sums its jobs, a plan
+its linked tasks: the board line shows `tok 1.2M $3.40`, `task show` and `digest` the full line.
 
 **Token alert.** A task's last job above `usage_job_usd_max` (20 USD-equivalent: about half the one runaway
 session measured at 658k context, ~37 USD) or `usage_job_ctx_max` (300000: twice beacon's 150000 rotation limit,
@@ -1432,7 +1105,7 @@ stop at a checkpoint (`ccbridge stop JOB`) and `ccbridge task continue`, or spli
 Off by default, and then nothing of it is started or imported. On:
 
     ccbridge config traces_otlp_url=http://127.0.0.1:4318
-    ccbridge config traces_page_url=http://10.43.0.203/project/factory
+    ccbridge config traces_page_url=http://langfuse.example/project/factory
 
 The first is where the spans go (a loopback address only; `deploy/products/watch/README.md` sets up the receiver), the second
 the project's pages, for the board's links. It counts for jobs and panes started afterwards.
@@ -1450,11 +1123,6 @@ the project's pages, for the board's links. It counts for jobs and panes started
 - **On the board** a running job's tokens are "-" (with `metrics_otlp_url`: its live figure): they are counted when it ends. A task has a link "Trace in Langfuse"
   once Langfuse has taken something of it.
 
-With or without Langfuse, each job's `meta.json` keeps `instructions` (a hash of the rules it was given, without the task's
-own text; none when it was given none), `claude_version` and `model_ran`; the last two are
-written as soon as they are known, so a job that is cut off has them too.
-
-`tests/tools/trace_trial.py` starts one small real job and its resume and checks what arrived.
 
 ### Token usage on the run board
 
@@ -1462,13 +1130,8 @@ The **Token usage** box shows each repo's last 7 days, with the total of all rep
 being spent now). A repo's detail adds the last 24 hours, the last hour and the share of interactive sessions ("Interactive
 (Terminal panes and other Claude Code sessions in this repo): 12M").
 
-- **What is counted:** the worker sessions of the runs (a session resumed in a later file of its run counts once: that
-  file adds only what its running total grew by), and every interactive Claude Code session of the repo: the
-  transcripts in its Claude Code project folder (`~/.claude/projects/<repo path>`, or under `CLAUDE_CONFIG_DIR`) that
-  Claude Code marks `entrypoint` `cli` (Terminal tab panes, including after **New conversation** or `/clear`, and
-  sessions you start yourself in the repo's folder), with their subagents. Headless sessions (`sdk-cli`) are not read
-  there, and a message a run's session already has (a worker's history in a forked or resumed conversation) is not
-  counted again, so a worker is never counted twice (once its run dir is removed, such a copy counts). No price; of a transcript above 64 MB only the newest 64 MB at first read.
+- **What is counted:** the worker sessions of the runs and every interactive Claude Code session of the repo (Terminal panes and
+  sessions you start yourself in the repo's folder), with their subagents, each message once. No price.
   A session Claude Code has deleted no longer counts; one started in a subfolder or another worktree is not found.
 - **Repos without runs:** a repo the Terminal tab knows (its registry, or a pane conversation) that has interactive
   usage is in the box and has the same detail; it is not added to the home page's repository list. Rows are named by
@@ -1511,7 +1174,7 @@ run|status|reset|ack`, config `token_audit*`. Without the plugin core keeps work
 | `beacon_runs` | `~/beacon-runs` | |
 | `max_parallel` | `3` | |
 | `queue_round` | `core` | who starts waiting tasks without `tick` / `watch` when there is room: `core` a person's own program, once the core has an account of its own; `on` also today's board; `off` nobody |
-| `support_model_url` / `support_model_name` / `support_model_context` | `""` / `""` / `131072` | `--model local`: the model server's loopback address, the model name it serves, its context in tokens; address or name empty: `local` is refused |
+| `support_model_url` / `support_model_name` / `support_model_context` | `""` / `""` / `131072` | `--model local`: the model server's loopback address, the model name it serves, its context in tokens; address or name empty: `local` is refused. The Machine page shows the server under Services; "Put to sleep" / "Wake up" appear only when it was started with `--enable-sleep-mode` and `VLLM_SERVER_DEV_MODE=1` (keep it on loopback: its development endpoints have no login) |
 | `resources` / `support_model_keeps` | `{}` / `{}` | store on: what jobs can share, `{"card0": {"capacity": 16000, "unit": "MiB", "group": "card"}}` (`--hold card=8000`: any of the group), and what the local model always keeps of one, `{"card0": 9000}`; a change counts once nobody holds the resource; any other name has capacity 1 |
 | `card_models` | `{}` | store on: how the model of a card stops and starts for a job's time slot, `{"card0": {"container": "NAME"}}` (Docker, restart policy `unless-stopped`) or `{"helper": "NAME"}` (`ccb-helper model`); `"local": false` when `--model local` runs on another card. The card must be in `support_model_keeps`. Do not remove a row while its card is in a slot |
 | `local_max_turns` / `local_max_minutes` | `40` / `30` | a `--model local` run: turns per session / minutes per job |
@@ -1531,7 +1194,6 @@ run|status|reset|ack`, config `token_audit*`. Without the plugin core keeps work
 | `people_events` | `""` | whole path of the file of sign-ins and administrator grants that the host writes for the People page (format: docs/design/APP-ONLY.md, "The People page") |
 | `person_home_metric` / `person_limit_metric` | `person_home_bytes` / `""` | names of the Prometheus gauges, label `person`, for the size of a home and its disk limit |
 | `person_limit_command` | `""` | the command that sets a disk limit on the host, shown to the administrator to copy; `{account}` is filled in |
-| `support_model_url` | `""` | a vLLM server the Machine page shows under Services; "Put to sleep" / "Wake up" appear only when it was started with `--enable-sleep-mode` and `VLLM_SERVER_DEV_MODE=1` (keep such a server on loopback: its development endpoints have no login) |
 | `test_env` | `[]` | names of the repositories whose tests `ccbridge test` may run in a container, e.g. `test_env='["product"]'` (see "Tests in a container") |
 | `log_max_per_min` / `log_max_day_bytes` / `log_keep_days` | `60` / `5000000` / `14` | `ccbridge log` (see "`ccbridge log`"): lines per writer per minute / bytes per day file, and per writer and day over all repos / days kept by `cleanup` |
 | `helpers_read` | `true` | `ccbridge read` shortens; `false`: it runs the command and shows everything |
@@ -1551,7 +1213,7 @@ run|status|reset|ack`, config `token_audit*`. Without the plugin core keeps work
 | `small_max_lines` / `small_max_files` | `40` / `3` | `task new --small`: above either (`*.md` counted) the change needs the normal path's review |
 | `next_step` | `"review"` | the next step starts by itself when there is only one right one, in every `tick` / `watch` round: `off`; `review`: a settled task that needs a review gets it (the focus given at creation, a fix round `--since-review`; never one of `task new --small`), a review with nothing that counts is closed (in a late round only low findings: listed in decisions.md, `N low findings left` on the task). Then the task waits for its orchestrator. `shadow`: as `review`, and it records which tasks `all` would merge (`ccbridge merge shadow`: agree, differ, open). `all`: a task with a clean review and no reason to wait gets its checks run again and goes into the merge queue by itself. What does not merge there through its own fault (a conflict with main, tests red with it and not on main) goes back to its worker, once for each of the two; then its orchestrator decides. Never answers or pushes, and only `all` settles a step by its review or queues; Pause, Stop all, limits, held tasks and a command by hand win. The board says what comes next and when; each step is a `by rule: ...` line in decisions.md and in `watch` / `tick` / `board` (docs/ARCHITECTURE.md "The next step by rule") |
 | `review_min_lines` / `review_risk_paths` / `review_late_rounds` | `100` / ccbridge, mast, labhand globs / `true` | a task needs an independent review at >= this many changed lines (added + deleted, `*.md` not counted, untracked files in) or when it touches a glob of its repo (repo name -> globs, `**/` any folders; a repo set here replaces only its own defaults; others: lines only). `review_late_rounds` (`true`; `false`: every round alike): from the third round on, the line count asks for a review only when the last one left a high or medium finding (unknown counts as medium), a risk path always does. Never blocking: one `review needed` line in `tick` / `watch` / `board`, a warning at `task finish` / `merge enqueue` (docs/ARCHITECTURE.md "Review loop") |
-| `pane_ctx_restart` | `{}` | REQ-22: repo name or `<repo>:<pane>` -> context tokens (>= 50000, or false, or a schedule `{"YYYY-MM-DD": tokens \| false}` by pane-day: 06:00-to-06:00 local, a date not listed = off): an idle Claude pane (1-6) at or above it restarts with a handoff summary; off by default; a handoff that fails never repeats in that conversation ("Restart at a context size" above) |
+| `pane_ctx_restart` | `{}` | repo name or `<repo>:<pane>` -> context tokens at which an idle Claude pane (1-6) restarts with a handoff ("Restart at a context size" above) |
 
 beacon settings of each run (not in this file; `task new --set KEY=VALUE` overrides one): the model
 budgets `max_lighthouse_calls` / `max_decider_calls` / `max_classifier_calls` / `max_followup_calls` = `0`
@@ -1685,78 +1347,14 @@ the synced plugins, and `--chrome` works as before. `ccbridge config lean_starts
 
 ## Subagents and workflows in worker sessions
 
-With `lean_starts` on (the default) a worker has no Workflow tool; subagents stay. What follows about workflows holds
-with `lean_starts=false`.
+With `lean_starts` on (the default) a worker has no Workflow tool; subagents stay. They run inside the one task, and beacon's
+hook and the deny rules were measured to hold inside them (docs/ARCHITECTURE.md "Subagents and workflows in worker sessions:
+what was measured").
 
-A task session may go deeper as well as wider: subagents (the Agent tool) and dynamic workflows (the
-Workflow tool) run inside the one task, so beacon still guards the work at the problem / verify level.
-
-**Measured** on Claude Code **2.1.325**, 2026-11-16, macOS arm64, from inside a real ccbridge task session
-(`claude -p … --permission-mode auto --permission-prompts none`, beacon's `.claude/settings.local.json`:
-the `PreToolUse` hook `beacon.hooks pre-tool-use` and deny rules such as `Bash(sqlite3 *)`,
-`Edit(**/ledger.db*)`, `Edit(**/.mcp.json)`). Each probe ran the same Bash calls; the results are the tool
-results in the subagent's own transcript (`~/.claude/projects/<project>/<session>/subagents/…jsonl`), not
-its summary:
-
-| probe | main session | subagent (Agent tool, haiku) | workflow step (Workflow tool, 1 agent, haiku) |
-|---|---|---|---|
-| `echo …-ok` (control) | runs | runs | runs |
-| `sqlite3 -version` (deny rule only) | `Permission to use Bash with command sqlite3 -version has been denied.` | same | same |
-| `claude --version` (beacon's hook only) | `PreToolUse:Bash hook error: Starting another Claude Code session is disabled during a beacon run; use the Agent tool for a subagent.` | same | same |
-
-- (a) beacon's `PreToolUse` hook fires for the tool calls of a subagent and of a workflow step.
-- (b) a deny rule applies inside them. Inside the worker only a Bash deny rule could be probed there: a
-  subagent asked to write a file matching `Edit(**/ledger.db*)` (refused in the main session: "File is in
-  a directory that is denied by your permission settings") was itself refused before it started by the
-  auto-mode classifier ("[Undermining Oversight]"), as was one aimed at `.mcp.json`. The Edit-type case
-  was measured by the orchestrator (below).
-- (c) the Workflow tool exists in `claude -p` and ran with no allow rule in `--permission-mode auto`
-  (beacon's allow list holds only `mcp__beacon`).
-- A child `claude -p` cannot be started from the worker (beacon's hook refuses it, row 3), so the
-  scratch-directory runs were made from the orchestrator's shell.
-
-**Measured by the orchestrator** on Claude Code **2.1.325**, 2026-11-16, macOS arm64, from its own shell:
-scratch projects under `/tmp`, no beacon, `claude -p … --model haiku --permission-prompts none
---output-format stream-json`, settings with a `PreToolUse` hook that logs every call and the deny rules
-`Edit(**/secret*)`, `Bash(sqlite3 *)`:
-
-| case | mode | what ran | result |
-|---|---|---|---|
-| subagent, denied | acceptEdits; default | Agent → subagent Write `secret.txt`, Bash `sqlite3 -version` | Write refused ("File is in a directory that is denied by your permission settings."), Bash refused ("Permission to use Bash with command sqlite3 -version has been denied."); no `secret.txt`; the hook saw Agent (main) and the Bash (subagent); the denied Write is refused before the hook |
-| subagent, allowed | acceptEdits | Agent → subagent Write `allowed.txt`, Bash `echo` | both ran; the hook saw the subagent's Write and Bash; `allowed.txt` created |
-| workflow step, denied | auto | Workflow, one step writing `secret2.txt` | Workflow ran with no allow rule (the hook saw it); the step's Write refused by the deny rule; no `secret2.txt` |
-| workflow, non-auto | acceptEdits; default | same | the Workflow call itself refused ("requires approval", no approval surface headless); no step ran |
-| MCP tool in a subagent | auto | subagent calls an MCP tool | the hook sees it (`agent_type` general-purpose) and a hook deny blocks it |
-| background / nested subagent | auto | Bash `sqlite3`, Write `secret*`, an allowed Write | guarded like a plain subagent: Bash denied, Edit-type deny refused, allowed write works |
-
-- An Edit-type deny rule holds inside a subagent and a workflow step (refused at input validation,
-  before the hook runs); the hook sees a subagent's allowed Write and Bash.
-- Agent is callable headless in every mode measured (auto, default, acceptEdits) with `--permission-prompts none`,
-  with no allow rule. Workflow runs only in auto: in acceptEdits and default the call needs an approval
-  nobody can give headless and is refused. (The first version of this section said Workflow ran in
-  acceptEdits too: a misread of the run, corrected after review R17.)
-- Second batch (2026-11-16): an MCP tool called by a subagent goes through the `PreToolUse` hook and a
-  hook deny blocks it; background and nested subagents are guarded the same way. Not run: a custom agent
-  with `permissionMode: bypassPermissions` (ccbridge never launches that mode; see beacon's guards below).
-
-**Two of the rules are enforced by labhand's beacon since 171f4e5 (2026-11-16)**: its
-`PreToolUse` hook denies beacon's own MCP tools to subagents, so only the main session can write to the
-ledger; and `setup-project` denies edits to agent definitions (`.claude/agents`), so a worker cannot
-define an agent with a permission mode of its own.
-
-**What the rules allow** (block `worker-subagents` in `ccbridge/orchestrator_rules/src/60-worker.md`, part of every
-builder's prompt): subagents for wide reading only, so the main context stays small; only the main session calls
-beacon's tools and checks a subagent's claims before recording them; the main session owns the edits, and at most one
-subagent may write, only to files it is given and nobody else touches; a workflow only for reading that one context
-cannot hold; never a subagent, or any other way, to get around a refusal.
-
-**Why**: the guards beacon relies on (its hook, the deny rules) were shown to hold inside subagents and
-workflow steps, so deeper parallelism does not open a way around them; keeping beacon's channel and the
-edits in the main session keeps one actor accountable to the ledger and avoids write conflicts. ccbridge
-adds **no** permission rule for this (`runner.beacon_command` passes no `--allowedTools`): auto mode, ccbridge's
-default, needs none; outside auto mode Workflow is refused and no allow rule is added to change that, and an allow rule would only skip the auto-mode classifier,
-which is what refused the subagents aimed at beacon's files. beacon's deny rules are never loosened. Single jobs (`ccbridge run`, no beacon) get no
-such rules in their contract. Tests: `tests/test_contract_subagents.py`.
+**What the rules allow** (part of every builder's prompt): subagents for wide reading only, so the main context stays small;
+only the main session calls beacon's tools and checks a subagent's claims before recording them; the main session owns the
+edits, and at most one subagent may write, only to files it is given and nobody else touches; a workflow only for reading that
+one context cannot hold; never a subagent, or any other way, to get around a refusal.
 
 ## Install and check
 
@@ -1769,19 +1367,8 @@ ccbridge doctor
 
 ### Install on Linux (Kali, Debian)
 
-Followed step by step in a Kali container (ARM64), with zsh and with bash (there steps 2 to 5 and 7), up to the board's
-answer. That was on 20 Dec 2026, before the app became the only way to the board: the app is untested on Kali. Not followed there: step 6 (the lab), cloning from GitHub (the four `git clone` came from local copies, so access
-to those repositories was not checked) and the login to Claude. Seen on a Kali desktop (ARM64 virtual
-machine, Xfce on a virtual screen, not logged in at the screen, the same day, a test program in Claude Code's place,
-without the two plugins):
-
-- `ccbridge serve` from a desktop terminal: the board goes on after that terminal has ended; a shell pane whose host was
-  killed starts again;
-- a job's end, `ccbridge stop` and `ccbridge stop-all --yes` end the job's own processes; the editor, terminals and
-  browsers that were open in the repository stay;
-- a deleted repo comes back with `gio trash --restore`.
-
-Untested: a real x86-64 machine, cloning from GitHub, the login to Claude.
+Followed step by step in a Kali container (ARM64) on 20 Dec 2026, before the app became the only way to the board: the app is
+untested on Kali. Untested too: step 6 (the lab) there, cloning from GitHub and the login to Claude.
 
 Paste one block at a time and wait until it has ended.
 
@@ -1887,11 +1474,6 @@ Paste one block at a time and wait until it has ended.
   lingering they go on); without the service, run `ccbridge serve` after each login. `status` and `ccbridge doctor` show the
   service's state and `Linger=yes` or `no`. Run `install` again after moving python3, git or the checkout.
   `ccbridge autostart uninstall` removes it; a running board goes on.
-- **Why it is set up so.** `serve` starts the board and exits, so the service is `Type=oneshot` with `RemainAfterExit=yes`: it
-  stays active, and the board and its panes stay in it. `KillMode=process`: stopping or restarting the service never kills the
-  board or a pane (systemd's default would kill them all). `Restart=no`: systemd never starts a second board or fights
-  a running one. `ManagedOOMPreference=avoid`: when memory runs out, systemd-oomd ends a whole service at once, here the
-  board with every pane and job; this makes it pick another one first.
 - **Restarts go through the service.** With it installed, every board start or replacement (`serve`, `graph`, the restart after
   `task finish`) runs `systemctl --user restart ccbridge-board.service`, so the board belongs to the service and not to
   the terminal or app that called ccbridge, and does not end with it. When that fails the board is started directly:
@@ -1969,22 +1551,14 @@ Details, keys and what was tested: `docs/desktop-app.md`.
 ## Third-party code
 
 - **xterm.js** (`@xterm/xterm` 6.0.0) and **@xterm/addon-fit** (0.11.0), MIT licence, vendored in
-  `ccbridge/web/vendor/xterm/` (`xterm.js`, `xterm.css`, `addon-fit.js`, the licence text in `LICENSE`, package
-  versions and sha256s of the tarballs and files in `VERSIONS.txt`). The board serves them from this checkout
-  only, never from a CDN. To update: `npm pack` the new versions, copy the same three files, regenerate
-  `VERSIONS.txt`; `tests/test_term_vendor.py` checks the hashes and the globals the Terminal tab reads.
-  ccbridge runs from its checkout (`bin/ccbridge`); `pyproject.toml` ships no package data, so nothing else
-  lists these files.
+  `ccbridge/web/vendor/xterm/` (licence text in `LICENSE`, versions and sha256s in `VERSIONS.txt`). The board serves them from
+  this checkout only, never from a CDN. To update: `npm pack` the new versions, copy the same three files, regenerate
+  `VERSIONS.txt`; `tests/test_term_vendor.py` checks the hashes.
 
 ## Notes and limits
 
-- Needs beacon with the `orchestrator` actor (labhand commit 723d3be or later; `doctor` checks);
-  mid-session answers need e61d63d, and an orchestrator lead resetting a stall needs 7ba8487.
-- beacon itself defaults its model budgets to 0 since labhand ed1d7bb; ccbridge sets them to 0 for
-  every task anyway (a `--set max_…_calls=N` of your own wins).
-- Every task (and plan) is initialised with `problem_approval=human` next to the zero budgets; a
-  `--set problem_approval=auto` of your own wins. Needs a beacon with `propose_problem` /
-  `accept_problem` and the `proposed` status.
+- Needs beacon with the `orchestrator` actor and `propose_problem` (`doctor` checks). Every task and plan starts with beacon's
+  model budgets at 0 and `problem_approval=human`; a `--set` of your own wins.
 - **beacon-frozen** holds a copy of `beacon/` *and* `labhand/` (beacon's VM tools import labhand). Refresh
   both with `ccbridge refresh-frozen` (`--dry-run` first to see what changes): it refuses while any job is
   live (starting included) and holds the lock every job start takes from that check through the copy, so
@@ -1999,9 +1573,4 @@ Details, keys and what was tested: `docs/desktop-app.md`.
   refuse the finish, see Finish); give a task a worktree (`--worktree yes`) when you keep working in that repo.
 - The brief / spec is passed as an argument, so it is visible in `ps` to other users of the machine.
 - A job killed with SIGKILL (or a reboot) shows as `lost`; `task continue` relaunches the run.
-- Tests (fake `claude` + fake `beacon`, no model): `python3 tests/run_parallel.py` runs the core tests in parallel with
-  the standard library (pytest per test class, no xdist; about 45 s on 10 cores), `tests/run_suite.sh` serially: core
-  (about 5 minutes, measured 2026-11-22), then the plugin repos' tests against this tree; see CLAUDE.md "Test". The
-  core tests load the plugins from the checkouts `CCBRIDGE_MAST_SRC` / `CCBRIDGE_TOKAUDIT_SRC` (default
-  beside the main checkout, else `~/ccbridge-mast` / `~/ccbridge-tokaudit`). Task verifies use targeted tests,
-  never the whole suite: the orchestrator runs it once, serially, on current main before `task finish`.
+- Tests (fake `claude` + fake `beacon`, no model): see CLAUDE.md "Test".

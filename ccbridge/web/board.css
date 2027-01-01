@@ -164,8 +164,6 @@ overflow:hidden;text-overflow:ellipsis}
 .tgrid.max{grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(0,1fr)}
 .tgrid.max .tcard{display:none}.tgrid.max .tcard.tmax{display:flex;grid-row:auto}
 .ttitle .sp{flex:1}
-.ttitle .thidden{font-size:12px;color:var(--mu);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
-.ttitle .thidden .tb{margin-left:6px}
 .tx{border:0;background:none;color:var(--mu);font:14px var(--f);line-height:1;cursor:pointer;padding:0 2px;border-radius:4px}
 .tx:hover{color:var(--fg);background:var(--hover)}.tx[disabled]{opacity:.45;cursor:default}
 .tplus{border:1px solid var(--bd);background:var(--btn);color:var(--fg);border-radius:6px;font:14px var(--f);line-height:1;

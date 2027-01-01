@@ -41,12 +41,12 @@ def _real(p):
 protected = guard.protected                               # kept here for callers / tests of the first round
 
 
-def own_pane(real, environ=None, cwd=None):
+def own_pane(real):
     """True when the caller runs in one of this repo's panes (its working directory inside it, or a pane of a repo
     with the same name: `CCBRIDGE_TERM_PANE` = "name:pane")."""
-    env = os.environ if environ is None else environ
+    env = os.environ
     try:
-        here = os.getcwd() if cwd is None else cwd
+        here = os.getcwd()
     except OSError:
         here = ""
     name = (env.get(tr.PANE_VAR) or "").rpartition(":")[0]

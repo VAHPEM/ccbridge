@@ -173,8 +173,8 @@ def leftover(d):
     return [(p, _shown(cmd.get(p, ""))) for p in sorted(set(got["shells"]) - set(got["watch"]) - own)]
 
 
-def farewell(closing=CLOSING):
-    """The lines for the Eureka whose pane is released now and runs this very command: `closing`, then one per
+def farewell():
+    """The lines for the Eureka whose pane is released now and runs this very command: `CLOSING`, then one per
     `leftover`. [] for any other caller. Never raises: the REQ's change is written already."""
     from . import eureka_role
     try:
@@ -191,7 +191,7 @@ def farewell(closing=CLOSING):
         left = leftover(d)
     except Exception:  # noqa: BLE001 - could not look
         left = []
-    return [closing] + [f"still running here: pid {p}: {c}" for p, c in left]
+    return [CLOSING] + [f"still running here: pid {p}: {c}" for p, c in left]
 
 
 # --- the hand-over, for the watch items-------------------------------------------------------------------------

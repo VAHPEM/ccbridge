@@ -211,10 +211,10 @@ def test_a_eureka_question_is_not_in_the_title_count(waits, pane):
         for event, payload in (("askq", {}), ("stop", {"last_assistant_message": QUESTION})):
             waits.hook(eureka, event, payload)
             assert termwait.pane_ask(str(eureka))[0]                # recorded, but it waits for its orchestrator
-            assert (termwait.repo_count(), markers(), termidle.quiet_count()) == (0, {}, 1), event
+            assert (len(termwait.all_waiting(ps=False)), markers(), termidle.quiet_count()) == (0, {}, 1), event
         waits.hook(eureka, "prompt")
         waits.hook(eureka, "perm")                                  # only Ve can answer it
-        assert (termwait.repo_count(), termidle.quiet_count()) == (1, 0)
+        assert (len(termwait.all_waiting(ps=False)), termidle.quiet_count()) == (1, 0)
         assert [(w["pane"], w["kind"]) for w in markers()["k1"]] == [(pane, "permission")]
         waits.hook(eureka, "stop", {"last_assistant_message": QUESTION})
         waits.hook(waits.pane(pane=2), "stop", {"last_assistant_message": QUESTION})

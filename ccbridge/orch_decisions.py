@@ -235,15 +235,15 @@ def _needs_reqs(marks):
     return any(e["kind"] == "req" for e in marks.values())
 
 
-def plan_warnings(t, problems, cache=None, only_open=True):
+def plan_warnings(t, problems, cache=None):
     """tick / watch / board: [(signal, line)] of plan `t`'s steps (`problems`: the ledger rows the board already
-    read; done / abandoned steps left out when `only_open`). Reads decisions.json and, only when a step names a
+    read; done / abandoned steps left out). Reads decisions.json and, only when a step names a
     REQ, the REQ store (once per `cache`)."""
     marks = read(t)
     reqs = load_reqs(cache) if _needs_reqs(marks) else {}
     out = []
     for q in problems or ():
-        if only_open and q.get("status") in tasks.FINAL:
+        if q.get("status") in tasks.FINAL:
             continue
         for code, line in step_warnings(t.id, q["id"], q.get("title"), q.get("rationale"), marks.get(q["id"]), reqs):
             out.append((f"decision:{t.id}:{q['id']}:{code}", line))

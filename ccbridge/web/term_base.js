@@ -474,7 +474,6 @@
           dims() { try { return fit.proposeDimensions(); } catch (e) { return null; } }, reset() { t.reset(); },
           bottom() { t.scrollToBottom(); },
           focus() { t.focus(); },
-          setTheme(th) { t.options.theme = th; },
           dispose() { offIme(); offSelect(); t.dispose(); },
         };
       },

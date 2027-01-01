@@ -36,7 +36,7 @@ import re
 import threading
 
 from . import config, ext, jobscan, localmodel, repoid, termalias, termctx, usage_split, webcache, webparts, websums
-from .websums import DAY, HOUR, KEYS, compact  # noqa: F401 - re-exported
+from .websums import KEYS, compact  # noqa: F401 - re-exported
 
 SRC = {"input": "input_tokens", "cache_write": "cache_creation_input_tokens",
        "cache_read": "cache_read_input_tokens", "output": "output_tokens"}

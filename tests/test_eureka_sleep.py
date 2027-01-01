@@ -533,7 +533,7 @@ def test_visible_in_list_show_and_the_tab(e, capsys):
     row, = webterm_eurekas.rows(e.cfg, webterm.repo_key(e.real), e.real, webterm_eurekas.open_reqs())
     assert (row["state"], row["waiting"], row["current"]) == ("waiting", f"REQ-1 {want}", None)
     assert row["reqs"][0]["question"] == f"{want} · is B faster?" and "arm base" not in json.dumps(row)
-    assert eureka_names.reqs_of(e.real, BOB)[0] is None
+    assert eureka_names.reqs_state(e.real, BOB)[0] is None
     store.update_req("REQ-1", lambda d: eureka_sleep.wake(d, "x"))
     main("req", "show", "REQ-1")
     assert "waits for a fresh Eureka" in capsys.readouterr().out

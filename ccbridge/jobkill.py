@@ -229,7 +229,7 @@ def _left_lines(listed, tag, job_id, why):
             f"killed; {jobstray.attr_text(e['attr'])}): {e['cmd'][:120]}" for e in ents]
 
 
-def sweep(job, seen=None, roots=(), why="job ended"):
+def sweep(job, seen=None, why="job ended"):
     """Kill every process of the job still alive; -> the lines logged."""
     tag = job.meta.get("kill_tag")
     dirs = [d for d in tuple(getattr(seen, "dirs", ())) + (job.meta.get("cwd"),) if d]
@@ -243,7 +243,7 @@ def sweep(job, seen=None, roots=(), why="job ended"):
     except (TypeError, ValueError):
         since = None
     seen = dict(seen or {})
-    if not tag and not seen and not roots:
+    if not tag and not seen:
         return []
     spare = [p for p in (job.meta.get("runner_pid"),) if p and p != os.getpid()]
     listed, spared, killed, failed = [], [], [], []     # spared: for the log only (Linux, `jobstray._shed`)
@@ -266,7 +266,7 @@ def sweep(job, seen=None, roots=(), why="job ended"):
 
             def look(t):
                 shown.append(True)                      # a `ps` that worked: it names every owed one still there
-                out = find(t, tag, {**seen, **owed}, roots, spare) | jobunit.left_behind(job.meta, t)
+                out = find(t, tag, {**seen, **owed}, (), spare) | jobunit.left_behind(job.meta, t)
                 named.update({p: proctree._start(t[p]) for p in out if p in t})
                 return out
             got = [k for k in proctree.kill_found(look) if k[:2] not in dead]

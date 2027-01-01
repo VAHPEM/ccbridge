@@ -283,8 +283,8 @@ def next_text(d):
     return clean_text(n.get("text")) if isinstance(n, dict) else ""
 
 
-def orphan_line(o, now=None):
-    now = time.time() if now is None else now
+def orphan_line(o):
+    now = time.time()
     seen = age(now - o["last_seen"]) + " ago" if o.get("last_seen") else "never"
     nxt = f'"{o["next"]}"' if o.get("next") else "none"
     return (f'orphan plan {o["plan"]} "{o["title"]}" (owner {o["owner"]}, last seen {seen}; next: {nxt}): '

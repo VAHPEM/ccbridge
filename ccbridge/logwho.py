@@ -17,7 +17,6 @@ import re
 from . import config, tasks
 
 TASK_RE = re.compile(r"(t\d{4}-\d{6}-([a-z0-9][a-z0-9-]{0,80}))(?:/.*)?")
-TASK_ID_RE = re.compile(r"t\d{4}-\d{6}-[a-z0-9][a-z0-9-]{0,80}")
 PANE_RE = re.compile(r"pane ([0-9]{1,2})")
 EUREKA_PANE = 7
 TITLE_MAX = 60

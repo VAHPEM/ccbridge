@@ -312,13 +312,13 @@ def _log(cfg, text):
         pass
 
 
-def spawn_boot(cfg=None):
+def spawn_boot():
     """The board start: a detached `python -m ccbridge recover --source boot` (new session, no pipes) unless this boot
     is settled or recover is off. Its environment: mergeq's runner's (no session marker, kill tag or API key).
     -> its pid or None. Never raises (the board server keeps serving)."""
     try:
         from . import ledgerio, mergeq, termlaunch
-        cfg = config.load() if cfg is None else cfg
+        cfg = config.load()
         bt = bootinfo.boot_ts()
         if not cfg.get("recover_after_boot", True) or bt is None or settled(bootinfo.read(), bt):
             return None

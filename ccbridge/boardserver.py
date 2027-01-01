@@ -14,6 +14,7 @@ Whose board runs, its pid, its code, who started it and why: its record, proven 
 server gets `by` and `why` for it in two variables."""
 import json
 import os
+import select
 import signal
 import subprocess
 import sys
@@ -172,6 +173,49 @@ def _stop(pid, name="board"):
         if _lock_free(name):
             return None
         time.sleep(0.1)
+    return None if _lock_free(name) else f"pid {pid} did not stop"
+
+
+TERM_GRACE = 5.0        # s that a deaf server has to end after SIGTERM, and again after SIGKILL
+
+
+def deaf_server(name, module):
+    """-> the pid of this home's server `name` that cannot be asked over its socket: the record's, and only while that process runs
+    `python -m module` and holds the server's lock; else None."""
+    pid = boardsock._record(name).get("pid")
+    if type(pid) is not int or pid <= 1:
+        return None
+    try:
+        with open(f"/proc/{pid}/cmdline", "rb") as fh:
+            argv = fh.read().split(b"\0")
+    except OSError:
+        return None
+    return pid if (b"-m", module.encode()) in zip(argv, argv[1:]) and boardsock.holds_lock(pid, name) else None
+
+
+def end_deaf(pid, name, module):
+    """End that server, which takes no connection: SIGTERM, then SIGKILL (a stuck one hears no SIGTERM). Both go to a handle of the
+    process taken before the proof, so never to another one that got its pid. This one process only: the panes' hosts go on.
+    -> None, or why nothing is started."""
+    try:
+        fd = os.pidfd_open(pid)
+    except OSError as e:
+        return None if _lock_free(name) else f"pid {pid} could not be stopped: {e}"
+    try:
+        if deaf_server(name, module) != pid:
+            return f"pid {pid} is not proven to be this home's {module}: nothing was ended"
+        ended = select.poll()
+        ended.register(fd, select.POLLIN)
+        for sig in (signal.SIGTERM, signal.SIGKILL):
+            signal.pidfd_send_signal(fd, sig)
+            if ended.poll(TERM_GRACE * 1000):
+                break
+    except ProcessLookupError:
+        pass                      # it ended by itself
+    except OSError as e:
+        return f"pid {pid} could not be stopped: {e}"
+    finally:
+        os.close(fd)
     return None if _lock_free(name) else f"pid {pid} did not stop"
 
 

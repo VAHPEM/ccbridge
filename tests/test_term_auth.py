@@ -200,8 +200,7 @@ class TestLogQuery(ServerBase):
             self.req(f"/api/term/prefs?x={self.login}")
             time.sleep(0.3)
         text = log.getvalue()
-        self.assertIn('"GET /api/term/ws?- HTTP/1.1" 101', text)
-        self.assertIn('"GET /api/term/panes?- HTTP/1.1" 200', text)
+        self.assertNotIn("GET ", text)              # no request log at all (`test_board_no_request_log.py`)
         for leak in (self.login, f"repo={self.key}", "pane=0", "k="):
             self.assertNotIn(leak, text)
 

@@ -31,16 +31,16 @@ MODULES = {
 FUNCTIONS = {
     "a lock held for a process's life or across a start": """boardsock._lock boardsock.listen eureka_guard.guard_lock eureka_sched.lock jobkill.run
         mergeq.hold_runner_lock mergeq.runner_free mergeq_store.sign next_merge._slot next_step._open orch_headsup._locked_round overview_watch.lock
-        recover._locked resources.lock resources._race_hook stopall._flock""",
+        recover._locked review_trees._alone resources.lock resources._race_hook stopall._flock""",
     "output of a child, a process's id, a log that must work without the store": """cli_read.read_command cli_read.cmd_read cli_read._failed graphserver.open_log helper_read.new_file helper_read.finish helper_read._drop
         jobbrake.note_start jobfind._spawn jobkill.log labside.start labside.stop mergeq.spawn mergeq.prune_runs mergeq_outside._tests mergeq_outside._run mergeq_patch._suite next_merge._spawn
         orch_base.run_steps pause_step.detach plan_rule._spawn recover.spawn_boot runner.run_claude runner.run_beacon stopall_bg.spawn stopall_safe.spawn_driver""",
     "what a child or a verify reads by its path": """cli_jobs.cmd_run cli_jobs.cmd_beacon cli_jobs.cmd_resume handoff_wrap.wrap jobunit._take_back
         jobunit._hand_over jobunit._clear orch_review._copy orch_review.stable_checker orch_review.review_new orch_tasks.start_task
-        reqbg_proc.make_gate review_need.pre_tree review_snap.take review_snap.drop worker_sandbox.write_worker_settings""",
+        reqbg_proc.make_gate review_need.pre_tree review_snap.take review_snap.drop review_trees.keep worker_sandbox.write_worker_settings""",
     "a working tree or a temporary folder": """merge_checks._drop joinmerge._undo_half merge_own._merged mergeq_patch.drop_worktree mergetry._as_finish mergetry._with_rules
         next_back._start next_merge._start orch_finish.teardown orch_vlint._drop reader.run review_need._rebuild review_need.tree_of
-        small_path.keep_and_reset small_path._open_nested worktree.link worktree.unlink_links tasks.as_file""",
+        small_path.keep_and_reset small_path._open_nested review_trees._delete review_trees.again review_trees.take worktree.link worktree.unlink_links tasks.as_file""",
     "an API job's own folder with its relay's socket and token (fate `file`), gone with the job": "api_relay.sweep api_relay.stop api_relay_server.main",
     "`--out`: a new file the caller names, never one that is there (mode `x`)": "cli_reader.cmd_reader",
     "a server's own socket, taken away when it is told to end": "graphserver.finish",

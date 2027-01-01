@@ -33,9 +33,9 @@ class TermBase(unittest.TestCase):
                "CCBRIDGE_CLAUDE": FAKE_CLAUDE, "SHELL": SHELL}
         self.envp = mock.patch.dict(os.environ, env)
         self.envp.start()
+        self.addCleanup(self.envp.stop)     # last, after a subclass's own clean-ups: a patch of `os.environ` they undo puts back what was there
 
     def tearDown(self):
-        self.envp.stop()
         self.tmp.cleanup()
 
     def store_conversation(self, sid):

@@ -8,7 +8,8 @@ start / stop, a WebSocket, behind the login `X-CCB-Login` (`termauth`); a POST t
 the caller's terminal server (`term_server`, started and watched by `term_start`).
 `boardsock`'s record names its pid and `fingerprint()`, the code it started from (`ensure_server` replaces a server whose
 code differs from the checkout's).
-Request log (review R1 F2): `log_message` never writes a query string (every `?...` is cut), and the log file
+No request log: `log_request` writes an answer of 500 or above alone, `log_error` what the server refused. `log_message`
+never writes a query string (every `?...` is cut), and the log file
 `ensure_server` opens is 0600 (`open_log`, which also fixes the mode of an existing file).
 Standard library only."""
 import contextlib
@@ -140,9 +141,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
                                                     format % args)).translate(CONTROL) + "\n")
 
     def log_request(self, code="-", size="-"):
-        from . import webapi
-        if str(getattr(code, "value", code)) not in ("200", "304") or self.path.split("?", 1)[0] != webapi.LIVE:
-            super().log_request(code, size)              # a page's question of every second fills no log
+        if str(getattr(code, "value", code)) >= "500":       # an error, not a request ("-": no code)
+            super().log_request(code, size)
 
     def not_found(self, head):
         body = b"not found\n"

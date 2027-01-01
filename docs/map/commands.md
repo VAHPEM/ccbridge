@@ -39,7 +39,7 @@ shared CLI helpers: `UsageError`, `EXIT_RUNNING`, `find_claude`, `read_text_arg`
 
 `config` (ccbridge's file, its writes refused inside a worker; with a task id first `cmd_run_config`: that run's beacon config, shown or set), `doctor` (`frozen copy` INFO row =
 `cli_frozen.frozen_row`; `labhand`
-row = `labcheck.doctor_row`; `board started by systemd` row = `boardserver.service_row`), `cleanup`
+row = `labcheck.doctor_row`; `board started by systemd` row = `boardserver.service_row`), `cleanup` (`--worktrees`: `review_trees.listing`)
 
 ## `ccbridge/cli_stray.py`
 

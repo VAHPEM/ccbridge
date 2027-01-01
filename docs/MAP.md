@@ -26,7 +26,7 @@ A new `ccbridge/*.py` gets a row here and a heading there (`tests/test_claude_md
 | `orch_person.py` `commit_author.py` `cli_people.py` | whose a plan or task is; `plan give`; the author of its commits, `person`; `usage` |
 | `names.py` `names_store.py` `cli_names.py` | short names (P3 · T2), `rename` |
 | `orch_board.py` `orch_quiet.py` | board, signals, tick, quiet |
-| `orch_problems.py` `workercheck.py` `orch_review.py` `orch_round.py` `cli_review.py` `review_check.py` `review_snap.py` `review_need.py` `review_delta.py` `review_steps.py` | ledger review, `problem`; `review`; steps the reviewer judges |
+| `orch_problems.py` `workercheck.py` `orch_review.py` `orch_round.py` `cli_review.py` `review_check.py` `review_snap.py` `review_need.py` `review_delta.py` `review_steps.py` `review_trees.py` | ledger review, `problem`; `review`; steps the reviewer judges; finished reviews' worktrees go |
 | `orch_auto.py` `orch_trigger.py` `orch_vlint.py` `next_step.py` `cli_next.py` | auto round, `continue` log, verify lint; next step by rule |
 | `resources.py` `arbiter.py` `holdroom.py` `card_slot.py` `store_slots.py` | `--hold`, THE start lock `lock()`; `arbiter_order`; amounts and room, a card's time slot (store on) |
 | `tasks.py` `ledgerio.py` | task dossier; channel into beacon's ledger |

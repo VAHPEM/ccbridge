@@ -821,7 +821,7 @@ themselves when you leave the page.
 - **Timeouts**: a request that stalls (half sent, never read) ends after 30 s; the long-lived WebSocket of a pane is
   pinged every 30 s and closed when nothing (not even a pong) comes back for 75 s, and a send that blocks gives up
   after a bounded time, so a stuck client cannot hold the server. The page reconnects by itself.
-- **Logs**: the board server's request log never holds a query string, and `~/.ccbridge/graph-server.log` is 0600.
+- **Logs**: the board server writes no request log, only errors (an answer of 500 or above, a request it could not read), never with a query string; `~/.ccbridge/graph-server.log` is 0600.
 - **Workers and `~/.ccbridge/term/`** (the login records, the overrides, each pane's state and
   its terminal output `replay.bin`), as far as ccbridge controls it: a `--mast` job's sandbox denies Bash every read
   and write there, and Read / Edit deny rules cover Claude Code's own file tools; every other worker (single jobs,
@@ -1296,6 +1296,7 @@ pane, `--json` and the run board see the whole output, as before.
 | `read -- CMD ARG...` / `read FILE` | the short of a long output, the whole in a file; exit code: the command's own; a worker may run it (see "`ccbridge read`") |
 | `rules show ROLE` / `rules step STEP [--node ROLE]` / `rules list` / `rules check` | the rules one role gets at the start of a session (`orchestrator`, `app`, `builder`, `small`, `reviewer`, `eureka`, `reader`) / those of one step (the step's own command prints them once per conversation, later only a pointer to this command) / every rule block: id, roles, step, characters / exit 1 with every fault of the source, a lost file or block too. Without `ccbridge/orchestrator_rules/src/` a session starts on a short built-in text: `show` and `step` say so and exit 1 |
 | `cleanup [--dry-run]` | remove `ccbridge log` day files older than `log_keep_days` and what a killed `ccbridge test` left; exit 0 also when there is nothing to remove, 1 when the log's files could not be removed, 2 inside a worker |
+| `cleanup --worktrees [--apply]` | instead of the above: one line per worktree of a review that is still there, with its size, and why one stays; `--apply` removes those that can go, with their branches (hundreds take minutes; new jobs start meanwhile, and a run that was stopped is finished by the next). A review's worktree goes by itself once the review and the task it reviewed are both closed; its `review/` folder is then in the task's dossier, `reviews/<review>/`. It stays while either is open, while a process uses it, and when it holds a commit, a changed or a new file that is nowhere else; exit 0 also when some stay, 2 inside a worker |
 | `test [--repo DIR] [--env-from-tree] [-- ARGS...]` | a repository's tests in a container without a network (see "Tests in a container"); the exit code is the tests' own |
 | `account list [--json]` / `account add NAME` / `account use NAME [--repo PATH \| --default]` / `account remove NAME` | Claude accounts per repository (see "Accounts"); all but `list` only in your own shell |
 | `config [--init] [KEY=VALUE ...]` / `config TASK [KEY=VALUE ...] [--why W]` / `doctor` | ccbridge's settings / a task's or plan's beacon run config (e.g. `verify_timeout`) / checks |

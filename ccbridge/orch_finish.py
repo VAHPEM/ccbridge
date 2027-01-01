@@ -15,7 +15,7 @@ from .orch_base import OperationFailed, OrchestratorError, WIRED_FILES, beacon_p
 from .orch_trailers import (  # noqa: F401 - re-exported (orchestrator, tests)
     TRAILER_RE, _default_message, _ends_in_trailer_block, _trailer_key, dedupe_trailers, tilde, with_trailers
 )
-from . import approvals, plan_rule, store_freeze
+from . import approvals, plan_rule, review_trees, store_freeze
 
 
 def is_wired(path):
@@ -279,7 +279,7 @@ def finish_close(t, cfg, out, res, queued=False):
     with tasks.together([t]):       # a finished task is not closed again: what the note says must not be lost after "done"
         t.update(status="done", finished=jobs.now_iso(), finish_error=None, commit=res["commit"], merged=res["merged"], merged_in=res.get("merged_in"))
         t.note("finished:\n" + "\n".join(out))
-    return out + askq_phase.closed(t) + plan_rule.finished(cfg, t)      # its plan's steps
+    return out + askq_phase.closed(t) + plan_rule.finished(cfg, t) + review_trees.closed(cfg, t)      # its plan's steps
 
 
 def restart_board(cfg, repo):
@@ -428,7 +428,7 @@ def abandon_task(t, cfg, why):
         raise OrchestratorError(mast_refusal(t))
     if st == "running":             # its first step is a write: refused before the signal. Not in `_abandon`: the runner's end is a write too
         jobs.stop(t.last_job)
-    return _abandon(t, cfg, why, st) + plan_rule.finished(cfg, t)
+    return _abandon(t, cfg, why, st) + plan_rule.finished(cfg, t) + review_trees.closed(cfg, t)
 
 
 @store_freeze.whole

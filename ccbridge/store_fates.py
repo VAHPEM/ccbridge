@@ -19,7 +19,7 @@ table    decisions    tasks/ID/decisions\.json
 table    review_need  tasks/ID/review_need\.json
 dropped  -            tasks/ID/(task|decisions)\.lock
 file     findings     tasks/ID/reviews/ID/findings\.json
-file     -            tasks/ID/(review\.lock|step\.want|step\.lock|merge-checks\.log|local-attempt\.patch|worker-handoff\.json|handoff-[^/]+\.sh)
+file     -            tasks/ID/(review\.lock|tree\.lock|step\.want|step\.lock|merge-checks\.log|local-attempt\.patch|worker-handoff\.json|handoff-[^/]+\.sh)
 file     -            tasks/ID/(reviews/ID|join)/.+
 file     other        tasks/ID/.+
 

@@ -187,7 +187,7 @@ import re  # noqa: E402
 
 from test_eureka_tasks import EurekaBase  # noqa: E402
 
-from ccbridge import (eureka_store as store, orch_finish, orch_merge, orch_trigger, orchestrator, tasks,  # noqa: E402
+from ccbridge import (eureka_store as store, orch_finish, orch_ident, orch_merge, orch_trigger, orchestrator, tasks,  # noqa: E402
                       termrepos)
 
 
@@ -207,7 +207,11 @@ class PaneAttrBase(EurekaBase):
         (d / "state.json").write_text(json.dumps({"state": "running", "repo": real}))
         with mock.patch("ccbridge.orch_base.pane_host_ancestor", return_value="tagP"), \
                 mock.patch("ccbridge.orch_base._known_pane_hosts", return_value={99: (d, "tagP", "x")}):
-            yield f"pane={termlaunch.repo_name(real)}:{n}; pane_id={d.name}"
+            orch_ident.forget()
+            try:
+                yield f"pane={termlaunch.repo_name(real)}:{n}; pane_id={d.name}"
+            finally:            # who calls is kept per process: the next test's caller is not this pane
+                orch_ident.forget()
 
     def task(self):
         before = {t.id for t in tasks.all_tasks()}

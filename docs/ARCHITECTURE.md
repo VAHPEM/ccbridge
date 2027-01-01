@@ -412,8 +412,8 @@ least permissive policy that works: the two inline-style kinds xterm needs, styl
 `test_term_ptyhost.py` (host: output, replay, resize, exit code, stop, tree kill, flood), `test_term_ws.py`
 (RFC 6455), `test_term_ws_idle.py` (F9 keepalive helpers), `test_term_api.py` (Contract A on a threaded server, the launcher wiring: `TestLauncher`),
 `test_term_security.py` (unknown repos and panes, WebSocket refusals, no CORS, logged in), `test_term_auth.py` (login records,
-401 without or with a wrong login, no other way in, logout closes open streams, constant time; request log
-without query strings, log file 0600), `test_no_tcp.py` (no network port), `test_termlaunch.py` / `test_termlaunch_review.py` / `test_cli_term.py`
+401 without or with a wrong login, no other way in, logout closes open streams, constant time; its log
+without requests or query strings, log file 0600), `test_no_tcp.py` (no network port), `test_termlaunch.py` / `test_termlaunch_review.py` / `test_cli_term.py`
 (Contract B, the prompt, the pane exemption), `test_term_pane_exemption.py` (the exemption under a real host),
 `test_desktop_app_{window,login,install}.py` (the desktop app with a fake `gi`: `deskapp_fakes.py`),
 `test_deskapp_scheme.py` (its requests and streams against a real WebSocket server), `test_transport.py` (`transport.js` under node, and the pages in
@@ -995,6 +995,17 @@ REQ-16 measured the flow (237 tasks) and cut only waiting, never a check step (C
 - **Merge queue, 3-way** (REQ-16 (b)): `mergeq_patch.build` already merges each prepared commit with `git merge`
   (a 3-way merge from the task's base, like `worktree.merge_into`), so a task whose hunks differ from main's merges
   and a true overlap is `conflict`; no `git apply` step exists to retry (tests `g11c and threeway`).
+- **Finished review worktrees** (`review_trees`): `finish_close` (`task finish`, the merge queue) and `abandon_task` end with `closed`: the
+  worktree and branch of a review go once the review AND the task it reviewed are final. Not earlier: until then that task runs, waits or is
+  parked, and a second `review apply` or a `--since-review` round may come; both refuse a closed task. Readers of a finding use the dossier's
+  `reviews/<review>/`, so `keep` first copies what it lacks of `review/` (without the scratch copy `tree/`; a `build/` or `dist/` there too), never over a file. `stays` names
+  why one stays: something open, a process with its folder, its program or an open file in it, a git lock, a commit on no other branch, a changed or new
+  file that is not beacon's or ccbridge's (ignored ones too, but for the known caches outside `review/`), a dossier file with other content, a record that
+  names any path but `<worktrees_dir>/<review id>`, a link in its place; a check without an answer is a reason too. `take`: renamed to
+  `.going-<review id>` beside it, git's entry, the branch, then the files; no link is followed. Cut off anywhere, the next run or the next
+  end of a task goes on. One flock per tree (`tree.lock` in the review's dossier), never the start lock. `closed` never fails the end of a
+  task; a tree it had to leave is marked `tree_waits` and tried again at the next end. What is older: `ccbridge cleanup --worktrees
+  [--apply]`. Tests: `test_review_worktrees.py`, `test_cleanup_worktrees.py`.
 - **Pre-review snapshot** (`review_snap`): `review new` picks the review's id first, writes
   `<impl>/reviews/<id>/pre/` (layout of `g11_snap.sh`), then creates and starts the review task with that id; a
   refused / failed creation that left no task removes it (never a snapshot another `review new` took). `review apply` copies the review folder next to `pre/`

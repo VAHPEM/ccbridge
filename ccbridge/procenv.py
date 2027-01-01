@@ -2,6 +2,7 @@
 """Linux: the environments of processes, from /proc/<pid>/environ (`ps` has no `-E` there). The one reader behind
 `proctree._ps(PS_CMD)`, `ps_table` and `env_tags`. An environment holds secrets: never in a log or a message.
 Standard library only."""
+import contextlib
 import os
 import re
 import time
@@ -290,10 +291,14 @@ def cwds(pids=None):
     """`jobstray.cwds` on Linux: {pid: cwd} of `pids`, or of every process of this user."""
     if pids is None:
         try:
-            pids = [int(n) for n in os.listdir(proctree.PROC)
-                    if n.isdigit() and os.stat(f"{proctree.PROC}/{n}").st_uid == os.getuid()]
+            names = [n for n in os.listdir(proctree.PROC) if n.isdigit()]
         except OSError:
             return {}
+        pids = []
+        for n in names:
+            with contextlib.suppress(OSError):          # one that ended since: the others still count
+                if os.stat(f"{proctree.PROC}/{n}").st_uid == os.getuid():
+                    pids.append(int(n))
     found = {pid: link(pid, "cwd") for pid in pids}
     return {pid: d for pid, d in found.items() if d}
 

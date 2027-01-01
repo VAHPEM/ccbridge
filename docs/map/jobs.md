@@ -173,7 +173,7 @@ stream-json parsing: `render()`, `summarize()` (incl. `context_tokens`), `parse_
 
 ## `ccbridge/digest.py` / `view.py`
 
-status line and digest / live viewer and the Terminal window (`window_script`: view, then `_window close`)
+status line and digest / live viewer
 
 ## `ccbridge/leanstart.py`
 

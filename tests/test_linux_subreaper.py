@@ -20,7 +20,7 @@ from term_helpers import wait_until  # noqa: E402
 from test_ccbridge import Base  # noqa: E402
 from test_linux_real import kill, running, stat_fields  # noqa: E402
 
-from ccbridge import jobkill, jobs, jobstray, proctree  # noqa: E402
+from ccbridge import jobkill, jobs, jobstray, procenv, proctree  # noqa: E402
 
 LIMIT = 60
 
@@ -187,19 +187,19 @@ class TestSubreaper(Base):
 
     def sweep_with_failing_ps(self, job, times):
         """The `ps` that decides on the kill (the one after the daemon was frozen) fails, `times` times."""
-        real, send, state = proctree.ps_table, proctree.signal_pid, {"frozen": False, "failed": 0}
+        real, send, state = procenv.listed, proctree.signal_pid, {"frozen": False, "failed": 0}
 
         def signal_pid(pid, sig, group=False):
             send(pid, sig, group)
             if pid == self.left[0] and sig == signal.SIGSTOP:
                 state["frozen"] = True
 
-        def table(until=None):
+        def listed(until=None):             # `ps_table` looks it up at each call; itself it is bound as a default argument
             if state["frozen"] and state["failed"] < times:
                 state.update(frozen=False, failed=state["failed"] + 1)
-                return None
+                return None, None
             return real(until)
-        with mock.patch.object(proctree, "ps_table", table), mock.patch.object(proctree, "signal_pid", signal_pid):
+        with mock.patch.object(procenv, "listed", listed), mock.patch.object(proctree, "signal_pid", signal_pid):
             jobkill.sweep(job, why="ccbridge stop")
         self.assertEqual(state["failed"], times)
 

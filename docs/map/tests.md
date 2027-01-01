@@ -9,7 +9,7 @@ The tests and their fakes.
   it, `propose_done` pending and verdict in two, seam `FAKE_BEACON_TX_HOLD`; `propose_problem` / `accept_problem` / `proposed`; setup/teardown (setup adds the `labhand` server for
   `--allow-labhand`; `FAKE_BEACON_LOG` records every argv; `graph --run RUN --no-open` and `board.write_board` write `<run>/graph.json` with `dir` = the run it read, like beacon's;
   `FAKE_BEACON_GRAPH_LS` records which files the graph command saw); scenarios incl. `propose`), `test_ccbridge.py`, `test_tasks.py`, `test_review.py` (problem review, approval, contract,
-  continue note, trailers, tick, `--no-commit`), `test_windows.py` (fake Terminal),
+  continue note, trailers, tick, `--no-commit`),
   `test_problem_cmds.py` (`problem add` / `set-verify`: `test_orch_problem_add_*`, `test_orch_set_verify_*`, round 2 `test_orch_check_dir_*` / `test_orch_check_env_*` (incl. a plan's env against the
   real beacon's verify) / `test_orch_check_refusals_*`; fake ledger `workdir()` (init's `--workdir`) and `_norm_title`; fake `set_verify_cmd` with `FAKE_SET_VERIFY_REFUSE` / `FAKE_SET_VERIFY_EXIT`; a
   real-beacon op test through `~/labhand`), `test_ledger_timeout.py` (per-op timeouts, plan `verify_timeout`, timeout messages; process-group kill, adopted-run `--set`, `ccbridge config TASK`, a

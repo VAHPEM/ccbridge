@@ -26,8 +26,9 @@ ALLOWED = {
 }
 ALLOWED_UNDER = ("docs/design/", "client/", "ccbridge/web/vendor/", "tests/tools/model_bakeoff/")      # dated or foreign
 SKIP_DIRS = {".git", "node_modules", "target", "__pycache__", ".pytest_cache"}
-# options, holds, variables and keys that went with the Mac: only tests of old homes and config.GONE may hold them
-REMOVED = re.compile(r"allow.mac|mac.desktop|labhand.mac|CCBRIDGE_NO_(?:WINDOW|NOTIFY)|keep_awake|hold_health_vm|stop_all_vms|utmctl", re.I)
+# options, holds, variables, keys, functions and job files that went with the Mac: only tests of old homes and config.GONE may hold them
+REMOVED = re.compile(r"allow.mac|mac.desktop|labhand.mac|CCBRIDGE_NO_(?:WINDOW|NOTIFY)|keep_awake|hold_health_vm|stop_all_vms|utmctl"
+                     r"|window_script|_window close|view\.command|(?-i:\b(?:VM_HOLDS|USER_FOLDERS|SYSTEM_FOLDERS)\b)", re.I)
 PLATFORM = re.compile(r"sys\.platform|platform\.system\(|\.sysname\b")
 MAC_FIELDS = {"allow_mac": True, "holds": ["mac-desktop"], "window": "w1", "keep_awake": True, "caffeinate_pid": 999999}
 
@@ -56,6 +57,15 @@ def test_linux_only_no_text_or_code_names_a_removed_option():
            and (not f.startswith("tests/") or f.startswith(("tests/vm/", "tests/tools/")))
            and REMOVED.search(p.read_text(encoding="utf-8", errors="replace"))]
     assert bad == []
+
+
+def test_linux_only_the_map_names_only_test_files_that_exist():
+    """A worker runs what the map names. A plugin's own test is written "ccbridge-mast's `tests/...`"."""
+    here = {p.name for p in (ROOT / "tests").rglob("test_*.py")}
+    texts = [ROOT / "docs/MAP.md", *sorted((ROOT / "docs/map").glob("*.md"))]
+    named = [(p.name, n) for p in texts
+             for n in re.findall(r"(?<!ccbridge-mast's `tests/)\b(test_\w+\.py)", p.read_text(encoding="utf-8"))]
+    assert len(named) > 100 and [x for x in named if x[1] not in here] == []
 
 
 def test_linux_only_the_trial_machine_sets_only_known_keys():

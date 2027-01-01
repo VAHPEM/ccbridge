@@ -463,6 +463,45 @@ def test_pane_restore_guard_ps_give_up_holds(env, monkeypatch):
     assert termrestore.status()["queue"][0]["state"] == "started"
 
 
+def test_pane_restore_lines_keep_their_command(env, monkeypatch):
+    """The log takes 200 characters: a long path, folder name, reason or launcher never cuts the command off."""
+    deep = env.tmp / ("a" * 120) / ("b" * 120)
+    deep.mkdir(parents=True)
+    rp = os.path.realpath(deep)
+    assert len(rp) > 200
+    k, d = pane(env, rp, 1)
+    env.alive[str(d)] = None                                # ps cannot tell: this pane is held
+    past_hold(env)
+    assert run(env) == "done"
+    assert len(env.lines[-1]) <= logs.MSG_CHARS and env.lines[-1].endswith(f"; {termrestore.CCB} --go starts it")
+    assert "bbb pane 1: ps could not tell" in env.lines[-1]
+    item = {"key": k, "repo": rp, "pane": 1, "tries": 99}
+    monkeypatch.setattr(termrestore, "classify", lambda item, bt: (None, "w" * 300))
+    for ccb, shown in ((termrestore.CCB, termrestore.CCB), ("/" + "p" * 300 + "/ccbridge term restore", "ccbridge term restore")):
+        monkeypatch.setattr(termrestore, "CCB", ccb)
+        termrestore._step(env.cfg, env.boot, BOOT, dict(item))
+        assert len(env.lines[-1]) <= logs.MSG_CHARS and env.lines[-1].endswith(f"…; {shown} --go starts it")
+        assert "pane 1: www" in env.lines[-1]
+        for loop in ((True, "l" * 300), (False, "normal")):
+            env.boot.loop = loop
+            env.boot.update(lambda d: d.pop("panes", None) and None)
+            env.alive.clear()
+            termrestore._announce(env.cfg, *termrestore._first_sight(env.cfg, env.boot, BOOT))
+            want = f": 1 panes stay stopped; {shown} --go" if loop[0] else f"; {shown} --hold keeps them stopped"
+            assert len(env.lines[-1]) <= logs.MSG_CHARS and env.lines[-1].endswith(want)
+
+
+def test_pane_restore_memory_hold_keeps_its_command(env):
+    pane(env, repo(env), 1)
+    env.boot.mem = (False, "m" * 300)
+    past_hold(env)
+    env.clock.update(max=100)
+    with pytest.raises(Stop):                               # held: the pass waits for `go`
+        run(env)
+    assert env.calls == [] and len(env.lines[-1]) <= logs.MSG_CHARS
+    assert env.lines[-1].startswith("pane restore held: memory: mmm") and env.lines[-1].endswith(f"…; {termrestore.CCB} --go starts them")
+
+
 def test_boot_restore_v2_no_suite_wait(env):
     """Ve, 11 Dec 2026: a whole test suite running (or ps unable to tell) no longer holds the boot restore back."""
     rp = repo(env)

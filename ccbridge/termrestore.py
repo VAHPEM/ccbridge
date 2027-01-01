@@ -211,18 +211,22 @@ def start_pane(cfg, item, bt):
 def _log(cfg, text, level="warn"):
     try:
         from . import logs
-        logs.write(text[:logs.MSG_CHARS], repo=str(config.repo_root()), level=level, source="ccbridge",
+        logs.write(text, repo=str(config.repo_root()), level=level, source="ccbridge",
                    cfg=cfg, by="board")
     except Exception as e:  # noqa: BLE001
         _warn("log", e)
 
 
-def _announce(cfg, text):
-    _log(cfg, text)
+def _announce(cfg, what, tail=""):
+    """One Log-tab line. Only `what` is cut to the log's limit, never `tail`: it has the command; a very long path to it goes."""
+    from .logs import MSG_CHARS
+    tail = tail.replace(CCB, "ccbridge term restore") if len(CCB) > MSG_CHARS // 2 else tail
+    room = MSG_CHARS - len(tail)
+    _log(cfg, (what if len(what) <= room else what[:room - 1].rstrip() + "…") + tail)
 
 
 def _first_sight(cfg, bi, bt):
-    """Make this boot's `panes` record once (under boot.json's lock). -> the announcement text, or None."""
+    """Make this boot's `panes` record once (under boot.json's lock). -> the announcement (`_announce`'s what, tail), or None."""
     loop, lwhy = bi.loop_guard(cfg)
     made = {}
 
@@ -244,8 +248,8 @@ def _first_sight(cfg, bi, bt):
     if not made.get("n"):
         return None
     if loop:
-        return f"Computer restarted, like a crash loop ({lwhy})"[:120] + f": {made['n']} panes stay stopped; {CCB} --go"
-    return f"Computer restarted: {made['n']} panes restart from {_hhmm(made['hu'])}; {CCB} --hold keeps them stopped"
+        return f"Computer restarted, like a crash loop ({lwhy})", f": {made['n']} panes stay stopped; {CCB} --go"
+    return "Computer restarted", f": {made['n']} panes restart from {_hhmm(made['hu'])}; {CCB} --hold keeps them stopped"
 
 
 def _set(bi, bt, fn):
@@ -317,9 +321,8 @@ def _run(cfg):
     if bt is None:
         _announce(cfg, "pane restore: the boot time stayed unknown (could not be read); no pane was restarted")
         return "no boot time"
-    text = _first_sight(cfg, bi, bt)
-    if text:
-        _announce(cfg, text)
+    if said := _first_sight(cfg, bi, bt):
+        _announce(cfg, *said)
     waits, last = {}, None
     while True:
         d, t = bi.read(), _now()
@@ -333,7 +336,7 @@ def _run(cfg):
             _set(bi, bt, lambda d, p: p.update(waiting=why))
         if hold:
             _set(bi, bt, lambda d, p: d.update(held={"by": "termrestore", "ts": _now(), "why": hold}))
-            _announce(cfg, f"pane restore held: {hold}; {CCB} --go starts them")
+            _announce(cfg, f"pane restore held: {hold}", f"; {CCB} --go starts them")
             continue
         if why:
             _sleep(max(pause, 0.0))
@@ -352,7 +355,8 @@ def _step(cfg, bi, bt, item):
             return None
         why = f"{why} for {int(GIVE_UP_S // 60)} min"          # held, never dropped: `go` re-queues it
         _upd(bi, bt, item, state="held", why=f"{why}; {CCB} --go starts it", tries=0)
-        _announce(cfg, f"pane restore held {item['repo']} pane {item['pane']}: {why}; {CCB} --go starts it")
+        name = os.path.basename(item["repo"].rstrip("/"))[:60]
+        _announce(cfg, f"pane restore held {name} pane {item['pane']}: {why}", f"; {CCB} --go starts it")
         return None
     if state == "skipped":
         _upd(bi, bt, item, state=state, why=why)

@@ -63,11 +63,11 @@ Repositories and projects: ids, clones, adding, renaming, deleting.
 ## `ccbridge/termguard.py`
 
 - guards of delete / rename (review R3).
-- `ident` / `chain` / `inside(p, root)` / `same` / `related`: "is", "lies inside", "contains" by real-path string or by (st_dev, st_ino) of the path and its ancestors (APFS ignores case and
-  normalisation; `realpath` keeps them).
+- `ident` / `chain` / `inside(p, root)` / `same` / `related`: "is", "lies inside", "contains" by real-path string or by (st_dev, st_ino) of the path and its ancestors
+  (a file system may ignore case and normalisation; `realpath` keeps them).
 - `protected()` (ccbridge's checkout / home / tasks / jobs / worktrees, frozen source, beacon_home, `~/.claude`, `CLAUDE_CONFIG_DIR`: neither be, contain nor lie inside);
-- `system_folders()` (`USER_FOLDERS` under `$HOME`, `SYSTEM_FOLDERS`: neither be nor contain);
-- `path_refusal(real)` (those, `/`, `$HOME` and its ancestors, `os.path.ismount`, `/Volumes/<x>`);
+- `system_folders()` (`LINUX_USER_FOLDERS` under `$HOME`, `LINUX_FOLDERS`: neither be nor contain);
+- `path_refusal(real)` (those, `/`, `$HOME` and its ancestors, `os.path.ismount`);
 - `folder_ident` (`O_DIRECTORY|O_NOFOLLOW` + fstat), `same_folder(real, want)`.
 - `owner_fields()` (pid, `pstart` = `jobs.proc_start`, cached for this process, uuid token), `owner_alive(rec)` (pid alive and, when recorded and ps can tell, the same start time).
 - `listable(path)` (existing directory and not `never_listed`: the Terminal tab's rule), `unlisted_why`, `repo_key(path)` (sha256 of the real path, 12 hex; `webterm.repo_key` calls it).

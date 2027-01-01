@@ -283,13 +283,21 @@ def test_the_panes_own_file_can_be_anything(bare):
 
 
 def test_a_worker_jobs_refusal_gives_none(bare):
-    """A job has none of these hooks, so its refusals reach no pane dir."""
+    """A job has none of these hooks, with or without a hook of its own, so its refusals reach no pane dir."""
+    names = ("PermissionDenied", "PostToolBatch", "termrefused")
     meta = {"beacon_python": "/b/py", "beacon_home": "/b", "beacon_run": "/runs/r", "cwd": "/w", "permission_mode": "auto", "claude": "claude",
             "session_id": "s"}
     for cmd in (runner.beacon_command(meta, "x"), runner.claude_command(meta, {}, "brief")):
-        hooks = json.loads(cmd[cmd.index("--settings") + 1])["hooks"]
-        assert hooks and not {"PermissionDenied", "PostToolBatch"} & set(hooks) and "termrefused" not in json.dumps(hooks)
-    assert "termrefused" in json.dumps(termlaunch.settings()["hooks"])
+        text = cmd[cmd.index("--settings") + 1]
+        assert json.loads(text) and not [n for n in names if n in text]
+    path = bare.d() / "job-settings.json"
+    meta = runner.fresh_settings({**meta, "settings_file": str(path), "settings_hook": "python3 /x/logfilter.py"})
+    cmd = runner.beacon_command(meta, "x")
+    assert cmd[cmd.index("--settings") + 1] == str(path)
+    text = path.read_text()
+    assert "/x/logfilter.py" in json.dumps(json.loads(text)["hooks"]) and not [n for n in names if n in text]
+    pane = json.dumps(termlaunch.settings()["hooks"])
+    assert not [n for n in names if n not in pane]
 
 
 def test_the_hook_never_fails(bare):

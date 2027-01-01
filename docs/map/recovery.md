@@ -87,7 +87,7 @@ Stop, pause, restart recovery, processes and the machine.
 - an item a Stop all during the restart stopped again stays listed (`seq` / `marks`).
 - `ccbridge stop-all --yes [--dry-run]`, `restart-all [--dry-run] [--adopt PLAN ...]` (refused inside a worker; `--adopt`: after the restart, `orch_handoff.handoff` for each plan `orphans()` lists,
   others refused, exit 2; its dry run previews with `after_restart=True`, the only way past Stop all's refusal, never for a real start).
-- Tests `tests/test_stopall.py` (`-k stop_all`, `stopped_refuses`, `restart_all`), `tests/test_stopall_tcc.py` (`-k stopall_vm_tcc`), `tests/test_restart_all_adopt.py` (`-k restart_all_adopt`)
+- Tests `tests/test_stopall.py` (`-k stop_all`, `stopped_refuses`, `restart_all`), `tests/test_restart_all_adopt.py` (`-k restart_all_adopt`)
 
 ## `ccbridge/stopall_merge.py`
 

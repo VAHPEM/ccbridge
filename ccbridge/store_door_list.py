@@ -58,7 +58,7 @@ CALLS = {
     "store_intake": {"take": ROUND, "line": change(label=("by",)), "close": change(label=("by",))},
     "store_slots": {"move": change()},
     "store_spool": {"take": ROUND, "left_over": READ},
-    "store_spoolhand": {"hand_in": change()},
+    "store_spoolhand": {"hand_in": change(), "too_large": change()},
     "store_starts": {"turn": change()},
     "store_sums": {"hand_in": change(), "notices": READ},
     "store_door_rights": {"change_row": change()},

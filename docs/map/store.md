@@ -266,7 +266,7 @@ The PostgreSQL store.
 
 ## `ccbridge/store_door_runner.py` / `store_door_panes.py` / `store_door_end.py`
 
-- `store_door_runner`: a job's runner has a line for the one job it runs (pid and start from the kernel) and three functions of its own, `begin`, `fields`, `record`;
+- `store_door_runner`: a job's runner has a line for the one job it runs (pid and start from the kernel) and four functions of its own, `begin`, `fields`, `slot`, `record`;
 - its other side is `store_jobwriter.RunnerWriter`, which goes the way that the switch says at each step.
 - `store_door_switch.brake`: Stop all and pause wait for a core that is away 5 s at most and once, not 30 s for each question (`patience`, `waiting`);
 - `store_door_panes`: the terminal server tells the core the person's pane hosts on a line that it holds open (`start_loop`);
@@ -309,6 +309,7 @@ The PostgreSQL store.
 - `factory_move` = the first person's half (freeze, pack, `--back`, `join`); `factory_core` = the core's steps, called by `deploy/factory/switch.sh` as `factory`, never as root;
 - `factory_update` = `factory update` and `--back` in the core; `factory_repo` = one more bare copy, with the command that tests it; `factory_loops` = the core's rounds: the queue's runner, the push;
 - `store_spoolhand` = a person's spool goes through the door, since the core cannot read a home;
+- a file too large for the door stays, holds up nothing and is told to the orchestrator once (`too_large`);
 - `deploy/factory/ccb-helper.py` = root's fixed verbs for lab machines and models; it imports nothing of ccbridge's.
 - Tests `tests/test_factory_*.py`; two real accounts: `tests/vm/`
 - `tests/vm/temporal/`, `tests/test_temporal_trial.py` = the trial of Temporal: passed, it is built, on after a week in shadow (`docs/design/TEMPORAL-TRIAL.md`)

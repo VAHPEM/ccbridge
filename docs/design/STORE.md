@@ -948,7 +948,7 @@ waits; "any card" takes the fullest with room; two wants, one without room: noth
 | older database, newer code | runs from `store.OLDEST` on, used in `check_version` alone; below it refused with one line ("this ccbridge needs 5: ccbridge store migrate"). `ccbridge doctor` and `store status` name an older store that works: a note, not a fault |
 | its locks | all tables at once with `NOWAIT`, and all let go when one is held; again every 0.2 s for 10 s, then it fails with nothing changed. So nobody queues behind it. Version 5 changes no table and lets readers on; any other migration takes the tables for itself |
 | compatible step | add first, use later, drop a release later: a connection that old code has open keeps working; a new one is refused (the row above) |
-| retention | `events` 400 days (floor in the function: 365), an open question, proposal or "Needs you" row never; everything else for ever. Daily from `tick` by `prune_events`, 5,000 rows a time |
+| retention | everything for ever, `events` too. The function `prune_events` can delete events over 365 days old (never an open question, proposal or "Needs you" row), but nothing calls it |
 | size | an event about 300 B: 1,000 a day are 110 MB a year; a task with texts and jobs about 25 kB: 10,000 tasks are 250 MB |
 
 **The order for a new version** (from version 5 on). A merge is live at once: each new command runs `main`, while the board, the terminal server, watches and runners keep the code they began with, and `store migrate` never
@@ -1079,7 +1079,8 @@ worker's words (`now_text`; `events` with `trust='worker'`: questions, proposals
 question, change no state, and no code reads them as an instruction. A worker's `log --kind needs-ve` is only its `now` too: the command says so and
 names beacon's `ask`, and with `store=on` the worker's contract says it as well. An ended job's inbox goes, folders in it included.
 
-**Inside the database:** `factory` cannot change history (no UPDATE or DELETE on `events`, `notes`, `texts`, `decisions`, `messages`),
+**Inside the database:** `factory` cannot change history: no UPDATE or DELETE on `notes`, `texts`, `decisions`, `messages`; of a row of `events` it may set only
+`closed_at` and `closed_by` (a question, proposal or "Needs you" row is closed), and delete only rows over 365 days old, through `prune_events`;
 `factory_read` cannot see `spool_key`, a product's role cannot connect to `factory`, nobody but `postgres` is a superuser and that role
 is reachable only inside the container (`docker exec -u postgres`, for the nightly dump and repairs). Proof: the same part `isolation`.
 
@@ -1101,6 +1102,7 @@ is reachable only inside the container (`docker exec -u postgres`, for the night
 | who | what happens |
 |---|---|
 | job runner, end of a job | first writes `H/spool/<job>-<n>.json` (temp file, `fsync`, rename), signed with HMAC-SHA256 by the job's `spool_key`, which it got at the start and keeps in memory; then the row; then it deletes the file. Without a server the file waits. The file cannot be written (disk full): the row is written all the same; only when that fails too the runner gets the error. If the server went away while saving, the row may be there all the same: the runner sends the same record again, and its number in the event's `ref` tells whether the row has it (`store_spool.store`) |
+| a change that is too large | what the door cannot carry (a message of at most 4 MiB, `store_door_wire.ASK`) is refused when it is written, with the limit in the error, and no file is made; `store_spool.at_door` measures the message. A job's end leaves out its largest parts instead, each with a note, so that the job ends. A larger file from before stays in the folder, the ones behind it go on, and the orchestrator gets one `problem` event with its name |
 | a worker's result, its `now` line, a hook's event | already files (`jobs/<id>/`, `logs/inbox/<job>/`): they wait |
 | who takes the spool in | the board server each second, else any command of the trusted side; each file one transaction, `ref` unique: a repeat adds nothing, a wrong signature is refused and shown once (20 new ones per round, the rest in the next rounds). **A signed end beats `lost`**: it replaces that state and its result, also late; a newer job of the task goes on, and the orchestrator gets a `problem` event that both exist |
 | orchestrator commands, a job's start | wait 5 s, then exit 1 and change nothing: `the store is down (no socket at ...). Start it: docker compose -f /srv/stacks/postgres/compose.yaml up -d` |

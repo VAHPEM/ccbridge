@@ -29,9 +29,10 @@ import secrets
 import stat
 import time
 
-from . import config, store, store_door_client
+from . import config, store, store_door_client, store_door_wire
 
-MAX = 16 << 20                  # bytes of one file
+MAX = 16 << 20                  # bytes of one file that is read; `Spool.write` makes none that the door could not carry (`at_door`)
+ROOM = 4096                     # bytes of a message of the door beside its text: the call, a job's id, a number, a signature, the caller's name
 JOB_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,199}")
 NAME_RE = re.compile(rf"({JOB_RE.pattern})-([1-9][0-9]{{0,18}})\.json")
 EVENT_MAY = ("kind", "from_role", "text", "to_role", "trust", "level", "repo", "plan_id", "req_id", "reply_to", "model", "tokens_in",
@@ -43,6 +44,10 @@ NEVER = ("22", "23", "42")      # SQLSTATE classes no later try can mend: the da
 
 class Bad(Exception):
     """A file that is not a record of its job; the text says why."""
+
+
+class Large(Bad):
+    """A file that is too large to be delivered, now and later."""
 
 
 def folder():
@@ -70,6 +75,11 @@ def clean(v):
     if isinstance(v, dict):
         return {clean(str(k)): clean(x) for k, x in v.items()}
     return [clean(x) for x in v] if isinstance(v, (list, tuple)) else v
+
+
+def at_door(text):
+    """The most bytes that a message of the door has when it carries `text`, which stands in it as JSON once more."""
+    return len(json.dumps(text)) + ROOM
 
 
 # --- the runner's side -------------------------------------------------------------------------------------------------
@@ -132,11 +142,12 @@ class Spool:
 
     def write(self, rec):
         n, text = rec
-        data = json.dumps({"job": self.job, "n": n, "sig": sign(self.key, text), "body": text}).encode("ascii")
-        if len(data) > MAX:
-            raise ValueError(f"a record of {len(data)} bytes is over the spool's limit of {MAX}")
+        data = json.dumps({"job": self.job, "n": n, "sig": sign(self.key, text), "body": text})
+        size, most = at_door(data), store_door_wire.ASK         # the whole file as `store_spoolhand` sends it: larger than the runner's own message
+        if size > most:
+            raise ValueError(f"this change is too large to be delivered: {size} bytes as a message for the store's door, the limit is {most}; nothing was written")
         name = f"{self.job}-{n}.json"
-        _put(name, data)
+        _put(name, data.encode("ascii"))
         return name
 
     def save(self, change=None, events=(), writer=None):
@@ -231,7 +242,7 @@ def plain(path, most, dir_fd=None):
             if not part:
                 return data, st
             data += part
-        raise Bad("too big")
+        raise Large("too big")
     finally:
         os.close(fd)
 

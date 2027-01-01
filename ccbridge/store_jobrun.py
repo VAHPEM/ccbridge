@@ -5,10 +5,11 @@ import json
 import threading
 import time
 
-from . import jobbrake, store, store_jobs, store_jobwriter, store_spool
+from . import jobbrake, store, store_door_wire, store_jobs, store_jobwriter, store_spool
 
 RETRY, START_WAIT, END_WAIT = 5.0, 60.0, 600.0      # seconds: between two looks for a server that is away; for the row to name us; for an end's place
 MOST = 1 << 20                                      # characters of one part of a result
+SPARE = 16384                                       # bytes of an end's message beside its change: the event's text (500 characters, 18 each at most), the time
 
 
 def begin(job):
@@ -36,6 +37,21 @@ def begin(job):
 def _log(job, text):
     from . import jobkill
     jobkill.log(job, [text])
+
+
+def _weight(v):
+    """The bytes of `v` in a message of the door: JSON in a record, in a file, in the message."""
+    return store_spool.at_door(json.dumps(json.dumps(v)))
+
+
+def _fit(change):
+    """Leave out the largest parts of an end until the door carries it: an end that is refused would leave its job running for ever."""
+    note = f"left out: the end of a job was over the limit of {store_door_wire.ASK} bytes"
+    while _weight(change) > store_door_wire.ASK - SPARE:
+        part, k = max(((p, k) for p in (change["result"], change["doc"]) for k in p), key=lambda x: _weight(x[0][x[1]]))
+        if _weight(part[k]) <= _weight(note):
+            return
+        part[k] = note
 
 
 class Own:
@@ -128,7 +144,7 @@ class Own:
             except OSError as e:
                 self._down(f"and there is no file of it either: {e}")
                 return False
-            except ValueError as e:                     # `end` keeps a result below the limit
+            except ValueError as e:                     # too large: `end` keeps its change below the limit
                 _log(self.job, f"a record of this job can never be saved: {e}")
             self.owed.pop(0)
         return True
@@ -139,10 +155,11 @@ class Own:
             res = store_spool.clean(res)
             for k in [k for k, v in res.items() if len(json.dumps(v)) > MOST]:
                 res[k] = f"left out: more than {MOST} characters"
-            self.result = res
             self.mine.update(store_spool.clean(dict(fields, status=status)))
             asked = {"stop_requested": fields.get("ended")} if self.job.p(jobbrake.ASKED).exists() else {}      # by a brake without the store
-            change = {"state": status, "ended": store_spool._now().isoformat(), "result": res, "doc": dict(fields, **asked)}
+            change = {"state": status, "ended": store_spool._now().isoformat(), "result": res, "doc": store_spool.clean(dict(fields, **asked))}
+            _fit(change)
+            self.result = res
             until, safe = time.monotonic() + END_WAIT, self._save(change, f"job ended: {status}: {self._title()}")
             while not safe and time.monotonic() < until:
                 time.sleep(1.0)

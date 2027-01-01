@@ -103,7 +103,7 @@ DEFAULTS = {       # a `~/<repo>` of siblings.REPOS: the folder beside the main 
     "orphan_app_silence_min": 60, "orphan_boot_grace_min": 45, "orphan_pane_silence_min": 120, "pane_next_plan": True, "next_plan_quiet_min": 30,  # orch_owner (REQ-35), orch_nextplan
     "recover_after_boot": True, "recover_max_in_row": 1, "recover_net_wait_s": 600,  # restart recovery: recover pass
     "recover_interrupt_window_s": 600, "hold_health": {}, "boot_min_gap_min": 30, "boot_crash_resume_max": 1,
-    "boot_swap_free_min_mb": 2048, "boot_mem_free_min_pct": 15, "boot_start_spacing_s": 120, "boot_hold_min": 3,
+    "boot_swap_free_min_mb": 2048, "boot_mem_free_min_pct": 15, "boot_start_spacing_s": 120, "boot_hold_min": 3, "restart_all_spacing_s": 10, "restart_all_mem_wait_s": 120,
     "plugins": {"mast": "~/ccbridge-mast", "tokaudit": "~/ccbridge-tokaudit"},   # dirs of ccbridge_<name>/ (ext.py); never env
     "person": "", "ask_queue": "off", "store": "off", "store_off": "", "door": "off", "core": "", "core_run": "/run/factory", "box": "off", "job_units": "off", "box_tools": [], "test_env": [], "ntfy_topic": "", "ntfy_server": "https://ntfy.sh", "prometheus_url": "http://127.0.0.1:9090", "people_page": True, "people_events": "", "person_home_metric": "person_home_bytes", "person_limit_metric": "", "person_limit_command": "", "support_model_url": "", "metrics_otlp_url": "", "traces_otlp_url": "", "traces_page_url": "",   # webmachine; store.py: on = PostgreSQL, off = files; store_off: written by `ccbridge store off` alone (store_back.last); the last three: `otlp` ("" = off, loopback only), the board's link; G-16 C ntfy ("" = off), Mac kept awake
 }
@@ -322,7 +322,7 @@ def validate(cfg):
     if not all(isinstance(v, bool) for v in cfg["approvals"].values()): raise SystemExit("ccbridge: approvals must be an object: repo name -> true / false")      # "yes" is no silent off
     if not isinstance(ah := cfg["approvals_host"], list) or not all(isinstance(x, str) and x for x in ah): raise SystemExit("ccbridge: approvals_host must be a list of repo names")
     if cfg["next_step"] not in ("off", "review", "shadow", "all"): raise SystemExit("ccbridge: next_step must be off, review, shadow or all")
-    if isinstance(g := cfg["auto_round_grace"], bool) or not isinstance(g, (int, float)) or g < 0: raise SystemExit("ccbridge: auto_round_grace must be a number of seconds >= 0")
+    if bad := [k for k in ("auto_round_grace", "restart_all_spacing_s", "restart_all_mem_wait_s") if isinstance(g := cfg[k], bool) or not isinstance(g, (int, float)) or g < 0 or k[0] == "r" and not g < float("inf")]: raise SystemExit(f"ccbridge: {bad[0]} must be a number of seconds >= 0")
     if cfg["queue_round"] not in ("off", "core", "on"): raise SystemExit("ccbridge: queue_round must be off, core or on")
     if type(cfg["merge_batch"]) is not int or cfg["merge_batch"] < 1: raise SystemExit("ccbridge: merge_batch must be a whole number >= 1")
     rl, rp = cfg["review_min_lines"], cfg["review_risk_paths"]

@@ -140,6 +140,7 @@ TRIES = {           # function -> its tries: (arguments, what the caller's funct
     "store_intake.close": [([1, "bo"],), ([1, "ve"],)],
     "store_slots.move": [(["gpu", J, 1, None],), (["gpu", J, 1, {"step": "stopped"}],), (["gpu", "j-1", 1, None],), (["x", J, 1, None],)],
     "store_spool.take": [([],), (["x"],)],
+    "store_spoolhand.too_large": [(["x", 1, 5000000],), ([J, "1", 5000000],), ([J, 1, None],)],
     "store_spoolhand.hand_in": [([J, 1, "{}"],), ([J, 1, json.dumps({"body": "{}", "sig": "x"})],), (["x", 1, "{}"],), ([J, "1", None],)],
     "store_starts.turn": [([60.0],), ([-5],), (["x"],)],
     "store_door_rights.change_row": [(["tasks", T, None, F0], says({"title": "bo's"})), (["kv", "ve/pause", None, F0], says({"doc": {}})), (["jobs", J, None, F0], says({"state": "done"})),
